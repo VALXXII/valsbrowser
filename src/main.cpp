@@ -2831,6 +2831,7 @@ void SettingChanged(BrowserSettings::Change change){
     // Réglages › « Annotations »: the launch prompt is read by the mode when it next needs it (src/annotation-mode.h, Prefs).
     case Change::AnnotationConnectPrompt:Log(BrowserSettings::ConnectPromptActive(settings)?L"SETTINGS annotation connect prompt on (« Plus tard » count reset)":L"SETTINGS annotation connect prompt off");break;
     case Change::DefaultBrowserLater:Log(L"SETTINGS default browser card: later (30 days)");break;
+    case Change::AnnotationRetention:Log(L"SETTINGS finished annotations kept "+std::to_wstring(settings.annotationRetentionDays)+L" days");break;   // read by the mode at its next purge (src/annotation-mode.h)
     case Change::FocusMode:Log(settings.focusMode?L"SETTINGS focus mode on":L"SETTINGS focus mode off");Layout();break; // instant relayout, like the bookmarks bar
     case Change::HttpsOnly:case Change::ThirdPartyCookies:ApplySecuritySettings();break;
     case Change::AdBlock:ApplyAdBlock();break;
@@ -2910,7 +2911,18 @@ void CreateSettingsPanel(){
         hooks.chatAgentAction=[](AS::ChatApp app,AS::ChatAction action){ChatAgentAct(app,action);};
         hooks.openExternalAgents=[]{settingsDrawer.Hide(false,true);AnnotationOpenConnect(false);};
         ChatAgentsWatch([]{settingsDrawer.ChatAgentsChanged();});
+        // Réglages › Annotations · B (Paper « Réglages › Annotations · B (maquette prête) »): « S'ouvre en » is the chat's
+        // layout (the band's switch), « Pour un nouveau site » the chat's starting choices — the chat's own remembered values
+        // (src/chat-store.h projects.json); every change, from the band or from here, comes back through the watch.
+        hooks.chatLayoutComment=[]{return AnnotationLayoutComment();};
+        hooks.setChatLayout=[](bool comment){AnnotationSetLayout(comment);};
+        hooks.newSite=[]{return AnnotationNewSite();};
+        hooks.setNewSite=[](const AS::NewSite& v){AnnotationSetNewSite(v);};
+        hooks.newSiteLists=[](AS::ChatApp app){return AnnotationNewSiteLists(app);};
+        AnnotationSettingsWatch([]{settingsDrawer.AnnotationSettingsChanged();});
     }
+    // « Revoir le tutoriel »: the tutorial's own entry (the drawer steps back first, as for « À propos »).
+    hooks.openTutorial=[](bool keyboard){settingsDrawer.Hide(false,true);keyboardModality=keyboard;Log(std::wstring(L"SETTINGS annotation tutorial opened")+(keyboard?L" (keyboard)":L""));AnnotationOpenTutorial(false);};
     hooks.countAnnotations=[](std::function<void(std::size_t)> done){AnnotationCount(std::move(done));};
     hooks.clearAnnotations=[](std::size_t n,bool keyboard){
         keyboardModality=keyboard;   // the confirmation's focus ring follows how the row was activated (as « Effacer les données… »)

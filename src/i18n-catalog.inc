@@ -229,6 +229,18 @@ I18N(search_kw_codex, L"connecter deconnecter openai mcp agent", L"connect disco
 I18N(search_kw_manual_connect, L"mcp configuration json toml commande connecter agent", L"mcp configuration json toml command connect agent")
 I18N(search_kw_connect_prompt, L"plus tard lancement annoter mcp", L"later launch annotate mcp")
 I18N(search_kw_clear_annotations, L"supprimer annotations", L"delete annotations")
+// Réglages › Annotations · B (Paper « Réglages › Annotations · B (maquette prête) »): search words, paths, groups.
+I18N(search_kw_annotation_layout, L"commentaire panneau bulle chat disposition ouvrir", L"comment panel bubble chat layout open")
+I18N(search_kw_annotation_tutorial, L"tutoriel aide apprendre decouvrir", L"tutorial help learn discover")
+I18N(search_kw_annotation_new_site, L"agent modele effort autorisations permissions claude codex defaut", L"agent model effort permissions claude codex default")
+I18N(search_kw_annotation_retention, L"conserver garder duree jours historique terminees", L"keep retention duration days history finished")
+I18N(search_kw_annotation_sent, L"envoye envoi capture styles html confidentialite donnees", L"sent capture styles html privacy data")
+I18N(settings_path_annotations_new_site, L"Annotations › Pour un nouveau site", L"Annotations › For a new site")
+I18N(settings_path_annotations_history, L"Annotations › Historique", L"Annotations › History")
+I18N(settings_path_annotations_sensitive, L"Annotations › Zone sensible", L"Annotations › Danger zone")
+I18N(settings_group_new_site, L"Pour un nouveau site", L"For a new site")
+I18N(settings_group_annotation_history, L"Historique", L"History")
+I18N(settings_group_sensitive, L"Zone sensible", L"Danger zone")
 
 // ---- Chrome: tooltips and toolbar (src/chrome.h) -------------------------------------
 I18N(chrome_tip_audio, L"Son des sites", L"Site sound")
@@ -1287,6 +1299,41 @@ I18N(annotations_clear_body_many, L"Leurs notes et captures seront supprimées d
 I18N(annotations_clear_action_one, L"Effacer {0} annotation", L"Clear {0} annotation")
 I18N(annotations_clear_action_other, L"Effacer {0} annotations", L"Clear {0} annotations")
 I18N(annotations_shortcuts_note, L"Ctrl+Maj+A lance le mode Annotation.", L"Ctrl+Shift+A starts Annotation mode.")
+// Réglages › Annotations · B: « S'ouvre en » (the chat's layout, the band's switch), the tutorial, « Pour un nouveau site »
+// (the chat's starting choices), « Historique », « Ce qui est envoyé » (read-only page).
+I18N(annotations_opens_in, L"S'ouvre en", L"Opens in")
+I18N(annotations_opens_comment, L"Commentaire", L"Comment")
+I18N(annotations_opens_panel, L"Panneau", L"Panel")
+I18N(annotations_opens_comment_help, L"Une bulle sur l'élément.", L"A bubble on the element.")
+I18N(annotations_opens_panel_help, L"Le chat à droite.", L"The chat on the right.")
+I18N(annotations_tutorial, L"Revoir le tutoriel", L"Watch the tutorial again")
+I18N(annotations_new_site_agent, L"Agent", L"Agent")  // same: same word in both languages
+I18N(annotations_new_site_model, L"Modèle", L"Model")
+I18N(annotations_new_site_permissions, L"Autorisations", L"Permissions")
+I18N(annotations_new_site_note, L"Chaque site garde ensuite son propre choix.", L"Each site then keeps its own choice.")
+I18N(annotations_model_effort, L"{0} · {1}", L"{0} · {1}")  // same: two names joined (« Sonnet 5.5 · Moyen »)
+I18N(annotations_effort_minimal, L"Minimal", L"Minimal")  // same: same word in both languages
+I18N(annotations_effort_low, L"Faible", L"Low")
+I18N(annotations_effort_medium, L"Moyen", L"Medium")
+I18N(annotations_effort_high, L"Élevé", L"High")
+I18N(annotations_effort_xhigh, L"X-Élevé", L"Extra high")
+I18N(annotations_effort_max, L"Max", L"Max")  // same: same word in both languages
+I18N(annotations_effort_ultra, L"Ultra", L"Ultra")  // same: same word in both languages
+I18N(annotations_effort_none, L"Aucun", L"None")
+I18N(annotations_effort_help, L"Effort", L"Effort")  // same: same word in both languages
+I18N(annotations_keep_done, L"Garder les annotations terminées", L"Keep finished annotations")
+I18N(annotations_retention_days_one, L"{0} jour", L"{0} day")
+I18N(annotations_retention_days_other, L"{0} jours", L"{0} days")
+I18N(annotations_sent_row, L"Ce qui est envoyé à l'agent", L"What is sent to the agent")
+I18N(annotations_sent_row_note, L"Capture, styles et espacements de l'élément. Jamais son code HTML.", L"Screenshot, styles and spacing of the element. Never its HTML code.")
+I18N(annotations_sent_title, L"Ce qui est envoyé", L"What is sent")
+I18N(annotations_sent_page, L"Adresse et taille de la page", L"Page address and size")
+I18N(annotations_sent_element, L"Balise, rôle et texte de l'élément", L"Element tag, role and text")
+I18N(annotations_sent_source, L"Fichier et ligne, ou composant React, si connus", L"File and line, or React component, when known")
+I18N(annotations_sent_selector, L"Sélecteur CSS, taille et position", L"CSS selector, size and position")
+I18N(annotations_sent_styles, L"Espacements et styles calculés", L"Spacing and computed styles")
+I18N(annotations_sent_capture, L"Capture de l'élément (si l'agent accepte les images)", L"Screenshot of the element (if the agent accepts images)")
+I18N(annotations_sent_never_html, L"Le code HTML de l'élément n'est jamais envoyé.", L"The element's HTML code is never sent.")
 I18N(annotation_no_agent_connected, L"Aucun agent connecté", L"No agent connected")
 I18N(annotation_banner_on_no_agent, L"Activé · aucun agent connecté", L"On · no agent connected")
 I18N(annotation_banner_on, L"Activé", L"On")

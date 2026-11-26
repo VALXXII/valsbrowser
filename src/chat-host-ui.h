@@ -697,7 +697,9 @@ void SaveOptionsCache() {
     auto text = std::make_shared<std::string>(SJ::Serialize(v) + "\n"); const std::wstring file = OptionsCacheFile();
     Ann::Run([text, file] { ChatStore::EnsureDir(file.substr(0, file.find_last_of(L'\\'))); ChatStore::WriteFileAtomic(file, *text); }, nullptr);
 }
+void SettingsChanged();
 void LoadOptionsCache() {
+    static bool asked = false; if (asked) return; asked = true;   // the chat's first use or Réglages › Annotations, whichever comes first
     auto out = std::make_shared<std::string>(); const std::wstring file = OptionsCacheFile();
     Ann::Run([out, file] { HANDLE f = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); if (f == INVALID_HANDLE_VALUE) return;
                            LARGE_INTEGER n{}; if (GetFileSizeEx(f, &n) && n.QuadPart > 0 && n.QuadPart < (1 << 20)) { out->resize(size_t(n.QuadPart)); DWORD got = 0; if (!ReadFile(f, out->data(), DWORD(out->size()), &got, nullptr) || got != out->size()) out->clear(); } CloseHandle(f); },
@@ -712,8 +714,58 @@ void LoadOptionsCache() {
                          Acp::Mode md; md.id = id->string; if (const auto* nm = o.Get("name"); nm && nm->IsString()) md.name = nm->string; if (const auto* d = o.Get("description"); d && d->IsString()) md.description = d->string; info.modes.available.push_back(md); }
                      if (const auto* c = a.second.Get("current"); c && c->IsString()) info.modes.currentId = c->string; ++n;
                  }
-                 if (n) { Diag(L"the agents' last model and effort lists read (" + std::to_wstring(n) + L")"); if (panelReady) SendState(); }
+                 if (n) { Diag(L"the agents' last model and effort lists read (" + std::to_wstring(n) + L")"); if (panelReady) SendState(); SettingsChanged(); }
              });
+}
+// ---------------------------------------------------------------- Réglages › Annotations · B (src/annotation-entry.h)
+// The section shows and changes the chat's OWN remembered values (projects.json): « S'ouvre en » is `layout` (the band's
+// switch), « Pour un nouveau site » is `newSite`. One source of truth: every change, wherever it comes from (the band,
+// Ctrl+Maj+D, Réglages), reaches the section through SettingsChanged().
+std::vector<std::function<void()>> settingsWatchers;
+void SettingsChanged() { for (const auto& f : settingsWatchers) if (f) f(); }
+void SwitchLayout(bool comment);
+// « S'ouvre en » from Réglages: while the band shows its switch in this window, it IS that switch (the bubble or the panel
+// follows at once, as from the band); otherwise only the remembered layout changes and nothing opens.
+void SetLayoutFromSettings(bool comment) {
+    LoadProjects(); if (comment == CommentLayout()) return;
+    if (Ann::s.active && AskAvailable(Ann::ModeTab())) { Diag(L"layout chosen in Réglages: the band's switch"); SwitchLayout(comment); return; }   // i18n-exempt: log detail
+    projects.layout = comment ? "comment" : "panel"; SaveProjects(); SyncChromeBits();
+    Diag(comment ? L"layout: Commentaire (chosen in Réglages)" : L"layout: Panneau (chosen in Réglages)");
+    SettingsChanged();
+}
+AnnotationSettings::NewSite NewSiteNow() { LoadProjects(); const auto& d = projects.newSite; AnnotationSettings::NewSite v; v.agent = d.agentId; v.model = d.model; v.effort = d.effort; v.mode = d.mode; return v; }
+void SetNewSite(const AnnotationSettings::NewSite& v) {
+    LoadProjects(); ChatStore::NewSite n;
+    n.agentId = v.agent == "claude" || v.agent == "codex" ? v.agent : std::string();
+    n.model = ChatStore::ValidId(v.model) ? v.model : std::string(); n.effort = ChatStore::ValidId(v.effort) ? v.effort : std::string();
+    n.mode = ChatStore::NewSite::Kind(v.mode) ? v.mode : std::string();
+    const auto& o = projects.newSite; if (o.agentId == n.agentId && o.model == n.model && o.effort == n.effort && o.mode == n.mode) return;
+    projects.newSite = n; SaveProjects();
+    Diag(L"new sites start with: " + W(n.agentId.empty() ? "(agent: first ready)" : n.agentId) + L", " + W(n.model.empty() ? "(agent's model)" : n.model) + L" · " + W(n.effort.empty() ? "(medium)" : n.effort) + L", " + W(n.mode.empty() ? "(ask)" : n.mode));   // i18n-exempt: log detail
+    SettingsChanged();
+}
+// One agent's lists as the chat's model picker shows them: its own (a session, the background read or the R13 cache), else
+// the built-in ones (src/chat-known-models.h) — never the « Default » alias. The cache is asked for here (read once).
+AnnotationSettings::Lists NewSiteLists(const std::string& agent) {
+    LoadOptionsCache();
+    AnnotationSettings::Lists l; static const AgentInfo none; const auto it = agentInfo.find(agent); const auto& info = it == agentInfo.end() ? none : it->second;
+    const Acp::ConfigOption* mo = Acp::FindModelOption(info.options); if (!mo) mo = ChatKnownModels::For(agent);
+    if (mo) { for (const auto& c : mo->choices) if (ChatStore::ValidId(c.value) && !ChatOptions::IsAlias(c)) l.models.push_back({c.value, W(c.name), W(c.description)}); l.defaultModel = DefaultModelOf(agent, mo); }
+    const Acp::ConfigOption* eo = Acp::FindEffortOption(info.options); if (!eo) eo = ChatKnownModels::EffortFor(agent);
+    if (eo) for (const auto& c : eo->choices) if (ChatStore::ValidId(c.value) && !ChatOptions::IsAlias(c)) l.efforts.push_back({c.value, W(c.name), W(c.description)});
+    return l;
+}
+// Réglages › Annotations « Pour un nouveau site » (Paper « Réglages › Annotations · B »): a site the chat remembers nothing
+// for starts with the choices made there (agent, model · effort, mode line), as if just chosen for it; its first session
+// makes them the site's own (ApplyDefaults → RememberSetting), so a later change in Réglages never touches a site that
+// already has its own choices (« Chaque site garde ensuite son propre choix. »). Nothing chosen there: the chat's own start.
+void SeedNewSite() {
+    const auto start = projects.StartFor(site.origin, agentId); if (!start.fromNewSite) return;   // the site has its own choices: they win
+    if (!turn.active && convo.data.items.empty() && AgentOf(start.agentId)) { agentId = start.agentId; agentChosen = true; }
+    if (!sessionReady && pendingModel.empty()) pendingModel = start.model;      // model and effort: only for the agent they were chosen for
+    if (!sessionReady && pendingEffort.empty()) pendingEffort = start.effort;
+    pendingMode.clear(); pendingModeKind = start.modeKind;
+    Diag(L"a new site: it starts with Réglages' choices for new sites");   // i18n-exempt: log detail
 }
 void EnsureInit() {
     if (uiInit) return; uiInit = true; EnsurePost(); LoadOptionsCache();
@@ -736,7 +788,8 @@ void PrepareChat(const std::shared_ptr<Tab>& t, bool force = false) {
     if (!force && ChatTab() == t && now.origin == site.origin && preparedNonce == Ann::s.nonce) return;
     chatTab = t; preparedNonce = Ann::s.nonce;
     suggestion = {}; suggestionAsked = false;   // every opening looks again: a port is reused by other projects from one day to the next
-    site = now; LoadProjects(); folder.clear(); folderAsk = false; folderChosen = false; folderInstead.clear();
+    site = now; LoadProjects(); folder.clear(); folderAsk = false; folderChosen = false; folderInstead.clear(); pendingModeKind.clear();
+    if (site.local && !projects.sites.count(site.origin)) SeedNewSite();   // Réglages › Annotations: nothing remembered for this site yet
     if (site.local) if (auto it = projects.sites.find(site.origin); it != projects.sites.end()) {
         if (ChatFolder::detail::IsDir(it->second.folder)) { folder = it->second.folder; folderChosen = it->second.chosen; folderInstead = it->second.instead; }
         if (!turn.active && convo.data.items.empty() && AgentOf(it->second.agentId)) { agentId = it->second.agentId; agentChosen = true; }

@@ -1243,6 +1243,7 @@ void SwitchLayout(bool comment) {
     }
     SyncChromeBits(); SyncMarks();
     if (comment) WarmBubble();   // R18 (after the panel's slide: FinishClose warms it if the panel is still on screen)
+    SettingsChanged();   // Réglages › Annotations « S'ouvre en » follows the band (one source of truth)
 }
 
 } // namespace Chat

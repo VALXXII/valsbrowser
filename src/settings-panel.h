@@ -79,7 +79,12 @@ enum Hit : int {
     // are « Ton agent »'s CatAgents and ManualBase (+ 2 agents); 58, 59, 67 stay free (lot R removed those rows).
     TabsLayoutBase = 96,
     SiteBase = 100, PermissionBase = 400, ResultBase = 600,
+    // Réglages › Annotations · B (Paper « Réglages › Annotations · B (maquette prête) », 27IH-0): « S'ouvre en » (800
+    // Commentaire, 801 Panneau: one radio group), « Revoir le tutoriel », « Pour un nouveau site » (agent, model · effort,
+    // permissions), « Garder les annotations terminées », « Ce qui est envoyé à l'agent » (its read-only page).
+    OpensBase = 800, TutorialHit = 802, NewSiteAgent = 803, NewSiteModel = 804, NewSitePermissions = 805, RetentionHit = 806, SentHit = 807,
 };
+inline constexpr bool IsOpens(int hit) { return hit == OpensBase || hit == OpensBase + 1; }
 inline constexpr int AgentHit(AnnotationSettings::ChatApp a) { return AgentBase + static_cast<int>(a); }
 inline constexpr bool IsAgent(int hit) { return hit >= AgentBase && hit < AgentBase + AnnotationSettings::ChatAppCount; }
 inline constexpr int ManualHit(AnnotationSettings::ChatApp a) { return ManualBase + static_cast<int>(a); }
@@ -172,17 +177,37 @@ inline constexpr float AgentRow(size_t lines, size_t extra = 0) {   // 54 with o
 inline constexpr Box AgentButton(float top, float h, float w) { return {agentRight - w, top + (h - agentButton) / 2, agentRight, top + (h + agentButton) / 2}; }
 // The board's note under the agents: 13/18 at 50 %, 4 DIP under the last row, across the row's padding (20..312).
 inline constexpr float agentNoteTop = 4, agentNoteLine = 18, agentNoteWidth = agentRight - textLeft;
+// Réglages › Annotations · B (Paper 27IH-0 « Réglages › Annotations · B (maquette prête) », Val's choice) has its own
+// template: sections 28 apart, the first one 28 under the header (68; the other views 72); rows padded 8 / 4 / 8 / 8 (their
+// 16/20 title wraps before the value: 36 high on one line, 56 on two); values, descriptions and notes 14/18 without
+// tracking; a 12 DIP caret-down 6 after the value, a 14 DIP caret-right; the danger row stays 32.
+inline constexpr float bSection = 28, bTop = padTop + headerHeight + bSection;                    // 68
+inline constexpr float bPad = 8, bTitle = 20, bLine = 18, bGap = 12, bChevron = 12, bChevronGap = 6, bCaret = 14;
+inline constexpr float bWidth = slotRight - textLeft;                                              // 296: 20..316
+inline constexpr float BRow(size_t titleLines = 1) { return 2 * bPad + titleLines * bTitle; }
+inline constexpr float BTwoLine(size_t lines) { return 2 * bPad + bTitle + 2 + lines * bLine; }
+inline constexpr float bDescription = bWidth - bCaret - bGap;                                      // 270: a nav row's text column
+// « S'ouvre en » (Paper 27MC-0, Val's v2 retouch): the title, 10, two cards 8 apart (equal widths), each a preview 84 high
+// (radius 8) then, 8 under it, the band's icon 14, 6, the name 13/16 medium.
+inline constexpr float opensTitleGap = 10, opensGap = 8, opensPreview = 84, opensRadius = 8, opensCaptionGap = 8, opensCaption = 16;
+inline constexpr float opensIcon = 14, opensIconGap = 6, opensFont = 13, opensFocus = 4;   // the focus ring: 4 DIP around the whole card
+inline constexpr float opensWidth = (bWidth - opensGap) / 2;                                       // 144
+inline constexpr float OpensRow() { return bPad + bTitle + opensTitleGap + opensPreview + opensCaptionGap + opensCaption + bPad; }   // 154
+inline constexpr Box OpensPreview(float top, int k) { const float x = textLeft + k * (opensWidth + opensGap), y = top + bPad + bTitle + opensTitleGap; return {x, y, x + opensWidth, y + opensPreview}; }
+inline constexpr Box OpensCard(float top, int k) { const Box p = OpensPreview(top, k); return {p.left, p.top, p.right, p.bottom + opensCaptionGap + opensCaption}; }
 }
 static_assert(Layout::nameLeft == Layout::rowLeft + Layout::slot + 8, "sub-view title: 8 DIP after the back button");
 static_assert(Layout::viewTop == 72, "content starts 32 DIP under the 24 DIP header");
 static_assert(Layout::AgentRow(1) == 54 && Layout::agentText == 62 && Layout::agentRight == 312, "Paper « Réglages › Agents »: 54 DIP rows, text at 62, ending at 312");
+static_assert(Layout::bTop == 68 && Layout::BRow() == 36 && Layout::BRow(2) == 56 && Layout::opensWidth == 144 && Layout::OpensRow() == 154, "Paper 27IH-0: 68, rows 36 / 56, cards 144 wide, « S'ouvre en » 154 high");
 
 namespace Timing {
 inline constexpr Spring selectSpring{.26f}, switchSpring{.2f}, pageSpring{.34f};
+inline constexpr Motion::Milliseconds opens{120};   // « S'ouvre en »: the border's cross-fade from card to card (Val's v2)
 inline constexpr Motion::Milliseconds select = Settle(.26f), toggle = Settle(.2f), press{120}, spin{900}, page = Settle(.34f);
 }
 
-enum class View { Main, Engine, Tabs, Privacy, Downloads, Display, Sites, Site, Profiles, Profile, Annotations, Agents };
+enum class View { Main, Engine, Tabs, Privacy, Downloads, Display, Sites, Site, Profiles, Profile, Annotations, Agents, Sent };
 inline const wchar_t* Title(View v) {
     switch (v) {
     case View::Engine: return TR(settings_engine); case View::Tabs: return TR(settings_tabs); case View::Privacy: return TR(settings_privacy);
@@ -190,6 +215,7 @@ inline const wchar_t* Title(View v) {
     case View::Profiles: return TR(settings_profiles);
     case View::Annotations: return TR(settings_annotations);
     case View::Agents: return TR(agents_settings_title);
+    case View::Sent: return TR(annotations_sent_title);
     default: return TR(settings_title);
     }
 }
@@ -198,11 +224,11 @@ inline int Opener(View v) {
     switch (v) {
     case View::Engine: return CatEngine; case View::Tabs: return CatTabs; case View::Privacy: return CatPrivacy;
     case View::Downloads: return CatDownloads; case View::Display: return CatDisplay; case View::Sites: return Permissions; case View::Profiles: return CatProfiles;
-    case View::Annotations: return CatAnnotations; case View::Agents: return CatAgents; default: return None;
+    case View::Annotations: return CatAnnotations; case View::Agents: return CatAgents; case View::Sent: return SentHit; default: return None;
     }
 }
 // One laid-out element of a view's scrolling list (content coordinates).
-enum class Kind { Label, Engine, Switch, Folder, Value, Nav, SiteRow, Note, Field, Search, Danger, ProfileRow, Editor, Agent, Segmented };
+enum class Kind { Label, Engine, Switch, Folder, Value, Nav, SiteRow, Note, Field, Search, Danger, ProfileRow, Editor, Agent, Segmented, Cards };
 struct Slot {
     Kind kind = Kind::Label; int hit = 0, index = -1;
     float top = 0, height = Layout::row, opacity = 1;
@@ -219,9 +245,15 @@ struct Slot {
     bool fine = false;                     // Note: the « Réglages › Agents » note (13/18, 4 DIP under its row)
     std::vector<std::wstring> notes;       // Agent: the lines under its state (Claude Desktop alone: why it is not installed)
     bool manual = false;                   // Agent: « Installer moi-même ↗ » under its state (a failed install)
+    // Réglages › Annotations · B's template (Layout::b…): Value rows wrap their title (`lines`) before a 14/18 value and a 12
+    // DIP caret-down; Nav rows have a 14 DIP caret-right and 14/18 descriptions; Notes are 14/18 lines at `alpha` from `padTop`.
+    bool tall = false; float alpha = .5f, padTop = 0;
 };
 // Key in LayoutInput::lines of the section's shortcut reminder (no hit: it is read, not focused).
 inline constexpr int ShortcutsNoteKey = -2;
+// Réglages › Annotations · B: the note under « Pour un nouveau site », « Ce qui est envoyé »'s lines and its closing note.
+inline constexpr int NewSiteNoteKey = -3, SentNoteKey = -4;
+inline constexpr int SentLineKey(int k) { return -10 - k; }
 // One profile as the drawer lists it (Paper P02 « Profils · liste »).
 struct ProfileItem { std::wstring id, name; const char* glyph = nullptr; D2D1_COLOR_F ink{1, 1, 1, 1}; bool current = false; };
 // Per-frame inputs of the pure layout.
@@ -241,6 +273,10 @@ struct LayoutInput {
     std::array<std::vector<std::wstring>, AnnotationSettings::ChatAppCount> chatLines, chatNotes;
     std::vector<std::wstring> paidLines, externalLines;
     std::size_t annotationCount = SIZE_MAX;                     // SIZE_MAX: not counted yet
+    // Réglages › Annotations · B: « S'ouvre en » (0 Commentaire, 1 Panneau; -1: no row), « Revoir le tutoriel », « Pour un
+    // nouveau site » (its three values), the B value rows' wrapped titles and values (by hit).
+    int layout = -1; bool tutorial = false, newSite = false;
+    std::map<int, std::wstring> bValues; std::map<int, std::vector<std::wstring>> bTitles;
     bool vaultManager = false; std::size_t vaultCount = 0;   // E8: the vault is active (entry shown) and its account count
     bool importData = false;                                   // « Importer depuis un navigateur… » (not in a private window)
     int site = -1;                                             // Site view: index into sites
@@ -378,13 +414,53 @@ inline std::vector<Slot> ContentSlots(View view, const LayoutInput& in, float sc
         y -= rowGap;
     } else if (view == View::Annotations) {
         namespace AS = AnnotationSettings;
-        // « Ton agent »: the agents left this view — the chat's are in « Agents », the external apps (MCP) are its advanced
-        // « Connecter un agent externe »; « Proposer de connecter un agent » went with the window's opening by itself.
+        // Paper « Réglages › Annotations · B (maquette prête) » (27IH-0, Val's choice): « Mode Annotation », « Pour un nouveau
+        // site », « Historique », « Zone sensible », 28 apart, the first 28 under the header. « Ton agent »: the agents
+        // themselves are in « Agents » (the external apps: its advanced « Connecter un agent externe »).
+        y += bTop - viewTop;
+        auto section = [&] { y += bSection - rowGap; };
+        auto value = [&](int hit, const wchar_t* text) {
+            const auto t = in.bTitles.find(hit); const auto v = in.bValues.find(hit);
+            std::vector<std::wstring> lines = t == in.bTitles.end() || t->second.empty() ? std::vector<std::wstring>{text} : t->second;
+            auto* s = add(Kind::Value, hit, BRow(lines.size()), text, v == in.bValues.end() ? L"" : v->second); s->lines = std::move(lines); s->tall = true; return s;
+        };
+        auto note = [&](int key, const wchar_t* text, float padTop, float alpha) {
+            auto lines = described(key); if (lines.empty()) lines.push_back(text);
+            auto* s = add(Kind::Note, None, padTop + lines.size() * bLine, text); s->lines = std::move(lines); s->tall = true; s->padTop = padTop; s->alpha = alpha; return s;
+        };
         labelAt(TR(settings_group_annotation_mode));
-        // Lot R: « Effacer toutes les annotations… » is kept (privacy: the chat still stores each element sent), as the
-        // last row of this group, like « Effacer les données… » under its switch in « Confidentialité ».
+        if (in.layout >= 0) { auto* s = add(Kind::Cards, OpensBase, OpensRow(), TR(annotations_opens_in)); s->index = in.layout; }
+        if (in.tutorial) { auto* s = add(Kind::Nav, TutorialHit, BRow(), TR(annotations_tutorial)); s->tall = true; }
+        section();
+        if (in.newSite) {
+            labelAt(TR(settings_group_new_site));
+            value(NewSiteAgent, TR(annotations_new_site_agent));
+            value(NewSiteModel, TR(annotations_new_site_model));
+            value(NewSitePermissions, TR(annotations_new_site_permissions));
+            note(NewSiteNoteKey, TR(annotations_new_site_note), 0, .5f);
+            section();
+        }
+        labelAt(TR(settings_group_annotation_history));
+        value(RetentionHit, TR(annotations_keep_done));
+        { auto lines = described(SentHit); auto* s = add(Kind::Nav, SentHit, BTwoLine(lines.size()), TR(annotations_sent_row)); s->lines = std::move(lines); s->tall = true; }
+        section();
+        // « Effacer toutes les annotations… » stays (privacy: the chat still stores each element sent), then the shortcut.
+        labelAt(TR(settings_group_sensitive));
         { auto* s = add(Kind::Danger, AnnotationClear, row, TR(settings_clear_annotations)); s->disabled = in.annotationCount == 0 || in.annotationCount == SIZE_MAX; }
-        { auto lines = described(ShortcutsNoteKey); const size_t n = std::max<size_t>(1, lines.size()); auto* s = add(Kind::Note, None, n * 20.f, AS::ShortcutsNote()); s->lines = std::move(lines); }
+        note(ShortcutsNoteKey, AS::ShortcutsNote(), 4, .5f);
+        y -= rowGap;
+    } else if (view == View::Sent) {
+        // « Ce qui est envoyé » (read-only, the Designer's minimal page; not drawn: B's own values): what an annotation
+        // hands the agent, one 14/18 line each (#B9B9B9), 6 apart; 28 lower, the note (#8B8B8B).
+        y += bTop - viewTop;
+        int k = 0;
+        for (const auto id : AnnotationSettings::SentLines) {
+            auto lines = described(SentLineKey(k++)); if (lines.empty()) lines.push_back(I18n::T(id));
+            auto* s = add(Kind::Note, None, lines.size() * bLine, I18n::T(id)); s->lines = std::move(lines); s->tall = true; s->alpha = .7f;
+        }
+        y += bSection - rowGap;
+        {   auto lines = described(SentNoteKey); if (lines.empty()) lines.push_back(TR(annotations_sent_never_html));
+            auto* s = add(Kind::Note, None, lines.size() * bLine, TR(annotations_sent_never_html)); s->lines = std::move(lines); s->tall = true; }
         y -= rowGap;
     } else if (view == View::Agents) {
         // Paper « Réglages › Agents »: « Agents du chat » (Claude Code, Codex, each with its one status and its action),
@@ -509,7 +585,14 @@ inline const Searchable SearchIndex[] = {
     {MuteBackground, {I::settings_mute_background}, {I::settings_path_display_sound}, View::Display, {I::search_kw_mute_background}},
     // « Annotations » (found only when the annotation mode is compiled in).
     {CatAnnotations, {I::settings_annotations}, {I::settings_title}, View::Main, {I::search_kw_annotations}},
-    {AnnotationClear, {I::settings_clear_annotations}, {I::settings_path_annotations_mode}, View::Annotations, {I::search_kw_clear_annotations}},
+    {OpensBase, {I::annotations_opens_in}, {I::settings_path_annotations_mode}, View::Annotations, {I::search_kw_annotation_layout}},
+    {TutorialHit, {I::annotations_tutorial}, {I::settings_path_annotations_mode}, View::Annotations, {I::search_kw_annotation_tutorial}},
+    {NewSiteAgent, {I::annotations_new_site_agent}, {I::settings_path_annotations_new_site}, View::Annotations, {I::search_kw_annotation_new_site}},
+    {NewSiteModel, {I::annotations_new_site_model}, {I::settings_path_annotations_new_site}, View::Annotations, {I::search_kw_annotation_new_site}},
+    {NewSitePermissions, {I::annotations_new_site_permissions}, {I::settings_path_annotations_new_site}, View::Annotations, {I::search_kw_annotation_new_site}},
+    {RetentionHit, {I::annotations_keep_done}, {I::settings_path_annotations_history}, View::Annotations, {I::search_kw_annotation_retention}},
+    {SentHit, {I::annotations_sent_row}, {I::settings_path_annotations_history}, View::Annotations, {I::search_kw_annotation_sent}},
+    {AnnotationClear, {I::settings_clear_annotations}, {I::settings_path_annotations_sensitive}, View::Annotations, {I::search_kw_clear_annotations}},
     // « Agents » (found only when the chat is compiled in).
     {CatAgents, {I::agents_settings_title}, {I::settings_title}, View::Main, {I::agents_search_kw_chat}},
     {AgentHit(AnnotationSettings::ChatApp::ClaudeCode), {I::agents_brand_claude_code}, {I::agents_settings_title}, View::Agents, {I::agents_search_kw_chat}},
@@ -517,6 +600,8 @@ inline const Searchable SearchIndex[] = {
     {ExternalAgents, {I::agents_settings_external}, {I::agents_settings_title}, View::Agents, {I::agents_search_kw_external}},
 };
 inline bool IsAnnotationEntry(const Searchable& e) { return e.view == View::Annotations || e.hit == CatAnnotations; }
+// Rows of « Annotations » that are the chat's own values (no chat compiled in: no row, nothing found).
+inline bool IsChatAnnotationEntry(const Searchable& e) { return e.hit == OpensBase || e.hit == NewSiteAgent || e.hit == NewSiteModel || e.hit == NewSitePermissions; }
 inline bool IsAgentsEntry(const Searchable& e) { return e.view == View::Agents || e.hit == CatAgents; }
 // Case- and accent-insensitive form for matching ("Économiseur" ~ "economiseur").
 inline std::wstring Folded(const std::wstring& text) {
@@ -539,7 +624,7 @@ inline std::vector<SearchResult> SearchSettings(const std::wstring& query, bool 
     if (q.empty()) return {};
     for (const auto& e : SearchIndex) {
         if (!annotations && IsAnnotationEntry(e)) continue;
-        if (!chat && IsAgentsEntry(e)) continue;
+        if (!chat && (IsAgentsEntry(e) || IsChatAnnotationEntry(e))) continue;
         if (!importData && e.hit == ImportData) continue;   // a private window has no import row
         const size_t at = Folded(I18n::T(e.title.id)).find(q);
         if (at != std::wstring::npos) titled.push_back({&e, at, q.size()});
@@ -612,6 +697,15 @@ public:
         // install's consent (AgentStatus::UserClicked), Se connecter opens the CLI's own sign-in.
         std::function<void(AnnotationSettings::ChatApp, AnnotationSettings::ChatAction)> chatAgentAction;
         std::function<void()> openExternalAgents;                                                   // « Connecter un agent externe »: the MCP window
+        // ---- « Annotations » · B (Paper 27IH-0): the chat's OWN remembered values (src/annotation-entry.h; one source of
+        // truth with the band and the chat). No row without its hook. The host calls AnnotationSettingsChanged() after every
+        // change, wherever it came from (the band's switch, Ctrl+Maj+D, this drawer, the chat's lists read).
+        std::function<bool()> chatLayoutComment;                                                    // « S'ouvre en »: Commentaire (true) or Panneau
+        std::function<void(bool comment)> setChatLayout;                                            // the band's own switch
+        std::function<void(bool keyboard)> openTutorial;                                            // « Revoir le tutoriel »: the tutorial's own entry
+        std::function<AnnotationSettings::NewSite()> newSite;                                       // « Pour un nouveau site »: the starting values
+        std::function<void(const AnnotationSettings::NewSite&)> setNewSite;
+        std::function<AnnotationSettings::Lists(AnnotationSettings::ChatApp)> newSiteLists;         // the chat's model / effort lists for an agent
         // « Langue » (both optional; no row without saveLanguage). savedLanguage: the preference as stored now;
         // saveLanguage: write it (true only once it is on disk). The process keeps its language until restarted.
         std::function<I18n::Locale()> savedLanguage;
@@ -639,6 +733,11 @@ private:
     // « Annotations »: what the host last said, read when the section (or the root) is shown.
     unsigned countTicket_ = 0;
     std::size_t annotationCount_ = SIZE_MAX;
+    // « Annotations » · B: the chat's layout (-1: no row), the new-site choices and the lists of their agent, the B value rows'
+    // values and wrapped titles; `opens_` carries the cards' border from one to the other (0 Commentaire … 1 Panneau).
+    int layout_ = -1; AnnotationSettings::NewSite newSite_; AnnotationSettings::Lists lists_;
+    std::map<int, std::wstring> bValues_; std::map<int, std::vector<std::wstring>> bTitles_;
+    Lane opens_;
     // « Agents »: the chat agents' status as last read, its wrapped lines, the two notes.
     AnnotationSettings::ChatAgents chatAgents_;
     std::array<std::vector<std::wstring>, AnnotationSettings::ChatAppCount> chatLines_, chatNotes_;
@@ -721,6 +820,7 @@ private:
     bool SwitchValue(int hit) const { auto* f = SwitchField(hit); return f && *f; }
     bool AnnotationsOn() const { return hooks_.annotations && hooks_.annotations(); }
     bool ChatOn() const { return static_cast<bool>(hooks_.chatAgents); }
+    bool NewSiteOn() const { return hooks_.newSite && hooks_.setNewSite && hooks_.newSiteLists; }
     long long NowSeconds() const { return hooks_.now ? hooks_.now() : static_cast<long long>(std::time(nullptr)); }
     bool Reduced() const { return motion_.ReducedMotion(); }
     float Dpi() const { return static_cast<float>(GetDpiForWindow(hwnd_ ? hwnd_ : owner_)); }
@@ -754,6 +854,7 @@ private:
         in.annotations = AnnotationsOn();
         in.chat = ChatOn(); in.chatAgents = &chatAgents_; in.chatLines = chatLines_; in.chatNotes = chatNotes_; in.paidLines = paidLines_; in.externalLines = externalLines_;
         in.annotationCount = annotationCount_;
+        in.layout = layout_; in.tutorial = static_cast<bool>(hooks_.openTutorial); in.newSite = NewSiteOn(); in.bValues = bValues_; in.bTitles = bTitles_;
         in.importData = static_cast<bool>(hooks_.importData);
         if (hooks_.vaultInfo) { const auto v = hooks_.vaultInfo(); in.vaultManager = v.first; in.vaultCount = v.second; } return in;
     }
@@ -794,15 +895,16 @@ private:
     // Balanced wrap (CSS text-wrap: balance): the greedy line count, at the
     // narrowest width that keeps it, so lines come out even instead of a short last one.
     // `size`: the text's DIP size (14: descriptions, tracked -1 %; 12 / 13: the « Agents » status lines and note, untracked).
-    std::vector<std::wstring> Wrap(const std::wstring& text, float width, float size = 14, bool medium = false) {
+    std::vector<std::wstring> Wrap(const std::wstring& text, float width, float size = 14, bool medium = false) const {
         auto lines = Greedy(text, width, size, medium);
         if (lines.size() < 2) return lines;
         float lo = width / lines.size(), hi = width;
         for (int k = 0; k < 10 && hi - lo > .5f; ++k) { const float mid = (lo + hi) / 2; if (Greedy(text, mid, size, medium).size() == lines.size()) hi = mid; else lo = mid; }
         return Greedy(text, hi, size, medium);
     }
-    std::vector<std::wstring> Greedy(const std::wstring& text, float width, float size = 14, bool medium = false) {
-        std::vector<std::wstring> lines; std::wstring line, word; const float tracking = size >= 14 ? -.01f * size : 0.f;
+    // `tracked` false: Réglages › Annotations · B's 14/18 lines, drawn without tracking (Paper 27IH-0).
+    std::vector<std::wstring> Greedy(const std::wstring& text, float width, float size = 14, bool medium = false, bool tracked = true) const {
+        std::vector<std::wstring> lines; std::wstring line, word; const float tracking = tracked && size >= 14 ? -.01f * size : 0.f;
         for (size_t i = 0; i <= text.size(); ++i) {
             if (i < text.size() && text[i] != L' ') { word += text[i]; continue; }
             if (word.empty()) continue;
@@ -822,7 +924,13 @@ private:
         sitesNoteLines_ = Wrap(SitesNote(), Layout::rowRight - Layout::textLeft - 4);
         profileNoteLines_ = Wrap(TR(settings_profile_delete_note), Layout::rowRight - Layout::textLeft - 4);
         lastProfileNoteLines_ = Wrap(TR(settings_last_profile_note), Layout::rowRight - Layout::textLeft - 4);
-        lines_[ShortcutsNoteKey] = Wrap(AnnotationSettings::ShortcutsNote(), Layout::rowRight - Layout::textLeft);
+        // Réglages › Annotations · B: its notes and descriptions break like Paper's text (greedy, untracked 14/18).
+        lines_[ShortcutsNoteKey] = Greedy(AnnotationSettings::ShortcutsNote(), Layout::bWidth, 14, false, false);
+        lines_[NewSiteNoteKey] = Greedy(TR(annotations_new_site_note), Layout::bWidth, 14, false, false);
+        lines_[SentHit] = Greedy(TR(annotations_sent_row_note), Layout::bDescription, 14, false, false);
+        { int k = 0; for (const auto id : AnnotationSettings::SentLines) lines_[SentLineKey(k++)] = Greedy(I18n::T(id), Layout::bWidth, 14, false, false); }
+        lines_[SentNoteKey] = Greedy(TR(annotations_sent_never_html), Layout::bWidth, 14, false, false);
+        MeasureB();
         paidLines_ = Greedy(TR(agents_settings_paid_note), Layout::agentNoteWidth, 13);   // the board breaks it greedily (« … payant / (Pro, … »)
         externalLines_ = Wrap(TR(agents_settings_external_note), Layout::Chevron(0).left - 8 - Layout::textLeft);
         lines_[TabsLayoutBase] = Wrap(TR(settings_tabs_position_note), Layout::slotRight - Layout::textLeft);
@@ -842,14 +950,15 @@ private:
         }
     }
     // A vector glyph (Paper path, its own viewBox) fitted in `box` at `size` DIP.
-    void PaintGlyph(const AnnotationSettings::Glyph& g, Design::Box box, float size, D2D1_COLOR_F color) {
+    void PaintGlyph(const AnnotationSettings::Glyph& g, Design::Box box, float size, D2D1_COLOR_F color, float rotation = 0) {
         auto* t = pc_->RenderTarget(); auto* brush = pc_->SolidBrush(); if (!t || !brush) return;
         auto& geometry = glyphs_[g.d];
         if (!geometry) { ID2D1Factory* f = nullptr; t->GetFactory(&f); geometry = DialogKit::SvgGeometry(f, g.d); if (f) f->Release(); }
         if (!geometry) return;
         const float k = size / std::max(g.w, g.h), x = (box.left + box.right) / 2 - (g.x + g.w / 2) * k, y = (box.top + box.bottom) / 2 - (g.y + g.h / 2) * k;
         D2D1_MATRIX_3X2_F base; t->GetTransform(&base);
-        t->SetTransform(D2D1::Matrix3x2F::Scale(k, k) * D2D1::Matrix3x2F::Translation(x, y) * base);
+        const auto turn = rotation != 0 ? D2D1::Matrix3x2F::Rotation(rotation, {(box.left + box.right) / 2, (box.top + box.bottom) / 2}) : D2D1::Matrix3x2F::Identity();
+        t->SetTransform(D2D1::Matrix3x2F::Scale(k, k) * D2D1::Matrix3x2F::Translation(x, y) * turn * base);
         brush->SetColor(color); t->FillGeometry(geometry, brush); t->SetTransform(base);
     }
 
@@ -1050,6 +1159,103 @@ private:
         if (s.error) pc_->ink = D2D1::ColorF(Design::Danger::r, Design::Danger::g, Design::Danger::b, 1);
         for (size_t k = 0; k < s.lines.size(); ++k) Label14(s.lines[k], noteLeft, s.top + 6 + 22 + k * Layout::descriptionLine, Layout::rowRight - 8, s.error ? 1.f : .5f);
         pc_->ink = D2D1::ColorF(1, 1, 1, 1);
+    }
+    // ---- Réglages › Annotations · B (Paper 27IH-0) -------------------------------------------------------------
+    // The values of its value rows, and their 16/20 titles wrapped in what the value leaves (Paper 27LL-0: « Garder les
+    // annotations terminées » on two lines before « 30 jours »).
+    float BValueWidth(const std::wstring& v) const { return std::min(std::ceil(pc_->TextWidth(v, 14, false, false, 0)), Layout::bWidth - Layout::bGap - Layout::bChevronGap - Layout::bChevron - 96); }
+    void MeasureB() {
+        namespace AS = AnnotationSettings;
+        if (!pc_->RenderTarget()) pc_->Resize();
+        bValues_.clear(); bTitles_.clear();
+        if (NewSiteOn()) {
+            bValues_[NewSiteAgent] = AS::ChatAppName(AS::AgentShown(newSite_));
+            bValues_[NewSiteModel] = AS::ModelValue(lists_, newSite_);
+            bValues_[NewSitePermissions] = AS::ModeName(newSite_.mode);
+        }
+        if (state_) bValues_[RetentionHit] = AS::RetentionLabel(state_->annotationRetentionDays);
+        const std::pair<int, const wchar_t*> titles[] = {{NewSiteAgent, TR(annotations_new_site_agent)}, {NewSiteModel, TR(annotations_new_site_model)},
+                                                         {NewSitePermissions, TR(annotations_new_site_permissions)}, {RetentionHit, TR(annotations_keep_done)}};
+        for (const auto& [hit, title] : titles) {
+            const auto v = bValues_.find(hit); if (v == bValues_.end()) continue;
+            bTitles_[hit] = Greedy(title, Layout::bWidth - Layout::bGap - BValueWidth(v->second) - Layout::bChevronGap - Layout::bChevron, 16);
+        }
+    }
+    // A value row: its title (one or two lines) at 70 %, the value 14/18 at 50 % then the 12 DIP caret-down, centred on the row.
+    void ValueRowB(const Slot& s, Motion::Time now) {
+        RowFocus(Layout::Row(s.top, s.height), s.hit);
+        const auto v = Interaction(s.hit, now); const float cy = s.top + s.height / 2;
+        const Design::Box caret{Layout::slotRight - Layout::bChevron, cy - Layout::bChevron / 2, Layout::slotRight, cy + Layout::bChevron / 2};
+        const float valueRight = caret.left - Layout::bChevronGap, valueLeft = valueRight - BValueWidth(s.value);
+        for (size_t k = 0; k < s.lines.size(); ++k) Label16(s.lines[k], Layout::textLeft, s.top + Layout::bPad + k * Layout::bTitle, valueLeft - Layout::bGap + 1, .7f + .3f * v.hover);
+        pc_->Text(s.value, {valueLeft - 1, cy - Layout::bLine / 2, valueRight + 1, cy + Layout::bLine / 2}, 14, .5f + .2f * v.hover, false, false, 0);
+        pc_->PathGlyph(DialogKit::Glyph::caretDown, R(caret), Layout::bChevron, D2D1::ColorF(1, 1, 1, .5f + .3f * v.hover));
+    }
+    // A row that opens something: its title, its description 14/18 at 50 %, the 14 DIP caret-right centred on the row.
+    void NavRowB(const Slot& s, Motion::Time now) {
+        RowFocus(Layout::Row(s.top, s.height), s.hit);
+        const auto v = Interaction(s.hit, now); const float cy = s.top + s.height / 2;
+        const Design::Box caret{Layout::slotRight - Layout::bCaret, cy - Layout::bCaret / 2, Layout::slotRight, cy + Layout::bCaret / 2};
+        const float right = caret.left - Layout::bGap + 1;
+        Label16(s.text, Layout::textLeft, s.top + Layout::bPad, right, .7f + .3f * v.hover);
+        for (size_t k = 0; k < s.lines.size(); ++k) { const float y = s.top + Layout::bPad + Layout::bTitle + 2 + k * Layout::bLine; pc_->Text(s.lines[k], {Layout::textLeft, y, right, y + Layout::bLine}, 14, .5f, false, false, 0); }
+        pc_->PathGlyph(DialogKit::Glyph::caretRight, R(caret), Layout::bCaret, D2D1::ColorF(1, 1, 1, .5f + .3f * v.hover));
+    }
+    // « S'ouvre en » (Paper 27MC-0, Val's v2): the title, then two cards side by side — an exclusive choice, like a switch.
+    // The border crosses from card to card in 120 ms (Réduire les animations: at once); every colour that marks the choice
+    // is the window's profile colour, read at each paint (it follows a profile change live).
+    void OpensCards(const Slot& s, Motion::Time now) {
+        namespace AS = AnnotationSettings;
+        Label16(s.text, Layout::textLeft, s.top + Layout::bPad, Layout::slotRight, .7f);
+        const float panel = Motion::Clamp(opens_.Value(now));
+        for (int k = 0; k < 2; ++k) {
+            const int hit = OpensBase + k; const float on = k == 1 ? panel : 1 - panel;
+            const auto preview = Layout::OpensPreview(s.top, k), card = Layout::OpensCard(s.top, k);
+            OpensPreview(preview, k, on, Interaction(hit, now).hover);
+            // Caption: the band's icon 14, 6, the name 13/16 medium; chosen #E8E8E8 (white 90 %), else #8B8B8B (white 50 %).
+            const float cy = preview.bottom + Layout::opensCaptionGap + Layout::opensCaption / 2, a = .5f + .4f * on;
+            PaintGlyph(k == 0 ? AS::CommentGlyph : AS::PanelGlyph, {preview.left, cy - Layout::opensIcon / 2, preview.left + Layout::opensIcon, cy + Layout::opensIcon / 2}, Layout::opensIcon, D2D1::ColorF(1, 1, 1, a), k == 1 ? 180.f : 0.f);
+            const float x = preview.left + Layout::opensIcon + Layout::opensIconGap;
+            pc_->Text(k == 0 ? TR(annotations_opens_comment) : TR(annotations_opens_panel), {x, cy - Layout::opensCaption / 2, preview.right, cy + Layout::opensCaption / 2}, Layout::opensFont, a, false, true, 0);
+            // Keyboard focus (the focus rule: 1 DIP white 50 %), 4 DIP around the whole card so the chosen border stays seen.
+            if (focus_ == hit) pc_->FocusRing({card.left - Layout::opensFocus, card.top - Layout::opensFocus, card.right + Layout::opensFocus, card.bottom + Layout::opensFocus}, Layout::opensRadius + Layout::opensFocus);
+        }
+    }
+    // One preview (Paper 27MG-0 / 27MT-0): #1F1F1F, radius 8, 1 px #2B2B2B (#3A3A3A under the pointer) — chosen: 1.5 px in
+    // the profile ink (Travail #6FD087). Inside (from the border, as Paper's border-box), the mini view of the layout: a light
+    // page (#E9E9E9) whose element is outlined 1.5 px in the profile colour (Travail #1A8641), then a small dark bubble next to
+    // it (Commentaire) or the dark chat at the right with two lines and a field (Panneau). Sizes and places: Paper's.
+    void OpensPreview(Design::Box box, int k, float on, float hover) {
+        auto* t = pc_->RenderTarget(); auto* brush = pc_->SolidBrush(); if (!t || !brush) return;
+        const float r = Layout::opensRadius;
+        brush->SetColor(Rgb(0x1F1F1F)); t->FillRoundedRectangle(D2D1::RoundedRect(R(box), r, r), brush);
+        const float bw = 1 + .5f * on, ox = box.left + bw, oy = box.top + bw, w = box.right - box.left - 2 * bw, h = box.bottom - box.top - 2 * bw;
+        auto rect = [&](float x, float y, float rw, float rh, float radius, D2D1_COLOR_F c) {
+            radius = std::min({radius, rw / 2, rh / 2}); brush->SetColor(c);
+            t->FillRoundedRectangle(D2D1::RoundedRect({ox + x, oy + y, ox + x + rw, oy + y + rh}, radius, radius), brush);
+        };
+        const auto fill = Design::Accent::Get(); const D2D1_COLOR_F accent{fill.r, fill.g, fill.b, 1};
+        auto element = [&](float x, float y, float ew, float eh) { rect(x - 1.5f, y - 1.5f, ew + 3, eh + 3, 3 + 1.5f, accent); rect(x, y, ew, eh, 3, Rgb(0x2A2A2A)); };   // box-shadow 0 0 0 1.5px
+        if (k == 0) {   // Commentaire (27MH-0 … 27MN-0)
+            rect(8, 8, w - 16, h - 16, 4, Rgb(0xE9E9E9));
+            rect(16, 18, 46, 5, 3, Rgb(0xC9C9C9)); rect(16, 28, 34, 5, 3, Rgb(0xC9C9C9));
+            element(16, 44, 40, 12);
+            rect(62, 40, 58, 26, 6, Rgb(0x1A1A1A));
+            rect(62 + 6, 40 + 6, 30, 3, 2, Rgb(0x6B6B6B)); rect(62 + 58 - 5 - 8, 40 + 26 - 5 - 8, 8, 8, 2, accent);
+        } else {        // Panneau (27MU-0 … 27N2-0)
+            rect(8, 8, 72, h - 16, 4, Rgb(0xE9E9E9));
+            rect(15, 18, 44, 5, 3, Rgb(0xC9C9C9)); rect(15, 28, 32, 5, 3, Rgb(0xC9C9C9));
+            element(15, 44, 38, 12);
+            const float cx = 84, cw = w - 8 - cx, ch = h - 16;
+            rect(cx, 8, cw, ch, 4, Rgb(0x141414));
+            rect(cx + cw - 5 - 26, 8 + 6, 26, 8, 3, Rgb(0x2E2E2E));
+            rect(cx + 5, 8 + 20, 30, 3, 2, Rgb(0x5A5A5A)); rect(cx + 5, 8 + 26, 22, 3, 2, Rgb(0x5A5A5A));
+            rect(cx + 4, 8 + ch - 4 - 12, cw - 8, 12, 3, Rgb(0x262626));
+        }
+        // The border (inside the box, as CSS draws it): the rest one fades out while the chosen one fades in.
+        auto ring = [&](float width, D2D1_COLOR_F c) { const float i = width / 2; brush->SetColor(c); t->DrawRoundedRectangle(D2D1::RoundedRect({box.left + i, box.top + i, box.right - i, box.bottom - i}, r - i, r - i), brush, width); };
+        if (on < .999f) { const auto a = Rgb(0x2B2B2B), b = Rgb(0x3A3A3A); const float hv = Motion::Clamp(hover); ring(1, D2D1::ColorF(a.r + (b.r - a.r) * hv, a.g + (b.g - a.g) * hv, a.b + (b.b - a.b) * hv, 1 - on)); }
+        if (on > .001f) { const auto ink = Design::Accent::Ink(); ring(1.5f, D2D1::ColorF(ink.r, ink.g, ink.b, on)); }
     }
     // Address field: the value (or its placeholder) in a quiet well, a hint under it.
     // While editing, a native EDIT sits on the text and this paints the frame around it.
@@ -1424,7 +1630,7 @@ private:
         const auto slots = Slots(view, now);
         // Three passes: row fills, then the selection plate over them, then row contents.
         auto pass = [&](bool surfaces) { for (const auto& s : slots) {
-            if (s.top + s.height < viewTop || s.top > viewBottom || s.opacity <= .002f || (surfaces && (s.kind == Kind::Label || s.kind == Kind::Note || s.kind == Kind::Field || s.kind == Kind::Search || s.kind == Kind::Danger || s.kind == Kind::ProfileRow || s.kind == Kind::Editor || s.kind == Kind::Agent))) continue;
+            if (s.top + s.height < viewTop || s.top > viewBottom || s.opacity <= .002f || (surfaces && (s.kind == Kind::Label || s.kind == Kind::Note || s.kind == Kind::Field || s.kind == Kind::Search || s.kind == Kind::Danger || s.kind == Kind::ProfileRow || s.kind == Kind::Editor || s.kind == Kind::Agent || s.kind == Kind::Cards))) continue;
             if (s.kind == Kind::Search) searchTop = s.top;
             const float opacity = s.opacity * (dim && s.kind != Kind::Search ? Layout::searchDim : 1.f); // results own the root while a query stands
             const bool clipped = s.clipTop > -1e5f, fading = opacity < .998f;
@@ -1435,6 +1641,7 @@ private:
             case Kind::Label: pc_->Text(s.text, {Layout::textLeft, s.top, Layout::rowRight, s.top + 20}, 14, .5f, false, true, -.14f); break;
             case Kind::Note:
                 if (s.fine) { for (size_t k = 0; k < s.lines.size(); ++k) { const float y = s.top + Layout::agentNoteTop + k * Layout::agentNoteLine; pc_->Text(s.lines[k], {Layout::textLeft, y, Layout::agentRight, y + Layout::agentNoteLine}, 13, AnnotationSettings::ChatInk::noteAlpha); } break; }
+                if (s.tall) { for (size_t k = 0; k < s.lines.size(); ++k) { const float y = s.top + s.padTop + k * Layout::bLine; pc_->Text(s.lines[k], {Layout::textLeft, y, Layout::slotRight + 1, y + Layout::bLine}, 14, s.alpha, false, false, 0); } break; }   // Réglages › Annotations · B: 14/18, untracked
                 { const auto lines = s.lines.empty() ? Wrap(s.text, Layout::rowRight - Layout::textLeft) : s.lines; for (size_t k = 0; k < lines.size(); ++k) Label14(lines[k], Layout::textLeft, s.top + k * 20, Layout::rowRight, .5f, 20); break; }
             case Kind::Engine: EngineRow(s, now); break;
             case Kind::Search: SearchRow(s, now); break;
@@ -1442,8 +1649,9 @@ private:
             case Kind::Switch: SwitchRow(s, now); break;
             case Kind::Segmented: SegmentedRow(s, now); break;
             case Kind::Folder: FolderRow(s, now); break;
-            case Kind::Value: ValueRow(s, now); break;
-            case Kind::Nav: NavRow(s, now); break;
+            case Kind::Value: if (s.tall) ValueRowB(s, now); else ValueRow(s, now); break;
+            case Kind::Nav: if (s.tall) NavRowB(s, now); else NavRow(s, now); break;
+            case Kind::Cards: OpensCards(s, now); break;
             case Kind::SiteRow: SiteRow(s, now); break;
             case Kind::Field: FieldRow(s, now); break;
             case Kind::ProfileRow: ProfileRow(s, now); break;
@@ -1539,6 +1747,7 @@ private:
             if (!s.hit || s.opacity < .5f || s.disabled) continue;
             if (s.kind == Kind::Agent) { if (in(AgentAction(s))) return s.hit; continue; }   // only the button answers
             if (s.kind == Kind::Segmented) { for (int k = 0; k < BrowserSettings::TabsPositionCount; ++k) { const auto b = SegmentBox(s, k); if (x >= b.left && x < b.right && y >= b.top && y < b.bottom && y >= s.clipTop && y < s.clipBottom) return TabsLayoutBase + k; } continue; }
+            if (s.kind == Kind::Cards) { for (int k = 0; k < 2; ++k) if (in(Layout::OpensCard(s.top, k))) return OpensBase + k; continue; }   // a whole card (preview and caption)
             if (in(Layout::Row(s.top, s.height)) && y >= s.clipTop && y < s.clipBottom) return s.hit;
         }
         return None;
@@ -1550,6 +1759,7 @@ private:
         if (view == View::Main && Searching()) { order.push_back(SearchField); for (size_t i = 0; i < results_.size(); ++i) order.push_back(ResultBase + static_cast<int>(i)); return order; }
         for (const auto& s : Slots(view, Motion::Now())) {
             if (s.kind == Kind::Segmented) { for (int k = 0; k < BrowserSettings::TabsPositionCount; ++k) order.push_back(TabsLayoutBase + k); continue; }   // #127: each segment
+            if (s.kind == Kind::Cards) { if (s.index >= 0) order.push_back(OpensBase + s.index); continue; }   // a radio group: Tab reaches the chosen card, ← → the other
             if (s.hit && s.opacity > .5f && (!s.disabled || s.kind == Kind::Agent)) order.push_back(s.hit);   // a busy agent button keeps the focus
             if (s.kind == Kind::Agent && s.manual && s.opacity > .5f) order.push_back(ManualHit(AnnotationSettings::ChatAppAt(s.index)));   // then its link
         }
@@ -1639,7 +1849,7 @@ private:
         if (editing_) EndEdit();
         if (e.view != View::Main) Push(e.view, now);
         else ClearSearch();
-        keyboard_ = true; focus_ = e.hit; Reveal(e.hit);
+        keyboard_ = true; focus_ = e.hit == OpensBase ? OpensBase + std::max(0, layout_) : e.hit; Reveal(e.hit);
         Repoint(); RefreshTips(); Invalidate(); Schedule(now);
     }
     void LoadSites() {
@@ -1698,6 +1908,70 @@ private:
     void ChatManualInstall(AnnotationSettings::ChatApp app) {
         if (!AnnotationSettings::ChatManualLink(chatAgents_[app]) || !hooks_.chatAgentAction) return;
         hooks_.chatAgentAction(app, AnnotationSettings::ChatAction::ManualInstall);
+    }
+    // ---- « Annotations » · B ----------------------------------------------------------------------------
+    // Reads the chat's layout and new-site choices again (and the lists of their agent); the cards' border crosses over
+    // (120 ms) when `animate` and shown.
+    void ReadChatSettings(bool animate) {
+        layout_ = hooks_.chatLayoutComment ? (hooks_.chatLayoutComment() ? 0 : 1) : -1;
+        if (NewSiteOn()) { newSite_ = hooks_.newSite(); lists_ = hooks_.newSiteLists(AnnotationSettings::AgentShown(newSite_)); }
+        const float target = layout_ == 1 ? 1.f : 0.f;
+        if (animate && visible_ && !Reduced()) opens_.Set(target, Motion::Now(), Motion::Milliseconds(0), Timing::opens); else opens_.Snap(target);
+        MeasureB();
+    }
+    // « S'ouvre en »: a card chosen (click, Entrée / Espace, ← →, UIA). The chat does the switching (the band's own path) and
+    // answers through AnnotationSettingsChanged(); read again here as well, for a host that does not answer.
+    void ChooseLayout(int k) {
+        if (layout_ < 0 || k == layout_ || !hooks_.setChatLayout) return;
+        hooks_.setChatLayout(k == 0);
+        ReadChatSettings(true);
+        if (uia_.Listening()) uia_.ChildrenChanged(DrawerKey);
+    }
+    // « Pour un nouveau site »: the row's list of choices (the Réglages choice menu, « menu décrit »).
+    //   Agent: Claude Code / Codex, each with its state as « Réglages › Agents » says it; another agent drops the model.
+    //   Modèle: the agent's models as the chat's picker lists them (never its « Default » alias), a separator, its efforts.
+    //   Autorisations: the chat's four mode lines with their words (Paper 14RK-0).
+    void ChooseNewSite(int hit, bool keyboard) {
+        namespace AS = AnnotationSettings; if (!NewSiteOn()) return;
+        auto next = newSite_; std::vector<ContextMenu::Item> items;
+        if (hit == NewSiteAgent) {
+            const auto shown = AS::AgentShown(newSite_);
+            for (int i = 0; i < AS::ChatAppCount; ++i) {
+                const auto app = AS::ChatAppAt(i); auto item = ContextMenu::Command(i + 1, AS::ChatAppName(app), L"", true, app == shown);
+                if (ChatOn()) item.description = AS::ChatStatusText(chatAgents_[app]); items.push_back(item);
+            }
+            const int chosen = Choose(items, hit, keyboard); if (chosen <= 0) return;
+            const auto app = AS::ChatAppAt(chosen - 1); if (app == shown) return;
+            next.agent = AS::AgentId(app); next.model.clear();   // a model belongs to its agent
+            if (!AS::FindChoice(hooks_.newSiteLists(app).efforts, next.effort)) next.effort.clear();
+        } else if (hit == NewSiteModel) {
+            constexpr int effortBase = 1000; const auto* model = AS::ModelShown(lists_, newSite_.model); const auto* effort = AS::EffortShown(lists_, newSite_.effort);
+            for (size_t i = 0; i < lists_.models.size(); ++i) {
+                const auto& m = lists_.models[i]; auto item = ContextMenu::Command(static_cast<int>(i) + 1, m.name.empty() ? std::wstring(m.id.begin(), m.id.end()) : m.name, L"", true, model && model->id == m.id);
+                item.description = m.description; items.push_back(item);
+            }
+            if (!lists_.efforts.empty()) {
+                if (!items.empty()) items.push_back(ContextMenu::Separator());
+                for (size_t i = 0; i < lists_.efforts.size(); ++i) {
+                    const auto& e = lists_.efforts[i]; auto item = ContextMenu::Command(effortBase + static_cast<int>(i) + 1, AS::EffortName(e.id, e.name), L"", true, effort && effort->id == e.id);
+                    item.help = TR(annotations_effort_help); items.push_back(item);
+                }
+            }
+            const int chosen = Choose(items, hit, keyboard); if (chosen <= 0) return;
+            if (chosen > effortBase) { if (chosen - effortBase - 1 < static_cast<int>(lists_.efforts.size())) next.effort = lists_.efforts[static_cast<size_t>(chosen - effortBase - 1)].id; }
+            else if (chosen - 1 < static_cast<int>(lists_.models.size())) next.model = lists_.models[static_cast<size_t>(chosen - 1)].id;
+        } else {
+            const std::string shown = AS::ModeShown(newSite_.mode);
+            for (int i = 0; i < AS::ModeKindCount; ++i) {
+                auto item = ContextMenu::Command(i + 1, AS::ModeName(AS::ModeKinds[i]), L"", true, shown == AS::ModeKinds[i]);
+                item.description = AS::ModeDescription(AS::ModeKinds[i], AS::AgentShown(newSite_)); items.push_back(item);
+            }
+            const int chosen = Choose(items, hit, keyboard); if (chosen <= 0 || chosen > AS::ModeKindCount) return;
+            next.mode = AS::ModeKinds[chosen - 1];
+        }
+        if (next == newSite_) return;
+        hooks_.setNewSite(next); ReadChatSettings(false);
+        if (uia_.Listening()) uia_.ChildrenChanged(DrawerKey);
     }
     // ---- UI Automation: the whole drawer ----------------------------------------------------------------
     // The drawer (Pane) and its header (Retour / Fermer); Réglages › Profils: the profile list (List +
@@ -1775,7 +2049,18 @@ private:
             case Kind::Engine: n = &add(s.hit, Role::Button, BrowserSettings::Info(static_cast<Engine>(s.index)).name, box); n->selected = s.index == SelectedIndex(); break;
             case Kind::Switch: n = &add(s.hit, Role::Button, s.text, box); n->toggle = SwitchValue(s.hit) ? 2 : 1; n->help = join(s.lines); break;
             case Kind::Segmented: for (int k = 0; k < BrowserSettings::TabsPositionCount; ++k) { const auto b = SegmentBox(s, k); auto* seg = &add(TabsLayoutBase + k, Role::Button, BrowserSettings::Info(static_cast<BrowserSettings::TabsPosition>(k)).label, Layout::Box{b.left, b.top, b.right, b.bottom}); seg->selected = k == s.index; seg->help = s.text; } break;
-            case Kind::Value: n = &add(s.hit, Role::Button, s.text, box); n->status = s.value; n->expand = 1; n->help = join(s.lines); break;
+            case Kind::Value: n = &add(s.hit, Role::Button, s.text, box); n->status = s.value; n->expand = 1; if (!s.tall) n->help = join(s.lines); break;   // B: `lines` is its wrapped title
+            case Kind::Cards: {   // « S'ouvre en »: a radio group — « Commentaire, 1 sur 2, sélectionné »
+                auto& list = add(textKey++, Role::List, s.text, box); list.focusable = false; list.automationId = L"SettingsAnnotationOpensIn"; list.offscreen = offscreen;
+                const long long listKey = list.key;
+                for (int k = 0; k < 2; ++k) {
+                    auto& item = add(OpensBase + k, Role::ListItem, k == 0 ? TR(annotations_opens_comment) : TR(annotations_opens_panel), Layout::OpensCard(s.top, k));
+                    item.parent = listKey; item.selected = k == s.index; item.position = k + 1; item.count = 2; item.offscreen = offscreen;
+                    item.focusable = k == s.index;   // roving: Tab reaches the chosen card, ← → the other one
+                    item.help = k == 0 ? TR(annotations_opens_comment_help) : TR(annotations_opens_panel_help); item.automationId = k == 0 ? L"SettingsOpensComment" : L"SettingsOpensPanel";
+                }
+                break;
+            }
             case Kind::Nav: if (s.hit == CatProfiles) { n = &add(s.hit, Role::Button, TRF(settings_profiles_name, s.value), box); n->automationId = L"SettingsProfiles"; n->help = TR(settings_profiles_help); }
                 else if (!s.hit) { n = &add(textKey++, Role::Text, s.text + (s.lines.empty() ? L"" : L" : " + join(s.lines)), box); n->focusable = false; }
                 else { n = &add(s.hit, Role::Button, s.text, box); n->status = s.value; if (!s.lines.empty()) n->help = join(s.lines);
@@ -1976,6 +2261,19 @@ private:
         else if (IsAgent(hit)) ChatAgentAction(static_cast<AnnotationSettings::ChatApp>(hit - AgentBase));
         else if (IsManual(hit)) ChatManualInstall(static_cast<AnnotationSettings::ChatApp>(hit - ManualBase));
         else if (hit == ExternalAgents) { if (hooks_.openExternalAgents) hooks_.openExternalAgents(); }
+        else if (IsOpens(hit)) { ChooseLayout(hit - OpensBase); if (focus_ && IsOpens(focus_)) focus_ = OpensBase + std::max(0, layout_); }
+        else if (hit == TutorialHit) { if (hooks_.openTutorial) { hooks_.openTutorial(keyboard); return; } }   // the host closes the drawer first
+        else if (hit == SentHit) Push(View::Sent, now);
+        else if (hit == NewSiteAgent || hit == NewSiteModel || hit == NewSitePermissions) ChooseNewSite(hit, keyboard);
+        else if (hit == RetentionHit) {
+            std::vector<ContextMenu::Item> items; int i = 0;
+            for (int d : BrowserSettings::RetentionChoices) { ++i; items.push_back(ContextMenu::Command(i, AnnotationSettings::RetentionLabel(d), L"", true, state_->annotationRetentionDays == d)); }
+            const int chosen = Choose(items, hit, keyboard);
+            if (chosen > 0 && chosen <= i && BrowserSettings::RetentionChoices[chosen - 1] != state_->annotationRetentionDays) {
+                state_->annotationRetentionDays = BrowserSettings::RetentionChoices[chosen - 1]; MeasureB();
+                if (hooks_.changed) hooks_.changed(Change::AnnotationRetention);
+            }
+        }
         else if (hit == AnnotationClear) {
             if (hooks_.clearAnnotations && annotationCount_ != SIZE_MAX && annotationCount_ > 0) { const std::size_t n = annotationCount_; Modal([&] { hooks_.clearAnnotations(n, keyboard); }); }
         }
@@ -2305,6 +2603,8 @@ private:
             }
             if ((w == VK_LEFT || w == VK_RIGHT) && focus_ >= TabsLayoutBase && focus_ < TabsLayoutBase + BrowserSettings::TabsPositionCount) {
                 keyboard_ = true; focus_ = std::clamp(focus_ + (w == VK_RIGHT ? 1 : -1), static_cast<int>(TabsLayoutBase), static_cast<int>(TabsLayoutBase) + BrowserSettings::TabsPositionCount - 1); RaiseFocus(); Interact(hover_, pressed_); return 0; }
+            if ((w == VK_LEFT || w == VK_RIGHT) && IsOpens(focus_)) {   // « S'ouvre en »: a radio group, the arrows choose
+                keyboard_ = true; const int k = w == VK_RIGHT ? 1 : 0; focus_ = OpensBase + k; ChooseLayout(k); focus_ = OpensBase + std::max(0, layout_); RaiseFocus(); Interact(hover_, pressed_); return 0; }
             if ((w == VK_RETURN || w == VK_SPACE) && focus_) { keyboard_ = true; Activate(focus_, true); return 0; }
             // Typing on the root starts a search (as Ctrl+F / F3 would).
             if (depth_ == 0 && ((w == 'F' && GetKeyState(VK_CONTROL) < 0) || w == VK_F3)) { keyboard_ = true; StartEdit(SearchField); return 0; }
@@ -2344,7 +2644,7 @@ public:
     Design::Box AgentActionForTest(const Slot& s) const { return AgentAction(s); }
     TrailingSpan TrailingForTest(const Slot& s) const { return Trailing(s); }
     float TextWidthForTest(const std::wstring& text, float size) const { return pc_->TextWidth(text, size, false, false, size >= 16 ? -.16f : -.14f); }
-    void SettleForTest() { slide_.Snap(slide_.Target()); page_.Snap(page_.Target()); for (auto& l : scrolls_) l.Snap(l.Target()); for (int i = 0; i < SwitchCount; ++i) { switches_[i].Snap(switches_[i].Target()); knobPress_[i].Snap(0); } }
+    void SettleForTest() { opens_.Snap(opens_.Target()); slide_.Snap(slide_.Target()); page_.Snap(page_.Target()); for (auto& l : scrolls_) l.Snap(l.Target()); for (int i = 0; i < SwitchCount; ++i) { switches_[i].Snap(switches_[i].Target()); knobPress_[i].Snap(0); } }
     void ScrollForTest(float y) { scrolls_[depth_].Snap(std::clamp(y, 0.f, MaxScroll(Current(), Motion::Now(), true))); }
     void HoverForTest(int hit) { Interact(hit, 0); }
     void FocusForTest(int hit, bool keyboard) { focus_ = hit; keyboard_ = keyboard; Invalidate(); }
@@ -2429,6 +2729,7 @@ public:
             for (int i = 0; i < SwitchCount; ++i) { switches_[i].Snap(SwitchValue(SwitchHits[i]) ? 1.f : 0.f); knobPress_[i].Snap(0); }
             LoadSites(); // the Autorisations row shows how many sites
             LoadAnnotations(); // the « Annotations » section's count
+            ReadChatSettings(false); // « Annotations » · B: the chat's layout and new-site choices
             LoadChat(target == View::Agents); // the « Agents » row shows the ready agents (detected again when it opens on « Agents »)
             RefreshProfiles(); // the « Profils » row (and its current profile) is there from the first frame
             if (hooks_.savedLanguage) { languageSaved_ = hooks_.savedLanguage(); languageFailed_ = false; }   // « Langue »: the preference as stored now
@@ -2454,6 +2755,21 @@ public:
     void ShowAnnotations() { if (AnnotationsOn()) Show(View::Annotations); else Show(); }
     // The store changed outside the drawer (clear all done, …): ask again.
     void AnnotationsChanged() { if (hwnd_) LoadAnnotations(); }
+    // « Annotations » · B: the chat's layout or new-site choices changed (the band's switch, Ctrl+Maj+D, this drawer, the
+    // chat's lists read): the cards and the rows follow; shown, the border crosses over in 120 ms.
+    void AnnotationSettingsChanged() {
+        if (!hwnd_) return;
+        ReadChatSettings(true);
+        if (!visible_) return;
+        if (IsOpens(focus_)) focus_ = OpensBase + std::max(0, layout_);   // the radio group's focus is on its choice
+        else { const auto order = FocusOrder(); if (focus_ && std::find(order.begin(), order.end(), focus_) == order.end()) focus_ = 0; }
+        if (uia_.Listening()) uia_.ChildrenChanged(DrawerKey);
+        RefreshTips(); Invalidate(); Schedule(Motion::Now());
+    }
+    int LayoutForTest() const { return layout_; }
+    float OpensForTest(Motion::Time now) const { return opens_.Value(now); }
+    bool OpensMovingForTest(Motion::Time now) const { return opens_.Moving(now); }
+    const AnnotationSettings::NewSite& NewSiteForTest() const { return newSite_; }
     // Opens straight on « Agents » (the chat compiled out: the root).
     void ShowAgents() { if (ChatOn()) Show(View::Agents); else Show(); }
     // « Ton agent »: an agent's status changed (the host's AgentStatus listener): the rows follow, announced while shown.
@@ -2477,7 +2793,7 @@ public:
     // The state or the version status changed outside the drawer: follow it.
     void Changed() {
         if (!hwnd_ || !visible_ || !state_) return;
-        RefreshProfiles();
+        RefreshProfiles(); MeasureB();
         const auto now = Motion::Now(); const bool reduced = Reduced();
         for (int i = 0; i < SwitchCount; ++i) switches_[i].Set(SwitchValue(SwitchHits[i]) ? 1.f : 0.f, now, Motion::Milliseconds(0), reduced ? Motion::Milliseconds(0) : Timing::toggle, Timing::switchSpring);
         SyncReveals(now);
@@ -2506,7 +2822,7 @@ public:
     Motion::Wake NextWakeForTest() const { return NextWake(Motion::Now()); }
     void SetReducedMotion() { SyncReducedMotion(); Invalidate(); }
     bool Moving(Motion::Time now) const {
-        bool moving = slide_.Moving(now) || plate_.Moving(now) || page_.Moving(now) || Spinning(now) || customReveal_.Moving(now) || homeReveal_.Moving(now) || InstallAnimating();
+        bool moving = slide_.Moving(now) || plate_.Moving(now) || page_.Moving(now) || Spinning(now) || customReveal_.Moving(now) || homeReveal_.Moving(now) || InstallAnimating() || opens_.Moving(now);
         for (auto& lane : scrolls_) moving = moving || lane.Moving(now);
         for (auto& lane : switches_) moving = moving || lane.Moving(now);
         for (auto& lane : knobPress_) moving = moving || lane.Moving(now);

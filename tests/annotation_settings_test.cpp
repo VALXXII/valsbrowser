@@ -1,4 +1,8 @@
-// Réglages › « Annotations » (src/annotation-settings.h, src/settings-panel.h):
+// Réglages › « Annotations » (src/annotation-settings.h, src/settings-panel.h) — variant B since 2026-11-26 (Paper
+// « Réglages › Annotations · B (maquette prête) », Val's choice): « S'ouvre en » (two cards, one source of truth with the
+// chat's layout, both ways), « Revoir le tutoriel », « Pour un nouveau site » (agent, model · effort, permissions: starting
+// values only), « Garder les annotations terminées », « Ce qui est envoyé à l'agent » (read-only page), « Zone sensible »;
+// renders with two profile colours (every mark of the choice is the profile's), in French and English.
 //  - the pure model (confirmation texts, logos = annotation-kit);
 //  - the real drawer on an owner far off screen: rows, Tab order, UIA tree (names, roles, states), retention menu,
 //    folder, clear-all confirmation (count named, focus on Annuler), labels that fit their boxes, PNG captures;
@@ -19,6 +23,7 @@
 #include "../src/settings-panel.h"
 #include "../src/annotation-kit.h"
 #include "../src/agent-connect.h"
+#include "../src/profile-color.h"
 
 using namespace NativeChrome;
 namespace AS = AnnotationSettings;
@@ -66,6 +71,26 @@ static void TestModel() {
         Check(!prompt, "search: no « Proposer de connecter un agent » (« Ton agent »: the window never opens by itself)");
     }
 }
+
+// The chat's lists as src/annotation-mode.h hands them (Chat::NewSiteLists: never the « Default » alias).
+static AS::Lists ChatLists(AS::ChatApp app) {
+    AS::Lists l;
+    if (app == AS::ChatApp::ClaudeCode) {
+        l.models.push_back({"opus", L"Opus 5.5", L"For complex work and everyday tasks"}); l.models.push_back({"fable", L"Fable 5.2", L"For your toughest challenges"});
+        l.models.push_back({"sonnet", L"Sonnet 5.5", L"Most efficient for simpler tasks"}); l.models.push_back({"haiku", L"Haiku 5.5", L"Fastest for quick answers"});
+        l.defaultModel = "opus";
+        for (const char* e : {"low", "medium", "high", "xhigh", "max"}) l.efforts.push_back({e, std::wstring(e, e + std::strlen(e)), L""});
+    } else {
+        l.models.push_back({"gpt-6.2-sol", L"6.2 Sol", L"Fast, go-to model for coding and everyday work."}); l.models.push_back({"gpt-6.2-astra", L"6.2 Astra", L"Our most capable model."});
+        l.defaultModel = "gpt-6.2-sol";
+        for (const char* e : {"low", "medium", "high", "xhigh", "max", "ultra"}) l.efforts.push_back({e, std::wstring(e, e + std::strlen(e)), L""});
+    }
+    return l;
+}
+static void SetProfile(ProfileColor::Rgb8 fill, ProfileColor::Rgb8 ink) {
+    Design::Accent::Set((unsigned long)fill.r << 16 | (unsigned long)fill.g << 8 | fill.b); Design::Accent::SetInk((unsigned long)ink.r << 16 | (unsigned long)ink.g << 8 | ink.b);
+}
+static const ProfileColor::Rgb8 TravailFill{0x1A, 0x86, 0x41}, TravailInk{0x6F, 0xD0, 0x87};   // Paper: « Travail »
 
 // ---------------------------------------------------------------- redirected environment (temp folders only)
 struct Env {
@@ -128,6 +153,17 @@ int wmain(int argc, wchar_t** argv) {
         confirm.KeyForTest(VK_RETURN); confirm.FinishAnimationsForTest();
     };
     h.choose = [&](const std::vector<ContextMenu::Item>& items, RECT, bool) { menu = items; return choice; };
+    // B: a stand-in for the chat (its remembered layout and new-site choices; its answer to a change comes back through
+    // AnnotationSettingsChanged(), as src/annotation-mode.h's watch does).
+    bool chatComment = false; int layoutSets = 0, tutorials = 0; bool tutorialKeyboard = false; AS::NewSite newSite; int newSiteSets = 0;
+    h.chatAgents = [] { AS::ChatAgents a; a.claude.state = AS::ChatState::Ready; a.claude.version = L"2.1.326"; a.codex.state = AS::ChatState::NotInstalled; return a; };
+    h.chatLayoutComment = [&] { return chatComment; };
+    h.setChatLayout = [&](bool comment) { ++layoutSets; chatComment = comment; };
+    h.openTutorial = [&](bool keyboard) { ++tutorials; tutorialKeyboard = keyboard; };
+    h.newSite = [&] { return newSite; };
+    h.setNewSite = [&](const AS::NewSite& v) { ++newSiteSets; newSite = v; };
+    h.newSiteLists = [](AS::ChatApp app) { return ChatLists(app); };
+    SetProfile(TravailFill, TravailInk);
     SettingsUI::Drawer dr; Check(dr.Create(hi, owner, root, &st, h), "drawer created");
     using V = SettingsUI::View;
     const float height = 860;   // a tall window: the whole section on screen in the captures
@@ -186,35 +222,57 @@ int wmain(int argc, wchar_t** argv) {
     shot(L"section");
     auto slots = dr.SlotsForTest();
     {
+        using namespace SettingsUI;
         bool agentRows = false; for (auto& s : slots) agentRows = agentRows || s.kind == Kind::Agent || s.kind == Kind::Switch;
         Check(!agentRows && !Find(slots, Kind::Nav, L"Autre app ou réglage manuel"), "« Ton agent »: no agent rows, no switch, no « Autre app ou réglage manuel » (Réglages › Agents has them)");
-        const auto* note = Find(slots, Kind::Note, AS::ShortcutsNote()); Check(note && note->hit == 0, "shortcut reminder: Ctrl+Maj+A (text, not focusable)");
+        const auto* note = Find(slots, Kind::Note, AS::ShortcutsNote()); Check(note && note->hit == 0 && note->tall, "shortcut reminder: Ctrl+Maj+A (text, not focusable, 14/18)");
         Check(std::wstring(AS::ShortcutsNote()) == L"Ctrl+Maj+A lance le mode Annotation.", "lot R: the reminder no longer names Ctrl+Maj+H nor the history");
-        Check(!Find(slots, Kind::Value, L"Conserver les terminées") && !Find(slots, Kind::Folder, L"Ouvrir le dossier des annotations"), "lot R: no « Conserver les terminées », no « Ouvrir le dossier des annotations » (the history rows are gone)");
+        Check(!Find(slots, Kind::Folder, L"Ouvrir le dossier des annotations"), "no « Ouvrir le dossier des annotations »");
         const auto* clear = Find(slots, Kind::Danger, L"Effacer toutes les annotations…"); Check(clear && !clear->disabled, "« Effacer toutes les annotations… » enabled (3 annotations)");
         std::vector<std::wstring> labels; for (auto& s : slots) if (s.kind == Kind::Label) labels.push_back(s.text);
-        Check(labels == std::vector<std::wstring>{L"Mode Annotation"}, "groups: Mode Annotation (« Ton agent »: no Agents group; lot R: no « Historique »)");
-        Check(clear && note && clear->top < note->top, "lot R: « Effacer toutes les annotations… » kept, above the reminder");
-        // Every label fits its box (no clipped text): 16 DIP labels before their trailing control.
+        Check(labels == std::vector<std::wstring>{L"Mode Annotation", L"Pour un nouveau site", L"Historique", L"Zone sensible"}, "B: Mode Annotation, Pour un nouveau site, Historique, Zone sensible");
+        Check(clear && note && clear->top < note->top, "« Effacer toutes les annotations… » kept, above the reminder (Zone sensible)");
+        // Paper 27IH-0, every place: sections 28 apart (the first 28 under the header), rows 6 apart, padded 8 (36; 56 on two lines).
+        auto top = [&](Kind k, const std::wstring& t) { const auto* s = Find(slots, k, t); return s ? s->top : -1.f; };
+        auto height = [&](Kind k, const std::wstring& t) { const auto* s = Find(slots, k, t); return s ? s->height : -1.f; };
+        Check(top(Kind::Label, L"Mode Annotation") == 68 && top(Kind::Cards, L"S'ouvre en") == 98 && height(Kind::Cards, L"S'ouvre en") == 154, "B: « Mode Annotation » at 68, « S'ouvre en » 98..252");
+        Check(top(Kind::Nav, L"Revoir le tutoriel") == 258 && height(Kind::Nav, L"Revoir le tutoriel") == 36, "B: « Revoir le tutoriel » 258, 36 high");
+        Check(top(Kind::Label, L"Pour un nouveau site") == 322 && top(Kind::Value, L"Agent") == 352 && top(Kind::Value, L"Modèle") == 394 && top(Kind::Value, L"Autorisations") == 436, "B: new-site rows 352 / 394 / 436 (36 high, 6 apart)");
+        Check(top(Kind::Note, L"Chaque site garde ensuite son propre choix.") == 478 && height(Kind::Note, L"Chaque site garde ensuite son propre choix.") == 18, "B: « Chaque site garde ensuite son propre choix. » 478, one 18 line");
+        Check(top(Kind::Label, L"Historique") == 524 && top(Kind::Value, L"Garder les annotations terminées") == 554 && height(Kind::Value, L"Garder les annotations terminées") == 56, "B: « Garder les annotations terminées » on two lines (56), as on the board");
+        Check(top(Kind::Nav, L"Ce qui est envoyé à l'agent") == 616 && height(Kind::Nav, L"Ce qui est envoyé à l'agent") == 74, "B: « Ce qui est envoyé à l'agent » 616, its description on two lines (74)");
+        Check(top(Kind::Label, L"Zone sensible") == 718 && top(Kind::Danger, L"Effacer toutes les annotations…") == 748 && note && note->top == 786 && note->padTop == 4, "B: « Zone sensible » 718, the clear row 748 (32), the reminder 4 under its 6 gap");
+        const auto* sent = Find(slots, Kind::Nav, L"Ce qui est envoyé à l'agent");
+        Check(sent && sent->lines == std::vector<std::wstring>{L"Capture, styles et espacements de", L"l'élément. Jamais son code HTML."}, "B: the description breaks as on the board");
+        const auto* keep = Find(slots, Kind::Value, L"Garder les annotations terminées");
+        Check(keep && keep->lines == std::vector<std::wstring>{L"Garder les annotations", L"terminées"} && keep->value == L"30 jours", "B: « Garder les annotations / terminées » · « 30 jours » (as on the board)");
+        Check(Find(slots, Kind::Value, L"Agent") && Find(slots, Kind::Value, L"Agent")->value == L"Claude Code" && Find(slots, Kind::Value, L"Modèle")->value == L"Opus 5.5 · Moyen" && Find(slots, Kind::Value, L"Autorisations")->value == L"Demander",
+              "nothing chosen: Claude Code, the agent's own model by its name (never « Modèle par défaut ») · Moyen, Demander");
+        // Every label fits its box (no clipped text).
         using namespace SettingsUI::Layout; bool fit = true;
         for (auto& s : slots) {
             float right = 0, left = textLeft;
-            if (s.kind == Kind::Switch) right = Switch(s.top, s.height).left - 16;
-            else if (s.kind == Kind::Value) right = Chevron(s.top).left - dr.TextWidthForTest(s.value, 14) - 16;
-            else if (s.kind == Kind::Nav) right = Chevron(s.top).left - 16;
-            else if (s.kind == Kind::Folder) right = Trailing(s.top).left - 8;
-            else if (s.kind == Kind::Danger) right = rowRight;
-            else continue;
+            if (s.kind == Kind::Value && s.tall) {
+                const float v = dr.TextWidthForTest(s.value, 14), room = bWidth - bGap - v - bChevronGap - bChevron;
+                for (auto& line : s.lines) if (dr.TextWidthForTest(line, 16) > room + .5f) { fit = false; std::printf("     title too wide: %s\n", Utf8(line).c_str()); }
+                continue;
+            }
+            if (s.kind == Kind::Nav && s.tall) {
+                if (dr.TextWidthForTest(s.text, 16) > bDescription) { fit = false; std::printf("     title too wide: %s\n", Utf8(s.text).c_str()); }
+                for (auto& line : s.lines) if (dr.TextWidthForTest(line, 14) > bDescription + 2) { fit = false; std::printf("     line too wide: %s\n", Utf8(line).c_str()); }
+                continue;
+            }
+            if (s.kind == Kind::Note && s.tall) { for (auto& line : s.lines) if (dr.TextWidthForTest(line, 14) > bWidth + 2) { fit = false; std::printf("     line too wide: %s\n", Utf8(line).c_str()); } continue; }
+            if (s.kind == Kind::Danger) right = rowRight; else continue;
             const float w = dr.TextWidthForTest(s.text, 16);
             if (w > right - left) { fit = false; std::printf("     label too wide: %s (%.1f > %.1f)\n", Utf8(s.text).c_str(), w, right - left); }
-            for (auto& line : s.lines) { const float lw = dr.TextWidthForTest(line, 14); const float room = s.kind == Kind::Switch ? descriptionWidth + 8 : rowRight - textLeft; if (lw > room + .5f) { fit = false; std::printf("     line too wide: %s\n", Utf8(line).c_str()); } }
         }
         Check(fit, "every label and description line fits its box");
     }
     {
         using namespace SettingsUI;
-        const std::vector<int> want{Back, Close, AnnotationClear};
-        Check(dr.FocusOrderForTest() == want, "Tab order: Retour, Fermer, effacer");
+        const std::vector<int> want{Back, Close, OpensBase + 1, TutorialHit, NewSiteAgent, NewSiteModel, NewSitePermissions, RetentionHit, SentHit, AnnotationClear};
+        Check(dr.FocusOrderForTest() == want, "Tab order: Retour, Fermer, the chosen card (Panneau), tutorial, agent, model, permissions, retention, what is sent, clear");
         bool walked = true; for (size_t i = 0; i < want.size(); ++i) { dr.KeyForTest(VK_TAB); walked = walked && dr.FocusForTest() == want[i]; }
         dr.KeyForTest(VK_TAB); walked = walked && dr.FocusForTest() == want[0];
         Check(walked, "Tab walks that order and wraps");
@@ -226,11 +284,122 @@ int wmain(int argc, wchar_t** argv) {
         Check(close && close->role == Role::Button && close->name == L"Fermer les réglages" && close->accelerator == L"Échap" && back && back->name == L"Retour", "UIA: Retour, Fermer les réglages (Échap)");
         Check(NodeNamed(nodes, L"Annotations") && NodeNamed(nodes, L"Annotations")->role == Role::Group && NodeNamed(nodes, L"Annotations")->automationId == L"SettingsDrawer", "UIA: the drawer pane is named after the view");
         Check(!Node(nodes, SettingsUI::AgentBase) && !NodeNamed(nodes, L"Proposer de connecter un agent") && !NodeNamed(nodes, L"Afficher le lanceur d'annotations"), "UIA: no agent button, no toggle");
+        {   const auto* list = NodeNamed(nodes, L"S'ouvre en"); const auto* c = Node(nodes, SettingsUI::OpensBase); const auto* p = Node(nodes, SettingsUI::OpensBase + 1);
+            Check(list && list->role == Role::List && c && p && c->role == Role::ListItem && p->role == Role::ListItem && c->parent == list->key && p->parent == list->key && !c->selected && p->selected && c->position == 1 && p->position == 2 && p->count == 2 && c->name == L"Commentaire" && p->name == L"Panneau",
+                  "UIA: « S'ouvre en » is a list of two items (Commentaire 1/2, Panneau 2/2 selected)"); }
+        {   const auto* m = Node(nodes, SettingsUI::NewSiteModel); const auto* r = Node(nodes, SettingsUI::RetentionHit); const auto* t = Node(nodes, SettingsUI::TutorialHit);
+            Check(m && m->name == L"Modèle" && m->status == L"Opus 5.5 · Moyen" && m->expand == 1 && r && r->name == L"Garder les annotations terminées" && r->status == L"30 jours" && r->help.empty() && t && t->name == L"Revoir le tutoriel", "UIA: value rows read « Modèle, Opus 5.5 · Moyen », « Garder les annotations terminées, 30 jours »; « Revoir le tutoriel »"); }
         const auto* clear = Node(nodes, SettingsUI::AnnotationClear); Check(clear && clear->enabled && clear->help == L"Effacer 3 annotations", "UIA: clear names the count");
         Check(NodeNamed(nodes, AS::ShortcutsNote()) != nullptr, "UIA: the shortcut reminder is readable");
         std::vector<long long> focusables; for (auto& n : nodes) if (n.focusable && n.role != Role::Text && n.role != Role::Group) focusables.push_back(n.key);
         std::vector<long long> order; for (int k : dr.FocusOrderForTest()) order.push_back(SettingsUI::Drawer::UiaKey(k));
         Check(focusables == order, "UIA reading order of the controls = the Tab order");
+    }
+
+    // ---- B: « S'ouvre en » — one source of truth with the chat's layout, both ways ---------------------
+    {
+        using namespace SettingsUI;
+        Check(dr.LayoutForTest() == 1 && dr.OpensForTest(Motion::Now()) == 1, "never chosen: Panneau (the chat's default)");
+        dr.FocusForTest(OpensBase + 1, true); dr.KeyForTest(VK_LEFT);
+        Check(layoutSets == 1 && chatComment && dr.LayoutForTest() == 0 && dr.FocusForTest() == OpensBase, "← on the cards: Commentaire chosen, through the chat's own switch (setChatLayout)");
+        Check(dr.OpensMovingForTest(Motion::Now()), "the border crosses over (120 ms)");
+        dr.SettleForTest(); slots = dr.SlotsForTest();
+        { const auto* cards = Find(slots, Kind::Cards, L"S'ouvre en"); Check(cards && cards->index == 0 && dr.OpensForTest(Motion::Now()) == 0, "the row shows Commentaire"); }
+        { const auto order = dr.FocusOrderForTest(); Check(std::find(order.begin(), order.end(), OpensBase) != order.end() && std::find(order.begin(), order.end(), OpensBase + 1) == order.end(), "Tab now reaches Commentaire (the chosen card) only"); }
+        shot(L"b-comment");
+        dr.KeyForTest(VK_LEFT); Check(layoutSets == 1, "← on the first card: nothing more");
+        // The band's switch (or Ctrl+Maj+D) changes the chat's layout: the row follows (the watch of src/annotation-mode.h).
+        chatComment = false; dr.AnnotationSettingsChanged();
+        Check(dr.LayoutForTest() == 1 && dr.FocusForTest() == OpensBase + 1 && layoutSets == 1, "band → Réglages: Panneau shown, the focus follows the choice, nothing written back");
+        dr.SettleForTest(); { const auto nodes = dr.AccessibleNodesForTest(); const auto* p = Node(nodes, OpensBase + 1); Check(p && p->selected, "UIA: Panneau selected after the band's change"); }
+        // A click on a card: the same path.
+        dr.ActivateForTest(OpensBase, false); Check(layoutSets == 2 && chatComment && dr.LayoutForTest() == 0, "click on Commentaire: chosen");
+        dr.ActivateForTest(OpensBase, false); Check(layoutSets == 2, "click on the chosen card: nothing more");
+        dr.ActivateForTest(OpensBase + 1, true); Check(layoutSets == 3 && !chatComment, "Entrée on Panneau: chosen again");
+        dr.SettleForTest();
+        // Hover on the card not chosen, keyboard focus on the chosen one: captured for review.
+        dr.HoverForTest(OpensBase); dr.FocusForTest(OpensBase + 1, true); Pump(300); shot(L"b-hover-focus"); dr.HoverForTest(0); dr.FocusForTest(0, false); Pump(300);
+        const int hit = dr.HitForTest(20 + 72, 136 + 42 - 0.f), hit2 = dr.HitForTest(172 + 72, 228 + 8);
+        Check(hit == OpensBase && hit2 == OpensBase + 1, "hit test: a whole card (preview and caption)");
+    }
+    // ---- B: « Revoir le tutoriel » -------------------------------------------------------------------
+    dr.ActivateForTest(SettingsUI::TutorialHit, true);
+    Check(tutorials == 1 && tutorialKeyboard, "« Revoir le tutoriel »: the tutorial's own entry (keyboard said)");
+    // ---- B: « Pour un nouveau site » — starting values, the chat's own lists -------------------------------
+    {
+        using namespace SettingsUI;
+        choice = 0; dr.ActivateForTest(NewSiteModel, false);
+        bool alias = false; int sonnet = 0, high = 0, separators = 0; bool opusChecked = false, mediumChecked = false;
+        for (const auto& it : menu) {
+            if (it.separator) { ++separators; continue; }
+            alias = alias || it.label.find(L"efault") != std::wstring::npos || it.label.find(L"défaut") != std::wstring::npos;
+            if (it.label == L"Sonnet 5.5") sonnet = it.id; if (it.label == L"Élevé") high = it.id;
+            if (it.label == L"Opus 5.5") opusChecked = it.checked; if (it.label == L"Moyen") mediumChecked = it.checked;
+        }
+        Check(!alias && sonnet > 0 && high > 0 && separators == 1 && opusChecked && mediumChecked && newSiteSets == 0, "« Modèle »: the agent's models, a separator, its efforts (Faible…Max), never « Default »; Opus 5.5 and Moyen checked; dismissed: nothing written");
+        choice = sonnet; dr.ActivateForTest(NewSiteModel, false);
+        Check(newSiteSets == 1 && newSite.model == "sonnet" && newSite.agent.empty() && Find(dr.SlotsForTest(), Kind::Value, L"Modèle")->value == L"Sonnet 5.5 · Moyen", "Sonnet 5.5 chosen: « Sonnet 5.5 · Moyen » (the board's value)");
+        choice = high; dr.ActivateForTest(NewSiteModel, false);
+        Check(newSiteSets == 2 && newSite.effort == "high" && Find(dr.SlotsForTest(), Kind::Value, L"Modèle")->value == L"Sonnet 5.5 · Élevé", "effort chosen in the same menu: « Sonnet 5.5 · Élevé »");
+        choice = 0; dr.ActivateForTest(NewSitePermissions, true);
+        std::vector<std::wstring> modes; for (const auto& it : menu) modes.push_back(it.label);
+        Check(modes == std::vector<std::wstring>{L"Accept edits", L"Auto", L"Demander", L"Planifier"} && menu.size() == 4 && menu[2].checked && menu[1].description == L"Claude handles permission decisions" && menu[2].description == L"Propose chaque modification.",
+              "« Autorisations »: the chat's four lines, in its order, with its words; Demander checked");
+        choice = 2; dr.ActivateForTest(NewSitePermissions, true); Check(newSite.mode == "auto" && Find(dr.SlotsForTest(), Kind::Value, L"Autorisations")->value == L"Auto", "Auto chosen (stored as the line, « auto », for either agent)");
+        choice = 0; dr.ActivateForTest(NewSiteAgent, false);
+        Check(menu.size() == 2 && menu[0].label == L"Claude Code" && menu[0].checked && menu[1].label == L"Codex" && menu[1].description == L"Pas installé", "« Agent »: Claude Code (checked), Codex with its state");
+        choice = 2; dr.ActivateForTest(NewSiteAgent, false);
+        Check(newSite.agent == "codex" && newSite.model.empty() && newSite.effort == "high" && newSite.mode == "auto" && Find(dr.SlotsForTest(), Kind::Value, L"Agent")->value == L"Codex" && Find(dr.SlotsForTest(), Kind::Value, L"Modèle")->value == L"6.2 Sol · Élevé",
+              "Codex chosen: its own default model (6.2 Sol), the effort kept when Codex has it, the mode line kept");
+        shot(L"b-codex");
+        newSite = {}; dr.AnnotationSettingsChanged(); dr.SettleForTest();
+        Check(Find(dr.SlotsForTest(), Kind::Value, L"Modèle")->value == L"Opus 5.5 · Moyen", "the chat's values read back (watch): nothing chosen again");
+    }
+    // ---- B: « Garder les annotations terminées » -------------------------------------------------------
+    {
+        using namespace SettingsUI;
+        choice = 0; dr.ActivateForTest(RetentionHit, false);
+        Check(menu.size() == 3 && menu[0].label == L"7 jours" && menu[1].label == L"30 jours" && menu[1].checked && menu[2].label == L"90 jours", "retention: 7 / 30 / 90 jours, 30 checked (the saved value)");
+        const std::size_t before = changes.size(); choice = 1; dr.ActivateForTest(RetentionHit, false);
+        Check(st.annotationRetentionDays == 7 && changes.size() == before + 1 && changes.back() == BrowserSettings::Change::AnnotationRetention && Find(dr.SlotsForTest(), Kind::Value, L"Garder les annotations terminées")->value == L"7 jours", "7 jours chosen: saved (AnnotationRetention), shown");
+        choice = 2; dr.ActivateForTest(RetentionHit, false); Check(st.annotationRetentionDays == 30, "back to 30 jours");
+    }
+    // ---- B: « Ce qui est envoyé » (read-only page) ----------------------------------------------------
+    {
+        using namespace SettingsUI;
+        dr.ActivateForTest(SentHit, true); dr.SettleForTest();
+        const auto ss = dr.SlotsForTest(); std::vector<std::wstring> lines; bool tall = true;
+        for (const auto& s : ss) { if (s.kind != Kind::Note) continue; lines.push_back(s.text); tall = tall && s.tall; }
+        Check(dr.CurrentViewForTest() == V::Sent && lines == std::vector<std::wstring>{L"Adresse et taille de la page", L"Balise, rôle et texte de l'élément", L"Fichier et ligne, ou composant React, si connus", L"Sélecteur CSS, taille et position", L"Espacements et styles calculés", L"Capture de l'élément (si l'agent accepte les images)", L"Le code HTML de l'élément n'est jamais envoyé."} && tall,
+              "« Ce qui est envoyé »: the six things sent, then « Le code HTML de l'élément n'est jamais envoyé. »");
+        bool alphas = true; for (const auto& s : ss) if (s.kind == Kind::Note) alphas = alphas && (s.text == L"Le code HTML de l'élément n'est jamais envoyé." ? s.alpha == .5f : s.alpha == .7f);
+        Check(alphas && ss.front().top == 68, "list #B9B9B9 (70 %), the note #8B8B8B (50 %), from 68");
+        const auto order = dr.FocusOrderForTest(); Check(order.size() >= 2 && order[0] == Back && order[1] == Close && std::find(order.begin(), order.end(), SentHit) == order.end() && std::count_if(order.begin(), order.end(), [](int h) { return h >= 800 && h < 900; }) == 0, "read-only: nothing to focus but Retour, Fermer and the footer");
+        const auto nodes = dr.AccessibleNodesForTest(); Check(NodeNamed(nodes, L"Ce qui est envoyé") && NodeNamed(nodes, L"Ce qui est envoyé")->automationId == L"SettingsDrawer" && NodeNamed(nodes, L"Espacements et styles calculés"), "UIA: the page is named « Ce qui est envoyé », its lines readable");
+        shot(L"b-sent");
+        dr.KeyForTest(VK_ESCAPE); dr.SettleForTest();
+        Check(dr.CurrentViewForTest() == V::Annotations && dr.FocusForTest() == SentHit, "Échap: back to Annotations, focus on « Ce qui est envoyé à l'agent »");
+    }
+    // ---- B: search ------------------------------------------------------------------------------------
+    {
+        bool tutorial = false, retention = false; for (const auto& r : SettingsUI::SearchSettings(L"tutoriel", true, true, true)) tutorial = tutorial || (r.entry->hit == SettingsUI::TutorialHit && std::wstring(r.entry->path) == L"Annotations › Mode Annotation");
+        for (const auto& r : SettingsUI::SearchSettings(L"garder", true, true, true)) retention = retention || (r.entry->hit == SettingsUI::RetentionHit && std::wstring(r.entry->path) == L"Annotations › Historique");
+        bool noChat = true; for (const auto& r : SettingsUI::SearchSettings(L"modele", true, true, false)) noChat = noChat && r.entry->hit != SettingsUI::NewSiteModel;
+        bool chat = false; for (const auto& r : SettingsUI::SearchSettings(L"modele", true, true, true)) chat = chat || r.entry->hit == SettingsUI::NewSiteModel;
+        Check(tutorial && retention && noChat && chat, "search: « tutoriel », « garder » found under their sections; the chat's rows only with the chat");
+    }
+    // ---- B: renders — two profile colours (every mark of the choice is the profile's), and English ----------------
+    {
+        const auto purpleFill = ProfileColor::AccentFill(300, .2f), purpleInk = ProfileColor::Ink(300, .2f);
+        SetProfile(purpleFill, purpleInk); dr.Show(V::Annotations); shot(L"b-profile-violet");
+        chatComment = true; dr.AnnotationSettingsChanged(); dr.SettleForTest(); shot(L"b-profile-violet-comment");
+        chatComment = false; dr.AnnotationSettingsChanged(); dr.SettleForTest();
+        SetProfile(TravailFill, TravailInk);
+        dr.Hide(false, false); I18n::SetForProcess(I18n::Locale::En); dr.Show(V::Annotations); dr.SettleForTest();
+        const auto es = dr.SlotsForTest(); std::vector<std::wstring> labels; for (auto& s : es) if (s.kind == Kind::Label) labels.push_back(s.text);
+        Check(labels == std::vector<std::wstring>{L"Annotation mode", L"For a new site", L"History", L"Danger zone"} && Find(es, Kind::Cards, L"Opens in") && Find(es, Kind::Value, L"Model") && Find(es, Kind::Value, L"Model")->value == L"Opus 5.5 · Medium", "English: the section's words");
+        shot(L"b-english");
+        dr.Hide(false, false); I18n::SetForProcess(I18n::Locale::Fr); dr.Show(V::Annotations); dr.SettleForTest();
     }
 
     // ---- Clear all ---------------------------------------------------------------------------------
