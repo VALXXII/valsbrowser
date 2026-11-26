@@ -92,14 +92,25 @@ struct Environment {
     // BROWSER_CHAT_REAL_AGENT=1 asks for this computer's agents (the sandbox and the real-agent QA, run by hand).
     // A refused environment looks for nothing, runs nothing and downloads nothing: Detect says Missing (source
     // "refused"), Prepare fails (PrepareError::Refused), ResolveLaunch fails (NotInstalled), RunTerminalSignIn starts
-    // nothing. Normal use (no BROWSER_ANNOTATIONS_TEST) is unchanged.
+    // nothing. Outside the test switch, the public release channel is unchanged; any other build is refused the same
+    // way (realAgentsOff below) unless BROWSER_CHAT_REAL_AGENT=1 asks for this computer's agents (src/real-agents.h).
     bool agentsRefused = false;
     std::string refusedWhy;      // for the log (English, may hold the missing path)
+    // Set by FromProcess only in a build that is not the public release, outside the test switch, without the opt-in
+    // (src/real-agents.h): agentsRefused too, and no user environment was rebuilt (freshUserEnvironment false). The
+    // « Ton agent » screens then show what a computer without any agent shows (AgentStatus: NotInstalled, no Claude
+    // Desktop note); AgentStatus logs refusedWhy once.
+    bool realAgentsOff = false;
     const Pins* pins = nullptr;  // nullptr = BuiltInPins() (tests pass altered pins)
 
     static Environment FromProcess(const std::wstring& dataRoot);
     const Pins& ThePins() const { return pins ? *pins : BuiltInPins(); }
 };
+// True in the public release channel (src/real-agents.h). AgentStatus::Install asks it: outside the release channel an
+// environment that refuses every agent (the test guard, or no opt-in) downloads and runs no official installer; the
+// release channel's installers behave exactly as they always did. (Exported from here: this file knows the channel,
+// src/agent-install.cpp does not include build-info.h.)
+bool ReleaseChannelBuild();
 
 // Paths (no I/O).
 std::wstring AgentsRoot(const Environment& env);                    // <dataRoot>\agents

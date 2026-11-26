@@ -11,6 +11,11 @@
                        CLI detection on fake folders with a fake CLI, launch command, the fake-agent hook and the
                        terminal sign-in; then REAL downloads of the pinned Node.js and adapters from nodejs.org and
                        registry.npmjs.org into a temporary folder, fingerprints checked, cache, refusals
+  real_agents_test     this computer's agents by build channel (src/real-agents.h), compiled twice: as the public
+                       release (-DBROWSER_CHANNEL_RELEASE: detection as before) and as any other build (nothing looked
+                       for, probed, prepared, installed or run without BROWSER_CHAT_REAL_AGENT=1; the « Ton agent » hub
+                       shows « not installed » and logs why once); the opt-in; the test switch's own guard. Fake CLIs on a
+                       sealed environment only
   --quick              skip the real downloads (about 120 MB)
   --no-console         skip the ONE test that opens a visible console window (the terminal sign-in of
                        agent_runtime_test): for runs outside the night round. The run then says
@@ -344,6 +349,11 @@ def main():
             compile_exe("agent_runtime_test.exe", ["tests/acp/agent_runtime_test.cpp", *RUNTIME], RUNTIME_LIBS)
             # « Ton agent » (design/ton-agent-interface.md): the one status + the official installers, on fakes only.
             compile_exe("agent_status_test.exe", ["tests/acp/agent_status_test.cpp", "src/agent-install.cpp", *RUNTIME], [*RUNTIME_LIBS, "-lpsapi"])
+            # This computer's agents by build channel (src/real-agents.h): the same test built as the public release, then
+            # as any other build.
+            for channel, defines in (("release", ["-DBROWSER_CHANNEL_RELEASE"]), ("dev", [])):
+                compile_exe(f"real_agents_test_{channel}.exe", [*defines, "tests/acp/real_agents_test.cpp", "src/agent-install.cpp", *RUNTIME],
+                            [*RUNTIME_LIBS, "-lpsapi"])
         if args.real or args.real_only:
             compile_exe("real_adapter_probe.exe", ["tests/acp/real_adapter_probe.cpp", *RUNTIME], RUNTIME_LIBS)
         if failures:
@@ -358,6 +368,9 @@ def main():
             if args.no_console:
                 print("acp: 1 test skipped (--no-console): the terminal sign-in, which opens a visible console")
             run([OUT / "agent_status_test.exe", OUT / "fake-cli.exe", TMP / "status", ROOT / "sandbox" / "agents" / "fake-install.ps1"], "agent_status_test", env=env)
+            for channel in ("release", "dev"):
+                run([OUT / f"real_agents_test_{channel}.exe", OUT / "fake-cli.exe", OUT / "fake-acp-agent.exe", TMP / f"real-agents-{channel}"],
+                    f"real_agents_test ({channel} channel)", env=env)
         if args.real or args.real_only:
             real_probe(real)
     finally:

@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include "real-agents.h"
 #include "strict-json.h"
 
 #ifdef BROWSER_HAS_BUILD_INFO
@@ -877,7 +878,12 @@ Environment Environment::FromProcess(const std::wstring& dataRoot) {
     SetLastError(ERROR_SUCCESS);
     // Under test the process environment is the one the test built (redirected folders): it is used as it is.
     const bool test = GetEnvironmentVariableW(L"BROWSER_ANNOTATIONS_TEST", probe, 8) != 0 || GetLastError() != ERROR_ENVVAR_NOT_FOUND;
-    env.freshUserEnvironment = !test;
+    // Outside the test switch, a build that is not the public release never uses this computer's agents unless the
+    // process was started with the opt-in (src/real-agents.h): the user's environment is not even rebuilt, every agent
+    // is refused as the test guard refuses them. In the release channel `off` is a compile-time false: everything below
+    // is exactly what it always was.
+    const bool off = !test && !RealAgents::Allowed();
+    env.freshUserEnvironment = !test && !off;
     Acp::LaunchSpec spec;
     spec.freshUserEnvironment = env.freshUserEnvironment;
     const std::wstring block = Acp::BuildEnvironmentBlock(spec);
@@ -887,6 +893,10 @@ Environment Environment::FromProcess(const std::wstring& dataRoot) {
     env.userProfile = Var(entries, L"USERPROFILE");
     env.appData = Var(entries, L"APPDATA");
     env.localAppData = Var(entries, L"LOCALAPPDATA");
+    if (off) {
+        env.agentsRefused = env.realAgentsOff = true;
+        env.refusedWhy = RealAgents::OffWhy();
+    }
     if (test) {
         // Test guard (see Environment::agentsRefused): the fake agent, or nothing — never this computer's agents unless
         // BROWSER_CHAT_REAL_AGENT=1 asks for them by name.
@@ -919,6 +929,8 @@ Environment Environment::FromProcess(const std::wstring& dataRoot) {
     }
     return env;
 }
+
+bool ReleaseChannelBuild() { return RealAgents::ReleaseChannel; }
 
 // ================================================================ detection
 namespace detail {

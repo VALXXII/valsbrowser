@@ -329,6 +329,7 @@ Status FromDetection(const AgentRuntime::Detection& d, bool desktopInstalled) {
 }
 
 bool DesktopInstalled(const AgentRuntime::Environment& env) {
+    if (env.realAgentsOff) return false;   // a non-release build without the opt-in looks at nothing (src/real-agents.h)
     if (!env.localAppData.empty()) {
         const std::wstring local = StripSlashes(env.localAppData);
         if (DirExists(local + L"\\AnthropicClaude")) return true;   // the Claude Desktop installer
@@ -419,11 +420,18 @@ void RefreshOne(Agent agent, std::function<void()> done) {
         return;
     }
     const unsigned ticket = ++h.detecting[Index(agent)];
-    struct Out { AgentRuntime::Detection d; bool desktop = false; };
+    struct Out { AgentRuntime::Detection d; bool desktop = false; bool off = false; std::string why; };
     auto out = std::make_shared<Out>();
-    RunOff([out, agent] { const auto env = Environment(); out->d = DoDetect(env, agent); out->desktop = DesktopInstalled(env); },
+    RunOff([out, agent] {
+               const auto env = Environment(); out->d = DoDetect(env, agent); out->desktop = DesktopInstalled(env);
+               out->off = env.realAgentsOff; out->why = env.refusedWhy;
+           },
            [out, agent, ticket, done] {
                auto& hub = H();
+               // A non-release build without the opt-in (src/real-agents.h): said once in the log, why the agents show
+               // as not installed. Nothing was looked for.
+               static bool offSaid = false;
+               if (out->off && !offSaid) { offSaid = true; Log(W(out->why)); }
                // a newer detection, or an install began: this one is stale
                if (!hub.shuttingDown && ticket == hub.detecting[Index(agent)] && !Get(agent).Busy()) Set(FromDetection(out->d, out->desktop));
                if (done) done();
@@ -456,6 +464,13 @@ bool Install(const Consent& consent) {
     const Agent agent = consent.agent;
     const Status& cur = Get(agent);
     if (!consent.given || !h.initialised || h.shuttingDown || cur.Busy() || cur.Installed()) return false;   // never without the click; nothing to install
+    // Outside the public release channel, an environment that refuses every agent (no opt-in: src/real-agents.h, or the
+    // test guard) downloads and runs no official installer: refused here, the screen stays as it was. The release
+    // channel never asks (its installers are unchanged).
+    if (!AgentRuntime::ReleaseChannelBuild()) {
+        const auto env = Environment();
+        if (env.agentsRefused) { Log(std::wstring(Name(agent)) + L": install refused — " + W(env.refusedWhy)); return false; }
+    }
     Status s = cur; s.state = State::Installing; s.reason = Reason::None; s.stage = Stage::Running; s.detail.clear(); Set(s);
     ++h.detecting[Index(agent)];   // a detection in flight must not overwrite « Installing »
     struct Out { AgentInstall::Result result; AgentRuntime::Detection d; bool desktop = false; };
