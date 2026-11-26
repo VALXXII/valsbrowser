@@ -42,6 +42,9 @@ inline constexpr float width = Panel::width, indent = 16, firstRow = HistoryView
 // side), whatever the level's indent: its 8 x 26 grid and its hint's line breaks need that width (board 23F4-0).
 inline constexpr float pickerLeft = 9, pickerRight = width - 9;
 inline constexpr float top = Downloads::DrawerLayout::top;
+// The rows' action icons: the « × » / « + » bitmaps ship white at alpha 128 (assets/icons/close-*.png), drawn at full
+// opacity; a folder's palette glyph (#138, a path) is filled the same white at that alpha so it matches them.
+inline constexpr float rowIconAlpha = 128.f / 255;
 }
 constexpr int CloseHit = 1, SearchHit = 2, ClearHit = 3, RowBase = 1000;
 inline int RowHit(int i) { return RowBase + i * 3; }
@@ -416,11 +419,13 @@ private:
                 const int n = Actions(r);
                 for (int s = 0; s < n; ++s) {
                     const int slot = n == 1 ? 0 : s; const int hit = row + 1 + s; const auto av = motion_.Visual(hit, now);
-                    if (r.folder && s == 1) {   // #138 its palette (board 23DD-0): 24, #333333 on hover and while its picker is open, glyph 14 #E6E6E6
+                    if (r.folder && s == 1) {   // #138 its palette (board 23DD-0): 24, #333333 on hover and while its picker is open, glyph 14
+                        // Its glyph is the row's other icons' (owner, 2026-11-26: it was whiter than the « × » beside it): white at
+                        // the icon bitmaps' 128 / 255, at rest and on hover, pressed like them; Paper's #E6E6E6 while its picker is open.
                         const bool open = picking_ == r.id; const auto box = Action(top, slot);
                         const auto st = Design::Resolve(Design::ButtonVariant::Ghost, {open ? 1.f : av.hover, av.press, false, focused && focus_ == hit});
                         if (st.fill) chrome_.Round(box, st.radius, st.surface); if (st.focus) chrome_.FocusRing(box, st.radius);
-                        chrome_.PathGlyph(FolderStyle::PalettePath(), box, 14, Chrome::Rgb(0xE6E6E6));
+                        chrome_.PathGlyph(FolderStyle::PalettePath(), box, 14 * Motion::PressScale(av.press, motion_.ReducedMotion()), open ? Chrome::Rgb(0xE6E6E6) : D2D1::ColorF(1, 1, 1, Layout::rowIconAlpha));
                         continue;
                     }
                     chrome_.DrawButton(r.folder || s == 1 ? L"close" : L"plus", Action(top, slot), Design::ButtonVariant::Ghost, {av.hover, av.press, false, focused && focus_ == hit});
