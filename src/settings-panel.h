@@ -1913,8 +1913,9 @@ private:
     // Reads the chat's layout and new-site choices again (and the lists of their agent); the cards' border crosses over
     // (120 ms) when `animate` and shown.
     void ReadChatSettings(bool animate) {
-        layout_ = hooks_.chatLayoutComment ? (hooks_.chatLayoutComment() ? 0 : 1) : -1;
-        if (NewSiteOn()) { newSite_ = hooks_.newSite(); lists_ = hooks_.newSiteLists(AnnotationSettings::AgentShown(newSite_)); }
+        const bool on = AnnotationsOn();   // no section (compiled out, a private window): the chat's files are not even read
+        layout_ = on && hooks_.chatLayoutComment ? (hooks_.chatLayoutComment() ? 0 : 1) : -1;
+        if (on && NewSiteOn()) { newSite_ = hooks_.newSite(); lists_ = hooks_.newSiteLists(AnnotationSettings::AgentShown(newSite_)); }
         const float target = layout_ == 1 ? 1.f : 0.f;
         if (animate && visible_ && !Reduced()) opens_.Set(target, Motion::Now(), Motion::Milliseconds(0), Timing::opens); else opens_.Snap(target);
         MeasureB();
