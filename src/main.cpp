@@ -1688,7 +1688,9 @@ DL::Item* FindDownload(int id);
 // own pass over); insecure: an insecure source; markable: a zone mark can exist where the file is; watching: a re-check is
 // due (DL::HeldReason decides the card from these). Past that,
 // engine holds the file for the user's decision (« Conserver »: keepJobs).
-struct DownloadOperation { Com<ICoreWebView2DownloadOperation> op; bool userPaused=false; Workspace* owner=nullptr; unsigned tab=0; std::shared_ptr<Com<ICoreWebView2Controller>> view; ULONGLONG fullAt=0,markedAt=0; bool insecure=false,markable=true,watching=false; };
+// removalWatch / fileSeen / goneAt / removed: WatchRemovedDuringCheck (the file gone from its path while the engine checks
+// or holds it).
+struct DownloadOperation { Com<ICoreWebView2DownloadOperation> op; bool userPaused=false; Workspace* owner=nullptr; unsigned tab=0; std::shared_ptr<Com<ICoreWebView2Controller>> view; ULONGLONG fullAt=0,markedAt=0,goneAt=0; bool insecure=false,markable=true,watching=false,removalWatch=false,fileSeen=false,removed=false; };
 static_assert(DL::Engine::InProgress==COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS&&DL::Engine::Interrupted==COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED&&DL::Engine::Completed==COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED,"engine download states");
 static_assert(DL::Engine::ReasonUserCanceled==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED&&DL::Engine::ReasonUserShutdown==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_SHUTDOWN&&DL::Engine::ReasonUserPaused==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED,"engine interrupt reasons");
 std::map<int,std::shared_ptr<DownloadOperation>> downloadOps;
@@ -1822,10 +1824,16 @@ bool ZoneMarksPossible(const std::wstring& path){
     return true;
 }
 // Pull the operation's current state into its history row (UI thread, engine events).
+void WatchRemovedDuringCheck(int id);void RemovedRowSettled(int id,COREWEBVIEW2_DOWNLOAD_STATE state,COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON reason);
 void SyncDownload(int id){
     auto found=downloadOps.find(id);auto* item=FindDownload(id);if(found==downloadOps.end()||!item)return;
     auto entry=found->second;auto* op=entry->op.p;if(!op)return;
     if(KeepWaitingForEngine(id))return;   // « Conserver »: the row shows the kept file while the engine ends its pass (WaitEnginePass)
+    if(entry->removed){   // « Retiré pendant l’analyse »: the row stays so, unless the engine gives its own verdict
+        COREWEBVIEW2_DOWNLOAD_STATE s=COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;op->get_State(&s);
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON r=COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NONE;if(s==COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED)op->get_InterruptReason(&r);
+        RemovedRowSettled(id,s,r);return;
+    }
     INT64 total=0,received=0;op->get_TotalBytesToReceive(&total);op->get_BytesReceived(&received);item->total=total;item->received=received;
     LPWSTR text=nullptr;if(SUCCEEDED(op->get_ResultFilePath(&text))&&text){if(*text)item->path=text;CoTaskMemFree(text);}
     text=nullptr;item->endTime=0;if(SUCCEEDED(op->get_EstimatedEndTime(&text))&&text){item->endTime=DL::ParseIsoTime(text);CoTaskMemFree(text);}
@@ -1849,6 +1857,7 @@ void SyncDownload(int id){
     const auto heldBy=DL::HeldReason(state,received,total,entry->userPaused,entry->fullAt?(std::int64_t)(tick-entry->fullAt):-1,entry->markedAt?(std::int64_t)(tick-entry->markedAt):-1,entry->insecure,entry->markable);
     item->held=heldBy!=DL::HeldBy::None;item->heldBy=heldBy;
     item->checking=full&&!item->held&&!entry->userPaused;   // the engine still checks the file: « Vérification… », no Pause
+    if(full&&!entry->userPaused&&!entry->removalWatch){entry->removalWatch=true;DeferAfter(DL::Keep::StepMs,[id]{WatchRemovedDuringCheck(id);});}   // checking or held: is the file still there?
     if(item->checking&&!checkingBefore)Log(L"DOWNLOAD checking: every byte in, the engine's own check of the file runs: "+DL::FileName(item->path));
     if(full&&!item->held&&!entry->watching&&!entry->userPaused){entry->watching=true;DeferAfter(250,[id]{auto f=downloadOps.find(id);if(f!=downloadOps.end())f->second->watching=false;if(!halted)SyncDownload(id);});}
     if(item->held&&!heldBefore)Log(L"DOWNLOAD held by the engine for the user's decision (all bytes in, still in progress, "+std::wstring(heldBy==DL::HeldBy::Mark?L"its pass over: the zone mark":heldBy==DL::HeldBy::Insecure?L"an insecure source":L"no zone mark possible, after the fallback")+L"): "+DL::FileName(item->path));
@@ -1877,6 +1886,53 @@ void SyncDownload(int id){
             DeleteFileW(item->path.c_str());PostMessageW(window,WM_APP+3,0,0);
         }else if(item->state!=DL::State::InProgress){Fail(L"Smoke download did not complete",E_FAIL);return;}
     }
+}
+// ---- A file removed while the engine checks or holds it (DL::RemovedDuringCheck) ----------------------------------------
+// Another program took the file from its path (an antivirus quarantines it: measured with EICAR, the engine then keeps the
+// download « in progress, every byte in », no file, no reason). Looked at every 250 ms while every byte is in and the
+// engine still checks or holds the file; seen first, then gone at two looks 500 ms apart, no keep of ours on it: the row
+// becomes « Retiré pendant l’analyse » (Failed, only Remove), the engine is let go (Cancel), and an empty file it may
+// leave at the path afterwards is removed (never a file with content). Its own verdict, before or after, wins.
+DL::Keep::At KeepPathState(const std::wstring& path);bool KeptByUs(int id);
+void RemovedLeftover(const std::wstring& path,std::int64_t size,int looks){
+    if(halted||looks>120)return;   // 60 s: the engine removes or stubs its file by name when its pass ends (measured up to ~25 s)
+    const auto now=KeptDownloads::SizeOf(path);
+    if(DL::Keep::EngineStub(now,size)&&DeleteFileW(path.c_str())){Log(L"DOWNLOAD removed during the check: the engine's empty file at the path removed");return;}
+    DeferAfter(500,[path,size,looks]{RemovedLeftover(path,size,looks+1);});
+}
+void RemovedRowSettled(int id,COREWEBVIEW2_DOWNLOAD_STATE state,COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON reason){
+    auto found=downloadOps.find(id);auto* item=FindDownload(id);if(found==downloadOps.end()||!item)return;
+    if(state==COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED&&DL::Engine::Verdict((int)reason)){   // the engine's verdict wins, as when it comes first
+        item->state=DL::State::Failed;item->canResume=false;item->reason=InterruptText(reason);
+        Log(L"DOWNLOAD removed during the check, then the engine's own verdict: reason="+std::to_wstring((int)reason)+L" "+DL::FileName(item->path));
+        ElementsDangerousDownload(id,item->path,item->uri,reason);
+        downloadOps.erase(found);SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);return;
+    }
+    if(state!=COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS)downloadOps.erase(found);   // our cancel went through: no engine reference kept
+}
+void WatchRemovedDuringCheck(int id){
+    auto found=downloadOps.find(id);auto* item=FindDownload(id);
+    if(found==downloadOps.end())return;
+    auto entry=found->second;entry->removalWatch=false;
+    if(halted||!item||!entry->op.p||entry->removed||entry->userPaused||item->state!=DL::State::InProgress||!(item->held||item->checking))return;
+    const bool kept=KeptByUs(id);
+    const auto at=KeepPathState(item->path);const ULONGLONG now=GetTickCount64();
+    if(at==DL::Keep::At::Left){entry->fileSeen=true;entry->goneAt=0;}
+    else if(at==DL::Keep::At::Gone&&entry->fileSeen&&!entry->goneAt)entry->goneAt=now;
+    if(!DL::RemovedDuringCheck(entry->fileSeen,at==DL::Keep::At::Gone,entry->goneAt?(std::int64_t)(now-entry->goneAt):-1,kept)){
+        entry->removalWatch=true;DeferAfter(250,[id]{WatchRemovedDuringCheck(id);});return;}
+    auto* op=entry->op.p;
+    COREWEBVIEW2_DOWNLOAD_STATE state=COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;op->get_State(&state);
+    if(state!=COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS){SyncDownload(id);return;}   // the engine decided first: its outcome stands
+    entry->removed=true;
+    const bool wasHeld=item->held;
+    item->state=DL::State::Failed;item->canResume=false;item->reason=DL::ReasonCode(I18n::Id::download_removed_during_check);
+    item->held=false;item->heldBy=DL::HeldBy::None;item->checking=false;item->endTime=0;
+    Log(std::wstring(L"DOWNLOAD removed during the engine's ")+(wasHeld?L"hold":L"check")+L" (gone from its path, not by us, for "+std::to_wstring((long long)(now-entry->goneAt))+L" ms): the engine is let go: "+DL::FileName(item->path));
+    SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);
+    const std::wstring path=item->path;const std::int64_t size=item->total>0?item->total:item->received;
+    if(FAILED(op->Cancel()))Log(L"DOWNLOAD removed during the check: the engine's cancel failed");
+    RemovedLeftover(path,size,0);
 }
 // ---- A download held for the user's decision (B07b « À confirmer ») --------------------------------------
 // WebView2 has no API to accept a file its SmartScreen check (or its insecure-download check) holds: no danger type,
@@ -1915,6 +1971,7 @@ struct KeepJob{std::wstring path,backup,uri,at;bool cancelled=false,marked=false
 std::map<int,KeepJob> keepJobs;
 ULONGLONG keepEngineUpAt=0;   // when this process's engine was first up (EngineReady): the adopted keeps' guard starts then
 bool KeepWaitingForEngine(int id){auto k=keepJobs.find(id);return k!=keepJobs.end()&&!k->second.cancelled;}
+bool KeptByUs(int id){return keepJobs.count(id)>0;}   // a « Conserver » of ours on this download, whatever its step
 // Test hooks, never in a --channel release build: BROWSER_TEST_KEEP_CAP_MS / BROWSER_TEST_KEEP_GUARD_MS replace the cap
 // and the guard; BROWSER_TEST_KEEP_SAVE=remove makes the attachment services pass remove the kept file and fail with
 // E_INVALIDARG (what was measured once), and runs that pass even on a file the engine marked.

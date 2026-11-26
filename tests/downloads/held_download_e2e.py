@@ -51,6 +51,12 @@ Expected (« Conserver », src/main.cpp KeepHeldDownload / WaitEnginePass / Watc
   - card-cancel-checking: « Annuler » on that checking row: the row stays cancelled, the engine's file goes, nothing is left;
   - card-real-hold:  a fresh unsigned .exe (a real SmartScreen hold): the card, promptly (seconds after the start recorded);
   - card-never-marked: no zone mark can come (test hook): the card after the fallback, « Conserver » keeps the file.
+  - card-removed-checking: no antivirus: the TEST removes the file at its path while the engine still checks it (reputation
+                     never answering; as Defender does with EICAR, measured): the row becomes « Retiré pendant l’analyse »
+                     (Failed, code @download_removed_during_check), never the card, no « Conserver », only the
+                     remove cross; the engine let go; nothing left in the folder (no empty file of the engine), even after exit;
+  - card-removed-held: the same while the card is shown (a real SmartScreen hold): the card goes, the same row;
+  - and the opposite: card-slow-check and card-real-hold (the file stays) never log a removal.
   Every keep case records the download folder's events (ReadDirectoryChangesW, timed). Engine facts behind the design:
   tests/downloads/download_engine_probe.py --observe (the engine removes a cancelled held file by name when its own pass on
   the file, the one that writes the zone mark, ends: at once when it was over, seconds later when it still ran).
@@ -374,7 +380,7 @@ def main() -> int:
         FILES[tag + '.exe'] = (fresh_exe(work, tag.replace('-', '_')), f'held-{tag}.exe')
     FILES['keep-early-cancel.exe'] = (FILES['keep-early-cancel.exe'][0] + os.urandom(150 << 20), 'held-keep-early-cancel.exe')   # a long scan
     FILES['plain.bin'] = (os.urandom(150000), 'plain-control.bin')
-    for tag in ('card-slow-check', 'card-real-hold', 'card-never-marked', 'card-cancel-checking'):
+    for tag in ('card-slow-check', 'card-real-hold', 'card-never-marked', 'card-cancel-checking', 'card-removed-checking', 'card-removed-held'):
         FILES[tag + '.exe'] = (fresh_exe(work, tag.replace('-', '_')), f'{tag}.exe')
     FILES['card-plain-big.bin'] = (os.urandom(300 << 20), 'card-plain-big.bin')
     # A reputation service that never answers (SmartScreen behind a VPN / proxy that swallows it): this test's engine maps
@@ -639,7 +645,8 @@ def main() -> int:
                     check(f'{name}: « Annuler » while checking: cancelled, the file gone, nothing left, the row does not come back', ok,
                           checking_row=checking, cancel=cancelled, folder=sorted(x.name for x in downloads.iterdir()), history_row=row[:2], log=lines(b, mark))
                     return
-                ok = (card_at is not None) == expect_card and (done_at is not None) == expect_complete and (kept is not False)
+                ok = (card_at is not None) == expect_card and (done_at is not None) == expect_complete and (kept is not False) \
+                     and 'DOWNLOAD removed during' not in b.log()[mark:]   # the file stayed: never taken for a removal
                 if probe_checking:
                     ok = ok and bool(checking) and (not checking['still_checking'] or (checking['pause'] == 'missing' and checking['cancel'] == 'found'))
                 check(f'{name}: card {"shown" if expect_card else "not shown"}{", completes by itself" if expect_complete else ""}', ok,
@@ -651,6 +658,47 @@ def main() -> int:
                 check(f'{name}: kept file survives exit: whole at its path, nothing of ours, no second name',
                       target.exists() and target.stat().st_size == size and not ours and sorted(x.name for x in downloads.iterdir()) == [fname],
                       folder=sorted(x.name for x in downloads.iterdir()), ours_left=ours, exit_log=[l for l in b.log().splitlines() if l.startswith('DOWNLOAD keep')])
+        def removed_case(name, file_key, when, extra_args=''):
+            """The test removes the engine's file at its path (no antivirus) once the engine checks it (when='checking') or
+            holds it with the card shown (when='held'): the removed row, never the card / « Conserver », nothing left."""
+            b, op, downloads = launch(name, base, extra_args); fname = FILES[file_key][1]; target = downloads / fname
+            kept_dir = b.app / 'kept-downloads'; watch = FolderWatch(downloads); closed = False
+            try:
+                mark = len(b.log()); t0 = time.monotonic(); dn.ev(op, f"location.href='{base}/{file_key}'")
+                trigger = 'DOWNLOAD checking' if when == 'checking' else 'DOWNLOAD held by the engine'
+                reached = dn.wait(lambda: trigger in b.log()[mark:] and 'DOWNLOAD state=2' not in b.log()[mark:] and target.exists(), 60)
+                card_before = b.uia(uia, 'DownloadKeep', True) if when == 'held' else None
+                removed_at, err = None, ''
+                end = time.monotonic() + 10
+                while reached and time.monotonic() < end:   # the engine may have it open: retried, as an antivirus would
+                    try:
+                        os.remove(target); removed_at = round(time.monotonic() - t0, 1); stamp(watch, 'the test removed the file at its path'); break
+                    except OSError as e:
+                        err = str(e); time.sleep(.1)
+                row_text = dn.wait(lambda: 'DOWNLOAD removed during the engine' in b.log()[mark:], 15)
+                seen_at = round(time.monotonic() - t0, 1) if row_text else None
+                keep_offered = b.uia(uia, 'DownloadKeep', True); remove_offered = b.uia(uia, 'DownloadRemove', True)
+                row = dn.wait(lambda: row_of(b, fname) if row_of(b, fname).startswith('F\t') else '', 10) or row_of(b, fname)
+                empty = dn.wait(lambda: not any(downloads.iterdir()), 60)   # the engine's leftover (an empty file) removed too
+                time.sleep(3); text = b.log()[mark:]
+                late_card = text.count('DOWNLOAD held by the engine') > (1 if when == 'held' else 0)
+                left = b.close(); closed = True
+                after = sorted(x.name for x in downloads.iterdir()); ours = sorted(x.name for x in kept_dir.iterdir()) if kept_dir.exists() else []
+                ok = bool(reached) and removed_at is not None and bool(row_text) and row.startswith('F\t') and '@download_removed_during_check' in row \
+                     and keep_offered == 'missing' and remove_offered == 'found' and bool(empty) and not after and not ours and not late_card \
+                     and (when != 'held' or card_before == 'found') and (when == 'held' or 'DOWNLOAD held by the engine' not in text)
+                check(f'{name}: the file removed while the engine {"checks" if when == "checking" else "holds"} it: « Retiré pendant l’analyse », no « Conserver », only the cross, nothing left',
+                      ok, reached=bool(reached), card_before=card_before, removed_at_s=removed_at, remove_error=err, row_said_at_s=seen_at, keep_offered=keep_offered,
+                      remove_offered=remove_offered, history_row=row[:80], folder_after_exit=after, ours_left=ours, engine_processes_left_after_25s=left,
+                      log=lines(b, mark), folder_events=[e for e in watch.events if 'Zone.Identifier' not in e])
+            finally:
+                if not closed:
+                    b.close()
+                watch.close()
+        if not only or 'card-removed-checking' in only:
+            removed_case('card-removed-checking', 'card-removed-checking.exe', 'checking', extra_args=slow_reputation)
+        if not only or 'card-removed-held' in only:
+            removed_case('card-removed-held', 'card-removed-held.exe', 'held')
         if not only or 'card-slow-check' in only:
             # The reputation service never answers: the engine completes the .exe by itself ~16 s after the last byte
             # (measured). No card: a slow check is not a risk verdict.
