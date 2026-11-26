@@ -163,6 +163,7 @@ int wmain(int argc, wchar_t** argv) {
     h.newSite = [&] { return newSite; };
     h.setNewSite = [&](const AS::NewSite& v) { ++newSiteSets; newSite = v; };
     h.newSiteLists = [](AS::ChatApp app) { return ChatLists(app); };
+    h.reducedMotion = [] { return false; };   // the border's cross-fade runs whatever this PC's animation setting
     SetProfile(TravailFill, TravailInk);
     SettingsUI::Drawer dr; Check(dr.Create(hi, owner, root, &st, h), "drawer created");
     using V = SettingsUI::View;
@@ -220,6 +221,10 @@ int wmain(int argc, wchar_t** argv) {
         return failures ? 1 : 0;
     }
     shot(L"section");
+    {   // As tall as the board (Paper 27K2-0: 980), at 1x and 2x: compared with Paper's export side by side.
+        dr.ScrollForTest(0); dr.SettleForTest(); Pump(20);
+        Check(dr.RenderForTest(shots + L"\\b-board-96.png", 96, 980, root) && dr.RenderForTest(shots + L"\\b-board-192.png", 192, 980, root), "capture b-board (the board's height, 96 and 192 dpi)");
+    }
     auto slots = dr.SlotsForTest();
     {
         using namespace SettingsUI;

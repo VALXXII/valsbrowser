@@ -1793,7 +1793,7 @@ private:
     void Reveal(int hit) {
         const auto now = Motion::Now(); const float scroll = scrolls_[depth_].Target();
         for (const auto& s : Slots(Current(), now, true)) {
-            if (s.hit != hit) continue;
+            if (s.hit != hit && !(s.kind == Kind::Cards && IsOpens(hit))) continue;   // « S'ouvre en »: either card is in its slot
             // Clear of the edge fades, so a focused row never sits half dissolved.
             const float top = Layout::viewTop + (scroll > 0 ? Layout::topFade / 2 : 0), bottom = ViewBottom(Current()) - Layout::bottomFade;
             if (s.top < top) ScrollTo(scroll - (top - s.top), now);

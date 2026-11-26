@@ -2,8 +2,8 @@
 # Réglages › « Annotations » (src/annotation-settings.h, src/settings-panel.h, src/settings.h):
 #  1. tests/settings_test.cpp (new keys: defaults, round trip, tolerant read), -Werror like test.ps1;
 #  2. tests/annotation_settings_test.cpp: pure model, the real drawer off screen (rows, Tab order, UIA tree,
-#     clear-all confirmation; « Ton agent »: no agent rows nor switch any more; lot R: no history rows), PNG captures in
-#     build/annotations-v2-qa/settings;
+#     clear-all confirmation; « Ton agent »: no agent rows nor switch any more; variant B since 2026-11-26: « S'ouvre en »,
+#     « Pour un nouveau site », « Historique », « Ce qui est envoyé »), PNG captures in build/annotations-v2-qa/settings;
 #  3. the user's REAL Claude Desktop / Codex configurations fingerprinted before and after: any change fails.
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
@@ -77,7 +77,15 @@ function Need($ok, $what) { if (-not $ok) { $p.Kill(); throw "UIA: $what" } ; Wr
 Need (-not ($rows | Where-Object { $_.Name -eq 'Connecter Claude Desktop' -or $_.Name -like 'Codex : *' })) '« Ton agent »: no MCP agent rows'
 Need (-not ($rows | Where-Object { $_.Name -eq "Afficher le lanceur d'annotations" })) 'no launcher switch (V3: the launcher only exists in the mode)'
 Need (-not ($rows | Where-Object { $_.Name -eq 'Proposer de connecter un agent' })) '« Ton agent »: no « Proposer de connecter un agent » switch'
-Need (-not ($rows | Where-Object { $_.Name -eq 'Conserver les terminées' -or $_.Name -eq 'Ouvrir le dossier des annotations' })) 'lot R: no retention row, no folder row (the annotation history is gone)'
+Need (-not ($rows | Where-Object { $_.Name -eq 'Ouvrir le dossier des annotations' })) 'no folder row'
+# Variant B (Paper « Réglages › Annotations · B (maquette prête) »)
+Need ($rows | Where-Object { $_.Type -eq 'List' -and $_.Name -eq "S'ouvre en" }) "« S'ouvre en »: a list"
+Need ($rows | Where-Object { $_.Type -eq 'ListItem' -and $_.Name -eq 'Commentaire' }) "« S'ouvre en »: Commentaire"
+Need ($rows | Where-Object { $_.Type -eq 'ListItem' -and $_.Name -eq 'Panneau' -and $_.Focusable }) "« S'ouvre en »: Panneau (chosen, focusable)"
+Need ($rows | Where-Object { $_.Name -eq 'Revoir le tutoriel' }) 'tutorial row'
+Need ($rows | Where-Object { $_.Name -eq 'Modèle' -and $_.Status -eq 'Opus 5.5 · Moyen' }) 'new site: Modèle, Opus 5.5 · Moyen'
+Need ($rows | Where-Object { $_.Name -eq 'Garder les annotations terminées' -and $_.Status -eq '30 jours' }) 'retention: 30 jours'
+Need ($rows | Where-Object { $_.Name -eq "Ce qui est envoyé à l'agent" }) "« Ce qui est envoyé à l'agent »"
 Need (-not ($rows | Where-Object { $_.Name -like '*Ctrl+Maj+H*' })) 'lot R: nothing names Ctrl+Maj+H'
 Need ($rows | Where-Object { $_.Name -eq 'Effacer toutes les annotations…' -and $_.Enabled }) 'clear-all button'
 Need ($rows | Where-Object { $_.Name -eq 'Fermer les réglages' }) 'close button'
