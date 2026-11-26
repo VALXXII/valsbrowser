@@ -28,6 +28,7 @@ import sys
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tests' / 'hygiene')); import hygiene  # noqa: E402  (tests/hygiene: no heavy leftovers)
 ap = argparse.ArgumentParser()
 ap.add_argument('--build', default='build/edge-zone-app')
 ap.add_argument('--fake', default='')
@@ -263,6 +264,8 @@ def main():
     finally:
         k32.TerminateJobObject(W.HANDLE(JOB), 1)
         (OUT / 'slot-report.json').write_text(json.dumps(report, indent=1, default=str), encoding='utf-8')
+        bad = hygiene.crashed() or any(not s['ok'] for s in report['steps'])   # tests/hygiene: the copy and the sealed home go
+        hygiene.discard(APP, failed=bad, evidence_to=OUT); hygiene.discard(HOME, failed=False)
     fails = [s['step'] for s in report['steps'] if not s['ok']]
     print('RESULT', 'all passed' if not fails else f'{len(fails)} failed', flush=True)
     return 1 if fails else 0

@@ -33,6 +33,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / 'tools/release'))
 import build as B  # noqa: E402
 import version as V  # noqa: E402
+sys.path.insert(0, str(ROOT / 'tests' / 'hygiene')); import hygiene  # noqa: E402  (tests/hygiene: no heavy leftovers)
 
 OUT = ROOT / 'build/update-integration-tests'
 GXX = str(B.BIN / 'g++.exe')
@@ -338,6 +339,7 @@ def main() -> int:
                                capture_output=True, text=True).stdout
     check('update-helper' not in leftovers.lower(), 'no update helper process left running')
     print('\nE2E', 'FAILED: ' + '; '.join(failures) if failures else 'PASSED')
+    hygiene.tidy(work, failed=bool(failures))   # tests/hygiene: the temp installs and fixtures go (evidence.zip when red)
     return 1 if failures else 0
 
 

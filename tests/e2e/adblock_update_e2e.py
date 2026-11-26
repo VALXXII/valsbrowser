@@ -20,6 +20,7 @@ Checks:
 """
 import argparse, ctypes, ctypes.wintypes as W, http.server, os, shutil, subprocess, sys, threading, time
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'hygiene')); import hygiene  # noqa: E402  (tests/hygiene: no heavy leftovers)
 os.environ.setdefault('BROWSER_NO_ONBOARDING', '1')   # fresh installed layout: not the first-run window (src/onboarding-flow.h)
 
 ap = argparse.ArgumentParser(); ap.add_argument('--app', required=True); ap.add_argument('--out', required=True); a = ap.parse_args()
@@ -102,5 +103,6 @@ try:
 finally:
     srv.shutdown()
 (out / 'log-tail.txt').write_text(text()[-20000:], encoding='utf-8')
+hygiene.tidy(out, failed=bool(fails))   # tests/hygiene: the installed copies go; log-tail.txt stays
 print(f'{fails} failure(s)')
 sys.exit(1 if fails else 0)

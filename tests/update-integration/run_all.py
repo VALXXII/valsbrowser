@@ -383,12 +383,18 @@ def main() -> int:
     for k in [k for k in os.environ if k not in clean] + [G.REAL_AGENT_SWITCH, G.REAL_OPT_IN[0], 'BROWSER_CHAT_FAKE_AGENT']:
         os.environ.pop(k, None)
     OUT.mkdir(parents=True, exist_ok=True)
+    sys.path.insert(0, str(ROOT / 'tests' / 'hygiene'))
+    import hygiene   # over 10 GB of test cache: a loud banner before the run and at its end (tests/hygiene)
+    hygiene.guard(budget_s=60)
     steps = {'existing': existing_fixtures, 'peers': peer_suites, 'integration': integration}
-    for key, step in steps.items():
-        if a.only in (None, key):
-            step()
-    if a.app and a.only in (None, 'app'):
-        check_app((ROOT / a.app).resolve())
+    try:
+        for key, step in steps.items():
+            if a.only in (None, key):
+                step()
+        if a.app and a.only in (None, 'app'):
+            check_app((ROOT / a.app).resolve())
+    finally:   # again at the end, failure or not: the last lines of the log are the ones the night report reads
+        hygiene.guard(budget_s=60)
     print('\nALL PASSED')
     for label, seconds in results:
         print(f'  ok  {seconds:6.1f}s  {label}')

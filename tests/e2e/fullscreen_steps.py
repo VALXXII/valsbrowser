@@ -32,6 +32,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / 'tests' / 'annotations'))
 import sandbox_qa as Q   # noqa: E402  (CDP WebSocket client)
+sys.path.insert(0, str(ROOT / 'tests' / 'hygiene')); import hygiene  # noqa: E402  (tests/hygiene: no heavy leftovers)
 
 APP = ROOT / 'build' / 'fullscreen-steps-app'
 PORT, WEB = 9348, 5204
@@ -581,5 +582,11 @@ if __name__ == '__main__':
     ap.add_argument('--split', action='store_true'); ap.add_argument('--windowed', action='store_true')
     ap.add_argument('--desktop', choices=('screen', 'hidden'), default='screen')
     args = ap.parse_args()
-    code = run(args)
+    code = 1
+    try:
+        code = run(args)
+    finally:   # tests/hygiene: the copy and its profile go; the report stays (timelines and films zipped when red)
+        hygiene.discard(APP, failed=bool(code or failures), evidence_to=globals().get('out_dir'))
+        if globals().get('out_dir'):
+            hygiene.tidy(out_dir, failed=bool(code or failures))
     sys.exit(1 if code or failures else 0)

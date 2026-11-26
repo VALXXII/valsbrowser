@@ -17,6 +17,7 @@ banner's). Exit code 0 only when both hold. The app runs in a job object (KILL_O
 from __future__ import annotations
 import argparse, ctypes, ctypes.wintypes as W, http.server, json, os, shutil, sys, threading, time
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'hygiene')); import hygiene  # noqa: E402  (tests/hygiene: no heavy leftovers)
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--app', required=True); ap.add_argument('--out', required=True)
@@ -174,5 +175,6 @@ check(result.get('focus_on'), 'Ctrl+Maj+F from the banner turns Mode Focus on')
 check(result.get('tab_stayed'), 'Tab stays the banner\'s (no browser command)')
 report['result'] = result
 (out / 'report.json').write_text(json.dumps(report, indent=1), encoding='utf-8')
+hygiene.tidy(out, failed=bool(fails))   # tests/hygiene: the copy goes; report.json stays
 print(f"{len(report['checks']) - len(fails)} / {len(report['checks'])} checks passed; report {out / 'report.json'}")
 sys.exit(1 if fails else 0)

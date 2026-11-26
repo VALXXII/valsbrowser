@@ -23,6 +23,7 @@ os.environ.setdefault('BROWSER_NO_ONBOARDING', '1')   # fresh installed layout: 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/release'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(ROOT / 'tests' / 'hygiene')); import hygiene  # noqa: E402  (tests/hygiene: no heavy leftovers)
 import package as K  # noqa: E402
 
 user32, gdi32 = ctypes.WinDLL('user32', use_last_error=True), ctypes.WinDLL('gdi32')
@@ -320,6 +321,8 @@ def main() -> int:
                 pass
         delete_tree(key.rsplit('\\', 2)[0])
         (out / 'e2e-real.txt').write_text('\n'.join(log_lines) + '\n', encoding='utf-8')
+        for p in (run, test_setup, stub, res):   # tests/hygiene: the temp install and the TEST setup go (app and dist stay)
+            hygiene.remove(p)
     log('E2E OK')
     (out / 'e2e-real.txt').write_text('\n'.join(log_lines) + '\n', encoding='utf-8')
     return 0

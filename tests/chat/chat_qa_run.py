@@ -607,4 +607,5 @@ def main(args):
     failed = [s for s in report['steps'] if not s['ok']]
     print(f"\n{len(report['steps']) - len(failed)}/{len(report['steps'])} steps passed; report: {C.QA / 'report.json'}")
     print('measures:', json.dumps(report['measures']))
+    C.tidy(failed=bool(failed))   # tests/hygiene: our copy, its profile and the sealed home go (logs zipped into build/chat-qa when red)
     return 1 if failed else 0
