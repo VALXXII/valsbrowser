@@ -666,7 +666,13 @@ def main() -> int:
             try:
                 mark = len(b.log()); t0 = time.monotonic(); dn.ev(op, f"location.href='{base}/{file_key}'")
                 trigger = 'DOWNLOAD checking' if when == 'checking' else 'DOWNLOAD held by the engine'
-                reached = dn.wait(lambda: trigger in b.log()[mark:] and 'DOWNLOAD state=2' not in b.log()[mark:] and target.exists(), 60)
+                reached = dn.wait(lambda: trigger in b.log()[mark:] and 'DOWNLOAD state=' not in b.log()[mark:] and target.exists(), 60)
+                if reached and when == 'checking':
+                    # During the engine's pass, as an antivirus removes a file (EICAR: within a second): 2 s into the check, the
+                    # file still in place. (Removed 31 ms after the engine put it in place, the engine fails the download by
+                    # itself, « Erreur de fichier »: its own outcome, measured, not this case.)
+                    time.sleep(2)
+                    reached = 'DOWNLOAD state=' not in b.log()[mark:] and target.exists()
                 card_before = b.uia(uia, 'DownloadKeep', True) if when == 'held' else None
                 removed_at, err = None, ''
                 end = time.monotonic() + 10
