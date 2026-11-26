@@ -207,7 +207,8 @@ def test_refusals():
     local = os.environ.get('LOCALAPPDATA', '')
     cases = {'the repository': ROOT, 'build/ itself': ROOT / 'build', 'a drive': pathlib.Path('C:\\'),
              '%TEMP% itself': pathlib.Path(os.environ['TEMP']), 'the home folder': pathlib.Path.home(),
-             'build/lottie-backend': ROOT / 'build' / 'lottie-backend', 'outside build/ and %TEMP%': HERE}
+             'build/lottie-backend': ROOT / 'build' / 'lottie-backend', 'outside build/ and %TEMP%': HERE,
+             "another worktree's build/": ROOT.parent / 'another-worktree' / 'build' / 'fh-e2e'}
     if local:
         cases['the installed browser'] = pathlib.Path(local) / 'browser' / 'versions'
     for label, p in cases.items():

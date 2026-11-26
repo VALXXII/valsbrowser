@@ -578,8 +578,9 @@ def main():
             'command': 'python tests/annotation-general/run.py --' + part + (' --build' if args.build else '') + (' --only ' + ','.join(only) if only else '')}
     # tests/hygiene: the suites' shared copy of the browser (its profile) and sealed home go once, at the end (their logs
     # zipped into this report's folder when the run is red); then the test cache is measured again for the report
-    for shared in ('chat-qa-app', 'chat-qa-work'):
-        hygiene.discard(ROOT / 'build' / shared, failed=not green, evidence_to=folder, cap_mb=15)
+    for shared in ('chat-qa-app', 'chat-qa-work'):   # only when a suite of THIS run used it (each test cleans what it made)
+        if (ROOT / 'build' / shared).is_dir() and (ROOT / 'build' / shared).stat().st_mtime >= started - 5:
+            hygiene.discard(ROOT / 'build' / shared, failed=not green, evidence_to=folder, cap_mb=15)
     cache = hygiene.guard(budget_s=60)
     data['testCache'] = cache['line'] + (' — **ALERTE** (build/test-cache-alert.md : à dire dans le rapport de nuit)' if cache['over'] else ' — sous la limite')
     write_report(folder, data)

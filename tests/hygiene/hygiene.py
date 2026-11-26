@@ -21,8 +21,9 @@ tidy(folder, failed):
   - a junction or a symbolic link is never followed: the link itself is removed, what it points to is never touched
     (21 Nov: a recursive delete through a junction emptied the main checkout's toolchain);
   - a file still held by a closing browser is retried for a few seconds, then named as left behind;
-  - only under this checkout's build/ folder or under %TEMP%: anything else (the repository, build/ itself, %TEMP%
-    itself, the installed browser and its profile in %LOCALAPPDATA%\\browser, a drive) is refused;
+  - only under THIS checkout's build/ folder or under %TEMP%: anything else (another worktree's build/ — each test
+    cleans only what it made —, the repository, build/ itself, %TEMP% itself, the installed browser and its profile in
+    %LOCALAPPDATA%\\browser, a drive) is refused;
   - BROWSER_TEST_KEEP=1 keeps everything (a person who wants to look at a run).
 
 guard(): the test cache = this checkout's build/ test folders + the test folders of %TEMP% (browser-*, probe-*,
