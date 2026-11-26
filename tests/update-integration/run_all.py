@@ -324,6 +324,31 @@ def version_strings(exe: Path) -> dict:
     return out
 
 
+AGENTS_OFF_LINE = b'real agents off in this build'
+AGENT_RUNTIME_MARK = b'BROWSER_ANNOTATIONS_TEST without BROWSER_CHAT_FAKE_AGENT'   # the test guard's line: every channel
+
+
+def check_agents_rule(app: Path, info: dict, annotations: bool | None = None) -> None:
+    """This computer's agents (src/real-agents.h): only the public release looks for Claude Code / Codex by itself. The
+    rule of the other builds is compiled out of a release (src/agent-runtime.cpp, #ifndef BROWSER_CHANNEL_RELEASE), so its
+    log line is never in a release browser.exe: a release built without its channel's define would carry it — and ship
+    with the users' agents off. Any other build that has the agent runtime (the chat) carries it.
+    `annotations`: a release with the annotation mode compiled in (its bridge shipped) must have the agent runtime, or
+    this check would say nothing."""
+    data = (app / 'browser.exe').read_bytes()
+    runtime, off = AGENT_RUNTIME_MARK in data, AGENTS_OFF_LINE in data
+    print(f'  agents rule: channel {info["channel"]}, agent runtime {"in" if runtime else "not in"} browser.exe, '
+          f'« real agents off » line {"present" if off else "absent"}')
+    if info['channel'] == 'release':
+        if off:
+            sys.exit('release browser.exe carries « real agents off in this build »: its agent runtime was not compiled as the '
+                     'release channel (BROWSER_CHANNEL_RELEASE) — it would never look for the users\' Claude Code / Codex')
+        if annotations and not runtime:
+            sys.exit('release browser.exe has the annotation mode but no agent runtime marker: the agents rule cannot be checked')
+    elif runtime and not off:
+        sys.exit(f'{info["channel"]} browser.exe has the agent runtime but not the « real agents off » rule (src/real-agents.h)')
+
+
 def check_app(app: Path) -> None:
     print(f'== static checks {app}')
     info = json.loads((app / 'version.json').read_text(encoding='utf-8'))
@@ -403,6 +428,7 @@ def check_app(app: Path) -> None:
             sys.exit(f'release app: bridge present={bridge.is_file()} but annotation mode compiled in={annotations}')
     if bridge.is_file():
         K.check_console_x64(bridge)
+    check_agents_rule(app, info, annotations=bridge.is_file() if info['channel'] == 'release' else None)
     for required in ('WebView2Loader.dll', 'assets/fonts/InterDisplay-Regular.ttf', 'WebView2-LICENSE.txt'):
         if not (app / required).is_file():
             sys.exit(f'missing {required}')

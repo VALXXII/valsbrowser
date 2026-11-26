@@ -23,13 +23,13 @@ std::wstring Env(const wchar_t* name) {
     if (!n) return L"";
     std::wstring v(n, L'\0'); const DWORD got = GetEnvironmentVariableW(name, v.data(), n); v.resize(got); return v;
 }
+// Never in the public release. This file does not include build-info.h, so the channel's define never reached it: until
+// 26 Nov 2026 these hooks (and the local script below) were live in release builds under the test switch. The channel
+// comes from src/agent-runtime.cpp, which sees it (AgentRuntime::ReleaseChannelBuild).
 bool TestHooks() {
-#ifdef BROWSER_CHANNEL_RELEASE
-    return false;
-#else
+    if (AgentRuntime::ReleaseChannelBuild()) return false;
     wchar_t probe[8]; SetLastError(ERROR_SUCCESS);
     return GetEnvironmentVariableW(L"BROWSER_ANNOTATIONS_TEST", probe, 8) != 0 || GetLastError() != ERROR_ENVVAR_NOT_FOUND;
-#endif
 }
 
 }  // namespace
@@ -200,10 +200,7 @@ Result Run(const Options& o, const std::function<void(Stage)>& stage, const std:
     if (!MakeDirs(work)) { r.error = Error::Disk; r.detail = "work folder " + std::to_string(GetLastError()); return r; }
     const std::wstring script = work + L"\\install.ps1", logFile = work + L"\\install.log";
     // 1. The script: the official one over HTTPS, or (tests, fake-profile trials; never in a release) a local one.
-    bool local = false;
-#ifndef BROWSER_CHANNEL_RELEASE
-    local = !o.scriptFile.empty();
-#endif
+    const bool local = !AgentRuntime::ReleaseChannelBuild() && !o.scriptFile.empty();   // never in the public release (see TestHooks)
     if (local) {
         if (!CopyFileW(o.scriptFile.c_str(), script.c_str(), FALSE)) { r.error = Error::Disk; r.detail = "copy script " + std::to_string(GetLastError()); return r; }
     } else {

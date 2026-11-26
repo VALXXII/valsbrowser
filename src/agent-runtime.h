@@ -106,10 +106,11 @@ struct Environment {
     static Environment FromProcess(const std::wstring& dataRoot);
     const Pins& ThePins() const { return pins ? *pins : BuiltInPins(); }
 };
-// True in the public release channel (src/real-agents.h). AgentStatus::Install asks it: outside the release channel an
-// environment that refuses every agent (the test guard, or no opt-in) downloads and runs no official installer; the
-// release channel's installers behave exactly as they always did. (Exported from here: this file knows the channel,
-// src/agent-install.cpp does not include build-info.h.)
+// True in the public release channel (src/real-agents.h). Exported from here: agent-runtime.cpp sees the channel (it
+// includes build-info.h), src/agent-install.cpp does not. Asked by AgentStatus::Install (outside the release channel an
+// environment that refuses every agent downloads and runs no official installer; the release channel's installers are
+// unchanged) and by the installer's test hooks (BROWSER_AGENT_INSTALL_SCRIPT, BROWSER_AGENT_PATH_KEY, a local script
+// instead of the official download): never in the public release.
 bool ReleaseChannelBuild();
 
 // Paths (no I/O).

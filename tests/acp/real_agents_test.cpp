@@ -1,8 +1,9 @@
 // This computer's own agents (src/real-agents.h): the public release channel looks for them and runs them as before; any
 // other build does not, unless BROWSER_CHAT_REAL_AGENT=1; the test switch keeps its own guard. Compiled twice by
-// tests/acp/run_tests.py:
-//   real_agents_test_release.exe  with -DBROWSER_CHANNEL_RELEASE (what tools/release/build.py --channel release defines)
-//   real_agents_test_dev.exe      without (dev, preview, test hosts, unstamped builds)
+// tests/acp/run_tests.py, each time as tools/release/build.py compiles the browser (BROWSER_HAS_BUILD_INFO and the
+// build-info.h it generates — so src/agent-install.cpp, which does not include it, sees no channel, as in a real build):
+//   real_agents_test_release.exe  build-info.h of --channel release (it defines BROWSER_CHANNEL_RELEASE)
+//   real_agents_test_dev.exe      build-info.h of the default channel (dev, preview)
 //   real_agents_test_<channel>.exe <fake-cli.exe> <fake-acp-agent.exe> <temporary folder>
 //
 // Never the real CLIs. Every case runs on a sealed process environment (PATH, USERPROFILE, APPDATA, LOCALAPPDATA under the
@@ -15,6 +16,7 @@
 #include <cstring>
 #include <vector>
 
+#include "../../src/agent-install.h"
 #include "../../src/agent-runtime.h"
 #include "../../src/agent-status.h"
 #include "../../src/real-agents.h"
@@ -23,6 +25,7 @@
 using namespace AcpTest;
 namespace AR = AgentRuntime;
 namespace AS = AgentStatus;
+namespace AI = AgentInstall;
 
 namespace {
 
@@ -253,6 +256,44 @@ void TestSwitch() {
     }
 }
 
+// ---------------------------------------------------------------- 4. the installer's test hooks: never in the public release
+// src/agent-install.cpp has test hooks « never in a release » (BROWSER_AGENT_INSTALL_SCRIPT: a local .ps1 instead of the
+// official installer; BROWSER_AGENT_PATH_KEY: a registry key of the test's instead of HKCU\Environment; Run's local
+// script). That file does not include build-info.h: until 26 Nov 2026 the release define never reached it and the hooks
+// were live in release builds under the test switch. Now it asks AgentRuntime::ReleaseChannelBuild().
+void InstallerHooks() {
+    const Sealed s = Seal(L"installer-hooks");
+    const std::wstring script = s.root + L"\\local-install.ps1", marker = s.root + L"\\local-install-ran.txt";
+    CHECK(WriteFileText(script, "'ran' | Set-Content -LiteralPath '" + Narrow(marker) + "'\r\n"));   // harmless: writes a marker
+    const std::wstring key = L"Software\\BrowserTests\\RealAgents-" + std::to_wstring(GetCurrentProcessId());
+    Switches(L"1", nullptr, nullptr);
+    SetEnvironmentVariableW(L"BROWSER_AGENT_INSTALL_SCRIPT", script.c_str());
+    SetEnvironmentVariableW(L"BROWSER_AGENT_PATH_KEY", key.c_str());
+    AR::Environment env;
+    env.dataRoot = s.data;
+    env.userProfile = s.profile;
+    const AI::Options o = AI::DefaultOptions(AR::Agent::Claude, env);
+    if (kRelease) {
+        // the official installer, the real user PATH key: the hooks are not read
+        CHECK(o.scriptFile.empty() && o.environment.empty() && o.path.key == L"Environment" && o.path.broadcast);
+        CHECK(o.scriptUrl == AI::OfficialScriptUrl(AR::Agent::Claude));
+        // and Run ignores a local script even when it is given: with the official address unreachable, it fails on the
+        // download (nothing is run; the local script would have written its marker)
+        AI::Options run = o;
+        run.scriptFile = script;
+        run.scriptUrl = L"https://127.0.0.1:9/install.ps1";
+        run.workDir = s.root + L"\\work";
+        run.userBinDir.clear();
+        const AI::Result r = AI::Run(run);
+        CHECK(!r.Ok() && r.error == AI::Error::Network && !Exists(marker));
+    } else {
+        CHECK(o.scriptFile == script && o.path.key == key && !o.path.broadcast);   // the test hooks, as the trials use them
+    }
+    SetEnvironmentVariableW(L"BROWSER_AGENT_INSTALL_SCRIPT", nullptr);
+    SetEnvironmentVariableW(L"BROWSER_AGENT_PATH_KEY", nullptr);
+    CHECK(!Called(s));
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -271,14 +312,16 @@ int wmain(int argc, wchar_t** argv) {
     }
     std::vector<SavedVar> saved;
     for (const wchar_t* name : {L"PATH", L"USERPROFILE", L"LOCALAPPDATA", L"APPDATA", L"BROWSER_ANNOTATIONS_TEST", L"BROWSER_CHAT_FAKE_AGENT",
-                                L"BROWSER_CHAT_REAL_AGENT", L"BROWSER_CHAT_FAKE_AGENT_LAUNCH_ONLY"})
+                                L"BROWSER_CHAT_REAL_AGENT", L"BROWSER_CHAT_FAKE_AGENT_LAUNCH_ONLY", L"BROWSER_AGENT_INSTALL_SCRIPT",
+                                L"BROWSER_AGENT_PATH_KEY"})
         saved.push_back(SaveVar(name));
     SetEnvironmentVariableW(L"BROWSER_CHAT_FAKE_AGENT_LAUNCH_ONLY", nullptr);
     std::printf("channel: %s\n", kRelease ? "release (BROWSER_CHANNEL_RELEASE)" : "not the release (dev, preview, test builds)");
     struct {
         const char* name;
         void (*run)();
-    } tests[] = {{"no switch (a user's start)", NoSwitch}, {"opt-in BROWSER_CHAT_REAL_AGENT=1", OptIn}, {"test switch", TestSwitch}};
+    } tests[] = {{"no switch (a user's start)", NoSwitch}, {"opt-in BROWSER_CHAT_REAL_AGENT=1", OptIn}, {"test switch", TestSwitch},
+                 {"installer test hooks", InstallerHooks}};
     for (const auto& t : tests) {
         const int before = Failures();
         t.run();

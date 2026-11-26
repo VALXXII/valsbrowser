@@ -11,11 +11,14 @@
                        CLI detection on fake folders with a fake CLI, launch command, the fake-agent hook and the
                        terminal sign-in; then REAL downloads of the pinned Node.js and adapters from nodejs.org and
                        registry.npmjs.org into a temporary folder, fingerprints checked, cache, refusals
-  real_agents_test     this computer's agents by build channel (src/real-agents.h), compiled twice: as the public
-                       release (-DBROWSER_CHANNEL_RELEASE: detection as before) and as any other build (nothing looked
+  real_agents_test     this computer's agents by build channel (src/real-agents.h), compiled twice as build.py compiles
+                       the browser: as the public release (detection as before; the installer's test hooks never
+                       read) and as any other build (nothing looked
                        for, probed, prepared, installed or run without BROWSER_CHAT_REAL_AGENT=1; the « Ton agent » hub
                        shows « not installed » and logs why once); the opt-in; the test switch's own guard. Fake CLIs on a
                        sealed environment only
+  channel objects      src/agent-runtime.cpp compiled as build.py does, release and dev, -O2 and -O0: the « real agents
+                       off » line is in no release object and in every other one
   --quick              skip the real downloads (about 120 MB)
   --no-console         skip the ONE test that opens a visible console window (the terminal sign-in of
                        agent_runtime_test): for runs outside the night round. The run then says
@@ -32,6 +35,7 @@ fingerprinted before and after; any process left running from build/acp-test fai
 """
 import argparse
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -84,6 +88,44 @@ def run(cmd, label, timeout=1200, env=None):
 
 def compile_exe(name, sources, libs=()):
     run([GXX, *FLAGS, *sources, "-o", OUT / name, *libs], f"compile {name}")
+
+
+def release_build():
+    """tools/release/build.py as a module (its main() is not run): its compile flags and its build-info.h generator."""
+    spec = importlib.util.spec_from_file_location("release_build", ROOT / "tools" / "release" / "build.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def channel_gen(B, channel):
+    """The build-info.h build.py writes for `channel` (a fixed build number and commit: no git needed)."""
+    gen = OUT / f"gen-{channel}"
+    B.write_build_info(gen, B.version_mod.identity(4242, "0" * 40, channel), B.DEFAULT_REPO)
+    return gen
+
+
+OFF_LINE = b"real agents off in this build"
+
+
+def channel_objects(B):
+    """Build level (src/real-agents.h): src/agent-runtime.cpp compiled as tools/release/build.py compiles it — its flags,
+    BROWSER_HAS_BUILD_INFO, its generated build-info.h. A release object must not hold the « real agents off » line, at
+    build.py's -O2 nor at -O0 (the rule is compiled out, not left to the optimizer); any other channel's object holds it.
+    A release build that lost the channel's define would carry it, and fail here and in run_all.py check_app."""
+    for channel in ("release", "dev"):
+        gen = channel_gen(B, channel)
+        for opt in ("-O2", "-O0"):
+            obj = OUT / f"agent-runtime-{channel}{opt}.o"
+            run([GXX, "-std=c++17", opt, *B.WARNINGS, "-static", "-municode", "-Isrc", f"-I{gen}", "-DBROWSER_HAS_BUILD_INFO",
+                 f"-ffile-prefix-map={ROOT}=.", "-fstack-protector-strong", "-c", "src/agent-runtime.cpp", "-o", obj],
+                f"compile agent-runtime.o as build.py ({channel} channel, {opt})")
+            has = obj.is_file() and OFF_LINE in obj.read_bytes()
+            want = channel != "release"
+            print(f"  agent-runtime.o {channel} {opt}: « real agents off » line {'present' if has else 'absent'}"
+                  f" ({'ok' if has == want else 'WRONG'})", flush=True)
+            if has != want:
+                fail(f"channel object {channel} {opt}", "the release object holds the line" if has else "the line is missing")
 
 
 def fingerprints():
@@ -350,10 +392,13 @@ def main():
             # « Ton agent » (design/ton-agent-interface.md): the one status + the official installers, on fakes only.
             compile_exe("agent_status_test.exe", ["tests/acp/agent_status_test.cpp", "src/agent-install.cpp", *RUNTIME], [*RUNTIME_LIBS, "-lpsapi"])
             # This computer's agents by build channel (src/real-agents.h): the same test built as the public release, then
-            # as any other build.
-            for channel, defines in (("release", ["-DBROWSER_CHANNEL_RELEASE"]), ("dev", [])):
-                compile_exe(f"real_agents_test_{channel}.exe", [*defines, "tests/acp/real_agents_test.cpp", "src/agent-install.cpp", *RUNTIME],
-                            [*RUNTIME_LIBS, "-lpsapi"])
+            # as any other build — each time as build.py builds the browser (its build-info.h: agent-install.cpp sees no
+            # channel of its own, as in a real build).
+            B = release_build()
+            for channel in ("release", "dev"):
+                compile_exe(f"real_agents_test_{channel}.exe", [f"-I{channel_gen(B, channel)}", "-DBROWSER_HAS_BUILD_INFO",
+                            "tests/acp/real_agents_test.cpp", "src/agent-install.cpp", *RUNTIME], [*RUNTIME_LIBS, "-lpsapi"])
+            channel_objects(B)
         if args.real or args.real_only:
             compile_exe("real_adapter_probe.exe", ["tests/acp/real_adapter_probe.cpp", *RUNTIME], RUNTIME_LIBS)
         if failures:
