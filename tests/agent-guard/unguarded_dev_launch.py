@@ -7,11 +7,12 @@ Why: about 50 test scripts start the built browser without the agent guard (no B
 (« AGENTS claude: ready <version> »). Since then a build that is not the public release looks for no agent at all unless
 BROWSER_CHAT_REAL_AGENT=1 (tools/dev/launch-with-real-agents.ps1).
 
-What it does: tests/downloads/download_navigation_e2e.py's OWN launcher, unchanged (its Browser class: a throwaway copy of
-the payload, the process environment as it is, no guard), for one short case — a navigation that turns into a download —
-on a Windows desktop of its own that is never shown: an inner Python process is started on that desktop
-(CreateProcessW, STARTUPINFO.lpDesktop) and the browser it starts inherits it. Nothing reaches the screen, the mouse,
-the keyboard or the foreground.
+What it does: one short case of tests/downloads/download_navigation_e2e.py (a navigation that turns into a download: its
+fixture, its CDP helpers, its Browser class's methods), with the browser started the UNGUARDED way — subprocess.Popen,
+the process environment as it is, no test switch: what that harness did until #161 (it goes through agent_guard since)
+and what the launchers still listed PENDING in tests/agent-guard/run_tests.py do. On a Windows desktop of its own that is
+never shown: an inner Python process is started on that desktop (CreateProcessW, STARTUPINFO.lpDesktop) and the browser
+it starts inherits it. Nothing reaches the screen, the mouse, the keyboard or the foreground.
 
 Safety, checked before anything starts (refused otherwise):
   - the build is not the public release (its version.json channel) and carries the rule (its browser.exe holds the log
@@ -73,9 +74,30 @@ def inner() -> int:
         if (APP / f).exists():
             shutil.copy2(APP / f, COPY / f)
     shutil.copytree(APP / 'assets', COPY / 'assets')
+    import subprocess, urllib.request
+
+    class Unguarded(mod.Browser):
+        """The harness's browser, started as its unguarded version was (main before #161): its own session and settings
+        files, Popen with os.environ as it is plus the DevTools port — no guarded_env, no test switch, no watch of its."""
+        def __init__(self, app, base, downloads, ask, job):
+            self.app, self.port = app, mod.free_port()
+            self.exe = app / 'browser.exe'
+            self.http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            (app / 'session').write_text(f'browser-session-2\n0\n1\n"{base}/page"\n0\n', encoding='utf-8', newline='\n')
+            (app / 'settings').write_text('browser-settings 1\nrestore-tabs=1\nconfirm-close-tabs=0\n'
+                                          f'download-folder={downloads}\nask-where-to-save={1 if ask else 0}\n', encoding='utf-8', newline='\n')
+            env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f'--remote-debugging-port={self.port} --remote-debugging-address=127.0.0.1')
+            self.proc = subprocess.Popen([str(self.exe)], cwd=app, env=env, creationflags=0x4)   # suspended: in the job first
+            handle = W.HANDLE(int(self.proc._handle))
+            if not mod.k32.AssignProcessToJobObject(job, handle):
+                self.proc.kill(); raise OSError('AssignProcessToJobObject failed')
+            mod.ntdll.NtResumeProcess(handle)
+            self.sockets = []
+
     b = None
     try:
-        b = mod.Browser(COPY, base, downloads, False, job)   # unchanged: subprocess.Popen with os.environ as it is
+        assert not any(k.upper() in SWITCHES for k in os.environ), 'a switch reached the inner launcher: refused'
+        b = Unguarded(COPY, base, downloads, False, job)
         result['browser_pid'] = b.proc.pid
         op = b.connect(lambda t: t.get('url', '') == base + '/page' and t.get('title') == 'OPENER', 40)
         result['page_loaded'] = bool(op)
