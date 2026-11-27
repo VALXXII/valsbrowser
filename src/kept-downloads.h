@@ -75,6 +75,18 @@ inline bool HoldsOurBytes(const std::wstring& path, const std::wstring& backup) 
     const bool same = x.dwVolumeSerialNumber == y.dwVolumeSerialNumber && x.nFileIndexHigh == y.nFileIndexHigh && x.nFileIndexLow == y.nFileIndexLow;
     return same || (x.nFileSizeHigh == y.nFileSizeHigh && x.nFileSizeLow == y.nFileSizeLow && (x.nFileSizeHigh || x.nFileSizeLow));
 }
+// A regular file at `p` (not a folder, not a link of the file system): the only thing our name ever is.
+inline bool RegularFile(const std::wstring& p) {
+    const DWORD a = GetFileAttributesW(p.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && !(a & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
+}
+// A keep that could not be made (no hard link, the copy failed): nothing of the user's was ever under our name. Its note goes
+// whatever stands there; our name too when it is a file (a copy that failed midway). Something else at our name (a folder
+// planted there, another program's) is left alone.
+inline void Abandon(const std::wstring& backup) {
+    if (RegularFile(backup)) DeleteFileW(backup.c_str());
+    DeleteFileW(SidecarOf(backup).c_str());
+}
 // The same bytes: the same file (a hard link), or two files of the same non-zero size whose whole content is equal.
 inline bool SameBytes(const std::wstring& a, const std::wstring& b) {
     if (SameFileId(a, b)) return true;
@@ -132,9 +144,10 @@ inline std::vector<Result> Sweep(const std::wstring& folder, const std::wstring&
     FindClose(h);
     for (const auto& n : names) {
         unsigned long pid = 0; std::wstring file; const std::wstring leftover = folder + L"\\" + n;
-        if (!ParseName(n, pid, file)) {   // a sidecar alone (its file already went): dropped once its process is gone
+        if (!ParseName(n, pid, file)) {   // a sidecar alone (no file of ours at its name: gone, or a folder / link there that was
+            // never ours): dropped once its process is gone
             unsigned long p2 = 0; std::wstring f2;
-            if (n.size() > 5 && n.compare(n.size() - 5, 5, L".path") == 0 && ParseName(n.substr(0, n.size() - 5), p2, f2) && p2 != ownPid && !live(p2) && !Exists(leftover.substr(0, leftover.size() - 5))) DeleteFileW(leftover.c_str());
+            if (n.size() > 5 && n.compare(n.size() - 5, 5, L".path") == 0 && ParseName(n.substr(0, n.size() - 5), p2, f2) && p2 != ownPid && !live(p2) && !RegularFile(leftover.substr(0, leftover.size() - 5))) DeleteFileW(leftover.c_str());
             continue;
         }
         if (pid == ownPid || live(pid)) { out.push_back({leftover, L"", L"", Outcome::Untouched}); continue; }

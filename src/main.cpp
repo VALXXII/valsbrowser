@@ -2173,7 +2173,7 @@ void KeepCopied(int id){
     if(r==1){WaitEnginePass(id);return;}
     // Nothing can hold the kept bytes: the engine is let go (it removes its file) and the row says so, with « Retirer ».
     Log(L"DOWNLOAD keep failed: the held file could not be kept ("+std::to_wstring(r-0x10000)+L")");
-    KeptDownloads::Drop(job->second.backup);keepJobs.erase(job);
+    KeptDownloads::Abandon(job->second.backup);keepJobs.erase(job);   // never made: its note goes, whatever stands at our name
     auto found=downloadOps.find(id);if(found!=downloadOps.end()){auto entry=found->second;downloadOps.erase(found);if(entry->op.p)entry->op->Cancel();}
     if(auto* item=FindDownload(id))KeepFailed(item);
 }
@@ -2187,7 +2187,7 @@ ULONGLONG keepsClosedAt=0;   // when the window closed with a keep waiting for t
 void KeepsAtExit(){
     if(keepJobs.empty())return;
     for(auto& [id,k]:keepJobs){
-        if(k.copying){for(int i=0;i<600&&!k.copying->load();++i)Sleep(DL::Keep::StepMs);if(k.copying->load()!=1){KeptDownloads::Drop(k.backup);Log(L"DOWNLOAD keep at exit: the copy could not be made");continue;}}
+        if(k.copying){for(int i=0;i<600&&!k.copying->load();++i)Sleep(DL::Keep::StepMs);if(k.copying->load()!=1){KeptDownloads::Abandon(k.backup);Log(L"DOWNLOAD keep at exit: the copy could not be made");continue;}}
         if(!k.settling){
             if(k.adopted||!(k.cancelled&&k.seen&&k.marked&&KeptDownloads::SameFileId(k.path,k.backup))){   // the engine may still remove its file
                 if(auto* item=FindDownload(id)){item->state=DL::State::Completed;item->missing=false;item->held=false;}

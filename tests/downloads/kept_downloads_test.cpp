@@ -155,6 +155,28 @@ int wmain(int argc, wchar_t** argv) {
            "no note, the same size but other bytes there: ours under the next free name, nothing dropped");
     Expect(SameBytes(copyUser, dl2 + L"\\copied.exe") && !SameBytes(otherUser, dl2 + L"\\other (1).exe"), "SameBytes compares the whole content, not the size alone");
     Wipe(kept2); Wipe(dl2);
+
+    // A keep that could not be made (a folder at our name: no hard link, no copy): its note goes at once (Abandon), the
+    // folder is left alone; and a note left by an older build beside such a folder is dropped by the sweep once its process
+    // is gone (before: a note alone was dropped only when nothing at all stood at its name).
+    const std::wstring kept3 = root + L"\\kept-c";
+    CreateDirectoryW(kept3.c_str(), nullptr);
+    const std::wstring blockedName = kept3 + L"\\" + std::to_wstring(own) + L"-40-blocked.exe";
+    CreateDirectoryW(blockedName.c_str(), nullptr); WriteSidecar(blockedName, dl + L"\\blocked.exe");
+    Abandon(blockedName);
+    Expect(!Exists(SidecarOf(blockedName)) && RegularFile(blockedName) == false && GetFileAttributesW(blockedName.c_str()) != INVALID_FILE_ATTRIBUTES,
+           "a keep never made: its note goes, the folder at our name is left alone");
+    const std::wstring partial = kept3 + L"\\" + std::to_wstring(own) + L"-41-partial.exe";
+    Put(partial, "half"); WriteSidecar(partial, dl + L"\\partial.exe");
+    Abandon(partial);
+    Expect(!Exists(partial) && !Exists(SidecarOf(partial)), "a keep never made with a file at our name (a copy that failed midway): both go");
+    const std::wstring oldName = kept3 + L"\\" + std::to_wstring(dead) + L"-42-old.exe";
+    CreateDirectoryW(oldName.c_str(), nullptr); WriteSidecar(oldName, dl + L"\\old.exe");
+    int lines3 = 0;
+    const auto swept3 = Sweep(kept3, dl, [&](unsigned long p) { return p == alive; }, [&](const std::wstring&) { ++lines3; }, own, 900000800);
+    Expect(!Exists(SidecarOf(oldName)) && GetFileAttributesW(oldName.c_str()) != INVALID_FILE_ATTRIBUTES && swept3.empty(),
+           "the sweep: a note whose name is a folder (never ours), its process gone: the note goes, the folder is left alone");
+    RemoveDirectoryW(blockedName.c_str()); RemoveDirectoryW(oldName.c_str()); Wipe(kept3);
     std::printf("%s: %d failure(s)\n", failures ? "FAILED" : "kept downloads checks passed", failures);
     return failures ? 1 : 0;
 }
