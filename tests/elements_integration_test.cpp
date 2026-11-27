@@ -131,6 +131,32 @@ int main(){
      Expect(!ExternalAppWindowRequested(closed,L"figma://file/abc",L"",true,yes)&&!ExternalAppWindowRequested(nullptr,L"figma://file/abc",L"",true,yes),"closed or vanished opener: nothing asked");
      Expect(!ExternalAppWindowRequested(live,L"https://www.figma.com/file/abc",L"",true,yes)&&!ExternalAppWindowRequested(live,L"javascript:alert(1)",L"",true,yes)&&!ExternalAppWindowRequested(live,L"about:srcdoc",L"",true,yes),"pages and scripts are never an application");
      int settled=0;AskExternalApp(live,L"figma://file/abc",L"",true,[&settled]{++settled;});Expect(settled==1,"application question without a surface: settled once, nothing launched");
+     // « Toujours autoriser ce site à ouvrir les liens … » in a private window: kept for its session only (nothing written),
+     // the pair skips the question for the page's own site only, Réglages forgets it. No application is ever started here
+     // (test hook BROWSER_TEST_EXTERNAL_NO_LAUNCH, and a scheme no application has).
+     {SetEnvironmentVariableW(L"BROWSER_TEST_EXTERNAL_NO_LAUNCH",L"1");const bool wasPrivate=privateWindow;privateWindow=true;
+      const wchar_t* link=L"browser-test-app://file/abc";
+      Expect(ExternalAppsAllowed().empty()&&AskExternalApp(live,link,L"",true,nullptr),"nothing remembered: the question");
+      {OP::Result r;r.action=OP::Action::Cancel;r.remember=true;ExternalAppAnswered(r,L"https://exemple.test",L"browser-test-app",link);
+       Expect(ExternalAppsAllowed().empty(),"« Annuler » with the box ticked: nothing remembered");
+       r.action=OP::Action::Open;r.remember=false;ExternalAppAnswered(r,L"https://exemple.test",L"browser-test-app",link);
+       Expect(ExternalAppsAllowed().empty(),"« Ouvrir » without the box: nothing remembered");
+       r.remember=true;ExternalAppAnswered(r,L"https://exemple.test",L"browser-test-app",link);
+       Expect(ExternalAppsAllowed().size()==1&&NativeChrome::ExternalAppGrants::Contains(ExternalAppsAllowed(),L"https://exemple.test",L"browser-test-app"),"« Ouvrir » with the box ticked: the site + scheme kept");}
+      {OP::Spec s;s.kind=OP::Kind::ExternalApp;s.origin=L"exemple.test";s.detail=link;NativeChrome::Modal::Result m;m.button=OP::Id::Accept;m.checked=true;
+       const auto page=OP::Map(s,m);s.frame=L"embed.autre.test";const auto frame=OP::Map(s,m);m.button=OP::Id::Cancel;s.frame.clear();const auto cancel=OP::Map(s,m);
+       Expect(page.action==OP::Action::Open&&page.remember&&frame.action==OP::Action::Open&&!frame.remember&&cancel.action==OP::Action::Cancel,"the box: remembered with « Ouvrir » for the page, never for an embedded frame");}
+      Expect(ExternalAppsAllowed().size()==1,"private window: the pair kept for its session");
+      int skipped=0;Expect(!AskExternalApp(live,link,L"",true,[&skipped]{++skipped;})&&skipped==1,"remembered pair: no question, settled once");
+      Expect(AskExternalApp(live,link,L"https://embed.autre.test/frame",true,nullptr),"a third-party frame of the page: the question again");
+      Expect(AskExternalApp(live,L"browser-other-app://x",L"",true,nullptr),"another application of the same site: the question");
+      SetSitePermission(L"https://exemple.test",BrowserSettings::Permission::ExternalApp,BrowserSettings::PermissionState::Ask);
+      Expect(ExternalAppsAllowed().empty()&&AskExternalApp(live,link,L"",true,nullptr),"Réglages « Demander »: forgotten, the question again");
+      SetExternalAppAllowed(L"https://exemple.test",L"browser-test-app",true);SetExternalAppAllowed(L"https://autre.test",L"zoommtg",true);
+      SetSitePermission(L"https://exemple.test",BrowserSettings::Permission::ExternalApp,BrowserSettings::PermissionState::Allow);
+      Expect(ExternalAppsAllowed().size()==2,"Réglages « Autoriser » on an allowed row: unchanged");
+      SetExternalAppAllowed(L"",L"",false);Expect(ExternalAppsAllowed().empty(),"every site forgotten");
+      privateWindow=wasPrivate;}
      Expect(!ExternalSchemeRegistered(L"browser-test-no-such-app-scheme:x")&&!ExternalSchemeRegistered(L"no-colon")&&!ExternalSchemeRegistered(L":x"),"unregistered scheme: no application");}
     Expect(ExternalSchemeRefused(L"FILE:///c:/windows")&&ExternalSchemeRefused(L"search-ms:query=x")&&ExternalSchemeRefused(L"javascript:alert(1)")&&!ExternalSchemeRefused(L"mailto:a@b.c")&&!ExternalSchemeRefused(L"zoommtg://join"),"external scheme denylist");
     Expect(ExternalSchemeRefused(L"c:\\windows\\x.exe")&&ExternalSchemeRefused(L"1app:x")&&ExternalSchemeRefused(L"a b:x")&&ExternalSchemeRefused(L"\x00e9t\x00e9:x")&&!ExternalSchemeRefused(L"ms-settings:privacy")&&!ExternalSchemeRefused(L"web+app.v2:x"),"SEC-22: external scheme shape ([a-z][a-z0-9+.-]+)");

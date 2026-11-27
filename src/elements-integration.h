@@ -576,18 +576,46 @@ bool ExternalSchemeRefused(const std::wstring& uri){
     for(auto bad:{L"file",L"javascript",L"vbscript",L"data",L"shell",L"ms-msdt",L"search-ms",L"search",L"ms-officecmd",L"ms-cxh",L"ms-cxh-full",L"res",L"mk",L"its",L"ms-its",L"hcp",L"jar"})if(s==bad)return true;
     return false;
 }
+// The shell opens the application link (deferred). Test hook BROWSER_TEST_EXTERNAL_NO_LAUNCH=1 (never in a release
+// build): logged instead, so a test may answer « Ouvrir » without starting a real application.
+void LaunchExternalApp(const std::wstring& uri){
+    Defer([uri]{
+#ifndef BROWSER_CHANNEL_RELEASE
+        {wchar_t v[8]{};if(GetEnvironmentVariableW(L"BROWSER_TEST_EXTERNAL_NO_LAUNCH",v,8)&&std::wstring(v)==L"1"){Log(L"EXTERNAL launch skipped (test) "+uri.substr(0,uri.find(L':')));return;}}
+#endif
+        auto h=(INT_PTR)ShellExecuteW(window,L"open",uri.c_str(),nullptr,nullptr,SW_SHOWNORMAL);Log(L"EXTERNAL launched result="+std::to_wstring(h));});
+}
+// The question answered: « Ouvrir » launches; with « Toujours autoriser ce site à ouvrir les liens … » ticked, the page's
+// site + the link's scheme are kept first (OP::Map never remembers for a third-party frame, nor for « Annuler »).
+void ExternalAppAnswered(const OP::Result& r,const std::wstring& site,const std::wstring& scheme,const std::wstring& uri){
+    if(r.action!=OP::Action::Open&&r.action!=OP::Action::Allow)return;
+    if(r.remember)SetExternalAppAllowed(site,scheme,true);
+    LaunchExternalApp(uri);
+}
 // « Ouvrir l'application ? » for a link toward an application, asked in the page `t` shows; the shell launches it only
 // on « Ouvrir ». `from`: the frame or page that asked (a third-party frame: no remembering offered). `settled`: called
-// once the question is answered or dropped.
-void AskExternalApp(const std::shared_ptr<Tab>& t,const std::wstring& uri,const std::wstring& from,bool user,std::function<void()> settled){
+// once the question is answered, dropped or skipped. false: skipped (a remembered pair, below), true: asked.
+// « Toujours autoriser ce site à ouvrir les liens … » ticked with « Ouvrir »: the page's site + the link's scheme are kept
+// (src/external-app-grants.h, this profile; a private window: its session only) and that pair opens without the question
+// from then on, unless an embedded frame of another site asks. Réglages › Autorisations des sites forgets it.
+bool AskExternalApp(const std::shared_ptr<Tab>& t,const std::wstring& uri,const std::wstring& from,bool user,std::function<void()> settled){
+    namespace EG=NativeChrome::ExternalAppGrants;
+    const std::wstring site=OriginOf(t->uri),scheme=EG::SchemeOf(uri);
+    if(EG::SkipsQuestion(ExternalAppsAllowed(),site,from,uri)){
+        if(settled)settled();
+        // No question, so no page may fire the application in a loop: one remembered launch a second at most.
+        static ULONGLONG lastRemembered=0;const ULONGLONG now=GetTickCount64();
+        if(lastRemembered&&now-lastRemembered<1000){Log(L"EXTERNAL remembered launch dropped: another one less than 1 s ago");return false;}
+        lastRemembered=now;Log(L"EXTERNAL allowed by the site's remembered choice: "+scheme);
+        LaunchExternalApp(uri);return false;}
     OP::Spec spec;spec.kind=OP::Kind::ExternalApp;spec.origin=OriginLabel(t->uri);spec.detail=uri;
     if(!from.empty()&&OriginOf(from)!=OriginOf(t->uri))spec.frame=OriginLabel(from); // a third-party frame asks
     spec.userInitiated=user;
-    AskPrompt(std::move(spec),t,[settled,uri](OP::Result& r){
+    AskPrompt(std::move(spec),t,[settled,uri,site,scheme](OP::Result& r){
         if(settled)settled();
-        if(r.action!=OP::Action::Open&&r.action!=OP::Action::Allow)return;
-        Defer([uri]{auto h=(INT_PTR)ShellExecuteW(window,L"open",uri.c_str(),nullptr,nullptr,SW_SHOWNORMAL);Log(L"EXTERNAL launched result="+std::to_wstring(h));});
+        ExternalAppAnswered(r,site,scheme,uri);
     });
+    return true;
 }
 HRESULT LaunchingExternalUriScheme(const std::shared_ptr<Tab>& t,ICoreWebView2LaunchingExternalUriSchemeEventArgs* a){
     if(!a)return S_OK;
