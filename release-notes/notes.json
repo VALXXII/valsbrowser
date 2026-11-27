@@ -1,58 +1,9 @@
 {
-  "ajouts": [
-    {
-      "fr": "Glissez un onglet sur les favoris pour l’y ajouter.",
-      "en": "Drag a tab onto your favorites to add it."
-    },
-    {
-      "fr": "Dossiers de favoris : choisissez leur icône et leur couleur.",
-      "en": "Favorite folders: choose their icon and color."
-    },
-    {
-      "fr": "Mode Focus : il s’ouvre et se ferme en douceur.",
-      "en": "Focus mode: it now opens and closes smoothly."
-    },
-    {
-      "fr": "Nouvelle carte de mise à jour, avec « Plus tard ».",
-      "en": "New update card, with “Later”."
-    },
-    {
-      "fr": "Réglages : changez la disposition des onglets en un clic.",
-      "en": "Settings: switch the tab layout in one click."
-    },
-    {
-      "fr": "Vue partagée : réduisez ou fermez une page depuis son coin.",
-      "en": "Split view: minimize or close a page from its corner."
-    },
-    {
-      "fr": "Nouvelle fenêtre « À propos de Browser ».",
-      "en": "New “About Browser” window."
-    },
-    {
-      "fr": "Mode annotation : une carte explique les cadres d’un autre site.",
-      "en": "Annotation mode: a card explains frames from another site."
-    }
-  ],
+  "ajouts": [],
   "corrections": [
     {
-      "fr": "Un téléchargement en cours de vérification n’est plus signalé à tort.",
-      "en": "A download still being checked is no longer flagged by mistake."
-    },
-    {
-      "fr": "« Conserver » fonctionne même si le navigateur se ferme juste après.",
-      "en": "Keep works even if the browser closes right after."
-    },
-    {
-      "fr": "Mode Focus sur le côté : les menus s’ouvrent du côté du panneau.",
-      "en": "Focus mode on the side: menus open on the panel’s side."
-    },
-    {
-      "fr": "Ctrl+J ouvre le menu Téléchargements de Browser.",
-      "en": "Ctrl+J opens Browser’s Downloads menu."
-    },
-    {
-      "fr": "Panneau latéral : la dernière rangée de favoris remplit aussi la largeur.",
-      "en": "Side panel: the last row of favorites fills the width too."
+      "fr": "La carte de mise à jour ne recouvre plus les boutons du panneau latéral.",
+      "en": "The update card no longer covers the side panel’s buttons."
     }
   ]
 }
