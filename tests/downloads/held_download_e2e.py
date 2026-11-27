@@ -578,8 +578,11 @@ def main() -> int:
             row_now = dn.wait(lambda: row_of(b, target.name) if row_of(b, target.name).startswith('C\t') else '', 10) or row_of(b, target.name)   # read again: the history file is rewritten atomically
             settled = dn.wait(lambda: any(s in b.log()[mark:] for s in ('DOWNLOAD kept file handed to attachment services', 'attachment services refused',
                                                                        "marked and checked by the engine's own pass")), 150) if not reader_ms else False
-            if settled:   # the settle line is logged just before our name is dropped
-                dn.wait(lambda: not ours(), 5)
+            dropped_after = None
+            if settled:   # the settle line is logged just before our name is dropped; under load the drop can come late
+                settled_at = time.monotonic()
+                if dn.wait(lambda: not ours(), 20):   # bounded: a name still there after 20 s stays a failure (recorded below)
+                    dropped_after = round(time.monotonic() - settled_at, 1)
             if reader_ms:   # the engine's removal failed: never seen, the file stays at its path and our name holds the bytes until exit
                 dn.wait(lambda: 'DOWNLOAD keep: the engine is let go' in b.log()[mark:], 40)   # no zone mark while the reader holds it: the cap
                 time.sleep(8)
@@ -597,7 +600,7 @@ def main() -> int:
                 ok = ok and bool(settled) and not ours()
             else:
                 ok = ok and outcome != 'neither' and (bool(settled) == (not ours()))
-            check(f'{name}: keep_finishes_the_download', ok, invoke=r, kept=bool(kept), row_at_once=row_now[:2], outcome=outcome, exercised=exercised, file_whole=size_ok, history_row=row[:140],
+            check(f'{name}: keep_finishes_the_download', ok, invoke=r, kept=bool(kept), row_at_once=row_now[:2], outcome=outcome, exercised=exercised, our_name_gone_after_s=dropped_after, file_whole=size_ok, history_row=row[:140],
                   zone_mark='ZoneId=3' in zone(target), hidden=hidden(target), leftovers=leftovers, ours_left=ours(), log=lines(b, mark), folder_events=events())
         finally:
             if not closed:
