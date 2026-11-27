@@ -4,7 +4,9 @@
 // A leftover is never dropped on the spot (night run 2026-11-26: the restarted engine removed the file ~8 s after the
 // kill, after a sweep had judged it in place): it is claimed by this process (an atomic rename), given back where the
 // file is missing, and watched until the guard counted from the engine's start is over. A live window's keep is untouched;
-// the path taken by another file -> the next free name; no readable sidecar -> the download folder under its own name.
+// the path taken by another file -> the next free name; no readable sidecar -> the download folder under its own name,
+// unless the file of that name there is already ours (the same bytes): then our name goes (no « name (1) »). Drop never
+// leaves our name without its note: a name another program still holds keeps its note until it really goes.
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -108,6 +110,51 @@ int wmain(int argc, wchar_t** argv) {
         Expect(r && r->outcome == Outcome::Adopted && !Exists(claimedByOwn) && Exists(r->claimed), "a next start claims it again (still watched, still not cleaned)");
         Expect(!MoveFileExW(claimedByOwn.c_str(), (kept + L"\\x.exe").c_str(), 0), "the claim is atomic: the old name no longer exists for a second claimer");
     }
+    // A: Drop with our name held by another program. Measured (Windows 11, NTFS): a handle on the user's name never blocks
+    // the delete of ours (another hard link); a handle on OUR name without delete sharing (a scanner reading the profile's
+    // folder) refuses it (error 32). Then our name AND its note stay (before: the note went, the name stayed, and the next
+    // start copied it beside the user's file as « name (1) »).
+    const std::wstring held = kept + L"\\" + std::to_wstring(own) + L"-20-held.exe", heldPath = dl + L"\\held.exe";
+    Put(heldPath, "held bytes"); CreateHardLinkW(held.c_str(), heldPath.c_str(), nullptr); WriteSidecar(held, heldPath);
+    HANDLE reader = CreateFileW(held.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);   // our name, no delete sharing
+    const bool droppedWhileHeld = Drop(held);
+    Expect(reader != INVALID_HANDLE_VALUE && !droppedWhileHeld && Exists(held) && Exists(SidecarOf(held)), "Drop, our name held without delete sharing: refused, our name keeps its note");
+    CloseHandle(reader);
+    Expect(Drop(held) && !Exists(held) && !Exists(SidecarOf(held)) && Get(heldPath) == "held bytes", "Drop again once released: our name and its note gone, the user's file untouched");
+    // With delete sharing: the name goes at once, or stays pending until the other program closes the file; either way its
+    // note stays exactly as long as the name is there.
+    const std::wstring pend = kept + L"\\" + std::to_wstring(own) + L"-21-pend.exe", pendPath = dl + L"\\pend.exe";
+    Put(pendPath, "pend bytes"); CreateHardLinkW(pend.c_str(), pendPath.c_str(), nullptr); WriteSidecar(pend, pendPath);
+    HANDLE scanner = CreateFileW(pend.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    const bool droppedPending = Drop(pend);
+    const bool nameVisible = GetFileAttributesW(pend.c_str()) != INVALID_FILE_ATTRIBUTES || GetLastError() == ERROR_ACCESS_DENIED;
+    Expect(scanner != INVALID_HANDLE_VALUE && droppedPending == !nameVisible && Exists(SidecarOf(pend)) == nameVisible, "Drop, our name held with delete sharing: its note stays exactly while the name is there");
+    CloseHandle(scanner);
+    Drop(pend);
+    Expect(!Exists(pend) && !Exists(SidecarOf(pend)) && Get(pendPath) == "pend bytes", "once released: our name and its note gone, the user's file untouched");
+
+    // B: the sweep, a leftover without its note (a dead process): the file of that name in the download folder already
+    // holds our bytes (the same file, or a copy whose whole content is equal) -> our name goes, no « name (1) »; the same
+    // size with other bytes -> the download folder under the next free name, as before (nothing dropped).
+    const std::wstring kept2 = root + L"\\kept-b", dl2 = root + L"\\downloads-b";
+    CreateDirectoryW(kept2.c_str(), nullptr); CreateDirectoryW(dl2.c_str(), nullptr);
+    const std::wstring linkUser = dl2 + L"\\linked.exe", linkOurs = kept2 + L"\\" + std::to_wstring(dead) + L"-30-linked.exe";
+    Put(linkUser, "linked bytes"); CreateHardLinkW(linkOurs.c_str(), linkUser.c_str(), nullptr);
+    const std::wstring copyUser = dl2 + L"\\copied.exe", copyOurs = kept2 + L"\\" + std::to_wstring(dead) + L"-31-copied.exe";
+    Put(copyUser, "copied bytes"); Put(copyOurs, "copied bytes");
+    const std::wstring otherUser = dl2 + L"\\other.exe", otherOurs = kept2 + L"\\" + std::to_wstring(dead) + L"-32-other.exe";
+    Put(otherUser, "other bytes A"); Put(otherOurs, "other bytes B");   // the same size, another content
+    int lines2 = 0;
+    const auto swept = Sweep(kept2, dl2, [&](unsigned long p) { return p == alive; }, [&](const std::wstring&) { ++lines2; }, own, 900000700);
+    const auto* rl = Find(swept, linkOurs); const auto* rc = Find(swept, copyOurs); const auto* ro = Find(swept, otherOurs);
+    Expect(rl && rl->outcome == Outcome::Duplicate && Get(linkUser) == "linked bytes" && !Exists(rl->claimed) && !Exists(dl2 + L"\\linked (1).exe"),
+           "no note, the same file already in the download folder: our name goes, no « (1) », the user's file untouched");
+    Expect(rc && rc->outcome == Outcome::Duplicate && Get(copyUser) == "copied bytes" && !Exists(rc->claimed) && !Exists(dl2 + L"\\copied (1).exe"),
+           "no note, a copy with the same whole content there: our copy goes, no « (1) »");
+    Expect(ro && ro->outcome == Outcome::ToDownloads && Get(otherUser) == "other bytes A" && Get(dl2 + L"\\other (1).exe") == "other bytes B",
+           "no note, the same size but other bytes there: ours under the next free name, nothing dropped");
+    Expect(SameBytes(copyUser, dl2 + L"\\copied.exe") && !SameBytes(otherUser, dl2 + L"\\other (1).exe"), "SameBytes compares the whole content, not the size alone");
+    Wipe(kept2); Wipe(dl2);
     std::printf("%s: %d failure(s)\n", failures ? "FAILED" : "kept downloads checks passed", failures);
     return failures ? 1 : 0;
 }

@@ -2033,6 +2033,15 @@ void QuarantineKeptFile(const std::wstring& path,const std::wstring& uri,std::sh
         result->store((long)hr);done->store(SUCCEEDED(hr)?1:2);
     }).detach();
 }
+// Our name for a keep that ends goes (KeptDownloads::Drop: its note only once the name is really gone). A program still
+// holding the file (an antivirus scanning it) refuses or delays it: tried again every second for a minute; still held then,
+// or at exit, our name and its note stay for the next start's sweep (the file in place: adopted, watched, then dropped).
+void DropKeptName(const std::wstring& backup,int tries=0){
+    if(KeptDownloads::Drop(backup)){if(tries)Log(L"DOWNLOAD kept file: our name went at the try "+std::to_wstring(tries+1));return;}
+    if(!tries)Log(L"DOWNLOAD kept file: our name is still held by another program, tried again (its note stays meanwhile)");
+    if(halted||tries>=60){Log(L"DOWNLOAD kept file: our name and its note stay for the next start: "+backup);return;}
+    DeferAfter(1000,[backup,tries]{DropKeptName(backup,tries+1);});
+}
 bool VirusVerdict(long hr){return hr==(long)HRESULT_FROM_WIN32(ERROR_VIRUS_INFECTED)||hr==(long)HRESULT_FROM_WIN32(ERROR_VIRUS_DELETED);}
 // The end of the attachment services pass on `at` (our own name still alive): a virus verdict stands (the row says it);
 // any other removal is undone from our name. Then our name goes. waitMs: at exit, how long the pass may still take.
@@ -2049,7 +2058,7 @@ void KeepSettled(int id,KeepJob& k){
         Log(back?L"DOWNLOAD kept file given back: attachment services removed it without a verdict":L"DOWNLOAD keep failed: attachment services removed the file and it could not be given back");
         if(!back){if(item)KeepFailed(item);Log(L"DOWNLOAD the kept file stays in the profile's folder "+k.backup);return;}   // the bytes are never dropped
     }
-    KeptDownloads::Drop(k.backup);
+    DropKeptName(k.backup);
 }
 void KeepSaveChecked(int id){
     auto job=keepJobs.find(id);if(halted||job==keepJobs.end())return;   // KeepsAtExit ends a pass still running
@@ -2059,7 +2068,7 @@ void KeepSaveChecked(int id){
 // The file is at its final name `at`, our own name still holds the bytes: step 4.
 void SettleKept(int id,KeepJob& k,const std::wstring& at){
     k.settling=true;k.at=at;
-    if(HasZoneMark(at)&&!KeepTestSaveRemoves()){Log(L"DOWNLOAD kept file marked and checked by the engine's own pass: no second pass");KeptDownloads::Drop(k.backup);keepJobs.erase(id);return;}
+    if(HasZoneMark(at)&&!KeepTestSaveRemoves()){Log(L"DOWNLOAD kept file marked and checked by the engine's own pass: no second pass");DropKeptName(k.backup);keepJobs.erase(id);return;}
     k.saveDone=std::make_shared<std::atomic<int>>(0);k.saveResult=std::make_shared<std::atomic<long>>(0);QuarantineKeptFile(at,k.uri,k.saveDone,k.saveResult);
     KeepSaveChecked(id);
 }
@@ -2119,7 +2128,7 @@ void WaitEnginePass(int id){
     if(step==DL::Keep::Before::Wait){DeferAfter(DL::Keep::StepMs,[id]{WaitEnginePass(id);});return;}
     if(step==DL::Keep::Before::Ended){   // the engine ended it by itself: its outcome stands, our name goes
         Log(L"DOWNLOAD keep: the engine ended the download by itself, state="+std::to_wstring((int)state)+L" reason="+std::to_wstring((int)reason));
-        KeptDownloads::Drop(k.backup);keepJobs.erase(job);SyncDownload(id);return;}
+        DropKeptName(k.backup);keepJobs.erase(job);SyncDownload(id);return;}
     k.cancelled=true;k.marked=marked;k.cancelAt=GetTickCount64();downloadOps.erase(found);   // its later events no longer touch the row
     if(step==DL::Keep::Before::Cancel){
         Log(std::wstring(L"DOWNLOAD keep: the engine is let go ")+(k.insecure?L"(an insecure-download hold: no pass to wait for) ":marked?L"(its pass on the file is over) ":L"(its pass still runs after the cap) ")+std::to_wstring((long long)(k.cancelAt-k.keptAt))+L" ms after « Conserver »");

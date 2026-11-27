@@ -34,6 +34,11 @@ Expected (« Conserver », src/main.cpp KeepHeldDownload / WaitEnginePass / Watc
   - keep-held-then-kill (x --kill-repeat): the same with the download still held at the kill (test hook
                      BROWSER_TEST_KEEP_NO_CANCEL=1): the file in place at the restart, removed by the restarted engine, given back;
   - keep-then-restart: a keep settled, the browser closed and started again: the file still whole 60 s after that start;
+  - keep-name-held: while the keep settles, another program holds OUR name (<app>/kept-downloads) without delete sharing
+                     (as a scanner of the profile's folder): its drop is refused, our name keeps its note, tried again;
+                     released, both go, nothing of ours left;
+  - keep-name-held-exit: the same held across the exit: our name AND its note still there after exit; released and started
+                     again: the file adopted in place, our name gone in the end, never a « name (1) » in the download folder;
   - keep-held-then-close: the window closed while the keep still waits for the engine (test hook BROWSER_TEST_KEEP_NO_CANCEL=1):
                      the engine's end awaited (5 s at most): right after the browser is gone the file whole at its path,
                      nothing of ours left, no second name; started again, the file still whole 30 s later;
@@ -375,7 +380,7 @@ def main() -> int:
     keeps = ['keep'] + [f'keep-r{n}' for n in range(2, a.repeat + 1)]
     kills = ['keep-then-kill'] + [f'keep-then-kill-r{n}' for n in range(2, a.kill_repeat + 1)]
     helds = ['keep-held-then-kill'] + [f'keep-held-then-kill-r{n}' for n in range(2, a.kill_repeat + 1)]
-    for tag in keeps + kills + helds + ['keep-held-then-close', 'keep-held-second-window', 'keep-again', 'keep-late-removal', 'keep-read', 'keep-then-discard', 'keep-then-close', 'keep-then-restart', 'keep-insecure', 'keep-blocked',
+    for tag in keeps + kills + helds + ['keep-held-then-close', 'keep-held-second-window', 'keep-name-held', 'keep-name-held-exit', 'keep-again', 'keep-late-removal', 'keep-read', 'keep-then-discard', 'keep-then-close', 'keep-then-restart', 'keep-insecure', 'keep-blocked',
                         'keep-early-cancel', 'keep-save-removes', 'discard']:
         FILES[tag + '.exe'] = (fresh_exe(work, tag.replace('-', '_')), f'held-{tag}.exe')
     FILES['keep-early-cancel.exe'] = (FILES['keep-early-cancel.exe'][0] + os.urandom(150 << 20), 'held-keep-early-cancel.exe')   # a long scan
@@ -757,6 +762,55 @@ def main() -> int:
             # leftover gives it back and watches it.
             for name in helds:
                 keep_case(name, then='kill', extra_env={'BROWSER_TEST_KEEP_NO_CANCEL': '1'})
+        def name_held_case(name, across_exit):
+            """Another program holds our name (kept-downloads) without delete sharing while the keep settles."""
+            k32.CreateFileW.restype = W.HANDLE
+            k32.CreateFileW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, ctypes.c_void_p, W.DWORD, W.DWORD, W.HANDLE]
+            guard = {'BROWSER_TEST_KEEP_GUARD_MS': '5000'}
+            b, op, downloads = launch(name, base, '', guard); target = downloads / f'held-{name}.exe'; size = len(FILES[name + '.exe'][0])
+            kept_dir = b.app / 'kept-downloads'; closed = False; scanner = None
+            ours = lambda: sorted(x.name for x in kept_dir.iterdir()) if kept_dir.exists() else []
+            try:
+                mark = len(b.log()); dn.ev(op, f"location.href='{base}/{name}.exe'")
+                held = dn.wait(lambda: 'DOWNLOAD held by the engine' in b.log()[mark:], 40)
+                r = b.uia(uia, 'DownloadKeep') if held else 'not held'
+                given = dn.wait(lambda: 'DOWNLOAD kept file given back at its path' in b.log()[mark:], 40)
+                name_file = next((kept_dir / n for n in ours() if not n.endswith('.path')), None)
+                if name_file:   # our name, opened as a scanner of the profile's folder would: no delete sharing
+                    scanner = k32.CreateFileW(str(name_file), 0x80000000, 0x1, None, 3, 0, None)
+                refused = dn.wait(lambda: 'our name is still held by another program' in b.log()[mark:], 40)
+                time.sleep(2); while_held = ours()
+                if not across_exit:
+                    k32.CloseHandle(scanner); scanner = None
+                    gone = dn.wait(lambda: not ours(), 10)
+                    text = b.log()[mark:]; left = b.close(); closed = True
+                    ok = r.startswith('invoked') and bool(given) and bool(refused) and len(while_held) == 2 and bool(gone) and not ours() \
+                         and target.exists() and target.stat().st_size == size and sorted(x.name for x in downloads.iterdir()) == [target.name]
+                    check(f'{name}: our name held while the keep settles: refused, kept WITH its note, tried again; released, both gone',
+                          ok, invoke=r, given_back=bool(given), refused_logged=bool(refused), ours_while_held=while_held, ours_left=ours(),
+                          folder=sorted(x.name for x in downloads.iterdir()), log=[l for l in text.splitlines() if l.startswith('DOWNLOAD kept') or 'our name' in l])
+                    return
+                left = b.close(); closed = True
+                after_exit = ours()
+                k32.CloseHandle(scanner); scanner = None
+                mark2 = len(b.log()); b2 = Browser(b.app, base, downloads, desk, '', guard)
+                settled = dn.wait(lambda: not ours(), 60); time.sleep(2)
+                text2 = b2.log()[mark2:]; b2.close()
+                folder = sorted(x.name for x in downloads.iterdir())
+                ok = r.startswith('invoked') and bool(refused) and len(after_exit) == 2 and bool(settled) and not ours() and folder == [target.name] \
+                     and target.exists() and target.stat().st_size == size and 'kept leftover adopted' in text2
+                check(f'{name}: our name held across the exit: it keeps its note; started again, the file adopted in place, no « (1) », nothing of ours left',
+                      ok, invoke=r, refused_logged=bool(refused), ours_after_exit=after_exit, ours_left=ours(), folder=folder,
+                      next_start=[l for l in text2.splitlines() if l.startswith('DOWNLOAD')])
+            finally:
+                if scanner:
+                    k32.CloseHandle(scanner)
+                if not closed:
+                    b.close()
+        if not only or 'keep-name-held' in only:
+            name_held_case('keep-name-held', False)
+        if not only or 'keep-name-held-exit' in only:
+            name_held_case('keep-name-held-exit', True)
         if not only or 'keep-then-restart' in only:
             keep_case('keep-then-restart', then='restart')
         if not only or 'keep-held-then-close' in only:
