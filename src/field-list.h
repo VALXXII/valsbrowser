@@ -8,7 +8,9 @@
 //
 // Paper values (get_jsx):
 //   container 320 wide, #171717 (--color-browser-canvas), border 1 #FFFFFF14, radius 10, padding 6, gap 2
-//   title: padding 6 / 8 / 6 (the second title of the merged list: top 10), 14/18 Medium #FFFFFF80
+//   no title (owner's request, 2026-11-27): the boards' « Informations enregistrées » / « Comptes enregistrés pour … »
+//     titles are not drawn; the first row sits 6 under the inner edge, the same as the footer above the bottom edge
+//     (no board shows the list without a title: the list's own bottom padding)
 //   info row: h 36, radius 6, padding left 8 right 4, gap 10; icon slot 24 (envelope 16 #FFFFFF99); text 16/20 -0.01em,
 //     the typed letters SemiBold #FFFFFF, the rest Regular #FFFFFFB3, clipped (no ellipsis); « Retirer » 28×28 radius 6
 //     (x 12 #FFFFFFB3) on the hovered row only, its slot kept on the others
@@ -19,7 +21,7 @@
 // States (board « Listes sous le champ + bulle · états », 1OBF-0): the row chosen with ↓ has the hovered fill and, in
 // place of the cross, a key cap « Entrée » (#FFFFFF14, radius 4, height 20, padding 6, 12/16 Medium #FFFFFFB3); Entrée
 // fills it, Suppr removes an e-mail; the footer hovered takes #333333 (its text stays #FFFFFFB3); the cross hovered
-// gets a #FFFFFF1A plate (pressed #FFFFFF29). Accounts without infos: the B03 title, footer « Gérer les mots de passe ».
+// gets a #FFFFFF1A plate (pressed #FFFFFF29). Accounts without infos: footer « Gérer les mots de passe ».
 // Extrapolated (not on the board): the cap on a chosen ACCOUNT row (8 from its right edge, like its padding).
 #include <windows.h>
 #include <windowsx.h>
@@ -38,13 +40,13 @@ inline constexpr char sliders[] = "M40,88H73a32,32,0,0,0,62,0h81a8,8,0,0,0,0-16H
 }
 namespace Layout {
 inline constexpr float width = 320, border = 1, pad = 6, gap = 2, radius = 10;
-inline constexpr float titleTop = 6, titleBottom = 6, secondTitleTop = 10, titleInset = 8, titleLine = 18, titleSize = 14;
+inline constexpr float footerSize = 14, footerLine = 18;
 inline constexpr float infoRow = 36, accountRow = 48, footerRow = 32, rowRadius = 6, rowLeft = 8, infoRight = 4, slot = 24, rowGap = 10;
 inline constexpr float icon = 16, remove = 28, removeIcon = 12, avatar = 24, initialSize = 12;
 inline constexpr float textSize = 16, textLine = 20, textTracking = -.16f, dotsSize = 14, dotsLine = 16, dotsTracking = 1.12f, columnGap = 2;
 inline constexpr float separatorInset = 8, anchorGap = 8;                     // 8 DIP under the field (board: y 290 under 249.6 + 32)
 inline constexpr unsigned surface = 0x171717, hover = 0x333333, avatarFill = 0x3E3E3E;
-inline constexpr float borderAlpha = 0x14 / 255.f, titleAlpha = 0x80 / 255.f, iconAlpha = 0x99 / 255.f, restAlpha = 0xB3 / 255.f;
+inline constexpr float borderAlpha = 0x14 / 255.f, iconAlpha = 0x99 / 255.f, restAlpha = 0xB3 / 255.f;
 inline constexpr float initialAlpha = 0xCC / 255.f, dotsAlpha = 0x80 / 255.f, separatorAlpha = 0x0D / 255.f;
 inline constexpr float removeHover = 0x1A / 255.f, removePressed = 0x29 / 255.f;
 inline constexpr float capHeight = 20, capPad = 6, capRadius = 4, capSize = 12, capLine = 16, capPlate = 0x14 / 255.f, capText = 0xB3 / 255.f;
@@ -52,20 +54,21 @@ inline constexpr float capHeight = 20, capPad = 6, capRadius = 4, capSize = 12, 
 // What the list shows. Selectable rows, in this order: accounts, infos, the footer (the host and the isolated world
 // count them the same way: Count()).
 struct Content {
-    std::wstring accountsTitle; std::vector<std::wstring> accounts;   // « Comptes enregistrés pour github.com »
-    std::wstring infosTitle; std::vector<std::wstring> infos;          // « Informations enregistrées »
+    std::vector<std::wstring> accounts;                                 // the vault's usernames for the exact origin
+    std::vector<std::wstring> infos;                                    // the e-mails the person typed before
     std::size_t typed = 0;                                              // letters shown SemiBold in the infos
     std::wstring footer;                                                // « Gérer la saisie automatique » …
     std::size_t Count() const { return accounts.size() + infos.size() + 1; }
-    bool operator==(const Content& o) const { return accountsTitle == o.accountsTitle && accounts == o.accounts && infosTitle == o.infosTitle && infos == o.infos && typed == o.typed && footer == o.footer; }
+    bool operator==(const Content& o) const { return accounts == o.accounts && infos == o.infos && typed == o.typed && footer == o.footer; }
 };
-struct Item { enum class Kind { Title, Account, Info, Separator, Footer } kind; float top = 0, height = 0; int row = -1; std::size_t index = 0; bool second = false; };
-// The vertical layout in DIP (y from the window's top edge, the border included).
+struct Item { enum class Kind { Account, Info, Separator, Footer } kind; float top = 0, height = 0; int row = -1; std::size_t index = 0; };
+// The vertical layout in DIP (y from the window's top edge, the border included): no title, the first row right
+// under the padding.
 inline std::vector<Item> Items(const Content& c) {
     using namespace Layout; std::vector<Item> out; float y = border + pad; int row = 0;
-    auto add = [&](Item::Kind k, float h, int r = -1, std::size_t i = 0, bool second = false) { if (!out.empty()) y += gap; out.push_back({k, y, h, r, i, second}); y += h; };
-    if (!c.accounts.empty()) { add(Item::Kind::Title, titleTop + titleLine + titleBottom); for (std::size_t i = 0; i < c.accounts.size(); ++i) add(Item::Kind::Account, accountRow, row++, i); }
-    if (!c.infos.empty()) { const bool second = !c.accounts.empty(); add(Item::Kind::Title, (second ? secondTitleTop : titleTop) + titleLine + titleBottom, -1, 1, second); for (std::size_t i = 0; i < c.infos.size(); ++i) add(Item::Kind::Info, infoRow, row++, i); }
+    auto add = [&](Item::Kind k, float h, int r = -1, std::size_t i = 0) { if (!out.empty()) y += gap; out.push_back({k, y, h, r, i}); y += h; };
+    for (std::size_t i = 0; i < c.accounts.size(); ++i) add(Item::Kind::Account, accountRow, row++, i);
+    for (std::size_t i = 0; i < c.infos.size(); ++i) add(Item::Kind::Info, infoRow, row++, i);
     add(Item::Kind::Separator, 1); add(Item::Kind::Footer, footerRow, row++);
     return out;
 }
@@ -120,17 +123,12 @@ class List {
         auto* t = c.RenderTarget(); if (!t || !c.SolidBrush()) return;
         const float h = Height(content_);
         t->BeginDraw(); t->Clear(PopupKit::Hex(surface)); PopupKit::Fill(c, {0, 0, width, h}, radius, PopupKit::Hex(surface));
-        const PopupKit::Type title{titleSize, titleLine, 0, true}, text{textSize, textLine, textTracking}, dots{dotsSize, dotsLine, dotsTracking}, footer{titleSize, titleLine}, initial{initialSize, initialSize};
+        const PopupKit::Type text{textSize, textLine, textTracking}, dots{dotsSize, dotsLine, dotsTracking}, footer{footerSize, footerLine}, initial{initialSize, initialSize};
         for (const auto& it : Items(content_)) {
             const auto r = RowRect(it);
             const bool lit = it.row >= 0 && (it.row == hover_ || it.row == selected_);
             if (lit && it.kind != Item::Kind::Separator) PopupKit::Fill(c, r, rowRadius, PopupKit::Hex(hover));
             switch (it.kind) {
-            case Item::Kind::Title: {
-                const std::wstring& s = it.index == 0 ? content_.accountsTitle : content_.infosTitle;
-                const float top = it.top + (it.second ? secondTitleTop : titleTop);
-                PopupKit::DrawText(c, s, {r.left + titleInset, top, r.right - titleInset, top + titleLine}, title, PopupKit::White(titleAlpha));
-                break; }
             case Item::Kind::Account: {
                 const std::wstring& user = content_.accounts[it.index];
                 const float cy = (r.top + r.bottom) / 2;
@@ -164,7 +162,7 @@ class List {
             case Item::Kind::Footer: {
                 const float cy = (r.top + r.bottom) / 2;
                 glyphs_.Draw(c, Glyph::sliders, {r.left + rowLeft, cy - icon / 2, r.left + rowLeft + slot, cy + icon / 2}, icon, PopupKit::White(iconAlpha));
-                PopupKit::DrawText(c, content_.footer, {r.left + rowLeft + slot + rowGap, cy - titleLine / 2, r.right - rowLeft, cy + titleLine / 2}, footer, PopupKit::White(restAlpha));
+                PopupKit::DrawText(c, content_.footer, {r.left + rowLeft + slot + rowGap, cy - footerLine / 2, r.right - rowLeft, cy + footerLine / 2}, footer, PopupKit::White(restAlpha));
                 break; }
             }
         }
