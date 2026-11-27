@@ -576,6 +576,19 @@ bool ExternalSchemeRefused(const std::wstring& uri){
     for(auto bad:{L"file",L"javascript",L"vbscript",L"data",L"shell",L"ms-msdt",L"search-ms",L"search",L"ms-officecmd",L"ms-cxh",L"ms-cxh-full",L"res",L"mk",L"its",L"ms-its",L"hcp",L"jar"})if(s==bad)return true;
     return false;
 }
+// « Ouvrir l'application ? » for a link toward an application, asked in the page `t` shows; the shell launches it only
+// on « Ouvrir ». `from`: the frame or page that asked (a third-party frame: no remembering offered). `settled`: called
+// once the question is answered or dropped.
+void AskExternalApp(const std::shared_ptr<Tab>& t,const std::wstring& uri,const std::wstring& from,bool user,std::function<void()> settled){
+    OP::Spec spec;spec.kind=OP::Kind::ExternalApp;spec.origin=OriginLabel(t->uri);spec.detail=uri;
+    if(!from.empty()&&OriginOf(from)!=OriginOf(t->uri))spec.frame=OriginLabel(from); // a third-party frame asks
+    spec.userInitiated=user;
+    AskPrompt(std::move(spec),t,[settled,uri](OP::Result& r){
+        if(settled)settled();
+        if(r.action!=OP::Action::Open&&r.action!=OP::Action::Allow)return;
+        Defer([uri]{auto h=(INT_PTR)ShellExecuteW(window,L"open",uri.c_str(),nullptr,nullptr,SW_SHOWNORMAL);Log(L"EXTERNAL launched result="+std::to_wstring(h));});
+    });
+}
 HRESULT LaunchingExternalUriScheme(const std::shared_ptr<Tab>& t,ICoreWebView2LaunchingExternalUriSchemeEventArgs* a){
     if(!a)return S_OK;
     a->put_Cancel(TRUE); // our prompt replaces the engine's; launching is done here on « Ouvrir »
@@ -585,16 +598,29 @@ HRESULT LaunchingExternalUriScheme(const std::shared_ptr<Tab>& t,ICoreWebView2La
     const std::wstring uri=TakeString([&]{LPWSTR s=nullptr;a->get_Uri(&s);return s;}());
     const std::wstring from=TakeString([&]{LPWSTR s=nullptr;a->get_InitiatingOrigin(&s);return s;}());
     if(ExternalSchemeRefused(uri)){Log(L"EXTERNAL refused scheme");return S_OK;}
-    OP::Spec spec;spec.kind=OP::Kind::ExternalApp;spec.origin=OriginLabel(t->uri);spec.detail=uri;
-    if(!from.empty()&&OriginOf(from)!=OriginOf(t->uri))spec.frame=OriginLabel(from); // a third-party frame asks
-    BOOL user=FALSE;a->get_IsUserInitiated(&user);spec.userInitiated=user!=FALSE;
+    BOOL user=FALSE;a->get_IsUserInitiated(&user);
     Log(L"EXTERNAL request "+uri.substr(0,uri.find(L':')));
-    AskPrompt(std::move(spec),t,[deferral,uri](OP::Result& r){
-        deferral->Complete();
-        if(r.action!=OP::Action::Open&&r.action!=OP::Action::Allow)return;
-        Defer([uri]{auto h=(INT_PTR)ShellExecuteW(window,L"open",uri.c_str(),nullptr,nullptr,SW_SHOWNORMAL);Log(L"EXTERNAL launched result="+std::to_wstring(h));});
-    });
+    AskExternalApp(t,uri,from,user!=FALSE,[deferral]{deferral->Complete();});
     return S_OK;
+}
+// Windows has an application for this link's scheme (« Figma », « Paramètres »): what WebView2 checks before it raises
+// LaunchingExternalUriScheme, read the same way for a window toward an application.
+bool ExternalSchemeRegistered(const std::wstring& uri){
+    const auto colon=uri.find(L':');if(colon==std::wstring::npos||colon==0)return false;
+    const std::wstring scheme=uri.substr(0,colon);wchar_t name[256]{};DWORD n=256;
+    return SUCCEEDED(AssocQueryStringW(ASSOCF_IS_PROTOCOL,ASSOCSTR_FRIENDLYAPPNAME,scheme.c_str(),nullptr,name,&n))&&name[0];
+}
+// NewWindowRequested refused as a window (PopupHost::AdmitInitialUri) toward an application: a figma:// link with
+// target=_blank, a window.open('zoommtg:…') on a click. The same question as that link in the page, asked in the
+// opener's page (`from`: the frame that opened it, when known); the page gets no window. True when it was asked.
+bool ExternalAppWindowRequested(const std::shared_ptr<Tab>& opener,const std::wstring& uri,const std::wstring& from,bool user,
+                                bool (*registered)(const std::wstring&)=ExternalSchemeRegistered){
+    if(halted||!opener||opener->closed||opener->sandbox||IsSandboxUri(opener->uri)||!PopupHost::ExternalAppWindow(uri,user))return false;
+    if(ExternalSchemeRefused(uri)){Log(L"EXTERNAL refused scheme (new window)");return false;}
+    if(!registered||!registered(uri)){Log(L"EXTERNAL no application for the scheme (new window)");return false;}
+    Log(L"EXTERNAL request "+uri.substr(0,uri.find(L':'))+L" (new window)");
+    AskExternalApp(opener,uri,from,user,nullptr);
+    return true;
 }
 
 // ---------------------------------------------------------------------------------------

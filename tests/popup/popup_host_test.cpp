@@ -111,6 +111,18 @@ int main() {
                                    L"https://browser-debug.invalid/", L"edge://settings", L"ms-settings:", L"HTTPS://example.com"})
             CHECK(!PopupHost::AdmitInitialUri(bad, isSandbox));
     }
+    // A refused window toward an application (figma links « open in the app »): asked like the same link in the page,
+    // only on a click, never for the engine's own schemes.
+    {
+        for (const wchar_t* app : {L"figma://file/abc", L"FIGMA://file/abc", L"zoommtg://zoom.us/join?confno=1", L"mailto:a@b.test",
+                                   L"ms-settings:privacy", L"msteams:/l/meetup-join/x", L"web+app.v2:x"})
+            CHECK(PopupHost::ExternalAppWindow(app, true));
+        CHECK(!PopupHost::ExternalAppWindow(L"figma://file/abc", false));   // no click: dropped, as Chrome's popup blocker does
+        for (const wchar_t* own : {L"", L"figma", L"c:\\x.exe", L"x:y", L"http://a.test/", L"HTTPS://a.test/", L"about:srcdoc", L"blob:https://a.test/1",
+                                   L"data:text/html,x", L"file:///C:/x", L"javascript:1", L"edge://settings", L"chrome://gpu",
+                                   L"chrome-extension://id/x", L"devtools://devtools/x", L"view-source:https://a.test/", L"wss://a.test/"})
+            CHECK(!PopupHost::ExternalAppWindow(own, true));
+    }
     std::printf("popup_host_test: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

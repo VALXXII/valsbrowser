@@ -120,6 +120,18 @@ int main(){
     // External protocols: the engine's own launch is always cancelled; refused schemes never reach a prompt.
     {ExternalArgs a;LaunchingExternalUriScheme(live,&a);Expect(a.cancel==TRUE&&a.deferral.completed==1,"external scheme: engine launch cancelled, deferral completed once");}
     {ExternalArgs a;a.uri=L"ms-msdt:/id PCWDiagnostic";LaunchingExternalUriScheme(live,&a);Expect(a.cancel==TRUE&&a.deferral.completed==1,"dangerous scheme refused");}
+    // A window toward an application (a figma:// link with target=_blank, window.open('zoommtg:…') on a click): the same
+    // question in the opener's page, only for a scheme Windows has an application for; never a window, never a refused scheme.
+    {bool (*yes)(const std::wstring&)=[](const std::wstring&){return true;};bool (*no)(const std::wstring&)=[](const std::wstring&){return false;};
+     Expect(ExternalAppWindowRequested(live,L"figma://file/abc",L"https://exemple.test/page",true,yes),"application window on a click: asked in the page");
+     Expect(ExternalAppWindowRequested(live,L"figma://file/abc",L"https://frame.exemple.test/embed",true,yes),"application window from a frame: asked (no remembering offered)");
+     Expect(!ExternalAppWindowRequested(live,L"figma://file/abc",L"",false,yes),"application window without a click: dropped");
+     Expect(!ExternalAppWindowRequested(live,L"figma://file/abc",L"",true,no),"no application for the scheme: nothing asked");
+     Expect(!ExternalAppWindowRequested(live,L"ms-msdt:/id PCWDiagnostic",L"",true,yes)&&!ExternalAppWindowRequested(live,L"search-ms:query=x",L"",true,yes),"dangerous scheme in a new window: refused");
+     Expect(!ExternalAppWindowRequested(closed,L"figma://file/abc",L"",true,yes)&&!ExternalAppWindowRequested(nullptr,L"figma://file/abc",L"",true,yes),"closed or vanished opener: nothing asked");
+     Expect(!ExternalAppWindowRequested(live,L"https://www.figma.com/file/abc",L"",true,yes)&&!ExternalAppWindowRequested(live,L"javascript:alert(1)",L"",true,yes)&&!ExternalAppWindowRequested(live,L"about:srcdoc",L"",true,yes),"pages and scripts are never an application");
+     int settled=0;AskExternalApp(live,L"figma://file/abc",L"",true,[&settled]{++settled;});Expect(settled==1,"application question without a surface: settled once, nothing launched");
+     Expect(!ExternalSchemeRegistered(L"browser-test-no-such-app-scheme:x")&&!ExternalSchemeRegistered(L"no-colon")&&!ExternalSchemeRegistered(L":x"),"unregistered scheme: no application");}
     Expect(ExternalSchemeRefused(L"FILE:///c:/windows")&&ExternalSchemeRefused(L"search-ms:query=x")&&ExternalSchemeRefused(L"javascript:alert(1)")&&!ExternalSchemeRefused(L"mailto:a@b.c")&&!ExternalSchemeRefused(L"zoommtg://join"),"external scheme denylist");
     Expect(ExternalSchemeRefused(L"c:\\windows\\x.exe")&&ExternalSchemeRefused(L"1app:x")&&ExternalSchemeRefused(L"a b:x")&&ExternalSchemeRefused(L"\x00e9t\x00e9:x")&&!ExternalSchemeRefused(L"ms-settings:privacy")&&!ExternalSchemeRefused(L"web+app.v2:x"),"SEC-22: external scheme shape ([a-z][a-z0-9+.-]+)");
     // Sandbox host matching: exact host only.
