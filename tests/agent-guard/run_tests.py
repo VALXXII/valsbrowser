@@ -333,12 +333,19 @@ def test_real_processes():
 
 # ---------------------------------------------------------------- static: no test script starts the browser unguarded
 # Why a sealed or redirected environment is not enough (2026-11-26: the download harnesses' browsers, each start, logged
-# « AGENTS claude: ready 2.1.330 » / « AGENTS codex: ready 0.166.0 »): without BROWSER_ANNOTATIONS_TEST the agent runtime
-# rebuilds the user's real environment from the process token (src/agent-runtime.cpp Environment::FromProcess ->
-# freshUserEnvironment; src/acp-client.cpp BuildEnvironmentBlock -> CreateEnvironmentBlock): USERPROFILE, APPDATA and PATH
-# come from the registry, so a sealed or redirected environment is ignored by design, and this computer's Claude Code /
-# Codex are found and version-probed. Only the browser's test switch closes that way: every launch goes through
-# agent_guard (secure_env / real_env, or a harness's guarded_env built on it; Use-AgentGuardBrowser in PowerShell).
+# « AGENTS claude: ready 2.1.330 » / « AGENTS codex: ready 0.166.0 »): where the browser may use this computer's agents,
+# without BROWSER_ANNOTATIONS_TEST the agent runtime rebuilds the user's real environment from the process token
+# (src/agent-runtime.cpp Environment::FromProcess -> freshUserEnvironment; src/acp-client.cpp BuildEnvironmentBlock ->
+# CreateEnvironmentBlock): USERPROFILE, APPDATA and PATH come from the registry, so a sealed or redirected environment is
+# ignored by design, and this computer's Claude Code / Codex are found and version-probed.
+# Since 26 Nov 2026 the browser's own default closes that way for every build that is not the public release
+# (src/real-agents.h): a dev, preview or test build looks for no agent without BROWSER_CHAT_REAL_AGENT=1, so an unguarded
+# launcher of such a build no longer reaches them (tests/agent-guard/unguarded_dev_launch.py proves it on a hidden
+# desktop). This check stays all the same: tests keep the test switch — the fake agent, the refusals and the watch of
+# agent_guard — and every launch goes through it (secure_env / real_env, or a harness's guarded_env built on it;
+# Use-AgentGuardBrowser in PowerShell). And a RELEASE-channel build (tools/release/build.py --channel release) still looks
+# for the agents exactly as the public browser does: its launchers (tests/setup/e2e_real.py,
+# tests/update-integration/release_candidate_no_bridge.py) are the exception the switch must always cover.
 #
 # A script is a LAUNCHER when it names the built browser (browser.exe / Lisière.exe) and can start a process (Popen,
 # subprocess.run / call / check_*, CreateProcess, os.startfile / spawn / system, ShellExecute; Start-Process,
