@@ -16,7 +16,7 @@ inline View CardView(const View& v, const std::wstring& laterVersion) {
     return v;
 }
 struct ToastOptions {
-    float edgeInset = 14;              // DIP from the owner client's left and bottom edges (Paper)
+    float edgeInset = 14;              // DIP from the page area's left edge (the side column's, SetSides) and the client's bottom (Paper)
     float topReserve = 81;             // DIP of chrome the card must never cover (121 with the bookmarks band)
     bool allowCompositorClock = true;  // false = DWM vblank timing (fixtures only)
     int forceReducedMotion = -1;       // -1 follow Windows "Show animations"; 0/1 override
@@ -36,8 +36,11 @@ public:
     void SetOwnerVisible(bool visible);
     // Re-read the reduced-motion preference (Windows' switch or the app's own setting).
     void SyncReducedMotion();
-    // DIP on the owner's right the card must avoid (e.g. an open downloads drawer). Default 0.
-    void SetReservedRight(float dip);
+    // DIP of the owner's client its sides cover (ToastModel::PageSides): on the left the side column (docked, open over
+    // the page, brought back in Focus as it slides) or a drawer docked against it; on the right a drawer, the chat card.
+    // The card sits in what is left (the page area), 14 DIP from its left edge. Default 0 / 0.
+    void SetSides(float left, float right);
+    void SetReservedRight(float dip);   // SetSides(the current left, dip)
     // DIP of chrome above the page (the bookmarks band grows it from 81 to 121).
     void SetTopReserve(float dip);
     bool Focus();

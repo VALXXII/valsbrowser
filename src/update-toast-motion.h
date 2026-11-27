@@ -168,13 +168,50 @@ inline float FitWidth(float clientWidth, float edgeLeft, float reservedRight) {
 inline bool FitsHeight(float clientHeight, float topReserve, float cardHeight) {
     return clientHeight - topReserve - EdgeBottom - Paper::actionsGap >= cardHeight;
 }
-// Where the card sits, in screen pixels (src/update-toast.cpp OwnerClient / Present): the owner's client clipped to its
-// monitor's work area — a maximised custom-frame window, or one larger than its screen (GitHub's 1024 × 768 runners),
-// keeps the card on what can be seen — then `edgeInset` DIP from that part's left edge and EdgeBottom DIP from its bottom.
+// Where the card sits, in screen pixels (src/update-toast.cpp OwnerClient / Present): the page area — the owner's client
+// less what covers its sides (PageSides: the side column, a drawer) — clipped to its monitor's work area — a maximised
+// custom-frame window, or one larger than its screen (GitHub's 1024 × 768 runners), keeps the card on what can be seen —
+// then `edgeInset` DIP from that part's left edge and EdgeBottom DIP from its bottom.
 struct PxRect { long left = 0, top = 0, right = 0, bottom = 0; };
 inline PxRect VisibleClient(PxRect client, PxRect work) {
     const PxRect r{std::max(client.left, work.left), std::max(client.top, work.top), std::min(client.right, work.right), std::min(client.bottom, work.bottom)};
     return r.left < r.right && r.top < r.bottom ? r : client;   // off its monitor entirely: the client as it is
+}
+// What covers the owner's client on each side, DIP from that edge: the card keeps out of it (0 = the client's own edge).
+struct Sides { float left = 0, right = 0; };
+inline bool operator==(Sides a, Sides b) { return a.left == b.left && a.right == b.right; }
+inline bool operator!=(Sides a, Sides b) { return !(a == b); }
+// The window as src/main.cpp lays it out (UpdateToastLayout), DIP from the client's left edge unless said otherwise.
+// Owner 2026-11-27 (0.3.1200): in the side panel's layouts the card sat on the column's footer buttons (Réglages,
+// Historique, Téléchargements…). It sits in the page area, 14 DIP from the column's edge, in every layout.
+struct PageLayout {
+    bool sidePanel = false;   // the side panel's layouts (complete, compact and their Mode Focus); false: the top bar
+    float column = 0;         // docked: the column's right edge, where the page starts (its drawn width: a fold moves it); 0 in Focus
+    float over = 0;           // a column over the page — compact's complete column in a narrow window, the column Focus brings
+                              // back — its right edge with its border (0 = none) ...
+    float slide = 1;          // ... and where it is: 0 away .. 1 at rest (Focus's column slides in and out; the card follows)
+    float drawer = 0;         // an open docked drawer's width (Réglages, Historique, Téléchargements, Favoris, son), 0 = none
+    float drawerDock = 0;     // side layouts: that drawer's left edge, against the column (#143); the top bar docks it on the right
+    float chat = 0;           // the annotation chat card on the right: its inset (its width and gaps), 0 = none
+};
+inline constexpr float PageGap = 4;     // the page starts 4 DIP after a drawer docked against the column (src/sidebar.h Zone::inset)
+inline constexpr float DrawerGap = 6;   // a drawer on the right keeps its popover's 6 DIP strip (Downloads::DrawerLayout::margin)
+inline Sides PageSides(const PageLayout& p) {
+    Sides s;
+    if (p.sidePanel) {
+        s.left = std::max(std::max(0.f, p.column), std::max(0.f, p.over) * std::clamp(p.slide, 0.f, 1.f));
+        if (p.drawer > 0) s.left = std::max(s.left, p.drawerDock + p.drawer + PageGap);
+    } else if (p.drawer > 0) s.right = p.drawer + DrawerGap;
+    s.right = std::max(s.right, p.chat);
+    return s;
+}
+// The page area in screen pixels: the client less its sides, then the part of it on the monitor's work area. A side
+// partly off the screen (a window past the left edge) keeps the card next to its visible edge.
+inline PxRect PageArea(PxRect client, PxRect work, float scale, Sides sides) {
+    PxRect a = client;
+    a.left = std::min(client.right, client.left + std::lround(std::max(0.f, sides.left) * scale));
+    a.right = std::max(a.left, client.right - std::lround(std::max(0.f, sides.right) * scale));
+    return VisibleClient(a, work);
 }
 inline PxRect CardRect(PxRect visible, float scale, float edgeInset, float widthDip, float heightDip, float offsetDip = 0) {
     const long left = visible.left + std::lround(edgeInset * scale);

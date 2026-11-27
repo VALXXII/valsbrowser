@@ -337,6 +337,7 @@ std::wstring AboutTitle(){
 #endif
 }
 void CheckForUpdates(); bool UpdateCheckAvailable(); bool FocusUpdateToast(); bool UpdateToastHasFocus(); void SyncUpdateToastReserve();
+void SyncUpdateToastSides(); // the card in the page area: beside the side column, clear of the drawers (UpdateToastLayout)
 void SetUpdateToastTop(float dip); float UpdateToastHeight(); // the bookmarks band and the undo toast keep clear of it
 void SyncUpdateToastMotion();
 constexpr int CheckUpdatesCommand=3020;
@@ -507,7 +508,8 @@ void Layout(){if(WorkspaceParked())return; /* a hidden profile's event: the wind
     SetWindowPos(address,nullptr,S(to.x+r.left),baseline-metrics.tmAscent-format.top,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
     // The page (and a split view's panels, see ContentBox) starts right under the chrome:
     // 81 DIP, 121 with the bookmarks band, no top padding (Paper c-v7q0dg). Mode Focus: 4 DIP, the panel floats over it.
-    SetUpdateToastTop(ChromeBottomDip());bookmarkToast.Reposition();
+    // The update card: under the chrome, and beside the side column (its fold moves it), clear of the drawers.
+    SetUpdateToastTop(ChromeBottomDip());SyncUpdateToastSides();bookmarkToast.Reposition();
     ApplyPages();SyncResizeGrips(); // the resize border's grips above the pages and the chat (src/resize-border.h)
     RefreshTools();InvalidateRect(window,nullptr,FALSE);
 }
@@ -5288,8 +5290,9 @@ bool ForwardToInstalled(const std::wstring& installRoot=L""){
     Log(L"UPDATE portable launch forwarded to "+target);return true;
 }
 void LayoutUpdateToast(){if(updateToast.Window())updateToast.Layout();}
-// The bottom-left card keeps clear of the download drawer docked on the right.
-void SyncUpdateToastReserve(){SyncDrawerReserve();const bool open=(downloadDrawer.Visible()&&!downloadDrawer.Closing())||settingsDrawer.Open()||historyDrawer.Open()||bookmarksDrawer.Open();updateToast.SetReservedRight(open&&!NativeChrome::Downloads::DrawerLayout::liveLeft /* #143: a drawer on the left leaves the toast's corner */?(settingsDrawer.Open()?NativeChrome::SettingsUI::Layout::width:NativeChrome::Downloads::DrawerLayout::width)+NativeChrome::Downloads::DrawerLayout::margin:0.f);}
+// A drawer opened or closed: the page and the card's sides follow (the bottom-left card keeps clear of a drawer docked on
+// the right, and sits after one docked against the side column, #143).
+void SyncUpdateToastReserve(){SyncDrawerReserve();SyncUpdateToastSides();}
 bool FocusUpdateToast(){return updateToast.Shown()&&updateToast.Focus();}
 bool UpdateToastHasFocus(){HWND toast=updateToast.Window();HWND focus=GetFocus();return toast&&focus&&(focus==toast||IsChild(toast,focus));}
 void SyncUpdateToastMotion(){updateToast.SyncReducedMotion();} // no-op before Init/after Close
@@ -5811,14 +5814,17 @@ void SideRevealLive(bool live){
     if(live==sideLive)return;sideLive=live;chrome.sideShown=live&&chrome.sideHidden;
     BuildChrome();SidebarHoles();SyncCornerMasks();InvalidateRect(window,nullptr,FALSE);if(!IsIconic(window))UpdateWindow(window);
     if(live&&sidePic.shown)SetTimer(window,SideSlideLiveTimerId,60,nullptr);   // the picture bridges the frame the pages' new region takes
+    SyncUpdateToastSides();
     Log(live?L"FOCUS column shown":L"FOCUS column away");
 }
 void SideSlideFrame(){
     if(!window)return;const auto now=NativeChrome::Motion::Now();
     const float pos=sideSlide.Value(now),alpha=sideFade.Value(now);SidePictureMove(pos,alpha);FocusMotionRevealMoved();   // the Focus motion's picture of it, while that motion is on screen
+    SyncUpdateToastSides();   // the update card stays beside the column as it slides (UpdateToastLayout)
     if(sideSlide.Moving(now)||sideFade.Moving(now))return;
     KillTimer(window,SideSlideTimerId);
     if(sideReveal.open)SideRevealLive(true);else SidePictureHide();
+    SyncUpdateToastSides();
 }
 // The reveal changed (pointer, shortcut, Échap, the address): the slide (or the fade) from where it is shown.
 void SideRevealChanged(){
@@ -5967,6 +5973,27 @@ bool SidebarDragMove(POINT point){
 // back 20 DIP inside the column, reordering resumes. The column open over the page (narrow window) is column too: its
 // own edge, and it closes at the lift so the whole page takes the drop.
 float SidebarDropEdge(){if(chrome.sideHidden)return chrome.sideShown?chrome.side.column+SBar::FocusSide::border:ContentBox().left;return chrome.sidebarOverlay?chrome.sideOver.column+SBar::Overlay::border:ContentBox().left;}
+// The update card in the page area (owner 2026-11-27: on 0.3.1200 it sat bottom-left on the column's footer buttons,
+// Réglages, Historique, Téléchargements…): 14 DIP from the edge of what covers the window's left — the docked column (its
+// drawn width: a fold moves it), the complete column open over the page in a narrow window, the column Mode Focus brings
+// back (following its slide, the picture's own position; at rest once live; nothing while away), a drawer docked against
+// the column (#143: after it, where the page starts, as the bookmarks toast) — and clear of a drawer docked on the right
+// (top bar) and of the chat card. Pure rule and its checks: ToastModel::PageSides (tests/update-toast).
+static_assert(BrowserUpdate::ToastModel::PageGap==SBar::Zone::inset&&BrowserUpdate::ToastModel::DrawerGap==NativeChrome::Downloads::DrawerLayout::margin,"the card's page gaps are the layout's");
+BrowserUpdate::ToastModel::PageLayout UpdateToastLayout(){
+    BrowserUpdate::ToastModel::PageLayout p;if(InFullscreen())return p;   // the whole window is the page
+    p.sidePanel=chrome.SidebarOn();p.drawer=DrawerReserveDip();p.chat=ChatInsetDip();
+    if(!p.sidePanel)return p;
+    p.drawerDock=chrome.side.drawerDock;
+    if(chrome.sideHidden){p.over=chrome.side.column+SBar::FocusSide::border;p.slide=sideLive?1.f:sidePic.shown?sideSlide.Value(NativeChrome::Motion::Now()):0.f;}
+    else{p.column=chrome.SidebarZoneLeft();if(chrome.sidebarOverlay)p.over=chrome.sideOver.column+SBar::Overlay::border;}
+    return p;
+}
+void SyncUpdateToastSides(){
+#ifdef BROWSER_UPDATES
+    if(!updateToast.Window())return;const auto s=BrowserUpdate::ToastModel::PageSides(UpdateToastLayout());updateToast.SetSides(s.left,s.right);
+#endif
+}
 void SidebarLift(){
     chrome.sidebarDrag=-1;chrome.sidebarInsert=-1;   // no row follows in the list: the row's place stays empty (liftedIndex)
     // The card fits its title (Paper 24BU-0: 8 · favicon 16 · 8 · title 14 medium · 10), at most 240 like the drop chip;
