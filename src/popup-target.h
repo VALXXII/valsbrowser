@@ -88,4 +88,22 @@ inline bool AdmitInitialUri(const std::wstring& uri, bool (*isSandbox)(const std
     return web && !(isSandbox && isSandbox(uri));
 }
 
+// A refused window toward an application rather than a page (figma://…, zoommtg:, mailto: in a new tab or a
+// window.open): never a tab of ours, but Chrome and Edge still ask « Ouvrir l'application ? » for it, as for the same
+// link opened in the page. WebView2 raises no LaunchingExternalUriScheme for it (no navigation ever starts once the
+// window is refused), so the host asks itself. Only for a link the person clicked (IsUserInitiated: their popup
+// blocker drops the others), never for the engine's own schemes. The host then applies its security denylist
+// (ExternalSchemeRefused) and asks only when Windows has an application for the scheme.
+inline bool ExternalAppWindow(const std::wstring& uri, bool userInitiated) {
+    if (!userInitiated) return false;
+    const auto colon = uri.find(L':');
+    if (colon == std::wstring::npos || colon < 2) return false;
+    std::wstring scheme = uri.substr(0, colon);
+    for (auto& c : scheme) if (c >= L'A' && c <= L'Z') c = wchar_t(c - L'A' + L'a');
+    for (const wchar_t* own : {L"http", L"https", L"about", L"blob", L"data", L"file", L"filesystem", L"javascript", L"chrome",
+                               L"chrome-extension", L"chrome-untrusted", L"chrome-error", L"devtools", L"edge", L"view-source", L"ws", L"wss"})
+        if (scheme == own) return false;
+    return true;
+}
+
 }  // namespace PopupHost

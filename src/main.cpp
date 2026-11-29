@@ -82,6 +82,7 @@
 #endif
 #include "profile-store.h"
 #include "screen-share-blocks.h"
+#include "external-app-grants.h"   // « Toujours autoriser ce site à ouvrir les liens … »: Browser's own per-profile list
 #include "window-sessions.h"
 #include "trace-erase.h"
 #include "log-privacy.h"
@@ -2707,6 +2708,27 @@ void SetScreenShareBlocked(const std::wstring& origin,bool blocked){
     if(changed&&!ProfileStore::WriteAtomic(ScreenShareBlocksFile(),SB::Serialize(list)))Log(L"SCREEN CAPTURE block list: write failed");
     if(changed)Log(std::wstring(L"SCREEN CAPTURE block list: ")+(blocked?L"added ":L"removed ")+(origin.empty()?std::wstring(L"every site"):origin));
 }
+// « Toujours autoriser ce site à ouvrir les liens … » (src/external-app-grants.h): this profile's file, read and written
+// under the profile lock, like the screen-share blocks. A private window keeps its pairs for its session only.
+std::vector<NativeChrome::ExternalAppGrants::Grant> externalAppsPrivate;
+std::wstring ExternalAppsFile(){return dataDir+L"\\external-apps-allowed";}
+std::vector<NativeChrome::ExternalAppGrants::Grant> ExternalAppsAllowed(){
+    if(privateWindow)return externalAppsPrivate;
+    if(smoke||dataDir.empty())return {};
+    std::string bytes;{ProfileStore::Lock lock(dataDir);if(!lock.Held()||!ProfileStore::ReadAll(ExternalAppsFile(),bytes))return {};}
+    return NativeChrome::ExternalAppGrants::Parse(bytes);
+}
+// Adds the pair (allow) or forgets every pair of `origin` (empty: every site).
+void SetExternalAppAllowed(const std::wstring& origin,const std::wstring& scheme,bool allow){
+    namespace EG=NativeChrome::ExternalAppGrants;
+    if(privateWindow){if(allow)EG::Allow(externalAppsPrivate,origin,scheme);else EG::Forget(externalAppsPrivate,origin);return;}
+    if(smoke||dataDir.empty())return;
+    ProfileStore::Lock lock(dataDir);if(!lock.Held()){Log(L"EXTERNAL allowed list: profile busy, not saved");return;}
+    std::string bytes;if(!ProfileStore::ReadAll(ExternalAppsFile(),bytes))return;
+    auto list=EG::Parse(bytes);const bool changed=allow?EG::Allow(list,origin,scheme):EG::Forget(list,origin);
+    if(changed&&!ProfileStore::WriteAtomic(ExternalAppsFile(),EG::Serialize(list)))Log(L"EXTERNAL allowed list: write failed");
+    if(changed)Log(allow?L"EXTERNAL allowed list: added "+origin+L" "+scheme:L"EXTERNAL allowed list: removed "+(origin.empty()?std::wstring(L"every site"):origin));
+}
 // SETTINGS(permissions): the panel's Autorisations views. Load is asynchronous (engine call);
 // `done` runs on the UI thread with the sites that have at least one non-default permission.
 void LoadSitePermissions(std::function<void(std::vector<BrowserSettings::Site>)> done){
@@ -2725,12 +2747,15 @@ void LoadSitePermissions(std::function<void(std::vector<BrowserSettings::Site>)>
             perms.push_back(r.second);}
         // Screen sharing blocked by « Toujours bloquer ce site » (#121): Browser's own list, shown on the same site.
         NativeChrome::ScreenShareBlocks::MergeInto(sites,ScreenShareBlocked(),SitePermission{Permission::ScreenShare,PermissionState::Block});
+        // Application links allowed by « Toujours autoriser ce site à ouvrir les liens … »: one row per site, every scheme.
+        NativeChrome::ScreenShareBlocks::MergeInto(sites,NativeChrome::ExternalAppGrants::Origins(ExternalAppsAllowed()),SitePermission{Permission::ExternalApp,PermissionState::Allow});
         done(std::move(sites));});
 }
 void SetSitePermission(const std::wstring& origin,BrowserSettings::Permission kind,BrowserSettings::PermissionState state){
     using namespace BrowserSettings;
     if(origin.empty()||halted)return;
     if(kind==Permission::ScreenShare){SetScreenShareBlocked(origin,state==PermissionState::Block);return;}   // #121: Browser's own list, Block or nothing
+    if(kind==Permission::ExternalApp){if(state!=PermissionState::Allow)SetExternalAppAllowed(origin,L"",false);return;}   // Browser's own list, Allow or nothing
     const auto engineState=state==PermissionState::Allow?COREWEBVIEW2_PERMISSION_STATE_ALLOW:state==PermissionState::Block?COREWEBVIEW2_PERMISSION_STATE_DENY:COREWEBVIEW2_PERMISSION_STATE_DEFAULT;
     if(kind!=Permission::Other){
         const auto k=kind==Permission::Camera?COREWEBVIEW2_PERMISSION_KIND_CAMERA:kind==Permission::Microphone?COREWEBVIEW2_PERMISSION_KIND_MICROPHONE:kind==Permission::Location?COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION:kind==Permission::Notifications?COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS:COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ;
@@ -2748,6 +2773,7 @@ void SetSitePermission(const std::wstring& origin,BrowserSettings::Permission ki
 void ResetSitePermissions(const std::wstring& origin){
     if(halted)return;
     SetScreenShareBlocked(origin,false);   // #121: « Toujours bloquer ce site » goes with the site's other permissions
+    SetExternalAppAllowed(origin,L"",false);   // and « Toujours autoriser ce site à ouvrir les liens … » too
     ++permissionWrites;
     QueryPermissions([origin](std::vector<EnginePermission> raw){
         Com<ICoreWebView2Profile4> profile;
@@ -3543,7 +3569,13 @@ HRESULT NewWindowRequested(const std::shared_ptr<Tab>& opener,ICoreWebView2NewWi
     if(halted||!a)return S_OK;a->put_Handled(TRUE);
     LPWSTR raw=nullptr;if(!Check(a->get_Uri(&raw),L"NewWindow get_Uri")||!raw)return S_OK;std::wstring uri=raw;CoTaskMemFree(raw);
     BOOL user=FALSE;if(FAILED(a->get_IsUserInitiated(&user)))user=FALSE;
-    if(!PopupHost::AdmitInitialUri(uri,IsSandboxUri)){Log(L"POPUP refused: address not admitted");return S_OK;}
+    if(!PopupHost::AdmitInitialUri(uri,IsSandboxUri)){
+        // A link toward an application (figma://… in a new tab): no window, the « Ouvrir l'application ? » question
+        // instead, as Chrome and Edge ask it (PopupHost::ExternalAppWindow). The frame that opened it, when known.
+        std::wstring from;{Com<ICoreWebView2NewWindowRequestedEventArgs3> a3;Com<ICoreWebView2FrameInfo> f;LPWSTR s=nullptr;
+            if(SUCCEEDED(a->QueryInterface(IID_ICoreWebView2NewWindowRequestedEventArgs3,(void**)&a3.p))&&a3.p&&SUCCEEDED(a3->get_OriginalSourceFrameInfo(&f.p))&&f.p&&SUCCEEDED(f->get_Source(&s))&&s){from=s;CoTaskMemFree(s);}}
+        if(!ExternalAppWindowRequested(opener,uri,from,user!=FALSE))Log(L"POPUP refused: address not admitted");
+        return S_OK;}
     if(!opener||opener->closed||!environment.p)return S_OK;
     // The debug sandbox (an internal page) never gets a linked web window: its previous behaviour, an unlinked tab.
     if(opener->sandbox||IsSandboxUri(opener->uri)){if(uri!=L"about:blank")NewTab(uri);Log(L"POPUP from the debug sandbox: unlinked tab");return S_OK;}

@@ -51,6 +51,7 @@ I18N(permission_notifications, L"Notifications", L"Notifications")  // same: sam
 I18N(permission_clipboard, L"Presse-papiers", L"Clipboard")
 I18N(permission_kind_misc, L"Autre", L"Other")
 I18N(permission_screen_share, L"Partage d'écran", L"Screen sharing")
+I18N(permission_external_apps, L"Applications externes", L"External apps")
 I18N(permission_ask, L"Demander", L"Ask")
 I18N(permission_allowed, L"Autorisé", L"Allowed")
 I18N(permission_allowed_fem, L"Autorisée", L"Allowed")
