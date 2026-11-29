@@ -63,6 +63,17 @@ ThorVG et ses outils de build sont telecharges depuis leurs sources officielles,
 
 Le moteur configure charge les animations locales autonomes du projet (shapes/paths) ; expressions et ressources externes image/font ne sont pas actives. Les deux assets sont certifies ici, sans promesse de compatibilite avec tous les effets Lottie.
 
+## Agents de cet ordinateur (Claude Code, Codex) dans les builds de développement
+
+Seule la version publique (`build.py --channel release`) cherche et lance Claude Code / Codex installés sur l'ordinateur. Un build de développement ou de preview (canal `dev`, `--preview`, builds des tests) ne les cherche pas, ne leur demande rien et n'installe rien : le chat et « Ton agent » affichent « Pas installé », et le journal le dit une fois (`AGENTS real agents off in this build (not the public release): …`). Pour essayer un tel build avec vos agents, lancez-le avec l'accord explicite `BROWSER_CHAT_REAL_AGENT=1` :
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\dev\launch-with-real-agents.ps1 <dossier du build ou browser.exe>
+# -CreateShortcut : crée en plus « Browser (mes agents) » sur le Bureau, qui relance ce build avec vos agents
+```
+
+Seul l'environnement du processus compte (ni une page web, ni un fichier du profil ne peuvent l'activer) ; les fenêtres de ce build déjà ouvertes sans l'accord le restent (et une adresse passée au lancement leur serait confiée) : fermez-les d'abord. Les tests n'utilisent jamais cet accord : ils gardent `BROWSER_ANNOTATIONS_TEST=1` et le faux agent (`tests/agent-guard/agent_guard.py`). Règle : `src/real-agents.h`.
+
 ## Validation et limites
 
 Compilation isolee et cinq fixtures natives reussies : rendu de vrais frames JSON, alpha, DPI, cache borne, lifecycle, arret au repos, declenchement de copie apres succes, geometrie et regressions UI/favicon. Aucun lancement du navigateur ou chargement WebView2 durant ces verifications. Voir [validation finale](design/release-validation.md), [rapport natif initial](design/lottie-integration-validation.md) et [contrat des assets](design/lottie-spec.md).

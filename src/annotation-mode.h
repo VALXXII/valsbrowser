@@ -41,6 +41,7 @@
 #ifdef BROWSER_ANNOTATIONS
 #include "annotations.h"
 #include "agent-connect.h"
+#include "real-agents.h"             // this computer's agents: the release channel, or the opt-in (ConnectEnv's Codex CLI)
 #include "annotation-ui.h"
 #include "annotation-private.h"      // #125: a private window's annotations are erased when it closes
 #include "annotation-sites.h"        // #125: « Annoter » on local projects and files only (the one rule)
@@ -235,6 +236,11 @@ AC::Environment ConnectEnv() {
         env.path = EnvVar(L"BROWSER_ANNOTATIONS_CONNECT_PATH");
         env.mcpbAssociated = [] { return false; }; env.openFile = [](const std::wstring&) { return false; };
         env.testMode = true;   // + the guard: even a wrong redirection can never reach the real folders
+    } else if (!RealAgents::Allowed()) {
+        // A build that is not the public release, without the opt-in (src/real-agents.h): this computer's codex.exe is
+        // neither looked for nor run (`codex mcp add`); « Connecter avec Codex » edits config.toml itself, its own
+        // fallback without the CLI. The release channel is unchanged (Allowed() is a compile-time true there).
+        env.path.clear();
     }
     return env;
 }

@@ -618,12 +618,14 @@ void TestFakeAgentMissing() {
         CHECK(untouched());  // no CLI of « this computer » was even asked its version
     }
 
-    // Normal use is unchanged: without BROWSER_ANNOTATIONS_TEST the test hook and its guard are not read at all.
+    // Without BROWSER_ANNOTATIONS_TEST the test hook and its guard are not read at all. This binary is not a release build:
+    // there the build's own rule refuses every agent, the fake one named included, unless BROWSER_CHAT_REAL_AGENT=1
+    // (src/real-agents.h; the release channel and the opt-in: tests/acp/real_agents_test.cpp).
     SetEnvironmentVariableW(L"BROWSER_ANNOTATIONS_TEST", nullptr);
     SetEnvironmentVariableW(L"BROWSER_CHAT_FAKE_AGENT", missingSpec.c_str());
     {
         const AR::Environment env = AR::Environment::FromProcess(root + L"\\data");
-        CHECK(!env.agentsRefused && env.refusedWhy.empty() && env.fakeAgentExe.empty() && env.freshUserEnvironment);
+        CHECK(env.agentsRefused && env.realAgentsOff && env.fakeAgentExe.empty() && !env.freshUserEnvironment && Contains(env.refusedWhy, "not the public release"));
     }
     // Asked for by name (the sandbox, the real-agent QA run by hand): this computer's agents, as before. The fake CLI of
     // this folder is found and asked its version: the refusals above were the guard's, not an empty machine's.
