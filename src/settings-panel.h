@@ -2107,16 +2107,14 @@ private:
             auto& site = sites_[site_]; const int index = hit - PermissionBase;
             if (index < 0 || index >= static_cast<int>(site.permissions.size())) return;
             auto& perm = site.permissions[index];
-            static const PermissionState order[] = {PermissionState::Allow, PermissionState::Ask, PermissionState::Block};
-            const wchar_t* labels[] = {TR(permission_choice_allow), TR(permission_ask), TR(permission_choice_block)};
-            const wchar_t* notes[] = {TR(permission_choice_allow_note), TR(permission_choice_ask_note), TR(permission_choice_block_note)};
+            // The row's states (BrowserSettings::PermissionChoices): screen sharing without Autoriser, external apps
+            // « Autorisées » / « Demander à chaque fois ».
+            const auto choices = BrowserSettings::PermissionChoices(perm.kind);
             std::vector<ContextMenu::Item> items;
-            // Screen sharing (#121) is only ever remembered as « Bloquer »: its list offers Demander / Bloquer, never Autoriser.
-            // External apps (« Toujours autoriser ce site à ouvrir les liens … ») only as « Autoriser »: Autoriser / Demander.
-            for (int i = 0; i < 3; ++i) { if (perm.kind == BrowserSettings::Permission::ScreenShare && order[i] == PermissionState::Allow) continue; if (perm.kind == BrowserSettings::Permission::ExternalApp && order[i] == PermissionState::Block) continue; auto item = ContextMenu::Command(i + 1, labels[i], L"", true, perm.state == order[i]); item.description = notes[i]; items.push_back(item); }
+            for (std::size_t i = 0; i < choices.size(); ++i) { auto item = ContextMenu::Command(static_cast<int>(i) + 1, choices[i].label, L"", true, perm.state == choices[i].state); item.description = choices[i].note; items.push_back(item); }
             const int chosen = Choose(items, hit, keyboard);
-            if (chosen > 0 && order[chosen - 1] != perm.state) {
-                perm.state = order[chosen - 1];
+            if (chosen > 0 && chosen <= static_cast<int>(choices.size()) && choices[static_cast<std::size_t>(chosen - 1)].state != perm.state) {
+                perm.state = choices[static_cast<std::size_t>(chosen - 1)].state;
                 if (hooks_.setPermission) hooks_.setPermission(site.origin, perm.kind, perm.state);
                 LoadSites();
             }

@@ -63,6 +63,27 @@ int main() {
     Require(sites.size() == 2 && sites[0].origin == L"https://meet.exemple.test" && sites[1].permissions.size() == 2 && sites[1].permissions[1].kind == Permission::ExternalApp,
             "a site's pairs join its engine row once; a site with only pairs is listed (so it can be cleared)");
     Require(BrowserSettings::SiteSummary(sites[1]) == L"Caméra, applications externes", "summary line");
+    {
+        std::vector<BrowserSettings::Site> none{{L"https://www.figma.com/", {{Permission::Camera, PermissionState::Allow}}}};
+        NativeChrome::ScreenShareBlocks::MergeInto(none, EG::Origins({}), BrowserSettings::SitePermission{Permission::ExternalApp, PermissionState::Allow});
+        Require(none.size() == 1 && none[0].permissions.size() == 1, "no remembered pair: no « Applications externes » row, no extra site");
+    }
+
+    // The row's menu (Designer, 27/11): two states, not actions, no notes: « Autorisées » / « Demander à chaque fois ».
+    auto labels = [](Permission p) { std::vector<std::wstring> out; for (const auto& c : BrowserSettings::PermissionChoices(p)) out.push_back(c.label); return out; };
+    auto states = [](Permission p) { std::vector<PermissionState> out; for (const auto& c : BrowserSettings::PermissionChoices(p)) out.push_back(c.state); return out; };
+    Require(labels(Permission::ExternalApp) == std::vector<std::wstring>{L"Autorisées", L"Demander à chaque fois"}, "external apps: « Autorisées » / « Demander à chaque fois »");
+    Require(states(Permission::ExternalApp) == std::vector<PermissionState>{PermissionState::Allow, PermissionState::Ask}, "external apps: Allow then Ask (Ask forgets), never Block");
+    {
+        bool noNotes = true; for (const auto& c : BrowserSettings::PermissionChoices(Permission::ExternalApp)) noNotes = noNotes && std::wstring(c.note).empty();
+        Require(noNotes, "external apps: no description line");
+    }
+    Require(labels(Permission::Camera) == std::vector<std::wstring>{L"Autoriser", L"Demander", L"Bloquer"} && states(Permission::Camera) == std::vector<PermissionState>{PermissionState::Allow, PermissionState::Ask, PermissionState::Block}, "camera: unchanged");
+    Require(labels(Permission::ScreenShare) == std::vector<std::wstring>{L"Demander", L"Bloquer"}, "screen sharing: unchanged (no Autoriser)");
+    I18n::SetForProcess(I18n::Locale::En);
+    Require(std::wstring(BrowserSettings::PermissionName(Permission::ExternalApp)) == L"External apps" && BrowserSettings::PermissionValue(Permission::ExternalApp, PermissionState::Allow) == L"Allowed", "English row: External apps · Allowed");
+    Require(labels(Permission::ExternalApp) == std::vector<std::wstring>{L"Allowed", L"Ask every time"}, "English menu: Allowed / Ask every time");
+    I18n::SetForProcess(I18n::Locale::Fr);
 
     std::printf("external_app_grants_test: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

@@ -388,6 +388,21 @@ inline std::wstring PermissionValue(Permission p, PermissionState s) {
     if (p == Permission::Camera || p == Permission::Location) return allow ? TR(permission_allowed_fem) : TR(permission_blocked_fem);
     return allow ? TR(permission_allowed) : TR(permission_blocked);
 }
+// The choices of a site's permission row (Réglages › Autorisations des sites), in menu order, each a state the row can
+// show. Camera, micro, position…: Autoriser / Demander / Bloquer with their notes. Screen sharing (#121, only ever
+// remembered as « Bloquer »): Demander / Bloquer. External apps (Designer, 27/11: two states like the row's value, not
+// actions, no notes): « Autorisées » / « Demander à chaque fois », which forgets what « Toujours autoriser ce site à ouvrir
+// les liens … » remembered.
+struct PermissionChoice { PermissionState state; const wchar_t* label; const wchar_t* note; };
+inline std::vector<PermissionChoice> PermissionChoices(Permission p) {
+    if (p == Permission::ExternalApp)
+        return {{PermissionState::Allow, TR(permission_allowed_fem_plural), L""}, {PermissionState::Ask, TR(permission_ask_every_time), L""}};
+    std::vector<PermissionChoice> out;
+    if (p != Permission::ScreenShare) out.push_back({PermissionState::Allow, TR(permission_choice_allow), TR(permission_choice_allow_note)});
+    out.push_back({PermissionState::Ask, TR(permission_ask), TR(permission_choice_ask_note)});
+    out.push_back({PermissionState::Block, TR(permission_choice_block), TR(permission_choice_block_note)});
+    return out;
+}
 // "Caméra, micro" / "Notifications bloquées": the list's second line for a site.
 inline std::wstring SiteSummary(const Site& site) {
     std::wstring allowed, blocked;
