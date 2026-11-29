@@ -849,6 +849,18 @@ struct PortableAgent {
     }
 };
 bool IsError(const std::string& response) { return response.find("\"isError\":true") != std::string::npos; }
+// The helper writes « status installed » on the ack FIRST (InstallUsable reads it), then commits the migration
+// (src/update-helper.cpp, RunInstall: WriteResult, then CommitAnnotations / RecoverAnnotationsMigration). The record is
+// therefore read once it says committed, within a bound, never right after « installed »: HelperGone cannot tell a
+// running helper (its image holds no open file handle, so a share-0 open succeeds), and a slower build read « copied ».
+bool CommittedWithin(const PortableAgent& t, DWORD ms) {
+    ULONGLONG end = GetTickCount64() + ms;
+    while (GetTickCount64() < end) {
+        if (t.RecordState() == "committed") return true;
+        Sleep(100);
+    }
+    return false;
+}
 
 void TestMigrationCommitWithLiveAgent() {
     PortableAgent t(L"e2e-mig-commit");
@@ -858,7 +870,7 @@ void TestMigrationCommitWithLiveAgent() {
     FeedWithBridge(feed, Fx(L"fake-0.3.2.exe"), "0.3.2", Fx(L"bridge-0.3.2.exe"));
     CHECK(t.Update(feed) == 0);
     CHECK(WaitFor(t.root + L"\\updates\\last-result", "status installed", 60000));
-    CHECK(t.RecordState() == "committed");
+    CHECK(CommittedWithin(t, 60000));
     CHECK(t.PointerNames(t.root));  // source pointer -> this install (written during the copy)
     CHECK(t.LeaseIn(t.Installed()) == token);  // the lease travelled with the copy
     // The SAME running agent, original token: served by the installed store from its next request on.
@@ -1039,7 +1051,7 @@ void TestMigrationPreSwitchKillThenFailedRetry() {
     CHECK(t.Update(feed) == 0);
     CHECK(WaitFor(t.root + L"\\updates\\last-result", "status installed", 60000));
     CHECK(HelperGone(t.root, 60000));
-    CHECK(t.RecordState() == "committed" && t.LeaseIn(t.Installed()) == second);
+    CHECK(CommittedWithin(t, 60000) && t.LeaseIn(t.Installed()) == second);
     CHECK(!IsError(t.Resolve(4, second)) && t.StatusIn(t.Installed()) == BA::Status::Resolved);
 }
 
