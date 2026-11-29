@@ -2304,6 +2304,11 @@ void ChromeTipHover(int x,int y){
     chromeTip.Hide();
 }
 void ChromeTipHide(){if(chromeTip.Window())chromeTip.Hide();sideTip.Dismiss();   /* #143: a click, a menu: Infobulle B goes until another item */}
+// #152 follow-up (Fix's real-window pass, 26 nov.): while a tab or a favourite is pressed or dragged (onto the favorites, a
+// favourites reorder, the split view lift) or a split separator is dragged, no tooltip shows in any layout: the one on
+// screen (or due) fades and none is started. The host calls this instead of ChromeTipHover; the button up (drop, Échap
+// already cancelled) gives the next move back to ChromeTipHover, so tips come back as usual.
+void ChromeTipDrag(){if(chromeTip.Window()&&(chromeTip.Visible()||chromeTip.Pending()))chromeTip.Hide();if(sideTip.Shown()||sideTip.Waiting())sideTip.Leave();}
 // The pointer left the window (into a popover, a drawer, another window): it has left the muted button too (#143).
 void ChromeTipLeft(){chromeTipMute.Muted(0,ChromeTipMenuOpen(chromeTipMute.id));if(chromeTip.Window())chromeTip.Hide();sideTip.Leave();}
 // #127 compact column (Val, 24 nov.): the icons carry their names as tooltips, so the keyboard focus shows the focused

@@ -82,6 +82,10 @@ static int Count(BM::Id folder){return (int)bookmarks.Find(folder)->children.siz
 
 int wmain(int argc,wchar_t** argv){setvbuf(stdout,nullptr,_IONBF,0);
     if(argc<3){std::fputs("usage: tab_favorite_drag_test <root> <out>\n",stderr);return 2;}
+    // Section 11 creates the app's real tooltip windows, which show themselves: this thread (every window of the test)
+    // lives on a desktop that is never displayed, so nothing reaches the screen. No such desktop: the test refuses to run.
+    {const std::wstring name=L"tab-favorite-drag-"+std::to_wstring(GetCurrentProcessId());HDESK desk=CreateDesktopW(name.c_str(),nullptr,nullptr,0,GENERIC_ALL,nullptr);
+     if(!desk||!SetThreadDesktop(desk)){std::fputs("FAIL: no hidden desktop for the tooltip windows (refusing to run on the screen)\n",stderr);return 1;}}
     base=argv[1];out=argv[2];std::filesystem::create_directories(out);
     CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);instance=GetModuleHandleW(nullptr);smoke=true;
     window=CreateWindowExW(0,L"STATIC",L"favorites drag test",WS_POPUP,0,0,1180,815,nullptr,nullptr,instance,nullptr);   // never shown
@@ -279,6 +283,55 @@ int wmain(int argc,wchar_t** argv){setvbuf(stdout,nullptr,_IONBF,0);
         WndProc(window,WM_KEYDOWN,VK_ESCAPE,0);motion.SetReducedMotion(false);Paint(6000);Paint(7000);
     }
     settings.tabsPosition=BrowserSettings::TabsPosition::Top;ApplyLayout();
+
+    // ---- 11. Tooltips (#152 follow-up): none while a tab or a favourite is pressed / dragged, back after the drop / Échap --
+    // The real tips: the C5 tip (top bar items, the toolbar) and Infobulle B (the column's rows and tiles). Their windows live
+    // on this thread's hidden desktop; the C5 tip's frames are not driven (its wake does nothing): « due » (Pending) counts.
+    {NativeChrome::Tooltip::Hooks th;th.wake=[]{};Expect(chromeTip.Create(instance,window,base,std::move(th))&&sideTip.Create(instance,window,base),"the tooltip windows (hidden desktop)");}
+    auto hoverAt=[](float x,float y){WndProc(window,WM_MOUSEMOVE,0,MAKELPARAM((int)std::lround(x*K()),(int)std::lround(y*K())));};   // the pointer, no button
+    auto noTip=[]{return !chromeTip.Visible()&&!chromeTip.Pending()&&!sideTip.Shown()&&!sideTip.Waiting();};
+    auto clearTips=[]{chromeTip.HideNow();sideTip.HideNow();};
+    for(const auto position:{BrowserSettings::TabsPosition::Top,BrowserSettings::TabsPosition::Side,BrowserSettings::TabsPosition::Compact}){
+        const bool column=position!=BrowserSettings::TabsPosition::Top;const std::string tag=position==BrowserSettings::TabsPosition::Top?"top bar":position==BrowserSettings::TabsPosition::Side?"side panel":"compact";
+        auto check=[&](bool ok,const char* what){const std::string s=tag+": "+what;Expect(ok,s.c_str());};
+        settings.tabsPosition=position;ApplyLayout();Seed(true);Layout();BuildChrome();
+        auto tipFor=[&]{return column?(sideTip.Shown()||sideTip.Waiting()):(chromeTip.Pending()||chromeTip.Visible());};
+        // Favourite centres: a link (index 1, « Paper »), the folder (index 0), « » » / « Tous les favoris (N) ».
+        auto fav=[&](int i){const auto r=chrome.BandRect(i);return D2D1_POINT_2F{(r.left+r.right)/2,(r.top+r.bottom)/2};};
+        D2D1_POINT_2F more{-1,-1};
+        if(!column){if(chrome.band.overflow)more={chrome.band.overflowLeft+16,100};}
+        else{const auto& L=chrome.SideColumn();const NativeChrome::Sidebar::Box o=L.mode==NativeChrome::Sidebar::Mode::Complete?L.gridToggle:L.more?L.tiles.back():NativeChrome::Sidebar::Box{};if(!o.Empty())more={(o.left+o.right)/2,(o.top+o.bottom)/2};}
+        check(more.x>=0,"a full favorites set: « » » / « Tous les favoris » is there");
+        auto tabAt=[&](int i){if(!column){const auto s=chrome.strip.Surface(i);return D2D1_POINT_2F{s.left+24,20};}const auto r=chrome.SideColumn().tabs[i];return D2D1_POINT_2F{r.left+std::min(40.f,r.Width()/2),(r.top+r.bottom)/2};};
+        const D2D1_POINT_2F page{700,450};
+        // At rest the favourite's tip starts as usual (the reference).
+        clearTips();hoverAt(page.x,page.y);hoverAt(fav(1).x,fav(1).y);check(tipFor(),"at rest, hovering a favourite starts its tooltip");
+        // A tab dragged over the favourites: the tip that was due goes, none starts (link, folder, « » »).
+        {const auto t=tabAt(1);Down(t.x,t.y);}Move(tabAt(1).x+40,tabAt(1).y+(column?-10.f:0.f));
+        check(noTip(),"pressing / dragging a tab: the tip that was due goes");
+        Move(fav(1).x,fav(1).y);check(tabDrag.favorite&&noTip(),"tab over a favourite: no tooltip");
+        Move(fav(0).x,fav(0).y);check(noTip(),"tab over a folder: no tooltip");
+        Move(more.x,more.y);check(noTip(),"tab over « » » / « Tous les favoris »: no tooltip");
+        Move(fav(2).x,fav(2).y);Up(fav(2).x,fav(2).y);check(!tabDrag.tab,"dropped on the favourites");
+        clearTips();hoverAt(fav(1).x,fav(1).y+1);check(tipFor(),"after the drop, hovering a favourite shows its tooltip again");
+        // Échap.
+        Seed(true);Layout();BuildChrome();clearTips();
+        {const auto t=tabAt(1);Down(t.x,t.y);}Move(fav(1).x,fav(1).y);Move(fav(0).x,fav(0).y);check(tabDrag.favorite&&noTip(),"tab over the favourites (Échap case): no tooltip");
+        WndProc(window,WM_KEYDOWN,VK_ESCAPE,0);WndProc(window,WM_LBUTTONUP,0,MAKELPARAM((int)fav(0).x,(int)fav(0).y));
+        clearTips();hoverAt(fav(1).x,fav(1).y);check(!tabDrag.tab&&tipFor(),"after Échap, hovering a favourite shows its tooltip again");
+        // Favourites reorder (a favourite dragged over the others).
+        clearTips();{const auto f=fav(1);Down(f.x,f.y);}check(bandDrag.index>=0,"a favourite pressed");
+        Move(fav(2).x,fav(2).y);check(noTip(),"reordering favourites: no tooltip over another favourite");
+        Move(fav(0).x,fav(0).y);check(noTip(),"reordering favourites: no tooltip over a folder");
+        WndProc(window,WM_KEYDOWN,VK_ESCAPE,0);WndProc(window,WM_LBUTTONUP,0,MAKELPARAM((int)fav(0).x,(int)fav(0).y));
+        clearTips();hoverAt(fav(2).x,fav(2).y);check(bandDrag.index<0&&tipFor(),"after the reorder, the tooltips are back");
+        // The split view lift (a tab into the page), then back over the favourites.
+        clearTips();{const auto t=tabAt(1);Down(t.x,t.y);}Move(page.x,page.y);check(tabDrag.lifted&&noTip(),"split view lift: no tooltip");
+        Move(fav(1).x,fav(1).y);check(noTip(),"lifted then back over a favourite: no tooltip");
+        WndProc(window,WM_KEYDOWN,VK_ESCAPE,0);FinishSplitAnimation();WndProc(window,WM_LBUTTONUP,0,MAKELPARAM((int)fav(1).x,(int)fav(1).y));
+        clearTips();hoverAt(fav(2).x,fav(2).y);check(!tabDrag.tab&&tipFor(),"after the lift is cancelled, the tooltips are back");
+    }
+    clearTips();settings.tabsPosition=BrowserSettings::TabsPosition::Top;ApplyLayout();
 
     std::printf(failures?"FAILED: %d of %d checks\n":"PASS: tab favorite drag, top bar + side panel + compact (%d checks)\n",failures?failures:checks,checks);
     pages.clear();DestroyWindow(window);window=nullptr;
