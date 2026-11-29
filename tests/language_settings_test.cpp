@@ -18,6 +18,9 @@ using SettingsUI::Kind;
 static Chrome earlyChrome;
 static int failures = 0, checks = 0;
 static void Check(bool ok, const char* what) { ++checks; if (!ok) { ++failures; std::printf("FAIL %s\n", what); } else std::printf("ok   %s\n", what); }
+// Hit / Node return a pointer INTO the vector given: keep that vector in a variable (SlotsForTest and
+// AccessibleNodesForTest return copies). A pointer into a temporary dangles once the line ends; the next
+// allocation (a Load) could reuse it: the « failed save » check read freed memory about 1 run in 20.
 static const SettingsUI::Slot* Hit(const std::vector<SettingsUI::Slot>& slots, int hit) { for (auto& s : slots) if (s.hit == hit) return &s; return nullptr; }
 static const Accessibility::Node* Node(const std::vector<Accessibility::Node>& nodes, int hit) { const long long key = SettingsUI::Drawer::UiaKey(hit); for (auto& n : nodes) if (n.key == key) return &n; return nullptr; }
 
@@ -71,10 +74,10 @@ int wmain(int argc, wchar_t** argv) {
     Check(menu.size() == 2 && menu[0].label == L"Français" && menu[1].label == L"English" && menu[0].checked && !menu[1].checked, "menu: Français (checked), English");
     Check(saves == 1 && UiLanguage::Load(data).locale == Locale::En, "English saved to the browser-wide preference");
     {
-        const auto* row = Hit(dr.SlotsForTest(), SettingsUI::LanguageHit);
+        const auto rows = dr.SlotsForTest(); const auto* row = Hit(rows, SettingsUI::LanguageHit);
         Check(row && row->value == L"English" && row->lines.size() == 1 && row->lines[0] == L"Au prochain démarrage." && !row->error, "pending: « English » + « Au prochain démarrage. »");
         Check(row && row->height == SettingsUI::Layout::TwoLine(1), "pending: two-line row (56 DIP)");
-        const auto* n = Node(dr.AccessibleNodesForTest(), SettingsUI::LanguageHit);
+        const auto nodes = dr.AccessibleNodesForTest(); const auto* n = Node(nodes, SettingsUI::LanguageHit);
         Check(n && n->name == L"Langue" && n->status == L"English" && n->help == L"Au prochain démarrage." && n->expand == 1, "UIA: « Langue », value English, the note as help, opens a list");
         Check(std::wstring(TR(settings_title)) == L"Réglages", "the open window stays in French (no half switch)");
     }
@@ -84,14 +87,14 @@ int wmain(int argc, wchar_t** argv) {
     // A failed save: the value stays, the error is said (never « saved »).
     failSave = true; choice = 1; dr.ActivateForTest(SettingsUI::LanguageHit, false); dr.SettleForTest();
     {
-        const auto* row = Hit(dr.SlotsForTest(), SettingsUI::LanguageHit);
+        const auto rows = dr.SlotsForTest(); const auto* row = Hit(rows, SettingsUI::LanguageHit);
         Check(saves == 2 && UiLanguage::Load(data).locale == Locale::En, "failed save: the preference on disk is unchanged");
         Check(row && row->value == L"English" && row->error && row->lines.size() == 1 && row->lines[0] == L"Impossible d'enregistrer la langue.", "failed save: value unchanged, error note in danger ink");
     }
     shot(dr, L"fr-save-failed");
     failSave = false; choice = 1; dr.ActivateForTest(SettingsUI::LanguageHit, false); dr.SettleForTest();
     {
-        const auto* row = Hit(dr.SlotsForTest(), SettingsUI::LanguageHit);
+        const auto rows = dr.SlotsForTest(); const auto* row = Hit(rows, SettingsUI::LanguageHit);
         Check(row && row->value == L"Français" && row->lines.empty() && !row->error && UiLanguage::Load(data).locale == Locale::Fr, "back to Français: saved, note and error gone");
     }
     Check(ContextMenu::Menu::KeysForTest(L"Ctrl+Shift+I") == std::vector<std::wstring>{L"Ctrl", L"Maj", L"I"} &&
@@ -118,7 +121,7 @@ int wmain(int argc, wchar_t** argv) {
         const int before = saves; menu.clear(); choice = 1; dr.ActivateForTest(SettingsUI::LanguageHit, false); dr.SettleForTest();
         Check(menu.size() == 2 && !menu[0].checked && menu[1].checked, "two drawers: A's menu checks English, as on disk now (not A's stale Français)");
         Check(saves == before + 1 && UiLanguage::Load(data).locale == Locale::Fr, "two drawers: A's explicit « Français » is saved, disk says Français");
-        const auto* row = Hit(dr.SlotsForTest(), SettingsUI::LanguageHit);
+        const auto rows = dr.SlotsForTest(); const auto* row = Hit(rows, SettingsUI::LanguageHit);
         Check(row && row->value == L"Français" && row->lines.empty() && !row->error, "two drawers: A shows Français, no note");
         b.Hide(false, false); b.Dispose();
     }
@@ -133,7 +136,7 @@ int wmain(int argc, wchar_t** argv) {
         Check(saves == before + 1 && UiLanguage::Load(data).locale == Locale::Fr, "external English save while the menu was open: the explicit « Français » is written");
         // A failure in that situation keeps what is on disk (English) and says so.
         failSave = true; const int failedBefore = saves; c.ActivateForTest(SettingsUI::LanguageHit, false); c.SettleForTest(); failSave = false;
-        const auto* row = Hit(c.SlotsForTest(), SettingsUI::LanguageHit);
+        const auto rows = c.SlotsForTest(); const auto* row = Hit(rows, SettingsUI::LanguageHit);
         Check(saves == failedBefore + 1 && UiLanguage::Load(data).locale == Locale::En && row && row->value == L"English" && row->error, "failed save after an external change: shows the disk value (English) and the error");
         c.Hide(false, false); c.Dispose();
         UiLanguage::Save(data, Locale::Fr);
@@ -180,7 +183,7 @@ int wmain(int argc, wchar_t** argv) {
     }
     shot(en, L"en-pending-fr");
     choice = 2; en.ActivateForTest(SettingsUI::LanguageHit, false); en.SettleForTest();
-    { const auto* row = Hit(en.SlotsForTest(), SettingsUI::LanguageHit); Check(row && row->value == L"English" && row->lines.empty(), "English chosen in an English window: no note"); }
+    { const auto rows = en.SlotsForTest(); const auto* row = Hit(rows, SettingsUI::LanguageHit); Check(row && row->value == L"English" && row->lines.empty(), "English chosen in an English window: no note"); }
     shot(en, L"en-root");
     en.Hide(false, false); en.Dispose();
     I18n::SetForProcess(Locale::Fr);
