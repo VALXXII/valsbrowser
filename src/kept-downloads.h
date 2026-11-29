@@ -7,6 +7,7 @@
 // are at a user-visible place and safe from the engine's own clean-up; a live window's keep is never touched.
 // No HWND, no WebView2, no global of the browser: tests/downloads/kept_downloads_test.cpp runs it windowless.
 #include <windows.h>
+#include <cstring>
 #include <cwchar>
 #include <cstdint>
 #include <cwctype>
@@ -44,8 +45,20 @@ inline bool ReadSidecar(const std::wstring& backup, std::wstring& finalPath) {
     finalPath.assign(n, L'\0'); MultiByteToWideChar(CP_UTF8, 0, buf, (int)got, finalPath.data(), n);
     return finalPath.size() > 3 && finalPath[1] == L':';   // an absolute path, nothing else
 }
-// Our name and its sidecar go (the bytes are known to be at a user-visible place).
-inline void Drop(const std::wstring& backup) { DeleteFileW(backup.c_str()); DeleteFileW(SidecarOf(backup).c_str()); }
+// Our name goes, then its sidecar, but the sidecar only once our name is really gone (the bytes are known to be at a
+// user-visible place). Our name is a hard link to the user's file: a program that holds that file open without delete
+// sharing refuses the delete, one that allows it can leave it pending until it closes the file (an antivirus scanning it:
+// measured 11 s once). Then both stay and false is returned: a later Drop ends them, or the next start's sweep, which finds
+// the file in place through the note, adopts it and drops our name. Never a name without its note (the sweep would copy it
+// beside the user's file: « name (1) »).
+inline bool Drop(const std::wstring& backup) {
+    DeleteFileW(backup.c_str());
+    if (GetFileAttributesW(backup.c_str()) != INVALID_FILE_ATTRIBUTES) return false;   // still there: the delete was refused
+    const DWORD error = GetLastError();
+    if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) return false;   // a delete pending (access denied meanwhile)
+    DeleteFileW(SidecarOf(backup).c_str());
+    return true;
+}
 inline bool Info(const std::wstring& p, BY_HANDLE_FILE_INFORMATION& i) {
     HANDLE h = CreateFileW(p.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
@@ -62,6 +75,38 @@ inline bool HoldsOurBytes(const std::wstring& path, const std::wstring& backup) 
     const bool same = x.dwVolumeSerialNumber == y.dwVolumeSerialNumber && x.nFileIndexHigh == y.nFileIndexHigh && x.nFileIndexLow == y.nFileIndexLow;
     return same || (x.nFileSizeHigh == y.nFileSizeHigh && x.nFileSizeLow == y.nFileSizeLow && (x.nFileSizeHigh || x.nFileSizeLow));
 }
+// A regular file at `p` (not a folder, not a link of the file system): the only thing our name ever is.
+inline bool RegularFile(const std::wstring& p) {
+    const DWORD a = GetFileAttributesW(p.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && !(a & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
+}
+// A keep that could not be made (no hard link, the copy failed): nothing of the user's was ever under our name. Its note goes
+// whatever stands there; our name too when it is a file (a copy that failed midway). Something else at our name (a folder
+// planted there, another program's) is left alone.
+inline void Abandon(const std::wstring& backup) {
+    if (RegularFile(backup)) DeleteFileW(backup.c_str());
+    DeleteFileW(SidecarOf(backup).c_str());
+}
+// The same bytes: the same file (a hard link), or two files of the same non-zero size whose whole content is equal.
+inline bool SameBytes(const std::wstring& a, const std::wstring& b) {
+    if (SameFileId(a, b)) return true;
+    const long long size = SizeOf(a);
+    if (size <= 0 || size != SizeOf(b)) return false;
+    const DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    HANDLE x = CreateFileW(a.c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    HANDLE y = CreateFileW(b.c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    bool same = x != INVALID_HANDLE_VALUE && y != INVALID_HANDLE_VALUE;
+    std::vector<char> p(1 << 20), q(1 << 20);
+    for (long long left = size; same && left > 0;) {
+        DWORD gx = 0, gy = 0;
+        same = ReadFile(x, p.data(), (DWORD)p.size(), &gx, nullptr) && ReadFile(y, q.data(), (DWORD)q.size(), &gy, nullptr) && gx == gy && gx > 0 &&
+               std::memcmp(p.data(), q.data(), gx) == 0;
+        left -= gx;
+    }
+    if (x != INVALID_HANDLE_VALUE) CloseHandle(x);
+    if (y != INVALID_HANDLE_VALUE) CloseHandle(y);
+    return same;
+}
 // The next free name in `folder` for `name`: "name.ext", else "name (1).ext", "name (2).ext"…
 inline std::wstring NextFreeName(const std::wstring& folder, const std::wstring& name) {
     const auto dot = name.find_last_of(L'.'); const std::wstring stem = dot == std::wstring::npos || dot == 0 ? name : name.substr(0, dot), ext = dot == std::wstring::npos || dot == 0 ? L"" : name.substr(dot);
@@ -69,7 +114,7 @@ inline std::wstring NextFreeName(const std::wstring& folder, const std::wstring&
     for (int n = 1; n < 1000 && Exists(target); ++n) target = folder + L"\\" + stem + L" (" + std::to_wstring(n) + L")" + ext;
     return target;
 }
-enum class Outcome { Untouched, Adopted, Restored, RestoredElsewhere, ToDownloads, TakenElsewhere, Failed };
+enum class Outcome { Untouched, Adopted, Restored, RestoredElsewhere, ToDownloads, TakenElsewhere, Failed, Duplicate };
 // leftover: the name found; claimed: our own name for it now (this process's pid); to: where the file is (Adopted,
 // Restored: its recorded path, watched from now on; RestoredElsewhere / ToDownloads: a name the engine never knew).
 struct Result { std::wstring leftover, claimed, to; Outcome outcome; };
@@ -99,9 +144,10 @@ inline std::vector<Result> Sweep(const std::wstring& folder, const std::wstring&
     FindClose(h);
     for (const auto& n : names) {
         unsigned long pid = 0; std::wstring file; const std::wstring leftover = folder + L"\\" + n;
-        if (!ParseName(n, pid, file)) {   // a sidecar alone (its file already went): dropped once its process is gone
+        if (!ParseName(n, pid, file)) {   // a sidecar alone (no file of ours at its name: gone, or a folder / link there that was
+            // never ours): dropped once its process is gone
             unsigned long p2 = 0; std::wstring f2;
-            if (n.size() > 5 && n.compare(n.size() - 5, 5, L".path") == 0 && ParseName(n.substr(0, n.size() - 5), p2, f2) && p2 != ownPid && !live(p2) && !Exists(leftover.substr(0, leftover.size() - 5))) DeleteFileW(leftover.c_str());
+            if (n.size() > 5 && n.compare(n.size() - 5, 5, L".path") == 0 && ParseName(n.substr(0, n.size() - 5), p2, f2) && p2 != ownPid && !live(p2) && !RegularFile(leftover.substr(0, leftover.size() - 5))) DeleteFileW(leftover.c_str());
             continue;
         }
         if (pid == ownPid || live(pid)) { out.push_back({leftover, L"", L"", Outcome::Untouched}); continue; }
@@ -111,6 +157,14 @@ inline std::vector<Result> Sweep(const std::wstring& folder, const std::wstring&
         MoveFileExW(SidecarOf(leftover).c_str(), SidecarOf(claimed).c_str(), 0);
         std::wstring finalPath, to; Outcome outcome;
         if (!ReadSidecar(claimed, finalPath)) {   // no note of where it belongs: the download folder, under its own name
+            const std::wstring there = downloadFolder + L"\\" + file;
+            if (Exists(there) && SameBytes(there, claimed)) {   // already the user's file there (its whole content compared): our name goes
+                if (!DeleteFileW(claimed.c_str())) {
+                    Log(L"DOWNLOAD kept leftover could not be removed (" + std::to_wstring(GetLastError()) + L"), it stays: " + claimed); out.push_back({leftover, claimed, there, Outcome::Failed}); continue;
+                }
+                Log(L"DOWNLOAD kept leftover without its note is the file already in the download folder (the same bytes): our name went: " + file);
+                out.push_back({leftover, claimed, there, Outcome::Duplicate}); continue;
+            }
             to = NextFreeName(downloadFolder, file); outcome = Outcome::ToDownloads;
         } else if (Exists(finalPath) && HoldsOurBytes(finalPath, claimed)) {   // at its place: watched, never dropped on the spot
             out.push_back({leftover, claimed, finalPath, Outcome::Adopted}); Log(L"DOWNLOAD kept leftover adopted: the file is at its place, watched before our name goes: " + NameOf(finalPath)); continue;

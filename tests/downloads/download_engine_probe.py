@@ -29,6 +29,11 @@ Cases:
   eicar (--night only)                       the EICAR antivirus TEST string (harmless, standard; assembled here at run
                                              time, never stored in the repository): Microsoft Defender quarantines it
                                              and shows its own toast on screen, so it is refused in the daytime.
+  eicar-long (--night only)                  the same file, nothing done, watched 120 s after the last byte: does the engine
+                                             ever end a download whose file the antivirus removed, when, with which reason?
+                                             (measured over 7 s: it stays « in progress, every byte in » with no file).
+                                             Night run only:  python tests/downloads/download_engine_probe.py --out <dir>
+                                             --night --only eicar-long ; its case folder is left for the runner to delete.
 
 Isolation: every process in a job object (KILL_ON_JOB_CLOSE); a temporary profile and download folder per case under
 --out; 127.0.0.1 only; no real site, no real profile, no agent.
@@ -207,6 +212,7 @@ def main() -> int:
     if a.night:
         FILES['eicar.com'] = (eicar(), 'probe-eicar.com')
         cases.append(('eicar', f'{base}/eicar.com', 'navigate', 'none', 'on', base, []))
+        cases.append(('eicar-long', f'{base}/eicar.com', 'navigate', 'timeline', 'on', base, ['--watch-after-last-byte-ms', '120000', '--seconds', '200']))
     if a.observe:   # replaces the case list: one variant, run until enough lingering runs
         more = {'leave': ['--observe-ms', '60000'], 'drop': ['--drop-link-ms', '6000', '--observe-ms', '20000'],
                 'drop-visible': ['--drop-link-ms', '6000', '--observe-ms', '20000', '--link-hidden', 'off'],
@@ -303,7 +309,7 @@ def main() -> int:
                                     creationflags=0x4 | 0x08000000)   # suspended (in the job before any child), no console window
             job.add(proc); ctypes.WinDLL('ntdll').NtResumeProcess(W.HANDLE(int(proc._handle)))
             try:
-                text, _ = proc.communicate(timeout=150)
+                text, _ = proc.communicate(timeout=int(more[more.index('--seconds') + 1]) + 60 if '--seconds' in more else 150)
             except subprocess.TimeoutExpired:
                 text = '(host timed out)'; failures += 1
             text = text.decode('utf-8', errors='replace') if isinstance(text, bytes) else text
@@ -312,6 +318,8 @@ def main() -> int:
             after = sorted(f'{p.name}={p.stat().st_size}' for p in dl.iterdir()) if dl.exists() else []
             print(f'FACT after the engine exited ({left} process(es) still running at 20 s, then stopped through the job): '
                   + (' '.join(after) or '(empty)'), flush=True)
+            if name.startswith('eicar'):
+                print(f'FACT {name}: its folder {case} is left as it is, for the runner to delete (the EICAR test file, harmless)', flush=True)
             (case / 'facts.txt').write_text(text + '\nafter exit: ' + ' '.join(after) + '\n', encoding='utf-8')
             if a.observe and ('FACT LINGERING' in text or 'REMOVAL #2' in text):
                 lingering += 1

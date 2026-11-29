@@ -89,6 +89,9 @@ inline const wchar_t* TipFor(Action action) {
 namespace Engine {
 inline constexpr int InProgress = 0, Interrupted = 1, Completed = 2;
 inline constexpr int ReasonUserCanceled = 26, ReasonUserShutdown = 27, ReasonUserPaused = 28;
+inline constexpr int ReasonFileMalicious = 6, ReasonFileBlockedByPolicy = 8, ReasonFileSecurityCheckFailed = 9;
+// The engine's own security verdict on a file (an interrupt reason): it always wins over what the browser concludes.
+inline bool Verdict(int reason) { return reason == ReasonFileMalicious || reason == ReasonFileBlockedByPolicy || reason == ReasonFileSecurityCheckFailed; }
 // When every byte is in, the engine runs its own pass on the file (attachment services, antivirus, SmartScreen's
 // reputation) and writes the zone mark at its end; a download it then keeps in progress is held for the user's decision.
 // Measured (WebView2 158, tests/downloads/download_engine_probe.py --timeline, loaded machine): a finished download
@@ -274,6 +277,17 @@ inline std::int64_t ParseIsoTime(const std::wstring& text) {
     }
     return ms;
 }
+// A file removed while the engine still checks or holds it (src/main.cpp WatchRemovedDuringCheck). Measured with the EICAR
+// test file (engine alone, night run 2026-11-26): the antivirus removes it within a second, and the engine then keeps the
+// download « in progress, every byte in » with no file at its path and no reason, for good: the « Vérification… » row,
+// then the card, for a file that no longer exists. Removed: the file was first seen at its path (a download whose file
+// is not written yet is not removed), then found gone at two looks RemovedConfirmMs apart (a rename or a slow disk is not
+// a removal), and no « Conserver » of ours is on it (our own keep moves names). The row then says so (« Retiré pendant l’analyse »,
+// the dimmed grey of the « Bloqué · … » rows, their warning icon, only Remove); the engine is let go; its own verdict, before or after, wins.
+inline constexpr std::int64_t RemovedConfirmMs = 500;
+inline bool RemovedDuringCheck(bool seenAtPath, bool goneNow, std::int64_t goneForMs, bool keptByUs) {
+    return seenAtPath && goneNow && goneForMs >= RemovedConfirmMs && !keptByUs;
+}
 // Failure reasons the browser generates are stored as a stable code, « @<catalog id> » (the downloads file
 // keeps its format), and rendered in the interface language here. Rows saved before the codes (generated
 // text in French or English) are recognised too; any other text is shown as it was stored.
@@ -282,7 +296,7 @@ inline constexpr I18n::Id GeneratedReasons[] = {
     I18n::Id::download_error_too_large, I18n::Id::download_error_offline, I18n::Id::download_error_network,
     I18n::Id::download_error_interrupted, I18n::Id::download_error_server, I18n::Id::download_error_file,
     I18n::Id::download_blocked_dangerous, I18n::Id::download_blocked_check_failed, I18n::Id::download_blocked_policy,
-    I18n::Id::downloads_unavailable,
+    I18n::Id::downloads_unavailable, I18n::Id::download_removed_during_check,
 };
 inline bool BlockedReason(I18n::Id id) {
     return id == I18n::Id::download_blocked_dangerous || id == I18n::Id::download_blocked_check_failed || id == I18n::Id::download_blocked_policy;
@@ -295,9 +309,15 @@ inline const I18n::Id* GeneratedReason(const std::wstring& stored) {
     }
     return nullptr;
 }
+// Reasons that are the whole status line (no « Échec · »): the engine's security blocks (E6), a file removed during the check.
+inline bool OwnStatusLine(I18n::Id id) { return BlockedReason(id) || id == I18n::Id::download_removed_during_check; }
+inline bool RemovedDuringCheckRow(const Item& item) {
+    const I18n::Id* id = item.state == State::Failed ? GeneratedReason(item.reason) : nullptr;
+    return id && *id == I18n::Id::download_removed_during_check;
+}
 inline std::wstring FailureText(const std::wstring& reason) {
-    if (const I18n::Id* id = GeneratedReason(reason))   // engine security blocks carry their own wording (E6)
-        return BlockedReason(*id) ? std::wstring(I18n::T(*id)) : TRF(downloads_failed_reason, I18n::T(*id));
+    if (const I18n::Id* id = GeneratedReason(reason))   // engine security blocks, a removal during the check: their own wording
+        return OwnStatusLine(*id) ? std::wstring(I18n::T(*id)) : TRF(downloads_failed_reason, I18n::T(*id));
     if (!reason.empty() && reason[0] == L'@') return TR(downloads_failed);   // a code from a newer version: never shown raw
     const auto& blocked = I18n::EntryOf(I18n::Id::downloads_blocked_prefix);
     if (reason.rfind(blocked.fr, 0) == 0 || reason.rfind(blocked.en, 0) == 0) return reason;

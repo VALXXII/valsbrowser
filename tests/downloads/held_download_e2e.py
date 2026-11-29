@@ -34,6 +34,11 @@ Expected (« Conserver », src/main.cpp KeepHeldDownload / WaitEnginePass / Watc
   - keep-held-then-kill (x --kill-repeat): the same with the download still held at the kill (test hook
                      BROWSER_TEST_KEEP_NO_CANCEL=1): the file in place at the restart, removed by the restarted engine, given back;
   - keep-then-restart: a keep settled, the browser closed and started again: the file still whole 60 s after that start;
+  - keep-name-held: while the keep settles, another program holds OUR name (<app>/kept-downloads) without delete sharing
+                     (as a scanner of the profile's folder): its drop is refused, our name keeps its note, tried again;
+                     released, both go, nothing of ours left;
+  - keep-name-held-exit: the same held across the exit: our name AND its note still there after exit; released and started
+                     again: the file adopted in place, our name gone in the end, never a « name (1) » in the download folder;
   - keep-held-then-close: the window closed while the keep still waits for the engine (test hook BROWSER_TEST_KEEP_NO_CANCEL=1):
                      the engine's end awaited (5 s at most): right after the browser is gone the file whole at its path,
                      nothing of ours left, no second name; started again, the file still whole 30 s later;
@@ -51,6 +56,12 @@ Expected (« Conserver », src/main.cpp KeepHeldDownload / WaitEnginePass / Watc
   - card-cancel-checking: « Annuler » on that checking row: the row stays cancelled, the engine's file goes, nothing is left;
   - card-real-hold:  a fresh unsigned .exe (a real SmartScreen hold): the card, promptly (seconds after the start recorded);
   - card-never-marked: no zone mark can come (test hook): the card after the fallback, « Conserver » keeps the file.
+  - card-removed-checking: no antivirus: the TEST removes the file at its path while the engine still checks it (reputation
+                     never answering; as Defender does with EICAR, measured): the row becomes « Retiré pendant l’analyse »
+                     (Failed, code @download_removed_during_check), never the card, no « Conserver », only the
+                     remove cross; the engine let go; nothing left in the folder (no empty file of the engine), even after exit;
+  - card-removed-held: the same while the card is shown (a real SmartScreen hold): the card goes, the same row;
+  - and the opposite: card-slow-check and card-real-hold (the file stays) never log a removal.
   Every keep case records the download folder's events (ReadDirectoryChangesW, timed). Engine facts behind the design:
   tests/downloads/download_engine_probe.py --observe (the engine removes a cancelled held file by name when its own pass on
   the file, the one that writes the zone mark, ends: at once when it was over, seconds later when it still ran).
@@ -369,12 +380,12 @@ def main() -> int:
     keeps = ['keep'] + [f'keep-r{n}' for n in range(2, a.repeat + 1)]
     kills = ['keep-then-kill'] + [f'keep-then-kill-r{n}' for n in range(2, a.kill_repeat + 1)]
     helds = ['keep-held-then-kill'] + [f'keep-held-then-kill-r{n}' for n in range(2, a.kill_repeat + 1)]
-    for tag in keeps + kills + helds + ['keep-held-then-close', 'keep-held-second-window', 'keep-again', 'keep-late-removal', 'keep-read', 'keep-then-discard', 'keep-then-close', 'keep-then-restart', 'keep-insecure', 'keep-blocked',
+    for tag in keeps + kills + helds + ['keep-held-then-close', 'keep-held-second-window', 'keep-name-held', 'keep-name-held-exit', 'keep-again', 'keep-late-removal', 'keep-read', 'keep-then-discard', 'keep-then-close', 'keep-then-restart', 'keep-insecure', 'keep-blocked',
                         'keep-early-cancel', 'keep-save-removes', 'discard']:
         FILES[tag + '.exe'] = (fresh_exe(work, tag.replace('-', '_')), f'held-{tag}.exe')
     FILES['keep-early-cancel.exe'] = (FILES['keep-early-cancel.exe'][0] + os.urandom(150 << 20), 'held-keep-early-cancel.exe')   # a long scan
     FILES['plain.bin'] = (os.urandom(150000), 'plain-control.bin')
-    for tag in ('card-slow-check', 'card-real-hold', 'card-never-marked', 'card-cancel-checking'):
+    for tag in ('card-slow-check', 'card-real-hold', 'card-never-marked', 'card-cancel-checking', 'card-removed-checking', 'card-removed-held'):
         FILES[tag + '.exe'] = (fresh_exe(work, tag.replace('-', '_')), f'{tag}.exe')
     FILES['card-plain-big.bin'] = (os.urandom(300 << 20), 'card-plain-big.bin')
     # A reputation service that never answers (SmartScreen behind a VPN / proxy that swallows it): this test's engine maps
@@ -572,8 +583,11 @@ def main() -> int:
             row_now = dn.wait(lambda: row_of(b, target.name) if row_of(b, target.name).startswith('C\t') else '', 10) or row_of(b, target.name)   # read again: the history file is rewritten atomically
             settled = dn.wait(lambda: any(s in b.log()[mark:] for s in ('DOWNLOAD kept file handed to attachment services', 'attachment services refused',
                                                                        "marked and checked by the engine's own pass")), 150) if not reader_ms else False
-            if settled:   # the settle line is logged just before our name is dropped
-                dn.wait(lambda: not ours(), 5)
+            dropped_after = None
+            if settled:   # the settle line is logged just before our name is dropped; under load the drop can come late
+                settled_at = time.monotonic()
+                if dn.wait(lambda: not ours(), 20):   # bounded: a name still there after 20 s stays a failure (recorded below)
+                    dropped_after = round(time.monotonic() - settled_at, 1)
             if reader_ms:   # the engine's removal failed: never seen, the file stays at its path and our name holds the bytes until exit
                 dn.wait(lambda: 'DOWNLOAD keep: the engine is let go' in b.log()[mark:], 40)   # no zone mark while the reader holds it: the cap
                 time.sleep(8)
@@ -591,7 +605,7 @@ def main() -> int:
                 ok = ok and bool(settled) and not ours()
             else:
                 ok = ok and outcome != 'neither' and (bool(settled) == (not ours()))
-            check(f'{name}: keep_finishes_the_download', ok, invoke=r, kept=bool(kept), row_at_once=row_now[:2], outcome=outcome, exercised=exercised, file_whole=size_ok, history_row=row[:140],
+            check(f'{name}: keep_finishes_the_download', ok, invoke=r, kept=bool(kept), row_at_once=row_now[:2], outcome=outcome, exercised=exercised, our_name_gone_after_s=dropped_after, file_whole=size_ok, history_row=row[:140],
                   zone_mark='ZoneId=3' in zone(target), hidden=hidden(target), leftovers=leftovers, ours_left=ours(), log=lines(b, mark), folder_events=events())
         finally:
             if not closed:
@@ -639,7 +653,8 @@ def main() -> int:
                     check(f'{name}: « Annuler » while checking: cancelled, the file gone, nothing left, the row does not come back', ok,
                           checking_row=checking, cancel=cancelled, folder=sorted(x.name for x in downloads.iterdir()), history_row=row[:2], log=lines(b, mark))
                     return
-                ok = (card_at is not None) == expect_card and (done_at is not None) == expect_complete and (kept is not False)
+                ok = (card_at is not None) == expect_card and (done_at is not None) == expect_complete and (kept is not False) \
+                     and 'DOWNLOAD removed during' not in b.log()[mark:]   # the file stayed: never taken for a removal
                 if probe_checking:
                     ok = ok and bool(checking) and (not checking['still_checking'] or (checking['pause'] == 'missing' and checking['cancel'] == 'found'))
                 check(f'{name}: card {"shown" if expect_card else "not shown"}{", completes by itself" if expect_complete else ""}', ok,
@@ -651,6 +666,53 @@ def main() -> int:
                 check(f'{name}: kept file survives exit: whole at its path, nothing of ours, no second name',
                       target.exists() and target.stat().st_size == size and not ours and sorted(x.name for x in downloads.iterdir()) == [fname],
                       folder=sorted(x.name for x in downloads.iterdir()), ours_left=ours, exit_log=[l for l in b.log().splitlines() if l.startswith('DOWNLOAD keep')])
+        def removed_case(name, file_key, when, extra_args=''):
+            """The test removes the engine's file at its path (no antivirus) once the engine checks it (when='checking') or
+            holds it with the card shown (when='held'): the removed row, never the card / « Conserver », nothing left."""
+            b, op, downloads = launch(name, base, extra_args); fname = FILES[file_key][1]; target = downloads / fname
+            kept_dir = b.app / 'kept-downloads'; watch = FolderWatch(downloads); closed = False
+            try:
+                mark = len(b.log()); t0 = time.monotonic(); dn.ev(op, f"location.href='{base}/{file_key}'")
+                trigger = 'DOWNLOAD checking' if when == 'checking' else 'DOWNLOAD held by the engine'
+                reached = dn.wait(lambda: trigger in b.log()[mark:] and 'DOWNLOAD state=' not in b.log()[mark:] and target.exists(), 60)
+                if reached and when == 'checking':
+                    # During the engine's pass, as an antivirus removes a file (EICAR: within a second): 2 s into the check, the
+                    # file still in place. (Removed 31 ms after the engine put it in place, the engine fails the download by
+                    # itself, « Erreur de fichier »: its own outcome, measured, not this case.)
+                    time.sleep(2)
+                    reached = 'DOWNLOAD state=' not in b.log()[mark:] and target.exists()
+                card_before = b.uia(uia, 'DownloadKeep', True) if when == 'held' else None
+                removed_at, err = None, ''
+                end = time.monotonic() + 10
+                while reached and time.monotonic() < end:   # the engine may have it open: retried, as an antivirus would
+                    try:
+                        os.remove(target); removed_at = round(time.monotonic() - t0, 1); stamp(watch, 'the test removed the file at its path'); break
+                    except OSError as e:
+                        err = str(e); time.sleep(.1)
+                row_text = dn.wait(lambda: 'DOWNLOAD removed during the engine' in b.log()[mark:], 15)
+                seen_at = round(time.monotonic() - t0, 1) if row_text else None
+                keep_offered = b.uia(uia, 'DownloadKeep', True); remove_offered = b.uia(uia, 'DownloadRemove', True)
+                row = dn.wait(lambda: row_of(b, fname) if row_of(b, fname).startswith('F\t') else '', 10) or row_of(b, fname)
+                empty = dn.wait(lambda: not any(downloads.iterdir()), 60)   # the engine's leftover (an empty file) removed too
+                time.sleep(3); text = b.log()[mark:]
+                late_card = text.count('DOWNLOAD held by the engine') > (1 if when == 'held' else 0)
+                left = b.close(); closed = True
+                after = sorted(x.name for x in downloads.iterdir()); ours = sorted(x.name for x in kept_dir.iterdir()) if kept_dir.exists() else []
+                ok = bool(reached) and removed_at is not None and bool(row_text) and row.startswith('F\t') and '@download_removed_during_check' in row \
+                     and keep_offered == 'missing' and remove_offered == 'found' and bool(empty) and not after and not ours and not late_card \
+                     and (when != 'held' or card_before == 'found') and (when == 'held' or 'DOWNLOAD held by the engine' not in text)
+                check(f'{name}: the file removed while the engine {"checks" if when == "checking" else "holds"} it: « Retiré pendant l’analyse », no « Conserver », only the cross, nothing left',
+                      ok, reached=bool(reached), card_before=card_before, removed_at_s=removed_at, remove_error=err, row_said_at_s=seen_at, keep_offered=keep_offered,
+                      remove_offered=remove_offered, history_row=row[:80], folder_after_exit=after, ours_left=ours, engine_processes_left_after_25s=left,
+                      log=lines(b, mark), folder_events=[e for e in watch.events if 'Zone.Identifier' not in e])
+            finally:
+                if not closed:
+                    b.close()
+                watch.close()
+        if not only or 'card-removed-checking' in only:
+            removed_case('card-removed-checking', 'card-removed-checking.exe', 'checking', extra_args=slow_reputation)
+        if not only or 'card-removed-held' in only:
+            removed_case('card-removed-held', 'card-removed-held.exe', 'held')
         if not only or 'card-slow-check' in only:
             # The reputation service never answers: the engine completes the .exe by itself ~16 s after the last byte
             # (measured). No card: a slow check is not a risk verdict.
@@ -700,6 +762,55 @@ def main() -> int:
             # leftover gives it back and watches it.
             for name in helds:
                 keep_case(name, then='kill', extra_env={'BROWSER_TEST_KEEP_NO_CANCEL': '1'})
+        def name_held_case(name, across_exit):
+            """Another program holds our name (kept-downloads) without delete sharing while the keep settles."""
+            k32.CreateFileW.restype = W.HANDLE
+            k32.CreateFileW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, ctypes.c_void_p, W.DWORD, W.DWORD, W.HANDLE]
+            guard = {'BROWSER_TEST_KEEP_GUARD_MS': '5000'}
+            b, op, downloads = launch(name, base, '', guard); target = downloads / f'held-{name}.exe'; size = len(FILES[name + '.exe'][0])
+            kept_dir = b.app / 'kept-downloads'; closed = False; scanner = None
+            ours = lambda: sorted(x.name for x in kept_dir.iterdir()) if kept_dir.exists() else []
+            try:
+                mark = len(b.log()); dn.ev(op, f"location.href='{base}/{name}.exe'")
+                held = dn.wait(lambda: 'DOWNLOAD held by the engine' in b.log()[mark:], 40)
+                r = b.uia(uia, 'DownloadKeep') if held else 'not held'
+                given = dn.wait(lambda: 'DOWNLOAD kept file given back at its path' in b.log()[mark:], 40)
+                name_file = next((kept_dir / n for n in ours() if not n.endswith('.path')), None)
+                if name_file:   # our name, opened as a scanner of the profile's folder would: no delete sharing
+                    scanner = k32.CreateFileW(str(name_file), 0x80000000, 0x1, None, 3, 0, None)
+                refused = dn.wait(lambda: 'our name is still held by another program' in b.log()[mark:], 40)
+                time.sleep(2); while_held = ours()
+                if not across_exit:
+                    k32.CloseHandle(scanner); scanner = None
+                    gone = dn.wait(lambda: not ours(), 10)
+                    text = b.log()[mark:]; left = b.close(); closed = True
+                    ok = r.startswith('invoked') and bool(given) and bool(refused) and len(while_held) == 2 and bool(gone) and not ours() \
+                         and target.exists() and target.stat().st_size == size and sorted(x.name for x in downloads.iterdir()) == [target.name]
+                    check(f'{name}: our name held while the keep settles: refused, kept WITH its note, tried again; released, both gone',
+                          ok, invoke=r, given_back=bool(given), refused_logged=bool(refused), ours_while_held=while_held, ours_left=ours(),
+                          folder=sorted(x.name for x in downloads.iterdir()), log=[l for l in text.splitlines() if l.startswith('DOWNLOAD kept') or 'our name' in l])
+                    return
+                left = b.close(); closed = True
+                after_exit = ours()
+                k32.CloseHandle(scanner); scanner = None
+                mark2 = len(b.log()); b2 = Browser(b.app, base, downloads, desk, '', guard)
+                settled = dn.wait(lambda: not ours(), 60); time.sleep(2)
+                text2 = b2.log()[mark2:]; b2.close()
+                folder = sorted(x.name for x in downloads.iterdir())
+                ok = r.startswith('invoked') and bool(refused) and len(after_exit) == 2 and bool(settled) and not ours() and folder == [target.name] \
+                     and target.exists() and target.stat().st_size == size and 'kept leftover adopted' in text2
+                check(f'{name}: our name held across the exit: it keeps its note; started again, the file adopted in place, no « (1) », nothing of ours left',
+                      ok, invoke=r, refused_logged=bool(refused), ours_after_exit=after_exit, ours_left=ours(), folder=folder,
+                      next_start=[l for l in text2.splitlines() if l.startswith('DOWNLOAD')])
+            finally:
+                if scanner:
+                    k32.CloseHandle(scanner)
+                if not closed:
+                    b.close()
+        if not only or 'keep-name-held' in only:
+            name_held_case('keep-name-held', False)
+        if not only or 'keep-name-held-exit' in only:
+            name_held_case('keep-name-held-exit', True)
         if not only or 'keep-then-restart' in only:
             keep_case('keep-then-restart', then='restart')
         if not only or 'keep-held-then-close' in only:
