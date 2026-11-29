@@ -43,6 +43,7 @@ import argparse, ctypes, ctypes.wintypes as W, http.server, os, random, shutil, 
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tests' / 'hygiene')); import hygiene  # noqa: E402  (tests/hygiene: no heavy leftovers)
 k32 = ctypes.WinDLL('kernel32', use_last_error=True)
 k32.CreateJobObjectW.restype = W.HANDLE
 k32.CreateJobObjectW.argtypes = [ctypes.c_void_p, W.LPCWSTR]
@@ -327,6 +328,7 @@ def main() -> int:
                     break
     finally:
         srv.shutdown()
+    hygiene.tidy(out, failed=bool(failures))   # the probe host, profiles and downloads go; each case's facts.txt stays
     return 1 if failures else 0
 
 

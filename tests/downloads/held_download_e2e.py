@@ -79,6 +79,7 @@ import argparse, ctypes, ctypes.wintypes as W, http.server, importlib.util, json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tests' / 'hygiene')); import hygiene  # noqa: E402  (tests/hygiene: no heavy leftovers)
 _spec = importlib.util.spec_from_file_location('download_navigation_e2e', Path(__file__).with_name('download_navigation_e2e.py'))
 dn = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(dn)
 k32 = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -885,6 +886,7 @@ def main() -> int:
         srv.shutdown()
     (out / 'result.json').write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding='utf-8')
     print('FAILED: ' + ', '.join(res['failures']) if res['failures'] else 'held download checks passed', flush=True)
+    hygiene.tidy(out, failed=bool(res['failures']))   # the copies, profiles and downloads go; result.json stays (evidence.zip when red)
     return 1 if res['failures'] else 0
 
 

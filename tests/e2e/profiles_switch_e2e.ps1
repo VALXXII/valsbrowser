@@ -8,6 +8,8 @@ $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 $fix = (Resolve-Path $Fixture).Path
 $root = Join-Path $env:TEMP ("browser-wsqa-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+. (Join-Path $PSScriptRoot '..\hygiene\hygiene.ps1')   # tests/hygiene
+Remove-StaleTestTemp 'browser-wsqa-'   # roots of earlier runs that stopped half-way (untouched for 12 h; a run still going is left alone)
 $script:fails = 0
 function Check([bool]$ok, [string]$what) { if ($ok) { "ok   $what" } else { "FAIL $what"; $script:fails++ } }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes

@@ -47,6 +47,7 @@ import argparse, ast, base64, ctypes, ctypes.wintypes as W, functools, http.serv
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tests' / 'hygiene')); import hygiene  # noqa: E402  (tests/hygiene: no heavy leftovers)
 HERE = Path(__file__).resolve().parent
 PAPER = HERE / 'paper'
 tree = ast.parse((ROOT / 'tests/annotations/sandbox_qa.py').read_text(encoding='utf-8'))   # its stdlib CDP transport only
@@ -467,6 +468,7 @@ def main() -> int:
     srv.shutdown()
     (out / 'result.json').write_text(json.dumps(res, ensure_ascii=False, indent=1, default=str), encoding='utf-8')
     print('print QA: ' + ('FAILED: ' + ', '.join(res['failures']) if res['failures'] else 'OK') + f'  ({out / "result.json"})')
+    hygiene.tidy(out, failed=bool(res['failures']), keep=['shots'])   # tests/hygiene: the copies and profiles go; result.json and shots/ stay
     return 1 if res['failures'] else 0
 
 

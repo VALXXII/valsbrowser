@@ -22,6 +22,7 @@ sys.stdout.reconfigure(encoding='utf-8')
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SRC = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'build', 'about-entry-e2e'))
 BASE = os.path.join(ROOT, 'build', 'e2e-about-entry')
+sys.path.insert(0, os.path.join(ROOT, 'tests', 'hygiene')); import hygiene  # noqa: E402  (tests/hygiene: no heavy leftovers)
 SHOTS = os.path.join(BASE, 'captures')
 k32, u32, g32 = ctypes.windll.kernel32, ctypes.windll.user32, ctypes.windll.gdi32
 u32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
@@ -311,6 +312,7 @@ def main():
     scenario_en()
     print(f'\n{failures} failure(s); unavailable: {", ".join(unavailable) if unavailable else "none"}')
     del job
+    hygiene.tidy(BASE, failed=bool(failures), keep=['captures'])   # the installed-layout copies go; captures and logs stay
     return 1 if failures else 0
 
 

@@ -748,6 +748,7 @@ def finish(report, before):
     report.step('nothing left running from the QA copy (browser, WebView2)', not left, left)
     report.step('nothing left open (the other application\'s window)', not u32.FindWindowW(None, OtherApp.TITLE))
     report.save()
+    C.tidy(failed=bool(report.failed), evidence_to=report.dir)   # tests/hygiene: our copy and the sealed home go (logs zipped when red)
 
 
 def leftover_from_app():

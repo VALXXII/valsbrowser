@@ -330,6 +330,7 @@ def run_main():
         left = [pid for pid in ours if C.pid_alive(pid)]
         step('nothing of ours left running (our fake agents, by process id)', not left, {'ours': ours, 'left': left})
         (OUT / 'report.json').write_text(json.dumps(report, indent=2, ensure_ascii=False, default=str), encoding='utf-8')
+        C.tidy(failed=any(not s['ok'] for s in report['steps']), evidence_to=OUT)   # tests/hygiene: our copy and the sealed home go
     failed = [s for s in report['steps'] if not s['ok']]
     print(f"{len(report['steps']) - len(failed)} / {len(report['steps'])} steps passed")
     return 1 if failed else 0

@@ -45,6 +45,7 @@ import agent_guard as G   # noqa: E402  (no agent of this computer: tests/agent-
 SRC = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'build', 'release-notes-e2e'))
 BASE = os.path.join(ROOT, 'build', 'e2e-release-notes')
 SHOTS = os.path.join(BASE, 'captures')
+sys.path.insert(0, os.path.join(ROOT, 'tests', 'hygiene')); import hygiene  # noqa: E402  (tests/hygiene: no heavy leftovers)
 k32, u32, g32 = ctypes.windll.kernel32, ctypes.windll.user32, ctypes.windll.gdi32
 u32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 failures = 0
@@ -446,10 +447,13 @@ def kill_fixture_processes():
 
 def main():
     contain_children()
+    code = 1
     try:
-        return run()
+        code = run()
+        return code
     finally:
         kill_fixture_processes()
+        hygiene.tidy(BASE, failed=code != 0, keep=['captures'])   # the installed-layout copies go; captures stay
 
 
 def run():

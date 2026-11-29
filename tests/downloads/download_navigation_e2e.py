@@ -72,6 +72,7 @@ class AgentQuietWatch(ag.Watch):
         return super().tick()
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tests' / 'hygiene')); import hygiene  # noqa: E402  (tests/hygiene: no heavy leftovers)
 tree = ast.parse((ROOT / 'tests/annotations/sandbox_qa.py').read_text(encoding='utf-8'))   # its stdlib CDP transport only
 exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'WS'], type_ignores=[]),
              '<cdp-transport>', 'exec'), globals())
@@ -445,6 +446,7 @@ def main() -> int:
     n, bad = len(res['checks']), len(res['failures'])
     print(f'{"OBSERVED" if a.observe else ("FAIL" if bad else "PASS")} download navigation e2e: {n - bad}/{n} checks'
           + (f' (failed: {", ".join(res["failures"])})' if bad else ''), flush=True)
+    hygiene.tidy(out, failed=bool(bad))   # the copies and profiles go; result.json stays (evidence.zip when a check failed)
     return 0 if a.observe or not bad else 1
 
 
