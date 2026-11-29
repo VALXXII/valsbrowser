@@ -5,7 +5,9 @@
 // would: names, control types, shortcuts, enabled and selected states, Invoke /
 // Select / Value patterns, focus and notification events, and the address EDIT
 // re-parented into the toolbar.
+#ifndef BROWSER_MAIN_HOST_TESTS   // tests/main-host/main_host_tests.cpp includes src/main.cpp once for several tests
 #include "../../src/main.cpp"
+#endif
 #include <uiautomationclient.h>
 #include <atomic>
 #include <cstdio>

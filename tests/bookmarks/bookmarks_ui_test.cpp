@@ -13,7 +13,9 @@
 //  4. Interactions: Ctrl+D path, popover invalid address (red text) then valid,
 //     keyboard roving and Ctrl+Maj+→ move, drag reorder, delete + toast + undo,
 //     duplicate, restart (file written then read back), damaged file recovery.
+#ifndef BROWSER_MAIN_HOST_TESTS   // tests/main-host/main_host_tests.cpp includes src/main.cpp once for several tests
 #include "../../src/main.cpp"
+#endif
 #include <uiautomationclient.h>
 #include <atomic>
 #include <cstdio>

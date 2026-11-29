@@ -1,5 +1,7 @@
 // Exercise the production dispatcher and tab identity without a WebView runtime.
+#ifndef BROWSER_MAIN_HOST_TESTS   // tests/main-host/main_host_tests.cpp includes src/main.cpp once for several tests
 #include "../src/main.cpp"
+#endif
 #include <cstdio>
 #include <cstdlib>
 void AssertAt(bool ok,int line){if(!ok){std::fprintf(stderr,"Shortcut assertion failed (line %d)\n",line);std::exit(1);}}
@@ -130,4 +132,5 @@ int main(){
         Modifiers(true,true);Assert(Key('F')==FocusModeCommand);   // and Key() itself, with no annotation surface focused, unchanged
         DestroyWindow(button);DestroyWindow(banner);DestroyWindow(note);}
     Modifiers();pages.clear();std::puts("Keyboard shortcut checks passed");
+    return 0;
 }

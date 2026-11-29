@@ -12,7 +12,9 @@
 // Screen-free: the window is cloaked by DWM before it is shown (never drawn on screen, takes no input), never
 // activated, at the bottom of the z-order and owned by a hidden window (no taskbar button). Without DWM cloaking the
 // checks that need a shown window are skipped (SKIP printed) and the window is never shown.
+#ifndef BROWSER_MAIN_HOST_TESTS   // tests/main-host/main_host_tests.cpp includes src/main.cpp once for several tests
 #include "../../src/main.cpp"
+#endif
 #include <cassert>
 #include <cstdio>
 

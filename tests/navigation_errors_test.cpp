@@ -1,5 +1,7 @@
 // Exercise the production event handlers without starting WebView2 or a browser.
+#ifndef BROWSER_MAIN_HOST_TESTS   // tests/main-host/main_host_tests.cpp includes src/main.cpp once for several tests
 #include "../src/main.cpp"
+#endif
 #include <cstdio>
 #include <cstdlib>
 
@@ -66,4 +68,5 @@ int main(){
     Require(!halted,"late callbacks for closed or missing tabs ignored");
     Require(!GetModuleHandleW(L"WebView2Loader.dll"),"WebView2 never loaded");
     pages.clear();puts("PASS navigation failures, cancellations, per-tab isolation, renderer recovery, late callbacks");
+    return 0;
 }

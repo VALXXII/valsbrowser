@@ -3,7 +3,9 @@
 // keyboard resize, rails on shrink, close without losing tabs, session groups.
 // Tabs carry no WebView2 controller here (no runtime, no network); page placement is
 // observed through the same state ApplyPages() computes for the real controllers.
+#ifndef BROWSER_MAIN_HOST_TESTS   // tests/main-host/main_host_tests.cpp includes src/main.cpp once for several tests
 #include "../../src/main.cpp"
+#endif
 #include <cassert>
 #include <cstdio>
 
@@ -408,4 +410,5 @@ int main() {
 
     pages.clear(); DestroyWindow(window); window = nullptr;
     std::puts("PASS: reorder vs lift, split right, Escape restore, insert, refusal, replace keeps tabs, rails on shrink + reopen, keyboard and pointer resize, close hand-over, menu stacking, reverse, F6 panels, page fullscreen alone in a split, session groups, single tab, menu V2 (target header, other sites, homonyms, full group reason, replace, off-screen group), rounded page corners");
+    return 0;
 }

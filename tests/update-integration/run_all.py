@@ -18,7 +18,8 @@ Steps:
 Two phases, never together. Everything the selected steps compile is planned first: the fixtures of step 1 and the
 compiles of the scripts that hand theirs over (compile_plan.py: test-lottie.py, the drawer side, the update-core,
 update-toast and webview2 suites, the mocked end-to-end install), each with its own command line (the same flags as
-before, one g++ per output). Phase A compiles them all, up to --jobs at a time (default: one per core) within the free
+before, one g++ per output; the tests that include src/main.cpp as it is share one compile of it: hosted(),
+tests/main-host/main_host_tests.cpp). Phase A compiles them all, up to --jobs at a time (default: one per core) within the free
 memory (a src/main.cpp compile needs about 3.5 GB: one at a time on an 8 GB runner, light ones beside it), nothing else
 running; each compile's output is printed whole when it ends; the first failure stops it and the run. Phase B then runs
 every step in the order below, one at a time, as before, with nothing compiling or running beside it (a timing test
@@ -82,6 +83,33 @@ def fixture(name: str, compile_args: list, run_args: list | None = None) -> None
         return
     run(f'compile {name}', command)
     run(f'run {name}', [exe, *(run_args or [])])
+
+
+# The tests that include src/main.cpp as it is share one compile of it (tests/main-host/main_host_tests.cpp, which says
+# what fits there): on the release runner each recompiled it for itself, 2 to 5 minutes each, one at a time. Strict
+# warnings for all of them (-Werror was window_title_test's alone).
+MAIN_HOST = 'main_host_tests'
+MAIN_HOST_FLAGS = [*LOOSE, '-Werror', '-municode', *TVG, WV2, 'tests/main-host/main_host_tests.cpp', 'src/native-lottie.cpp', THORVG,
+                   *UI_LIBS, '-loleaut32', '-lshell32', '-lmsimg32']
+main_host_compiled = False
+
+
+def hosted(name: str, run_args: list | None = None) -> None:
+    """A test of the shared host: compiled with the others once (at the first of them), run in its place in a process
+    of its own, under the label it always had (`run <name>`)."""
+    global main_host_compiled
+    exe = OUT / f'{MAIN_HOST}.exe'
+    command = [GXX, '-std=c++17', '-static', *MAIN_HOST_FLAGS, '-o', exe]
+    step = (f'run {name}', [exe, name, *(run_args or [])])
+    if PLAN is not None:
+        if not any(n == MAIN_HOST for n, _, _ in PLAN['compiles']):
+            PLAN['compiles'].append((MAIN_HOST, command, ROOT))
+        PLAN['steps'].append((*step, {}))
+        return
+    if not main_host_compiled:
+        run(f'compile {MAIN_HOST}', command)
+        main_host_compiled = True
+    run(*step)
 
 
 def free_memory_gb() -> float:
@@ -276,8 +304,7 @@ def existing_fixtures() -> None:
     # Réglages stays open when it changes the layout (Val 2026-11-26): src/main.cpp on a desktop of its own, never displayed.
     keep_evidence = ROOT / 'build/atelier-a-qa/layout-keep'
     keep_evidence.mkdir(parents=True, exist_ok=True)
-    fixture('settings_layout_keep_test', [*LOOSE, '-municode', *TVG, WV2, 'tests/atelier-a/settings_layout_keep_test.cpp', 'src/native-lottie.cpp', THORVG,
-            *UI_LIBS, '-loleaut32', '-lshell32', '-lmsimg32'], [ROOT, keep_evidence])
+    hosted('settings_layout_keep_test', [ROOT, keep_evidence])
     # The « À propos de Browser » B window it opens (src/modal.h Kind::About, src/about-icons.h; Paper 257B-0): layout
     # values, the six update states, tile actions, Tab order, focus styles, FR/EN, profile colours. Screen-free: laid out
     # with ShowHiddenForTest (never shown nor activated), pictures drawn off screen.
@@ -320,9 +347,7 @@ def existing_fixtures() -> None:
             *UI_LIBS, '-loleaut32', '-lshell32', '-ladvapi32'], [ROOT, forms_out])
     bookmarks_evidence = ROOT / 'build/bookmarks-ui-qa'
     bookmarks_evidence.mkdir(parents=True, exist_ok=True)
-    fixture('bookmarks_ui_test', [*LOOSE, '-municode', *TVG, WV2,
-            'tests/bookmarks/bookmarks_ui_test.cpp', 'src/native-lottie.cpp', THORVG,
-            *UI_LIBS, '-loleaut32', '-lshell32'], [ROOT, bookmarks_evidence])
+    hosted('bookmarks_ui_test', [ROOT, bookmarks_evidence])
     fixture('geometry_test', [*STRICT, 'tests/design-system/geometry_test.cpp'])
     fixture('motion_test', [*STRICT, '-pedantic', 'tests/motion/motion_test.cpp', '-luser32'])
     fixture('polish_test', [*STRICT, 'tests/motion/polish_test.cpp', '-luser32'])
@@ -334,8 +359,8 @@ def existing_fixtures() -> None:
     flicker_evidence.mkdir(parents=True, exist_ok=True)
     fixture('edit_flicker_test', [*LOOSE, '-Werror', '-municode', *TVG, WV2, 'tests/ui/edit_flicker_test.cpp', 'src/native-lottie.cpp', THORVG,
             *UI_LIBS, '-lshell32', '-loleaut32', '-lmsimg32', '-lshcore'], [ROOT, flicker_evidence])
-    fixture('shortcuts_test', ['-O0', *TVG, WV2, 'tests/shortcuts_test.cpp', 'src/native-lottie.cpp', THORVG, *UI_LIBS])
-    fixture('navigation_errors_test', [*LOOSE, *TVG, WV2, 'tests/navigation_errors_test.cpp', 'src/native-lottie.cpp', THORVG, *UI_LIBS])
+    hosted('shortcuts_test')
+    hosted('navigation_errors_test')
     # #121 crashed-tab page and screen-share confirmation (src/crash-page.h, src/origin-prompt.h ScreenCapture). The engine
     # facts behind them are measured by tests/crash-screenshare/engine_probe.py (real engine, window never shown).
     fixture('crash_screenshare_test', [*LOOSE, '-Werror', '-municode', *TVG, WV2, 'tests/crash_screenshare_test.cpp', *UI_LIBS], [ROOT])
@@ -345,7 +370,7 @@ def existing_fixtures() -> None:
     # A navigation the engine turned into a download is never an error page (src/download-navigation.h; real engine:
     # tests/downloads/download_navigation_e2e.py)
     fixture('download_navigation_test', [*STRICT, 'tests/download_navigation_test.cpp'])
-    fixture('tab_drag_test', [*LOOSE, *TVG, WV2, 'tests/ui/tab_drag_test.cpp', 'src/native-lottie.cpp', THORVG, *UI_LIBS])
+    hosted('tab_drag_test')
     # Atelier B: a tab dropped on the favorites (rules, then the real window procedure on a never-shown window +
     # offscreen renders, the 3 layouts; its throwaway data folder lives under the output).
     fixture('tab_favorite_drop_test', [*STRICT, 'tests/tab_favorite_drop_test.cpp'])
@@ -357,7 +382,7 @@ def existing_fixtures() -> None:
     # Split view: pure model (zones, capacity, rails, springs) and host behaviour through WndProc
     fixture('split_view_test', [*STRICT, 'tests/split-view/split_view_test.cpp'])
     fixture('site_name_test', [*STRICT, 'tests/split-view/site_name_test.cpp'])
-    fixture('split_ui_test', [*LOOSE, *TVG, WV2, 'tests/ui/split_ui_test.cpp', 'src/native-lottie.cpp', THORVG, *UI_LIBS])
+    hosted('split_ui_test')
     # Split view hover frames (Val's « Atelier » boards « Fenêtre »): the pure state machine and geometry, then the host
     # (réduire / fermer through the real split view, the layered windows under a never-shown window, renders).
     fixture('split_frames_test', [*STRICT, 'tests/split-view/split_frames_test.cpp'])
@@ -366,7 +391,7 @@ def existing_fixtures() -> None:
     fixture('split_frames_ui_test', [*LOOSE, *TVG, WV2, 'tests/ui/split_frames_ui_test.cpp', frames_manifest, 'src/native-lottie.cpp', THORVG, *UI_LIBS])
     # Window title / icon changes never hide the page, even for an instant (the canvas flashed in place of the page on
     # clicks in a site); the same title is not sent again on each page event. Screen-free: a DWM-cloaked window.
-    fixture('window_title_test', [*LOOSE, '-Werror', *TVG, WV2, 'tests/ui/window_title_test.cpp', 'src/native-lottie.cpp', THORVG, *UI_LIBS])
+    hosted('window_title_test')
     # Screen-reader view of the chrome through a real UI Automation client (issue #2)
     # Native menus: a submenu's row hover follows the pointer mid-entrance (cascade, keyboard, reduced motion)
     fixture('context_menu_hover_test', [*LOOSE, '-municode', *TVG, 'tests/ui/context_menu_hover_test.cpp', 'src/native-lottie.cpp', THORVG, *UI_LIBS, '-lshell32', '-loleaut32'], [ROOT])
@@ -379,7 +404,7 @@ def existing_fixtures() -> None:
     fixture('paint_perf_render_test', [*STRICT, '-Wno-misleading-indentation', '-municode', *TVG, 'tests/ui/paint_perf_render_test.cpp', 'src/native-lottie.cpp', THORVG,
             '-ld2d1', '-ldwrite', '-lwindowscodecs', '-lole32', '-luuid', '-lcomctl32', '-lgdi32', '-ldwmapi', '-lshell32'],
             [ROOT, paint_evidence])
-    fixture('accessibility_test', [*LOOSE, *TVG, WV2, 'tests/accessibility/accessibility_test.cpp', 'src/native-lottie.cpp', THORVG, *UI_LIBS, '-loleaut32'])
+    hosted('accessibility_test')
     # Download history popover/drawer (upstream PR #28/#29, same line as test-downloads.ps1)
     downloads_evidence = ROOT / 'build/downloads-qa'
     downloads_evidence.mkdir(parents=True, exist_ok=True)
