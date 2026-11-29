@@ -8,8 +8,8 @@
 // is used — detection at compile time in annotation-mode.h, no source dependency either way):
 //   annotationConnectPrompt   bool  true   no longer read (« Ton agent »: « Connecter un agent » never opens by itself)
 //   annotationConnectDeclines int    0     no longer read (same)
-//   annotationRetentionDays   int    30    7 / 30 / 90: done annotations kept that long (Store::Purge); no settings
-//                                         row since lot R (the annotation history is gone): the saved value applies
+//   annotationRetentionDays   int    30    7 / 30 / 90: done annotations kept that long (Store::Purge); Réglages ›
+//                                         Annotations · B « Garder les annotations terminées »
 //
 // Test guard: BROWSER_ANNOTATIONS_TEST=1 (or a WebView2 remote-debugging port) makes src/agent-connect refuse any
 // write in the user's real Claude / Codex folders; BROWSER_ANNOTATIONS_CONNECT_ROOT redirects the connection to a
@@ -37,4 +37,13 @@ void ChatAgentsPageOpened(const std::wstring& url);            // a link handed 
 // (AgentStatus::UserClicked); SignIn opens the CLI's own sign-in. Nothing installs by itself.
 void ChatAgentAct(AnnotationSettings::ChatApp app, AnnotationSettings::ChatAction action);
 void AnnotationCount(std::function<void(std::size_t annotations)> done);             // published + drafts
+// Réglages › Annotations · B (Paper « Réglages › Annotations · B (maquette prête) »): the chat's OWN remembered values
+// (src/chat-store.h projects.json), one source of truth with the band's switch and the chat. Compiled out: no chat, the
+// section has no such row (ChatAgentsAvailable() false).
+bool AnnotationLayoutComment();                                    // « S'ouvre en »: Commentaire (true) or Panneau (also never chosen)
+void AnnotationSetLayout(bool comment);                            // the band's own switch while the mode runs here; else remembered only
+void AnnotationSettingsWatch(std::function<void()> changed);       // after every change of the layout or of the new-site choices
+AnnotationSettings::NewSite AnnotationNewSite();                   // « Pour un nouveau site »: a new site's starting choices
+void AnnotationSetNewSite(const AnnotationSettings::NewSite& choices);
+AnnotationSettings::Lists AnnotationNewSiteLists(AnnotationSettings::ChatApp app);   // the chat's model / effort lists for that agent
 void AnnotationClearAll(std::function<void(bool ok, std::size_t removed)> done);    // irreversible: confirm first

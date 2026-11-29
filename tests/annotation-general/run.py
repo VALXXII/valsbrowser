@@ -51,6 +51,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / 'tests' / 'agent-guard'))
 import agent_guard as G   # noqa: E402  (rule 8: no agent of this computer in any suite)
+sys.path.insert(0, str(ROOT / 'tests' / 'hygiene'))
+import hygiene   # noqa: E402  (the test-cache guard and the shared copies' clean-up: tests/hygiene)
 OUT = ROOT / 'build' / 'annotation-general'
 BUILD_NAME = 'annotation-general-app'           # build/annotation-general-app (+ -test: the fake agent)
 PY = sys.executable
@@ -421,7 +423,8 @@ def write_report(folder, data):
         L.append(f"- Sans test, prévu au lot {lot} : {', '.join(ids)}")
     L += ['', '## Sécurité', '',
           '- Configurations réelles de Claude / Codex : ' + ('inchangées' if data['fingerprintsSame'] else '**MODIFIÉES pendant le passage**'),
-          '- Processus restés ouverts après une suite : ' + (', '.join(sorted({s for r in data['suites'] for s in r.get('strays', [])})) or 'aucun'), '']
+          '- Processus restés ouverts après une suite : ' + (', '.join(sorted({s for r in data['suites'] for s in r.get('strays', [])})) or 'aucun'),
+          '- ' + data.get('testCache', 'Cache de tests : non mesuré'), '']
     L += ['## Fichiers de test changés depuis le dernier vert', '']
     ch = data['changedTests']
     L += [ch['note']] + [f'- `{f}`' for f in ch['files'][:80]]
@@ -472,6 +475,7 @@ def main():
         print('the Windows session is locked: the real-window part reads the screen and sends real input — not started'); return 2
 
     folder = OUT / part; logs = folder / 'logs'; logs.mkdir(parents=True, exist_ok=True)
+    hygiene.guard(budget_s=60)   # over 10 GB of test cache: a loud banner now (and build/test-cache-alert.md), the line in the report
     idn = identity(); started = time.time(); before = fingerprints()
     env = dict(os.environ); env.pop('BROWSER_ANNOTATIONS_TEST', None)   # each suite sets its own guards (as tests/chat/run_suites.py)
     # rule 8, agent guard: no API key or agent credential reaches any suite, nor a switch to this computer's agents
@@ -481,6 +485,7 @@ def main():
     if stripped:
         print('agent guard: stripped from the suites\' environment:', ', '.join(stripped))
     env['CHAT_QA_BUILD'] = BUILD_NAME; env['PYTHONIOENCODING'] = 'utf-8'
+    env['BROWSER_TEST_GENERAL'] = '1'   # the chat suites share build/chat-qa-app and chat-qa-work: removed once, at this run's end
     outer = Job()   # rule 8: this run and everything it starts die together
     k32.AssignProcessToJobObject(outer.h, k32.GetCurrentProcess())
 
@@ -571,6 +576,13 @@ def main():
             'suites': results, 'objectives': objectives, 'coverage': cv, 'fingerprintsSame': same, 'pauses': pauses, 'setAside': set_aside,
             'changedTests': changed_tests(folder, idn),
             'command': 'python tests/annotation-general/run.py --' + part + (' --build' if args.build else '') + (' --only ' + ','.join(only) if only else '')}
+    # tests/hygiene: the suites' shared copy of the browser (its profile) and sealed home go once, at the end (their logs
+    # zipped into this report's folder when the run is red); then the test cache is measured again for the report
+    for shared in ('chat-qa-app', 'chat-qa-work'):   # only when a suite of THIS run used it (each test cleans what it made)
+        if (ROOT / 'build' / shared).is_dir() and (ROOT / 'build' / shared).stat().st_mtime >= started - 5:
+            hygiene.discard(ROOT / 'build' / shared, failed=not green, evidence_to=folder, cap_mb=15)
+    cache = hygiene.guard(budget_s=60)
+    data['testCache'] = cache['line'] + (' — **ALERTE** (build/test-cache-alert.md : à dire dans le rapport de nuit)' if cache['over'] else ' — sous la limite')
     write_report(folder, data)
     if green and not only:
         (folder / 'last-green.json').write_text(json.dumps({'commit': idn['commit'], 'at': data['started']}), encoding='utf-8')

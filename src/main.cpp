@@ -82,6 +82,7 @@
 #endif
 #include "profile-store.h"
 #include "screen-share-blocks.h"
+#include "external-app-grants.h"   // « Toujours autoriser ce site à ouvrir les liens … »: Browser's own per-profile list
 #include "window-sessions.h"
 #include "trace-erase.h"
 #include "log-privacy.h"
@@ -313,7 +314,7 @@ void OpenSandbox(std::shared_ptr<Tab> in=nullptr); void OpenFindBar(); bool InFu
 void AskClearBrowsingData(bool demo=false,std::function<void(bool)> result=nullptr); bool CloseWindowAllowed(bool demo=false,std::function<void(bool)> result=nullptr);
 void ShowAboutDialog(); void ShowPrivateDialog(bool future=false); bool ElementSurfaceKey(UINT key,bool ctrl,bool alt,bool shift,int& cmd);
 void ElementsFrame(NativeChrome::Motion::Time now); NativeChrome::Motion::Wake ElementsNextWake(NativeChrome::Motion::Time now);
-void ElementsReducedMotion(bool reduced); void RepositionElementSurfaces(); void ChromeTipHover(int x,int y); void ChromeTipHide(); void ChromeTipFocus(int id); bool sandboxNextTab=false,debugSandboxAtStart=false;
+void ElementsReducedMotion(bool reduced); void RepositionElementSurfaces(); void ChromeTipHover(int x,int y); void ChromeTipDrag(); void ChromeTipHide(); void ChromeTipFocus(int id); bool sandboxNextTab=false,debugSandboxAtStart=false;
 // Our print window (#121, src/print-integration.h, included after SavePageAsPdf).
 void PrintFrame(NativeChrome::Motion::Time now); NativeChrome::Motion::Wake PrintNextWake(NativeChrome::Motion::Time now); void PrintReposition(); bool PrintSurfaceFocus(HWND f); void PrintTabChanged(); void PrintTabClosed(const std::shared_ptr<Tab>& t); void CreatePrintSurfaces(); void DisposePrintSurfaces(); bool PrintPageMessage(const std::shared_ptr<Tab>& t,const std::wstring& message); void RegisterPrintScript(const std::shared_ptr<Tab>& t,const PopupHost::RequestPtr& popup);
 constexpr int FindNextCommand=3050,FindPreviousCommand=3051,FullscreenCommand=3052,SandboxCommandId=3053,ShortcutsCommand=3054,ExitFullscreenCommand=3055; bool PageFullscreenActive(); void ExitPageFullscreen(); void OpenShortcutsPanel();
@@ -337,6 +338,7 @@ std::wstring AboutTitle(){
 #endif
 }
 void CheckForUpdates(); bool UpdateCheckAvailable(); bool FocusUpdateToast(); bool UpdateToastHasFocus(); void SyncUpdateToastReserve();
+void SyncUpdateToastSides(); // the card in the page area: beside the side column, clear of the drawers (UpdateToastLayout)
 void SetUpdateToastTop(float dip); float UpdateToastHeight(); // the bookmarks band and the undo toast keep clear of it
 void SyncUpdateToastMotion();
 constexpr int CheckUpdatesCommand=3020;
@@ -507,7 +509,8 @@ void Layout(){if(WorkspaceParked())return; /* a hidden profile's event: the wind
     SetWindowPos(address,nullptr,S(to.x+r.left),baseline-metrics.tmAscent-format.top,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
     // The page (and a split view's panels, see ContentBox) starts right under the chrome:
     // 81 DIP, 121 with the bookmarks band, no top padding (Paper c-v7q0dg). Mode Focus: 4 DIP, the panel floats over it.
-    SetUpdateToastTop(ChromeBottomDip());bookmarkToast.Reposition();
+    // The update card: under the chrome, and beside the side column (its fold moves it), clear of the drawers.
+    SetUpdateToastTop(ChromeBottomDip());SyncUpdateToastSides();bookmarkToast.Reposition();
     ApplyPages();SyncResizeGrips(); // the resize border's grips above the pages and the chat (src/resize-border.h)
     RefreshTools();InvalidateRect(window,nullptr,FALSE);
 }
@@ -1688,7 +1691,9 @@ DL::Item* FindDownload(int id);
 // own pass over); insecure: an insecure source; markable: a zone mark can exist where the file is; watching: a re-check is
 // due (DL::HeldReason decides the card from these). Past that,
 // engine holds the file for the user's decision (« Conserver »: keepJobs).
-struct DownloadOperation { Com<ICoreWebView2DownloadOperation> op; bool userPaused=false; Workspace* owner=nullptr; unsigned tab=0; std::shared_ptr<Com<ICoreWebView2Controller>> view; ULONGLONG fullAt=0,markedAt=0; bool insecure=false,markable=true,watching=false; };
+// removalWatch / fileSeen / goneAt / removed: WatchRemovedDuringCheck (the file gone from its path while the engine checks
+// or holds it).
+struct DownloadOperation { Com<ICoreWebView2DownloadOperation> op; bool userPaused=false; Workspace* owner=nullptr; unsigned tab=0; std::shared_ptr<Com<ICoreWebView2Controller>> view; ULONGLONG fullAt=0,markedAt=0,goneAt=0; bool insecure=false,markable=true,watching=false,removalWatch=false,fileSeen=false,removed=false; };
 static_assert(DL::Engine::InProgress==COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS&&DL::Engine::Interrupted==COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED&&DL::Engine::Completed==COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED,"engine download states");
 static_assert(DL::Engine::ReasonUserCanceled==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED&&DL::Engine::ReasonUserShutdown==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_SHUTDOWN&&DL::Engine::ReasonUserPaused==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED,"engine interrupt reasons");
 std::map<int,std::shared_ptr<DownloadOperation>> downloadOps;
@@ -1822,10 +1827,16 @@ bool ZoneMarksPossible(const std::wstring& path){
     return true;
 }
 // Pull the operation's current state into its history row (UI thread, engine events).
+void WatchRemovedDuringCheck(int id);void RemovedRowSettled(int id,COREWEBVIEW2_DOWNLOAD_STATE state,COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON reason);
 void SyncDownload(int id){
     auto found=downloadOps.find(id);auto* item=FindDownload(id);if(found==downloadOps.end()||!item)return;
     auto entry=found->second;auto* op=entry->op.p;if(!op)return;
     if(KeepWaitingForEngine(id))return;   // « Conserver »: the row shows the kept file while the engine ends its pass (WaitEnginePass)
+    if(entry->removed){   // « Retiré pendant l’analyse »: the row stays so, unless the engine gives its own verdict
+        COREWEBVIEW2_DOWNLOAD_STATE s=COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;op->get_State(&s);
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON r=COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NONE;if(s==COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED)op->get_InterruptReason(&r);
+        RemovedRowSettled(id,s,r);return;
+    }
     INT64 total=0,received=0;op->get_TotalBytesToReceive(&total);op->get_BytesReceived(&received);item->total=total;item->received=received;
     LPWSTR text=nullptr;if(SUCCEEDED(op->get_ResultFilePath(&text))&&text){if(*text)item->path=text;CoTaskMemFree(text);}
     text=nullptr;item->endTime=0;if(SUCCEEDED(op->get_EstimatedEndTime(&text))&&text){item->endTime=DL::ParseIsoTime(text);CoTaskMemFree(text);}
@@ -1849,6 +1860,7 @@ void SyncDownload(int id){
     const auto heldBy=DL::HeldReason(state,received,total,entry->userPaused,entry->fullAt?(std::int64_t)(tick-entry->fullAt):-1,entry->markedAt?(std::int64_t)(tick-entry->markedAt):-1,entry->insecure,entry->markable);
     item->held=heldBy!=DL::HeldBy::None;item->heldBy=heldBy;
     item->checking=full&&!item->held&&!entry->userPaused;   // the engine still checks the file: « Vérification… », no Pause
+    if(full&&!entry->userPaused&&!entry->removalWatch){entry->removalWatch=true;DeferAfter(DL::Keep::StepMs,[id]{WatchRemovedDuringCheck(id);});}   // checking or held: is the file still there?
     if(item->checking&&!checkingBefore)Log(L"DOWNLOAD checking: every byte in, the engine's own check of the file runs: "+DL::FileName(item->path));
     if(full&&!item->held&&!entry->watching&&!entry->userPaused){entry->watching=true;DeferAfter(250,[id]{auto f=downloadOps.find(id);if(f!=downloadOps.end())f->second->watching=false;if(!halted)SyncDownload(id);});}
     if(item->held&&!heldBefore)Log(L"DOWNLOAD held by the engine for the user's decision (all bytes in, still in progress, "+std::wstring(heldBy==DL::HeldBy::Mark?L"its pass over: the zone mark":heldBy==DL::HeldBy::Insecure?L"an insecure source":L"no zone mark possible, after the fallback")+L"): "+DL::FileName(item->path));
@@ -1877,6 +1889,53 @@ void SyncDownload(int id){
             DeleteFileW(item->path.c_str());PostMessageW(window,WM_APP+3,0,0);
         }else if(item->state!=DL::State::InProgress){Fail(L"Smoke download did not complete",E_FAIL);return;}
     }
+}
+// ---- A file removed while the engine checks or holds it (DL::RemovedDuringCheck) ----------------------------------------
+// Another program took the file from its path (an antivirus quarantines it: measured with EICAR, the engine then keeps the
+// download « in progress, every byte in », no file, no reason). Looked at every 250 ms while every byte is in and the
+// engine still checks or holds the file; seen first, then gone at two looks 500 ms apart, no keep of ours on it: the row
+// becomes « Retiré pendant l’analyse » (Failed, only Remove), the engine is let go (Cancel), and an empty file it may
+// leave at the path afterwards is removed (never a file with content). Its own verdict, before or after, wins.
+DL::Keep::At KeepPathState(const std::wstring& path);bool KeptByUs(int id);
+void RemovedLeftover(const std::wstring& path,std::int64_t size,int looks){
+    if(halted||looks>120)return;   // 60 s: the engine removes or stubs its file by name when its pass ends (measured up to ~25 s)
+    const auto now=KeptDownloads::SizeOf(path);
+    if(DL::Keep::EngineStub(now,size)&&DeleteFileW(path.c_str())){Log(L"DOWNLOAD removed during the check: the engine's empty file at the path removed");return;}
+    DeferAfter(500,[path,size,looks]{RemovedLeftover(path,size,looks+1);});
+}
+void RemovedRowSettled(int id,COREWEBVIEW2_DOWNLOAD_STATE state,COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON reason){
+    auto found=downloadOps.find(id);auto* item=FindDownload(id);if(found==downloadOps.end()||!item)return;
+    if(state==COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED&&DL::Engine::Verdict((int)reason)){   // the engine's verdict wins, as when it comes first
+        item->state=DL::State::Failed;item->canResume=false;item->reason=InterruptText(reason);
+        Log(L"DOWNLOAD removed during the check, then the engine's own verdict: reason="+std::to_wstring((int)reason)+L" "+DL::FileName(item->path));
+        ElementsDangerousDownload(id,item->path,item->uri,reason);
+        downloadOps.erase(found);SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);return;
+    }
+    if(state!=COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS)downloadOps.erase(found);   // our cancel went through: no engine reference kept
+}
+void WatchRemovedDuringCheck(int id){
+    auto found=downloadOps.find(id);auto* item=FindDownload(id);
+    if(found==downloadOps.end())return;
+    auto entry=found->second;entry->removalWatch=false;
+    if(halted||!item||!entry->op.p||entry->removed||entry->userPaused||item->state!=DL::State::InProgress||!(item->held||item->checking))return;
+    const bool kept=KeptByUs(id);
+    const auto at=KeepPathState(item->path);const ULONGLONG now=GetTickCount64();
+    if(at==DL::Keep::At::Left){entry->fileSeen=true;entry->goneAt=0;}
+    else if(at==DL::Keep::At::Gone&&entry->fileSeen&&!entry->goneAt)entry->goneAt=now;
+    if(!DL::RemovedDuringCheck(entry->fileSeen,at==DL::Keep::At::Gone,entry->goneAt?(std::int64_t)(now-entry->goneAt):-1,kept)){
+        entry->removalWatch=true;DeferAfter(250,[id]{WatchRemovedDuringCheck(id);});return;}
+    auto* op=entry->op.p;
+    COREWEBVIEW2_DOWNLOAD_STATE state=COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS;op->get_State(&state);
+    if(state!=COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS){SyncDownload(id);return;}   // the engine decided first: its outcome stands
+    entry->removed=true;
+    const bool wasHeld=item->held;
+    item->state=DL::State::Failed;item->canResume=false;item->reason=DL::ReasonCode(I18n::Id::download_removed_during_check);
+    item->held=false;item->heldBy=DL::HeldBy::None;item->checking=false;item->endTime=0;
+    Log(std::wstring(L"DOWNLOAD removed during the engine's ")+(wasHeld?L"hold":L"check")+L" (gone from its path, not by us, for "+std::to_wstring((long long)(now-entry->goneAt))+L" ms): the engine is let go: "+DL::FileName(item->path));
+    SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);
+    const std::wstring path=item->path;const std::int64_t size=item->total>0?item->total:item->received;
+    if(FAILED(op->Cancel()))Log(L"DOWNLOAD removed during the check: the engine's cancel failed");
+    RemovedLeftover(path,size,0);
 }
 // ---- A download held for the user's decision (B07b « À confirmer ») --------------------------------------
 // WebView2 has no API to accept a file its SmartScreen check (or its insecure-download check) holds: no danger type,
@@ -1915,6 +1974,7 @@ struct KeepJob{std::wstring path,backup,uri,at;bool cancelled=false,marked=false
 std::map<int,KeepJob> keepJobs;
 ULONGLONG keepEngineUpAt=0;   // when this process's engine was first up (EngineReady): the adopted keeps' guard starts then
 bool KeepWaitingForEngine(int id){auto k=keepJobs.find(id);return k!=keepJobs.end()&&!k->second.cancelled;}
+bool KeptByUs(int id){return keepJobs.count(id)>0;}   // a « Conserver » of ours on this download, whatever its step
 // Test hooks, never in a --channel release build: BROWSER_TEST_KEEP_CAP_MS / BROWSER_TEST_KEEP_GUARD_MS replace the cap
 // and the guard; BROWSER_TEST_KEEP_SAVE=remove makes the attachment services pass remove the kept file and fail with
 // E_INVALIDARG (what was measured once), and runs that pass even on a file the engine marked.
@@ -1976,6 +2036,15 @@ void QuarantineKeptFile(const std::wstring& path,const std::wstring& uri,std::sh
         result->store((long)hr);done->store(SUCCEEDED(hr)?1:2);
     }).detach();
 }
+// Our name for a keep that ends goes (KeptDownloads::Drop: its note only once the name is really gone). A program still
+// holding the file (an antivirus scanning it) refuses or delays it: tried again every second for a minute; still held then,
+// or at exit, our name and its note stay for the next start's sweep (the file in place: adopted, watched, then dropped).
+void DropKeptName(const std::wstring& backup,int tries=0){
+    if(KeptDownloads::Drop(backup)){if(tries)Log(L"DOWNLOAD kept file: our name went at the try "+std::to_wstring(tries+1));return;}
+    if(!tries)Log(L"DOWNLOAD kept file: our name is still held by another program, tried again (its note stays meanwhile)");
+    if(halted||tries>=60){Log(L"DOWNLOAD kept file: our name and its note stay for the next start: "+backup);return;}
+    DeferAfter(1000,[backup,tries]{DropKeptName(backup,tries+1);});
+}
 bool VirusVerdict(long hr){return hr==(long)HRESULT_FROM_WIN32(ERROR_VIRUS_INFECTED)||hr==(long)HRESULT_FROM_WIN32(ERROR_VIRUS_DELETED);}
 // The end of the attachment services pass on `at` (our own name still alive): a virus verdict stands (the row says it);
 // any other removal is undone from our name. Then our name goes. waitMs: at exit, how long the pass may still take.
@@ -1992,7 +2061,7 @@ void KeepSettled(int id,KeepJob& k){
         Log(back?L"DOWNLOAD kept file given back: attachment services removed it without a verdict":L"DOWNLOAD keep failed: attachment services removed the file and it could not be given back");
         if(!back){if(item)KeepFailed(item);Log(L"DOWNLOAD the kept file stays in the profile's folder "+k.backup);return;}   // the bytes are never dropped
     }
-    KeptDownloads::Drop(k.backup);
+    DropKeptName(k.backup);
 }
 void KeepSaveChecked(int id){
     auto job=keepJobs.find(id);if(halted||job==keepJobs.end())return;   // KeepsAtExit ends a pass still running
@@ -2002,7 +2071,7 @@ void KeepSaveChecked(int id){
 // The file is at its final name `at`, our own name still holds the bytes: step 4.
 void SettleKept(int id,KeepJob& k,const std::wstring& at){
     k.settling=true;k.at=at;
-    if(HasZoneMark(at)&&!KeepTestSaveRemoves()){Log(L"DOWNLOAD kept file marked and checked by the engine's own pass: no second pass");KeptDownloads::Drop(k.backup);keepJobs.erase(id);return;}
+    if(HasZoneMark(at)&&!KeepTestSaveRemoves()){Log(L"DOWNLOAD kept file marked and checked by the engine's own pass: no second pass");DropKeptName(k.backup);keepJobs.erase(id);return;}
     k.saveDone=std::make_shared<std::atomic<int>>(0);k.saveResult=std::make_shared<std::atomic<long>>(0);QuarantineKeptFile(at,k.uri,k.saveDone,k.saveResult);
     KeepSaveChecked(id);
 }
@@ -2062,7 +2131,7 @@ void WaitEnginePass(int id){
     if(step==DL::Keep::Before::Wait){DeferAfter(DL::Keep::StepMs,[id]{WaitEnginePass(id);});return;}
     if(step==DL::Keep::Before::Ended){   // the engine ended it by itself: its outcome stands, our name goes
         Log(L"DOWNLOAD keep: the engine ended the download by itself, state="+std::to_wstring((int)state)+L" reason="+std::to_wstring((int)reason));
-        KeptDownloads::Drop(k.backup);keepJobs.erase(job);SyncDownload(id);return;}
+        DropKeptName(k.backup);keepJobs.erase(job);SyncDownload(id);return;}
     k.cancelled=true;k.marked=marked;k.cancelAt=GetTickCount64();downloadOps.erase(found);   // its later events no longer touch the row
     if(step==DL::Keep::Before::Cancel){
         Log(std::wstring(L"DOWNLOAD keep: the engine is let go ")+(k.insecure?L"(an insecure-download hold: no pass to wait for) ":marked?L"(its pass on the file is over) ":L"(its pass still runs after the cap) ")+std::to_wstring((long long)(k.cancelAt-k.keptAt))+L" ms after « Conserver »");
@@ -2107,7 +2176,7 @@ void KeepCopied(int id){
     if(r==1){WaitEnginePass(id);return;}
     // Nothing can hold the kept bytes: the engine is let go (it removes its file) and the row says so, with « Retirer ».
     Log(L"DOWNLOAD keep failed: the held file could not be kept ("+std::to_wstring(r-0x10000)+L")");
-    KeptDownloads::Drop(job->second.backup);keepJobs.erase(job);
+    KeptDownloads::Abandon(job->second.backup);keepJobs.erase(job);   // never made: its note goes, whatever stands at our name
     auto found=downloadOps.find(id);if(found!=downloadOps.end()){auto entry=found->second;downloadOps.erase(found);if(entry->op.p)entry->op->Cancel();}
     if(auto* item=FindDownload(id))KeepFailed(item);
 }
@@ -2121,7 +2190,7 @@ ULONGLONG keepsClosedAt=0;   // when the window closed with a keep waiting for t
 void KeepsAtExit(){
     if(keepJobs.empty())return;
     for(auto& [id,k]:keepJobs){
-        if(k.copying){for(int i=0;i<600&&!k.copying->load();++i)Sleep(DL::Keep::StepMs);if(k.copying->load()!=1){KeptDownloads::Drop(k.backup);Log(L"DOWNLOAD keep at exit: the copy could not be made");continue;}}
+        if(k.copying){for(int i=0;i<600&&!k.copying->load();++i)Sleep(DL::Keep::StepMs);if(k.copying->load()!=1){KeptDownloads::Abandon(k.backup);Log(L"DOWNLOAD keep at exit: the copy could not be made");continue;}}
         if(!k.settling){
             if(k.adopted||!(k.cancelled&&k.seen&&k.marked&&KeptDownloads::SameFileId(k.path,k.backup))){   // the engine may still remove its file
                 if(auto* item=FindDownload(id)){item->state=DL::State::Completed;item->missing=false;item->held=false;}
@@ -2639,6 +2708,27 @@ void SetScreenShareBlocked(const std::wstring& origin,bool blocked){
     if(changed&&!ProfileStore::WriteAtomic(ScreenShareBlocksFile(),SB::Serialize(list)))Log(L"SCREEN CAPTURE block list: write failed");
     if(changed)Log(std::wstring(L"SCREEN CAPTURE block list: ")+(blocked?L"added ":L"removed ")+(origin.empty()?std::wstring(L"every site"):origin));
 }
+// « Toujours autoriser ce site à ouvrir les liens … » (src/external-app-grants.h): this profile's file, read and written
+// under the profile lock, like the screen-share blocks. A private window keeps its pairs for its session only.
+std::vector<NativeChrome::ExternalAppGrants::Grant> externalAppsPrivate;
+std::wstring ExternalAppsFile(){return dataDir+L"\\external-apps-allowed";}
+std::vector<NativeChrome::ExternalAppGrants::Grant> ExternalAppsAllowed(){
+    if(privateWindow)return externalAppsPrivate;
+    if(smoke||dataDir.empty())return {};
+    std::string bytes;{ProfileStore::Lock lock(dataDir);if(!lock.Held()||!ProfileStore::ReadAll(ExternalAppsFile(),bytes))return {};}
+    return NativeChrome::ExternalAppGrants::Parse(bytes);
+}
+// Adds the pair (allow) or forgets every pair of `origin` (empty: every site).
+void SetExternalAppAllowed(const std::wstring& origin,const std::wstring& scheme,bool allow){
+    namespace EG=NativeChrome::ExternalAppGrants;
+    if(privateWindow){if(allow)EG::Allow(externalAppsPrivate,origin,scheme);else EG::Forget(externalAppsPrivate,origin);return;}
+    if(smoke||dataDir.empty())return;
+    ProfileStore::Lock lock(dataDir);if(!lock.Held()){Log(L"EXTERNAL allowed list: profile busy, not saved");return;}
+    std::string bytes;if(!ProfileStore::ReadAll(ExternalAppsFile(),bytes))return;
+    auto list=EG::Parse(bytes);const bool changed=allow?EG::Allow(list,origin,scheme):EG::Forget(list,origin);
+    if(changed&&!ProfileStore::WriteAtomic(ExternalAppsFile(),EG::Serialize(list)))Log(L"EXTERNAL allowed list: write failed");
+    if(changed)Log(allow?L"EXTERNAL allowed list: added "+origin+L" "+scheme:L"EXTERNAL allowed list: removed "+(origin.empty()?std::wstring(L"every site"):origin));
+}
 // SETTINGS(permissions): the panel's Autorisations views. Load is asynchronous (engine call);
 // `done` runs on the UI thread with the sites that have at least one non-default permission.
 void LoadSitePermissions(std::function<void(std::vector<BrowserSettings::Site>)> done){
@@ -2657,12 +2747,15 @@ void LoadSitePermissions(std::function<void(std::vector<BrowserSettings::Site>)>
             perms.push_back(r.second);}
         // Screen sharing blocked by « Toujours bloquer ce site » (#121): Browser's own list, shown on the same site.
         NativeChrome::ScreenShareBlocks::MergeInto(sites,ScreenShareBlocked(),SitePermission{Permission::ScreenShare,PermissionState::Block});
+        // Application links allowed by « Toujours autoriser ce site à ouvrir les liens … »: one row per site, every scheme.
+        NativeChrome::ScreenShareBlocks::MergeInto(sites,NativeChrome::ExternalAppGrants::Origins(ExternalAppsAllowed()),SitePermission{Permission::ExternalApp,PermissionState::Allow});
         done(std::move(sites));});
 }
 void SetSitePermission(const std::wstring& origin,BrowserSettings::Permission kind,BrowserSettings::PermissionState state){
     using namespace BrowserSettings;
     if(origin.empty()||halted)return;
     if(kind==Permission::ScreenShare){SetScreenShareBlocked(origin,state==PermissionState::Block);return;}   // #121: Browser's own list, Block or nothing
+    if(kind==Permission::ExternalApp){if(state!=PermissionState::Allow)SetExternalAppAllowed(origin,L"",false);return;}   // Browser's own list, Allow or nothing
     const auto engineState=state==PermissionState::Allow?COREWEBVIEW2_PERMISSION_STATE_ALLOW:state==PermissionState::Block?COREWEBVIEW2_PERMISSION_STATE_DENY:COREWEBVIEW2_PERMISSION_STATE_DEFAULT;
     if(kind!=Permission::Other){
         const auto k=kind==Permission::Camera?COREWEBVIEW2_PERMISSION_KIND_CAMERA:kind==Permission::Microphone?COREWEBVIEW2_PERMISSION_KIND_MICROPHONE:kind==Permission::Location?COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION:kind==Permission::Notifications?COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS:COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ;
@@ -2680,6 +2773,7 @@ void SetSitePermission(const std::wstring& origin,BrowserSettings::Permission ki
 void ResetSitePermissions(const std::wstring& origin){
     if(halted)return;
     SetScreenShareBlocked(origin,false);   // #121: « Toujours bloquer ce site » goes with the site's other permissions
+    SetExternalAppAllowed(origin,L"",false);   // and « Toujours autoriser ce site à ouvrir les liens … » too
     ++permissionWrites;
     QueryPermissions([origin](std::vector<EnginePermission> raw){
         Com<ICoreWebView2Profile4> profile;
@@ -3045,6 +3139,7 @@ void SettingChanged(BrowserSettings::Change change){
     // Réglages › « Annotations »: the launch prompt is read by the mode when it next needs it (src/annotation-mode.h, Prefs).
     case Change::AnnotationConnectPrompt:Log(BrowserSettings::ConnectPromptActive(settings)?L"SETTINGS annotation connect prompt on (« Plus tard » count reset)":L"SETTINGS annotation connect prompt off");break;
     case Change::DefaultBrowserLater:Log(L"SETTINGS default browser card: later (30 days)");break;
+    case Change::AnnotationRetention:Log(L"SETTINGS finished annotations kept "+std::to_wstring(settings.annotationRetentionDays)+L" days");break;   // read by the mode at its next purge (src/annotation-mode.h)
     case Change::FocusMode:{Log(settings.focusMode?L"SETTINGS focus mode on":L"SETTINGS focus mode off");const auto t0=std::chrono::steady_clock::now();FocusMotionToggle(settings.focusMode);const auto t1=std::chrono::steady_clock::now();Layout();const auto t2=std::chrono::steady_clock::now();
         Log(L"FOCUS switch: motion setup "+std::to_wstring((int)std::chrono::duration<double,std::milli>(t1-t0).count())+L" ms, layout "+std::to_wstring((int)std::chrono::duration<double,std::milli>(t2-t1).count())+L" ms");break;} // the motion (src/focus-motion.h) over the relayout
     case Change::HttpsOnly:case Change::ThirdPartyCookies:ApplySecuritySettings();break;
@@ -3125,7 +3220,18 @@ void CreateSettingsPanel(){
         hooks.chatAgentAction=[](AS::ChatApp app,AS::ChatAction action){ChatAgentAct(app,action);};
         hooks.openExternalAgents=[]{settingsDrawer.Hide(false,true);AnnotationOpenConnect(false);};
         ChatAgentsWatch([]{settingsDrawer.ChatAgentsChanged();});
+        // Réglages › Annotations · B (Paper « Réglages › Annotations · B (maquette prête) »): « S'ouvre en » is the chat's
+        // layout (the band's switch), « Pour un nouveau site » the chat's starting choices — the chat's own remembered values
+        // (src/chat-store.h projects.json); every change, from the band or from here, comes back through the watch.
+        hooks.chatLayoutComment=[]{return AnnotationLayoutComment();};
+        hooks.setChatLayout=[](bool comment){AnnotationSetLayout(comment);};
+        hooks.newSite=[]{return AnnotationNewSite();};
+        hooks.setNewSite=[](const AS::NewSite& v){AnnotationSetNewSite(v);};
+        hooks.newSiteLists=[](AS::ChatApp app){return AnnotationNewSiteLists(app);};
+        AnnotationSettingsWatch([]{settingsDrawer.AnnotationSettingsChanged();});
     }
+    // « Revoir le tutoriel »: the tutorial's own entry (the drawer steps back first, as for « À propos »).
+    hooks.openTutorial=[](bool keyboard){settingsDrawer.Hide(false,true);keyboardModality=keyboard;Log(std::wstring(L"SETTINGS annotation tutorial opened")+(keyboard?L" (keyboard)":L""));AnnotationOpenTutorial(false);};
     hooks.countAnnotations=[](std::function<void(std::size_t)> done){AnnotationCount(std::move(done));};
     hooks.clearAnnotations=[](std::size_t n,bool keyboard){
         keyboardModality=keyboard;   // the confirmation's focus ring follows how the row was activated (as « Effacer les données… »)
@@ -3475,7 +3581,13 @@ HRESULT NewWindowRequested(const std::shared_ptr<Tab>& opener,ICoreWebView2NewWi
     if(halted||!a)return S_OK;a->put_Handled(TRUE);
     LPWSTR raw=nullptr;if(!Check(a->get_Uri(&raw),L"NewWindow get_Uri")||!raw)return S_OK;std::wstring uri=raw;CoTaskMemFree(raw);
     BOOL user=FALSE;if(FAILED(a->get_IsUserInitiated(&user)))user=FALSE;
-    if(!PopupHost::AdmitInitialUri(uri,IsSandboxUri)){Log(L"POPUP refused: address not admitted");return S_OK;}
+    if(!PopupHost::AdmitInitialUri(uri,IsSandboxUri)){
+        // A link toward an application (figma://… in a new tab): no window, the « Ouvrir l'application ? » question
+        // instead, as Chrome and Edge ask it (PopupHost::ExternalAppWindow). The frame that opened it, when known.
+        std::wstring from;{Com<ICoreWebView2NewWindowRequestedEventArgs3> a3;Com<ICoreWebView2FrameInfo> f;LPWSTR s=nullptr;
+            if(SUCCEEDED(a->QueryInterface(IID_ICoreWebView2NewWindowRequestedEventArgs3,(void**)&a3.p))&&a3.p&&SUCCEEDED(a3->get_OriginalSourceFrameInfo(&f.p))&&f.p&&SUCCEEDED(f->get_Source(&s))&&s){from=s;CoTaskMemFree(s);}}
+        if(!ExternalAppWindowRequested(opener,uri,from,user!=FALSE))Log(L"POPUP refused: address not admitted");
+        return S_OK;}
     if(!opener||opener->closed||!environment.p)return S_OK;
     // The debug sandbox (an internal page) never gets a linked web window: its previous behaviour, an unlinked tab.
     if(opener->sandbox||IsSandboxUri(opener->uri)){if(uri!=L"about:blank")NewTab(uri);Log(L"POPUP from the debug sandbox: unlinked tab");return S_OK;}
@@ -5288,8 +5400,9 @@ bool ForwardToInstalled(const std::wstring& installRoot=L""){
     Log(L"UPDATE portable launch forwarded to "+target);return true;
 }
 void LayoutUpdateToast(){if(updateToast.Window())updateToast.Layout();}
-// The bottom-left card keeps clear of the download drawer docked on the right.
-void SyncUpdateToastReserve(){SyncDrawerReserve();const bool open=(downloadDrawer.Visible()&&!downloadDrawer.Closing())||settingsDrawer.Open()||historyDrawer.Open()||bookmarksDrawer.Open();updateToast.SetReservedRight(open&&!NativeChrome::Downloads::DrawerLayout::liveLeft /* #143: a drawer on the left leaves the toast's corner */?(settingsDrawer.Open()?NativeChrome::SettingsUI::Layout::width:NativeChrome::Downloads::DrawerLayout::width)+NativeChrome::Downloads::DrawerLayout::margin:0.f);}
+// A drawer opened or closed: the page and the card's sides follow (the bottom-left card keeps clear of a drawer docked on
+// the right, and sits after one docked against the side column, #143).
+void SyncUpdateToastReserve(){SyncDrawerReserve();SyncUpdateToastSides();}
 bool FocusUpdateToast(){return updateToast.Shown()&&updateToast.Focus();}
 bool UpdateToastHasFocus(){HWND toast=updateToast.Window();HWND focus=GetFocus();return toast&&focus&&(focus==toast||IsChild(toast,focus));}
 void SyncUpdateToastMotion(){updateToast.SyncReducedMotion();} // no-op before Init/after Close
@@ -5811,14 +5924,17 @@ void SideRevealLive(bool live){
     if(live==sideLive)return;sideLive=live;chrome.sideShown=live&&chrome.sideHidden;
     BuildChrome();SidebarHoles();SyncCornerMasks();InvalidateRect(window,nullptr,FALSE);if(!IsIconic(window))UpdateWindow(window);
     if(live&&sidePic.shown)SetTimer(window,SideSlideLiveTimerId,60,nullptr);   // the picture bridges the frame the pages' new region takes
+    SyncUpdateToastSides();
     Log(live?L"FOCUS column shown":L"FOCUS column away");
 }
 void SideSlideFrame(){
     if(!window)return;const auto now=NativeChrome::Motion::Now();
     const float pos=sideSlide.Value(now),alpha=sideFade.Value(now);SidePictureMove(pos,alpha);FocusMotionRevealMoved();   // the Focus motion's picture of it, while that motion is on screen
+    SyncUpdateToastSides();   // the update card stays beside the column as it slides (UpdateToastLayout)
     if(sideSlide.Moving(now)||sideFade.Moving(now))return;
     KillTimer(window,SideSlideTimerId);
     if(sideReveal.open)SideRevealLive(true);else SidePictureHide();
+    SyncUpdateToastSides();
 }
 // The reveal changed (pointer, shortcut, Échap, the address): the slide (or the fade) from where it is shown.
 void SideRevealChanged(){
@@ -5967,6 +6083,27 @@ bool SidebarDragMove(POINT point){
 // back 20 DIP inside the column, reordering resumes. The column open over the page (narrow window) is column too: its
 // own edge, and it closes at the lift so the whole page takes the drop.
 float SidebarDropEdge(){if(chrome.sideHidden)return chrome.sideShown?chrome.side.column+SBar::FocusSide::border:ContentBox().left;return chrome.sidebarOverlay?chrome.sideOver.column+SBar::Overlay::border:ContentBox().left;}
+// The update card in the page area (owner 2026-11-27: on 0.3.1200 it sat bottom-left on the column's footer buttons,
+// Réglages, Historique, Téléchargements…): 14 DIP from the edge of what covers the window's left — the docked column (its
+// drawn width: a fold moves it), the complete column open over the page in a narrow window, the column Mode Focus brings
+// back (following its slide, the picture's own position; at rest once live; nothing while away), a drawer docked against
+// the column (#143: after it, where the page starts, as the bookmarks toast) — and clear of a drawer docked on the right
+// (top bar) and of the chat card. Pure rule and its checks: ToastModel::PageSides (tests/update-toast).
+static_assert(BrowserUpdate::ToastModel::PageGap==SBar::Zone::inset&&BrowserUpdate::ToastModel::DrawerGap==NativeChrome::Downloads::DrawerLayout::margin,"the card's page gaps are the layout's");
+BrowserUpdate::ToastModel::PageLayout UpdateToastLayout(){
+    BrowserUpdate::ToastModel::PageLayout p;if(InFullscreen())return p;   // the whole window is the page
+    p.sidePanel=chrome.SidebarOn();p.drawer=DrawerReserveDip();p.chat=ChatInsetDip();
+    if(!p.sidePanel)return p;
+    p.drawerDock=chrome.side.drawerDock;
+    if(chrome.sideHidden){p.over=chrome.side.column+SBar::FocusSide::border;p.slide=sideLive?1.f:sidePic.shown?sideSlide.Value(NativeChrome::Motion::Now()):0.f;}
+    else{p.column=chrome.SidebarZoneLeft();if(chrome.sidebarOverlay)p.over=chrome.sideOver.column+SBar::Overlay::border;}
+    return p;
+}
+void SyncUpdateToastSides(){
+#ifdef BROWSER_UPDATES
+    if(!updateToast.Window())return;const auto s=BrowserUpdate::ToastModel::PageSides(UpdateToastLayout());updateToast.SetSides(s.left,s.right);
+#endif
+}
 void SidebarLift(){
     chrome.sidebarDrag=-1;chrome.sidebarInsert=-1;   // no row follows in the list: the row's place stays empty (liftedIndex)
     // The card fits its title (Paper 24BU-0: 8 · favicon 16 · 8 · title 14 medium · 10), at most 240 like the drop chip;
@@ -6084,7 +6221,7 @@ case WM_SETCURSOR:if(LOWORD(l)==HTCLIENT&&(HWND)w==h){POINT p;GetCursorPos(&p);S
     if(v.group&&(sepDrag.active||(!overPanel&&SeparatorAt(p.x/d,p.y/d,v)>=0))){SetCursor(LoadCursor(nullptr,v.a.orientation==SV::Orientation::Row?IDC_SIZEWE:IDC_SIZENS));return TRUE;}}break;
 case WM_PAINT:{PAINTSTRUCT paint;BeginPaint(h,&paint);++chromePaints;SyncAddressDisplay();std::vector<std::wstring> titles;std::vector<std::shared_ptr<const NativeChrome::FaviconImage>> icons;for(auto&t:pages){titles.push_back(t->title);icons.push_back(t->favicon.image);}chrome.SetFavicons(std::move(icons));{std::vector<bool> asleep;for(auto&t:pages)asleep.push_back(t->sleeping);chrome.sleeping=std::move(asleep);}auto t=Active();D2D1_RECT_F dirty{paint.rcPaint.left*96.f/GetDpiForWindow(h),paint.rcPaint.top*96.f/GetDpiForWindow(h),paint.rcPaint.right*96.f/GetDpiForWindow(h),paint.rcPaint.bottom*96.f/GetDpiForWindow(h)};chrome.loading=t?t->loading.Sample(NativeChrome::Motion::Now(),motion.ReducedMotion()):NativeChrome::Loading::Visual{};{auto b=ChromeClient(chrome.LoadingDirty());if(dirty.left<=b.left&&dirty.top<=b.top&&dirty.right>=b.right&&dirty.bottom>=b.bottom)paintedLoading=chrome.LoadingSignature(chrome.loading);}chrome.keyboardModality=keyboardModality;SyncTabKeys();chrome.Paint(titles,current,t&&!t->home?t->uri:L"",editing,hover,GetFocus()==address?'L':GetFocus()==h?keyboardFocus:0,&dirty);EndPaint(h,&paint);if(chrome.TakeTabMotionStarted()){InvalidateChrome();ScheduleMotion(NativeChrome::Motion::Now());}if(editing)RedrawWindow(address,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_UPDATENOW);return 0;}
 case WM_MOUSEMOVE:{if(chrome.floating)FocusEvaluate(true); /* Mode Focus: the pointer on the window's own surface (hit box strip, panel) */if(chrome.sideHidden)SideFocusEvaluate(); /* #127: its left band, its column */
-    if(outerDrag.active){OuterDragMove({GET_X_LPARAM(l),GET_Y_LPARAM(l)});return 0;}ChromeTipHover(GET_X_LPARAM(l),GET_Y_LPARAM(l));{const float d=GetDpiForWindow(h)/96.f,x=GET_X_LPARAM(l)/d,y=GET_Y_LPARAM(l)/d;SidebarPointer(x,y);
+    if(outerDrag.active){OuterDragMove({GET_X_LPARAM(l),GET_Y_LPARAM(l)});return 0;}if(tabDrag.tab||bandDrag.index>=0||sepDrag.active)ChromeTipDrag();else ChromeTipHover(GET_X_LPARAM(l),GET_Y_LPARAM(l)); /* #152: no tooltip while a tab / a favourite is pressed or dragged */{const float d=GetDpiForWindow(h)/96.f,x=GET_X_LPARAM(l)/d,y=GET_Y_LPARAM(l)/d;SidebarPointer(x,y);
     if(sepDrag.active){SeparatorMove(x,y);return 0;}
     if(SidebarEdgeDragging()){SidebarEdgeMove(x);return 0;}
     if(!tabDrag.tab){auto v=CurrentSplit();float px=x,py=y;const int hot=v.group&&!(chrome.floating&&chrome.Local(px,py))?SeparatorAt(x,y,v):-1;if(hot!=chrome.split.hotHandle&&!sepDrag.active){chrome.split.hotHandle=hot;SyncGripLooks();InvalidateRect(h,nullptr,FALSE);}}}

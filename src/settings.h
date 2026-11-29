@@ -222,7 +222,7 @@ struct State {
     // Annotations (dev/preview builds with the annotation mode; read by src/annotation-mode.h).
     bool annotationConnectPrompt = true; // « Connecter un agent » opens at the mode's launch while no agent is connected
     int annotationConnectDeclines = 0;   // « Plus tard » answers, 0..MaxConnectDeclines (at the max the modal stops opening)
-    int annotationRetentionDays = 30;    // done annotations kept that long: one of RetentionChoices (no settings row since lot R: the saved value, 30 by default)
+    int annotationRetentionDays = 30;    // done annotations kept that long: one of RetentionChoices (Réglages › Annotations · B « Garder les annotations terminées »; 30 by default)
     bool annotationOnboarded = false;    // the mode's onboarding (#125, src/annotation-onboarding.h) was finished or skipped: never shown again
     // « Plus tard » on the Réglages card « Voulez-vous avoir Browser comme navigateur par défaut ? »: when (UTC seconds,
     // 0 = never). The card stays away DefaultBrowserLaterDays from then (DefaultBrowserCardDue).
@@ -246,7 +246,8 @@ enum class Change { Engine, RestoreTabs, DownloadFolder, AskWhereToSave, ReduceM
                     SearchSuggestions, Tracking, Passwords, Autofill, ClearOnExit, Sleep, Zoom,
                     CustomSearch, NewTabPage, Homepage, TabPosition, ConfirmCloseTabs, CloseWithLastTab,
                     AdBlock, HttpsOnly, ThirdPartyCookies, MemorySaver, MuteBackground, Autoplay, BookmarksBar, GrayscaleText,
-                    AnnotationConnectPrompt, DefaultBrowserLater, TabsPosition, FocusMode };
+                    AnnotationConnectPrompt, DefaultBrowserLater, TabsPosition, FocusMode,
+                    AnnotationRetention };   // Réglages › Annotations · B: « Garder les annotations terminées »
 // Annotations: the connect modal stops opening by itself after this many « Plus tard » (src/annotation-mode.h).
 inline constexpr int MaxConnectDeclines = 3;
 inline constexpr int RetentionChoices[] = {7, 30, 90};
@@ -361,8 +362,9 @@ inline State Read(std::istream& in) {
 }
 // ---- Site permissions (settings › Autorisations) ----------------------------
 // What a site may use. The host maps these to COREWEBVIEW2_PERMISSION_KIND, except ScreenShare (#121 « Toujours bloquer
-// ce site »): WebView2 has no kind for screen capture, so Browser keeps it (Block only, never Allow) in its own file.
-enum class Permission { Camera, Microphone, Location, Notifications, Clipboard, Other, ScreenShare };
+// ce site »): WebView2 has no kind for screen capture, so Browser keeps it (Block only, never Allow) in its own file; and
+// ExternalApp (« Toujours autoriser ce site à ouvrir les liens … », src/external-app-grants.h): Allow only, never Block.
+enum class Permission { Camera, Microphone, Location, Notifications, Clipboard, Other, ScreenShare, ExternalApp };
 enum class PermissionState { Ask, Allow, Block };
 struct SitePermission { Permission kind = Permission::Other; PermissionState state = PermissionState::Ask; };
 struct Site { std::wstring origin; std::vector<SitePermission> permissions; };
@@ -374,6 +376,7 @@ inline const wchar_t* PermissionName(Permission p) {
     case Permission::Notifications: return TR(permission_notifications);
     case Permission::Clipboard: return TR(permission_clipboard);
     case Permission::ScreenShare: return TR(permission_screen_share);
+    case Permission::ExternalApp: return TR(permission_external_apps);
     default: return TR(permission_kind_misc);
     }
 }
@@ -382,7 +385,7 @@ inline const wchar_t* PermissionName(Permission p) {
 inline std::wstring PermissionValue(Permission p, PermissionState s) {
     if (s == PermissionState::Ask) return TR(permission_ask);
     const bool allow = s == PermissionState::Allow;
-    if (p == Permission::Notifications) return allow ? TR(permission_allowed_fem_plural) : TR(permission_blocked_fem_plural);
+    if (p == Permission::Notifications || p == Permission::ExternalApp) return allow ? TR(permission_allowed_fem_plural) : TR(permission_blocked_fem_plural);
     if (p == Permission::Camera || p == Permission::Location) return allow ? TR(permission_allowed_fem) : TR(permission_blocked_fem);
     return allow ? TR(permission_allowed) : TR(permission_blocked);
 }

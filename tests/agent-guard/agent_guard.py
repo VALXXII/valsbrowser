@@ -22,6 +22,16 @@ Code found on PATH and a small request went out with the owner's account. Three 
      (KeyboardInterrupt in the main thread; AgentGuardError at the next check()). check_log() does the same reading
      at the end of a test.
 
+Since 26 Nov 2026 the browser has a default of its own (src/real-agents.h): a build that is NOT the public release (dev,
+preview, the builds tests start) looks for no agent at all — no CLI found, version asked, prepared, installed or run —
+unless BROWSER_CHAT_REAL_AGENT=1 is in its environment (the owner's tools/dev/launch-with-real-agents.ps1). So a test
+script that starts a dev or preview build WITHOUT this guard no longer reaches this computer's Claude Code / Codex
+(proved on a hidden desktop: tests/agent-guard/unguarded_dev_launch.py). Tests still go through this guard and keep
+BROWSER_ANNOTATIONS_TEST=1: the fake agent, the refusals of layer 1 and the watch stay the rule. And a RELEASE-channel
+build (tools/release/build.py --channel release) still looks for them exactly as the public browser does: its launchers
+are the exception that must stay guarded — tests/setup/e2e_real.py (the installed release browser: secure_env, no agent)
+and tests/update-integration/release_candidate_no_bridge.py (sets the test switch itself).
+
 The real agent, on purpose (tests/chat/chat_qa_real.py, tests/chat/chat_qa.py launch --real, tests/acp/run_tests.py
 --real, sandbox/chat/run-sandbox.py without --fake-agent): real_env(), only when the person at the keyboard set
 BROWSER_TEST_REAL_AGENT=yes-use-my-account in their own shell — never a script, never a night run.

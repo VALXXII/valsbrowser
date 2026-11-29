@@ -579,7 +579,8 @@ struct Toast::Impl {
     Content content;
     int hover = -1, focus = -1; bool keyboard = false, focused = false, spaceDown = false, tracking = false;
     bool ownerVisible = true, fits = true, windowShown = false, dismissedInstalled = false;
-    float reservedRight = 0, width = Paper::width;
+    Sides sides;   // what covers the owner's client on its sides (the side column, a drawer): the card sits in the page area
+    float width = Paper::width;
     UINT dpi = 96;
     // Last presented geometry (screen px) for hit testing.
     RECT card{}; float scale = 1, cardHeight = 0;
@@ -643,25 +644,26 @@ struct Toast::Impl {
     }
     // ---- geometry ------------------------------------------------------------
     struct Client { RECT px{}; float scale = 1, w = 0, h = 0; };
+    // The page area the card sits in (ToastModel::PageArea): the owner's client less its sides (the side column, a drawer),
+    // then the part of it on the monitor's work area — a maximised custom-frame window, or one larger than its screen,
+    // extends past the monitor: the card stays on what can be seen.
     Client OwnerClient() const {
         Client c; RECT r{};
         if (!owner || !GetClientRect(owner, &r)) return c;
         MapWindowPoints(owner, nullptr, reinterpret_cast<POINT*>(&r), 2);
-        // A maximised custom-frame window, or one larger than its screen, extends past the monitor: keep the card on the
-        // work area (ToastModel::VisibleClient).
+        c.scale = dpi / 96.f;
+        PxRect work{r.left, r.top, r.right, r.bottom};   // no monitor: the client as it is
         MONITORINFO mi{sizeof(mi)};
-        if (GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), &mi)) {
-            const PxRect v = VisibleClient({r.left, r.top, r.right, r.bottom}, {mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom});
-            r = {v.left, v.top, v.right, v.bottom};
-        }
-        c.px = r; c.scale = dpi / 96.f;
-        c.w = (r.right - r.left) / c.scale; c.h = (r.bottom - r.top) / c.scale;
+        if (GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), &mi)) work = {mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom};
+        const PxRect v = PageArea({r.left, r.top, r.right, r.bottom}, work, c.scale, sides);
+        c.px = {v.left, v.top, v.right, v.bottom};
+        c.w = (v.right - v.left) / c.scale; c.h = (v.bottom - v.top) / c.scale;
         return c;
     }
     void Refit(Motion::Time now) {
         if (owner) { const UINT d = GetDpiForWindow(owner); if (d) dpi = d; }
         const Client c = OwnerClient();
-        const float w = FitWidth(c.w, options.edgeInset, reservedRight);
+        const float w = FitWidth(c.w, options.edgeInset, 0);   // the drawers are already out of the page area
         const float next = w > 0 ? w : Paper::width;
         if (next != width) { width = next; if (presenter.Shown() && content.kind != Kind::None) presenter.Set(content, painter.Measure(content, width), now); }
         fits = w > 0 && (content.kind == Kind::None || FitsHeight(c.h, options.topReserve, painter.Measure(content, width).height));
@@ -971,7 +973,15 @@ void Toast::SetOwnerVisible(bool visible) {
     else Layout();
 }
 void Toast::SyncReducedMotion() { if (impl_) { impl_->presenter.SetReduced(impl_->Reduced(), NativeChrome::Motion::Now()); impl_->Request(); } }
-void Toast::SetReservedRight(float dip) { if (impl_) { impl_->reservedRight = std::max(0.f, dip); Layout(); } }
+void Toast::SetSides(float left, float right) {
+    if (!impl_) return;
+    const Sides next{std::max(0.f, left), std::max(0.f, right)};
+    if (next == impl_->sides) return;
+    impl_->sides = next;
+    // Hidden: only its fit (no frame, no present: the column's slide calls this on every frame); shown: there at once.
+    if (impl_->presenter.Shown()) Layout(); else impl_->Refit(NativeChrome::Motion::Now());
+}
+void Toast::SetReservedRight(float dip) { if (impl_) SetSides(impl_->sides.left, dip); }
 void Toast::SetTopReserve(float dip) { if (impl_ && impl_->options.topReserve != dip) { impl_->options.topReserve = std::max(0.f, dip); Layout(); } }
 bool Toast::Focus() {
     if (!impl_ || !impl_->hwnd || !impl_->windowShown || !impl_->presenter.Interactive()) return false;

@@ -72,6 +72,9 @@ std::wstring actOn = L"hold", restoreOnGone = L"off"; int capMs = 20000, removal
 // prints « FACT KILL NOW » N ms after the file was given back (link-cancel-restore) or held (none), for the driver to stop
 // everything through the job; --then watch-file --watch <path>: the second run only loads the page and watches that file.
 int killAfterMs = -1; std::wstring watchPath; ULONGLONG engineAt = 0;
+// --watch-after-last-byte-ms N (with --then timeline): the run ends N ms after the last byte, whatever the engine does
+// (eicar-long: does the engine end a download whose file an antivirus removed, when, with which reason?).
+int watchAfterMs = 0;
 ICoreWebView2Controller* controller = nullptr;
 ICoreWebView2* view = nullptr;
 ICoreWebView2DownloadOperation* op = nullptr;
@@ -249,7 +252,9 @@ void Check() {   // the hold: every byte in, still in progress past --hold-ms (n
     if (s == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS && total > 0 && got >= total) {
         if (!fullAt) { fullAt = GetTickCount64(); Say(L"FACT every byte in: " + StateText()); }
         if (then == L"timeline") {   // nothing done: when does the zone mark come, when does the engine complete?
-            static bool markSeen = false;
+            static bool markSeen = false, watchArmed = false;
+            if (watchAfterMs > 0 && !watchArmed) { watchArmed = true;
+                After((UINT)watchAfterMs, [] { Say(L"FACT TIMELINE end of the watch, " + std::to_wstring(watchAfterMs) + L" ms after the last byte: " + StateText() + L", file " + (Exists(ResultPath()) ? L"there" : L"GONE")); Files(L"final"); Finish(); }); }
             if (!markSeen && Exists(ResultPath() + L":Zone.Identifier")) { markSeen = true; Say(L"FACT TIMELINE zone mark at " + std::to_wstring((long long)(GetTickCount64() - fullAt)) + L" ms after the last byte"); }
             After(100, Check); return;
         }
@@ -361,6 +366,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (k == L"--other-handle-ms") otherHandleMs = _wtoi(v.c_str()); else if (k == L"--other-share") otherShare = v;
         else if (k == L"--drop-link-ms") dropLinkMs = _wtoi(v.c_str()); else if (k == L"--touch-ms") touchMs = _wtoi(v.c_str());
         else if (k == L"--observe-ms") observeMs = _wtoi(v.c_str()); else if (k == L"--link-hidden") linkHidden = v; else if (k == L"--release-op") releaseOp = v;
+        else if (k == L"--watch-after-last-byte-ms") watchAfterMs = _wtoi(v.c_str());
         else if (k == L"--kill-after-ms") killAfterMs = _wtoi(v.c_str()); else if (k == L"--watch") watchPath = v;
         else if (k == L"--act-on") actOn = v; else if (k == L"--restore-on-gone") restoreOnGone = v; else if (k == L"--cap-ms") capMs = _wtoi(v.c_str());
     }

@@ -1,58 +1,34 @@
 {
   "ajouts": [
     {
-      "fr": "Glissez un onglet sur les favoris pour l’y ajouter.",
-      "en": "Drag a tab onto your favorites to add it."
+      "fr": "Un lien vers une app (Figma…) ouvert en nouvel onglet propose de l’ouvrir.",
+      "en": "A link to an app (Figma…) opened in a new tab now offers to open it."
     },
     {
-      "fr": "Dossiers de favoris : choisissez leur icône et leur couleur.",
-      "en": "Favorite folders: choose their icon and color."
-    },
-    {
-      "fr": "Mode Focus : il s’ouvre et se ferme en douceur.",
-      "en": "Focus mode: it now opens and closes smoothly."
-    },
-    {
-      "fr": "Nouvelle carte de mise à jour, avec « Plus tard ».",
-      "en": "New update card, with “Later”."
-    },
-    {
-      "fr": "Réglages : changez la disposition des onglets en un clic.",
-      "en": "Settings: switch the tab layout in one click."
-    },
-    {
-      "fr": "Vue partagée : réduisez ou fermez une page depuis son coin.",
-      "en": "Split view: minimize or close a page from its corner."
-    },
-    {
-      "fr": "Nouvelle fenêtre « À propos de Browser ».",
-      "en": "New “About Browser” window."
-    },
-    {
-      "fr": "Mode annotation : une carte explique les cadres d’un autre site.",
-      "en": "Annotation mode: a card explains frames from another site."
+      "fr": "Réglages : les sites autorisés à ouvrir une app, avec Autoriser ou Demander.",
+      "en": "Settings: the sites allowed to open an app, with Allow or Ask."
     }
   ],
   "corrections": [
     {
-      "fr": "Un téléchargement en cours de vérification n’est plus signalé à tort.",
-      "en": "A download still being checked is no longer flagged by mistake."
+      "fr": "« Toujours autoriser » un site à ouvrir une app est enfin mémorisé.",
+      "en": "“Always allow” a site to open an app is now remembered."
     },
     {
-      "fr": "« Conserver » fonctionne même si le navigateur se ferme juste après.",
-      "en": "Keep works even if the browser closes right after."
+      "fr": "La carte de mise à jour ne recouvre plus les boutons du panneau latéral.",
+      "en": "The update card no longer covers the side panel’s buttons."
     },
     {
-      "fr": "Mode Focus sur le côté : les menus s’ouvrent du côté du panneau.",
-      "en": "Focus mode on the side: menus open on the panel’s side."
+      "fr": "Saisie automatique : la liste sous un champ, sans titre, plus compacte.",
+      "en": "Autofill: the list under a field has no title and is more compact."
     },
     {
-      "fr": "Ctrl+J ouvre le menu Téléchargements de Browser.",
-      "en": "Ctrl+J opens Browser’s Downloads menu."
+      "fr": "Plus d’infobulle pendant qu’on glisse un onglet ou un favori.",
+      "en": "No more tooltips while you drag a tab or a favorite."
     },
     {
-      "fr": "Panneau latéral : la dernière rangée de favoris remplit aussi la largeur.",
-      "en": "Side panel: the last row of favorites fills the width too."
+      "fr": "Un fichier retiré par l’antivirus n’est plus proposé à la conservation.",
+      "en": "A file removed by the antivirus is no longer offered to keep."
     }
   ]
 }

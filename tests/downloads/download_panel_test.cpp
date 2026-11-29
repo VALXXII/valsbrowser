@@ -59,6 +59,34 @@ static void HeldChecks() {
     Expect(HeldCard::Button(0, card, 0).right + HeldCard::buttonGap == HeldCard::Button(0, card, 1).left && HeldCard::Button(0, card, 1).right == HeldCard::right - HeldCard::inset && HeldCard::Button(0, card, 0).bottom == card - HeldCard::inset, "card buttons: two equal halves, 12 inside");
 }
 
+// A file removed while the engine checks or holds it (measured with EICAR: the antivirus removes it, the engine keeps the
+// download « in progress, every byte in » with no file): « Retiré pendant l’analyse », the Designer's row.
+static void RemovedChecks() {
+    Expect(RemovedConfirmMs == 500, "removed: confirmed by two looks 500 ms apart");
+    Expect(!RemovedDuringCheck(false, true, 60000, false), "removed: never when the file was not seen at its path first (not written yet)");
+    Expect(!RemovedDuringCheck(true, true, -1, false) && !RemovedDuringCheck(true, true, RemovedConfirmMs - 1, false) && RemovedDuringCheck(true, true, RemovedConfirmMs, false), "removed: gone at two looks 500 ms apart (a rename or a slow disk is not a removal)");
+    Expect(!RemovedDuringCheck(true, false, 5000, false), "removed: not when the file is back at its path");
+    Expect(!RemovedDuringCheck(true, true, 5000, true), "removed: never on a download we keep ourselves (« Conserver » moves names)");
+    Expect(Engine::Verdict(Engine::ReasonFileMalicious) && Engine::Verdict(Engine::ReasonFileSecurityCheckFailed) && Engine::Verdict(Engine::ReasonFileBlockedByPolicy) && !Engine::Verdict(Engine::ReasonUserCanceled) && !Engine::Verdict(0),
+           "removed: the engine's own verdicts (dangerous, scan failed, policy) win; our own cancel is not one");
+    Item row; row.id = 7; row.path = L"C:\\Users\\a\\Downloads\\setup.exe"; row.state = State::Failed; row.canResume = false; row.total = row.received = 68;
+    row.reason = ReasonCode(I18n::Id::download_removed_during_check);
+    Expect(GeneratedReason(row.reason) && *GeneratedReason(row.reason) == I18n::Id::download_removed_during_check && RemovedDuringCheckRow(row), "removed: stored as a stable code in the history (« @download_removed_during_check »)");
+    const auto actions = ActionsFor(row);
+    Expect(actions.first == Action::None && actions.second == Action::Remove, "removed: only the remove cross (no Conserver, no Ouvrir, no Réessayer)");
+    row.canResume = true;
+    Expect(ActionsFor(row).first == Action::Retry, "(control: a resumable failure would offer Retry; the removed row is never resumable)");
+    row.canResume = false;
+    const auto language = I18n::Current();   // the checks after these keep the process language they found
+    for (auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {
+        I18n::SetForProcess(lang);
+        const std::wstring want = lang == I18n::Locale::En ? L"Removed during the scan" : L"Retiré pendant l’analyse";
+        Expect(FailureText(row.reason) == want && DownloadsUI::AccessibleStatus(row) == want, lang == I18n::Locale::En ? "removed: the row and UI Automation read « Removed during the scan »" : "removed: the row and UI Automation read « Retiré pendant l’analyse »");
+        Expect(FailureText(row.reason).find(TR(downloads_failed)) == std::wstring::npos && FailureText(row.reason).find(L"·") == std::wstring::npos, "removed: its own status line, no « Échec · » nor « Bloqué · » prefix");
+        Expect(std::wcscmp(IconFor(Action::Remove), L"close") == 0 && std::wcscmp(TipFor(Action::Remove), TR(downloads_action_remove)) == 0, "removed: its cross is the existing Remove (the hover cross of the other finished rows)");
+    }
+    I18n::SetForProcess(language);
+}
 // « Conserver » (the bug: the kept file vanished. Measured on WebView2 158: after a cancel the engine removes its file by
 // name when its own pass on the file ends, seconds late when that pass still ran, sometimes after the file was given back).
 static void KeepChecks() {
@@ -187,8 +215,14 @@ static void ModelChecks() {
     Expect(half[1].kind == DownloadsUI::SlotKind::Row && half[1].clipBottom == 12 + 24 + .5f * (12 + 4 * 48) && half[1].opacity == .5f, "folding rows are clipped and faded");
     HeldChecks();
     KeepChecks();
+    RemovedChecks();
 }
 
+// The width of a status line as the row draws it (Panel::detailText, the same face and tracking as DownloadsUI::View::Run).
+static float TextWidthOf(const std::wstring& root, const std::wstring& text, UINT dpi = 96) {
+    Chrome c; if (FAILED(c.InitOffscreen(root, dpi, Panel::width, 40))) return 1e6f;
+    const float w = c.TextWidth(text, Panel::detailText, false, true, -.14f); c.Dispose(); return w;
+}
 struct Fixture {
     std::wstring root, out;
     std::vector<Item> items;
@@ -220,7 +254,36 @@ struct Fixture {
         HRESULT hr = target->EndDraw();
         view.Release();
         if (FAILED(hr)) { std::fprintf(stderr, "EndDraw %08lx\n", static_cast<unsigned long>(hr)); return false; }
-        return SUCCEEDED(chrome.SavePng((out + L"\\" + name).c_str()));
+        if (FAILED(chrome.SavePng((out + L"\\" + name).c_str()))) return false;
+        pxDpi = dpi; if (!ReadPng(out + L"\\" + name)) px.clear();   // the pixels, as saved
+        return true;
+    }
+    // The PNG just written, decoded back (WIC) as 32 bpp BGRA.
+    bool ReadPng(const std::wstring& path) {
+        IWICImagingFactory* wic = nullptr; IWICBitmapDecoder* dec = nullptr; IWICBitmapFrameDecode* frame = nullptr; IWICFormatConverter* conv = nullptr;
+        bool ok = SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))
+               && SUCCEEDED(wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec))
+               && SUCCEEDED(dec->GetFrame(0, &frame)) && SUCCEEDED(wic->CreateFormatConverter(&conv))
+               && SUCCEEDED(conv->Initialize(frame, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom))
+               && SUCCEEDED(conv->GetSize(&pxW, &pxH));
+        if (ok) { px.assign(static_cast<size_t>(pxW) * pxH * 4, 0); ok = SUCCEEDED(conv->CopyPixels(nullptr, pxW * 4, static_cast<UINT>(px.size()), px.data())); }
+        for (IUnknown* u : {static_cast<IUnknown*>(conv), static_cast<IUnknown*>(frame), static_cast<IUnknown*>(dec), static_cast<IUnknown*>(wic)}) if (u) u->Release();
+        return ok;
+    }
+    // The last render's pixels (PBGRA): how many in `dip` carry a colour (channels apart by more than 24 of 255: amber,
+    // danger red); lit: how many are drawn light (any channel above 70: text, glyphs).
+    std::vector<std::uint8_t> px; UINT pxW = 0, pxH = 0, pxDpi = 96;
+    int Colored(D2D1_RECT_F dip, int* lit) const {
+        const float s = pxDpi / 96.f; int colored = 0, light = 0;
+        const int x0 = std::max(0, static_cast<int>(dip.left * s)), x1 = std::min<int>(pxW, static_cast<int>(dip.right * s));
+        const int y0 = std::max(0, static_cast<int>(dip.top * s)), y1 = std::min<int>(pxH, static_cast<int>(dip.bottom * s));
+        for (int y = y0; y < y1; ++y) for (int x = x0; x < x1; ++x) {
+            const auto* p = &px[(static_cast<size_t>(y) * pxW + x) * 4]; const int b = p[0], g = p[1], r = p[2];
+            if (std::max({r, g, b}) - std::min({r, g, b}) > 24) ++colored;
+            if (std::max({r, g, b}) > 70) ++light;
+        }
+        if (lit) *lit = light;
+        return colored;
     }
     bool Render(const wchar_t* name, UINT dpi, std::map<int, int> hovered, float entrance = 1, int focus = 0, std::vector<Item>* list = nullptr) {
         auto& rows = list ? *list : items;
@@ -709,6 +772,32 @@ int wmain(int argc, wchar_t** argv) {
             for (auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {
                 I18n::SetForProcess(lang);
                 Expect(f.Render(lang == I18n::Locale::En ? L"checking-row-en.png" : L"checking-row-fr.png", 96, {{1, -1}}, 1, 0, &checking), "render the checking row (actions revealed)");
+            }
+            // « Retiré pendant l’analyse » (the Designer, 2026-11-26): the status line's place, the dimmed grey of « Bloqué · … » (no
+            // amber, no danger red: the file is not called dangerous), only the remove cross (French and English).
+            std::vector<Item> removed(2, held[2]); removed[0] = held[0]; removed[1].id = 9;
+            removed[0].held = false; removed[0].heldBy = HeldBy::None; removed[0].checking = false; removed[0].state = State::Failed; removed[0].canResume = false;
+            removed[0].reason = ReasonCode(I18n::Id::download_removed_during_check);
+            float removedTop = -1; for (const auto& s : DownloadsUI::PopoverSlots(removed)) if (s.kind == DownloadsUI::SlotKind::Row && s.index == 0) removedTop = s.top;
+            for (auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {
+                I18n::SetForProcess(lang);
+                for (UINT dpi : {96u, 120u, 144u}) {   // 100, 125, 150 %: the whole sentence on its line at rest, no fade
+                    const std::wstring tag = std::wstring(lang == I18n::Locale::En ? L"en-" : L"fr-") + std::to_wstring(dpi);
+                    Expect(f.Render((L"removed-row-rest-" + tag + L".png").c_str(), dpi, {}, 1, 0, &removed), "render the removed row at rest");
+                    const float used = Panel::detailIcon + Panel::iconGap + TextWidthOf(f.root, FailureText(removed[0].reason), dpi), room = Panel::width - Panel::padding - Panel::textLeft;
+                    std::printf("     removed row (%s, %u dpi): status line %.1f DIP of %.0f\n", lang == I18n::Locale::En ? "en" : "fr", dpi, used, room);
+                    Expect(used <= room, "removed row: the whole sentence fits its line at rest, no fade (100, 125, 150 %)");
+                }
+                Expect(f.Render(lang == I18n::Locale::En ? L"removed-row-en.png" : L"removed-row-fr.png", 96, {{removed[0].id, -1}}, 1, 0, &removed), "render the removed row (actions revealed)");
+                int lit = 0; const int colored = f.Colored({Panel::textLeft, removedTop + Panel::line, Panel::width - Panel::padding, removedTop + 2 * Panel::line}, &lit);
+                std::printf("     removed row (%s): status line %d light pixel(s), %d coloured\n", lang == I18n::Locale::En ? "en" : "fr", lit, colored);
+                Expect(removedTop >= 0 && lit > 20 && colored == 0, "removed row: its status line is drawn in the normal grey (no coloured pixel: neither the held amber nor a danger red)");
+            }
+            {   // the same detector sees a colour where there is one: the held card's amber
+                I18n::SetForProcess(I18n::Locale::Fr);
+                Expect(f.Held(L"held-card-colour-control.png", 96, held), "render the held card (colour control)");
+                int lit = 0; const int colored = f.Colored({0, 0, Panel::width, 400}, &lit);
+                Expect(colored > 50, "colour control: the held card's amber is seen by the same detector (it would see a danger red too)");
             }
         }
         // Real toolbar (Chrome::Paint) with the animated icon, cropped to the button.

@@ -3,6 +3,8 @@
 // application's data root, never in the project and never in an agent's configuration:
 //   <data root>\annotations-chat\projects.json                 origin -> { folder, agentId, mode, model, effort, usedAt };
 //                                                              layout: "comment" | "panel" (the band's switch, all sites)
+//                                                              newSite: { agentId, model, effort, mode } (Réglages ›
+//                                                              Annotations « Pour un nouveau site »: a new site's start)
 //   <data root>\annotations-chat\conversations\index.json      the history list (one row per conversation)
 //   <data root>\annotations-chat\conversations\<id>.json       one conversation: header + the panel's items (contract B §4.2)
 // Written atomically (temp file + rename), read with the strict JSON parser and bounds; a damaged file reads as empty
@@ -92,13 +94,30 @@ struct Project {
     bool chosen = false;   // the user picked or confirmed this folder (true), or the browser found it by itself (false)
     std::wstring instead;  // chosen only: the folder the detection proposed when the user chose another one (never asked again for it)
 };
+// Réglages › Annotations « Pour un nouveau site » (Paper « Réglages › Annotations · B »): what a site the chat remembers
+// nothing for starts with. Kept here, next to `layout` and the sites' own choices, because they are the chat's remembered
+// values (one file, read and written by the chat on its thread pool), not the profile's settings. "" = never chosen (the
+// chat's own start: a ready agent, Claude Code first; the agent's default model; Medium; « Demander »). `mode` is a kind of
+// the chat's mode menu (« edits », « auto », « ask », « plan »), not an agent's id: it holds for either agent.
+struct NewSite {
+    std::string agentId, model, effort, mode;
+    bool Empty() const { return agentId.empty() && model.empty() && effort.empty() && mode.empty(); }
+    static bool Kind(const std::string& m) { return m == "edits" || m == "auto" || m == "ask" || m == "plan"; }
+};
 struct Projects {
     std::map<std::string, Project> sites;   // key: the origin ("http://localhost:5173")
     std::string layout;                     // the chat's layout chosen last: "comment" (a bubble on the element) or "panel"; "" = never chosen
+    NewSite newSite;                        // Réglages › Annotations: a new site's starting choices
     static Projects Load(const std::wstring& file) {
         Projects p; std::string text; SJ::Value v;
         if (!ReadFile(file, text, 1u << 20) || !SJ::Parse(text, v) || !v.IsObject()) return p;
         { const std::string l = Str(v, "layout", 16); if (l == "comment" || l == "panel") p.layout = l; }
+        if (const auto* n = v.Get("newSite"); n && n->IsObject()) {
+            auto id = [&](const char* k) { const std::string x = Str(*n, k, 128); return ValidId(x) ? x : std::string(); };
+            p.newSite.agentId = id("agentId"); if (p.newSite.agentId != "claude" && p.newSite.agentId != "codex") p.newSite.agentId.clear();
+            p.newSite.model = id("model"); p.newSite.effort = id("effort");
+            p.newSite.mode = Str(*n, "mode", 16); if (!NewSite::Kind(p.newSite.mode)) p.newSite.mode.clear();
+        }
         const auto* sites = v.Get("sites"); if (!sites || !sites->IsObject()) return p;
         for (const auto& m : sites->members) {
             if (m.first.empty() || m.first.size() > 300 || !m.second.IsObject() || p.sites.size() >= 500) continue;
@@ -112,6 +131,14 @@ struct Projects {
     }
     bool Save(const std::wstring& file) const {
         SJ::Value v = SJ::Value::Obj(); v.Set("v", SJ::Value::Int(1)); if (!layout.empty()) v.Set("layout", SJ::Value::Str(layout)); SJ::Value sites = SJ::Value::Obj();
+        if (!newSite.Empty()) {
+            SJ::Value n = SJ::Value::Obj();
+            if (!newSite.agentId.empty()) n.Set("agentId", SJ::Value::Str(newSite.agentId));
+            if (!newSite.model.empty()) n.Set("model", SJ::Value::Str(newSite.model));
+            if (!newSite.effort.empty()) n.Set("effort", SJ::Value::Str(newSite.effort));
+            if (!newSite.mode.empty()) n.Set("mode", SJ::Value::Str(newSite.mode));
+            v.Set("newSite", std::move(n));
+        }
         for (const auto& s : this->sites) {
             SJ::Value o = SJ::Value::Obj(); o.Set("folder", SJ::Value::Str(Utf8(s.second.folder)));
             if (!s.second.agentId.empty()) o.Set("agentId", SJ::Value::Str(s.second.agentId));
@@ -124,6 +151,17 @@ struct Projects {
         }
         v.Set("sites", std::move(sites));
         return WriteFileAtomic(file, SJ::Serialize(v) + "\n");
+    }
+    // What a site's chat starts with (Réglages › Annotations « Pour un nouveau site »): a site the chat remembers (an entry
+    // in `sites`) keeps its own choices — nothing here; a site it remembers nothing for gets the new-site choices, the model
+    // and effort only for the agent they were chosen for (`agentNow`: the chat's agent when no agent was chosen there).
+    struct Start { bool fromNewSite = false; std::string agentId, model, effort, modeKind; };
+    Start StartFor(const std::string& origin, const std::string& agentNow) const {
+        Start s; if (sites.count(origin) || newSite.Empty()) return s;
+        s.fromNewSite = true; s.agentId = newSite.agentId; s.modeKind = newSite.mode;
+        const std::string chosenFor = newSite.agentId.empty() ? std::string("claude") : newSite.agentId, agent = newSite.agentId.empty() ? agentNow : newSite.agentId;
+        if (agent == chosenFor) { s.model = newSite.model; s.effort = newSite.effort; }
+        return s;
     }
     // The folder used most recently for any site (the Windows picker opens there).
     std::wstring Recent() const { const Project* best = nullptr; for (const auto& s : sites) if (!s.second.folder.empty() && (!best || s.second.usedAt > best->usedAt)) best = &s.second; return best ? best->folder : std::wstring(); }

@@ -41,6 +41,8 @@ sys.path.insert(0, str(ROOT / 'tests' / 'annotations'))
 import sandbox_qa as Q   # noqa: E402  (CDP WebSocket, window helpers, PrintWindow)
 sys.path.insert(0, str(ROOT / 'tests' / 'agent-guard'))
 import agent_guard as G   # noqa: E402  (the fake agent or nothing: never the computer's own Claude Code / Codex)
+sys.path.insert(0, str(ROOT / 'tests' / 'hygiene'))
+import hygiene  # noqa: E402  (tests/hygiene: no heavy leftovers)
 
 # CHAT_QA_BUILD=<folder under build/> runs the QA on another build than build/chat-preview (the user may be testing that one)
 import os as _os
@@ -420,6 +422,19 @@ def quit_all():
             raise G.AgentGuardError('; '.join(c['why'] for c in caught))
         if fake:
             G.check_log(LOG, fake, since=_guard_log_start)
+
+
+def tidy(failed, evidence_to=None):
+    """End of a whole scripted run (chat_qa.py run, tests/chat/final, the focus journey) — never between the CLI steps
+    launch / page / quit, whose browser runs on: our copy of the browser with its profile (build/chat-qa-app) and the
+    sealed home with the test site (build/chat-qa-work) go (tests/hygiene); when the run failed, their logs
+    (prototype.log, fake-agent.log) are zipped first into `evidence_to` (default build/chat-qa). The captures stay.
+    In the general test (BROWSER_TEST_GENERAL=1) the suites share these folders: it removes them once, at its end."""
+    if os.environ.get('BROWSER_TEST_GENERAL') == '1':
+        return
+    to = evidence_to or QA
+    hygiene.discard(APP, failed, evidence_to=to)
+    hygiene.discard(WORK, failed, evidence_to=to)
 
 
 def descendants(pid):

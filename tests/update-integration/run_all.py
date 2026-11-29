@@ -339,6 +339,9 @@ def existing_fixtures() -> None:
     # #121 crashed-tab page and screen-share confirmation (src/crash-page.h, src/origin-prompt.h ScreenCapture). The engine
     # facts behind them are measured by tests/crash-screenshare/engine_probe.py (real engine, window never shown).
     fixture('crash_screenshare_test', [*LOOSE, '-Werror', '-municode', *TVG, WV2, 'tests/crash_screenshare_test.cpp', *UI_LIBS], [ROOT])
+    # « Toujours autoriser ce site à ouvrir les liens … » of « Ouvrir une application ? » (src/external-app-grants.h): the
+    # per-profile site + scheme pairs, the question skipped for the page's own site only, the Réglages row that forgets them
+    fixture('external_app_grants_test', [*STRICT, 'tests/external_app_grants_test.cpp'])
     # A navigation the engine turned into a download is never an error page (src/download-navigation.h; real engine:
     # tests/downloads/download_navigation_e2e.py)
     fixture('download_navigation_test', [*STRICT, 'tests/download_navigation_test.cpp'])
@@ -482,6 +485,31 @@ def version_strings(exe: Path) -> dict:
     return out
 
 
+AGENTS_OFF_LINE = b'real agents off in this build'
+AGENT_RUNTIME_MARK = b'BROWSER_ANNOTATIONS_TEST without BROWSER_CHAT_FAKE_AGENT'   # the test guard's line: every channel
+
+
+def check_agents_rule(app: Path, info: dict, annotations: bool | None = None) -> None:
+    """This computer's agents (src/real-agents.h): only the public release looks for Claude Code / Codex by itself. The
+    rule of the other builds is compiled out of a release (src/agent-runtime.cpp, #ifndef BROWSER_CHANNEL_RELEASE), so its
+    log line is never in a release browser.exe: a release built without its channel's define would carry it — and ship
+    with the users' agents off. Any other build that has the agent runtime (the chat) carries it.
+    `annotations`: a release with the annotation mode compiled in (its bridge shipped) must have the agent runtime, or
+    this check would say nothing."""
+    data = (app / 'browser.exe').read_bytes()
+    runtime, off = AGENT_RUNTIME_MARK in data, AGENTS_OFF_LINE in data
+    print(f'  agents rule: channel {info["channel"]}, agent runtime {"in" if runtime else "not in"} browser.exe, '
+          f'« real agents off » line {"present" if off else "absent"}')
+    if info['channel'] == 'release':
+        if off:
+            sys.exit('release browser.exe carries « real agents off in this build »: its agent runtime was not compiled as the '
+                     'release channel (BROWSER_CHANNEL_RELEASE) — it would never look for the users\' Claude Code / Codex')
+        if annotations and not runtime:
+            sys.exit('release browser.exe has the annotation mode but no agent runtime marker: the agents rule cannot be checked')
+    elif runtime and not off:
+        sys.exit(f'{info["channel"]} browser.exe has the agent runtime but not the « real agents off » rule (src/real-agents.h)')
+
+
 def check_app(app: Path) -> None:
     print(f'== static checks {app}')
     info = json.loads((app / 'version.json').read_text(encoding='utf-8'))
@@ -561,6 +589,7 @@ def check_app(app: Path) -> None:
             sys.exit(f'release app: bridge present={bridge.is_file()} but annotation mode compiled in={annotations}')
     if bridge.is_file():
         K.check_console_x64(bridge)
+    check_agents_rule(app, info, annotations=bridge.is_file() if info['channel'] == 'release' else None)
     for required in ('WebView2Loader.dll', 'assets/fonts/InterDisplay-Regular.ttf', 'WebView2-LICENSE.txt'):
         if not (app / required).is_file():
             sys.exit(f'missing {required}')
@@ -588,12 +617,18 @@ def main() -> int:
     for k in [k for k in os.environ if k not in clean] + [G.REAL_AGENT_SWITCH, G.REAL_OPT_IN[0], 'BROWSER_CHAT_FAKE_AGENT']:
         os.environ.pop(k, None)
     OUT.mkdir(parents=True, exist_ok=True)
+    sys.path.insert(0, str(ROOT / 'tests' / 'hygiene'))
+    import hygiene   # over 10 GB of test cache: a loud banner before the run and at its end (tests/hygiene)
+    hygiene.guard(budget_s=60)
     steps = {'existing': existing_fixtures, 'peers': peer_suites, 'integration': integration}
-    selected = [step for key, step in steps.items() if a.only in (None, key)]
-    if selected:   # one pool for all their compiles, then their runs in this order
-        planned(lambda: [step() for step in selected], jobs, a.memory_gb)
-    if a.app and a.only in (None, 'app'):
-        check_app((ROOT / a.app).resolve())
+    try:
+        selected = [step for key, step in steps.items() if a.only in (None, key)]
+        if selected:   # one pool for all their compiles, then their runs in this order
+            planned(lambda: [step() for step in selected], jobs, a.memory_gb)
+        if a.app and a.only in (None, 'app'):
+            check_app((ROOT / a.app).resolve())
+    finally:   # again at the end, failure or not: the last lines of the log are the ones the night report reads
+        hygiene.guard(budget_s=60)
     print('\nALL PASSED')
     for label, seconds in results:
         print(f'  ok  {seconds:6.1f}s  {label}')

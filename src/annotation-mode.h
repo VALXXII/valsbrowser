@@ -41,6 +41,7 @@
 #ifdef BROWSER_ANNOTATIONS
 #include "annotations.h"
 #include "agent-connect.h"
+#include "real-agents.h"             // this computer's agents: the release channel, or the opt-in (ConnectEnv's Codex CLI)
 #include "annotation-ui.h"
 #include "annotation-private.h"      // #125: a private window's annotations are erased when it closes
 #include "annotation-sites.h"        // #125: « Annoter » on local projects and files only (the one rule)
@@ -235,6 +236,11 @@ AC::Environment ConnectEnv() {
         env.path = EnvVar(L"BROWSER_ANNOTATIONS_CONNECT_PATH");
         env.mcpbAssociated = [] { return false; }; env.openFile = [](const std::wstring&) { return false; };
         env.testMode = true;   // + the guard: even a wrong redirection can never reach the real folders
+    } else if (!RealAgents::Allowed()) {
+        // A build that is not the public release, without the opt-in (src/real-agents.h): this computer's codex.exe is
+        // neither looked for nor run (`codex mcp add`); « Connecter avec Codex » edits config.toml itself, its own
+        // fallback without the CLI. The release channel is unchanged (Allowed() is a compile-time true there).
+        env.path.clear();
     }
     return env;
 }
@@ -1270,6 +1276,13 @@ void AnnotationMenuChoice(const std::shared_ptr<Tab>& tab, int choice) {
     Ann::Activate(st);
 }
 #include "chat-host.h"
+// ---- src/annotation-entry.h: Réglages › Annotations · B — the chat's own remembered values (one source of truth)
+bool AnnotationLayoutComment() { return Chat::CommentLayout(); }
+void AnnotationSetLayout(bool comment) { if (!halted) Chat::SetLayoutFromSettings(comment); }
+void AnnotationSettingsWatch(std::function<void()> changed) { if (changed) Chat::settingsWatchers.push_back(std::move(changed)); }
+AnnotationSettings::NewSite AnnotationNewSite() { return Chat::NewSiteNow(); }
+void AnnotationSetNewSite(const AnnotationSettings::NewSite& choices) { if (!halted) Chat::SetNewSite(choices); }
+AnnotationSettings::Lists AnnotationNewSiteLists(AnnotationSettings::ChatApp app) { return Chat::NewSiteLists(AnnotationSettings::AgentId(app)); }
 #ifndef BROWSER_TON_AGENT_SCREEN
 // Stand-in until worker B's « Ton agent » screen lands (src/ton-agent-entry.h: B defines OpenTonAgent and
 // BROWSER_TON_AGENT_SCREEN): the chat panel, whose own block shows the agents and their actions.
@@ -1317,6 +1330,12 @@ void ChatAgentsStartup() {}    // « Ton agent » (worker A): no chat, no agents
 void ChatAgentsShutdown() {}
 void AnnotationCount(std::function<void(std::size_t)> done) { if (done) done(0); }
 void AnnotationClearAll(std::function<void(bool, std::size_t)> done) { if (done) done(true, 0); }
+bool AnnotationLayoutComment() { return false; }
+void AnnotationSetLayout(bool) {}
+void AnnotationSettingsWatch(std::function<void()>) {}
+AnnotationSettings::NewSite AnnotationNewSite() { return {}; }
+void AnnotationSetNewSite(const AnnotationSettings::NewSite&) {}
+AnnotationSettings::Lists AnnotationNewSiteLists(AnnotationSettings::ChatApp) { return {}; }
 void AnnotationMenuItems(const std::shared_ptr<Tab>&, ICoreWebView2ContextMenuRequestedEventArgs*, std::vector<CM::Item>&) {}
 void AnnotationMenuChoice(const std::shared_ptr<Tab>&, int) {}
 #endif

@@ -80,6 +80,21 @@ static void TestKnownModels() {
     }
     CHECK(fixture.find("\"currentValue\": \"" + ChatKnownModels::For("codex")->currentValue + "\"") != std::string::npos);
     CHECK(ChatKnownModels::For("other") == nullptr);
+    // Réglages › Annotations « Modèle »: the built-in effort levels are the real adapters' too (in each agent's own block)
+    for (const char* id : {"claude", "codex"}) {
+        const auto* e = ChatKnownModels::EffortFor(id);
+        CHECK(e && e->category == "thought_level" && e->choices.size() == 6);
+        if (!e) continue;
+        const std::size_t block = fixture.find("\"" + std::string(id) + "\": {"), opt = block == std::string::npos ? block : fixture.find("\"id\": \"" + e->id + "\"", block);
+        CHECK(opt != std::string::npos);
+        for (const auto& c : e->choices) {
+            const std::size_t at = opt == std::string::npos ? opt : fixture.find("\"value\": \"" + c.value + "\"", opt), nm = at == std::string::npos ? at : fixture.find("\"name\": \"", at);
+            const bool found = nm != std::string::npos && fixture.compare(nm + 9, c.name.size() + 1, c.name + "\"") == 0;
+            CHECK(found);
+            if (!found) std::printf("  effort not in the fixture: %s %s / %s\n", id, c.value.c_str(), c.name.c_str());
+        }
+    }
+    CHECK(ChatKnownModels::EffortFor("other") == nullptr);
     // what is shown: the agent's own list (a session, the read, the cache) > the built-in one (installed, or not detected yet)
     std::vector<Acp::ConfigOption> none, own(1);
     own[0].id = "model"; own[0].category = "model"; own[0].type = "select"; own[0].choices = {{"opus", "Opus 5.5", "", ""}};

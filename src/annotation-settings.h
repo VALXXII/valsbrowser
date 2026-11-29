@@ -7,6 +7,7 @@
 // status and does the work behind every callback.
 #include <cstddef>
 #include <string>
+#include <vector>
 
 namespace AnnotationSettings {
 
@@ -164,5 +165,85 @@ inline constexpr Glyph ClaudeLogo{"M4.452 15.736l4.455-2.5 0.075-0.218-0.075-0.1
 inline constexpr Glyph OpenAiLogo{"M19.806 10.063a5.32 5.32 0 0 0-0.458-4.365 5.374 5.374 0 0 0-5.787-2.578A5.391 5.391 0 0 0 4.428 5.051a5.32 5.32 0 0 0-3.554 2.577 5.374 5.374 0 0 0 0.66 6.309 5.316 5.316 0 0 0 0.454 4.365 5.379 5.379 0 0 0 5.791 2.578A5.32 5.32 0 0 0 11.787 22.667a5.383 5.383 0 0 0 5.13-3.739 5.324 5.324 0 0 0 3.554-2.578 5.383 5.383 0 0 0-0.664-6.287z m-8.019 11.207a3.979 3.979 0 0 1-2.557-0.925l0.126-0.072 4.248-2.451a0.707 0.706 90 0 0 0.349-0.606v-5.988l1.795 1.039a0.063 0.063 0 0 1 0.034 0.046v4.963a4.004 4.004 0 0 1-3.996 3.995z m-8.588-3.666a3.974 3.974 0 0 1-0.475-2.68l0.126 0.076 4.252 2.452a0.686 0.685 0 0 0 0.694 0l5.193-2.995v2.073a0.715 0.071 0 0 1-0.295 0.055L8.658 19.067a3.999 3.999 0 0 1-5.459-1.463zM2.081 8.352a3.987 3.987 0 0 1 2.102-1.754V11.644a0.681 0.681 0 0 0 0.345 0.602l5.168 2.982-1.796 1.039a0.673 0.068 0 0 1-0.063 0l-4.293-2.478A4.004 4.004 0 0 1 2.081 8.331z m14.752 3.428L11.648 8.768 13.439 7.733a0.673 0.068 0 0 1 0.063 0l4.294 2.481a3.995 3.995 0 0 1-0.602 7.204v-5.046a0.702 0.702 0 0 0-0.361-0.593z m1.788-2.688l-0.127-0.075-4.243-2.473a0.69 0.69 90 0 0-0.698 0L8.364 9.538V7.464a0.588 0.059 0 0 1 0.025-0.055l4.293-2.477a3.999 3.999 0 0 1 5.938 4.142zM7.383 12.767l-1.795-1.035a0.715 0.071 0 0 1-0.034-0.05V6.732a3.999 3.999 0 0 1 6.556-3.07l-0.126 0.072L7.737 6.186a0.707 0.706 90 0 0-0.349 0.605z m0.976-2.102l2.313-1.333 2.317 1.333v2.666l-2.308 1.333-2.317-1.333Z", 0, 1.6f, 21.333f, 21.333f};
 inline constexpr Glyph Mark{"M46.008 256.187L46.082 241.973C46.085 241.297 46.668 240.757 47.376 240.774L63.371 240.829C66.248 240.899 67.033 244.643 64.407 245.765L55.985 248.654C55.284 248.954 54.691 249.439 54.276 250.053 54.225 250.127 54.185 250.207 54.149 250.288L51.029 257.525C49.617 259.778 45.994 258.813 46.008 256.187Z", 46.0f, 240.756f, 20, 18.862f};
 inline const Glyph& Logo(ChatApp a) { return a == ChatApp::ClaudeCode ? ClaudeLogo : OpenAiLogo; }   // Claude Code: the Claude mark; Codex: OpenAI's
+
+// ---------------------------------------------------------------- Réglages › Annotations · B (Paper 27IH-0, Val's choice)
+// « S'ouvre en »: the chat's layout as the band's switch shows it — one value, the chat's own (src/chat-store.h
+// projects.json « layout »; never chosen = Panneau). The two cards' captions use the band's own icons (src/annotation-kit.h
+// Glyphs::commentBubble / sidePanel, Paper 1AYP-0; the panel one turned 180°): tests/annotation_settings_test.cpp checks
+// they stay identical.
+inline constexpr Glyph CommentGlyph{"M74.187 31.76A35 35 0 0 0 7 45.502v28a7 7 0 0 0 7 7H37.918A35.066 35.066 0 0 0 70 101.502h28a7 7 0 0 0 7-7V66.502A35 35 0 0 0 74.187 31.76ZM98 94.502H70a28.061 28.061 90 0 1-24.36-14.188A34.969 34.969 90 0 0 76.431 39.25 28 28 0 0 1 98 66.502Z", 0, 0, 112, 112};
+inline constexpr Glyph PanelGlyph{"M94.5 17.5H17.5A7 7 0 0 0 10.5 24.5V87.5a7 7 0 0 0 7 7H94.5a7 7 0 0 0 7-7V24.5A7 7 0 0 0 94.5 17.5Zm0 70H38.5V24.5H94.5V87.5Z", 0, 0, 112, 112};
+
+// « Pour un nouveau site »: the chat's STARTING choices for a site it remembers nothing for (src/chat-store.h « newSite »,
+// next to « layout »). "" = never chosen: Claude Code, the agent's own default model, Moyen, Demander. `mode` is one of the
+// chat's four lines (« edits », « auto », « ask », « plan »: ChatOptions::SlotKind), never an agent's own id, so it holds for
+// either agent. A site that has its own choice keeps it; the starting values become a new site's own at its first session.
+struct NewSite {
+    std::string agent, model, effort, mode;
+    bool operator==(const NewSite& o) const { return agent == o.agent && model == o.model && effort == o.effort && mode == o.mode; }
+    bool operator!=(const NewSite& o) const { return !(*this == o); }
+};
+inline const char* AgentId(ChatApp a) { return a == ChatApp::Codex ? "codex" : "claude"; }
+inline ChatApp AppOf(const std::string& id) { return id == "codex" ? ChatApp::Codex : ChatApp::ClaudeCode; }
+inline ChatApp AgentShown(const NewSite& s) { return AppOf(s.agent); }   // "" = Claude Code
+// One agent's model and effort lists, as the chat's model picker shows them (src/chat-host.h OptionList: never the agent's
+// « Default » alias; `defaultModel` is the model that alias stands for, the picker's « Par défaut »).
+struct Choice { std::string id; std::wstring name, description; };
+struct Lists { std::vector<Choice> models; std::string defaultModel; std::vector<Choice> efforts; };
+inline const Choice* FindChoice(const std::vector<Choice>& list, const std::string& id) { for (const auto& c : list) if (c.id == id) return &c; return nullptr; }
+// The model a new site gets as the row names it: the one chosen, else the agent's default, else its first — a model's name,
+// never « Modèle par défaut » (#128 v2). nullptr: the agent has said no model at all.
+inline const Choice* ModelShown(const Lists& l, const std::string& chosen) {
+    if (const auto* c = FindChoice(l.models, chosen)) return c;
+    if (const auto* d = FindChoice(l.models, l.defaultModel)) return d;
+    return l.models.empty() ? nullptr : &l.models.front();
+}
+// Efforts named as the chat names them (assets/chat-panel/panel.js EFFORT_FR), else the agent's own word.
+inline std::wstring EffortName(const std::string& id, const std::wstring& fallback = L"") {
+    std::string k; for (char c : id) k += static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+    if (k == "minimal") return TR(annotations_effort_minimal);
+    if (k == "low") return TR(annotations_effort_low);
+    if (k == "medium") return TR(annotations_effort_medium);
+    if (k == "high") return TR(annotations_effort_high);
+    if (k == "xhigh" || k == "x-high" || k == "extra high") return TR(annotations_effort_xhigh);
+    if (k == "max" || k == "maximum") return TR(annotations_effort_max);
+    if (k == "ultra") return TR(annotations_effort_ultra);
+    if (k == "none") return TR(annotations_effort_none);
+    return fallback.empty() ? std::wstring(id.begin(), id.end()) : fallback;
+}
+// The effort a new site gets: the one chosen, else Moyen (decision V1.2), else the agent's first level.
+inline const Choice* EffortShown(const Lists& l, const std::string& chosen) {
+    if (const auto* c = FindChoice(l.efforts, chosen)) return c;
+    if (const auto* m = FindChoice(l.efforts, "medium")) return m;
+    return l.efforts.empty() ? nullptr : &l.efforts.front();
+}
+// « Modèle »: « Sonnet 5.5 · Moyen » (model · effort; the effort alone is left out while the agent has said none).
+inline std::wstring ModelValue(const Lists& l, const NewSite& s) {
+    const auto* m = ModelShown(l, s.model); const auto* e = EffortShown(l, s.effort);
+    const std::wstring model = m ? (m->name.empty() ? std::wstring(m->id.begin(), m->id.end()) : m->name) : std::wstring();
+    if (!e) return model;
+    const std::wstring effort = EffortName(e->id, e->name);
+    return model.empty() ? effort : TRF(annotations_model_effort, model, effort);
+}
+// « Autorisations »: the chat's four mode lines, in its menu's order (Paper 14RK-0), with its words.
+inline constexpr const char* ModeKinds[] = {"edits", "auto", "ask", "plan"};
+inline constexpr int ModeKindCount = 4;
+inline bool ValidMode(const std::string& kind) { for (const char* k : ModeKinds) if (kind == k) return true; return false; }
+inline std::string ModeShown(const std::string& kind) { return ValidMode(kind) ? kind : std::string("ask"); }
+inline std::wstring ModeName(const std::string& kind) {
+    const std::string k = ModeShown(kind);
+    return k == "edits" ? TR(chat_mode_edits) : k == "auto" ? TR(chat_mode_auto) : k == "plan" ? TR(chat_mode_plan) : TR(chat_mode_ask);
+}
+inline std::wstring ModeDescription(const std::string& kind, ChatApp agent) {
+    const std::string k = ModeShown(kind);
+    if (k == "edits") return TR(chat_mode_edits_desc);
+    if (k == "auto") return TRF(chat_mode_auto_desc, agent == ChatApp::Codex ? L"Codex" : L"Claude");   // i18n-exempt: product names (chat-host.h AgentShort)
+    return k == "plan" ? TR(chat_mode_plan_desc) : TR(chat_mode_ask_desc);
+}
+// « Garder les annotations terminées »: 7 / 30 / 90 jours (src/settings.h RetentionChoices, « annotation-retention-days »).
+inline std::wstring RetentionLabel(int days) { return TRP(annotations_retention_days, days); }
+// « Ce qui est envoyé » (read-only page): what an annotation hands the agent, in order, then the note.
+inline constexpr I18n::Id SentLines[] = {I18n::Id::annotations_sent_page, I18n::Id::annotations_sent_element, I18n::Id::annotations_sent_source,
+                                         I18n::Id::annotations_sent_selector, I18n::Id::annotations_sent_styles, I18n::Id::annotations_sent_capture};
 
 }  // namespace AnnotationSettings

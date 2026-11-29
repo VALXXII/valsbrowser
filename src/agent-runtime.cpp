@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include "real-agents.h"
 #include "strict-json.h"
 
 #ifdef BROWSER_HAS_BUILD_INFO
@@ -877,7 +878,18 @@ Environment Environment::FromProcess(const std::wstring& dataRoot) {
     SetLastError(ERROR_SUCCESS);
     // Under test the process environment is the one the test built (redirected folders): it is used as it is.
     const bool test = GetEnvironmentVariableW(L"BROWSER_ANNOTATIONS_TEST", probe, 8) != 0 || GetLastError() != ERROR_ENVVAR_NOT_FOUND;
+#ifdef BROWSER_CHANNEL_RELEASE
+    // The public release: this computer's agents, exactly as always (src/real-agents.h). The rule of the other builds is
+    // not compiled in at all, so its « real agents off » line can never be in a release binary, whatever the optimizer
+    // does (checked: tests/acp/run_tests.py « channel objects », tests/update-integration/run_all.py check_app).
     env.freshUserEnvironment = !test;
+#else
+    // Outside the test switch, a build that is not the public release never uses this computer's agents unless the
+    // process was started with the opt-in (src/real-agents.h): the user's environment is not even rebuilt, every agent
+    // is refused as the test guard refuses them.
+    const bool off = !test && !RealAgents::Allowed();
+    env.freshUserEnvironment = !test && !off;
+#endif
     Acp::LaunchSpec spec;
     spec.freshUserEnvironment = env.freshUserEnvironment;
     const std::wstring block = Acp::BuildEnvironmentBlock(spec);
@@ -887,6 +899,12 @@ Environment Environment::FromProcess(const std::wstring& dataRoot) {
     env.userProfile = Var(entries, L"USERPROFILE");
     env.appData = Var(entries, L"APPDATA");
     env.localAppData = Var(entries, L"LOCALAPPDATA");
+#ifndef BROWSER_CHANNEL_RELEASE
+    if (off) {
+        env.agentsRefused = env.realAgentsOff = true;
+        env.refusedWhy = RealAgents::OffWhy();
+    }
+#endif
     if (test) {
         // Test guard (see Environment::agentsRefused): the fake agent, or nothing — never this computer's agents unless
         // BROWSER_CHAT_REAL_AGENT=1 asks for them by name.
@@ -919,6 +937,8 @@ Environment Environment::FromProcess(const std::wstring& dataRoot) {
     }
     return env;
 }
+
+bool ReleaseChannelBuild() { return RealAgents::ReleaseChannel; }
 
 // ================================================================ detection
 namespace detail {
