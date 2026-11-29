@@ -1,11 +1,16 @@
 // The update card's placement in the browser itself (Val's card, 2026-11-26): src/main.cpp's window procedure, Layout and
 // its real drawers, with the card the browser creates (updateToast) showing « Mise à jour disponible », in the three tab
-// layouts (top bar, side panel complete, side panel compact). Checked in screen pixels at the desktop's DPI:
-//   * at rest: bottom-left, 14 DIP from the client's left and bottom edges, Paper's 269 × 209.59, under the chrome;
-//   * a drawer open: on the top bar the card keeps clear of it (SetReservedRight); on the side layouts the drawers dock
-//     on the panel's side (#143) and the card keeps its corner, as before this card;
+// layouts (top bar, side panel complete, side panel compact) and their Mode Focus. Checked in screen pixels at the
+// desktop's DPI:
+//   * at rest: bottom-left in the page area, 14 DIP from the client's bottom edge and from the left edge of what covers the
+//     window's left — nothing on the top bar (the client's edge), the side column in the side layouts (owner 2026-11-27:
+//     on 0.3.1200 the card sat on the column's footer buttons Réglages, Historique, Téléchargements…) — never on any of
+//     the chrome's buttons; Paper's 269 × 209.59, under the chrome;
+//   * a drawer open: on the top bar the card keeps clear of it; on the side layouts the drawers dock against the column
+//     (#143) and the card sits after the drawer, where the page starts (or hides when there is no room), never over it;
+//   * Mode Focus: the side column away, the window's corner; brought back (at once, or by its slide), beside it;
 //   * the bookmarks band (121 DIP of chrome) and a short window: the card hides when it no longer fits, its state kept.
-// Nothing here changed with the new card (same Toast API and host calls); the test pins it for the taller card.
+// The expected left edge comes from the page's own box (ContentBox, what the pages follow), not from the card's code.
 // Screen-free: a desktop of its own (CreateDesktop), never displayed. No WebView2 (a stand-in controller), no network,
 // no update engine (the card is driven directly), no profile: every file goes to <out>.
 #include "../../src/main.cpp"
@@ -54,10 +59,29 @@ static RECT Win(HWND h) { RECT r{}; GetWindowRect(h, &r); return r; }
 // that part (ToastModel::VisibleClient), so a window larger than its screen (GitHub's 1024 × 768 runners) keeps it visible.
 static RECT Work() { MONITORINFO mi{sizeof(mi)}; return GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mi) ? mi.rcWork : ClientScreen(); }
 static RECT Seen() { const RECT c = ClientScreen(), w = Work(); RECT v{}; return IntersectRect(&v, &c, &w) ? v : c; }
-// The card at rest in its corner (its motion runs on the real clock: waited for, up to a generous bound, not assumed).
+// The edge of what covers the window's left (client DIP), from the page's own box (ContentBox) and the column over the
+// page: nothing on the top bar; the side column, or the drawer docked against it (#143: the page starts 4 DIP after it);
+// in Mode Focus the column only while it is there.
+static float CoveredLeft() {
+    if (!chrome.sidebar || InFullscreen()) return 0;
+    if (chrome.sideHidden) return std::max(chrome.sideShown ? chrome.side.column + SBar::FocusSide::border : 0.f, DrawerReserveDip() > 0 ? ContentBox().left : 0.f);
+    return std::max(ContentBox().left, chrome.sidebarOverlay ? chrome.sideOver.column + SBar::Overlay::border : 0.f);
+}
+// Where the card's left edge belongs: 14 DIP after that edge, on the part of the window that can be seen.
+static long ExpectedLeft() { const RECT c = ClientScreen(), w = Work(); return std::max<long>(c.left + S(CoveredLeft()), w.left) + S(14); }
+// The card on none of the chrome's buttons (the column's footer: Réglages, Historique, Téléchargements…; its tabs, the
+// address…): every region the window hit-tests, in screen pixels. `hit` names the first one it covers.
+static bool ClearOfChrome(const RECT& card, std::string& hit) {
+    for (const auto& r : chrome.regions) {
+        RECT p = ChromePx(r.rect); MapWindowPoints(window, nullptr, reinterpret_cast<POINT*>(&p), 2); RECT both{};
+        if (IntersectRect(&both, &card, &p)) { char b[32]; std::snprintf(b, sizeof b, "region %d ", r.id); hit = b + Text(p); return false; }
+    }
+    return true;
+}
+// The card at rest in its place (its motion runs on the real clock: waited for, up to a generous bound, not assumed).
 static bool AtRest() {
     const RECT v = Seen(), card = Win(updateToast.Window());
-    return updateToast.Shown() && IsWindowVisible(updateToast.Window()) && card.left == v.left + S(14) && card.bottom == v.bottom - S(14) &&
+    return updateToast.Shown() && IsWindowVisible(updateToast.Window()) && card.left == ExpectedLeft() && card.bottom == v.bottom - S(14) &&
            std::abs((card.bottom - card.top) - (int)std::lround(209.59375f * GetDpiForWindow(window) / 96.f)) <= 1;
 }
 template <class F> static bool PumpUntil(F done, int ms, int maxMs = 5000) { const ULONGLONG end = GetTickCount64() + maxMs; Pump(ms); while (!done() && GetTickCount64() < end) Pump(50); return done(); }
@@ -67,8 +91,11 @@ static void Relayout() { Layout(); SyncUpdateToastReserve(); LayoutUpdateToast()
 static void CheckAtRest(const std::string& name) {
     const RECT c = ClientScreen(), v = Seen(), work = Work(), card = Win(updateToast.Window());
     Expect(updateToast.Shown() && IsWindowVisible(updateToast.Window()), name + ": the card is shown");
-    Expect(card.left == v.left + S(14) && card.bottom == v.bottom - S(14), name + ": bottom-left, 14 DIP from the visible edges " + Text(card) + " in " + Text(v) +
-           (EqualRect(&v, &c) ? std::string() : " (client " + Text(c) + ", work area " + Text(work) + ")"));
+    Expect(card.left == ExpectedLeft() && card.bottom == v.bottom - S(14), name + ": bottom-left of the page area, 14 DIP from " +
+           (CoveredLeft() > 0 ? "the side column's edge (" + std::to_string(CoveredLeft()) + " DIP)" : std::string("the visible client's edge")) + " and from the bottom " +
+           Text(card) + " in " + Text(v) + (EqualRect(&v, &c) ? std::string() : " (client " + Text(c) + ", work area " + Text(work) + ")"));
+    std::string hit;
+    Expect(ClearOfChrome(card, hit), name + ": on none of the chrome's buttons" + (hit.empty() ? std::string() : " (covers " + hit + ")"));
     Expect(card.left >= work.left && card.top >= work.top && card.right <= work.right && card.bottom <= work.bottom, name + ": on the screen's work area " + Text(work));
     Expect(card.right - card.left == S(269) && std::abs((card.bottom - card.top) - (int)std::lround(209.59375f * GetDpiForWindow(window) / 96.f)) <= 1, name + ": Paper's 269 × 209.59");
     Expect(card.top >= c.top + S(ChromeBottomDip()), name + ": under the chrome (" + std::to_string(ChromeBottomDip()) + " DIP)");
@@ -120,25 +147,81 @@ int wmain(int argc, wchar_t** argv) {
         settings.tabsPosition = layout; ApplyLayout(); Relayout();
         Expect((layout == BrowserSettings::TabsPosition::Top) == !chrome.sidebar, name + ": layout in effect");
         CheckAtRest(name);
-        // A drawer open (Historique, then Téléchargements).
-        ShowHistory(false); SyncUpdateToastReserve(); LayoutUpdateToast();
+        // A drawer open (Historique, then Téléchargements): on the right (top bar) the card keeps clear of it; against the
+        // side column (#143) the card sits after it, where the page starts, or hides when there is no room — never over it.
         RECT card{}, drawer{}, both{};
-        auto clearOf = [&](HWND d) { card = Win(updateToast.Window()); drawer = Win(d); return updateToast.Shown() && !IntersectRect(&both, &card, &drawer); };
-        if (!chrome.sidebar) {
-            const bool ok = PumpUntil([&] { return clearOf(historyDrawer.Window()); }, 800);
-            Expect(ok, name + ", Historique open on the right: the card keeps clear of it " + Text(card) + " / " + Text(drawer));
-        } else {
-            const bool ok = PumpUntil([&] { card = Win(updateToast.Window()); return updateToast.Shown() && card.left == Seen().left + S(14); }, 800);
-            Expect(ok, name + ", Historique open on the panel's side: the card keeps its corner " + Text(card));
-        }
+        auto beside = [&](HWND d) {
+            card = Win(updateToast.Window()); drawer = Win(d);
+            if (!updateToast.Shown()) return !updateToast.Fits() && !IsWindowVisible(updateToast.Window());
+            return !IntersectRect(&both, &card, &drawer) && card.left == ExpectedLeft() && card.bottom == Seen().bottom - S(14);
+        };
+        auto drawerCase = [&](const std::string& what, HWND d) {
+            const bool ok = PumpUntil([&] { return beside(d); }, 300);
+            Expect(ok, name + ", " + what + (chrome.sidebar ? " open against the column: the card after it " : " open on the right: the card keeps clear of it ") +
+                       (updateToast.Shown() ? Text(card) + " / " + Text(drawer) : std::string("(hidden: no room)")));
+            std::string hit;
+            Expect(!updateToast.Shown() || ClearOfChrome(card, hit), name + ", " + what + ": on none of the chrome's buttons" + (hit.empty() ? std::string() : " (covers " + hit + ")"));
+        };
+        ShowHistory(false); SyncUpdateToastReserve(); LayoutUpdateToast();
+        drawerCase("Historique", historyDrawer.Window());
         CloseDockedDrawers(); Pump(600); SyncUpdateToastReserve(); LayoutUpdateToast(); Settle(300);
         ShowDownloads(); SyncUpdateToastReserve(); LayoutUpdateToast(); Pump(800);
-        if (downloadDrawer.Window() && downloadDrawer.Visible() && !chrome.sidebar) {
-            const bool ok = PumpUntil([&] { return clearOf(downloadDrawer.Window()); }, 0);
-            Expect(ok, name + ", Téléchargements open: the card keeps clear of it " + Text(card) + " / " + Text(drawer));
-        }
+        if (downloadDrawer.Window() && downloadDrawer.Visible() && DrawerReserveDip() > 0) drawerCase("Téléchargements", downloadDrawer.Window());
         CloseDockedDrawers(); Pump(600); SyncUpdateToastReserve(); LayoutUpdateToast(); Settle(300);
         CheckAtRest(name + ", drawers closed again");
+        // Mode Focus. Top bar: the floating panel above, the window's corner. Side layouts: the column away, the window's
+        // corner; Ctrl+Maj+, brings it back (its slide; here reduced motion: its fade) and the card sits beside it, never
+        // under it while it leaves; a drawer brings it at rest too (Designer Q2), the card after the drawer.
+        settings.focusMode = true; Relayout();
+        Expect(chrome.sidebar ? chrome.sideHidden && !sideReveal.open : chrome.floating, name + ", Mode Focus on");
+        CheckAtRest(name + ", Mode Focus" + (chrome.sidebar ? ", the column away" : ""));
+        if (chrome.sidebar) {
+            ToggleSidebar();
+            const bool in = PumpUntil([] { return sideReveal.open && sideLive && chrome.sideShown && AtRest(); }, 200);
+            Expect(in, name + ", Mode Focus, Ctrl+Maj+, : the column back, the card beside it " + Text(Win(updateToast.Window())));
+            CheckAtRest(name + ", Mode Focus, the column back");
+            const RECT at = Win(updateToast.Window());
+            // Its slide (a picture of it between away and at rest; set here by hand, this desktop may have no picture window):
+            // the card follows the column's edge, half-way there half-way.
+            {
+                const bool wasLive = sideLive, wasShown = sidePic.shown;
+                sideLive = false; sidePic.shown = true; sideSlide.Snap(.5f); SyncUpdateToastSides();
+                const RECT mid = Win(updateToast.Window());
+                const long want = std::max<long>(ClientScreen().left + S((chrome.side.column + SBar::FocusSide::border) * .5f), Work().left) + S(14);
+                sideLive = wasLive; sidePic.shown = wasShown; sideSlide.Snap(1); SyncUpdateToastSides();
+                const RECT back = Win(updateToast.Window());
+                Expect(mid.left == want && EqualRect(&back, &at), name + ", Mode Focus, the column half-way in its slide: the card half-way too " + Text(mid));
+            }
+            ToggleSidebar();   // out: the card stays beside the column until it has gone
+            const RECT leaving = Win(updateToast.Window());
+            if (sidePic.shown) Expect(EqualRect(&at, &leaving), name + ", Mode Focus, the column leaving (its picture): the card still beside it " + Text(leaving));
+            else Expect(!sideLive, name + ", Mode Focus, the column leaving: no picture of it on this desktop, it goes in place (nothing to wait for)");
+            const bool out = PumpUntil([] { return !sideReveal.open && !sideLive && !sidePic.shown && AtRest(); }, 200);
+            Expect(out, name + ", Mode Focus, the column gone: the card back in the window's corner " + Text(Win(updateToast.Window())));
+            ShowHistory(true); SyncUpdateToastReserve(); LayoutUpdateToast();
+            Expect(PumpUntil([] { return sideReveal.open && sideLive; }, 300), name + ", Mode Focus, Historique: the column back with it");
+            drawerCase("Mode Focus, Historique", historyDrawer.Window());
+            CloseDockedDrawers(); Pump(600); keyboardFocus = 0; editing = false; SideFocusReset(); SyncUpdateToastReserve(); Relayout();
+            CheckAtRest(name + ", Mode Focus, the drawer closed, the column away");
+        }
+        settings.focusMode = false; Relayout();
+        CheckAtRest(name + ", Mode Focus off");
+    }
+    // A narrow window (under 800 DIP): compact by itself; the fold button opens the complete column over the page, the
+    // card moves after it and comes back when it closes.
+    {
+        settings.tabsPosition = BrowserSettings::TabsPosition::Side; ApplyLayout(); Relayout();
+        const RECT before = Win(window);
+        SetWindowPos(window, nullptr, 0, 0, S(700), before.bottom - before.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE); Relayout();
+        Expect(chrome.sidebar && chrome.width < SBar::autoCompactBelow && chrome.sidebarMode == SBar::Mode::Compact, "narrow window: compact by itself");
+        CheckAtRest("narrow window, compact");
+        ToggleSidebar(); Relayout();
+        Expect(sidebarHover.open && chrome.sidebarOverlay, "narrow window: the complete column open over the page");
+        CheckAtRest("narrow window, the complete column over the page");
+        ToggleSidebar(); Relayout();
+        Expect(!chrome.sidebarOverlay, "narrow window: the column over the page closed");
+        CheckAtRest("narrow window, the column over the page closed");
+        SetWindowPos(window, nullptr, 0, 0, before.right - before.left, before.bottom - before.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE); Relayout();
     }
     // The bookmarks band adds 40 DIP of chrome; a short window hides the card (state kept) and shows it again.
     settings.tabsPosition = BrowserSettings::TabsPosition::Top; ApplyLayout(); Relayout();

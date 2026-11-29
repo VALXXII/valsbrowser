@@ -5,6 +5,7 @@
 // keyboard, and no cost at all while the card is hidden). No WebView2, no network.
 // Usage: toast-tests.exe <repoRoot> <snapshotDir> [--no-window]
 #include "../../src/update-toast.cpp"
+#include "../../src/sidebar.h"   // the side column's geometry: the card keeps out of it (SidePlacementTests)
 #include <wincodec.h>
 #include <cstdio>
 #include <vector>
@@ -361,6 +362,157 @@ static void PlacementTests() {
         CHECK(VisibleClient(away, work).left == away.left && VisibleClient(away, work).bottom == away.bottom);
         // The entry / exit offset moves the card down by its DIP from the same corner.
         CHECK(CardRect(v, s, 14, 269, h, 8).bottom == work.bottom - px(14) + px(8));
+    }
+}
+
+// The card in the page area, never on the side column (owner 2026-11-27, 0.3.1200: bottom-left on the column's footer
+// buttons Réglages, Historique, Téléchargements…). ToastModel::PageSides / PageArea with the column's own geometry
+// (src/sidebar.h, the layout src/main.cpp draws): 14 DIP from the column's edge in the side layouts, docked complete or
+// compact, folding, open over the page in a narrow window, brought back by Mode Focus (hidden, sliding, at rest); after a
+// drawer docked against the column (#143); clear of a drawer or the chat card on the right; hidden when it no longer
+// fits. On GitHub's 1024 × 768 screen (work area 1024 × 728), at 96 and 144 dpi, maximised and restored.
+static void SidePlacementTests() {
+    namespace SB = NativeChrome::Sidebar;
+    const float h = Paper::available;
+    constexpr float drawer = 268, settingsDrawer = 332;   // Downloads::DrawerLayout::width (Téléchargements, Historique, Favoris), SettingsUI::Layout::width
+    for (float dpi : {96.f, 144.f}) {
+        const float s = dpi / 96;
+        auto px = [&](float dip) { return (long)std::lround(dip * s); };
+        const PxRect work{0, 0, px(1024), px(728)};
+        struct Placed { PxRect card; float width = 0; };
+        // The card as the toast places it (src/update-toast.cpp OwnerClient / Refit / Present).
+        auto place = [&](PxRect client, const PageLayout& p) {
+            const PxRect a = PageArea(client, work, s, PageSides(p));
+            Placed r; r.width = FitWidth((a.right - a.left) / s, 14, 0);
+            r.card = CardRect(a, s, 14, r.width > 0 ? r.width : Paper::width, h);
+            return r;
+        };
+        // A column box (client DIP) in screen pixels, and whether the card overlaps it.
+        auto onScreen = [&](PxRect client, const SB::Box& b) { return PxRect{client.left + px(b.left), client.top + px(b.top), client.left + px(b.right), client.top + px(b.bottom)}; };
+        auto overlaps = [](const PxRect& a, const PxRect& b) { return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; };
+        auto clearOf = [&](PxRect client, const PxRect& card, const SB::Layout& L, float edge) {
+            if (L.tools.empty() || card.left < client.left + px(edge)) return false;   // the footer's buttons exist, the card after the column
+            for (const auto& t : L.tools) if (overlaps(card, onScreen(client, t))) return false;
+            return !overlaps(card, onScreen(client, L.footerLine)) && !overlaps(card, onScreen(client, L.newTab));
+        };
+        for (bool maximised : {true, false}) {
+            // Maximised: the client is the work area; restored: asked at 1180 × 815 from (120, 120), shrunk by the screen,
+            // its bottom past the work area (the release run 45936128773).
+            const PxRect client = maximised ? work : PxRect{px(120), px(120), px(120) + px(1044), px(120) + px(788)};
+            const float W = (client.right - client.left) / s, H = (client.bottom - client.top) / s;
+            const long bottom = std::min(client.bottom, work.bottom) - px(14);
+            SB::Input in; in.width = W; in.height = H; in.tabs = 6; in.tools = 4;
+            // Top bar: the window's own corner, as Paper (unchanged).
+            {
+                const Placed t = place(client, {});
+                CHECK(t.width == 269 && t.card.left == client.left + px(14) && t.card.bottom == bottom);
+            }
+            // Side panel, complete (248) and compact: 14 DIP after the column's edge, never on its footer buttons.
+            for (SB::Mode mode : {SB::Mode::Complete, SB::Mode::Compact}) {
+                in.mode = mode;
+                const SB::Layout L = SB::Compute(in);
+                CHECK(L.column > 0 && L.tools.size() == 4);
+                PageLayout p; p.sidePanel = true; p.column = L.column;
+                const Placed c = place(client, p);
+                CHECK(c.width == 269 && c.card.left == client.left + px(L.column) + px(14) && c.card.bottom == bottom);
+                CHECK(c.card.left == client.left + px(L.page.left) + px(14));   // the page's own left edge (src/sidebar.h)
+                CHECK(clearOf(client, c.card, L, L.column));
+                // Before this fix (the client's corner) the card sat on the complete column's buttons (the screenshot: a
+                // maximised window; the restored one has them past the bottom of the screen).
+                if (mode == SB::Mode::Complete && maximised) CHECK(!clearOf(client, place(client, {}).card, L, 0));
+                // #143: a drawer docked against the column; the card after it, where the page starts (4 DIP after it).
+                for (float d : {drawer, settingsDrawer}) {
+                    SB::Input withDrawer = in; withDrawer.reserve = d;
+                    const SB::Layout D = SB::Compute(withDrawer);
+                    PageLayout q = p; q.drawer = d; q.drawerDock = D.drawerDock;
+                    const Placed k = place(client, q);
+                    CHECK(D.drawerDock == L.column);
+                    const float pageLeft = D.drawerDock + d + PageGap;
+                    CHECK(D.page.left == pageLeft);
+                    if (W - pageLeft - 28 >= MinWidth) CHECK(k.width > 0 && k.card.left == client.left + px(pageLeft) + px(14) && clearOf(client, k.card, D, pageLeft));
+                    else CHECK(k.width == 0);   // no room beside them: hidden (state kept), never over the drawer
+                }
+            }
+            // A fold half-way (the column's drawn width moves): the card follows its edge.
+            {
+                PageLayout p; p.sidePanel = true; p.column = 144;
+                CHECK(place(client, p).card.left == client.left + px(144) + px(14));
+            }
+            // Compact in a narrow window (under 800): the complete column opened over the page; the card after it.
+            {
+                const PxRect narrow{client.left, client.top, client.left + px(700), client.bottom};
+                SB::Input c = in; c.width = 700; c.mode = SB::Mode::Compact;
+                const SB::Layout docked = SB::Compute(c);
+                SB::Input o = c; o.mode = SB::Mode::Complete; o.zoneLeft = docked.column; o.zoneMode = SB::Mode::Compact; o.zoneSet = true;
+                const SB::Layout over = SB::Compute(o);
+                PageLayout p; p.sidePanel = true; p.column = docked.column;
+                CHECK(place(narrow, p).card.left == narrow.left + px(docked.column) + px(14));
+                p.over = over.column + SB::Overlay::border;
+                const Placed k = place(narrow, p);
+                CHECK(k.width == 269 && k.card.left == narrow.left + px(over.column + SB::Overlay::border) + px(14) && clearOf(narrow, k.card, over, over.column + SB::Overlay::border));
+            }
+            // Mode Focus, side layouts: the column away, the card in the window's corner; it follows the column as it slides
+            // in, then sits 14 DIP after its border at rest, never on its buttons; and back when it has left.
+            for (SB::Mode mode : {SB::Mode::Complete, SB::Mode::Compact}) {
+                SB::Input f = in; f.mode = mode; f.hidden = true;
+                const SB::Layout L = SB::ComputeHidden(f);
+                CHECK(L.hidden && L.page.left == SB::Zone::inset);
+                PageLayout p; p.sidePanel = true; p.over = L.column + SB::FocusSide::border;
+                p.slide = 0;
+                CHECK(place(client, p).card.left == client.left + px(14));
+                p.slide = .5f;
+                CHECK(place(client, p).card.left == client.left + px(p.over * .5f) + px(14));
+                p.slide = 1;
+                const Placed k = place(client, p);
+                CHECK(k.width == 269 && k.card.left == client.left + px(L.column + SB::FocusSide::border) + px(14) && k.card.bottom == bottom);
+                CHECK(clearOf(client, k.card, L, L.column + SB::FocusSide::border));
+                if (maximised) CHECK(!clearOf(client, place(client, {}).card, L, 0));   // the window's corner is under the column brought back
+                // A drawer docked against the column brought back (Designer Q2: the column stays at rest with it).
+                SB::Input fd = f; fd.reserve = drawer;
+                const SB::Layout D = SB::ComputeHidden(fd);
+                PageLayout q = p; q.drawer = drawer; q.drawerDock = D.drawerDock;
+                CHECK(D.drawerDock == L.column + SB::FocusSide::border && D.page.left == D.drawerDock + drawer + PageGap);
+                const Placed kd = place(client, q);
+                if (W - D.page.left - 28 >= MinWidth) CHECK(kd.card.left == client.left + px(D.page.left) + px(14));
+                else CHECK(kd.width == 0);
+            }
+            // A panel on the right (the top bar's drawers, Mode Focus's too, the annotation chat card): the card keeps the
+            // left corner and stops 14 DIP before it, or hides when it no longer fits.
+            for (float d : {drawer, settingsDrawer}) {
+                PageLayout p; p.drawer = d;
+                const Placed k = place(client, p);
+                CHECK(k.card.left == client.left + px(14) && k.width > 0 && k.card.right <= client.right - px(d + DrawerGap) - px(14) + 1);
+                PageLayout narrow = p;
+                const PxRect small{client.left, client.top, client.left + px(d + DrawerGap + 28 + MinWidth - 1), client.bottom};
+                CHECK(place(small, narrow).width == 0);
+            }
+            {
+                PageLayout p; p.chat = 380;
+                const Placed k = place(client, p);
+                CHECK(k.card.left == client.left + px(14) && k.card.right <= client.right - px(380) - px(14) + 1);
+                p.sidePanel = true; p.column = SB::Complete::width; p.drawer = 0;   // the side panel and the chat: between them
+                const Placed b = place(client, p);
+                if (W - 248 - 380 - 28 >= MinWidth) CHECK(b.card.left == client.left + px(248) + px(14) && b.card.right <= client.right - px(380) - px(14) + 1);
+                else CHECK(b.width == 0);
+            }
+        }
+        // A window past the left edge of the screen: the card beside the part of the column that can be seen; the column
+        // wholly off the screen: the work area's corner.
+        {
+            PageLayout p; p.sidePanel = true; p.column = SB::Complete::width;
+            const PxRect past{work.left - px(60), px(40), work.left - px(60) + px(1000), px(700)};
+            CHECK(place(past, p).card.left == past.left + px(248) + px(14));
+            const PxRect gone{work.left - px(300), px(40), work.left - px(300) + px(1200), px(700)};
+            CHECK(place(gone, p).card.left == work.left + px(14));
+        }
+        // Sides never negative, never past the other edge.
+        {
+            const PxRect c{0, 0, px(500), px(600)};
+            const PxRect a = PageArea(c, work, s, {-20, -20});
+            CHECK(a.left == c.left && a.right == c.right);
+            const PxRect b = PageArea(c, work, s, {400, 300});
+            CHECK(b.left <= b.right && b.right <= c.right);
+        }
     }
 }
 
@@ -762,6 +914,18 @@ static void WindowTests() {
     toast.Layout();
     CHECK(PumpUntil([&] { return settledAt(Paper::available) && pr.right <= client.right - px(268 + 8 + 14); }));
     toast.SetReservedRight(0);
+    CHECK(PumpUntil([&] { return settledAt(Paper::available); }));
+    // The side panel's layouts (SetSides, src/main.cpp UpdateToastLayout): 14 DIP after the column's edge, the bottom
+    // unchanged; back in the window's corner without it. No frame while nothing changes (same sides twice).
+    toast.SetSides(248, 0);
+    CHECK(PumpUntil([&] { client = Seen(owner); GetWindowRect(popup, &pr); return IsWindowVisible(popup) && !impl->presenter.Moving(M::Now()) &&
+                                 pr.left == client.left + px(248) + px(14) && pr.bottom == client.bottom - px(14) && pr.right - pr.left == px(269); }));
+    {
+        const auto presents = impl->presents; toast.SetSides(248, 0);
+        CHECK(impl->presents == presents);
+    }
+    toast.SetSides(0, 0);
+    CHECK(PumpUntil([&] { return settledAt(Paper::available); }));
     toast.SetTopReserve(121); toast.Layout(); Pump(200);
     CHECK(IsWindowVisible(popup));
     SetWindowPos(owner, nullptr, 0, 0, MulDiv(900, sys, 96), MulDiv(380, sys, 96), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -909,6 +1073,7 @@ int wmain(int argc, wchar_t** argv) {
             ClickAndDwellTests();
             GrainCadenceTests();
             PlacementTests();
+            SidePlacementTests();
             painter.ClearCache();
             PainterTests(painter);
         }

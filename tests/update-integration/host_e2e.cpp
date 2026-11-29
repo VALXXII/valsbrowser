@@ -168,7 +168,7 @@ int wmain(int argc,wchar_t** argv){
             else if(coexist&&!downloaded&&updateToast.Shown()&&downloadDrawer.Visible()&&IsWindowVisible(downloadDrawer.Window())){
                 RECT toast{},drawer{},overlap{};GetWindowRect(updateToast.Window(),&toast);GetWindowRect(downloadDrawer.Window(),&drawer);
                 if(++coexistFrames<30&&IntersectRect(&overlap,&toast,&drawer))continue; // let both settle (spring/slide)
-                Expect(!IntersectRect(&overlap,&toast,&drawer),"toast card and open download drawer do not overlap (SetReservedRight)");
+                Expect(!IntersectRect(&overlap,&toast,&drawer),"toast card and open download drawer do not overlap (SetSides)");
                 Expect(GetWindow(updateToast.Window(),GW_OWNER)==window&&GetWindow(downloadDrawer.Window(),GW_OWNER)==window,"drawer and toast share the browser window as owner");
                 CloseDownloadSurfaces(false);Expect(!downloadDrawer.Visible(),"drawer closed, toast still offered");
                 downloaded=true;Expect(true,"Available card presented on screen by the toast before acting");UpdateAction(BrowserUpdate::Action::Download);}
