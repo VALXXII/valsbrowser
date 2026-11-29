@@ -810,7 +810,6 @@ I18N(password_no_account, L"Aucun compte enregistré pour {0}", L"No saved accou
 I18N(password_accounts, L"Comptes enregistrés pour {0}", L"Saved accounts for {0}")
 
 // ---- #121 lists under a page field and validation bubble (src/field-list.h, src/validation-bubble.h, src/form-memory.h) --
-I18N(forms_infos_title, L"Informations enregistrées", L"Saved info")
 I18N(forms_manage_autofill, L"Gérer la saisie automatique", L"Manage autofill")
 I18N(forms_manage_both, L"Gérer les mots de passe et la saisie", L"Manage passwords and autofill")
 I18N(forms_window_name, L"Suggestions du champ", L"Field suggestions")

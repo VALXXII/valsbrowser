@@ -136,15 +136,38 @@ static void RowsTests() {
     Check(BuildRows({}, &infos, L"val@atelier-lumen.fr", false, true).infos.empty(), "an e-mail already typed in full is not offered again");
 }
 
+// The boards' two lists with their fictitious values, without the titles (owner's request, 2026-11-27).
+static NativeChrome::FieldList::Content InfosList() {
+    NativeChrome::FieldList::Content a; a.infos = {L"val@atelier-lumen.fr", L"valentin.m@example.com"}; a.typed = 2; a.footer = L"Gérer la saisie automatique"; return a;
+}
+static NativeChrome::FieldList::Content MergedList() {
+    NativeChrome::FieldList::Content b; b.accounts = {L"val@atelier-lumen.fr"}; b.infos = {L"valentin.m@example.com"}; b.typed = 2; b.footer = L"Gérer les mots de passe et la saisie"; return b;
+}
+
 static void Placement() {
     using namespace Forms; RECT out{};
     const RECT page{0, 81, 1180, 815}, field{453, 250, 727, 282};
-    Check(Place(field, page, 320, 157, 8, out) && out.left == 453 && out.top == 290 && out.bottom == 447, "under the field, 8 px, left edges aligned (board: x 452, y 290)");
-    Check(Place({1000, 250, 1170, 282}, page, 320, 157, 8, out) && out.right == 1180 && out.left == 860, "moved left to stay inside the page (P2)");
-    Check(Place({453, 700, 727, 732}, page, 320, 157, 8, out) && out.bottom == 692, "no room below: above the field");
-    Check(!Place({453, 120, 727, 152}, {0, 81, 1180, 300}, 320, 157, 8, out), "no room above nor below: not shown");
-    Check(!Place({453, 40, 727, 72}, page, 320, 157, 8, out), "a field outside the page area (over the toolbar): not shown");
-    Check(!Place(field, {0, 81, 300, 815}, 320, 157, 8, out), "a page narrower than the list: not shown");
+    const int h = static_cast<int>(std::lround(NativeChrome::FieldList::Height(InfosList())));   // 125 without the title (157 with it)
+    Check(Place(field, page, 320, h, 8, out) && out.left == 453 && out.top == 290 && out.bottom == 415, "under the field, 8 px, left edges aligned (board: x 452, y 290), 125 high without the title");
+    Check(Place({1000, 250, 1170, 282}, page, 320, h, 8, out) && out.right == 1180 && out.left == 860, "moved left to stay inside the page (P2)");
+    Check(Place({453, 700, 727, 732}, page, 320, h, 8, out) && out.bottom == 692 && out.top == 567, "no room below: above the field, its bottom still 8 px over the field");
+    Check(Place({453, 650, 727, 682}, page, 320, h, 8, out) && out.top == 690 && out.bottom == 815, "the shorter list still fits under a field 133 px over the page's bottom (with the title it went above)");
+    Check(!Place({453, 120, 727, 152}, {0, 81, 1180, 280}, 320, h, 8, out), "no room above nor below: not shown");
+    Check(!Place({453, 40, 727, 72}, page, 320, h, 8, out), "a field outside the page area (over the toolbar): not shown");
+    Check(!Place(field, {0, 81, 300, 815}, 320, h, 8, out), "a page narrower than the list: not shown");
+    // Both lists at the screen scales: the real window size (List::SizeFor) is placed under or over the field, never
+    // on it, never out of the page area (P2).
+    for (UINT dpi : {96u, 120u, 144u, 192u}) for (auto make : {&InfosList, &MergedList}) {
+        const auto list = make(); const SIZE s = NativeChrome::FieldList::List::SizeFor(list, dpi); const int gap = static_cast<int>(std::lround(8 * dpi / 96.f));
+        bool ok = s.cx == std::lround(320 * dpi / 96.f) && s.cy == std::lround(NativeChrome::FieldList::Height(list) * dpi / 96.f);
+        for (const RECT& f : {RECT{453, 90, 727, 122}, RECT{453, 400, 727, 432}, RECT{453, 760, 727, 792}, RECT{1000, 600, 1170, 632}}) {
+            RECT o{}; if (!Place(f, page, s.cx, s.cy, gap, o)) { ok = false; continue; }
+            ok = ok && (o.top == f.bottom + gap || o.bottom == f.top - gap) && (o.top >= f.bottom || o.bottom <= f.top) && o.bottom - o.top == s.cy
+                 && o.left >= page.left && o.right <= page.right && o.top >= page.top && o.bottom <= page.bottom;
+        }
+        char what[160]; std::snprintf(what, sizeof what, "%s list at %u DPI (%ld x %ld px): under or over the field, 8 DIP away, never on it, inside the page", list.accounts.empty() ? "infos" : "merged", dpi, s.cx, s.cy);
+        Check(ok, what);
+    }
     Report r; r.x = 16.8; r.y = 168.6; r.w = 274.4; r.h = 32; r.dpr = 1.5; const RECT f = FieldScreen(r, {100, 200, 900, 900});
     Check(f.left == 125 && f.top == 453 && f.right == 537 && f.bottom == 501, "CSS px of the document to screen px (devicePixelRatio)");
     Check(!Armed(1000, 1499, true) && Armed(1000, 1500, true) && !Armed(1000, 9000, false) && !Armed(0, 9000, true), "armed only after 500 ms in the foreground window (P7)");
@@ -192,12 +215,16 @@ static void ScriptTests(const std::wstring& out) {
 
 static void Surfaces(const std::wstring& out) {
     using namespace NativeChrome;
-    FieldList::Content a; a.infosTitle = L"Informations enregistrées"; a.infos = {L"val@atelier-lumen.fr", L"valentin.m@example.com"}; a.typed = 2; a.footer = L"Gérer la saisie automatique";
-    Check(std::lround(FieldList::Height(a)) == 157 && a.Count() == 3, "« Infos enregistrées · A »: 320 × 157 (Paper 1LDA-0), 3 selectable rows");
-    FieldList::Content b; b.accountsTitle = L"Comptes enregistrés pour github.com"; b.accounts = {L"val@atelier-lumen.fr"}; b.infosTitle = L"Informations enregistrées"; b.infos = {L"valentin.m@example.com"}; b.typed = 2; b.footer = L"Gérer les mots de passe et la saisie";
-    Check(std::lround(FieldList::Height(b)) == 205, "« Liste réunie · A »: 320 × 205 (Paper 1LTY-0)");
+    const FieldList::Content a = InfosList();
+    Check(std::lround(FieldList::Height(a)) == 125 && a.Count() == 3, "« Infos enregistrées · A » without its title: 320 × 125 (Paper 1LDA-0's 157 less the title 30 and its gap 2), 3 selectable rows");
+    const FieldList::Content b = MergedList();
+    Check(std::lround(FieldList::Height(b)) == 137, "« Liste réunie · A » without its two titles: 320 × 137 (Paper 1LTY-0's 205 less 30 + 2 and 34 + 2)");
     const auto items = FieldList::Items(b);
-    Check(items.size() == 6 && items[0].top == 7 && items[1].top == 39 && items[2].top == 89 && items[2].height == 34 && items[3].top == 125 && items[4].top == 163 && items[5].top == 166, "merged list: every row where Paper puts it (titles 30 / 34, account 48, info 36, separator, footer 32, gap 2)");
+    Check(items.size() == 4 && items[0].kind == FieldList::Item::Kind::Account && items[0].top == 7 && items[0].height == 48 && items[1].kind == FieldList::Item::Kind::Info && items[1].top == 57 && items[1].height == 36 && items[2].top == 95 && items[3].top == 98 && items[3].height == 32,
+          "merged list: account, info, separator, footer, gap 2 (Paper's rows), no title");
+    const auto rows = FieldList::Items(a); using FieldList::Layout::border; using FieldList::Layout::pad;
+    Check(rows.size() == 4 && rows.front().kind == FieldList::Item::Kind::Info && rows.front().top - border == pad && FieldList::Height(a) - (rows.back().top + rows.back().height) - border == pad,
+          "the first row sits 6 under the inner edge: the same padding as under the footer");
     FieldList::List list; const auto png = [&](const wchar_t* name) { return (out + L"\\" + name); };
     Check(list.RenderForTest(Root, a, 0, 96, png(L"infos-96.png").c_str()) && list.RenderForTest(Root, a, 0, 192, png(L"infos-192.png").c_str()), "the infos list renders offscreen (96 and 192 DPI), first row hovered as on the board");
     Check(list.RenderForTest(Root, b, 0, 96, png(L"merged-96.png").c_str()) && list.RenderForTest(Root, b, 0, 192, png(L"merged-192.png").c_str()), "the merged list renders offscreen, the account hovered as on the board");

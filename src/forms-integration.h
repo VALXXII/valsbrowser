@@ -143,16 +143,17 @@ void FormsSync() {
     if (fieldState.open && (WorkspaceParked() || !t || t->serial != fieldState.serial || t->navStamp != fieldState.nav || !EqualRect(&fieldState.view, &view))) FormsHideList(false);
     if (bubbleState.open && (WorkspaceParked() || !t || t->serial != bubbleState.serial || t->navStamp != bubbleState.nav || !EqualRect(&bubbleState.view, &view))) FormsHideBubble();
 }
-NativeChrome::FieldList::Content FormsContent(const Forms::Rows& rows, const std::wstring& origin) {
+// The list has no title (owner's request, 2026-11-27): the rows, then the footer.
+NativeChrome::FieldList::Content FormsContent(const Forms::Rows& rows) {
     NativeChrome::FieldList::Content c;
-    if (!rows.accounts.empty()) { c.accountsTitle = TRF(password_accounts, origin.substr(origin.find(L"://") + 3)); for (const auto& a : rows.accounts) c.accounts.push_back(a.user); }
-    if (!rows.infos.empty()) { c.infosTitle = TR(forms_infos_title); c.infos = rows.infos; c.typed = rows.typed; }
+    for (const auto& a : rows.accounts) c.accounts.push_back(a.user);
+    if (!rows.infos.empty()) { c.infos = rows.infos; c.typed = rows.typed; }
     c.footer = !rows.accounts.empty() && !rows.infos.empty() ? TR(forms_manage_both) : !rows.accounts.empty() ? TR(settings_manage_passwords) : TR(forms_manage_autofill);
     return c;
 }
 // Shows (or refreshes) the list for the current field state; false when it fits nowhere (P2).
 bool FormsPlaceList(const std::shared_ptr<Tab>& t, const RECT& field) {
-    const auto content = FormsContent(fieldState.rows, fieldState.origin);
+    const auto content = FormsContent(fieldState.rows);
     const UINT dpi = GetDpiForWindow(window); const SIZE size = NativeChrome::FieldList::List::SizeFor(content, dpi);
     const RECT view = TabScreenRect(t); RECT at{};
     if (!Forms::Place(field, view, size.cx, size.cy, static_cast<int>(std::lround(NativeChrome::FieldList::Layout::anchorGap * dpi / 96.f)), at)) return false;

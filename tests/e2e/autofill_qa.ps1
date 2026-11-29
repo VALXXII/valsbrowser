@@ -147,13 +147,14 @@ try {
   if ($list -ne [IntPtr]::Zero) {
     $r = [AQ]::Rect($list); $f = FieldScreen $ws 'email' $hwnd; $gap = [int][Math]::Round(8 * $dpi / 96)
     Check ([Math]::Abs($r.L - $f.L) -le 1 -and [Math]::Abs($r.T - ($f.B + $gap)) -le 1) "board 1: under the field, 8 DIP, left edges aligned (list $($r.L),$($r.T) field $($f.L),$($f.B))"
-    Check ([Math]::Abs(($r.R - $r.L) - [Math]::Round(320 * $dpi / 96)) -le 1 -and [Math]::Abs(($r.B - $r.T) - [Math]::Round(157 * $dpi / 96)) -le 1) 'board 1: 320 x 157 DIP'
-    # The board shows the first row hovered: the pointer goes there, then the list is captured.
-    $k = $dpi / 96; [void][AQ]::SetCursorPos([int]($r.L + 160 * $k), [int]($r.T + (7 + 30 + 2 + 18) * $k)); Start-Sleep -Milliseconds 400
+    Check ([Math]::Abs(($r.R - $r.L) - [Math]::Round(320 * $dpi / 96)) -le 1 -and [Math]::Abs(($r.B - $r.T) - [Math]::Round(125 * $dpi / 96)) -le 1) 'board 1: 320 x 125 DIP (no title since 2026-11-27: the board''s 157 less 32)'
+    # The board shows the first row hovered: the pointer goes there, then the list is captured (the first row is right
+    # under the padding: no title; compare_png.py cuts the board's title rows).
+    $k = $dpi / 96; [void][AQ]::SetCursorPos([int]($r.L + 160 * $k), [int]($r.T + (7 + 18) * $k)); Start-Sleep -Milliseconds 400
     [AQ]::Capture($r, "$evidence\infos.png"); Check (Compare-Board "$evidence\infos.png" 'infos' $dpi 7 4.5) 'board 1: pixels match the Paper board (hover on the first row, cross shown)'
     $keys = Eval $ws 'window.__keys.join(",")'; Check ($keys -eq 'v,a') 'the page got the two letters only (no key swallowed while typing)'
     # P7 then P9: a real click on the first row after arming fills the field.
-    Start-Sleep -Milliseconds 600; $c = [AQ]::Click([int]($r.L + 160 * $k), [int]($r.T + 57 * $k), [uint32]$hp); "     click on the first row: $c"
+    Start-Sleep -Milliseconds 600; $c = [AQ]::Click([int]($r.L + 160 * $k), [int]($r.T + 25 * $k), [uint32]$hp); "     click on the first row: $c"
     Start-Sleep -Milliseconds 400; Check ((Eval $ws "document.getElementById('email').value") -eq $info) 'board 1: a click on a row fills the field with that e-mail'
     Check (Gone 'BrowserFieldList' $hp) 'the list closes after the pick'
   }
@@ -166,7 +167,7 @@ try {
   Check (Gone 'BrowserFieldList' $hp) 'keyboard: Échap closes the list'
   # P7: a click right after the list appears does nothing.
   [void](Eval $ws "document.getElementById('email').value='';1"); FocusField $ws 'email'; TypeText $ws 'va'; $list = WaitWindow 'BrowserFieldList' $hp
-  if ($list -ne [IntPtr]::Zero) { $r = [AQ]::Rect($list); $k = $dpi / 96; [void][AQ]::Click([int]($r.L + 160 * $k), [int]($r.T + 57 * $k), [uint32]$hp); Start-Sleep -Milliseconds 300
+  if ($list -ne [IntPtr]::Zero) { $r = [AQ]::Rect($list); $k = $dpi / 96; [void][AQ]::Click([int]($r.L + 160 * $k), [int]($r.T + 25 * $k), [uint32]$hp); Start-Sleep -Milliseconds 300
     Check ((Eval $ws "document.getElementById('email').value") -eq 'va') 'P7: a click in the first 500 ms chooses nothing' }
   Key $ws 'Escape' 27
   # ---- States board (« Listes sous le champ + bulle · états »): ↓ chooses (cap « Entrée »), footer and cross hovered ----
@@ -174,12 +175,12 @@ try {
   if ($list -ne [IntPtr]::Zero) { $r = [AQ]::Rect($list); $k = $dpi / 96; [void][AQ]::SetCursorPos([int]($r.R + 40), [int]($r.B + 40)); Start-Sleep -Milliseconds 650
     Key $ws 'ArrowDown' 40; Key $ws 'ArrowDown' 40; Start-Sleep -Milliseconds 300
     [AQ]::Capture($r, "$evidence\keyboard.png"); Check (Compare-Board "$evidence\keyboard.png" 'keyboard' $dpi 7.5 5) 'states: the row chosen with ↓ (cap « Entrée ») matches the board'
-    [void][AQ]::SetCursorPos([int]($r.L + 160 * $k), [int]($r.T + 134 * $k)); Start-Sleep -Milliseconds 350
+    [void][AQ]::SetCursorPos([int]($r.L + 160 * $k), [int]($r.T + 102 * $k)); Start-Sleep -Milliseconds 350
     Key $ws 'Escape' 27; [void](Eval $ws "document.getElementById('email').value='';1"); FocusField $ws 'email'; TypeText $ws 'va'; $list = WaitWindow 'BrowserFieldList' $hp
     if ($list -ne [IntPtr]::Zero) { $r = [AQ]::Rect($list)
-      [void][AQ]::SetCursorPos([int]($r.L + 160 * $k), [int]($r.T + 134 * $k)); Start-Sleep -Milliseconds 350
+      [void][AQ]::SetCursorPos([int]($r.L + 160 * $k), [int]($r.T + 102 * $k)); Start-Sleep -Milliseconds 350
       [AQ]::Capture($r, "$evidence\footer-hover.png"); Check (Compare-Board "$evidence\footer-hover.png" 'footer-hover' $dpi 7.5 5) 'states: the footer hovered matches the board'
-      [void][AQ]::SetCursorPos([int]($r.L + 295 * $k), [int]($r.T + 57 * $k)); Start-Sleep -Milliseconds 350
+      [void][AQ]::SetCursorPos([int]($r.L + 295 * $k), [int]($r.T + 25 * $k)); Start-Sleep -Milliseconds 350
       [AQ]::Capture($r, "$evidence\cross-hover.png"); Check (Compare-Board "$evidence\cross-hover.png" 'cross-hover' $dpi 7.5 5) 'states: the cross hovered matches the board' }
     Key $ws 'Escape' 27 }
   # Suppr removes the chosen e-mail (after arming), the page never gets the key.
@@ -189,7 +190,7 @@ try {
   Key $ws 'Escape' 27; & $seed $hostDir $origin '-' '-' $info $account | Out-Null   # back for the next checks
   # « retirer »: the cross removes the e-mail from our file.
   [void](Eval $ws "document.getElementById('email').value='';1"); FocusField $ws 'email'; TypeText $ws 'valen'; $list = WaitWindow 'BrowserFieldList' $hp
-  if ($list -ne [IntPtr]::Zero) { $r = [AQ]::Rect($list); $k = $dpi / 96; $y = [int]($r.T + 57 * $k); [void][AQ]::SetCursorPos([int]($r.L + 160 * $k), $y); Start-Sleep -Milliseconds 650
+  if ($list -ne [IntPtr]::Zero) { $r = [AQ]::Rect($list); $k = $dpi / 96; $y = [int]($r.T + 25 * $k); [void][AQ]::SetCursorPos([int]($r.L + 160 * $k), $y); Start-Sleep -Milliseconds 650
     [void][AQ]::Click([int]($r.R - (1 + 6 + 4 + 14) * $k), $y, [uint32]$hp); Start-Sleep -Milliseconds 500
     $file = [IO.File]::ReadAllText((Join-Path $hostDir 'form-entries'))
     Check (-not $file.Contains([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($info)))) '« retirer »: the e-mail is removed from our file' }
@@ -221,10 +222,10 @@ try {
   Check ($list -ne [IntPtr]::Zero) 'board 2: the merged list opens under the identifier field'
   if ($list -ne [IntPtr]::Zero) {
     $r = [AQ]::Rect($list); $k = $dpi / 96
-    Check ([Math]::Abs(($r.B - $r.T) - [Math]::Round(205 * $dpi / 96)) -le 1) 'board 2: 320 x 205 DIP (account on top, the e-mail that is an account not repeated)'
-    [void][AQ]::SetCursorPos([int]($r.L + 160 * $k), [int]($r.T + (39 + 24) * $k)); Start-Sleep -Milliseconds 400
+    Check ([Math]::Abs(($r.B - $r.T) - [Math]::Round(137 * $dpi / 96)) -le 1) 'board 2: 320 x 137 DIP, no titles (account on top, the e-mail that is an account not repeated)'
+    [void][AQ]::SetCursorPos([int]($r.L + 160 * $k), [int]($r.T + (7 + 24) * $k)); Start-Sleep -Milliseconds 400
     [AQ]::Capture($r, "$evidence\merged.png"); Check (Compare-Board "$evidence\merged.png" 'merged' $dpi 7.5 5) 'board 2: pixels match the Paper board (account hovered)'
-    Start-Sleep -Milliseconds 300; [void][AQ]::Click([int]($r.L + 160 * $k), [int]($r.T + 63 * $k), [uint32]$hp); Start-Sleep -Milliseconds 500
+    Start-Sleep -Milliseconds 300; [void][AQ]::Click([int]($r.L + 160 * $k), [int]($r.T + 31 * $k), [uint32]$hp); Start-Sleep -Milliseconds 500
     Check ((Eval $ws "document.getElementById('login').value") -eq $account -and (WaitLog $log 'FORMS filled: an account''s username \(identifier step, no secret\)' 3000)) 'P10: identifier-only step: the account fills the username only, no secret decrypted'
     Check (-not ((Get-Content $log -Raw) -match 'VAULT fill not done')) 'the identifier step no longer says « Aucun champ de mot de passe visible » (#121 note)'
   }
@@ -243,7 +244,7 @@ try {
   $ws.Dispose(); $ws = Navigate '/github-login'; FocusField $ws 'p'; TypeText $ws 'va'; Start-Sleep -Milliseconds 600
   Check (([AQ]::Find('BrowserFieldList', [uint32]$hp)) -eq [IntPtr]::Zero) 'states: no list under a password field'
   $ws.Dispose(); $ws = Navigate '/github-login'; FocusField $ws 'login'; TypeText $ws 'va'; $list = WaitWindow 'BrowserFieldList' $hp
-  if ($list -ne [IntPtr]::Zero) { $r = [AQ]::Rect($list); $k = $dpi / 96; Start-Sleep -Milliseconds 650; [void][AQ]::Click([int]($r.L + 160 * $k), [int]($r.T + 63 * $k), [uint32]$hp) }
+  if ($list -ne [IntPtr]::Zero) { $r = [AQ]::Rect($list); $k = $dpi / 96; Start-Sleep -Milliseconds 650; [void][AQ]::Click([int]($r.L + 160 * $k), [int]($r.T + 31 * $k), [uint32]$hp) }
   $ok = $false; for ($i = 0; $i -lt 20 -and !$ok; $i++) { Start-Sleep -Milliseconds 200; $ok = (Eval $ws "document.getElementById('p').value") -eq $secret }
   Check ($ok -and (WaitLog $log 'VAULT filled \(user action, same document, confirmed by the page\)' 3000)) 'with a password field: the account fills both, through the B03 fill (isolated world, guards at choice)'
   $ws.Dispose()
@@ -293,7 +294,7 @@ try {
   $ws = Navigate '/hostile/invisible'; FocusField $ws 'email'; TypeText $ws 'va'; Start-Sleep -Milliseconds 500
   Check (([AQ]::Find('BrowserFieldList', [uint32]$hp)) -eq [IntPtr]::Zero) 'T6: a nearly transparent field gets no list'; $ws.Dispose()
   $ws = Navigate '/hostile/moving'; FocusField $ws 'email'; TypeText $ws 'va'; $list = WaitWindow 'BrowserFieldList' $hp 1500
-  if ($list -ne [IntPtr]::Zero) { $r = [AQ]::Rect($list); $k = $dpi / 96; Start-Sleep -Milliseconds 650; [void][AQ]::Click([int]($r.L + 160 * $k), [int]($r.T + 57 * $k), [uint32]$hp); Start-Sleep -Milliseconds 400 }
+  if ($list -ne [IntPtr]::Zero) { $r = [AQ]::Rect($list); $k = $dpi / 96; Start-Sleep -Milliseconds 650; [void][AQ]::Click([int]($r.L + 160 * $k), [int]($r.T + 25 * $k), [uint32]$hp); Start-Sleep -Milliseconds 400 }
   Check ((Eval $ws "document.getElementById('email').value") -eq 'va') 'T2/T7: a field that moves under the list is never filled'; $ws.Dispose()
   $ws = Navigate '/hostile/frame'; Start-Sleep 1
   $fr = Eval $ws "(function(){var r=document.getElementById('f').getBoundingClientRect();return Math.round(r.left+40)+','+Math.round(r.top+16);})()"; $x, $y = ($fr -split ',') | ForEach-Object { [int]$_ }
