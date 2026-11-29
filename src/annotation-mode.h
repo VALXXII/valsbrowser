@@ -1276,6 +1276,13 @@ void AnnotationMenuChoice(const std::shared_ptr<Tab>& tab, int choice) {
     Ann::Activate(st);
 }
 #include "chat-host.h"
+// ---- src/annotation-entry.h: Réglages › Annotations · B — the chat's own remembered values (one source of truth)
+bool AnnotationLayoutComment() { return Chat::CommentLayout(); }
+void AnnotationSetLayout(bool comment) { if (!halted) Chat::SetLayoutFromSettings(comment); }
+void AnnotationSettingsWatch(std::function<void()> changed) { if (changed) Chat::settingsWatchers.push_back(std::move(changed)); }
+AnnotationSettings::NewSite AnnotationNewSite() { return Chat::NewSiteNow(); }
+void AnnotationSetNewSite(const AnnotationSettings::NewSite& choices) { if (!halted) Chat::SetNewSite(choices); }
+AnnotationSettings::Lists AnnotationNewSiteLists(AnnotationSettings::ChatApp app) { return Chat::NewSiteLists(AnnotationSettings::AgentId(app)); }
 #ifndef BROWSER_TON_AGENT_SCREEN
 // Stand-in until worker B's « Ton agent » screen lands (src/ton-agent-entry.h: B defines OpenTonAgent and
 // BROWSER_TON_AGENT_SCREEN): the chat panel, whose own block shows the agents and their actions.
@@ -1323,6 +1330,12 @@ void ChatAgentsStartup() {}    // « Ton agent » (worker A): no chat, no agents
 void ChatAgentsShutdown() {}
 void AnnotationCount(std::function<void(std::size_t)> done) { if (done) done(0); }
 void AnnotationClearAll(std::function<void(bool, std::size_t)> done) { if (done) done(true, 0); }
+bool AnnotationLayoutComment() { return false; }
+void AnnotationSetLayout(bool) {}
+void AnnotationSettingsWatch(std::function<void()>) {}
+AnnotationSettings::NewSite AnnotationNewSite() { return {}; }
+void AnnotationSetNewSite(const AnnotationSettings::NewSite&) {}
+AnnotationSettings::Lists AnnotationNewSiteLists(AnnotationSettings::ChatApp) { return {}; }
 void AnnotationMenuItems(const std::shared_ptr<Tab>&, ICoreWebView2ContextMenuRequestedEventArgs*, std::vector<CM::Item>&) {}
 void AnnotationMenuChoice(const std::shared_ptr<Tab>&, int) {}
 #endif

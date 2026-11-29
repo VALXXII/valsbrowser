@@ -329,10 +329,18 @@ void RememberSetting(std::string ChatStore::Project::* field, const std::string&
     if (projects.sites[site.origin].*field == id) return;
     projects.sites[site.origin].*field = id; RememberChoices();
 }
-// …and the mode: the one chosen for this site, else the agent's « ask » mode.
+// Réglages › Annotations « Pour un nouveau site »: the agent's mode on the line a new site starts in ("" = none chosen there,
+// or this agent has no such line).
+std::string NewSiteMode(const ModeView& mv) {
+    if (pendingModeKind.empty()) return "";
+    std::vector<std::pair<std::string, std::string>> keys; for (const auto& m : mv.list) keys.push_back({m.kind, m.id});
+    return ChatOptions::ModeOnLine(keys, pendingModeKind);
+}
+// …and the mode: the one chosen for this site, else the one Réglages gives a new site, else the agent's « ask » mode.
 std::string WantedMode(const ModeView& mv) {
     auto has = [&](const std::string& id) { for (const auto& m : mv.list) if (m.id == id) return true; return false; };
     if (const std::string c = ChatOptions::ChoiceForNewSession(pendingMode, RememberedChoice(&ChatStore::Project::mode)); !c.empty() && has(c)) return c;   // M9
+    if (const std::string k = NewSiteMode(mv); !k.empty()) return k;
     for (const auto& id : mv.map.ask) if (has(id)) return id;
     for (const auto& m : mv.list) if (m.kind == "ask") return m.id;
     return "";
@@ -361,6 +369,7 @@ void ApplyDefaults() {   // the site's remembered choices, else « Demander » (
     auto has = [&](const std::string& id) { for (const auto& m : mv.list) if (m.id == id) return true; return false; };
     if (want.empty() || !has(want)) {
         want.clear();
+        if (const std::string k = NewSiteMode(mv); !k.empty()) { want = k; RememberSetting(&ChatStore::Project::mode, k); }   // Réglages' start for a new site: the site's own from now on
         for (const auto& id : mv.map.ask) if (want.empty() && has(id)) want = id;                       // the agent's own « ask » mode, as mapped
         for (const auto& m : mv.list) if (want.empty() && m.kind == "ask") want = m.id;                // an agent the map does not know
     }

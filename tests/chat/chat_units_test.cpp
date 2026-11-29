@@ -240,6 +240,32 @@ static void TestStore(const std::wstring& root) {
         Check(r.sites.at("http://localhost:2").instead == L"C:\\found\\dist" && r.sites.at("http://localhost:1").instead.empty(), "what the detection proposed when the user chose otherwise is kept (with a choice only)");
         Check(CS::WriteFileAtomic(file, R"({"v":1,"sites":{"http://localhost:3":{"folder":"C:\\c","usedAt":5}}})") && CS::Projects::Load(file).sites.at("http://localhost:3").chosen, "a file written before: the user had chosen");
     }
+    {   // Réglages › Annotations · B « Pour un nouveau site »: kept next to `layout`, read back, invalid values dropped
+        CS::Projects n; n.layout = "comment"; n.newSite.agentId = "codex"; n.newSite.model = "gpt-6.2-astra"; n.newSite.effort = "high"; n.newSite.mode = "auto";
+        n.sites["http://localhost:4"].folder = L"C:\\d"; n.sites["http://localhost:4"].model = "sonnet";
+        Check(n.Save(file), "projects with new-site choices saved");
+        const auto r = CS::Projects::Load(file);
+        Check(r.layout == "comment" && r.newSite.agentId == "codex" && r.newSite.model == "gpt-6.2-astra" && r.newSite.effort == "high" && r.newSite.mode == "auto" && r.sites.at("http://localhost:4").model == "sonnet",
+              "new-site choices read back next to the layout and the sites' own choices");
+        Check(CS::WriteFileAtomic(file, R"({"v":1,"newSite":{"agentId":"gemini","model":"a b","effort":"high","mode":"bypassPermissions"}})") && CS::Projects::Load(file).newSite.agentId.empty() && CS::Projects::Load(file).newSite.model.empty() &&
+              CS::Projects::Load(file).newSite.effort == "high" && CS::Projects::Load(file).newSite.mode.empty(), "new-site choices: an unknown agent, an invalid id or a mode that is not one of the four lines is dropped");
+        CS::Projects e; std::string text; Check(e.Save(file) && CS::ReadFile(file, text) && text.find("newSite") == std::string::npos, "nothing chosen: no « newSite » written");
+        // Applied ONLY to a site with nothing saved: the site's own choices win; model and effort only for their agent.
+        CS::Projects s; s.newSite.model = "sonnet"; s.newSite.effort = "high"; s.newSite.mode = "plan"; s.sites["http://localhost:5"].folder = L"C:\\e";
+        const auto fresh = s.StartFor("http://localhost:6", "claude"), known = s.StartFor("http://localhost:5", "claude"), other = s.StartFor("http://localhost:6", "codex");
+        Check(fresh.fromNewSite && fresh.agentId.empty() && fresh.model == "sonnet" && fresh.effort == "high" && fresh.modeKind == "plan", "a new site starts with Réglages' choices (Claude Code's model and effort, the « plan » line)");
+        Check(!known.fromNewSite && known.model.empty() && known.modeKind.empty(), "a site with something saved keeps its own: nothing from Réglages");
+        Check(other.fromNewSite && other.model.empty() && other.effort.empty() && other.modeKind == "plan", "the chat on Codex (nothing chosen there): Claude's model and effort are not given to it; the mode line is");
+        s.newSite.agentId = "codex"; s.newSite.model = "gpt-6.2-astra"; const auto codex = s.StartFor("http://localhost:6", "claude");
+        Check(codex.agentId == "codex" && codex.model == "gpt-6.2-astra", "Codex chosen for new sites: it starts with Codex and its model");
+        CS::Projects none; Check(!none.StartFor("http://localhost:6", "claude").fromNewSite, "nothing chosen in Réglages: the chat's own start");
+    }
+    {   // the mode line → the agent's own mode (Claude's ids; Codex's, whose « Planifier » is an option)
+        const std::vector<std::pair<std::string, std::string>> claude{{"ask", "default"}, {"auto", "acceptEdits"}, {"auto", "auto"}, {"plan", "plan"}}, codex{{"ask", "read-only"}, {"auto", "workspace-write"}, {"auto", "agent"}, {"plan", "plan.option"}};
+        Check(ChatOptions::ModeOnLine(claude, "edits") == "acceptEdits" && ChatOptions::ModeOnLine(claude, "auto") == "auto" && ChatOptions::ModeOnLine(claude, "ask") == "default" && ChatOptions::ModeOnLine(claude, "plan") == "plan", "Claude: Accept edits / Auto / Demander / Planifier");
+        Check(ChatOptions::ModeOnLine(codex, "edits") == "workspace-write" && ChatOptions::ModeOnLine(codex, "auto") == "agent" && ChatOptions::ModeOnLine(codex, "ask") == "read-only" && ChatOptions::ModeOnLine(codex, "plan") == "plan.option", "Codex: the same four lines");
+        Check(ChatOptions::ModeOnLine({{"ask", "default"}}, "auto").empty() && ChatOptions::ModeOnLine(claude, "other").empty(), "a line the agent does not have: none (« Demander » then)");
+    }
     Check(CS::WriteFileAtomic(file, "{ not json") && CS::Projects::Load(file).sites.empty(), "a damaged file reads as empty");
     Check(GetFileAttributesW((file + L".tmp").c_str()) == INVALID_FILE_ATTRIBUTES, "no temporary file left");
 

@@ -58,6 +58,23 @@ inline const Acp::ConfigOption* For(const std::string& agentId) {
     return nullptr;
 }
 inline bool IsBuiltIn(const std::string& agentId, const Acp::ConfigOption* o) { return o && o == For(agentId); }
+// The effort levels the same real adapters announced (same fixture, same check): Réglages › Annotations « Modèle » lists
+// them while the agent has not said its own. Claude's « default » is its alias: never shown (ChatOptions::IsAlias).
+inline const Acp::ConfigOption* EffortFor(const std::string& agentId) {
+    auto make = [](std::string id, std::string name, std::string currentValue, std::vector<Acp::ConfigChoice> choices) {
+        Acp::ConfigOption o; o.id = std::move(id); o.name = std::move(name); o.category = "thought_level"; o.type = "select";
+        o.currentValue = std::move(currentValue); o.choices = std::move(choices); return o;
+    };
+    static const Acp::ConfigOption claude = make("effort", "Effort", "default", {   // claude-agent-acp 0.107.3
+        {"default", "Default", "", ""}, {"low", "Low", "", ""}, {"medium", "Medium", "", ""}, {"high", "High", "", ""}, {"xhigh", "Xhigh", "", ""}, {"max", "Max", "", ""},
+    });
+    static const Acp::ConfigOption codex = make("reasoning_effort", "Reasoning effort", "low", {   // codex-acp 2.6.0
+        {"low", "Low", "", ""}, {"medium", "Medium", "", ""}, {"high", "High", "", ""}, {"xhigh", "Xhigh", "", ""}, {"max", "Max", "", ""}, {"ultra", "Ultra", "", ""},
+    });
+    if (agentId == "claude") return &claude;
+    if (agentId == "codex") return &codex;
+    return nullptr;
+}
 // The model option to show for an agent: its own (a session, the background read, or the R13 cache — all in `options`),
 // else the built-in one while the agent is installed or not detected yet (never for an agent that is not installed: its
 // group then shows its header only).

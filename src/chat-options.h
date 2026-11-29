@@ -160,4 +160,10 @@ inline std::vector<std::size_t> PaperModes(const std::vector<std::pair<std::stri
         }
     return out;
 }
+// Réglages › Annotations « Pour un nouveau site »: the agent's mode shown on a line (« edits », « auto », « ask », « plan »),
+// among `modes` (pairs kind, id as the host classifies them); "" = the agent has no mode on that line.
+inline std::string ModeOnLine(const std::vector<std::pair<std::string, std::string>>& modes, const std::string& line) {
+    for (const auto i : PaperModes(modes)) if (line == SlotKind(SlotOf(modes[i].first, modes[i].second))) return modes[i].second;
+    return "";
+}
 } // namespace ChatOptions
