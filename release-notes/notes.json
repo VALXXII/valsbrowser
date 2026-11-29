@@ -1,9 +1,34 @@
 {
-  "ajouts": [],
+  "ajouts": [
+    {
+      "fr": "Un lien vers une app (Figma…) ouvert en nouvel onglet propose de l’ouvrir.",
+      "en": "A link to an app (Figma…) opened in a new tab now offers to open it."
+    },
+    {
+      "fr": "Réglages : les sites autorisés à ouvrir une app, avec Autoriser ou Demander.",
+      "en": "Settings: the sites allowed to open an app, with Allow or Ask."
+    }
+  ],
   "corrections": [
+    {
+      "fr": "« Toujours autoriser » un site à ouvrir une app est enfin mémorisé.",
+      "en": "“Always allow” a site to open an app is now remembered."
+    },
     {
       "fr": "La carte de mise à jour ne recouvre plus les boutons du panneau latéral.",
       "en": "The update card no longer covers the side panel’s buttons."
+    },
+    {
+      "fr": "Saisie automatique : la liste sous un champ, sans titre, plus compacte.",
+      "en": "Autofill: the list under a field has no title and is more compact."
+    },
+    {
+      "fr": "Plus d’infobulle pendant qu’on glisse un onglet ou un favori.",
+      "en": "No more tooltips while you drag a tab or a favorite."
+    },
+    {
+      "fr": "Un fichier retiré par l’antivirus n’est plus proposé à la conservation.",
+      "en": "A file removed by the antivirus is no longer offered to keep."
     }
   ]
 }
