@@ -52,26 +52,30 @@ HARNESSES = {
     'tests/chat/chat_qa.py': ['def tidy(', 'hygiene.discard(APP', 'hygiene.discard(WORK', "BROWSER_TEST_GENERAL"],
     'tests/chat/chat_qa_run.py': ['C.tidy('],
     'tests/chat/final/qa_final.py': ['C.tidy('],
-    'tests/focus/annotation_focus_journey.py': ['C.tidy('],
     'tests/downloads/held_download_e2e.py': ['hygiene.tidy('],
     'tests/downloads/download_navigation_e2e.py': ['hygiene.tidy('],
     'tests/downloads/download_engine_probe.py': ['hygiene.tidy('],
-    'tests/downloads/morph_flash_qa.py': ['hygiene.tidy('],
-    'tests/e2e/about_entry_e2e.py': ['hygiene.tidy('],
     'tests/e2e/release_notes_e2e.py': ['hygiene.tidy('],
-    'tests/e2e/fullscreen_steps.py': ['hygiene.discard(', 'hygiene.tidy('],
-    'tests/e2e/fullscreen_e2e.py': ['hygiene.discard('],
-    'tests/e2e/taskbar_identity_e2e.py': ['hygiene.tidy('],
-    'tests/e2e/adblock_update_e2e.py': ['hygiene.tidy('],
-    'tests/e2e/address_selection_e2e.ps1': ['hygiene.ps1', 'Remove-StaleTestTemp'],
-    'tests/e2e/bookmark_rename_e2e.ps1': ['hygiene.ps1', 'Remove-StaleTestTemp'],
-    'tests/e2e/profiles_switch_e2e.ps1': ['hygiene.ps1', 'Remove-StaleTestTemp'],
-    'tests/print/print_qa.py': ['hygiene.tidy('],
-    'tests/focus/edge_zone_slot.py': ['hygiene.discard('],
-    'tests/focus/banner_shortcut_qa.py': ['hygiene.tidy('],
     'tests/setup/e2e_real.py': ['hygiene.remove('],
     'tests/update-integration/e2e_install.py': ['hygiene.tidy('],
 }
+# Waiting for their agent guard (tests/agent-guard/run_tests.py PENDING: any change to one of them is refused until its
+# browser launch goes through agent_guard). Each gets its hygiene call in the same change as its guard.
+HYGIENE_AFTER_GUARD = [
+    'tests/focus/annotation_focus_journey.py',
+    'tests/downloads/morph_flash_qa.py',
+    'tests/e2e/about_entry_e2e.py',
+    'tests/e2e/fullscreen_steps.py',
+    'tests/e2e/fullscreen_e2e.py',
+    'tests/e2e/taskbar_identity_e2e.py',
+    'tests/e2e/adblock_update_e2e.py',
+    'tests/e2e/address_selection_e2e.ps1',
+    'tests/e2e/bookmark_rename_e2e.ps1',
+    'tests/e2e/profiles_switch_e2e.ps1',
+    'tests/print/print_qa.py',
+    'tests/focus/edge_zone_slot.py',
+    'tests/focus/banner_shortcut_qa.py',
+]
 
 
 def check(ok, label, detail=''):

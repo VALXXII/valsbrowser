@@ -33,7 +33,6 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / 'tests' / 'annotations'))
 import sandbox_qa as Q   # noqa: E402  (CDP WebSocket client, PrintWindow)
-sys.path.insert(0, str(ROOT / 'tests' / 'hygiene')); import hygiene  # noqa: E402  (tests/hygiene: no heavy leftovers)
 
 APP = ROOT / 'build' / 'fullscreen-e2e-app'
 OUT = ROOT / 'build' / 'fullscreen-e2e'
@@ -497,9 +496,4 @@ if __name__ == '__main__':
     sys.stdout.reconfigure(encoding='utf-8')
     ap = argparse.ArgumentParser(); ap.add_argument('--app', default='build/fullscreen-fix'); ap.add_argument('--split', action='store_true')
     a = ap.parse_args()
-    code = 1
-    try:
-        code = run((ROOT / a.app).resolve(), a.split)
-    finally:   # tests/hygiene: the copy and its profile go (its log zipped into build/fullscreen-e2e when red)
-        hygiene.discard(APP, failed=bool(code), evidence_to=OUT)
-    sys.exit(code)
+    sys.exit(run((ROOT / a.app).resolve(), a.split))

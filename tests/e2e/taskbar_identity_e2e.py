@@ -15,7 +15,6 @@ a portable copy -> no identity; the real Start Menu shortcut unchanged.
 """
 import argparse, ctypes, ctypes.wintypes as W, http.server, os, shutil, subprocess, sys, threading, time
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'hygiene')); import hygiene  # noqa: E402  (tests/hygiene: no heavy leftovers)
 os.environ.setdefault('BROWSER_NO_ONBOARDING', '1')   # fresh installed layout: not the first-run window (src/onboarding-flow.h)
 
 ap = argparse.ArgumentParser(); ap.add_argument('--app', required=True); ap.add_argument('--out', required=True); a = ap.parse_args()
@@ -98,5 +97,4 @@ try:
     check(after == before, 'the real Start Menu shortcut (another install) is untouched')
 finally:
     srv.shutdown()
-    hygiene.tidy(out, failed=bool(fails) or hygiene.crashed())   # tests/hygiene: the installed and portable copies go
 print(f'{fails} failure(s)'); sys.exit(1 if fails else 0)

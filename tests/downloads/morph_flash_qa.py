@@ -31,7 +31,6 @@ Needs an unlocked session (screen captures). Run alone, at night: no other real-
 """
 import argparse, ctypes, ctypes.wintypes as W, http.server, os, shutil, subprocess, sys, threading, time
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'hygiene')); import hygiene  # noqa: E402  (tests/hygiene: no heavy leftovers)
 
 ap = argparse.ArgumentParser(); ap.add_argument('--app', required=True); ap.add_argument('--out', required=True)
 ap.add_argument('--rounds', type=int, default=6); ap.add_argument('--baseline-app')
@@ -220,5 +219,4 @@ try:
 finally:
     k32.CloseHandle(job)   # KILL_ON_JOB_CLOSE: nothing of ours survives
     srv.shutdown()
-    hygiene.tidy(out, failed=bool(fails) or hygiene.crashed())   # the copies go (evidence.zip when red)
 print(f'{fails} failure(s)'); sys.exit(1 if fails else 0)
