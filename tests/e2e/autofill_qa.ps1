@@ -11,6 +11,7 @@ param([string]$Runtime = '', [switch]$SkipBuild, [switch]$KeepEvidence)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 . (Join-Path $PSScriptRoot 'job_guard.ps1')   # every process started here dies with this script, even interrupted
+. (Join-Path $PSScriptRoot '..\agent-guard\agent-guard.ps1')   # no key in this run, no agent for the host (main.cpp inside): tests/agent-guard
 $root = (Resolve-Path '.').Path; $pki = Join-Path $root 'build\e2e-autofill-pki'; $evidence = Join-Path $root 'build\autofill-qa'
 $script:fails = 0
 function Check([bool]$ok, [string]$what) { if ($ok) { "ok   $what" } else { "FAIL $what"; $script:fails++ } }
@@ -134,7 +135,7 @@ $server = Start-Process python -ArgumentList 'tests/e2e/autofill_server.py', $pk
 $env:BROWSER_E2E_PIN_MANIFEST = "$pki\pin.txt"; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$cdp"
 if ($Runtime) { $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = (Resolve-Path $Runtime).Path }
 try {
-  Start-Process -FilePath $hostExe -WorkingDirectory $hostDir; $hp = 0; for ($i = 0; $i -lt 40 -and !$hp; $i++) { Start-Sleep -Milliseconds 250; $hp = HostPids | Select-Object -First 1 }
+  Use-AgentGuardBrowser { Start-Process -FilePath $hostExe -WorkingDirectory $hostDir }; $hp = 0; for ($i = 0; $i -lt 40 -and !$hp; $i++) { Start-Sleep -Milliseconds 250; $hp = HostPids | Select-Object -First 1 }
   Check (WaitLog $log 'E2E BOUND certificate decisions cleared' 20000) 'host ready (product code, fixture pin only)'
   Check (WaitLog $log 'FORMS world installed' 10000) 'the forms world is installed in the tab (P16)'
   $hwnd = (Get-Process -Id $hp).MainWindowHandle; [void][AQ]::Front($hwnd, [uint32]$hp)
@@ -322,7 +323,7 @@ try {
   # the key stayed there; the pill must too (vault_e2e R-2 checks), and the divider + address come after the pill.
   foreach ($p in HostPids) { Stop-Process -Id $p -Force -ErrorAction SilentlyContinue }
   for ($i = 0; $i -lt 60; $i++) { $left = @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -like "*$hostDir*" }); if (!$left.Count) { break }; Start-Sleep -Milliseconds 500 }
-  Start-Process -FilePath $hostExe -ArgumentList '--private' -WorkingDirectory $hostDir
+  Use-AgentGuardBrowser { Start-Process -FilePath $hostExe -ArgumentList '--private' -WorkingDirectory $hostDir }
   $pp = 0; for ($i = 0; $i -lt 40 -and !$pp; $i++) { Start-Sleep -Milliseconds 250; $pp = Get-CimInstance Win32_Process -Filter "Name='browser.exe'" | Where-Object { $_.ExecutablePath -ieq $hostExe -and $_.CommandLine -like '*--private*' } | ForEach-Object ProcessId | Select-Object -First 1 }
   Check ([bool]$pp) 'private window of the fixture started'
   if ($pp) {

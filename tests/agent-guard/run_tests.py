@@ -371,6 +371,8 @@ NEVER_STARTS = {
     'tests/update-integration/test_release_tools.py': 'packaging tools on synthetic files; browser.exe is only a file name there',
     'tests/setup/run_tests.py': 'the browser.exe it installs and starts is the update-core fake browser (tests/update-core/fake_browser.cpp, '
                                 'copied in as browser.exe), started through the real update helper; the real browser is never started',
+    'tests/hygiene/run_tests.py': 'writes a fake 1 MB file named browser.exe into a synthetic run folder to test the cleanup; '
+                                  'its processes are Python and PowerShell on hygiene.py / hygiene.ps1, never a browser',
 }
 PENDING = {
     'test-e2e-pin.ps1': ('cba54796132c457c', 'starts the browser through e2e_pin_test.exe (call operator &), not through agent_guard'),
@@ -382,7 +384,6 @@ PENDING = {
     'tests/e2e/about_entry_e2e.py': ('4e5f29ba0e2b4872', 'starts the browser with subprocess.Popen / subprocess.run, not through agent_guard'),
     'tests/e2e/adblock_update_e2e.py': ('ce521bedd896a858', 'starts the browser with subprocess.Popen, not through agent_guard'),
     'tests/e2e/address_selection_e2e.ps1': ('5661f55f6eac4362', 'starts the browser with Start-Process, not through agent_guard'),
-    'tests/e2e/autofill_qa.ps1': ('b639fa55cbb4dac3', 'starts the browser with Start-Process / the call operator &, not through agent_guard'),
     'tests/e2e/b07_download_e2e.ps1': ('58f06c8e1d097432', 'starts the browser with Start-Process, not through agent_guard'),
     'tests/e2e/bookmark_dnd_e2e.ps1': ('eb6d7e80579ae834', 'starts the browser with Start-Process / the call operator &, not through agent_guard'),
     'tests/e2e/bookmark_rename_e2e.ps1': ('51f1c7cefbc4afa0', 'starts the browser with Start-Process, not through agent_guard'),
