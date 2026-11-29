@@ -45,6 +45,18 @@ static UINT32 PngPixel(const std::wstring& path, int x, int y) {
     }
     if (c) c->Release(); if (fr) fr->Release(); if (d) d->Release(); if (f) f->Release(); return px;
 }
+// The brightest pixel (green channel: these icons are greys) inside `box` (DIP) of a PNG at `k`: an icon's full-coverage
+// stroke, whatever its shape (owner, 2026-11-26: the palette glyph against the « × » beside it).
+static unsigned Brightest(const std::wstring& path, D2D1_RECT_F box, float k) {
+    IWICImagingFactory* f = nullptr; IWICBitmapDecoder* d = nullptr; IWICBitmapFrameDecode* fr = nullptr; IWICFormatConverter* c = nullptr; unsigned best = 0;
+    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f))) && SUCCEEDED(f->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &d)) &&
+        SUCCEEDED(d->GetFrame(0, &fr)) && SUCCEEDED(f->CreateFormatConverter(&c)) && SUCCEEDED(c->Initialize(fr, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom))) {
+        const int x0 = static_cast<int>(std::ceil(box.left * k)) + 1, y0 = static_cast<int>(std::ceil(box.top * k)) + 1, x1 = static_cast<int>(box.right * k) - 1, y1 = static_cast<int>(box.bottom * k) - 1;
+        if (x1 > x0 && y1 > y0) { std::vector<BYTE> px(static_cast<size_t>(x1 - x0) * (y1 - y0) * 4); WICRect r{x0, y0, x1 - x0, y1 - y0};
+            if (SUCCEEDED(c->CopyPixels(&r, (x1 - x0) * 4, static_cast<UINT>(px.size()), px.data()))) for (size_t i = 0; i < px.size(); i += 4) best = std::max<unsigned>(best, px[i + 1]); }
+    }
+    if (c) c->Release(); if (fr) fr->Release(); if (d) d->Release(); if (f) f->Release(); return best;
+}
 // The point of a glyph `size` DIP centred in `box` at 256-box coordinates (gx, gy), in device pixels at `k` = dpi / 96.
 struct Pt { int x, y; };
 static Pt GlyphPoint(D2D1_RECT_F box, float size, float gx, float gy, float k) {
@@ -132,8 +144,18 @@ int wmain(int argc, wchar_t** argv) {
             Check(Near(PngPixel(file(L"1-tiroir-survol@2x"), emblem.x, emblem.y), 0x61481A, 10), "drawer: its newspaper emblem in #61481A");
             const auto b = Downloads::Panel::ActionBox(top, 1);
             Check(Near(PngPixel(file(L"1-tiroir-survol@2x"), static_cast<int>((b.left + 2) * k), static_cast<int>((b.top + 2) * k)), 0x333333, 2), "palette button hovered: #333333 (board 23DD-0)");
-            const auto glyph = GlyphPoint({b.left, b.top, b.right, b.bottom}, 14, 200, 128, k);
-            Check(Near(PngPixel(file(L"1-tiroir-survol@2x"), glyph.x, glyph.y), 0xE6E6E6, 12), "its palette glyph 14 DIP #E6E6E6");
+            // Owner's retouch (2026-11-26, capture 47): the palette glyph is the « × »'s colour (the row icons' white at 128),
+            // at rest and on hover; Paper's #E6E6E6 only while its picker is open.
+            const auto close = Downloads::Panel::ActionBox(top, 0); const D2D1_RECT_F cb{close.left, close.top, close.right, close.bottom}, pb{b.left, b.top, b.right, b.bottom};
+            const unsigned paletteHovered = Brightest(file(L"1-tiroir-survol@2x"), pb, k);
+            drawer.HoverForTest(BookmarksUI::RowHit(veille) + 1); Sleep(260); Check(drawer.RenderForTest(root, file(L"1b-croix-survol@2x").c_str(), dpi, 300, false), "1b drawer, Veille's « × » hovered");
+            const unsigned closeHovered = Brightest(file(L"1b-croix-survol@2x"), cb, k);
+            drawer.HoverForTest(BookmarksUI::RowHit(veille)); Sleep(260); Check(drawer.RenderForTest(root, file(L"1c-ligne-survol@2x").c_str(), dpi, 300, false), "1c drawer, Veille's row hovered (its two buttons at rest)");
+            const unsigned closeRest = Brightest(file(L"1c-ligne-survol@2x"), cb, k), paletteRest = Brightest(file(L"1c-ligne-survol@2x"), pb, k);
+            std::printf("     icon greys: at rest « × » %u, palette %u; hovered « × » %u, palette %u\n", closeRest, paletteRest, closeHovered, paletteHovered);
+            Check(std::abs(static_cast<int>(paletteRest) - static_cast<int>(closeRest)) <= 4, "at rest: the palette glyph is the « × »'s grey (was whiter: #E6E6E6)");
+            Check(std::abs(static_cast<int>(paletteHovered) - static_cast<int>(closeHovered)) <= 4, "hovered: the palette glyph on #333333 is the hovered « × »'s grey");
+            Check(std::abs(static_cast<int>(paletteHovered) - (0x33 + (255 - 0x33) * 128 / 255)) <= 4, "hovered: white at 128 / 255 over #333333 (the row icons' bitmaps)");
         }
         drawer.HoverForTest(0);
         // 2 · The picker unfolded from the keyboard; focus moved to « rocket » (board 23OW-0).
