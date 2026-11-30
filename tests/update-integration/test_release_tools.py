@@ -1194,7 +1194,7 @@ class SignerName(unittest.TestCase):
     repository variable RELEASE_SIGNER_NAME carries it as it is to signtool (/n), to the signature checks and to
     publish.py --require-signer: nothing may expect a comma, or any other shape."""
     NAME = 'Open Source Developer Prenom Nom'
-    SUBJECT = 'CN=Open Source Developer Prenom Nom, O=Open Source Developer, L=Paris, S=Ile-de-France, C=FR'
+    SUBJECT = 'CN=Open Source Developer Prenom Nom, O=Open Source Developer, L=Ville, S=Region, C=XX'   # made up: nobody's
     FACT = {'status': 'Valid', 'signer': SUBJECT, 'thumbprint': 'AB' * 20, 'timestamper': 'CN=Certum Timestamp'}
 
     def signer(self, S, name):
