@@ -148,11 +148,14 @@ valeur est `on`.
 - **Ce que nous faisons (non officiel, comme les projets publics qui signent avec Certum depuis
   GitHub).** `tools/release/simplysign_session.ps1` installe SimplySign Desktop sur la machine de
   GitHub (fichier figé : version, empreinte et signature de son éditeur vérifiées avant de le lancer),
-  calcule lui-même le code à 6 chiffres à partir du secret du QR code, et remplit la fenêtre de
-  connexion. Une seule tentative par publication, jamais deux sessions en même temps.
+  calcule lui-même le code à 6 chiffres à partir du secret du QR code, et le donne au logiciel avec
+  l'identifiant par son option de connexion sans fenêtre (`/autologin`). Une seule tentative par
+  publication, jamais deux sessions en même temps.
 - **Ce qui est prouvé et ce qui ne l'est pas.** Le calcul du code est vérifié contre les valeurs de
-  référence de la norme. La connexion elle-même n'a pas pu être essayée : il faut le vrai compte. La
-  première mise au point se fera en répétition.
+  référence de la norme. Première répétition (30/11/2026) : le téléchargement, les contrôles et
+  l'installation du logiciel de Certum ont réussi sur la machine de GitHub ; le logiciel n'a montré
+  aucune fenêtre de connexion (il démarre réduit près de l'horloge), donc rien n'a été tapé. D'où le
+  passage à `/autologin`, qui reste à prouver à la répétition suivante.
 - **Risques.**
   - Le secret du QR code et l'identifiant suffisent pour signer à ta place. Ils ne sont lus que par la
     tâche `sign`, sur `main`. S'ils fuient : demander un nouveau QR code à Certum.
@@ -297,7 +300,7 @@ Toutes lues le 26/11/2026. La date entre parenthèses est celle de la page.
 - Sectigo (durée de 459 jours ; pas de prix à un an ni d'offre claire pour particulier). https://www.sectigo.com/ssl-certificates-tls/code-signing
 - SignPath Foundation, conditions. https://signpath.org/terms
 - Certum, activation de SimplySign et installation des applications (sans date). https://support.certum.eu/en/how-to-activate-access-to-simply-sign-application/ et https://support.certum.eu/en/installation-of-the-simplysign-application/
-- Projets publics qui signent avec Certum depuis GitHub (méthode non officielle, sources secondaires). https://github.com/jay0lee/certum-cloud-code-sign et https://www.devas.life/how-to-automate-signing-your-windows-app-with-certum/
+- Projets publics qui signent avec Certum depuis GitHub (méthode non officielle, sources secondaires). https://github.com/jay0lee/certum-cloud-code-sign (deux lancements du logiciel puis frappe dans la fenêtre), https://github.com/TIANLI0/codesign (option `/autologin`, lu le 30/11/2026) et https://www.devas.life/how-to-automate-signing-your-windows-app-with-certum/
 - Presse, pour dater la réactivation du Contrôle intelligent (source secondaire). https://www.neowin.net/news/microsoft-removes-mandatory-clean-install-requirement-for-a-windows-11-exclusive-feature/
 
 Non vérifié ce jour : la France dans la liste des pays du compte Store (page muette) ;
@@ -352,17 +355,21 @@ Les échecs possibles de l'ouverture de session, du moins grave au plus grave :
 - `… is not set` : un secret ou la variable manque, ou n'est pas dans l'environnement `release`. Rien n'a été lancé.
 - `SimplySign Desktop installer: unexpected SHA-256` ou `signature not valid` : Certum a remplacé son
   fichier d'installation. Rien n'a été lancé ; le script est à mettre à jour.
-- `showed no login window`, ou `the login window has N text fields, 2 expected: nothing was typed`
-  (suivi de lignes `control: …`) : la fenêtre de connexion n'est pas celle attendue. Rien n'a été tapé,
-  aucune tentative de connexion n'a été faite. Les lignes `control:` servent à adapter le script.
 - `the otpauth text cannot be read`, `has no secret`, `is not base32` : le secret du QR code est mal
-  copié. Rien n'a été tapé.
-- `the certificate did not appear within 90 s` : l'identifiant et le code ont été tapés, puis refusés,
-  ou bien le nom ne correspond pas. **Une tentative de connexion a été faite.** Ne pas relancer avant
-  d'avoir compris : trop de refus peuvent bloquer le compte. Deux tentatives refusées par jour au plus.
+  copié. Rien n'a été envoyé.
+- Après la ligne `Login sent to SimplySign Desktop (/autologin), once.`, le message
+  `the certificate did not appear within 90 s` : l'identifiant et le code ont été donnés au logiciel,
+  et la session ne s'est pas ouverte (connexion refusée, option non comprise par cette version, ou nom
+  différent de celui du certificat). **Il faut compter une tentative de connexion.** Les lignes qui
+  précèdent (`window "…"`, types et noms des éléments affichés, nombre de certificats trouvés sous un
+  autre nom) disent lequel des trois cas s'est produit. Ne pas relancer avant d'avoir compris : trop de
+  refus peuvent bloquer le compte. Deux tentatives par jour au plus.
 
-Ce script n'a encore jamais rencontré le vrai logiciel de Certum : un échec à l'ouverture de session à
-la première répétition est le cas attendu, pas une alerte.
+Répétitions faites :
+
+| Date | Publication | Résultat |
+|---|---|---|
+| 30/11/2026 | 0.3.1256 (page 46488910034) | Logiciel de Certum installé et contrôlé. Aucune fenêtre de connexion en 60 secondes : rien tapé, aucune tentative de connexion. Version publiée normalement, non signée, deux minutes plus tard que d'habitude. |
 
 ### La publication pendant la répétition
 
