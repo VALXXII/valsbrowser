@@ -40,6 +40,9 @@ DOM.getBoxModel: the element's border box in the top viewport, through its frame
                   nothing; the card's « Annoter le cadre » (xoSelect n) = its click, a stale n selects nothing
   canvas          one box: the canvas element
   page element    an element of the page itself: unchanged
+  reflow          (lot 4) the page reflows with no scroll and no window resize — the followed element narrower, taller, pushed
+                  down or pulled up by what is above it: each new place reaches the host within two images (a
+                  ResizeObserver), not at the next 250 ms check (monkey « bascule puis clic » #117 #125 #252, compact #75)
   margins         (the owner's choice B, 24 Nov 2026; Paper « 5.3 · Espacements au survol — padding, gap et marges ») the
                   spacing inspector on a container whose children have their OWN margin: the space between two
                   children = that margin + the gap, each with its band and its value — the margin a flat light band
@@ -497,6 +500,27 @@ try:
         cdp.js("scrollTo(0,55)"); frames(1); t2 = truth("document.querySelector('.mainbox')")
         check(around(box('.bf'), t2) and anchored(t2), f"{pc} · element of the page itself, page scrolled: unchanged")
         cdp.js("scrollTo(0,0)"); cdp.js(f"{H}.cmd('follow',null)"); frames(2)
+
+        # ---------------- lot 4: the page reflows (no scroll, no window resize) — the element shrinks, grows, moves because what
+        # is above it grew: its new place reaches the host in that very frame, not at the next 250 ms check (monkey « bascule
+        # puis clic » #117 #125 #252: a card 491 -> 428 px wide; compact #75: a text one line taller)
+        cdp.js("(()=>{const w=document.createElement('div');w.id='flow';w.style.cssText='position:relative;width:640px;margin:0';"
+               "w.innerHTML='<p id=\"above\" style=\"margin:0;height:40px\"></p><div id=\"card\" style=\"width:491px;height:120px;background:#ccd\"></div>';"
+               "document.body.insertBefore(w,document.body.firstChild)})()"); frames(2)
+        CARD = "document.getElementById('card')"
+        t, hov, sel = select(CARD, "div#card")
+        steps = [("card", "width:428px;height:120px;background:#ccd", "narrower (491 -> 428 px)"),
+                 ("card", "width:428px;height:182px;background:#ccd", "one line taller (+62 px)"),
+                 ("above", "margin:0;height:90px", "pushed down by what is above it (+50 px)"),
+                 ("card", "width:300px;height:68px;background:#ccd", "narrower and shorter"),
+                 ("above", "margin:0;height:20px", "pulled up (-70 px)")]
+        late = []
+        for el_id, css, what in steps:
+            cdp.js(f"document.getElementById({json.dumps(el_id)}).style.cssText={json.dumps(css)}"); frames(2)
+            t2 = truth(CARD)
+            if not anchored(t2): late.append({"change": what, "anchor": anchor(), "element": t2})
+        check(not late, f"{pc} · lot 4: a reflow (no scroll, no resize) — every new size / place of the element reaches the host within two images (5 / 5)", late)
+        cdp.js(f"{H}.cmd('follow',null)"); cdp.js("document.getElementById('flow').remove()"); frames(2)
 
     # ---------------- in the page itself nothing changes: an element out of the screen keeps its true place (rule 6 of #130)
     if load(1.0):
