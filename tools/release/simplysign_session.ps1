@@ -4,18 +4,23 @@
 #   ./tools/release/simplysign_session.ps1 -Open     # install SimplySign Desktop, log in, wait for the certificate
 #   ./tools/release/simplysign_session.ps1 -Close    # end the session (always run, even after a failure)
 #
-# STATUS: NOT VALIDATED YET against a real SimplySign account (none existed when this was written). It follows the
-# method used by public projects that sign with Certum from GitHub Actions; Certum publishes no unattended method.
+# STATUS: the login is NOT VALIDATED YET against the real account. Rehearsal of 30 Nov 2026 (run 46488910034): the
+# pinned installer was downloaded, checked and installed, and the application started, but showed no login window in
+# 60 s (it starts in the notification area); nothing was typed. Since then the login goes through the application's
+# own unattended switch, `SimplySignDesktop.exe /autologin <identifier> <one-time code>`, the method of the public
+# projects that sign with Certum from GitHub Actions (Certum itself documents no unattended method).
 # It is only run by the `sign` job of update-release.yml, itself OFF unless the repository variable RELEASE_SIGNING
 # is "rehearsal" or "on". The first real runs must be rehearsals (nothing they produce is published).
 #
-# Inputs, environment only (never arguments, never printed):
+# Inputs, environment only (never this script's arguments, never printed). The identifier and one six-digit code,
+# valid once for 30 s, are given to the application on its command line, on a runner that is ours alone and is
+# destroyed after the job:
 #   CERTUM_SIMPLYSIGN_ID            the SimplySign account identifier (the e-mail address of the Certum account)
 #   CERTUM_SIMPLYSIGN_TOTP_SECRET   the one-time-code secret of that account: either the otpauth:// text read from the
 #                                   activation QR code, or its base32 `secret` alone
 #   RELEASE_SIGNER_NAME             the subject name on the certificate (what Windows shows as the publisher)
-# One login attempt only: a refused login is never retried here (repeated failures can lock the account), and two
-# sessions must never overlap (the job has its own concurrency group).
+# One login attempt only: a login that did not open the session is never retried here, in any form (repeated failures
+# can lock the account), and two sessions must never overlap (the job has its own concurrency group).
 #
 # Run with Windows PowerShell 5.1 (`shell: powershell` in the workflow): the interpreter its tests use
 # (tests/update-integration/test_release_tools.py), where the UI Automation assemblies are part of the system.
@@ -57,8 +62,8 @@ function Get-Totp([string]$Secret, [long]$At = -1) {   # $At: a fixed Unix time,
     }
     $key = New-Object byte[] ([math]::Floor($bits.Length / 8))
     for ($i = 0; $i -lt $key.Length; $i++) { $key[$i] = [Convert]::ToByte($bits.Substring($i * 8, 8), 2) }
-    # Never start with a code about to expire.
-    while ($At -lt 0 -and ($period - ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() % $period)) -lt 8) { Start-Sleep -Milliseconds 500 }
+    # Never start with a code about to expire: the application still has to start and reach Certum with it.
+    while ($At -lt 0 -and ($period - ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() % $period)) -lt 15) { Start-Sleep -Milliseconds 500 }
     $now = if ($At -ge 0) { $At } else { [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
     $counter = [BitConverter]::GetBytes([long][math]::Floor($now / $period)); [array]::Reverse($counter)
     $hmac = switch ($algorithm) { 'SHA1' { New-Object System.Security.Cryptography.HMACSHA1 (, $key) } 'SHA512' { New-Object System.Security.Cryptography.HMACSHA512 (, $key) } default { New-Object System.Security.Cryptography.HMACSHA256 (, $key) } }
@@ -100,36 +105,56 @@ if (-not (Test-Path $Exe)) {
 }
 if (Find-Certificate $env:RELEASE_SIGNER_NAME) { Write-Host 'The certificate is already available.'; exit 0 }
 
-# 2. One login: identifier + one-time code typed into the application's login window.
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
-$process = Start-Process $Exe -PassThru
-$window = $null
-for ($i = 0; $i -lt 120 -and -not $window; $i++) {
-    Start-Sleep -Milliseconds 500
-    $window = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children,
-        (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id)))
+# What the application shows, for the next adjustment when a login did not open the session: its windows and their
+# controls by type and name. The content of a text field is never read, and the identifier is masked wherever a name
+# carries it (GitHub masks the stored secrets too).
+function Hide-Identifier([string]$Text) {
+    $id = "$env:CERTUM_SIMPLYSIGN_ID".Trim()
+    if ($id) { $Text = $Text.Replace($id, '<identifier>') }
+    $Text
 }
-if (-not $window) { throw 'SimplySign Desktop showed no login window (it may start in the notification area only: adjust this step in a rehearsal)' }
-$edits = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
-    (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)))
-if ($edits.Count -lt 2) {
-    # What the window is made of, for the next rehearsal (control types and names only: nothing secret is on screen yet).
-    $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
-        ForEach-Object { Write-Host ('  control: ' + $_.Current.ControlType.ProgrammaticName + ' "' + $_.Current.Name + '"') }
-    throw "the login window has $($edits.Count) text fields, 2 expected: nothing was typed"
+function Write-Windows {
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $ids = @(Get-Process -Name 'SimplySignDesktop' -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+    Write-Host "SimplySign Desktop processes: $($ids.Count)"
+    $all = [System.Windows.Automation.Condition]::TrueCondition
+    $shown = 0
+    foreach ($window in [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $all)) {
+        if ($ids -notcontains $window.Current.ProcessId) { continue }
+        Write-Host ('  window "' + (Hide-Identifier $window.Current.Name) + '"')
+        foreach ($control in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $all)) {
+            if (++$shown -gt 80) { break }
+            $type = $control.Current.ControlType.ProgrammaticName
+            if ($control.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit) { Write-Host "    $type (content not shown)" }
+            else { Write-Host ('    ' + $type + ' "' + (Hide-Identifier $control.Current.Name) + '"') }
+        }
+    }
 }
-$fill = { param($element, [string]$text)
-    $pattern = $null
-    if ($element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) { $pattern.SetValue($text) }
-    else { $element.SetFocus(); [System.Windows.Forms.SendKeys]::SendWait(($text -replace '([+^%~(){}\[\]])', '{$1}')) } }
-& $fill $edits[0] $env:CERTUM_SIMPLYSIGN_ID
-& $fill $edits[1] (Get-Totp $env:CERTUM_SIMPLYSIGN_TOTP_SECRET)
-$edits[1].SetFocus(); [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
 
-# 3. The session is open when the certificate (with its key in the cloud) shows up in the user's store.
+# 2. Unattended settings of the application (preferences only, no credential): no login dialog at start, none when a
+# program asks for the key (a lost session then fails at once instead of waiting for someone), nothing remembered.
+$settings = 'HKCU:\Software\Certum\SimplySign'
+New-Item -Path $settings -Force | Out-Null
+foreach ($name in 'ShowLoginDialogOnStart', 'ShowLoginDialogOnAppRequest', 'RememberLastUserName', 'Autostart') {
+    New-ItemProperty -Path $settings -Name $name -Value 0 -PropertyType DWord -Force | Out-Null
+}
+
+# 3. One login, by the application's own switch. Nothing of it is printed.
+# An instance the installer may have started (never logged in: this runner is new) is ended first, so that the switch
+# reaches a fresh one.
+Get-Process -Name 'SimplySignDesktop' -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill(); [void]$_.WaitForExit(5000) } catch {} }
+$code = Get-Totp $env:CERTUM_SIMPLYSIGN_TOTP_SECRET
+Write-Host "::add-mask::$code"
+Start-Process -FilePath $Exe -ArgumentList @('/autologin', "$env:CERTUM_SIMPLYSIGN_ID".Trim(), $code) | Out-Null
+Write-Host 'Login sent to SimplySign Desktop (/autologin), once.'
+
+# 4. The session is open when the certificate (with its key in the cloud) shows up in the user's store.
 for ($i = 0; $i -lt 90; $i++) {
     Start-Sleep -Seconds 1
     $certificate = Find-Certificate $env:RELEASE_SIGNER_NAME
     if ($certificate) { Write-Host "SimplySign session open: certificate valid until $($certificate.NotAfter.ToString('yyyy-MM-dd'))."; exit 0 }
 }
-throw 'the certificate did not appear within 90 s: login refused, wrong signer name, or the window changed. Not retried.'
+try { Write-Windows } catch { Write-Host 'The windows of the application could not be listed.' }
+$others = @(Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.HasPrivateKey -and ($_.EnhancedKeyUsageList.ObjectId -contains '1.3.6.1.5.5.7.3.3') }).Count
+Write-Host "Code-signing certificates in the user's store under another name: $others"
+throw 'the certificate did not appear within 90 s: login refused, switch not understood, or wrong signer name. Not retried.'

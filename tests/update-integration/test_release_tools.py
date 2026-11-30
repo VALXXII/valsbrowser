@@ -1302,6 +1302,42 @@ class SigningSession(unittest.TestCase):
         self.assertEqual(sum(l.startswith('refused: ') for l in lines), len(bad), r.stdout)
         self.assertNotIn(marker, r.stdout + r.stderr)
 
+    def test_one_login_by_the_applications_own_switch(self):
+        text = self.SCRIPT.read_text(encoding='utf-8')
+        code = [l for l in text.splitlines() if not l.lstrip().startswith('#')]
+        logins = [l for l in code if '/autologin' in l and 'Start-Process' in l]
+        self.assertEqual(len(logins), 1, 'one login attempt, never a second one in another form')
+        self.assertIn("-ArgumentList @('/autologin', \"$env:CERTUM_SIMPLYSIGN_ID\".Trim(), $code)", logins[0])
+        self.assertNotRegex('\n'.join(code), r'SendKeys|SetValue\(|Set-Clipboard', 'nothing is typed into a window any more')
+        # No loop around the login: the only loops wait (for a fresh code, for the certificate) or list things.
+        at = code.index(logins[0])
+        self.assertNotRegex('\n'.join(code[at - 3:at]), r'\b(for|while|foreach|do)\b')
+        # The code is masked before it is used, and that is the only line that hands it to the log.
+        printed = [l for l in code if re.search(r'Write-(Host|Output)[^\n]*\$code', l)]
+        self.assertEqual(printed, ['Write-Host "::add-mask::$code"'])
+        self.assertLess(code.index(printed[0]), at)
+
+    def test_what_the_application_shows_never_carries_the_identifier(self):
+        if os.name != 'nt' or not shutil.which('powershell'):
+            self.skipTest('Windows PowerShell only')
+        program = ("$ErrorActionPreference='Stop';Set-StrictMode -Version Latest;"
+                   "$ast=[System.Management.Automation.Language.Parser]::ParseFile($args[0],[ref]$null,[ref]$null);"
+                   "foreach ($name in 'Hide-Identifier','Write-Windows') {"
+                   "$fn=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name}.GetNewClosure(),$true);"
+                   "Invoke-Expression $fn.Extent.Text };"
+                   "Hide-Identifier 'Signed in as someone@example.test (someone@example.test)';"
+                   "Write-Windows")   # no SimplySign Desktop here: the listing itself must work and show nothing
+        import sign as S
+        powershell, env = S.windows_powershell()
+        env = dict(env, CERTUM_SIMPLYSIGN_ID=' someone@example.test\n')
+        r = subprocess.run([powershell, '-NoProfile', '-NonInteractive', '-Command', '& {' + program + "} '" + str(self.SCRIPT) + "'"],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), ['Signed in as <identifier> (<identifier>)', 'SimplySign Desktop processes: 0'])
+        text = self.SCRIPT.read_text(encoding='utf-8')
+        self.assertIn('(content not shown)', text, "a text field's content is never read")
+        self.assertNotIn('ValuePattern', text)
+
     def test_script_is_pinned_and_keeps_secrets_out(self):
         text = self.SCRIPT.read_text(encoding='utf-8')
         self.assertRegex(text, r"\$InstallerSha256 = '[0-9a-f]{64}'")
