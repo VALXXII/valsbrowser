@@ -1200,10 +1200,28 @@
       ]
     },
     "#130-règles-5-6-11": {
-      "gap": {
-        "lot": 4,
-        "why": "règles 5, 6 et 11 (recalcul pendant le défilement, glissement de 120 ms, mouvement réduit) : tests/chat/final/qa_final.py, C130_SCROLL_RULES ; parcours o1_regle5_defilement à écrire"
-      }
+      "tests": [
+        {
+          "suite": "chat-units",
+          "what": "chat_units_test.cpp TestLot4 — Stay (règles 5, 6 : entière tant que l'élément est à l'écran, sort avec lui, continu), ScrollSide / OtherSide (règle 10 au défilement), GlideOffset (120 ms au plus ; mouvement réduit : direct, règle 11), GrowthSlide ; ancre prise au bord de l'élément (#117 #125 #252)"
+        },
+        {
+          "suite": "chat-units",
+          "what": "host_contract_test.py — lot 4 : Stay / ScrollSide / glissement dans PlaceBubble, SettleBubble 150 ms après le dernier mouvement (E4), pas d'étape de défilement pendant l'ouverture (#98 #173)"
+        },
+        {
+          "suite": "page-frames",
+          "what": "reflow : la page se réorganise sans défilement ni redimensionnement — chaque nouvelle place de l'élément part vers l'hôte en deux images au plus (5 / 5)"
+        },
+        {
+          "suite": "journeys",
+          "what": "o1_regle5_defilement (nuit) : molette jusqu'au bas, au-delà, retour — bulle entière tant que l'élément l'est, jamais sur l'élément, jamais retenue au bord, revenue à sa place"
+        },
+        {
+          "suite": "monkey-1",
+          "what": "invariant « the bubble is whole in the page area (#130 C) » aussi après un défilement (C130_SCROLL_RULES allumé au lot 4)"
+        }
+      ]
     },
     "#125-parcours-local-en-ligne": {
       "tests": [
