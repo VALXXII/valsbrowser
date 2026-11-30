@@ -4,11 +4,12 @@
 #   ./tools/release/simplysign_session.ps1 -Open     # install SimplySign Desktop, log in, wait for the certificate
 #   ./tools/release/simplysign_session.ps1 -Close    # end the session (always run, even after a failure)
 #
-# STATUS: the login is NOT VALIDATED YET against the real account. Rehearsal of 30 Nov 2026 (run 46488910034): the
-# pinned installer was downloaded, checked and installed, and the application started, but showed no login window in
-# 60 s (it starts in the notification area); nothing was typed. Since then the login goes through the application's
-# own unattended switch, `SimplySignDesktop.exe /autologin <identifier> <one-time code>`, the method of the public
-# projects that sign with Certum from GitHub Actions (Certum itself documents no unattended method).
+# STATUS: validated against the real account by the rehearsal of 30 Nov 2026 (run 46501064982): installer checked and
+# installed, one login, the session open in 30 s, five files signed and accepted by Windows. The login goes through the
+# application's own unattended switch, `SimplySignDesktop.exe /autologin <identifier> <one-time code>`, the method of
+# the public projects that sign with Certum from GitHub Actions (Certum itself documents no unattended method, and may
+# change it). A first rehearsal (run 46488910034) looked for a login window instead: the application shows none (it
+# starts in the notification area).
 # It is only run by the `sign` job of update-release.yml, itself OFF unless the repository variable RELEASE_SIGNING
 # is "rehearsal" or "on". The first real runs must be rehearsals (nothing they produce is published).
 #
