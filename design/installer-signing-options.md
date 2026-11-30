@@ -155,7 +155,9 @@ valeur est `on`.
   référence de la norme. Première répétition (30/11/2026) : le téléchargement, les contrôles et
   l'installation du logiciel de Certum ont réussi sur la machine de GitHub ; le logiciel n'a montré
   aucune fenêtre de connexion (il démarre réduit près de l'horloge), donc rien n'a été tapé. D'où le
-  passage à `/autologin`, qui reste à prouver à la répétition suivante.
+  passage à `/autologin`. Deuxième répétition (même jour) : la session s'ouvre en 30 secondes, cinq
+  fichiers sont signés, horodatés et reconnus par Windows (vérifié aussi sur un autre PC). La chaîne
+  est donc prouvée de bout en bout, sauf le passage du Contrôle intelligent.
 - **Risques.**
   - Le secret du QR code et l'identifiant suffisent pour signer à ta place. Ils ne sont lus que par la
     tâche `sign`, sur `main`. S'ils fuient : demander un nouveau QR code à Certum.
@@ -214,7 +216,7 @@ Pas encore fait :
   registre de l'utilisateur, donc cet essai se fait sur une machine propre ou pendant la répétition,
   pas sur ce PC.
 - Le passage du Contrôle intelligent : il faut le vrai certificat et un PC où il est actif.
-- La connexion automatique à Certum depuis GitHub : il faut le vrai compte (répétition).
+- ~~La connexion automatique à Certum depuis GitHub~~ : faite le 30/11/2026 (partie 9).
 
 ## 6. Ce que Val doit faire
 
@@ -369,6 +371,7 @@ Répétitions faites :
 
 | Date | Publication | Résultat |
 |---|---|---|
+| 30/11/2026 | 0.3.1258 (page 46501064982) | **Réussie.** Session ouverte en 30 secondes par `/autologin`, une seule tentative. `Signed OK: 5 files … [trusted certificate]` : le navigateur, son programme de mise à jour, le pont des annotations, le désinstalleur, l'installateur. Certificat valable jusqu'au 30/11/2027. Tâche de signature : 1 min 12. Les six signatures (les cinq nôtres et celle de Microsoft) vérifiées ensuite par Windows sur un autre PC. Version publiée non signée, page verte. Reste l'essai sur un PC où le Contrôle intelligent est actif. |
 | 30/11/2026 | 0.3.1256 (page 46488910034) | Logiciel de Certum installé et contrôlé. Aucune fenêtre de connexion en 60 secondes : rien tapé, aucune tentative de connexion. Version publiée normalement, non signée, deux minutes plus tard que d'habitude. |
 
 ### La publication pendant la répétition
