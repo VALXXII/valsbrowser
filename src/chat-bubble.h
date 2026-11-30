@@ -284,7 +284,10 @@ inline Rect Stay(const Rect& r, const Rect& element, const Rect& area, int margi
         const int hi = std::max(area.bottom - margin - H, std::min(element.bottom - margin - H, element.top - margin));
         s.top = Clamp(r.top, lo, hi); s.bottom = s.top + H;                    // taller than the page area allows: its top wins (rule 3)
     } else if (side == Side::Inside) {
-        s.bottom = std::max(std::min(element.bottom, area.bottom) - margin, element.top + margin + H); s.top = s.bottom - H;
+        // the bottom of what is visible of it (its bottom coming up takes the bubble along); its top coming down pushes the bubble
+        // out once the bubble would stick out above it — never more than its anchored place (an element whose top was already
+        // near the banner at the opening: the bubble sat higher than its top, it is not pushed at rest)
+        s.bottom = std::max(std::min(element.bottom, area.bottom) - margin, std::min(element.top + margin + H, r.bottom)); s.top = s.bottom - H;
         s.right = Clamp(std::min(element.right, area.right) - margin, area.left + margin + W, area.right - margin); s.left = s.right - W;
     }
     return s;

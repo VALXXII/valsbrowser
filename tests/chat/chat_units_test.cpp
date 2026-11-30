@@ -1143,7 +1143,13 @@ static void TestLot4() {
         const Rect s = Stay(Rect{852, 1100, 1172, 1392}, big, area, m, Side::Inside);
         Check(s.bottom == area.bottom - m && s.right == 1180 - m, "rule 9 + 5: inside, held at the bottom right corner of what is visible");
         const Rect up = Stay(Rect{852, 400, 1172, 692}, {20, -900, 1180, 600}, area, m, Side::Inside);
-        Check(up.bottom == 600 - m, "rule 6: its bottom coming up, the bubble leaves with it (8 px inside)"); }
+        Check(up.bottom == 600 - m, "rule 6: its bottom coming up, the bubble leaves with it (8 px inside)");
+        const Rect low{20, 200, 1180, 1400};   // fills the page area but starts 100 px under the banner: a tall conversation sits higher than its top
+        const auto pl = Place(low, 320, 750, area, gap, m, Side::Right, lead, 0, Point{}, 0, 120);
+        const Rect rest = Stay(Anchored(AnchorOf(pl, low), low, 320, 750), low, area, m, Side::Inside);
+        Check(pl.side == Side::Inside && rest.bottom == pl.rect.bottom && rest.top == pl.rect.top && rest.bottom <= area.bottom - m, "rule 9 + 5: at rest the place of the opening is kept (never pushed out of the page area by its own top)");
+        const Rect down = Stay(Anchored(AnchorOf(pl, low), {20, 860, 1180, 2060}, 320, 750), {20, 860, 1180, 2060}, area, m, Side::Inside);
+        Check(down.top >= 860 - 92 && down.bottom > area.bottom, "rule 6: its top far down the page area, the bubble goes out with it"); }
     // --- ScrollSide: rule 10 during a scroll; right / left after a reflow
     {   const Rect el{20, 500, 1180, 560};   // below it, the bubble 300 px high: cut when the element goes down
         const Rect below{16, 572, 336, 872};
