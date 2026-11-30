@@ -25,6 +25,8 @@ import argparse, ctypes, ctypes.wintypes as W, json, os, pathlib, re, shutil, su
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'tests' / 'annotations'))
 import sandbox_qa as Q   # noqa: E402  (CDP WebSocket)
+sys.path.insert(0, str(ROOT / 'tests' / 'agent-guard'))
+import agent_guard as G   # noqa: E402  (no agent of this computer: tests/agent-guard)
 
 ap = argparse.ArgumentParser()
 ap.add_argument('build'); ap.add_argument('label')
@@ -127,12 +129,14 @@ def launch():
             assert not any((d / (n + x)).exists() for x in ('', '.exe', '.cmd')), f'{n} in the sealed home: refused'
     assert pathlib.Path(env['BROWSER_CHAT_FAKE_AGENT'].split('"')[1]).is_absolute() and FAKE.is_file(), 'fake agent path: refused'
     assert env['BROWSER_ANNOTATIONS_TEST'] == '1' and str(AGENTS).startswith(str(ROOT / 'build')), 'test environment: refused'
+    env = G.secure_env(env, work=WORK, exe=APP / 'browser.exe', fake=FAKE)   # the same, through tests/agent-guard
     block = ''.join(f'{k}={v}\0' for k, v in env.items()) + '\0'
     si = SI(); si.cb = ctypes.sizeof(si); si.lpDesktop = 'WinSta0\\' + DESK; si.dwFlags = 1; si.wShowWindow = 3   # maximized, as a user window
     pi = PI()
     ok = k32.CreateProcessW(str(APP / 'browser.exe'), None, None, None, False, 0x00000400, ctypes.create_unicode_buffer(block), str(APP), ctypes.byref(si), ctypes.byref(pi))
     assert ok, ctypes.get_last_error()
     proc = pi; say(f'>>> browser started (pid {pi.dwProcessId}) on the hidden desktop')
+    G.watch(pi.dwProcessId, env, log=APP / 'prototype.log', work=WORK)   # agent processes and launches; pump_log reads the rest
     end = time.time() + 60
     while time.time() < end and not page_target(): time.sleep(0.2)
     assert page_target(), 'page target never came'
@@ -287,13 +291,12 @@ check(bool(last and want) and abs(last['top'] - want['top']) <= 2 and abs(last['
       'E4: the scroll settled — the page was told the room around the bubble where it is now (not at the next click)', {'told': rooms[-3:], 'where it is': want})
 scroll_to(0)
 
-# rule 5: scrolled until the card is near the bottom of the page area; then out; then back
-pa = page_area(); c0 = card(); y_card = (c0[1] - pa[1]) / k
-H = surface_height() or 0
-target = y_card - (pa[3] - pa[1]) / k + 70   # the card's top 70 CSS px above the bottom: no room under it for the bubble
-if target < 0:   # the page cannot scroll that way from 0: push the card down instead
-    ev(t, f"document.getElementById('above').style.height='{int(200 - target + 20)}px'"); settle(0.5); target = 20
-    pa = page_area(); c0 = card(); y_card = (c0[1] - pa[1]) / k; target = max(0, y_card - (pa[3] - pa[1]) / k + 70)
+# rule 5: scrolled until the card (now 40 px high: shorter than the bubble) is WHOLE but near the bottom of the page area —
+# at Paper's place (+12, top -4) the bubble would be cut; then the card out; then back
+ev(t, "document.getElementById('card').style.height='40px'"); settle(0.4)
+pa = page_area(); areaH = (pa[3] - pa[1]) / k
+ev(t, f"document.getElementById('above').style.height='{int(areaH + 100)}px'"); scroll_to(0)   # the card below the fold
+target = 100 + 52   # scrolled by that much: the card's top 52 CSS px above the bottom, its bottom 12 px above it
 scroll_to(target)
 b, c, pa = bubble(), card(), page_area(); H = surface_height() or H
 whole = bool(b) and b[1] >= pa[1] + m8 - 2 and b[3] <= pa[3] - m8 + 2 and H and abs((b[3] - b[1]) - H) <= 2

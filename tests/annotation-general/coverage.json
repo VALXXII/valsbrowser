@@ -1218,6 +1218,10 @@
           "what": "o1_regle5_defilement (nuit) : molette jusqu'au bas, au-delà, retour — bulle entière tant que l'élément l'est, jamais sur l'élément, jamais retenue au bord, revenue à sa place"
         },
         {
+          "suite": "lot4-hidden-desktop",
+          "what": "vrai navigateur, bureau caché : carte rétrécie / poussée (bord suivi), place dite à la page après le défilement (E4), carte près du bas (bulle entière), carte sortie (bulle partie), retour ; jamais la ligne R39"
+        },
+        {
           "suite": "monkey-1",
           "what": "invariant « the bubble is whole in the page area (#130 C) » aussi après un défilement (C130_SCROLL_RULES allumé au lot 4)"
         }
