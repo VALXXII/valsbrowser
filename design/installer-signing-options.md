@@ -3,6 +3,8 @@
 Recherche du 26 novembre 2026. Aucun achat, aucun compte créé, aucune inscription.
 Mise à jour du même jour : le propriétaire a choisi l'option A (Certum) ; les parties 4 à 6 décrivent la
 chaîne de signature préparée, ses essais et ce qu'il lui reste à faire.
+Mise à jour du 30 novembre 2026 : le certificat est émis, les deux secrets et le nom du signataire sont
+créés dans GitHub ; la partie 9 est la liste de contrôle de la répétition.
 Chaque fait porte sa source et sa date (liste en bas). « Confirmé » = lu ce jour dans une page
 officielle. « Déduit » = conclusion tirée de ces pages ou du code, pas encore prouvée par un essai.
 
@@ -43,8 +45,8 @@ laisse « Exécuter quand même ». Les PC sans Contrôle intelligent voient seu
 
 Détails utiles :
 
-- **Nom affiché.** Avec A, Windows affiche « Open Source Developer, Prénom Nom » ; avec B et D,
-  le nom civil. Aucune option pour particulier n'affiche une marque : il faut une société pour cela.
+- **Nom affiché.** Avec A, Windows affiche « Open Source Developer Prénom Nom », sans virgule (lu sur
+  le certificat émis le 30/11/2026) ; avec B et D, le nom civil. Aucune option pour particulier n'affiche une marque : il faut une société pour cela.
 - **A, condition « open source ».** Certum demande l'adresse d'un projet open source public où le
   lien avec le demandeur est visible, une pièce d'identité et un justificatif de domicile. Il
   révoque le certificat s'il sert à signer un logiciel vendu. Le dépôt public sous licence MIT
@@ -121,7 +123,7 @@ Variable du dépôt GitHub `RELEASE_SIGNING` (Settings › Secrets and variables
 | Valeur | Effet |
 |---|---|
 | absente (aujourd'hui) | Rien ne change : aucune signature, publication comme avant. |
-| `rehearsal` | Répétition : GitHub ouvre la session Certum, signe, contrôle, et garde le résultat de côté. La version **publiée reste non signée**, et un échec de la répétition ne bloque aucune publication. |
+| `rehearsal` | Répétition : GitHub ouvre la session Certum, signe, contrôle, et garde le résultat de côté. La version **publiée reste non signée**, et un échec de la répétition ne bloque aucune publication. La publication attend seulement la fin de l'essai de signature (30 minutes au plus). |
 | `on` | Seuls les fichiers signés sont publiés. Pas de signature valable, pas de publication. |
 
 Dans `.github/workflows/update-release.yml` : la tâche `build` ne change pas et ne voit aucun secret ;
@@ -135,7 +137,7 @@ valeur est `on`.
 |---|---|---|
 | `CERTUM_SIMPLYSIGN_ID` | Settings › Environments › `release` › Environment secrets | L'identifiant du compte SimplySign (l'adresse e-mail du compte Certum). |
 | `CERTUM_SIMPLYSIGN_TOTP_SECRET` | même endroit | Le secret contenu dans le QR code d'activation (le texte qui commence par `otpauth://`, ou sa partie `secret`). |
-| `RELEASE_SIGNER_NAME` | Settings › Secrets and variables › Actions › Variables | Le nom exact écrit sur le certificat (celui que Windows affichera). |
+| `RELEASE_SIGNER_NAME` | Settings › Secrets and variables › Actions › Variables | Le nom exact écrit sur le certificat (celui que Windows affichera) : `Open Source Developer Valentin Salvador`, sans virgule ni guillemets. |
 
 ### Comment GitHub atteint la clé rangée chez Certum
 
@@ -241,12 +243,14 @@ Dans l'ordre. Rien ici ne se délègue : c'est ton identité et ta clé.
 5. **Créer les deux secrets et les deux variables dans GitHub**, dépôt `VALXXII/browser` (les noms sont
    dans le tableau de la partie 4) :
    - `CERTUM_SIMPLYSIGN_ID` et `CERTUM_SIMPLYSIGN_TOTP_SECRET` dans l'environnement `release` ;
-   - la variable `RELEASE_SIGNER_NAME` : le nom exact du certificat, tel que Certum l'a émis
-     (il commence par « Open Source Developer, ») ;
+   - la variable `RELEASE_SIGNER_NAME` : le nom exact du certificat, tel que Certum l'a émis :
+     `Open Source Developer Valentin Salvador`, sans virgule après « Developer », sans guillemets ;
    - la variable `RELEASE_SIGNING` : ne la crée pas encore.
-6. **Prévenir Chief.** On fusionne alors la chaîne, tu mets `RELEASE_SIGNING` sur `rehearsal`, et on
-   regarde une ou deux publications : GitHub essaie de signer, la version publiée reste comme
-   aujourd'hui. On corrige la connexion automatique si besoin.
+   Fait le 30/11/2026 (les deux secrets sont bien dans l'environnement `release`).
+6. **Prévenir Chief.** La chaîne est déjà dans `main`. Au moment que Chief t'indique, tu crées
+   `RELEASE_SIGNING` avec la valeur `rehearsal`, et on regarde une ou deux publications : GitHub essaie
+   de signer, la version publiée reste comme aujourd'hui. On corrige la connexion automatique si
+   besoin. Le déroulé exact est dans la partie 9.
 7. **Essayer une version signée sur un PC où le Contrôle intelligent est actif** (le fichier signé de la
    répétition). C'est la seule preuve qui compte.
 8. **Mettre `RELEASE_SIGNING` sur `on`.** À partir de là chaque version publiée est signée.
@@ -301,3 +305,101 @@ l'appartenance de Certum au programme de Microsoft (connue, non relue) ; le dél
 Certum ; l'accord de Certum pour une signature sans personne devant l'écran ; le comportement
 réel du Contrôle intelligent face à un fichier signé par un certificat tout neuf (des
 témoignages non vérifiés parlent de blocages malgré la signature).
+
+## 9. La répétition : liste de contrôle
+
+Pour celui qui suit la première publication avec `RELEASE_SIGNING = rehearsal`. Personne ne lit,
+n'affiche ni ne copie la valeur d'un secret : seuls les noms se vérifient.
+
+### Avant
+
+1. La correction « nom sans virgule » est dans `main` et sa publication est verte.
+2. Les noms sont au bon endroit (commandes qui ne montrent que des noms) :
+   - `gh api repos/VALXXII/browser/environments/release/secrets -q ".secrets[].name"` donne
+     `CERTUM_SIMPLYSIGN_ID` et `CERTUM_SIMPLYSIGN_TOTP_SECRET` ;
+   - `gh secret list` (les secrets du dépôt entier) ne les contient **pas** : un secret du dépôt est
+     lisible depuis n'importe quelle branche, un secret de l'environnement `release` seulement depuis `main` ;
+   - `gh variable list` montre `RELEASE_SIGNER_NAME` = `Open Source Developer Valentin Salvador`.
+3. Le secret du QR code tient sur une seule ligne : le texte `otpauth://…` entier, ou sa partie `secret` seule.
+4. Aucune publication n'est en cours (`gh run list --workflow update-release --limit 1`).
+
+### Déclencher
+
+Val crée la variable `RELEASE_SIGNING` = `rehearsal` (Settings › Secrets and variables › Actions ›
+Variables › New repository variable). Il ne se passe rien à cet instant : la répétition a lieu à la
+**publication suivante**, c'est-à-dire à la prochaine fusion dans `main`.
+
+La variable doit exister **avant** cette fusion. Créée pendant une publication déjà lancée, elle fait
+échouer l'essai de signature de cette publication-là (l'application à signer n'a pas été mise de côté) :
+sans gravité, mais la répétition est perdue.
+
+### Pendant : la tâche « Sign with the cloud key, package, check »
+
+Elle démarre quand « Build, test, package » est verte (environ 1 h 15 après la fusion) et dure quelques minutes.
+
+| Étape | Ce qu'on doit lire | Si ça échoue |
+|---|---|---|
+| Download the unsigned application | étape verte | La variable a été créée après le début de la publication : recommencer à la suivante. |
+| Open the SimplySign session (cloud key) | `SimplySign session open: certificate valid until AAAA-MM-JJ.` | Voir la liste ci-dessous. |
+| Sign the executables, package, sign the setup, check every signature | `Signature kept: WebView2Loader.dll (…Microsoft…)`, `Package OK`, `ZIP OK`, `Setup OK`, puis `Signed OK: N files by CN=Open Source Developer Valentin Salvador, … [trusted certificate], timestamp http://time.certum.pl` | `is signed by …, expected …` : la variable ne porte pas le nom du certificat. `signtool could not sign` : la session n'était pas ouverte. `has no timestamp` : le service d'horodatage de Certum était en panne (trois essais automatiques). |
+| Close the SimplySign session | `SimplySign session closed.` (toujours, même après un échec) | |
+| Upload signed release assets | le fichier `browser-<version>-win-x64-signed` dans la page de la publication (gardé 7 jours) | |
+
+`[TEST certificate (not trusted by Windows)]` ne doit jamais apparaître ici.
+
+Les échecs possibles de l'ouverture de session, du moins grave au plus grave :
+
+- `… is not set` : un secret ou la variable manque, ou n'est pas dans l'environnement `release`. Rien n'a été lancé.
+- `SimplySign Desktop installer: unexpected SHA-256` ou `signature not valid` : Certum a remplacé son
+  fichier d'installation. Rien n'a été lancé ; le script est à mettre à jour.
+- `showed no login window`, ou `the login window has N text fields, 2 expected: nothing was typed`
+  (suivi de lignes `control: …`) : la fenêtre de connexion n'est pas celle attendue. Rien n'a été tapé,
+  aucune tentative de connexion n'a été faite. Les lignes `control:` servent à adapter le script.
+- `the otpauth text cannot be read`, `has no secret`, `is not base32` : le secret du QR code est mal
+  copié. Rien n'a été tapé.
+- `the certificate did not appear within 90 s` : l'identifiant et le code ont été tapés, puis refusés,
+  ou bien le nom ne correspond pas. **Une tentative de connexion a été faite.** Ne pas relancer avant
+  d'avoir compris : trop de refus peuvent bloquer le compte. Deux tentatives refusées par jour au plus.
+
+Ce script n'a encore jamais rencontré le vrai logiciel de Certum : un échec à l'ouverture de session à
+la première répétition est le cas attendu, pas une alerte.
+
+### La publication pendant la répétition
+
+- La tâche « Publish to VALXXII/browser-releases » attend la fin de l'essai de signature (30 minutes au
+  plus), puis publie les fichiers **non signés**, comme aujourd'hui.
+- Si l'essai de signature échoue, la publication a lieu quand même, mais la page de la publication
+  s'affiche en rouge. Il faut regarder la tâche « Publish », pas la couleur d'ensemble.
+- À vérifier : `gh release list -R VALXXII/browser-releases --limit 1` montre la nouvelle version, et son
+  `release-info.json` dit `"signed": false`.
+
+### La répétition est réussie quand
+
+1. la ligne `Signed OK … [trusted certificate]` porte le bon nom ;
+2. le fichier `browser-<version>-win-x64-signed` existe ;
+3. la version publique est sortie, non signée, à l'heure habituelle plus quelques minutes ;
+4. les journaux ne montrent ni l'identifiant ni le texte `otpauth` (GitHub les remplace par `***`) ;
+5. l'installateur signé passe sur un PC où le Contrôle intelligent est actif (étape 7 de la partie 6) :
+   `gh run download <numéro de la publication> -n browser-<version>-win-x64-signed`, puis sur ce PC,
+   clic droit sur le `-setup.exe` › Propriétés › Signatures numériques (le nom, « Cette signature
+   numérique est valide », un horodatage), et enfin l'installation.
+
+Ensuite seulement, et de préférence après deux répétitions réussies, `RELEASE_SIGNING` passe à `on`
+(étape 8). Avec `on` : pas de signature valable, pas de publication, et la page s'affiche en rouge.
+
+### Revenir en arrière
+
+- **Arrêter la répétition** : supprimer la variable `RELEASE_SIGNING`. Dès la publication suivante tout
+  est comme avant ; il n'y a rien à défaire dans le code. Même geste pour quitter `on`.
+- **Doute sur un secret** : supprimer les deux secrets de l'environnement `release`, puis demander à
+  Certum un nouveau QR code ; l'ancien ne vaut plus rien.
+- **Les fichiers signés d'une répétition** ne sont jamais publiés ; ils disparaissent seuls après 7 jours
+  et peuvent être supprimés à la main dans la page de la publication.
+- **Dernier recours**, si un fichier signé à tort circulait : faire révoquer le certificat chez Certum.
+
+### À savoir
+
+- Relancer seulement la tâche de signature (« Re-run failed jobs ») n'est possible que pendant 24 heures
+  (l'application à signer est gardée un jour) et refait une tentative de connexion.
+- Chaque répétition coûte une publication entière (environ 1 h 15 de machine Windows chez GitHub).
+- Les deux étapes de session tournent avec Windows PowerShell, celui avec lequel le script est testé.

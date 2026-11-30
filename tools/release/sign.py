@@ -135,6 +135,10 @@ class Signer:
 
     def __init__(self, name: str | None = None, pfx: Path | None = None, expect: str | None = None,
                  timestamp_url: str | None = DEFAULT_TIMESTAMP_URL):
+        # The name as the certificate shows it, whatever it is made of (Certum's « Open Source Developer <first name>
+        # <last name> », no comma): given as it is to signtool (/n) and looked for in the signer's subject. Only the
+        # spaces or line end around a value typed into a settings page are dropped.
+        name = (name or '').strip() or None
         if bool(name) == bool(pfx):
             raise SystemExit('signing needs exactly one of --sign-name (a certificate of the user store) or --sign-pfx (a test file)')
         if pfx and not Path(pfx).is_file():

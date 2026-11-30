@@ -1136,7 +1136,9 @@ class Workflow(unittest.TestCase):
                       "(vars.RELEASE_SIGNING == 'rehearsal' || vars.RELEASE_SIGNING == 'on')", sign)
         self.assertIn('cancel-in-progress: false', sign)
         self.assertEqual(sign.count('simplysign_session.ps1 -Open'), 1)
-        self.assertIn("if: always()\n        shell: pwsh\n        run: ./tools/release/simplysign_session.ps1 -Close", sign)
+        self.assertIn("if: always()\n        shell: powershell\n        run: ./tools/release/simplysign_session.ps1 -Close", sign)
+        # The session script runs under Windows PowerShell 5.1, the interpreter SigningSession tests it with.
+        self.assertRegex(sign, r"shell: powershell\n        env:\n(          [A-Z_]+: [^\n]+\n)+        run: ./tools/release/simplysign_session\.ps1 -Open")
         self.assertLess(sign.index('simplysign_session.ps1 -Open'), sign.index('--sign-name'))
         self.assertNotIn('--sign-pfx', text, 'a test certificate never signs in the release workflow')
         self.assertNotIn('--sign-name', build)
@@ -1187,6 +1189,72 @@ class SignatureCheck(unittest.TestCase):
             self.assertEqual(facts[0]['signer'], '')
 
 
+class SignerName(unittest.TestCase):
+    """The signer's name as Certum issued it: « Open Source Developer <first name> <last name> », with no comma. The
+    repository variable RELEASE_SIGNER_NAME carries it as it is to signtool (/n), to the signature checks and to
+    publish.py --require-signer: nothing may expect a comma, or any other shape."""
+    NAME = 'Open Source Developer Prenom Nom'
+    SUBJECT = 'CN=Open Source Developer Prenom Nom, O=Open Source Developer, L=Paris, S=Ile-de-France, C=FR'
+    FACT = {'status': 'Valid', 'signer': SUBJECT, 'thumbprint': 'AB' * 20, 'timestamper': 'CN=Certum Timestamp'}
+
+    def signer(self, S, name):
+        with mock.patch.object(S, 'find_signtool', return_value=Path('signtool.exe')):
+            return S.Signer(name=name)
+
+    def test_signtool_gets_the_name_as_it_is(self):
+        import sign as S
+        signer = self.signer(S, f'  {self.NAME}\n')   # as typed into a settings page
+        self.assertEqual((signer.name, signer.expect, signer.test), (self.NAME, self.NAME, False))
+        ran = []
+        done = subprocess.CompletedProcess([], 0, '', '')
+        with mock.patch.object(S, 'has_signature', return_value=False), \
+                mock.patch.object(S.subprocess, 'run', side_effect=lambda cmd, **kw: ran.append(cmd) or done):
+            signer.sign(Path('browser.exe'))
+        self.assertEqual(len(ran), 1)
+        self.assertEqual(ran[0][ran[0].index('/n') + 1], self.NAME)
+        self.assertEqual(ran[0][-1], 'browser.exe')
+
+    def test_the_checks_accept_this_name_and_no_other(self):
+        import sign as S
+        with mock.patch.object(S, 'signature_info', side_effect=lambda paths: [dict(self.FACT) for _ in paths]), \
+                mock.patch.object(S, 'trust_code', return_value=S.TRUSTED):
+            facts = self.signer(S, self.NAME).check([Path('browser.exe'), Path('setup.exe')])
+            self.assertEqual([f['signer'] for f in facts], [self.SUBJECT] * 2)
+            for other in ('Open Source Developer, Prenom Nom', 'Open Source Developer Autre Nom'):
+                with self.assertRaises(SystemExit) as refused:
+                    self.signer(S, other).check([Path('browser.exe')])
+                self.assertIn('expected', str(refused.exception))
+
+    def test_publishing_requires_this_name(self):
+        info = {'signed': True, 'testSignature': False, 'signer': self.SUBJECT}
+        P.require_signer(info, self.NAME)
+        P.require_signer(info, f' {self.NAME.upper()}\n')   # case and the spaces around never matter
+        for other in ('Open Source Developer, Prenom Nom', 'Open Source Developer Autre Nom', '', '  '):
+            with self.assertRaises(SystemExit):
+                P.require_signer(info, other)
+        for bad in ({**info, 'signed': False}, {**info, 'testSignature': True}, {**info, 'signer': 'CN=Someone Else'}):
+            with self.assertRaises(SystemExit):
+                P.require_signer(bad, self.NAME)
+
+    def test_the_session_script_looks_for_the_name_as_it_is(self):
+        if os.name != 'nt' or not shutil.which('powershell'):
+            self.skipTest('Windows PowerShell only')
+        # Find-Certificate's own filter, on subjects instead of the certificate store.
+        text = (ROOT / 'tools/release/simplysign_session.ps1').read_text(encoding='utf-8')
+        self.assertIn('[System.Management.Automation.WildcardPattern]::Escape($Name.Trim())', text)
+        self.assertIn('$_.Subject -like "*$Name*"', text)
+        program = ("$ErrorActionPreference='Stop';"
+                   "$Name=[System.Management.Automation.WildcardPattern]::Escape($args[0].Trim());"
+                   "foreach ($subject in $args[1..($args.Count-1)]) { [string]($subject -like \"*$Name*\") }")
+        import sign as S
+        powershell, env = S.windows_powershell()
+        subjects = [self.SUBJECT, 'CN="Open Source Developer, Prenom Nom", O=Open Source Developer, C=FR', 'CN=Open Source Developer Autre Nom, C=FR']
+        r = subprocess.run([powershell, '-NoProfile', '-NonInteractive', '-Command', '& {' + program + "} ' " + self.NAME + " ' "
+                            + ' '.join("'" + s + "'" for s in subjects)], capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.split(), ['True', 'False', 'False'])
+
+
 class SigningSession(unittest.TestCase):
     """tools/release/simplysign_session.ps1: the parts that can be proven without an account."""
     SCRIPT = ROOT / 'tools/release/simplysign_session.ps1'
@@ -1213,6 +1281,26 @@ class SigningSession(unittest.TestCase):
                            capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.split(), [want for _, _, want in cases])
+
+    def test_an_unreadable_otpauth_text_never_reaches_the_log(self):
+        if os.name != 'nt' or not shutil.which('powershell'):
+            self.skipTest('Windows PowerShell only')
+        marker = 'KRUGS4ZANFZSA3TPOQQGCIDSMVQWYIDTMVRXEZLU'   # stands for the secret: must never be printed
+        program = ("$ErrorActionPreference='Stop';"
+                   "$ast=[System.Management.Automation.Language.Parser]::ParseFile($args[0],[ref]$null,[ref]$null);"
+                   "$fn=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-Totp'},$true);"
+                   "Invoke-Expression $fn.Extent.Text;"
+                   "foreach ($text in $args[1..($args.Count-1)]) { try { Get-Totp $text 59 | Out-Null; 'no error' } catch { 'refused: ' + $_.Exception.Message } }")
+        bad = [f'otpauth://[{marker}', f'otpauth://totp/x?secret={marker}&digits={marker}', f'otpauth://totp/x?secret={marker}&period=x{marker}',
+               f'otpauth://totp/x?secret={marker}&digits=40', f'otpauth://totp/x?issuer={marker}', f'otpauth://totp/x?secret={marker}*']
+        import sign as S
+        powershell, env = S.windows_powershell()
+        r = subprocess.run([powershell, '-NoProfile', '-NonInteractive', '-Command', '& {' + program + "} '" + str(self.SCRIPT) + "' "
+                            + ' '.join("'" + b + "'" for b in bad)], capture_output=True, text=True, env=env)
+        lines = r.stdout.split('\n')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(sum(l.startswith('refused: ') for l in lines), len(bad), r.stdout)
+        self.assertNotIn(marker, r.stdout + r.stderr)
 
     def test_script_is_pinned_and_keeps_secrets_out(self):
         text = self.SCRIPT.read_text(encoding='utf-8')

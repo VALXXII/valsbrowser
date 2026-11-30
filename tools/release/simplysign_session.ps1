@@ -16,8 +16,12 @@
 #   RELEASE_SIGNER_NAME             the subject name on the certificate (what Windows shows as the publisher)
 # One login attempt only: a refused login is never retried here (repeated failures can lock the account), and two
 # sessions must never overlap (the job has its own concurrency group).
+#
+# Run with Windows PowerShell 5.1 (`shell: powershell` in the workflow): the interpreter its tests use
+# (tests/update-integration/test_release_tools.py), where the UI Automation assemblies are part of the system.
 param([switch]$Open, [switch]$Close)
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'   # Windows PowerShell draws a progress bar per block downloaded: minutes for the installer
 Set-StrictMode -Version Latest
 
 # The installer is pinned: version, SHA-256 and publisher, all three checked before it runs.
@@ -32,13 +36,18 @@ function Get-Totp([string]$Secret, [long]$At = -1) {   # $At: a fixed Unix time,
     # values as reported by the public projects (SHA-256, 6 digits, 30 s).
     $algorithm, $digits, $period, $seed = 'SHA256', 6, 30, $Secret.Trim()
     if ($seed -like 'otpauth://*') {
+        # PowerShell's own conversion errors quote the value they could not read: an otpauth text that cannot be read
+        # must never reach the log through one (GitHub masks the stored secret, not a part of it).
         $query = @{}
-        foreach ($pair in ([uri]$seed).Query.TrimStart('?').Split('&')) { $k, $v = $pair.Split('=', 2); $query[$k.ToLowerInvariant()] = [uri]::UnescapeDataString($v) }
+        try {
+            foreach ($pair in ([uri]$seed).Query.TrimStart('?').Split('&')) { $k, $v = $pair.Split('=', 2); $query[$k.ToLowerInvariant()] = [uri]::UnescapeDataString($v) }
+            if ($query.ContainsKey('algorithm')) { $algorithm = $query['algorithm'].ToUpperInvariant().Replace('-', '') }
+            if ($query.ContainsKey('digits')) { $digits = [int]$query['digits'] }
+            if ($query.ContainsKey('period')) { $period = [int]$query['period'] }
+        } catch { throw 'the otpauth text cannot be read (its content is not shown)' }
         if (-not $query.ContainsKey('secret')) { throw 'the otpauth text has no secret' }
+        if ($digits -lt 6 -or $digits -gt 8 -or $period -lt 15 -or $period -gt 120) { throw 'the otpauth text has unusual digits or period' }
         $seed = $query['secret']
-        if ($query.ContainsKey('algorithm')) { $algorithm = $query['algorithm'].ToUpperInvariant().Replace('-', '') }
-        if ($query.ContainsKey('digits')) { $digits = [int]$query['digits'] }
-        if ($query.ContainsKey('period')) { $period = [int]$query['period'] }
     }
     $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
     $bits = ''
@@ -61,6 +70,9 @@ function Get-Totp([string]$Secret, [long]$At = -1) {   # $At: a fixed Unix time,
 }
 
 function Find-Certificate([string]$Name) {
+    # The name as the certificate shows it (« Open Source Developer <first name> <last name> », no comma), looked for
+    # as it is in the subject: -like would read [ ] * ? as patterns, so they are escaped.
+    $Name = [System.Management.Automation.WildcardPattern]::Escape($Name.Trim())
     Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Subject -like "*$Name*" -and $_.HasPrivateKey -and ($_.EnhancedKeyUsageList.ObjectId -contains '1.3.6.1.5.5.7.3.3') -and $_.NotAfter -gt (Get-Date) } | Select-Object -First 1
 }
 
