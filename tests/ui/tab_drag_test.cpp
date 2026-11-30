@@ -1,4 +1,6 @@
+#ifndef BROWSER_MAIN_HOST_TESTS   // tests/main-host/main_host_tests.cpp includes src/main.cpp once for several tests
 #include "../../src/main.cpp"
+#endif
 #include <cassert>
 int main(){
     window=CreateWindowExW(0,L"STATIC",L"drag test",WS_POPUP,0,0,1180,815,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
@@ -25,4 +27,5 @@ int main(){
     WndProc(window,WM_LBUTTONUP,0,MAKELPARAM(200,20));assert(pages.size()==3&&Active()==b);
     pages.clear();DestroyWindow(window);window=nullptr;
     std::puts("PASS: threshold, third-to-first drag, active identity, release over close, keyboard moves, bounds, cancellation");
+    return 0;
 }

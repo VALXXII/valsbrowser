@@ -9,7 +9,9 @@
 // (every file goes to <out>). Pictures: the drawer as painted in each layout, and the rectangles for
 // tests/atelier-a/compose.py (layout-keep.json).
 // Usage: settings_layout_keep_test.exe <repo root> <out folder>
+#ifndef BROWSER_MAIN_HOST_TESTS   // tests/main-host/main_host_tests.cpp includes src/main.cpp once for several tests
 #include "../../src/main.cpp"
+#endif
 #include <cstdio>
 #include <fstream>
 
