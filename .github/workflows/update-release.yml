@@ -154,7 +154,8 @@ jobs:
 
       - name: Open the SimplySign session (cloud key)
         # The two signing secrets are given to this step only. The key itself never leaves the provider.
-        shell: pwsh
+        # Windows PowerShell 5.1: the interpreter the script is tested with (UI Automation is part of the system there).
+        shell: powershell
         env:
           CERTUM_SIMPLYSIGN_ID: ${{ secrets.CERTUM_SIMPLYSIGN_ID }}
           CERTUM_SIMPLYSIGN_TOTP_SECRET: ${{ secrets.CERTUM_SIMPLYSIGN_TOTP_SECRET }}
@@ -169,7 +170,7 @@ jobs:
 
       - name: Close the SimplySign session
         if: always()
-        shell: pwsh
+        shell: powershell
         run: ./tools/release/simplysign_session.ps1 -Close
 
       - name: Upload signed release assets (workflow artifact)
