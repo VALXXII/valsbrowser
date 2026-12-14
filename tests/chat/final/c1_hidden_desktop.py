@@ -259,6 +259,19 @@ def wait_log(pat, timeout):
         time.sleep(0.05)
     return False
 
+def logged(pat, timeout):
+    """Like wait_log, but over the WHOLE log so far: a line another wait already read still counts."""
+    import re
+    end = time.time() + timeout
+    while time.time() < end:
+        pump_log()   # the safety reading of the new lines
+        try:
+            if re.search(pat, LOG.read_text(encoding='utf-8', errors='replace'), re.M): return True
+        except OSError:
+            pass
+        time.sleep(0.05)
+    return False
+
 import atexit
 def _cleanup():
     try:
@@ -308,6 +321,10 @@ if not args.keep:
     x, y = click_element('a.btn-primary'); say(f'>>> click a.btn-primary at {x:.0f},{y:.0f}')
     assert wait_log(r'CHAT bubble (opened|shown)', 10), 'no bubble'
     time.sleep(1.0)
+    # « Envoyer » does nothing until the page knows the project folder (assets/chat-panel/panel.js canSend): the agent's
+    # session starts once it is known. On a busy machine that came 2 s after this point and the Enter below was ignored,
+    # rightly — the message stayed in the input and the run failed « turn never ended » (14 Dec 2026).
+    assert logged(r'^CHAT session start: ready', 20), 'the chat never got its folder and agent session (Envoyer stays off)'
     ct = None
     for t in chat_targets():
         if ev(t, "document.documentElement.classList.contains('bub')"): ct = t
