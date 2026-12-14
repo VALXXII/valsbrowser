@@ -710,7 +710,7 @@ Décision du propriétaire : aller plus vite, avec la même exigence. Ce tableau
 | 2 | Premier lancement et autorisations (O8, O10) | worker 2 | En cours |
 | 5 | Agents réels (O9), nettoyage (O11) | worker 5 | En cours |
 | #127 | Panneau latéral, 3 dispositions (§9) | Builder | Après R |
-| 4 | Suivi au défilement et vitesse d'ouverture (O4, O6, règles 5, 6, 11 de #130) | à venir | **Après** ; ne bloque plus les sorties ; n'y garder que les défauts visibles |
+| 4 | Suivi au défilement et vitesse d'ouverture (O4, O6, règles 5, 6, 11 de #130) | worker 4 (30/11) | Codé et vérifié hors écran (§15) ; la vérification à l'écran attend la levée de la pause |
 
 Ordre de fusion dans main, fixe : lot 1 → Mode Focus → lot R → lot 2 → lot 5, puis #127.
 
@@ -1040,3 +1040,64 @@ et les boutons (suggestions, fichiers modifiés, conversations) ne sont plus ann
   lot 1b) : quand la bulle a peu de hauteur, la liste des messages en attente prend ce qui reste (coupée en haut sous
   le fondu, défilable) ; sans place pour une ligne, il ne reste que « +N en attente » ; la saisie et ses boutons restent
   entiers dans la bulle. Avec de la place, rien ne change par rapport au dessin validé.
+
+## 15. Lot 4 — la bulle pendant le défilement et quand la page se réorganise (30/11, branche `VALXXII/annotation-lot4`)
+
+État : **codé, vérifié hors écran** (les tests à l'écran sont en pause, demande du propriétaire). Rien n'a été cliqué ni
+tapé à l'écran : tests sans fenêtre, navigateur sans tête, et un vrai navigateur sur un bureau Windows jamais affiché.
+
+### Ce qui est corrigé
+
+| Sujet | Cause trouvée | Correction | Preuve hors écran |
+|---|---|---|---|
+| **« Bascule puis clic » : bulle à 37,6 px d'une carte** (monkey graine 3 #117 #125, graine 1 #252, dans les trois dispositions) | La place de la bulle était gardée par rapport au bord **gauche** de l'élément, même quand la bulle est à sa **droite** (et par rapport à son haut quand elle est dessous). Le journal du monkey le montre : la carte `div.plan-featured` mesurait 491 px de large à l'ouverture, 428 px après la réorganisation de la page ; la bulle restait à l'endroit de l'ancien bord droit | La bulle suit le bord de l'élément **de son côté** : bord droit pour une bulle à droite, bas pour une bulle dessous, coin bas-droit pour une bulle dans l'élément (`src/chat-bubble.h`, `AnchorOf`, `Anchored`). Et le script de page prévient le navigateur dès que l'élément change de taille ou de place sans défilement (avant : au contrôle suivant, jusqu'à 250 ms plus tard) | Unités : sur le code de main l'écart est de 75 px (bulle à droite) et la bulle dessous est 50 px **sur** l'élément ; sur la branche : 12 px. Page sans tête (`page_frames.py`, « reflow ») : sur main l'hôte garde l'ancienne taille (491 px) 5 fois sur 5 ; sur la branche, la nouvelle place arrive en deux images au plus, 5 / 5, à 100 % et 125 % |
+| **Compact #75 : « bulle 62 px trop haut »** | Pas un défaut du produit : la bulle avait grandi près du bas de la page et avait remonté le long de son élément (règle 2 de #130 C : son bas à 8 px du bas). Le test ne connaissait pas la ligne du journal « slid up along its element » | Corrigé dans le test (`tests/chat/final/qa_final.py`, contrôle « distance Paper ») | Relu sur le journal du 25/11 : bas de la bulle exactement 8 px (10 px écran à 125 %) au-dessus du bas de la page |
+| **#98 #173 : « R39 : un pas de défilement a changé le cadre de la bulle »** | Un mouvement de l'élément pendant l'ouverture (bulle pas encore montrée, elle attend sa page) était traité comme un pas de défilement : la fenêtre de la bulle était recadrée sans que la page le sache | Pendant l'ouverture, ou sans fenêtre, c'est un placement complet : la page reçoit son nouveau cadre (`PlaceBubble`) | Contrat ; bureau caché : la ligne n'apparaît plus |
+| **E4 : hauteur (et sous-menu Effort) recalculée seulement au clic suivant** | Après un défilement, la place offerte à la bulle (sa hauteur sous un élément, la place de ses menus) n'était remesurée qu'à la prochaine nouvelle taille ou au prochain clic : la bulle grandissait d'un coup à ce clic, le sous-menu était calculé pour la place d'avant | 150 ms après le dernier mouvement de l'élément, la place est remesurée et dite à la page (`SettleBubble`) ; jamais à chaque pas du défilement (R39) | Unités, contrats ; bureau caché : la place dite à la page est celle où est la bulle après le défilement |
+| **Règle 5 de #130 C** (et 6, 10, 11) | Pendant un défilement la bulle suivait seulement son élément : coupée par le bas ou le haut de la page alors que l'élément était entièrement visible | Pendant le défilement et quand la page se réorganise : à côté de son élément, la bulle reste **entière** (8 px des bords) tant que l'élément est à l'écran, et **sort avec lui** quand il sort, sans saut (règles 5, 6). Dessous / dessus : si elle est coupée et que l'autre côté la tient, elle change de côté (règle 10). Un changement de côté, ou une nouvelle place après un redimensionnement, est un **glissement de 120 ms** ; « Réduire les animations » : placement direct (règle 11) | Unités : à chaque position de défilement où l'élément est entier, la bulle est entière (3 hauteurs de bulle) ; le mouvement est continu (1 px de défilement = 1 px au plus) ; le glissement finit à 120 ms sans dépasser sa cible. Bureau caché : carte près du bas, bulle entière ; carte sortie, bulle partie avec elle ; retour, bulle à sa place |
+
+Décisions prises sans planche nouvelle (à montrer à Designer, rien d'inventé côté dessin) :
+- Un **petit** élément qui sort par le haut emmène sa bulle tout de suite (son haut 8 px sous celui de l'élément) ; un
+  **grand** élément la garde à côté de ce qui reste de lui jusqu'à ce que son bas la pousse dehors. Même chose vers le bas.
+- Une bulle **plus haute que son élément** qui sort avec lui reste visible un court instant après lui : elle le suit, elle
+  n'est ni retenue au bord ni effacée d'un coup.
+- Une bulle remontée par sa **propre croissance** (règle 2) garde ce décalage ; ce qu'un défilement lui a fait faire est
+  repris quand le défilement rend la place.
+
+### Pas changé dans ce lot
+
+- **O4, suivi au pixel (± 2 px)** : il ne se mesure qu'image par image à l'écran (`comment-v5`). Rien n'a été changé au
+  réglage du suivi. Le contrôle « suivi » du monkey ne compte plus les images où la bulle est tenue par un bord (règle 5 :
+  elle ne suit plus l'élément au pixel là, c'est voulu).
+- **O6, ouverture en moins de 150 ms** : objectif (décision 5), pas touché.
+
+### Vérifié hors écran (30/11)
+
+- `chat-units` : 570 vérifications (dont `TestLot4`), contrats de l'hôte 182 / 182.
+- `page-frames` : 135 / 135 (dont « reflow », 100 % et 125 %) ; sur le script de main : 2 échecs, ceux du lot 4.
+- `page-v4` 110 / 110, `replay-opening` 7 / 7, traduction 0 constat, `run.py --check` sans erreur, navigateur entier
+  compilé sans avertissement.
+- Bureau caché, vrai navigateur (`tests/chat/final/lot4_hidden_desktop.py`, faux agent, maison scellée, garde des agents ;
+  ajouté à la partie nuit du test général, suite `lot4-hidden-desktop`) : **build de la branche 10 / 10** — carte rétrécie
+  (491 → 428 px) puis poussée vers le bas : bulle à 12 px de son bord droit, haut à −4 ; place dite à la page après le
+  défilement (E4) ; carte entière près du bas : bulle entière à 8 px du bas ; carte sortie : bulle partie avec elle ; retour :
+  bulle à sa place ; aucune ligne « R39 ». **Même rejeu sur un build fait avec les fichiers de main : 5 / 10** — bulle à
+  75 px de la carte rétrécie (au lieu de 12), toujours à 75 px après le retour, aucune place redite à la page après le
+  défilement, bulle coupée par le bas (56 px visibles sur 84) alors que la carte est entière. La ligne « R39 » (#98 #173)
+  n'apparaît pas non plus sur main dans ce scénario : pour elle la preuve est le contrat, et le monkey de la nuit.
+
+### À vérifier à l'écran quand la pause sera levée (tournée de nuit)
+
+1. La passe complète `python tests/annotation-general/run.py --night --build` sur le commit final de la branche.
+2. Parcours (`tests/chat/final/journeys.py --only …`) : **`o1_regle5_defilement`** (nouveau, jamais lancé),
+   `e4_defilement_puis_menu`, `m5_bascule_puis_clic`, `r44_grand_element_taille_utilisateur`, `r47_autorisation_defilement`,
+   `e1b_cadre_dans_iframe`, `r07_r15_r19_r22_details`.
+3. Monkey graines 1, 2 et 3, en haut **et** en latéral et compact (`CHAT_QA_TAB_LAYOUT`) : #117 #125 #252 (bascule puis
+   clic), #75 (compact), #98 #173 (ligne R39) doivent avoir disparu ; l'invariant « bulle entière » vaut maintenant aussi
+   après un défilement (`C130_SCROLL_RULES` allumé).
+4. Suites : `comment-v5` (R39 molette, barre, clavier, bords haut et bas — objectifs ; aux bords la bulle est maintenant
+   tenue entière, la mesure « bord » change), `comment-v5b`, `comment-v4` et `comment-v4b` (coin gardé pendant le tour),
+   `comment-v3`, `comment-129-130`.
+5. À regarder à l'œil : le glissement de 120 ms quand la bulle passe de dessous à dessus pendant un défilement, et après
+   un redimensionnement de la fenêtre ; avec « Réduire les animations » allumé, aucun glissement.
+6. Le rejeu sur bureau caché, sur le build de la nuit : `python -X utf8 -I tests/chat/final/lot4_hidden_desktop.py <build> nuit`.

@@ -1084,6 +1084,111 @@ static void TestBubble() {
     Check(ReopenOf(true, false) == Reopen::Shown && ReopenOf(false, true) == Reopen::FromHistory && ReopenOf(false, false) == Reopen::Fresh, "R6: in memory / from the history / unreadable -> a new conversation, never nothing");
     Check(PageKey("http://localhost:5173/checkout#total") == "http://localhost:5173/checkout" && PageKey("http://x/a?b=1") == "http://x/a?b=1", "a page is its URL without the fragment");
 }
+// Lot 4 (design/annotation-plan-2026-11-24.md §3.3, §4.4): the bubble while the page scrolls and reflows — #130 C rules 5, 6,
+// 10 and 11, E4, and the monkey's « bascule puis clic » family (#117 #125 #252). Pure placement: the host
+// (src/chat-comment.h, PlaceBubble / SettleBubble) composes these; host_contract_test.py checks it does.
+static void TestLot4() {
+    using namespace ChatBubble;
+    const Rect area{0, 100, 1200, 900}; const int gap = 12, m = 8, lead = 4;
+    // --- the anchor follows the element's edge the bubble is next to (monkey seed 3 #117 / #125, seed 1 #252: 37.6 px instead of 12)
+    {   const Rect card{602, 472, 1093, 772};   // div.plan-featured when the bubble was placed (491 x 300; the page area was 1685 px wide)
+        const auto p = Place(card, 400, 175, Rect{0, 100, 1700, 900}, gap, m, Side::Right, lead);
+        const Anchor a = AnchorOf(p, card);
+        const Rect narrower{633, 553, 1061, 621};   // the same card once the page reflowed (the log of #117: 428 px wide, lower)
+        const Rect r = Anchored(a, narrower, 400, 175);
+        Check(p.side == Side::Right && r.left - narrower.right == gap && r.top - narrower.top == -lead,
+              "lot 4 (#117 #125 #252): a card that shrank and moved while the page reflowed — its bubble at its right is still 12 px from its right edge, top -4 (was 37.6 CSS px away)");
+        const Rect wider{560, 472, 1130, 772};
+        Check(Anchored(a, wider, 400, 175).left == wider.right + gap, "lot 4: a card that grew pushes its bubble (never over it)"); }
+    {   const Rect title{20, 200, 1180, 260};   // a full-width title: no free side, the bubble below it (rule 9)
+        const auto p = Place(title, 320, 200, area, gap, m, Side::Right, lead);
+        const Anchor a = AnchorOf(p, title);
+        const Rect taller{20, 200, 1180, 322};   // the title wraps on one more line (+62 px) while the page reflows (compact monkey)
+        const Rect r = Anchored(a, taller, 320, 200);
+        Check(p.side == Side::Below && r.top - taller.bottom == gap, "lot 4: below an element that grew by 62 px in a reflow, the bubble stays 12 px under it (was 62 px too high, over the element)");
+        const Rect above{20, 700, 1180, 880};
+        const auto pa = Place(above, 320, 200, area, gap, m, Side::Right, lead); const Anchor aa = AnchorOf(pa, above);
+        Check(pa.side == Side::Above && Anchored(aa, {20, 650, 1180, 880}, 320, 200).bottom == 650 - gap, "lot 4: above its element, the bubble follows its top edge"); }
+    {   const Rect el{850, 400, 1100, 450};   // at its left: its right edge stays 12 px from the element's left edge
+        const auto p = Place(el, 320, 120, area, gap, m, Side::Right, lead); const Anchor a = AnchorOf(p, el);
+        Check(p.side == Side::Left && Anchored(a, {900, 400, 1100, 450}, 320, 120).right == 900 - gap, "lot 4: at the left of an element that narrowed from its left, the bubble follows that edge"); }
+    {   const Rect big{20, 110, 1180, 1400};   // rule 9: an element that fills the page area — inside, its bottom right corner
+        const auto p = Place(big, 320, 200, area, gap, m, Side::Right, lead, 0, Point{}, 0, 120); const Anchor a = AnchorOf(p, big);
+        Check(p.side == Side::Inside && Anchored(a, {20, 110, 1100, 1400}, 320, 200).right == 1100 - m, "lot 4: inside an element that narrowed, the bubble keeps its corner 8 px from the element's right edge"); }
+    // --- Stay: rules 5 and 6 at its side (right / left)
+    {   const int H = 300; auto at = [&](const Rect& el) { return Stay(Rect{el.right + gap, el.top - lead, el.right + gap + 320, el.top - lead + H}, el, area, m, Side::Right); };
+        auto whole = [&](const Rect& r) { return r.top >= area.top + m && r.bottom <= area.bottom - m; };
+        // a short element (60 px) scrolled from the middle of the page to the top, then out
+        Check(at({100, 400, 400, 460}).top == 396, "rule 5: room on both sides — Paper's place, not moved");
+        const Rect s1 = at({100, 105, 400, 165});
+        Check(s1.top == area.top + m && whole(s1), "rule 3 (and 5): its element whole on screen, under the banner — the bubble is held 8 px under the banner, never cut");
+        const Rect s2 = at({100, 60, 400, 120});
+        Check(s2.top == 60 + m, "rule 6: a short element leaving by the top takes its bubble along (8 px under its top), no bubble held at the edge");
+        bool cont = true; int prev = at({100, 300, 400, 360}).top;   // continuous: never a jump between two scroll steps of 1 px
+        for (int y = 299; y >= -400; --y) { const int t = at({100, y, 400, y + 60}).top; cont = cont && std::abs(t - prev) <= 1; prev = t; }
+        Check(cont, "rule 11: in a continuous scroll it sticks — the place moves at most 1 px for a 1 px scroll step (never a jump)");
+        Check(at({100, -500, 400, -440}).bottom <= area.top, "rule 6: its element far gone up, the bubble is gone with it");
+        // a tall element (600 px): the bubble stays beside what is left of it, its bottom pushes it out
+        const Rect t1 = at({100, -200, 400, 400});
+        Check(t1.top == area.top + m && t1.bottom <= 400 + m, "rule 5: a tall element half scrolled up — the bubble stays whole beside what is left of it");
+        const Rect t2 = at({100, -400, 400, 200});
+        Check(t2.bottom == 200 + m, "rule 6: …until the element's bottom pushes it out (its bottom 8 px under the element's)");
+        // the bottom edge: slid up along its element (rule 2), then out with it
+        const Rect b1 = at({100, 700, 400, 760});
+        Check(b1.bottom == area.bottom - m && whole(b1), "rules 2 and 5: scrolled down to the bottom of the page area — slid up along its element, 8 px above the bottom");
+        const Rect b2 = at({100, 870, 400, 930});
+        Check(b2.bottom == 930 - m, "rule 6: its element leaving by the bottom takes it along");
+        cont = true; prev = at({100, 400, 400, 460}).top;
+        for (int y = 401; y <= 1400; ++y) { const int t = at({100, y, 400, y + 60}).top; cont = cont && std::abs(t - prev) <= 1; prev = t; }
+        Check(cont && at({100, 1400, 400, 1460}).top >= area.bottom, "rule 11: the same downwards — continuous, and gone with its element");
+        // the element back: the bubble back at Paper's place, nothing kept from the scroll
+        Check(at({100, 400, 400, 460}).top == 396, "rule 6: back with its element, at its place (+12, top -4)");
+        // taller than the page area allows: its top wins
+        const Rect tall = Stay(Rect{412, 296, 732, 296 + 900}, {100, 300, 400, 360}, area, m, Side::Right);
+        Check(tall.top == area.top + m, "rule 4: a bubble taller than the page area — its top 8 px under the banner (its height is limited when the scroll settles)"); }
+    {   // inside an element that fills the page area (rule 9): the bottom right corner of what is visible of it
+        const Rect big{20, -300, 1180, 1400};
+        const Rect s = Stay(Rect{852, 1100, 1172, 1392}, big, area, m, Side::Inside);
+        Check(s.bottom == area.bottom - m && s.right == 1180 - m, "rule 9 + 5: inside, held at the bottom right corner of what is visible");
+        const Rect up = Stay(Rect{852, 400, 1172, 692}, {20, -900, 1180, 600}, area, m, Side::Inside);
+        Check(up.bottom == 600 - m, "rule 6: its bottom coming up, the bubble leaves with it (8 px inside)");
+        const Rect low{20, 200, 1180, 1400};   // fills the page area but starts 100 px under the banner: a tall conversation sits higher than its top
+        const auto pl = Place(low, 320, 750, area, gap, m, Side::Right, lead, 0, Point{}, 0, 120);
+        const Rect rest = Stay(Anchored(AnchorOf(pl, low), low, 320, 750), low, area, m, Side::Inside);
+        Check(pl.side == Side::Inside && rest.bottom == pl.rect.bottom && rest.top == pl.rect.top && rest.bottom <= area.bottom - m, "rule 9 + 5: at rest the place of the opening is kept (never pushed out of the page area by its own top)");
+        const Rect down = Stay(Anchored(AnchorOf(pl, low), {20, 860, 1180, 2060}, 320, 750), {20, 860, 1180, 2060}, area, m, Side::Inside);
+        Check(down.top >= 860 - 92 && down.bottom > area.bottom, "rule 6: its top far down the page area, the bubble goes out with it"); }
+    // --- ScrollSide: rule 10 during a scroll; right / left after a reflow
+    {   const Rect el{20, 500, 1180, 560};   // below it, the bubble 300 px high: cut when the element goes down
+        const Rect below{16, 572, 336, 872};
+        Check(ScrollSide(Side::Below, below, el, area, gap, m).side == Side::Below, "rule 10: whole below — it stays below");
+        const Rect el2{20, 650, 1180, 710}, below2{16, 722, 336, 1022};
+        const auto c = ScrollSide(Side::Below, below2, el2, area, gap, m);
+        const auto o = OtherSide(c.side, el2, 320, 300, area, gap, m, lead);
+        Check(c.side == Side::Above && o.rect.bottom == 650 - gap && o.rect.top >= area.top + m && o.fromBottom, "rules 5 and 10: cut by the bottom while its element is on screen, room above — it goes above (12 px), whole");
+        Check(ScrollSide(Side::Below, Rect{16, 722, 336, 1022}, {20, 650, 1180, 710}, Rect{0, 400, 1200, 900}, gap, m).side == Side::Below,
+              "rule 10: no room above either — it stays below (the scroll's end limits its height)");
+        Check(ScrollSide(Side::Below, Rect{16, 972, 336, 1272}, {20, 900, 1180, 960}, area, gap, m).side == Side::Below, "rule 6: its element out of the screen — no side change, it leaves with it");
+        Check(ScrollSide(Side::Above, Rect{16, 50, 336, 350}, {20, 362, 1180, 422}, area, gap, m).side == Side::Below, "rules 5 and 10: above, cut by the banner — below when that holds it");
+        Check(ScrollSide(Side::Right, Rect{1000, 200, 1320, 400}, {400, 204, 988, 260}, area, gap, m).replace, "rule 5: at its right, out of the page area after a reflow — placed again");
+        Check(!ScrollSide(Side::Right, Rect{700, 200, 1020, 400}, {400, 204, 688, 260}, area, gap, m).replace, "rule 5: still whole at its side — nothing"); }
+    // --- the slide (rules 5 and 11): at most 120 ms, eased, never a jump past its target
+    {   Check(GlideOffset(300, 0) == 300 && GlideOffset(300, 120) == 0 && GlideOffset(300, 500) == 0 && GlideOffset(-300, 60) == -38, "rule 5: the slide covers its offset in 120 ms (eased out)");
+        bool down = true; int prev = GlideOffset(300, 0); for (int t = 1; t <= 130; ++t) { const int o = GlideOffset(300, t); down = down && o <= prev && o >= 0; prev = o; }
+        Check(down && GlideLeft(119.9) > 0 && GlideLeft(120) == 0, "rule 11: the slide only goes toward its place (never past it, never back), done at 120 ms");
+        Check(GlideLeft(10, 0) == 0, "rule 11 (« Réduire les animations »): no duration — at once"); }
+    // --- E4: the place is measured again once the scroll settles, not at the next click; growth vs scroll
+    {   Check(SettleMs > 0 && SettleMs <= 200, "E4: the place offered is measured again 150 ms after the element's last move (never at each step)");
+        Check(GrowthSlide(198, 334, 104) == 198 && GrowthSlide(150, 200, 200) == 0 && GrowthSlide(200, 250, 200) == 50 && GrowthSlide(0, 400, 100) == 0,
+              "#130 C + rule 5: a slide up kept in the anchor is only what the bubble's own growth asks — what a scroll took goes back with the scroll"); }
+    // --- whole while its element is on screen, through a whole scroll (the general test's invariant, from lot 4 on)
+    {   bool ok = true; int checked = 0;
+        for (int h : {104, 300, 520}) for (int y = -700; y <= 1500; y += 7) {
+            const Rect el{100, y, 400, y + 60}; const Rect r = Stay(Rect{412, y - lead, 732, y - lead + h}, el, area, m, Side::Right);
+            if (el.top >= area.top && el.bottom <= area.bottom) { ++checked; ok = ok && r.top >= area.top + m && r.bottom <= area.bottom - m; }
+        }
+        Check(ok && checked > 100, "rules 2 to 5: at every scroll position where its element is whole on screen, the bubble is whole (8 px from the edges)"); }
+}
 static void TestAnchorStore(const std::wstring& root) {
     namespace CS = ChatStore;
     CS::History hist(root);
@@ -1114,7 +1219,7 @@ static void TestAnchorStore(const std::wstring& root) {
 }
 
 int wmain() {
-    TestLocal(); TestAgentStatusText(); TestTurnOutcome(); TestPrompt(); TestTools(); TestMarks(); TestAgentPaths(); TestOptions(); TestBubble();
+    TestLocal(); TestAgentStatusText(); TestTurnOutcome(); TestPrompt(); TestTools(); TestMarks(); TestAgentPaths(); TestOptions(); TestBubble(); TestLot4();
     const std::wstring root = TempDir();
     TestStore(root); TestFolder(root); TestServed(root); TestAnchorStore(root);
     RemoveTree(root);
