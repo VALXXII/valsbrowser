@@ -1968,6 +1968,7 @@ bool ElementSurfaceKey(UINT key,bool ctrl,bool alt,bool shift,int& cmd){
         if(ctrl&&!alt&&!shift&&key=='F'){cmd=FindPage;return true;}
         if(ctrl&&!alt&&shift&&key=='F'){cmd=FocusModeCommand;return true;}   // Ctrl+Maj+F: Mode Focus, from the find field too
         if(!ctrl&&!alt&&key==VK_F3){cmd=shift?FindPreviousCommand:FindNextCommand;return true;}
+        if(ctrl&&!alt&&!shift&&key=='T'){cmd='T';return true;}   // a new tab from the find field too, as in every browser (the field has no Ctrl+T; user report: « a new tab is sometimes not created »)
         return true;
     }
     if(PrintSurfaceFocus(f))return true;   // our print window keeps its keys (#121)
