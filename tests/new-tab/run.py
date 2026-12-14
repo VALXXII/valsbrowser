@@ -79,10 +79,16 @@ def main() -> int:
     print('== compile new_tab_test', flush=True)
     if subprocess.run(cmd, cwd=ROOT).returncode:
         print('FAILED: compile'); return 1
-    code, text = run_in_job([str(exe), str(ROOT), str(OUT)], 180)
-    sys.stdout.write(text)
-    (OUT / 'report.txt').write_text(text, encoding='utf-8')
-    print(f'== exit {code}; report {OUT / "report.txt"}, log {OUT / "new-tab.log"}')
+    code = 1
+    try:
+        code, text = run_in_job([str(exe), str(ROOT), str(OUT)], 180)
+        sys.stdout.write(text)
+        (OUT / 'report.txt').write_text(text, encoding='utf-8')
+        print(f'== exit {code}; report {OUT / "report.txt"}, log {OUT / "new-tab.log"}')
+    finally:
+        # The executable and the test's data folder go; the report and the log stay (tests/hygiene).
+        sys.path.insert(0, str(ROOT / 'tests' / 'hygiene')); import hygiene
+        hygiene.tidy(OUT, failed=code != 0)
     return code
 
 
