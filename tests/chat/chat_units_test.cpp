@@ -87,7 +87,15 @@ static void TestTurnOutcome() {
     Check(rule.find("do not refuse") != std::string::npos && rule.find("read-only") != std::string::npos && rule.find("permission card") != std::string::npos && rule.find('\n') == std::string::npos,
           "approval rule: read-only or approval needed - do not refuse, request the edit, the user decides on the card (one line)");
     Check(inst.find(rule) != std::string::npos && inst.rfind("You are working from inside a web browser", 0) == 0, "instructions appended to the agent's own: the context and the approval rule");
-    Check(pre.find("\n- " + rule + "\n") != std::string::npos && ChatPrompt::Version == 4, "preamble: the approval rule is one of its rules (version 4: resumed sessions get it again)");
+    Check(pre.find("\n- " + rule + "\n") != std::string::npos && ChatPrompt::Version >= 4, "preamble: the approval rule is one of its rules (version 4: resumed sessions get it again)");
+    // annotation mode (Dec 2026): the agent claimed « the page reloaded » without seeing it, echoing « reloads by itself »
+    const std::string page = ChatPrompt::PageRule();
+    Check(pre.find("reloads by itself") == std::string::npos && pre.find("reload") == pre.find(page) + page.find("reload"),
+          "preamble: nothing tells the agent the page reloads (the only « reload » is in the rule that forbids claiming it)");
+    Check(page.find("never say that the page reloaded") != std::string::npos && page.find("you have not seen it") != std::string::npos && page.find("rechargez-la") != std::string::npos && page.find('\n') == std::string::npos,
+          "page rule: no claim about a page the agent has not seen; say what changed and, plainly, how to see it (one line)");
+    Check(pre.find("\n- " + page + "\n") != std::string::npos && inst.find(page) != std::string::npos && ChatPrompt::Version == 5,
+          "preamble and appended instructions carry the page rule (version 5: resumed sessions get it again)");
 }
 static void TestAgentStatusText() {
     // « Ton agent » (#145, worker C) removed the MCP agents' « Connecté · actif … » line (AnnotationSettings::Agent,
