@@ -22,14 +22,14 @@ static void Expect(bool ok, const std::string& what) { ++checks; std::printf("%s
 static std::string Text(const RECT& r) { char b[80]; std::snprintf(b, sizeof b, "(%ld,%ld %ldx%ld)", r.left, r.top, r.right - r.left, r.bottom - r.top); return b; }
 
 struct FakeController final : ICoreWebView2Controller {
-    LONG refs = 1; RECT bounds{}; BOOL visible = FALSE;
+    LONG refs = 1; RECT bounds{}; BOOL visible = FALSE; HWND host = nullptr;
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override { if (!out) return E_POINTER; if (id == IID_IUnknown) { *out = static_cast<IUnknown*>(this); AddRef(); return S_OK; } *out = nullptr; return E_NOINTERFACE; }
     ULONG STDMETHODCALLTYPE AddRef() override { return (ULONG)InterlockedIncrement(&refs); }
     ULONG STDMETHODCALLTYPE Release() override { const LONG n = InterlockedDecrement(&refs); if (!n) delete this; return (ULONG)n; }
     HRESULT STDMETHODCALLTYPE get_IsVisible(BOOL* v) override { if (v) *v = visible; return S_OK; }
     HRESULT STDMETHODCALLTYPE put_IsVisible(BOOL v) override { visible = v; return S_OK; }
     HRESULT STDMETHODCALLTYPE get_Bounds(RECT* r) override { if (r) *r = bounds; return S_OK; }
-    HRESULT STDMETHODCALLTYPE put_Bounds(RECT r) override { bounds = r; return S_OK; }
+    HRESULT STDMETHODCALLTYPE put_Bounds(RECT r) override { bounds = r; if (host) MoveWindow(host, r.left, r.top, r.right - r.left, r.bottom - r.top, FALSE); return S_OK; }
     HRESULT STDMETHODCALLTYPE get_ZoomFactor(double* z) override { if (z) *z = 1; return S_OK; }
     HRESULT STDMETHODCALLTYPE put_ZoomFactor(double) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE add_ZoomFactorChanged(ICoreWebView2ZoomFactorChangedEventHandler*, EventRegistrationToken*) override { return E_NOTIMPL; }
@@ -139,6 +139,14 @@ static void CheckAtRest(const std::string& name) {
     if (!(chrome.sidebar && chrome.sideHidden)) Expect(hit.empty(), name + ": over none of the chrome's buttons" + (hit.empty() ? std::string() : " (covers " + hit + ")"));
 }
 
+// The page window's hole (src/main.cpp SidebarHoles): its left edge in client pixels, mid-height (no region: the window's left).
+static int HoleEdge() {
+    HWND h = pages[current]->host; RECT w{}; GetWindowRect(h, &w); MapWindowPoints(nullptr, window, reinterpret_cast<POINT*>(&w), 2);
+    int edge = w.left; HRGN r = CreateRectRgn(0, 0, 0, 0);
+    if (GetWindowRgn(h, r) != ERROR) { const int y = (w.bottom - w.top) / 2; int x = 0; while (x < w.right - w.left && !PtInRegion(r, x, y)) ++x; edge = w.left + x; }
+    DeleteObject(r); return edge;
+}
+static int connects = 0, quits = 0;
 static void SetLayout(BrowserSettings::TabsPosition p) { settings.tabsPosition = p; ApplyLayout(); Relayout(); }
 static void Resize(int dipW) { RECT r{}; GetWindowRect(window, &r); SetWindowPos(window, nullptr, 0, 0, S(dipW), r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE); Relayout(); }
 
@@ -164,10 +172,12 @@ int wmain(int argc, wchar_t** argv) {
     if (FAILED(chrome.Init(window, base))) { std::fputs("FAIL: chrome\n", stderr); return 1; }
     motion.SetReducedMotion(true); chrome.SetMotion(&motion); UpdateFont();
     CreateDownloadPanel(); CreateSettingsPanel(); CreateHistoryPanel(); CreateBookmarkSurfaces();
-    auto a = std::make_shared<Tab>(); a->title = L"Boutique"; a->home = false; a->uri = L"http://localhost:5173/checkout"; a->revealed = true; a->controller.p = new FakeController();
+    auto a = std::make_shared<Tab>(); a->title = L"Boutique"; a->home = false; a->uri = L"http://localhost:5173/checkout"; a->revealed = true;
+    { auto* fake = new FakeController(); fake->host = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, 1, 1, window, nullptr, instance, nullptr);
+      a->controller.p = fake; a->host = fake->host; }
     pages = {a}; current = 0; a->usedAt = ++useClock;
     ShowWindow(window, SW_SHOWNORMAL); Relayout();
-    { NativeChrome::Annotations::BannerHooks bh; bh.exit = [] {}; bh.escape = [] {}; bh.connect = [] {}; bh.announce = [](const std::wstring&) {}; bh.chat = [] {}; bh.comment = [] {};
+    { NativeChrome::Annotations::BannerHooks bh; bh.exit = [] { ++quits; }; bh.escape = [] {}; bh.connect = [] { ++connects; }; bh.announce = [](const std::wstring&) {}; bh.chat = [] {}; bh.comment = [] {};
       Ann::banner.Init(instance, window, base, bh); Ann::uiReady = true; }
     std::printf("     window %s, dpi %u\n", Text(RECT{0, 0, (LONG)S(chrome.width), (LONG)S(chrome.height)}).c_str(), GetDpiForWindow(window));
 
@@ -194,6 +204,70 @@ int wmain(int argc, wchar_t** argv) {
         ToggleSidebar(); Pump(); Expect(!chrome.sidebarOverlay, name + ": closed again"); CheckAtRest(name + ", closed");
         ModeOff();
     }
+    // ---- 2c. Lead's review 1: the column over the page opens and closes AT ONCE (sidebarHover.Open / Close then one
+    //      Layout: no slide); at every frame from the toggle on, the band's cut edge == the page window's hole edge ==
+    //      the column's edge (open), and nothing cut, no hole (closed). With and without reduced motion.
+    for (bool reduced : {true, false}) {
+        motion.SetReducedMotion(reduced); Resize(700); SetLayout(TP::Compact); ModeOn();
+        const std::string rm = reduced ? " (reduced motion)" : " (full motion)";
+        for (bool open : {true, false}) {
+            ToggleSidebar();   // the fold button in a narrow window
+            int frames = 0, wrong = 0; std::string first;
+            for (int f = 0; f <= 25; ++f) {
+                if (f) Pump(16);
+                ++frames; const RECT b = BandClient(); const int cutEdge = b.left + Ann::banner.CutForTest(), hole = HoleEdge(); const RECT col = ColumnPx();
+                const bool ok = chrome.sidebarOverlay == open && (open ? cutEdge == hole && hole == col.right && Ann::banner.CutForTest() > 0
+                                                                       : Ann::banner.CutForTest() == 0 && hole == pages[current]->placed.left && col.right <= b.left);
+                if (!ok && !wrong++) first = "frame " + std::to_string(f) + ": band cut edge " + std::to_string(cutEdge) + ", page hole edge " + std::to_string(hole) + ", column edge " + std::to_string(col.right);
+                if (f == 0) std::printf("     %s frame 0: band %s cut %d, page hole edge %d, column edge %ld\n", open ? "open" : "close", Text(b).c_str(), Ann::banner.CutForTest(), hole, col.right);
+            }
+            Expect(wrong == 0, std::string(open ? "column over the page opening" : "column over the page closing") + rm + ": from the toggle's own frame on, band cut edge == page hole edge == column edge at every frame (" + std::to_string(frames) + " frames" + (first.empty() ? std::string() : ", first wrong: " + first) + ")");
+        }
+        ModeOff();
+    }
+    motion.SetReducedMotion(true);
+    // ---- 2d. Lead's review 2: at the narrowest window (560 DIP, Réglages' minimum), the reminder and the chat switch
+    //      shown: what lies under the cut is not reachable (keyboard, screen reader, mouse, a press under way).
+    for (auto locale : {I18n::Locale::Fr, I18n::Locale::En}) {
+        I18n::SetForProcess(locale); const std::string lang = locale == I18n::Locale::Fr ? "FR" : "EN";
+        Resize(561); Resize(560); SetLayout(TP::Compact); ModeOn();
+        Ann::banner.SetReminder(true, false); Ann::banner.SetChat(true, false); Relayout();
+        const float k = GetDpiForWindow(window) / 96.f;
+        // A press on the reminder before the column opens over it: released after, it must not connect.
+        auto l = Ann::banner.LayoutForTest();
+        auto send = [&](UINT msg, float xDip, float yDip) { SendMessageW(BannerHwnd(), msg, msg == WM_LBUTTONDOWN ? MK_LBUTTON : 0, MAKELPARAM(int(xDip * k), int(yDip * k))); };
+        const float rx = (l.remind.left + l.remind.right) / 2, ry = (l.remind.top + l.remind.bottom) / 2;
+        send(WM_MOUSEMOVE, rx, ry); send(WM_LBUTTONDOWN, rx, ry);
+        ToggleSidebar(); Pump();
+        Expect(chrome.sidebarOverlay, lang + " narrowest: the column over the page open");
+        l = Ann::banner.LayoutForTest(); const int cut = Ann::banner.CutForTest(); const float cutDip = cut / k;
+        auto under = [&](const D2D1_RECT_F& r) { return r.right > r.left && r.left * k < cut; };
+        auto row = [&](const char* what, const D2D1_RECT_F& r) { std::printf("     %s narrowest (band %.0f DIP, cut %.1f DIP): %-16s %6.1f .. %6.1f  %s\n", lang.c_str(), (BandClient().right - BandClient().left) / k, cutDip, what, r.left, r.right, r.right <= cutDip ? "under the column" : under(r) ? "partly under the column" : "visible"); };
+        row("mark", l.logo); row("Mode Annotation", l.label); row("BETA", l.beta); row("reminder", l.remind); row("switch", l.sw); row("Quitter", l.quit);
+        send(WM_LBUTTONUP, rx, ry);
+        Expect(connects == 0, lang + " narrowest: a press on the reminder, the column opened over it, released: nothing happens");
+        const auto nodes = Ann::banner.NodesForTest();
+        auto has = [&](const wchar_t* id) { for (auto& n : nodes) if (n.automationId == id) return true; return false; };
+        Expect(has(L"AnnotationConnectReminder") == !under(l.remind), lang + " narrowest: the reminder " + (under(l.remind) ? "not announced (under the column)" : "announced (visible)"));
+        Expect(has(L"AnnotationLayoutComment") == !under(l.sw) && has(L"AnnotationAskAgent") == !under(l.sw), lang + " narrowest: the chat switch " + (under(l.sw) ? "not announced" : "announced (visible)"));
+        std::vector<int> stops; for (int i = 0; i < 8; ++i) { Ann::banner.KeyForTest(VK_TAB); stops.push_back(Ann::banner.FocusItemForTest()); }
+        bool tabOk = true; for (int it : stops) if ((it == NativeChrome::Annotations::BannerRemind && under(l.remind)) || ((it == NativeChrome::Annotations::BannerChat || it == NativeChrome::Annotations::BannerComment) && under(l.sw))) tabOk = false;
+        std::string order; for (int it : stops) order += std::to_string(it) + " ";
+        Expect(tabOk, lang + " narrowest: Tab never stops under the column (stops: " + order + ")");
+        if (under(l.remind) && l.remind.right > cutDip + 2) {   // what still shows of it: inert
+            const float vx = std::max(cutDip + 2, l.remind.left + 2);
+            send(WM_MOUSEMOVE, vx, ry); send(WM_LBUTTONDOWN, vx, ry); send(WM_LBUTTONUP, vx, ry);
+            Expect(connects == 0, lang + " narrowest: a click on what shows of the half-covered reminder does nothing");
+        }
+        Ann::banner.KeyForTest(VK_RETURN);   // the keyboard's item (never a covered one): Quitter at worst
+        ToggleSidebar(); Pump();
+        const auto back = Ann::banner.NodesForTest(); bool remindBack = false; for (auto& n : back) remindBack = remindBack || n.automationId == L"AnnotationConnectReminder";
+        Expect(!chrome.sidebarOverlay && Ann::banner.CutForTest() == 0 && remindBack, lang + " narrowest: the column closed, the reminder announced again");
+        bool reached = false; for (int i = 0; i < 6; ++i) { Ann::banner.KeyForTest(VK_TAB); reached = reached || Ann::banner.FocusItemForTest() == NativeChrome::Annotations::BannerRemind; }
+        Expect(reached, lang + " narrowest: the column closed, Tab reaches the reminder again");
+        Ann::banner.SetReminder(false, false); Ann::banner.SetChat(false, false); ModeOff(); connects = 0; quits = 0;
+    }
+    I18n::SetForProcess(I18n::Locale::Fr);
     Resize(1180);
     // ---- 2b. The compact column's « » » popover (all the bookmarks, over the page): the band never over it ----
     {   for (int i = 0; i < 9; ++i) bookmarks.Add(BM::BarRoot, 0, L"Favori " + std::to_wstring(i), L"https://f" + std::to_wstring(i) + L".test/", 0);
