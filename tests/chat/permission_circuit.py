@@ -137,10 +137,10 @@ def circuit(j, bubble):
            want in t0 and 'A modifié' not in t0 and 'a modifié' not in t0 and 'Modifie landing' not in t0, t0[-400:].replace('\n', ' | '))
     R.measures[f'{j}-thread-waiting'] = t0[-400:]
     if not bubble:
-        w = C.panel("(function(){var f=document.querySelector('.log .steps > .fold');if(!f)return null;f.click();var n=document.querySelector('.log .step.want');"
-                    "var o=n?{text:n.textContent,color:getComputedStyle(n).color,spin:!!n.querySelector('.spin'),icon:n.querySelector('svg').getAttribute('viewBox')}:null;f.click();return o})()")
-        R.step(f'{j} · in the opened list the waiting step reads « Attend votre accord » with a still clock, #A6A6A6 (no ring)',
-               w and w['text'] == 'Attend votre accord' and w['color'] == 'rgb(166, 166, 166)' and not w['spin'] and w['icon'] == '0 0 256 256', w)
+        w = C.panel("(function(){var n=document.querySelector('.log .cb-row.cb-want');"
+                    "return n?{text:n.querySelector('.cb-tx').textContent,color:getComputedStyle(n).color,spin:!!n.querySelector('.spin'),icon:n.querySelector('svg').getAttribute('viewBox')}:null})()")
+        R.step(f'{j} · in the live thread (chat compact B) the waiting step reads « Veut modifier landing.css » with a still clock, #A6A6A6 (no ring)',
+               w and w['text'] == 'Veut modifier landing.css' and w['color'] == 'rgb(166, 166, 166)' and not w['spin'] and w['icon'] == '0 0 256 256', w)
     # ---- points 2 and 4: a click on the card outside its buttons, then the switch: the card keeps its shape
     g0 = C.panel(GEO)
     C.click_panel(sel + (' .t' if bubble else ' .perm-t')) if not bubble else C.click_panel('.bperm-in .ic')
@@ -161,7 +161,11 @@ def circuit(j, bubble):
     R.step(f'{j} · the turn ends', turn_over(m))
     t1 = text(); done0 = len(re.findall(r'[Aa] modifié', t1))
     if not bubble:
-        R.step(f'{j} · point 3 · once done the thread reads « A modifié landing.css »', 'A modifié landing.css' in t1 and 'Veut modifier' not in t1, t1[-300:].replace('\n', ' | '))
+        # chat compact B: the live thread goes with the turn; the « modifiés » chip lists the file
+        files = C.panel("(function(){var c=document.querySelector('.turn:last-of-type .cb-chip.cb-mod')||Array.from(document.querySelectorAll('.cb-chip.cb-mod')).pop();if(!c)return null;"
+                        "if(c.getAttribute('aria-expanded')!=='true')c.click();var l=document.getElementById(c.getAttribute('aria-controls'));"
+                        "var o=l?Array.from(l.querySelectorAll('.cb-fn')).map(function(n){return n.textContent}):null;c.click();return o})()")
+        R.step(f'{j} · point 3 · once done the « modifiés » chip lists landing.css (chat compact B), never « Veut modifier »', bool(files) and 'landing.css' in files and 'Veut modifier' not in t1, files)
     # ---- refused: nothing is said of the edit, and the host keeps it as refused
     n1 = len(outcomes()); m, c = ask('vrai-autorisation encore')
     R.step(f'{j} · a second request shows its card (asked once)', c and asked(m) == 1)

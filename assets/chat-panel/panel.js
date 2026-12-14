@@ -2174,6 +2174,8 @@
       const mk = h("div", { class: "marker", role: "note", text: "Passé à " + [t.model, t.effort].filter(Boolean).join(" · ") });
       if (u && u.el.isConnected) log.insertBefore(mk, u.el); else add(mk, false);
     }
+    t.cbt = cbThread(t);   // compact B: the live thread, between « modèle · effort » and « Travaille… »
+    t.el.insertBefore(t.cbt.el, t.workEl);
     S.turns.set(id, t); S.lastTurn = id;
     add(t.el);
     tick();
@@ -2194,7 +2196,7 @@
     if (effort != null) t.effort = turnEffort(effort);
     if (agentId && agentById(agentId)) t.who = agentById(agentId);
     if (t.b) { bModel(t); return; }
-    setMeta(t, (t.running ? [t.model, t.effort] : [t.model.replace(/\s+[\d.]+$/, ""), t.effort, dur(t.durMs || 0)]).filter(Boolean).join(" · "));
+    setMeta(t, (t.running ? [t.model, t.effort] : [t.model, t.effort, dur(t.durMs || 0)]).filter(Boolean).join(" · "));   // B: « Sonnet 5.5 · Élevé · 1 min 12 s »
   }
   // R43 (Paper « 5 · Suivi vs réponse », columns B and D): a text of the agent followed by an action in the same turn is an
   // announcement — a grey follow-up line without a card (13/20, #FFFFFF80; a 12 px check, white 40 %, once its action is
@@ -2213,8 +2215,9 @@
       bCards(t);
       return;
     }
-    if (on) { seg.wrap = h("div", { class: "follow" + (S.replay ? "" : " enter") }); seg.el.before(seg.wrap); seg.ic = h("span", { class: "fl-ic", "aria-hidden": "true" }); seg.wrap.append(seg.ic, seg.el); }
-    else if (seg.wrap) { seg.wrap.before(seg.el); seg.wrap.remove(); seg.wrap = null; seg.ic = null; }
+    // compact B: the announcement joins the live thread (a dot and its words); the next words of the agent start below it
+    if (on) { seg.cbItem = { kind: "say", seg }; if (seg.el.isConnected) seg.el.remove(); t.cbt.add(seg.cbItem); }
+    else if (seg.cbItem) { t.cbt.drop(seg.cbItem); seg.cbItem = null; if (!seg.el.isConnected) t.el.insertBefore(seg.el, t.workEl.isConnected ? t.workEl : null); }
   }
   function refreshFollow(t) {
     t.segs.forEach((seg, i) => {
@@ -2231,6 +2234,7 @@
   }
   function closeFollows(t) {
     const texts = t.segs.filter((x) => x.kind === "text");
+    if (!t.b) { for (const seg of texts) if (seg.follow && seg !== texts[texts.length - 1]) { seg.follow = false; seg.closed = true; } return; }   // compact B: they leave with the thread (cbFinish)
     const last = texts[texts.length - 1];
     if (last && last.follow) markFollow(t, last, false);   // the last text of the turn is the answer
     for (const seg of texts) {
@@ -2331,12 +2335,14 @@
       const start = Date.now();
       seg = { kind: "thought", id: m.id, text: "", done: false, el, render() {
         if (t.b) { bStatus(t); return; }
+        if (t.cbt) { t.cbt.touch(); return; }   // compact B: a row of the live thread
         btn.firstChild.textContent = seg.done ? "A réfléchi " + dur(seg.ms != null ? seg.ms : Date.now() - start) : "Réfléchit…";
         det.textContent = seg.text;
         det.id = det.id || "th-" + Math.random().toString(36).slice(2);
         btn.setAttribute("aria-controls", det.id);
       } };
       addSeg(t, seg);
+      if (t.cbt) { el.hidden = true; seg.cbItem = { kind: "thought", seg }; t.cbt.add(seg.cbItem); }
       seg.start = start;
     }
     if (m.text) seg.text += m.text;
@@ -2423,6 +2429,7 @@
     let open = false;
     const seg = { kind: "steps", tools: [], el, render() {
       if (t.b) { bStatus(t); return; }
+      if (t.cbt) { el.hidden = true; t.cbt.touch(); return; }   // compact B: the steps are rows of the live thread
       clear(el);
       const tools = seg.tools.filter((x) => !x.refused);     // a refused step never happened: nothing is said of it
       el.hidden = !tools.length;
@@ -2448,6 +2455,7 @@
     else noteNew(1);
     const x = { id: m.id, title: m.title, kind: m.kind || "other", status: m.status || "pending", locations: m.locations || [], diff: m.diff, summary: validSummary(m.summary), refused: m.refused === true };
     seg.tools.push(x);
+    if (t.cbt) t.cbt.add({ kind: "tool", x });
     S.tools.set(m.id, { x, seg, t });
     queueRender(seg);
     refreshFollow(t);
@@ -2462,6 +2470,306 @@
     queueRender(r.seg);
     refreshFollow(r.t);
     if (m.status === "failed" && !r.x.refused) say("Étape en échec : " + r.x.title);
+  }
+
+  // ---------------------------------------------------------------- compact turn (Paper « 28 · Chat · actions regroupées »,
+  // artboard « Proposition — Chat compact · B »; values in design/chat-compact-b-paper-values.md). Panel only: the
+  // comment-mode bubble keeps its own turn. While the agent works, one live thread: the last 4 steps (with the agent's
+  // announcements and thoughts between them), the older ones folded into « N étapes plus tôt ». Once it is done the thread
+  // goes; the answer stays, with one row of chips by type (modified files first), each opening its own list.
+  // Texts come from the browser's catalog (hello.strings, src/i18n-catalog.inc); the French below is the dev page's fallback.
+  const L10N = { strings: null, en: false };
+  const CB_FR = {
+    chat_cb_earlier_one: "{0} étape plus tôt", chat_cb_earlier_other: "{0} étapes plus tôt",
+    chat_cb_modified_one: "{0} fichier modifié", chat_cb_modified_other: "{0} fichiers modifiés",
+    chat_cb_read_one: "{0} fichier lu", chat_cb_read_other: "{0} fichiers lus",
+    chat_cb_commands_one: "{0} commande", chat_cb_commands_other: "{0} commandes",
+    chat_cb_searches_one: "{0} recherche", chat_cb_searches_other: "{0} recherches",
+    chat_cb_added_one: "{0} ligne ajoutée", chat_cb_added_other: "{0} lignes ajoutées",
+    chat_cb_removed_one: "{0} retirée", chat_cb_removed_other: "{0} retirées",
+    chat_cb_view_changes: "Voir les changements", chat_cb_undone: "Modifications annulées", chat_cb_steps: "Étapes de l'agent",
+  };
+  function tr(id, ...args) {
+    const s = (L10N.strings && typeof L10N.strings[id] === "string" && L10N.strings[id]) || CB_FR[id] || "";
+    return s.replace(/\{(\d)\}/g, (_, i) => String(args[+i] == null ? "" : args[+i]));
+  }
+  const trp = (id, n) => tr(id + ((L10N.en ? n === 1 : n === 0 || n === 1) ? "_one" : "_other"), n);
+  const CB_WINDOW = 4;          // tool steps kept in the live thread
+  const CB_EASE = "cubic-bezier(0.23, 1, 0.32, 1)";   // --ease-out
+  // FLIP (transform only): where the nodes are before a change, then each slides from there to its new place.
+  // Interruptible: the first positions include a running slide, which is cancelled before the new one starts.
+  const cbAnims = new WeakMap();
+  function flipFirst(nodes) {
+    const m = new Map();
+    if (S.replay || isReduced()) return m;
+    for (const n of nodes) if (n && n.isConnected && !n.hidden) m.set(n, n.getBoundingClientRect().top);
+    return m;
+  }
+  function flipPlay(first, ms) {
+    if (!first.size) return;
+    for (const n of first.keys()) { const a = cbAnims.get(n); if (a) { a.cancel(); cbAnims.delete(n); } }
+    const moves = [];
+    for (const [n, top] of first) if (n.isConnected && !n.hidden) moves.push([n, top - n.getBoundingClientRect().top]);
+    for (const [n, d] of moves) if (Math.abs(d) >= 0.5 && n.animate) cbAnims.set(n, n.animate([{ transform: "translateY(" + d + "px)" }, { transform: "translateY(0)" }], { duration: ms || 220, easing: CB_EASE }));
+  }
+  // The nodes that may move when a turn changes height: the thread's items before and after it (on screen only), the
+  // turn's own children (never the turn itself: a node and its parent never slide together) and the thread's rows.
+  function flipScope(t, extra) {
+    const out = [];
+    if (S.replay || isReduced()) return out;
+    const top = scroller.getBoundingClientRect(), lo = top.top - 200, hi = top.bottom + 200;
+    for (let n = log.lastElementChild; n; n = n.previousElementSibling) {   // from the end: stop at the first one above the view
+      if (n === t.el) continue;
+      const r = n.getBoundingClientRect();
+      if (r.bottom < lo) break;
+      if (r.top <= hi) out.push(n);
+    }
+    for (const n of t.el.children) if (n !== t.cbt.el && !n.classList.contains("cb-ghost")) out.push(n);
+    if (extra) out.push(...extra);
+    return out;
+  }
+  // stay glued to the end at once (not at the next frame) so the slides start from the final scroll
+  function pinNow() { if (S.atBottom) scroller.scrollTop = scroller.scrollHeight; }
+  // a node leaves: it stays where it was, out of the flow, and fades; the rest slides into its place
+  function ghostOut(node, host, ms) {
+    if (!node || !node.isConnected) return;
+    if (S.replay || isReduced() || !node.animate || node.hidden) { node.remove(); return; }
+    const hr = host.getBoundingClientRect(), r = node.getBoundingClientRect();
+    node.classList.remove("cb-in", "enter"); node.classList.add("cb-ghost");   // its entrance is over: only the fade now
+    node.setAttribute("aria-hidden", "true"); node.inert = true;
+    node.style.cssText += ";position:absolute;margin:0;left:" + (r.left - hr.left) + "px;top:" + (r.top - hr.top) + "px;width:" + r.width + "px;pointer-events:none";
+    const a = node.animate([{ opacity: 1 }, { opacity: 0 }], { duration: ms || 150, easing: "ease-out", fill: "forwards" });
+    a.onfinish = a.oncancel = () => node.remove();
+  }
+  const enterNode = (n) => { if (!S.replay) n.classList.add("enter"); return n; };
+  // `.log > *` has paint containment once a turn is no longer live: a fading ghost, or a slide from outside the turn's new
+  // box, would be cut. The turn stays « live » while it moves.
+  function holdLive(t, ms) {
+    if (S.replay) return;
+    t.el.classList.add("live");
+    clearTimeout(t.liveTimer);
+    t.liveTimer = setTimeout(() => { if (!t.running) t.el.classList.remove("live"); }, ms || 360);
+  }
+
+  // A row of the live thread. Paper: a 12 × 18 marker on the canvas colour (it hides the rail behind it), 8 px, the words
+  // 13/18 — a step done #FFFFFF80 with its check at 50 %, the step running #FFFFFFCC with the ring, an announcement
+  // #FFFFFFB3 after a 5 px dot #FFFFFF4D; « +6 » #7FD39A and « −11 » #FF8A80 two spaces after the step's words.
+  function cbRowState(it) {
+    if (it.kind === "say") return { k: "say", text: plain(it.seg.text) };
+    if (it.kind === "thought") {   // not drawn: said as the panel says it (« Réfléchit… » / « A réfléchi 6 s »)
+      const s = it.seg;
+      return s.done ? { k: "done", text: "A réfléchi " + dur(s.ms != null ? s.ms : 0) } : { k: "run", text: "Réfléchit…" };
+    }
+    const x = it.x;
+    if (wantOf(x)) return { k: "want", text: stepTitle(x) };
+    if (isRunning(x)) return { k: "run", text: stepTitle(x) };
+    const d = x.diff && typeof x.diff === "object" ? x.diff : null;
+    return { k: x.status === "failed" ? "fail" : "done", text: stepTitle(x), plus: d && d.added > 0 ? d.added | 0 : 0, minus: d && d.removed > 0 ? d.removed | 0 : 0 };
+  }
+  function cbPaint(it) {
+    const st = cbRowState(it), sig = st.k + "|" + st.text + "|" + (st.plus || 0) + "|" + (st.minus || 0);
+    if (it.node && it.sig === sig) return it.node;
+    it.sig = sig;
+    const n = it.node || (it.node = h("div", { role: "listitem" }));
+    n.className = "cb-row cb-" + st.k;
+    const mk = h("span", { class: "cb-mk", "aria-hidden": "true" },
+      st.k === "say" ? h("i", { class: "cb-dot" }) : st.k === "run" ? h("span", { class: "spin", style: "display:flex" }, icon("spinner")) :
+      st.k === "want" ? icon("clock") : st.k === "fail" ? icon("x") : icon("check"));
+    const tx = h("span", { class: "cb-tx" }, st.text);
+    if (st.plus || st.minus) {
+      tx.append("  ");
+      if (st.plus) tx.append(h("span", { class: "cb-p", text: "+" + st.plus }));
+      if (st.plus && st.minus) tx.append(" ");
+      if (st.minus) tx.append(h("span", { class: "cb-m", text: "−" + st.minus }));
+    }
+    if (st.k === "fail") tx.append(h("span", { class: "fail-tag", text: " (échec)" }));
+    clear(n).append(mk, tx);
+    return n;
+  }
+  function cbThread(t) {
+    const rail = h("div", { class: "cb-rail", "aria-hidden": "true" });
+    const earlierTx = h("span", { class: "cb-tx" });
+    const earlier = h("button", { class: "cb-row cb-earlier", type: "button", "aria-expanded": "false", hidden: true },
+      h("span", { class: "cb-mk", "aria-hidden": "true" }, h("i", { class: "cb-dot" })), earlierTx, icon("chevron", "cb-chev"));
+    const el = h("div", { class: "cb-thread", role: "list", "aria-label": tr("chat_cb_steps"), hidden: true }, rail, earlier);
+    const items = [], byX = new Map();
+    let open = false, shown = [], queued = false, gone = false;
+    const th = { el, items, add, touch, drop, get open() { return open; } };
+    function add(it) { items.push(it); if (it.x) byX.set(it.x, it); touch(); }
+    function drop(it) { const i = items.indexOf(it); if (i >= 0) items.splice(i, 1); touch(); }
+    function touch() {
+      if (gone) return;
+      if (S.replay) { queued = false; return; }   // a finished turn replayed from history never shows its thread
+      if (!queued) { queued = true; requestAnimationFrame(sync); }
+    }
+    earlier.addEventListener("click", () => {
+      const first = flipFirst(flipScope(t, shown.map((i) => i.node)));
+      open = !open; sync(true);
+      pinNow(); flipPlay(first);
+      if (open) for (const it of items) if (it.node && !shownBefore.has(it) && it.node.isConnected) { it.node.classList.remove("enter"); void it.node.offsetWidth; enterNode(it.node); }
+      stick();
+    });
+    let shownBefore = new Set();
+    // the window: from the 4th tool step from the end (the agent's words and thoughts between them stay with them); what
+    // comes before folds into « N étapes plus tôt », N counting the tool steps only — never words, never 0
+    function sync(now) {
+      queued = false;
+      if (gone) return;
+      for (let i = items.length - 1; i >= 0; i--) if (items[i].x && items[i].x.refused) { const r = items[i]; if (r.node) r.node.remove(); items.splice(i, 1); }   // a refused step never happened
+      let from = 0, tools = 0;
+      for (let i = items.length - 1; i >= 0; i--) if (items[i].kind === "tool" && ++tools === CB_WINDOW) { from = i; break; }
+      while (from > 0 && items[from - 1].kind !== "tool") from--;   // the words that announce the oldest step shown stay with it
+      let hiddenTools = 0;
+      for (let i = 0; i < from; i++) if (items[i].kind === "tool") hiddenTools++;
+      if (!hiddenTools) { from = 0; open = false; }
+      const want = open ? items : items.slice(from);
+      const keep = new Set(want);
+      const live = now !== true && !S.replay && !isReduced();
+      const first = live ? flipFirst(flipScope(t, shown.map((i) => i.node))) : new Map();
+      shownBefore = new Set(shown);
+      for (const it of shown) if (!keep.has(it) && it.node && it.node.isConnected) {
+        if (live && it.node.parentNode === el) { const n = it.node; it.node = null; it.sig = ""; ghostOut(n, el, 120); } else it.node.remove();
+      }
+      let prev = earlier;
+      for (const it of want) {
+        const fresh = !it.node || !it.node.isConnected;
+        const n = cbPaint(it);
+        if (prev.nextSibling !== n) prev.after(n);
+        if (fresh && live && !shownBefore.has(it)) enterNode(n);
+        prev = n;
+      }
+      shown = want;
+      earlier.hidden = !hiddenTools;
+      if (hiddenTools) {
+        const label = trp("chat_cb_earlier", hiddenTools);
+        if (earlierTx.textContent !== label) earlierTx.textContent = label;
+        earlier.setAttribute("aria-expanded", String(open));
+        earlier.classList.toggle("cb-open", open);
+      }
+      el.hidden = !want.length;
+      if (live) { pinNow(); flipPlay(first, 200); }
+      stick();
+    }
+    th.sync = sync;
+    th.end = () => { gone = true; queued = false; };
+    return th;
+  }
+
+  // The chips (Paper « Pastilles par type »): modified files (+a −b), then files read, commands, searches — a type with
+  // nothing has no chip. Each opens its own list right under the row; one list at a time; the open chip closes it.
+  function cbGroups(t, changes) {
+    const tools = [];
+    for (const s of t.segs) if (s.kind === "steps") for (const x of s.tools) if (!x.refused) tools.push(x);
+    const read = new Map();
+    for (const x of tools) if (x.kind === "read") {
+      const paths = (x.locations || []).map((l) => l && l.path).filter((p) => typeof p === "string" && p);
+      for (const p of paths) if (!read.has(p)) read.set(p, { text: baseName(p), full: p });   // B 1.3: only real files are « fichiers » (« A lu 2 annotations » is not)
+    }
+    const listOf = (kind) => tools.filter((x) => x.kind === kind).map((x) => ({ text: stepTitle(x), full: "" }));
+    const out = [];
+    if (changes.length) out.push({ key: "mod", icon: "pencil", rows: changes });
+    if (read.size) out.push({ key: "read", icon: "fileText", rows: Array.from(read.values()), say: "chat_cb_read" });
+    const cmds = listOf("execute"); if (cmds.length) out.push({ key: "cmd", icon: "terminal", rows: cmds, say: "chat_cb_commands" });
+    const finds = listOf("search"); if (finds.length) out.push({ key: "find", icon: "search", rows: finds, say: "chat_cb_searches" });
+    return out;
+  }
+  function cbChips(t, changes) {
+    const groups = cbGroups(t, changes);
+    const box = h("div", { class: "cb-acts" });
+    if (!groups.length) { box.hidden = true; box._render = () => {}; return box; }
+    const row = h("div", { class: "cb-chips" });
+    const base = "cb-" + t.id.replace(/[^\w-]/g, "");
+    const chips = new Map();
+    let openKey = null, listEl = null, undoneState = null, noteEl = null;
+    const added = changes.reduce((a, c) => a + (c.added || 0), 0), removed = changes.reduce((a, c) => a + (c.removed || 0), 0);
+    for (const g of groups) {
+      const n = g.rows.length;
+      const listId = base + "-" + g.key;
+      const b = h("button", { class: "cb-chip", type: "button", "aria-expanded": "false", "data-cb": g.key });   // aria-controls while its list exists
+      if (g.key === "mod") {
+        b.classList.add("cb-mod");
+        b.setAttribute("aria-label", [trp("chat_cb_modified", n), trp("chat_cb_added", added), trp("chat_cb_removed", removed)].join(", "));
+        b.append(icon("pencil", "cb-ic"), h("span", { class: "cb-lb", text: trp("chat_cb_modified", n) }),
+          h("span", { class: "cb-p", text: "+" + added }), h("span", { class: "cb-m", text: "−" + removed }));
+      } else {
+        const label = trp(g.say, n);
+        b.setAttribute("aria-label", label);
+        // not drawn: the panel's hover bubble (the context gauge's, Paper 17Y8-0), above the chip, also on keyboard focus
+        b.append(icon(g.icon, "cb-ic"), h("span", { class: "cb-n", text: String(n) }), h("span", { class: "tip cb-tip", "aria-hidden": "true", text: label }));
+        withTip(b);
+      }
+      b.addEventListener("click", () => toggle(g.key));
+      chips.set(g.key, { b, g, listId });
+      row.appendChild(b);
+    }
+    box.appendChild(row);
+    function listFor(c) {
+      const g = c.g;
+      if (g.key === "mod") {
+        const files = g.rows;
+        const rows = files.map((f) => h("button", { class: "cb-file", type: "button", "aria-label": f.path + ", " + trp("chat_cb_added", f.added || 0) + ", " + trp("chat_cb_removed", f.removed || 0),
+          onclick: (e) => openChanges(t, f.path, e.currentTarget) },
+          h("span", { class: "cb-fn", text: baseName(f.path) }), statusTag(f),
+          h("span", { class: "cb-num cb-p", text: f.added ? "+" + f.added : "" }), h("span", { class: "cb-num cb-m", text: f.removed ? "−" + f.removed : "" })));
+        const one = files.length === 1 ? validDiff(files[0].diff) : null;   // not drawn: one file keeps its short diff (existing bar)
+        return h("div", { class: "cb-list", id: c.listId, role: "group", "aria-label": trp("chat_cb_modified", files.length) }, rows,
+          one ? diffView(one) : null, h("div", { class: "cb-rule", "aria-hidden": "true" }),
+          h("button", { class: "cb-view", type: "button", "aria-haspopup": "dialog", onclick: (e) => openChanges(t, null, e.currentTarget) },
+            h("span", { text: tr("chat_cb_view_changes") }), icon("chevron", "cb-chev")));
+      }
+      // not drawn (files read, commands, searches): the rows of the modified files' list, words of the steps as the thread said them
+      return h("div", { class: "cb-list", id: c.listId, role: "list", "aria-label": trp(g.say, g.rows.length) },
+        g.rows.map((r) => h("div", { class: "cb-file cb-item", role: "listitem" }, h("span", { class: "cb-fn", text: r.text }), r.full ? h("span", { class: "sr-only", text: " (" + r.full + ")" }) : null)));
+    }
+    function toggle(key) {
+      if (key === "mod" && undoneState) return;
+      holdLive(t);
+      const first = flipFirst(flipScope(t));
+      const was = openKey;
+      if (listEl) { const old = listEl; listEl = null; ghostOut(old, t.el, 140); }
+      if (was) { const c = chips.get(was); c.b.setAttribute("aria-expanded", "false"); c.b.removeAttribute("aria-controls"); c.b.classList.remove("cb-on"); }
+      openKey = was === key ? null : key;
+      if (openKey) {
+        const c = chips.get(openKey);
+        listEl = listFor(c);
+        if (!S.replay && !isReduced()) listEl.classList.add("cb-in");
+        row.after(listEl);
+        c.b.setAttribute("aria-expanded", "true"); c.b.setAttribute("aria-controls", c.listId); c.b.classList.add("cb-on");
+      }
+      pinNow(); flipPlay(first, 220);
+      stick();
+    }
+    // turn.undone (existing behaviour, not drawn): the modified chip says the changes were undone; a conflict is said under the row
+    box._render = (state) => {
+      const c = chips.get("mod");
+      if (noteEl) { noteEl.remove(); noteEl = null; }
+      if (!state || !c) return;
+      if (state.undone) {
+        if (openKey === "mod") toggle("mod");
+        undoneState = state;
+        c.b.classList.add("undone"); c.b.setAttribute("aria-disabled", "true"); c.b.removeAttribute("aria-expanded"); c.b.removeAttribute("aria-label");
+        clear(c.b).append(icon("undo", "cb-ic"), h("span", { class: "cb-lb", text: tr("chat_cb_undone") }));
+        return;
+      }
+      const text = state.conflicts ? "Rien n'a été annulé : " + state.conflicts.join(", ") + " " + (state.conflicts.length > 1 ? "ont" : "a") + " changé depuis. Aucun fichier n'a été écrasé." : state.message;
+      if (text) { noteEl = h("div", { class: "conflict cb-conflict", role: "alert", text }); row.after(noteEl); }
+    };
+    box._open = (key) => { if (openKey !== key) toggle(key); };
+    return box;
+  }
+  // Running → done: the thread and « Travaille… » fade where they are while the answer and what follows slide up into
+  // their place; the chips rise in. One measure before, one after, transforms and opacity only.
+  function cbFinish(t, changes, first) {
+    first = first || new Map();
+    t.cbt.end();
+    const texts = t.segs.filter((s) => s.kind === "text");
+    const last = texts[texts.length - 1];   // the last words of the turn are its answer, even if an action came after them
+    if (last && last.cbItem) { t.cbt.drop(last.cbItem); last.cbItem = null; last.follow = false; if (last.el.parentNode !== t.el) t.cbt.el.after(last.el); }
+    ghostOut(t.cbt.el, t.el, 180);
+    if (t.workEl.isConnected) ghostOut(t.workEl, t.el, 120);
+    t.changesEl = cbChips(t, changes);
+    if (!t.changesEl.hidden) t.el.appendChild(enterNode(t.changesEl));
+    pinNow(); flipPlay(first, 240);
   }
 
   function onPlan(m) {
@@ -2551,42 +2859,6 @@
     const span = b.querySelector("span");
     if (span) { span.textContent = "Copié"; setTimeout(() => { span.textContent = "Copier"; }, 1500); }
     say("Copié.");
-  }
-
-  function changesBar(t, changes, undoable) {
-    const added = changes.reduce((a, c) => a + (c.added || 0), 0), removed = changes.reduce((a, c) => a + (c.removed || 0), 0);
-    let open = false;
-    const box = h("div", { class: "card4", role: "group", "aria-label": "Changements de ce tour" });
-    const listId = "files-" + t.id.replace(/[^\w-]/g, "");
-    const render = (state) => {
-      clear(box);
-      const hd = h("div", { class: "card4-hd" });
-      if (state && state.undone) {
-        hd.append(icon("undo", "ok-ico"), h("span", { class: "name undone", text: "Modifications annulées" }));
-        hd.firstChild.style.color = "#FFFFFF80";
-        box.appendChild(hd); return;
-      }
-      const label = plural(changes.length, "fichier modifié", "fichiers modifiés");
-      const tog = h("button", { class: "toggle-chev", type: "button", "aria-expanded": String(open), "aria-controls": listId, "aria-label": open ? "Masquer les fichiers" : "Voir les fichiers" }, icon("chevron"));
-      tog.addEventListener("click", () => { open = !open; render(state); stick(); });
-      hd.append(icon("check", "ok-ico"), h("span", { class: "name", text: label }), h("span", { class: "num plus", text: "+" + added, "aria-label": added + " lignes ajoutées" }),
-        h("span", { class: "num minus", text: "−" + removed, "aria-label": removed + " lignes retirées" }), tog, h("span", { class: "grow" }));
-      if (undoable) hd.appendChild(h("button", { class: "btn-s", type: "button", onclick: () => post("undo.turn", { turnId: t.id }) }, icon("undo"), "Tout annuler"));
-      box.appendChild(hd);
-      if (state && state.conflicts) box.appendChild(h("div", { class: "conflict", role: "alert", text: "Rien n'a été annulé : " + state.conflicts.join(", ") + " " + (state.conflicts.length > 1 ? "ont" : "a") + " changé depuis. Aucun fichier n'a été écrasé." }));
-      if (state && state.message) box.appendChild(h("div", { class: "conflict", role: "alert", text: state.message }));
-      if (open) {
-        box.appendChild(h("div", { class: "files", id: listId, role: "group", "aria-label": "Fichiers modifiés" }, changes.map((c) =>
-          h("button", { class: "file", type: "button", "aria-label": "Voir les changements de " + c.path, onclick: (e) => openChanges(t, c.path, e.currentTarget) },
-            h("span", { class: "p", text: c.path }), c.status === "created" ? h("span", { class: "tag", text: "nouveau" }) : c.status === "deleted" ? h("span", { class: "tag", text: "supprimé" }) : null,
-            h("span", { class: "num plus", text: "+" + (c.added || 0) }), h("span", { class: "num minus", text: "−" + (c.removed || 0) }))).concat(
-          changes.length === 1 && validDiff(changes[0].diff) ? [diffView(validDiff(changes[0].diff))] : []).concat(
-          [h("button", { class: "more", type: "button", style: "margin:4px 6px", onclick: (e) => openChanges(t, null, e.currentTarget) }, "Voir les changements")])));
-      }
-    };
-    render();
-    box._render = render;
-    return box;
   }
 
   // ---------------------------------------------------------------- changes view (checkpoint.viewChanges → changes.diff)
@@ -2729,15 +3001,16 @@
 
   function onTurnEnd(m) {
     const t = turnOf(m.turnId);
+    const cbFirst = t.cbt && t.running ? flipFirst(flipScope(t)) : null;   // compact B: measured before anything moves
     t.running = false;
     t.stop = typeof m.stopReason === "string" ? m.stopReason : "end_turn";
     t.el.setAttribute("aria-busy", "false");
-    t.workEl.remove();
+    if (!t.cbt) t.workEl.remove();
     if (t.waitEl) { t.waitEl.remove(); t.waitEl = null; }
     S.perms = S.perms.filter((p) => p.turnId !== t.id); permViewGone();
     const d = typeof m.durationMs === "number" ? m.durationMs : m.interrupted ? null : Date.now() - t.start;
     t.durMs = d;
-    setMeta(t, [t.model.replace(/\s+[\d.]+$/, ""), t.effort, d == null ? "" : dur(d)].filter(Boolean).join(" · "));
+    setMeta(t, [t.b ? t.model.replace(/\s+[\d.]+$/, "") : t.model, t.effort, d == null ? "" : dur(d)].filter(Boolean).join(" · "));   // compact B (panel): « Sonnet 5.5 · Élevé · 1 min 12 s »
     for (const s of t.segs) { if (s.kind === "text") { s.render(); s.el.classList.remove("streaming"); const rest = s.text.slice(s.spoken); if (rest.trim()) say(plain(rest)); s.spoken = s.text.length; } else s.render(); }
     const notes = { cancelled: "Arrêté.", refusal: "L'agent a refusé de continuer cette demande.", max_tokens: "La réponse a atteint sa longueur maximale. Demandez la suite pour continuer." };
     if (notes[m.stopReason] && !(t.b && m.stopReason === "cancelled")) t.el.appendChild(h("div", { class: "note", text: notes[m.stopReason] }));
@@ -2745,7 +3018,7 @@
     const copyText = typeof m.copyText === "string" ? m.copyText : t.segs.filter((s) => s.kind === "text").map((s) => s.text).join("\n\n");
     t.copyText = copyText;
     if (changes.length && t.b) { t.changes = changes; t.barEl = bBar(t); if (!S.replay) t.barEl.classList.add("enter"); t.el.appendChild(t.barEl); t.el.classList.add("has-bar"); bCards(t); }
-    else if (changes.length) { t.changes = changes; t.undoable = m.undoable !== false; t.changesEl = changesBar(t, changes, t.undoable); t.el.appendChild(t.changesEl); }
+    else if (t.cbt) { if (changes.length) { t.changes = changes; t.undoable = m.undoable !== false; } cbFinish(t, changes, cbFirst); }   // compact B: the chips replace the bar
     closeFollows(t);
     if (t.b) bStatus(t);   // « S'est arrêté », or « Historique » (Paper 1AE7-0, 1AWI-0): no hover actions, no « Revenir » in the bubble
     else if (m.stopReason !== "error") t.el.appendChild(h("div", { class: "actions" },
@@ -2757,6 +3030,7 @@
         "aria-label": "Revenir à avant ce message", onclick: () => post("checkpoint.restore", { checkpointId: m.checkpointId }) }, icon("undo"), "Revenir"));
     }
     t.el.classList.remove("live");
+    if (t.cbt) holdLive(t);
     refreshWaiting();
     renderDock(true);
     placeholder();
@@ -3048,7 +3322,16 @@
 
   // ---------------------------------------------------------------- dispatch
   const H = {
-    hello(m) { if (m.reducedMotion) document.documentElement.classList.add("reduce-motion"); app.removeAttribute("aria-busy"); },
+    hello(m) {
+      if (m.reducedMotion) document.documentElement.classList.add("reduce-motion"); app.removeAttribute("aria-busy");
+      // B 1.10: the browser's own words for the compact turn (src/i18n-catalog.inc, chat_cb_*), in its language
+      L10N.en = m.locale === "en";
+      if (m.strings && typeof m.strings === "object" && !Array.isArray(m.strings)) {
+        const out = {};
+        for (const k of Object.keys(m.strings)) if (/^chat_cb_[a-z_]{1,40}$/.test(k) && isStr(m.strings[k], 200)) out[k] = m.strings[k];
+        L10N.strings = out;
+      }
+    },
     state(m) {
       const keys = ["site", "folder", "folderSuggestion", "askFolder", "agents", "agentId", "model", "efforts", "effort", "modes", "mode", "conversation", "running", "suggestions", "capabilities", "disabledReason"];
       for (const k of keys) if (k in m) S.st[k] = m[k];
@@ -3110,6 +3393,7 @@
       S.replay = true;
       try { for (const it of m.items) if (it && typeof it.type === "string" && it.type !== "thread.reset" && it.type !== "thread.append") receive(Object.assign({ v: V }, it)); }
       finally { S.replay = false; }
+      for (const t of S.turns.values()) if (t.cbt && t.running) t.cbt.sync(true);   // compact B: a turn still running shows its live thread, as is
       flushRender(); updateView();
     },
     "message.user": onUser,

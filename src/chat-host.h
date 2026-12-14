@@ -76,6 +76,23 @@ std::wstring W(const std::string& s) { return AH::Wide(s); }
 std::string T8(I18n::Id id) { return I18n::U8(id); }
 SJ::Value Str(const std::string& s) { return SJ::Value::Str(s); }
 SJ::Value Str(const std::wstring& s) { return SJ::Value::Str(U8(s)); }
+// Compact chat B (contract B 1.10): the panel's own words for the compact turn, in the browser's language (`hello.strings`).
+// The keys are the catalog ids; plural pairs go as id_one / id_other and the panel applies the language's rule.
+SJ::Value PanelStrings() {
+    using I = I18n::Id;
+    static const std::pair<const char*, I> ids[] = {
+        {"chat_cb_earlier_one", I::chat_cb_earlier_one}, {"chat_cb_earlier_other", I::chat_cb_earlier_other},
+        {"chat_cb_modified_one", I::chat_cb_modified_one}, {"chat_cb_modified_other", I::chat_cb_modified_other},
+        {"chat_cb_read_one", I::chat_cb_read_one}, {"chat_cb_read_other", I::chat_cb_read_other},
+        {"chat_cb_commands_one", I::chat_cb_commands_one}, {"chat_cb_commands_other", I::chat_cb_commands_other},
+        {"chat_cb_searches_one", I::chat_cb_searches_one}, {"chat_cb_searches_other", I::chat_cb_searches_other},
+        {"chat_cb_added_one", I::chat_cb_added_one}, {"chat_cb_added_other", I::chat_cb_added_other},
+        {"chat_cb_removed_one", I::chat_cb_removed_one}, {"chat_cb_removed_other", I::chat_cb_removed_other},
+        {"chat_cb_view_changes", I::chat_cb_view_changes}, {"chat_cb_undone", I::chat_cb_undone}, {"chat_cb_steps", I::chat_cb_steps}};
+    SJ::Value o = SJ::Value::Obj();
+    for (const auto& e : ids) o.Set(e.first, Str(T8(e.second)));
+    return o;
+}
 std::string Base64(const std::string& in) {
     static const char* t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; std::string out; out.reserve((in.size() + 2) / 3 * 4);
     for (std::size_t i = 0; i < in.size(); i += 3) {

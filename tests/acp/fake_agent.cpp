@@ -48,6 +48,7 @@
 //   error-rate / error-auth   JSON-RPC error                            big          "received <n> image bytes"
 //   echo                the text back                                   garbage      invalid lines inside the turn
 //   annonce             (R43) a sentence, a tool call, a sentence, a tool call, then the answer
+//   compact             (chat compact B) a long realistic turn: 6 files read, 2 searches, 4 real edits, 2 commands, the answer
 //   vrai-*              realistic turns of a real agent, in French, streamed in small uneven chunks (a chunk may cut a word,
 //                       an address or a code fence in two), see Realistic() below:
 //     vrai-tour         announcements + read / edit tool calls, then a long Markdown answer (bare addresses, code blocks)
@@ -501,6 +502,59 @@ const char* const kLongAnswer =
     "```js\nconst actions = document.querySelector('.hero-actions');\nconsole.log(getComputedStyle(actions).gap); // « 8px »\n```\n\n"
     "Dites-moi si vous voulez le même espacement ailleurs (par exemple dans `div.plans`).";
 
+// « compact » (chat compact B): a long, realistic turn to watch the live thread advance and fold, then the chips — an
+// announcement, 6 files read, 2 searches, a second announcement, 4 real edits of the site copy (each file gains a
+// comment line and has one line changed: real per-file +/− in the host's changes), 2 commands, then the answer. No
+// permission is asked (a demonstration); only files inside the project folder are touched.
+void Compact(const std::function<void(const char*)>& end) {
+    const auto inside = [](const char* rel) { const std::wstring p = InsideProject(rel); return p.empty() ? std::string(rel) : Narrow(p); };
+    int n = 0;
+    const auto step = [&](const char* title, const char* kind, const char* rel, unsigned ms) {
+        const std::string call = "compact-" + std::to_string(++n);
+        SJ::Value t = Obj({{"sessionUpdate", S("tool_call")}, {"toolCallId", S(call)}, {"title", S(title)}, {"kind", S(kind)}, {"status", S("in_progress")}});
+        if (rel) t.Set("locations", Arr({Obj({{"path", S(inside(rel))}})}));
+        Update(std::move(t));
+        for (unsigned waited = 0; waited < ms && !cancelled; waited += 50) Pump(50);
+        return call;
+    };
+    const auto done = [&](const std::string& call) { Update(Obj({{"sessionUpdate", S("tool_call_update")}, {"toolCallId", S(call)}, {"status", S(cancelled ? "failed" : "completed")}})); };
+    Stream("Je regarde d'abord comment la page est construite. ");
+    for (const char* rel : {"index.html", "landing.html", "app.js", "styles/checkout.css", "styles/landing.css", "src/CartButton.jsx"}) {
+        const std::string title = std::string("Read ") + rel;
+        done(step(title.c_str(), "read", rel, 450));
+        if (cancelled) return end("cancelled");
+    }
+    done(step("Search « margin » in styles", "search", nullptr, 500));
+    done(step("Search « padding » in src", "search", nullptr, 500));
+    if (cancelled) return end("cancelled");
+    Stream("Les espacements sont écrits en dur. Je les remplace par des variables. ");
+    for (const char* rel : {"styles/checkout.css", "styles/landing.css", "src/CartButton.jsx", "src/CartSummary.jsx"}) {
+        const std::wstring path = InsideProject(rel);
+        std::string before;
+        if (path.empty() || !ReadWhole(path, before)) continue;
+        const bool css = std::string(rel).find(".css") != std::string::npos;
+        const std::string note = css ? "/* espacement du thème */" : "// espacement du thème";
+        std::size_t at = before.find(css ? "px" : "className");
+        if (at == std::string::npos) at = 0;
+        const std::size_t lineEnd = before.find('\n', at);
+        const std::size_t cut = lineEnd == std::string::npos ? before.size() : lineEnd;
+        const std::size_t cr = cut > 0 && before[cut - 1] == '\r' ? cut - 1 : cut;
+        const std::string after = before.substr(0, cr) + " " + note + before.substr(cr) + (before.size() && before.back() != '\n' ? "\n" : "") + note + "\n";
+        const std::string title = std::string("Edit ") + rel;
+        const std::string call = step(title.c_str(), "edit", rel, 650);
+        if (cancelled) { done(call); return end("cancelled"); }
+        WriteWhole(path, after);
+        Update(Obj({{"sessionUpdate", S("tool_call_update")}, {"toolCallId", S(call)}, {"status", S("completed")},
+                    {"content", Arr({Obj({{"type", S("diff")}, {"path", S(Narrow(path))}, {"oldText", S(before)}, {"newText", S(after)}})})}}));
+    }
+    done(step("npm run lint", "execute", nullptr, 700));
+    done(step("npm test", "execute", nullptr, 900));
+    if (cancelled) return end("cancelled");
+    Stream("C'est fait. Les espacements des styles et des deux composants suivent maintenant les variables du thème ; les tests passent.");
+    Update(Obj({{"sessionUpdate", S("usage_update")}, {"used", I(6543)}, {"size", I(200000)}}));
+    end("end_turn");
+}
+
 void Realistic(const SJ::Value& id, const std::string& text, const std::function<void(const char*)>& end) {
     const auto has = [&](const char* word) { return text.find(word) != std::string::npos; };
     const std::string file = sessionCwd.empty() ? std::string("C:\\projet\\styles\\landing.css") : sessionCwd + "\\styles\\landing.css";
@@ -712,6 +766,7 @@ void Prompt(const SJ::Value& id, const SJ::Value* params) {
         Chunk("agent_message_chunk", "mcptool:" + option);
         return end("end_turn");
     }
+    if (has("compact")) return Compact(end);   // chat compact B: see Compact()
     if (has("vrai-")) return Realistic(id, text, end);
     if (has("error-rate")) {
         Fail(id, -32603, "Internal error", Obj({{"details", S("API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}")}}));

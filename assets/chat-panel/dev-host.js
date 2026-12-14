@@ -347,13 +347,13 @@
       { type: "toolCall", turnId: "t2", id: "t2-e", title: "Modifie Header.tsx…", kind: "edit", status: "in_progress" }, wait(50)],
     "6.6-survol": [st(conv("Bouton de paiement")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", ASK)].concat(doneTurn("t1", { thought: 6000 })) }],
     "6.6-changements": [st(conv("Bouton de paiement")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", ASK)].concat(doneTurn("t1", { thought: 6000 })) },
-      click(".card4 .toggle-chev"), click(".fold")],
+      click(".cb-chip.cb-mod"), wait(260)],   // chat compact B: the « modifiés » chip opens its list
     "6.6-voir-changements": [st(conv("Bouton de paiement")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", ASK)].concat(doneTurn("t1", { changes: CHANGES3 })) },
-      click(".card4 .toggle-chev"), click(".card4 .more"), wait(80)],
+      click(".cb-chip.cb-mod"), wait(30), click(".cb-view"), wait(80)],
     "6.6-voir-changements-deplie": [st(conv("Bouton de paiement")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", ASK)].concat(doneTurn("t1", { changes: CHANGES3 })) },
-      click(".card4 .toggle-chev"), click(".card4 .more"), wait(80), click(".changes .unfold"), wait(30)],
+      click(".cb-chip.cb-mod"), wait(30), click(".cb-view"), wait(80), click(".changes .unfold"), wait(30)],
     "6.6-voir-changements-fichier": [st(conv("Bouton de paiement")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", ASK)].concat(doneTurn("t1", { changes: CHANGES3 })) },
-      click(".card4 .toggle-chev"), () => { const b = Array.from(document.querySelectorAll(".card4 .file")).find((x) => x.textContent.includes("pay-button")); b && b.click(); }, wait(120)],
+      click(".cb-chip.cb-mod"), wait(30), () => { const b = Array.from(document.querySelectorAll(".cb-list .cb-file")).find((x) => x.textContent.includes("pay-button")); b && b.click(); }, wait(120)],
     "etapes-annotations": [st(conv("Annotations en attente")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", "Traite les annotations en attente sur ce site.", null, []),
         { type: "turn.start", turnId: "t1", model: "Sonnet 5.5", effort: "Élevé" },
         { type: "toolCall", turnId: "t1", id: "a1", title: "A lu 2 annotations", kind: "read", status: "completed", summary: { verb: "a lu", object: "2 annotations", count: 2, one: "annotation", many: "annotations" } },
@@ -445,6 +445,61 @@
     "stream": [st(Object.assign({ running: true }, conv("Texte en flux", { running: true }))), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", "Explique tout en détail.", null, []), { type: "turn.start", turnId: "t1", model: "Sonnet 5.5", effort: "Élevé" }] }],
   };
   Object.assign(SC, C_SCENARIOS);
+  // Compact chat B (Paper « 28 · Chat · actions regroupées », « Proposition — Chat compact · B »): the boards' own words.
+  // cb-en-cours / cb-replie / cb-deplie = the three states; the others cover what the boards do not draw and the motion.
+  const CB_ASK = "Passe ce formulaire en une colonne sur mobile et harmonise les espacements avec le reste du site";
+  const CB_EL = { id: "el-form", label: "form.checkout", kind: "form", selector: "form.checkout" };
+  const CB_FILES = [["src/styles/tokens.css", 6, 0], ["src/styles/Form.module.css", 14, 11], ["src/components/Field.tsx", 5, 4], ["src/pages/Checkout.tsx", 3, 3],
+    ["src/styles/Address.module.css", 8, 6], ["src/styles/Button.module.css", 4, 3], ["src/styles/breakpoints.css", 8, 4]];
+  const CB_READ = ["src/components/Form.tsx", "src/styles/Form.module.css", "src/styles/tokens.css", "src/components/Field.tsx", "src/pages/Checkout.tsx", "src/styles/breakpoints.css"];
+  const cbDiff = (f) => ({ path: f[0], added: f[1], removed: f[2], lines: [] });
+  const cbTool = (id, kind, path, status, f) => Object.assign({ type: "toolCall", turnId: "t1", id, title: (kind === "read" ? "Read " : "Edit ") + path, kind, status, locations: [{ path }] }, f ? { diff: cbDiff(f) } : {});
+  const cbSay = (id, text) => ({ type: "message.agentChunk", turnId: "t1", messageId: id, text });
+  // the 8 earlier steps (6 files read, 2 searches), the announcement, 3 edits done, the 4th running — Paper « En cours »
+  const cbRunItems = (secs) => [userMsg("u1", CB_ASK, today(15, 34), [CB_EL]),
+    { type: "turn.start", turnId: "t1", model: "Sonnet 5.5", effort: "Élevé", agentId: "claude-code", at: ago((secs || 41) * 1000) },
+    cbSay("m0", "Je regarde d'abord comment le formulaire est construit."),
+    ...CB_READ.slice(0, 4).map((p, i) => cbTool("r" + i, "read", p, "completed")),
+    { type: "toolCall", turnId: "t1", id: "s0", title: "Search « 16px » in src/styles", kind: "search", status: "completed" },
+    { type: "toolCall", turnId: "t1", id: "s1", title: "Search « margin » in src/components", kind: "search", status: "completed" },
+    ...CB_READ.slice(4).map((p, i) => cbTool("r" + (i + 4), "read", p, "completed")),
+    cbSay("m1", "Les espacements sont écrits en dur. Je les remplace par les variables du thème."),
+    ...CB_FILES.slice(0, 3).map((f, i) => cbTool("e" + i, "edit", f[0], "completed", f)),
+    cbTool("e3", "edit", CB_FILES[3][0], "in_progress")];
+  const cbEnd = () => [{ type: "toolCallUpdate", id: "e3", status: "completed", diff: cbDiff(CB_FILES[3]) },
+    ...CB_FILES.slice(4).map((f, i) => cbTool("e" + (i + 4), "edit", f[0], "completed", f)),
+    { type: "toolCall", turnId: "t1", id: "x0", title: "npm run lint", kind: "execute", status: "completed" },
+    { type: "toolCall", turnId: "t1", id: "x1", title: "npm test", kind: "execute", status: "completed" },
+    cbSay("m2", "C'est fait. Sous 640 px, le formulaire passe en une colonne et les champs gardent 16 px entre eux. Les marges suivent maintenant les variables du thème."),
+    { type: "turn.end", turnId: "t1", stopReason: "end_turn", durationMs: 72000, checkpointId: "cp-t1", undoable: true,
+      changes: CB_FILES.map((f) => ({ path: f[0], status: "modified", added: f[1], removed: f[2] })) }];
+  const CB_RUN = (over) => [st(Object.assign({ running: true }, conv("Formulaire en une colonne", { running: true }), over || {})), { type: "thread.reset", conversationId: "c1", items: cbRunItems() }];
+  const CB_DONE = () => [st(conv("Formulaire en une colonne")), { type: "thread.reset", conversationId: "c1", items: cbRunItems().concat(cbEnd()) }];
+  // a live turn, one event a frame apart: the thread advancing, folding, then the switch to done
+  const cbLive = (gap) => {
+    const items = cbRunItems(0).slice(2).concat(cbEnd());
+    return [st(Object.assign({ running: true }, conv("Formulaire en une colonne", { running: true }))),
+      { type: "thread.reset", conversationId: "c1", items: cbRunItems(0).slice(0, 2) }].concat(...items.map((it) => [it, wait(gap)]));
+  };
+  Object.assign(SC, {
+    "cb-en-cours": CB_RUN(),
+    "cb-replie": CB_DONE(),
+    "cb-deplie": CB_DONE().concat([wait(30), click(".cb-chip.cb-mod"), wait(260)]),
+    "cb-plus-tot-ouvert": CB_RUN().concat([wait(30), click(".cb-earlier"), wait(260)]),
+    "cb-lus": CB_DONE().concat([wait(30), click(".cb-chip[data-cb=read]"), wait(260)]),
+    "cb-commandes": CB_DONE().concat([wait(30), click(".cb-chip[data-cb=cmd]"), wait(260)]),
+    "cb-recherches": CB_DONE().concat([wait(30), click(".cb-chip[data-cb=find]"), wait(260)]),
+    "cb-annule": CB_DONE().concat([{ type: "turn.undone", turnId: "t1", ok: true }]),
+    "cb-direct": cbLive(220),
+    // EN: the browser sends its catalog's words (`hello.strings`) — here the English ones
+    "cb-en": [() => send({ type: "hello", locale: "en", platform: "windows", strings: { chat_cb_earlier_one: "{0} earlier step", chat_cb_earlier_other: "{0} earlier steps",
+      chat_cb_modified_one: "{0} file changed", chat_cb_modified_other: "{0} files changed", chat_cb_read_one: "{0} file read", chat_cb_read_other: "{0} files read",
+      chat_cb_commands_one: "{0} command", chat_cb_commands_other: "{0} commands", chat_cb_searches_one: "{0} search", chat_cb_searches_other: "{0} searches",
+      chat_cb_view_changes: "View changes" } })].concat(CB_DONE(), [wait(30), click(".cb-chip.cb-mod"), wait(260)]),
+    // hundreds of steps, live: the thread keeps 4 rows, « N étapes plus tôt » counts the rest
+    "cb-600": [st(Object.assign({ running: true }, conv("Fil très long", { running: true }))),
+      { type: "thread.reset", conversationId: "c1", items: cbRunItems(0).slice(0, 2) }],
+  });
   // « Ton agent » (worker B): the first message's block while no agent is ready (Paper 22N3-0), from `agents.setup` as
   // src/chat-ton-agent.h sends it (the words are the host's catalogue). `ta(...)` builds one; the rows from the agents' one status.
   const TA_ROW = {

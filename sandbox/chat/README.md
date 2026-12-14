@@ -17,6 +17,7 @@ python sandbox/chat/run-sandbox.py --fake-agent
   adaptateur) dans `build/chat-preview/agents` : rien n'est installé ailleurs sur l'ordinateur.
 - `--reset` : remet la copie du site à neuf.
 - `--build` : reconstruit le navigateur d'essai avant de lancer.
+- `--app <dossier>` : lance un autre build d'essai (par exemple `build/essai-chat-compact`) avec son propre faux agent (`<dossier>-test`).
 
 Le navigateur d'essai est `build/chat-preview/browser.exe`. Il a son propre profil : vos onglets et réglages
 habituels ne sont pas utilisés. Fermez-le (ou Ctrl+C dans le terminal) : tout s'arrête, rien ne reste en marche.
@@ -65,6 +66,7 @@ Un message ordinaire : il demande votre accord, puis met **vraiment** le bouton 
 | `question` | pose une question à choix |
 | `refusal`, `crash` | refus de l'agent, arrêt brutal de l'agent |
 | `echo` | répète votre message |
+| `compact` | un long tour réaliste (6 fichiers lus, 2 recherches, 4 fichiers vraiment modifiés, 2 commandes) : pour voir le fil court du chat compact B et ses pastilles |
 
 Pour « Traiter les annotations », le faux agent fait semblant de traiter chaque annotation (rien n'est modifié
 dans le code). Une note qui contient `impossible` est rendue avec une raison ; une note qui contient `oublie`

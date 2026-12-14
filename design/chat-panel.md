@@ -3,7 +3,7 @@
 **En bref.** Le panneau de chat est une page web à nous (`assets/chat-panel/`), affichée dans une WebView2 interne à droite de la page. Il ne parle qu'à l'hôte (le navigateur, C4), par messages JSON. Il ne lit ni n'écrit aucun fichier, n'ouvre aucune connexion réseau, et n'exécute aucun texte reçu : tout ce qui vient de l'agent est affiché comme du texte.
 
 - Propriétaire : C2. Consommateur : C4 (`src/chat-host.*`).
-- Version du protocole : **1.9** (`"v": 1`). Ce document est la référence ; une évolution compatible (nouveaux messages ou champs facultatifs) garde `"v": 1` et prend un numéro de révision ici ; une rupture incrémente `v`. Historique en fin de document (§11).
+- Version du protocole : **1.10** (`"v": 1`). Ce document est la référence ; une évolution compatible (nouveaux messages ou champs facultatifs) garde `"v": 1` et prend un numéro de révision ici ; une rupture incrémente `v`. Historique en fin de document (§11).
 
 ---
 
@@ -120,7 +120,7 @@ interface Action { id: Id; label: string; primary?: boolean; }
 | `type` | Champs | Effet dans le panneau |
 |---|---|---|
 | `layout` *(1.8)* | `mode` (`"panel"` / `"bubble"`), `maxWidth?`, `maxHeight?` (px CSS), `side?`, `element?`, `open?`, `inset?` *(1.9)* `{top, right, bottom, left}` | Disposition de la page : panneau à droite (défaut) ou **bulle compacte** du mode Commentaire (§19). Envoyé à l'ouverture et à chaque bascule. En bulle, le panneau répond `bubble.size`. |
-| `hello` | `v`, `locale` (`"fr"`), `platform` (`"windows"`), `reducedMotion?` (bool, si Windows le demande) | Initialise. `reducedMotion` s'ajoute à `prefers-reduced-motion`. |
+| `hello` | `v`, `locale` (`"fr"` / `"en"`), `platform` (`"windows"`), `reducedMotion?` (bool, si Windows le demande), `strings?` *(1.10)* (objet `id → texte` : les mots du tour compact dans la langue du navigateur, ids `chat_cb_*` du catalogue, paires `_one` / `_other`) | Initialise. `reducedMotion` s'ajoute à `prefers-reduced-motion`. `strings` : seules les clés `chat_cb_*` de 200 caractères au plus sont gardées ; sans elles, le panneau a ses mots français (§28). |
 | `state` | voir §4.1 | Fusion **par clé de premier niveau** : une clé absente garde sa valeur, `null` l'efface. |
 | `thread.reset` | `conversationId`, `items: Item[]` (§4.2) | Remplace tout le fil (ouverture d'une conversation, nouveau chat = `items: []`). |
 | `thread.append` | `items: Item[]` | Ajoute des éléments déjà terminés (suite d'un historique découpé). |
@@ -289,6 +289,7 @@ Performance : un fil long garde `content-visibility: auto` sur chaque élément 
 
 ## 11. Historique du contrat
 
+- **1.10** (14 déc. 2026, compatible, `"v": 1`) : chat compact B (§28). `hello.strings` (mots du tour compact, du catalogue du navigateur) ; dans le panneau, le tour en cours montre un fil court des 4 dernières étapes et le tour fini une rangée de pastilles par type à la place de la barre des changements. Rien ne change dans les messages du tour ; la bulle du mode Commentaire n'est pas touchée.
 - **1.9** (18 nov. 2026, compatible, `"v": 1`) : retours du premier test réel du Mode Commentaire (§20). `bubble.size` gagne `overflowTop/Right/Bottom/Left` et `layout` gagne `inset` (menus et infobulles hors de la bulle) ; accusé de réception seulement pour un `layout` d'ouverture ; `Mode.kind` `"edits"` et les 4 modes exacts de Paper ; `conversation.rename` ; plus de dossier dans « + » quand il est sûr ; pas de puce sous le message en bulle ; l'étape en cours à la place du message tant que l'agent n'a rien écrit ; logo du fournisseur dans l'en-tête des réponses ; une demande d'autorisation renvoyée après `thread.reset` réapparaît (une seule fois).
 - **1.8** (18 nov. 2026, compatible, `"v": 1`) : Mode Commentaire. `layout {mode, maxWidth, maxHeight}` (bulle compacte ou panneau) et `bubble.size {width, height}` ; Échap en bulle = `close` sans arrêter l'agent ; `queue.items[].after` (file d'attente entre éléments) ; `HistoryItem.folderName` (nom du dossier plutôt que l'adresse) (§19).
 - **1.7** (18 nov. 2026, compatible, `"v": 1`) : `pickElement` / `pick.state` = interrupteur de la sélection, le chat restant ouvert ; noms de modes en français fournis par l'hôte (§18).
@@ -887,3 +888,24 @@ Défauts vus par le propriétaire (« Ton agent » sur le lot R) et ce qui vaut 
   de l'étape dans le fil (l'hôte l'envoie à la place du titre anglais, avec le type `other` pour que la page l'affiche telle
   quelle) ; les autres titres envoyés par Codex restent tels quels. « Refuser » = `reject_once`
   (Codex : `cancel` / `reject_permissions`) ; avec des mots dans « à la place », l'hôte les envoie ensuite comme suite.
+
+## 28. Révision 1.10 — chat compact B (Paper « 28 · Chat · actions regroupées », planche « Proposition — Chat compact · B »)
+
+Panneau seulement (la bulle du mode Commentaire garde son tour). Valeurs relevées dans Paper : `design/chat-compact-b-paper-values.md` ;
+tests : `tests/chat-panel/compact_b.py`.
+
+- **Pendant le tour** : sous « modèle · effort », un fil court (`.cb-thread`) : les 4 dernières étapes (appels d'outils), avec les
+  phrases de l'agent qui les annoncent (R43 : une phrase suivie d'une action rejoint le fil) et ses réflexions ; avant elles, une
+  ligne « N étapes plus tôt » (N = étapes d'outils repliées, en direct) qui déplie tout le fil. L'étape en cours a son anneau ;
+  « Travaille… N s » reste dessous. Le texte que l'agent écrit sans action derrière reste sous le fil, comme avant.
+- **À la fin du tour** : le fil s'efface ; restent « modèle · effort · durée » (le modèle garde sa version), la réponse (le
+  dernier texte du tour) et une rangée de pastilles par type : fichiers modifiés (+a −b, à la place de la barre « N fichiers
+  modifiés »), fichiers lus, commandes, recherches (icône et nombre, infobulle). Un type vide n'a pas de pastille. Chaque
+  pastille (bouton, `aria-expanded` / `aria-controls`) ouvre sa liste sous la rangée ; une seule liste ouverte ; la pastille
+  ouverte la referme. Liste des modifiés : chaque fichier avec ses +/− (de `turn.end.changes`), un clic ouvre « Changements »
+  sur ce fichier ; « Voir les changements » ouvre la vue entière (où « Tout annuler » reste).
+- **Mouvement** : transform et opacité seulement (FLIP : une mesure avant, une après, chaque élément glisse de son ancienne
+  place ; ce qui part s'efface sur place, hors du flux). Interruptible. Mouvement réduit : rien ne glisse.
+- **Flux** : un fil de centaines d'étapes ne garde que ses lignes visibles dans la page ; une mise à jour par image.
+- Ce que la planche ne dessine pas (listes lus / commandes / recherches, infobulle, fil déplié, erreurs…) est provisoire,
+  listé dans `design/chat-compact-b-paper-values.md`.
