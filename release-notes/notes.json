@@ -12,6 +12,10 @@
     {
       "fr": "Mode Annotation : le bandeau ne recouvre plus le panneau ouvert sur la page.",
       "en": "Annotation mode: the banner no longer covers the panel opened over the page."
+    },
+    {
+      "fr": "Réglages : les apps externes d’un site, Autorisées ou Demander à chaque fois.",
+      "en": "Settings: External apps can be set to Allowed or Ask every time."
     }
   ]
 }
