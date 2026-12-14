@@ -226,6 +226,7 @@ int wmain(int argc, wchar_t** argv) {
     NativeUI::ConfigureFullClientFrame(window); NativeUI::RoundNatively(window);
     if (FAILED(chrome.Init(window, base))) { std::fputs("FAIL: chrome\n", stderr); return 1; }
     motion.SetReducedMotion(false); motion.EnablePolish(); chrome.animateSelection = true; chrome.SetMotion(&motion); UpdateFont();
+    CreateDownloadPanel(); CreateSuggestions(); CreateSettingsPanel(); CreateHistoryPanel(); CreateBookmarkSurfaces();
     CreateElementSurfaces();   // the find bar and the other surfaces over the page
 
     // 1. Right after the start: the window is on screen, the engine is not ready yet (no environment, no tab).
@@ -237,9 +238,25 @@ int wmain(int argc, wchar_t** argv) {
         Expect(shown && pages.empty() && !environment.p, "start: the window shows its « + » before the engine is ready " + Box(p));
         if (shown) Click((p.left + p.right) / 2, (p.top + p.bottom) / 2, 80);   // « + »
         CtrlT(window);                                                          // Ctrl+T
+        // Code that is not a person (start-up, session, profile, the last tab's replacement in CloseAt, tests) calling
+        // NewTab without an engine: nothing held, nothing opened later (as before).
+        NewTab(L""); NewTab(L"https://internal.test/", -1, L"x");
         environment.set(&engine); EngineReady(); Pump(60);
-        Expect(pages.size() == 4 && engine.creates == 4, "start: the two restored tabs AND the two new tabs asked before the engine was ready (" + std::to_string(pages.size()) + " tabs, " + std::to_string(engine.creates) + " started)");
+        Expect(pages.size() == 4 && engine.creates == 4, "start: the two restored tabs AND the two new tabs asked before the engine was ready, nothing for the internal calls (" + std::to_string(pages.size()) + " tabs, " + std::to_string(engine.creates) + " started)");
         Expect(current == (int)pages.size() - 1 && pages.back()->home, "start: the last new tab asked for is the one shown");
+        bool internal = false; for (auto& t : pages) internal |= t->uri == L"https://internal.test/";
+        Expect(!internal, "start: an internal NewTab without an engine never comes back later");
+    }
+    // 1b. Started with a link (browser.exe <url>), « + » and a link handed by another application before the engine.
+    {   for (auto& t : pages) t->closed = true; pages.clear(); current = -1; environment.set(nullptr); sessionReady = false;
+        { std::ofstream s{std::filesystem::path(sessionFile), std::ios::binary}; BrowserSession::State st; st.urls = {"https://one.test/", "https://two.test/"}; st.active = 1; BrowserSession::Write(s, st); }
+        launchTarget = L"https://link.test/";
+        const int c0 = engine.creates; Command('T'); OpenHandedTarget(L"https://handed.test/");
+        environment.set(&engine); EngineReady(); Pump(60);
+        std::string order; for (auto& t : pages) order += " " + (t->home ? std::string("new") : ::Utf8(t->uri));
+        Expect(pages.size() == 5 && engine.creates == c0 + 5 && pages[2]->uri == L"https://link.test/" && pages[3]->home && pages[4]->uri == L"https://handed.test/",
+               "start with a link: restored, the link, then the new tab and the handed link asked meanwhile, once each (" + order + ")");
+        Expect(current == 4, "start with a link: the last one asked for is shown");
     }
     // 2. A fresh start with nothing to restore: the start's own new tab answers the first request (no duplicate blank tab).
     {   for (auto& t : pages) t->closed = true; pages.clear(); current = -1; environment.set(nullptr); sessionReady = false; std::filesystem::remove(sessionFile);
@@ -264,6 +281,37 @@ int wmain(int argc, wchar_t** argv) {
         Keys(true); int kept = 0; for (UINT k : {UINT('A'), UINT('C'), UINT('V'), UINT('Z'), UINT('X')}) kept += Key(k) == 0; const int find = Key('F'); Keys(false);
         Expect(kept == 5 && find == FindPage, "the find field keeps Ctrl+A/C/V/Z/X, Ctrl+F stays the find bar's");
         findBar.Hide(); SetFocus(window); Pump(20);
+        // The address bar with its suggestion list open.
+        Reset(2); c0 = engine.creates; Command('L'); Pump(20); SetWindowTextW(address, L"one"); AddressEdited(); Pump(30);
+        const bool listed = suggestions.Visible() && GetFocus() == address; CtrlT(GetFocus());
+        Expect(listed && engine.creates == c0 + 1, std::string("Ctrl+T, keyboard in the address bar, suggestions open") + (listed ? "" : " (no list)") + ": a new tab");
+        HideSuggestions(); SetFocus(window); Pump(20);
+        // The drawers: Réglages, Historique, Téléchargements (the keyboard in them, their search field when they have one).
+        struct Drawer { const char* name; int command; HWND (*hwnd)(); void (*hide)(); };
+        const Drawer drawers[] = {
+            {"Réglages", 'S', [] { return settingsDrawer.Window(); }, [] { settingsDrawer.Hide(false, false); }},
+            {"Historique", 'Y', [] { return historyDrawer.Window(); }, [] { historyDrawer.Hide(false, false); }},
+            {"Téléchargements", 'D', [] { return downloadDrawer.Visible() ? downloadDrawer.Window() : downloadPanel.Window(); }, [] { downloadPanel.Hide(false); downloadDrawer.Hide(false, false); }}};
+        for (const auto& d : drawers) {
+            Reset(2); c0 = engine.creates; Command(d.command); Pump(40);
+            if (!InWindow(d.hwnd(), GetFocus())) SetFocus(d.hwnd());
+            const bool in = InWindow(d.hwnd(), GetFocus()); CtrlT(GetFocus());
+            Expect(in && engine.creates == c0 + 1, std::string("Ctrl+T, keyboard in the ") + d.name + " drawer" + (in ? "" : " (not focused)") + ": a new tab");
+            d.hide(); SetFocus(window); Pump(30);
+        }
+        // « Modifier le favori » (the star): its name field has the keyboard. The new tab comes, the bookmark is kept.
+        Reset(2); pages[current]->home = false; pages[current]->uri = L"https://star.test/"; Update(); c0 = engine.creates; const size_t marks = bookmarks.Size();
+        Command('K'); Pump(40); const bool inPopover = bookmarkPopover.Visible() && GetFocus() == bookmarkPopover.NameEdit(); CtrlT(GetFocus()); Pump(60);
+        Expect(inPopover && engine.creates == c0 + 1 && bookmarks.Size() == marks + 1, std::string("Ctrl+T, keyboard in « Modifier le favori »") + (inPopover ? "" : " (not open)") + ": a new tab, the bookmark kept");
+        if (bookmarkPopover.Visible()) bookmarkPopover.KeyForTest(VK_ESCAPE);
+        SetFocus(window); Pump(20);
+        // A folder's name being renamed in place: the new tab comes, the typed name is applied (focus loss commits).
+        Reset(2); c0 = engine.creates; bool committed = false; std::wstring named;
+        const bool began = folderRename.Begin(window, 77, RECT{200, 90, 420, 120}, L"Dossier", NativeUI::InlineRename::Style{}, L"Nom",
+                                              [&](unsigned long long, bool ok, const std::wstring& text) { committed = ok; named = text; });
+        Pump(20); const bool inRename = began && FolderRenameFocus(); if (inRename) SetWindowTextW(GetFocus(), L"Lectures"); CtrlT(GetFocus()); Pump(60);
+        Expect(inRename && engine.creates == c0 + 1 && committed && named == L"Lectures", std::string("Ctrl+T, keyboard in a folder's name being renamed") + (inRename ? "" : " (no field)") + ": a new tab, the name applied");
+        folderRename.Cancel(); SetFocus(window); Pump(20);
     }
     // 5. Stress, top bar.
     Stress("top bar");
