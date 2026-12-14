@@ -212,6 +212,31 @@ def main():
     check('--new-delay 1200: session/new answered after about 1.2 s', new and 1.1 <= time.time() - t0 <= 3.0, time.time() - t0)
     a.close()
 
+    # --- « compact » (chat compact B): a long turn in a throw-away copy of the sandbox site (its edits are real)
+    import shutil, tempfile
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix='fake-compact-'))
+    try:
+        site = tmp / 'site'
+        shutil.copytree(ROOT / 'sandbox' / 'chat' / 'site', site)
+        before = {f: (site / f).read_bytes() for f in ('styles/checkout.css', 'styles/landing.css', 'src/CartButton.jsx', 'src/CartSummary.jsx')}
+        a = Agent(exe, '--claude-like')
+        a.call('initialize', {'protocolVersion': 1, 'clientCapabilities': {}})
+        new, _ = a.call('session/new', {'cwd': str(site), 'mcpServers': []})
+        r, seen = prompt(a, new['result']['sessionId'], 'compact', timeout=40.0)
+        calls = [m['params']['update'] for m in seen if m.get('method') == 'session/update' and m['params']['update'].get('sessionUpdate') == 'tool_call']
+        by = {k: sum(1 for c in calls if c.get('kind') == k) for k in ('read', 'search', 'edit', 'execute')}
+        diffs = [m['params']['update'] for m in seen if m.get('method') == 'session/update' and m['params']['update'].get('sessionUpdate') == 'tool_call_update'
+                 and any(c.get('type') == 'diff' for c in m['params']['update'].get('content') or [])]
+        changed = [f for f, b0 in before.items() if (site / f).read_bytes() != b0]
+        check('compact: 6 files read, 2 searches, 4 edits (each with its diff), 2 commands, then the answer in French, no permission asked',
+              r and r['result']['stopReason'] == 'end_turn' and by == {'read': 6, 'search': 2, 'edit': 4, 'execute': 2} and len(diffs) == 4
+              and text_of(seen).startswith("Je regarde d'abord") and "C'est fait" in text_of(seen) and not any('id' in m and m.get('method') == 'session/request_permission' for m in seen),
+              (by, len(diffs), text_of(seen)[:80]))
+        check('compact: the 4 files really changed, inside the project folder only', sorted(changed) == sorted(before), changed)
+        a.close()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
     failed = [n for n, ok in results if not ok]
     print(f'{len(results) - len(failed)} / {len(results)} checks passed')
     return 1 if failed else 0
