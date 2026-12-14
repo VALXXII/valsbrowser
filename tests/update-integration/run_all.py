@@ -1,6 +1,7 @@
 """Native-only regression + update suite (local and CI).
 
-Never launches browser.exe, never loads the WebView2 runtime, never touches a real
+Never launches browser.exe, never loads the WebView2 runtime into a window (one step opens
+the chat panel's page alone in a headless Chromium, throw-away profile), never touches a real
 profile, session or %LOCALAPPDATA%\\browser. Every step must exit 0; the first
 failure stops the run with a nonzero exit code.
 
@@ -12,7 +13,8 @@ Steps:
   2. update-core peer tests, update-toast peer tests (their own runners);
   3. integration: release tooling tests, host integration fixture (production
      main.cpp compiled WITH the update modules), mocked end-to-end temp install,
-     Windows setup suite (tests/setup/run_tests.py, temp roots and test keys only);
+     Windows setup suite (tests/setup/run_tests.py, temp roots and test keys only),
+     the chat panel's model menu (tests/chat-panel/model_menu_hold.py, headless, fake host);
   4. --app: static checks of the built application directory.
 
 Two phases, never together. Everything the selected steps compile is planned first: the fixtures of step 1 and the
@@ -465,6 +467,9 @@ def peer_suites() -> None:
 
 def integration() -> None:
     run('release tooling tests', [sys.executable, '-I', HERE / 'test_release_tools.py'])
+    # The chat's model menu never changes while it is open (a new list waits for its closing): the panel's page alone in a
+    # headless Chromium with a throw-away profile and the fake host (dev-host.js); no browser.exe, no agent, no network.
+    run('chat panel: the open model menu holds a new list (headless, fake host)', [sys.executable, '-I', ROOT / 'tests/chat-panel/model_menu_hold.py'])
     # v0.3.239's own package validator (from git history) accepts the assets/bin bridge, refuses a root one
     run('old client validator accepts the release bridge payload', [sys.executable, HERE / 'old_validator.py'])
     script('host integration + mocked end-to-end install', HERE / 'e2e_install.py')
