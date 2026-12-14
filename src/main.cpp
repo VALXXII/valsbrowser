@@ -1660,11 +1660,12 @@ a:active .i{background:rgba(255,255,255,.06)}
 )CSS"+(reduced?L"":L".i{transition:background-color 120ms ease-out}@media (prefers-reduced-motion:reduce){.i{transition:none}}")
         +L"</style><body><nav aria-label=\""+TR(newtab_frequent)+L"\"><ul>"+tiles+L"</ul></nav></body></html>";
 }
+void OpenHeldTabs(bool fresh);
 void RestoreSession(){KeepContentTransition keep; // a cold profile's tabs come back under its switch transition
     // The link or file this launch was given opens once, in a new tab after the restored ones (consumed here: a later
     // cold profile switch never reopens it).
     const std::wstring opening=launchTarget.empty()?L"":LaunchUrl(launchTarget);launchTarget.clear();if(!opening.empty())Log(L"OPEN launch target in a new tab");
-    if(privateWindow){NewTab(opening.empty()?NewTabTarget():opening);return;} // a private window starts empty and restores nothing
+    if(privateWindow){NewTab(opening.empty()?NewTabTarget():opening);OpenHeldTabs(opening.empty());return;} // a private window starts empty and restores nothing
     BrowserSession::State state;
     // "Restaurer les onglets" off: start on a fresh tab (the session is still saved on exit).
     // A handed-over or relaunched window always opens its session (it is why it was started).
@@ -1676,7 +1677,9 @@ void RestoreSession(){KeepContentTransition keep; // a cold profile's tabs come 
     std::vector<std::wstring> overflow; // past 128 tabs: offered in a new window, never dropped silently
     for(const auto& url:state.urls){int size=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,url.data(),(int)url.size(),nullptr,0);std::wstring uri(size,0);if(size)MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,url.data(),(int)url.size(),uri.data(),size);if(!AddressBar::Navigable(uri))uri.clear(); /* an address the engine refuses comes back as a new tab */if(pages.size()>=128){overflow.push_back(uri);continue;}NewTab(uri);}
     if(!overflow.empty())Defer([overflow]{ShowPartialRestoreToast(overflow);});
+    const bool fresh=pages.empty()&&opening.empty(); // nothing restored, no link: the start's own new tab
     if(pages.empty())NewTab(opening.empty()?NewTabTarget():opening);else{if(pages.size()==state.urls.size())ApplySessionGroups(state.groups);Select(state.active);if(!opening.empty()){NewTab(opening);Select((int)pages.size()-1);}}
+    OpenHeldTabs(fresh); // the new tabs asked for while the engine started, after the restored ones
     // Restored (or first) tabs are the initial state: no entrance cascade, no selection fade.
     BuildChrome();chrome.SettleTabs();motion.selection.Settle();BuildChrome();InvalidateChrome();ScheduleMotion(NativeChrome::Motion::Now());
     sessionReady=true;if(splitTest)SetTimer(window,SplitTestTimer,1500,nullptr);
@@ -3612,7 +3615,26 @@ HRESULT NewWindowRequested(const std::shared_ptr<Tab>& opener,ICoreWebView2NewWi
 }
 void CreateTab(std::wstring uri,int index,std::wstring title,const PopupHost::RequestPtr& popup);
 void NewTab(std::wstring uri,int index,std::wstring title){CreateTab(std::move(uri),index,std::move(title),nullptr);}
-void CreateTab(std::wstring uri,int index,std::wstring title,const PopupHost::RequestPtr& popup){if(halted||!environment.p){if(popup)popups.Finish(popup,false);return;}const bool parked=WorkspaceParked(); /* a hidden profile's page opened a window: its tab, never the visible window's hover / toast */if(pages.size()>=128){if(popup)popups.Finish(popup,false);if(parked)Log(L"TABS limit reached in a hidden profile");else ShowTabLimitToast(uri);return;}if(!parked){motion.ClearInteractions();hover=pressed=keyboardFocus=0;}auto t=std::make_shared<Tab>();t->sandboxPending=sandboxNextTab&&IsSandboxUri(uri);if(IsSandboxUri(uri)&&!t->sandboxPending)uri.clear(); /* restored session or a page: never the sandbox */sandboxNextTab=false;t->uri=uri;t->home=uri.empty();t->everShown=t->home; /* a home tab shows something: never closed for a download */t->title=std::move(title);
+// A tab asked for while this profile's engine is still starting (« + » or Ctrl+T in the first seconds after the start,
+// a link handed by another application, a profile still starting): the window shows already, the engine does not yet
+// exist. Held, then opened by RestoreSession once the engine is ready, after the restored tabs (user report: « a new
+// tab is sometimes not created, I have to do it again »). Bounded, and never replayed long after (an engine that took
+// longer than that failed: the person has moved on).
+struct HeldTab{std::wstring uri,title;Workspace* owner=nullptr;ULONGLONG at=0;};std::vector<HeldTab> heldTabs;
+constexpr size_t HeldTabsMax=16;constexpr ULONGLONG HeldTabsFor=60000;
+void HoldTab(const std::wstring& uri,const std::wstring& title){
+    size_t mine=0;for(auto& h:heldTabs)mine+=h.owner==WorkspaceNow();if(mine>=HeldTabsMax)return;
+    heldTabs.push_back({uri,title,WorkspaceNow(),GetTickCount64()});Log(L"TABS new tab asked before the engine is ready: held");
+}
+// `fresh`: the start opened only its own new tab (nothing restored, no link): it answers the first plain new tab asked for.
+void OpenHeldTabs(bool fresh){
+    std::vector<HeldTab> mine;const ULONGLONG now=GetTickCount64();
+    for(auto it=heldTabs.begin();it!=heldTabs.end();){if(it->owner==WorkspaceNow()){if(now-it->at<=HeldTabsFor)mine.push_back(std::move(*it));it=heldTabs.erase(it);}else ++it;}
+    size_t first=0;if(fresh&&!mine.empty()&&mine.front().uri==NewTabTarget())first=1;
+    for(size_t i=first;i<mine.size();++i)NewTab(mine[i].uri,-1,mine[i].title);   // each new tab shown in turn: the last one asked for stays in front
+    if(!mine.empty())Log(L"TABS "+std::to_wstring(mine.size())+L" new tab(s) asked before the engine was ready: "+std::to_wstring(mine.size()-first)+L" opened now");
+}
+void CreateTab(std::wstring uri,int index,std::wstring title,const PopupHost::RequestPtr& popup){if(halted||!environment.p){if(popup)popups.Finish(popup,false);else if(!halted&&!WorkspaceParked())HoldTab(uri,title);return;}const bool parked=WorkspaceParked(); /* a hidden profile's page opened a window: its tab, never the visible window's hover / toast */if(pages.size()>=128){if(popup)popups.Finish(popup,false);if(parked)Log(L"TABS limit reached in a hidden profile");else ShowTabLimitToast(uri);return;}if(!parked){motion.ClearInteractions();hover=pressed=keyboardFocus=0;}auto t=std::make_shared<Tab>();t->sandboxPending=sandboxNextTab&&IsSandboxUri(uri);if(IsSandboxUri(uri)&&!t->sandboxPending)uri.clear(); /* restored session or a page: never the sandbox */sandboxNextTab=false;t->uri=uri;t->home=uri.empty();t->everShown=t->home; /* a home tab shows something: never closed for a download */t->title=std::move(title);
     if(popup){t->home=false;t->blankIsHome=false;t->popupSetup=true;t->sandboxPending=false;popup->target=t->serial;Workspace* owner=static_cast<Workspace*>(const_cast<void*>(popup->owner));const unsigned serial=t->serial;
         popup->dropTarget=[owner,serial]{if(halted||WorkspaceDead(owner))return;WorkspaceScope scope(owner);Defer([serial]{DropPopupTarget(serial);});};}
    if(index<0)index=(int)pages.size();index=std::min(index,(int)pages.size());/* Opening a tab (« + », Ctrl+T, a link or window.open to a new tab) blurs the page on screen out and the new tab in (tab timing); a switch between existing tabs stays immediate. Not inside a profile switch or a session restore (their own transition, keepContentTransition). */const bool openTransition=!parked&&!keepContentTransition&&current>=0&&current<(int)pages.size()&&pages[current]&&!pages[current]->closed&&pages[current]->controller.p;if(openTransition)BeginContentTransition(ContentTransition::Kind::Tab); /* the outgoing page, captured before it is hidden */CancelTabDrag();pages.insert(pages.begin()+index,t);{KeepContentTransition keep;Select(index);}if(openTransition)RevealContentTransition();std::weak_ptr<Tab> weak=t;
