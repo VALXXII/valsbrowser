@@ -88,7 +88,22 @@ SJ::Value PanelStrings() {
         {"chat_cb_searches_one", I::chat_cb_searches_one}, {"chat_cb_searches_other", I::chat_cb_searches_other},
         {"chat_cb_added_one", I::chat_cb_added_one}, {"chat_cb_added_other", I::chat_cb_added_other},
         {"chat_cb_removed_one", I::chat_cb_removed_one}, {"chat_cb_removed_other", I::chat_cb_removed_other},
-        {"chat_cb_view_changes", I::chat_cb_view_changes}, {"chat_cb_undone", I::chat_cb_undone}, {"chat_cb_steps", I::chat_cb_steps}};
+        {"chat_cb_view_changes", I::chat_cb_view_changes}, {"chat_cb_undone", I::chat_cb_undone},
+        {"chat_cb_steps", I::chat_cb_steps}, {"chat_cb_pages_one", I::chat_cb_pages_one},
+        {"chat_cb_pages_other", I::chat_cb_pages_other}, {"chat_cb_tools_one", I::chat_cb_tools_one},
+        {"chat_cb_tools_other", I::chat_cb_tools_other}, {"chat_cb_failures_one", I::chat_cb_failures_one},
+        {"chat_cb_failures_other", I::chat_cb_failures_other}, {"chat_cb_annotations_one", I::chat_cb_annotations_one},
+        {"chat_cb_annotations_other", I::chat_cb_annotations_other}, {"chat_cb_annotations_read_one", I::chat_cb_annotations_read_one},
+        {"chat_cb_annotations_read_other", I::chat_cb_annotations_read_other}, {"chat_cb_kept_one", I::chat_cb_kept_one},
+        {"chat_cb_kept_other", I::chat_cb_kept_other}, {"chat_cb_failed", I::chat_cb_failed},
+        {"chat_cb_moved", I::chat_cb_moved}, {"chat_cb_on_page", I::chat_cb_on_page},
+        {"chat_cb_in_folder", I::chat_cb_in_folder}, {"chat_cb_waiting", I::chat_cb_waiting},
+        {"chat_cb_stopped_file", I::chat_cb_stopped_file}, {"chat_cb_refused_edit", I::chat_cb_refused_edit},
+        {"chat_cb_refused_command", I::chat_cb_refused_command}, {"chat_cb_refused_step", I::chat_cb_refused_step},
+        {"chat_cb_searched", I::chat_cb_searched}, {"chat_cb_searching", I::chat_cb_searching},
+        {"chat_cb_fetched", I::chat_cb_fetched}, {"chat_cb_fetching", I::chat_cb_fetching},
+        {"chat_cb_moved_to", I::chat_cb_moved_to}, {"chat_cb_moving_to", I::chat_cb_moving_to},
+        {"chat_cb_used_tool", I::chat_cb_used_tool}};
     SJ::Value o = SJ::Value::Obj();
     for (const auto& e : ids) o.Set(e.first, Str(T8(e.second)));
     return o;

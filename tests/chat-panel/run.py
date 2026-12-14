@@ -1347,17 +1347,17 @@ try:
         # --- point 3 (panel): the thread says what is true — « Veut modifier » until the answer, « A modifié » once done, nothing if refused
         load("6.10-travaille"); p_tool("pending", True); p_ask()
         s0 = p_steps(); t0 = p_text()
-        check("A modifié" not in t0 and "Modifie style.css" not in t0 and any(s.endswith("eut modifier style.css") for s in s0) and "Attend votre accord pour modifier style.css" in t0,
+        check("A modifié" not in t0 and "Modifie style.css" not in t0 and any(s.startswith("Veut modifier style.css") for s in s0) and "Attend votre accord…" in t0,
               "thread (point 3): while the request waits the step reads « Veut modifier style.css » — never « A modifié », never « Modifie… »", str(s0))
         # Designer, 25 Nov 2026: the waiting step has its own state — a still clock 12 px, #A6A6A6, no spinning ring. Chat compact B:
         # it is a row of the live thread, with the card's words « Veut modifier … » (not drawn on the B board: provisional)
         w0 = cdp.js("(()=>{const n=document.querySelector('.log .cb-row.cb-want');if(!n)return null;const v=n.querySelector('svg'),c=getComputedStyle(n);return {text:n.querySelector('.cb-tx').textContent,color:c.color,icon:[v.getBoundingClientRect().width,getComputedStyle(v).animationName,"
                     "getComputedStyle(v.querySelector('path')).fill,v.getAttribute('viewBox')],spin:!!n.querySelector('.spin')}})()")
-        check(w0 and w0["text"] == "Veut modifier style.css" and w0["color"] == "rgb(166, 166, 166)" and w0["icon"] == [12, "none", "rgb(166, 166, 166)", "0 0 256 256"] and not w0["spin"],
-              "thread (Designer 25 Nov, chat compact B): a step waiting for the user's agreement — « Veut modifier style.css » with a still clock, 12 px, both #A6A6A6 — no spinning ring", json.dumps(w0, ensure_ascii=False)[:400])
-        wl = cdp.js("(()=>{const n=document.querySelector('.log .waiting'),v=n.querySelector('svg'),c=getComputedStyle(n);return [n.textContent,c.color,c.fontSize,c.lineHeight,c.columnGap,v.getBoundingClientRect().width,getComputedStyle(v.querySelector('path')).fill,v.getAttribute('viewBox')]})()")
-        check(wl == ["Attend votre accord pour modifier style.css", "rgb(166, 166, 166)", "13px", "16px", "8px", 14, "rgb(166, 166, 166)", "0 0 256 256"],
-              "thread (Paper, boards 8 / 9 of the permission card): the line « Attend votre accord pour modifier … » — a clock 14 px and the words, both #A6A6A6, 13 / 16, 8 px apart", str(wl))
+        check(w0 and w0["text"] == "Veut modifier style.css  +1 −1" and w0["color"] == "rgb(166, 166, 166)" and w0["icon"] == [12, "none", "rgb(166, 166, 166)", "0 0 256 256"] and not w0["spin"],
+              "thread (Designer 25 Nov, chat compact B cas 5 · 2): a step waiting for the user's agreement — « Veut modifier style.css +1 −1 » with a still clock, 12 px, both #A6A6A6 — no spinning ring", json.dumps(w0, ensure_ascii=False)[:400])
+        wl = cdp.js("(()=>{const n=document.querySelector('.log .cb-wait');if(!n)return null;const c=getComputedStyle(n);return [n.textContent,c.color,c.fontSize,c.lineHeight,c.fontWeight,!!n.querySelector('svg'),document.querySelector('.log .working').hidden]})()")
+        check(wl == ["Attend votre accord…", "rgb(166, 166, 166)", "14px", "16px", "500", False, True],
+              "thread (chat compact B, cas 5 · 2): « Attend votre accord… » in the place of « Travaille… » — 14/16 500 #A6A6A6, still, no clock", str(wl))
         p_arm(".perm"); x, y = p_center(".perm .btn.primary"); p_mouse(x, y)
         s1 = p_steps(); t1 = p_text()
         w1 = cdp.js("[!!document.querySelector('.log .cb-row.cb-want'), !!document.querySelector('.log .cb-row.cb-run .spin')]")
@@ -1691,7 +1691,7 @@ try:
         check(f10p == [["Autoriser"], False], "review F10 (panel): a request with no refuse option shows only « Autoriser »", str(f10p))
         load("etapes-brutes")
         pl4 = cdp.js("Array.from(document.querySelectorAll('.cb-thread > .cb-row:not(.cb-earlier) .cb-tx')).map(n=>n.textContent)")
-        check(pl4 == ["A lu index.html", "A utilisé 1 outil MCP", "A lancé npm run build", "Modifie landing.css…"], "panel (D4): the same French labels for the steps, never the agent's raw title", str(pl4))
+        check(pl4 == ["A lu index.html", "A utilisé Prendre en charge les annotations", "A lancé npm run build", "Modifie landing.css…"], "panel (D4): the same French labels for the steps, never the agent's raw title (chat compact B, cas 10: a finished tool keeps its name)", str(pl4))
         load("6.7c-modifier-confirmer")
         check(cdp.js("!!document.querySelector('.editor .warn:not([hidden])')"), "edit: changed files are named before resending (edit.confirm)")
 
@@ -1799,7 +1799,7 @@ try:
         check(eff2["metas"] == ["Opus 5.5 · 4 s", "Opus 5.5 · Moyen · 4 s"], "effort (V1.2): the turn's header never says « Default » (« Opus 5.5 · Moyen · 4 s », chat compact B)", json.dumps(eff2["metas"], ensure_ascii=False))
         load("6.1c-outil-mcp")
         perm = cdp.js("(()=>{const c=document.querySelector('.perm');const d=document.getElementById('perm-details');return {title:document.getElementById('perm-t').textContent,"
-                      "visible:c.innerText,details:d.textContent,open:!d.hidden,step:(document.querySelector('.cb-thread')||{textContent:''}).textContent,wait:(document.querySelector('.waiting')||{}).textContent}})()")
+                      "visible:c.innerText,details:d.textContent,open:!d.hidden,step:(document.querySelector('.cb-thread')||{textContent:''}).textContent,wait:(document.querySelector('.cb-wait, .waiting')||{textContent:''}).textContent}})()")
         check(perm["title"] == "Claude veut utiliser l'outil « Lister les annotations » (Annotations du navigateur)", "permission: a raw MCP name becomes a readable title", perm["title"])
         check(perm["open"] and "mcp__browser-annotations-preview__browser_annotations_list" in perm["details"] and '"status": "pending"' in perm["details"]
               and "mcp__" not in perm["title"] and "mcp__" not in perm["step"], "permission: raw name and arguments only in « Détails »; steps rewritten too", perm["step"] + " / " + (perm["wait"] or ""))
@@ -1809,7 +1809,7 @@ try:
         # B 1.3 — never a false « fichier » (chat compact B: a finished turn's chips count real files only)
         load("etapes-annotations")
         chips = cdp.js("Array.from(document.querySelectorAll('.cb-chip')).map(b=>b.getAttribute('aria-label'))")
-        check(chips == ["1 fichier lu"], "steps (chat compact B): « A lu 2 annotations » is no file — the « lus » chip counts landing.css only", json.dumps(chips, ensure_ascii=False))
+        check(chips == ["1 fichier lu · 3 annotations"], "steps (chat compact B, cas 1a): « A lu 2 annotations » is no file — the « lus » chip counts landing.css, the annotations apart", json.dumps(chips, ensure_ascii=False))
         load("6.3-termine")
         chips = cdp.js("Array.from(document.querySelectorAll('.cb-chip')).map(b=>b.getAttribute('aria-label'))")
         check(chips == ["1 fichier modifié, 6 lignes ajoutées, 2 retirées", "2 fichiers lus"], "steps (chat compact B): real file paths give « 1 fichier modifié +6 −2 » and « 2 fichiers lus » (6.3)", json.dumps(chips, ensure_ascii=False))

@@ -3,7 +3,7 @@
 **En bref.** Le panneau de chat est une page web à nous (`assets/chat-panel/`), affichée dans une WebView2 interne à droite de la page. Il ne parle qu'à l'hôte (le navigateur, C4), par messages JSON. Il ne lit ni n'écrit aucun fichier, n'ouvre aucune connexion réseau, et n'exécute aucun texte reçu : tout ce qui vient de l'agent est affiché comme du texte.
 
 - Propriétaire : C2. Consommateur : C4 (`src/chat-host.*`).
-- Version du protocole : **1.10** (`"v": 1`). Ce document est la référence ; une évolution compatible (nouveaux messages ou champs facultatifs) garde `"v": 1` et prend un numéro de révision ici ; une rupture incrémente `v`. Historique en fin de document (§11).
+- Version du protocole : **1.11** (`"v": 1`). Ce document est la référence ; une évolution compatible (nouveaux messages ou champs facultatifs) garde `"v": 1` et prend un numéro de révision ici ; une rupture incrémente `v`. Historique en fin de document (§11).
 
 ---
 
@@ -289,6 +289,7 @@ Performance : un fil long garde `content-visibility: auto` sur chaque élément 
 
 ## 11. Historique du contrat
 
+- **1.11** (15 déc. 2026, compatible, `"v": 1`) : chat compact B, les 11 cas (§28). `toolCall` / `toolCallUpdate` gagnent `args?` `{command?, pattern?, path?, url?}` (lus par l'hôte dans l'entrée brute de l'outil, 1 000 caractères au plus ; rien d'autre, aucun nombre de résultats ni titre de page) ; un `FileChange` gagne `from?` (créé avec exactement le contenu d'un fichier supprimé par ce tour) et `to?` (le supprimé correspondant) : un déplacement.
 - **1.10** (14 déc. 2026, compatible, `"v": 1`) : chat compact B (§28). `hello.strings` (mots du tour compact, du catalogue du navigateur) ; dans le panneau, le tour en cours montre un fil court des 4 dernières étapes et le tour fini une rangée de pastilles par type à la place de la barre des changements. Rien ne change dans les messages du tour ; la bulle du mode Commentaire n'est pas touchée.
 - **1.9** (18 nov. 2026, compatible, `"v": 1`) : retours du premier test réel du Mode Commentaire (§20). `bubble.size` gagne `overflowTop/Right/Bottom/Left` et `layout` gagne `inset` (menus et infobulles hors de la bulle) ; accusé de réception seulement pour un `layout` d'ouverture ; `Mode.kind` `"edits"` et les 4 modes exacts de Paper ; `conversation.rename` ; plus de dossier dans « + » quand il est sûr ; pas de puce sous le message en bulle ; l'étape en cours à la place du message tant que l'agent n'a rien écrit ; logo du fournisseur dans l'en-tête des réponses ; une demande d'autorisation renvoyée après `thread.reset` réapparaît (une seule fois).
 - **1.8** (18 nov. 2026, compatible, `"v": 1`) : Mode Commentaire. `layout {mode, maxWidth, maxHeight}` (bulle compacte ou panneau) et `bubble.size {width, height}` ; Échap en bulle = `close` sans arrêter l'agent ; `queue.items[].after` (file d'attente entre éléments) ; `HistoryItem.folderName` (nom du dossier plutôt que l'adresse) (§19).
@@ -909,3 +910,15 @@ tests : `tests/chat-panel/compact_b.py`.
 - **Flux** : un fil de centaines d'étapes ne garde que ses lignes visibles dans la page ; une mise à jour par image.
 - Ce que la planche ne dessine pas (listes lus / commandes / recherches, infobulle, fil déplié, erreurs…) est provisoire,
   listé dans `design/chat-compact-b-paper-values.md`.
+
+### 28.1 Révision 1.11 — les 11 cas de Designer (planches « … B · cas 1a » à « … cas 11 »)
+
+- Listes : lus (nom + dossier, annotations à part sous un filet), commandes (en mono, « échec »), recherches (texte en mono,
+  dossier), pages web (s'ouvrent dans un onglet, `link.open`), outils externes (nom · serveur). Pastille « 2 · 1 échec » : une
+  commande relancée ensuite avec succès ne compte plus. Un déplacement (`from` / `to`) est un des fichiers modifiés, « déplacé ».
+- Étape refusée : une ligne grise « Modification refusée · … » qui compte dans le fil, jamais dans les pastilles. Attente :
+  « Attend votre accord… » à la place de « Travaille… ». Tour arrêté : « Arrêté. X n'a pas été modifié. » en dernier ; carte
+  d'erreur en dernier, « Les N fichiers déjà modifiés sont gardés. ».
+- Noms de fichiers coupés au milieu (l'extension reste), infobulle C5 de Browser (texte entier d'une ligne coupée).
+- Mouvement : ce qui part s'efface dans une couche à part, hors du contenu défilé (`.cb-ghosts`) et suit ce qui est au-dessus ;
+  les glissements s'ajoutent aux entrées en cours (`composite: add`). Test image par image : `tests/chat-panel/compact_b.py`.

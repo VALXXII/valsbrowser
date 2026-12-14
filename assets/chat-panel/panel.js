@@ -2453,7 +2453,7 @@
     if (seg && seg.kind === "text" && t.running) markFollow(t, seg, true);   // R43
     if (!seg || seg.kind !== "steps") seg = stepsSeg(t);
     else noteNew(1);
-    const x = { id: m.id, title: m.title, kind: m.kind || "other", status: m.status || "pending", locations: m.locations || [], diff: m.diff, summary: validSummary(m.summary), refused: m.refused === true };
+    const x = { id: m.id, title: m.title, kind: m.kind || "other", status: m.status || "pending", locations: m.locations || [], diff: m.diff, summary: validSummary(m.summary), refused: m.refused === true, args: validArgs(m.args) };
     seg.tools.push(x);
     if (t.cbt) t.cbt.add({ kind: "tool", x });
     S.tools.set(m.id, { x, seg, t });
@@ -2465,6 +2465,7 @@
     const r = S.tools.get(m.id);
     if (!r) return;
     for (const k of ["title", "status", "locations", "diff"]) if (m[k] != null) r.x[k] = m[k];
+    if (m.args != null) r.x.args = Object.assign({}, r.x.args, validArgs(m.args));
     if (m.summary != null) r.x.summary = validSummary(m.summary);
     if (m.refused === true || (m.status === "failed" && r.x.dropped)) r.x.refused = true;
     queueRender(r.seg);
@@ -2473,10 +2474,11 @@
   }
 
   // ---------------------------------------------------------------- compact turn (Paper « 28 · Chat · actions regroupées »,
-  // artboard « Proposition — Chat compact · B »; values in design/chat-compact-b-paper-values.md). Panel only: the
-  // comment-mode bubble keeps its own turn. While the agent works, one live thread: the last 4 steps (with the agent's
-  // announcements and thoughts between them), the older ones folded into « N étapes plus tôt ». Once it is done the thread
-  // goes; the answer stays, with one row of chips by type (modified files first), each opening its own list.
+  // artboards « Proposition — Chat compact · B » and « … · cas 1a » to « … · cas 11 »; values in
+  // design/chat-compact-b-paper-values.md). Panel only: the comment-mode bubble keeps its own turn. While the agent works,
+  // one live thread: the last 4 steps (with the agent's announcements and thoughts between them), the older ones folded into
+  // « N étapes plus tôt ». Once it is done the thread goes; the answer stays, with one row of chips by type (modified files
+  // first), each opening its own list.
   // Texts come from the browser's catalog (hello.strings, src/i18n-catalog.inc); the French below is the dev page's fallback.
   const L10N = { strings: null, en: false };
   const CB_FR = {
@@ -2485,15 +2487,28 @@
     chat_cb_read_one: "{0} fichier lu", chat_cb_read_other: "{0} fichiers lus",
     chat_cb_commands_one: "{0} commande", chat_cb_commands_other: "{0} commandes",
     chat_cb_searches_one: "{0} recherche", chat_cb_searches_other: "{0} recherches",
+    chat_cb_pages_one: "{0} page web consultée", chat_cb_pages_other: "{0} pages web consultées",
+    chat_cb_tools_one: "{0} outil externe", chat_cb_tools_other: "{0} outils externes",
+    chat_cb_failures_one: "{0} échec", chat_cb_failures_other: "{0} échecs",
+    chat_cb_annotations_one: "{0} annotation", chat_cb_annotations_other: "{0} annotations",
+    chat_cb_annotations_read_one: "{0} annotation lue", chat_cb_annotations_read_other: "{0} annotations lues",
     chat_cb_added_one: "{0} ligne ajoutée", chat_cb_added_other: "{0} lignes ajoutées",
     chat_cb_removed_one: "{0} retirée", chat_cb_removed_other: "{0} retirées",
+    chat_cb_kept_one: "Le fichier déjà modifié est gardé.", chat_cb_kept_other: "Les {0} fichiers déjà modifiés sont gardés.",
     chat_cb_view_changes: "Voir les changements", chat_cb_undone: "Modifications annulées", chat_cb_steps: "Étapes de l'agent",
+    chat_cb_failed: "échec", chat_cb_moved: "déplacé", chat_cb_on_page: "sur {0}", chat_cb_in_folder: "dans {0}",
+    chat_cb_waiting: "Attend votre accord…", chat_cb_stopped_file: "Arrêté. {0} n'a pas été modifié.",
+    chat_cb_refused_edit: "Modification refusée · {0}", chat_cb_refused_command: "Commande refusée · {0}", chat_cb_refused_step: "Étape refusée · {0}",
+    chat_cb_searched: "A cherché « {0} »", chat_cb_searching: "Cherche « {0} »…", chat_cb_fetched: "A consulté {0}", chat_cb_fetching: "Consulte {0}…",
+    chat_cb_moved_to: "A déplacé {0} vers {1}", chat_cb_moving_to: "Déplace {0} vers {1}…", chat_cb_used_tool: "A utilisé {0}",
   };
   function tr(id, ...args) {
     const s = (L10N.strings && typeof L10N.strings[id] === "string" && L10N.strings[id]) || CB_FR[id] || "";
     return s.replace(/\{(\d)\}/g, (_, i) => String(args[+i] == null ? "" : args[+i]));
   }
-  const trp = (id, n) => tr(id + ((L10N.en ? n === 1 : n === 0 || n === 1) ? "_one" : "_other"), n);
+  // cas 7: big numbers keep a non-breaking space (« +1 248 »); counts in the words too
+  const cbNum = (n) => (L10N.en ? Number(n).toLocaleString("en-US") : Number(n).toLocaleString("fr-FR").replace(/[ \s]/g, " "));
+  const trp = (id, n) => tr(id + ((L10N.en ? n === 1 : n === 0 || n === 1) ? "_one" : "_other"), cbNum(n));
   const CB_WINDOW = 4;          // tool steps kept in the live thread
   const CB_EASE = "cubic-bezier(0.23, 1, 0.32, 1)";   // --ease-out
   // FLIP (transform only): where the nodes are before a change, then each slides from there to its new place.
@@ -2505,19 +2520,26 @@
     for (const n of nodes) if (n && n.isConnected && !n.hidden) m.set(n, n.getBoundingClientRect().top);
     return m;
   }
-  function flipPlay(first, ms) {
+  // `follow`: [ghost, anchor] pairs — a leaving ghost moves with what sits above it (glued to the end, the content comes
+  // down: the list sinks with it while it fades, clipped at the thread's edge, instead of lying under the text that slides)
+  function flipPlay(first, ms, follow) {
     if (!first.size) return;
     for (const n of first.keys()) { const a = cbAnims.get(n); if (a) { a.cancel(); cbAnims.delete(n); } }
     const moves = [];
     for (const [n, top] of first) if (n.isConnected && !n.hidden) moves.push([n, top - n.getBoundingClientRect().top]);
-    for (const [n, d] of moves) if (Math.abs(d) >= 0.5 && n.animate) cbAnims.set(n, n.animate([{ transform: "translateY(" + d + "px)" }, { transform: "translateY(0)" }], { duration: ms || 220, easing: CB_EASE }));
+    // added to what the node already does (an entrance's rise keeps its own offset: replacing it made the row jump)
+    for (const [n, d] of moves) if (Math.abs(d) >= 0.5 && n.animate) cbAnims.set(n, n.animate([{ transform: "translateY(" + d + "px)" }, { transform: "translateY(0)" }], { duration: ms || 220, easing: CB_EASE, composite: "add" }));
+    for (const [g, anchor] of follow || []) {
+      const m = g && g.isConnected && g.animate && moves.find((x) => x[0] === anchor);
+      if (m && Math.abs(m[1]) >= 0.5) g.animate([{ transform: "translateY(0)" }, { transform: "translateY(" + -m[1] + "px)" }], { duration: ms || 220, easing: CB_EASE, fill: "forwards", composite: "add" });
+    }
   }
   // The nodes that may move when a turn changes height: the thread's items before and after it (on screen only), the
   // turn's own children (never the turn itself: a node and its parent never slide together) and the thread's rows.
   function flipScope(t, extra) {
     const out = [];
     if (S.replay || isReduced()) return out;
-    const top = scroller.getBoundingClientRect(), lo = top.top - 200, hi = top.bottom + 200;
+    const top = scroller.getBoundingClientRect(), lo = top.top - top.height - 400, hi = top.bottom + top.height + 400;   // what may come into view
     for (let n = log.lastElementChild; n; n = n.previousElementSibling) {   // from the end: stop at the first one above the view
       if (n === t.el) continue;
       const r = n.getBoundingClientRect();
@@ -2530,16 +2552,27 @@
   }
   // stay glued to the end at once (not at the next frame) so the slides start from the final scroll
   function pinNow() { if (S.atBottom) scroller.scrollTop = scroller.scrollHeight; }
-  // a node leaves: it stays where it was, out of the flow, and fades; the rest slides into its place
+  // a node leaves: it stays where it was on screen and fades; the rest slides into its place. Its ghost lives in a layer of
+  // its own over the thread (`.cb-ghosts`), OUT of the scrolled content: left in it (absolute), it kept the content as tall
+  // as before, the scroll could not follow the change, and its removal 150 ms later made the browser clamp the scroll — the
+  // whole thread jumped by its height in one frame (Val's trial, closing a chip's list). Caught where it is, mid-entrance too
+  // (its current opacity and place, never its end state).
+  const cbGhostLayer = h("div", { class: "cb-ghosts", "aria-hidden": "true" });
+  body.appendChild(cbGhostLayer);
   function ghostOut(node, host, ms) {
     if (!node || !node.isConnected) return;
     if (S.replay || isReduced() || !node.animate || node.hidden) { node.remove(); return; }
-    const hr = host.getBoundingClientRect(), r = node.getBoundingClientRect();
-    node.classList.remove("cb-in", "enter"); node.classList.add("cb-ghost");   // its entrance is over: only the fade now
+    const br = body.getBoundingClientRect(), r = node.getBoundingClientRect(), op = parseFloat(getComputedStyle(node).opacity) || 0;
+    for (const a of node.getAnimations ? node.getAnimations() : []) a.cancel();
+    const fa = cbAnims.get(node); if (fa) { fa.cancel(); cbAnims.delete(node); }
+    node.classList.remove("cb-in", "enter", "cb-fade"); node.classList.add("cb-ghost");
     node.setAttribute("aria-hidden", "true"); node.inert = true;
-    node.style.cssText += ";position:absolute;margin:0;left:" + (r.left - hr.left) + "px;top:" + (r.top - hr.top) + "px;width:" + r.width + "px;pointer-events:none";
-    const a = node.animate([{ opacity: 1 }, { opacity: 0 }], { duration: ms || 150, easing: "ease-out", fill: "forwards" });
+    node.style.cssText += ";position:absolute;margin:0;left:" + (r.left - br.left) + "px;top:" + (r.top - br.top) + "px;width:" + r.width + "px;opacity:" + op + ";pointer-events:none";
+    cbGhostLayer.appendChild(node);
+    if (op <= 0.01) { node.remove(); return null; }
+    const a = node.animate([{ opacity: op }, { opacity: 0 }], { duration: (ms || 150) * Math.max(0.3, op), easing: "ease-out", fill: "forwards" });
     a.onfinish = a.oncancel = () => node.remove();
+    return node;
   }
   const enterNode = (n) => { if (!S.replay) n.classList.add("enter"); return n; };
   // `.log > *` has paint containment once a turn is no longer live: a fading ghost, or a slide from outside the turn's new
@@ -2551,39 +2584,176 @@
     t.liveTimer = setTimeout(() => { if (!t.running) t.el.classList.remove("live"); }, ms || 360);
   }
 
+  // ---- cas 7 · a file name is cut in the middle, never at the end: its start and its extension stay (« CheckoutShipp…
+  // Validation.module.css »), the +/− are never cut. Measured with the page's own font (canvas), one row at a time.
+  let cbCanvas = null;
+  function cbMeasure(text, font) {
+    if (!cbCanvas) cbCanvas = document.createElement("canvas").getContext("2d");
+    cbCanvas.font = font;
+    return cbCanvas.measureText(text).width;
+  }
+  function midCut(name, room, font) {
+    if (room <= 0 || cbMeasure(name, font) <= room) return name;
+    const dot = name.lastIndexOf(".");
+    const tailMin = dot > 0 ? name.length - dot : Math.min(6, name.length);
+    let lo = 1, hi = name.length - 1, best = name.slice(0, 1) + "…" + name.slice(-tailMin);
+    while (lo <= hi) {   // the most characters that fit, split about 1/3 before « … » and 2/3 after (the extension side)
+      const keep = (lo + hi) >> 1;
+      const tail = Math.max(tailMin, Math.ceil(keep * 0.55)), head = Math.max(1, keep - tail);
+      const s = name.slice(0, head) + "…" + name.slice(name.length - tail);
+      if (head + tail < name.length && cbMeasure(s, font) <= room) { best = s; lo = keep + 1; } else hi = keep - 1;
+    }
+    return best;
+  }
+  // `nameEl` holds the full name in data-full; it shrinks to what its row leaves it (the row's other parts never shrink)
+  function cbFit(nameEl) {
+    const full = nameEl.dataset.full;
+    if (full == null || !nameEl.isConnected) return;
+    nameEl.textContent = full;
+    const box = nameEl.closest(".cb-fitbox") || nameEl.parentNode;
+    const over = box.scrollWidth - box.clientWidth;
+    if (over <= 0.5) { nameEl.classList.remove("cb-cut"); return; }
+    const cs = getComputedStyle(nameEl);
+    const room = nameEl.getBoundingClientRect().width - over - 1;
+    nameEl.textContent = midCut(full, room, cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily);
+    nameEl.classList.toggle("cb-cut", nameEl.textContent !== full);
+  }
+  const cbFitAll = (root) => { for (const n of root.querySelectorAll("[data-full]")) cbFit(n); };
+  window.addEventListener("resize", () => { for (const n of log.querySelectorAll(".turn.live [data-full], .cb-list [data-full]")) cbFit(n); });
+  const pathLines = (p) => { const d = dirOf(p); return d ? d + "/\n" + baseName(p) : p; };
+  const nameSpan = (full, shown) => { const s = h("span", { class: "cb-nm" }); s.dataset.full = shown || full; s.textContent = shown || full; return s; };
+
+  // ---- cas 2 · the chips' hover bubble — Browser's tooltip C5 (« Libellé seul »): #171717, 28 px, padding 8, radius 6,
+  // 14/20 #FFFFFFE6, 1 px #FFFFFF14, no shadow, centred 4 px under its target (above it when there is no room under), never
+  // cut at the sides (8 px). After 600 ms of hover, at once on keyboard focus; 120 ms fade, none in reduced motion; goes on
+  // leave, blur, click and Échap. Also the whole text of a cut row (cas 1b, 1c, 7).
+  const cbTipEl = h("div", { class: "cb-tipf", id: "cb-tip", role: "tooltip", hidden: true });
+  let cbTipFor = null, cbTipTimer = 0;
+  function cbTipPlace(el) {
+    const ar = app.getBoundingClientRect(), r = el.getBoundingClientRect();
+    const tw = cbTipEl.offsetWidth, th = cbTipEl.offsetHeight, W = app.clientWidth, H = app.clientHeight;
+    let x = r.left - ar.left + r.width / 2 - tw / 2;
+    x = Math.max(8, Math.min(x, W - 8 - tw));
+    let y = r.bottom - ar.top + 4;
+    if (y + th > H - 8) y = r.top - ar.top - 4 - th;
+    cbTipEl.style.left = Math.round(x) + "px"; cbTipEl.style.top = Math.round(y) + "px";
+  }
+  function cbTipShow(el, now) {
+    clearTimeout(cbTipTimer);
+    const text = el._cbTip ? el._cbTip() : "";
+    if (!text) { cbTipHide(); return; }
+    const go = () => {
+      cbTipFor = el;
+      if (cbTipEl.parentNode !== app) app.appendChild(cbTipEl);
+      cbTipEl.textContent = text; cbTipEl.hidden = false;
+      cbTipEl.classList.remove("on"); cbTipPlace(el); void cbTipEl.offsetWidth; cbTipEl.classList.add("on");
+    };
+    if (now || isReduced()) go(); else cbTipTimer = setTimeout(go, 600);
+  }
+  function cbTipHide() { clearTimeout(cbTipTimer); cbTipTimer = 0; cbTipFor = null; cbTipEl.classList.remove("on"); cbTipEl.hidden = true; }
+  function cbTipBind(el, text) {
+    el._cbTip = text;
+    el.addEventListener("pointerenter", (e) => { if (e.pointerType !== "touch") cbTipShow(el, false); });
+    el.addEventListener("pointerleave", () => { if (cbTipFor === el || cbTipTimer) cbTipHide(); });
+    el.addEventListener("pointerdown", cbTipHide);
+    el.addEventListener("click", cbTipHide);
+    el.addEventListener("focus", () => { if (el.matches(":focus-visible")) cbTipShow(el, true); });
+    el.addEventListener("blur", () => { if (cbTipFor === el || cbTipTimer) cbTipHide(); });
+    el.addEventListener("keydown", (e) => { if (e.key === "Escape" && (cbTipFor === el || cbTipTimer)) { e.stopPropagation(); e.preventDefault(); cbTipHide(); } });
+  }
+  window.addEventListener("blur", cbTipHide);
+  scroller.addEventListener("scroll", () => { if (cbTipFor) cbTipHide(); }, { passive: true });
+  // Échap hides a bubble that is up, and only that (the list stays open, the chat stays open)
+  window.addEventListener("keydown", (e) => { if (e.key === "Escape" && (cbTipFor || cbTipTimer)) { e.stopPropagation(); e.preventDefault(); cbTipHide(); } }, true);
+  // the whole text of a row only when the row is cut
+  const cutText = (el, full) => () => (el.querySelector(".cb-cut") || el.scrollWidth - el.clientWidth > 0.5 || Array.from(el.querySelectorAll(".cb-cutend")).some((n) => n.scrollWidth - n.clientWidth > 0.5) ? full : "");
+
+  // ---- the words of a step (panel). The thread's verbs as before (stepLabel), with what the host now tells (contract B
+  // 1.11 `args`): the text searched (cas 3, « A cherché « margin: 16px » »), the page visited (cas 10, « A consulté
+  // developer.mozilla.org »), a move (« A déplacé Address.tsx vers forms/ »), a finished tool by its name (« A utilisé
+  // Capturer la page »). The file name is its own part (`name`), cut in the middle when the row is short.
+  const domainOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch (e) { return ""; } };
+  const dirOf = (p) => { const parts = String(p || "").split(/[\\/]/).filter(Boolean); parts.pop(); return parts.join("/"); };
+  const lastDir = (p) => { const d = dirOf(p).split("/").filter(Boolean).pop(); return d ? d + "/" : ""; };
+  function cbStepWords(x, running) {
+    const a = x.args || {};
+    if (x.kind === "search" && a.pattern) return { text: tr(running ? "chat_cb_searching" : "chat_cb_searched", a.pattern) };
+    if (x.kind === "fetch" && a.url && domainOf(a.url)) return { text: tr(running ? "chat_cb_fetching" : "chat_cb_fetched", domainOf(a.url)) };
+    const paths = (x.locations || []).map((l) => l && l.path).filter((p) => typeof p === "string" && p);
+    if (x.kind === "move" && paths.length >= 2) {
+      const tpl = tr(running ? "chat_cb_moving_to" : "chat_cb_moved_to", "\u0001", lastDir(paths[1]) || paths[1]);
+      const at = tpl.indexOf("\u0001");
+      return { before: tpl.slice(0, at), name: baseName(paths[0]), after: tpl.slice(at + 1) };
+    }
+    if (!running && TOOL_RE.test(String(x.title || "").replace(/[`"]/g, "").trim()) && !x.summary) {
+      const t = parseTool(String(x.title).replace(/[`"]/g, "").trim());
+      return { text: tr("chat_cb_used_tool", toolLabel(t.tool, t.server)) };
+    }
+    const text = stepTitle(x);
+    const file = paths[0] && !x.summary ? baseName(paths[0]) : "";
+    const at = file ? text.lastIndexOf(file) : -1;
+    return at >= 0 ? { before: text.slice(0, at), name: file, after: text.slice(at + file.length) } : { text };
+  }
+  // cas 5 · a step refused by the user: a grey row « Modification refusée · Checkout.tsx » (never in the chips)
+  function cbRefusedWords(x) {
+    const paths = (x.locations || []).map((l) => l && l.path).filter((p) => typeof p === "string" && p);
+    const a = x.args || {};
+    if (x.kind === "execute") return { text: tr("chat_cb_refused_command", a.command || String(x.title || "").replace(/[`"]/g, "").trim()) };
+    if (["edit", "delete", "move"].includes(x.kind) && paths[0]) {
+      const tpl = tr("chat_cb_refused_edit", "\u0001"), at = tpl.indexOf("\u0001");
+      return { before: tpl.slice(0, at), name: baseName(paths[0]), after: tpl.slice(at + 1) };
+    }
+    return { text: tr("chat_cb_refused_step", stepLabel(x, false)) };   // not drawn: another kind of step refused
+  }
+  const cbDiffOf = (x) => {
+    const p = wantOf(x), d = (p && p.diff) || (x.diff && typeof x.diff === "object" ? x.diff : null);
+    return { plus: d && d.added > 0 ? d.added | 0 : 0, minus: d && d.removed > 0 ? d.removed | 0 : 0 };
+  };
+
   // A row of the live thread. Paper: a 12 × 18 marker on the canvas colour (it hides the rail behind it), 8 px, the words
-  // 13/18 — a step done #FFFFFF80 with its check at 50 %, the step running #FFFFFFCC with the ring, an announcement
-  // #FFFFFFB3 after a 5 px dot #FFFFFF4D; « +6 » #7FD39A and « −11 » #FF8A80 two spaces after the step's words.
+  // 13/18 — done #FFFFFF80 with its check at 50 %, running #FFFFFFCC with the ring, an announcement #FFFFFFB3 after a 5 px
+  // dot #FFFFFF4D (3 lines at most, cas 7), waiting #A6A6A6 with a still clock and its +/− (cas 5), failed: red cross and
+  // « (échec) », refused: « interdit » at 40 % and #FFFFFF66; « +6 » #7FD39A and « −11 » #FF8A80 two spaces after the words.
   function cbRowState(it) {
-    if (it.kind === "say") return { k: "say", text: plain(it.seg.text) };
-    if (it.kind === "thought") {   // not drawn: said as the panel says it (« Réfléchit… » / « A réfléchi 6 s »)
+    if (it.kind === "say") return { k: "say", w: { text: plain(it.seg.text) } };
+    if (it.kind === "thought") {   // cas 5 · 1: like a step running / done; never counted, never a chip
       const s = it.seg;
-      return s.done ? { k: "done", text: "A réfléchi " + dur(s.ms != null ? s.ms : 0) } : { k: "run", text: "Réfléchit…" };
+      return s.done ? { k: "done", w: { text: "A réfléchi " + dur(s.ms != null ? s.ms : 0) } } : { k: "run", w: { text: "Réfléchit…" } };
     }
     const x = it.x;
-    if (wantOf(x)) return { k: "want", text: stepTitle(x) };
-    if (isRunning(x)) return { k: "run", text: stepTitle(x) };
-    const d = x.diff && typeof x.diff === "object" ? x.diff : null;
-    return { k: x.status === "failed" ? "fail" : "done", text: stepTitle(x), plus: d && d.added > 0 ? d.added | 0 : 0, minus: d && d.removed > 0 ? d.removed | 0 : 0 };
+    if (x.refused) return { k: "refused", w: cbRefusedWords(x) };
+    if (wantOf(x)) return Object.assign({ k: "want", w: cbStepWords(x, true) }, cbDiffOf(x));
+    if (isRunning(x)) return { k: "run", w: cbStepWords(x, true) };
+    if (x.status === "failed") return { k: "fail", w: cbStepWords(x, false) };
+    return Object.assign({ k: "done", w: cbStepWords(x, false) }, cbDiffOf(x));
   }
+  const wordsKey = (w) => [w.text, w.before, w.name, w.after].join("\u0002");
   function cbPaint(it) {
-    const st = cbRowState(it), sig = st.k + "|" + st.text + "|" + (st.plus || 0) + "|" + (st.minus || 0);
+    const st = cbRowState(it), sig = st.k + "|" + wordsKey(st.w) + "|" + (st.plus || 0) + "|" + (st.minus || 0);
     if (it.node && it.sig === sig) return it.node;
     it.sig = sig;
     const n = it.node || (it.node = h("div", { role: "listitem" }));
-    n.className = "cb-row cb-" + st.k;
+    // its state class only: an entrance still running (enter / cb-fade) keeps going (cutting it made the row jump)
+    n.className = "cb-row cb-" + st.k + (n.classList.contains("enter") ? " enter" : "") + (n.classList.contains("cb-fade") ? " cb-fade" : "");
     const mk = h("span", { class: "cb-mk", "aria-hidden": "true" },
       st.k === "say" ? h("i", { class: "cb-dot" }) : st.k === "run" ? h("span", { class: "spin", style: "display:flex" }, icon("spinner")) :
-      st.k === "want" ? icon("clock") : st.k === "fail" ? icon("x") : icon("check"));
-    const tx = h("span", { class: "cb-tx" }, st.text);
+      st.k === "want" ? icon("clock") : st.k === "fail" ? icon("x") : st.k === "refused" ? icon("prohibit") : icon("check"));
+    const w = st.w;
+    const tx = h("span", { class: "cb-tx" + (st.k === "say" ? "" : " cb-fitbox") });
+    if (w.name != null) tx.append(w.before || "", nameSpan(w.name), w.after || ""); else tx.append(w.text);
     if (st.plus || st.minus) {
       tx.append("  ");
-      if (st.plus) tx.append(h("span", { class: "cb-p", text: "+" + st.plus }));
+      if (st.plus) tx.append(h("span", { class: "cb-p", text: "+" + cbNum(st.plus) }));
       if (st.plus && st.minus) tx.append(" ");
-      if (st.minus) tx.append(h("span", { class: "cb-m", text: "−" + st.minus }));
+      if (st.minus) tx.append(h("span", { class: "cb-m", text: "−" + cbNum(st.minus) }));
     }
-    if (st.k === "fail") tx.append(h("span", { class: "fail-tag", text: " (échec)" }));
+    if (st.k === "fail") tx.append(" ", h("span", { class: "fail-tag", text: "(" + tr("chat_cb_failed") + ")" }));
     clear(n).append(mk, tx);
+    n._full = w.name != null ? (w.before || "") + w.name + (w.after || "") : w.text;
+    if (!n._tipBound && st.k !== "say") {   // cas 7: the whole words of a cut row in the bubble
+      n._tipBound = true;
+      cbTipBind(n, () => { const x = n.querySelector(".cb-tx"); return x && (x.querySelector(".cb-cut") || x.scrollWidth - x.clientWidth > 0.5) ? n._full : ""; });
+    }
     return n;
   }
   function cbThread(t) {
@@ -2602,20 +2772,25 @@
       if (S.replay) { queued = false; return; }   // a finished turn replayed from history never shows its thread
       if (!queued) { queued = true; requestAnimationFrame(sync); }
     }
+    // cas 3 · unfolding: the older rows appear at once above (150 ms fade, no slide); what was being read stays where it was
+    // what moves with the rows: the rail and « N étapes plus tôt » (the thread's box itself never slides: its children do)
+    const own = () => shown.map((i) => i.node).concat([rail, earlier]);
     earlier.addEventListener("click", () => {
-      const first = flipFirst(flipScope(t, shown.map((i) => i.node)));
-      open = !open; sync(true);
-      pinNow(); flipPlay(first);
-      if (open) for (const it of items) if (it.node && !shownBefore.has(it) && it.node.isConnected) { it.node.classList.remove("enter"); void it.node.offsetWidth; enterNode(it.node); }
-      stick();
+      const before = new Set(shown), keep = earlier.getBoundingClientRect().top;
+      const first = flipFirst(flipScope(t, own()));
+      open = !open; sync("click");   // folding: the older rows on screen fade where they are (the others just go)
+      if (open && !isReduced()) for (const it of items) if (it.node && !before.has(it) && it.node.isConnected) { it.node.classList.remove("enter", "cb-fade"); void it.node.offsetWidth; it.node.classList.add("cb-fade"); first.delete(it.node); }
+      const moved = earlier.getBoundingClientRect().top - keep;   // the line clicked stays under the pointer
+      if (Math.abs(moved) > 0.5) scroller.scrollTop += moved;
+      S.atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 24;   // following the end only if it was already there
+      flipPlay(first, 200);   // what the new rows push (or the old ones leave) slides; the new rows only fade in (cas 3)
     });
-    let shownBefore = new Set();
     // the window: from the 4th tool step from the end (the agent's words and thoughts between them stay with them); what
-    // comes before folds into « N étapes plus tôt », N counting the tool steps only — never words, never 0
+    // comes before folds into « N étapes plus tôt », N counting the tool steps only (a refused one too, cas 5 · 4) —
+    // never words, never thoughts, never 0
     function sync(now) {
       queued = false;
       if (gone) return;
-      for (let i = items.length - 1; i >= 0; i--) if (items[i].x && items[i].x.refused) { const r = items[i]; if (r.node) r.node.remove(); items.splice(i, 1); }   // a refused step never happened
       let from = 0, tools = 0;
       for (let i = items.length - 1; i >= 0; i--) if (items[i].kind === "tool" && ++tools === CB_WINDOW) { from = i; break; }
       while (from > 0 && items[from - 1].kind !== "tool") from--;   // the words that announce the oldest step shown stay with it
@@ -2624,18 +2799,23 @@
       if (!hiddenTools) { from = 0; open = false; }
       const want = open ? items : items.slice(from);
       const keep = new Set(want);
-      const live = now !== true && !S.replay && !isReduced();
-      const first = live ? flipFirst(flipScope(t, shown.map((i) => i.node))) : new Map();
-      shownBefore = new Set(shown);
+      const live = now !== true && now !== "click" && !S.replay && !isReduced();
+      const sr = now === "click" && !isReduced() ? scroller.getBoundingClientRect() : null;
+      const onScreen = (n) => { if (!sr) return false; const r = n.getBoundingClientRect(); return r.bottom > sr.top && r.top < sr.bottom; };
+      const first = live ? flipFirst(flipScope(t, own())) : new Map();
+      const shownBefore = new Set(shown), leaving = [];
       for (const it of shown) if (!keep.has(it) && it.node && it.node.isConnected) {
-        if (live && it.node.parentNode === el) { const n = it.node; it.node = null; it.sig = ""; ghostOut(n, el, 120); } else it.node.remove();
+        if ((live || onScreen(it.node)) && it.node.parentNode === el) { const n = it.node; it.node = null; it.sig = ""; leaving.push([ghostOut(n, el, 120), earlier]); } else it.node.remove();
       }
       let prev = earlier;
+      const painted = [];
       for (const it of want) {
         const fresh = !it.node || !it.node.isConnected;
+        const sig0 = it.sig;
         const n = cbPaint(it);
         if (prev.nextSibling !== n) prev.after(n);
         if (fresh && live && !shownBefore.has(it)) enterNode(n);
+        if (fresh || sig0 !== it.sig) painted.push(n);
         prev = n;
       }
       shown = want;
@@ -2647,31 +2827,70 @@
         earlier.classList.toggle("cb-open", open);
       }
       el.hidden = !want.length;
-      if (live) { pinNow(); flipPlay(first, 200); }
-      stick();
+      for (const n of painted) cbFitAll(n);
+      if (live) { pinNow(); flipPlay(first, 200, leaving); }
+      if (now !== true && now !== "click") stick();
     }
     th.sync = sync;
     th.end = () => { gone = true; queued = false; };
     return th;
   }
 
-  // The chips (Paper « Pastilles par type »): modified files (+a −b), then files read, commands, searches — a type with
-  // nothing has no chip. Each opens its own list right under the row; one list at a time; the open chip closes it.
+  // ---- the chips (Paper « Pastilles par type », cas 1a to 10): modified files (+a −b; a move is one of them, « déplacé »),
+  // files read, commands (« 2 · 1 échec »), searches, web pages, external tools — a type with nothing has no chip. Each
+  // opens its own list right under the rows; one list at a time; the open chip closes it.
   function cbGroups(t, changes) {
     const tools = [];
     for (const s of t.segs) if (s.kind === "steps") for (const x of s.tools) if (!x.refused) tools.push(x);
+    const pathsOf = (x) => (x.locations || []).map((l) => l && l.path).filter((p) => typeof p === "string" && p);
+    // cas 1a · files read: name + folder, once each, in reading order; a read that is no file (annotations) is apart
     const read = new Map();
-    for (const x of tools) if (x.kind === "read") {
-      const paths = (x.locations || []).map((l) => l && l.path).filter((p) => typeof p === "string" && p);
-      for (const p of paths) if (!read.has(p)) read.set(p, { text: baseName(p), full: p });   // B 1.3: only real files are « fichiers » (« A lu 2 annotations » is not)
+    let notes = 0;
+    for (const x of tools) if (x.kind === "read" && x.status !== "failed") {
+      const paths = pathsOf(x);
+      for (const p of paths) if (!read.has(p)) read.set(p, { path: p });
+      if (!paths.length && x.summary && x.summary.count) notes += x.summary.count;
     }
-    const listOf = (kind) => tools.filter((x) => x.kind === kind).map((x) => ({ text: stepTitle(x), full: "" }));
+    // cas 1b · commands: as launched, in order; a command run again with success no longer counts as a failure (cas 5 · 5)
+    const runs = tools.filter((x) => x.kind === "execute" && !isRunning(x)).map((x) => ({ cmd: (x.args && x.args.command) || String(x.title || "").replace(/[`"]/g, "").trim(), failed: x.status === "failed" }));
+    const lastRun = new Map();
+    for (const r of runs) lastRun.set(r.cmd, r.failed);
+    const failures = Array.from(lastRun.values()).filter(Boolean).length;
+    // cas 1c · searches: the text searched (mono), the folder searched in; the number of results is not told by the agents
+    const finds = tools.filter((x) => x.kind === "search" && x.status !== "failed").map((x) => ({ x, pattern: (x.args && x.args.pattern) || "", folder: (x.args && x.args.path) || "", words: stepTitle(x) }));
+    // cas 10 · web pages (each opens in a tab) and external tools (MCP), by name and server
+    const pages = new Map();
+    for (const x of tools) if (x.kind === "fetch" && x.status !== "failed" && x.args && /^https?:\/\//i.test(x.args.url || "") && !pages.has(x.args.url)) pages.set(x.args.url, { url: x.args.url });
+    const mcp = [];
+    for (const x of tools) {
+      const raw = String(x.title || "").replace(/[`"]/g, "").trim();
+      if (x.status !== "failed" && !x.summary && TOOL_RE.test(raw)) { const p = parseTool(raw); mcp.push({ name: toolLabel(p.tool, p.server), server: serverLabel(p.server) }); }
+    }
     const out = [];
     if (changes.length) out.push({ key: "mod", icon: "pencil", rows: changes });
-    if (read.size) out.push({ key: "read", icon: "fileText", rows: Array.from(read.values()), say: "chat_cb_read" });
-    const cmds = listOf("execute"); if (cmds.length) out.push({ key: "cmd", icon: "terminal", rows: cmds, say: "chat_cb_commands" });
-    const finds = listOf("search"); if (finds.length) out.push({ key: "find", icon: "search", rows: finds, say: "chat_cb_searches" });
+    if (read.size || notes) out.push({ key: "read", icon: "fileText", rows: Array.from(read.values()), notes, n: read.size || notes });
+    if (runs.length) out.push({ key: "cmd", icon: "terminal", rows: runs, n: runs.length, failures });
+    if (finds.length) out.push({ key: "find", icon: "search", rows: finds, n: finds.length });
+    if (pages.size) out.push({ key: "web", icon: "globe", rows: Array.from(pages.values()), n: pages.size });
+    if (mcp.length) out.push({ key: "mcp", icon: "plugs", rows: mcp, n: mcp.length });
     return out;
+  }
+  // what a chip says (its accessible name and its hover bubble, cas 2)
+  function chipWords(g) {
+    if (g.key === "read") return g.rows.length ? trp("chat_cb_read", g.rows.length) + (g.notes ? " · " + trp("chat_cb_annotations", g.notes) : "") : trp("chat_cb_annotations_read", g.notes);
+    if (g.key === "cmd") return trp("chat_cb_commands", g.n) + (g.failures ? " · " + trp("chat_cb_failures", g.failures) : "");
+    if (g.key === "find") return trp("chat_cb_searches", g.n);
+    if (g.key === "web") return trp("chat_cb_pages", g.n);
+    if (g.key === "mcp") return trp("chat_cb_tools", g.n);
+    return "";
+  }
+  // a modified file and its siblings of the same name (cas 7: two « index.tsx » keep their folder in grey)
+  function modRows(changes) {
+    const moved = new Set(changes.filter((c) => c.from).map((c) => c.from));
+    const rows = changes.filter((c) => !(c.status === "deleted" && (c.to || moved.has(c.path))));   // a move is one row (cas 10)
+    const names = new Map();
+    for (const c of rows) { const b = baseName(c.path); names.set(b, (names.get(b) || 0) + 1); }
+    return rows.map((c) => ({ c, dup: names.get(baseName(c.path)) > 1 }));
   }
   function cbChips(t, changes) {
     const groups = cbGroups(t, changes);
@@ -2681,65 +2900,117 @@
     const base = "cb-" + t.id.replace(/[^\w-]/g, "");
     const chips = new Map();
     let openKey = null, listEl = null, undoneState = null, noteEl = null;
-    const added = changes.reduce((a, c) => a + (c.added || 0), 0), removed = changes.reduce((a, c) => a + (c.removed || 0), 0);
+    const counted = modRows(changes).map((r) => r.c).filter((c) => !c.from);   // a move alone adds no lines (cas 10)
+    const added = counted.reduce((a, c) => a + (c.added || 0), 0), removed = counted.reduce((a, c) => a + (c.removed || 0), 0);
+    const named = !groups.some((g) => g.key === "mod");   // cas 8: no « modifiés » chip — the others say their name if they fit
     for (const g of groups) {
-      const n = g.rows.length;
       const listId = base + "-" + g.key;
       const b = h("button", { class: "cb-chip", type: "button", "aria-expanded": "false", "data-cb": g.key });   // aria-controls while its list exists
       if (g.key === "mod") {
+        const n = modRows(changes).length;
         b.classList.add("cb-mod");
         b.setAttribute("aria-label", [trp("chat_cb_modified", n), trp("chat_cb_added", added), trp("chat_cb_removed", removed)].join(", "));
         b.append(icon("pencil", "cb-ic"), h("span", { class: "cb-lb", text: trp("chat_cb_modified", n) }),
-          h("span", { class: "cb-p", text: "+" + added }), h("span", { class: "cb-m", text: "−" + removed }));
+          h("span", { class: "cb-p", text: "+" + cbNum(added) }), h("span", { class: "cb-m", text: "−" + cbNum(removed) }));
       } else {
-        const label = trp(g.say, n);
-        b.setAttribute("aria-label", label);
-        // not drawn: the panel's hover bubble (the context gauge's, Paper 17Y8-0), above the chip, also on keyboard focus
-        b.append(icon(g.icon, "cb-ic"), h("span", { class: "cb-n", text: String(n) }), h("span", { class: "tip cb-tip", "aria-hidden": "true", text: label }));
-        withTip(b);
+        const words = chipWords(g);
+        b.setAttribute("aria-label", words);
+        const short = h("span", { class: "cb-n" }, cbNum(g.n));
+        if (g.key === "cmd" && g.failures) short.append(h("span", { class: "cb-sep", text: " · " }), h("span", { class: "cb-m", text: trp("chat_cb_failures", g.failures) }));
+        const long = h("span", { class: "cb-n cb-long", hidden: true }, words);
+        b.append(icon(g.icon, "cb-ic"), short, long);
+        b._names = (on) => { short.hidden = on; long.hidden = !on; b.classList.toggle("cb-named", on); };
+        // no bubble on a chip whose list is open (the list answers) nor once its name is written in full
+        cbTipBind(b, () => (openKey === g.key || b.classList.contains("cb-named") ? "" : words));
       }
       b.addEventListener("click", () => toggle(g.key));
       chips.set(g.key, { b, g, listId });
       row.appendChild(b);
     }
     box.appendChild(row);
+    // cas 8: the names in full when they all hold on one line, else icons and numbers
+    box._fitNames = () => {
+      if (!named || !box.isConnected) return;
+      const list = Array.from(chips.values()).filter((c) => c.b._names);
+      for (const c of list) c.b._names(true);
+      if (row.getBoundingClientRect().height > 29) for (const c of list) c.b._names(false);
+    };
+    const folderRow = (name, folder, extra) => h("div", { class: "cb-file cb-item cb-fitbox", role: "listitem" }, nameSpan(name), folder ? h("span", { class: "cb-dir cb-cutend", text: folder }) : null, extra || null);
     function listFor(c) {
       const g = c.g;
       if (g.key === "mod") {
-        const files = g.rows;
-        const rows = files.map((f) => h("button", { class: "cb-file", type: "button", "aria-label": f.path + ", " + trp("chat_cb_added", f.added || 0) + ", " + trp("chat_cb_removed", f.removed || 0),
-          onclick: (e) => openChanges(t, f.path, e.currentTarget) },
-          h("span", { class: "cb-fn", text: baseName(f.path) }), statusTag(f),
-          h("span", { class: "cb-num cb-p", text: f.added ? "+" + f.added : "" }), h("span", { class: "cb-num cb-m", text: f.removed ? "−" + f.removed : "" })));
-        const one = files.length === 1 ? validDiff(files[0].diff) : null;   // not drawn: one file keeps its short diff (existing bar)
-        return h("div", { class: "cb-list", id: c.listId, role: "group", "aria-label": trp("chat_cb_modified", files.length) }, rows,
-          one ? diffView(one) : null, h("div", { class: "cb-rule", "aria-hidden": "true" }),
+        const rows = modRows(g.rows).map(({ c: f, dup }) => {
+          const tag = f.from ? h("span", { class: "tag", text: tr("chat_cb_moved") }) : statusTag(f);
+          const sub = f.from ? (lastDir(f.from) || "./") + " → " + (lastDir(f.path) || "./") : dup ? lastDir(f.path) : "";
+          const b = h("button", { class: "cb-file", type: "button", "aria-label": f.path + (f.from ? " (" + tr("chat_cb_moved") + " : " + f.from + ")" : "") + ", " + trp("chat_cb_added", f.added || 0) + ", " + trp("chat_cb_removed", f.removed || 0),
+            onclick: (e) => openChanges(t, f.path, e.currentTarget) },
+            h("span", { class: "cb-fn cb-fitbox" + (f.from ? " cb-shrink" : "") }, nameSpan(baseName(f.path)), sub ? h("span", { class: "cb-sub", text: "  " + sub }) : null),
+            tag, f.from ? h("span", { class: "cb-grow" }) : null,
+            h("span", { class: "cb-num cb-p", text: !f.from && f.added ? "+" + cbNum(f.added) : "" }), h("span", { class: "cb-num cb-m", text: !f.from && f.removed ? "−" + cbNum(f.removed) : "" }));
+          cbTipBind(b, () => (b.querySelector(".cb-cut") ? pathLines(f.path) : ""));   // cas 7: the whole path of a cut name, its folder on its own line
+          return b;
+        });
+        const one = g.rows.length === 1 ? validDiff(g.rows[0].diff) : null;   // cas 8: one file shows a short preview under its row
+        return h("div", { class: "cb-list", id: c.listId, role: "group", "aria-label": trp("chat_cb_modified", rows.length) }, rows,
+          one ? cbPreview(one) : null, h("div", { class: "cb-rule", "aria-hidden": "true" }),
           h("button", { class: "cb-view", type: "button", "aria-haspopup": "dialog", onclick: (e) => openChanges(t, null, e.currentTarget) },
             h("span", { text: tr("chat_cb_view_changes") }), icon("chevron", "cb-chev")));
       }
-      // not drawn (files read, commands, searches): the rows of the modified files' list, words of the steps as the thread said them
-      return h("div", { class: "cb-list", id: c.listId, role: "list", "aria-label": trp(g.say, g.rows.length) },
-        g.rows.map((r) => h("div", { class: "cb-file cb-item", role: "listitem" }, h("span", { class: "cb-fn", text: r.text }), r.full ? h("span", { class: "sr-only", text: " (" + r.full + ")" }) : null)));
+      const L = h("div", { class: "cb-list", id: c.listId, role: "list", "aria-label": chipWords(g) });
+      if (g.key === "read") {   // cas 1a: name, folder in grey; the annotations apart, under a rule
+        for (const r of g.rows) { const d = dirOf(r.path), rw = folderRow(baseName(r.path), d); cbTipBind(rw, cutText(rw, r.path)); L.append(rw); }
+        if (g.notes) {
+          if (g.rows.length) L.append(h("div", { class: "cb-rule", "aria-hidden": "true" }));
+          const site = S.st.site && isStr(S.st.site.label, 300) ? S.st.site.label : "";
+          L.append(h("div", { class: "cb-file cb-item cb-notes", role: "listitem" }, h("span", { class: "cb-nt", text: trp("chat_cb_annotations", g.notes) }), site ? h("span", { class: "cb-dir cb-cutend", text: tr("chat_cb_on_page", site) }) : null));
+        }
+      } else if (g.key === "cmd") {   // cas 1b: the command in mono, cut at the end; a check, or « échec » in red
+        for (const r of g.rows) {
+          const rw = h("div", { class: "cb-file cb-item cb-cmdrow", role: "listitem" }, h("span", { class: "cb-code cb-cutend", text: r.cmd }),
+            h("span", { class: "cb-state" }, r.failed ? h("span", { class: "cb-m", text: tr("chat_cb_failed") }) : icon("check")));
+          cbTipBind(rw, cutText(rw, r.cmd)); L.append(rw);
+        }
+      } else if (g.key === "find") {   // cas 1c: the text searched in mono, « dans » its folder in grey (cut first)
+        for (const r of g.rows) {
+          const rw = h("div", { class: "cb-file cb-item", role: "listitem" }, h("span", { class: "cb-code cb-cutend", text: r.pattern || r.words }),
+            r.pattern && r.folder ? h("span", { class: "cb-dir cb-cutend", text: tr("chat_cb_in_folder", r.folder) }) : h("span", { class: "cb-grow" }));
+          cbTipBind(rw, cutText(rw, (r.pattern || r.words) + (r.folder ? "  " + tr("chat_cb_in_folder", r.folder) : ""))); L.append(rw);
+        }
+      } else if (g.key === "web") {   // cas 10: a page opens in a new tab
+        L.setAttribute("role", "group");
+        for (const r of g.rows) {
+          const shown = r.url.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
+          const rw = h("button", { class: "cb-file cb-page", type: "button", onclick: () => post("link.open", { url: r.url }) },
+            h("span", { class: "cb-fn cb-cutend", text: shown }), icon("arrowOut", "cb-out"));
+          cbTipBind(rw, cutText(rw, r.url)); L.append(rw);
+        }
+      } else if (g.key === "mcp") {   // cas 10: the tool's name, its server in grey
+        for (const r of g.rows) { const rw = folderRow(r.name, r.server); cbTipBind(rw, cutText(rw, r.name + " · " + r.server)); L.append(rw); }
+      }
+      return L;
     }
     function toggle(key) {
       if (key === "mod" && undoneState) return;
+      cbTipHide();
       holdLive(t);
       const first = flipFirst(flipScope(t));
       const was = openKey;
-      if (listEl) { const old = listEl; listEl = null; ghostOut(old, t.el, 140); }
+      let gone = null;
+      if (listEl) { const old = listEl; listEl = null; gone = ghostOut(old, t.el, 140); }
       if (was) { const c = chips.get(was); c.b.setAttribute("aria-expanded", "false"); c.b.removeAttribute("aria-controls"); c.b.classList.remove("cb-on"); }
       openKey = was === key ? null : key;
       if (openKey) {
         const c = chips.get(openKey);
         listEl = listFor(c);
         if (!S.replay && !isReduced()) listEl.classList.add("cb-in");
-        row.after(listEl);
+        (noteEl || row).after(listEl);
+        cbFitAll(listEl);
         c.b.setAttribute("aria-expanded", "true"); c.b.setAttribute("aria-controls", c.listId); c.b.classList.add("cb-on");
       }
-      pinNow(); flipPlay(first, 220);
+      pinNow(); flipPlay(first, 220, gone ? [[gone, box]] : null);
       stick();
     }
-    // turn.undone (existing behaviour, not drawn): the modified chip says the changes were undone; a conflict is said under the row
+    // cas 9 · after « Tout annuler »: « Modifications annulées », greyed, no list; a conflict: the red line under the chips
     box._render = (state) => {
       const c = chips.get("mod");
       if (noteEl) { noteEl.remove(); noteEl = null; }
@@ -2751,26 +3022,50 @@
         clear(c.b).append(icon("undo", "cb-ic"), h("span", { class: "cb-lb", text: tr("chat_cb_undone") }));
         return;
       }
-      const text = state.conflicts ? "Rien n'a été annulé : " + state.conflicts.join(", ") + " " + (state.conflicts.length > 1 ? "ont" : "a") + " changé depuis. Aucun fichier n'a été écrasé." : state.message;
-      if (text) { noteEl = h("div", { class: "conflict cb-conflict", role: "alert", text }); row.after(noteEl); }
+      const text = state.conflicts ? "Rien n'a été annulé : " + state.conflicts.map(baseName).join(", ") + " " + (state.conflicts.length > 1 ? "ont" : "a") + " changé depuis. Aucun fichier n'a été écrasé." : state.message;
+      if (text) { noteEl = h("div", { class: "cb-conflict", role: "alert", text }); row.after(noteEl); }
     };
     box._open = (key) => { if (openKey !== key) toggle(key); };
     return box;
   }
+  // cas 8 · one file's short preview under its row: #0E0E0E, radius 4, JetBrains Mono 12/18; removed #FFB3AB on red 10 %,
+  // added #A6E3B8 on green 10 %, the place in grey (« ligne 42 · .pay { »); scrolls beyond 186 px
+  function cbPreview(d) {
+    const box = h("div", { class: "cb-prev", role: "region", tabindex: "0", "aria-label": "Aperçu du changement dans " + d.path });
+    for (const l of d.lines.slice(0, 400)) {
+      if (l.op === "@") {
+        const m = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@\s*(.*)$/.exec(l.text);
+        box.appendChild(h("div", { class: "cb-pl cb-ph", text: m ? "ligne " + m[1] + (m[2] ? " · " + m[2] : "") : l.text }));
+      } else box.appendChild(h("div", { class: "cb-pl" + (l.op === "+" ? " cb-pa" : l.op === "-" ? " cb-pd" : ""), text: (l.op === "+" ? "+" : l.op === "-" ? "−" : " ") + "  " + l.text }));
+    }
+    return h("div", { class: "cb-prevw" }, box);
+  }
   // Running → done: the thread and « Travaille… » fade where they are while the answer and what follows slide up into
   // their place; the chips rise in. One measure before, one after, transforms and opacity only.
-  function cbFinish(t, changes, first) {
+  // cas 6 · a stopped turn or an error: the same, and its end comes last, under the chips — « Arrêté. Checkout.tsx n'a pas
+  // été modifié. » (the step cut by the stop), or the error card, which says the files already changed are kept.
+  function cbFinish(t, changes, first, stop) {
     first = first || new Map();
     t.cbt.end();
     const texts = t.segs.filter((s) => s.kind === "text");
     const last = texts[texts.length - 1];   // the last words of the turn are its answer, even if an action came after them
     if (last && last.cbItem) { t.cbt.drop(last.cbItem); last.cbItem = null; last.follow = false; if (last.el.parentNode !== t.el) t.cbt.el.after(last.el); }
-    ghostOut(t.cbt.el, t.el, 180);
-    if (t.workEl.isConnected) ghostOut(t.workEl, t.el, 120);
+    const follow = [[ghostOut(t.cbt.el, t.el, 180), t.metaEl]];
+    if (t.workEl.isConnected) follow.push([ghostOut(t.workEl, t.el, 120), t.metaEl]);
+    if (t.waitEl) { follow.push([ghostOut(t.waitEl, t.el, 120), t.metaEl]); t.waitEl = null; }
     t.changesEl = cbChips(t, changes);
     if (!t.changesEl.hidden) t.el.appendChild(enterNode(t.changesEl));
-    pinNow(); flipPlay(first, 240);
+    if (stop && stop.note) t.el.appendChild(stop.note);
+    const kept = modRows(changes).length;
+    for (const s of t.segs) if (s.kind === "error") {
+      t.el.appendChild(s.el);
+      const msg = s.el.querySelector(".err-m");
+      if (kept && msg && !msg.dataset.kept) { msg.dataset.kept = "1"; msg.textContent = (msg.textContent ? msg.textContent + " " : "") + trp("chat_cb_kept", kept); }
+    }
+    pinNow(); flipPlay(first, 240, follow);
+    if (t.changesEl._fitNames) { t.changesEl._fitNames(); requestAnimationFrame(() => t.changesEl._fitNames && t.changesEl._fitNames()); }
   }
+  window.addEventListener("resize", () => { for (const t of S.turns.values()) if (t.changesEl && t.changesEl._fitNames) t.changesEl._fitNames(); });
 
   function onPlan(m) {
     const t = turnOf(m.turnId);
@@ -2811,8 +3106,9 @@
       if (p && t.running) {
         const what = /veut (.+)$/.exec(p.title);
         const txt = what ? "Attend votre accord pour " + what[1] : "Attend votre accord";
-        if (!t.waitEl) { t.waitEl = h("div", { class: "waiting" }, icon("clock"), h("span")); t.el.insertBefore(t.waitEl, t.workEl); }
-        t.waitEl.lastChild.textContent = txt;
+        // cas 5 · 2 (compact B): « Attend votre accord… » in the place of « Travaille… », still, no clock, no timer
+        if (!t.waitEl) { t.waitEl = t.cbt ? h("div", { class: "cb-wait" }, h("span")) : h("div", { class: "waiting" }, icon("clock"), h("span")); t.el.insertBefore(t.waitEl, t.workEl); }
+        t.waitEl.lastChild.textContent = t.cbt ? tr("chat_cb_waiting") : txt;
         t.workEl.hidden = true;
       } else {
         if (t.waitEl) { t.waitEl.remove(); t.waitEl = null; }
@@ -3013,12 +3309,22 @@
     setMeta(t, [t.b ? t.model.replace(/\s+[\d.]+$/, "") : t.model, t.effort, d == null ? "" : dur(d)].filter(Boolean).join(" · "));   // compact B (panel): « Sonnet 5.5 · Élevé · 1 min 12 s »
     for (const s of t.segs) { if (s.kind === "text") { s.render(); s.el.classList.remove("streaming"); const rest = s.text.slice(s.spoken); if (rest.trim()) say(plain(rest)); s.spoken = s.text.length; } else s.render(); }
     const notes = { cancelled: "Arrêté.", refusal: "L'agent a refusé de continuer cette demande.", max_tokens: "La réponse a atteint sa longueur maximale. Demandez la suite pour continuer." };
-    if (notes[m.stopReason] && !(t.b && m.stopReason === "cancelled")) t.el.appendChild(h("div", { class: "note", text: notes[m.stopReason] }));
+    let stopNote = null;
+    if (notes[m.stopReason] && !(t.b && m.stopReason === "cancelled")) {
+      stopNote = h("div", { class: "note", text: notes[m.stopReason] });
+      if (t.cbt && m.stopReason === "cancelled") {   // cas 6: « Arrêté. Checkout.tsx n'a pas été modifié. » — the change the stop cut
+        const all = []; for (const s of t.segs) if (s.kind === "steps") all.push(...s.tools);
+        const lastTool = all[all.length - 1];
+        const cut = lastTool && ["edit", "delete", "move"].includes(lastTool.kind) && lastTool.status !== "completed" ? (lastTool.locations || []).map((l) => l && l.path).find((q) => typeof q === "string" && q) : "";
+        if (cut) stopNote.textContent = tr("chat_cb_stopped_file", baseName(cut));
+      }
+      if (!t.cbt) t.el.appendChild(stopNote);   // compact B: it comes last, under the chips (cbFinish)
+    }
     const changes = Array.isArray(m.changes) ? m.changes.filter((c) => c && typeof c.path === "string") : [];
     const copyText = typeof m.copyText === "string" ? m.copyText : t.segs.filter((s) => s.kind === "text").map((s) => s.text).join("\n\n");
     t.copyText = copyText;
     if (changes.length && t.b) { t.changes = changes; t.barEl = bBar(t); if (!S.replay) t.barEl.classList.add("enter"); t.el.appendChild(t.barEl); t.el.classList.add("has-bar"); bCards(t); }
-    else if (t.cbt) { if (changes.length) { t.changes = changes; t.undoable = m.undoable !== false; } cbFinish(t, changes, cbFirst); }   // compact B: the chips replace the bar
+    else if (t.cbt) { if (changes.length) { t.changes = changes; t.undoable = m.undoable !== false; } cbFinish(t, changes, cbFirst, { note: stopNote }); }   // compact B: the chips replace the bar
     closeFollows(t);
     if (t.b) bStatus(t);   // « S'est arrêté », or « Historique » (Paper 1AE7-0, 1AWI-0): no hover actions, no « Revenir » in the bubble
     else if (m.stopReason !== "error") t.el.appendChild(h("div", { class: "actions" },
@@ -3297,6 +3603,12 @@
     return true;
   }
   const validAttachment = (a) => a && ID.test(a.id) && isStr(a.name, 260) && isStr(a.thumb, 350000) && IMG.test(a.thumb);
+  function validArgs(a) {
+    if (!a || typeof a !== "object" || Array.isArray(a)) return null;
+    const out = {};
+    for (const k of ["command", "pattern", "path", "url"]) if (isStr(a[k], 2000) && a[k].trim()) out[k] = a[k].replace(/\s+/g, " ").trim();
+    return Object.keys(out).length ? out : null;
+  }
   function validDiff(d, max) {
     max = max || 400;
     if (!d || !isStr(d.path, 1000) || !Array.isArray(d.lines)) return null;

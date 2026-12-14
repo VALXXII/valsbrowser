@@ -342,7 +342,7 @@
     "6.6-nouvelles-etapes": [st(Object.assign({ running: true }, conv("Bouton de paiement", { running: true }))),
       { type: "thread.reset", conversationId: "c1", items: [userMsg("u0", "Le titre est trop gros sur mobile.", today(15, 20), [])].concat(doneTurn("t0", { thought: 3000 }), [userMsg("u1", ASK)], doneTurn("t1", { thought: 6000 }), [userMsg("u2", "Fais pareil pour le titre de la page.", today(15, 36), []),
         { type: "turn.start", turnId: "t2", model: "Opus 5.5", effort: "Élevé" }]) },
-      () => { const s = document.querySelector(".scroller"); s.scrollTop = 0; s.dispatchEvent(new Event("scroll")); }, wait(50),
+      () => RAF2(), () => { const s = document.querySelector(".scroller"); s.scrollTop = 0; s.dispatchEvent(new Event("scroll")); }, wait(50),
       { type: "toolCall", turnId: "t2", id: "t2-r", title: "A lu Header.tsx", kind: "read", status: "completed" },
       { type: "toolCall", turnId: "t2", id: "t2-e", title: "Modifie Header.tsx…", kind: "edit", status: "in_progress" }, wait(50)],
     "6.6-survol": [st(conv("Bouton de paiement")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", ASK)].concat(doneTurn("t1", { thought: 6000 })) }],
@@ -451,7 +451,7 @@
   const CB_EL = { id: "el-form", label: "form.checkout", kind: "form", selector: "form.checkout" };
   const CB_FILES = [["src/styles/tokens.css", 6, 0], ["src/styles/Form.module.css", 14, 11], ["src/components/Field.tsx", 5, 4], ["src/pages/Checkout.tsx", 3, 3],
     ["src/styles/Address.module.css", 8, 6], ["src/styles/Button.module.css", 4, 3], ["src/styles/breakpoints.css", 8, 4]];
-  const CB_READ = ["src/components/Form.tsx", "src/styles/Form.module.css", "src/styles/tokens.css", "src/components/Field.tsx", "src/pages/Checkout.tsx", "src/styles/breakpoints.css"];
+  const CB_READ = ["src/pages/Checkout.tsx", "src/styles/Form.module.css", "src/components/Field.tsx", "src/styles/tokens.css", "src/styles/breakpoints.css", "src/styles/Address.module.css"];
   const cbDiff = (f) => ({ path: f[0], added: f[1], removed: f[2], lines: [] });
   const cbTool = (id, kind, path, status, f) => Object.assign({ type: "toolCall", turnId: "t1", id, title: (kind === "read" ? "Read " : "Edit ") + path, kind, status, locations: [{ path }] }, f ? { diff: cbDiff(f) } : {});
   const cbSay = (id, text) => ({ type: "message.agentChunk", turnId: "t1", messageId: id, text });
@@ -459,17 +459,19 @@
   const cbRunItems = (secs) => [userMsg("u1", CB_ASK, today(15, 34), [CB_EL]),
     { type: "turn.start", turnId: "t1", model: "Sonnet 5.5", effort: "Élevé", agentId: "claude-code", at: ago((secs || 41) * 1000) },
     cbSay("m0", "Je regarde d'abord comment le formulaire est construit."),
-    ...CB_READ.slice(0, 4).map((p, i) => cbTool("r" + i, "read", p, "completed")),
-    { type: "toolCall", turnId: "t1", id: "s0", title: "Search « 16px » in src/styles", kind: "search", status: "completed" },
-    { type: "toolCall", turnId: "t1", id: "s1", title: "Search « margin » in src/components", kind: "search", status: "completed" },
+    // cas 3's order: three files read, a search, a file, a search, two files
+    ...CB_READ.slice(0, 3).map((p, i) => cbTool("r" + i, "read", p, "completed")),
+    { type: "toolCall", turnId: "t1", id: "s0", title: "Grep margin: 16px", kind: "search", status: "completed", args: { pattern: "margin: 16px", path: "src" } },
+    cbTool("r3", "read", CB_READ[3], "completed"),
+    { type: "toolCall", turnId: "t1", id: "s1", title: "Glob *.module.css", kind: "search", status: "completed", args: { pattern: "*.module.css", path: "src" } },
     ...CB_READ.slice(4).map((p, i) => cbTool("r" + (i + 4), "read", p, "completed")),
     cbSay("m1", "Les espacements sont écrits en dur. Je les remplace par les variables du thème."),
     ...CB_FILES.slice(0, 3).map((f, i) => cbTool("e" + i, "edit", f[0], "completed", f)),
     cbTool("e3", "edit", CB_FILES[3][0], "in_progress")];
   const cbEnd = () => [{ type: "toolCallUpdate", id: "e3", status: "completed", diff: cbDiff(CB_FILES[3]) },
     ...CB_FILES.slice(4).map((f, i) => cbTool("e" + (i + 4), "edit", f[0], "completed", f)),
-    { type: "toolCall", turnId: "t1", id: "x0", title: "npm run lint", kind: "execute", status: "completed" },
-    { type: "toolCall", turnId: "t1", id: "x1", title: "npm test", kind: "execute", status: "completed" },
+    { type: "toolCall", turnId: "t1", id: "x0", title: "npm run lint", kind: "execute", status: "completed", args: { command: "npm run lint" } },
+    { type: "toolCall", turnId: "t1", id: "x1", title: "npm test", kind: "execute", status: "completed", args: { command: "npm test" } },
     cbSay("m2", "C'est fait. Sous 640 px, le formulaire passe en une colonne et les champs gardent 16 px entre eux. Les marges suivent maintenant les variables du thème."),
     { type: "turn.end", turnId: "t1", stopReason: "end_turn", durationMs: 72000, checkpointId: "cp-t1", undoable: true,
       changes: CB_FILES.map((f) => ({ path: f[0], status: "modified", added: f[1], removed: f[2] })) }];
@@ -500,6 +502,88 @@
     "cb-600": [st(Object.assign({ running: true }, conv("Fil très long", { running: true }))),
       { type: "thread.reset", conversationId: "c1", items: cbRunItems(0).slice(0, 2) }],
   });
+  // Compact chat B · the 11 cases Designer drew (Paper « … Chat compact · B · cas 1a » to « … cas 11 »), the boards' words.
+  const CBS = (k, ...items) => ({ type: "toolCall", turnId: "t1", id: k, ...Object.assign({}, ...items) });
+  const cbRead = (k, path) => CBS(k, { title: "Read " + path, kind: "read", status: "completed", locations: [{ path }] });
+  const cbEdit = (k, path, a, r, status) => CBS(k, { title: "Edit " + path, kind: "edit", status: status || "completed", locations: [{ path }] }, a != null ? { diff: { path, added: a, removed: r, lines: [] } } : {});
+  const cbCmd = (k, command, failed) => CBS(k, { title: command, kind: "execute", status: failed ? "failed" : "completed", args: { command } });
+  const cbFind = (k, pattern, path) => CBS(k, { title: "Search " + pattern, kind: "search", status: "completed", args: Object.assign({ pattern }, path ? { path } : {}) });
+  const cbStart = (secs) => ({ type: "turn.start", turnId: "t1", model: "Sonnet 5.5", effort: "Élevé", agentId: "claude-code", at: ago((secs || 0) * 1000) });
+  const cbEnd2 = (ms, changes, extra) => Object.assign({ type: "turn.end", turnId: "t1", stopReason: "end_turn", durationMs: ms, checkpointId: "cp-t1", undoable: true, changes: changes || [] }, extra || {});
+  const cbChg = (path, a, r, extra) => Object.assign({ path, status: "modified", added: a, removed: r }, extra || {});
+  const C_ANS = "C'est fait. Sous 640 px, le formulaire passe en une colonne et les champs gardent 16 px entre eux. Les marges suivent maintenant les variables du thème.";
+  const C_READ6 = [["Checkout.tsx", "src/pages/checkout"], ["Form.module.css", "src/components/form"], ["Field.tsx", "src/components/form"], ["tokens.css", "src/styles"],
+    ["breakpoints.css", "src/styles"], ["Address.module.css", "src/components/checkout/shipping-address/fields"]].map((f, i) => cbRead("r" + i, f[1] + "/" + f[0]));
+  const C_CHG7 = CB_FILES.map((f) => cbChg(f[0], f[1], f[2]));
+  const doneWith = (tools, opts) => { const o = Object.assign({ answer: C_ANS, ms: 72000, changes: C_CHG7 }, opts || {});
+    return [st(conv("Formulaire en une colonne")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", CB_ASK, today(15, 34), [CB_EL]), cbStart()]
+      .concat(tools, [cbSay("ma", o.answer), cbEnd2(o.ms, o.changes, o.end)]) }]; };
+  const runWith = (secs, items) => [st(Object.assign({ running: true }, conv("Formulaire en une colonne", { running: true }))),
+    { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", CB_ASK, today(15, 34), [CB_EL]), cbStart(secs)].concat(items) }];
+  const openChip = (k) => [wait(30), click(".cb-chip[data-cb=" + k + "]"), wait(300)];
+  const C_STD = () => C_READ6.concat([cbCmd("x0", "npm run lint"), cbCmd("x1", "npm test"), cbFind("s0", "margin: 16px", "src"), cbFind("s1", "*.module.css", "src")]);
+  Object.assign(SC, {
+    // cas 1a · files read (name + folder), the annotations apart under a rule
+    "cb-cas-1a": doneWith(C_STD().concat([CBS("an", { title: "A lu 2 annotations", kind: "read", status: "completed", summary: { verb: "a lu", object: "2 annotations", count: 2, one: "annotation", many: "annotations" } })])).concat(openChip("read")),
+    // cas 1b · commands in mono, « échec » in red, the chip « 2 · 1 échec »
+    "cb-cas-1b": doneWith(C_READ6.concat([cbCmd("x0", "npx stylelint \"src/**/*.css\"", true), cbCmd("x1", "npx vitest run src/components/form"), cbFind("s0", "margin: 16px", "src"), cbFind("s1", "*.module.css", "src")])).concat(openChip("cmd")),
+    // cas 1c · texts searched in mono, the folder in grey (the number of results is not told by the agents)
+    "cb-cas-1c": doneWith(C_READ6.concat([cbCmd("x0", "npm run lint"), cbCmd("x1", "npm test"), cbFind("s0", "--space-", "src"), cbFind("s1", "@media (max-width: 640px)", "src/components/checkout"), cbFind("s2", "<Field", "src/pages")])).concat(openChip("find")),
+    // cas 2 · the bubble (hover is played by the test)
+    "cb-cas-2": doneWith(C_STD()),
+    // cas 5 · a refused step, a failed one
+    "cb-cas-5-refus": runWith(19, [cbEdit("e0", "src/styles/Form.module.css", 14, 11), cbSay("m1", "Le bouton a encore une largeur fixe. Je le passe en pleine largeur."),
+      CBS("e1", { title: "Edit src/pages/Checkout.tsx", kind: "edit", status: "failed", refused: true, locations: [{ path: "src/pages/Checkout.tsx" }] }),
+      cbSay("m2", "D'accord, je garde sa largeur. Je règle seulement l'espace autour."), cbEdit("e2", "src/styles/Address.module.css", null, null, "in_progress")]),
+    "cb-cas-5-echec": runWith(19, [cbEdit("e0", "src/styles/Form.module.css", 14, 11), cbCmd("x0", "npm run build", true), cbSay("m1", "Le build bloque sur un import de Field.tsx. Je le corrige."),
+      cbEdit("e1", "src/components/Field.tsx", null, null, "in_progress")]),
+    "cb-cas-5-attente": runWith(19, [cbEdit("e0", "src/styles/Form.module.css", 14, 11), cbSay("m1", "Le bouton a encore une largeur fixe. Je le passe en pleine largeur."),
+      CBS("e1", { title: "Edit src/pages/Checkout.tsx", kind: "edit", status: "pending", locations: [{ path: "src/pages/Checkout.tsx" }], diff: { path: "src/pages/Checkout.tsx", added: 2, removed: 2, lines: [] } }),
+      { type: "permission.request", requestId: "p1", turnId: "t1", toolCallId: "e1", title: "Claude veut modifier Checkout.tsx", kind: "edit", diff: { path: "src/pages/Checkout.tsx", added: 2, removed: 2, lines: [{ op: "-", text: "<Row columns={2}>" }, { op: "+", text: "<Row columns={{ base: 1, sm: 2 }}>" }] },
+        options: [{ optionId: "allow", name: "Autoriser", kind: "allow_once" }, { optionId: "reject", name: "Refuser", kind: "reject_once" }] }]),
+    // a command that failed, then ran again with success: no longer a failure (cas 5 · 5)
+    "cb-cas-5-relance": doneWith(C_READ6.slice(0, 4).concat([cbCmd("x0", "npm run build", true), cbCmd("x1", "npm run build"), cbCmd("x2", "npm test", true)]),
+      { answer: "C'est fait : sous 640 px, le formulaire passe en une colonne. Un test de Checkout échoue encore, il attend l'ancienne largeur du bouton.", ms: 108000, changes: C_CHG7.slice(0, 3) }).concat(openChip("cmd")),
+    // cas 6 · stopped by the user during « Modifie Checkout.tsx… »; the error card
+    "cb-cas-6-arrete": [st(conv("Formulaire en une colonne")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", CB_ASK, today(15, 34), [CB_EL]), cbStart()]
+      .concat(C_READ6, [cbFind("s0", "margin: 16px", "src"), cbFind("s1", "*.module.css", "src"), cbSay("m1", "Les espacements sont écrits en dur. Je les remplace par les variables du thème."),
+        cbEdit("e0", "src/styles/tokens.css", 6, 0), cbEdit("e1", "src/styles/Form.module.css", 14, 11), cbEdit("e2", "src/components/Field.tsx", 5, 4), cbEdit("e3", "src/pages/Checkout.tsx", null, null, "in_progress"),
+        { type: "turn.end", turnId: "t1", stopReason: "cancelled", durationMs: 38000, changes: [cbChg("src/styles/tokens.css", 6, 0), cbChg("src/styles/Form.module.css", 14, 11), cbChg("src/components/Field.tsx", 5, 4)] }]) }],
+    "cb-cas-6-erreur": [st(Object.assign({ running: true }, conv("Formulaire en une colonne", { running: true }))), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", CB_ASK, today(15, 34), [CB_EL]), cbStart()]
+      .concat(C_READ6, [cbFind("s0", "margin: 16px", "src"), cbFind("s1", "*.module.css", "src"), cbSay("m1", "Les espacements sont écrits en dur. Je les remplace par les variables du thème."),
+        cbEdit("e0", "src/styles/tokens.css", 6, 0), cbEdit("e1", "src/styles/Form.module.css", 14, 11), cbEdit("e2", "src/components/Field.tsx", 5, 4), cbEdit("e3", "src/pages/Checkout.tsx", null, null, "in_progress")]) },
+      { type: "error", id: "err1", scope: "thread", turnId: "t1", title: "Claude s'est arrêté en route", message: "La connexion avec Claude Code sur cet ordinateur a été perdue.", detail: "exit code 7", actions: [{ id: "retry", label: "Réessayer" }] },
+      { type: "turn.end", turnId: "t1", stopReason: "error", durationMs: 52000, changes: [cbChg("src/styles/tokens.css", 6, 0), cbChg("src/styles/Form.module.css", 14, 11), cbChg("src/components/Field.tsx", 5, 4)] }],
+    // cas 7 · long names (cut in the middle), a long search, a long announcement (3 lines)
+    "cb-cas-7-fil": runWith(41, [...[0, 1, 2, 3, 4, 5].map((i) => cbRead("r" + i, "src/f" + i + ".css")),
+      cbSay("m1", "Le formulaire d'adresse mélange trois façons d'espacer : des valeurs en dur, les variables du thème et des marges négatives héritées de l'ancienne grille du site, que je remplace une par une en vérifiant chaque champ."),
+      cbEdit("e0", "src/checkout/CheckoutShippingAddressFormValidation.module.css", 14, 11), cbFind("s0", "grid-template-columns: repeat(auto-fill, minmax(240px, 1fr))", "src"),
+      cbEdit("e1", "src/address/AddressAutocompleteSuggestions.tsx", null, null, "in_progress")]),
+    "cb-cas-7-liste": doneWith(C_STD(), { changes: [cbChg("src/checkout/CheckoutShippingAddressFormValidation.module.css", 14, 11), cbChg("src/address/AddressAutocompleteSuggestions.tsx", 62, 0),
+      cbChg("src/styles/tokens.css", 6, 0), cbChg("src/forms/index.tsx", 5, 4), cbChg("src/address/index.tsx", 3, 3), cbChg("src/components/Field.tsx", 8, 6), cbChg("src/styles/breakpoints.css", 8, 4)] }).concat(openChip("mod")),
+    "cb-cas-7-pastilles": doneWith([...Array(24)].map((_, i) => cbRead("r" + i, "src/p" + i + ".tsx")).concat([...Array(9)].map((_, i) => cbCmd("x" + i, "npm run check " + i)), [...Array(14)].map((_, i) => cbFind("s" + i, "q" + i, "src"))),
+      { answer: "C'est fait : les formulaires du tunnel d'achat utilisent maintenant tous les variables du thème.", ms: 400000, changes: [cbChg("src/a.css", 1000, 700)].concat([...Array(11)].map((_, i) => cbChg("src/b" + i + ".css", i === 0 ? 248 : 0, i === 0 ? 96 : 0))) }),
+    // cas 8 · one file (its short preview), no file (the chips say their name)
+    "cb-cas-8-un": doneWith(C_READ6.slice(0, 2).concat([cbFind("s0", ".pay", "src")]), { answer: "C'est corrigé : sous 640 px, le bouton « Payer » garde 16 px au-dessus de lui, et ses marges suivent les variables du thème.", ms: 24000,
+      changes: [cbChg("src/styles/Button.module.css", 2, 2, { diff: { path: "src/styles/Button.module.css", added: 2, removed: 2, lines: [{ op: "@", text: "@@ -42,4 +42,4 @@ .pay {" }, { op: "-", text: "margin-top: 12px;" }, { op: "+", text: "margin-top: var(--space-4);" }, { op: "-", text: "padding: 10px 20px;" }, { op: "+", text: "padding: var(--space-3) var(--space-5);" }] } })] }).concat(openChip("mod")),
+    "cb-cas-8-aucun": doneWith(C_READ6.slice(0, 4).concat([cbCmd("x0", "npm test"), cbFind("s0", "margin", "src"), cbFind("s1", "24px", "src")]), { answer: "Les marges viennent de Form.module.css : chaque champ a 24 px en dur. Rien n'a été modifié.", ms: 18000, changes: [] }),
+    // cas 9 · after « Tout annuler », and the conflict
+    "cb-cas-9-annule": doneWith(C_STD()).concat([{ type: "turn.undone", turnId: "t1", ok: true }]),
+    "cb-cas-9-conflit": doneWith(C_STD()).concat([{ type: "turn.undone", turnId: "t1", ok: false, conflicts: ["src/styles/Form.module.css", "src/components/Field.tsx"] }]),
+    // cas 10 · web pages (open in a tab), a move (one of the modified files), an external tool
+    "cb-cas-10-pages": doneWith(C_READ6.slice(0, 4).concat([cbFind("s0", "@media", "src"),
+      CBS("w0", { title: "Fetch https://developer.mozilla.org/fr/docs/Web/CSS/Media_queries", kind: "fetch", status: "completed", args: { url: "https://developer.mozilla.org/fr/docs/Web/CSS/Media_queries" } }),
+      CBS("w1", { title: "Fetch https://web.dev/articles/responsive-web-design-basics", kind: "fetch", status: "completed", args: { url: "https://web.dev/articles/responsive-web-design-basics" } }),
+      CBS("mv", { title: "Move Address.tsx", kind: "move", status: "completed", locations: [{ path: "src/address/Address.tsx" }, { path: "src/forms/Address.tsx" }] }),
+      CBS("t0", { title: "mcp__browser-annotations-preview__browser_page_capture", kind: "other", status: "completed" })]),
+      { answer: "C'est fait. Les champs d'adresse sont rangés dans forms/, et la capture à 375 px confirme qu'ils passent en une colonne.", ms: 108000,
+        changes: [cbChg("src/components/Field.tsx", 13, 5), cbChg("src/address/Address.tsx", 0, 40, { status: "deleted", to: "src/forms/Address.tsx" }), cbChg("src/forms/Address.tsx", 40, 0, { status: "created", from: "src/address/Address.tsx" }), cbChg("src/forms/index.tsx", 5, 4)] }).concat(openChip("web")),
+    // cas 11 · the agent's words become an announcement when an action follows
+    "cb-cas-11": runWith(16, [cbRead("r0", "src/pages/Checkout.tsx"), cbRead("r1", "src/styles/Form.module.css"),
+      cbSay("m1", "Les marges du formulaire sont écrites en dur, et la grille garde deux colonnes partout. Je commence par les variables du thème."),
+      cbEdit("e0", "src/styles/tokens.css", null, null, "in_progress")]),
+  });
+  SC["cb-cas-10-deplacement"] = SC["cb-cas-10-pages"].slice(0, 2).concat(openChip("mod"));
   // « Ton agent » (worker B): the first message's block while no agent is ready (Paper 22N3-0), from `agents.setup` as
   // src/chat-ton-agent.h sends it (the words are the host's catalogue). `ta(...)` builds one; the rows from the agents' one status.
   const TA_ROW = {

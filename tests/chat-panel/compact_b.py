@@ -167,7 +167,7 @@ try:
         path = os.path.join(OUT, name + ".png")
         open(path, "wb").write(base64.b64decode(cdp.call("Page.captureScreenshot", **p)["data"]))
         return path
-    rows = lambda: cdp.js("Array.from(document.querySelectorAll('.cb-thread > .cb-row:not(.cb-ghost)')).map(n=>n.querySelector('.cb-tx').textContent)")
+    rows = lambda: cdp.js("Array.from(document.querySelectorAll('.cb-thread > .cb-row:not(.cb-ghost):not([hidden])')).map(n=>n.querySelector('.cb-tx').textContent)")
     style = lambda sel, props: cdp.js(f"(()=>{{const n=document.querySelector({json.dumps(sel)});if(!n)return null;const c=getComputedStyle(n);return {json.dumps(props)}.map(p=>c.getPropertyValue(p))}})()")
     box = lambda sel: cdp.js(f"(()=>{{const n=document.querySelector({json.dumps(sel)});if(!n)return null;const b=n.getBoundingClientRect();return [Math.round(b.left*10)/10,Math.round(b.top*10)/10,Math.round(b.width*10)/10,Math.round(b.height*10)/10]}})()")
     posted = lambda t: cdp.js(f"window.__posted.filter(m=>m.type==={json.dumps(t)}).map(m=>{{const o=Object.assign({{}},m);delete o.v;return o}})")
@@ -212,7 +212,7 @@ try:
           "running: « 8 étapes plus tôt » is a button (aria-expanded), the thread a list")
     shot("en-cours", {"x": 0, "y": 0, "width": 380, "height": PANEL_H["en-cours"]})
 
-    # count is live: two more tool steps (one is refused: it never happened)
+    # count is live: two more tool steps (cas 5 · 4: a refused one becomes a grey row and still counts)
     cdp.js("devHost.send({type:'toolCallUpdate',id:'e3',status:'completed',diff:{path:'src/pages/Checkout.tsx',added:3,removed:3,lines:[]}});"
            "devHost.send({type:'toolCall',turnId:'t1',id:'n1',title:'Read a.css',kind:'read',status:'completed',locations:[{path:'src/a.css'}]});"
            "devHost.send({type:'toolCall',turnId:'t1',id:'n2',title:'Edit b.css',kind:'edit',status:'pending',locations:[{path:'src/b.css'}]})")
@@ -221,13 +221,15 @@ try:
     check(r2[0] == "10 étapes plus tôt" and r2[-1] == "Modifie b.css…" and len(r2) == 5, "live: two more steps — « 10 étapes plus tôt », still 4 steps under it, the newest running", r2)
     cdp.js("devHost.send({type:'toolCallUpdate',id:'n2',status:'failed',refused:true})"); time.sleep(.4)
     r3 = rows()
-    check(r3[0] == "9 étapes plus tôt" and "Modifie b.css…" not in r3, "live: a refused step leaves the thread and the count", r3)
+    check(r3[0] == "10 étapes plus tôt" and r3[-1] == "Modification refusée · b.css" and cdp.js("(()=>{const n=document.querySelector('.cb-row.cb-refused');const v=n.querySelector('svg');return getComputedStyle(n).color==='rgba(255, 255, 255, 0.4)'&&getComputedStyle(v).opacity==='0.4'&&v.getAttribute('viewBox')==='0 0 112 112'})()"),
+          "live (cas 5 · 4): a refused step stays, a grey row « Modification refusée · b.css » (« interdit » at 40 %, #FFFFFF66), counted in the thread", r3)
 
     # unfold the older steps (not drawn: all of them, in the same rows)
     load("cb-plus-tot-ouvert")
     ro = rows()
-    check(len(ro) == 15 and ro[0] == "8 étapes plus tôt" and ro[1] == "Je regarde d'abord comment le formulaire est construit." and ro[2] == "A lu Form.tsx" and ro[-1] == "Modifie Checkout.tsx…"
-          and cdp.js("document.querySelector('.cb-earlier').getAttribute('aria-expanded')") == "true", "unfolded: every older step, in order, aria-expanded true", ro)
+    check(ro == ["8 étapes plus tôt", "Je regarde d'abord comment le formulaire est construit.", "A lu Checkout.tsx", "A lu Form.module.css", "A lu Field.tsx", "A cherché « margin: 16px »", "A lu tokens.css",
+                 "A cherché « *.module.css »", "A lu breakpoints.css", "A lu Address.module.css"] + RUN_ROWS[1:]
+          and cdp.js("document.querySelector('.cb-earlier').getAttribute('aria-expanded')") == "true", "unfolded (cas 3): every older step, in order, the text searched quoted, aria-expanded true", ro)
     cdp.js("document.querySelector('.cb-earlier').click()"); time.sleep(.4)
     check(rows() == RUN_ROWS, "folded again: back to the last 4", rows())
 
@@ -237,7 +239,7 @@ try:
     check(cdp.js("document.querySelector('.turn .meta').textContent") == "Sonnet 5.5 · Élevé · 1 min 12 s", "done: « Sonnet 5.5 · Élevé · 1 min 12 s »", cdp.js("document.querySelector('.turn .meta').textContent"))
     texts = cdp.js("Array.from(document.querySelectorAll('.turn > .text')).map(n=>n.textContent)")
     check(texts == [ANSWER], "done: the answer alone (the announcements left with the thread)", texts)
-    chips = cdp.js("Array.from(document.querySelectorAll('.cb-chip')).map(b=>[b.textContent.replace(b.querySelector('.cb-tip')?b.querySelector('.cb-tip').textContent:'',''),b.getAttribute('aria-label'),b.getAttribute('aria-expanded'),b.tagName])")
+    chips = cdp.js("Array.from(document.querySelectorAll('.cb-chip')).map(b=>[b.innerText.replace(/\\n/g,''),b.getAttribute('aria-label'),b.getAttribute('aria-expanded'),b.tagName])")
     check(chips == [["7 fichiers modifiés+48−31", "7 fichiers modifiés, 48 lignes ajoutées, 31 retirées", "false", "BUTTON"], ["6", "6 fichiers lus", "false", "BUTTON"],
                     ["2", "2 commandes", "false", "BUTTON"], ["2", "2 recherches", "false", "BUTTON"]],
           "done: one row of chips — « 7 fichiers modifiés +48 −31 » first, then 6 read, 2 commands, 2 searches (buttons, named, collapsed)", chips)
@@ -259,16 +261,21 @@ try:
     }
     bad = {k: [v[k], exp[k]] for k in exp if v[k] != exp[k]}
     check(not bad, "done: Paper values of the chips (28 px, padding 8, radius 6, gap 6, #1F1F1F, icons 12 at 50 %, 12/16 type) and the answer", bad)
-    print("     chip text widths:", cdp.js("Array.from(document.querySelectorAll('.cb-chip span:not(.cb-tip)')).map(n=>[n.textContent,Math.round(n.getBoundingClientRect().width*100)/100])"))
+    print("     chip text widths:", cdp.js("Array.from(document.querySelectorAll('.cb-chip span:not([hidden])')).map(n=>[n.textContent,Math.round(n.getBoundingClientRect().width*100)/100])"))
     a, c = box(".turn > .text"), box(".cb-chips")
     widths = cdp.js("Array.from(document.querySelectorAll('.cb-chip')).map(b=>Math.round(b.getBoundingClientRect().width))")
     # Paper rounds each text box up to a whole pixel (« 6 » 7.16 → 8): the chips may be up to 1 px narrower here (same font, same values)
     check(a and c and round(c[1] - (a[1] + a[3])) == 12 and all(0 <= p - w <= 1 for p, w in zip([184, 42, 41, 41], widths)), "done: the chips 12 px under the answer; 184 / 42 / 41 / 41 px as on the board (± the board's whole-pixel text boxes)", [a, c, widths])
     shot("replie", {"x": 0, "y": 0, "width": 380, "height": PANEL_H["replie"]})
-    # tooltip (not drawn): keyboard focus shows it, the name is the chip's own
+    # cas 2: the bubble — keyboard focus shows it at once, under the chip, centred, 4 px; C5 values
     cdp.js("document.querySelectorAll('.cb-chip')[1].focus({focusVisible:true})"); time.sleep(.3)
-    tip = cdp.js("(()=>{const b=document.querySelectorAll('.cb-chip')[1],t=b.querySelector('.cb-tip');return [t.textContent,getComputedStyle(t).opacity,t.getAttribute('aria-hidden'),b.matches(':focus-visible')]})()")
-    check(tip[0] == "6 fichiers lus" and tip[2] == "true" and (tip[1] == "1" or not tip[3]), "chips: the hover bubble « 6 fichiers lus » also shows on keyboard focus (the name is the button's aria-label)", tip)
+    tip = cdp.js("""(()=>{const b=document.querySelectorAll('.cb-chip')[1],t=document.getElementById('cb-tip');if(!t||t.hidden)return null;const r=b.getBoundingClientRect(),q=t.getBoundingClientRect(),c=getComputedStyle(t);
+      return {text:t.textContent,top:Math.round(q.top-r.bottom),centre:Math.round((q.left+q.width/2)-(r.left+r.width/2)),h:q.height,bg:c.backgroundColor,border:c.borderTopColor,radius:c.borderTopLeftRadius,pad:c.paddingLeft,
+        font:c.fontSize+'/'+c.lineHeight,color:c.color,shadow:c.boxShadow,ring:getComputedStyle(b).boxShadow,name:b.getAttribute('aria-label')}})()""")
+    check(tip and tip["text"] == "6 fichiers lus" and tip["top"] == 4 and abs(tip["centre"]) <= 1 and tip["h"] == 28 and tip["bg"] == "rgb(23, 23, 23)" and tip["border"] == "rgba(255, 255, 255, 0.08)"
+          and tip["radius"] == "6px" and tip["pad"] == "8px" and tip["font"] == "14px/20px" and tip["color"] == "rgba(255, 255, 255, 0.9)" and tip["shadow"] == "none"
+          and tip["ring"] == "rgba(255, 255, 255, 0.5) 0px 0px 0px 1px inset" and tip["name"] == "6 fichiers lus",
+          "cas 2: keyboard focus — the bubble « 6 fichiers lus » at once, 4 px under the chip, centred (C5: #171717, 28 px, padding 8, radius 6, 14/20 #FFFFFFE6, border #FFFFFF14, no shadow); the chip's inner ring 1 px white 50 %", tip)
 
     # ------------------------------------------------------------------ « Terminé · déplié »
     load("cb-deplie", h=PANEL_H["deplie"])
@@ -301,7 +308,8 @@ try:
     # one list at a time; the open chip closes its own
     cdp.js("document.querySelectorAll('.cb-chip')[1].click()"); time.sleep(.4)
     st1 = cdp.js("[document.querySelectorAll('.cb-list:not(.cb-ghost)').length, Array.from(document.querySelectorAll('.cb-chip')).map(b=>b.getAttribute('aria-expanded')), Array.from(document.querySelectorAll('.cb-list:not(.cb-ghost) .cb-fn')).map(n=>n.textContent)]")
-    check(st1[0] == 1 and st1[1] == ["false", "true", "false", "false"] and st1[2] == ["Form.tsx", "Form.module.css", "tokens.css", "Field.tsx", "Checkout.tsx", "breakpoints.css"],
+    st1 = cdp.js("[document.querySelectorAll('.cb-list:not(.cb-ghost)').length, Array.from(document.querySelectorAll('.cb-chip')).map(b=>b.getAttribute('aria-expanded')), Array.from(document.querySelectorAll('.cb-list:not(.cb-ghost) .cb-nm')).map(n=>n.textContent)]")
+    check(st1[0] == 1 and st1[1] == ["false", "true", "false", "false"] and st1[2] == ["Checkout.tsx", "Form.module.css", "Field.tsx", "tokens.css", "breakpoints.css", "Address.module.css"],
           "one list at a time: « 6 » opens the files read (each once) and closes « modifiés »", st1)
     cdp.js("document.querySelectorAll('.cb-chip')[1].click()"); time.sleep(.4)
     st2 = cdp.js("[document.querySelectorAll('.cb-list').length, Array.from(document.querySelectorAll('.cb-chip')).map(b=>b.getAttribute('aria-expanded'))]")
@@ -330,14 +338,6 @@ try:
     check(cdp.js("!!Array.from(document.querySelectorAll('#changes .btn-s')).find(b=>/Tout annuler/.test(b.textContent))"), "« Tout annuler » is still there, in the changes view")
     cdp.js("document.querySelector('.chg-back').click()"); time.sleep(.2)
     check(cdp.js("document.activeElement && document.activeElement.classList.contains('cb-view')"), "back from the view: the focus returns to « Voir les changements »")
-
-    # the lists not drawn: files read, commands, searches
-    for scen, words in (("cb-lus", ["Form.tsx", "Form.module.css", "tokens.css", "Field.tsx", "Checkout.tsx", "breakpoints.css"]),
-                        ("cb-commandes", ["A lancé npm run lint", "A lancé npm test"]), ("cb-recherches", ["A cherché dans le projet", "A cherché dans le projet"])):
-        load(scen)
-        got = cdp.js("[Array.from(document.querySelectorAll('.cb-list .cb-fn')).map(n=>n.textContent), document.querySelector('.cb-list').getAttribute('role'), document.querySelector('.cb-list').getAttribute('aria-label')]")
-        check(got[0] == words and got[1] == "list", f"{scen}: its list (provisional, not drawn) — {', '.join(words[:2])}…", got)
-        shot(scen)
 
     # a type with nothing: no chip; no changes at all: no « modifiés » chip
     load("cb-replie")
@@ -424,6 +424,291 @@ try:
     # the comment-mode bubble is not touched by B
     load("c-3-historique", 1200, 1400)
     check(cdp.js("!document.querySelector('.cb-thread, .cb-chips') && !!document.querySelector('.bt-bar')"), "comment bubble: unchanged (no compact thread, its own « fichier modifié » bar)")
+
+    # ================================================================== round 2 · the 11 cases Designer drew (« … B · cas 1a » to « … cas 11 »)
+    CAS = os.path.join(PAPER, "cas")
+    cas_shots = {}
+    def turn_shot(name, paper_png, full=False):
+        """The turn's zone at the artboard's size: from 16 px above the turn's top (the board's padding), 380 wide."""
+        try:
+            from PIL import Image
+            ph = Image.open(os.path.join(CAS, paper_png)).size[1]
+        except Exception:
+            ph = 300
+        if full: clip = {"x": 0, "y": 0, "width": 380, "height": ph}
+        else:
+            top = cdp.js("(()=>{const t=document.querySelector('.turn[data-turn=t1]')||document.querySelector('.turn');return Math.max(0,Math.round(t.getBoundingClientRect().top)-16)})()")
+            clip = {"x": 0, "y": top, "width": 380, "height": ph}
+        cas_shots[name] = (shot("cas-" + name, clip), paper_png)
+    def hover(sel, ms=0.2):
+        c = cdp.js(f"(()=>{{const n=document.querySelector({json.dumps(sel)});if(!n)return null;const r=n.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]}})()")
+        if c: cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=c[0], y=c[1]); time.sleep(ms)
+        return c
+    def unhover(): cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=5, y=5); time.sleep(.2)
+    vis = lambda sel: cdp.js(f"(()=>{{const n=document.querySelector({json.dumps(sel)});return !!n&&!n.hidden&&n.getClientRects().length>0}})()")
+    tipNow = lambda: cdp.js("(()=>{const t=document.getElementById('cb-tip');return t&&!t.hidden&&t.classList.contains('on')?t.textContent:null})()")
+
+    # cas 1a · files read: name + folder; annotations apart under a rule, outside the count
+    load("cb-cas-1a", h=700)
+    r1a = cdp.js("""(()=>{const l=document.querySelector('.cb-list');const rows=Array.from(l.querySelectorAll('.cb-item:not(.cb-notes)')).map(r=>[r.querySelector('.cb-nm').textContent,(r.querySelector('.cb-dir')||{}).textContent||'']);
+      const n=l.querySelector('.cb-notes');const c=(s)=>{const e=l.querySelector(s);const k=getComputedStyle(e);return [k.color,k.fontSize,k.lineHeight]};
+      return {rows,notes:n?[n.querySelector('.cb-nt').textContent,(n.querySelector('.cb-dir')||{}).textContent,n.getBoundingClientRect().height]:null,rule:!!l.querySelector('.cb-rule'),h:l.getBoundingClientRect().height,
+        dir:c('.cb-dir'),nt:c('.cb-nt'),name:c('.cb-nm'),buttons:l.querySelectorAll('button').length,chip:document.querySelector('.cb-chip[data-cb=read]').getAttribute('aria-label'),n:document.querySelector('.cb-chip[data-cb=read]').innerText}})()""")
+    check(r1a["rows"] == [["Checkout.tsx", "src/pages/checkout"], ["Form.module.css", "src/components/form"], ["Field.tsx", "src/components/form"], ["tokens.css", "src/styles"], ["breakpoints.css", "src/styles"],
+                          ["Address.module.css", "src/components/checkout/shipping-address/fields"]] and r1a["notes"] and r1a["notes"][0] == "2 annotations" and r1a["notes"][2] == 32 and r1a["rule"]
+          and r1a["n"] == "6" and r1a["chip"] == "6 fichiers lus · 2 annotations" and r1a["buttons"] == 0 and r1a["h"] == 6 * 28 + 1 + 32 + 8,
+          "cas 1a: each file read with its folder in grey; « 2 annotations » apart under a rule (32 px), not in the « 6 »; « 6 fichiers lus · 2 annotations »; nothing to click; 209 px", r1a)
+    check(r1a["dir"] == ["rgba(255, 255, 255, 0.4)", "12px", "16px"] and r1a["nt"][0] == "rgba(255, 255, 255, 0.6)" and r1a["name"] == ["rgba(255, 255, 255, 0.8)", "13px", "18px"],
+          "cas 1a: values — name 13/18 #FFFFFFCC, folder 12/16 #FFFFFF66, « N annotations » #FFFFFF99", [r1a["name"], r1a["dir"], r1a["nt"]])
+    turn_shot("1a-lus-annotations", "1a-lus-annotations.png")
+    # cas 1b · commands in mono, the state column; the chip « 2 · 1 échec »
+    load("cb-cas-1b", h=700)
+    r1b = cdp.js("""(()=>{const b=document.querySelector('.cb-chip[data-cb=cmd]'),l=document.querySelector('.cb-list');const rows=Array.from(l.querySelectorAll('.cb-item'));
+      const code=getComputedStyle(rows[0].querySelector('.cb-code')),st=rows[0].querySelector('.cb-state');
+      return {chip:b.innerText,name:b.getAttribute('aria-label'),sep:getComputedStyle(b.querySelector('.cb-sep')).color,fail:getComputedStyle(b.querySelector('.cb-m')).color,
+        rows:rows.map(r=>[r.querySelector('.cb-code').textContent,r.querySelector('.cb-state').innerText,!!r.querySelector('.cb-state svg')]),code:[code.fontFamily.split(',')[0],code.fontSize,code.lineHeight,code.color,code.fontVariantLigatures],
+        stw:st.getBoundingClientRect().width,stc:getComputedStyle(st.firstChild).color,h:l.getBoundingClientRect().height,rows2:document.querySelector('.cb-chips').getBoundingClientRect().height}})()""")
+    check(r1b["chip"] == "2 · 1 échec" and r1b["name"] == "2 commandes · 1 échec" and r1b["sep"] == "rgba(255, 255, 255, 0.4)" and r1b["fail"] == "rgb(255, 138, 128)"
+          and r1b["rows"] == [['npx stylelint "src/**/*.css"', "échec", False], ["npx vitest run src/components/form", "", True]] and r1b["code"] == ['"JetBrains Mono"', "11px", "16px", "rgba(255, 255, 255, 0.8)", "none"]
+          and r1b["stw"] == 40 and r1b["stc"] == "rgb(255, 138, 128)" and r1b["h"] == 64,
+          "cas 1b: « 2 · 1 échec » (« · » #FFFFFF66, « 1 échec » #FF8A80); each command in JetBrains Mono 11/16, a 40 px column: « échec » red or a check; 64 px", r1b)
+    turn_shot("1b-commandes", "1b-commandes.png")
+    # cas 1c · searches: text in mono, « dans » the folder in grey; no count (the agents do not tell it)
+    load("cb-cas-1c", h=700)
+    r1c = cdp.js("Array.from(document.querySelectorAll('.cb-list .cb-item')).map(r=>[r.querySelector('.cb-code').textContent,(r.querySelector('.cb-dir')||{}).textContent||''])")
+    check(r1c == [["--space-", "dans src"], ["@media (max-width: 640px)", "dans src/components/checkout"], ["<Field", "dans src/pages"]], "cas 1c: the text searched in mono, « dans » its folder in grey (no result count: not in the protocol)", r1c)
+    turn_shot("1c-recherches", "1c-recherches.png")
+    # cas 2 · the bubble: 600 ms of hover, none on « modifiés » nor on an open chip, Échap hides it
+    load("cb-cas-2", h=700)
+    hover(".cb-chip[data-cb=read]", .3); early = tipNow(); time.sleep(.55); late = tipNow()
+    bg = cdp.js("getComputedStyle(document.querySelector('.cb-chip[data-cb=read]')).backgroundColor")
+    turn_shot("2-bulle", "2-bulle.png")
+    cdp.call("Input.dispatchKeyEvent", type="keyDown", key="Escape", code="Escape", windowsVirtualKeyCode=27); cdp.call("Input.dispatchKeyEvent", type="keyUp", key="Escape", code="Escape", windowsVirtualKeyCode=27); time.sleep(.2)
+    esc = tipNow()
+    hover(".cb-chip.cb-mod", .9); onMod = tipNow()
+    cdp.js("document.querySelector('.cb-chip[data-cb=find]').click()"); time.sleep(.3); hover(".cb-chip[data-cb=find]", .9); onOpen = tipNow(); unhover()
+    check(early is None and late == "6 fichiers lus" and bg == "rgb(41, 41, 41)" and esc is None and onMod is None and onOpen is None,
+          "cas 2: hover — nothing at 300 ms, « 6 fichiers lus » at 850 ms, chip #292929; Échap hides it; no bubble on « modifiés » nor on a chip whose list is open", [early, late, bg, esc, onMod, onOpen])
+    # cas 4 · hovers: open chip #3E3E3E, a list row's veil (radius 4, name white), « Voir les changements », « N étapes plus tôt »
+    load("cb-deplie", h=PANEL_H["deplie"])
+    hover(".cb-chip.cb-mod", .3); h4 = cdp.js("getComputedStyle(document.querySelector('.cb-chip.cb-mod')).backgroundColor")
+    hover(".cb-list .cb-file", .3)
+    h4r = cdp.js("(()=>{const r=document.querySelector('.cb-list .cb-file');const c=getComputedStyle(r);return [c.backgroundColor,c.borderTopLeftRadius,getComputedStyle(r.querySelector('.cb-fn')).color]})()")
+    turn_shot("4-survol-ligne", "4-survol-ligne.png")
+    hover(".cb-view", .3); h4v = cdp.js("(()=>{const v=document.querySelector('.cb-view');return [getComputedStyle(v).backgroundColor,getComputedStyle(v.querySelector('span')).color,getComputedStyle(v.querySelector('svg')).opacity]})()")
+    unhover()
+    load("cb-en-cours", h=PANEL_H["en-cours"]); hover(".cb-earlier", .3)
+    h4e = cdp.js("(()=>{const e=document.querySelector('.cb-earlier');return [getComputedStyle(e).color,getComputedStyle(e.querySelector('svg')).opacity,getComputedStyle(e).backgroundColor]})()"); unhover()
+    check(h4 == "rgb(62, 62, 62)" and h4r == ["rgba(255, 255, 255, 0.06)", "4px", "rgb(255, 255, 255)"] and h4v == ["rgba(255, 255, 255, 0.06)", "rgb(255, 255, 255)", "0.8"]
+          and h4e == ["rgba(255, 255, 255, 0.8)", "0.8", "rgba(0, 0, 0, 0)"],
+          "cas 4: open chip #3E3E3E; a row: veil #FFFFFF0F radius 4, its name white; « Voir les changements »: white, chevron 0.8; « N étapes plus tôt »: #FFFFFFCC, chevron 0.8, no background", [h4, h4r, h4v, h4e])
+    # cas 3 · unfolding: the older rows fade in (no slide) and the line clicked stays where it was
+    load("cb-en-cours", h=PANEL_H["en-cours"])
+    y0 = cdp.js("document.querySelector('.cb-earlier').getBoundingClientRect().top")
+    cdp.js("document.querySelector('.cb-earlier').click()"); time.sleep(.02)
+    u3 = cdp.js("(()=>{const an=document.getAnimations();const fading=new Set(an.filter(a=>a.animationName==='fade').map(a=>a.effect.target));return [document.querySelector('.cb-earlier').getBoundingClientRect().top, fading.size, an.filter(a=>!a.animationName&&!a.transitionProperty&&fading.has(a.effect&&a.effect.target)).length]})()")
+    check(abs(u3[0] - y0) <= 1 and u3[1] >= 8 and u3[2] == 0, "cas 3: unfolding — the older rows only fade in (150 ms, no slide; what they push slides) and « 8 étapes plus tôt » stays under the pointer", [y0, u3])
+    load("cb-plus-tot-ouvert", h=455); turn_shot("3-deplie", "3-deplie.png")
+    # cas 5 · step states: refused, failed, waiting; a command run again with success is no longer a failure
+    load("cb-cas-5-refus", h=500)
+    r5 = rows()
+    check(r5 == ["A modifié Form.module.css  +14 −11", "Le bouton a encore une largeur fixe. Je le passe en pleine largeur.", "Modification refusée · Checkout.tsx",
+                 "D'accord, je garde sa largeur. Je règle seulement l'espace autour.", "Modifie Address.module.css…"], "cas 5 · 4: the refused change stays as a grey row « Modification refusée · Checkout.tsx »", r5)
+    turn_shot("5-refus", "5-refus.png")
+    load("cb-cas-5-echec", h=500)
+    r5e = cdp.js("(()=>{const n=document.querySelector('.cb-row.cb-fail');return [n.querySelector('.cb-tx').textContent,getComputedStyle(n).color,getComputedStyle(n.querySelector('.fail-tag')).color,getComputedStyle(n.querySelector('.cb-mk')).color]})()")
+    check(r5e == ["A lancé npm run build (échec)", "rgba(255, 255, 255, 0.5)", "rgb(255, 123, 110)", "rgb(255, 123, 110)"], "cas 5 · 3: a failed step — red cross #FF7B6E, words #FFFFFF80, « (échec) » red", r5e)
+    turn_shot("5-echec", "5-echec.png")
+    load("cb-cas-5-attente", h=698)
+    r5w = cdp.js("(()=>{const n=document.querySelector('.cb-row.cb-want'),w=document.querySelector('.cb-wait');return [n.querySelector('.cb-tx').textContent,getComputedStyle(n).color,w?w.textContent:null,w?[getComputedStyle(w).color,getComputedStyle(w).fontSize,getComputedStyle(w).fontWeight,getComputedStyle(w).lineHeight,getComputedStyle(w).animationName]:null,document.querySelector('.turn .working').hidden]})()")
+    check(r5w == ["Veut modifier Checkout.tsx  +2 −2", "rgb(166, 166, 166)", "Attend votre accord…", ["rgb(166, 166, 166)", "14px", "500", "16px", "none"], True],
+          "cas 5 · 2: the waiting row « Veut modifier Checkout.tsx +2 −2 » #A6A6A6; « Attend votre accord… » (14/16 500, still) in the place of « Travaille… »", r5w)
+    load("cb-cas-5-relance", h=700)
+    r5r = cdp.js("[document.querySelector('.cb-chip[data-cb=cmd]').innerText, document.querySelector('.cb-chip[data-cb=cmd]').getAttribute('aria-label'), Array.from(document.querySelectorAll('.cb-list .cb-item')).map(r=>r.querySelector('.cb-code').textContent+'|'+r.querySelector('.cb-state').innerText)]")
+    check(r5r[0] == "3 · 1 échec" and r5r[1] == "3 commandes · 1 échec" and r5r[2] == ["npm run build|échec", "npm run build|", "npm test|échec"],
+          "cas 5 · 5 (Designer's check): « npm run build » failed then passed — it no longer counts; « npm test » still red → « 3 · 1 échec »", r5r)
+    # cas 6 · stopped by Val: the thread goes, the chips stay, « Arrêté. Checkout.tsx n'a pas été modifié. » last; the error card last, files kept
+    load("cb-cas-6-arrete", h=423)
+    r6 = cdp.js("(()=>{const t=document.querySelector('.turn');return Array.from(t.children).filter(n=>!n.hidden&&!n.classList.contains('actions')).map(n=>n.className.split(' ')[0]+':'+(n.classList.contains('note')||n.classList.contains('text')?n.textContent:''))})()")
+    check(r6[-2:] == ["cb-acts:", "note:Arrêté. Checkout.tsx n'a pas été modifié."] and "text:Les espacements sont écrits en dur. Je les remplace par les variables du thème." in r6
+          and cdp.js("document.querySelector('.cb-chip.cb-mod').getAttribute('aria-label')").startswith("3 fichiers modifiés") and not vis(".cb-thread"),
+          "cas 6: stopped — the last words, the chips of what really changed (3 files), then « Arrêté. Checkout.tsx n'a pas été modifié. » last", r6)
+    turn_shot("6-arrete", "6-arrete.png", full=True)
+    load("cb-cas-6-erreur", h=700)
+    r6e = cdp.js("(()=>{const t=document.querySelector('.turn');const k=Array.from(t.children).filter(n=>!n.hidden&&!n.classList.contains('actions')).map(n=>n.className.split(' ')[0]);return [k.slice(-2),(t.querySelector('.err .err-m')||{}).textContent]})()")
+    check(r6e[0] == ["cb-acts", "err"] and r6e[1] == "La connexion avec Claude Code sur cet ordinateur a été perdue. Les 3 fichiers déjà modifiés sont gardés.",
+          "cas 6: in error — the error card comes last, under the chips, and says « Les 3 fichiers déjà modifiés sont gardés. »", r6e)
+    # cas 7 · long names cut in the middle, long steps cut at the end, an announcement at 3 lines; the whole text in the bubble
+    load("cb-cas-7-fil", h=500)
+    r7 = cdp.js("""(()=>{const rs=Array.from(document.querySelectorAll('.cb-thread > .cb-row:not(.cb-ghost)'));      const done=rs.find(r=>r.classList.contains('cb-done')&&r.querySelector('.cb-p')),say=rs.find(r=>r.classList.contains('cb-say')),find=rs.find(r=>r.textContent.startsWith('A cherché')),run=rs.find(r=>r.classList.contains('cb-run'));
+      const cut=(r)=>r.querySelector('.cb-tx').scrollWidth-r.querySelector('.cb-tx').clientWidth;
+      return {done:done.querySelector('.cb-tx').textContent,doneOver:cut(done),run:run.querySelector('.cb-tx').textContent,findOver:cut(find),sayH:say.getBoundingClientRect().height}})()""")
+    check(r7["done"].startswith("A modifié Checkout") and "…" in r7["done"] and r7["done"].endswith(".module.css  +14 −11") and r7["doneOver"] <= 1
+          and "…" in r7["run"] and r7["run"].endswith("Suggestions.tsx…") and r7["findOver"] > 0 and r7["sayH"] == 54,
+          "cas 7: a long file name is cut in the middle (start, extension and +/− stay), a long search at the end, an announcement at 3 lines (54 px)", r7)
+    hover(".cb-thread .cb-row.cb-done .cb-p", .9)
+    t7 = tipNow(); unhover()
+    check(t7 == "A modifié CheckoutShippingAddressFormValidation.module.css", "Designer's check · the bubble on a truncated row of the thread: its whole words", t7)
+    turn_shot("7-fil-long", "7-fil-long.png")
+    load("cb-cas-7-liste", h=700)
+    r7l = cdp.js("Array.from(document.querySelectorAll('.cb-list .cb-file .cb-fn')).map(n=>n.textContent)")
+    check(r7l[0].startswith("CheckoutShipping") and "…" in r7l[0] and r7l[0].endswith("Validation.module.css") and r7l[3] == "index.tsx  forms/" and r7l[4] == "index.tsx  address/" and r7l[2] == "tokens.css",
+          "cas 7: in the list, the same cut in the middle; two « index.tsx » keep their folder in grey", r7l)
+    hover(".cb-list .cb-file", .9); t7l = tipNow()
+    t7b = cdp.js("(()=>{const t=document.getElementById('cb-tip').getBoundingClientRect();return t.left>=8&&t.right<=document.getElementById('app').getBoundingClientRect().right-8})()")
+    turn_shot("7-liste-longue", "7-liste-longue.png"); unhover()
+    check(t7l == "src/checkout/\nCheckoutShippingAddressFormValidation.module.css" and t7b, "Designer's check · the bubble on a truncated line: the whole path of the cut name", t7l)
+    load("cb-cas-7-pastilles", h=700)
+    r7p = cdp.js("[document.querySelector('.cb-chips').getBoundingClientRect().height, document.querySelector('.cb-chip.cb-mod').textContent, Array.from(document.querySelectorAll('.cb-chip')).map(b=>b.getBoundingClientRect().width>0)]")
+    check(r7p[0] == 60 and r7p[1] == "12 fichiers modifiés+1 248−796", "cas 7: too many chips wrap to a second row (4 px between rows), none shrinks; « +1 248 » keeps a non-breaking space", r7p)
+    turn_shot("7-pastilles", "7-pastilles.png")
+    # cas 8 · one file: its preview under the row; no file: the chips say their name
+    load("cb-cas-8-un", h=700)
+    r8 = cdp.js("""(()=>{const p=document.querySelector('.cb-prev');if(!p)return null;const c=getComputedStyle(p),ls=Array.from(p.children);const k=(n)=>{const s=getComputedStyle(n);return [n.textContent,s.color,s.backgroundColor]};
+      return {bg:c.backgroundColor,radius:c.borderTopLeftRadius,max:c.maxHeight,font:getComputedStyle(ls[0]).fontFamily.split(',')[0]+' '+getComputedStyle(ls[0]).fontSize+'/'+getComputedStyle(ls[0]).lineHeight,rows:ls.map(k),wrap:getComputedStyle(p.parentNode).paddingTop+' '+getComputedStyle(p.parentNode).paddingBottom}})()""")
+    check(r8 and r8["bg"] == "rgb(14, 14, 14)" and r8["radius"] == "4px" and r8["max"] == "186px" and r8["font"] == '"JetBrains Mono" 12px/18px' and r8["wrap"] == "2px 4px"
+          and r8["rows"][0] == ["ligne 42 · .pay {", "rgba(255, 255, 255, 0.4)", "rgba(0, 0, 0, 0)"] and r8["rows"][1] == ["−  margin-top: 12px;", "rgb(255, 179, 171)", "rgba(255, 123, 110, 0.1)"]
+          and r8["rows"][2] == ["+  margin-top: var(--space-4);", "rgb(166, 227, 184)", "rgba(111, 208, 135, 0.1)"],
+          "cas 8: one file — its preview under the row (#0E0E0E, radius 4, JetBrains Mono 12/18, « ligne 42 · .pay { », − #FFB3AB on red 10 %, + #A6E3B8 on green 10 %, 186 px at most)", r8)
+    turn_shot("8-un-fichier", "8-un-fichier.png")
+    load("cb-cas-8-aucun", h=700)
+    r8a = cdp.js("[Array.from(document.querySelectorAll('.cb-chip')).map(b=>b.innerText), document.querySelector('.cb-chips').getBoundingClientRect().height, !!document.querySelector('.cb-chip.cb-mod')]")
+    check(r8a == [["4 fichiers lus", "1 commande", "2 recherches"], 28, False], "cas 8: no file changed — no « modifiés » chip, the others write their name in full on one row", r8a)
+    turn_shot("8-aucun-fichier", "8-aucun-fichier.png")
+    # cas 9 · « Modifications annulées » and the conflict line
+    load("cb-cas-9-annule", h=700)
+    r9 = cdp.js("(()=>{const b=document.querySelector('.cb-chip.cb-mod');return [b.innerText,getComputedStyle(b.querySelector('.cb-lb')).color,b.getAttribute('aria-disabled'),document.querySelectorAll('.cb-chip').length]})()")
+    check(r9 == ["Modifications annulées", "rgba(255, 255, 255, 0.5)", "true", 4], "cas 9: after « Tout annuler » — « Modifications annulées » at 50 %, the other chips stay", r9)
+    turn_shot("9-annule", "9-annule.png")
+    load("cb-cas-9-conflit", h=700)
+    r9c = cdp.js("(()=>{const n=document.querySelector('.cb-conflict');const c=getComputedStyle(n);return [n.textContent,c.color,c.fontSize+'/'+c.lineHeight,Math.round(n.getBoundingClientRect().top-document.querySelector('.cb-chips').getBoundingClientRect().bottom),n.getAttribute('role')]})()")
+    check(r9c == ["Rien n'a été annulé : Form.module.css, Field.tsx ont changé depuis. Aucun fichier n'a été écrasé.", "rgb(255, 123, 110)", "12px/16px", 4, "alert"],
+          "cas 9: a conflict — the app's red line (12/16 #FF7B6E) 4 px under the chips, file names only, read at once", r9c)
+    turn_shot("9-conflit", "9-conflit.png")
+    # cas 10 · web pages (a tab each), an external tool, a move with the modified files
+    load("cb-cas-10-pages", h=700)
+    r10 = cdp.js("[Array.from(document.querySelectorAll('.cb-chip')).map(b=>b.dataset.cb+':'+b.getAttribute('aria-label')), Array.from(document.querySelectorAll('.cb-list .cb-page .cb-fn')).map(n=>n.textContent)]")
+    check(r10[0] == ["mod:3 fichiers modifiés, 18 lignes ajoutées, 9 retirées", "read:4 fichiers lus", "find:1 recherche", "web:2 pages web consultées", "mcp:1 outil externe"]
+          and r10[1] == ["developer.mozilla.org/fr/docs/Web/CSS/Media_queries", "web.dev/articles/responsive-web-design-basics"],
+          "cas 10: one chip per type, only when there are some (pages web, outils); each page in the list", r10)
+    turn_shot("10-pages", "10-pages.png")
+    cdp.js("window.__posted.length=0; document.querySelector('.cb-list .cb-page').click()"); time.sleep(.2)
+    check(posted("link.open") == [{"type": "link.open", "url": "https://developer.mozilla.org/fr/docs/Web/CSS/Media_queries"}], "cas 10: a page opens in a new tab (link.open)", posted("link.open"))
+    cdp.js("document.querySelector('.cb-chip[data-cb=mcp]').click()"); time.sleep(.3)
+    r10t = cdp.js("Array.from(document.querySelectorAll('.cb-list .cb-item')).map(r=>r.innerText.replace(/\\n/g,' | '))")
+    check(len(r10t) == 1 and "Annotations du navigateur" in r10t[0], "cas 10: the tools' list — the tool's name and its server", r10t)
+    load("cb-cas-10-deplacement", h=700)
+    r10m = cdp.js("Array.from(document.querySelectorAll('.cb-list button.cb-file')).map(r=>[r.querySelector('.cb-fn').textContent,(r.querySelector('.tag')||{}).textContent||'',r.querySelectorAll('.cb-num')[0].textContent,r.querySelectorAll('.cb-num')[1].textContent])")
+    check(r10m == [["Field.tsx", "", "+13", "−5"], ["Address.tsx  address/ → forms/", "déplacé", "", ""], ["index.tsx", "", "+5", "−4"]],
+          "cas 10: a move is one of the modified files — « déplacé », old → new folder in grey, +/− empty", r10m)
+    turn_shot("10-deplacement", "10-deplacement.png")
+    cdp.js("window.__posted.length=0; document.querySelector('.cb-view').click()"); time.sleep(.3)
+    cdp.js("Array.from(document.querySelectorAll('#changes .btn-s')).find(b=>/Tout annuler/.test(b.textContent)).click()"); time.sleep(.2)
+    check(posted("undo.turn") == [{"type": "undo.turn", "turnId": "t1"}], "Designer's check · a move is undone with « Tout annuler » (the turn's undo; the snapshots' own test restores the moved file: tests/snapshots)", posted("undo.turn"))
+    # cas 11 · the words become an announcement when an action follows
+    load("cb-cas-11", h=500)
+    r11 = rows()
+    check(r11 == ["A lu Checkout.tsx", "A lu Form.module.css", "Les marges du formulaire sont écrites en dur, et la grille garde deux colonnes partout. Je commence par les variables du thème.", "Modifie tokens.css…"]
+          and cdp.js("!document.querySelector('.turn > .text')"), "cas 11: once an action follows, the words are a row of the thread (a dot), nothing under it", r11)
+    turn_shot("11-texte-rejoint", "11-texte-rejoint.png")
+    if COMPARE:
+        try:
+            from PIL import Image, ImageCms
+            import io as _io
+            dst = os.path.join(COMPARE, "cas"); os.makedirs(dst, exist_ok=True)
+            for name, (mine, paper_png) in cas_shots.items():
+                p = Image.open(os.path.join(CAS, paper_png)); icc = p.info.get("icc_profile"); p = p.convert("RGB")
+                if icc: p = ImageCms.profileToProfile(p, ImageCms.ImageCmsProfile(_io.BytesIO(icc)), ImageCms.createProfile("sRGB"), outputMode="RGB")
+                m = Image.open(mine).convert("RGB")
+                s2 = Image.new("RGB", (p.width + m.width + 24, max(p.height, m.height)), (14, 14, 14)); s2.paste(p, (0, 0)); s2.paste(m, (p.width + 24, 0))
+                s2.save(os.path.join(dst, "comparaison-" + name + ".png"))
+        except ImportError:
+            print("     (PIL missing: no side-by-side)")
+
+    # ================================================================== frame by frame (coordinator, after Val's trial: « no animation
+    # may jump »). Every element of the turn and the thread is followed on every frame (real time, headless): its place must
+    # go one way only, no single frame may carry more than half of its whole way (no teleport), its opacity one way only, and
+    # nothing may live for a single frame (no flash of another state). Both scroll situations (glued to the end, scrolled up),
+    # at 100 % and 150 %, and interrupted halfway.
+    cdp.call("Page.addScriptToEvaluateOnNewDocument", source="""
+      window.__frames = (act, ms) => new Promise((res) => {
+        const ids = new WeakMap(); let next = 1; const seen = new Map(); let frame = 0; const t0 = performance.now();
+        const sel = '.cb-ghosts > *, .cb-list, .cb-chips, .cb-acts, .turn > *:not(.actions):not(.cb-thread), .log > :not(.turn), .cb-thread > .cb-row, .cb-rail, .cb-prev';
+        const look = () => { frame++; for (const n of document.querySelectorAll(sel)) { if (!n.isConnected || n.hidden) continue;
+            let id = ids.get(n); if (!id) { id = next++; ids.set(n, id); }
+            const r = n.getBoundingClientRect(); if (!r.height) continue;
+            const v = document.querySelector('.scroller').getBoundingClientRect(), on = r.bottom > v.top + 0.5 && r.top < v.bottom - 0.5;
+            const s = seen.get(id) || { cls: n.className, f: [] }; s.f.push([frame, r.top, +getComputedStyle(n).opacity, on, n.className.replace('cb-row ', '') + '/' + n.getAnimations().map((x) => (x.animationName || (x.effect && x.effect.getKeyframes().some((k) => 'transform' in k) ? 'T' : 'O')) + x.playState[0]).join(',') + '/' + (n.querySelector('.cb-tx') || n).textContent.slice(0, 12)]); seen.set(id, s); } };
+        look(); act(); const f = () => { look(); if (performance.now() - t0 < ms) requestAnimationFrame(f); else done(); }; requestAnimationFrame(f);
+        const done = () => { const bad = [];
+          for (const [id, s] of seen) {
+            const f = s.f; if (f.length < 2) { if (f[0][0] !== 1 && f[0][0] !== frame) bad.push([s.cls, 'one frame only', f[0]]); continue; }
+            for (let i = 1; i < f.length; i++) if (f[i][0] !== f[i - 1][0] + 1) { bad.push([s.cls, 'vanished and came back', f[i - 1][0], f[i][0]]); break; }
+            // motion segments: runs of frames that move, split by a still frame or a change of direction (a list opened then
+            // closed goes one way, then the other). In a segment no single frame carries more than 3/4 of the way: a teleport
+            // carries all of it in one frame, an ease-out at 60 fps about a third. Only steps where it is on screen count.
+            const segs = []; let cur = null;
+            for (let i = 1; i < f.length; i++) {
+              const d = f[i][1] - f[i - 1][1], vis = f[i][3] || f[i - 1][3];
+              if (Math.abs(d) <= 0.75) { cur = null; continue; }
+              if (!cur || Math.sign(d) !== cur.dir) { cur = { dir: Math.sign(d), steps: [], seen: [] }; segs.push(cur); }
+              cur.steps.push(Math.abs(d));
+              // a step made while a movement animation runs on it is its animated path (a slide cut short stops there); a jump
+              // is a move with no animation (Val's bug: the whole thread shifted by the list's height when its ghost went)
+              const moving = (x) => /(^|[/,])(Tr|riser|dropr)/.test(x[4] || '');
+              if (vis && !moving(f[i]) && !moving(f[i - 1])) cur.seen.push(Math.abs(d));
+            }
+            for (const g of segs) { const D = g.steps.reduce((a, b) => a + b, 0), big = g.seen.length ? Math.max(...g.seen) : 0;
+              if (big > 1.5 && big > D * 0.75) { bad.push([s.cls, 'jump in one frame', Math.round(big), 'of', Math.round(D), f.map((x) => Math.round(x[1])).slice(0, 16), f.slice(0, 4).map((x) => x[4])]); break; } }
+            // opacity: no flash (more than 0.6 in one frame) and no going back within a fade
+            for (let i = 1; i < f.length; i++) if (Math.abs(f[i][2] - f[i - 1][2]) > 0.6) { bad.push([s.cls, 'opacity flash', f.map((x) => Math.round(x[2] * 100) / 100).slice(0, 16)]); break; }
+            if (s.cls.includes('cb-ghost')) { for (let i = 1; i < f.length; i++) if (f[i][2] - f[i - 1][2] > 0.02) { bad.push([s.cls, 'a leaving ghost brightens', f.map((x) => Math.round(x[2] * 100) / 100).slice(0, 16)]); break; } }
+          }
+          res({ frames: frame, bad }); };
+      });""")
+    def place(where):
+        if where == "end": cdp.js("(()=>{const s=document.querySelector('.scroller');s.scrollTop=s.scrollHeight;s.dispatchEvent(new Event('scroll'))})()")
+        else: cdp.js("(()=>{const s=document.querySelector('.scroller');s.scrollTop=Math.max(0,(s.scrollHeight-s.clientHeight)/2-40);s.dispatchEvent(new Event('scroll'))})()")
+        time.sleep(.15)
+        return cdp.js("(()=>{const s=document.querySelector('.scroller');return [Math.round(s.scrollTop),s.scrollHeight-s.clientHeight]})()")
+    def run_frames(label, scen, prep, act, h=300, ms=700):
+        results = []
+        for scale in (1, 1.5):
+            for where in ("end", "up"):
+                cdp.call("Emulation.setDeviceMetricsOverride", width=380, height=h, deviceScaleFactor=scale, mobile=False)
+                cdp.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "no-preference"}])
+                cdp.call("Page.navigate", url=f"{BASE}/chat-panel/dev.html?scenario={scen}")
+                cdp.js("new Promise(r=>{const f=()=>{if(window.__scenarioDone)r(true);else setTimeout(f,20)};f()})"); cdp.js("document.fonts.ready.then(()=>new Promise(r=>setTimeout(r,450)))")
+                if prep: cdp.js(prep); time.sleep(.5)
+                pos = place(where)
+                r = cdp.js(f"window.__frames(()=>{{(async()=>{{{act}}})()}}, {ms})")
+                results.append([scale, where, pos, r["frames"], r["bad"][:3]])
+        bad = [x for x in results if x[4]]
+        check(not bad and all(x[3] >= 15 for x in results), f"frames · {label} — 100 % / 150 %, glued to the end / scrolled up: no jump, no flash, one way only", bad or results)
+    W = "await new Promise(r=>setTimeout(r,{}))"
+    chip = lambda k: f"document.querySelector('.cb-chip[data-cb={k}]').click()"
+    run_frames("a chip's list opens", "cb-replie", None, chip("mod"), h=380)
+    run_frames("a chip's list closes (Val's jump)", "cb-replie", chip("mod"), chip("mod"), h=380)
+    run_frames("one list to another", "cb-replie", chip("mod"), chip("read"), h=380)
+    run_frames("a list closed halfway through its opening", "cb-replie", None, chip("mod") + ";" + W.format(70) + ";" + chip("mod"), h=380)
+    run_frames("a list opened halfway through its closing", "cb-replie", chip("mod"), chip("mod") + ";" + W.format(60) + ";" + chip("mod"), h=380)
+    for k in ("read", "find", "web", "mcp"):
+        run_frames(f"the « {k} » list opens and closes", "cb-cas-10-pages", None, chip(k) + ";" + W.format(300) + ";" + chip(k), h=360, ms=800)
+    run_frames("the commands' list opens and closes", "cb-cas-1b", None, chip("cmd") + ";" + W.format(300) + ";" + chip("cmd"), h=360, ms=800)
+    run_frames("one file's list with its preview opens and closes", "cb-cas-8-un", None, chip("mod") + ";" + W.format(300) + ";" + chip("mod"), h=360, ms=800)
+    run_frames("« N étapes plus tôt » unfolds", "cb-en-cours", None, "document.querySelector('.cb-earlier').click()", h=330)
+    run_frames("« N étapes plus tôt » folds", "cb-en-cours", "document.querySelector('.cb-earlier').click()", "document.querySelector('.cb-earlier').click()", h=330)
+    run_frames("« N étapes plus tôt » unfolded and folded halfway", "cb-en-cours", None, "document.querySelector('.cb-earlier').click();" + W.format(60) + ";document.querySelector('.cb-earlier').click()", h=330)
+    STEP = "devHost.send({type:'toolCallUpdate',id:'e3',status:'completed',diff:{path:'src/pages/Checkout.tsx',added:3,removed:3,lines:[]}});devHost.send({type:'toolCall',turnId:'t1',id:'z1',title:'Edit a.css',kind:'edit',status:'in_progress',locations:[{path:'src/a.css'}]})"
+    run_frames("a step arrives, the oldest row leaves the live window", "cb-en-cours", None, STEP, h=330)
+    run_frames("two steps a frame apart (interrupted)", "cb-en-cours", None, STEP + ";await new Promise(r=>requestAnimationFrame(r));devHost.send({type:'toolCall',turnId:'t1',id:'z2',title:'Read b.css',kind:'read',status:'completed',locations:[{path:'src/b.css'}]})", h=330)
+    END = ("devHost.send({type:'toolCallUpdate',id:'e3',status:'completed'});devHost.send({type:'message.agentChunk',turnId:'t1',messageId:'mz',text:'C\\'est fait.'});"
+           "devHost.send({type:'turn.end',turnId:'t1',stopReason:'end_turn',durationMs:72000,changes:[{path:'src/styles/tokens.css',status:'modified',added:6,removed:0},{path:'src/styles/Form.module.css',status:'modified',added:14,removed:11}]})")
+    run_frames("the thread goes, the chips rise in (end of the turn)", "cb-en-cours", None, END, h=330)
+    run_frames("a stopped turn", "cb-en-cours", None, "devHost.send({type:'turn.end',turnId:'t1',stopReason:'cancelled',durationMs:41000,changes:[{path:'src/styles/tokens.css',status:'modified',added:6,removed:0}]})", h=330)
+    run_frames("« Modifications annulées » (its list open)", "cb-replie", chip("mod"), "devHost.send({type:'turn.undone',turnId:'t1',ok:true})", h=380)
+    run_frames("a chip clicked during the end of the turn (interrupted)", "cb-en-cours", None, END + ";" + W.format(90) + ";document.querySelector('.cb-chip.cb-mod').click()", h=330)
+    cdp.call("Emulation.setDeviceMetricsOverride", width=380, height=698, deviceScaleFactor=1, mobile=False)
 
     # ------------------------------------------------------------------ side by side with the Paper export
     try:

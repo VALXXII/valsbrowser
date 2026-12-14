@@ -48,7 +48,8 @@
 //   error-rate / error-auth   JSON-RPC error                            big          "received <n> image bytes"
 //   echo                the text back                                   garbage      invalid lines inside the turn
 //   annonce             (R43) a sentence, a tool call, a sentence, a tool call, then the answer
-//   compact             (chat compact B) a long realistic turn: 6 files read, 2 searches, 4 real edits, 2 commands, the answer
+//   compact             (chat compact B) a long realistic turn: reads, searches, a page, real edits, one asked (refuse it), a long-named
+//                       new file, a real move, a tool, a build that fails then passes, a test that fails, the answer
 //   vrai-*              realistic turns of a real agent, in French, streamed in small uneven chunks (a chunk may cut a word,
 //                       an address or a code fence in two), see Realistic() below:
 //     vrai-tour         announcements + read / edit tool calls, then a long Markdown answer (bare addresses, code blocks)
@@ -502,37 +503,33 @@ const char* const kLongAnswer =
     "```js\nconst actions = document.querySelector('.hero-actions');\nconsole.log(getComputedStyle(actions).gap); // « 8px »\n```\n\n"
     "Dites-moi si vous voulez le même espacement ailleurs (par exemple dans `div.plans`).";
 
-// « compact » (chat compact B): a long, realistic turn to watch the live thread advance and fold, then the chips — an
-// announcement, 6 files read, 2 searches, a second announcement, 4 real edits of the site copy (each file gains a
-// comment line and has one line changed: real per-file +/− in the host's changes), 2 commands, then the answer. No
-// permission is asked (a demonstration); only files inside the project folder are touched.
+// « compact » (chat compact B and its 11 cases): a long, realistic turn to watch the live thread advance and fold, then the
+// chips — an announcement, 6 files read, 2 searches, a web page, a second announcement, 2 real edits of the site copy, an
+// edit that ASKS for the user's agreement (refuse it to see « Modification refusée »), a new file with a long name, a real
+// move (src/CartSummary.jsx ↔ src/cart/CartSummary.jsx, so a second run moves it back), an external tool, a build that
+// fails then passes, a test that fails, then the answer. Each step takes a little time: « Arrêter » during an edit shows the
+// stopped turn. Only files inside the project folder are touched.
 void Compact(const std::function<void(const char*)>& end) {
-    const auto inside = [](const char* rel) { const std::wstring p = InsideProject(rel); return p.empty() ? std::string(rel) : Narrow(p); };
+    const auto inside = [](const std::string& rel) { const std::wstring p = InsideProject(rel); return p.empty() ? rel : Narrow(p); };
     int n = 0;
-    const auto step = [&](const char* title, const char* kind, const char* rel, unsigned ms) {
+    const auto wait = [&](unsigned ms) { for (unsigned waited = 0; waited < ms && !cancelled; waited += 50) Pump(50); };
+    const auto step = [&](const std::string& title, const char* kind, std::vector<std::string> rels, SJ::Value raw, unsigned ms, const char* status = "in_progress") {
         const std::string call = "compact-" + std::to_string(++n);
-        SJ::Value t = Obj({{"sessionUpdate", S("tool_call")}, {"toolCallId", S(call)}, {"title", S(title)}, {"kind", S(kind)}, {"status", S("in_progress")}});
-        if (rel) t.Set("locations", Arr({Obj({{"path", S(inside(rel))}})}));
+        SJ::Value t = Obj({{"sessionUpdate", S("tool_call")}, {"toolCallId", S(call)}, {"title", S(title)}, {"kind", S(kind)}, {"status", S(status)}});
+        if (!rels.empty()) { SJ::Value ls = SJ::Value::Arr(); for (const auto& r : rels) ls.Push(Obj({{"path", S(inside(r))}})); t.Set("locations", std::move(ls)); }
+        if (raw.IsObject()) t.Set("rawInput", std::move(raw));
         Update(std::move(t));
-        for (unsigned waited = 0; waited < ms && !cancelled; waited += 50) Pump(50);
+        wait(ms);
         return call;
     };
-    const auto done = [&](const std::string& call) { Update(Obj({{"sessionUpdate", S("tool_call_update")}, {"toolCallId", S(call)}, {"status", S(cancelled ? "failed" : "completed")}})); };
-    Stream("Je regarde d'abord comment la page est construite. ");
-    for (const char* rel : {"index.html", "landing.html", "app.js", "styles/checkout.css", "styles/landing.css", "src/CartButton.jsx"}) {
-        const std::string title = std::string("Read ") + rel;
-        done(step(title.c_str(), "read", rel, 450));
-        if (cancelled) return end("cancelled");
-    }
-    done(step("Search « margin » in styles", "search", nullptr, 500));
-    done(step("Search « padding » in src", "search", nullptr, 500));
-    if (cancelled) return end("cancelled");
-    Stream("Les espacements sont écrits en dur. Je les remplace par des variables. ");
-    for (const char* rel : {"styles/checkout.css", "styles/landing.css", "src/CartButton.jsx", "src/CartSummary.jsx"}) {
+    const auto set = [&](const std::string& call, const char* to) { Update(Obj({{"sessionUpdate", S("tool_call_update")}, {"toolCallId", S(call)}, {"status", S(cancelled ? "failed" : to)}})); };
+    const auto done = [&](const std::string& call) { set(call, "completed"); };
+    // a real edit: one line changed, one comment line added (real per-file +/− in the host's changes)
+    const auto edit = [&](const std::string& rel, unsigned ms) {
         const std::wstring path = InsideProject(rel);
         std::string before;
-        if (path.empty() || !ReadWhole(path, before)) continue;
-        const bool css = std::string(rel).find(".css") != std::string::npos;
+        if (path.empty() || !ReadWhole(path, before)) return;
+        const bool css = rel.find(".css") != std::string::npos;
         const std::string note = css ? "/* espacement du thème */" : "// espacement du thème";
         std::size_t at = before.find(css ? "px" : "className");
         if (at == std::string::npos) at = 0;
@@ -540,17 +537,83 @@ void Compact(const std::function<void(const char*)>& end) {
         const std::size_t cut = lineEnd == std::string::npos ? before.size() : lineEnd;
         const std::size_t cr = cut > 0 && before[cut - 1] == '\r' ? cut - 1 : cut;
         const std::string after = before.substr(0, cr) + " " + note + before.substr(cr) + (before.size() && before.back() != '\n' ? "\n" : "") + note + "\n";
-        const std::string title = std::string("Edit ") + rel;
-        const std::string call = step(title.c_str(), "edit", rel, 650);
-        if (cancelled) { done(call); return end("cancelled"); }
+        const std::string call = step("Edit " + rel, "edit", {rel}, Obj({{"file_path", S(Narrow(path))}}), ms);
+        if (cancelled) { set(call, "failed"); return; }
         WriteWhole(path, after);
         Update(Obj({{"sessionUpdate", S("tool_call_update")}, {"toolCallId", S(call)}, {"status", S("completed")},
                     {"content", Arr({Obj({{"type", S("diff")}, {"path", S(Narrow(path))}, {"oldText", S(before)}, {"newText", S(after)}})})}}));
+    };
+    Stream("Je regarde d'abord comment la page est construite. ");
+    for (const char* rel : {"index.html", "landing.html", "app.js", "styles/checkout.css", "styles/landing.css", "src/CartButton.jsx"}) {
+        done(step(std::string("Read ") + rel, "read", {rel}, Obj({{"file_path", S(inside(rel))}}), 400));
+        if (cancelled) return end("cancelled");
     }
-    done(step("npm run lint", "execute", nullptr, 700));
-    done(step("npm test", "execute", nullptr, 900));
+    done(step("Grep margin", "search", {}, Obj({{"pattern", S("margin")}, {"path", S(inside("styles"))}}), 450));
+    done(step("Glob *.jsx", "search", {}, Obj({{"pattern", S("*.jsx")}, {"path", S(inside("src"))}}), 450));
+    done(step("Fetch https://developer.mozilla.org/fr/docs/Web/CSS/margin", "fetch", {}, Obj({{"url", S("https://developer.mozilla.org/fr/docs/Web/CSS/margin")}}), 500));
     if (cancelled) return end("cancelled");
-    Stream("C'est fait. Les espacements des styles et des deux composants suivent maintenant les variables du thème ; les tests passent.");
+    Stream("Les espacements sont écrits en dur. Je les remplace par des variables. ");
+    edit("styles/checkout.css", 1200);
+    edit("styles/landing.css", 1200);
+    if (cancelled) return end("cancelled");
+    // an edit that asks: « Refuser » shows the refused step (cas 5 · 4), « Autoriser » makes it
+    Stream("Le bouton du panier a encore une marge fixe. Je la remplace. ");
+    {
+        const std::string rel = "src/CartButton.jsx";
+        const std::wstring path = InsideProject(rel);
+        const std::string call = step("Edit " + rel, "edit", {rel}, Obj({{"file_path", S(inside(rel))}}), 50, "pending");
+        const std::int64_t request = nextRequest++;
+        Send(Obj({{"jsonrpc", S("2.0")}, {"id", I(request)}, {"method", S("session/request_permission")},
+                  {"params", Obj({{"sessionId", S(sessionId)},
+                                  {"toolCall", Obj({{"toolCallId", S(call)}, {"title", S("Edit " + rel)}, {"kind", S("edit")}, {"locations", Arr({Obj({{"path", S(inside(rel))}})})}})},
+                                  {"options", Arr({Obj({{"optionId", S("allow")}, {"name", S("Autoriser")}, {"kind", S("allow_once")}}),
+                                                   Obj({{"optionId", S("reject")}, {"name", S("Refuser")}, {"kind", S("reject_once")}})})}})}}));
+        SJ::Value response;
+        while (!Pump(1000, request, &response)) {}
+        const SJ::Value* outcome = response.Get("outcome");
+        if (Str(outcome, "outcome") != "selected") { set(call, "failed"); Pump(300); cancelled = true; return end("cancelled"); }
+        if (Str(outcome, "optionId") == "reject") { set(call, "failed"); Stream("D'accord, je garde sa marge. Je règle seulement le reste. "); }
+        else if (!path.empty()) {
+            std::string before; ReadWhole(path, before);
+            set(call, "in_progress"); wait(600);
+            const std::string after = before + "// espacement du thème\n";
+            WriteWhole(path, after);
+            Update(Obj({{"sessionUpdate", S("tool_call_update")}, {"toolCallId", S(call)}, {"status", S("completed")},
+                        {"content", Arr({Obj({{"type", S("diff")}, {"path", S(Narrow(path))}, {"oldText", S(before)}, {"newText", S(after)}})})}}));
+        }
+    }
+    if (cancelled) return end("cancelled");
+    // a new file with a long name (cas 7: cut in the middle)
+    {
+        const std::string rel = "styles/CheckoutShippingAddressFormValidation.module.css";
+        const std::wstring path = InsideProject(rel);
+        std::string before; const bool existed = !path.empty() && ReadWhole(path, before);
+        const std::string after = before + ".adresse { gap: var(--space-4); }\n";
+        const std::string call = step("Write " + rel, "edit", {rel}, Obj({{"file_path", S(inside(rel))}}), 900);
+        if (cancelled) { set(call, "failed"); return end("cancelled"); }
+        if (!path.empty()) WriteWhole(path, after);
+        Update(Obj({{"sessionUpdate", S("tool_call_update")}, {"toolCallId", S(call)}, {"status", S("completed")},
+                    {"content", Arr({Obj({{"type", S("diff")}, {"path", S(inside(rel))}, {"oldText", existed ? S(before) : SJ::Value()}, {"newText", S(after)}})})}}));
+    }
+    // a real move (cas 10: one of the modified files, « déplacé »), back and forth between two runs
+    {
+        std::string from = "src/CartSummary.jsx", to = "src/cart/CartSummary.jsx";
+        std::string probe;
+        if (!ReadWhole(InsideProject(from), probe)) std::swap(from, to);
+        const std::wstring a = InsideProject(from), b = InsideProject(to);
+        const std::string call = step("Move " + from, "move", {from, to}, Obj({{"source", S(inside(from))}, {"destination", S(inside(to))}}), 800);
+        if (cancelled) { set(call, "failed"); return end("cancelled"); }
+        if (!a.empty() && !b.empty()) { CreateDirectoryW(b.substr(0, b.find_last_of(L'\\')).c_str(), nullptr); MoveFileW(a.c_str(), b.c_str()); }
+        done(call);
+    }
+    // an external tool (cas 10), then the commands: a build that fails then passes, a test that fails (cas 5 · 5)
+    done(step("mcp__browser-annotations-preview__browser_page_capture", "other", {}, SJ::Value(), 600));
+    set(step("npm run build", "execute", {}, Obj({{"command", S("npm run build")}}), 700), "failed");
+    Stream("Le build bloque sur un import. Je le corrige et je relance. ");
+    done(step("npm run build", "execute", {}, Obj({{"command", S("npm run build")}}), 800));
+    set(step("npm test", "execute", {}, Obj({{"command", S("npm test")}}), 900), "failed");
+    if (cancelled) return end("cancelled");
+    Stream("C'est fait. Les espacements des styles et des composants suivent maintenant les variables du thème ; un test du panier échoue encore, il attend l'ancienne marge.");
     Update(Obj({{"sessionUpdate", S("usage_update")}, {"used", I(6543)}, {"size", I(200000)}}));
     end("end_turn");
 }

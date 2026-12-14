@@ -228,61 +228,97 @@ svg.i { display: block; flex-shrink: 0; }
 .undone { color: var(--w50); font-size: 13px; font-weight: 500; }
 .conflict { color: var(--danger); font-size: 12px; line-height: 16px; padding: 0 12px 10px; }
 
-/* ---------- compact turn B (Paper « 28 · Chat · actions regroupées », « Proposition — Chat compact · B »;
-   values: design/chat-compact-b-paper-values.md). Panel only. Every class starts with « cb- ». */
+/* ---------- compact turn B (Paper « 28 · Chat · actions regroupées », « Proposition — Chat compact · B » and its cas 1a to
+   11; values: design/chat-compact-b-paper-values.md). Panel only. Every class starts with « cb- ». */
+/* what leaves fades in this layer over the thread, out of the scrolled content (so the scroll never jumps); clipped to the thread */
+.cb-ghosts { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 2; }
 /* live thread « Fil des étapes — en direct »: rows 6 px apart, a 1 px rail #FFFFFF1F from the first marker's centre to the last's */
 .cb-thread { position: relative; display: flex; flex-direction: column; gap: 6px; }
 .cb-rail { position: absolute; left: 5px; top: 9px; bottom: 9px; width: 1px; background: #FFFFFF1F; }
 .cb-row { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; line-height: 18px; color: #FFFFFF80; text-align: left; }
 .cb-row.cb-say { align-items: start; color: #FFFFFFB3; }
 .cb-row.cb-run { color: #FFFFFFCC; }
-.cb-row.cb-want { color: #A6A6A6; }   /* not drawn: the waiting step of the panel (.step.want) */
+.cb-row.cb-want { color: #A6A6A6; }                 /* cas 5 · 2: a still clock and the words #A6A6A6 */
+.cb-row.cb-refused { color: #FFFFFF66; }            /* cas 5 · 4: « interdit » at 40 %, the words #FFFFFF66 */
 .cb-mk { display: flex; align-items: center; justify-content: center; width: 12px; height: 18px; flex-shrink: 0; background: var(--canvas); color: #FFFFFF; }
 .cb-mk svg { width: 12px; height: 12px; }
 .cb-done .cb-mk svg { opacity: .5; }
+.cb-refused .cb-mk svg { opacity: .4; }
 .cb-want .cb-mk { color: #A6A6A6; }
-.cb-fail .cb-mk { color: var(--danger); }   /* not drawn: the failed step of the panel (.step.fail) */
+.cb-fail .cb-mk { color: var(--danger); }           /* cas 5 · 3: the panel's red #FF7B6E, the words stay #FFFFFF80 */
 .cb-dot { display: block; width: 5px; height: 5px; border-radius: 3px; background: #FFFFFF4D; flex-shrink: 0; }
 .cb-tx { white-space: pre; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.cb-say .cb-tx { white-space: pre-wrap; flex: 1 1 0%; }
+/* cas 7: an announcement stops at 3 lines in the thread (the answer, after, is whole) */
+.cb-say .cb-tx { white-space: pre-wrap; flex: 1 1 0%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .cb-p { color: var(--plus); } .cb-m { color: var(--minus); }
-/* « 8 étapes plus tôt »: #FFFFFF66, the chevron 11 px at 45 % turned 180° (folded) */
-.cb-earlier { align-self: flex-start; color: #FFFFFF66; border-radius: 4px; }
-.cb-earlier .cb-chev { width: 11px; height: 11px; opacity: .45; flex-shrink: 0; transform: rotate(180deg); transition: transform 150ms var(--ease-out); }
-.cb-earlier.cb-open .cb-chev { transform: rotate(0deg); }   /* not drawn: unfolded */
-@media (hover: hover) { .cb-earlier:hover { color: var(--w80); } }   /* not drawn: the panel's fold lines (.fold:hover) */
-/* the chips « Pastilles par type »: 12 px under the answer (the thread's 12 px gap), 4 px apart; a list 4 px under them */
+.cb-tx .fail-tag { color: var(--danger); }
+/* « 8 étapes plus tôt »: #FFFFFF66, the chevron 11 px at 45 % turned 180° (folded), 0° (unfolded, cas 3) */
+.cb-earlier { align-self: flex-start; color: #FFFFFF66; border-radius: 4px; transition: color 120ms ease; }
+.cb-earlier .cb-chev { width: 11px; height: 11px; opacity: .45; flex-shrink: 0; transform: rotate(180deg); transition: transform 150ms var(--ease-out), opacity 120ms ease; }
+.cb-earlier.cb-open .cb-chev { transform: rotate(0deg); }
+@media (hover: hover) { .cb-earlier:hover { color: #FFFFFFCC; transition-duration: 80ms; } .cb-earlier:hover .cb-chev { opacity: .8; } }   /* cas 4 */
+@media (prefers-reduced-motion: no-preference) { :root:not(.reduce-motion) .cb-fade { animation: fade 150ms ease-out both; } }   /* cas 3: no slide */
+/* cas 5 · 2: « Attend votre accord… » in the place of « Travaille… », still */
+.cb-wait { color: #A6A6A6; font-size: 14px; font-weight: 500; line-height: 16px; }
+/* the chips « Pastilles par type »: 12 px under the answer (the thread's 12 px gap), 4 px apart (rows too); a list 4 px under them */
 .cb-acts { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; }
 .cb-chips { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .cb-chip { position: relative; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: 6px; flex-shrink: 0;
-  background: var(--composer); font-size: 12px; line-height: 16px; white-space: pre; }
+  background: var(--composer); font-size: 12px; line-height: 16px; white-space: pre; transition: background-color 120ms ease, transform 150ms var(--ease-out); }
 .cb-chip.cb-on { background: var(--hover); }
-@media (hover: hover) { .cb-chip:not(.cb-on):not(.undone):hover { background: var(--raised); } }   /* not drawn: hover */
+/* cas 4: one step up the grey scale — #1F1F1F → #292929, open #333333 → #3E3E3E; 80 ms in, 120 ms out */
+@media (hover: hover) { .cb-chip:not(.undone):hover { background: var(--raised); transition-duration: 80ms; } .cb-chip.cb-on:not(.undone):hover { background: var(--pressed); } }
+/* cas 2: the keyboard focus is Browser's buttons' inner ring, 1 px white 50 % */
+.cb-chip:focus-visible { outline: none; box-shadow: inset 0 0 0 1px #FFFFFF80; }
 .cb-chip .cb-ic { width: 12px; height: 12px; opacity: .5; color: #FFFFFF; flex-shrink: 0; }
 .cb-chip .cb-lb { color: #FFFFFF; font-weight: 500; }
 .cb-chip .cb-n { color: #FFFFFFCC; font-weight: 500; }
-.cb-chip.undone { font-size: 12px; }
-.cb-chip.undone .cb-lb { color: var(--w50); }   /* not drawn: after « Tout annuler » */
-/* not drawn: the chips' hover bubble — the context gauge's (Paper 17Y8-0), above the chip */
-.cb-tip { position: absolute; bottom: calc(100% + 4px); left: 50%; z-index: 20; width: max-content; padding: 6px 8px; border-radius: 8px;
-  background: var(--canvas); border: 1px solid #FFFFFF1A; box-shadow: #00000080 0 8px 24px; color: #FFFFFF99; font-size: 12px; font-weight: 400; line-height: 16px; white-space: pre;
-  opacity: 0; transform: translate(-50%, 2px); pointer-events: none; transition: opacity 125ms ease-out, transform 125ms ease-out; }
-.cb-chip.tip-on .cb-tip, .cb-chip:focus-visible .cb-tip { opacity: 1; transform: translate(-50%, 0); }
-@media (prefers-reduced-motion: reduce) { .cb-tip, .cb-chip.tip-on .cb-tip, .cb-chip:focus-visible .cb-tip { transform: translate(-50%, 0); } }
-:root.reduce-motion .cb-tip, :root.reduce-motion .cb-chip.tip-on .cb-tip { transform: translate(-50%, 0); }
-/* « Liste — fichiers modifiés »: #1F1F1F, radius 8, 4 px; rows 28 px, the name 13/18 #FFFFFFCC, +/− 12/16 in 28 px columns */
+.cb-chip .cb-sep { color: #FFFFFF66; font-weight: 400; }   /* cas 1b: « 2 · 1 échec » */
+.cb-chip.undone .cb-lb { color: #FFFFFF80; }               /* cas 9: greyed, no list */
+/* cas 2: the bubble — Browser's tooltip C5 « Libellé seul », its border #FFFFFF14 (it sits on the chat's own colour) */
+/* 28 px for one line (1 + 3 + 20 + 3 + 1); a long text (a whole path) wraps inside the panel, 8 px from its sides */
+.cb-tipf { position: absolute; z-index: 30; display: block; min-height: 28px; padding: 3px 8px; border-radius: 6px; background: var(--canvas);
+  border: 1px solid #FFFFFF14; color: #FFFFFFE6; font-size: 14px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; width: max-content; max-width: calc(100% - 16px);
+  pointer-events: none; opacity: 0; transition: opacity 120ms ease-out; }
+.cb-tipf.on { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .cb-tipf { transition: none; } }
+:root.reduce-motion .cb-tipf { transition: none; }
+/* the lists: #1F1F1F, radius 8, 4 px; rows 28 px, padding 8, gap 8 */
 .cb-list { display: flex; flex-direction: column; padding: 4px; border-radius: 8px; background: var(--composer); }
-.cb-file { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px; flex-shrink: 0; border-radius: 6px; text-align: left; font-size: 13px; line-height: 18px; }
-@media (hover: hover) { button.cb-file:hover { background: var(--fill6); } }   /* not drawn: the panel's file rows (.file:hover) */
+.cb-file { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px; flex-shrink: 0; border-radius: 4px; text-align: left; font-size: 13px; line-height: 18px; min-width: 0; }
+/* cas 4: what opens takes a 6 % veil, radius 4, its name in white (rows of files read, commands and searches open nothing: no hover) */
+@media (hover: hover) { button.cb-file:hover, .cb-view:hover { background: var(--fill6); } button.cb-file:hover .cb-fn { color: #FFFFFF; } }
 .cb-fn { flex: 1 1 0%; min-width: 0; color: #FFFFFFCC; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.cb-fn.cb-shrink { flex: 0 1 auto; }
+.cb-sub { color: #FFFFFF66; }                              /* cas 7 « index.tsx  forms/ », cas 10 « address/ → forms/ » */
+.cb-grow { flex: 1 1 0%; min-width: 0; }
 .cb-num { width: 28px; flex-shrink: 0; text-align: right; font-size: 12px; line-height: 16px; white-space: pre; }
+/* cas 1a: the name #FFFFFFCC, its folder 12/16 #FFFFFF66, cut at the end */
+.cb-item > .cb-nm { flex-shrink: 0; max-width: 100%; color: #FFFFFFCC; white-space: pre; overflow: hidden; }
+.cb-dir { flex: 1 1 0%; min-width: 0; color: #FFFFFF66; font-size: 12px; line-height: 16px; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.cb-notes { height: 32px; }
+.cb-nt { flex-shrink: 0; color: #FFFFFF99; white-space: pre; }
+/* cas 1b / 1c: commands and texts searched in JetBrains Mono 11/16 #FFFFFFCC; a 40 px state column (check at 50 % or « échec ») */
+.cb-code { flex: 0 1 auto; min-width: 0; color: #FFFFFFCC; font-family: var(--mono); font-size: 11px; line-height: 16px; font-variant-ligatures: none; font-feature-settings: "calt" 0, "liga" 0; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.cb-cmdrow .cb-code { flex: 1 1 0%; }
+.cb-state { display: flex; align-items: center; justify-content: flex-end; width: 40px; flex-shrink: 0; font-size: 12px; line-height: 16px; white-space: pre; }
+.cb-state svg { width: 12px; height: 12px; opacity: .5; color: #FFFFFF; }
+/* cas 10: a page (opens in a tab) */
+.cb-page .cb-out { width: 11px; height: 11px; opacity: .45; flex-shrink: 0; color: #FFFFFF; }
 .cb-rule { height: 1px; flex-shrink: 0; background: #FFFFFF0F; }
-.cb-view { display: flex; align-items: center; gap: 6px; width: 100%; height: 32px; padding: 0 8px; flex-shrink: 0; border-radius: 6px; text-align: left; }
-.cb-view > span { flex: 1 1 0%; min-width: 0; color: #BFBFBF; font-size: 13px; font-weight: 500; line-height: 16px; }
-.cb-view .cb-chev { width: 11px; height: 11px; opacity: .45; flex-shrink: 0; transform: rotate(270deg); }
-@media (hover: hover) { .cb-view:hover { background: var(--fill6); } }   /* not drawn: hover */
-.cb-list .diff { margin: 2px 0 4px; }
-.cb-conflict { padding: 0; }
+.cb-view { display: flex; align-items: center; gap: 6px; width: 100%; height: 32px; padding: 0 8px; flex-shrink: 0; border-radius: 4px; text-align: left; }
+.cb-view > span { flex: 1 1 0%; min-width: 0; color: #BFBFBF; font-size: 13px; font-weight: 500; line-height: 16px; transition: color 120ms ease; }
+.cb-view .cb-chev { width: 11px; height: 11px; opacity: .45; flex-shrink: 0; transform: rotate(270deg); transition: opacity 120ms ease; }
+@media (hover: hover) { .cb-view:hover > span { color: #FFFFFF; transition-duration: 80ms; } .cb-view:hover .cb-chev { opacity: .8; } }   /* cas 4 */
+/* cas 8: one file's preview, 2 px above and 4 px under, #0E0E0E radius 4, JetBrains Mono 12/18; scrolls beyond 186 px */
+.cb-prevw { padding: 2px 0 4px; }
+.cb-prev { display: flex; flex-direction: column; padding: 6px 0; border-radius: 4px; background: #0E0E0E; max-height: 186px; overflow: auto; scrollbar-width: thin; }
+.cb-pl { padding: 0 10px; font-family: var(--mono); font-size: 12px; line-height: 18px; white-space: pre; color: #FFFFFF99; flex-shrink: 0; }
+.cb-pl.cb-ph { color: #FFFFFF66; }
+.cb-pl.cb-pd { background: #FF7B6E1A; color: #FFB3AB; }
+.cb-pl.cb-pa { background: #6FD0871A; color: #A6E3B8; }
+/* cas 9: the app's red line, 12/16 #FF7B6E, no background, 4 px under the chips */
+.cb-conflict { color: var(--danger); font-size: 12px; line-height: 16px; white-space: pre-wrap; }
 @media (prefers-reduced-motion: no-preference) { :root:not(.reduce-motion) .cb-list.cb-in { animation: drop 180ms var(--ease-out) both; } }
 
 .turn { position: relative; }
