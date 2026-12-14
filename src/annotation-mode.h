@@ -310,6 +310,15 @@ RECT BandRect() {
     if (chrome.sidebar) return {S(chrome.SidebarZoneLeft()), S(chrome.ContentTop() - chrome.annotationBand), c.right - S(NativeChrome::Sidebar::Zone::inset), S(chrome.ContentTop())};   // #127: over the page's width (answer 6)
     return {0, S(chrome.ContentTop() - chrome.annotationBand), c.right, S(chrome.ContentTop())};
 }
+// The band in its rectangle, cut where the complete column is open over the page (a narrow window's fold button): the
+// same right edge as the hole src/main.cpp SidebarHoles cuts in the page windows. Mode Focus's column comes back UNDER
+// the banner (Paper 2091-0 / 20EJ-0): nothing to cut there.
+RECT CoveredBand() {
+    const RECT r = BandRect();
+    const bool over = chrome.sidebar && chrome.sidebarOverlay && !chrome.sideHidden && !InFullscreen();
+    banner.SetCover(r, over ? S(chrome.sideOver.column + NativeChrome::Sidebar::Overlay::border) : 0);
+    return r;
+}
 RECT PageClient(const std::shared_ptr<Tab>& t) {
     if (t && !IsRectEmpty(&t->placed)) return t->placed;
     RECT c{}; GetClientRect(window, &c); c.top = S(PageTopDip()); return c;   // Mode Focus: under the banner, not the toolbar
@@ -319,7 +328,7 @@ RECT PageScreen(const std::shared_ptr<Tab>& t) { RECT r = PageClient(t); MapWind
 void EnsureUi();
 void XoReposition();
 void Place() {
-    if (s.active) banner.Move(BandRect());
+    if (s.active) banner.Move(CoveredBand());
     if (veil.Running()) veil.Move(PageClient(Active()));
     Chat::Layout();
     XoReposition();   // iframes case 2: the frame card and its panel follow the layout
@@ -937,7 +946,7 @@ void Activate(const Start& st) {
     chrome.annotationBand = NativeChrome::Annotations::BannerSpec::height; SyncChrome(); Layout();   // the band first: the page is measured in its final viewport
     if (FAILED(t->view->ExecuteScript(AUI::PageScriptCall(Params(t, st)).c_str(), cb))) { cb->Release(); s.active = false; chrome.annotationBand = 0; SyncChrome(); Layout(); Log(L"ANNOTATE ExecuteScript refused"); return; }
     cb->Release();
-    banner.Show(BandRect(), Reduced());
+    banner.Show(CoveredBand(), Reduced());
     Chat::ModeEntered();   // the band's « Demander à l'agent » button
     if (!veil.Start(PageClient(t), Reduced())) Log(L"ANNOTATE entry veil unavailable");   // V3-B: entry only
     if (!purged) { purged = true; const std::int64_t retention = Prefs::Retention(settings); Run([retention] { std::lock_guard<std::mutex> g(writeLock); Store().Purge(retention); }, nullptr); }   // retention: first use of the session
@@ -966,7 +975,7 @@ AUI::Ramp bandSlide; bool bandSliding = false, bandHideAtEnd = false; int bandFr
 void BandSlideApply(NativeChrome::Motion::Time now) {
     const float full = float(AUI::BannerSpec::height), cur = AUI::BandSlideHeight(bandSlide.Value(now), full, Reduced());
     chrome.annotationBand = cur; SyncChrome(); Layout();
-    banner.Slide(BandRect(), full - cur);
+    banner.Slide(CoveredBand(), full - cur);
 }
 struct BandSlideClient : AUI::Animator::Client {
     bool Frame(NativeChrome::Motion::Time now) override {
@@ -995,7 +1004,7 @@ void SetSelecting(bool on) {
     bandSlide.Set(on ? 1.f : 0.f, now, reduced ? 0 : (on ? BandSlideInMs : BandSlideOutMs), AUI::Curves::easeOut);   // R25: no front-loaded jump (the band curve moved 22 px in its first frame)
     bandHideAtEnd = !on;
     if (!reduced) bandSliding = true;   // R25: from the first frame, the page only moves
-    if (on) { banner.Show(BandRect(), reduced); Chat::ModeEntered(); }
+    if (on) { banner.Show(CoveredBand(), reduced); Chat::ModeEntered(); }
     if (on && !reduced) { const auto at = NativeChrome::Motion::Now(); bandSlide.Snap(0.f); bandSlide.Set(1.f, at, BandSlideInMs, AUI::Curves::easeOut); }   // R25: the ramp starts after the band's first render
     BandSlideApply(NativeChrome::Motion::Now());
     if (reduced) { bandSliding = false; if (!on) { bandHideAtEnd = false; banner.Hide(false); chrome.annotationBand = 0; SyncChrome(); Layout(); } }
