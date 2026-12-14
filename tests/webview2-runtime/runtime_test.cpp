@@ -392,8 +392,34 @@ static void Messages() {
     CHECK(!f.last.canInstall);
 }
 
+// The minimum runtime is logged, never enforced (src/webview2-runtime.h). Before the fix nothing compared the
+// version found with a floor: an old Evergreen runtime ran unnoticed.
+static void RuntimeFloor() {
+    CHECK(std::wstring(WR::MinimumRuntime) == L"156.0.4314.42");
+    CHECK(WR::CheckRuntimeFloor(L"156.0.4314.42") == WR::Floor::Ok);           // the floor itself
+    CHECK(WR::CheckRuntimeFloor(L"159.0.4402.55") == WR::Floor::Ok);
+    CHECK(WR::CheckRuntimeFloor(L"156.0.4314.100") == WR::Floor::Ok);          // numeric, not text, comparison
+    CHECK(WR::CheckRuntimeFloor(L"1000.0.0.0") == WR::Floor::Ok);
+    CHECK(WR::CheckRuntimeFloor(L"156.0.4314.41") == WR::Floor::Below);
+    CHECK(WR::CheckRuntimeFloor(L"156.0.4314.35") == WR::Floor::Below);        // the SDK's TargetCompatibleBrowserVersion is below it
+    CHECK(WR::CheckRuntimeFloor(L"155.0.9999.999") == WR::Floor::Below);
+    CHECK(WR::CheckRuntimeFloor(L"153.0.4234.32") == WR::Floor::Below);        // has only the first of the two fixes
+    CHECK(WR::CheckRuntimeFloor(L"99.0.1150.38") == WR::Floor::Below);         // « 99 » < « 156 » although « 9 » > « 1 »
+    CHECK(WR::CheckRuntimeFloor(L"157.0.4341.0 dev") == WR::Floor::Ok);        // a channel name may follow
+    CHECK(WR::CheckRuntimeFloor(L"150.0.1.2 canary") == WR::Floor::Below);
+    CHECK(WR::CheckRuntimeFloor(L"999.0.0.0-fake") == WR::Floor::Ok);         // tests/webview2-runtime/fake_loader.cpp
+    for (const wchar_t* odd : {L"", L"156", L"156.0.4314", L"abc", L"156.0.4314.42.1", L"156..4314.42", L"99999999999.0.0.0", L"-1.0.0.0"})
+        CHECK(WR::CheckRuntimeFloor(odd) == WR::Floor::Unknown);
+    CHECK(WR::RuntimeFloorLog(L"159.0.4402.55").empty());                     // recent: nothing more than « RUNTIME x »
+    const auto old = WR::RuntimeFloorLog(L"150.0.3000.1");
+    CHECK(old.rfind(L"RUNTIME TOO OLD ", 0) == 0 && old.find(L"found=150.0.3000.1") != std::wstring::npos && old.find(L"floor=156.0.4314.42") != std::wstring::npos);
+    const auto odd = WR::RuntimeFloorLog(L"garbled");
+    CHECK(odd.find(L"not understood") != std::wstring::npos && odd.find(L"found=garbled") != std::wstring::npos);
+}
+
 int main() {
     Diagnosis();
+    RuntimeFloor();
     OverridesRead();
     UrlPolicy();
     ControllerNormalStart();
