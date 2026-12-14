@@ -1426,9 +1426,12 @@ bool BannerLetsShortcutThrough(HWND focus,HWND banner,UINT key,bool ctrl,bool al
 }
 int Key(UINT key){
     const bool ctrl=GetKeyState(VK_CONTROL)<0,alt=GetKeyState(VK_MENU)<0,shift=GetKeyState(VK_SHIFT)<0;
-    // The bookmark popover's fields keep every key (Ctrl+D, Ctrl+Z… belong to the text there).
-    if(BookmarkPopoverFocus())return 0;
-    if(FolderRenameFocus())return 0; // the in-place folder name keeps every key (text undo, Ctrl+W, F5…)
+    // The bookmark popover's fields keep every key (Ctrl+D, Ctrl+Z… belong to the text there) but Ctrl+T, which no text
+    // field uses: a new tab, as in every browser (both apply what was typed when the keyboard leaves them; user report:
+    // « a new tab is sometimes not created »).
+    const bool newTabKey=ctrl&&!alt&&!shift&&key=='T';
+    if(BookmarkPopoverFocus())return newTabKey?'T':0;
+    if(FolderRenameFocus())return newTabKey?'T':0; // the in-place folder name keeps every other key (text undo, Ctrl+W, F5…)
     if(AnnotationSurfaceFocus()&&!BannerLetsShortcutThrough(GetFocus(),AnnotationBannerWindow(),key,ctrl,alt))return 0; // the note popover, onboarding, launcher and band keep their keys (the band: not the browser's shortcuts)
     // Modal, prompt and find bar fields keep their keys (Ctrl+W must not close the tab under a dialog).
     {int cmd=0;if(ElementSurfaceKey(key,ctrl,alt,shift,cmd))return cmd;}
