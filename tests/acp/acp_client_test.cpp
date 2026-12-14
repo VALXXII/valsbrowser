@@ -913,6 +913,67 @@ void TestCodexAsk() {
     RemoveTree(project);
 }
 
+// Annotation mode (Dec 2026): at the end of a turn the agent told the user that the page reloaded and showed the change,
+// though it never saw the page (no tool to reload it or look at it; the browser shows the change only after the turn).
+// It repeated the preamble's own « the page ... reloads by itself ». The fake agent does what that agent did: told so, it
+// claims the reload (1, the old wording: the negative control). With the browser's preamble (2) and its appended
+// instructions (3) no turn ends with a claim about the page — the page here never reloads (there is none) — and the
+// answer says what changed and, plainly, how to see it; later turns of the session too (the preamble is sent once).
+void TestNoPageClaim() {
+    const std::wstring project = g_tmp + L"\\page projet";
+    RemoveTree(project);
+    CHECK(MakeDirs(project + L"\\src"));
+    const std::wstring file = project + L"\\src\\Hero.css";
+    const auto claims = [](const std::string& text) {
+        return Contains(text, "se recharge") || Contains(text, "recharg\xC3\xA9") || Contains(text, "est visible") || Contains(text, "reloaded") || Contains(text, "reloads");
+    };
+    Event started, mode, end;
+    ChatPrompt::PreambleInput in;
+    in.site = "http://127.0.0.1:5173";
+    in.folder = Narrow(project);
+    const std::string preamble = ChatPrompt::Preamble(in);
+    CHECK(!Contains(preamble, "reloads by itself") && Contains(preamble, "never say that the page reloaded"));
+    CHECK(Contains(ChatPrompt::Instructions(), "never say that the page reloaded"));
+    const auto run = [&](const std::string& firstBlock, bool asInstructions, const char* edit2) {
+        CHECK(WriteFileText(file, ".hero {\n  color: red;\n}\n"));
+        Harness h;
+        Acp::StartOptions o = h.Options({L"--codex-like", L"--edit", L"src/Hero.css|color: red|color: blue"});
+        o.cwd = Narrow(project);
+        if (asInstructions) o.instructions = firstBlock;
+        CHECK(h.session.Start(o));
+        CHECK(h.Started(started) && started.started.state == Acp::StartState::Ready);
+        CHECK(h.session.SetMode("workspace-write"));
+        CHECK(h.Wait(Event::Type::ModesChanged, mode));
+        std::vector<Acp::ContentBlock> blocks;
+        if (!asInstructions) blocks.push_back(Acp::ContentBlock::Text(firstBlock));
+        blocks.push_back(Acp::ContentBlock::Text("Passe le titre en bleu"));
+        const std::size_t from = h.events.size();
+        h.cursor = from;
+        CHECK(h.session.Prompt(blocks));
+        CHECK(h.Wait(Event::Type::TurnEnded, end) && end.stopReason == "end_turn" && ReadFileText(file) == ".hero {\n  color: blue;\n}\n");
+        const std::string first = Joined(std::vector<Event>(h.events.begin() + std::ptrdiff_t(from), h.events.end()), Event::Type::MessageChunk);
+        const auto second = h.Turn(edit2, end);   // the next turn: no preamble again
+        return std::make_pair(first, Joined(second, Event::Type::MessageChunk) + "\n" + h.LogText());
+    };
+    // 1. The old wording (the preamble before this fix): the agent repeats it — the reported bug, reproduced.
+    {
+        const auto r = run("Rules:\n- Stay inside the project folder. Do not start a dev server, a browser or a preview: the page is already open and reloads by itself.\n", false, "apply src/Hero.css|color: blue|color: green");
+        CHECK(Contains(r.first, "C'est fait") && claims(r.first) && Contains(r.second, "page claim: reloaded"));
+    }
+    // 2. The browser's preamble: what changed and where, how to see it, never « reloaded ».
+    {
+        const auto r = run(preamble, false, "apply src/Hero.css|color: blue|color: green");
+        CHECK(Contains(r.first, "C'est fait") && Contains(r.first, "src/Hero.css") && Contains(r.first, "rechargez-la") && !claims(r.first));
+        CHECK(Contains(r.second, "rechargez-la") && !Contains(r.second, "page claim: reloaded") && Contains(r.second, "page claim: none"));
+    }
+    // 3. The appended instructions alone (an agent that takes them, a resumed session): the same.
+    {
+        const auto r = run(ChatPrompt::Instructions(), true, "apply src/Hero.css|color: blue|color: green");
+        CHECK(Contains(r.first, "rechargez-la") && !claims(r.first) && !Contains(r.second, "page claim: reloaded"));
+    }
+    RemoveTree(project);
+}
+
 // The "apply" scenario: the fake agent really edits a file of the session folder (for the browser's sandbox).
 void TestApplyEdit() {
     const std::wstring project = g_tmp + L"\\apply projet";
@@ -1053,6 +1114,7 @@ int wmain(int argc, wchar_t** argv) {
         {"environment + cwd", TestEnvironmentAndCwd},
         {"apply: a real edit in the project", TestApplyEdit},
         {"Codex in « Demander » (read-only): asks, then writes", TestCodexAsk},
+        {"annotation mode: no turn ends claiming the page reloaded", TestNoPageClaim},
     };
     for (const auto& t : tests) {
         const int before = Failures();

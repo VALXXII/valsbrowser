@@ -4,6 +4,10 @@
     {
       "fr": "« + » et Ctrl+T ouvrent toujours un nouvel onglet, même au démarrage.",
       "en": "“+” and Ctrl+T always open a new tab, even at startup."
+    },
+    {
+      "fr": "Mode Annotation : l’agent n’annonce plus une page rechargée qu’il n’a pas vue.",
+      "en": "Annotation mode: the agent no longer claims the page reloaded without seeing it."
     }
   ]
 }

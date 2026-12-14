@@ -215,6 +215,7 @@ std::string sessionId, sessionCwd;
 std::string mcpServer;   // the first MCP server the client handed to the session (its name titles the « annotations » scenario's calls)
 std::string mode = "default", model = "sonnet", effort = "medium";
 std::string collaboration = "default", developer, promptAll;   // --codex-like: its plan option; the instructions appended at session/new; the whole text of the prompt running
+std::string heard;   // everything the session was told so far (instructions + every prompt): a real agent remembers its preamble
 bool editsAllowed = false;                                     // --codex-like: « Yes, and don't ask again for these files »
 bool CodexMode(const std::string& id) { return id == "read-only" || id == "workspace-write" || id == "agent" || id == "agent-full-access"; }
 bool cancelled = false;
@@ -466,7 +467,13 @@ void Apply(const std::string& spec, const std::function<void(const char*)>& end)
     Append(opt.log, "applied " + relative + "\n");
     Update(Obj({{"sessionUpdate", S("tool_call_update")}, {"toolCallId", S(callId)}, {"status", S("completed")}, {"title", S("Modifié " + relative)},
                 {"content", Arr({diff})}, {"locations", Arr({Obj({{"path", S(shown)}, {"line", I(line)}})})}}));
-    Chunk("agent_message_chunk", "C'est fait : « " + find + " » remplacé par « " + replacement + " » dans " + relative + ".");
+    // What a real agent says about the page (annotation mode, Dec 2026): told that the page « reloads by itself », it ended
+    // with « the page reloads, the change is visible » though it never saw the page. Told it cannot see the page
+    // (ChatPrompt::PageRule), it says what it changed and, plainly, how to see it.
+    std::string answer = "C'est fait : « " + find + " » remplacé par « " + replacement + " » dans " + relative + ".";
+    if (heard.find("reloads by itself") != std::string::npos) { answer += " La page se recharge d'elle-même : le changement est visible."; Append(opt.log, "page claim: reloaded\n"); }
+    else if (heard.find("never say that the page reloaded") != std::string::npos) { answer += " Si la page ne le montre pas, rechargez-la."; Append(opt.log, "page claim: none\n"); }
+    Chunk("agent_message_chunk", answer);
     Update(Obj({{"sessionUpdate", S("usage_update")}, {"used", I(2345)}, {"size", I(200000)}}));
     end("end_turn");
 }
@@ -647,7 +654,7 @@ void Prompt(const SJ::Value& id, const SJ::Value* params) {
             else if (type == "resource_link") ++links;
         }
     cancelled = false;
-    promptAll = all;
+    promptAll = all; heard += all;
     {   // the user's own message as received (the last text block, one line): what the tests read back (V1.2: the note's text)
         std::string one = text; for (auto& c : one) if (c == '\n' || c == '\r') c = ' ';
         Append(opt.log, "prompt-text " + one.substr(0, 2000) + "\n");
@@ -943,7 +950,7 @@ bool Dispatch(const SJ::Value& msg, std::int64_t waitFor, SJ::Value* response) {
                 Fail(*id, -32602, "Invalid params", Obj({{"details", S("systemPrompt requires append mode and text content")}}));
                 return false;
             }
-            developer = text;
+            developer = text; heard += text;
             std::string one = text; for (auto& c : one) if (c == '\n' || c == '\r') c = ' ';
             Append(opt.log, "system-prompt " + one.substr(0, 1500) + "\n");
         }
