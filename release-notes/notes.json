@@ -2,6 +2,22 @@
   "ajouts": [],
   "corrections": [
     {
+      "fr": "« + » et Ctrl+T ouvrent toujours un nouvel onglet, même au démarrage.",
+      "en": "“+” and Ctrl+T always open a new tab, even at startup."
+    },
+    {
+      "fr": "Mode Annotation : l’agent n’annonce plus une page rechargée qu’il n’a pas vue.",
+      "en": "Annotation mode: the agent no longer claims the page reloaded without seeing it."
+    },
+    {
+      "fr": "Mode Annotation : le bandeau ne recouvre plus le panneau ouvert sur la page.",
+      "en": "Annotation mode: the banner no longer covers the panel opened over the page."
+    },
+    {
+      "fr": "Réglages : les apps externes d’un site, Autorisées ou Demander à chaque fois.",
+      "en": "Settings: External apps can be set to Allowed or Ask every time."
+    },
+    {
       "fr": "Chat : le menu des modèles ne change plus de liste pendant qu’il est ouvert.",
       "en": "Chat: the model menu no longer swaps its list while it is open."
     }

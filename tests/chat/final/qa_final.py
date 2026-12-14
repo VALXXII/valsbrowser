@@ -52,7 +52,7 @@ BIG = ['section.hero', 'div.plans']
 # Rules 1 to 4 are in the product (PR #133) and asserted. The others are asserted once their lot is done — the lot flips
 # its flag here (tests/annotation-general/coverage.json keeps a gap for each until then):
 C130_LOT1_RULES = True      # rules 7 to 10 (lot 1, coded): no page auto-scroll, Refuser / Autoriser in the footer, no free side, never over the element
-C130_SCROLL_RULES = False   # rules 5, 6 and 11 (lot 4): the place recomputed while the page scrolls, a 120 ms slide
+C130_SCROLL_RULES = True    # rules 5, 6 and 11 (lot 4, coded 30 Nov 2026): the place recomputed while the page scrolls, a 120 ms slide
 
 
 def scroll_y():
@@ -939,6 +939,7 @@ class Model:
     def __init__(self):
         self.layout = 'comment'; self.open = None; self.conv = {}; self.mode = None; self.model = None
         self.anchor = None; self.size = None; self.hidden_by_other = False; self.scroll_moved = False
+        self.edges = None   # lot 4: (surface left - element right, surface top - element bottom) at the opening
         self.scroll = None   # #130: the page's scroll when the bubble was last placed (opening, new anchor)
         self.panel_marked = set()   # elements picked in the panel then sent from it: they get a mark too
         self.unknown = False        # a bubble of an element the model does not know (a container selected by a click « elsewhere »)
@@ -1004,6 +1005,7 @@ class Invariants:
                 self.distance(sel, [int(pg0[0] + r[0] * kk), int(pg0[1] + r[1] * kk), int(pg0[0] + r[2] * kk), int(pg0[1] + r[3] * kk)], sf, st.get('dpr', 1), mark, where) if sf and mark is not None else None
                 mark = None
         self.m.anchor = (sf[0] - el[0], sf[1] - el[1], sf[3] - el[3]) if sf else None
+        self.m.edges = (sf[0] - el[2], sf[1] - el[3]) if sf else None
         self.m.size = (sf[2] - sf[0], sf[3] - sf[1]) if sf else None
         self.m.scroll = scroll_y()
         if sf and mark is not None:
@@ -1020,7 +1022,10 @@ class Invariants:
         how = found[-1]; pg = page_area(); vis = intersect(el, pg) or el
         if how.startswith('inside') and re.search(r'bubble over the element slid -?\d+ px', seg):
             return   # over an element smaller than the bubble, slid to be whole in the visible area (H1, e26c39c): the whole-bubble check is what holds
-        slid = re.search(r'bubble slid -?\d+ px along its side to be fully visible|slid along it to be whole', seg)   # no side holds it whole: the alignment gives way (H1, #130 C)
+        # no side holds it whole: the alignment gives way (H1, #130 C). Lot 4 (compact monkey seed 3 #75: « 62 px too high »): a
+        # bubble that GREW past the bottom after its opening slid up along its element too (« slid up along its element », rule 2:
+        # its bottom 8 px above the page area's) — that line was not known here; and rule 5 keeps it whole by an edge
+        slid = re.search(r'bubble slid -?\d+ px along its side to be fully visible|slid along it to be whole|slid up along its element|kept whole by the page area.s edge', seg)
         css = lambda v: round(v / k, 1)
         if how.startswith('right'):
             got = {'gap': css(sf[0] - el[2]), 'top': css(sf[1] - el[1])}; want = {'gap': 12, 'top': -4}
@@ -1045,6 +1050,7 @@ class Invariants:
         if self.m.open:
             sf = bubble_surface(); el = element_screen(self.m.open)
             self.m.anchor = (sf[0] - el[0], sf[1] - el[1], sf[3] - el[3]) if sf else None
+            self.m.edges = (sf[0] - el[2], sf[1] - el[3]) if sf else None
             self.m.size = (sf[2] - sf[0], sf[3] - sf[1]) if sf else None
             self.m.scroll = scroll_y()
 
@@ -1116,9 +1122,17 @@ class Invariants:
                                 broken['permission buttons whole and not greyed'] = {'button': b, 'surface': sf}
                     if sf and el and self.m.anchor and not wheel_moved:
                         a = (sf[0] - el[0], sf[1] - el[1], sf[3] - el[3])
-                        if abs(a[0] - self.m.anchor[0]) > 2 or (abs(a[1] - self.m.anchor[1]) > 2 and abs(a[2] - self.m.anchor[2]) > 2):
+                        # lot 4: the bubble is anchored to the element's edge it is next to (its right edge at its right, its bottom
+                        # below it): an element that changed size in a reflow keeps its bubble at that edge — either edge counts
+                        o = self.m.edges or (None, None)
+                        e_now = (sf[0] - el[2], sf[1] - el[3])
+                        x_ok = abs(a[0] - self.m.anchor[0]) <= 2 or (o[0] is not None and abs(e_now[0] - o[0]) <= 2)
+                        y_ok = abs(a[1] - self.m.anchor[1]) <= 2 or abs(a[2] - self.m.anchor[2]) <= 2 or (o[1] is not None and abs(e_now[1] - o[1]) <= 2)
+                        k8 = 8 * (st.get('dpr') or 1)   # #130 C rule 5 (lot 4): kept whole by the page area's edge (8 px) while its element scrolls
+                        held = abs(sf[1] - (pg[1] + k8)) <= 2 or abs(sf[3] - (pg[3] - k8)) <= 2
+                        if not x_ok or not (y_ok or held):
                             # #130 wins over R29: a bubble that grew past the bottom slid up along its element (same side) — not a defect
-                            if not re.search(r'the bubble at the end of the document moves up once|slid up along its element|it goes (above|below) it \(#130 C rule 10\)', C.log_text()[self.log_at:]):
+                            if not re.search(r'the bubble at the end of the document moves up once|slid up along its element|it goes (above|below) it \(#130 C rules? (5 and )?10\)|#130 C rule 5\)', C.log_text()[self.log_at:]):
                                 broken['stuck to its element (±2 px)'] = {'now': a, 'at opening': self.m.anchor, 'surface': sf, 'element': el}
                             self.rebase()
                     # #130 (blocking, « bulle-entiere »): its element whole on screen and the page not scrolled since the bubble
@@ -1223,8 +1237,11 @@ class FollowSampler(threading.Thread):
                 break
             if r and isinstance(rb, tuple):
                 k = r[3]; el_top = self.pg[1] + r[1] * k; el_bottom = self.pg[1] + r[2] * k; el_left = self.pg[0] + r[0] * k
-                # only while the element and the bubble are both well inside the page area (no clipping by its edges)
-                if self.pg[1] + 4 < rb[1] and rb[3] < self.pg[3] - 4 and self.pg[1] < el_top < self.pg[3]:
+                # only while the element and the bubble are both well inside the page area (no clipping by its edges); lot 4
+                # (#130 C rule 5, plan §4.4): not while the bubble is kept whole by an edge (8 px from it) — it no longer follows
+                # its element to the pixel there, by design
+                m8 = 8 * k; held = abs(rb[1] - (self.pg[1] + m8)) <= 2 or abs(rb[3] - (self.pg[3] - m8)) <= 2
+                if self.pg[1] + 4 < rb[1] and rb[3] < self.pg[3] - 4 and self.pg[1] < el_top < self.pg[3] and not held:
                     self.pairs.append((time.perf_counter(), rb[1] - el_top, rb[0] - el_left, k))
             time.sleep(0.008)
 

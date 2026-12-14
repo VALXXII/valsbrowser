@@ -149,6 +149,11 @@ inline int BannerHitAt(const BannerLayout& l, bool reminder, float x, float y) {
     if (reminder && Inside(l.remind, x, y)) return BannerRemind;
     return BannerNone;
 }
+// What covers the band's left end, in device pixels from its left edge (0 = nothing, at most its width): the complete
+// column opened over the page (a narrow window's fold button, src/main.cpp SidebarHoles) reaches `coverRight` (client px,
+// the same pixel edge as the hole it cuts in the page windows). The band is page-area UI: there it is cut away like the
+// page (transparent, click-through), so the column and its buttons stay whole above it (bug 2026-12-14, compact column).
+inline int BannerCutPx(const RECT& band, int coverRight) { return std::max(0, std::min<int>(coverRight - band.left, band.right - band.left)); }
 inline void PaintBanner(Ink& ink, float w, float h, const BannerVisual& v, const std::function<void()>& backdrop = {}) {
     using namespace BannerSpec;
     auto* t = ink.Target(); const auto l = LayoutBanner(ink, w, v.beta, v.chatShown);
@@ -265,6 +270,7 @@ class Banner : public Animator::Client {
     static constexpr long long RootKey = 1, QuitKey = 2, RemindKey = 3, ChatKey = 4, CommentKey = 5;
     bool chat_ = false, chatActive_ = false;   // the switch is shown / « Commentaire » is chosen
     float hidden_ = 0;                          // R25: DIP of the band still above its visible part while it slides
+    int cutPx_ = 0;                             // device px of the band's left end under the column over the page (BannerCutPx)
     static long long KeyOf(int item) { return item == BannerQuit ? QuitKey : item == BannerChat ? ChatKey : item == BannerComment ? CommentKey : RemindKey; }
     static int ItemOf(long long key) { return key == QuitKey ? BannerQuit : key == ChatKey ? BannerChat : key == CommentKey ? BannerComment : BannerRemind; }
     HINSTANCE instance_ = nullptr; HWND parent_ = nullptr; std::wstring root_; BannerHooks hooks_;
@@ -291,14 +297,17 @@ class Banner : public Animator::Client {
         if (v.waveAmp > 0 && presence_.IsOpen()) ++waveFrames_;
         lastRender_ = now;
         const double seconds = std::chrono::duration<double>(now.time_since_epoch()).count(); auto backdrop = backdrop_; const float hidden = hidden_;
-        layer_.paint = [v, opacity, dy, seconds, backdrop, hidden](Ink& ink, float w, float hv) {
+        const float cut = cutPx_ / layer_.Scale();
+        layer_.paint = [v, opacity, dy, seconds, backdrop, hidden, cut](Ink& ink, float w, float hv) {
             const float h = hv + hidden;   // R25: the band's full height; only its lower part is in the window while it slides
             auto* t = ink.Target(); D2D1_MATRIX_3X2_F base; t->GetTransform(&base);
+            if (cut > 0) t->PushAxisAlignedClip({cut, 0, std::max(cut, w), hv}, D2D1_ANTIALIAS_MODE_ALIASED);   // under the column: nothing
             t->SetTransform(D2D1::Matrix3x2F::Translation(0, dy - hidden) * base);
             ID2D1Layer* group = nullptr; const bool pushed = ink.PushOpacity(opacity, group);
             PaintBanner(ink, w, h, v, backdrop ? [&] { backdrop(ink, w, h, seconds); } : std::function<void()>());
             if (pushed) ink.PopOpacity(group);
             t->SetTransform(base);
+            if (cut > 0) t->PopAxisAlignedClip();
         };
         // V3-B: raised above the page only when shown / moved, never per wave frame (a z-order call 30 times a
         // second made every frame cost a window-position round trip).
@@ -308,9 +317,9 @@ class Banner : public Animator::Client {
         bool done = false;
         if (waveOnly && !raiseNext_ && opacity >= 1 && dy == 0 && hidden_ == 0) {
             const auto z = WaveZones(Layout(), beta_, v.reminder); const float k = layer_.Scale(), w = Width(), h = BannerSpec::height;
-            const RECT span{LONG(std::ceil(z.left * k)), 0, LONG(std::floor(z.right * k)), LONG(std::lround(h * k))};
+            const RECT span{std::max<LONG>(LONG(std::ceil(z.left * k)), cutPx_), 0, LONG(std::floor(z.right * k)), LONG(std::lround(h * k))};
             const auto& tones = AccentTone::BandCached(v.accent);
-            if (z.right > z.left) done = layer_.PresentRegion(rect_, span, [&](std::uint32_t* px, int stride, RECT d) { RasterBandSpan(px, stride, d, w, h, k, v.waveSeconds, v.waveAmp, z, tones); });
+            if (span.right > span.left) done = layer_.PresentRegion(rect_, span, [&](std::uint32_t* px, int stride, RECT d) { RasterBandSpan(px, stride, d, w, h, k, v.waveSeconds, v.waveAmp, z, tones); });
         }
         if (!done) layer_.Present(rect_, raiseNext_);
         raiseNext_ = false;
@@ -334,8 +343,26 @@ class Banner : public Animator::Client {
     bool WaveWanted(Motion::Time now) const { return presence_.IsOpen() && !reduced_ && now >= enteredAt_ + std::chrono::milliseconds(Dither::Wave::startMs) && Live(); }
     void Pause(Motion::Time now) { if (!paused_) { paused_ = true; pausedAt_ = now; } }
     void Unpause(Motion::Time now) { if (paused_) { paused_ = false; waveOrigin_ += now - pausedAt_; } }
+    // An item with any part under the column over the page (cutPx_) is out of reach: no hover, no press, no click on what
+    // still shows of it, no keyboard stop, nothing announced (it is hidden as the page under the column is).
+    bool Covered(int item) {
+        if (cutPx_ <= 0 || item == BannerNone) return false;
+        const auto l = Layout(); const D2D1_RECT_F& r = item == BannerQuit ? l.quit : item == BannerRemind ? l.remind : l.sw;   // the switch's two halves go together
+        return r.right > r.left && r.left * layer_.Scale() < float(cutPx_);
+    }
+    int HitAt(float x, float y) { const int hit = BannerHitAt(Layout(), reminderOn_, x, y); return Covered(hit) ? BannerNone : hit; }
+    // The cut grew over an item: its hover / press go (its pressed capture too), the keyboard leaves it for « Quitter ».
+    void DropCovered() {
+        if (cutPx_ <= 0 || !layer_.Window()) return;
+        bool changed = false;
+        if (Covered(hover_)) { hover_ = 0; changed = true; }
+        if (Covered(pressed_)) { pressed_ = 0; changed = true; if (GetCapture() == layer_.Window()) ReleaseCapture(); }
+        if (changed) motion_.SetInteraction(hover_, pressed_, Motion::Now());
+        if (Covered(focusItem_) && !Covered(BannerQuit)) { focusItem_ = BannerQuit; if (focus_ && layer_.uia.Listening()) layer_.uia.Raise(KeyOf(focusItem_), UIA_AutomationFocusChangedEventId); }
+    }
     void Interact() { const auto now = Motion::Now(); motion_.SetInteraction(hover_, pressed_ == hover_ ? pressed_ : 0, now); Render(now); Animator::Get().Request(this); }
     void Activate(int item) {
+        if (Covered(item)) return;
         if (item == BannerQuit) { if (hooks_.exit) hooks_.exit(); }
         else if (item == BannerChat) { if (chat_ && hooks_.chat) hooks_.chat(); }
         else if (item == BannerComment) { if (chat_ && hooks_.comment) hooks_.comment(); }
@@ -344,19 +371,25 @@ class Banner : public Animator::Client {
     bool Handle(UINT m, WPARAM w, LPARAM l, LRESULT& r) {
         const float s = 1 / layer_.Scale(); const float x = GET_X_LPARAM(l) * s, y = GET_Y_LPARAM(l) * s;
         switch (m) {
+        case WM_NCHITTEST: {   // under the column over the page: its clicks go to the column (the window beneath)
+            if (cutPx_ <= 0) return false;
+            POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)}; ScreenToClient(layer_.Window(), &p);
+            if (p.x < cutPx_) { r = HTTRANSPARENT; return true; }
+            return false;
+        }
         case WM_MOUSEMOVE: { TRACKMOUSEEVENT t{sizeof(t), TME_LEAVE, layer_.Window(), 0}; TrackMouseEvent(&t);
-            const int hit = BannerHitAt(Layout(), reminderOn_, x, y); if (hit != hover_) { hover_ = hit; Interact(); } r = 0; return true; }
+            const int hit = HitAt(x, y); if (hit != hover_) { hover_ = hit; Interact(); } r = 0; return true; }
         case WM_MOUSELEAVE: hover_ = 0; Interact(); r = 0; return true;
-        case WM_LBUTTONDOWN: pressed_ = BannerHitAt(Layout(), reminderOn_, x, y); if (pressed_) { SetCapture(layer_.Window()); keyboard_ = false; } Interact(); r = 0; return true;
-        case WM_LBUTTONUP: { const int was = pressed_, hit = BannerHitAt(Layout(), reminderOn_, x, y); pressed_ = 0; if (GetCapture() == layer_.Window()) ReleaseCapture();
+        case WM_LBUTTONDOWN: pressed_ = HitAt(x, y); if (pressed_) { SetCapture(layer_.Window()); keyboard_ = false; } Interact(); r = 0; return true;
+        case WM_LBUTTONUP: { const int was = pressed_, hit = HitAt(x, y); pressed_ = 0; if (GetCapture() == layer_.Window()) ReleaseCapture();
             hover_ = hit; Interact(); if (was && was == hit) Activate(hit); r = 0; return true; }
         case WM_SETFOCUS: focus_ = true; Render(Motion::Now()); return false;
         case WM_KILLFOCUS: focus_ = false; Render(Motion::Now()); return false;
         case WM_GETDLGCODE: r = DLGC_WANTALLKEYS; return true;
         case WM_KEYDOWN:
             keyboard_ = true;
-            if (w == VK_TAB && (reminderOn_ || chat_)) {   // reminder -> chat -> Quitter (reading order), Maj+Tab backwards
-                std::vector<int> order; if (reminderOn_) order.push_back(BannerRemind); if (chat_) { order.push_back(BannerComment); order.push_back(BannerChat); } order.push_back(BannerQuit);
+            if (w == VK_TAB && ((reminderOn_ && !Covered(BannerRemind)) || (chat_ && !Covered(BannerComment)))) {   // reminder -> chat -> Quitter (reading order), Maj+Tab backwards; none under the column
+                std::vector<int> order; for (int item : {reminderOn_ ? int(BannerRemind) : 0, chat_ ? int(BannerComment) : 0, chat_ ? int(BannerChat) : 0, int(BannerQuit)}) if (item && !Covered(item)) order.push_back(item);
                 auto it = std::find(order.begin(), order.end(), focusItem_); int i = it == order.end() ? 0 : int(it - order.begin()) + (GetKeyState(VK_SHIFT) < 0 ? -1 : 1);
                 focusItem_ = order[size_t((i + int(order.size())) % int(order.size()))]; Render(Motion::Now());
                 if (layer_.uia.Listening()) layer_.uia.Raise(KeyOf(focusItem_), UIA_AutomationFocusChangedEventId);
@@ -377,11 +410,11 @@ class Banner : public Animator::Client {
         g.help = TR(annotation_banner_help); g.automationId = L"AnnotationBanner"; g.focusable = false;
         GetWindowRect(layer_.Window(), &g.bounds); n.push_back(g);
         const auto l = Layout();
-        if (reminderOn_) {
+        if (reminderOn_ && !Covered(BannerRemind)) {   // under the column over the page: not announced
             Accessibility::Node c; c.key = RemindKey; c.parent = RootKey; c.name = TR(annotation_connect_agent); c.help = TR(annotation_no_agent_connected);
             c.automationId = L"AnnotationConnectReminder"; c.bounds = layer_.Screen(l.remind); n.push_back(c);
         }
-        if (chat_) {   // the switch: two toggle buttons, exactly one on
+        if (chat_ && !Covered(BannerComment)) {   // the switch: two toggle buttons, exactly one on (not under the column)
             Accessibility::Node m; m.key = CommentKey; m.parent = RootKey; m.name = TR(chat_layout_comment); m.help = TR(chat_layout_comment_help); m.toggle = chatActive_ ? 2 : 1;
             m.automationId = L"AnnotationLayoutComment"; m.bounds = layer_.Screen(l.comment); n.push_back(m);
             Accessibility::Node c; c.key = ChatKey; c.parent = RootKey; c.name = TR(chat_layout_panel); c.help = TR(chat_layout_panel_help); c.accelerator = TR(key_ctrl_shift_d); c.toggle = chatActive_ ? 1 : 2;
@@ -416,7 +449,7 @@ public:
             layer_.uia.Attach(std::move(host));
             motion_.EnablePolish();
         }
-        rect_ = rect; reduced_ = reduced; motion_.SetReducedMotion(reduced); const auto now = Motion::Now();
+        rect_ = rect; reduced_ = reduced; motion_.SetReducedMotion(reduced); DropCovered(); const auto now = Motion::Now();
         const bool was = presence_.IsOpen();
         if (!was) { enteredAt_ = waveOrigin_ = now; paused_ = false; }
         raiseNext_ = true;
@@ -427,7 +460,15 @@ public:
         }
         return true;
     }
-    void Move(RECT rect) { rect_ = rect; raiseNext_ = true; if (presence_.Visible(Motion::Now())) Render(Motion::Now()); }
+    void Move(RECT rect) { rect_ = rect; raiseNext_ = true; DropCovered(); if (presence_.Visible(Motion::Now())) Render(Motion::Now()); }
+    // The column over the page reaches `coverRight` (client px; <= the band's left: nothing covers it). Before Show / Move
+    // / Slide, which present it; a change alone (the column opening over a band that does not move) presents at once.
+    void SetCover(RECT rect, int coverRight) {
+        const int cut = BannerCutPx(rect, coverRight); if (cut == cutPx_) return;
+        cutPx_ = cut; rect_ = rect; DropCovered();
+        if (layer_.Window() && presence_.Visible(Motion::Now())) { Render(Motion::Now()); if (layer_.uia.Listening()) layer_.uia.ChildrenChanged(RootKey); }
+    }
+    int CutForTest() const { return cutPx_; }
     // R25: the band slides under the toolbar: `rect` is its visible part, `hiddenDip` what is still above it (drawn
     // shifted up, laid out at its full height). 0 = in place.
     void Slide(RECT rect, float hiddenDip) { hidden_ = std::max(0.f, hiddenDip); Move(rect); }

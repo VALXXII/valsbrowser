@@ -247,18 +247,91 @@ inline bool TransparentBackground(bool visual, bool inBubble) { return visual ||
 // permission or error only make it grow away from that edge. #130 wins over R29 (the bubble is always whole in the window):
 // a new size that takes it past the bottom of the page area slides it up along its element (`PastBottom`, `SlideUp`); and
 // at the end of the document it moves up by what is missing (`BottomShift`).
-struct Anchor { bool set = false; Side side = Side::Right; bool fromRight = false, fromBottom = false; int dx = 0, dy = 0; };   // dy: from the element's top to the fixed edge
+// Lot 4 (monkey « bascule puis clic » #117 #125 #252: the bubble 37.6 px from div.plan-featured instead of 12): the offsets
+// are taken from the element's edge the bubble is NEXT TO — its right edge for a bubble at its right (and inside it, the
+// bottom right corner), its bottom edge for a bubble below it. Measured from its left / top edge, an element that shrank or
+// grew while the page reflowed (the panel's slide, a window resize) left its bubble where its old edge was.
+struct Anchor { bool set = false; Side side = Side::Right; bool fromRight = false, fromBottom = false; int dx = 0, dy = 0;   // dy: from the element's top (bottom: refBottom) to the fixed edge
+                bool refRight = false, refBottom = false; };   // dx from the element's right edge / dy from its bottom edge
 inline Anchor AnchorOf(const Placement& p, const Rect& element) {
     Anchor a; a.set = true; a.side = p.side; a.fromRight = p.fromRight || p.side == Side::Left; a.fromBottom = p.fromBottom || p.side == Side::Above;
-    a.dx = (a.fromRight ? p.rect.right : p.rect.left) - element.left;   // R40: at its left, the right edge stays
-    a.dy = (a.fromBottom ? p.rect.bottom : p.rect.top) - element.top; return a;
+    a.refRight = p.side == Side::Right || p.side == Side::Inside; a.refBottom = p.side == Side::Below;
+    a.dx = (a.fromRight ? p.rect.right : p.rect.left) - (a.refRight ? element.right : element.left);   // R40: at its left, the right edge stays
+    a.dy = (a.fromBottom ? p.rect.bottom : p.rect.top) - (a.refBottom ? element.bottom : element.top); return a;
 }
 inline Rect Anchored(const Anchor& a, const Rect& element, int w, int h) {
-    Rect r;
-    if (a.fromRight) { r.right = element.left + a.dx; r.left = r.right - w; } else { r.left = element.left + a.dx; r.right = r.left + w; }
-    if (a.fromBottom) { r.bottom = element.top + a.dy; r.top = r.bottom - h; } else { r.top = element.top + a.dy; r.bottom = r.top + h; }
+    Rect r; const int x = (a.refRight ? element.right : element.left) + a.dx, y = (a.refBottom ? element.bottom : element.top) + a.dy;
+    if (a.fromRight) { r.right = x; r.left = r.right - w; } else { r.left = x; r.right = r.left + w; }
+    if (a.fromBottom) { r.bottom = y; r.top = r.bottom - h; } else { r.top = y; r.bottom = r.top + h; }
     return r;
 }
+// #130 C rules 5 and 6 (lot 4; Paper « #130 Bulle sans place dessous · C règles (validées) »): while the page scrolls or
+// reflows, the place is recomputed — whole in the page area (rules 2, 3: `margin` from its bottom and under the banner) as
+// long as its element is on screen, and leaving WITH its element when that one leaves (rule 6: never held at an edge once
+// the element is gone, back with it). At its side (right / left) the bubble slides along its element: held `margin` under
+// the banner, or `margin` above the bottom; the element leaving pulls it out (its bottom passing the banner, its top passing
+// the bottom), so the move is continuous — in a continuous scroll it sticks to its element, never a jump (rule 11). Inside
+// its element (rule 9): the bottom right corner of what is visible of it, `margin` from its edges, leaving with it. Below /
+// above: not moved here — never over the element; ScrollSide() decides a change of side (rule 10).
+inline bool OnScreen(const Rect& element, const Rect& area) { return element.right > area.left && element.left < area.right && element.bottom > area.top && element.top < area.bottom; }
+inline Rect Stay(const Rect& r, const Rect& element, const Rect& area, int margin, Side side) {
+    Rect s = r; const int W = r.W(), H = r.H();
+    if (side == Side::Right || side == Side::Left) {
+        // its element whole on screen: `margin` under the banner, `margin` above the bottom. Leaving by the top: a short element
+        // (not as tall as the bubble) takes it along by its top (8 px under it), a tall one keeps it beside what is left of it
+        // until its bottom pushes it out (8 px under it); by the bottom, the same mirrored. Every bound moves with the scroll.
+        const int lo = std::min(area.top + margin, std::max(element.top + margin, element.bottom + margin - H));
+        const int hi = std::max(area.bottom - margin - H, std::min(element.bottom - margin - H, element.top - margin));
+        s.top = Clamp(r.top, lo, hi); s.bottom = s.top + H;                    // taller than the page area allows: its top wins (rule 3)
+    } else if (side == Side::Inside) {
+        // the bottom of what is visible of it (its bottom coming up takes the bubble along); its top coming down pushes the bubble
+        // out once the bubble would stick out above it — never more than its anchored place (an element whose top was already
+        // near the banner at the opening: the bubble sat higher than its top, it is not pushed at rest)
+        s.bottom = std::max(std::min(element.bottom, area.bottom) - margin, std::min(element.top + margin + H, r.bottom)); s.top = s.bottom - H;
+        s.right = Clamp(std::min(element.right, area.right) - margin, area.left + margin + W, area.right - margin); s.left = s.right - W;
+    }
+    return s;
+}
+// #130 C rules 5 and 10 during a scroll: below (above) an element that is on screen, a bubble cut by the page area's edge
+// goes to the other side when that one holds it whole (the 120 ms slide shows it); else it stays, and the place offered
+// when the scroll settles limits its height (its thread scrolls, rule 4). Right / left: a side the reflow made too narrow
+// (the bubble out of the page area's sides) is chosen again by the opening's rules (`replace`).
+struct SideChange { Side side = Side::Right; bool replace = false; };
+inline SideChange ScrollSide(Side side, const Rect& r, const Rect& element, const Rect& area, int gap, int margin) {
+    SideChange c; c.side = side;
+    if (!OnScreen(element, area)) return c;   // rule 6: it leaves with its element
+    const int H = r.H();
+    if (side == Side::Below && r.bottom > area.bottom && RoomAbove(element, area, gap, margin) >= H) c.side = Side::Above;
+    else if (side == Side::Above && r.top < area.top && RoomBelow(element, area, gap, margin) >= H) c.side = Side::Below;
+    else if ((side == Side::Right || side == Side::Left) && (r.left < area.left || r.right > area.right)) c.replace = true;
+    return c;
+}
+// The rectangle of the other side (below <-> above), Paper's: 12 px from the element, its left at -4 (slid to stay `margin`
+// from the page area's sides), the same size.
+inline Placement OtherSide(Side to, const Rect& element, int w, int h, const Rect& area, int gap, int margin, int lead) {
+    Placement p; p.side = to; const int x = Clamp(element.left - lead, area.left + margin, area.right - margin - w);
+    if (to == Side::Above) { p.rect = {x, element.top - gap - h, x + w, element.top - gap}; p.fromBottom = true; p.why = "above the element (#130 C rules 5 and 10: no more room below it during the scroll)"; }
+    else { p.rect = {x, element.bottom + gap, x + w, element.bottom + gap + h}; p.why = "below the element (#130 C rules 5 and 10: no more room above it during the scroll)"; }
+    return p;
+}
+// #130 C rules 5 and 11: a change of place that is not the element's own move — a side change, a new place after the window
+// was resized — is a slide of at most GlideMs, never a jump; « Réduire les animations »: placed at once. What is left of the
+// offset to cover, eased out (cubic), added to where the bubble must be NOW: during a continuous scroll it keeps sticking
+// to its element while it slides.
+inline constexpr double GlideMs = 120;
+inline double GlideLeft(double elapsedMs, double durMs = GlideMs) {
+    if (!(durMs > 0) || elapsedMs >= durMs) return 0;
+    if (elapsedMs <= 0) return 1;
+    const double t = 1 - elapsedMs / durMs; return t * t * t;
+}
+inline int GlideOffset(int offset0, double elapsedMs, double durMs = GlideMs) { return int(std::lround(offset0 * GlideLeft(elapsedMs, durMs))); }
+// E4 (lot 4): the place offered to the page — its height and the room for its menus (`layout.room`) — is measured again once
+// the scroll (or the reflow) settles, SettleMs after the element's last move: never at each step (R39), never only at the next
+// click (the bubble grew at that click; the Effort sub-menu was sized for the room of before the scroll).
+inline constexpr double SettleMs = 150;
+// #130 C (growth): the part of a slide up that the bubble's own growth caused — what a scroll took away is Stay()'s, and
+// goes back when the scroll gives the room back (never kept in the anchor).
+inline int GrowthSlide(int slideUp, int hNow, int hBefore) { return std::max(0, std::min(slideUp, hNow - std::max(0, hBefore))); }
 // #130 (the user: « la bulle reste toujours entièrement dans la fenêtre »; it wins over R29): a new size that takes the
 // bubble closer than `margin` (8 px) to the bottom of the page area while its element is on screen (not a scroll: the
 // user's own; rule 5 of the board, recomputing during a scroll, comes later) — variant C (Paper « #130 Bulle sans place
