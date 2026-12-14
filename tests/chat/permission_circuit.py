@@ -139,8 +139,8 @@ def circuit(j, bubble):
     if not bubble:
         w = C.panel("(function(){var n=document.querySelector('.log .cb-row.cb-want');"
                     "return n?{text:n.querySelector('.cb-tx').textContent,color:getComputedStyle(n).color,spin:!!n.querySelector('.spin'),icon:n.querySelector('svg').getAttribute('viewBox')}:null})()")
-        R.step(f'{j} · in the live thread (chat compact B) the waiting step reads « Veut modifier landing.css » with a still clock, #A6A6A6 (no ring)',
-               w and w['text'] == 'Veut modifier landing.css' and w['color'] == 'rgb(166, 166, 166)' and not w['spin'] and w['icon'] == '0 0 256 256', w)
+        R.step(f'{j} · in the live thread (chat compact B) the waiting step reads « Veut modifier landing.css » (+/− of the card after it, cas 5) with a still clock, #A6A6A6 (no ring)',
+               w and w['text'].startswith('Veut modifier landing.css') and w['color'] == 'rgb(166, 166, 166)' and not w['spin'] and w['icon'] == '0 0 256 256', w)
     # ---- points 2 and 4: a click on the card outside its buttons, then the switch: the card keeps its shape
     g0 = C.panel(GEO)
     C.click_panel(sel + (' .t' if bubble else ' .perm-t')) if not bubble else C.click_panel('.bperm-in .ic')
