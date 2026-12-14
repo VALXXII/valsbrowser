@@ -1,7 +1,7 @@
 """The « Mode Annotation » banner's rectangle in the three tab layouts (bug 2026-12-14, compact column). Screen-free.
 
     python -I tests/annotation-banner/run.py               # at the desktop's DPI, then at 96 (DPI-unaware)
-    -> build/annotation-banner/{dpi-native,dpi-96}/report.txt + schematic captures (*.png)
+    -> build/annotation-banner/{dpi-native,dpi-96}/report.txt (+ the schematic captures *.png when a check fails)
 
 1. tests/annotation_banner_zone_test.cpp: the band's left end cut under the column over the page (src/annotation-banner.h
    BannerCutPx) on the same device pixel as the page windows' hole, at 100 / 125 / 150 / 175 %: pure geometry.
@@ -95,7 +95,9 @@ def host_command(exe: Path) -> list[str]:
 
 def main() -> int:
     sys.path.insert(0, str(ROOT / 'tests' / 'update-integration'))
+    sys.path.insert(0, str(ROOT / 'tests' / 'hygiene'))
     import compile_plan as P
+    import hygiene
     plan, prebuilt = P.requested(sys.argv), P.prebuilt(sys.argv)
     OUT.mkdir(parents=True, exist_ok=True)
     pure, host = OUT / 'annotation_banner_zone_test.exe', OUT / 'banner_layout_host_test.exe'
@@ -120,7 +122,8 @@ def main() -> int:
         (where / 'report.txt').write_text(text, encoding='utf-8')
         log = where / 'banner-layout.log'
         if log.is_file() and any(l.startswith('AGENTS') and ' ready ' in l for l in log.read_text(encoding='utf-8', errors='replace').splitlines()):
-            print(f'FAILED: {label}: an « AGENTS … ready » line in {log}'); return 1
+            print(f'FAILED: {label}: an « AGENTS … ready » line in {log}'); code = code or 1
+        hygiene.tidy(where, failed=bool(code))   # the reports stay; captures and data only as evidence of a failure
         worst = worst or code
     print('PASS: annotation banner (zone + host)' if not worst else f'FAILED ({worst}): banner_layout_host_test')
     return worst
