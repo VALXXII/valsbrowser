@@ -253,6 +253,9 @@ def existing_fixtures() -> None:
     # #143: the drawers on the tab panel's side (pure geometry at 4 DPI, then src/main.cpp's real drawers, side Focus and the
     # toolbar tooltip muted over its open menu, on a desktop of its own that is never displayed).
     script('drawer side (#143): pure + host on a hidden desktop', ROOT / 'tests/drawer-side/run.py', ['-I'])
+    # The « Mode Annotation » banner's rectangle in the three tab layouts, the column's fold and its column over the page
+    # (bug 2026-12-14, compact column): pure cut at 4 DPI, then src/main.cpp with the banner window on a hidden desktop.
+    script('annotation banner: pure + host on a hidden desktop', ROOT / 'tests/annotation-banner/run.py', ['-I'])
     # #143 · Infobulle B of the side column's tabs and favourites (src/side-tip.h): box, place, delay / chaining, motion (pure).
     fixture('side_tip_test', [*STRICT, 'tests/side_tip_test.cpp', '-luser32'])
     # The window's resize border over the chat panel, the drawers and the layers (src/resize-border.h; trial 0.3.952):

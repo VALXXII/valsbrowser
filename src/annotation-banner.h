@@ -149,6 +149,11 @@ inline int BannerHitAt(const BannerLayout& l, bool reminder, float x, float y) {
     if (reminder && Inside(l.remind, x, y)) return BannerRemind;
     return BannerNone;
 }
+// What covers the band's left end, in device pixels from its left edge (0 = nothing, at most its width): the complete
+// column opened over the page (a narrow window's fold button, src/main.cpp SidebarHoles) reaches `coverRight` (client px,
+// the same pixel edge as the hole it cuts in the page windows). The band is page-area UI: there it is cut away like the
+// page (transparent, click-through), so the column and its buttons stay whole above it (bug 2026-12-14, compact column).
+inline int BannerCutPx(const RECT& band, int coverRight) { return std::max(0, std::min<int>(coverRight - band.left, band.right - band.left)); }
 inline void PaintBanner(Ink& ink, float w, float h, const BannerVisual& v, const std::function<void()>& backdrop = {}) {
     using namespace BannerSpec;
     auto* t = ink.Target(); const auto l = LayoutBanner(ink, w, v.beta, v.chatShown);
@@ -265,6 +270,7 @@ class Banner : public Animator::Client {
     static constexpr long long RootKey = 1, QuitKey = 2, RemindKey = 3, ChatKey = 4, CommentKey = 5;
     bool chat_ = false, chatActive_ = false;   // the switch is shown / « Commentaire » is chosen
     float hidden_ = 0;                          // R25: DIP of the band still above its visible part while it slides
+    int cutPx_ = 0;                             // device px of the band's left end under the column over the page (BannerCutPx)
     static long long KeyOf(int item) { return item == BannerQuit ? QuitKey : item == BannerChat ? ChatKey : item == BannerComment ? CommentKey : RemindKey; }
     static int ItemOf(long long key) { return key == QuitKey ? BannerQuit : key == ChatKey ? BannerChat : key == CommentKey ? BannerComment : BannerRemind; }
     HINSTANCE instance_ = nullptr; HWND parent_ = nullptr; std::wstring root_; BannerHooks hooks_;
@@ -291,14 +297,17 @@ class Banner : public Animator::Client {
         if (v.waveAmp > 0 && presence_.IsOpen()) ++waveFrames_;
         lastRender_ = now;
         const double seconds = std::chrono::duration<double>(now.time_since_epoch()).count(); auto backdrop = backdrop_; const float hidden = hidden_;
-        layer_.paint = [v, opacity, dy, seconds, backdrop, hidden](Ink& ink, float w, float hv) {
+        const float cut = cutPx_ / layer_.Scale();
+        layer_.paint = [v, opacity, dy, seconds, backdrop, hidden, cut](Ink& ink, float w, float hv) {
             const float h = hv + hidden;   // R25: the band's full height; only its lower part is in the window while it slides
             auto* t = ink.Target(); D2D1_MATRIX_3X2_F base; t->GetTransform(&base);
+            if (cut > 0) t->PushAxisAlignedClip({cut, 0, std::max(cut, w), hv}, D2D1_ANTIALIAS_MODE_ALIASED);   // under the column: nothing
             t->SetTransform(D2D1::Matrix3x2F::Translation(0, dy - hidden) * base);
             ID2D1Layer* group = nullptr; const bool pushed = ink.PushOpacity(opacity, group);
             PaintBanner(ink, w, h, v, backdrop ? [&] { backdrop(ink, w, h, seconds); } : std::function<void()>());
             if (pushed) ink.PopOpacity(group);
             t->SetTransform(base);
+            if (cut > 0) t->PopAxisAlignedClip();
         };
         // V3-B: raised above the page only when shown / moved, never per wave frame (a z-order call 30 times a
         // second made every frame cost a window-position round trip).
@@ -308,9 +317,9 @@ class Banner : public Animator::Client {
         bool done = false;
         if (waveOnly && !raiseNext_ && opacity >= 1 && dy == 0 && hidden_ == 0) {
             const auto z = WaveZones(Layout(), beta_, v.reminder); const float k = layer_.Scale(), w = Width(), h = BannerSpec::height;
-            const RECT span{LONG(std::ceil(z.left * k)), 0, LONG(std::floor(z.right * k)), LONG(std::lround(h * k))};
+            const RECT span{std::max<LONG>(LONG(std::ceil(z.left * k)), cutPx_), 0, LONG(std::floor(z.right * k)), LONG(std::lround(h * k))};
             const auto& tones = AccentTone::BandCached(v.accent);
-            if (z.right > z.left) done = layer_.PresentRegion(rect_, span, [&](std::uint32_t* px, int stride, RECT d) { RasterBandSpan(px, stride, d, w, h, k, v.waveSeconds, v.waveAmp, z, tones); });
+            if (span.right > span.left) done = layer_.PresentRegion(rect_, span, [&](std::uint32_t* px, int stride, RECT d) { RasterBandSpan(px, stride, d, w, h, k, v.waveSeconds, v.waveAmp, z, tones); });
         }
         if (!done) layer_.Present(rect_, raiseNext_);
         raiseNext_ = false;
@@ -344,6 +353,12 @@ class Banner : public Animator::Client {
     bool Handle(UINT m, WPARAM w, LPARAM l, LRESULT& r) {
         const float s = 1 / layer_.Scale(); const float x = GET_X_LPARAM(l) * s, y = GET_Y_LPARAM(l) * s;
         switch (m) {
+        case WM_NCHITTEST: {   // under the column over the page: its clicks go to the column (the window beneath)
+            if (cutPx_ <= 0) return false;
+            POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)}; ScreenToClient(layer_.Window(), &p);
+            if (p.x < cutPx_) { r = HTTRANSPARENT; return true; }
+            return false;
+        }
         case WM_MOUSEMOVE: { TRACKMOUSEEVENT t{sizeof(t), TME_LEAVE, layer_.Window(), 0}; TrackMouseEvent(&t);
             const int hit = BannerHitAt(Layout(), reminderOn_, x, y); if (hit != hover_) { hover_ = hit; Interact(); } r = 0; return true; }
         case WM_MOUSELEAVE: hover_ = 0; Interact(); r = 0; return true;
@@ -428,6 +443,13 @@ public:
         return true;
     }
     void Move(RECT rect) { rect_ = rect; raiseNext_ = true; if (presence_.Visible(Motion::Now())) Render(Motion::Now()); }
+    // The column over the page reaches `coverRight` (client px; <= the band's left: nothing covers it). Before Show / Move
+    // / Slide, which present it; a change alone (the column opening over a band that does not move) presents at once.
+    void SetCover(RECT rect, int coverRight) {
+        const int cut = BannerCutPx(rect, coverRight); if (cut == cutPx_) return;
+        cutPx_ = cut; if (layer_.Window() && presence_.Visible(Motion::Now())) { rect_ = rect; Render(Motion::Now()); }
+    }
+    int CutForTest() const { return cutPx_; }
     // R25: the band slides under the toolbar: `rect` is its visible part, `hiddenDip` what is still above it (drawn
     // shifted up, laid out at its full height). 0 = in place.
     void Slide(RECT rect, float hiddenDip) { hidden_ = std::max(0.f, hiddenDip); Move(rect); }
