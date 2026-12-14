@@ -55,6 +55,7 @@
 #include "debug-sandbox.h"
 #include "motion-lab.h"
 #include "webview2-runtime.h"
+#include "elevation.h"
 #include "webview2-install.h"
 #include <wrl/client.h>
 #include "viewport-scrollbar.h"
@@ -6483,7 +6484,7 @@ HRESULT CreateEngine(std::uint64_t generation){
 }
 void EngineReady(){
     if(!keepEngineUpAt)keepEngineUpAt=GetTickCount64();   // the adopted keeps' guard counts from here (SweepKeptDownloads)
-    LPWSTR version=nullptr;if(Check(environment->get_BrowserVersionString(&version),L"get_BrowserVersionString")&&version){Log(L"RUNTIME "+std::wstring(version));CoTaskMemFree(version);}
+    LPWSTR version=nullptr;if(Check(environment->get_BrowserVersionString(&version),L"get_BrowserVersionString")&&version){Log(L"RUNTIME "+std::wstring(version));if(const auto floor=WR::RuntimeFloorLog(version);!floor.empty())Log(floor); /* log only: no floor is enforced (src/webview2-runtime.h) */CoTaskMemFree(version);}
     RestoreSession();if(debugSandboxAtStart&&!smoke)Defer([]{OpenSandbox();});
 }
 // The new instance starts only after this one has closed: WM_CLOSE (saves, clear on exit — in
@@ -7371,7 +7372,7 @@ int WINAPI wWinMain(HINSTANCE hi,HINSTANCE,LPWSTR args,int show){
     // A link or a file while this profile already has a window: that window opens it (onboarding, if any, belongs
     // to the first window: a launch with a link shows it first, then opens the link in the first tab).
     if(HandOverLaunchTarget()){CoUninitialize();return 0;}
-    Log(L"START browser");{const char* st=UiLanguage::StatusText(uiLanguage.status);Log(std::wstring(L"UI LANGUAGE ")+(uiLanguage.locale==I18n::Locale::En?L"en":L"fr")+L" ("+std::wstring(st,st+std::strlen(st))+L")");}Log(std::wstring(L"VAULT state: ")+(Vault::Active()?L"active":L"inactive"));   /* P-I1: what a product run reports */
+    Log(L"START browser");if(Elevation::IsElevated())Log(L"ELEVATED browser running as administrator (inherited from what started it: an elevated setup, update or terminal); left as is, see src/elevation.h");{const char* st=UiLanguage::StatusText(uiLanguage.status);Log(std::wstring(L"UI LANGUAGE ")+(uiLanguage.locale==I18n::Locale::En?L"en":L"fr")+L" ("+std::wstring(st,st+std::strlen(st))+L")");}Log(std::wstring(L"VAULT state: ")+(Vault::Active()?L"active":L"inactive"));   /* P-I1: what a product run reports */
 #ifdef BROWSER_E2E_VAULT_HOST
     Log(L"E2E VAULT HOST: vault active, foreground condition lifted (test host only)");   /* binary marker, absent from dev/release (tests/e2e/product_markers.ps1) */
 #endif

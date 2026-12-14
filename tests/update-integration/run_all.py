@@ -280,6 +280,8 @@ def existing_fixtures() -> None:
     fixture('kept_downloads_test', [*STRICT, '-municode', 'tests/downloads/kept_downloads_test.cpp'], [kept_work])
     # Directory loops that never throw (src/fs-safe.h, SEC-27): an unlistable sub-folder ends the loop, not the process.
     fixture('fs_safe_test', [*STRICT, 'tests/fs_safe_test.cpp', '-ladvapi32'])
+    # Elevation read at start, and the setup / update helper starting the browser at the desktop user's level (src/elevation.h).
+    fixture('elevation_test', [*STRICT, 'tests/elevation_test.cpp', '-ladvapi32', '-luser32'])
     # One taskbar identity for every installed version (src/taskbar-identity.h; e2e: tests/e2e/taskbar_identity_e2e.py).
     fixture('taskbar_identity_test', [*STRICT, 'tests/taskbar_identity_test.cpp', '-lole32', '-luuid', '-lshell32', '-lshlwapi'])
     # Browser as a selectable default browser (src/default-browser.h: registration under a throwaway HKCU test key only,

@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "annotations-migration.h"
+#include "elevation.h"          // setup / update launches start the browser at the desktop user's level
 #include "install-transaction.h"  // root lock + durable repair record (shared with the setup)
 #include "setup-uninstall-key.h"  // DisplayVersion of the setup's per-user uninstall entry, if present
 #include "update-package.h"
@@ -121,6 +122,15 @@ bool Launch(const std::wstring& exe, const std::vector<std::wstring>& args, PROC
     si.cb = sizeof(si);
     std::wstring dir = Parent(exe);
     return CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi) != 0;
+}
+
+// The browser started BY the setup or an update (not the launcher forwarding a person's own start): never with an
+// elevated token inherited from an elevated setup or browser (src/elevation.h); the fallback is Launch's.
+bool LaunchBrowserAsDesktopUser(const std::wstring& exe, PROCESS_INFORMATION& pi) {
+    std::string how;
+    const bool ok = Elevation::StartAsDesktopUser(exe, Quote(exe), Parent(exe), pi, how);
+    if (how != "not elevated") Log("launch elevation: " + how);
+    return ok;
 }
 
 bool ValidExeAt(const std::wstring& exe) {
@@ -696,7 +706,7 @@ void Relaunch(const std::wstring& exe) {
         return;
     }
     PROCESS_INFORMATION pi{};
-    if (Launch(exe, {}, pi)) {
+    if (LaunchBrowserAsDesktopUser(exe, pi)) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
         Log("previous version relaunched");
@@ -1037,7 +1047,7 @@ int RunInstall(const std::string& nonce) {
         return abortBeforeSwitch("pending-write", 28);
     }
     PROCESS_INFORMATION pi{};
-    if (!Launch(targetExe, {}, pi)) {
+    if (!LaunchBrowserAsDesktopUser(targetExe, pi)) {
         DeleteFileW(pending.c_str());
         restore();
         return abortBeforeSwitch("launch-failed", 29);
