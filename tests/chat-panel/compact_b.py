@@ -458,6 +458,7 @@ try:
                           ["Address.module.css", "src/components/checkout/shipping-address/fields"]] and r1a["notes"] and r1a["notes"][0] == "2 annotations" and r1a["notes"][2] == 32 and r1a["rule"]
           and r1a["n"] == "6" and r1a["chip"] == "6 fichiers lus · 2 annotations" and r1a["buttons"] == 0 and r1a["h"] == 6 * 28 + 1 + 32 + 8,
           "cas 1a: each file read with its folder in grey; « 2 annotations » apart under a rule (32 px), not in the « 6 »; « 6 fichiers lus · 2 annotations »; nothing to click; 209 px", r1a)
+    check(r1a["notes"] and r1a["notes"][1] is None, "cas 12: « 2 annotations » alone — no page nor site after it (the browser is not told where they were read)", r1a["notes"])
     check(r1a["dir"] == ["rgba(255, 255, 255, 0.4)", "12px", "16px"] and r1a["nt"][0] == "rgba(255, 255, 255, 0.6)" and r1a["name"] == ["rgba(255, 255, 255, 0.8)", "13px", "18px"],
           "cas 1a: values — name 13/18 #FFFFFFCC, folder 12/16 #FFFFFF66, « N annotations » #FFFFFF99", [r1a["name"], r1a["dir"], r1a["nt"]])
     turn_shot("1a-lus-annotations", "1a-lus-annotations.png")
@@ -467,11 +468,11 @@ try:
       const code=getComputedStyle(rows[0].querySelector('.cb-code')),st=rows[0].querySelector('.cb-state');
       return {chip:b.innerText,name:b.getAttribute('aria-label'),sep:getComputedStyle(b.querySelector('.cb-sep')).color,fail:getComputedStyle(b.querySelector('.cb-m')).color,
         rows:rows.map(r=>[r.querySelector('.cb-code').textContent,r.querySelector('.cb-state').innerText,!!r.querySelector('.cb-state svg')]),code:[code.fontFamily.split(',')[0],code.fontSize,code.lineHeight,code.color,code.fontVariantLigatures],
-        stw:st.getBoundingClientRect().width,stc:getComputedStyle(st.firstChild).color,h:l.getBoundingClientRect().height,rows2:document.querySelector('.cb-chips').getBoundingClientRect().height}})()""")
+        stw:st.getBoundingClientRect().width,stc:getComputedStyle(st.querySelector('span')).color,x:getComputedStyle(st.querySelector('svg')).color,h:l.getBoundingClientRect().height,rows2:document.querySelector('.cb-chips').getBoundingClientRect().height}})()""")
     check(r1b["chip"] == "2 · 1 échec" and r1b["name"] == "2 commandes · 1 échec" and r1b["sep"] == "rgba(255, 255, 255, 0.4)" and r1b["fail"] == "rgb(255, 138, 128)"
-          and r1b["rows"] == [['npx stylelint "src/**/*.css"', "échec", False], ["npx vitest run src/components/form", "", True]] and r1b["code"] == ['"JetBrains Mono"', "11px", "16px", "rgba(255, 255, 255, 0.8)", "none"]
-          and r1b["stw"] == 40 and r1b["stc"] == "rgb(255, 138, 128)" and r1b["h"] == 64,
-          "cas 1b: « 2 · 1 échec » (« · » #FFFFFF66, « 1 échec » #FF8A80); each command in JetBrains Mono 11/16, a 40 px column: « échec » red or a check; 64 px", r1b)
+          and r1b["rows"] == [['npx stylelint "src/**/*.css"', "échec", True], ["npx vitest run src/components/form", "", True]] and r1b["code"] == ['"JetBrains Mono"', "11px", "16px", "rgba(255, 255, 255, 0.8)", "none"]
+          and r1b["stw"] == 64 and r1b["stc"] == "rgb(255, 138, 128)" and r1b["x"] == "rgb(255, 123, 110)" and r1b["h"] == 64,
+          "cas 1b + Chief's decision: « 2 · 1 échec »; each command in JetBrains Mono 11/16; a failed one « × échec » (cross #FF7B6E, word #FF8A80, 64 px, cas 13's drawing), else a check; 64 px", r1b)
     turn_shot("1b-commandes", "1b-commandes.png")
     # cas 1c · searches: text in mono, « dans » the folder in grey; no count (the agents do not tell it)
     load("cb-cas-1c", h=700)
@@ -587,7 +588,7 @@ try:
     turn_shot("9-conflit", "9-conflit.png")
     # cas 10 · web pages (a tab each), an external tool, a move with the modified files
     load("cb-cas-10-pages", h=700)
-    r10 = cdp.js("[Array.from(document.querySelectorAll('.cb-chip')).map(b=>b.dataset.cb+':'+b.getAttribute('aria-label')), Array.from(document.querySelectorAll('.cb-list .cb-page .cb-fn')).map(n=>n.textContent)]")
+    r10 = cdp.js("[Array.from(document.querySelectorAll('.cb-chip')).map(b=>b.dataset.cb+':'+b.getAttribute('aria-label')), Array.from(document.querySelectorAll('.cb-list .cb-page .cb-fn')).map(n=>n.querySelector('.cb-dom').textContent+((n.querySelector('.cb-path')||{dataset:{}}).dataset.full||''))]")
     check(r10[0] == ["mod:3 fichiers modifiés, 18 lignes ajoutées, 9 retirées", "read:4 fichiers lus", "find:1 recherche", "web:2 pages web consultées", "mcp:1 outil externe"]
           and r10[1] == ["developer.mozilla.org/fr/docs/Web/CSS/Media_queries", "web.dev/articles/responsive-web-design-basics"],
           "cas 10: one chip per type, only when there are some (pages web, outils); each page in the list", r10)
@@ -611,6 +612,59 @@ try:
     check(r11 == ["A lu Checkout.tsx", "A lu Form.module.css", "Les marges du formulaire sont écrites en dur, et la grille garde deux colonnes partout. Je commence par les variables du thème.", "Modifie tokens.css…"]
           and cdp.js("!document.querySelector('.turn > .text')"), "cas 11: once an action follows, the words are a row of the thread (a dot), nothing under it", r11)
     turn_shot("11-texte-rejoint", "11-texte-rejoint.png")
+    # ================================================================== cas 12 · 13 (Designer's decisions after round 2)
+    # cas 12 · pages web: the address — domain 500 in clear, path in grey, cut in the middle of the path
+    load("cb-cas-12-pages", h=700)
+    r12 = cdp.js("""Array.from(document.querySelectorAll('.cb-list .cb-page')).map(r=>{const d=r.querySelector('.cb-dom'),p=r.querySelector('.cb-path');
+      return [d.textContent,getComputedStyle(d).fontWeight,getComputedStyle(d).color,p?p.dataset.full:'',p?getComputedStyle(p).color:'']})""")
+    check(r12 == [["developer.mozilla.org", "500", "rgba(255, 255, 255, 0.8)", "/fr/docs/Web/CSS/Media_queries", "rgba(255, 255, 255, 0.4)"], ["web.dev", "500", "rgba(255, 255, 255, 0.8)", "/articles/responsive-web-design-basics", "rgba(255, 255, 255, 0.4)"]],
+          "cas 12: a web page's address — the domain in clear (500, #FFFFFFCC), the path in grey (#FFFFFF66), no https:// nor www.", r12)
+    cdp.call("Emulation.setDeviceMetricsOverride", width=300, height=700, deviceScaleFactor=1, mobile=False); time.sleep(.3)
+    cdp.js("window.dispatchEvent(new Event('resize'))"); time.sleep(.2)
+    r12c = cdp.js("Array.from(document.querySelectorAll('.cb-list .cb-page')).map(r=>[r.querySelector('.cb-dom').textContent,r.querySelector('.cb-path').textContent,r.querySelector('.cb-fn').scrollWidth<=r.querySelector('.cb-fn').clientWidth+1])")
+    check(r12c[0][0] == "developer.mozilla.org" and "…" in r12c[0][1] and r12c[0][1].startswith("/") and r12c[0][1].endswith("queries") and r12c[0][2],
+          "cas 12: too long, the address is cut in the middle of its path — the domain and the end stay", r12c)
+    cdp.call("Emulation.setDeviceMetricsOverride", width=380, height=700, deviceScaleFactor=1, mobile=False)
+    # cas 13 · 1: a change that fails — in the thread, then counted and marked
+    load("cb-cas-13-modif-live", h=500)
+    r13a = cdp.js("Array.from(document.querySelectorAll('.cb-thread > .cb-row.cb-fail')).map(r=>[r.querySelector('.cb-tx').textContent,getComputedStyle(r.querySelector('.cb-tx')).color,getComputedStyle(r.querySelector('.cb-mk svg')).color,!!r.querySelector('.fail-tag')])")
+    check(r13a == [["N'a pas pu modifier Checkout.tsx", "rgba(255, 255, 255, 0.5)", "rgb(255, 123, 110)", False]],
+          "cas 13 · 1: in the thread — the red cross and « N'a pas pu modifier Checkout.tsx » at 50 %, no « (échec) », no +/−", r13a)
+    load("cb-cas-13-modif", h=700)
+    r13b = cdp.js("""(()=>{const b=document.querySelector('.cb-chip.cb-mod'),f=b.querySelector('.cb-fails');return {chip:b.innerText.replace(/\\n/g,''),name:b.getAttribute('aria-label'),
+      fail:[getComputedStyle(f).color,getComputedStyle(f).fontWeight,getComputedStyle(f.querySelector('.cb-sep')).color],
+      rows:Array.from(document.querySelectorAll('.cb-list > .cb-file')).map(r=>[r.querySelector('.cb-nm').textContent,r.tagName,r.innerText.replace(/\\n/g,' ').trim()]),
+      failed:(()=>{const r=document.querySelector('.cb-list .cb-failed');const st=r.querySelector('.cb-fstate');return [getComputedStyle(r.querySelector('.cb-fn')).color,st.getBoundingClientRect().width,getComputedStyle(st.querySelector('svg')).color,getComputedStyle(st.querySelector('span')).color]})()}})()""")
+    check(r13b["chip"] == "3 fichiers modifiés+21−18·  1 échec" and r13b["fail"] == ["rgb(255, 138, 128)", "500", "rgba(255, 255, 255, 0.4)"] and r13b["name"].endswith(", 1 échec"),
+          "cas 13 · 1: the chip counts what changed — « 3 fichiers modifiés +21 −18 ·  1 échec » (« 1 échec » #FF8A80 500)", r13b)
+    check([r[0] for r in r13b["rows"]] == ["Form.module.css", "Field.tsx", "Checkout.tsx", "Address.module.css"] and r13b["rows"][2][1] == "DIV" and r13b["rows"][2][2].endswith("échec")
+          and r13b["failed"] == ["rgba(255, 255, 255, 0.5)", 64, "rgb(255, 123, 110)", "rgb(255, 138, 128)"],
+          "cas 13 · 1: in the list the failed change keeps its place — its name at 50 %, « × échec » in the +/− columns (64 px), it opens nothing", r13b)
+    # cas 13 · 2: a read that fails
+    load("cb-cas-13-lecture", h=700)
+    r13c = cdp.js("""(()=>{const b=document.querySelector('.cb-chip[data-cb=read]');const r=document.querySelector('.cb-list .cb-failed');
+      return {chip:b.innerText,name:b.getAttribute('aria-label'),rows:Array.from(document.querySelectorAll('.cb-list .cb-item .cb-nm')).map(n=>n.textContent),
+        f:[r.querySelector('.cb-nm').textContent,getComputedStyle(r.querySelector('.cb-nm')).color,getComputedStyle(r.querySelector('.cb-dir')).color,r.querySelector('.cb-fstate').innerText.trim()]}})()""")
+    check(r13c["chip"] == "4 · 1 échec" and r13c["name"] == "4 fichiers lus · 1 échec" and r13c["rows"] == ["Checkout.tsx", "Form.module.css", "config.json", "vite.config.ts", "Field.tsx"]
+          and r13c["f"] == ["config.json", "rgba(255, 255, 255, 0.5)", "rgba(255, 255, 255, 0.3)", "échec"],
+          "cas 13 · 2: « 4 · 1 échec » (« 4 fichiers lus · 1 échec »); the failed read keeps its place in reading order, name and folder greyed, « × échec » at the right", r13c)
+    # cas 13 · 3 and 4: refusals, worded by their kind, never counted
+    load("cb-cas-13-refus", h=500)
+    r13d = cdp.js("Array.from(document.querySelectorAll('.cb-thread > .cb-row.cb-refused .cb-tx')).map(n=>n.textContent)")
+    check(r13d == ["Commande refusée · npm run build", "Lecture refusée · notes-client.md"], "cas 13 · 3: « Commande refusée · npm run build », « Lecture refusée · notes-client.md »", r13d)
+    load("cb-cas-13-refus-web", h=700)
+    r13e = cdp.js("Array.from(document.querySelectorAll('.cb-thread > .cb-row.cb-refused .cb-tx')).map(n=>n.textContent)")
+    load("cb-cas-13-refus-autres", h=500)
+    r13e += cdp.js("Array.from(document.querySelectorAll('.cb-thread > .cb-row.cb-refused .cb-tx')).map(n=>n.textContent)")
+    check(r13e == ["Page web refusée · web.dev", "Outil refusé · Capturer la page", "Déplacement refusé · Address.tsx", "Suppression refusée · Legacy.tsx", "Étape refusée · Switch the grid to subgrid"],
+          "cas 13 · 4: « Page web refusée · web.dev », « Outil refusé · Capturer la page », « Déplacement refusé · … », « Suppression refusée · … », any other kind « Étape refusée · » its title", r13e)
+    load("cb-cas-13-refus-fin", h=500)
+    r13f = cdp.js("Array.from(document.querySelectorAll('.cb-chip')).map(b=>b.dataset.cb+':'+b.getAttribute('aria-label'))")
+    check(r13f == ["mod:3 fichiers modifiés, 25 lignes ajoutées, 15 retirées", "read:4 fichiers lus"], "cas 13 · 3: after the turn nothing refused is counted — no « commandes » chip, « 4 » lus without the refused read", r13f)
+    load("cb-cas-13-refus-web-fin", h=500)
+    r13g = cdp.js("Array.from(document.querySelectorAll('.cb-chip')).map(b=>b.dataset.cb+':'+b.getAttribute('aria-label'))")
+    check([c for c in r13g if c.startswith(("web", "mcp"))] == ["web:1 page web consultée"], "cas 13 · 4: « pages web » counts the page visited only; no « outils externes » chip (its one tool was refused)", r13g)
+
     if COMPARE:
         try:
             from PIL import Image, ImageCms
@@ -707,6 +761,9 @@ try:
     run_frames("the thread goes, the chips rise in (end of the turn)", "cb-en-cours", None, END, h=330)
     run_frames("a stopped turn", "cb-en-cours", None, "devHost.send({type:'turn.end',turnId:'t1',stopReason:'cancelled',durationMs:41000,changes:[{path:'src/styles/tokens.css',status:'modified',added:6,removed:0}]})", h=330)
     run_frames("« Modifications annulées » (its list open)", "cb-replie", chip("mod"), "devHost.send({type:'turn.undone',turnId:'t1',ok:true})", h=380)
+    run_frames("cas 13: a failed change arrives in the thread", "cb-cas-13-modif-live", None, "devHost.send({type:'toolCall',turnId:'t1',id:'f9',title:'Edit src/a.css',kind:'edit',status:'failed',locations:[{path:'src/a.css'}]})", h=330)
+    run_frames("cas 13: a running step refused (its grey row)", "cb-cas-13-modif-live", None, "devHost.send({type:'toolCallUpdate',id:'e3',status:'failed',refused:true})", h=330)
+    run_frames("cas 13: the failed change's list opens and closes", "cb-cas-13-modif", chip("mod"), chip("mod") + ";" + W.format(300) + ";" + chip("mod"), h=380, ms=800)
     run_frames("a chip clicked during the end of the turn (interrupted)", "cb-en-cours", None, END + ";" + W.format(90) + ";document.querySelector('.cb-chip.cb-mod').click()", h=330)
     cdp.call("Emulation.setDeviceMetricsOverride", width=380, height=698, deviceScaleFactor=1, mobile=False)
 

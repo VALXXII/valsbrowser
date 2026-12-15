@@ -922,3 +922,10 @@ tests : `tests/chat-panel/compact_b.py`.
 - Noms de fichiers coupés au milieu (l'extension reste), infobulle C5 de Browser (texte entier d'une ligne coupée).
 - Mouvement : ce qui part s'efface dans une couche à part, hors du contenu défilé (`.cb-ghosts`) et suit ce qui est au-dessus ;
   les glissements s'ajoutent aux entrées en cours (`composite: add`). Test image par image : `tests/chat-panel/compact_b.py`.
+- Cas 12 (sans les données absentes) : « 2 annotations » seul (ni page ni site) ; recherche : le texte cherché et « dans »
+  son dossier (pas de nombre de résultats) ; page web : le domaine en clair (500), le chemin en gris, coupé au milieu du chemin.
+- Cas 13 (échecs et refus) : un échec — croix rouge et « N'a pas pu modifier / lire X » dans le fil (les autres types gardent
+  « (échec) »), « · N échec » dans la pastille de son type (le nombre ne compte que ce qui a eu lieu), ligne marquée
+  « × échec » (64 px) à sa place dans la liste, qui ne s'ouvre pas ; les commandes aussi (décision de Chief). Un refus —
+  ligne grise avec le mot de son type (« Commande / Lecture / Page web / Outil / Déplacement / Suppression / Modification
+  refusé(e) · … », sinon « Étape refusée · » et le titre de l'étape), jamais comptée. Planches : `design/chat-compact-b-evidence/paper/cas/12-*`, `13-*`.

@@ -584,6 +584,40 @@
       cbEdit("e0", "src/styles/tokens.css", null, null, "in_progress")]),
   });
   SC["cb-cas-10-deplacement"] = SC["cb-cas-10-pages"].slice(0, 2).concat(openChip("mod"));
+  // cas 12 · without what the browser is not told (the page of the annotations, a search's results, a page's title): the
+  // lists of cas 1a, 1c and 10 as they are; cas 13 · failures (counted in their type, marked in its list) and refusals (a
+  // grey row with the word of their kind, never counted)
+  const cbFail = (k, kind, path) => CBS(k, { title: (kind === "read" ? "Read " : "Edit ") + path, kind, status: "failed", locations: [{ path }] });
+  const cbRefused = (k, extra) => CBS(k, Object.assign({ status: "failed", refused: true }, extra));
+  const C13_EDITS = [cbEdit("e0", "src/styles/Form.module.css", 14, 11), cbEdit("e1", "src/components/Field.tsx", 4, 3), cbFail("e2", "edit", "src/pages/Checkout.tsx"),
+    cbSay("m1", "Checkout.tsx est en lecture seule. Je le laisse et je continue."), cbEdit("e3", "src/styles/Address.module.css", 3, 4)];
+  Object.assign(SC, {
+    "cb-cas-13-modif-live": runWith(24, C13_EDITS.slice(0, 4).concat([cbEdit("e3", "src/styles/Address.module.css", null, null, "in_progress")])),
+    "cb-cas-13-modif": doneWith(C_READ6.slice(0, 4).concat([cbCmd("x0", "npm run lint"), cbCmd("x1", "npm test")], C13_EDITS),
+      { changes: [cbChg("src/styles/Form.module.css", 14, 11), cbChg("src/components/Field.tsx", 4, 3), cbChg("src/styles/Address.module.css", 3, 4)] }).concat(openChip("mod")),
+    "cb-cas-13-lecture": doneWith([cbRead("r0", "src/pages/checkout/Checkout.tsx"), cbRead("r1", "src/components/form/Form.module.css"), cbFail("r2", "read", "src/config.json"),
+      cbSay("m1", "config.json est introuvable. Je prends les réglages dans vite.config.ts."), cbRead("r3", "vite.config.ts"), cbRead("r4", "src/components/form/Field.tsx"),
+      cbCmd("x0", "npm run lint"), cbCmd("x1", "npm test")], { changes: C_CHG7.slice(0, 3) }).concat(openChip("read")),
+    "cb-cas-13-refus": runWith(32, [cbRead("r0", "src/pages/Checkout.tsx"), cbRefused("x0", { title: "npm run build", kind: "execute", args: { command: "npm run build" } }),
+      cbSay("m1", "D'accord, je ne lance pas le build."), cbRefused("r1", { title: "Read notes-client.md", kind: "read", locations: [{ path: "docs/notes-client.md" }] }),
+      cbEdit("e0", "src/styles/Form.module.css", null, null, "in_progress")]),
+    "cb-cas-13-refus-fin": doneWith([cbRead("r0", "src/pages/Checkout.tsx"), cbRead("r2", "src/styles/Form.module.css"), cbRead("r3", "src/components/Field.tsx"), cbRead("r4", "src/styles/tokens.css"),
+      cbRefused("x0", { title: "npm run build", kind: "execute", args: { command: "npm run build" } }), cbRefused("r1", { title: "Read notes-client.md", kind: "read", locations: [{ path: "docs/notes-client.md" }] })], { changes: C_CHG7.slice(0, 3) }),
+    "cb-cas-13-refus-web": runWith(41, [cbRead("r0", "src/pages/Checkout.tsx"),
+      CBS("w0", { title: "Fetch https://developer.mozilla.org/fr/docs/Web/CSS/Media_queries", kind: "fetch", status: "completed", args: { url: "https://developer.mozilla.org/fr/docs/Web/CSS/Media_queries" } }),
+      cbRefused("w1", { title: "Fetch https://web.dev/articles/responsive-web-design", kind: "fetch", args: { url: "https://web.dev/articles/responsive-web-design" } }),
+      cbRefused("t0", { title: "mcp__browser-annotations-preview__browser_page_capture", kind: "other" }),
+      cbEdit("e0", "src/styles/Form.module.css", null, null, "in_progress")]),
+    "cb-cas-13-refus-autres": runWith(44, [cbRefused("mv", { title: "Move Address.tsx", kind: "move", locations: [{ path: "src/address/Address.tsx" }, { path: "src/forms/Address.tsx" }] }),
+      cbRefused("dl", { title: "Delete Legacy.tsx", kind: "delete", locations: [{ path: "src/Legacy.tsx" }] }),
+      cbRefused("ot", { title: "Switch the grid to subgrid", kind: "other" }),
+      cbEdit("e0", "src/styles/Form.module.css", null, null, "in_progress")]),
+    "cb-cas-13-refus-web-fin": doneWith([cbRead("r0", "src/pages/Checkout.tsx"),
+      CBS("w0", { title: "Fetch https://developer.mozilla.org/fr/docs/Web/CSS/Media_queries", kind: "fetch", status: "completed", args: { url: "https://developer.mozilla.org/fr/docs/Web/CSS/Media_queries" } }),
+      cbRefused("w1", { title: "Fetch https://web.dev/articles/responsive-web-design", kind: "fetch", args: { url: "https://web.dev/articles/responsive-web-design" } }),
+      cbRefused("t0", { title: "mcp__browser-annotations-preview__browser_page_capture", kind: "other" })], { changes: C_CHG7.slice(0, 3) }),
+  });
+  SC["cb-cas-12-pages"] = SC["cb-cas-10-pages"];
   // « Ton agent » (worker B): the first message's block while no agent is ready (Paper 22N3-0), from `agents.setup` as
   // src/chat-ton-agent.h sends it (the words are the host's catalogue). `ta(...)` builds one; the rows from the agents' one status.
   const TA_ROW = {

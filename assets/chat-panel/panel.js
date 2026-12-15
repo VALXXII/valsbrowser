@@ -2499,6 +2499,9 @@
     chat_cb_failed: "échec", chat_cb_moved: "déplacé", chat_cb_on_page: "sur {0}", chat_cb_in_folder: "dans {0}",
     chat_cb_waiting: "Attend votre accord…", chat_cb_stopped_file: "Arrêté. {0} n'a pas été modifié.",
     chat_cb_refused_edit: "Modification refusée · {0}", chat_cb_refused_command: "Commande refusée · {0}", chat_cb_refused_step: "Étape refusée · {0}",
+    chat_cb_refused_read: "Lecture refusée · {0}", chat_cb_refused_page: "Page web refusée · {0}", chat_cb_refused_tool: "Outil refusé · {0}",
+    chat_cb_refused_move: "Déplacement refusé · {0}", chat_cb_refused_delete: "Suppression refusée · {0}",
+    chat_cb_failed_edit: "N'a pas pu modifier {0}", chat_cb_failed_read: "N'a pas pu lire {0}",
     chat_cb_searched: "A cherché « {0} »", chat_cb_searching: "Cherche « {0} »…", chat_cb_fetched: "A consulté {0}", chat_cb_fetching: "Consulte {0}…",
     chat_cb_moved_to: "A déplacé {0} vers {1}", chat_cb_moving_to: "Déplace {0} vers {1}…", chat_cb_used_tool: "A utilisé {0}",
   };
@@ -2694,17 +2697,32 @@
     const at = file ? text.lastIndexOf(file) : -1;
     return at >= 0 ? { before: text.slice(0, at), name: file, after: text.slice(at + file.length) } : { text };
   }
-  // cas 5 · a step refused by the user: a grey row « Modification refusée · Checkout.tsx » (never in the chips)
+  // cas 5 · a step refused by the user: a grey row « Modification refusée · Checkout.tsx » (never in the chips). Cas 13 · 3
+  // and 4: the word of its kind — « Commande refusée · npm run build » (the whole command), « Lecture refusée · notes.md »,
+  // « Page web refusée · web.dev », « Outil refusé · Capturer la page », « Déplacement refusé · … », « Suppression refusée
+  // · … »; any other kind « Étape refusée · » and the step's title.
+  const fileWords = (id, name) => { const tpl = tr(id, "\u0001"), at = tpl.indexOf("\u0001"); return { before: tpl.slice(0, at), name, after: tpl.slice(at + 1) }; };
   function cbRefusedWords(x) {
     const paths = (x.locations || []).map((l) => l && l.path).filter((p) => typeof p === "string" && p);
-    const a = x.args || {};
-    if (x.kind === "execute") return { text: tr("chat_cb_refused_command", a.command || String(x.title || "").replace(/[`"]/g, "").trim()) };
-    if (["edit", "delete", "move"].includes(x.kind) && paths[0]) {
-      const tpl = tr("chat_cb_refused_edit", "\u0001"), at = tpl.indexOf("\u0001");
-      return { before: tpl.slice(0, at), name: baseName(paths[0]), after: tpl.slice(at + 1) };
+    const a = x.args || {}, raw = String(x.title || "").replace(/[`"]/g, "").trim();
+    if (x.kind === "execute") return { text: tr("chat_cb_refused_command", a.command || raw) };
+    if (x.kind === "fetch" && a.url && domainOf(a.url)) return { text: tr("chat_cb_refused_page", domainOf(a.url)) };
+    if (TOOL_RE.test(raw)) { const t = parseTool(raw); return { text: tr("chat_cb_refused_tool", toolLabel(t.tool, t.server)) }; }
+    if (paths[0]) {
+      const id = { edit: "chat_cb_refused_edit", read: "chat_cb_refused_read", move: "chat_cb_refused_move", delete: "chat_cb_refused_delete" }[x.kind];
+      if (id) return fileWords(id, baseName(paths[0]));
     }
-    return { text: tr("chat_cb_refused_step", stepLabel(x, false)) };   // not drawn: another kind of step refused
+    return { text: tr("chat_cb_refused_step", humanizeTools(raw) || stepLabel(x, false)) };   // the step's title
   }
+  // cas 13 · 1 and 2: a failed change or read says it in its words — « N'a pas pu modifier Checkout.tsx », « N'a pas pu
+  // lire config.json » (no « (échec) » after them, no +/−); another kind (not drawn) keeps its words and « (échec) »
+  function cbFailedWords(x) {
+    const paths = (x.locations || []).map((l) => l && l.path).filter((p) => typeof p === "string" && p);
+    const id = paths[0] && { edit: "chat_cb_failed_edit", read: "chat_cb_failed_read" }[x.kind];
+    return id ? Object.assign(fileWords(id, baseName(paths[0])), { said: true }) : cbStepWords(x, false);
+  }
+  // cas 13: a failed row's mark in its list — a red cross and « échec », 64 px, at the right (the +/− columns' place)
+  const failState = () => h("span", { class: "cb-state cb-fstate" }, icon("x"), h("span", { text: tr("chat_cb_failed") }));
   const cbDiffOf = (x) => {
     const p = wantOf(x), d = (p && p.diff) || (x.diff && typeof x.diff === "object" ? x.diff : null);
     return { plus: d && d.added > 0 ? d.added | 0 : 0, minus: d && d.removed > 0 ? d.removed | 0 : 0 };
@@ -2724,7 +2742,7 @@
     if (x.refused) return { k: "refused", w: cbRefusedWords(x) };
     if (wantOf(x)) return Object.assign({ k: "want", w: cbStepWords(x, true) }, cbDiffOf(x));
     if (isRunning(x)) return { k: "run", w: cbStepWords(x, true) };
-    if (x.status === "failed") return { k: "fail", w: cbStepWords(x, false) };
+    if (x.status === "failed") return { k: "fail", w: cbFailedWords(x) };
     return Object.assign({ k: "done", w: cbStepWords(x, false) }, cbDiffOf(x));
   }
   const wordsKey = (w) => [w.text, w.before, w.name, w.after].join("\u0002");
@@ -2747,7 +2765,7 @@
       if (st.plus && st.minus) tx.append(" ");
       if (st.minus) tx.append(h("span", { class: "cb-m", text: "−" + cbNum(st.minus) }));
     }
-    if (st.k === "fail") tx.append(" ", h("span", { class: "fail-tag", text: "(" + tr("chat_cb_failed") + ")" }));
+    if (st.k === "fail" && !w.said) tx.append(" ", h("span", { class: "fail-tag", text: "(" + tr("chat_cb_failed") + ")" }));
     clear(n).append(mk, tx);
     n._full = w.name != null ? (w.before || "") + w.name + (w.after || "") : w.text;
     if (!n._tipBound && st.k !== "say") {   // cas 7: the whole words of a cut row in the bubble
@@ -2844,13 +2862,25 @@
     for (const s of t.segs) if (s.kind === "steps") for (const x of s.tools) if (!x.refused) tools.push(x);
     const pathsOf = (x) => (x.locations || []).map((l) => l && l.path).filter((p) => typeof p === "string" && p);
     // cas 1a · files read: name + folder, once each, in reading order; a read that is no file (annotations) is apart
+    // cas 13 · 2: a read that failed keeps its place, marked (a later read of the same file that worked clears it)
     const read = new Map();
     let notes = 0;
-    for (const x of tools) if (x.kind === "read" && x.status !== "failed") {
-      const paths = pathsOf(x);
-      for (const p of paths) if (!read.has(p)) read.set(p, { path: p });
-      if (!paths.length && x.summary && x.summary.count) notes += x.summary.count;
+    for (const x of tools) if (x.kind === "read" && !isRunning(x)) {
+      const paths = pathsOf(x), failed = x.status === "failed";
+      for (const p of paths) { const r = read.get(p); if (!r) read.set(p, { path: p, failed }); else if (!failed) r.failed = false; }
+      if (!failed && !paths.length && x.summary && x.summary.count) notes += x.summary.count;
     }
+    const readFailures = Array.from(read.values()).filter((r) => r.failed).length;
+    // cas 13 · 1: a change that failed — its file is in no change of the turn — keeps its place among the modified files
+    const changed = new Set(changes.map((c) => c.path));
+    const order = new Map(), failedEdits = [];
+    tools.forEach((x, i) => {
+      if (!["edit", "delete", "move"].includes(x.kind) || isRunning(x)) return;
+      const p = pathsOf(x)[0]; if (!p) return;
+      if (!order.has(p)) order.set(p, i);
+      if (x.status === "failed" && !changed.has(p) && !failedEdits.some((f) => f.path === p)) failedEdits.push({ path: p, failed: true });
+      if (x.status !== "failed") { const k = failedEdits.findIndex((f) => f.path === p); if (k >= 0) failedEdits.splice(k, 1); }
+    });
     // cas 1b · commands: as launched, in order; a command run again with success no longer counts as a failure (cas 5 · 5)
     const runs = tools.filter((x) => x.kind === "execute" && !isRunning(x)).map((x) => ({ cmd: (x.args && x.args.command) || String(x.title || "").replace(/[`"]/g, "").trim(), failed: x.status === "failed" }));
     const lastRun = new Map();
@@ -2867,8 +2897,8 @@
       if (x.status !== "failed" && !x.summary && TOOL_RE.test(raw)) { const p = parseTool(raw); mcp.push({ name: toolLabel(p.tool, p.server), server: serverLabel(p.server) }); }
     }
     const out = [];
-    if (changes.length) out.push({ key: "mod", icon: "pencil", rows: changes });
-    if (read.size || notes) out.push({ key: "read", icon: "fileText", rows: Array.from(read.values()), notes, n: read.size || notes });
+    if (changes.length || failedEdits.length) out.push({ key: "mod", icon: "pencil", rows: changes, failedRows: failedEdits, order, failures: failedEdits.length });
+    if (read.size || notes) out.push({ key: "read", icon: "fileText", rows: Array.from(read.values()), notes, n: (read.size - readFailures) || notes, failures: readFailures });
     if (runs.length) out.push({ key: "cmd", icon: "terminal", rows: runs, n: runs.length, failures });
     if (finds.length) out.push({ key: "find", icon: "search", rows: finds, n: finds.length });
     if (pages.size) out.push({ key: "web", icon: "globe", rows: Array.from(pages.values()), n: pages.size });
@@ -2877,7 +2907,8 @@
   }
   // what a chip says (its accessible name and its hover bubble, cas 2)
   function chipWords(g) {
-    if (g.key === "read") return g.rows.length ? trp("chat_cb_read", g.rows.length) + (g.notes ? " · " + trp("chat_cb_annotations", g.notes) : "") : trp("chat_cb_annotations_read", g.notes);
+    const fails = g.failures ? " · " + trp("chat_cb_failures", g.failures) : "";
+    if (g.key === "read") return (g.rows.length ? trp("chat_cb_read", g.rows.length - (g.failures || 0)) + (g.notes ? " · " + trp("chat_cb_annotations", g.notes) : "") : trp("chat_cb_annotations_read", g.notes)) + fails;
     if (g.key === "cmd") return trp("chat_cb_commands", g.n) + (g.failures ? " · " + trp("chat_cb_failures", g.failures) : "");
     if (g.key === "find") return trp("chat_cb_searches", g.n);
     if (g.key === "web") return trp("chat_cb_pages", g.n);
@@ -2909,14 +2940,15 @@
       if (g.key === "mod") {
         const n = modRows(changes).length;
         b.classList.add("cb-mod");
-        b.setAttribute("aria-label", [trp("chat_cb_modified", n), trp("chat_cb_added", added), trp("chat_cb_removed", removed)].join(", "));
+        b.setAttribute("aria-label", [trp("chat_cb_modified", n), trp("chat_cb_added", added), trp("chat_cb_removed", removed)].join(", ") + (g.failures ? ", " + trp("chat_cb_failures", g.failures) : ""));
         b.append(icon("pencil", "cb-ic"), h("span", { class: "cb-lb", text: trp("chat_cb_modified", n) }),
           h("span", { class: "cb-p", text: "+" + cbNum(added) }), h("span", { class: "cb-m", text: "−" + cbNum(removed) }));
+        if (g.failures) b.append(h("span", { class: "cb-fails" }, h("span", { class: "cb-sep", text: "·  " }), trp("chat_cb_failures", g.failures)));   // cas 13 · 1
       } else {
         const words = chipWords(g);
         b.setAttribute("aria-label", words);
         const short = h("span", { class: "cb-n" }, cbNum(g.n));
-        if (g.key === "cmd" && g.failures) short.append(h("span", { class: "cb-sep", text: " · " }), h("span", { class: "cb-m", text: trp("chat_cb_failures", g.failures) }));
+        if (g.failures) short.append(h("span", { class: "cb-sep", text: " · " }), h("span", { class: "cb-m", text: trp("chat_cb_failures", g.failures) }));
         const long = h("span", { class: "cb-n cb-long", hidden: true }, words);
         b.append(icon(g.icon, "cb-ic"), short, long);
         b._names = (on) => { short.hidden = on; long.hidden = !on; b.classList.toggle("cb-named", on); };
@@ -2939,7 +2971,7 @@
     function listFor(c) {
       const g = c.g;
       if (g.key === "mod") {
-        const rows = modRows(g.rows).map(({ c: f, dup }) => {
+        const mrows = modRows(g.rows).map(({ c: f, dup }) => {
           const tag = f.from ? h("span", { class: "tag", text: tr("chat_cb_moved") }) : statusTag(f);
           const sub = f.from ? (lastDir(f.from) || "./") + " → " + (lastDir(f.path) || "./") : dup ? lastDir(f.path) : "";
           const b = h("button", { class: "cb-file", type: "button", "aria-label": f.path + (f.from ? " (" + tr("chat_cb_moved") + " : " + f.from + ")" : "") + ", " + trp("chat_cb_added", f.added || 0) + ", " + trp("chat_cb_removed", f.removed || 0),
@@ -2948,26 +2980,39 @@
             tag, f.from ? h("span", { class: "cb-grow" }) : null,
             h("span", { class: "cb-num cb-p", text: !f.from && f.added ? "+" + cbNum(f.added) : "" }), h("span", { class: "cb-num cb-m", text: !f.from && f.removed ? "−" + cbNum(f.removed) : "" }));
           cbTipBind(b, () => (b.querySelector(".cb-cut") ? pathLines(f.path) : ""));   // cas 7: the whole path of a cut name, its folder on its own line
+          b._at = g.order && g.order.has(f.path) ? g.order.get(f.path) : Infinity;
           return b;
         });
+        // cas 13 · 1: the change that failed keeps its place — its name at 50 %, a red cross and « échec » in the +/− columns;
+        // it does not open (there is nothing to show)
+        for (const f of g.failedRows || []) {
+          const r = h("div", { class: "cb-file cb-failed", role: "listitem", "aria-label": f.path + ", " + tr("chat_cb_failed") },
+            h("span", { class: "cb-fn cb-fitbox" }, nameSpan(baseName(f.path))), failState());
+          cbTipBind(r, () => (r.querySelector(".cb-cut") ? pathLines(f.path) : ""));
+          r._at = g.order.get(f.path); mrows.push(r);
+        }
+        const rows = mrows.map((r, i) => [r, i]).sort((a, b) => (a[0]._at === b[0]._at ? a[1] - b[1] : a[0]._at === Infinity ? 1 : b[0]._at === Infinity ? -1 : a[0]._at - b[0]._at)).map((x) => x[0]);
         const one = g.rows.length === 1 ? validDiff(g.rows[0].diff) : null;   // cas 8: one file shows a short preview under its row
-        return h("div", { class: "cb-list", id: c.listId, role: "group", "aria-label": trp("chat_cb_modified", rows.length) }, rows,
+        return h("div", { class: "cb-list", id: c.listId, role: "group", "aria-label": trp("chat_cb_modified", mrows.length - (g.failedRows || []).length) }, rows,
           one ? cbPreview(one) : null, h("div", { class: "cb-rule", "aria-hidden": "true" }),
           h("button", { class: "cb-view", type: "button", "aria-haspopup": "dialog", onclick: (e) => openChanges(t, null, e.currentTarget) },
             h("span", { text: tr("chat_cb_view_changes") }), icon("chevron", "cb-chev")));
       }
       const L = h("div", { class: "cb-list", id: c.listId, role: "list", "aria-label": chipWords(g) });
       if (g.key === "read") {   // cas 1a: name, folder in grey; the annotations apart, under a rule
-        for (const r of g.rows) { const d = dirOf(r.path), rw = folderRow(baseName(r.path), d); cbTipBind(rw, cutText(rw, r.path)); L.append(rw); }
-        if (g.notes) {
+        for (const r of g.rows) {
+          const d = dirOf(r.path), rw = folderRow(baseName(r.path), d, r.failed ? failState() : null);
+          if (r.failed) { rw.classList.add("cb-failed"); rw.setAttribute("aria-label", r.path + ", " + tr("chat_cb_failed")); }   // cas 13 · 2
+          cbTipBind(rw, cutText(rw, r.path)); L.append(rw);
+        }
+        if (g.notes) {   // cas 12: « 2 annotations » alone — the page they were read on does not reach the browser
           if (g.rows.length) L.append(h("div", { class: "cb-rule", "aria-hidden": "true" }));
-          const site = S.st.site && isStr(S.st.site.label, 300) ? S.st.site.label : "";
-          L.append(h("div", { class: "cb-file cb-item cb-notes", role: "listitem" }, h("span", { class: "cb-nt", text: trp("chat_cb_annotations", g.notes) }), site ? h("span", { class: "cb-dir cb-cutend", text: tr("chat_cb_on_page", site) }) : null));
+          L.append(h("div", { class: "cb-file cb-item cb-notes", role: "listitem" }, h("span", { class: "cb-nt", text: trp("chat_cb_annotations", g.notes) })));
         }
       } else if (g.key === "cmd") {   // cas 1b: the command in mono, cut at the end; a check, or « échec » in red
         for (const r of g.rows) {
           const rw = h("div", { class: "cb-file cb-item cb-cmdrow", role: "listitem" }, h("span", { class: "cb-code cb-cutend", text: r.cmd }),
-            h("span", { class: "cb-state" }, r.failed ? h("span", { class: "cb-m", text: tr("chat_cb_failed") }) : icon("check")));
+            r.failed ? failState() : h("span", { class: "cb-state" }, icon("check")));   // Chief: « × échec » here too (cas 13's drawing)
           cbTipBind(rw, cutText(rw, r.cmd)); L.append(rw);
         }
       } else if (g.key === "find") {   // cas 1c: the text searched in mono, « dans » its folder in grey (cut first)
@@ -2979,9 +3024,12 @@
       } else if (g.key === "web") {   // cas 10: a page opens in a new tab
         L.setAttribute("role", "group");
         for (const r of g.rows) {
-          const shown = r.url.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
+          // cas 12: the address — its domain in clear (500), its path in grey, cut in the middle of the path (the domain
+          // and the end stay); without https:// nor www.; the whole address in the bubble
+          const shown = r.url.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, ""), cut = shown.search(/[/?#]/);
+          const dom = cut < 0 ? shown : shown.slice(0, cut), path = cut < 0 ? "" : shown.slice(cut);
           const rw = h("button", { class: "cb-file cb-page", type: "button", onclick: () => post("link.open", { url: r.url }) },
-            h("span", { class: "cb-fn cb-cutend", text: shown }), icon("arrowOut", "cb-out"));
+            h("span", { class: "cb-fn cb-fitbox" }, h("span", { class: "cb-dom", text: dom }), path ? Object.assign(nameSpan(path), { className: "cb-nm cb-path" }) : null), icon("arrowOut", "cb-out"));
           cbTipBind(rw, cutText(rw, r.url)); L.append(rw);
         }
       } else if (g.key === "mcp") {   // cas 10: the tool's name, its server in grey
