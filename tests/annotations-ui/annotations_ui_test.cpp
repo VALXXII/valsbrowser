@@ -322,6 +322,26 @@ static void Captures(Ink& ink) {
 
 // ---------------------------------------------------------------------------------------
 // Motion strips: frames of the real paint code at sampled instants (offscreen, 2x).
+// Jump audit (zone banner and mode transitions), the painted states between two states: no state swaps in one frame.
+//   10: the toolbar « Annoter » button's active state (tint, mark, bar) on the band's slide value: half way = half way;
+//   11: the band's layout switch: the chosen half's plate and icon crossfade (commentChosen) instead of swapping.
+// The ends are the old steps exactly (on 0 / 1 = active false / true, commentChosen 0 / 1 = chatActive false / true).
+static void JumpAuditPaint(Ink& ink) {
+    const UINT dpi = 96;
+    auto same = [](const Canvas& a, const Canvas& b) { return a.width == b.width && a.height == b.height && a.pixels == b.pixels; };
+    auto button = [&](float on, bool active, Canvas& c) {
+        Render(ink, 40, 40, dpi, 0x171717FF, [&](Ink& i, float, float) { ToolbarVisual tv; tv.active = active; tv.on = on; PaintToolbarButton(i.Target(), i.Factory(), i.Brush({1, 1, 1, 1}), {8, 8, 32, 32}, tv); }, c);
+    };
+    Canvas off, half, on, stepOff, stepOn;
+    button(0, false, off); button(.5f, false, half); button(1, true, on); button(-1, false, stepOff); button(-1, true, stepOn);
+    CHECKM(same(off, stepOff) && same(on, stepOn), "jump audit 10: the ramp's ends are the old steps");
+    const Rgb barOff = Px(off.At(20, 35)), barHalf = Px(half.At(20, 35)), barOn = Px(on.At(20, 35));   // the 10x2 bar 2 DIP under the button
+    const Rgb tintOff = Px(off.At(11, 20)), tintHalf = Px(half.At(11, 20)), tintOn = Px(on.At(11, 20));   // the plate, clear of the mark
+    auto between = [](Rgb a, Rgb m, Rgb b) { auto mid = [](double x, double y, double z) { return std::fabs(y - (x + z) / 2) <= std::max(3.0, std::fabs(z - x) * .2); }; return mid(a.r, m.r, b.r) && mid(a.g, m.g, b.g) && mid(a.b, m.b, b.b); };
+    CHECKM(!Close(barOff, barOn, 20) && between(barOff, barHalf, barOn), "jump audit 10: the bar half way at on 0.5 (%s / %s / %s)", Hex6(barOff).c_str(), Hex6(barHalf).c_str(), Hex6(barOn).c_str());
+    CHECKM(!Close(tintOff, tintOn, 4) && between(tintOff, tintHalf, tintOn), "jump audit 10: the tint half way at on 0.5 (%s / %s / %s)", Hex6(tintOff).c_str(), Hex6(tintHalf).c_str(), Hex6(tintOn).c_str());
+    std::fprintf(stdout, "jump audit 10: toolbar bar %s -> %s -> %s, tint %s -> %s -> %s\n", Hex6(barOff).c_str(), Hex6(barHalf).c_str(), Hex6(barOn).c_str(), Hex6(tintOff).c_str(), Hex6(tintHalf).c_str(), Hex6(tintOn).c_str());
+}
 static void MotionStrips(Ink& ink) {
     const UINT dpi = 192; Canvas c;
     ConnectView v = ConnectState_(SampleSetup()); const auto l = LayoutConnect(ink, v);
@@ -1066,6 +1086,7 @@ int wmain(int argc, wchar_t** argv) {
     V3B::Static(*ink);
     ProfileAccent::Static(*ink);
     MotionStrips(*ink);
+    JumpAuditPaint(*ink);
     if (windows) { WindowTests(*ink, root); V3Windows(*ink, root); V3B::Windows(*ink, root); ProfileAccent::Windows(*ink, root); }
     std::printf("\nGeometry (Paper box model vs native):\n");
     for (auto& g : geometry) std::printf("  %-44s Paper %7.2f  native %7.2f\n", g.surface.c_str(), g.paper, g.native);

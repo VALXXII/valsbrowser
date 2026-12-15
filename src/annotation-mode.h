@@ -108,6 +108,9 @@ bool Reduced() { return motion.ReducedMotion(); }
 // on / off). Reduced motion: no slide (the band fades at its place; the page steps in at the start, out at the end).
 inline constexpr int BandSlideInMs = 240, BandSlideOutMs = 240;   // R25: ~12 frames at 60 Hz, regular steps
 AUI::Ramp bandSlide; bool bandSliding = false, bandHideAtEnd = false, bandFadeOut = false; int bandFrames = 0;
+// Jump audit 10: how far the toolbar button shows « on »: the slide's own value while it moves, else the mode's state.
+bool Selecting();
+float ToolbarOn() { return bandSliding ? NativeChrome::Motion::Clamp(bandSlide.Value(NativeChrome::Motion::Now())) : Selecting() ? 1.f : 0.f; }
 } // namespace Ann
 // Chat intégré (src/chat-host.h, included at the end of this file): what the mode asks it.
 namespace Chat {
@@ -303,7 +306,7 @@ void SyncChrome() {
     chrome.SetEnabled('N', ok || s.active || buttonOff); chrome.annotateOff = buttonOff;   // E1a also for screen readers (AnnotateHelp)
     chrome.annotateTip = Selecting() ? std::wstring(TR(annotate_tip_quit)) : ok ? std::wstring(TR(chrome_tip_annotate)) : why == TR(annotate_local_only) ? why : TRF(annotate_tip_unavailable, why);   // #125 E1a: the live-site tooltip is a whole sentence
     if (!chrome.paintAnnotate) chrome.paintAnnotate = [](ID2D1RenderTarget* t, ID2D1Factory* f, ID2D1SolidColorBrush* b, D2D1_RECT_F box, NativeChrome::Motion::InteractionVisual iv, bool focus) {
-        AUI::ToolbarVisual v; v.active = Selecting(); v.hover = chrome.Enabled('N') ? iv.hover : 0; v.press = iv.press; v.focus = focus; v.keyboard = keyboardModality; v.reduced = Reduced(); v.off = buttonOff;
+        AUI::ToolbarVisual v; v.active = Selecting(); v.on = ToolbarOn(); v.hover = chrome.Enabled('N') ? iv.hover : 0; v.press = iv.press; v.focus = focus; v.keyboard = keyboardModality; v.reduced = Reduced(); v.off = buttonOff;
         AUI::PaintToolbarButton(t, f, b, box, v);
     };
 }

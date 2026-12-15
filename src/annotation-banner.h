@@ -223,7 +223,9 @@ inline void PaintBanner(Ink& ink, float w, float h, const BannerVisual& v, const
 // with the Chrome's target, factory and brush). box = the 24x24 button. No allocation per
 // frame after the first (geometry cached per factory).
 // off (#125 v2 E1a): on a live site the button is greyed (its glyph at 32 %, no hover) but still clickable (E1b's card).
-struct ToolbarVisual { bool active = false; float hover = 0, press = 0; bool focus = false, keyboard = false, reduced = false, off = false; };
+// on (jump audit 10): how far the active state is shown, 0 .. 1, on the band's own slide clock (src/annotation-mode.h
+// ToolbarOn); < 0: `active` as a step.
+struct ToolbarVisual { bool active = false; float hover = 0, press = 0; bool focus = false, keyboard = false, reduced = false, off = false; float on = -1; };
 inline void PaintToolbarButton(ID2D1RenderTarget* t, ID2D1Factory* factory, ID2D1SolidColorBrush* brush, D2D1_RECT_F box, const ToolbarVisual& v) {
     if (!t || !factory || !brush) return;
     static std::map<ID2D1Factory*, ID2D1PathGeometry*> cache;
@@ -232,16 +234,18 @@ inline void PaintToolbarButton(ID2D1RenderTarget* t, ID2D1Factory* factory, ID2D
     const float s = Motion::PressScale(v.press, v.reduced);
     if (s != 1) t->SetTransform(D2D1::Matrix3x2F::Scale(s, s, {(box.left + box.right) / 2, (box.top + box.bottom) / 2}) * base);
     const auto a = Design::Accent::Get();
-    if (v.active) { brush->SetColor(D2D1::ColorF(a.r, a.g, a.b, .16f)); t->FillRoundedRectangle(D2D1::RoundedRect(box, 6, 6), brush); }
-    else if (!v.off && (v.hover > 0 || v.press > 0)) { brush->SetColor(D2D1::ColorF(1, 1, 1, (20 / 255.f) * std::max(v.hover, v.press))); t->FillRoundedRectangle(D2D1::RoundedRect(box, 6, 6), brush); }
+    const float on = v.on >= 0 ? Motion::Clamp(v.on) : (v.active ? 1.f : 0.f);   // jump audit 10: tint, mark and bar fade with the band
+    if (on > 0) { brush->SetColor(D2D1::ColorF(a.r, a.g, a.b, .16f * on)); t->FillRoundedRectangle(D2D1::RoundedRect(box, 6, 6), brush); }
+    if (on < 1 && !v.off && (v.hover > 0 || v.press > 0)) { brush->SetColor(D2D1::ColorF(1, 1, 1, (20 / 255.f) * std::max(v.hover, v.press) * (1 - on))); t->FillRoundedRectangle(D2D1::RoundedRect(box, 6, 6), brush); }
     if (g) {
         const float w = 13, h = 12.25f, x = (box.left + box.right - w) / 2, y = (box.top + box.bottom - h) / 2;
         D2D1_MATRIX_3X2_F now; t->GetTransform(&now);
         t->SetTransform(D2D1::Matrix3x2F::Translation(-Glyphs::mark.x, -Glyphs::mark.y) * D2D1::Matrix3x2F::Scale(w / Glyphs::mark.w, h / Glyphs::mark.h) * D2D1::Matrix3x2F::Translation(x, y) * now);
-        brush->SetColor(v.active ? D2D1::ColorF(a.r, a.g, a.b, 1) : D2D1::ColorF(1, 1, 1, v.off ? Design::Text::disabled : .5f));
+        const float idle = v.off ? Design::Text::disabled : .5f;   // white at that alpha when off, the accent when on
+        brush->SetColor(D2D1::ColorF(1 + (a.r - 1) * on, 1 + (a.g - 1) * on, 1 + (a.b - 1) * on, idle + (1 - idle) * on));
         t->FillGeometry(g, brush); t->SetTransform(now);
     }
-    if (v.active) { brush->SetColor(D2D1::ColorF(a.r, a.g, a.b, 1)); t->FillRoundedRectangle(D2D1::RoundedRect({box.left + 7, box.bottom + 2, box.left + 17, box.bottom + 4}, 1, 1), brush); }
+    if (on > 0) { brush->SetColor(D2D1::ColorF(a.r, a.g, a.b, on)); t->FillRoundedRectangle(D2D1::RoundedRect({box.left + 7, box.bottom + 2, box.left + 17, box.bottom + 4}, 1, 1), brush); }
     if (v.focus) { brush->SetColor(D2D1::ColorF(1, 1, 1, Design::Focus::Opacity(v.keyboard))); t->DrawRoundedRectangle(D2D1::RoundedRect({box.left + .5f, box.top + .5f, box.right - .5f, box.bottom - .5f}, 5.5f, 5.5f), brush, 1); }
     t->SetTransform(base);
 }

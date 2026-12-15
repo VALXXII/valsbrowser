@@ -330,7 +330,7 @@ int wmain(int argc, wchar_t** argv) {
             int inked = 0; for (int x = w / 2; x < w; ++x) inked += (px[size_t(h - 1) * w + x] >> 24) == 255;   // the right half: past any cut
             return inked > (w - w / 2) * 9 / 10;
         };
-        auto take = [&] { Frame f; f.shown = BannerShownT() && IsWindowVisible(BannerHwnd()); f.band = BandClient(); f.page = pages[current]->placed;
+        auto take = [&] { Frame f; f.shown = BannerShownT() && IsWindowVisible(BannerHwnd()); f.band = BandClient(); f.page = pages[current]->placed; f.on = Ann::ToolbarOn();
             f.presents = Ann::banner.LayerForTest().Presents(); f.bottomRowInk = !f.shown || bottomRowInk(); return f; };
         // Drives the band's slide by hand until it lands; returns every frame (frame 0 = right after the call that started it).
         auto drive = [&](std::vector<Frame>& frames, int maxFrames = 60) {
@@ -348,12 +348,13 @@ int wmain(int argc, wchar_t** argv) {
             report(name, fr);
             Expect(fr.size() >= 8, name + ": slides over several frames (" + std::to_string(fr.size()) + ")");
             Expect(std::abs(fr.front().page.top - from.top) <= px4, name + ": frame 0, the page where it was (top " + std::to_string(fr.front().page.top) + ", was " + std::to_string(from.top) + "): no snap at the start");
-            int worstStep = 0, glueOff = 0, sizeOff = 0, back = 0, renders = 0, lifted = 0; std::string firstGlue;
+            int worstStep = 0, glueOff = 0, sizeOff = 0, back = 0, renders = 0, lifted = 0, onBack = 0; std::string firstGlue;
             const int size = height(in ? from : to);   // the page keeps the size of the band-less layout while it moves
             for (size_t i = 1; i < fr.size(); ++i) {
                 const auto& a = fr[i - 1]; const auto& b = fr[i];
                 worstStep = std::max(worstStep, int(std::abs(b.page.top - a.page.top)));
                 if (in ? b.page.top < a.page.top : b.page.top > a.page.top) ++back;
+                if (in ? b.on < a.on - 1e-4f : b.on > a.on + 1e-4f) ++onBack;
                 if (b.presents - a.presents > 1) ++renders;
                 if (!b.bottomRowInk) ++lifted;
                 if (i + 1 < fr.size() && std::abs(height(b.page) - size) > 1) ++sizeOff;   // (1 px: the two edges rounded apart)
@@ -368,6 +369,7 @@ int wmain(int argc, wchar_t** argv) {
             Expect(sizeOff == 0, name + ": the page keeps its size while it moves (" + std::to_string(sizeOff) + " frames resized)");
             Expect(renders == 0, name + ": one render of the band per frame at most (" + std::to_string(renders) + " frames with more)");
             Expect(lifted == 0, name + ": the band drawn down to its window's bottom at every frame, no lift of its own (" + std::to_string(lifted) + " frames lifted)");
+            Expect(onBack == 0 && std::fabs(fr.back().on - (in ? 1.f : 0.f)) < 1e-4f, name + ": the toolbar button's « on » follows the slide to " + (in ? "1" : "0"));
             const RECT end = fr.back().page; Expect(EqualRect(&end, &to), name + ": landed where the layout puts the page " + Text(to) + " (" + Text(end) + ")");
         };
         using TP2 = BrowserSettings::TabsPosition;
