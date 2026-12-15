@@ -614,9 +614,12 @@ public:
         const float group = layout_.height + ConnectSpec::pillGap + LocalCollapsed(I(), setup).height;
         top_ = std::max<int>(client_.top + Px(16), (client_.top + client_.bottom - Px(group)) / 2);
         Timing t = ModalTiming(); t.delay = delayMs; presence_.Configure(t);
+        // Reopened while it was leaving: the veil and the « local » pill come back from what they show, as the modal does
+        // (audit #28: they restarted from 0 while the modal went on from where it was).
+        if (!presence_.Visible(now) && !veil_t_.Moving(now)) { veil_t_.Snap(0); pillIn_.Snap(0); }
         open_ = true; presence_.Show(now, true, reduced);
-        veil_t_.Snap(0); veil_t_.Set(1, now, reduced ? Spec::modalReducedIn : Spec::modalIn, Curves::out, delayMs);
-        pillIn_.Snap(0); pillIn_.Set(1, now, reduced ? Spec::modalReducedIn : Spec::modalIn, Curves::out, delayMs + (reduced ? 0 : Spec::pillDelay));
+        veil_t_.Set(1, now, reduced ? Spec::modalReducedIn : Spec::modalIn, Curves::out, delayMs);
+        pillIn_.Set(1, now, reduced ? Spec::modalReducedIn : Spec::modalIn, Curves::out, delayMs + (reduced ? 0 : Spec::pillDelay));
         view_.focus = 0;
         if (owner_) EnableWindow(owner_, FALSE);   // modal: the browser behind waits
         Render(now);
