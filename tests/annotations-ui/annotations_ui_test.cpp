@@ -614,6 +614,20 @@ static void V3Tests(Ink& ink) {
         for (LONG y = b.top; y < b.bottom; ++y) for (LONG x = b.left; x < b.right; ++x, ++wn)
             if ((cw.At(int(x - b.left), int(y - b.top)) | 0xFF000000u) != wm.whole.bits[size_t(wn)]) ++woff;
         CHECKM(woff == 0, "R45 native copy: the whole box as on screen, pixel for pixel (%d of %d differ)", woff, wn);
+        // anim J3: the whole box as on screen, kept only on the mark's own areas (edges, labels, padding ring, gaps, value labels,
+        // margins): exactly the page's pixels there; transparent elsewhere — the live page shows (an animation, a scroll)
+        FrameMark km = m; km.whole = pattern(b, 40503u);
+        km.hasPad = true; const double pr[8] = {100.25 + 2, 80.5 + 2, 236, 40, 100.25 + 22, 80.5 + 22, 196, 10}; std::copy(pr, pr + 8, km.pad);
+        km.labels.push_back({0, 150, 85, 18, 14, L"20"});
+        SelectionFrame::KeepMask(km);
+        Canvas ck; Render(ink, w, h, dpi, 0xF4F4F3FF, [&](Ink& i, float, float) { SelectionFrame::Paint(i, km, {b.left, b.top}, 2); }, ck);
+        auto pix = [&](double cssX, double cssY) { const LONG x = LONG(std::floor(cssX * 2)), y = LONG(std::floor(cssY * 2)); return std::make_pair(ck.At(int(x - b.left), int(y - b.top)) | 0xFF000000u, km.whole.bits[size_t(y - b.top) * size_t(b.right - b.left) + size_t(x - b.left)]); };
+        const auto edgeP = pix(200, 81), ringP = pix(200, 90), labelP = pix(155, 90);
+        CHECKM(edgeP.first == edgeP.second && edgeP.second != 0, "anim J3 native copy: an edge pixel is the page's own");
+        CHECKM(ringP.first == ringP.second && ringP.second != 0, "anim J3 native copy: a padding-ring pixel is the page's own");
+        CHECKM(labelP.first == labelP.second && labelP.second != 0, "anim J3 native copy: a value-label pixel is the page's own");
+        const auto inside = Px(ck.At(int(std::lround(220 * 2 - b.left)), int(std::lround(110 * 2 - b.top))));
+        CHECKM(Close(inside, pageRgb, 1), "anim J3 native copy: inside the content box, nothing of the copy: the live page shows (%s)", Hex6(inside).c_str());
     }
 }
 // Live: the band and the native frame in a real window.
