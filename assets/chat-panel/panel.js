@@ -647,6 +647,7 @@
     if (m.anchor) m.anchor.setAttribute("aria-expanded", "false");
     if (m.combo) { cin.removeAttribute("aria-activedescendant"); cin.removeAttribute("aria-controls"); }
     floatDrop(m.el);
+    releaseModelLists();   // the lists that came while the model menu was open (holdModelLists)
     if (restore && m.anchor) m.anchor.focus();
   }
   function place(menuEl, anchor, align, width) {
@@ -700,6 +701,7 @@
     let from = null;
     if (prev) { from = ghostMenu(prev.el); closeSub(); S.menu = null; if (prev.anchor) prev.anchor.setAttribute("aria-expanded", "false"); }
     else closeMenu();
+    releaseModelLists();   // the model menu left for another one (morph): what it held applies now
     const el = h("div", { class: "menu" + (opts.cls ? " " + opts.cls : ""), role: "menu", "aria-label": opts.label, tabindex: "-1" });
     S.menu = { el, anchor, opts };
     fillMenu(el, opts.items);
@@ -890,11 +892,39 @@
     const back = from && S.menu.el.querySelector(".mi[data-key='" + from + "']");
     (back || its.find((i) => i.getAttribute("aria-checked") === "true") || its.find((i) => !i.classList.contains("back")) || its[0] || S.menu.el).focus({ preventScroll: BUB() });
   }
-  // #128 v2 (coordinator, 24 Nov): a new list from the host — the background read of an agent's models, a session that
-  // starts, the cache — redraws an OPEN model menu at once, the same view: the keyboard focus stays on the same row (else the
-  // chosen one); while the pointer is over the menu its top stays where it is (it grows downward, over its button if need be,
-  // still whole), so the row under the pointer stays under it; the bubble's open sub-menu is redrawn too. The same list:
-  // nothing is touched.
+  // The model menu never changes under the user (the owner, on the published version: it opened with one list, then redrew
+  // itself in place with another). While it is open, what a new state says about models — each agent's list (the background
+  // read, a session that starts, the cache), the chosen model and agent, the efforts — waits (holdModelLists): the menu, its
+  // sub-menus and the closed button keep what they showed. It applies when the menu closes (releaseModelLists), with
+  // today's rule for a chosen model the new list lacks (the host's); the next opening shows it. A choice the user made in
+  // the menu meanwhile wins over a held value (the host confirms it in its next state).
+  const HELD = ["agentId", "model", "efforts", "effort"];
+  const modelMenuOpen = () => !!(S.menu && !S.menu.combo && S.menu.view);
+  function holdModelLists(m) {
+    if (!modelMenuOpen()) { releaseModelLists(); return; }
+    const hd = S.held || (S.held = { was: {}, val: {}, models: null });
+    for (const k of HELD) if (k in m) { if (!(k in hd.was)) hd.was[k] = S.st[k]; hd.val[k] = m[k]; m[k] = S.st[k]; }
+    if (Array.isArray(m.agents)) {
+      hd.models = new Map();
+      for (const a of m.agents) {
+        if (!a || typeof a !== "object" || typeof a.id !== "string") continue;
+        const old = agentById(a.id); hd.models.set(a.id, a.models);
+        if (old) a.models = old.models;
+      }
+    }
+  }
+  function releaseModelLists() {
+    const hd = S.held; if (!hd) return;
+    S.held = null;
+    for (const k of Object.keys(hd.val)) if (S.st[k] === hd.was[k]) S.st[k] = hd.val[k];
+    if (hd.models) for (const a of S.st.agents || []) if (hd.models.has(a.id)) a.models = hd.models.get(a.id);
+    if (!S.st.agentId && S.st.agents && S.st.agents[0]) S.st.agentId = S.st.agents[0].id;
+    renderHeader(); renderComposerBar(); updateView(); renderDock(); refreshWaiting();
+  }
+  // #128 v2: an open model menu is redrawn only for what is not held above (a provider's state, the chat's first message):
+  // the same view, the keyboard focus on the same row (else the chosen one); while the pointer is over the menu its top
+  // stays where it is (it grows downward, over its button if need be, still whole), so the row under the pointer stays
+  // under it; the bubble's open sub-menu is redrawn too. Nothing changed: nothing is touched.
   const menuSig = (el) => Array.from(el.children).map((n) => n.className + "|" + n.textContent + "|" + (n.getAttribute("aria-checked") || "") + (n.getAttribute("aria-disabled") || "")).join("|");
   function rowKey(n) {
     if (!n || !n.classList) return "";
@@ -3957,12 +3987,13 @@
     },
     state(m) {
       const keys = ["site", "folder", "folderSuggestion", "askFolder", "agents", "agentId", "model", "efforts", "effort", "modes", "mode", "conversation", "running", "suggestions", "capabilities", "disabledReason"];
+      holdModelLists(m);   // the model menu open: its lists and the chosen model wait for its closing
       for (const k of keys) if (k in m) S.st[k] = m[k];
       S.st.agents = (S.st.agents || []).filter((a) => a && ID.test(a.id) && isStr(a.name, 100));
       if (!S.st.agentId && S.st.agents[0]) S.st.agentId = S.st.agents[0].id;
       renderHeader(); renderComposerBar(); updateView(); renderDock(); refreshWaiting();
       if (S.historyOpen) renderHistoryList();
-      refreshModelMenu();   // #128 v2: an open model menu shows the new list at once
+      refreshModelMenu();   // #128 v2: an open model menu follows what is not held (a provider's state), never a new list
     },
     // B 1.8: the page's layout — the panel on the right (default) or the comment-mode bubble. Sent at each opening and switch.
     layout(m) {

@@ -1,34 +1,25 @@
 {
-  "ajouts": [
-    {
-      "fr": "Un lien vers une app (Figma…) ouvert en nouvel onglet propose de l’ouvrir.",
-      "en": "A link to an app (Figma…) opened in a new tab now offers to open it."
-    },
-    {
-      "fr": "Réglages : les sites autorisés à ouvrir une app, avec Autoriser ou Demander.",
-      "en": "Settings: the sites allowed to open an app, with Allow or Ask."
-    }
-  ],
+  "ajouts": [],
   "corrections": [
     {
-      "fr": "« Toujours autoriser » un site à ouvrir une app est enfin mémorisé.",
-      "en": "“Always allow” a site to open an app is now remembered."
+      "fr": "« + » et Ctrl+T ouvrent toujours un nouvel onglet, même au démarrage.",
+      "en": "“+” and Ctrl+T always open a new tab, even at startup."
     },
     {
-      "fr": "La carte de mise à jour ne recouvre plus les boutons du panneau latéral.",
-      "en": "The update card no longer covers the side panel’s buttons."
+      "fr": "Mode Annotation : l’agent n’annonce plus une page rechargée qu’il n’a pas vue.",
+      "en": "Annotation mode: the agent no longer claims the page reloaded without seeing it."
     },
     {
-      "fr": "Saisie automatique : la liste sous un champ, sans titre, plus compacte.",
-      "en": "Autofill: the list under a field has no title and is more compact."
+      "fr": "Mode Annotation : le bandeau ne recouvre plus le panneau ouvert sur la page.",
+      "en": "Annotation mode: the banner no longer covers the panel opened over the page."
     },
     {
-      "fr": "Plus d’infobulle pendant qu’on glisse un onglet ou un favori.",
-      "en": "No more tooltips while you drag a tab or a favorite."
+      "fr": "Réglages : les apps externes d’un site, Autorisées ou Demander à chaque fois.",
+      "en": "Settings: External apps can be set to Allowed or Ask every time."
     },
     {
-      "fr": "Un fichier retiré par l’antivirus n’est plus proposé à la conservation.",
-      "en": "A file removed by the antivirus is no longer offered to keep."
+      "fr": "Chat : le menu des modèles ne change plus de liste pendant qu’il est ouvert.",
+      "en": "Chat: the model menu no longer swaps its list while it is open."
     }
   ]
 }

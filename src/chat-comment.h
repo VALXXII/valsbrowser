@@ -55,6 +55,9 @@ struct BubbleState {
     ChatBubble::ResizeMax resizeMax;                                 // R40: sent with every layout
     bool endAsked = false;                                           // R29: the document's end asked once per opening
     int sizeW = -1, sizeH = -1;                                      // the last bubble.size (a repeat gets no answer: contract §20)
+    struct Glide { bool on = false; double t0 = 0; int dx = 0, dy = 0; } glide;   // lot 4 (#130 C rules 5, 11): a slide to a new place (<= 120 ms): the offset it started with
+    bool held = false;                                               // lot 4 (#130 C rule 5): kept whole by an edge of the page area while its element scrolls (logged when it starts / ends)
+    std::string roomSent;                                            // E4 (lot 4): the room for its menus last told to the page (`layout.room`)
 } bubble;
 // Another application in front: the bubble stays on screen (decision A of 24 Nov 2026, see BubbleAway). true = the
 // behaviour of 21 Nov 2026 (9bb61780: hidden, shown again with the browser), kept to compare.
@@ -161,6 +164,12 @@ const char* SideName(ChatBubble::Side s) { switch (s) { case ChatBubble::Side::L
 // it. The page now holds its entrance until the host says the surface is shown (`bubble.shown`, announced by
 // `hello.bubbleShown`). Sent wherever a hidden surface gets its region back.
 void SendShown() { if (panelReady && bubble.open) Send("bubble.shown", SJ::Value::Obj()); }
+// E4 (b): the room a menu has around the surface, inside the page area (CSS px: top, right, bottom, left)
+std::array<int, 4> RoomForMenus() {
+    const RECT pa = PageArea(); const float kk = Dpi(); auto css = [&](long v) { return std::max(0, int(v / kk)); };
+    return {css(bubble.surface.top - pa.top), css(pa.right - bubble.surface.right), css(pa.bottom - bubble.surface.bottom), css(bubble.surface.left - pa.left)};
+}
+std::string RoomKey(const std::array<int, 4>& r) { return std::to_string(r[0]) + "," + std::to_string(r[1]) + "," + std::to_string(r[2]) + "," + std::to_string(r[3]); }
 // contract B 1.8 §19.1: the page's layout, sent at every opening of the bubble, every switch, and new bounds (open false)
 void SendLayout(bool openNow) {
     SJ::Value m = SJ::Value::Obj();
@@ -176,9 +185,10 @@ void SendLayout(bool openNow) {
             SJ::Value mn = SJ::Value::Obj(); mn.Set("width", SJ::Value::Int(BubbleWidthCss)); mn.Set("height", SJ::Value::Int(bubble.baseHCss > 0 ? bubble.baseHCss : bubble.sizeH)); m.Set("resizeMin", std::move(mn));
         }
         if (bubble.surface.W() > 0) {   // E4 (b): where a menu may really go out of the surface — the page area's edges, not only the window's
-            const RECT pa = PageArea(); const float kk = Dpi(); auto css = [&](long v) { return SJ::Value::Int(std::max(0, int(v / kk))); };
-            SJ::Value r = SJ::Value::Obj(); r.Set("top", css(bubble.surface.top - pa.top)); r.Set("right", css(pa.right - bubble.surface.right));
-            r.Set("bottom", css(pa.bottom - bubble.surface.bottom)); r.Set("left", css(bubble.surface.left - pa.left)); m.Set("room", std::move(r));
+            const auto rc = RoomForMenus();
+            SJ::Value r = SJ::Value::Obj(); r.Set("top", SJ::Value::Int(rc[0])); r.Set("right", SJ::Value::Int(rc[1]));
+            r.Set("bottom", SJ::Value::Int(rc[2])); r.Set("left", SJ::Value::Int(rc[3])); m.Set("room", std::move(r));
+            bubble.roomSent = RoomKey(rc);
         }
         {   SJ::Value in = SJ::Value::Obj(); in.Set("top", SJ::Value::Int(bubble.inset.top)); in.Set("right", SJ::Value::Int(bubble.inset.right)); in.Set("bottom", SJ::Value::Int(bubble.inset.bottom)); in.Set("left", SJ::Value::Int(bubble.inset.left));
             m.Set("inset", std::move(in)); }   // R3: where the surface sits in the window (0 at rest: Paper's bubble has no shadow)
@@ -215,6 +225,18 @@ void UiBeat(WPARAM sent) {
     if (late > 40 && late < 60000 && now - loggedAt > 100) loggedAt = now, Diag(L"UI thread held up " + Ann::Ms(late) + L" ms (last: " + W(std::string(uiLast)) + L")");   // i18n-exempt: log detail
 }
 void PlaceBubble(bool scrolling);
+// E4 / #130 C rules 5 and 10 (lot 4): the scroll (or the reflow) settled, SettleMs after the element's last move. The full
+// placement once — the height offered (below its element: the room there, rule 10; a side that no longer holds it), the
+// handle's bounds — and the page told the room for its menus where the bubble is NOW (before: only at the next click, the
+// bubble grew at that click and the Effort sub-menu was sized for the room of before the scroll). Nothing for an element
+// out of the screen (rule 6: its bubble left with it, nothing to measure).
+void SettleBubble() {
+    if (!bubble.open || !bubble.hwnd || !bubble.known || !bubble.anchor.set || bubble.waitingAck || bubble.opening || bubble.lost) return;
+    const RECT a = PageArea();
+    if (!ChatBubble::OnScreen({bubble.element.left, bubble.element.top, bubble.element.right, bubble.element.bottom}, {a.left, a.top, a.right, a.bottom})) return;
+    PlaceBubble(false);
+    if (panelReady && bubble.surface.W() > 0 && RoomKey(RoomForMenus()) != bubble.roomSent) SendLayout(false);
+}
 // R29: near the end of the document (the page cannot scroll further), a bubble that would be cut moves up once.
 void AskDocumentEnd() {
     bubble.endAsked = true; auto t = ChatTab(); if (!t) t = Active(); if (!t || !t->view.p) return;
@@ -242,6 +264,10 @@ int PlannedHeightPx(float k) {
 }
 void PlaceBubble(bool scrolling) {   // scrolling (R39): the element moved — the window only follows it, nothing else
     if (!bubble.hwnd || !bubble.open) return;
+    // Lot 4 (monkey seed 3 #98 #173, « R39: a scroll step changed the bubble's frame »): a move of the element while the bubble
+    // is not shown yet (its opening waits for the page) or has no window is not a scroll step: it is placed (and the page told
+    // its new frame), never moved in a window that does not exist — the page drew its surface at the old inset.
+    if (scrolling && (bubble.waitingAck || bubble.win.right <= bubble.win.left)) scrolling = false;
     UiSlow slowPlace(scrolling ? "place (scroll)" : "place"); uiWatch.to = bubble.hwnd;
     const RECT a = PageArea(); const float k = Dpi();
     int w = bubble.w ? bubble.w : int(std::lround(BubbleWidthCss * k)), h = bubble.h ? bubble.h : int(std::lround(BubbleStartHeightCss * k));
@@ -270,7 +296,8 @@ void PlaceBubble(bool scrolling) {   // scrolling (R39): the element moved — t
         (bubble.anchor.side == ChatBubble::Side::Right || bubble.anchor.side == ChatBubble::Side::Left)) {
         const auto where = ChatBubble::Anchored(bubble.anchor, er, w, h);
         if (ChatBubble::PastBottom(where, er, area, margin)) {
-            if (const int up = ChatBubble::SlideUp(where, area, margin); up > 0) {
+            // lot 4: only what its own growth asks is kept in the anchor; what a scroll took (Stay, below) goes back with the scroll
+            if (const int up = ChatBubble::GrowthSlide(ChatBubble::SlideUp(where, area, margin), h, bubble.surface.H()); up > 0) {
                 bubble.anchor.dy -= up;
                 Diag(L"the bubble grew past the bottom of the page area: slid up along its element by " + std::to_wstring(up) + L" px (#130 C)");   // i18n-exempt: log detail
             }
@@ -298,7 +325,53 @@ void PlaceBubble(bool scrolling) {   // scrolling (R39): the element moved — t
             Diag(std::wstring(L"bubble placed ") + W(std::string(p.why)) + L" (element " + std::to_wstring(er.W()) + L"x" + std::to_wstring(er.H()) + L", visible area " + std::to_wstring(area.W()) + L"x" + std::to_wstring(area.H()) + L")");   // i18n-exempt: log detail
         }
     } else { p.side = bubble.anchor.side; p.fromRight = bubble.anchor.fromRight; p.fromBottom = bubble.anchor.fromBottom; p.rect = ChatBubble::Anchored(bubble.anchor, er, w, h); }
-    const bool sideChanged = p.side != bubble.side; bubble.side = p.side; bubble.fromBottom = p.fromBottom; bubble.surface = p.rect;
+    // Lot 4 — #130 C rules 5, 6, 10 and 11 (Paper « C règles (validées) »): while the page scrolls or reflows the place is
+    // recomputed. A side that no longer holds the bubble (below <-> above: cut by the page area's edge while the other side
+    // holds it; right / left: out of the page area's sides after a reflow) is changed with a slide; at its side it is kept
+    // whole by the page area's edges while its element is on screen and leaves with it (Stay). Not for a bubble whose element
+    // is lost (C3: kept at its last place), nor one resized by hand (R40) for the change of side.
+    const ChatBubble::Rect before = bubble.surface;
+    const bool shownBefore = !bubble.waitingAck && !bubble.opening && before.W() > 0 && !IsRectEmpty(&bubble.region) && !BubbleHidden();
+    bool slide = placedNow && shownBefore;   // M15 / rule 10 / a repair placed it again while it was on screen: no jump (rule 5)
+    if (scrolling && bubble.anchor.set && bubble.known && !bubble.lost && !bubble.resized) {
+        const auto c = ChatBubble::ScrollSide(p.side, ChatBubble::Stay(p.rect, er, area, margin, p.side), er, area, gap, margin);
+        if (c.side != p.side) {
+            p = ChatBubble::OtherSide(c.side, er, w, h, area, gap, margin, int(std::lround(BubbleLeadCss * k)));
+            Diag(c.side == ChatBubble::Side::Above ? L"the bubble below its element is cut by the bottom of the page area during the scroll: it goes above it (#130 C rules 5 and 10)"   // i18n-exempt: log detail
+                                                   : L"the bubble above its element is cut by the top of the page area during the scroll: it goes below it (#130 C rules 5 and 10)");   // i18n-exempt: log detail
+            bubble.anchor = ChatBubble::AnchorOf(p, er); slide = shownBefore;
+        } else if (c.replace) {
+            p = ChatBubble::Place(er, w, h, area, gap, margin, p.side, int(std::lround(BubbleLeadCss * k)), h, ChatBubble::Point{}, gap, int(std::lround(BubbleMinRoomCss * k)));
+            Diag(std::wstring(L"the bubble's side no longer holds it after the page reflowed: placed again ") + W(std::string(p.why)) + L" (#130 C rule 5)");   // i18n-exempt: log detail
+            bubble.anchor = ChatBubble::AnchorOf(p, er); slide = shownBefore;
+        }
+    }
+    if (bubble.anchor.set && bubble.known && !bubble.lost) {
+        const ChatBubble::Rect s = ChatBubble::Stay(p.rect, er, area, margin, p.side);
+        const bool held = s.left != p.rect.left || s.top != p.rect.top || s.right != p.rect.right || s.bottom != p.rect.bottom;
+        if (held != bubble.held) {
+            bubble.held = held;
+            Diag(held ? L"the bubble is kept whole by the page area's edge while its element scrolls (#130 C rule 5)" : L"the bubble is back at its place next to its element (#130 C rule 5)");   // i18n-exempt: log detail
+        }
+        p.rect = s;
+    }
+    // rule 11: « Réduire les animations » — at once; else what is left of the slide is added to where it must be now (in a
+    // continuous scroll it keeps sticking to its element while it slides)
+    if (slide && !Ann::Reduced()) {
+        const int ox = before.left - p.rect.left, oy = before.top - p.rect.top;
+        if (std::abs(ox) > 1 || std::abs(oy) > 1) { bubble.glide = {true, Ann::NowMs(), ox, oy}; Diag(L"the bubble slides to its new place (" + std::to_wstring(ox) + L", " + std::to_wstring(oy) + L" px, at most 120 ms, #130 C rule 5)"); }   // i18n-exempt: log detail
+    }
+    ChatBubble::Rect shown = p.rect;
+    if (bubble.glide.on) {
+        const double t = Ann::NowMs() - bubble.glide.t0;
+        if (t >= ChatBubble::GlideMs || Ann::Reduced()) { bubble.glide.on = false; KillTimer(bubble.hwnd, 0xB6); }
+        else {
+            const int ox = ChatBubble::GlideOffset(bubble.glide.dx, t), oy = ChatBubble::GlideOffset(bubble.glide.dy, t);
+            shown = {p.rect.left + ox, p.rect.top + oy, p.rect.right + ox, p.rect.bottom + oy};
+            SetTimer(bubble.hwnd, 0xB6, 8, nullptr);   // its next image
+        }
+    }
+    const bool sideChanged = p.side != bubble.side; bubble.side = p.side; bubble.fromBottom = p.fromBottom; bubble.surface = shown;
     if (!scrolling) {   // R38 / R40: the room and the handle's bounds are told on a new size, never at each scroll step (R39)
         const bool areaResized = area.H() != bubble.roomAreaH; bubble.roomAreaH = area.H();   // M15: a new page area size measures it again
         // R38 / R47 (the user): the height offered is the room from the bubble's fixed edge to the page area's far side,
@@ -314,7 +387,8 @@ void PlaceBubble(bool scrolling) {   // scrolling (R39): the element moved — t
             bubble.roomCss = room; bubble.resizeMax = rm; if (panelReady && bubble.open && !bubble.waitingAck && !bubble.opening) SendLayout(false);
         }
     }
-    if (!scrolling && bubble.anchor.set && !bubble.endAsked && p.rect.bottom > area.bottom - margin && !p.fromBottom) AskDocumentEnd();   // R29: the one exception
+    // R29: the one exception — the document's end; lot 4 (rule 6): never for an element out of the screen (it took its bubble along)
+    if (!scrolling && bubble.anchor.set && !bubble.endAsked && p.rect.bottom > area.bottom - margin && !p.fromBottom && ChatBubble::OnScreen(er, area)) AskDocumentEnd();
     // R19: the window is the surface + a fixed transparent margin, as tall as the surface may grow; a menu or a tooltip
     // out of the surface only widens the window's region (nothing moves: same image before and after, to the pixel)
     MONITORINFO mi{sizeof(mi)}; GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mi);
@@ -322,21 +396,23 @@ void PlaceBubble(bool scrolling) {   // scrolling (R39): the element moved — t
     // the page, a new WebView size) at the next change of size — never at each image of a scroll.
     // E4 (review R): not only a scroll step — every placement of this opening carries the window chosen at its opening
     // (relative to the surface's fixed corner): framed again only when the surface or its overflow does not fit any more
-    if (placedNow) bubble.frameKept = false;
+    // Lot 4 (rule 5): a slide to a new place, the surface's size unchanged, carries the window too (nothing told to the page)
+    const bool carry = (scrolling || (bubble.glide.on && shown.W() == before.W() && shown.H() == before.H())) && !bubble.waitingAck && bubble.win.right > bubble.win.left;
+    if (placedNow && !carry) bubble.frameKept = false;
     ChatBubble::Kept kept;
-    if (scrolling && !bubble.waitingAck) kept = ChatBubble::ScrollFrame(p.rect, p.fromRight, p.fromBottom, bubble.frameKept, bubble.frameRel, bubble.inset, bubble.win.right - bubble.win.left, bubble.win.bottom - bubble.win.top, k, bubble.over);   // R39: a scroll only moves the same window
-    else if (bubble.frameKept) kept = ChatBubble::FrameKept(p.rect, p.fromRight, p.fromBottom, bubble.frameRel, k, bubble.over);
+    if (carry) kept = ChatBubble::ScrollFrame(shown, p.fromRight, p.fromBottom, bubble.frameKept, bubble.frameRel, bubble.inset, bubble.win.right - bubble.win.left, bubble.win.bottom - bubble.win.top, k, bubble.over);   // R39: a scroll only moves the same window
+    else if (bubble.frameKept) kept = ChatBubble::FrameKept(shown, p.fromRight, p.fromBottom, bubble.frameRel, k, bubble.over);
     const auto f = kept.ok ? kept.f
-                           : ChatBubble::FrameBubble(p.rect, int(std::lround(std::min(BubbleMaxHeightCss, FreeHeightCss()) * k)), p.fromBottom,
+                           : ChatBubble::FrameBubble(shown, int(std::lround(std::min(BubbleMaxHeightCss, FreeHeightCss()) * k)), p.fromBottom,
                                                      {mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom}, k, bubble.over);
-    if (!kept.ok) { bubble.frameKept = true; bubble.frameRel = ChatBubble::RelativeTo(f.window, ChatBubble::CornerOf(p.rect, p.fromRight, p.fromBottom)); }
+    if (!kept.ok || carry) { bubble.frameKept = true; bubble.frameRel = ChatBubble::RelativeTo(f.window, ChatBubble::CornerOf(shown, p.fromRight, p.fromBottom)); }   // lot 4: carried, it stays relative to the (maybe new) fixed corner
     const bool insetChanged = !(f.inset == bubble.inset); bubble.inset = f.inset;
     if (insetChanged) Diag(L"bubble frame: inset " + std::to_wstring(f.inset.left) + L"," + std::to_wstring(f.inset.top) + L" window " + std::to_wstring(f.window.left) + L"," + std::to_wstring(f.window.top) +
-                           L" " + std::to_wstring(f.window.W()) + L"x" + std::to_wstring(f.window.H()) + L" surface " + std::to_wstring(p.rect.left) + L"," + std::to_wstring(p.rect.top) + L" " + std::to_wstring(p.rect.W()) + L"x" + std::to_wstring(p.rect.H()) +
+                           L" " + std::to_wstring(f.window.W()) + L"x" + std::to_wstring(f.window.H()) + L" surface " + std::to_wstring(shown.left) + L"," + std::to_wstring(shown.top) + L" " + std::to_wstring(shown.W()) + L"x" + std::to_wstring(shown.H()) +
                            (kept.ok ? L" (carried)" : L" (framed)") + (scrolling ? L", scrolling: told at the next layout" : L""));   // E4 / M15 diagnostics   // i18n-exempt: log detail
     {   // Q's invariant (region == surface): where the page will draw the surface (its CAP on the inset) is where the host shows it
         auto px = [&](int c) { return int(c * k + .5f); };
-        const int dx = f.window.left + px(std::min(f.inset.left, ChatBubble::PageInsetCapCss)) - p.rect.left, dy = f.window.top + px(std::min(f.inset.top, ChatBubble::PageInsetCapCss)) - p.rect.top;
+        const int dx = f.window.left + px(std::min(f.inset.left, ChatBubble::PageInsetCapCss)) - shown.left, dy = f.window.top + px(std::min(f.inset.top, ChatBubble::PageInsetCapCss)) - shown.top;
         if (std::abs(dx) > 1 || std::abs(dy) > 1) Diag(L"bubble drawn away from its region (" + std::to_wstring(dx) + L", " + std::to_wstring(dy) + L" px): inset " + std::to_wstring(f.inset.left) + L"," + std::to_wstring(f.inset.top));   // i18n-exempt: log detail
     }
     const RECT wr{f.window.left, f.window.top, f.window.right, f.window.bottom};
@@ -575,9 +651,11 @@ LRESULT CALLBACK BubbleProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     if (m == WM_TIMER && w == 0xB4) { KillTimer(h, 0xB4); if (followLastPlaced.gen && followPositions.empty()) { bubble.element = followLastPlaced.r; if (bubble.open && bubble.known && bubble.anchor.set) PlaceBubble(true); } return 0; }   // R39 prediction: the true position
     if (m == WM_TIMER && w == 0xB5) { KillTimer(h, 0xB5); FlushFollowTrace(); followLastPlaced = FollowPos{}; return 0; }
+    if (m == WM_TIMER && w == 0xB6) { KillTimer(h, 0xB6); if (bubble.open && bubble.glide.on) PlaceBubble(true); return 0; }   // lot 4 (#130 C rule 5): the slide's next image
+    if (m == WM_TIMER && w == 0xB7) { KillTimer(h, 0xB7); SettleBubble(); return 0; }   // lot 4 (E4): the element stopped moving
     if (m == WM_APP + 5) { UiBeat(w); return 0; }   // R39: the UI thread watch
     if (m == WM_TIMER && w == 0xB3) { KeyboardTry(); return 0; }   // M4
-    if (m == WM_TIMER && w == 0xB6) { KillTimer(h, 0xB6); if (!bubble.open) SetWindowRgn(h, CreateRectRgn(0, 0, 0, 0), TRUE); return 0; }   // sauts #1: the page's exit has played
+    if (m == WM_TIMER && w == 0xB8) { KillTimer(h, 0xB8); if (!bubble.open) SetWindowRgn(h, CreateRectRgn(0, 0, 0, 0), TRUE); return 0; }   // sauts #1: the page's exit has played
     if (m == WM_TIMER && w == 0xB2) { KillTimer(h, 0xB2);
         // C1 (« chat page delayed by 4 s », replayed on a hidden desktop): a click before the chat's page exists — its page was
         // ready 2.1 s after its request on a busy machine, the 2 s safety came first and showed an EMPTY bubble for ~0.1 s.
@@ -618,7 +696,7 @@ void WarmBubble() {
     EnsureInit(); if (!EnsureBubbleWindow()) return;
     if (post) KillTimer(post, DestroyTimer);
     const RECT a = PageArea(); const float k = Dpi(); const int w = int(std::lround((BubbleWidthCss + 2 * BubbleMarginCss) * k)), h = int(std::lround(BubbleMaxHeightCss * k));
-    KillTimer(bubble.hwnd, 0xB6); SetWindowRgn(bubble.hwnd, CreateRectRgn(0, 0, 0, 0), FALSE);
+    KillTimer(bubble.hwnd, 0xB8); SetWindowRgn(bubble.hwnd, CreateRectRgn(0, 0, 0, 0), FALSE);
     SetWindowPos(bubble.hwnd, HWND_TOP, a.left, a.top, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     bubble.win = RECT{}; bubble.region = RECT{};
     if (!view.Usable(environment.p)) { view.Destroy(); panelReady = false; stats.requestedAt = stats.createdAt = stats.readyAt = 0;   // made in advance: no opening to time
@@ -630,7 +708,7 @@ void WarmBubble() {
 }
 void CoolBubble() {   // Mode Commentaire left (or the panel chosen): the window goes away; the WebView is destroyed when idle, as before
     if (!bubble.warm || bubble.open) return;
-    bubble.warm = false; if (bubble.hwnd) { KillTimer(bubble.hwnd, 0xB6); ShowWindow(bubble.hwnd, SW_HIDE); }
+    bubble.warm = false; if (bubble.hwnd) { KillTimer(bubble.hwnd, 0xB8); ShowWindow(bubble.hwnd, SW_HIDE); }
     if (!Open()) { view.Show(false); if (post) SetTimer(post, DestroyTimer, PanelIdleMs(), nullptr); }
 }
 void FinishOpening();
@@ -674,6 +752,7 @@ void OpenBubble(const std::string& conv, const RECT* element, const std::string&
         POINT c{}; bubble.click = ChatBubble::Point{};
         if (element && GetCursorPos(&c) && PtInRect(element, c)) bubble.click = ChatBubble::Point{c.x, c.y, true};
         bubble.fromBottom = false; bubble.surface = ChatBubble::Rect{}; bubble.measured = false; bubble.lost = false; bubble.frameKept = false;
+        bubble.glide = {}; bubble.held = false; bubble.roomSent.clear(); if (bubble.hwnd) { KillTimer(bubble.hwnd, 0xB6); KillTimer(bubble.hwnd, 0xB7); }   // lot 4: a new opening starts with no slide
     }
     if (!again) { bubble.side = ChatBubble::Side::Right; bubble.h = 0; bubble.over = bubble.inset = ChatBubble::Edges{}; bubble.sizeW = bubble.sizeH = -1; bubble.anchor = ChatBubble::Anchor{}; bubble.endAsked = false; bubble.roomCss = 0; bubble.resized = false; bubble.baseHCss = 0; bubble.resizeMax = ChatBubble::ResizeMax{}; }
     stats = OpenStats{}; stats.requestedAt = Ann::NowMs();
@@ -687,7 +766,7 @@ void OpenBubble(const std::string& conv, const RECT* element, const std::string&
     // Sauts #7: from A's bubble to element B, the region was set at B's place (A's old surface for an image there) before
     // it was emptied: the opening waits for its page with an empty region BEFORE it is placed (PlaceBubble then only keeps
     // the region for the reveal)
-    if (!keepShown) { KillTimer(bubble.hwnd, 0xB6); bubble.waitingAck = true; SetWindowRgn(bubble.hwnd, CreateRectRgn(0, 0, 0, 0), FALSE); }
+    if (!keepShown) { KillTimer(bubble.hwnd, 0xB8); bubble.waitingAck = true; SetWindowRgn(bubble.hwnd, CreateRectRgn(0, 0, 0, 0), FALSE); }
     // Lot 1b (real-window monkey of 24 Nov 2026, seed 1 #185 / #219; replayed without a window): placing the bubble told the
     // page its new bounds (layout {open: false}) BEFORE the opening layout. The page answers such a layout at once, with the
     // height of what it still shows — the conversation of before — and the host took that size for the opening's
@@ -797,12 +876,13 @@ void CloseBubble(bool focusPage) {
     ForgetUnsent(bubble.conv);   // M6 / F5
     const bool wasAway = bubble.away, wasWaiting = bubble.waitingAck;
     bubble.open = false; bubble.away = false; bubble.closedAt = Ann::NowMs(); uiWatch.to = nullptr; bubble.waitingAck = false; if (bubble.hwnd) KillTimer(bubble.hwnd, 0xB2);
+    bubble.glide = {}; bubble.held = false; if (bubble.hwnd) { KillTimer(bubble.hwnd, 0xB6); KillTimer(bubble.hwnd, 0xB7); }   // lot 4: no slide, no settle after a close
     const bool keepWarm = CommentLayout() && Ann::s.active;   // R18: ready for the next click
     // Sauts #1 (Fix's audit): the region was emptied in the same instant — the page's 120 ms exit played in an empty region.
     // A surface on screen now keeps its region for the exit (the page is inert, `bubble.hidden` below), then it is emptied
-    // (timer 0xB6); an opening meanwhile empties it at once (OpenBubble). Reduced motion, hidden, or not shown yet: at once.
+    // (timer 0xB8 — 0xB6 is the glide of lot 4); an opening meanwhile empties it at once (OpenBubble). Reduced motion, hidden, or not shown yet: at once.
     const bool exitShown = keepWarm && !wasAway && !wasWaiting && !Ann::Reduced() && !IsRectEmpty(&bubble.region);
-    if (bubble.hwnd) { if (keepWarm) { if (exitShown) SetTimer(bubble.hwnd, 0xB6, 130, nullptr); else SetWindowRgn(bubble.hwnd, CreateRectRgn(0, 0, 0, 0), TRUE); if (wasAway) ShowWindow(bubble.hwnd, SW_SHOWNA); bubble.win = RECT{}; bubble.region = RECT{}; bubble.warm = true; } else { KillTimer(bubble.hwnd, 0xB6); ShowWindow(bubble.hwnd, SW_HIDE); } }   // warm: shown, empty region
+    if (bubble.hwnd) { if (keepWarm) { if (exitShown) SetTimer(bubble.hwnd, 0xB8, 130, nullptr); else SetWindowRgn(bubble.hwnd, CreateRectRgn(0, 0, 0, 0), TRUE); if (wasAway) ShowWindow(bubble.hwnd, SW_SHOWNA); bubble.win = RECT{}; bubble.region = RECT{}; bubble.warm = true; } else { KillTimer(bubble.hwnd, 0xB8); ShowWindow(bubble.hwnd, SW_HIDE); } }   // warm: shown, empty region
     if (!keepWarm) { view.Show(false); bubble.warm = false; if (post) SetTimer(post, DestroyTimer, PanelIdleMs(), nullptr); }
     // sauts #14 (Fix's audit: « the conversation mark blinks at close: follow null and cmarks in two scripts »): the element's
     // frame + labels left in one call of the page script and its mark came in the next — an image could show the element with
@@ -873,12 +953,16 @@ void OnAnchor(const AH::Envelope& e) {
         }
     }
     const bool released = bubble.holdForMeasure; if (released) { bubble.holdForMeasure = false; bubble.anchor = ChatBubble::Anchor{}; bubble.side = ChatBubble::Side::Right; }   // H2 6e60162: placed on the page's measure
-    const bool scrolling = bubble.known && bubble.anchor.set;   // R39: a known element that moved: the window follows, nothing else
+    // R39: a known element that moved: the window follows, nothing else. Lot 4 (#98 #173): not while the bubble waits for its
+    // page (nothing shown, it is placed: PlaceBubble turns such a step into a placement)
+    const bool scrolling = bubble.known && bubble.anchor.set;
     bubble.known = true;
     if (scrolling && FollowFrames() > 0) {   // F11: placed when the page's image of THIS position is on screen
         followPositions.push_back(FollowPos{++follower.gen, measured, e.t, EpochMs(), e.sy}); while (followPositions.size() > 8) followPositions.pop_front();
         FollowLater();
     } else { followPositions.clear(); bubble.element = measured; PlaceBubble(scrolling); }
+    // E4 / #130 C rule 5 (lot 4): once the element stops moving, the place offered is measured again (SettleBubble)
+    if (scrolling && bubble.hwnd) SetTimer(bubble.hwnd, 0xB7, UINT(ChatBubble::SettleMs), nullptr);
     if (released && bubble.waitingAck && bubble.sizeW >= 0) RevealBubble(L"at the page's first measure");   // H2 6e60162: its acknowledgement came first   // i18n-exempt: log detail
     if (scrolling && e.t > 0) {   // R39: the page's scroll (its clock) -> here, summed over 30 steps   // i18n-exempt: log detail
         static int n = 0; static double sum = 0, worst = 0;

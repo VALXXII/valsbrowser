@@ -1,6 +1,7 @@
 """Native-only regression + update suite (local and CI).
 
-Never launches browser.exe, never loads the WebView2 runtime, never touches a real
+Never launches browser.exe, never loads the WebView2 runtime into a window (one step opens
+the chat panel's page alone in a headless Chromium, throw-away profile), never touches a real
 profile, session or %LOCALAPPDATA%\\browser. Every step must exit 0; the first
 failure stops the run with a nonzero exit code.
 
@@ -12,7 +13,8 @@ Steps:
   2. update-core peer tests, update-toast peer tests (their own runners);
   3. integration: release tooling tests, host integration fixture (production
      main.cpp compiled WITH the update modules), mocked end-to-end temp install,
-     Windows setup suite (tests/setup/run_tests.py, temp roots and test keys only);
+     Windows setup suite (tests/setup/run_tests.py, temp roots and test keys only),
+     the chat panel's model menu (tests/chat-panel/model_menu_hold.py, headless, fake host);
   4. --app: static checks of the built application directory.
 
 Two phases, never together. Everything the selected steps compile is planned first: the fixtures of step 1 and the
@@ -253,6 +255,9 @@ def existing_fixtures() -> None:
     # #143: the drawers on the tab panel's side (pure geometry at 4 DPI, then src/main.cpp's real drawers, side Focus and the
     # toolbar tooltip muted over its open menu, on a desktop of its own that is never displayed).
     script('drawer side (#143): pure + host on a hidden desktop', ROOT / 'tests/drawer-side/run.py', ['-I'])
+    # The « Mode Annotation » banner's rectangle in the three tab layouts, the column's fold and its column over the page
+    # (bug 2026-12-14, compact column): pure cut at 4 DPI, then src/main.cpp with the banner window on a hidden desktop.
+    script('annotation banner: pure + host on a hidden desktop', ROOT / 'tests/annotation-banner/run.py', ['-I'])
     # #143 · Infobulle B of the side column's tabs and favourites (src/side-tip.h): box, place, delay / chaining, motion (pure).
     fixture('side_tip_test', [*STRICT, 'tests/side_tip_test.cpp', '-luser32'])
     # The window's resize border over the chat panel, the drawers and the layers (src/resize-border.h; trial 0.3.952):
@@ -280,6 +285,8 @@ def existing_fixtures() -> None:
     fixture('kept_downloads_test', [*STRICT, '-municode', 'tests/downloads/kept_downloads_test.cpp'], [kept_work])
     # Directory loops that never throw (src/fs-safe.h, SEC-27): an unlistable sub-folder ends the loop, not the process.
     fixture('fs_safe_test', [*STRICT, 'tests/fs_safe_test.cpp', '-ladvapi32'])
+    # Elevation read at start, and the setup / update helper starting the browser at the desktop user's level (src/elevation.h).
+    fixture('elevation_test', [*STRICT, 'tests/elevation_test.cpp', '-ladvapi32', '-luser32'])
     # One taskbar identity for every installed version (src/taskbar-identity.h; e2e: tests/e2e/taskbar_identity_e2e.py).
     fixture('taskbar_identity_test', [*STRICT, 'tests/taskbar_identity_test.cpp', '-lole32', '-luuid', '-lshell32', '-lshlwapi'])
     # Browser as a selectable default browser (src/default-browser.h: registration under a throwaway HKCU test key only,
@@ -305,6 +312,12 @@ def existing_fixtures() -> None:
     keep_evidence = ROOT / 'build/atelier-a-qa/layout-keep'
     keep_evidence.mkdir(parents=True, exist_ok=True)
     hosted('settings_layout_keep_test', [ROOT, keep_evidence])
+    # « A new tab is sometimes not created » (user report): every way to open a tab, at a person's pace, counted against
+    # the tabs really started (« + » while it slides, after a close, Ctrl+T in the find bar, before the engine is ready).
+    # src/main.cpp on a desktop of its own, never displayed; a stand-in engine.
+    new_tab_out = ROOT / 'build/new-tab'
+    new_tab_out.mkdir(parents=True, exist_ok=True)
+    hosted('new_tab_test', [ROOT, new_tab_out])
     # The « À propos de Browser » B window it opens (src/modal.h Kind::About, src/about-icons.h; Paper 257B-0): layout
     # values, the six update states, tile actions, Tab order, focus styles, FR/EN, profile colours. Screen-free: laid out
     # with ShowHiddenForTest (never shown nor activated), pictures drawn off screen.
@@ -465,6 +478,9 @@ def peer_suites() -> None:
 
 def integration() -> None:
     run('release tooling tests', [sys.executable, '-I', HERE / 'test_release_tools.py'])
+    # The chat's model menu never changes while it is open (a new list waits for its closing): the panel's page alone in a
+    # headless Chromium with a throw-away profile and the fake host (dev-host.js); no browser.exe, no agent, no network.
+    run('chat panel: the open model menu holds a new list (headless, fake host)', [sys.executable, '-I', ROOT / 'tests/chat-panel/model_menu_hold.py'])
     # v0.3.239's own package validator (from git history) accepts the assets/bin bridge, refuses a root one
     run('old client validator accepts the release bridge payload', [sys.executable, HERE / 'old_validator.py'])
     script('host integration + mocked end-to-end install', HERE / 'e2e_install.py')

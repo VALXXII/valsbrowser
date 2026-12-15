@@ -378,7 +378,6 @@ PENDING = {
     'test-e2e-pin.ps1': ('cba54796132c457c', 'starts the browser through e2e_pin_test.exe (call operator &), not through agent_guard'),
     'tests/annotations/profile_color_e2e.py': ('1c17a1d714a249a7', 'starts the browser with subprocess.Popen, sets BROWSER_ANNOTATIONS_TEST itself, not through agent_guard'),
     'tests/chat/chat_qa_lot_r.py': ('4261d17241cfd55d', 'starts the browser with subprocess.Popen / subprocess.run, sets BROWSER_ANNOTATIONS_TEST itself, not through agent_guard'),
-    'tests/chat/final/c1_hidden_desktop.py': ('bc3df4662c50a7b4', 'starts the browser with subprocess.Popen / subprocess.run, sets BROWSER_ANNOTATIONS_TEST itself, not through agent_guard'),
     'tests/crash-screenshare/window_qa.py': ('273178548228b9a8', 'starts the browser with subprocess.run / CreateProcessW, not through agent_guard'),
     'tests/downloads/morph_flash_qa.py': ('9df64c1160b5dd1d', 'starts the browser with subprocess.Popen, not through agent_guard'),
     'tests/e2e/about_entry_e2e.py': ('4e5f29ba0e2b4872', 'starts the browser with subprocess.Popen / subprocess.run, not through agent_guard'),

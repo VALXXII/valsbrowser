@@ -1102,7 +1102,7 @@ function followPost() {
   var el = follow.el;
   if (!el || !el.isConnected || !follow.chain) {   // removed, or its iframe reloaded / left the page (case 3): looked for again, at each check
     el = follow.el = follow.selector ? cmFind(follow.selector) : follow.key ? keyFind(follow.key) : follow.deep ? deepFind(follow.deep) : null;
-    follow.chain = el ? frameChain(el) : null; if (el && follow.chain) followWins(follow, true);
+    follow.chain = el ? frameChain(el) : null; if (el && follow.chain) { followWins(follow, true); if (follow.ro) { try { follow.ro.observe(el); } catch (e) {} } }   // lot 4: the element found again is observed too
   }
   if (el && !follow.chain) el = null;
   // Review C3: « gone » only once the element has been missing for 500 ms and at least 2 checks (an agent's edit or a hot
@@ -1210,6 +1210,20 @@ function followWins(f, bind) {
   if (!bind) return;
   for (var j = 0; j < (f.chain || []).length; j++) { try { var w = f.chain[j].fr.contentWindow; if (w) { w.addEventListener('scroll', onScroll, { capture: true, passive: true }); f.wins.push(w); } } catch (e) {} }
 }
+// Lot 4 (monkey « bascule puis clic » #117 #125 #252, compact #75: the bubble away from an element that shrank or grew while
+// the page reflowed): a change of the element's size, or of the document's (content arriving, a hot reload, a style that
+// changes — no scroll, no window resize), is posted to the host in the very frame it happens (a ResizeObserver runs after
+// the layout, before the paint), not at the next 250 ms check. Only while a bubble follows an element.
+function followObserve(f, bind) {
+  if (!f) return;
+  if (f.ro) { try { f.ro.disconnect(); } catch (e) {} f.ro = null; }
+  if (!bind || typeof ResizeObserver !== 'function') return;
+  try {
+    f.ro = new ResizeObserver(function () { if (alive && follow === f) followPost(); });
+    if (f.el) { try { f.ro.observe(f.el); } catch (e) {} }
+    f.ro.observe(D.documentElement); if (D.body) f.ro.observe(D.body);
+  } catch (e) { f.ro = null; }
+}
 function followCheck() {
   if (!follow) return;
   if (follow.el && follow.el.isConnected) follow.chain = frameChain(follow.el);   // read again at each check (a frame resized, restyled, removed)
@@ -1277,7 +1291,7 @@ function smooth(on) {
 }
 function followSet(a) {
   if (followTimer) { clearInterval(followTimer); followTimer = 0; }
-  var drew = follow && follow.draw; followWins(follow, false); follow = null; followLast = ''; bxPlace(null);
+  var drew = follow && follow.draw; followWins(follow, false); followObserve(follow, false); follow = null; followLast = ''; bxPlace(null);
   if (drew) { smooth(false); placeSpace(null, false); haveMove = px >= 0; schedule(); }   // the hover frame (and its inspector) come back under the pointer
   if (!a) return true;
   var el = null, deep = '';
@@ -1287,7 +1301,7 @@ function followSet(a) {
   if (el && el.ownerDocument !== D && el.getRootNode() === el.ownerDocument) { var sf = selectorFor(el); if (sf.unique) deep = sf.sel; }   // case 3: found again when its iframe reloads
   follow = { el: el, selector: a.selector ? String(a.selector) : '', key: !a.selector && a.key ? String(a.key) : '', deep: deep, chain: el ? frameChain(el) : null, wins: [],
              draw: a.draw && !(cur && cur.range) ? { label: String(a.draw.label || '') } : null };
-  followWins(follow, true);
+  followWins(follow, true); followObserve(follow, true);
   if (follow.draw) place(null);
   followCheck();
   followTimer = setInterval(followCheck, 250);
@@ -1328,7 +1342,7 @@ function onRestyle(e) {
 function teardown() {
   if (!alive) return; alive = false;
   markClear();
-  if (cmTimer) { clearInterval(cmTimer); cmTimer = 0; } if (followTimer) { clearInterval(followTimer); followTimer = 0; } cmarks = {}; followWins(follow, false); follow = null; peek = null;
+  if (cmTimer) { clearInterval(cmTimer); cmTimer = 0; } if (followTimer) { clearInterval(followTimer); followTimer = 0; } cmarks = {}; followWins(follow, false); followObserve(follow, false); follow = null; peek = null;
   if (raf) cancelAnimationFrame(raf); raf = 0;
   for (var i = 0; i < listeners.length; i++) { var l = listeners[i]; try { l[0].removeEventListener(l[1], l[2], l[3]); } catch (e) {} }
   listeners = []; cur = null; down = [];

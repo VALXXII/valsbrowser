@@ -361,6 +361,49 @@ check(0 <= at < place.find('if (!bubble.anchor.set) {') and all(x in place[max(0
 check('BubbleMarginCss = 8' in consts and '2 * BubbleMarginCss' in block_after(comment, 'void PlaceBubble(bool scrolling) {'),
       '#130 C: 8 px from the page area\'s edges; the height offered is at most the page area - 16 px')
 
+# ---------------------------------------------------------------- lot 4 (2026-11-30): the bubble while the page scrolls / reflows
+# design/annotation-plan-2026-11-24.md §3.3 / §4.4 — #130 C rules 5, 6, 10, 11; E4; the monkey's « bascule puis clic » family
+# (#117 #125 #252: 37.6 px) and « R39: a scroll step changed the bubble's frame » (#98 #173). The pure placement is in
+# chat_units_test.cpp (TestLot4); here: the host uses it, in that order.
+bub = code('chat-bubble.h')
+anchor_of = block_after(bub, 'inline Anchor AnchorOf(')
+anchored = block_after(bub, 'inline Rect Anchored(')
+check('a.refRight = p.side == Side::Right || p.side == Side::Inside' in anchor_of and 'a.refBottom = p.side == Side::Below' in anchor_of
+      and '(a.refRight ? element.right : element.left)' in anchored and '(a.refBottom ? element.bottom : element.top)' in anchored,
+      'lot 4 (#117 #125 #252): the anchor is measured from the edge of the element the bubble is next to (right side: its right edge; below: its bottom)')
+first = place[:place.find('UiSlow slowPlace(')]
+check('if (scrolling && (bubble.waitingAck || bubble.win.right <= bubble.win.left)) scrolling = false;' in first,
+      'lot 4 (#98 #173): a move of the element while the bubble waits for its page, or has no window, is a placement — never a « scroll step » that frames it again silently')
+i_side, i_stay = place.find('ChatBubble::ScrollSide('), place.find('const ChatBubble::Rect s = ChatBubble::Stay(p.rect, er, area, margin, p.side);')
+i_glide, i_frame = place.find('ChatBubble::GlideOffset('), place.find('ChatBubble::FrameBubble(')
+check(0 < i_side < i_stay < i_glide < i_frame and 'ChatBubble::OtherSide(c.side' in place and 'c.replace' in place,
+      'lot 4 (rules 5, 6, 10): while scrolling a side that no longer holds it changes first (OtherSide / Place), then Stay keeps it whole while its element is on screen, then the slide, then the frame')
+check('if (bubble.anchor.set && bubble.known && !bubble.lost) {' in place[i_side:i_stay + 200],
+      'lot 4 (rule 5): Stay at every placement of a known element (scroll or not), never for a lost one (C3: kept at its last place)')
+check('if (slide && !Ann::Reduced())' in place and 'bubble.glide = {true, Ann::NowMs(), ox, oy};' in place and 'SetTimer(bubble.hwnd, 0xB6, 8, nullptr)' in place
+      and 'if (t >= ChatBubble::GlideMs || Ann::Reduced())' in place,
+      'lot 4 (rules 5, 11): a side change or a new place while shown slides (<= 120 ms, image by image); « Réduire les animations »: at once')
+check('const bool carry = (scrolling || (bubble.glide.on && shown.W() == before.W() && shown.H() == before.H()))' in place
+      and 'if (carry) kept = ChatBubble::ScrollFrame(shown' in place and 'bubble.surface = shown;' in place,
+      'lot 4 (rule 5): a slide carries the same window (only a move, nothing told to the page), the surface is where it is shown')
+check('ChatBubble::GrowthSlide(ChatBubble::SlideUp(where, area, margin), h, bubble.surface.H())' in place,
+      'lot 4: only what the bubble\'s own growth asks is kept in the anchor (what a scroll took goes back with the scroll)')
+check('ChatBubble::OnScreen(er, area)) AskDocumentEnd();' in place, 'lot 4 (rule 6): the document\'s end never moves the bubble of an element out of the screen')
+anc = block_after(comment, 'void OnAnchor(const AH::Envelope& e) {')
+check('if (scrolling && bubble.hwnd) SetTimer(bubble.hwnd, 0xB7, UINT(ChatBubble::SettleMs), nullptr);' in anc,
+      'E4 (lot 4): each move of the element re-arms the settle (150 ms after the last one)')
+proc = block_after(comment, 'LRESULT CALLBACK BubbleProc(')
+check('w == 0xB7) { KillTimer(h, 0xB7); SettleBubble();' in proc and 'w == 0xB6) { KillTimer(h, 0xB6); if (bubble.open && bubble.glide.on) PlaceBubble(true);' in proc,
+      'lot 4: the bubble\'s window runs the settle and the slide\'s images')
+settle = block_after(comment, 'void SettleBubble() {')
+check('PlaceBubble(false);' in settle and 'RoomKey(RoomForMenus()) != bubble.roomSent) SendLayout(false);' in settle and '!ChatBubble::OnScreen(' in settle
+      and settle.find('!ChatBubble::OnScreen(') < settle.find('PlaceBubble(false);') and 'bubble.waitingAck' in settle,
+      'E4 (lot 4): once settled — the full placement (height offered, room below, a side that no longer holds) and the room for the menus told again; nothing for an element out of the screen')
+check('bubble.roomSent = RoomKey(rc);' in block_after(comment, 'void SendLayout(bool openNow) {'), 'E4 (lot 4): the layout remembers the room it told the page')
+check('bubble.glide = {}; bubble.held = false;' in block_after(comment, 'void CloseBubble(bool focusPage) {') and 'KillTimer(bubble.hwnd, 0xB7)' in block_after(comment, 'void CloseBubble(bool focusPage) {')
+      and 'bubble.glide = {}; bubble.held = false; bubble.roomSent.clear();' in block_after(comment, 'void OpenBubble('),
+      'lot 4: a close (or a new opening) ends a slide and a pending settle')
+
 # ---------------------------------------------------------------- lot R (2026-11-24): the old annotation system is gone
 def line_of(text, marker):
     at = text.find(marker)
@@ -616,9 +659,9 @@ check(0 <= ob2.find('bubble.waitingAck = true; SetWindowRgn(bubble.hwnd, CreateR
       'sauts #7: a new opening empties the region and waits for its page BEFORE it is placed (never the old surface at the new place)')
 check('else if (!keepShown) view.Reparent(bubble.hwnd, {0, 0, 10, 10});' in ob2, 'sauts #19: the bubble already open (again) keeps its WebView bounds')
 close2 = block_after(comment, 'void CloseBubble(bool focusPage) {')
-check('SetTimer(bubble.hwnd, 0xB6, 130, nullptr)' in close2 and '!Ann::Reduced()' in close2 and 'Send("bubble.hidden"' in close2
-      and 'if (m == WM_TIMER && w == 0xB6) { KillTimer(h, 0xB6); if (!bubble.open) SetWindowRgn(h, CreateRectRgn(0, 0, 0, 0), TRUE);' in comment
-      and 'KillTimer(bubble.hwnd, 0xB6)' in ob2,
+check('SetTimer(bubble.hwnd, 0xB8, 130, nullptr)' in close2 and '!Ann::Reduced()' in close2 and 'Send("bubble.hidden"' in close2
+      and 'if (m == WM_TIMER && w == 0xB8) { KillTimer(h, 0xB8); if (!bubble.open) SetWindowRgn(h, CreateRectRgn(0, 0, 0, 0), TRUE);' in comment
+      and 'KillTimer(bubble.hwnd, 0xB8)' in ob2,
       'sauts #1: a close keeps the region for the page exit (120 ms), then empties it (at once in reduced motion; an opening meanwhile empties it at once)')
 check('m.Set("height", SJ::Value::Int(' in block_after(comment, 'void SendLayout(bool openNow) {'), 'sauts #3: the layout says the height its inset was placed for (a bubble above its element keeps its bottom)')
 

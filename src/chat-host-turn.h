@@ -174,7 +174,7 @@ void PumpModelRead() {
         if (ChatModelProbe::Settled(r->ok, modelRead.failures[id])) modelRead.done.insert(id);
         else { Diag(L"models of " + W(id) + L": tried again once the chat is calm (" + std::to_wstring(modelRead.failures[id]) + L" / " + std::to_wstring(ChatModelProbe::MaxTries) + L")"); ModelReadBusy(); }   // i18n-exempt: log detail; never at once, never in a loop
     }
-    SendState();   // the menu, open or not, shows the agent's own list now (or keeps the one it had)
+    SendState();   // the agent's own list for the next opening (an open model menu keeps its list until it closes: panel.js holdModelLists)
     MaybeReadModels();
 }
 void DetectAgents(std::function<void()> then = nullptr) {
