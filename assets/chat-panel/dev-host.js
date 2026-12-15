@@ -829,7 +829,7 @@
       case "copy": send({ type: "copy.done", ok: true }); break;
       case "pickElement": send({ type: "pick.state", active: !!m.active }); break;
       case "setAgent": send({ type: "state", agentId: m.id, model: m.id === "codex" ? "terra" : "sonnet", conversation: null }); send({ type: "thread.reset", conversationId: "new", items: [] }); break;
-      case "checkpoint.viewChanges": send({ type: "changes.diff", turnId: m.turnId, diffs: /^c-/.test(window.__scenarioName || "") && window.__scenarioName !== "c-diff-plusieurs-fichiers" ? [C_DIFF] : FULL_DIFFS }); break;
+      case "checkpoint.viewChanges": if (window.__noChangesDiff) break; send({ type: "changes.diff", turnId: m.turnId, diffs: /^c-/.test(window.__scenarioName || "") && window.__scenarioName !== "c-diff-plusieurs-fichiers" ? [C_DIFF] : FULL_DIFFS }); break;
       // bubble layout: the fake host's window follows the bubble (a real host resizes the WebView)
       // B 1.9: the overflow asked around the surface is granted (window.__grant caps a side, to play a screen edge) and
       // answered with `layout {open: false, inset}`, as the real host does

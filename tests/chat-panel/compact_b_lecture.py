@@ -334,6 +334,12 @@ try:
         out["agree2"] = cdp.js(AGREE)
         cdp.js("devHost.send({type:'changes.diff',turnId:'t1',files:[{path:'img/logo.png',status:'created',added:0,removed:0},{path:'.env',status:'modified',added:1,removed:0},{path:'src/a.css',status:'modified',added:1,removed:0}],diffs:[]})"); time.sleep(.4)
         out["noPreview"] = cdp.js("[...document.querySelectorAll('#changes .chg-empty')].map(n=>n.textContent)")
+        load("cb-replie", h=700, en=en)
+        cdp.js("window.__noChangesDiff=true;document.querySelector('.cb-chip.cb-mod').click()"); time.sleep(.4)
+        cdp.js("document.querySelector('.cb-view').click()"); time.sleep(.6)
+        wait0 = cdp.js("[...new Set([...document.querySelectorAll('#changes .chg-empty')].map(n=>n.textContent))]")
+        time.sleep(8.2)
+        out["loading"] = [wait0, cdp.js("[...new Set([...document.querySelectorAll('#changes .chg-empty')].map(n=>n.textContent))]")]
         load("cb-cas-10-deplacement", h=700, en=en)
         cdp.js("document.querySelector('.cb-view').click()"); time.sleep(.8)
         out["tags"] = cdp.js("[...new Set([...document.querySelectorAll('#changes .tag')].map(n=>n.textContent))]")
@@ -371,10 +377,10 @@ try:
     # the changes view (« Voir les changements »), Val's go 15 Dec 2026
     VIEW_FR = {"aria": "Changements", "h2": "Changements", "sub": "7 fichiers · +48 −31", "subAria": ["48 lignes ajoutées", "31 lignes retirées"], "back": "Retour au fil",
                "undo": ["Tout annuler"], "nav": "Fichiers modifiés", "go": "Aller à src/styles/tokens.css", "fh": ["6 ajoutées", "0 retirée"],
-               "diff": "Différences dans src/pages/Checkout.tsx", "sr": ["ajouté : ", "retiré : "], "empty": ["Pas d'aperçu pour ce type de fichier. Ouvre le fichier pour le voir."], "copy": "Copier le diff de src/pages/Checkout.tsx"}
+               "diff": "Différences dans src/pages/Checkout.tsx", "sr": ["ajouté : ", "retiré : "], "empty": ["Aperçu indisponible pour l'instant. Patiente ou ouvre le fichier."], "copy": "Copier le diff de src/pages/Checkout.tsx"}
     VIEW_EN = {"aria": "Changes", "h2": "Changes", "sub": "7 files · +48 −31", "subAria": ["48 lines added", "31 lines removed"], "back": "Back to thread",
                "undo": ["Undo all"], "nav": "Files changed", "go": "Go to src/styles/tokens.css", "fh": ["6 added", "0 removed"],
-               "diff": "Changes in src/pages/Checkout.tsx", "sr": ["added: ", "removed: "], "empty": ["No preview for this file type. Open the file to view it."], "copy": "Copy diff for src/pages/Checkout.tsx"}
+               "diff": "Changes in src/pages/Checkout.tsx", "sr": ["added: ", "removed: "], "empty": ["Preview not available yet. Wait or open the file."], "copy": "Copy diff for src/pages/Checkout.tsx"}
     check(w_en["view"] == VIEW_EN, "the changes view in English: title, « 7 files », « Back to thread », « Undo all », « Files changed », « Go to … », the +/− names, « Changes in … », « added: », « No preview for this file. », « Copy diff for … »",
           {k: [w_en["view"].get(k), v] for k, v in VIEW_EN.items() if w_en["view"].get(k) != v})
     check(w_fr["view"] == VIEW_FR, "the changes view in French: every text exactly as before", {k: [w_fr["view"].get(k), v] for k, v in VIEW_FR.items() if w_fr["view"].get(k) != v})
@@ -388,19 +394,22 @@ try:
           "the changes view's counts agree: « 1 ligne ajoutée », « 2 lignes ajoutées », « 0 / 1 ajoutée », « 2 ajoutées » (English « 1 line added », « 2 lines added »)",
           {"fr": [w_fr["agree1"], w_fr["agree2"]], "en": [w_en["agree1"], w_en["agree2"]]})
     # Designer's error texts (Val's rule: an error says why and what to do), 15 Dec 2026
-    check("Step failed: Search grid. Open the details to see why." in w_en["said"] and "Étape en échec : Search grid. Ouvre le détail pour voir pourquoi." in w_fr["said"],
-          "a failed step with no reason is said with what to do: « Step failed: … Open the details to see why. » (French « … Ouvre le détail pour voir pourquoi. »)", [w_en["said"], w_fr["said"]])
+    check("Step failed: Search grid. The agent gave no reason. To run it again, resend your message." in w_en["said"]
+          and "Étape en échec : Search grid. L'agent n'a pas donné de raison. Pour relancer, renvoie ton message." in w_fr["said"],
+          "a failed step with no reason: « … The agent gave no reason. To run it again, resend your message. » (French « … L'agent n'a pas donné de raison. Pour relancer, renvoie ton message. »)", [w_en["said"], w_fr["said"]])
     long_en = [x for x in w_en["saidReason"].split(" | ") if "big.json" in x]
-    check("Step failed: Read config.json. permission denied while opening the file." in w_en["saidReason"] and "Étape en échec : Read config.json. permission denied while opening the file." in w_fr["saidReason"]
-          and "<b>" not in w_en["saidReason"] and "You can retry" not in w_en["saidReason"] and "Tu peux réessayer" not in w_fr["saidReason"]
-          and long_en and len(long_en[0]) < 170 and long_en[0].endswith("….") ,
-          "a failed step with a reason: the reason inside the sentence, never markup, cut at 120 characters, never « You can retry » (a step cannot be relaunched)", [w_en["saidReason"], w_fr["saidReason"]])
-    check(w_en["undoReason"] == "Couldn't undo the changes: this restore point no longer exists. Try again." and w_fr["undoReason"] == "Impossible d'annuler les changements : ce point de reprise n'existe plus. Réessaie."
-          and w_en["undoFallback"] == "Couldn't undo the changes. Try again." and w_fr["undoFallback"] == "Impossible d'annuler les changements. Réessaie.",
-          "undo refused: « Impossible d'annuler les changements : {raison}. Réessaie. », else « … Réessaie. » (English « Couldn't undo the changes: … Try again. »)", [w_en["undoReason"], w_en["undoFallback"], w_fr["undoReason"], w_fr["undoFallback"]])
-    check(w_fr["noPreview"] == ["Pas d'aperçu pour les fichiers PNG. Ouvre le fichier pour le voir.", "Pas d'aperçu pour les fichiers ENV. Ouvre le fichier pour le voir.", "Pas d'aperçu pour ce type de fichier. Ouvre le fichier pour le voir."]
-          and w_en["noPreview"] == ["No preview for PNG files. Open the file to view it.", "No preview for ENV files. Open the file to view it.", "No preview for this file type. Open the file to view it."],
-          "no preview: « Pas d'aperçu pour les fichiers PNG. Ouvre le fichier pour le voir. », else « … ce type de fichier … » (English « No preview for PNG files. Open the file to view it. »)", [w_fr["noPreview"], w_en["noPreview"]])
+    check("Step failed: Read config.json. permission denied while opening the file. To run it again, resend your message." in w_en["saidReason"]
+          and "Étape en échec : Read config.json. permission denied while opening the file. Pour relancer, renvoie ton message." in w_fr["saidReason"]
+          and "<b>" not in w_en["saidReason"] and long_en and len(long_en[0]) < 220 and "…. To run it again, resend your message." in long_en[0],
+          "a failed step with a reason the host gives (cleaned host-side; none sent today): inside the sentence, never markup, cut at 120 characters", [w_en["saidReason"], w_fr["saidReason"]])
+    check(w_en["undoReason"] == "Couldn't undo the changes: this restore point no longer exists. Check the affected files." and w_fr["undoReason"] == "Impossible d'annuler les changements : ce point de reprise n'existe plus. Vérifie les fichiers concernés."
+          and w_en["undoFallback"] == "Couldn't undo the changes. Check the affected files." and w_fr["undoFallback"] == "Impossible d'annuler les changements. Vérifie les fichiers concernés.",
+          "undo refused: « … : {raison}. Vérifie les fichiers concernés. », else « … Vérifie les fichiers concernés. » (English « … Check the affected files. »)", [w_en["undoReason"], w_en["undoFallback"], w_fr["undoReason"], w_fr["undoFallback"]])
+    check(w_fr["noPreview"] == ["Pas d'aperçu pour les fichiers PNG. Ouvre le fichier pour le voir.", "Pas d'aperçu pour les fichiers ENV. Ouvre le fichier pour le voir.", "Aperçu indisponible pour l'instant. Patiente ou ouvre le fichier."]
+          and w_en["noPreview"] == ["No preview for PNG files. Open the file to view it.", "No preview for ENV files. Open the file to view it.", "Preview not available yet. Wait or open the file."],
+          "no preview: « Pas d'aperçu pour les fichiers PNG. Ouvre le fichier pour le voir. » for a type with no text to show, else « Aperçu indisponible pour l'instant. Patiente ou ouvre le fichier. » (English « No preview for PNG files. … », « Preview not available yet. … »)", [w_fr["noPreview"], w_en["noPreview"]])
+    check(w_fr["loading"] == [["Aperçu en cours de chargement…"], ["Aperçu indisponible pour l'instant. Patiente ou ouvre le fichier."]] and w_en["loading"] == [["Loading preview…"], ["Preview not available yet. Wait or open the file."]],
+          "the host's detail awaited: « Aperçu en cours de chargement… », and when it never comes, « Aperçu indisponible pour l'instant. … » after 8 s (never loading forever)", [w_fr["loading"], w_en["loading"]])
     check(sorted(w_en["tags"]) == ["deleted", "new"] and sorted(w_fr["tags"]) == ["nouveau", "supprimé"], "the changes view's tags « new » / « deleted » (French « nouveau » / « supprimé »)", [w_en["tags"], w_fr["tags"]])
     check("Changes: 7 files. Press Escape to go back." in w_en["viewSaid"] and "Changements : 7 fichiers. Échap pour revenir au fil." in w_fr["viewSaid"],
           "said when the changes view opens: « Changes: 7 files. Press Escape to go back. » (French unchanged)", [w_en["viewSaid"], w_fr["viewSaid"]])

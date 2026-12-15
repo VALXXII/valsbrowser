@@ -2791,7 +2791,9 @@
     if (m.args != null) r.x.args = Object.assign({}, r.x.args, validArgs(m.args));
     if (m.summary != null) r.x.summary = validSummary(m.summary);
     if (m.refused === true || (m.status === "failed" && r.x.dropped)) r.x.refused = true;
-    if (isStr(m.reason, 4000)) r.x.reason = cbReason(m.reason);   // why it failed, when the host tells it (not sent today)
+    // why it failed: only a reason the host has cleaned (no path of the PC, no secret, one short line); the host sends none
+    // today (an agent's raw text is not cleaned yet), so the announcement says the agent gave no reason
+    if (isStr(m.reason, 4000)) r.x.reason = cbReason(m.reason);
     if (m.stopped === true) r.x.stopped = true;
     if (m.notStarted === true) r.x.notStarted = true;
     queueRender(r.seg);
@@ -2871,12 +2873,12 @@
     chat_cb_step: "Étape",
     chat_cb_waiting_plain: "Attend votre accord",
     chat_cb_working: "Travaille…",
-    chat_cb_step_failed_said: "Étape en échec : {0}. Ouvre le détail pour voir pourquoi.",
-    chat_cb_step_failed_said_reason: "Étape en échec : {0}. {1}.",
+    chat_cb_step_failed_said: "Étape en échec : {0}. L'agent n'a pas donné de raison. Pour relancer, renvoie ton message.",
+    chat_cb_step_failed_said_reason: "Étape en échec : {0}. {1}. Pour relancer, renvoie ton message.",
     chat_cb_undone_said: "Modifications annulées.",
     chat_cb_not_undone_said: "Rien n'a été annulé.",
-    chat_cb_undo_failed: "Impossible d'annuler les changements. Réessaie.",
-    chat_cb_undo_failed_reason: "Impossible d'annuler les changements : {0}. Réessaie.",
+    chat_cb_undo_failed: "Impossible d'annuler les changements. Vérifie les fichiers concernés.",
+    chat_cb_undo_failed_reason: "Impossible d'annuler les changements : {0}. Vérifie les fichiers concernés.",
     chat_cb_preview_label: "Aperçu du changement dans {0}",
     chat_cb_end_stopped: "Arrêté.",
     chat_cb_end_refusal: "L'agent a refusé de continuer cette demande.",
@@ -2914,8 +2916,8 @@
     chat_cb_view_undo_all: "Tout annuler",
     chat_cb_view_files_label: "Fichiers modifiés",
     chat_cb_view_go_to: "Aller à {0}",
-    chat_cb_view_loading: "Chargement du détail…",
-    chat_cb_view_no_preview: "Pas d'aperçu pour ce type de fichier. Ouvre le fichier pour le voir.",
+    chat_cb_view_loading: "Aperçu en cours de chargement…",
+    chat_cb_view_no_preview: "Aperçu indisponible pour l'instant. Patiente ou ouvre le fichier.",
     chat_cb_view_no_preview_type: "Pas d'aperçu pour les fichiers {0}. Ouvre le fichier pour le voir.",
     chat_cb_view_copy_diff: "Copier le diff de {0}",
     chat_cb_view_diff_label: "Différences dans {0}",
@@ -3760,6 +3762,9 @@
     for (const [p, d] of t.fullDiffs || []) diffs.set(p, d);
     // pin: keep the asked file in place while late diffs grow the files above it, until the user scrolls
     S.view = { turnId: t.id, t, files: t.changes, diffs, path, pin: path || null, trigger, loading: !t.fullDiffs, folded: new Map() };
+    // the host may never answer (no restore point, no folder): « loading » gives way to « not available yet » after 8 s
+    const shown = S.view;
+    if (shown.loading) setTimeout(() => { if (S.view === shown && shown.loading) { shown.loading = false; rerenderChanges(); } }, 8000);
     post("checkpoint.viewChanges", Object.assign({ turnId: t.id }, path ? { path } : {}));
     changesEl.hidden = false;
     renderChanges(true);
