@@ -257,7 +257,9 @@ try:
         for case in ("close · pointer on it", "close · pointer elsewhere", "A → B"):
             for how in ("before", "now"):
                 cdp.call("Emulation.setDeviceMetricsOverride", width=800, height=900, deviceScaleFactor=1, mobile=False)
-                cdp.call("Page.navigate", url=BASE + "/chat-panel/index.html"); time.sleep(.4)
+                # a page without the panel's Content-Security-Policy (index.html refuses inline <style>: the page script's layer
+                # would have no rules there — its frames unplaced since the group's layers, anim J3 / J6); a real site has none
+                cdp.call("Page.navigate", url="about:blank"); time.sleep(.4)
                 cdp.js("document.open();document.write(" + json.dumps(PAGE) + ");document.close();true")
                 cdp.js("(" + PJS + ")({nonce:'n1',navStamp:1,accent:'62,103,255',reduced:false,styles:[],attrs:[]})")
                 cdp.js(Hh + ".cmd('cmarks',[]);" + Hh + ".cmd('follow',{selector:'#btn',draw:{label:'button#btn'}});true"); time.sleep(.6)
