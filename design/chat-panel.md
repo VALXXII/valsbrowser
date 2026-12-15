@@ -960,6 +960,8 @@ remonté, interrompu à mi-course). Compatible, `"v": 1` ; ajouts au contrat (bu
   pendant la sortie la termine aussitôt. L'hôte garde sa région 120 ms pour cette sortie (tout de suite en mouvement réduit).
 - `hello` peut être renvoyé : `reducedMotion` est suivi dans les deux sens.
 - Carte d'autorisation : ce qui quitte le dock (champ ou carte) s'efface dans sa couche (`.dock-ghosts`) au-dessus de ce qui
-  arrive ; la demande suivante garde la carte et fond seulement ses mots ; « ↵ » ouvre et ferme sa largeur (120 ms) ; « Détails »
-  s'ouvre avec son chevron ; le fil collé en bas glisse avec le dock (200 ms) ; barre de préparation et bloc « Ton agent » mis
+  arrive ; la demande suivante garde la carte et fond seulement ses mots ; « ↵ » garde sa place (la largeur d'« Autoriser » avec
+  « ↵ », « Refuser » ne bouge jamais) et seul le signe s'efface (120 ms, décision de Designer) ; « Détails »
+  s'ouvre avec son chevron (le texte s'éclaire pendant que la carte grandit, la fermeture refait le même chemin à l'envers) ;
+  de la bulle A à l'élément B, pas de sortie de A ni d'attente : B arrive tout de suite ; le fil collé en bas glisse avec le dock (200 ms) ; barre de préparation et bloc « Ton agent » mis
   à jour en place (la barre glisse, l'animation d'installation n'est jamais réinsérée, sa fin s'efface sur l'icône fixe).

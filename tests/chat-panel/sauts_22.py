@@ -209,6 +209,31 @@ try:
             if flip or back: bad8.append({"dpr": dpr, "path": [(round(a, 1), round(b, 1)) for a, b in xs[:14]]})
         if want("b8"): check(not bad8, "b8", "opening: a new side while the entrance plays does not turn the slide (it goes one way, from the side it started)", bad8)
 
+    # ================================================================== b7 — bubble A, then a click on element B
+    if want("b7"):
+        # Designer: A's exit is not played; A goes while B comes, without waiting; nothing of A at B's place. Also a plain
+        # close followed by B a moment later: A's exit is cut, B comes at once.
+        bad = []
+        B_OPEN = ("devHost.send({type:'layout',mode:'bubble',maxWidth:305,maxHeight:520,side:'right',element:'h1.title',elementKey:'h1.title'});"
+                  "devHost.send({type:'state',running:false,conversation:{id:'c2',title:'Titre'}});"
+                  "devHost.send({type:'thread.reset',conversationId:'c2',items:[{type:'message.user',id:'u5',text:'Mets ce titre en gras',at:new Date().toISOString(),elements:[]}]})")
+        PROBE = ("{op:+getComputedStyle(document.getElementById('app')).opacity,cls:document.getElementById('app').className,rg:!!window.__region,shown:window.__shownAt||0,now:performance.now(),"
+                 "afterB:!!window.__tB&&performance.now()>=window.__tB,a:Array.from(document.querySelectorAll('.log .um')).some(n=>!/Mets ce titre/.test(n.textContent)),b:Array.from(document.querySelectorAll('.log .um')).some(n=>/Mets ce titre/.test(n.textContent))}")
+        for how in ("A open", "A closing"):
+            for dpr in (1, 1.5):
+                load("c-3-termine", dpr=dpr, lag=1, alag=1)
+                pre = "devHost.send({type:'bubble.hidden'});await __wait(30);" if how == "A closing" else ""
+                cdp.js("window.__tB=0;window.__shownAt=0")
+                fr = sample(pre + "window.__tB=performance.now();" + B_OPEN, 600, PROBE)
+                exit_ = [x for x in fr if "b-out" in x["cls"] and how == "A open"]
+                a_at_b = [x for x in fr if x["afterB"] and x["rg"] and x["a"]]      # after B's opening: a region shown while A's conversation is drawn
+                shown = next((x for x in fr if x["shown"] and x["now"] >= x["shown"]), None)
+                wait = shown and (shown["now"] - cdp.js("window.__tB"))
+                after = [x for x in fr if shown and x["now"] >= shown["now"]]
+                b_ok = after and all(x["b"] and not x["a"] for x in after)
+                if exit_ or a_at_b or not shown or wait > 110 or not b_ok: bad.append({"how": how, "dpr": dpr, "A's exit images": len(exit_), "A at B's place": len(a_at_b), "B shown after ms": wait and round(wait)})
+        check(not bad, "b7", "bubble A → element B (A open, or A's exit just started): no exit of A, nothing of A where B shows, B shown with its own conversation within a few images (no 120 ms wait)", bad)
+
     # ================================================================== b18 — reduced motion both ways, live
     if want("b18"):
         load("c-3-termine")
@@ -282,22 +307,28 @@ try:
 
     # ================================================================== c4 — « ↵ » opens its own room
     if want("c4"):
+        # Designer (15 Dec 2026): the place of « ↵ » is kept — « Autoriser » keeps its width, « Refuser » never moves;
+        # only the glyph fades (120 ms). Every image: the same x for « Refuser », the same width for « Autoriser ».
         bad = []
         for dpr in (1, 1.5):
             load("6.1-autorisation", w=380, h=698, dpr=dpr)
             cdp.js("new Promise(r=>setTimeout(r,700))")
             cdp.js("document.querySelector('.scroller').setAttribute('tabindex','-1')")
+            ref = None
             for go in ("out", "in", "out-in"):
                 act = {"out": "document.querySelector('.scroller').focus()", "in": "document.querySelector('.perm').focus()",
                        "out-in": "document.querySelector('.scroller').focus();await __wait(50);document.querySelector('.perm').focus()"}[go]
                 cdp.js("document.querySelector('" + (".scroller" if go == "in" else ".perm") + "').focus()"); time.sleep(.3)
-                fr = sample(act, 400, "{x:document.querySelector('.perm .perm-ft .btn:not(.primary)').getBoundingClientRect().left,w:document.querySelector('.perm .btn.primary').getBoundingClientRect().width,on:document.querySelector('.perm').classList.contains('kbd-on')}")
-                xs = [x["x"] for x in fr]
-                steps = [abs(xs[i] - xs[i - 1]) for i in range(1, len(xs))]
-                D = abs(xs[-1] - xs[0]) if go != "out-in" else max(xs) - min(xs)
-                if (D > 2 and max(steps) > D * 0.75) or (go != "out-in" and D < 2): bad.append({"dpr": dpr, "go": go, "Refuser x": [round(x, 1) for x in xs[:12]]})
+                fr = sample(act, 400, "{x:document.querySelector('.perm .perm-ft .btn:not(.primary)').getBoundingClientRect().left,w:document.querySelector('.perm .btn.primary').getBoundingClientRect().width,"
+                                      "o:+getComputedStyle(document.querySelector('.perm .btn.primary .kbd')).opacity,on:document.querySelector('.perm').classList.contains('kbd-on')}")
+                xs, ws, os_ = [x["x"] for x in fr], [x["w"] for x in fr], [x["o"] for x in fr]
+                ref = ref or (xs[0], ws[0])
+                moved = max(abs(v - ref[0]) for v in xs) > 0.01 or max(abs(v - ref[1]) for v in ws) > 0.01
+                fades = any(0.05 < o < 0.95 for o in os_)
+                end = os_[-1] == (0 if go == "out" else 1)
+                if moved or not fades or not end: bad.append({"dpr": dpr, "go": go, "Refuser x": sorted(set(round(v, 2) for v in xs)), "Autoriser w": sorted(set(round(v, 2) for v in ws)), "↵ opacity": [round(o, 2) for o in os_[:12]]})
                 time.sleep(.2)
-        check(not bad, "c4", "panel: the keyboard leaves / comes back to the card — « ↵ » opens / closes its width in 120 ms, « Refuser » glides (no step > ¾ of its way), interrupted halfway too", bad)
+        check(not bad, "c4", "panel: the keyboard leaves / comes back to the card (and halfway back) — « Refuser » and « Autoriser »'s width the same on every image; « ↵ » only fades (in-between opacities seen)", bad)
 
     # ================================================================== c5 — the panel stays at its end
     if want("c5"):
@@ -314,21 +345,25 @@ try:
 
     # ================================================================== c6 — « Détails » opens with its chevron
     if want("c6"):
+        # Designer: the height may animate if the text fades in WHILE the card grows and closing goes the same path back.
+        # Every image: the arguments' opacity = how far their box has grown (± 0.1), both ways and turned around halfway.
         bad = []
         for dpr in (1, 1.5):
-            for go in ("open", "close", "open-close"):
+            for go in ("open", "close", "open-close", "close-open"):
                 load("6.1c-outil-mcp", w=380, h=698, dpr=dpr)
-                # the scenario's card comes with its details open: set the state the gesture starts from
-                if cdp.js("!document.querySelector('#perm-details').hidden") != (go == "close"): cdp.js("document.querySelector('.perm-more').click()"); time.sleep(.5)
-                act = "document.querySelector('.perm-more').click()" + (";await __frames(4);document.querySelector('.perm-more').click()" if go == "open-close" else "")
-                fr = sample(act, 450, "{h:document.querySelector('.perm').getBoundingClientRect().height,op:(()=>{const p=document.querySelector('#perm-details');return p.hidden?0:+getComputedStyle(p).opacity})(),rot:getComputedStyle(document.querySelector('.perm-more .dcv')).transform}")
+                if cdp.js("document.querySelector('#perm-details').hidden"): cdp.js("document.querySelector('.perm-more').click()"); time.sleep(.5)
+                full = cdp.js("document.querySelector('#perm-details').getBoundingClientRect().height")
+                if go.startswith("open"): cdp.js("document.querySelector('.perm-more').click()"); time.sleep(.5)
+                act = "document.querySelector('.perm-more').click()" + (";await __wait(70);document.querySelector('.perm-more').click()" if "-" in go else "")
+                fr = sample(act, 450, "{h:document.querySelector('.perm').getBoundingClientRect().height,ph:(()=>{const p=document.querySelector('#perm-details');return p.hidden?0:p.getBoundingClientRect().height})(),op:(()=>{const p=document.querySelector('#perm-details');return p.hidden?0:+getComputedStyle(p).opacity})()}")
                 hs = [x["h"] for x in fr]
                 steps = [abs(hs[i] - hs[i - 1]) for i in range(1, len(hs))]
                 D = max(hs) - min(hs)
-                ops = [x["op"] for x in fr]
-                mid_op = any(0.05 < o < 0.95 for o in ops)
-                if D < 2 or max(steps) > D * 0.75 or not mid_op: bad.append({"dpr": dpr, "go": go, "heights": [round(h) for h in hs[:14]], "opacity": [round(o, 2) for o in ops[:14]]})
-        check(not bad, "c6", "panel: « Détails » — the arguments open and close with the chevron (height and fade over several images, no step > ¾), turned around halfway too", bad)
+                pairs = [(round(x["ph"] / full, 2), round(x["op"], 2)) for x in fr]
+                apart = [p for p in pairs if abs(p[0] - p[1]) > 0.1]
+                mid = sum(1 for p in pairs if 0.05 < p[1] < 0.95)
+                if D < 2 or max(steps) > D * 0.75 or apart or (mid < 2 and "-" not in go): bad.append({"dpr": dpr, "go": go, "(grown, opacity)": pairs[:14], "apart": apart[:4]})
+        check(not bad, "c6", "panel: « Détails » — the arguments fade in while the card grows (opacity = how far they have grown, every image) and close on the same path backwards, turned around halfway too", bad)
 
     # ================================================================== c7 — reduced motion: the card fades, the knob does not slide
     if want("c7"):
@@ -417,7 +452,9 @@ try:
         strip("c2-carte-arrive-panneau", "6.10-travaille", PERM, {"x": 0, "y": 300, "width": 380, "height": 398})
         strip("c2-carte-part-panneau", "6.1-autorisation", "document.querySelector('.perm .btn.primary').click()", {"x": 0, "y": 300, "width": 380, "height": 398}, prep="0")
         strip("c3-deuxieme-demande", "6.1-autorisation", "document.querySelector('.perm .btn.primary').click()", {"x": 0, "y": 300, "width": 380, "height": 398}, prep=PERM.replace("p7", "p8").replace("checkout.css", "Header.tsx"))
-        strip("c4-touche-entree", "6.1-autorisation", "document.querySelector('.scroller').setAttribute('tabindex','-1');document.querySelector('.scroller').focus()", {"x": 0, "y": 560, "width": 380, "height": 138}, prep="0")
+        strip("c4-touche-entree-reservee", "6.1-autorisation", "document.querySelector('.scroller').setAttribute('tabindex','-1');document.querySelector('.scroller').focus()", {"x": 0, "y": 560, "width": 380, "height": 138}, prep="0")
+        strip("c6-details-fermeture", "6.1c-outil-mcp", "document.querySelector('.perm-more').click()", {"x": 0, "y": 200, "width": 380, "height": 498})
+        strip("b7-bulle-a-vers-b", "c-3-termine", "devHost.send({type:'layout',mode:'bubble',maxWidth:305,maxHeight:520,side:'right',element:'h1.title',elementKey:'h1.title'});devHost.send({type:'thread.reset',conversationId:'c2',items:[{type:'message.user',id:'u5',text:'Mets ce titre en gras',at:new Date().toISOString(),elements:[]}]});await new Promise(r=>setTimeout(r,60))", {"x": 380, "y": 380, "width": 360, "height": 300}, w=1200, h=1400)
         strip("c6-details", "6.1c-outil-mcp", "document.querySelector('.perm-more').click()", {"x": 0, "y": 200, "width": 380, "height": 498}, prep="document.querySelector('.perm-more').click()")
         strip("b11-en-attente", "c-file-attente-4", "document.querySelector('.bq-more').click()", {"x": 380, "y": 380, "width": 360, "height": 420}, w=1200, h=1400)
 

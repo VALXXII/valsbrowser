@@ -1324,17 +1324,6 @@
   // click to allow for PERM_ARM_MS after it appears (or replaces the previous one); a key held down (repeat) never allows.
   // « Toujours » is sent only with its switch on: no fallback to an allow_always option.
   const PERM_ARM_MS = 600;
-  // cards #4: « ↵ »'s own width (padding included), measured once the faces are there
-  let kbdW = 0;
-  function kbdWidth() {
-    if (kbdW) return kbdW;
-    const probe = h("span", { class: "btn", style: "position:absolute;left:-9999px;top:0;visibility:hidden" }, h("span", { class: "kbd" }, "↵"));
-    document.body.appendChild(probe);
-    const w = Math.ceil(probe.firstChild.getBoundingClientRect().width * 64) / 64;
-    probe.remove();
-    if (w > 0 && (!document.fonts || document.fonts.status === "loaded")) kbdW = w;
-    return w > 0 ? w : 24;
-  }
   const permArmed = (card, e) => !(e && e.repeat) && performance.now() - (card.__shownAt || 0) >= PERM_ARM_MS;
   function permCard(p, typing, swap) {
     const allowOnce = p.options.find((o) => o.kind === "allow_once");
@@ -1382,12 +1371,9 @@
     // stays out of it (SEC-23, unchanged): no symbol, nothing announced. They come back when the card takes the focus.
     // The class is `kbd-on`, never `keys`: `.keys` is the composer's shortcuts row (centred, its own padding) — the card
     // took that layout on the first click or Tab (owner's trial 0.3.952: title centred, the diff out of the card).
-    const keys = (on) => {
-      if (on) card.style.setProperty("--kw", kbdWidth() + "px");   // cards #4: the width it opens to (its own)
-      card.classList.toggle("kbd-on", on); if (on) allow.setAttribute("aria-keyshortcuts", "Enter"); else allow.removeAttribute("aria-keyshortcuts");
-    };
+    const keys = (on) => { card.classList.toggle("kbd-on", on); if (on) allow.setAttribute("aria-keyshortcuts", "Enter"); else allow.removeAttribute("aria-keyshortcuts"); };
     keys(card.__enter = !typing && document.hasFocus());
-    // One request, one click: « ↵ » widens « Autoriser » and pushes « Refuser » — while a button of the mouse is down the
+    // One request, one click (« ↵ » once widened « Autoriser »; its place is now kept and it only fades) — while a button of the mouse is down the
     // card does not change (the press and its release must land on the same button); the symbol comes at the release.
     let pressing = null;
     card.addEventListener("pointerdown", () => {
