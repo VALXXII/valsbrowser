@@ -764,10 +764,13 @@ protected:
         if (visible_ && items_) for (auto& item : *items_) if (item.state == State::InProgress && item.endTime > 0) active = true;
         if (active) SetTimer(hwnd_, TickTimer, 1000, nullptr); else KillTimer(hwnd_, TickTimer);
     }
-    void PaintNow() {
+    // One frame is drawn at one time: the frame clock's when a frame paints (Frame, ApplyGeometry), so its picture
+    // matches the region and shape decided for that same instant; now otherwise (WM_PAINT, first frames).
+    void PaintNow() { PaintNow(Motion::Now()); }
+    void PaintNow(Motion::Time now) {
         if (!chrome_.RenderTarget()) chrome_.Resize();
         auto* target = chrome_.RenderTarget(); if (!target || !items_) return;
-        const auto scene = MakeScene(Motion::Now());
+        const auto scene = MakeScene(now);
         target->BeginDraw();
         view_.Paint(scene, Slots(scene.now), SurfaceHeight()); KeyOut(scene.now);
         if (target->EndDraw() == D2DERR_RECREATE_TARGET) { view_.Release(); chrome_.RecreateTarget(); }
@@ -1210,7 +1213,7 @@ class Drawer final : public Host {
         if (region) SetWindowRgn(hwnd_, region, FALSE);
         if (resized) { scroll_.Snap(std::clamp(scroll_.Target(), 0.f, MaxScroll(now, true))); RefreshTips(); }
         if (force || !slid || shown == 0 || t < 1 || !IsWindowVisible(hwnd_)) { SyncCorners(); return false; }
-        PaintNow(); ValidateRect(hwnd_, nullptr); SyncCorners();
+        PaintNow(now); ValidateRect(hwnd_, nullptr); SyncCorners();
         return true;
     }
     void ScrollTo(float target, Motion::Time now, Motion::Milliseconds duration) {
@@ -1354,15 +1357,16 @@ public:
     // under: the popover window, kept above the drawer until the hand-off.
     void Show(const RECT* from = nullptr, HWND under = nullptr) { Enter(from, under, false); }
     // Tests: the morph out of `from` (screen pixels), never activated, on a window kept off screen;
-    // MorphingForTest: true while its frames (Frame, called as the host clock does) still have work.
+    // MorphingForTest: true while its frames (Frame, called as the host clock does) still have work at `now`, the
+    // test's own frame clock (never the wall clock: a slow machine must not see fewer frames).
     void MorphForTest(const RECT& from) { Enter(&from, nullptr, true); }
-    bool MorphingForTest() const { return visible_ && (morph_.Moving(Motion::Now()) || appliedMorph_ < 1000); }
-    // Leaves along the path it came in on; `animate` false hides at once.
+    bool MorphingForTest(Motion::Time now) const { return visible_ && (morph_.Moving(now) || appliedMorph_ < 1000); }
+    // Leaves along the path it came in on; `animate` false hides at once. `now`: when it starts leaving (tests: their frame clock).
     void Dismiss(bool keyboard) override { Hide(keyboard, true); }
-    void Hide(bool keyboard, bool animate) {
+    void Hide(bool keyboard, bool animate, Motion::Time now = Motion::Now()) {
         if (!visible_ || closing_) { if (visible_ && !animate) Finish(); return; }
         hiddenAt = GetTickCount64(); ClearPointer();
-        auto now = Motion::Now(); closing_ = true;
+        closing_ = true;
         slide_.Set(0, now, Motion::Milliseconds(0), animate && !motion_.ReducedMotion() ? DrawerMotion::exit : Motion::Milliseconds(0), DrawerMotion::exitSpring);
         if (!slide_.Moving(now)) Finish();
         if (hooks_.closed) hooks_.closed(keyboard);
@@ -1384,7 +1388,7 @@ public:
             // layout and, keyed around it, the new shape; the region stays (the
             // landing frame keys the margin strip, then the region drops it). One
             // paint per frame: the pending invalidation is consumed here.
-            PaintNow(); ValidateRect(hwnd_, nullptr); ApplyGeometry(now);
+            PaintNow(now); ValidateRect(hwnd_, nullptr); ApplyGeometry(now);
             if (closing_ && !slide_.Moving(now)) { Finish(); return; }
             if (!morph_.Moving(now)) RefreshTips();
             animatingPainted_ = false; return;

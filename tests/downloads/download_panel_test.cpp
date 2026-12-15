@@ -575,6 +575,7 @@ static int Mismatch(const Shot& s, HRGN expected) { int n = 0; for (int y = 0; y
 static int MorphFlashChecks(const std::wstring& root) {
     using namespace NativeChrome; using namespace NativeChrome::Downloads; namespace UI = NativeChrome::DownloadsUI; using namespace MorphFlash;
     int failures = 0; auto expect = [&](bool ok, const char* what) { std::printf("%s %s\n", ok ? "ok  " : "FAIL", what); if (!ok) ++failures; };
+    const Motion::Milliseconds tick = Motion::Frame().delay.value();   // the host's frame clock step (16 ms)
     // 1. Pure: the keyed-out silhouette is the GDI region's, pixel for pixel (round-rect shapes as the morph makes them, four scales).
     for (UINT dpi : {96u, 120u, 144u, 192u}) {
         Chrome chrome; if (FAILED(chrome.InitOffscreen(root, dpi, 160, 160))) { expect(false, "keyed silhouette: offscreen chrome"); continue; }
@@ -631,19 +632,22 @@ static int MorphFlashChecks(const std::wstring& root) {
             const int off = Mismatch(shot, expected); std::printf("     hand-off frame: %d pixel(s) off the popover's shape, %d stale\n", off, StaleShown(shot));
             expect(off == 0 && StaleShown(shot) == 0, "morph: the hand-off frame shows exactly the popover's shape, nothing left from before");
             DeleteObject(shape); DeleteObject(expected); }
-        // Every frame, driven like the host's frame clock.
+        // Every frame, driven like the host's frame clock: the test's own, one 60 Hz tick per frame from the morph's
+        // start, never the wall clock (on a slow machine, reading each frame back took ~70 ms: 7 to 9 frames, a failure).
+        const Motion::Time morphStart = Motion::Now(); Motion::Time clock = morphStart;   // the morph's clock started inside MorphForTest
         HRGN previous = CreateRectRgn(0, 0, 0, 0); CombineRgn(previous, shot.region, nullptr, RGN_COPY);
         int frames = 0, staleFrames = 0, stalePixels = 0, reshapes = 0;
-        while (drawer.MorphingForTest() && frames < 1000) {
-            drawer.Frame(Motion::Now()); ++frames;
+        while (drawer.MorphingForTest(clock) && frames < 1000) {
+            clock += tick; drawer.Frame(clock); ++frames;
             if (!Read(hwnd, shot)) break;
             const int n = StaleShown(shot); if (n) { ++staleFrames; stalePixels += n; }
             if (!EqualRgn(previous, shot.region)) { ++reshapes; CombineRgn(previous, shot.region, nullptr, RGN_COPY); }
             Sleep(4);
         }
         DeleteObject(previous);
-        std::printf("     morph: %d frames, %d with stale pixels shown (%d pixels), %d region change(s)\n", frames, staleFrames, stalePixels, reshapes);
-        expect(frames >= 10 && !drawer.MorphingForTest(), "morph: ran frame by frame to its end");
+        std::printf("     morph: %d frames over %lld ms of frame clock, %d with stale pixels shown (%d pixels), %d region change(s)\n", frames,
+                    static_cast<long long>(std::chrono::duration_cast<Motion::Milliseconds>(clock - morphStart).count()), staleFrames, stalePixels, reshapes);
+        expect(frames >= 10 && !drawer.MorphingForTest(clock), "morph: ran frame by frame to its end");
         expect(staleFrames == 0, "morph: no frame shows what the window held before at its growing edges (the flashes)");
         expect(reshapes <= 1, "morph: the window region stays the same while it grows (one present per frame), it only drops the margin strip once landed");
         // Landed: exactly the docked column (the owner's rounded corner kept), the margin strip gone.
@@ -655,11 +659,11 @@ static int MorphFlashChecks(const std::wstring& root) {
         drawer.Hide(true, false); ShowWindow(hwnd, SW_SHOW);
         { RECT c{}; GetClientRect(hwnd, &c); SetWindowRgn(hwnd, nullptr, FALSE); HDC dc = GetDC(hwnd); HBRUSH b = CreateSolidBrush(RGB(0x01, 0xFE, 0x03)); FillRect(dc, &c, b); DeleteObject(b); ReleaseDC(hwnd, dc); }
         DwmFlush(); ShowWindow(hwnd, SW_HIDE);
-        drawer.MorphForTest(from);
+        drawer.MorphForTest(from); clock = Motion::Now();
         int closing = 0, closingStale = 0;
         for (int i = 0; i < 1000 && drawer.Visible(); ++i) {
-            if (i == 5) drawer.Hide(true, true);
-            drawer.Frame(Motion::Now()); if (!drawer.Visible() || !Read(hwnd, shot)) break;
+            if (i == 5) drawer.Hide(true, true, clock);
+            clock += tick; drawer.Frame(clock); if (!drawer.Visible() || !Read(hwnd, shot)) break;
             ++closing; if (StaleShown(shot)) ++closingStale;
             Sleep(4);
         }
