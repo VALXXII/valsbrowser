@@ -34,6 +34,10 @@ os.environ["BROWSER_ANNOTATIONS_TEST"] = "1"
 os.makedirs(OUT, exist_ok=True)
 
 failures, count = [], [0]
+def png_size(path):
+    """(width, height) from a PNG's header, no Pillow: the checks that need a size run on every machine."""
+    with open(path, "rb") as f: head = f.read(24)
+    return struct.unpack(">II", head[16:24]) if head[:8] == b"\x89PNG\r\n\x1a\n" else None
 def check(ok, name, detail=""):
     count[0] += 1
     print(("ok   " if ok else "FAIL ") + name + (" — " + json.dumps(detail, ensure_ascii=False)[:700] if not ok and detail != "" else ""))
@@ -386,7 +390,7 @@ try:
         strip.save(os.path.join(OUT, "animation-liste.png"))
         if COMPARE: strip.save(os.path.join(COMPARE, "animation-liste-images.png"))
     except Exception as e:
-        print("     (no frame strip:", e, ")")
+        print("     NOTE: frame strip animation-liste.png not written (" + type(e).__name__ + ": Pillow needed); no check depends on it")
     # reduced motion: nothing slides
     load("cb-replie", reduced=True)
     cdp.js("document.querySelector('.cb-chip.cb-mod').click()")
@@ -430,11 +434,8 @@ try:
     cas_shots = {}
     def turn_shot(name, paper_png, full=False):
         """The turn's zone at the artboard's size: from 16 px above the turn's top (the board's padding), 380 wide."""
-        try:
-            from PIL import Image
-            ph = Image.open(os.path.join(CAS, paper_png)).size[1]
-        except Exception:
-            ph = 300
+        ps = png_size(os.path.join(CAS, paper_png)) if os.path.exists(os.path.join(CAS, paper_png)) else None
+        ph = ps[1] if ps else 300
         if full: clip = {"x": 0, "y": 0, "width": 380, "height": ph}
         else:
             top = cdp.js("(()=>{const t=document.querySelector('.turn[data-turn=t1]')||document.querySelector('.turn');return Math.max(0,Math.round(t.getBoundingClientRect().top)-16)})()")
@@ -804,7 +805,7 @@ try:
                 s2 = Image.new("RGB", (p.width + m.width + 24, max(p.height, m.height)), (14, 14, 14)); s2.paste(p, (0, 0)); s2.paste(m, (p.width + 24, 0))
                 s2.save(os.path.join(dst, "comparaison-" + name + ".png"))
         except ImportError:
-            print("     (PIL missing: no side-by-side)")
+            print("     NOTE: Pillow not importable here: the cases' side-by-side images are not written; no check depends on them")
 
     # ================================================================== frame by frame (coordinator, after Val's trial: « no animation
     # may jump »). Every element of the turn and the thread is followed on every frame (real time, headless): its place must
@@ -896,6 +897,11 @@ try:
     cdp.call("Emulation.setDeviceMetricsOverride", width=380, height=698, deviceScaleFactor=1, mobile=False)
 
     # ------------------------------------------------------------------ side by side with the Paper export
+    # The size checks read the PNG headers: they run on every machine. They used to need Pillow and vanished without a word
+    # where it is not importable (the server runs `python -I`: 189 checks there, 192 here). Only the images need Pillow.
+    for st_name in ("en-cours", "replie", "deplie"):
+        ps, ms = png_size(os.path.join(PAPER, st_name + ".png")), png_size(os.path.join(OUT, st_name + ".png"))
+        check(ps is not None and ps == ms, f"render « {st_name} »: same size as the artboard's panel ({ps[0] if ps else '?'} × {ps[1] if ps else '?'})", [ps, ms])
     try:
         from PIL import Image, ImageCms
         import io as _io
@@ -903,14 +909,13 @@ try:
             p = Image.open(os.path.join(PAPER, st_name + ".png")); icc = p.info.get("icc_profile"); p = p.convert("RGB")
             if icc: p = ImageCms.profileToProfile(p, ImageCms.ImageCmsProfile(_io.BytesIO(icc)), ImageCms.createProfile("sRGB"), outputMode="RGB")
             m = Image.open(os.path.join(OUT, st_name + ".png")).convert("RGB")
-            check(p.size == m.size, f"render « {st_name} »: same size as the artboard's panel ({p.size[0]} × {p.size[1]})", [p.size, m.size])
             s = Image.new("RGB", (p.width + m.width + 24, max(p.height, m.height)), (14, 14, 14)); s.paste(p, (0, 0)); s.paste(m, (p.width + 24, 0))
             s.save(os.path.join(OUT, "comparaison-" + st_name + ".png"))
             if COMPARE:
                 os.makedirs(COMPARE, exist_ok=True)
                 s.save(os.path.join(COMPARE, "comparaison-" + st_name + ".png"))
     except ImportError:
-        print("     (PIL missing: no side-by-side)")
+        print("     NOTE: Pillow not importable here: the side-by-side images comparaison-*.png are not written; no check depends on them")
 finally:
     try: srv.shutdown()
     except Exception: pass
