@@ -2791,11 +2791,12 @@
     if (m.args != null) r.x.args = Object.assign({}, r.x.args, validArgs(m.args));
     if (m.summary != null) r.x.summary = validSummary(m.summary);
     if (m.refused === true || (m.status === "failed" && r.x.dropped)) r.x.refused = true;
+    if (isStr(m.reason, 4000)) r.x.reason = cbReason(m.reason);   // why it failed, when the host tells it (not sent today)
     if (m.stopped === true) r.x.stopped = true;
     if (m.notStarted === true) r.x.notStarted = true;
     queueRender(r.seg);
     refreshFollow(r.t);
-    if (m.status === "failed" && !r.x.refused && !r.x.stopped && !r.x.notStarted) say(r.t.cbt ? tr("chat_cb_step_failed_said", r.x.title) : "Étape en échec : " + r.x.title);
+    if (m.status === "failed" && !r.x.refused && !r.x.stopped && !r.x.notStarted) say(r.t.cbt ? (r.x.reason ? tr("chat_cb_step_failed_said_reason", cbReason(r.x.title, true), r.x.reason) : tr("chat_cb_step_failed_said", cbReason(r.x.title, true))) : "Étape en échec : " + r.x.title);
   }
 
   // ---------------------------------------------------------------- compact turn (Paper « 28 · Chat · actions regroupées »,
@@ -2870,10 +2871,12 @@
     chat_cb_step: "Étape",
     chat_cb_waiting_plain: "Attend votre accord",
     chat_cb_working: "Travaille…",
-    chat_cb_step_failed_said: "Étape en échec : {0}",
+    chat_cb_step_failed_said: "Étape en échec : {0}. Ouvre le détail pour voir pourquoi.",
+    chat_cb_step_failed_said_reason: "Étape en échec : {0}. {1}.",
     chat_cb_undone_said: "Modifications annulées.",
     chat_cb_not_undone_said: "Rien n'a été annulé.",
-    chat_cb_undo_failed: "L'annulation n'a pas abouti.",
+    chat_cb_undo_failed: "Impossible d'annuler les changements. Réessaie.",
+    chat_cb_undo_failed_reason: "Impossible d'annuler les changements : {0}. Réessaie.",
     chat_cb_preview_label: "Aperçu du changement dans {0}",
     chat_cb_end_stopped: "Arrêté.",
     chat_cb_end_refusal: "L'agent a refusé de continuer cette demande.",
@@ -2912,7 +2915,8 @@
     chat_cb_view_files_label: "Fichiers modifiés",
     chat_cb_view_go_to: "Aller à {0}",
     chat_cb_view_loading: "Chargement du détail…",
-    chat_cb_view_no_preview: "Pas d'aperçu pour ce fichier.",
+    chat_cb_view_no_preview: "Pas d'aperçu pour ce type de fichier. Ouvre le fichier pour le voir.",
+    chat_cb_view_no_preview_type: "Pas d'aperçu pour les fichiers {0}. Ouvre le fichier pour le voir.",
     chat_cb_view_copy_diff: "Copier le diff de {0}",
     chat_cb_view_diff_label: "Différences dans {0}",
     chat_cb_view_line_added: "ajouté :",
@@ -2938,6 +2942,13 @@
   // cas 7: big numbers keep a non-breaking space (« +1 248 »); counts in the words too
   const cbNum = (n) => (L10N.en ? Number(n).toLocaleString("en-US") : Number(n).toLocaleString("fr-FR").replace(/[ \s]/g, " "));
   const trp = (id, n) => tr(id + ((L10N.en ? n === 1 : n === 0 || n === 1) ? "_one" : "_other"), cbNum(n));
+  // A reason (the agent's or the host's) said or shown inside a sentence of ours: never markup (tags dropped; it is set as text
+  // anyway), one line, at most 120 characters, its own final mark dropped and its first letter lowered (the sentence has its own)
+  function cbReason(s, keepCase) {
+    let t = String(s || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().replace(/[.!?…:;,\s]+$/, "");
+    if (t.length > 120) t = t.slice(0, 119).replace(/\s+\S*$/, "") + "…";
+    return t && !keepCase && /^[A-ZÀ-Ý][a-zà-ÿ'’ ]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t;
+  }
   const trn = (id, n) => tr(id + ((L10N.en ? n === 1 : n === 0 || n === 1) ? "_one" : "_other"), n);   // the plain number, as plural() writes it
   // a duration in the catalog's words (« 6 s », « 1 min 12 s »; English « 6s », « 1m 12s »)
   function cbDur(ms) {
@@ -3836,6 +3847,12 @@
     return box;
   }
   const statusTag = (c) => c.status === "created" ? h("span", { class: "tag", text: tr("chat_cb_tag_new") }) : c.status === "deleted" ? h("span", { class: "tag", text: tr("chat_cb_tag_deleted") }) : null;
+  // the types with no text to show (images, fonts, media, archives, documents, binaries) or kept out of the view (secrets)
+  const NO_PREVIEW_TYPES = /^(png|jpe?g|gif|webp|avif|bmp|ico|tiff?|heic|psd|woff2?|ttf|otf|eot|mp[34]|m4a|wav|ogg|webm|mov|avi|zip|gz|tgz|7z|rar|tar|pdf|docx?|xlsx?|pptx?|exe|dll|so|dylib|bin|wasm|class|jar|env|pem|key|p12|pfx|crt|cer|keystore|npmrc)$/i;
+  function noPreviewText(path) {
+    const name = baseName(path), dot = name.lastIndexOf("."), ext = dot >= 0 ? name.slice(dot + 1) : name.replace(/^\./, "");
+    return NO_PREVIEW_TYPES.test(ext) ? tr("chat_cb_view_no_preview_type", ext.toUpperCase()) : tr("chat_cb_view_no_preview");
+  }
   function renderChanges(first) {
     const v = S.view;
     if (!v) return;
@@ -3866,7 +3883,7 @@
         h("span", { class: "num plus", text: "+" + (c.added || 0), "aria-label": trn("chat_cb_view_file_added", c.added || 0) }), h("span", { class: "num minus", text: "−" + (c.removed || 0), "aria-label": trn("chat_cb_view_file_removed", c.removed || 0) }));
       fh.addEventListener("click", () => { v.folded.set("file:" + c.path, !closed); rerenderChanges(id + "-h"); });
       const body = h("div", { class: "chg-body", id: id + "-b", hidden: closed },
-        d ? unifiedView(d, id) : h("div", { class: "chg-empty", role: "status", text: tr(v.loading ? "chat_cb_view_loading" : "chat_cb_view_no_preview") }));
+        d ? unifiedView(d, id) : h("div", { class: "chg-empty", role: "status", text: v.loading ? tr("chat_cb_view_loading") : noPreviewText(c.path) }));
       changesEl.appendChild(h("section", { class: "card4 chg-file", id, "aria-labelledby": id + "-h" },
         h("div", { class: "card4-hd" }, h("h3", { class: "chg-h3" }, fh), d ? copyButton(() => diffText(d), tr("chat_cb_view_copy_diff", c.path)) : null), body));
     });
@@ -3933,7 +3950,7 @@
   function onUndone(m) {
     const t = S.turns.get(m.turnId);
     if (!t || !t.changesEl) return;
-    t.changesEl._render(m.ok ? { undone: true } : { conflicts: m.conflicts && m.conflicts.length ? m.conflicts : null, message: m.conflicts && m.conflicts.length ? null : m.message || (t.cbt ? tr("chat_cb_undo_failed") : "L'annulation n'a pas abouti.") });
+    t.changesEl._render(m.ok ? { undone: true } : { conflicts: m.conflicts && m.conflicts.length ? m.conflicts : null, message: m.conflicts && m.conflicts.length ? null : t.cbt ? (cbReason(m.message) ? tr("chat_cb_undo_failed_reason", cbReason(m.message)) : tr("chat_cb_undo_failed")) : m.message || "L'annulation n'a pas abouti." });
     say(t.cbt ? tr(m.ok ? "chat_cb_undone_said" : "chat_cb_not_undone_said") : m.ok ? "Modifications annulées." : "Rien n'a été annulé.");
   }
 
