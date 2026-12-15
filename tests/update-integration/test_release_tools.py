@@ -1495,15 +1495,19 @@ class ReleaseNotesFile(unittest.TestCase):
 
 # A stand-in for g++ and strip (tools/release/parallel_compile.py runs it exactly as it runs them): records when each
 # command starts and ends, writes its output, fails on a source named bad*.cpp, sleeps on src/main.cpp when told to.
+# Each process writes its events to a file of its own (several processes appending to one file can lose a line on
+# Windows: the append is a seek then a write, not atomic), each line stamped with the system-wide performance counter;
+# the test merges them in that order.
 FAKE_GXX = r'''
-import sys, time
+import os, sys, time
 from pathlib import Path
 args = sys.argv[1:]
-events = next(a.split('=', 1)[1] for a in args if a.startswith('--events='))
+events = Path(next(a.split('=', 1)[1] for a in args if a.startswith('--events=')))
+mine = events / f'{os.getpid()}-{time.perf_counter_ns()}.txt'
 sleep_main = float(next((a.split('=', 1)[1] for a in args if a.startswith('--sleep-main=')), '0'))
 def note(what):
-    with open(events, 'a', encoding='utf-8') as f:
-        f.write(what + '\n')
+    with open(mine, 'a', encoding='utf-8') as f:
+        f.write(f'{time.perf_counter_ns()} {what}\n')
 if args[0] == 'strip':
     note('start strip ' + Path(args[-1]).name)
     Path(args[-1]).write_text(Path(args[-1]).read_text() + 'stripped\n')
@@ -1539,12 +1543,15 @@ class ParallelBuild(unittest.TestCase):
         import parallel_compile as C
         fake = Path(tmp) / 'fake_gxx.py'
         fake.write_text(FAKE_GXX, encoding='utf-8')
-        self.events = Path(tmp) / 'events.txt'
+        self.events = Path(tmp) / 'events'
+        self.events.mkdir()
         self.prefix = [fake, f'--events={self.events}']
         return C.Plan(jobs, Path(tmp) / 'obj/units', run or self.fail, Path(tmp), None, sys.executable, memory_gb)
 
     def lines(self):
-        return self.events.read_text(encoding='utf-8').splitlines()
+        """Every fake process's events, merged in the order they happened."""
+        stamped = [line.split(' ', 1) for f in self.events.iterdir() for line in f.read_text(encoding='utf-8').splitlines()]
+        return [what for _, what in sorted(stamped, key=lambda item: int(item[0]))]
 
     def test_jobs_1_runs_todays_command_lines_at_once(self):
         calls = []
