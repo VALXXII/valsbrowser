@@ -767,7 +767,8 @@ var hiddenAt = 0;   // anim J10: when the frame began to fade out (0: not fading
 function place(info) {
   if (follow && follow.draw && !(peek && info === peek)) {   // D1: the bubble's frame (bx) replaces the hover / selection frame
     // final pass 1 (R45): in the same frame, never faded (a fade would show the two 8 % fills on top of each other)
-    if (shown) { glide(false); setOpacity(0); for (var i = 0; i < parts.length; i++) void getComputedStyle(parts[i]).opacity; shown = false; }
+    // bubble 15: a frame still fading out (a peek that ended just before the bubble opened on its element) goes at once too
+    if (shown || hiddenAt) { glide(false); setOpacity(0); for (var i = 0; i < parts.length; i++) void getComputedStyle(parts[i]).opacity; shown = false; }
     glide(true); placed = null; hiddenAt = 0; return;
   }   // R16: its inspector stays (bxPlace)
   if (!info) { glide(true); placed = null; if (shown) { setOpacity(0); shown = false; hiddenAt = performance.now(); } placeSpace(null, false); return; }
@@ -1277,7 +1278,8 @@ try {
     if (!alive) return;
     var moved = false;
     for (var i = 0; i < list.length; i++) {   // a first observation reports the size it starts with: not a change
-      var t = list[i].target, b = list[i].contentRect, sz = b.width + 'x' + b.height, was = roSize ? roSize.get(t) : undefined;
+      var t = list[i].target, bs = list[i].borderBoxSize && list[i].borderBoxSize[0], b = list[i].contentRect;
+      var sz = bs ? bs.inlineSize + 'x' + bs.blockSize : b.width + 'x' + b.height, was = roSize ? roSize.get(t) : undefined;
       if (was !== undefined && was !== sz) moved = true;
       if (roSize) roSize.set(t, sz);
     }
@@ -1291,7 +1293,7 @@ function watch() {
   for (var k in cmarks) want.push(cmarks[k].el);
   for (var i = 0; i < want.length; i++) { var e = want[i]; if (e && e.nodeType === 1 && next.indexOf(e) < 0) next.push(e); }
   for (var j = 0; j < roEls.length; j++) if (next.indexOf(roEls[j]) < 0) { try { ro.unobserve(roEls[j]); } catch (x) {} }
-  for (var n = 0; n < next.length; n++) if (roEls.indexOf(next[n]) < 0) { try { ro.observe(next[n]); } catch (x) {} }
+  for (var n = 0; n < next.length; n++) if (roEls.indexOf(next[n]) < 0) { try { ro.observe(next[n], { box: 'border-box' }); } catch (x) {} }   // a padding or border change too (the frame is the border box)
   roEls = next;
 }
 // The frame step now (in the observer's callback: after the layout, before the paint). The element under a still pointer
