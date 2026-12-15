@@ -97,8 +97,14 @@ def steps_text():
 
 
 def gauge_label():
-    """The context gauge's accessible name, '' while it is hidden."""
-    return C.panel("(function(){var g=document.querySelector('.gauge');return g&&!g.hidden?(g.getAttribute('aria-label')||'?'):''})()") or ''
+    """The context gauge's accessible name, '' while it is hidden (track A keeps its place: class « off », visibility hidden)."""
+    return C.panel("(function(){var g=document.querySelector('.gauge');return g&&!g.hidden&&getComputedStyle(g).visibility==='visible'?(g.getAttribute('aria-label')||'?'):''})()") or ''
+
+
+def gauge_state():
+    """What the gauge is after a new conversation: shown or not, focusable or not, named or not, its bubble."""
+    return C.panel("(function(){var g=document.querySelector('.gauge');if(!g)return 'none';var t=g.querySelector('.tip');"
+                   "return [g.className,getComputedStyle(g).visibility,g.getAttribute('aria-label')||'',t?getComputedStyle(t).opacity:'-'].join(' | ')})()") or ''
 
 
 def corner_zoom(name, rect, box=26, zoom=12):
@@ -313,7 +319,8 @@ def run_main():
 
         # ---- stop, queue
         C.click_panel(selector='button[aria-label="Nouveau chat"]'); time.sleep(0.8)
-        step('a new conversation hides the gauge (nothing known yet)', gauge_label() == '')
+        gone = C.wait_for(lambda: gauge_label() == '' and C.panel("(function(){var g=document.querySelector('.gauge');return !g||(g.classList.contains('off')&&!g.hasAttribute('aria-label')&&getComputedStyle(g.querySelector('.tip')).opacity==='0')})()"), 3)
+        step('a new conversation hides the gauge (nothing known yet): not visible, no name, no bubble (its place kept)', bool(gone), gauge_state())
         m7 = mark()
         send('Écris lentement (slow)')
         stream = logged(r'CHAT first agent text (\d+) ms after the send', m7, 10)

@@ -4039,11 +4039,12 @@
   // is shown at once, level and colour (Designer, 15 Dec 2026: otherwise one would think the memory moved): the first value,
   // another conversation (thread.reset: switching, new chat, a saved chat opened, the layout switched, the panel reopened),
   // another agent / model / window size (the key below), a `hello` sent again.
-  let gaugeLevel = -1, gaugeKey = "", gaugeSnapNext = true, gaugeHideRaf = 0, gaugeUsed = -1, gaugeSize = -1;
+  let gaugeLevel = -1, gaugeKey = "", gaugeSnapNext = true, gaugeHideRaf = 0, gaugeHideTimer = 0, gaugeUsed = -1, gaugeSize = -1;
   function gaugeLevelOf(u) { return u.used > 0 ? Math.max(0.08, Math.min(1, u.used / u.size)) : 0; }
   const gaugeKeyOf = (u) => { const c = S.st.conversation; return [c && c.id || "", S.st.agentId || "", S.st.model || "", u.size].join("\u0001"); };
   function gaugeOff() {
-    gaugeHideRaf = 0;
+    if (gaugeHideRaf) { cancelAnimationFrame(gaugeHideRaf); clearTimeout(gaugeHideTimer); }
+    gaugeHideRaf = 0; gaugeHideTimer = 0;
     if (S.usage) return;
     gauge.classList.add("off"); gaugeLevel = -1; gauge.removeAttribute("aria-label");
     if (tipOn === gauge) tipHide();
@@ -4054,10 +4055,11 @@
       // a reset is followed at once by the new chat's usage when it is known: the gauge goes only if none came before the
       // next image (no blink between the two); its next value is drawn at once
       gaugeSnapNext = true;
-      if (!gauge.classList.contains("off") && !gaugeHideRaf) gaugeHideRaf = requestAnimationFrame(gaugeOff);
+      // (a timer too: a WebView that draws nothing — hidden, covered — runs no animation frame)
+      if (!gauge.classList.contains("off") && !gaugeHideRaf) { gaugeHideRaf = requestAnimationFrame(gaugeOff); gaugeHideTimer = setTimeout(gaugeOff, 100); }
       return;
     }
-    if (gaugeHideRaf) { cancelAnimationFrame(gaugeHideRaf); gaugeHideRaf = 0; }
+    if (gaugeHideRaf) { cancelAnimationFrame(gaugeHideRaf); clearTimeout(gaugeHideTimer); gaugeHideRaf = 0; gaugeHideTimer = 0; }
     gauge.classList.remove("off");
     const pct = Math.max(0, Math.min(100, Math.round((u.used / u.size) * 100)));
     const level = gaugeLevelOf(u);

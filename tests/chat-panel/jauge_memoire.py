@@ -378,6 +378,36 @@ try:
     after = [x for x in fr if x["vis"] == "visible" and x["t"] > (gone[-1]["t"] if gone else 0)]
     check(gone and after and all(abs(x["cut"] - 12.0) < 0.02 and x["ring"] == WHITE_RING for x in after) and len(set(x["title"][0] for x in fr)) == 1,
           "new chat: the gauge goes (its place kept, the title still), then its first value is drawn at once", {"gone": len(gone), "after": after[:3]})
+    # a new chat and nothing after it: the gauge off is out of sight, of the Tab order, of the accessibility tree, and its
+    # bubble cannot show — also when the WebView runs no animation frame (hidden, covered: the timer hides it)
+    NEWCHAT = "devHost.send({type:'state',conversation:{id:'new',title:'Nouveau chat'}});devHost.send({type:'thread.reset',conversationId:'new',items:[]});"
+    def tab_stops():
+        cdp.js("document.activeElement&&document.activeElement.blur&&document.activeElement.blur();window.scrollTo(0,0)")
+        seen = []
+        for _ in range(30):
+            cdp.call("Input.dispatchKeyEvent", type="rawKeyDown", key="Tab", code="Tab", windowsVirtualKeyCode=9)
+            cdp.call("Input.dispatchKeyEvent", type="keyUp", key="Tab", code="Tab", windowsVirtualKeyCode=9)
+            seen.append(cdp.js("(()=>{const a=document.activeElement;return a?(a.className||a.tagName)+'':''})()"))
+        return seen
+    def ax_gauge():
+        nodes = cdp.call("Accessibility.getFullAXTree").get("nodes", [])
+        return [n for n in nodes if not n.get("ignored") and (n.get("role") or {}).get("value") in ("image", "img") and str((n.get("name") or {}).get("value", "")).startswith("Mémoire du chat :")]
+    for label, pre in (("animation frames running", ""), ("no animation frame (WebView not drawing)", "window.requestAnimationFrame=()=>0;")):
+        load("jauge-85")
+        cdp.call("Accessibility.enable")
+        named_before = ax_gauge()
+        cdp.js(pre + NEWCHAT); time.sleep(.3)
+        st = cdp.js("(()=>{const g=document.querySelector('.gauge');return [g.classList.contains('off'),getComputedStyle(g).visibility,g.getAttribute('aria-label'),g.getBoundingClientRect().width]})()")
+        stops = tab_stops()
+        named = ax_gauge()
+        gz = cdp.js("(()=>{const r=document.querySelector('.gauge').getBoundingClientRect();return [r.left+12,r.top+12]})()")
+        cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=gz[0], y=gz[1]); time.sleep(.5)
+        tipst = cdp.js("[document.querySelector('.gauge').classList.contains('tip-on'),getComputedStyle(document.querySelector('.gauge .tip')).opacity]")
+        cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=5, y=400)
+        cdp.call("Accessibility.disable")
+        check(named_before and st == [True, "hidden", None, 24] and not any("gauge" in s for s in stops) and any("hd-btn" in s for s in stops) and not named and tipst[1] == "0",
+              f"new chat, no usage after it ({label}): the gauge is off (its 24 px kept), out of the Tab order and of the accessibility tree, no name, its bubble cannot show",
+              {"state": st, "tab": stops[:12], "ax": named[:2], "named before": len(named_before), "tip": tipst})
     # the same chat still glides (the control)
     load("jauge-2")
     fr = sample("devHost.send({type:'state',conversation:{id:'c1',title:'Bouton de paiement'}});" + usage(124000), 450)
