@@ -184,8 +184,8 @@ try:
     def center(sel):
         r = cdp.js(f"__rect('{sel}')"); return r[0] + r[2] / 2, r[1] + r[3] / 2
 
-    def load(reduced=False):
-        cdp.call("Emulation.setDeviceMetricsOverride", width=1000, height=700, deviceScaleFactor=1, mobile=False)
+    def load(reduced=False, dpr=1.0):
+        cdp.call("Emulation.setDeviceMetricsOverride", width=1000, height=700, deviceScaleFactor=dpr, mobile=False)
         cdp.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "no-preference"}])
         cdp.call("Page.navigate", url=BASE + "/index.html")
         cdp.js("new Promise(r=>{const f=()=>document.readyState==='complete'?r(1):setTimeout(f,20);f()})")
@@ -234,7 +234,7 @@ try:
         const e=__rect('.flow'),f=__box(R.querySelector('.f')),e2=__rect('.flow2'),c=R.querySelector('.cf').getBoundingClientRect(),bf=R.querySelector('.bf'),
         a=window.__msgs.filter(m=>m.op==='anchor'&&!m.gone).pop();
         res({hover:[f[1]-(e[1]-4)],mark:[c.top-(e2[1]-4)],bubble:bf?[bf.getBoundingClientRect().top-(e[1]-4)]:null,anchor:a?[a.y-e[1]]:null})});
-      ro.observe(document.body);requestAnimationFrame(()=>{document.getElementById('top').style.height=(parseFloat(getComputedStyle(document.getElementById('top')).height)+70)+'px'})})"""
+      ro.observe(document.body);requestAnimationFrame(()=>{document.getElementById('top').style.height=(parseFloat(getComputedStyle(document.getElementById('top')).height)+20)+'px'})})"""   # +20: .flow (50 high) stays under the still pointer
     r = cdp.js(REFLOW)
     check(abs(r["hover"][0]) < .6 and abs(r["mark"][0]) < .6, "J5: reflow under a still pointer: the hover frame and the conversation frame follow in the same image", r)
     cdp.js(f"{H}.cmd('follow',{{selector:'.flow',draw:{{label:'div.flow'}}}})"); wait(350)
@@ -279,6 +279,18 @@ try:
     s = cdp.js(f"__frames(10,k=>{{if(k===0){H}.cmd('cmarks',[])}},k=>{{const b=__R().querySelector('.mk');return b?+getComputedStyle(b).opacity:-1}})")
     wait(250); gone = cdp.js("!__R().querySelector('.mk')")
     check(len([v for v in s if .05 < v < .95]) >= 2 and gone, "J9: … and fades out, then leaves the page", [[round(v, 2) for v in s], gone])
+
+    # J9 with R27 (page_v4's « both together » at 150 %): a conversation frame removed, then given back while the hover frame is
+    # on its element: it fades in to full opacity, its contour drawn once (the hover's border off)
+    for dpr in (1.0, 1.5):
+        load(dpr=dpr)
+        cdp.js(f"{H}.cmd('cmarks',[{{id:'c1',selector:'.big',state:'idle'}}])"); wait(250)
+        cdp.js(f"{H}.cmd('cmarks',[])"); rest_on(".big", 400)
+        cdp.js(f"{H}.cmd('cmarks',[{{id:'c1',selector:'.big',state:'idle'}}])")
+        s = cdp.js("__frames(16,null,k=>{const R=__R(),b=[...R.querySelectorAll('.mk')].map(e=>[+getComputedStyle(e).opacity,getComputedStyle(e.parentNode).display,e.isConnected]),f=R.querySelector('.f');return [b,f.classList.contains('nb'),+getComputedStyle(f).opacity]})")
+        last = s[-1]
+        check(len(last[0]) == 1 and last[0][0][0] == 1 and last[0][0][1] != "none" and last[1], f"J9 / R27 {int(dpr * 100)} %: a conversation frame given back under the hover frame fades in fully, one contour", s[::3])
+    cdp.call("Emulation.setDeviceMetricsOverride", width=1000, height=700, deviceScaleFactor=1, mobile=False)
 
     # ---------------- J11: the bubble's frame on an iframe of another site
     load()

@@ -578,8 +578,9 @@ function pool(kind, i) {
 }
 function trim(kind, n) { var list = insPool[kind]; for (var i = n; i < list.length; i++) list[i].style.display = 'none'; }
 function f2(v) { return (Math.round(v * 100) / 100).toString(); }
-function rectPath(x, y, w, h, r) {
-  r = Math.max(0, Math.min(r, w / 2, h / 2)); if (!(r > 0.01)) r = 0;   // anim J12: always the same commands (arcs of radius 0): interpolable
+function rectPath(x, y, w, h, r, arcs) {
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
+  if (!(r > 0.01)) { if (!arcs) return 'M' + f2(x) + ' ' + f2(y) + 'h' + f2(w) + 'v' + f2(h) + 'h' + f2(-w) + 'z'; r = 0; }   // anim J12: the padding ring always with arcs (radius 0 too): interpolable when a corner gains or loses its radius
   var a = 'a' + f2(r) + ' ' + f2(r) + ' 0 0 1 ';
   return 'M' + f2(x + r) + ' ' + f2(y) + 'h' + f2(w - 2 * r) + a + f2(r) + ' ' + f2(r) + 'v' + f2(h - 2 * r) + a + f2(-r) + ' ' + f2(r) +
          'h' + f2(-(w - 2 * r)) + a + f2(-r) + ' ' + f2(-r) + 'v' + f2(-(h - 2 * r)) + a + f2(r) + ' ' + f2(-r) + 'z';
@@ -619,7 +620,7 @@ function drawSpace(g) {
   var counts = { pl: 0, gl: 0, ml: 0 };
   if (!g) { layer(padEl, null); layer(gapEl, null); layer(marEl, null); trim('pl', 0); trim('gl', 0); trim('ml', 0); return; }
   var p = g.pad;
-  layer(padEl, p ? rectPath(p.ox, p.oy, p.ow, p.oh, p.r) + (p.iw > 0 && p.ih > 0 ? rectPath(p.ix, p.iy, p.iw, p.ih, p.ri) : '') : null, 'evenodd');
+  layer(padEl, p ? rectPath(p.ox, p.oy, p.ow, p.oh, p.r, true) + (p.iw > 0 && p.ih > 0 ? rectPath(p.ix, p.iy, p.iw, p.ih, p.ri, true) : '') : null, 'evenodd');
   var gd = ''; for (var i = 0; i < g.gaps.length && i < 96; i++) { var b = g.gaps[i]; gd += rectPath(b.x, b.y, b.w, b.h, 0); }
   layer(gapEl, gd || null, 'nonzero');
   var md = ''; for (var m = 0; m < g.margins.length && m < 96; m++) { var mb = g.margins[m]; md += rectPath(mb.x, mb.y, mb.w, mb.h, 0); }
