@@ -342,18 +342,18 @@
     "6.6-nouvelles-etapes": [st(Object.assign({ running: true }, conv("Bouton de paiement", { running: true }))),
       { type: "thread.reset", conversationId: "c1", items: [userMsg("u0", "Le titre est trop gros sur mobile.", today(15, 20), [])].concat(doneTurn("t0", { thought: 3000 }), [userMsg("u1", ASK)], doneTurn("t1", { thought: 6000 }), [userMsg("u2", "Fais pareil pour le titre de la page.", today(15, 36), []),
         { type: "turn.start", turnId: "t2", model: "Opus 5.5", effort: "Élevé" }]) },
-      () => { const s = document.querySelector(".scroller"); s.scrollTop = 0; s.dispatchEvent(new Event("scroll")); }, wait(50),
+      () => RAF2(), () => { const s = document.querySelector(".scroller"); s.scrollTop = 0; s.dispatchEvent(new Event("scroll")); }, wait(50),
       { type: "toolCall", turnId: "t2", id: "t2-r", title: "A lu Header.tsx", kind: "read", status: "completed" },
       { type: "toolCall", turnId: "t2", id: "t2-e", title: "Modifie Header.tsx…", kind: "edit", status: "in_progress" }, wait(50)],
     "6.6-survol": [st(conv("Bouton de paiement")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", ASK)].concat(doneTurn("t1", { thought: 6000 })) }],
     "6.6-changements": [st(conv("Bouton de paiement")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", ASK)].concat(doneTurn("t1", { thought: 6000 })) },
-      click(".card4 .toggle-chev"), click(".fold")],
+      click(".cb-chip.cb-mod"), wait(260)],   // chat compact B: the « modifiés » chip opens its list
     "6.6-voir-changements": [st(conv("Bouton de paiement")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", ASK)].concat(doneTurn("t1", { changes: CHANGES3 })) },
-      click(".card4 .toggle-chev"), click(".card4 .more"), wait(80)],
+      click(".cb-chip.cb-mod"), wait(30), click(".cb-view"), wait(80)],
     "6.6-voir-changements-deplie": [st(conv("Bouton de paiement")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", ASK)].concat(doneTurn("t1", { changes: CHANGES3 })) },
-      click(".card4 .toggle-chev"), click(".card4 .more"), wait(80), click(".changes .unfold"), wait(30)],
+      click(".cb-chip.cb-mod"), wait(30), click(".cb-view"), wait(80), click(".changes .unfold"), wait(30)],
     "6.6-voir-changements-fichier": [st(conv("Bouton de paiement")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", ASK)].concat(doneTurn("t1", { changes: CHANGES3 })) },
-      click(".card4 .toggle-chev"), () => { const b = Array.from(document.querySelectorAll(".card4 .file")).find((x) => x.textContent.includes("pay-button")); b && b.click(); }, wait(120)],
+      click(".cb-chip.cb-mod"), wait(30), () => { const b = Array.from(document.querySelectorAll(".cb-list .cb-file")).find((x) => x.textContent.includes("pay-button")); b && b.click(); }, wait(120)],
     "etapes-annotations": [st(conv("Annotations en attente")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", "Traite les annotations en attente sur ce site.", null, []),
         { type: "turn.start", turnId: "t1", model: "Sonnet 5.5", effort: "Élevé" },
         { type: "toolCall", turnId: "t1", id: "a1", title: "A lu 2 annotations", kind: "read", status: "completed", summary: { verb: "a lu", object: "2 annotations", count: 2, one: "annotation", many: "annotations" } },
@@ -445,6 +445,232 @@
     "stream": [st(Object.assign({ running: true }, conv("Texte en flux", { running: true }))), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", "Explique tout en détail.", null, []), { type: "turn.start", turnId: "t1", model: "Sonnet 5.5", effort: "Élevé" }] }],
   };
   Object.assign(SC, C_SCENARIOS);
+  // Compact chat B (Paper « 28 · Chat · actions regroupées », « Proposition — Chat compact · B »): the boards' own words.
+  // cb-en-cours / cb-replie / cb-deplie = the three states; the others cover what the boards do not draw and the motion.
+  const CB_ASK = "Passe ce formulaire en une colonne sur mobile et harmonise les espacements avec le reste du site";
+  const CB_EL = { id: "el-form", label: "form.checkout", kind: "form", selector: "form.checkout" };
+  const CB_FILES = [["src/styles/tokens.css", 6, 0], ["src/styles/Form.module.css", 14, 11], ["src/components/Field.tsx", 5, 4], ["src/pages/Checkout.tsx", 3, 3],
+    ["src/styles/Address.module.css", 8, 6], ["src/styles/Button.module.css", 4, 3], ["src/styles/breakpoints.css", 8, 4]];
+  const CB_READ = ["src/pages/Checkout.tsx", "src/styles/Form.module.css", "src/components/Field.tsx", "src/styles/tokens.css", "src/styles/breakpoints.css", "src/styles/Address.module.css"];
+  const cbDiff = (f) => ({ path: f[0], added: f[1], removed: f[2], lines: [] });
+  const cbTool = (id, kind, path, status, f) => Object.assign({ type: "toolCall", turnId: "t1", id, title: (kind === "read" ? "Read " : "Edit ") + path, kind, status, locations: [{ path }] }, f ? { diff: cbDiff(f) } : {});
+  const cbSay = (id, text) => ({ type: "message.agentChunk", turnId: "t1", messageId: id, text });
+  // the 8 earlier steps (6 files read, 2 searches), the announcement, 3 edits done, the 4th running — Paper « En cours »
+  const cbRunItems = (secs) => [userMsg("u1", CB_ASK, today(15, 34), [CB_EL]),
+    { type: "turn.start", turnId: "t1", model: "Sonnet 5.5", effort: "Élevé", agentId: "claude-code", at: ago((secs || 41) * 1000) },
+    cbSay("m0", "Je regarde d'abord comment le formulaire est construit."),
+    // cas 3's order: three files read, a search, a file, a search, two files
+    ...CB_READ.slice(0, 3).map((p, i) => cbTool("r" + i, "read", p, "completed")),
+    { type: "toolCall", turnId: "t1", id: "s0", title: "Grep margin: 16px", kind: "search", status: "completed", args: { pattern: "margin: 16px", path: "src" } },
+    cbTool("r3", "read", CB_READ[3], "completed"),
+    { type: "toolCall", turnId: "t1", id: "s1", title: "Glob *.module.css", kind: "search", status: "completed", args: { pattern: "*.module.css", path: "src" } },
+    ...CB_READ.slice(4).map((p, i) => cbTool("r" + (i + 4), "read", p, "completed")),
+    cbSay("m1", "Les espacements sont écrits en dur. Je les remplace par les variables du thème."),
+    ...CB_FILES.slice(0, 3).map((f, i) => cbTool("e" + i, "edit", f[0], "completed", f)),
+    cbTool("e3", "edit", CB_FILES[3][0], "in_progress")];
+  const cbEnd = () => [{ type: "toolCallUpdate", id: "e3", status: "completed", diff: cbDiff(CB_FILES[3]) },
+    ...CB_FILES.slice(4).map((f, i) => cbTool("e" + (i + 4), "edit", f[0], "completed", f)),
+    { type: "toolCall", turnId: "t1", id: "x0", title: "npm run lint", kind: "execute", status: "completed", args: { command: "npm run lint" } },
+    { type: "toolCall", turnId: "t1", id: "x1", title: "npm test", kind: "execute", status: "completed", args: { command: "npm test" } },
+    cbSay("m2", "C'est fait. Sous 640 px, le formulaire passe en une colonne et les champs gardent 16 px entre eux. Les marges suivent maintenant les variables du thème."),
+    { type: "turn.end", turnId: "t1", stopReason: "end_turn", durationMs: 72000, checkpointId: "cp-t1", undoable: true,
+      changes: CB_FILES.map((f) => ({ path: f[0], status: "modified", added: f[1], removed: f[2] })) }];
+  const CB_RUN = (over) => [st(Object.assign({ running: true }, conv("Formulaire en une colonne", { running: true }), over || {})), { type: "thread.reset", conversationId: "c1", items: cbRunItems() }];
+  const CB_DONE = () => [st(conv("Formulaire en une colonne")), { type: "thread.reset", conversationId: "c1", items: cbRunItems().concat(cbEnd()) }];
+  // a live turn, one event a frame apart: the thread advancing, folding, then the switch to done
+  const cbLive = (gap) => {
+    const items = cbRunItems(0).slice(2).concat(cbEnd());
+    return [st(Object.assign({ running: true }, conv("Formulaire en une colonne", { running: true }))),
+      { type: "thread.reset", conversationId: "c1", items: cbRunItems(0).slice(0, 2) }].concat(...items.map((it) => [it, wait(gap)]));
+  };
+  Object.assign(SC, {
+    "cb-en-cours": CB_RUN(),
+    "cb-replie": CB_DONE(),
+    "cb-deplie": CB_DONE().concat([wait(30), click(".cb-chip.cb-mod"), wait(260)]),
+    "cb-plus-tot-ouvert": CB_RUN().concat([wait(30), click(".cb-earlier"), wait(260)]),
+    "cb-lus": CB_DONE().concat([wait(30), click(".cb-chip[data-cb=read]"), wait(260)]),
+    "cb-commandes": CB_DONE().concat([wait(30), click(".cb-chip[data-cb=cmd]"), wait(260)]),
+    "cb-recherches": CB_DONE().concat([wait(30), click(".cb-chip[data-cb=find]"), wait(260)]),
+    "cb-annule": CB_DONE().concat([{ type: "turn.undone", turnId: "t1", ok: true }]),
+    "cb-direct": cbLive(220),
+    // EN: the browser sends its catalog's words (`hello.strings`) — here the English ones
+    "cb-en": [() => send({ type: "hello", locale: "en", platform: "windows", strings: { chat_cb_earlier_one: "{0} earlier step", chat_cb_earlier_other: "{0} earlier steps",
+      chat_cb_modified_one: "{0} file changed", chat_cb_modified_other: "{0} files changed", chat_cb_read_one: "{0} file read", chat_cb_read_other: "{0} files read",
+      chat_cb_commands_one: "{0} command", chat_cb_commands_other: "{0} commands", chat_cb_searches_one: "{0} search", chat_cb_searches_other: "{0} searches",
+      chat_cb_view_changes: "View changes" } })].concat(CB_DONE(), [wait(30), click(".cb-chip.cb-mod"), wait(260)]),
+    // hundreds of steps, live: the thread keeps 4 rows, « N étapes plus tôt » counts the rest
+    "cb-600": [st(Object.assign({ running: true }, conv("Fil très long", { running: true }))),
+      { type: "thread.reset", conversationId: "c1", items: cbRunItems(0).slice(0, 2) }],
+  });
+  // Compact chat B · the 11 cases Designer drew (Paper « … Chat compact · B · cas 1a » to « … cas 11 »), the boards' words.
+  const CBS = (k, ...items) => ({ type: "toolCall", turnId: "t1", id: k, ...Object.assign({}, ...items) });
+  const cbRead = (k, path) => CBS(k, { title: "Read " + path, kind: "read", status: "completed", locations: [{ path }] });
+  const cbEdit = (k, path, a, r, status) => CBS(k, { title: "Edit " + path, kind: "edit", status: status || "completed", locations: [{ path }] }, a != null ? { diff: { path, added: a, removed: r, lines: [] } } : {});
+  const cbCmd = (k, command, failed) => CBS(k, { title: command, kind: "execute", status: failed ? "failed" : "completed", args: { command } });
+  const cbFind = (k, pattern, path) => CBS(k, { title: "Search " + pattern, kind: "search", status: "completed", args: Object.assign({ pattern }, path ? { path } : {}) });
+  const cbStart = (secs) => ({ type: "turn.start", turnId: "t1", model: "Sonnet 5.5", effort: "Élevé", agentId: "claude-code", at: ago((secs || 0) * 1000) });
+  const cbEnd2 = (ms, changes, extra) => Object.assign({ type: "turn.end", turnId: "t1", stopReason: "end_turn", durationMs: ms, checkpointId: "cp-t1", undoable: true, changes: changes || [] }, extra || {});
+  const cbChg = (path, a, r, extra) => Object.assign({ path, status: "modified", added: a, removed: r }, extra || {});
+  const C_ANS = "C'est fait. Sous 640 px, le formulaire passe en une colonne et les champs gardent 16 px entre eux. Les marges suivent maintenant les variables du thème.";
+  const C_READ6 = [["Checkout.tsx", "src/pages/checkout"], ["Form.module.css", "src/components/form"], ["Field.tsx", "src/components/form"], ["tokens.css", "src/styles"],
+    ["breakpoints.css", "src/styles"], ["Address.module.css", "src/components/checkout/shipping-address/fields"]].map((f, i) => cbRead("r" + i, f[1] + "/" + f[0]));
+  const C_CHG7 = CB_FILES.map((f) => cbChg(f[0], f[1], f[2]));
+  const doneWith = (tools, opts) => { const o = Object.assign({ answer: C_ANS, ms: 72000, changes: C_CHG7 }, opts || {});
+    return [st(conv("Formulaire en une colonne")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", CB_ASK, today(15, 34), [CB_EL]), cbStart()]
+      .concat(tools, [cbSay("ma", o.answer), cbEnd2(o.ms, o.changes, o.end)]) }]; };
+  const runWith = (secs, items) => [st(Object.assign({ running: true }, conv("Formulaire en une colonne", { running: true }))),
+    { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", CB_ASK, today(15, 34), [CB_EL]), cbStart(secs)].concat(items) }];
+  const openChip = (k) => [wait(30), click(".cb-chip[data-cb=" + k + "]"), wait(300)];
+  const C_STD = () => C_READ6.concat([cbCmd("x0", "npm run lint"), cbCmd("x1", "npm test"), cbFind("s0", "margin: 16px", "src"), cbFind("s1", "*.module.css", "src")]);
+  Object.assign(SC, {
+    // cas 1a · files read (name + folder), the annotations apart under a rule
+    "cb-cas-1a": doneWith(C_STD().concat([CBS("an", { title: "A lu 2 annotations", kind: "read", status: "completed", summary: { verb: "a lu", object: "2 annotations", count: 2, one: "annotation", many: "annotations" } })])).concat(openChip("read")),
+    // cas 1b · commands in mono, « échec » in red, the chip « 2 · 1 échec »
+    "cb-cas-1b": doneWith(C_READ6.concat([cbCmd("x0", "npx stylelint \"src/**/*.css\"", true), cbCmd("x1", "npx vitest run src/components/form"), cbFind("s0", "margin: 16px", "src"), cbFind("s1", "*.module.css", "src")])).concat(openChip("cmd")),
+    // cas 1c · texts searched in mono, the folder in grey (the number of results is not told by the agents)
+    "cb-cas-1c": doneWith(C_READ6.concat([cbCmd("x0", "npm run lint"), cbCmd("x1", "npm test"), cbFind("s0", "--space-", "src"), cbFind("s1", "@media (max-width: 640px)", "src/components/checkout"), cbFind("s2", "<Field", "src/pages")])).concat(openChip("find")),
+    // cas 2 · the bubble (hover is played by the test)
+    "cb-cas-2": doneWith(C_STD()),
+    // cas 5 · a refused step, a failed one
+    "cb-cas-5-refus": runWith(19, [cbEdit("e0", "src/styles/Form.module.css", 14, 11), cbSay("m1", "Le bouton a encore une largeur fixe. Je le passe en pleine largeur."),
+      CBS("e1", { title: "Edit src/pages/Checkout.tsx", kind: "edit", status: "failed", refused: true, locations: [{ path: "src/pages/Checkout.tsx" }] }),
+      cbSay("m2", "D'accord, je garde sa largeur. Je règle seulement l'espace autour."), cbEdit("e2", "src/styles/Address.module.css", null, null, "in_progress")]),
+    "cb-cas-5-echec": runWith(19, [cbEdit("e0", "src/styles/Form.module.css", 14, 11), cbCmd("x0", "npm run build", true), cbSay("m1", "Le build bloque sur un import de Field.tsx. Je le corrige."),
+      cbEdit("e1", "src/components/Field.tsx", null, null, "in_progress")]),
+    "cb-cas-5-attente": runWith(19, [cbEdit("e0", "src/styles/Form.module.css", 14, 11), cbSay("m1", "Le bouton a encore une largeur fixe. Je le passe en pleine largeur."),
+      CBS("e1", { title: "Edit src/pages/Checkout.tsx", kind: "edit", status: "pending", locations: [{ path: "src/pages/Checkout.tsx" }], diff: { path: "src/pages/Checkout.tsx", added: 2, removed: 2, lines: [] } }),
+      { type: "permission.request", requestId: "p1", turnId: "t1", toolCallId: "e1", title: "Claude veut modifier Checkout.tsx", kind: "edit", diff: { path: "src/pages/Checkout.tsx", added: 2, removed: 2, lines: [{ op: "-", text: "<Row columns={2}>" }, { op: "+", text: "<Row columns={{ base: 1, sm: 2 }}>" }] },
+        options: [{ optionId: "allow", name: "Autoriser", kind: "allow_once" }, { optionId: "reject", name: "Refuser", kind: "reject_once" }] }]),
+    // a command that failed, then ran again with success: no longer a failure (cas 5 · 5)
+    "cb-cas-5-relance": doneWith(C_READ6.slice(0, 4).concat([cbCmd("x0", "npm run build", true), cbCmd("x1", "npm run build"), cbCmd("x2", "npm test", true)]),
+      { answer: "C'est fait : sous 640 px, le formulaire passe en une colonne. Un test de Checkout échoue encore, il attend l'ancienne largeur du bouton.", ms: 108000, changes: C_CHG7.slice(0, 3) }).concat(openChip("cmd")),
+    // cas 6 · stopped by the user during « Modifie Checkout.tsx… »; the error card
+    "cb-cas-6-arrete": [st(conv("Formulaire en une colonne")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", CB_ASK, today(15, 34), [CB_EL]), cbStart()]
+      .concat(C_READ6, [cbFind("s0", "margin: 16px", "src"), cbFind("s1", "*.module.css", "src"), cbSay("m1", "Les espacements sont écrits en dur. Je les remplace par les variables du thème."),
+        cbEdit("e0", "src/styles/tokens.css", 6, 0), cbEdit("e1", "src/styles/Form.module.css", 14, 11), cbEdit("e2", "src/components/Field.tsx", 5, 4), cbEdit("e3", "src/pages/Checkout.tsx", null, null, "in_progress"),
+        { type: "turn.end", turnId: "t1", stopReason: "cancelled", durationMs: 38000, changes: [cbChg("src/styles/tokens.css", 6, 0), cbChg("src/styles/Form.module.css", 14, 11), cbChg("src/components/Field.tsx", 5, 4)] }]) }],
+    "cb-cas-6-erreur": [st(Object.assign({ running: true }, conv("Formulaire en une colonne", { running: true }))), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", CB_ASK, today(15, 34), [CB_EL]), cbStart()]
+      .concat(C_READ6, [cbFind("s0", "margin: 16px", "src"), cbFind("s1", "*.module.css", "src"), cbSay("m1", "Les espacements sont écrits en dur. Je les remplace par les variables du thème."),
+        cbEdit("e0", "src/styles/tokens.css", 6, 0), cbEdit("e1", "src/styles/Form.module.css", 14, 11), cbEdit("e2", "src/components/Field.tsx", 5, 4), cbEdit("e3", "src/pages/Checkout.tsx", null, null, "in_progress")]) },
+      { type: "error", id: "err1", scope: "thread", turnId: "t1", title: "Claude s'est arrêté en route", message: "La connexion avec Claude Code sur cet ordinateur a été perdue.", detail: "exit code 7", actions: [{ id: "retry", label: "Réessayer" }] },
+      { type: "turn.end", turnId: "t1", stopReason: "error", durationMs: 52000, changes: [cbChg("src/styles/tokens.css", 6, 0), cbChg("src/styles/Form.module.css", 14, 11), cbChg("src/components/Field.tsx", 5, 4)] }],
+    // cas 7 · long names (cut in the middle), a long search, a long announcement (3 lines)
+    "cb-cas-7-fil": runWith(41, [...[0, 1, 2, 3, 4, 5].map((i) => cbRead("r" + i, "src/f" + i + ".css")),
+      cbSay("m1", "Le formulaire d'adresse mélange trois façons d'espacer : des valeurs en dur, les variables du thème et des marges négatives héritées de l'ancienne grille du site, que je remplace une par une en vérifiant chaque champ."),
+      cbEdit("e0", "src/checkout/CheckoutShippingAddressFormValidation.module.css", 14, 11), cbFind("s0", "grid-template-columns: repeat(auto-fill, minmax(240px, 1fr))", "src"),
+      cbEdit("e1", "src/address/AddressAutocompleteSuggestions.tsx", null, null, "in_progress")]),
+    "cb-cas-7-liste": doneWith(C_STD(), { changes: [cbChg("src/checkout/CheckoutShippingAddressFormValidation.module.css", 14, 11), cbChg("src/address/AddressAutocompleteSuggestions.tsx", 62, 0),
+      cbChg("src/styles/tokens.css", 6, 0), cbChg("src/forms/index.tsx", 5, 4), cbChg("src/address/index.tsx", 3, 3), cbChg("src/components/Field.tsx", 8, 6), cbChg("src/styles/breakpoints.css", 8, 4)] }).concat(openChip("mod")),
+    "cb-cas-7-pastilles": doneWith([...Array(24)].map((_, i) => cbRead("r" + i, "src/p" + i + ".tsx")).concat([...Array(9)].map((_, i) => cbCmd("x" + i, "npm run check " + i)), [...Array(14)].map((_, i) => cbFind("s" + i, "q" + i, "src"))),
+      { answer: "C'est fait : les formulaires du tunnel d'achat utilisent maintenant tous les variables du thème.", ms: 400000, changes: [cbChg("src/a.css", 1000, 700)].concat([...Array(11)].map((_, i) => cbChg("src/b" + i + ".css", i === 0 ? 248 : 0, i === 0 ? 96 : 0))) }),
+    // cas 8 · one file (its short preview), no file (the chips say their name)
+    "cb-cas-8-un": doneWith(C_READ6.slice(0, 2).concat([cbFind("s0", ".pay", "src")]), { answer: "C'est corrigé : sous 640 px, le bouton « Payer » garde 16 px au-dessus de lui, et ses marges suivent les variables du thème.", ms: 24000,
+      changes: [cbChg("src/styles/Button.module.css", 2, 2, { diff: { path: "src/styles/Button.module.css", added: 2, removed: 2, lines: [{ op: "@", text: "@@ -42,4 +42,4 @@ .pay {" }, { op: "-", text: "margin-top: 12px;" }, { op: "+", text: "margin-top: var(--space-4);" }, { op: "-", text: "padding: 10px 20px;" }, { op: "+", text: "padding: var(--space-3) var(--space-5);" }] } })] }).concat(openChip("mod")),
+    "cb-cas-8-aucun": doneWith(C_READ6.slice(0, 4).concat([cbCmd("x0", "npm test"), cbFind("s0", "margin", "src"), cbFind("s1", "24px", "src")]), { answer: "Les marges viennent de Form.module.css : chaque champ a 24 px en dur. Rien n'a été modifié.", ms: 18000, changes: [] }),
+    // cas 9 · after « Tout annuler », and the conflict
+    "cb-cas-9-annule": doneWith(C_STD()).concat([{ type: "turn.undone", turnId: "t1", ok: true }]),
+    "cb-cas-9-conflit": doneWith(C_STD()).concat([{ type: "turn.undone", turnId: "t1", ok: false, conflicts: ["src/styles/Form.module.css", "src/components/Field.tsx"] }]),
+    // cas 10 · web pages (open in a tab), a move (one of the modified files), an external tool
+    "cb-cas-10-pages": doneWith(C_READ6.slice(0, 4).concat([cbFind("s0", "@media", "src"),
+      CBS("w0", { title: "Fetch https://developer.mozilla.org/fr/docs/Web/CSS/Media_queries", kind: "fetch", status: "completed", args: { url: "https://developer.mozilla.org/fr/docs/Web/CSS/Media_queries" } }),
+      CBS("w1", { title: "Fetch https://web.dev/articles/responsive-web-design-basics", kind: "fetch", status: "completed", args: { url: "https://web.dev/articles/responsive-web-design-basics" } }),
+      CBS("mv", { title: "Move Address.tsx", kind: "move", status: "completed", locations: [{ path: "src/address/Address.tsx" }, { path: "src/forms/Address.tsx" }] }),
+      CBS("t0", { title: "mcp__browser-annotations-preview__browser_page_capture", kind: "other", status: "completed" })]),
+      { answer: "C'est fait. Les champs d'adresse sont rangés dans forms/, et la capture à 375 px confirme qu'ils passent en une colonne.", ms: 108000,
+        changes: [cbChg("src/components/Field.tsx", 13, 5), cbChg("src/address/Address.tsx", 0, 40, { status: "deleted", to: "src/forms/Address.tsx" }), cbChg("src/forms/Address.tsx", 40, 0, { status: "created", from: "src/address/Address.tsx" }), cbChg("src/forms/index.tsx", 5, 4)] }).concat(openChip("web")),
+    // cas 11 · the agent's words become an announcement when an action follows
+    "cb-cas-11": runWith(16, [cbRead("r0", "src/pages/Checkout.tsx"), cbRead("r1", "src/styles/Form.module.css"),
+      cbSay("m1", "Les marges du formulaire sont écrites en dur, et la grille garde deux colonnes partout. Je commence par les variables du thème."),
+      cbEdit("e0", "src/styles/tokens.css", null, null, "in_progress")]),
+  });
+  SC["cb-cas-10-deplacement"] = SC["cb-cas-10-pages"].slice(0, 2).concat(openChip("mod"));
+  // cas 12 · without what the browser is not told (the page of the annotations, a search's results, a page's title): the
+  // lists of cas 1a, 1c and 10 as they are; cas 13 · failures (counted in their type, marked in its list) and refusals (a
+  // grey row with the word of their kind, never counted)
+  const cbFail = (k, kind, path) => CBS(k, { title: (kind === "read" ? "Read " : "Edit ") + path, kind, status: "failed", locations: [{ path }] });
+  const cbRefused = (k, extra) => CBS(k, Object.assign({ status: "failed", refused: true }, extra));
+  const C13_EDITS = [cbEdit("e0", "src/styles/Form.module.css", 14, 11), cbEdit("e1", "src/components/Field.tsx", 4, 3), cbFail("e2", "edit", "src/pages/Checkout.tsx"),
+    cbSay("m1", "Checkout.tsx est en lecture seule. Je le laisse et je continue."), cbEdit("e3", "src/styles/Address.module.css", 3, 4)];
+  Object.assign(SC, {
+    "cb-cas-13-modif-live": runWith(24, C13_EDITS.slice(0, 4).concat([cbEdit("e3", "src/styles/Address.module.css", null, null, "in_progress")])),
+    "cb-cas-13-modif": doneWith(C_READ6.slice(0, 4).concat([cbCmd("x0", "npm run lint"), cbCmd("x1", "npm test")], C13_EDITS),
+      { changes: [cbChg("src/styles/Form.module.css", 14, 11), cbChg("src/components/Field.tsx", 4, 3), cbChg("src/styles/Address.module.css", 3, 4)] }).concat(openChip("mod")),
+    "cb-cas-13-lecture": doneWith([cbRead("r0", "src/pages/checkout/Checkout.tsx"), cbRead("r1", "src/components/form/Form.module.css"), cbFail("r2", "read", "src/config.json"),
+      cbSay("m1", "config.json est introuvable. Je prends les réglages dans vite.config.ts."), cbRead("r3", "vite.config.ts"), cbRead("r4", "src/components/form/Field.tsx"),
+      cbCmd("x0", "npm run lint"), cbCmd("x1", "npm test")], { changes: C_CHG7.slice(0, 3) }).concat(openChip("read")),
+    "cb-cas-13-refus": runWith(32, [cbRead("r0", "src/pages/Checkout.tsx"), cbRefused("x0", { title: "npm run build", kind: "execute", args: { command: "npm run build" } }),
+      cbSay("m1", "D'accord, je ne lance pas le build."), cbRefused("r1", { title: "Read notes-client.md", kind: "read", locations: [{ path: "docs/notes-client.md" }] }),
+      cbEdit("e0", "src/styles/Form.module.css", null, null, "in_progress")]),
+    "cb-cas-13-refus-fin": doneWith([cbRead("r0", "src/pages/Checkout.tsx"), cbRead("r2", "src/styles/Form.module.css"), cbRead("r3", "src/components/Field.tsx"), cbRead("r4", "src/styles/tokens.css"),
+      cbRefused("x0", { title: "npm run build", kind: "execute", args: { command: "npm run build" } }), cbRefused("r1", { title: "Read notes-client.md", kind: "read", locations: [{ path: "docs/notes-client.md" }] })], { changes: C_CHG7.slice(0, 3) }),
+    "cb-cas-13-refus-web": runWith(41, [cbRead("r0", "src/pages/Checkout.tsx"),
+      CBS("w0", { title: "Fetch https://developer.mozilla.org/fr/docs/Web/CSS/Media_queries", kind: "fetch", status: "completed", args: { url: "https://developer.mozilla.org/fr/docs/Web/CSS/Media_queries" } }),
+      cbRefused("w1", { title: "Fetch https://web.dev/articles/responsive-web-design", kind: "fetch", args: { url: "https://web.dev/articles/responsive-web-design" } }),
+      cbRefused("t0", { title: "mcp__browser-annotations-preview__browser_page_capture", kind: "other" }),
+      cbEdit("e0", "src/styles/Form.module.css", null, null, "in_progress")]),
+    "cb-cas-13-refus-autres": runWith(44, [cbRefused("mv", { title: "Move Address.tsx", kind: "move", locations: [{ path: "src/address/Address.tsx" }, { path: "src/forms/Address.tsx" }] }),
+      cbRefused("dl", { title: "Delete Legacy.tsx", kind: "delete", locations: [{ path: "src/Legacy.tsx" }] }),
+      cbRefused("ot", { title: "Switch the grid to subgrid", kind: "other" }),
+      cbEdit("e0", "src/styles/Form.module.css", null, null, "in_progress")]),
+    "cb-cas-13-refus-web-fin": doneWith([cbRead("r0", "src/pages/Checkout.tsx"),
+      CBS("w0", { title: "Fetch https://developer.mozilla.org/fr/docs/Web/CSS/Media_queries", kind: "fetch", status: "completed", args: { url: "https://developer.mozilla.org/fr/docs/Web/CSS/Media_queries" } }),
+      cbRefused("w1", { title: "Fetch https://web.dev/articles/responsive-web-design", kind: "fetch", args: { url: "https://web.dev/articles/responsive-web-design" } }),
+      cbRefused("t0", { title: "mcp__browser-annotations-preview__browser_page_capture", kind: "other" })], { changes: C_CHG7.slice(0, 3) }),
+  });
+  SC["cb-cas-12-pages"] = SC["cb-cas-10-pages"];
+  // Designer (15 Dec 2026): steps cut by « Arrêter » are not failures. As the host sends them: a step the agent reports failed
+  // after the stop — `stopped` (it was running) / `notStarted` (it was not) —, or a step still running when the turn ends
+  // « cancelled » (in progress: stopped; pending: never started).
+  const STOP = { stopReason: "cancelled" };
+  const cbStopCmd = (k, command, extra) => CBS(k, Object.assign({ title: command, kind: "execute", args: { command } }, extra));
+  const C_STOPANS = "Je passe le formulaire en une colonne.";
+  Object.assign(SC, {
+    "cb-arret-commande": doneWith([cbRead("r0", "src/landing.html"), cbCmd("x0", "npm run lint"), cbStopCmd("x1", "npm run build", { status: "failed", stopped: true }),
+      cbEdit("e0", "src/styles/landing.css", null, null, "in_progress")], { answer: C_STOPANS, ms: 38000, changes: [], end: STOP }).concat(openChip("cmd")),
+    "cb-arret-pas-commence": doneWith([cbRead("r0", "src/landing.html"), cbCmd("x0", "npm run lint"), cbStopCmd("x1", "npm run build", { status: "in_progress" }),
+      cbStopCmd("x2", "npm test", { status: "pending" }), cbStopCmd("x3", "npm run e2e", { status: "failed", notStarted: true }),
+      CBS("s0", { title: "Search grid", kind: "search", status: "pending", args: { pattern: "grid" } })], { answer: C_STOPANS, ms: 21000, changes: [], end: STOP }).concat(openChip("cmd")),
+    "cb-arret-tout": doneWith([cbRead("r0", "src/landing.html"), cbStopCmd("x0", "npm run build", { status: "failed", stopped: true }), cbStopCmd("x1", "npm test", { status: "in_progress" })],
+      { answer: C_STOPANS, ms: 12000, changes: [], end: STOP }).concat(openChip("cmd")),
+    "cb-arret-et-echec": doneWith([cbRead("r0", "src/landing.html"), cbCmd("x0", "npm run lint"), cbCmd("x1", "npx stylelint src", true), cbStopCmd("x2", "npm run build", { status: "failed", stopped: true }),
+      CBS("s0", { title: "Search grid", kind: "search", status: "failed", stopped: true, args: { pattern: "grid", path: "src" } }),
+      CBS("w0", { title: "Fetch", kind: "fetch", status: "failed", stopped: true, args: { url: "https://web.dev/learn/css" } })], { answer: C_STOPANS, ms: 44000, changes: [], end: STOP }).concat(openChip("cmd")),
+  });
+  // cas 14 · failures of the other steps: a search, a page, a tool that could not happen, a command that ran then failed
+  const cbFailed = (k, extra) => CBS(k, Object.assign({ status: "failed" }, extra));
+  const C14 = [cbRead("r0", "src/pages/Checkout.tsx"), cbRead("r1", "src/components/Field.tsx"), cbRead("r2", "src/styles/Form.module.css"),
+    cbFailed("s0", { title: "Search (max-width", kind: "search", args: { pattern: "(max-width", path: "src" } }), cbFind("s1", "@media", "src"),
+    cbFailed("w0", { title: "Fetch https://web.dev/learn/css", kind: "fetch", args: { url: "https://web.dev/learn/css" } }),
+    cbFailed("t0", { title: "mcp__browser-annotations-preview__browser_page_capture", kind: "other" }),
+    cbCmd("x0", "npm run build", true), cbSay("m1", "Le build ne trouve pas vite.config.ts. Je regarde ailleurs.")];
+  Object.assign(SC, {
+    "cb-cas-14-direct": runWith(38, C14.concat([CBS("x1", { title: "npm run typecheck", kind: "execute", status: "in_progress", args: { command: "npm run typecheck" } })])),
+    "cb-cas-14": doneWith(C14.concat([cbCmd("x1", "npm run typecheck")]), { answer: "C'est fait : sous 640 px, le formulaire passe en une colonne. Le build échoue encore (vite.config.ts introuvable), le typecheck passe.",
+      ms: 126000, changes: [cbChg("src/styles/Form.module.css", 14, 7), cbChg("src/components/Field.tsx", 4, 2)] }).concat(openChip("cmd")),
+    // cas 14 · 3: the bubble of a chip that has only failures — one of each type, several, and too long for one line
+    "cb-cas-14-bulles-un": doneWith([cbFail("r0", "read", "src/config.json"), cbCmd("x0", "npm run build", true),
+      cbFailed("s0", { title: "Search (max-width", kind: "search", args: { pattern: "(max-width", path: "src" } }),
+      cbFailed("w0", { title: "Fetch https://web.dev", kind: "fetch", args: { url: "https://web.dev/" } }),
+      cbFailed("t0", { title: "mcp__browser-annotations-preview__browser_page_capture", kind: "other" }), cbFail("e0", "edit", "src/pages/Checkout.tsx")],
+      { answer: "Rien n'a pu se faire.", ms: 9000, changes: [] }),
+    // the two examples of the board (cas 14 · 3): hover on a lone failed command; keyboard on two pages that failed
+    "cb-cas-14-3-survol": doneWith([cbRead("r0", "vite.config.ts"), cbRead("r1", "package.json"), cbCmd("x0", "npm run build", true)],
+      { answer: "Le build échoue : vite.config.ts est introuvable. Je n'ai rien changé, dis-moi où est la config.", ms: 41000, changes: [] }),
+    "cb-cas-14-3-focus": doneWith([cbFailed("w0", { title: "Fetch", kind: "fetch", args: { url: "https://web.dev/learn/css" } }),
+      cbFailed("w1", { title: "Fetch", kind: "fetch", args: { url: "https://developer.mozilla.org/fr/docs/Web/CSS" } })],
+      { answer: "C'est fait avec ce que je connais déjà : les deux pages de doc n'ont pas pu s'ouvrir.", ms: 64000, changes: [cbChg("src/styles/Form.module.css", 2, 1)] }),
+    "cb-cas-14-bulles-plusieurs": doneWith([cbFail("e0", "edit", "src/pages/Checkout.tsx"), cbFail("e1", "edit", "src/pages/Cart.tsx"),
+      cbFailed("w0", { title: "Fetch https://web.dev/learn/css", kind: "fetch", args: { url: "https://web.dev/learn/css" } }),
+      cbFailed("w1", { title: "Fetch https://developer.mozilla.org/fr/docs/Web/CSS", kind: "fetch", args: { url: "https://developer.mozilla.org/fr/docs/Web/CSS" } }),
+      cbFailed("t0", { title: "mcp__browser-annotations-preview__browser_page_capture", kind: "other" }), cbFailed("t1", { title: "mcp__browser-annotations-preview__browser_annotations_list", kind: "other" }),
+      cbCmd("x0", "npm run build", true), cbCmd("x1", "npm test", true)], { answer: "Rien n'a pu se faire.", ms: 9000, changes: [] }),
+    "cb-cas-14-bulles-longues": doneWith([cbCmd("x0", "npx vitest run src/components/checkout/shipping-address --reporter=verbose --coverage", true),
+      cbFail("r0", "read", "src/checkout/CheckoutShippingAddressFormValidation.module.css"),
+      cbFailed("w0", { title: "Fetch", kind: "fetch", args: { url: "https://developer.mozilla.org/fr/docs/Web/CSS/CSS_media_queries/Using_media_queries" } })],
+      { answer: "Rien n'a pu se faire.", ms: 9000, changes: [] }),
+    "cb-cas-14-que-echecs": doneWith([cbRead("r0", "src/pages/Checkout.tsx"), cbFail("e0", "edit", "src/pages/Checkout.tsx")],
+      { answer: "Je n'ai rien changé : Checkout.tsx est en lecture seule. Rends-le modifiable et je recommence.", ms: 32000, changes: [] }).concat(openChip("mod")),
+  });
   // « Ton agent » (worker B): the first message's block while no agent is ready (Paper 22N3-0), from `agents.setup` as
   // src/chat-ton-agent.h sends it (the words are the host's catalogue). `ta(...)` builds one; the rows from the agents' one status.
   const TA_ROW = {

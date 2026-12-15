@@ -1158,6 +1158,75 @@ class Workflow(unittest.TestCase):
         # publish runs only after build (which runs tests and packaging)
         self.assertIn('needs: build', text)
         self.assertLess(text.index('run_all.py'), text.index('package.py'))
+        # Main only (GitHub minutes, 15 Dec 2026): a manual run on another ref skips the build job, so every job; a run
+        # on main is exactly the release path - release channel, every step unconditional but the signing upload.
+        self.assertIn("if: github.repository == 'VALXXII/browser' && github.ref == 'refs/heads/main'\n", build)
+        self.assertNotIn('BUILD_CHANNEL', text)
+        self.assertNotIn('--channel dev', text)
+        self.assertEqual(build.count('--channel release'), 2)
+        self.assertEqual(re.findall(r'\n        if: ([^\n]+)', build), ["vars.RELEASE_SIGNING == 'rehearsal' || vars.RELEASE_SIGNING == 'on'"])
+        self.assertIn('group: update-release-build-${{ github.ref }}\n      cancel-in-progress: true', build)
+        self.assertIn('group: update-release-publish\n      cancel-in-progress: false', publish)
+
+    def test_branch_check_runs_on_the_test_server_without_any_secret(self):
+        """branch-check.yml: a branch is verified on our own self-hosted test server, by hand only, and that runner
+        executes whatever a branch's copy of the file says - so no secret, no environment, nothing published."""
+        text = (ROOT / '.github/workflows/branch-check.yml').read_text(encoding='utf-8')
+        head = text[:text.index('\nname:')]
+        self.assertIn('never receives a secret', head)
+        self.assertIn('never packages, signs or publishes', head)
+        triggers = text[text.index('\non:\n'):text.index('\npermissions:')]
+        self.assertIn('workflow_dispatch:', triggers)
+        for trigger in ('push', 'pull_request', 'schedule', 'workflow_run', 'workflow_call', 'repository_dispatch'):
+            self.assertNotRegex(triggers, rf'\n  {trigger}\b')
+        self.assertIn('permissions:\n  contents: read\n', text)
+        self.assertNotRegex(text, r':\s*write\b')
+        self.assertNotIn('secrets.', text)
+        self.assertNotIn('environment:', text)
+        self.assertNotIn('GITHUB_TOKEN }}', text)
+        for forbidden in ('package.py', 'publish.py', '--sign', 'simplysign', 'upload-artifact', 'setup-python',
+                          '--channel release', 'browser-releases/releases'):
+            self.assertNotIn(forbidden, text)
+        self.assertNotRegex(text, r'(?i)c:\\users\\')
+        self.assertIn("if: github.repository == 'VALXXII/browser'\n", text)
+        self.assertIn('runs-on: [self-hosted, vps]\n', text)
+        self.assertRegex(text, r'\n    timeout-minutes: \d+\n')
+        for u in re.findall(r'uses:\s*(\S+)', text):
+            self.assertRegex(u, r'^actions/[a-z-]+@[0-9a-f]{40}$', 'actions must be official and SHA-pinned')
+        self.assertNotRegex(text, r'run:[^\n]*\$\{\{')
+        # One run per ref (a newer one cancels the older); two refs never at once (the job waits, never cancelled).
+        self.assertIn('concurrency:\n  group: branch-check-${{ github.ref }}\n  cancel-in-progress: true\n', text)
+        self.assertIn('    concurrency:\n      group: branch-check-vps\n      cancel-in-progress: false\n', text)
+        # The build of update-release's branch path until 15 Dec: toolchain, identity and build in the dev channel, suite.
+        self.assertIn('fetch-depth: 0', text)
+        self.assertIn('persist-credentials: false', text)
+        self.assertIn('./setup.ps1', text)
+        self.assertIn('tools/release/version.py --channel dev', text)
+        self.assertIn("'tools/release/build.py', '--channel', 'dev', '--out', 'build/release/app'", text)
+        self.assertIn("@('tests/update-integration/run_all.py', '--app', 'build/release/app', '--ci')", text)
+        self.assertLess(text.index('setup.ps1'), text.index('version.py'))
+        self.assertLess(text.index('version.py'), text.index("'tools/release/build.py'"))
+        # At run time: the build is invoked before the suite (the suite's arguments are only defined earlier in the text).
+        self.assertLess(text.index("Invoke-Python 'Build browser.exe"), text.index("Invoke-Python 'Native regression"))
+        # The server's build lock around the build and the suite, released in a finally; without the script, no lock.
+        self.assertIn("$lockScript = 'C:\\work\\locks\\Lock.ps1'", text)
+        self.assertIn('Enter-WorkLock -Name build -Owner "github branch-check $env:REF_NAME"', text)
+        self.assertLess(text.index('Enter-WorkLock'), text.index('try {\n'))
+        self.assertLess(text.index('} finally {'), text.index('Exit-WorkLock -Name build'))
+        # The suites input offers exactly run_all.py's --only choices (and all).
+        options = re.search(r'options: \[([^\]]+)\]', text).group(1).split(', ')
+        run_all = (ROOT / 'tests/update-integration/run_all.py').read_text(encoding='utf-8')
+        only = re.search(r"'--only', choices=\(([^)]+)\)", run_all).group(1)
+        self.assertEqual(options, ['all'] + re.findall(r"'([a-z]+)'", only))
+        # Clean-up whatever happened, only through tests/hygiene (never outside build/ or the job's temp), keeping the
+        # toolchain and build/lottie-backend.
+        cleanup = text[text.index('- name: Clean up'):]
+        self.assertIn('if: always()', cleanup)
+        self.assertIn('tests/hygiene/hygiene.py remove', cleanup)
+        self.assertIn("$_.Name -ne 'lottie-backend'", cleanup)
+        self.assertNotRegex(text, r'Remove-Item[^\n]*-Recurse')
+        self.assertNotIn('clean: true', text)
+        self.assertIn('clean: false', text)
 
 
 class SignatureCheck(unittest.TestCase):
@@ -1495,15 +1564,19 @@ class ReleaseNotesFile(unittest.TestCase):
 
 # A stand-in for g++ and strip (tools/release/parallel_compile.py runs it exactly as it runs them): records when each
 # command starts and ends, writes its output, fails on a source named bad*.cpp, sleeps on src/main.cpp when told to.
+# Each process writes its events to a file of its own (several processes appending to one file can lose a line on
+# Windows: the append is a seek then a write, not atomic), each line stamped with the system-wide performance counter;
+# the test merges them in that order.
 FAKE_GXX = r'''
-import sys, time
+import os, sys, time
 from pathlib import Path
 args = sys.argv[1:]
-events = next(a.split('=', 1)[1] for a in args if a.startswith('--events='))
+events = Path(next(a.split('=', 1)[1] for a in args if a.startswith('--events=')))
+mine = events / f'{os.getpid()}-{time.perf_counter_ns()}.txt'
 sleep_main = float(next((a.split('=', 1)[1] for a in args if a.startswith('--sleep-main=')), '0'))
 def note(what):
-    with open(events, 'a', encoding='utf-8') as f:
-        f.write(what + '\n')
+    with open(mine, 'a', encoding='utf-8') as f:
+        f.write(f'{time.perf_counter_ns()} {what}\n')
 if args[0] == 'strip':
     note('start strip ' + Path(args[-1]).name)
     Path(args[-1]).write_text(Path(args[-1]).read_text() + 'stripped\n')
@@ -1539,12 +1612,15 @@ class ParallelBuild(unittest.TestCase):
         import parallel_compile as C
         fake = Path(tmp) / 'fake_gxx.py'
         fake.write_text(FAKE_GXX, encoding='utf-8')
-        self.events = Path(tmp) / 'events.txt'
+        self.events = Path(tmp) / 'events'
+        self.events.mkdir()
         self.prefix = [fake, f'--events={self.events}']
         return C.Plan(jobs, Path(tmp) / 'obj/units', run or self.fail, Path(tmp), None, sys.executable, memory_gb)
 
     def lines(self):
-        return self.events.read_text(encoding='utf-8').splitlines()
+        """Every fake process's events, merged in the order they happened."""
+        stamped = [line.split(' ', 1) for f in self.events.iterdir() for line in f.read_text(encoding='utf-8').splitlines()]
+        return [what for _, what in sorted(stamped, key=lambda item: int(item[0]))]
 
     def test_jobs_1_runs_todays_command_lines_at_once(self):
         calls = []

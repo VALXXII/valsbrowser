@@ -531,6 +531,28 @@ void AppendText(const std::string& id, const std::string& more) {
 std::wstring KnownStepTitle(const std::string& title) {
     return ChatTools::SameTitle(title, "Additional sandbox permissions") ? TRF(chat_perm_sandbox, AgentShort(agentId)) : std::wstring();
 }
+// Chat compact B (contract B 1.11): what a step's tool was given, read from its raw input as the agent sent it — the
+// command line, the text and the folder searched, the page fetched. Only these four, bounded; absent when the agent gave
+// none of them (nothing is guessed: a count of results, a page's title are not in the input).
+SJ::Value ArgsJson(const Acp::ToolCall& t) {
+    SJ::Value v; if (t.rawInput.empty() || !SJ::Parse(t.rawInput, v) || !v.IsObject()) return SJ::Value();
+    SJ::Value out = SJ::Value::Obj();
+    const auto text = [&](std::initializer_list<const char*> keys) -> std::string {
+        for (const char* k : keys) if (const auto* f = v.Get(k)) {
+            if (f->IsString() && !f->string.empty()) return ClipUtf8(f->string, 1000);
+            if (f->IsArray() && !f->items.empty()) {   // Codex: the command as an argument list
+                std::string all; for (const auto& a : f->items) if (a.IsString()) { if (!all.empty()) all += ' '; all += a.string; }
+                if (!all.empty()) return ClipUtf8(all, 1000);
+            }
+        }
+        return std::string();
+    };
+    if (const std::string c = text({"command", "cmd"}); !c.empty()) out.Set("command", Str(c));   // i18n-exempt: tool argument names
+    if (const std::string q = text({"pattern", "query"}); !q.empty()) out.Set("pattern", Str(q));   // i18n-exempt: tool argument names
+    if (const std::string d = text({"path"}); !d.empty() && t.kind == "search") out.Set("path", Str(RelPath(d)));   // i18n-exempt: tool argument name
+    if (const std::string u = text({"url"}); !u.empty() && (u.rfind("http://", 0) == 0 || u.rfind("https://", 0) == 0)) out.Set("url", Str(u));   // i18n-exempt: tool argument name
+    return out.members.empty() ? SJ::Value() : out;
+}
 SJ::Value ToolJson(const Acp::ToolCall& t, bool update) {
     SJ::Value m = SJ::Value::Obj(); m.Set("id", Str(t.id));
     const std::wstring known = KnownStepTitle(t.title);   // the sentence is the whole step: its kind's own wording (« A lancé … ») must not replace it
@@ -538,6 +560,7 @@ SJ::Value ToolJson(const Acp::ToolCall& t, bool update) {
     if (!update) m.Set("kind", Str(!known.empty() || t.kind.empty() || t.kind == "switch_mode" ? std::string("other") : t.kind));
     if (!update || t.hasStatus) m.Set("status", Str(t.status.empty() ? std::string("pending") : t.status));
     if (t.hasLocations || (!update && !t.locations.empty())) { SJ::Value ls = SJ::Value::Arr(); for (const auto& l : t.locations) { if (ls.items.size() >= 20) break; SJ::Value o = SJ::Value::Obj(); o.Set("path", Str(RelPath(l.path))); if (l.line >= 0) o.Set("line", SJ::Value::Int(l.line)); ls.Push(std::move(o)); } m.Set("locations", std::move(ls)); }
+    if (SJ::Value a = ArgsJson(t); a.IsObject()) m.Set("args", std::move(a));
     if (!t.diffs.empty()) {   // SEC-14: kept with the conversation: a file that may hold secrets (.env, *.pem, .npmrc…) keeps its name and counts, never its lines
         SJ::Value d = AgentDiff(t.diffs.front());
         if (CS::MayHoldSecrets(FileName(t.diffs.front().path))) d.Set("lines", SJ::Value::Arr());
@@ -755,6 +778,7 @@ void OnEvent(const Acp::Event& e) {
         CloseThought(); turn.lastMessageId.clear(); NoteAgentFiles(e.tool);
         SJ::Value m = ToolJson(e.tool, false); m.Set("turnId", Str(turn.id));
         if (turn.refusedTools.count(e.tool.id)) m.Set("refused", SJ::Value::Bool(true));
+        else if (e.tool.status == "failed" && turn.cancelled) m.Set("notStarted", SJ::Value::Bool(true));   // Designer (15 Dec): reported failed after « Arrêter », never started: not counted
         if (const auto ours = OurToolOf(e.tool); ours != ChatTools::Ours::None) {   // one of our annotation tools: the step says it in words
             auto& call = turn.ourCalls[e.tool.id]; call.tool = ours; if (call.annotation.empty()) call.annotation = ChatTools::AnnotationIdOf(e.tool.rawInput);
             WordOurCall(call, e.tool, m);
@@ -768,12 +792,18 @@ void OnEvent(const Acp::Event& e) {
         SJ::Value m = ToolJson(e.tool, true);
         if (e.tool.status == "failed" && turn.droppedTools.count(e.tool.id)) turn.refusedTools.insert(e.tool.id);   // its request was withdrawn unanswered: it never happened
         if (turn.refusedTools.count(e.tool.id)) m.Set("refused", SJ::Value::Bool(true));
+        // Designer (15 Dec 2026): a step the agent reports failed AFTER « Arrêter » was asked is not a failure — cut while it ran
+        // (`stopped`: a command counts, « arrêtée ») or never started (`notStarted`: not counted at all); kept in the saved item
+        else if (e.tool.status == "failed" && turn.cancelled) {
+            std::string was; if (auto it = turn.itemOf.find("tool:" + e.tool.id); it != turn.itemOf.end()) if (const auto* st = convo.data.items[it->second].Get("status"); st && st->IsString()) was = st->string;
+            m.Set(was == "in_progress" ? "stopped" : "notStarted", SJ::Value::Bool(true));
+        }
         if (auto call = turn.ourCalls.find(e.tool.id); call != turn.ourCalls.end() && call->second.tool != ChatTools::Ours::None) {
             if (call->second.annotation.empty()) call->second.annotation = ChatTools::AnnotationIdOf(e.tool.rawInput);
             WordOurCall(call->second, e.tool, m);
         }
         if (auto it = turn.itemOf.find("tool:" + e.tool.id); it != turn.itemOf.end()) { auto& item = convo.data.items[it->second]; for (const auto& f : m.members) if (f.first != "diff") item.Set(f.first, f.second); }
-        else { SJ::Value full = ToolJson(e.tool, false); full.Set("turnId", Str(turn.id)); if (turn.refusedTools.count(e.tool.id)) full.Set("refused", SJ::Value::Bool(true)); turn.itemOf["tool:" + e.tool.id] = Keep("toolCall", full); Send("toolCall", std::move(full)); break; }
+        else { SJ::Value full = ToolJson(e.tool, false); full.Set("turnId", Str(turn.id)); if (turn.refusedTools.count(e.tool.id)) full.Set("refused", SJ::Value::Bool(true)); else if (e.tool.status == "failed" && turn.cancelled) full.Set("notStarted", SJ::Value::Bool(true)); turn.itemOf["tool:" + e.tool.id] = Keep("toolCall", full); Send("toolCall", std::move(full)); break; }
         Send("toolCallUpdate", std::move(m));
         break; }
     case T::Plan: if (turn.active) { turn.lastPlan = e.plan; SendPlan(e.plan, false); } break;
@@ -1024,6 +1054,7 @@ void CompleteTurn(const std::string& stopReason, const CS::TurnSummary* summary,
     if (summary) {
         SJ::Value changes = SJ::Value::Arr();
         for (const auto& c : summary->changes) { if (changes.items.size() >= 200) break; SJ::Value o = SJ::Value::Obj(); o.Set("path", Str(c.path)); o.Set("status", Str(std::string(CS::ChangeKindName(c.kind)))); o.Set("added", SJ::Value::Int(c.additions)); o.Set("removed", SJ::Value::Int(c.deletions));
+            if (!c.renamedFrom.empty()) o.Set("from", Str(c.renamedFrom)); if (!c.renamedTo.empty()) o.Set("to", Str(c.renamedTo));   // a move (contract B 1.11)
             if (diffs) for (const auto& d : *diffs) if (d.first == c.path) o.Set("diff", DiffJson(c.path, d.second));   // « Voir les changements » (contract B: FileChange.diff)
             changes.Push(std::move(o)); }
         changed = !summary->changes.empty();

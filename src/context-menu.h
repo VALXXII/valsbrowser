@@ -328,8 +328,16 @@ class Menu {
         Step(l, l.opened);
         l.chrome.Resize();
         depth_ = index + 1;
+        // Never seen before its own image is drawn (animation audit #30, confirmed on the test server: with reduced motion —
+        // opacity 255 at once — the reused window showed the previous menu's image for a frame, 2 openings in 30): shown at
+        // opacity 0, painted, then given its opacity (255 with reduced motion, the entrance's first value otherwise).
+        // Its new image reaches the compositor one composition later (measured: still the old one in 3 of 30 openings when
+        // the opacity came right after the paint): with reduced motion (opacity at once) it waits for that composition.
+        SetLayeredWindowAttributes(l.hwnd, 0, 0, LWA_ALPHA);
         ShowWindow(l.hwnd, activate ? SW_SHOW : SW_SHOWNOACTIVATE);
         Paint(l); ValidateRect(l.hwnd, nullptr);
+        if (!l.entering) DwmFlush();
+        Step(l, l.opened);
         if (l.entering) SetTimer(l.hwnd, FrameTimer, 10, nullptr);
         if (activate) { SetForegroundWindow(l.hwnd); SetFocus(l.hwnd); }
         l.announced = -2;

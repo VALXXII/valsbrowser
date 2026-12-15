@@ -543,6 +543,19 @@ int wmain(int argc, wchar_t** argv) {
         } else std::printf("     reduced motion off: not shown here (Windows' animation switch is off on this machine)\n");
         Chat::panelReady = false; Ann::Exit(L"jump audit test"); Pump(400); motion.SetReducedMotion(true);
     }
+    // ---- 8. « Dupliquer l'onglet » with the mode on its tab: the copy becomes active, the existing « changing tab leaves
+    // the mode » rule ends it on the original (banner gone, page box back), the copy never inherits it, no half state ----
+    {   SetLayout(TP::Top); Relayout(); const SV::Box rest = ContentBox();
+        Ann::s.tab = a; ModeOn(); Expect(AnnotationModeActive() && Ann::ModeTab() == a && BannerShownT(), "duplicate: the mode on the original");
+        const auto p = PlanDuplicate(a); Expect(p.index == 1 && p.uri == a->uri && p.insert < 0, "duplicate: planned right of the original, same address");
+        auto copy = std::make_shared<Tab>(); copy->uri = p.uri; copy->home = false; copy->title = p.title;   // what CreateTab does with the plan
+        pages.insert(pages.begin() + p.index, copy); { KeepContentTransition keep; Select(p.index); } SettleDuplicate(a, copy, p); Relayout();
+        Expect(Active() == copy && pages[0] == a && pages[1] == copy, "duplicate: the copy right of the original, active");
+        Expect(!AnnotationModeActive() && !Ann::ModeTab() && !BannerShownT() && chrome.annotationBand == 0, "duplicate: the mode left with the original, not on the copy (no banner)");
+        const SV::Box now = ContentBox(); Expect(now.top == rest.top && now.left == rest.left && now.right == rest.right && now.bottom == rest.bottom, "duplicate: the page box as without the mode (no half state)");
+        Select(0); Relayout(); Expect(!AnnotationModeActive() && !BannerShownT(), "duplicate: back on the original, the mode stays off");
+        pages.erase(pages.begin() + 1); current = 0; Relayout();
+    }
     std::printf("%s: %d checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);
     std::fflush(stdout); TerminateProcess(GetCurrentProcess(), failures ? 1 : 0); return failures ? 1 : 0;
 }

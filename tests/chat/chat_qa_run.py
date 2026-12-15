@@ -83,10 +83,17 @@ def perm_title():
     return C.panel("(function(){var t=document.querySelector('.perm .perm-t');return t?t.innerText:''})()") or ''
 
 
-def unfold_steps():
-    """Opens every folded group of steps of the thread (the panel folds finished steps into one counted line)."""
-    C.panel("(function(){var n=0;document.querySelectorAll('.steps > button.fold[aria-expanded=false]').forEach(function(b){b.click();n++});return n})()")
-    time.sleep(0.4)
+def record_steps():
+    """Chat compact B: a finished turn keeps no step lines (its live thread goes). Records every row the live thread shows
+    (the words the page writes) from now on; steps_text() gives them with the panel's text."""
+    C.panel("(function(){if(window.__cbRec)return 1;window.__cbSeen=[];var add=function(n){var t=n.textContent;if(t&&window.__cbSeen.indexOf(t)<0)window.__cbSeen.push(t)};"
+            "var scan=function(){document.querySelectorAll('.cb-row .cb-tx').forEach(add)};window.__cbRec=new MutationObserver(scan);"
+            "window.__cbRec.observe(document.body,{subtree:true,childList:true,characterData:true});scan();return 1})()")
+
+
+def steps_text():
+    """The panel's text and every row its live threads showed since record_steps()."""
+    return C.panel_text() + '\n' + '\n'.join(C.panel('window.__cbSeen||[]') or [])
 
 
 def gauge_label():
@@ -250,7 +257,7 @@ def run_main():
             first = logged(r'CHAT first agent text (\d+) ms after the send', m3, 2)
         time.sleep(0.7)
         txt = C.panel_text()
-        step('change bar « 1 fichier modifié » with Tout annuler', '1 fichier modifié' in txt and 'Tout annuler' in txt)
+        step('chip « 1 fichier modifié » (chat compact B; « Tout annuler » is in the « Changements » view)', '1 fichier modifié' in txt and C.panel("!!document.querySelector('.cb-chip.cb-mod')"))
         park_mouse(); time.sleep(0.4)
         capture('6.11-fait')
 
@@ -266,10 +273,10 @@ def run_main():
         # ---- voir les changements (contract B 1.1): the bar unfolds, « Voir les changements » opens the view
         try:
             m4b = mark()
-            C.click_panel(text='Voir les fichiers'); time.sleep(0.5)          # the bar's chevron: the file and its diff unfold under it
+            C.click_panel(selector='.cb-chip.cb-mod'); time.sleep(0.5)        # chat compact B: the « modifiés » chip opens its list (one file: its diff under it)
             inline = 'margin-left: auto' in C.panel_text()
             capture('6.11-fichiers-deplies')
-            C.click_panel(selector='button.more'); time.sleep(0.9)            # « Voir les changements »: the full view
+            C.click_panel(selector='.cb-view'); time.sleep(0.9)               # « Voir les changements »: the full view
             opened = C.panel("(function(){var b=document.getElementById('chg-back');return !!b&&b.getBoundingClientRect().width>0})()")
             view = C.panel("(function(){var b=document.getElementById('chg-back');var v=b&&b.closest('[role=dialog],section,div.changes,#changes');return (v||document.body).innerText})()") or ''
             step('the unfolded bar shows the diff of the single file (FileChange.diff)', inline)
@@ -282,6 +289,9 @@ def run_main():
 
         # ---- tout annuler
         m5 = mark()
+        if not C.panel("!!document.querySelector('.cb-view')"):
+            C.click_panel(selector='.cb-chip.cb-mod'); time.sleep(0.4)
+        C.click_panel(selector='.cb-view'); time.sleep(0.9)                    # chat compact B: « Tout annuler » lives in the « Changements » view
         C.wait_for(lambda: 'Tout annuler' in C.panel_text(), 5)
         C.click_panel(text='Tout annuler')
         undone = logged(r'CHAT undo turn: (\w+), (\d+) file\(s\) put back', m5, 15)
@@ -350,13 +360,13 @@ def run_main():
         notes = '{"annotations":[{"id":"ann_qa1","note":"Aligne le bouton à droite"},{"id":"ann_qa2","note":"Titre trop pâle"}],"nextCursor":null}'
         raw_list = f'mcp__{server}__browser_annotations_list'
         mA = mark()
+        record_steps()
         send(f'mcptool {raw_list}|{{}}|{notes}')
         allowedA = logged(r'CHAT annotation tool allowed without a card: browser_annotations_list', mA, 15)
         endedA = logged(r'CHAT turn t\d+ ended: end_turn', mA, 15)
         step('our annotation tool (Claude Code\'s name) is allowed without a card, in « Demander »', allowedA is not None and endedA is not None and 'permission asked' not in C.log_text()[mA:])
         time.sleep(0.6)
-        unfold_steps()
-        txt = C.panel_text()
+        txt = steps_text()
         step('…and leaves a step line « A lu 2 annotations » (never counted as a file)', 'A lu 2 annotations' in txt and 'A lu 1 fichier' not in txt)
         step('…the raw tool name appears nowhere but in the message typed for the fake agent', txt.count(raw_list) == 1, txt.count(raw_list))
         mB = mark()
@@ -365,8 +375,7 @@ def run_main():
         endedB = logged(r'CHAT turn t\d+ ended: end_turn', mB, 15)
         step('our annotation tool (Codex\'s name) too', allowedB is not None and endedB is not None and 'permission asked' not in C.log_text()[mB:])
         time.sleep(0.6)
-        unfold_steps()
-        step('…its step line names the annotation by its note', 'A marqué l\'annotation « Aligne le bouton à droite » comme terminée' in C.panel_text())
+        step('…its step line names the annotation by its note', 'A marqué l\'annotation « Aligne le bouton à droite » comme terminée' in steps_text())
         C.panel("(function(){var l=document.querySelector('[role=log]');if(l)l.scrollTop=l.scrollHeight;return 1})()"); time.sleep(0.3)
         capture('6.14-outils-annotations-sans-carte')
 

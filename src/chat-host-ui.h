@@ -687,7 +687,7 @@ void OnPanelMessage(const std::string& json);
 // the browser runs: the page's hello handler toggles its reduce-motion class both ways). One place for both.
 int helloReduced = -1;       // the value the page last heard (HelloMessage)
 SJ::Value HelloMessage() {
-    SJ::Value hello = SJ::Value::Obj(); hello.Set("locale", Str(std::string(I18n::Current() == I18n::Locale::En ? "en" : "fr"))); hello.Set("platform", Str(std::string("windows"))); hello.Set("reducedMotion", SJ::Value::Bool(Ann::Reduced())); helloReduced = int(Ann::Reduced());
+    SJ::Value hello = SJ::Value::Obj(); hello.Set("locale", Str(std::string(I18n::Current() == I18n::Locale::En ? "en" : "fr"))); hello.Set("platform", Str(std::string("windows"))); hello.Set("reducedMotion", SJ::Value::Bool(Ann::Reduced())); hello.Set("strings", PanelStrings()); helloReduced = int(Ann::Reduced());
     return hello;
 }
 unsigned helloResends = 0;   // tests: the hellos sent again for a motion change
@@ -783,7 +783,9 @@ void EnsureInit() {
     // a page made in advance has no opening to time: its « created in N ms » counted from the browser's start (~68 h, general test of 24 Nov 2026)
     h.created = [](bool ok) { stats.createdAt = Ann::NowMs(); Diag(!ok ? std::wstring(L"panel WebView could not be created") : stats.requestedAt > 0 ? L"panel WebView created in " + Ann::Ms(stats.createdAt - stats.requestedAt) + L" ms" : std::wstring(L"panel WebView created in advance")); if (!ok) { if (BubbleOpen()) CloseBubble(true); ClosePanel(); } else Layout(); };   // F7: a bubble without its WebView closes
     h.accelerator = [](int vk) { const int cmd = Key(UINT(vk)); if (cmd) { view.AcceleratorHandled(); PostMessageW(window, Shortcut, WPARAM(cmd), 0); } };
-    h.crashed = [] { Diag(L"panel renderer failed: the panel is rebuilt at the next opening"); panelReady = false; if (Open()) ClosePanel(); view.Destroy(); };
+    // its page was lost (src/chat-panel-view.h PageLost; never called from inside the view's own event): the chat's closed
+    // state, as when its WebView could not be made (F7: an open bubble without its page closes too)
+    h.crashed = [] { Diag(L"panel renderer failed: the panel is rebuilt at the next opening"); panelReady = false; if (BubbleOpen()) CloseBubble(true); if (Open()) ClosePanel(); view.Destroy(); };
     std::wstring exe = Ann::BrowserExe(); const auto slash = exe.find_last_of(L'\\');
     view.Init(std::move(h), (slash == std::wstring::npos ? std::wstring(L".") : exe.substr(0, slash)) + L"\\assets", !Ann::EnvVar(L"BROWSER_CHAT_DEVTOOLS").empty() && TestMode());
 }

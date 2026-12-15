@@ -91,7 +91,8 @@ constexpr UINT_PTR XoShowTimer = 8, XoHideTimer = 16;   // the card's 120 ms bef
 bool buttonOff = false;                              // #125 v2 E1a: the toolbar button greyed on a live site (still clickable)
 // V3 capture pipeline (src/annotation-frame.h): one shot at a time; the page is only told to resume once the engine
 // has its frame.
-struct ShotJob { std::uint64_t serial = 0; std::int64_t pageSeq = -1; bool waiting = false, inFlight = false, deferred = false; AH::Selection sel; double selectedAt = 0, lag = -1, handoffAt = 0, frameMs = 0, hiddenAt = 0; };
+struct ShotJob { std::uint64_t serial = 0; std::int64_t pageSeq = -1; bool waiting = false, inFlight = false, deferred = false; AH::Selection sel; double selectedAt = 0, lag = -1, handoffAt = 0, frameMs = 0, hiddenAt = 0;
+                 bool invalid = false, retakeWait = false, retakeReady = false; int retakes = 0; AH::Selection retakeSel; };   // anim J3b: a shot spoilt by a scroll, retaken once
 ShotJob shot; bool resumeOwed = false; std::uint64_t frameSerial = 0;
 bool uiReady = false, purged = false, laterThisSession = false, connectLaunch = false;
 std::unique_ptr<BA::Store> store; std::mutex writeLock;
@@ -623,7 +624,7 @@ void Resume(bool focusPage = true) {   // focusPage false: Mode Commentaire, the
     s.frozen = false; s.captureWanted = false; s.pageSeq = -1; ++serials; s.serial = serials;
     // A shot still owed to the page's frame (the chat took the element within ~60 ms of the click): the page resumes
     // once the engine has rendered it, never before (resuming would show the page's own edges in the shot).
-    if (shot.waiting || shot.inFlight) resumeOwed = true; else Cmd(t, L"resume");
+    if (shot.waiting || shot.inFlight || shot.retakeWait) resumeOwed = true; else Cmd(t, L"resume");
     if (focusPage && t->controller.p) t->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
 }
 void OnCaptured(std::uint64_t serial, const AnnotationCapture::Result& r, double selectedAt, double lag, const std::wstring& timing = L"") {
@@ -649,6 +650,47 @@ void ShotDone(const std::shared_ptr<Tab>& t, std::uint64_t serial) {
     if (resumeOwed && !shot.waiting && !shot.inFlight) { resumeOwed = false; if (s.active && !s.frozen) Cmd(t, L"resume"); }
     if (s.accentOwed && !shot.waiting && !shot.inFlight) SendAccent();   // a colour change during the capture
 }
+// Anim J3b (the lead's decisions: end the copy at the first scroll; retake a spoilt shot once): the page scrolled or reflowed
+// while the native copy stood in for its frame; its live frame is painted again (two page frames ago): the copy goes now. A
+// shot not taken yet could contain that live frame: it is spoilt — its result is dropped and it is taken again once the
+// page has settled (the page's « select » flagged « retake »: fresh geometry, the same seq), the usual way (native copy,
+// « handoff »: no blink). A second spoilt shot, or an element out of the viewport by then: the existing failure path
+// (CaptureFailed, « capture unavailable »). A shot already taken stays valid.
+void StartShot(const std::shared_ptr<Tab>& t);
+void OnMoved(std::int64_t serial) {
+    if (serial != shot.pageSeq) return;
+    const bool spoilt = shot.waiting || shot.inFlight;
+    if (spoilt) shot.invalid = true;
+    if (frame.Visible()) { if (post) KillTimer(post, FrameTimer); frame.Hide(); }
+    Log(std::wstring(L"ANNOTATE the page moved during the shot: native frame dropped") + (spoilt ? L", the shot will be taken again once the page settles" : L", the shot was already taken"));
+}
+void StartRetake(const std::shared_ptr<Tab>& t) {
+    shot.retakeReady = false; shot.retakeWait = false;
+    const AH::Selection& r = shot.retakeSel;
+    if (shot.retakes >= 1 || !AH::PlanClip(r.target.rect, r.target.viewport).ok || !r.mark.present) {
+        const char* why = shot.retakes >= 1 ? "the page moved during the shot, twice" : "the element left the viewport during the shot";
+        Log(std::wstring(L"ANNOTATE shot not retaken: ") + AH::Wide(why));
+        ShotDone(t, shot.serial); CaptureFailed(shot.serial, why); return;
+    }
+    ++shot.retakes; shot.invalid = false;
+    shot.sel.mark = r.mark; shot.sel.target.rect = r.target.rect; shot.sel.target.viewport = r.target.viewport;
+    shot.waiting = true; shot.deferred = false;
+    Log(L"ANNOTATE shot retaken after the page settled");
+    StartShot(t);
+    if (EnsurePost()) SetTimer(post, HideTimer, 800, nullptr);
+}
+// The result of a spoilt shot: dropped; the shot waits for the page's retake (started now if it already came).
+bool SpoiltShot(const std::shared_ptr<Tab>& tab, std::uint64_t serial) {
+    if (shot.serial != serial || !shot.invalid) return false;
+    shot.inFlight = false; shot.waiting = false; shot.retakeWait = true;
+    if (shot.retakeReady && tab) StartRetake(tab);
+    return true;
+}
+void OnRetake(const std::shared_ptr<Tab>& t, const AH::Selection& sel) {
+    if (sel.seq != shot.pageSeq || !shot.invalid) return;   // nothing spoilt (a shot already taken stays valid), or stale
+    shot.retakeSel = sel; shot.retakeReady = true;
+    if (shot.retakeWait) StartRetake(t);   // else: when the spoilt shot's result comes back
+}
 void OnShown(std::int64_t serial) {
     if (!frame.Visible() || std::uint64_t(serial) != frameSerial) return;
     if (EnsurePost()) SetTimer(post, FrameTimer, 34, nullptr);   // two page frames + one compositor frame of margin
@@ -663,6 +705,7 @@ void Preview(const std::shared_ptr<Tab>& t, std::uint64_t serial, AH::Selection 
         std::string bytes;
         if (SUCCEEDED(hr)) { HGLOBAL mem = nullptr; STATSTG st{}; if (SUCCEEDED(GetHGlobalFromStream(stream, &mem)) && SUCCEEDED(stream->Stat(&st, STATFLAG_NONAME))) { if (const void* d = GlobalLock(mem)) { bytes.assign(static_cast<const char*>(d), size_t(st.cbSize.QuadPart)); GlobalUnlock(mem); } } }
         stream->Release();
+        if (SpoiltShot(weak.lock(), serial)) return S_OK;   // anim J3b (the stream is released above)
         ShotDone(weak.lock(), serial);   // the frame comes back right after the shot
         if (bytes.empty()) { AnnotationCapture::Result r; r.path = "preview"; r.why = "CapturePreview"; OnCaptured(serial, r, selectedAt, lag); return S_OK; }
         auto result = std::make_shared<AnnotationCapture::Result>(); auto input = std::make_shared<std::string>(std::move(bytes));
@@ -686,6 +729,7 @@ void Capture(const std::shared_ptr<Tab>& t, std::uint64_t serial) {
     auto cb = Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler, HRESULT, LPCWSTR>([weak, serial, sel, plan, viewW, selectedAt, lag, engineAt, accent, handoff, frameMs](HRESULT hr, LPCWSTR json) -> HRESULT {
         auto tab = weak.lock(); const double engineDone = NowMs();
         if (FAILED(hr) || !json || !*json) { Log(L"ANNOTATE Page.captureScreenshot failed: falling back to CapturePreview"); if (tab) Preview(tab, serial, sel, selectedAt, lag); else { ShotDone(tab, serial); CaptureFailed(serial, "tab closed"); } return S_OK; }
+        if (SpoiltShot(tab, serial)) return S_OK;   // anim J3b: the live frame may be in it: taken again
         ShotDone(tab, serial);
         auto wide = std::make_shared<std::wstring>(json); auto result = std::make_shared<AnnotationCapture::Result>(); auto work = std::make_shared<double>(0);
         auto mark = std::make_shared<AH::Mark>(sel.mark);
@@ -730,6 +774,7 @@ bool ShowFrame(const std::shared_ptr<Tab>& t, const AH::Selection& sel) {
     // V3-B: the spacing inspector (padding ring, gaps, value labels, the viewport of the hatches' phase)
     m.hasPad = sel.mark.hasPad; std::copy(sel.mark.pad, sel.mark.pad + 8, m.pad); m.radius = sel.mark.radius; m.innerRadius = sel.mark.innerRadius; m.vw = sel.mark.vw; m.vh = sel.mark.vh;
     for (const auto& b : sel.mark.bands) m.gaps.push_back({b.x, b.y, b.w, b.h});
+    for (const auto& b : sel.mark.keep) m.keep.push_back({b.x, b.y, b.w, b.h});   // anim J3: margin bands and their labels
     for (const auto& l : sel.mark.labels) m.labels.push_back({l.kind, l.x, l.y, l.w, l.h, AH::Wide(l.text)});
     if (sel.mark.HasSpace()) {   // QA evidence: what the native copy draws for the inspector
         std::wstring labels; for (const auto& l : m.labels) labels += (labels.empty() ? L"" : L",") + std::wstring(l.kind ? L"g" : L"p") + l.text;
@@ -881,6 +926,7 @@ void ShowLocalCard(const std::shared_ptr<Tab>& t) {
     EnsureUi();
     if (OnboardingOpen()) return;
     if (localCard.Visible()) { localCard.Close(); return; }   // a second click puts it away
+    if (localCard.PutAwayWithin(500)) { Log(L"ANNOTATE live-site card put away by the click on « Annoter » (not opened again)"); return; }   // #16: that click took its activation first
     RECT button = RegionScreen('N');
     if (IsRectEmpty(&button)) { RECT c = ClientScreen(); button = {c.right - 120, c.top + 48, c.right - 96, c.top + 72}; }
     std::wstring host = t ? AH::Wide(ChatLocal::Classify(AH::Utf8(t->uri)).label) : std::wstring();
@@ -928,7 +974,8 @@ void XoHelpOpen() {
     xoHelp.Show(Reduced(), std::move(h));
     Log(L"ANNOTATE frame help panel opened (« En savoir plus »)");
 }
-bool XoCardPlace() {
+// `glide`: another iframe while the card is up — it glides there (#14); otherwise placed at once (the window moved).
+bool XoCardPlace(bool glide = false) {
     auto t = ModeTab(); if (!s.active || s.paused || !t || t != Active()) return false;
     if (!xoCard.Ensure(instance, window, base)) { Log(L"ANNOTATE frame card unavailable"); return false; }
     const RECT f = XoScreen(t), pa = PageScreen(t); const SIZE sz = xoCard.SizePx(); const double k = GetDpiForWindow(window) / 96.0;
@@ -941,7 +988,7 @@ bool XoCardPlace() {
     h.entered = [] { if (post) KillTimer(post, XoHideTimer); };   // the pointer reached the card: it stays
     h.left = [] { if (!xo.on && post && xoCard.Visible()) SetTimer(post, XoHideTimer, FC::CardSpec::leaveGraceMs, nullptr); };
     const bool was = xoCard.Visible();
-    if (!xoCard.Show({p.x, p.y}, AccentRgb(), std::move(h))) return false;
+    if (!xoCard.Show({p.x, p.y}, AccentRgb(), std::move(h), glide && !Reduced())) return false;
     if (!was) {
         Log(std::wstring(L"ANNOTATE frame card shown ") + (p.side == AH::CardSide::Below ? L"under" : p.side == AH::CardSide::Above ? L"above" : L"inside") + L" the iframe of another site (" +
             std::to_wstring(f.right - f.left) + L"x" + std::to_wstring(f.bottom - f.top) + L" px)");
@@ -956,14 +1003,14 @@ void OnFrameHover(const std::shared_ptr<Tab>& t, const AH::Envelope& e) {
         RefreshZoom(t);
         xo.on = true; xo.n = e.serial; xo.x = e.x; xo.y = e.y; xo.w = e.w; xo.h = e.h;
         KillTimer(post, XoHideTimer);
-        if (xoCard.Visible()) XoCardPlace();   // another frame while the card is up: it goes there at once
+        if (xoCard.Visible()) XoCardPlace(true);   // another frame while the card is up: it glides there (#14)
         else SetTimer(post, XoShowTimer, FC::CardSpec::showDelayMs, nullptr);
         return;
     }
     if (e.serial != xo.n) return;   // the leave of an older entry
     xo.on = false; KillTimer(post, XoShowTimer);
     if (!xoCard.Visible()) return;
-    if (e.gone) { XoCardGone(true); Log(L"ANNOTATE frame card hidden (the page scrolled under the pointer)"); return; }   // the card would stay behind
+    if (e.gone) { XoCardGone(false); Log(L"ANNOTATE frame card hidden (the page scrolled under the pointer)"); return; }   // at once (#13): fading where the iframe was, it stayed behind the scrolled page
     if (!xoCard.PointerInside()) { SetTimer(post, XoHideTimer, FC::CardSpec::leaveGraceMs, nullptr); Log(L"ANNOTATE frame hover left: the card goes in 300 ms unless the pointer reaches it"); }
 }
 // The window moved or its layout changed: the card follows its frame, the panel its column.
@@ -1122,7 +1169,7 @@ void SetSelecting(bool on) {
 void Exit(const wchar_t* why) {
     if (!s.active) return;
     auto t = ModeTab();
-    Cmd(t, L"exit");
+    Cmd(t, L"exit", std::to_wstring(Reduced() ? 150 : BandSlideOutMs));   // anim J16: the page's frames fade out with the band (its slide; reduced: its 150 ms fade, #190)
     if (post) { KillTimer(post, HideTimer); KillTimer(post, FrameTimer); }
     frame.Destroy(); shot = ShotJob{}; resumeOwed = false; frameSerial = 0;   // the page's frame is gone with its script
     XoReset(); xoCard.Destroy(); xoHelp.Hide(false, true);   // iframes case 2: the frame card and its panel go with the mode
@@ -1290,6 +1337,7 @@ bool AnnotationPageMessage(const std::shared_ptr<Tab>& t, ICoreWebView2WebMessag
     if (c.env.op == AH::Op::Selecting || c.env.op == AH::Op::Select || c.env.op == AH::Op::Anchor) RefreshZoom(t);
     switch (c.env.op) {
     case AH::Op::Select: {
+        if (c.selection.retake) { OnRetake(t, c.selection); break; }   // anim J3b: the same selection, its shot taken again
         double lag = -1;   // click -> host, from the page's Date.now() (same system clock)
         if (c.selection.at > 0) { FILETIME ft; GetSystemTimeAsFileTime(&ft); ULARGE_INTEGER u{}; u.LowPart = ft.dwLowDateTime; u.HighPart = ft.dwHighDateTime;
             const double now = double(u.QuadPart / 10000ULL) - 11644473600000.0; if (now - c.selection.at > -50 && now - c.selection.at < 10000) lag = std::max(0.0, now - c.selection.at); }
@@ -1298,6 +1346,7 @@ bool AnnotationPageMessage(const std::shared_ptr<Tab>& t, ICoreWebView2WebMessag
         Log(L"ANNOTATE « select » handled in " + Ms(NowMs() - h0) + L" ms on the UI thread"); break; }
     case AH::Op::Hidden: OnHidden(t, c.env.serial); break;
     case AH::Op::Shown: OnShown(c.env.serial); break;
+    case AH::Op::Moved: OnMoved(c.env.serial); break;   // anim J3b
     case AH::Op::Escape:   // review M4 (b): an open bubble closes first, the mode stays
         switch (AH::OnEscape(s.paused, Chat::BubbleOpen())) { case AH::EscapeAction::CloseBubble: Chat::CloseBubble(true); break; case AH::EscapeAction::Leave: Exit(L"escape"); break; default: break; }
         break;

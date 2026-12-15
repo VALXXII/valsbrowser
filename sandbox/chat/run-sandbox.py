@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Lance le bac à sable du chat intégré en une commande.
 
-    python sandbox/chat/run-sandbox.py [--fake-agent] [--build] [--reset] [--no-browser]
+    python sandbox/chat/run-sandbox.py [--fake-agent] [--build] [--reset] [--no-browser] [--app <dossier d'un build>]
 
 1. construit le navigateur d'essai s'il manque (ou --build) :
        tools/release/build.py --out build/chat-preview --channel dev --preview
@@ -100,14 +100,21 @@ def main() -> int:
     ap.add_argument('--build', action='store_true', help='reconstruire build/chat-preview avant de lancer')
     ap.add_argument('--reset', action='store_true', help='remettre à neuf la copie du site (build/chat-sandbox/site)')
     ap.add_argument('--no-browser', action='store_true', help='serveur seulement (Ctrl+C pour arrêter)')
+    ap.add_argument('--app', help="un autre build d'essai (ex. build/essai-chat-compact) : son navigateur et son faux agent (<dossier>-test)")
     a = ap.parse_args()
+    global PREVIEW, TOOLS
+    if a.app:
+        PREVIEW = (ROOT / a.app).resolve() if not pathlib.Path(a.app).is_absolute() else pathlib.Path(a.app)
+        TOOLS = PREVIEW.parent / (PREVIEW.name + '-test')
+        if not (PREVIEW / 'browser.exe').is_file():
+            raise SystemExit(f'Pas de navigateur dans {PREVIEW}')
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding='utf-8')
         except Exception:
             pass
     browser = PREVIEW / 'browser.exe'
-    if a.build or (not a.no_browser and not browser.is_file()):
+    if not a.app and (a.build or (not a.no_browser and not browser.is_file())):
         subprocess.run([sys.executable, str(ROOT / 'tools/release/build.py'), '--out', 'build/chat-preview',
                         '--channel', 'dev', '--preview'], cwd=ROOT, check=True)
     SANDBOX.mkdir(parents=True, exist_ok=True)
@@ -132,6 +139,7 @@ def main() -> int:
             print('              Un message ordinaire : il demande votre accord puis met VRAIMENT le bouton « Payer » à droite')
             print('              (styles/checkout.css). Mots spéciaux : think (réflexion), plan, slow (pour tester Stop),')
             print('              question, crash, refusal (liste : tests/acp/fake_agent.cpp).')
+            print('              « compact » : un long tour (fichiers lus, recherches, modifications, commandes) pour le chat compact.')
         else:
             print('Agent       : VOS vrais agents (Claude Code / Codex). Chaque message est une vraie demande à votre compte.')
             print(f'              Node privé et adaptateur téléchargés une fois dans {PREVIEW / "agents"}')
