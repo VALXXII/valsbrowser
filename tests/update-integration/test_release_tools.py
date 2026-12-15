@@ -1206,7 +1206,8 @@ class Workflow(unittest.TestCase):
         self.assertIn("@('tests/update-integration/run_all.py', '--app', 'build/release/app', '--ci')", text)
         self.assertLess(text.index('setup.ps1'), text.index('version.py'))
         self.assertLess(text.index('version.py'), text.index("'tools/release/build.py'"))
-        self.assertLess(text.index("'tools/release/build.py'"), text.index("'tests/update-integration/run_all.py'"))
+        # At run time: the build is invoked before the suite (the suite's arguments are only defined earlier in the text).
+        self.assertLess(text.index("Invoke-Python 'Build browser.exe"), text.index("Invoke-Python 'Native regression"))
         # The server's build lock around the build and the suite, released in a finally; without the script, no lock.
         self.assertIn("$lockScript = 'C:\\work\\locks\\Lock.ps1'", text)
         self.assertIn('Enter-WorkLock -Name build -Owner "github branch-check $env:REF_NAME"', text)
