@@ -286,6 +286,25 @@ def growth():
     if square: save(g, frames[square[0]][2], 'growth-square-corner.png')
     save(g, frames[len(frames) // 2][2], 'growth-mid.png')
     verdict('growth', bool(square), {'grabs': len(frames), 'square_corner_grabs': len(square), 'heights_px': sorted(set(heights))[:12], 'surface': surf, 'page': page})
+    # the bubble closed (Échap in it) with the pointer resting on its element (the chat team's bubble 14, one send): the
+    # element's outline — its frame's left edge, then the conversation mark's, the same pixels — in every grab
+    time.sleep(0.6); pump_log()
+    s2, r2, k2, pa2 = el_screen('.first')
+    ex, ey = int(round(s2[0] - 4 * k2 + 1)), int(round((s2[1] + s2[3]) / 2))   # 1 px inside the frame's 2 px left border
+    g2 = Grabber((ex - 10, ey - 10, ex + 10, ey + 10)); out2 = []; stop2 = [False]
+    def loop2():
+        while not stop2[0]: out2.append((time.perf_counter(), g2.grab()))
+    th2 = threading.Thread(target=loop2); th2.start(); time.sleep(0.15)
+    for typ in ('keyDown', 'keyUp'):
+        bw.call('Input.dispatchKeyEvent', {'type': typ, 'key': 'Escape', 'code': 'Escape', 'windowsVirtualKeyCode': 27, 'nativeVirtualKeyCode': 27})
+    time.sleep(0.8); stop2[0] = True; th2.join()
+    accent = (62, 103, 255)
+    edge = [px(g2, raw, ex, ey) for t, raw in out2]
+    weak = [i for i, v in enumerate(edge) if v and not near(v, accent, 40)]
+    if weak: save(g2, out2[weak[0]][1], 'close-weak-edge.png')
+    verdict('close_dip', bool(weak) if edge and near(edge[0], accent, 40) else None,
+            {'grabs': len(out2), 'weak_edge_grabs': len(weak), 'first': edge[0] if edge else None, 'weakest': min(edge, key=lambda v: v[2] if v else 999) if edge else None,
+             'closed': bool(wait_log(r'bubble (closed|hidden)', 2))})
 
 
 try:
