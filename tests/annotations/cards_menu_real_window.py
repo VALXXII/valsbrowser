@@ -155,6 +155,9 @@ def save_bmp(path, data, w, h):
     hdr = struct.pack('<2sIHHI', b'BM', 54 + len(data), 0, 0, 54) + struct.pack('<IiiHHIIiiII', 40, w, -h, 1, 32, 0, len(data), 0, 0, 0, 0)
     path.write_bytes(hdr + data)
 
+_anim = W.BOOL(); u32.SystemParametersInfoW(0x1042, 0, ctypes.byref(_anim), 0)   # SPI_GETCLIENTAREAANIMATION
+say(f'Windows animations (SPI_GETCLIENTAREAANIMATION): {"ON" if _anim.value else "OFF"} — the browser runs in '
+    f'{"its normal motion" if _anim.value else "reduced motion"} (plus its own reduce-motion setting where this script sets it)')
 try:
     with open(APP / 'settings', 'a', encoding='utf-8', newline='\n') as f: f.write('reduce-motion=1\n')   # #30: reduced motion (the app's own switch)
     launch(); time.sleep(3.0); guard()

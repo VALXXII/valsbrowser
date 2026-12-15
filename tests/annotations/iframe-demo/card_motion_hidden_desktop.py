@@ -211,6 +211,9 @@ def sample(name, ms, stop=None):
         return out
     s = on_desk(body); samples_all[name] = s; return s
 
+_anim = W.BOOL(); u32.SystemParametersInfoW(0x1042, 0, ctypes.byref(_anim), 0)   # SPI_GETCLIENTAREAANIMATION
+say(f'Windows animations (SPI_GETCLIENTAREAANIMATION): {"ON" if _anim.value else "OFF"} — the browser runs in '
+    f'{"its normal motion" if _anim.value else "reduced motion"} (plus its own reduce-motion setting where this script sets it)')
 try:
     launch()
     assert wait_for(lambda: box('#pay'), 40), 'the demo page never loaded'
