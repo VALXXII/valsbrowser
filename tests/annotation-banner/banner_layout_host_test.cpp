@@ -422,15 +422,13 @@ int wmain(int argc, wchar_t** argv) {
         // « sélection » off then on again before the band is up: it turns round where it is (item 4)
         {   SetLayout(TP2::Top); Ann::s = Ann::Session{}; Ann::s.active = true; Ann::SyncChrome();
             std::vector<Frame> in; Ann::BandIn(false); drive(in); const RECT restOn = pages[current]->placed;
-            Ann::s.paused = true; Ann::BandOut(false);
-            std::vector<Frame> fr; fr.push_back(take()); const auto t0 = MO::Now();
+            // On the frames' own clock (BandOut / BandIn read the slide at the time they are given, as each frame does): the
+            // turn at frame 5's time must leave the page exactly where frame 5 put it.
+            const auto t0 = MO::Now(); Ann::s.paused = true; Ann::BandOut(false, t0);
+            std::vector<Frame> fr; fr.push_back(take());
             for (int f = 1; f <= 5; ++f) { Ann::bandSlideClient.Frame(t0 + std::chrono::milliseconds(16 * f)); fr.push_back(take()); }
-            while (MO::Now() < t0 + std::chrono::milliseconds(80)) Sleep(1);   // the slide's clock is the real one: BandIn reads it now
-            // the last frame going up at the real time of the turn (Sleep wakes 1-15 ms late: the page has gone on meanwhile, on its
-            // own clock), then the turn a few microseconds later: « where it is » = where that frame left it
-            Ann::bandSlideClient.Frame(MO::Now()); fr.push_back(take());
-            const int midTop = fr.back().page.top; const size_t turn = fr.size();
-            Ann::s.paused = false; Ann::BandIn(false); fr.push_back(take()); const auto t1 = MO::Now();
+            const int midTop = fr.back().page.top; const size_t turn = fr.size(); const auto t1 = t0 + std::chrono::milliseconds(80);
+            Ann::s.paused = false; Ann::BandIn(false, t1); fr.push_back(take());
             for (int f = 1; f <= 60 && Ann::bandSliding; ++f) { Ann::bandSlideClient.Frame(t1 + std::chrono::milliseconds(16 * f)); fr.push_back(take()); }
             report("turn round", fr);
             int worst = 0; for (size_t i = 1; i < fr.size(); ++i) worst = std::max(worst, int(std::abs(fr[i].page.top - fr[i - 1].page.top)));

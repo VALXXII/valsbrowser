@@ -1006,7 +1006,8 @@ struct BandSlideClient : AUI::Animator::Client {
     }
 } bandSlideClient;
 // The band comes in (the mode's entry, « sélection » on): from where it is on screen.
-void BandIn(bool reduced) {
+// `now`: the frame time the slide is read at (tests pass the frame times they drive; the browser, the clock now).
+void BandIn(bool reduced, NativeChrome::Motion::Time now = NativeChrome::Motion::Now()) {
     const float full = float(AUI::BannerSpec::height);
     bandHideAtEnd = false; bandDropOwed = false;
     if (reduced) {   // no motion: the band whole at once, presented BEFORE the page steps under it (no frame with the page down and no band)
@@ -1019,17 +1020,15 @@ void BandIn(bool reduced) {
     const bool turning = bandSliding;   // jump audit 4: it was sliding out: it turns round where it is
     if (!turning) { bandSlide.Snap(0.f); bandArmed = true; }   // jump audit 2: the ramp waits for the band's first present (next frame)
     bandSliding = true; AUI::Animator::Get().Request(&bandSlideClient);   // first in the frame: the band and the veil follow its layout
-    const auto now = NativeChrome::Motion::Now();
     chrome.annotationBand = AUI::BandSlideHeight(bandSlide.Value(now), full, false); bandVisible = chrome.annotationBand;
     banner.SetHidden(full - chrome.annotationBand);
     banner.Show(CoveredBandFor(full), false, true);   // jump audit 3: open at once, no lift of its own (the slide is the motion)
     PlaceBand();   // at its full rectangle, drawn down to the page's top (all hidden when it starts)
-    if (turning) { const auto at = NativeChrome::Motion::Now(); bandSlide.Set(1.f, at, BandSlideInMs, AUI::Curves::easeOut); BandSlideApply(at); }
+    if (turning) { bandSlide.Set(1.f, now, BandSlideInMs, AUI::Curves::easeOut); BandSlideApply(now); }   // from the value on screen at `now`
 }
 // The band goes out (the mode's exit, « sélection » off): it slides up with the page; reduced motion: it fades at its
 // place, then the page steps up (BandSlideClient).
-void BandOut(bool reduced) {
-    const auto now = NativeChrome::Motion::Now();
+void BandOut(bool reduced, NativeChrome::Motion::Time now = NativeChrome::Motion::Now()) {
     bandArmed = veilOwed = false;   // an exit before the entry's ramp started: nothing more starts
     banner.BeginClose();   // jump audit 7, 8: inert, what it shows stays until it is gone
     if (reduced || !banner.OnScreen()) {
