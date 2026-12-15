@@ -2,28 +2,16 @@
   "ajouts": [],
   "corrections": [
     {
-      "fr": "« + » et Ctrl+T ouvrent toujours un nouvel onglet, même au démarrage.",
-      "en": "“+” and Ctrl+T always open a new tab, even at startup."
+      "fr": "Mode Annotation : les animations ne sautent plus (bandeau, cadre, cartes, aide).",
+      "en": "Annotation mode: animations no longer jump (banner, frame, cards, tutorial)."
     },
     {
-      "fr": "Mode Annotation : l’agent n’annonce plus une page rechargée qu’il n’a pas vue.",
-      "en": "Annotation mode: the agent no longer claims the page reloaded without seeing it."
+      "fr": "Réglages › Agents : une simple coche à la fin d’une installation.",
+      "en": "Settings › Agents: a simple check mark at the end of an install."
     },
     {
-      "fr": "Mode Annotation : le bandeau ne recouvre plus le panneau ouvert sur la page.",
-      "en": "Annotation mode: the banner no longer covers the panel opened over the page."
-    },
-    {
-      "fr": "Réglages : les apps externes d’un site, Autorisées ou Demander à chaque fois.",
-      "en": "Settings: External apps can be set to Allowed or Ask every time."
-    },
-    {
-      "fr": "Chat : le menu des modèles ne change plus de liste pendant qu’il est ouvert.",
-      "en": "Chat: the model menu no longer swaps its list while it is open."
-    },
-    {
-      "fr": "Mode Annotation : la bulle suit la page pendant le défilement, sans être coupée.",
-      "en": "Annotation mode: the bubble follows the page as it scrolls, never cut off."
+      "fr": "Chat : il reste ouvert quand le navigateur relance un de ses processus internes.",
+      "en": "Chat: it stays open when the browser restarts one of its internal processes."
     }
   ]
 }

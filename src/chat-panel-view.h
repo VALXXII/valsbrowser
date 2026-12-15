@@ -70,6 +70,15 @@ inline const wchar_t* MimeFor(const std::wstring& file) {
     return L"";
 }
 
+// The engine's failures (ProcessFailed) that take the panel's page away: its own renderer exited or stopped answering, or the
+// whole engine is gone. A GPU, utility, sandbox-helper or plugin process, or an iframe's renderer, is restarted by the
+// engine and the page goes on: the panel stays as it is (it used to close the chat on any of them). Pure
+// (tests/process-failed/process_failed_host_test.cpp raises every kind).
+inline bool PageLost(int processFailedKind) {
+    return processFailedKind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED || processFailedKind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE
+        || processFailedKind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED;
+}
+
 // The colour behind the page: transparent when the page is a visual, or sits in the bubble's see-through window (the
 // page draws its own 16 px surface, R1); else the canvas #171717 (the panel: no white flash while it loads).
 inline COREWEBVIEW2_COLOR Background(bool visual, bool inBubble) { return ChatBubble::TransparentBackground(visual, inBubble) ? COREWEBVIEW2_COLOR{0, 0, 0, 0} : COREWEBVIEW2_COLOR{255, 0x17, 0x17, 0x17}; }
@@ -77,6 +86,7 @@ inline COREWEBVIEW2_COLOR Background(bool visual, bool inBubble) { return ChatBu
 class View {
     Com<ICoreWebView2Controller> controller_; Com<ICoreWebView2> view_; Com<ICoreWebView2Environment> env_;
     Hooks hooks_; std::wstring assets_; bool creating_ = false, visible_ = false; RECT bounds_{}; unsigned generation_ = 0;
+    bool lost_ = false;   // its page was lost (ProcessFailed): closed at the next turn of the message loop, never reused
     HWND parent_ = nullptr, created_ = nullptr;   // where it should be / where the controller is
     HWND window_ = nullptr;                       // windowed hosting: the controller's window (HostWindow)
     bool devtools_ = false;
@@ -217,8 +227,19 @@ class View {
             if (hooks_.accelerator) { const int before = handled_; hooks_.accelerator(int(vk)); if (handled_ != before) a->put_Handled(TRUE); }
             return S_OK; });
         controller_->add_AcceleratorKeyPressed(key, &token); key->Release();
-        auto failed = Callback<ICoreWebView2ProcessFailedEventHandler, ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs*>([this, gen](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs*) -> HRESULT {
-            if (gen == generation_ && hooks_.crashed) hooks_.crashed(); return S_OK; });
+        // Crash on the test server (14 Dec 2026): any failure kind destroyed the panel, and from inside this view's own
+        // event (Destroy closed and released the controller that was raising it). Now: only a lost page closes it, and
+        // the close runs at the next turn of the message loop; until then the view is no longer « usable » (an opening
+        // meanwhile makes a new one, and the late close of this generation is then dropped).
+        auto failed = Callback<ICoreWebView2ProcessFailedEventHandler, ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs*>([this, gen](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs* a) -> HRESULT {
+            if (gen != generation_) return S_OK;
+            COREWEBVIEW2_PROCESS_FAILED_KIND kind = COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED;
+            if (!a || FAILED(a->get_ProcessFailedKind(&kind))) kind = COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED;
+            if (!PageLost(kind)) { Log(L"CHAT panel: an engine process failed (kind " + std::to_wstring(int(kind)) + L"): restarted by the engine, the panel stays"); return S_OK; }
+            if (lost_) return S_OK;
+            lost_ = true; Log(L"CHAT panel page lost (kind " + std::to_wstring(int(kind)) + L"): closed at the next turn of the message loop");
+            Defer([this, gen] { if (gen == generation_ && hooks_.crashed) hooks_.crashed(); });
+            return S_OK; });
         view_->add_ProcessFailed(failed, &token); failed->Release();
     }
     int handled_ = 0;
@@ -227,7 +248,7 @@ public:
     void AcceleratorHandled() { ++handled_; }   // called by hooks.accelerator when it took the key
     bool Exists() const { return controller_.p != nullptr; }
     bool Creating() const { return creating_; }
-    bool Usable(ICoreWebView2Environment* current) const { return controller_.p && env_.p == current; }
+    bool Usable(ICoreWebView2Environment* current) const { return controller_.p && env_.p == current && !lost_; }
     // Creates the controller (asynchronous). `bounds`: where it will sit, in the browser window's client pixels.
     bool Create(ICoreWebView2Environment* environment, HWND parent, RECT bounds) {
         if (controller_.p || creating_ || !environment) return controller_.p != nullptr;
@@ -359,7 +380,7 @@ public:
     ICoreWebView2* Raw() const { return view_.p; }
     // The WebView and its renderer go away; a creation under way is abandoned.
     void Destroy() {
-        ++generation_; creating_ = false; visible_ = false;
+        ++generation_; creating_ = false; visible_ = false; lost_ = false;
         if (controller_.p) controller_->Close();
         view_.set(nullptr); controller_.set(nullptr); comp_.set(nullptr); env_.set(nullptr);
         if (attachedTo_ && webVisual_) { attachedTo_->RemoveVisual(webVisual_); attachedTo_ = nullptr; if (dc_) dc_->Commit(); }
