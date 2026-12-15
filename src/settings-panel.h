@@ -2795,7 +2795,7 @@ public:
     Design::Box AgentActionForTest(const Slot& s) const { return AgentAction(s); }
     TrailingSpan TrailingForTest(const Slot& s) const { return Trailing(s); }
     float TextWidthForTest(const std::wstring& text, float size) const { return pc_->TextWidth(text, size, false, false, size >= 16 ? -.16f : -.14f); }
-    void SettleForTest() { opens_.Snap(opens_.Target()); slide_.Snap(slide_.Target()); page_.Snap(page_.Target()); for (auto& l : scrolls_) l.Snap(l.Target()); for (int i = 0; i < SwitchCount; ++i) { switches_[i].Snap(switches_[i].Target()); knobPress_[i].Snap(0); } }
+    void SettleForTest() { for (auto& h : agentH_) h.Snap(h.Target()); installEnd_ = {}; opens_.Snap(opens_.Target()); slide_.Snap(slide_.Target()); page_.Snap(page_.Target()); for (auto& l : scrolls_) l.Snap(l.Target()); for (int i = 0; i < SwitchCount; ++i) { switches_[i].Snap(switches_[i].Target()); knobPress_[i].Snap(0); } }
     void ScrollForTest(float y) { scrolls_[depth_].Snap(std::clamp(y, 0.f, MaxScroll(Current(), Motion::Now(), true))); }
     void HoverForTest(int hit) { Interact(hit, 0); }
     // The root footer's layout switch and « BETA » chip (tests/settings_layout_switch_test.cpp).

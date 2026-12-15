@@ -58,6 +58,11 @@ int wmain(int argc, wchar_t** argv) {
         for (UINT dpi : {96u, 120u, 144u}) { const std::wstring p = out + L"\\card-fr@" + std::to_wstring(dpi) + L".png"; ok = card.RenderForTest(dpi, p.c_str(), measure) && ok; }
         Expect(ok, "render: the card at 100 / 125 / 150 % (card-fr@96/120/144.png)");
         card.HoverForTest(FC::Card::Annotate); Expect(card.RenderForTest(96, (out + L"\\card-fr-hover-annotate@96.png").c_str(), measure), "render: « Annoter le cadre » under the pointer (the accent's hover)");
+        {   // anim audit #14: another iframe while the card is up — it glides there (120 ms) from where it is, never a jump
+            const POINT from{100, 200}, to{400, 520}; POINT last = card.GlideForTest(from, to, 0); bool steady = last.x == from.x && last.y == from.y; int worst = 0;
+            for (int ms = 8; ms <= 136; ms += 8) { const POINT p = card.GlideForTest(from, to, static_cast<float>(ms)); worst = std::max(worst, static_cast<int>(std::max(std::abs(p.x - last.x), std::abs(p.y - last.y)))); steady = steady && p.x >= last.x && p.y >= last.y; last = p; }
+            Expect(steady && last.x == to.x && last.y == to.y && worst < 140, "glide (#14): from its place to the other iframe's, monotonic, ends exactly there (no frame over 140 px for 320 px)");
+        }
         card.HoverForTest(FC::Card::More); Expect(card.RenderForTest(96, (out + L"\\card-fr-hover-more@96.png").c_str(), measure), "render: « En savoir plus » under the pointer (#3E3E3E)");
         card.HoverForTest(FC::Card::None);
         card.SetupForTest(root, 0x3E67FF, h); Expect(card.RenderForTest(96, (out + L"\\card-fr-personnel@96.png").c_str(), measure), "render: the card in « Personnel »'s blue");
