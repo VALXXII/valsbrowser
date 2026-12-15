@@ -207,7 +207,7 @@ try:
     zoom = dpi
     link = (page[0] + round(120 * zoom), page[1] + round(100 * zoom)); plain = (page[0] + round(500 * zoom), page[1] + round(420 * zoom))
     away = (page[0] + 20, page[3] - 20)
-    stale, measured = 0, 0
+    stale, blank, measured = 0, 0, 0
     for i in range(args.rounds):
         for target, name in ((link, 'link'), (plain, 'page')):
             click(target[0], target[1], right=True, hold=0.03); point(*away)   # the pointer leaves: no row under it (no hover fill)
@@ -216,14 +216,19 @@ try:
             if not h: say(f'    #30 {name} round {i}: no menu'); continue
             r = rect(h); first = grab(r); t_first = (time.perf_counter() - t0) * 1000
             time.sleep(0.35); settled = grab(rect(h))
+            press(0x1B); wait_for(lambda: visible_of('LisiereContextMenu') is None, 2); time.sleep(0.15)
             if name == 'page' and settled[1:] == first[1:]:
                 measured += 1; d = differ(first[0], settled[0], first[1])
-                if d > .05:
+                page = grab(r)   # the same place once the menu is gone: the page
+                same_as_page = differ(first[0], page[0], first[1]) <= .05
+                if d > .05 and same_as_page:
+                    blank += 1   # the window not composed yet: the page behind it for a frame, then the menu (never another image)
+                elif d > .05:
                     stale += 1; save_bmp(CAPS / f'r{i}-first.bmp', *first); save_bmp(CAPS / f'r{i}-settled.bmp', *settled)
-                    say(f'    #30 round {i}: the first capture ({t_first:.1f} ms after the window showed) differs from the settled menu on {d:.0%} of its pixels')
-            press(0x1B); wait_for(lambda: visible_of('LisiereContextMenu') is None, 2); time.sleep(0.15)
+                    say(f'    #30 round {i}: the first capture ({t_first:.1f} ms after the click) is neither the menu nor the page: {d:.0%} of its pixels differ from the menu')
         guard()
-    say(f'RESULT #30: {"CONFIRMED" if stale else "NOT reproduced"} ({stale} of {measured} second openings showed something else first; captures in {CAPS})')
+    say(f'RESULT #30: {"CONFIRMED" if stale else "NOT reproduced"} ({stale} of {measured} second openings showed another image first; '
+        f'{blank} showed the page for a frame, then the menu — never another image; captures in {CAPS})')
 finally:
     try: quit_browser()
     except Exception as e: say(f'quit: {e}')
