@@ -390,6 +390,42 @@ try:
           {"at rest above": top, "clamped": low, "scrolling": s[:4]})
     cdp.js("scrollTo(0,0)")
 
+    # ---------------- J3b (the lead's decision): a scroll while the native copy stands in for the frame (« handoff ») — the
+    # live frame is back in that very frame (labels and edges shown again), and « moved » goes to the host only after it is
+    # painted (two frames later), never before; no scroll: nothing is said
+    load()
+    mouse(BX, BY); wait(350)
+    cdp.js("window.__msgs.length=0")
+    s = cdp.js(f"""__frames(7,k=>{{if(k===0){H}.cmd('handoff',7);if(k===2)scrollBy(0,30)}},k=>{{const R=__R(),l=R.querySelector('.l');
+        return [getComputedStyle(l).visibility,getComputedStyle(R.querySelector('.f')).borderTopColor!=='rgba(0, 0, 0, 0)',window.__msgs.filter(m=>m.op==='moved').map(m=>m.serial)]}})""")
+    hidden_ok = s[1][0] == 'hidden' and not s[1][1] and s[1][2] == [] and s[2][2] == []
+    back = next((i for i in range(3, len(s)) if s[i][0] == 'visible' and s[i][1]), None)
+    said = next((i for i in range(len(s)) if s[i][2]), None)
+    check(hidden_ok and back == 3 and said is not None and said >= back + 1 and s[said][2] == [7],
+          "J3b: handed off, then a scroll: the live frame back in the next frame, « moved » (its serial) only after it is painted", s)
+    # the retake (the lead's follow-up): once the page has settled — 150 ms after the LAST scroll — the same « select » again,
+    # flagged « retake », same seq, with what the screen shows then (the live frame's place)
+    load()
+    x, y = BX, BY; mouse(x, y); wait(350)
+    cdp.call("Input.dispatchMouseEvent", type="mousePressed", x=x, y=y, button="left", clickCount=1); cdp.call("Input.dispatchMouseEvent", type="mouseReleased", x=x, y=y, button="left", clickCount=1)
+    frames(2)
+    seq = cdp.js("window.__msgs.filter(m=>m.op==='select').pop().seq")
+    cdp.js("window.__msgs.length=0")
+    s = cdp.js(f"""(()=>{{const t0=performance.now();return __frames(40,k=>{{if(k===0){H}.cmd('handoff',{seq});if(k===2||k===8)scrollBy(0,30)}},
+        k=>{{const r=window.__msgs.filter(m=>m.op==='select'&&m.retake),f=__R().querySelector('.f').getBoundingClientRect();return [Math.round(performance.now()-t0),r.length,r.length?[r[0].seq,r[0].mark.y,r[0].target.rect.y]:null,Math.round(f.top*100)/100]}})}})()""")
+    last_scroll_t = s[9][0] if len(s) > 9 else 0
+    first = next((v for v in s if v[1]), None)
+    ok = first is not None and first[2][0] == seq and abs(first[2][1] - first[3]) < .6 and first[0] - last_scroll_t >= 140 and all(v[1] <= 1 for v in s)
+    check(ok, "J3b retake: 150 ms after the last scroll, the same selection again (« retake », same seq, the live frame's place), once",
+          {"seq": seq, "first retake": first, "last scroll at ms": last_scroll_t, "samples": s[::5]})
+    cdp.js(f"{H}.cmd('resume')")
+
+    load()
+    mouse(BX, BY); wait(350)
+    cdp.js("window.__msgs.length=0")
+    s = cdp.js(f"""__frames(6,k=>{{if(k===0){H}.cmd('handoff',8)}},k=>[getComputedStyle(__R().querySelector('.l')).visibility,window.__msgs.filter(m=>m.op==='moved').length])""")
+    check(all(v[0] == 'hidden' and v[1] == 0 for v in s[1:]), "J3b: handed off, no scroll: the copy keeps standing in (nothing said)", s)
+
     # ---------------- J16: the exit fades the layer on the band's clock; the page's own at once
     load()
     rest_on(".b")

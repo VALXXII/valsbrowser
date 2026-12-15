@@ -377,7 +377,11 @@ try:
         stale = [i for i in moved_while_up if hed[i] == hed[up[0]]]
         verdict('J3b', (len(frozen) > 0) if moved_while_up else None, {'copy_frames': len(up), 'copy_ms': round((fr[up[-1]][0] - fr[up[0]][0]) * 1000),
                 'page_moved_while_copy_up': len(moved_while_up), 'content_frozen_meanwhile': len(frozen), 'scrollY_end': sy})
-        verdict('J3b-marks', (len(stale) > 0) if moved_while_up else None, {'page_moved_while_copy_up': len(moved_while_up), 'frame_edge_left_at_the_old_place': len(stale)})
+        # the lead's J3b decision (end the copy at the first scroll): the copy may outlive the page's first move only by the two
+        # frames the live frame needs to be painted again (+ one message): more than 60 ms = the old behaviour (~200 ms)
+        outlived = round((fr[up[-1]][0] - fr[moved_while_up[0]][0]) * 1000) if moved_while_up else None
+        verdict('J3b-marks', (outlived > 60) if outlived is not None else None, {'page_moved_while_copy_up': len(moved_while_up), 'frame_edge_left_at_the_old_place': len(stale),
+                'copy_outlived_the_first_move_ms': outlived})
     else:
         verdict('J3b', None, {'why': 'the copy layer was never seen visible', 'grabs': len(fr)})
     for l in pump_log():

@@ -91,7 +91,8 @@ constexpr UINT_PTR XoShowTimer = 8, XoHideTimer = 16;   // the card's 120 ms bef
 bool buttonOff = false;                              // #125 v2 E1a: the toolbar button greyed on a live site (still clickable)
 // V3 capture pipeline (src/annotation-frame.h): one shot at a time; the page is only told to resume once the engine
 // has its frame.
-struct ShotJob { std::uint64_t serial = 0; std::int64_t pageSeq = -1; bool waiting = false, inFlight = false, deferred = false; AH::Selection sel; double selectedAt = 0, lag = -1, handoffAt = 0, frameMs = 0, hiddenAt = 0; };
+struct ShotJob { std::uint64_t serial = 0; std::int64_t pageSeq = -1; bool waiting = false, inFlight = false, deferred = false; AH::Selection sel; double selectedAt = 0, lag = -1, handoffAt = 0, frameMs = 0, hiddenAt = 0;
+                 bool invalid = false, retakeWait = false, retakeReady = false; int retakes = 0; AH::Selection retakeSel; };   // anim J3b: a shot spoilt by a scroll, retaken once
 ShotJob shot; bool resumeOwed = false; std::uint64_t frameSerial = 0;
 bool uiReady = false, purged = false, laterThisSession = false, connectLaunch = false;
 std::unique_ptr<BA::Store> store; std::mutex writeLock;
@@ -620,7 +621,7 @@ void Resume(bool focusPage = true) {   // focusPage false: Mode Commentaire, the
     s.frozen = false; s.captureWanted = false; s.pageSeq = -1; ++serials; s.serial = serials;
     // A shot still owed to the page's frame (the chat took the element within ~60 ms of the click): the page resumes
     // once the engine has rendered it, never before (resuming would show the page's own edges in the shot).
-    if (shot.waiting || shot.inFlight) resumeOwed = true; else Cmd(t, L"resume");
+    if (shot.waiting || shot.inFlight || shot.retakeWait) resumeOwed = true; else Cmd(t, L"resume");
     if (focusPage && t->controller.p) t->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
 }
 void OnCaptured(std::uint64_t serial, const AnnotationCapture::Result& r, double selectedAt, double lag, const std::wstring& timing = L"") {
@@ -646,6 +647,47 @@ void ShotDone(const std::shared_ptr<Tab>& t, std::uint64_t serial) {
     if (resumeOwed && !shot.waiting && !shot.inFlight) { resumeOwed = false; if (s.active && !s.frozen) Cmd(t, L"resume"); }
     if (s.accentOwed && !shot.waiting && !shot.inFlight) SendAccent();   // a colour change during the capture
 }
+// Anim J3b (the lead's decisions: end the copy at the first scroll; retake a spoilt shot once): the page scrolled or reflowed
+// while the native copy stood in for its frame; its live frame is painted again (two page frames ago): the copy goes now. A
+// shot not taken yet could contain that live frame: it is spoilt — its result is dropped and it is taken again once the
+// page has settled (the page's « select » flagged « retake »: fresh geometry, the same seq), the usual way (native copy,
+// « handoff »: no blink). A second spoilt shot, or an element out of the viewport by then: the existing failure path
+// (CaptureFailed, « capture unavailable »). A shot already taken stays valid.
+void StartShot(const std::shared_ptr<Tab>& t);
+void OnMoved(std::int64_t serial) {
+    if (serial != shot.pageSeq) return;
+    const bool spoilt = shot.waiting || shot.inFlight;
+    if (spoilt) shot.invalid = true;
+    if (frame.Visible()) { if (post) KillTimer(post, FrameTimer); frame.Hide(); }
+    Log(std::wstring(L"ANNOTATE the page moved during the shot: native frame dropped") + (spoilt ? L", the shot will be taken again once the page settles" : L", the shot was already taken"));
+}
+void StartRetake(const std::shared_ptr<Tab>& t) {
+    shot.retakeReady = false; shot.retakeWait = false;
+    const AH::Selection& r = shot.retakeSel;
+    if (shot.retakes >= 1 || !AH::PlanClip(r.target.rect, r.target.viewport).ok || !r.mark.present) {
+        const char* why = shot.retakes >= 1 ? "the page moved during the shot, twice" : "the element left the viewport during the shot";
+        Log(std::wstring(L"ANNOTATE shot not retaken: ") + AH::Wide(why));
+        ShotDone(t, shot.serial); CaptureFailed(shot.serial, why); return;
+    }
+    ++shot.retakes; shot.invalid = false;
+    shot.sel.mark = r.mark; shot.sel.target.rect = r.target.rect; shot.sel.target.viewport = r.target.viewport;
+    shot.waiting = true; shot.deferred = false;
+    Log(L"ANNOTATE shot retaken after the page settled");
+    StartShot(t);
+    if (EnsurePost()) SetTimer(post, HideTimer, 800, nullptr);
+}
+// The result of a spoilt shot: dropped; the shot waits for the page's retake (started now if it already came).
+bool SpoiltShot(const std::shared_ptr<Tab>& tab, std::uint64_t serial) {
+    if (shot.serial != serial || !shot.invalid) return false;
+    shot.inFlight = false; shot.waiting = false; shot.retakeWait = true;
+    if (shot.retakeReady && tab) StartRetake(tab);
+    return true;
+}
+void OnRetake(const std::shared_ptr<Tab>& t, const AH::Selection& sel) {
+    if (sel.seq != shot.pageSeq || !shot.invalid) return;   // nothing spoilt (a shot already taken stays valid), or stale
+    shot.retakeSel = sel; shot.retakeReady = true;
+    if (shot.retakeWait) StartRetake(t);   // else: when the spoilt shot's result comes back
+}
 void OnShown(std::int64_t serial) {
     if (!frame.Visible() || std::uint64_t(serial) != frameSerial) return;
     if (EnsurePost()) SetTimer(post, FrameTimer, 34, nullptr);   // two page frames + one compositor frame of margin
@@ -660,6 +702,7 @@ void Preview(const std::shared_ptr<Tab>& t, std::uint64_t serial, AH::Selection 
         std::string bytes;
         if (SUCCEEDED(hr)) { HGLOBAL mem = nullptr; STATSTG st{}; if (SUCCEEDED(GetHGlobalFromStream(stream, &mem)) && SUCCEEDED(stream->Stat(&st, STATFLAG_NONAME))) { if (const void* d = GlobalLock(mem)) { bytes.assign(static_cast<const char*>(d), size_t(st.cbSize.QuadPart)); GlobalUnlock(mem); } } }
         stream->Release();
+        if (SpoiltShot(weak.lock(), serial)) return S_OK;   // anim J3b (the stream is released above)
         ShotDone(weak.lock(), serial);   // the frame comes back right after the shot
         if (bytes.empty()) { AnnotationCapture::Result r; r.path = "preview"; r.why = "CapturePreview"; OnCaptured(serial, r, selectedAt, lag); return S_OK; }
         auto result = std::make_shared<AnnotationCapture::Result>(); auto input = std::make_shared<std::string>(std::move(bytes));
@@ -683,6 +726,7 @@ void Capture(const std::shared_ptr<Tab>& t, std::uint64_t serial) {
     auto cb = Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler, HRESULT, LPCWSTR>([weak, serial, sel, plan, viewW, selectedAt, lag, engineAt, accent, handoff, frameMs](HRESULT hr, LPCWSTR json) -> HRESULT {
         auto tab = weak.lock(); const double engineDone = NowMs();
         if (FAILED(hr) || !json || !*json) { Log(L"ANNOTATE Page.captureScreenshot failed: falling back to CapturePreview"); if (tab) Preview(tab, serial, sel, selectedAt, lag); else { ShotDone(tab, serial); CaptureFailed(serial, "tab closed"); } return S_OK; }
+        if (SpoiltShot(tab, serial)) return S_OK;   // anim J3b: the live frame may be in it: taken again
         ShotDone(tab, serial);
         auto wide = std::make_shared<std::wstring>(json); auto result = std::make_shared<AnnotationCapture::Result>(); auto work = std::make_shared<double>(0);
         auto mark = std::make_shared<AH::Mark>(sel.mark);
@@ -1288,6 +1332,7 @@ bool AnnotationPageMessage(const std::shared_ptr<Tab>& t, ICoreWebView2WebMessag
     if (c.env.op == AH::Op::Selecting || c.env.op == AH::Op::Select || c.env.op == AH::Op::Anchor) RefreshZoom(t);
     switch (c.env.op) {
     case AH::Op::Select: {
+        if (c.selection.retake) { OnRetake(t, c.selection); break; }   // anim J3b: the same selection, its shot taken again
         double lag = -1;   // click -> host, from the page's Date.now() (same system clock)
         if (c.selection.at > 0) { FILETIME ft; GetSystemTimeAsFileTime(&ft); ULARGE_INTEGER u{}; u.LowPart = ft.dwLowDateTime; u.HighPart = ft.dwHighDateTime;
             const double now = double(u.QuadPart / 10000ULL) - 11644473600000.0; if (now - c.selection.at > -50 && now - c.selection.at < 10000) lag = std::max(0.0, now - c.selection.at); }
@@ -1296,6 +1341,7 @@ bool AnnotationPageMessage(const std::shared_ptr<Tab>& t, ICoreWebView2WebMessag
         Log(L"ANNOTATE « select » handled in " + Ms(NowMs() - h0) + L" ms on the UI thread"); break; }
     case AH::Op::Hidden: OnHidden(t, c.env.serial); break;
     case AH::Op::Shown: OnShown(c.env.serial); break;
+    case AH::Op::Moved: OnMoved(c.env.serial); break;   // anim J3b
     case AH::Op::Escape:   // review M4 (b): an open bubble closes first, the mode stays
         switch (AH::OnEscape(s.paused, Chat::BubbleOpen())) { case AH::EscapeAction::CloseBubble: Chat::CloseBubble(true); break; case AH::EscapeAction::Leave: Exit(L"escape"); break; default: break; }
         break;

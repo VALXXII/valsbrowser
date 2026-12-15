@@ -171,6 +171,7 @@ static void V3Capture() {
     bad = mark; bad.replace(bad.find("\"w\":120"), 7, "\"w\":\"1\"");
     CHECK(AH::CheckMessage(Message(n, 7, "select", Select(GoodTarget) + bad), n, 7).env.op == AH::Op::Invalid);
     auto shown = AH::CheckMessage(Message(n, 7, "shown", ",\"serial\":42"), n, 7); CHECK(shown.env.op == AH::Op::Shown && shown.env.serial == 42);
+    auto moved = AH::CheckMessage(Message(n, 7, "moved", ",\"serial\":43"), n, 7); CHECK(moved.env.op == AH::Op::Moved && moved.env.serial == 43);   // anim J3b
     // Plan: the clip's viewport origin is kept for the fill mapping.
     BA::Rect r; r.x = 411.5; r.y = 688.25; r.width = 120; r.height = 40; BA::Viewport vp; vp.width = 1000; vp.height = 800; vp.scrollY = 420; vp.devicePixelRatio = 1.5;
     const auto plan = AH::PlanClip(r, vp); CHECK(plan.ok && plan.viewX == 387 && plan.viewY == 664 && plan.y == 664 + 420);
@@ -215,6 +216,9 @@ static void V3B() {
     std::string target = GoodTarget;
     target.replace(target.find("\"sourceAttributes\":{}"), 21, "\"sourceAttributes\":{},\"spacing\":{\"padding\":[18,20,18,20],\"gap\":{\"row\":14,\"column\":0},\"layout\":\"flex\"}");
     auto c = AH::CheckMessage(Message(n, 7, "select", Select(target) + sp), n, 7);
+    {   auto r = AH::CheckMessage(Message(n, 7, "select", Select(target) + sp + ",\"retake\":true"), n, 7);   // anim J3b: the retake of a spoilt shot
+        CHECK(r.env.op == AH::Op::Select && r.selection.retake && r.selection.seq == 4 && r.selection.mark.present);
+        CHECK(AH::CheckMessage(Message(n, 7, "select", Select(target) + sp + ",\"retake\":1"), n, 7).env.op == AH::Op::Invalid); }
     CHECK(c.env.op == AH::Op::Select && c.selection.mark.present && c.selection.mark.hasPad && c.selection.mark.bands.size() == 2 && c.selection.mark.labels.size() == 2);
     CHECK(c.selection.mark.pad[2] == 338 && c.selection.mark.pad[7] == 137 && c.selection.mark.bands[1].y == 171 && c.selection.mark.labels[1].text == "14" && c.selection.mark.radius == 9 && c.selection.mark.vw == 1180);
     const auto& g = c.selection.target.spacing;

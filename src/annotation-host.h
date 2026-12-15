@@ -71,7 +71,7 @@ inline bool Pairs(const SJ::Value* v, std::vector<BA::NamedValue>& out, std::siz
 }
 
 // ---------------------------------------------------------------- page messages
-enum class Op { Invalid, Select, Hidden, Shown, Escape, NoSelection, Anchor, Selecting, Mods, FrameHover };
+enum class Op { Invalid, Select, Hidden, Shown, Moved, Escape, NoSelection, Anchor, Selecting, Mods, FrameHover };   // Moved: anim J3b
 // FrameHover (iframes case 2, src/annotation-frame-card.h): the hover entered (on) or left (!on) an iframe of ANOTHER site —
 // one message each way, never during the moves. serial = n (the page's counter: a leave names the enter it ends; the card's
 // « Annoter le cadre » gives it back); on: x / y / w / h = the iframe's rectangle (CSS px of the top viewport), vw / vh = that
@@ -102,6 +102,7 @@ inline Envelope CheckEnvelope(const SJ::Value& v, const std::string& nonce, std:
     if (op->string == "select") e.op = Op::Select;
     else if (op->string == "hidden") { e.op = Op::Hidden; if (const auto* s = v.Get("serial"); s && s->IsNumber() && s->integral) e.serial = s->integer; }
     else if (op->string == "shown") { e.op = Op::Shown; if (const auto* s = v.Get("serial"); s && s->IsNumber() && s->integral) e.serial = s->integer; }
+    else if (op->string == "moved") { e.op = Op::Moved; if (const auto* s = v.Get("serial"); s && s->IsNumber() && s->integral) e.serial = s->integer; }   // anim J3b
     else if (op->string == "selecting") {
         const auto* q = v.Get("seq"); const auto* sel = v.Get("selector"); const auto* r = v.Get("rect");
         if (!q || !q->IsNumber() || !q->integral || q->integer < 0 || q->integer > (std::int64_t(1) << 40)) return bad("selecting seq");
@@ -174,6 +175,7 @@ struct Selection {
     bool keyboard = false;
     std::int64_t seq = -1;   // the page's selection counter: its « hidden » message carries it (frame hidden for the shot)
     double at = 0;           // the page's Date.now() at the click (ms since 1970): click -> host latency, measured only
+    bool retake = false;     // anim J3b: the same selection again, after a scroll spoilt its shot (fresh geometry, same seq)
 };
 
 
@@ -245,6 +247,7 @@ inline bool ParseSelection(const SJ::Value& v, Selection& out, std::string* why 
     if (const auto* k = v.Get("keyboard")) { if (!k->IsBool()) return bad("keyboard"); s.keyboard = k->boolean; }
     if (const auto* t0 = v.Get("at")) { if (!t0->IsNumber() || !std::isfinite(t0->number) || t0->number < 0 || t0->number > 1e14) return bad("at"); s.at = t0->number; }
     if (const auto* q = v.Get("seq")) { if (!q->IsNumber() || !q->integral || q->integer < 0 || q->integer > (std::int64_t(1) << 40)) return bad("seq"); s.seq = q->integer; }
+    if (const auto* r = v.Get("retake")) { if (!r->IsBool()) return bad("retake"); s.retake = r->boolean; }
     if (const auto* mk = v.Get("mark")) {
         constexpr double lim = 1e6; auto& m = s.mark;
         if (!mk->IsObject() || !Num(mk->Get("x"), m.x, -lim, lim) || !Num(mk->Get("y"), m.y, -lim, lim) || !Num(mk->Get("w"), m.w, 0, lim) || !Num(mk->Get("h"), m.h, 0, lim) ||
