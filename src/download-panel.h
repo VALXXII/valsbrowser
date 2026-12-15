@@ -1062,6 +1062,7 @@ class Drawer final : public Host {
     std::array<Lane, PeriodCount> fold_;
     bool closing_ = false;
     RECT morphFrom_{}; float morphRadius_ = 0; // popover rectangle in window pixels
+    Motion::Time morphStart_{};                // when the last morph's clock started (tests drive their frame clock from it)
     int appliedVisible_ = -1, appliedMorph_ = -1, lead_ = 0; RECT appliedOwner_{}, appliedWindow_{};   // lead_: slide offset (window px)
     bool warmed_ = false; std::tuple<size_t, int, LONG, LONG, UINT> warmSignature_{};
     std::array<std::vector<int>, PeriodCount> Groups() const {
@@ -1327,7 +1328,7 @@ class Drawer final : public Host {
         // The morph's clock starts now that its first frame is on screen: any time
         // spent above must never be skipped by the animation (that was a jump).
         now = Motion::Now();
-        if (morph) morph_.Set(1, now, Motion::Milliseconds(0), DrawerMotion::morph, DrawerMotion::morphSpring);
+        if (morph) { morph_.Set(1, now, Motion::Milliseconds(0), DrawerMotion::morph, DrawerMotion::morphSpring); morphStart_ = now; }
         Repoint(); RefreshTips(); Ticker();
         if (hooks_.schedule) hooks_.schedule(now);
     }
@@ -1357,9 +1358,9 @@ public:
     // under: the popover window, kept above the drawer until the hand-off.
     void Show(const RECT* from = nullptr, HWND under = nullptr) { Enter(from, under, false); }
     // Tests: the morph out of `from` (screen pixels), never activated, on a window kept off screen;
-    // MorphingForTest: true while its frames (Frame, called as the host clock does) still have work at `now`, the
-    // test's own frame clock (never the wall clock: a slow machine must not see fewer frames).
-    void MorphForTest(const RECT& from) { Enter(&from, nullptr, true); }
+    // Returns when the morph's clock started. MorphingForTest: true while its frames (Frame, called as the host clock
+    // does) still have work at `now`, the test's own frame clock (never the wall clock: a slow machine must not see fewer frames).
+    Motion::Time MorphForTest(const RECT& from) { Enter(&from, nullptr, true); return morphStart_; }
     bool MorphingForTest(Motion::Time now) const { return visible_ && (morph_.Moving(now) || appliedMorph_ < 1000); }
     // Leaves along the path it came in on; `animate` false hides at once. `now`: when it starts leaving (tests: their frame clock).
     void Dismiss(bool keyboard) override { Hide(keyboard, true); }

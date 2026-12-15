@@ -622,7 +622,7 @@ static int MorphFlashChecks(const std::wstring& root) {
         const float k = GetDpiForWindow(owner) / 96.f; auto px = [k](float dip) { return static_cast<int>(std::lround(dip * k)); };
         const RECT from{ownerClient.right - px(DrawerLayout::margin) - px(Panel::width), ownerClient.top + px(76) + px(Panel::anchorGap),
                         ownerClient.right - px(DrawerLayout::margin), ownerClient.top + px(76) + px(Panel::anchorGap) + px(Panel::Height(4, true))};
-        drawer.MorphForTest(from);
+        const Motion::Time morphStart = drawer.MorphForTest(from);
         RECT w{}; GetWindowRect(hwnd, &w); const int width = w.right - w.left, height = w.bottom - w.top, margin = px(DrawerLayout::margin), r = px(20);
         auto ownerClip = [&] { return CreateRoundRectRgn(-r * 2, -r * 2, width + 1, height + 1, r, r); };
         // Hand-off frame: exactly the popover's shape (the region the morph used to start from), nothing stale.
@@ -632,9 +632,10 @@ static int MorphFlashChecks(const std::wstring& root) {
             const int off = Mismatch(shot, expected); std::printf("     hand-off frame: %d pixel(s) off the popover's shape, %d stale\n", off, StaleShown(shot));
             expect(off == 0 && StaleShown(shot) == 0, "morph: the hand-off frame shows exactly the popover's shape, nothing left from before");
             DeleteObject(shape); DeleteObject(expected); }
-        // Every frame, driven like the host's frame clock: the test's own, one 60 Hz tick per frame from the morph's
-        // start, never the wall clock (on a slow machine, reading each frame back took ~70 ms: 7 to 9 frames, a failure).
-        const Motion::Time morphStart = Motion::Now(); Motion::Time clock = morphStart;   // the morph's clock started inside MorphForTest
+        // Every frame, driven like the host's frame clock: the test's own, one 16 ms tick per frame from the morph's
+        // start, never the wall clock (on the slow test server, the checks above and reading each frame back took long
+        // enough that only 7 to 9 frames were left: a failure that stopped the suite).
+        Motion::Time clock = morphStart;
         HRGN previous = CreateRectRgn(0, 0, 0, 0); CombineRgn(previous, shot.region, nullptr, RGN_COPY);
         int frames = 0, staleFrames = 0, stalePixels = 0, reshapes = 0;
         while (drawer.MorphingForTest(clock) && frames < 1000) {
@@ -647,7 +648,10 @@ static int MorphFlashChecks(const std::wstring& root) {
         DeleteObject(previous);
         std::printf("     morph: %d frames over %lld ms of frame clock, %d with stale pixels shown (%d pixels), %d region change(s)\n", frames,
                     static_cast<long long>(std::chrono::duration_cast<Motion::Milliseconds>(clock - morphStart).count()), staleFrames, stalePixels, reshapes);
-        expect(frames >= 10 && !drawer.MorphingForTest(clock), "morph: ran frame by frame to its end");
+        // Ticks until the clock reaches the morph's end (the one that lands it included), on any machine.
+        const int expectedFrames = static_cast<int>((DrawerMotion::morph + tick - Motion::Milliseconds(1)) / tick);
+        std::printf("     morph: %d frame(s) expected at one per %lld ms\n", expectedFrames, static_cast<long long>(tick.count()));
+        expect(frames >= 10 && frames == expectedFrames && !drawer.MorphingForTest(clock), "morph: ran frame by frame to its end");
         expect(staleFrames == 0, "morph: no frame shows what the window held before at its growing edges (the flashes)");
         expect(reshapes <= 1, "morph: the window region stays the same while it grows (one present per frame), it only drops the margin strip once landed");
         // Landed: exactly the docked column (the owner's rounded corner kept), the margin strip gone.
@@ -659,7 +663,7 @@ static int MorphFlashChecks(const std::wstring& root) {
         drawer.Hide(true, false); ShowWindow(hwnd, SW_SHOW);
         { RECT c{}; GetClientRect(hwnd, &c); SetWindowRgn(hwnd, nullptr, FALSE); HDC dc = GetDC(hwnd); HBRUSH b = CreateSolidBrush(RGB(0x01, 0xFE, 0x03)); FillRect(dc, &c, b); DeleteObject(b); ReleaseDC(hwnd, dc); }
         DwmFlush(); ShowWindow(hwnd, SW_HIDE);
-        drawer.MorphForTest(from); clock = Motion::Now();
+        clock = drawer.MorphForTest(from);
         int closing = 0, closingStale = 0;
         for (int i = 0; i < 1000 && drawer.Visible(); ++i) {
             if (i == 5) drawer.Hide(true, true, clock);
