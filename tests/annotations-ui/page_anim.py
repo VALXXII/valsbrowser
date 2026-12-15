@@ -323,6 +323,12 @@ try:
     both = [i for i, v in enumerate(s) if v[0] > .02 and v[1]]
     check(not both, "bubble 15: peek then the bubble on the same element: never two frames on it", f"frames with both: {both}; {[[round(v[0], 2), v[1]] for v in s]}")
     cdp.js(f"{H}.cmd('follow',null)")
+    load()   # the other order: the peek ends, the bubble's follow comes one frame later (the frame is still fading out)
+    s = cdp.js(f"""__frames(16,k=>{{if(k===0){H}.cmd('peek',{{active:true,selector:'.big'}});if(k===8){H}.cmd('peek',{{active:false}});if(k===9){H}.cmd('follow',{{selector:'.big',draw:{{label:'div.big'}}}})}},
+        k=>{{const R=__R(),f=+getComputedStyle(R.querySelector('.f')).opacity,b=R.querySelector('.bf');return [f,!!b&&getComputedStyle(b.parentNode.parentNode).display!=='none']}})""")
+    both = [i for i, v in enumerate(s) if v[0] > .02 and v[1]]
+    check(not both, "bubble 15: the peek ends, the bubble opens a frame later on the same element: never two frames on it", f"frames with both: {both}; {[[round(v[0], 2), v[1]] for v in s]}")
+    cdp.js(f"{H}.cmd('follow',null)")
 
     # ---------------- J15: « reduced » while the mode is on
     load()
