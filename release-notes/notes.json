@@ -3,6 +3,10 @@
     {
       "fr": "Onglets : « Dupliquer l’onglet » au clic droit ou Ctrl+Maj+K, la copie à droite.",
       "en": "Tabs: “Duplicate tab” on right-click or Ctrl+Shift+K, the copy on its right."
+    },
+    {
+      "fr": "Chat : les étapes de l’agent s’affichent en direct, puis se rangent par type.",
+      "en": "Chat: the agent’s steps show live, then fold into one row of chips by type."
     }
   ],
   "corrections": [

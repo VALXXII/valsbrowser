@@ -76,6 +76,62 @@ std::wstring W(const std::string& s) { return AH::Wide(s); }
 std::string T8(I18n::Id id) { return I18n::U8(id); }
 SJ::Value Str(const std::string& s) { return SJ::Value::Str(s); }
 SJ::Value Str(const std::wstring& s) { return SJ::Value::Str(U8(s)); }
+// Compact chat B (contract B 1.10): the panel's own words for the compact turn, in the browser's language (`hello.strings`).
+// The keys are the catalog ids; plural pairs go as id_one / id_other and the panel applies the language's rule.
+SJ::Value PanelStrings() {
+    using I = I18n::Id;
+    static const std::pair<const char*, I> ids[] = {
+        {"chat_cb_earlier_one", I::chat_cb_earlier_one}, {"chat_cb_earlier_other", I::chat_cb_earlier_other},
+        {"chat_cb_modified_one", I::chat_cb_modified_one}, {"chat_cb_modified_other", I::chat_cb_modified_other},
+        {"chat_cb_read_one", I::chat_cb_read_one}, {"chat_cb_read_other", I::chat_cb_read_other},
+        {"chat_cb_commands_one", I::chat_cb_commands_one}, {"chat_cb_commands_other", I::chat_cb_commands_other},
+        {"chat_cb_searches_one", I::chat_cb_searches_one}, {"chat_cb_searches_other", I::chat_cb_searches_other},
+        {"chat_cb_added_one", I::chat_cb_added_one}, {"chat_cb_added_other", I::chat_cb_added_other},
+        {"chat_cb_removed_one", I::chat_cb_removed_one}, {"chat_cb_removed_other", I::chat_cb_removed_other},
+        {"chat_cb_view_changes", I::chat_cb_view_changes}, {"chat_cb_undone", I::chat_cb_undone},
+        {"chat_cb_steps", I::chat_cb_steps}, {"chat_cb_pages_one", I::chat_cb_pages_one},
+        {"chat_cb_pages_other", I::chat_cb_pages_other}, {"chat_cb_tools_one", I::chat_cb_tools_one},
+        {"chat_cb_tools_other", I::chat_cb_tools_other}, {"chat_cb_failures_one", I::chat_cb_failures_one},
+        {"chat_cb_failures_other", I::chat_cb_failures_other}, {"chat_cb_annotations_one", I::chat_cb_annotations_one},
+        {"chat_cb_annotations_other", I::chat_cb_annotations_other}, {"chat_cb_annotations_read_one", I::chat_cb_annotations_read_one},
+        {"chat_cb_annotations_read_other", I::chat_cb_annotations_read_other}, {"chat_cb_kept_one", I::chat_cb_kept_one},
+        {"chat_cb_kept_other", I::chat_cb_kept_other}, {"chat_cb_failed", I::chat_cb_failed},
+        {"chat_cb_moved", I::chat_cb_moved}, {"chat_cb_on_page", I::chat_cb_on_page},
+        {"chat_cb_in_folder", I::chat_cb_in_folder}, {"chat_cb_waiting", I::chat_cb_waiting},
+        {"chat_cb_stopped_file", I::chat_cb_stopped_file}, {"chat_cb_refused_edit", I::chat_cb_refused_edit},
+        {"chat_cb_refused_command", I::chat_cb_refused_command}, {"chat_cb_refused_step", I::chat_cb_refused_step},
+        {"chat_cb_refused_read", I::chat_cb_refused_read}, {"chat_cb_refused_page", I::chat_cb_refused_page},
+        {"chat_cb_refused_tool", I::chat_cb_refused_tool}, {"chat_cb_refused_move", I::chat_cb_refused_move},
+        {"chat_cb_refused_delete", I::chat_cb_refused_delete}, {"chat_cb_failed_edit", I::chat_cb_failed_edit},
+        {"chat_cb_failed_read", I::chat_cb_failed_read}, {"chat_cb_failed_search", I::chat_cb_failed_search},
+        {"chat_cb_failed_page", I::chat_cb_failed_page}, {"chat_cb_failed_tool", I::chat_cb_failed_tool},
+        {"chat_cb_failed_command", I::chat_cb_failed_command}, {"chat_cb_failed_edit_tip", I::chat_cb_failed_edit_tip},
+        {"chat_cb_stopped_one", I::chat_cb_stopped_one}, {"chat_cb_stopped_other", I::chat_cb_stopped_other}, {"chat_cb_stopped_word", I::chat_cb_stopped_word},
+        {"chat_cb_failed_tip_read", I::chat_cb_failed_tip_read},
+        {"chat_cb_failed_tip_command", I::chat_cb_failed_tip_command},
+        {"chat_cb_failed_tip_search", I::chat_cb_failed_tip_search},
+        {"chat_cb_failed_tip_page", I::chat_cb_failed_tip_page},
+        {"chat_cb_failed_tip_tool", I::chat_cb_failed_tip_tool},
+        {"chat_cb_failed_n_edit_one", I::chat_cb_failed_n_edit_one},
+        {"chat_cb_failed_n_edit_other", I::chat_cb_failed_n_edit_other},
+        {"chat_cb_failed_n_read_one", I::chat_cb_failed_n_read_one},
+        {"chat_cb_failed_n_read_other", I::chat_cb_failed_n_read_other},
+        {"chat_cb_failed_n_command_one", I::chat_cb_failed_n_command_one},
+        {"chat_cb_failed_n_command_other", I::chat_cb_failed_n_command_other},
+        {"chat_cb_failed_n_search_one", I::chat_cb_failed_n_search_one},
+        {"chat_cb_failed_n_search_other", I::chat_cb_failed_n_search_other},
+        {"chat_cb_failed_n_page_one", I::chat_cb_failed_n_page_one},
+        {"chat_cb_failed_n_page_other", I::chat_cb_failed_n_page_other},
+        {"chat_cb_failed_n_tool_one", I::chat_cb_failed_n_tool_one},
+        {"chat_cb_failed_n_tool_other", I::chat_cb_failed_n_tool_other},
+        {"chat_cb_searched", I::chat_cb_searched}, {"chat_cb_searching", I::chat_cb_searching},
+        {"chat_cb_fetched", I::chat_cb_fetched}, {"chat_cb_fetching", I::chat_cb_fetching},
+        {"chat_cb_moved_to", I::chat_cb_moved_to}, {"chat_cb_moving_to", I::chat_cb_moving_to},
+        {"chat_cb_used_tool", I::chat_cb_used_tool}};
+    SJ::Value o = SJ::Value::Obj();
+    for (const auto& e : ids) o.Set(e.first, Str(T8(e.second)));
+    return o;
+}
 std::string Base64(const std::string& in) {
     static const char* t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; std::string out; out.reserve((in.size() + 2) / 3 * 4);
     for (std::size_t i = 0; i < in.size(); i += 3) {

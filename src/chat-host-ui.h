@@ -687,7 +687,7 @@ void OnPanelMessage(const std::string& json);
 // the browser runs: the page's hello handler toggles its reduce-motion class both ways). One place for both.
 int helloReduced = -1;       // the value the page last heard (HelloMessage)
 SJ::Value HelloMessage() {
-    SJ::Value hello = SJ::Value::Obj(); hello.Set("locale", Str(std::string(I18n::Current() == I18n::Locale::En ? "en" : "fr"))); hello.Set("platform", Str(std::string("windows"))); hello.Set("reducedMotion", SJ::Value::Bool(Ann::Reduced())); helloReduced = int(Ann::Reduced());
+    SJ::Value hello = SJ::Value::Obj(); hello.Set("locale", Str(std::string(I18n::Current() == I18n::Locale::En ? "en" : "fr"))); hello.Set("platform", Str(std::string("windows"))); hello.Set("reducedMotion", SJ::Value::Bool(Ann::Reduced())); hello.Set("strings", PanelStrings()); helloReduced = int(Ann::Reduced());
     return hello;
 }
 unsigned helloResends = 0;   // tests: the hellos sent again for a motion change
