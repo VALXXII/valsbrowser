@@ -3818,7 +3818,7 @@
   // ---------------------------------------------------------------- dispatch
   const H = {
     hello(m) {
-      if (m.reducedMotion) document.documentElement.classList.add("reduce-motion"); app.removeAttribute("aria-busy");
+      document.documentElement.classList.toggle("reduce-motion", !!m.reducedMotion); app.removeAttribute("aria-busy");   // both ways: sent again when « Réduire les animations » changes
       // B 1.10: the browser's own words for the compact turn (src/i18n-catalog.inc, chat_cb_*), in its language
       L10N.en = m.locale === "en";
       if (m.strings && typeof m.strings === "object" && !Array.isArray(m.strings)) {
