@@ -1,0 +1,313 @@
+"""Animation audit, selection zone, phase 2 — the native copy of the selection frame (src/annotation-frame.h) on a REAL
+window: does it show a stale state, or freeze the page under it, while the shot is taken? (build/research/anim-select.md
+J2, J3). For the test server's visible desktop only, under its screen lock (C:/Users/<user>/orca/vps-tools/VPS-HOWTO.md):
+it starts the browser and grabs the screen. Never on the owner's PC.
+
+    python -X utf8 -I tests/annotations/native_copy_probe.py <app-dir> <label> [--ports 5197,9361]
+
+<app-dir> holds browser.exe (a dev-channel build). Copy, profile, log, report and key frames: build/native-copy-<label>/.
+SAFETY (tests/agent-guard): no agent at all (the browser's test mode refuses every agent), a sealed home, the profile and
+the store under the job's folder, our processes only (stopped by PID), ports of our own.
+
+Scenarios (layout « panel »; a first click opens the panel, then each scenario clicks one element of a fixture page):
+  J2  quick click: the pointer reaches an element with a padding and clicks 20 ms later (its inspector not yet shown on
+      hover). While the native copy is up, are the hatches missing, and do they appear only when it goes?
+  J3a click on an element whose content moves (a CSS animation): while the copy is up, is that area frozen (identical
+      consecutive grabs) although it moves before and after?
+  J3b click, then a wheel scroll at once: while the copy is up and the page has scrolled around it, does the copy's area
+      stay as it was (a rectangle not glued to the page)?
+Each grab records the copy layer's visibility and rectangle (its HWND: class BrowserAnnotationLayer, click-through, no
+title). Report: report.json (verdict per scenario: reproduced / not reproduced / inconclusive, with the numbers).
+"""
+import argparse, ctypes, ctypes.wintypes as W, hashlib, json, os, pathlib, re, shutil, subprocess, sys, threading, time, urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tests' / 'annotations'))
+import sandbox_qa as Q   # noqa: E402  (CDP WebSocket)
+from fastgrab import Grabber   # noqa: E402
+sys.path.insert(0, str(ROOT / 'tests' / 'agent-guard'))
+import agent_guard as G   # noqa: E402
+sys.path.insert(0, str(ROOT / 'tests' / 'chat'))
+import chat_qa as C   # noqa: E402  (the tutorial marked as seen)
+
+ap = argparse.ArgumentParser()
+ap.add_argument('app'); ap.add_argument('label'); ap.add_argument('--ports', default='5197,9361')
+args = ap.parse_args()
+SRC = pathlib.Path(args.app).resolve()
+PAGE_PORT, CDP_PORT = (int(x) for x in args.ports.split(','))
+BASE = ROOT / 'build' / f'native-copy-{args.label}'
+APP, WORK = BASE / 'app', BASE / 'work'; SITE = WORK / 'site'
+URL = f'http://127.0.0.1:{PAGE_PORT}/'
+k32 = ctypes.WinDLL('kernel32', use_last_error=True); u32 = ctypes.WinDLL('user32', use_last_error=True)
+u32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+report = {'scenarios': {}}
+T0 = time.perf_counter()
+def say(s): print(f'{time.perf_counter() - T0:8.3f}  {s}', flush=True)
+
+FIXTURE = """<!doctype html><html><head><meta charset="utf-8"><title>native copy</title>
+<style>body{margin:0;font:14px sans-serif;background:#f4f4f3}
+.first{margin:30px 0 0 60px;width:160px;height:40px;background:#ddd}
+.pad{margin:50px 0 0 60px;width:300px;padding:24px;display:flex;gap:16px;background:#dfe3ea}
+.pad>div{width:60px;height:40px;background:#9aa}
+.anim{margin:50px 0 0 60px;width:240px;height:70px;background:#eee;overflow:hidden}
+.anim>i{display:block;width:60px;height:70px;background:#c33;animation:sl .6s linear infinite alternate}
+@keyframes sl{to{transform:translateX(180px)}}
+.text{margin:50px 0 0 60px;width:420px;height:90px;background:repeating-linear-gradient(0deg,#cfd6e0 0 6px,#f4f4f3 6px 12px)}
+.spacer{height:3000px}</style></head><body>
+<div class="first"></div><div class="pad"><div></div><div></div><div></div></div><div class="anim"><i></i></div><div class="text"></div><div class="spacer"></div></body></html>"""
+
+
+def copy_app():
+    shutil.rmtree(BASE, ignore_errors=True); APP.mkdir(parents=True); WORK.mkdir(parents=True)
+    for f in SRC.iterdir():
+        if f.name in ('profile', 'session', 'sessions', 'annotations', 'prototype.log', 'annotations-chat', 'profiles', 'profiles.txt', 'settings'):
+            continue
+        (shutil.copytree(f, APP / f.name) if f.is_dir() else shutil.copy2(f, APP / f.name))
+    (APP / 'session').write_text('browser-session-2\n0\n1\n' + json.dumps(URL + 'probe.html') + '\n0\n', encoding='utf-8', newline='\n')
+    C.mark_tutorial_seen(APP)
+    cfg = APP / 'annotations-chat'; cfg.mkdir(parents=True, exist_ok=True)
+    (cfg / 'projects.json').write_text(json.dumps({'v': 1, 'layout': 'panel', 'sites': {}}), encoding='utf-8')
+    SITE.mkdir(parents=True); (SITE / 'probe.html').write_text(FIXTURE, encoding='utf-8')
+
+
+class PI(ctypes.Structure):
+    _fields_ = [('hProcess', W.HANDLE), ('hThread', W.HANDLE), ('dwProcessId', W.DWORD), ('dwThreadId', W.DWORD)]
+class SI(ctypes.Structure):
+    _fields_ = [('cb', W.DWORD), ('lpReserved', W.LPWSTR), ('lpDesktop', W.LPWSTR), ('lpTitle', W.LPWSTR), ('dwX', W.DWORD), ('dwY', W.DWORD),
+                ('dwXSize', W.DWORD), ('dwYSize', W.DWORD), ('dwXCountChars', W.DWORD), ('dwYCountChars', W.DWORD), ('dwFillAttribute', W.DWORD),
+                ('dwFlags', W.DWORD), ('wShowWindow', W.WORD), ('cbReserved2', W.WORD), ('lpReserved2', ctypes.c_void_p),
+                ('hStdInput', W.HANDLE), ('hStdOutput', W.HANDLE), ('hStdError', W.HANDLE)]
+class RECT(ctypes.Structure): _fields_ = [('l', W.LONG), ('t', W.LONG), ('r', W.LONG), ('b', W.LONG)]
+
+proc = None; server = None
+def launch():
+    global proc, server
+    server = subprocess.Popen([sys.executable, '-m', 'http.server', str(PAGE_PORT), '--bind', '127.0.0.1'], cwd=str(SITE),
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000)
+    env = dict(os.environ)
+    for k in list(env):
+        if k.upper().startswith(('BROWSER_CHAT_', 'BROWSER_ANNOTATIONS_', 'WEBVIEW2_')): env.pop(k)
+    env['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = f'--remote-debugging-port={CDP_PORT} --remote-allow-origins=http://127.0.0.1:{CDP_PORT}'
+    env['BROWSER_ANNOTATIONS_TEST'] = '1'
+    home = BASE / 'home'
+    for sub in ('AppData/Roaming', 'AppData/Local', '.local/bin'): (home / sub).mkdir(parents=True, exist_ok=True)
+    env['USERPROFILE'] = str(home); env['HOMEDRIVE'] = str(home)[:2]; env['HOMEPATH'] = str(home)[2:]
+    env['APPDATA'] = str(home / 'AppData' / 'Roaming'); env['LOCALAPPDATA'] = str(home / 'AppData' / 'Local')
+    env['PATH'] = r'C:\Windows\System32;C:\Windows;C:\Windows\System32\WindowsPowerShell\v1.0'
+    for k in [k for k in env if k.upper() in ('CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'NODE_OPTIONS')]: env.pop(k)
+    for n in ('claude', 'codex', 'node', 'npx', 'npm'):
+        assert shutil.which(n, path=env['PATH']) is None, f'{n} reachable from the sealed PATH: refused'
+    env = G.secure_env(env, work=WORK, exe=APP / 'browser.exe', agent=False)   # no agent at all: the test mode refuses every one
+    assert env.get('BROWSER_ANNOTATIONS_TEST') == '1', 'agent guard: the test mode must be on'
+    block = ''.join(f'{k}={v}\0' for k, v in env.items()) + '\0'
+    si = SI(); si.cb = ctypes.sizeof(si); si.dwFlags = 1; si.wShowWindow = 3   # maximized, on the visible desktop
+    pi = PI()
+    ok = k32.CreateProcessW(str(APP / 'browser.exe'), None, None, None, False, 0x00000400, ctypes.create_unicode_buffer(block), str(APP), ctypes.byref(si), ctypes.byref(pi))
+    assert ok, ctypes.get_last_error()
+    proc = pi; say(f'browser started (pid {pi.dwProcessId})')
+    G.watch(pi.dwProcessId, env, log=APP / 'prototype.log', work=WORK)
+    end = time.time() + 60
+    while time.time() < end and not page_target(): time.sleep(0.2)
+    assert page_target(), 'page target never came'
+
+
+def quit_browser():
+    global proc, server
+    if proc:
+        pid = proc.dwProcessId
+        for h in windows_of(pid, 'LisiereBrowser'): u32.PostMessageW(h, 0x10, 0, 0)
+        if k32.WaitForSingleObject(proc.hProcess, 20000) != 0: subprocess.run(['taskkill', '/T', '/F', '/PID', str(pid)], capture_output=True)
+        k32.CloseHandle(proc.hProcess); k32.CloseHandle(proc.hThread); proc = None
+    if server: subprocess.run(['taskkill', '/T', '/F', '/PID', str(server.pid)], capture_output=True); server = None
+
+
+def windows_of(pid, cls):
+    found = []
+    @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+    def cb(h, _):
+        c = ctypes.create_unicode_buffer(64); u32.GetClassNameW(h, c, 64); p = W.DWORD(); u32.GetWindowThreadProcessId(h, ctypes.byref(p))
+        if c.value == cls and p.value == pid: found.append(h)
+        return True
+    u32.EnumWindows(cb, 0); return found
+def win_rect(h): r = RECT(); u32.GetWindowRect(h, ctypes.byref(r)); return (r.l, r.t, r.r, r.b)
+def main_hwnd():
+    hs = windows_of(proc.dwProcessId, 'LisiereBrowser'); return hs[0] if hs else None
+def children(cls):
+    found = []
+    @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+    def cb(h, _):
+        c = ctypes.create_unicode_buffer(64); u32.GetClassNameW(h, c, 64)
+        if c.value == cls: found.append(h)
+        return True
+    u32.EnumChildWindows(main_hwnd(), cb, 0); return found
+def copy_layer():
+    """The selection frame's native copy: a child BrowserAnnotationLayer, click-through (WS_EX_TRANSPARENT), no title."""
+    for h in children('BrowserAnnotationLayer'):
+        ex = u32.GetWindowLongW(h, -20); t = ctypes.create_unicode_buffer(8); u32.GetWindowTextW(h, t, 8)
+        if ex & 0x20 and not t.value: return h
+    return None
+def render_rect():
+    best = None
+    for h in children('Chrome_RenderWidgetHostHWND'):
+        if u32.IsWindowVisible(h):
+            r = win_rect(h); a = (r[2] - r[0]) * (r[3] - r[1])
+            if not best or a > best[0]: best = (a, r)
+    return best[1] if best else None
+def command(cmd_id): u32.PostMessageW(main_hwnd(), 0x8000 + 1, cmd_id, 0)
+
+
+def targets():
+    try: return json.loads(urllib.request.urlopen(f'http://127.0.0.1:{CDP_PORT}/json', timeout=3).read())
+    except Exception: return []
+def page_target(): return next((t for t in targets() if t.get('type') == 'page' and t.get('url', '').startswith(URL + 'probe')), None)
+_ws = {}
+def ws():
+    t = page_target()
+    if t['id'] not in _ws: _ws[t['id']] = Q.WS(t['webSocketDebuggerUrl'])
+    return _ws[t['id']]
+def ev(js):
+    r = ws().call('Runtime.evaluate', {'expression': js, 'returnByValue': True}); return r.get('result', {}).get('value')
+def mouse(typ, x, y, **extra): ws().call('Input.dispatchMouseEvent', dict({'type': typ, 'x': x, 'y': y}, **extra))
+def click(x, y):
+    mouse('mousePressed', x, y, button='left', clickCount=1, buttons=1); mouse('mouseReleased', x, y, button='left', clickCount=1, buttons=0)
+
+LOG = APP / 'prototype.log'; seen = 0
+def pump_log():
+    global seen
+    try: ls = LOG.read_text(encoding='utf-8', errors='replace').splitlines()
+    except OSError: return []
+    new = ls[seen:]; seen = len(ls)
+    for l in new:
+        if re.match(r'AGENTS (claude|codex): ready \d', l) or re.match(r'CHAT prepare ', l):
+            say('!!! an agent: ' + l[:120] + ' -> stopped'); quit_browser(); os._exit(3)
+    return new
+def wait_log(pat, timeout):
+    end = time.time() + timeout
+    while time.time() < end:
+        for l in pump_log():
+            if re.search(pat, l): return l
+        time.sleep(0.05)
+    return None
+
+
+def record(box, action, seconds):
+    """Grabs `box` (screen px) as fast as it can while `action` runs in this thread's companion, for `seconds`."""
+    g = Grabber(box); frames = []; stop = [False]
+    def loop():
+        while not stop[0]:
+            h = copy_layer(); vis = bool(h and u32.IsWindowVisible(h)); rect = win_rect(h) if vis else None
+            frames.append((time.perf_counter(), vis, rect, g.grab()))
+    th = threading.Thread(target=loop); th.start()
+    time.sleep(0.15); action(); time.sleep(seconds); stop[0] = True; th.join()
+    return g, frames
+
+
+def region_hash(g, raw, r):   # r: screen rect, clipped to the grab
+    x0, y0 = max(r[0], g.x0), max(r[1], g.y0); x1, y1 = min(r[2], g.x0 + g.w), min(r[3], g.y0 + g.h)
+    if x1 <= x0 or y1 <= y0: return None
+    h = hashlib.sha1(); row = g.w * 4
+    for y in range(y0 - g.y0, y1 - g.y0): h.update(raw[y * row + (x0 - g.x0) * 4: y * row + (x1 - g.x0) * 4])
+    return h.hexdigest()
+def blue_count(g, raw, r):   # hatch-like pixels: clearly bluer than the element's grey background
+    x0, y0 = max(r[0], g.x0), max(r[1], g.y0); x1, y1 = min(r[2], g.x0 + g.w), min(r[3], g.y0 + g.h); n = 0; row = g.w * 4
+    for y in range(y0 - g.y0, y1 - g.y0):
+        b = raw[y * row + (x0 - g.x0) * 4: y * row + (x1 - g.x0) * 4]
+        for i in range(0, len(b), 4):
+            if b[i] - b[i + 2] > 45: n += 1   # B - R (BGRX)
+    return n
+def save(g, raw, name):
+    try:
+        g.image(raw).save(BASE / name)
+    except Exception as e:
+        say(f'(no PNG: {e})')
+
+
+def el_screen(sel):
+    pa = render_rect(); k = ev('devicePixelRatio') or 1
+    r = ev(f"(function(){{var r=document.querySelector('{sel}').getBoundingClientRect();return [r.left,r.top,r.right,r.bottom]}})()")
+    return [pa[0] + r[0] * k, pa[1] + r[1] * k, pa[0] + r[2] * k, pa[1] + r[3] * k], r, k, pa
+
+
+def verdict(name, reproduced, numbers):
+    v = 'inconclusive' if reproduced is None else 'reproduced' if reproduced else 'not reproduced'
+    report['scenarios'][name] = {'verdict': v, **numbers}; say(f'{name}: {v} {json.dumps(numbers)[:400]}')
+
+
+try:
+    copy_app(); launch(); time.sleep(2); pump_log()
+    command(3060)
+    assert wait_log(r'ANNOTATE mode on', 20), 'mode never on'
+    time.sleep(2)
+    # the panel opens at the first selection (its slide resizes the page): done once, before the scenarios
+    s, r, k, pa = el_screen('.first'); mouse('mouseMoved', (r[0] + r[2]) / 2, (r[1] + r[3]) / 2); time.sleep(0.3); click((r[0] + r[2]) / 2, (r[1] + r[3]) / 2)
+    wait_log(r'ANNOTATE capture', 10); time.sleep(3); pump_log()
+
+    # ---- J2: a quick click (20 ms after reaching the element: its inspector not yet shown on hover)
+    s, r, k, pa = el_screen('.pad'); box = (int(s[0]) - 40, int(s[1]) - 40, int(s[2]) + 40, int(s[3]) + 40)
+    mouse('mouseMoved', 30, (r[1] + r[3]) / 2); time.sleep(0.4)
+    band = [int(s[0]) + 2, int(s[1]) + 2, int(s[2]) - 2, int(s[1] + 20 * k)]   # the top padding band (24 px), inside the element
+    def quick():
+        mouse('mouseMoved', r[0] + 8, (r[1] + r[3]) / 2); time.sleep(0.02); click(r[0] + 8, (r[1] + r[3]) / 2)
+    g, fr = record(box, quick, 1.6)
+    up = [i for i, f in enumerate(fr) if f[1]]
+    if up:
+        during = [blue_count(g, fr[i][3], band) for i in up]; after = blue_count(g, fr[-1][3], band)
+        before_copy = [blue_count(g, f[3], band) for f in fr[:up[0]]]
+        save(g, fr[up[0]][3], 'j2-copy-first.png'); save(g, fr[-1][3], 'j2-after.png')
+        verdict('J2', max(during) < after * 0.3 and after > 50, {'copy_frames': len(up), 'copy_ms': round((fr[up[-1]][0] - fr[up[0]][0]) * 1000),
+                'hatch_px_during_copy': [min(during), max(during)], 'hatch_px_after': after, 'hatch_px_before_copy_last': before_copy[-3:]})
+    else:
+        verdict('J2', None, {'why': 'the copy layer was never seen visible', 'grabs': len(fr)})
+    pump_log(); ev(f"window.scrollTo(0,0)"); time.sleep(0.5)
+
+    # ---- J3a: an element whose content moves: frozen under the copy?
+    s, r, k, pa = el_screen('.anim'); box = (int(s[0]) - 40, int(s[1]) - 40, int(s[2]) + 40, int(s[3]) + 40)
+    mouse('mouseMoved', (r[0] + r[2]) / 2, (r[1] + r[3]) / 2); time.sleep(0.4)
+    g, fr = record(box, lambda: click((r[0] + r[2]) / 2, (r[1] + r[3]) / 2), 1.6)
+    up = [i for i, f in enumerate(fr) if f[1]]
+    inner = [int(s[0]) + 4, int(s[1]) + 4, int(s[2]) - 4, int(s[3]) - 4]
+    if len(up) >= 3:
+        hs = [region_hash(g, f[3], inner) for f in fr]
+        same_during = sum(1 for a, b in zip(up, up[1:]) if b == a + 1 and hs[a] == hs[b]); pairs_during = sum(1 for a, b in zip(up, up[1:]) if b == a + 1)
+        outside = [i for i in range(1, len(fr)) if not fr[i][1] and not fr[i - 1][1]]
+        changes_out = sum(1 for i in outside if hs[i] != hs[i - 1])
+        save(g, fr[up[0]][3], 'j3a-copy-first.png'); save(g, fr[up[-1]][3], 'j3a-copy-last.png'); save(g, fr[-1][3], 'j3a-after.png')
+        verdict('J3a', pairs_during > 0 and same_during == pairs_during and changes_out > 3, {'copy_frames': len(up), 'copy_ms': round((fr[up[-1]][0] - fr[up[0]][0]) * 1000),
+                'identical_pairs_under_copy': f'{same_during}/{pairs_during}', 'changing_pairs_without_copy': f'{changes_out}/{len(outside)}'})
+    else:
+        verdict('J3a', None, {'why': 'the copy layer was seen in fewer than 3 grabs', 'grabs': len(fr), 'up': len(up)})
+    pump_log(); time.sleep(0.5)
+
+    # ---- J3b: click, then a wheel scroll at once: the copy's rectangle not glued to the page?
+    s, r, k, pa = el_screen('.text'); box = (int(s[0]) - 60, int(s[1]) - 120, int(s[2]) + 60, int(s[3]) + 120)
+    mouse('mouseMoved', (r[0] + r[2]) / 2, (r[1] + r[3]) / 2); time.sleep(0.4)
+    def click_scroll():
+        x, y = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
+        click(x, y); time.sleep(0.01); mouse('mouseWheel', x, y, deltaX=0, deltaY=120)
+    g, fr = record(box, click_scroll, 1.6)
+    up = [i for i, f in enumerate(fr) if f[1]]
+    if up:
+        lr = fr[up[0]][2]; inside = [lr[0] + 3, lr[1] + 3, lr[2] - 3, lr[3] - 3]
+        strip = [box[0] + 2, box[1] + 2, box[2] - 2, min(box[1] + 30, lr[1] - 2)]   # page above the copy: scrolls with the page
+        hin = [region_hash(g, f[3], inside) for f in fr]; hst = [region_hash(g, f[3], strip) for f in fr]
+        moved_while_up = [i for i in up if i > 0 and hst[i] != hst[up[0]]]
+        frozen = [i for i in moved_while_up if hin[i] == hin[up[0]]]
+        save(g, fr[up[0]][3], 'j3b-copy-first.png'); save(g, fr[up[-1]][3], 'j3b-copy-last.png'); save(g, fr[-1][3], 'j3b-after.png')
+        sy = ev('scrollY')
+        verdict('J3b', (len(frozen) > 0) if moved_while_up else None, {'copy_frames': len(up), 'copy_ms': round((fr[up[-1]][0] - fr[up[0]][0]) * 1000),
+                'page_moved_while_copy_up': len(moved_while_up), 'copy_area_unchanged_meanwhile': len(frozen), 'scrollY_end': sy})
+    else:
+        verdict('J3b', None, {'why': 'the copy layer was never seen visible', 'grabs': len(fr)})
+    for l in pump_log():
+        if 'ANNOTATE capture' in l: report.setdefault('captures', []).append(l[:300])
+finally:
+    try: quit_browser()
+    except Exception as e: say(f'quit: {e}')
+    BASE.mkdir(parents=True, exist_ok=True)
+    (BASE / 'report.json').write_text(json.dumps(report, indent=1), encoding='utf-8')
+    try:
+        logs = (APP / 'prototype.log').read_text(encoding='utf-8', errors='replace').splitlines()
+        report['captures_log'] = [l[:300] for l in logs if l.startswith('ANNOTATE capture') or 'native frame' in l][:20]
+        (BASE / 'report.json').write_text(json.dumps(report, indent=1), encoding='utf-8')
+    except OSError: pass
+say('report: ' + str(BASE / 'report.json'))
