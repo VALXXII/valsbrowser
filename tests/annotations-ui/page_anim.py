@@ -315,6 +315,15 @@ try:
     check(s[3][0] and abs(s[3][1]) < .6 and not s[3][2] and s[4][0], "J12 / bubble 16: a scroll right after a value change: frame and hatches glued at once (the soft update ended)", s)
     cdp.js(f"{H}.cmd('follow',null)")
 
+    # ---------------- bubble 15 (« Voir »): a chip's peek on an element, then its bubble opens on that element, then the peek
+    # ends: never the hover / peek frame and the bubble's frame both drawn on it (two 8 % fills, doubled labels)
+    load()
+    s = cdp.js(f"""__frames(16,k=>{{if(k===0){H}.cmd('peek',{{active:true,selector:'.big'}});if(k===4){H}.cmd('follow',{{selector:'.big',draw:{{label:'div.big'}}}});if(k===10){H}.cmd('peek',{{active:false}})}},
+        k=>{{const R=__R(),f=+getComputedStyle(R.querySelector('.f')).opacity,b=R.querySelector('.bf');return [f,!!b&&getComputedStyle(b.parentNode.parentNode).display!=='none']}})""")
+    both = [i for i, v in enumerate(s) if v[0] > .02 and v[1]]
+    check(not both, "bubble 15: peek then the bubble on the same element: never two frames on it", f"frames with both: {both}; {[[round(v[0], 2), v[1]] for v in s]}")
+    cdp.js(f"{H}.cmd('follow',null)")
+
     # ---------------- J15: « reduced » while the mode is on
     load()
     rest_on(".a")
