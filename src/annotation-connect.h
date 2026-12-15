@@ -351,6 +351,9 @@ class ConnectModal : public Animator::Client {
     HINSTANCE instance_ = nullptr; HWND owner_ = nullptr; std::wstring root_; ConnectHooks hooks_;
     Layer modal_; HWND veil_ = nullptr;
     ConnectView view_, before_; ConnectLayout layout_, beforeLayout_;
+    // #29: the views of the cross-fades still fading out (Crossfade's older layers), by their state stamp.
+    struct Shot { ConnectView view; ConnectLayout layout; };
+    std::map<int, Shot> shots_;
     std::map<int, float> fromY_; float fromH_ = 0; Ramp glide_; Crossfade fade_; int fadeStamp_ = 0;
     Presence presence_{ModalTiming()}; Ramp veil_t_, pillIn_, desc_; Motion::Spring fold_{.002f}; Ramp caret_;
     Motion::State motion_;
@@ -387,6 +390,8 @@ class ConnectModal : public Animator::Client {
         const LocalPill pill = Local(now); const float fold = Motion::Clamp(fold_.Value(now)), desc = Motion::Clamp(desc_.Value(now));
         const float pillA = Motion::Clamp(pillIn_.Value(now)), caret = caret_.Value(now);
         const bool fading = fade_.Moving(now) && fade_.Previous() >= 0, gliding = glide_.Moving(now);
+        struct OlderLayer { Shot shot; float alpha; }; std::vector<OlderLayer> older;   // #29: drawn under the outgoing view
+        if (fading) for (int i = fade_.Older() - 1; i >= 0; --i) { const auto it = shots_.find(fade_.OlderState(i)); const float a = fade_.OlderAlpha(i, now); if (it != shots_.end() && a > 0) older.push_back({it->second, a}); }
         const bool localFocus = v.focus == CLocal;
         modal_.paint = [=](Ink& ink, float w, float) {
             const D2D1_POINT_2F origin{w / 2, h / 2};
@@ -400,6 +405,12 @@ class ConnectModal : public Animator::Client {
                     const float dy = ys.at(blk.key) - blk.y;
                     const float alpha = added ? t : (changed && fading ? in : 1.f);
                     tg->SetTransform(D2D1::Matrix3x2F::Translation(0, dy) * base);
+                    for (const auto& o : older) {   // the older states still fading, where the glide carries them
+                        const auto* ob = o.shot.layout.Find(blk.key); if (!ob || ob->state == blk.state) continue;
+                        tg->SetTransform(D2D1::Matrix3x2F::Translation(0, ys.at(blk.key) - ob->y) * base);
+                        ID2D1Layer* g = nullptr; const bool pushed = ink.PushOpacity(o.alpha, g); PaintConnectBlock(ink, o.shot.view, o.shot.layout, blk.key, o.shot.view.manual ? 1.f : 0.f); if (pushed) ink.PopOpacity(g);
+                        tg->SetTransform(D2D1::Matrix3x2F::Translation(0, dy) * base);
+                    }
                     if (changed && fading && out > 0) {   // outgoing state, at the same glide offset
                         const float ody = ys.at(blk.key) - old->y;
                         tg->SetTransform(D2D1::Matrix3x2F::Translation(0, ody) * base);
@@ -441,7 +452,14 @@ class ConnectModal : public Animator::Client {
         glide_.Snap(0); glide_.Set(1, now, jump ? 0 : Spec::fold, Curves::inOut);
         caret_.Set(view_.manual ? 1.f : 0.f, now, jump ? 0 : Spec::fold, Curves::inOut);
         bool changed = false; for (auto& b : layout_.blocks) if (auto* o = beforeLayout_.Find(b.key)) if (o->state != b.state) changed = true;
-        if (changed) fade_.Go(++fadeStamp_, now);
+        if (changed) {
+            shots_[fade_.Current()] = Shot{before_, beforeLayout_};   // the view that starts fading out, for when it becomes an older layer
+            fade_.Go(++fadeStamp_, now);
+            for (auto it = shots_.begin(); it != shots_.end();) {   // keep only the views still drawn
+                bool used = it->first == fade_.Previous(); for (int i = 0; i < fade_.Older(); ++i) used = used || it->first == fade_.OlderState(i);
+                it = used ? std::next(it) : shots_.erase(it);
+            }
+        }
         if (Order().end() == std::find(Order().begin(), Order().end(), view_.focus)) view_.focus = 0;
         Render(now); Animator::Get().Request(this);
         if (modal_.uia.Listening()) modal_.uia.ChildrenChanged(DialogKey);
@@ -609,7 +627,7 @@ public:
         if (!Ensure()) return false;
         const auto now = Motion::Now(); reduced_ = reduced; motion_.SetReducedMotion(reduced); client_ = ownerClient;
         view_ = ConnectView{}; view_.setup = setup; view_.manual = setup.manual && !setup.launch; view_.keyboard = true; Relayout(); before_ = view_; beforeLayout_ = layout_;
-        fromY_.clear(); fromH_ = layout_.height; glide_.Snap(1); caret_.Snap(0); fade_.Reset(0);
+        fromY_.clear(); fromH_ = layout_.height; glide_.Snap(1); caret_.Snap(0); fade_.Reset(0); shots_.clear();
         localOpen_ = localHover_ = false; fold_.Snap(0); desc_.Snap(0); hover_ = pressed_ = 0; motion_.ClearInteractions();
         const float group = layout_.height + ConnectSpec::pillGap + LocalCollapsed(I(), setup).height;
         top_ = std::max<int>(client_.top + Px(16), (client_.top + client_.bottom - Px(group)) / 2);

@@ -127,20 +127,36 @@ public:
 
 // State cross-fade (button contents, card contents, steps): the incoming view rises on a
 // 0.3 s critical spring; an interruption starts from the alpha the outgoing view shows.
+// Interrupted again before it ends (animation audit #29): the views still fading out are kept as « older » layers, each
+// from the opacity it shows, and fade with the new outgoing one — none vanishes in one frame. At most `MaxOlder` of them
+// (a fifth state within 0.3 s drops the faintest).
 class Crossfade {
+public:
+    static constexpr int MaxOlder = 3;
+private:
     Motion::Spring spring_{.002f};
     int from_ = -1, to_ = 0; float fromAlpha_ = 1;
+    struct Layer { int state; float alpha; };   // alpha when the latest change began
+    Layer older_[MaxOlder]{}; int olderN_ = 0;
 public:
     int Current() const noexcept { return to_; }
     int Previous() const noexcept { return from_; }
-    void Reset(int state) noexcept { from_ = -1; to_ = state; fromAlpha_ = 1; spring_.Snap(1); }
+    void Reset(int state) noexcept { from_ = -1; to_ = state; fromAlpha_ = 1; olderN_ = 0; spring_.Snap(1); }
     void Go(int state, Motion::Time now, bool animate = true) noexcept {
         if (state == to_) return;
-        fromAlpha_ = Incoming(now); from_ = to_; to_ = state;
-        spring_.Snap(0); if (animate) spring_.Set(1, now, Spec::stateResponse); else spring_.Snap(1);
+        const float in = Incoming(now);
+        Layer keep[MaxOlder + 1]{}; int n = 0;
+        if (from_ >= 0 && fromAlpha_ * (1 - in) > .002f) keep[n++] = {from_, fromAlpha_ * (1 - in)};   // the outgoing view, as shown now
+        for (int i = 0; i < olderN_; ++i) if (older_[i].alpha * (1 - in) > .002f) keep[n++] = {older_[i].state, older_[i].alpha * (1 - in)};
+        olderN_ = 0; for (int i = 0; i < n && olderN_ < MaxOlder; ++i) older_[olderN_++] = keep[i];   // newest first
+        fromAlpha_ = in; from_ = to_; to_ = state;
+        spring_.Snap(0); if (animate) spring_.Set(1, now, Spec::stateResponse); else { spring_.Snap(1); olderN_ = 0; }
     }
     float Incoming(Motion::Time now) const noexcept { return Motion::Clamp(spring_.Value(now)); }
     float Outgoing(Motion::Time now) const noexcept { return from_ < 0 ? 0.f : fromAlpha_ * (1 - Incoming(now)); }
+    int Older() const noexcept { return olderN_; }
+    int OlderState(int i) const noexcept { return i >= 0 && i < olderN_ ? older_[i].state : -1; }
+    float OlderAlpha(int i, Motion::Time now) const noexcept { return i >= 0 && i < olderN_ ? older_[i].alpha * (1 - Incoming(now)) : 0.f; }
     bool Moving(Motion::Time now) const noexcept { return spring_.Moving(now); }
 };
 
