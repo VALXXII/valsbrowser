@@ -28,6 +28,8 @@ import argparse, ctypes, ctypes.wintypes as W, json, os, pathlib, shutil, subpro
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'tests' / 'annotations'))
 import sandbox_qa as Q   # noqa: E402  (CDP WebSocket)
+sys.path.insert(0, str(ROOT / 'tests' / 'agent-guard'))
+import agent_guard as G   # noqa: E402  (no agent of this computer: tests/agent-guard)
 
 ap = argparse.ArgumentParser()
 ap.add_argument('build'); ap.add_argument('label')
@@ -137,12 +139,14 @@ def launch(extra=None):
             assert not any((d / (n + x)).exists() for x in ('', '.exe', '.cmd')), f'{n} in the sealed home: refused'
     assert pathlib.Path(env['BROWSER_CHAT_FAKE_AGENT'].split('"')[1]).is_absolute() and FAKE.is_file(), 'fake agent path: refused'
     assert env['BROWSER_ANNOTATIONS_TEST'] == '1' and str(AGENTS).startswith(str(ROOT / 'build')), 'test environment: refused'
+    env = G.secure_env(env, work=WORK, exe=APP / 'browser.exe', fake=FAKE)   # the same, through tests/agent-guard
     block = ''.join(f'{k}={v}\0' for k, v in env.items()) + '\0'
     si = SI(); si.cb = ctypes.sizeof(si); si.lpDesktop = 'WinSta0\\' + DESK; si.dwFlags = 1; si.wShowWindow = 3   # maximized, as a user window
     pi = PI()
     ok = k32.CreateProcessW(str(APP / 'browser.exe'), None, None, None, False, 0x00000400, ctypes.create_unicode_buffer(block), str(APP), ctypes.byref(si), ctypes.byref(pi))
     assert ok, ctypes.get_last_error()
     proc = pi; say(f'>>> browser started (pid {pi.dwProcessId})')
+    G.watch(pi.dwProcessId, env, log=APP / 'prototype.log', work=WORK)   # agent processes and launches; pump_log reads the rest
     end = time.time() + 60
     while time.time() < end:
         if page_target(): break
@@ -259,6 +263,19 @@ def wait_log(pat, timeout):
         time.sleep(0.05)
     return False
 
+def logged(pat, timeout):
+    """Like wait_log, but over the WHOLE log so far: a line another wait already read still counts."""
+    import re
+    end = time.time() + timeout
+    while time.time() < end:
+        pump_log()   # the safety reading of the new lines
+        try:
+            if re.search(pat, LOG.read_text(encoding='utf-8', errors='replace'), re.M): return True
+        except OSError:
+            pass
+        time.sleep(0.05)
+    return False
+
 import atexit
 def _cleanup():
     try:
@@ -308,6 +325,10 @@ if not args.keep:
     x, y = click_element('a.btn-primary'); say(f'>>> click a.btn-primary at {x:.0f},{y:.0f}')
     assert wait_log(r'CHAT bubble (opened|shown)', 10), 'no bubble'
     time.sleep(1.0)
+    # « Envoyer » does nothing until the page knows the project folder (assets/chat-panel/panel.js canSend): the agent's
+    # session starts once it is known. On a busy machine that came 2 s after this point and the Enter below was ignored,
+    # rightly — the message stayed in the input and the run failed « turn never ended » (14 Dec 2026).
+    assert logged(r'^CHAT session start: ready', 20), 'the chat never got its folder and agent session (Envoyer stays off)'
     ct = None
     for t in chat_targets():
         if ev(t, "document.documentElement.classList.contains('bub')"): ct = t

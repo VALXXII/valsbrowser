@@ -10,7 +10,7 @@ and the workflow file's security-relevant properties; the « Nouveautés » note
 read from git, the cumulative selection, the generated header).
 """
 from __future__ import annotations
-import contextlib, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, unittest, zipfile
+import contextlib, hashlib, io, json, os, re, shutil, subprocess, sys, tempfile, time, unittest, zipfile
 from unittest import mock
 from pathlib import Path
 
@@ -1491,6 +1491,161 @@ class ReleaseNotesFile(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp, mock.patch.object(B.version_mod, 'git', git), contextlib.redirect_stdout(out):
                 B.write_release_notes(Path(tmp), V.identity(42, SHA, 'release'))
             self.assertEqual('unchanged by this merge' in out.getvalue(), warned, out.getvalue())
+
+
+# A stand-in for g++ and strip (tools/release/parallel_compile.py runs it exactly as it runs them): records when each
+# command starts and ends, writes its output, fails on a source named bad*.cpp, sleeps on src/main.cpp when told to.
+# Each process writes its events to a file of its own (several processes appending to one file can lose a line on
+# Windows: the append is a seek then a write, not atomic), each line stamped with the system-wide performance counter;
+# the test merges them in that order.
+FAKE_GXX = r'''
+import os, sys, time
+from pathlib import Path
+args = sys.argv[1:]
+events = Path(next(a.split('=', 1)[1] for a in args if a.startswith('--events=')))
+mine = events / f'{os.getpid()}-{time.perf_counter_ns()}.txt'
+sleep_main = float(next((a.split('=', 1)[1] for a in args if a.startswith('--sleep-main=')), '0'))
+def note(what):
+    with open(mine, 'a', encoding='utf-8') as f:
+        f.write(f'{time.perf_counter_ns()} {what}\n')
+if args[0] == 'strip':
+    note('start strip ' + Path(args[-1]).name)
+    Path(args[-1]).write_text(Path(args[-1]).read_text() + 'stripped\n')
+    note('end strip ' + Path(args[-1]).name)
+    sys.exit(0)
+out = Path(args[args.index('-o') + 1])
+if '-c' in args:
+    source = args[args.index('-c') + 1]
+    note('start ' + source)
+    if Path(source).name.startswith('bad'):
+        print(source + ':1:1: error: the made-up failure')
+        sys.exit(3)
+    time.sleep(sleep_main if source == 'src/main.cpp' else 0.2)
+    out.write_text('object of ' + source + '\n')
+    note('end ' + source)
+else:
+    note('start link ' + out.name)
+    objects = [a for a in args if a.endswith('.o') and 'units' in Path(a).parts]
+    missing = [o for o in objects if not Path(o).is_file()]
+    if missing:
+        print('missing objects', missing)
+        sys.exit(4)
+    out.write_text(''.join(Path(o).read_text() for o in objects) + 'inputs ' + ' '.join(a for a in args[args.index('-o') - 1:args.index('-o')]) + '\n')
+    note('end link ' + out.name)
+'''
+
+
+class ParallelBuild(unittest.TestCase):
+    """tools/release/build.py --jobs: one compile per unit side by side, then each link (tools/release/parallel_compile.py)."""
+    FLAGS = ['-std=c++17', '-O2', '-DX=1']
+
+    def plan(self, tmp, jobs, memory_gb=100.0, run=None):
+        import parallel_compile as C
+        fake = Path(tmp) / 'fake_gxx.py'
+        fake.write_text(FAKE_GXX, encoding='utf-8')
+        self.events = Path(tmp) / 'events'
+        self.events.mkdir()
+        self.prefix = [fake, f'--events={self.events}']
+        return C.Plan(jobs, Path(tmp) / 'obj/units', run or self.fail, Path(tmp), None, sys.executable, memory_gb)
+
+    def lines(self):
+        """Every fake process's events, merged in the order they happened."""
+        stamped = [line.split(' ', 1) for f in self.events.iterdir() for line in f.read_text(encoding='utf-8').splitlines()]
+        return [what for _, what in sorted(stamped, key=lambda item: int(item[0]))]
+
+    def test_jobs_1_runs_todays_command_lines_at_once(self):
+        calls = []
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = self.plan(tmp, 1, run=calls.append)
+            out = Path(tmp) / 'app/browser.exe'
+            plan.program('browser', self.FLAGS, ['src/main.cpp', 'src/a.cpp'], ['res.o', 'lib.a'], out, ['-lole32'])
+            plan.after(out, ['strip.exe', '--strip-debug', out], 'strip browser.exe')
+            self.assertEqual(calls, [[sys.executable, *self.FLAGS, 'src/main.cpp', 'src/a.cpp', 'res.o', 'lib.a', '-o', out, '-lole32'],
+                                     ['strip.exe', '--strip-debug', out]])
+            self.assertEqual(plan.tasks, [])
+            plan.finish()   # nothing left to run
+
+    def test_a_source_is_shared_only_between_strictly_identical_flags(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = self.plan(tmp, 4)
+            app = Path(tmp) / 'app'
+            # As build.py: helper and setup both [*common, -mwindows]; the bridge [*common] alone.
+            plan.program('update-helper', [*self.FLAGS, '-mwindows'], B.HELPER_SOURCES, ['h.o'], app / 'h.exe', ['-lh'])
+            plan.program('mcp-bridge', self.FLAGS, B.BRIDGE_SOURCES, ['m.o'], app / 'm.exe', ['-lm'])
+            plan.program('browser-setup', [*self.FLAGS, '-mwindows'], B.SETUP_SOURCES, ['s.o'], app / 's.exe', ['-ls'])
+            compiles = [t for t in plan.tasks if t.kind == 'compile']
+            per_source = {}
+            for t in compiles:
+                per_source.setdefault(t.cmd[t.cmd.index('-c') + 1], []).append(t)
+            self.assertEqual(len(per_source['src/update-package.cpp']), 2, 'helper + setup share it, the bridge has its own')
+            self.assertEqual(len(per_source['src/update-core.cpp']), 2, '-mwindows differs: one per flag set')
+            for t in compiles:   # the program's flags, whole and in order, then -c <source> -o <object>
+                self.assertEqual(t.cmd[-4:-2], ['-c', t.cmd[-3]])
+            links = {t.outputs[0].name: t for t in plan.tasks if t.kind == 'link'}
+            setup, helper = links['s.exe'], links['h.exe']
+            objects = [u.outputs[0] for u in setup.deps]
+            self.assertEqual(setup.cmd, [sys.executable, *self.FLAGS, '-mwindows', *objects, 's.o', '-o', app / 's.exe', '-ls'])
+            self.assertEqual([o.with_suffix('').as_posix().split('/units/')[1] for o in objects],
+                             ['update-helper/src/setup-main', 'update-helper/src/setup-core', 'update-helper/src/update-core',
+                              'update-helper/src/update-package'], 'the objects in the source order (folder: the first program with these flags)')
+            self.assertIs(setup.deps[3], helper.deps[1])
+
+    def test_main_cpp_first_links_after_their_objects_strips_last(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = self.plan(tmp, 4)
+            app = Path(tmp) / 'app'
+            plan.program('browser', [*self.prefix, '--sleep-main=3.0', *self.FLAGS], ['src/a.cpp', 'src/main.cpp', 'src/b.cpp'],
+                         ['res.o'], app / 'browser.exe', ['-lole32'])
+            plan.program('update-helper', [*self.prefix, *self.FLAGS], ['src/c.cpp'], ['h.o'], app / 'helper.exe', [])
+            plan.after(app / 'browser.exe', [sys.executable, self.prefix[0], 'strip', self.prefix[1], app / 'browser.exe'], 'strip browser.exe')
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                plan.finish()
+            ev = self.lines()
+            self.assertEqual(plan.started[0], 'compile src/main.cpp (browser)', plan.started)
+            self.assertLess(ev.index('end link helper.exe'), ev.index('end src/main.cpp'), 'a small program links while src/main.cpp compiles')
+            for unit in ('src/a.cpp', 'src/main.cpp', 'src/b.cpp'):
+                self.assertLess(ev.index(f'end {unit}'), ev.index('start link browser.exe'))
+            self.assertLess(ev.index('end link browser.exe'), ev.index('start strip browser.exe'))
+            self.assertEqual((app / 'browser.exe').read_text(),
+                             'object of src/a.cpp\nobject of src/main.cpp\nobject of src/b.cpp\ninputs res.o\nstripped\n')
+            self.assertIn('+ ' + sys.executable, out.getvalue())
+
+    def test_memory_keeps_main_cpp_alone_when_only_it_fits(self):
+        import parallel_compile as C
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = self.plan(tmp, 4, memory_gb=C.HEAVY_GB)
+            plan.program('browser', [*self.prefix, '--sleep-main=0.8', *self.FLAGS], ['src/main.cpp', 'src/a.cpp', 'src/b.cpp'],
+                         [], Path(tmp) / 'app/browser.exe', [])
+            with contextlib.redirect_stdout(io.StringIO()):
+                plan.finish()
+            ev = self.lines()
+            self.assertEqual(ev[:2], ['start src/main.cpp', 'end src/main.cpp'], ev)
+
+    def test_first_failure_stops_everything_and_leaves_no_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = self.plan(tmp, 3)
+            app = Path(tmp) / 'app'
+            plan.program('update-helper', [*self.prefix, *self.FLAGS], ['src/c.cpp'], [], app / 'helper.exe', [])
+            plan.program('browser', [*self.prefix, '--sleep-main=60', *self.FLAGS], ['src/main.cpp', 'src/bad.cpp'],
+                         [], app / 'browser.exe', [])
+            begun = time.time()
+            with contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit) as ended:
+                plan.finish()
+            self.assertEqual(ended.exception.code, 3)
+            self.assertLess(time.time() - begun, 30, 'the src/main.cpp compile still running was ended, not waited for')
+            text = out.getvalue()
+            self.assertIn('== the first failure: compile src/bad.cpp', text)
+            self.assertTrue(text.rstrip().endswith('FAILED (3): compile src/bad.cpp (browser); every output of this build removed'), text)
+            self.assertLess(text.index('== the first failure'), text.index('src/bad.cpp:1:1: error: the made-up failure'))
+            left = [p for p in Path(tmp).rglob('*') if p.suffix in ('.o', '.exe')]
+            self.assertEqual(left, [], 'no object nor program left as if it were good')
+
+    def test_build_cli_defaults_to_one_job_per_logical_processor(self):
+        import parallel_compile as C
+        text = (ROOT / 'tools/release/build.py').read_text(encoding='utf-8')
+        self.assertIn("jobs = a.jobs if a.jobs > 0 else parallel_compile.default_jobs()", text)
+        self.assertEqual(C.default_jobs(), max(1, os.cpu_count() or 1))
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

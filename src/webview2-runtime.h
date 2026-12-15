@@ -39,6 +39,47 @@ struct Probe {
     bool Missing() const { return attempted && (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || (SUCCEEDED(hr) && version.empty())); }
 };
 
+// ---------------------------------------------------------------- minimum runtime (log only)
+// TargetCompatibleBrowserVersion is NOT a floor (WebView2.idl: the runtime actually used « may be different »):
+// an Evergreen runtime that stopped updating (Edge Update off or blocked, an offline PC, an override pointing at an
+// old fixed runtime) runs an old engine unnoticed. Microsoft fixed passkey / Windows Hello prompt defects in
+// runtime 153.0.4234.32 and 156.0.4314.42; below that floor the host only LOGS it (one RUNTIME TOO OLD line, the
+// version found and the floor). No message, no block, nothing installed: the Evergreen runtime updates itself
+// through Microsoft Edge Update, and the stable WebView2 SDK we build against (1.0.4314.35) has no API asking it
+// to (the runtime-update request exists only as an experimental, prerelease interface).
+constexpr const wchar_t* MinimumRuntime = L"156.0.4314.42";
+// The leading « a.b.c.d » of a BrowserVersionString (a channel name may follow: « 157.0.4341.0 dev »). False when
+// it does not start with four numbers, or has a fifth.
+inline bool ParseRuntimeVersion(const std::wstring& text, std::uint32_t out[4]) {
+    std::size_t i = 0;
+    for (int part = 0; part < 4; ++part) {
+        if (part && (i >= text.size() || text[i++] != L'.')) return false;
+        const std::size_t start = i; std::uint64_t value = 0;
+        while (i < text.size() && text[i] >= L'0' && text[i] <= L'9') { value = value * 10 + (text[i] - L'0'); if (value > 0xFFFFFFFFull) return false; ++i; }
+        if (i == start) return false;
+        out[part] = static_cast<std::uint32_t>(value);
+    }
+    return i == text.size() || text[i] != L'.';   // a fifth number is not a runtime version
+}
+enum class Floor { Ok, Below, Unknown };
+inline Floor CheckRuntimeFloor(const std::wstring& version, const wchar_t* floor = MinimumRuntime) {
+    std::uint32_t v[4], f[4];
+    if (!ParseRuntimeVersion(version, v) || !ParseRuntimeVersion(floor, f)) return Floor::Unknown;
+    for (int i = 0; i < 4; ++i) if (v[i] != f[i]) return v[i] < f[i] ? Floor::Below : Floor::Ok;
+    return Floor::Ok;
+}
+// The log line for a runtime below the floor or not understood; empty when it is recent enough.
+inline std::wstring RuntimeFloorLog(const std::wstring& version) {
+    switch (CheckRuntimeFloor(version)) {
+    case Floor::Ok: return L"";
+    case Floor::Below:
+        return L"RUNTIME TOO OLD found=" + version + L" floor=" + MinimumRuntime +
+               L" (passkey / Windows Hello prompt fixes missing; the Evergreen runtime should update itself through Microsoft Edge Update)";
+    case Floor::Unknown: return L"RUNTIME version not understood found=" + version + L" floor=" + MinimumRuntime;
+    }
+    return L"";
+}
+
 // ---------------------------------------------------------------- overrides
 // A discovery override changes WHICH runtime the loader looks for: installing the Evergreen
 // runtime cannot satisfy an override that points elsewhere, and the browser never edits it.

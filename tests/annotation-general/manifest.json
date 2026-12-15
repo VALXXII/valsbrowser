@@ -576,6 +576,21 @@
       "timeout": 600
     },
     {
+      "id": "lot4-hidden-desktop",
+      "title": "Lot 4 : la bulle quand la page défile et se réorganise (bord suivi, règles 5 et 6, E4), vrai navigateur sur un bureau caché",
+      "part": "night",
+      "cmd": [
+        "{python}",
+        "-X",
+        "utf8",
+        "-I",
+        "tests/chat/final/lot4_hidden_desktop.py",
+        "build/{build}",
+        "nuit"
+      ],
+      "timeout": 600
+    },
+    {
       "id": "focus-annotation",
       "title": "Mode Focus avec le mode Annotation : bandeau et chat gardés, rien ne saute (barre du haut)",
       "part": "night",
