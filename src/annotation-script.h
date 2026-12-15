@@ -1340,10 +1340,33 @@ function smooth(on) {
   var l = [padEl, gapEl, marEl].concat(insPool.pl, insPool.gl, insPool.ml);
   for (var i = 0; i < l.length; i++) { if (on && !reduced) l[i].classList.add('sm'); else l[i].classList.remove('sm'); }
 }
+// Anim J4 / bubble 6: the bubble closes — its frame and labels become the hover / selection frame in the same image (same
+// box, same labels, opacity 1, no fade, the inspector kept): the mirror of the opening's swap (place(), D1). Before: the
+// frame, its labels and the hatches vanished for a frame, then faded back in on the same element.
+function takeOver(el) {
+  if (!bx || !el || bx.wrap.style.display === 'none') return false;
+  anchor(frameWrap, el);
+  glide(false); moveOnly(false);
+  fill.style.transform = bx.frame.style.transform; fill.style.width = bx.frame.style.width; fill.style.height = bx.frame.style.height; fill.style.borderWidth = bx.frame.style.borderWidth;
+  if (bx.frame.classList.contains('nb')) fill.classList.add('nb'); else fill.classList.remove('nb');
+  label.textContent = bx.left.textContent; label2.textContent = bx.right.textContent;
+  if (bx.left.classList.contains('xi')) label.classList.add('xi'); else label.classList.remove('xi');
+  label.style.transform = bx.left.style.transform; label2.style.transform = bx.right.style.transform; label2.style.translate = bx.right.style.translate;
+  setOpacity(1); for (var i = 0; i < parts.length; i++) void getComputedStyle(parts[i]).opacity;
+  glide(true);
+  shown = true; hiddenAt = 0; placed = { el: el, range: null, key: '' };   // the next placement of this element writes the same values
+  return true;
+}
 function followSet(a) {
   if (followTimer) { clearInterval(followTimer); followTimer = 0; }
-  var drew = follow && follow.draw; followWins(follow, false); follow = null; followLast = ''; bxPlace(null);
-  if (drew) { smooth(false); placeSpace(null, false); haveMove = px >= 0; schedule(); }   // the hover frame (and its inspector) come back under the pointer
+  var drew = follow && follow.draw, handed = !!(drew && !idle() && !peek && takeOver(follow.el));
+  followWins(follow, false); follow = null; followLast = ''; bxPlace(null);
+  if (drew) {
+    smooth(false);
+    if (!handed) { placeSpace(null, false); haveMove = px >= 0; schedule(); }   // the hover frame (and its inspector) come back under the pointer
+    else if (inside && px >= 0) { haveMove = true; schedule(); }   // from the bubble's frame: the same element, nothing moves; another one, it glides there
+    else { cur = null; haveMove = false; place(null); }   // the pointer is not over the page (on the bubble): the frame fades out from there
+  }
   if (!a) return true;
   var el = null, deep = '';
   if (a.current && cur && cur.el && !cur.range) el = cur.el;   // may be inside same-origin frames: its place is read through them (frameChain)
