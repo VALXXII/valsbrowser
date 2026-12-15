@@ -929,3 +929,8 @@ tests : `tests/chat-panel/compact_b.py`.
   « × échec » (64 px) à sa place dans la liste, qui ne s'ouvre pas ; les commandes aussi (décision de Chief). Un refus —
   ligne grise avec le mot de son type (« Commande / Lecture / Page web / Outil / Déplacement / Suppression / Modification
   refusé(e) · … », sinon « Étape refusée · » et le titre de l'étape), jamais comptée. Planches : `design/chat-compact-b-evidence/paper/cas/12-*`, `13-*`.
+- Cas 14 (échecs des autres étapes) : ce qui n'a pas eu lieu dit « N'a pas pu chercher « … » / ouvrir <adresse> / utiliser
+  <outil> » ; une commande lancée puis en échec « Échec de <commande> » (jamais « (échec) »). Une commande lancée compte
+  (« 2 · 1 échec ») ; recherches, pages et outils en échec ne comptent pas mais gardent leur ligne marquée. Une pastille qui
+  n'a que des échecs : son icône et « 1 échec » en rouge, sans nombre ni +/− (bulle « Modification en échec · X ») ; ouverte,
+  la ligne en échec seule, sans « Voir les changements ». Liste des commandes : une colonne de 64 px, la croix avant « échec ».

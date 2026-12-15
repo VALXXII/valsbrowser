@@ -618,6 +618,20 @@
       cbRefused("t0", { title: "mcp__browser-annotations-preview__browser_page_capture", kind: "other" })], { changes: C_CHG7.slice(0, 3) }),
   });
   SC["cb-cas-12-pages"] = SC["cb-cas-10-pages"];
+  // cas 14 · failures of the other steps: a search, a page, a tool that could not happen, a command that ran then failed
+  const cbFailed = (k, extra) => CBS(k, Object.assign({ status: "failed" }, extra));
+  const C14 = [cbRead("r0", "src/pages/Checkout.tsx"), cbRead("r1", "src/components/Field.tsx"), cbRead("r2", "src/styles/Form.module.css"),
+    cbFailed("s0", { title: "Search (max-width", kind: "search", args: { pattern: "(max-width", path: "src" } }), cbFind("s1", "@media", "src"),
+    cbFailed("w0", { title: "Fetch https://web.dev/learn/css", kind: "fetch", args: { url: "https://web.dev/learn/css" } }),
+    cbFailed("t0", { title: "mcp__browser-annotations-preview__browser_page_capture", kind: "other" }),
+    cbCmd("x0", "npm run build", true), cbSay("m1", "Le build ne trouve pas vite.config.ts. Je regarde ailleurs.")];
+  Object.assign(SC, {
+    "cb-cas-14-direct": runWith(38, C14.concat([CBS("x1", { title: "npm run typecheck", kind: "execute", status: "in_progress", args: { command: "npm run typecheck" } })])),
+    "cb-cas-14": doneWith(C14.concat([cbCmd("x1", "npm run typecheck")]), { answer: "C'est fait : sous 640 px, le formulaire passe en une colonne. Le build échoue encore (vite.config.ts introuvable), le typecheck passe.",
+      ms: 126000, changes: [cbChg("src/styles/Form.module.css", 14, 7), cbChg("src/components/Field.tsx", 4, 2)] }).concat(openChip("cmd")),
+    "cb-cas-14-que-echecs": doneWith([cbRead("r0", "src/pages/Checkout.tsx"), cbFail("e0", "edit", "src/pages/Checkout.tsx")],
+      { answer: "Je n'ai rien changé : Checkout.tsx est en lecture seule. Rends-le modifiable et je recommence.", ms: 32000, changes: [] }).concat(openChip("mod")),
+  });
   // « Ton agent » (worker B): the first message's block while no agent is ready (Paper 22N3-0), from `agents.setup` as
   // src/chat-ton-agent.h sends it (the words are the host's catalogue). `ta(...)` builds one; the rows from the agents' one status.
   const TA_ROW = {

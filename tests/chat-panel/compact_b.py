@@ -465,13 +465,13 @@ try:
     # cas 1b · commands in mono, the state column; the chip « 2 · 1 échec »
     load("cb-cas-1b", h=700)
     r1b = cdp.js("""(()=>{const b=document.querySelector('.cb-chip[data-cb=cmd]'),l=document.querySelector('.cb-list');const rows=Array.from(l.querySelectorAll('.cb-item'));
-      const code=getComputedStyle(rows[0].querySelector('.cb-code')),st=rows[0].querySelector('.cb-state');
+      const code=getComputedStyle(rows[1].querySelector('.cb-code')),st=rows[0].querySelector('.cb-state'),fc=getComputedStyle(rows[0].querySelector('.cb-code')).color,sw=rows[1].querySelector('.cb-state').getBoundingClientRect().width;
       return {chip:b.innerText,name:b.getAttribute('aria-label'),sep:getComputedStyle(b.querySelector('.cb-sep')).color,fail:getComputedStyle(b.querySelector('.cb-m')).color,
         rows:rows.map(r=>[r.querySelector('.cb-code').textContent,r.querySelector('.cb-state').innerText,!!r.querySelector('.cb-state svg')]),code:[code.fontFamily.split(',')[0],code.fontSize,code.lineHeight,code.color,code.fontVariantLigatures],
-        stw:st.getBoundingClientRect().width,stc:getComputedStyle(st.querySelector('span')).color,x:getComputedStyle(st.querySelector('svg')).color,h:l.getBoundingClientRect().height,rows2:document.querySelector('.cb-chips').getBoundingClientRect().height}})()""")
+        stw:st.getBoundingClientRect().width,sw,fc,stc:getComputedStyle(st.querySelector('span')).color,x:getComputedStyle(st.querySelector('svg')).color,h:l.getBoundingClientRect().height,rows2:document.querySelector('.cb-chips').getBoundingClientRect().height}})()""")
     check(r1b["chip"] == "2 · 1 échec" and r1b["name"] == "2 commandes · 1 échec" and r1b["sep"] == "rgba(255, 255, 255, 0.4)" and r1b["fail"] == "rgb(255, 138, 128)"
           and r1b["rows"] == [['npx stylelint "src/**/*.css"', "échec", True], ["npx vitest run src/components/form", "", True]] and r1b["code"] == ['"JetBrains Mono"', "11px", "16px", "rgba(255, 255, 255, 0.8)", "none"]
-          and r1b["stw"] == 64 and r1b["stc"] == "rgb(255, 138, 128)" and r1b["x"] == "rgb(255, 123, 110)" and r1b["h"] == 64,
+          and r1b["stw"] == 64 and r1b["sw"] == 64 and r1b["fc"] == "rgba(255, 255, 255, 0.5)" and r1b["stc"] == "rgb(255, 138, 128)" and r1b["x"] == "rgb(255, 123, 110)" and r1b["h"] == 64,
           "cas 1b + Chief's decision: « 2 · 1 échec »; each command in JetBrains Mono 11/16; a failed one « × échec » (cross #FF7B6E, word #FF8A80, 64 px, cas 13's drawing), else a check; 64 px", r1b)
     turn_shot("1b-commandes", "1b-commandes.png")
     # cas 1c · searches: text in mono, « dans » the folder in grey; no count (the agents do not tell it)
@@ -517,8 +517,8 @@ try:
                  "D'accord, je garde sa largeur. Je règle seulement l'espace autour.", "Modifie Address.module.css…"], "cas 5 · 4: the refused change stays as a grey row « Modification refusée · Checkout.tsx »", r5)
     turn_shot("5-refus", "5-refus.png")
     load("cb-cas-5-echec", h=500)
-    r5e = cdp.js("(()=>{const n=document.querySelector('.cb-row.cb-fail');return [n.querySelector('.cb-tx').textContent,getComputedStyle(n).color,getComputedStyle(n.querySelector('.fail-tag')).color,getComputedStyle(n.querySelector('.cb-mk')).color]})()")
-    check(r5e == ["A lancé npm run build (échec)", "rgba(255, 255, 255, 0.5)", "rgb(255, 123, 110)", "rgb(255, 123, 110)"], "cas 5 · 3: a failed step — red cross #FF7B6E, words #FFFFFF80, « (échec) » red", r5e)
+    r5e = cdp.js("(()=>{const n=document.querySelector('.cb-row.cb-fail');return [n.querySelector('.cb-tx').textContent,getComputedStyle(n).color,!!n.querySelector('.fail-tag'),getComputedStyle(n.querySelector('.cb-mk')).color]})()")
+    check(r5e == ["Échec de npm run build", "rgba(255, 255, 255, 0.5)", False, "rgb(255, 123, 110)"], "cas 5 · 3 (as cas 14 words it): a failed command — red cross #FF7B6E, « Échec de npm run build » #FFFFFF80, no « (échec) »", r5e)
     turn_shot("5-echec", "5-echec.png")
     load("cb-cas-5-attente", h=698)
     r5w = cdp.js("(()=>{const n=document.querySelector('.cb-row.cb-want'),w=document.querySelector('.cb-wait');return [n.querySelector('.cb-tx').textContent,getComputedStyle(n).color,w?w.textContent:null,w?[getComputedStyle(w).color,getComputedStyle(w).fontSize,getComputedStyle(w).fontWeight,getComputedStyle(w).lineHeight,getComputedStyle(w).animationName]:null,document.querySelector('.turn .working').hidden]})()")
@@ -665,6 +665,33 @@ try:
     r13g = cdp.js("Array.from(document.querySelectorAll('.cb-chip')).map(b=>b.dataset.cb+':'+b.getAttribute('aria-label'))")
     check([c for c in r13g if c.startswith(("web", "mcp"))] == ["web:1 page web consultée"], "cas 13 · 4: « pages web » counts the page visited only; no « outils externes » chip (its one tool was refused)", r13g)
 
+    # cas 14 · failures of the other steps
+    load("cb-cas-14-direct", h=500)
+    cdp.js("document.querySelector('.cb-earlier')&&document.querySelector('.cb-earlier').click()"); time.sleep(.4)   # the four failures, older ones unfolded
+    r14a = cdp.js("Array.from(document.querySelectorAll('.cb-thread > .cb-row.cb-fail')).map(r=>[r.querySelector('.cb-tx').textContent,getComputedStyle(r.querySelector('.cb-tx')).color,!!r.querySelector('.fail-tag')])")
+    check(r14a == [["N'a pas pu chercher « (max-width »", "rgba(255, 255, 255, 0.5)", False], ["N'a pas pu ouvrir web.dev/learn/css", "rgba(255, 255, 255, 0.5)", False],
+                   ["N'a pas pu utiliser Capturer la page", "rgba(255, 255, 255, 0.5)", False], ["Échec de npm run build", "rgba(255, 255, 255, 0.5)", False]],
+          "cas 14: in the thread — « N'a pas pu chercher / ouvrir / utiliser … », « Échec de npm run build », at 50 %, never « (échec) »", r14a)
+    load("cb-cas-14", h=700)
+    r14b = cdp.js("""Array.from(document.querySelectorAll('.cb-chip')).map(b=>[b.dataset.cb,b.innerText.replace(/\\n/g,''),b.getAttribute('aria-label'),
+      (b.querySelector('.cb-fails')?getComputedStyle(b.querySelector('.cb-fails')).color:'')])""")
+    check(r14b == [["mod", "2 fichiers modifiés+18−9", "2 fichiers modifiés, 18 lignes ajoutées, 9 retirées", ""], ["read", "3", "3 fichiers lus", ""],
+                   ["cmd", "2 · 1 échec", "2 commandes · 1 échec", ""], ["find", "1 · 1 échec", "1 recherche · 1 échec", ""],
+                   ["web", "1 échec", "1 échec", "rgb(255, 138, 128)"], ["mcp", "1 échec", "1 échec", "rgb(255, 138, 128)"]],
+          "cas 14: chips — a failed command counts (« 2 · 1 échec »), a failed search does not (« 1 · 1 échec »); a chip with only failures: its icon and « 1 échec » in red, no « 0 »", r14b)
+    r14c = cdp.js("Array.from(document.querySelectorAll('.cb-list .cb-item')).map(r=>[r.querySelector('.cb-code').textContent,r.classList.contains('cb-failed'),getComputedStyle(r.querySelector('.cb-code')).color,Array.from(r.querySelector('.cb-state').children).map(n=>n.tagName.toLowerCase()).join('+'),Math.round(r.querySelector('.cb-state').getBoundingClientRect().width)])")
+    check(r14c == [["npm run build", True, "rgba(255, 255, 255, 0.5)", "svg+span", 64], ["npm run typecheck", False, "rgba(255, 255, 255, 0.8)", "svg", 64]],
+          "cas 14: commands list — the failed one at 50 %, the red cross BEFORE « échec », a 64 px column for every row", r14c)
+    for k, want in (("find", ["(max-width", True]), ("web", ["web.dev", True]), ("mcp", ["Capturer la page", True])):
+        cdp.js(f"document.querySelector('.cb-chip[data-cb={k}]').click()"); time.sleep(.35)
+        rk = cdp.js("(()=>{const r=document.querySelector('.cb-list:not(.cb-ghost) .cb-failed');return r?[(r.querySelector('.cb-code,.cb-dom,.cb-nm')||{}).textContent,!!r.querySelector('.cb-fstate'),r.tagName]:null})()")
+        check(rk and rk[:2] == want and rk[2] == "DIV", f"cas 14: the « {k} » list — the failed row keeps its place, « × échec » at the right, it opens nothing", rk)
+    load("cb-cas-14-que-echecs", h=500)
+    r14d = cdp.js("""(()=>{const b=document.querySelector('.cb-chip.cb-mod');return {chip:b.innerText,name:b.getAttribute('aria-label'),c:getComputedStyle(b.querySelector('.cb-fails')).color,
+      list:Array.from(document.querySelectorAll('.cb-list:not(.cb-ghost) > *')).map(n=>n.className),read:document.querySelector('.cb-chip[data-cb=read]').innerText}})()""")
+    check(r14d == {"chip": "1 échec", "name": "Modification en échec · Checkout.tsx", "c": "rgb(255, 138, 128)", "list": ["cb-file cb-failed"], "read": "1"},
+          "cas 14: only failures — « 1 échec » in red (no « 0 fichiers modifiés », no +/−), its bubble « Modification en échec · Checkout.tsx »; open, the failed row only, no « Voir les changements »", r14d)
+
     if COMPARE:
         try:
             from PIL import Image, ImageCms
@@ -764,6 +791,7 @@ try:
     run_frames("cas 13: a failed change arrives in the thread", "cb-cas-13-modif-live", None, "devHost.send({type:'toolCall',turnId:'t1',id:'f9',title:'Edit src/a.css',kind:'edit',status:'failed',locations:[{path:'src/a.css'}]})", h=330)
     run_frames("cas 13: a running step refused (its grey row)", "cb-cas-13-modif-live", None, "devHost.send({type:'toolCallUpdate',id:'e3',status:'failed',refused:true})", h=330)
     run_frames("cas 13: the failed change's list opens and closes", "cb-cas-13-modif", chip("mod"), chip("mod") + ";" + W.format(300) + ";" + chip("mod"), h=380, ms=800)
+    run_frames("cas 14: a command fails, then a search that could not happen", "cb-cas-14-direct", None, "devHost.send({type:'toolCallUpdate',id:'x1',status:'failed'});devHost.send({type:'toolCall',turnId:'t1',id:'s9',title:'Search grid',kind:'search',status:'failed',args:{pattern:'grid'}})", h=330)
     run_frames("a chip clicked during the end of the turn (interrupted)", "cb-en-cours", None, END + ";" + W.format(90) + ";document.querySelector('.cb-chip.cb-mod').click()", h=330)
     cdp.call("Emulation.setDeviceMetricsOverride", width=380, height=698, deviceScaleFactor=1, mobile=False)
 

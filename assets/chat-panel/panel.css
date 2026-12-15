@@ -309,6 +309,8 @@ svg.i { display: block; flex-shrink: 0; }
 .cb-state.cb-fstate svg { opacity: 1; color: var(--danger); }
 .cb-failed .cb-fn, .cb-failed > .cb-nm { color: #FFFFFF80; }
 .cb-failed .cb-dir { color: #FFFFFF4D; }
+.cb-failed .cb-code, .cb-page.cb-failed .cb-dom { color: #FFFFFF80; }   /* cas 14: a failed command, search, page or tool at 50 % */
+.cb-cmdrow .cb-state { width: 64px; }                                   /* cas 14: one 64 px state column in the commands list */
 /* cas 13 · 1: « 3 fichiers modifiés +21 −18 ·  1 échec » — the dot #FFFFFF66 400, « 1 échec » #FF8A80 500 */
 .cb-chip .cb-fails { flex-shrink: 0; color: #FF8A80; font-weight: 500; white-space: pre; }
 /* cas 12: a page's address — its domain in clear (500), its path in grey, cut in the middle of the path */
