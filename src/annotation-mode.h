@@ -108,7 +108,10 @@ bool Reduced() { return motion.ReducedMotion(); }
 // page under it move together at every frame, on one ramp and one curve, whatever moves it (the mode on / off, « sélection »
 // on / off). Reduced motion: no slide (the band fades at its place; the page steps in at the start, out at the end).
 inline constexpr int BandSlideInMs = 240, BandSlideOutMs = 240;   // R25: ~12 frames at 60 Hz, regular steps
-AUI::Ramp bandSlide; bool bandSliding = false, bandHideAtEnd = false, bandFadeOut = false; int bandFrames = 0;
+AUI::Ramp bandSlide; bool bandSliding = false, bandHideAtEnd = false, bandDropOwed = false; int bandFrames = 0;
+// bandDropOwed (reduced motion's exit, « sélection » off): the page has stepped up; the band, still whole over the page's
+// top, is taken away at the next frame (the page's window lands a compositor frame after its move: never a frame with the
+// page down and no band). Place leaves the band where it is meanwhile.
 // Jump audit 2, by construction: at the entry the band is shown (fully hidden) first and the ramp starts at the NEXT frame,
 // once that first present is on screen (bandArmed); the entry veil starts then too (veilOwed), never before the band.
 bool bandArmed = false, veilOwed = false;
@@ -367,12 +370,12 @@ void Place() {
     // Jump audit 6: fullscreen (F11, or a page's element) while the mode is on: the band stayed at the chrome's place over the
     // fullscreen page. The mode ends with the switch, as it cannot start in fullscreen (Available): the band goes in the same
     // frame as the chrome (the switch is instant), and the mode's exit follows from the message loop (not inside this Layout).
-    if ((s.active || bandSliding || bandFadeOut) && (InFullscreen() || PageFullscreenActive())) {
-        bandSliding = bandHideAtEnd = bandFadeOut = false; banner.SetSlideDriven(false);
+    if ((s.active || bandSliding || bandDropOwed) && (InFullscreen() || PageFullscreenActive())) {
+        bandSliding = bandHideAtEnd = bandDropOwed = false; banner.SetSlideDriven(false);
         if (banner.OnScreen()) { banner.Hide(false); banner.SetHidden(0); }
         if (s.active && EnsurePost()) PostMessageW(post, FullscreenExit, 0, 0);
     }
-    if (s.active || bandSliding || bandFadeOut) PlaceBand();   // jump audit 1: also while it slides out after the exit
+    if ((s.active || bandSliding) && !bandDropOwed) PlaceBand();   // jump audit 1: also while it slides out after the exit
     if (veil.Running()) veil.Move(VeilRect(Active()));
     Chat::Layout();
     XoReposition();   // iframes case 2: the frame card and its panel follow the layout
@@ -983,10 +986,9 @@ void BandSlideApply(NativeChrome::Motion::Time now) {
 void StartVeil() { if (!veil.Start(VeilRect(Active()), Reduced())) Log(L"ANNOTATE entry veil unavailable"); }   // V3-B: entry only
 struct BandSlideClient : AUI::Animator::Client {
     bool Frame(NativeChrome::Motion::Time now) override {
-        if (bandFadeOut) {   // reduced motion's exit: the band fades at its place, then the page steps up
-            if (banner.OnScreen()) return true;
-            bandFadeOut = false; chrome.annotationBand = 0; SyncChrome(); Layout();
-            Log(L"ANNOTATE band faded out (reduced motion)"); return false;
+        if (bandDropOwed) {   // reduced motion's exit: the page stepped up at the previous frame; the band goes now
+            bandDropOwed = false; banner.Hide(false); banner.SetHidden(0);
+            Log(L"ANNOTATE band gone with the page's step (reduced motion)"); return false;
         }
         if (!bandSliding) return false;
         if (bandArmed) {   // the band's first present (fully hidden) went out at the previous frame: the ramp starts now, on this clock
@@ -1006,7 +1008,7 @@ struct BandSlideClient : AUI::Animator::Client {
 // The band comes in (the mode's entry, « sélection » on): from where it is on screen.
 void BandIn(bool reduced) {
     const float full = float(AUI::BannerSpec::height);
-    bandHideAtEnd = false; bandFadeOut = false;
+    bandHideAtEnd = false; bandDropOwed = false;
     if (reduced) {   // no motion: the band whole at once, presented BEFORE the page steps under it (no frame with the page down and no band)
         bandSliding = bandArmed = false; bandSlide.Snap(1.f); banner.SetHidden(0);
         chrome.annotationBand = full;
@@ -1031,13 +1033,17 @@ void BandOut(bool reduced) {
     bandArmed = veilOwed = false;   // an exit before the entry's ramp started: nothing more starts
     banner.BeginClose();   // jump audit 7, 8: inert, what it shows stays until it is gone
     if (reduced || !banner.OnScreen()) {
+        // Reduced motion's rule here, as for the entry and the R25 slide: at once, the band and the page together (a fade at
+        // its place left the page 32 DIP down under an empty strip for ~105-155 ms on the real window: a half state). The
+        // page steps up now; the band, whole, stays over the page's top for this frame and goes at the next (bandDropOwed).
         bandSliding = false; bandHideAtEnd = false; bandSlide.Snap(0.f); banner.SetSlideDriven(false);
-        banner.Hide(true);   // jump audit 12: the 150 ms fade, as at the entry
-        if (banner.OnScreen()) { bandFadeOut = true; AUI::Animator::Get().Request(&bandSlideClient); }
-        else { chrome.annotationBand = 0; SyncChrome(); Layout(); }
+        const bool shown = banner.OnScreen();
+        bandDropOwed = shown;   // before the Layout: Place leaves the band where it is
+        chrome.annotationBand = 0; SyncChrome(); Layout();
+        if (shown) AUI::Animator::Get().Request(&bandSlideClient); else banner.Hide(false);
         return;
     }
-    bandFadeOut = false;
+    bandDropOwed = false;
     if (!bandSliding) bandSlide.Snap(1.f);
     bandSlide.Set(0.f, now, BandSlideOutMs, AUI::Curves::easeOut);
     bandHideAtEnd = true; bandSliding = true; bandVisible = chrome.annotationBand; banner.SetSlideDriven(true);
