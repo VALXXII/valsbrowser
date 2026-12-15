@@ -232,7 +232,7 @@ root.innerHTML = '<style>' +
 var accentStyle = root.querySelector('style.a'); accentStyle.textContent = accentCss();
 // Anim J15: the motion rules, rebuilt by the « reduced » command (the setting changed while the mode is on): the frame's
 // glide (reduced: its opacity only, the place jumps).
-function motionCss() { return '.on{transition:' + (reduced ? 'opacity 120ms ease-out' : T) + '}'; }
+function motionCss() { return '.on{transition:' + (reduced ? 'opacity 120ms ease-out' : T) + '}' + (reduced ? '' : '.on.tt{transition:' + T + ',translate 120ms cubic-bezier(0.2,0,0,1)}'); }
 var motionStyle = root.querySelector('style.m'); motionStyle.textContent = motionCss();
 var parts = root.querySelectorAll('.x'), shields = [];
 var fill = parts[0], label = parts[1], label2 = parts[2];   // R27: the frame's box (fill + border); R14: name | size
@@ -720,7 +720,7 @@ function boxTo(el, fb, viaTransform) {
 function labelsPlace(fb, lw, rw) {
   var above = fb.y - 20 >= 0, y = above ? fb.y - 20 : Math.min(fb.y + fb.h, innerHeight - 20);
   var lx = Math.max(2, Math.min(fb.x, innerWidth - 2 - lw)), rx = Math.min(innerWidth - 2, fb.x + fb.w) - rw;
-  if (rx >= lx + lw + 2) return { lx: lx, rx: rx, y: y, ry: y, both: true };
+  if (rx >= lx + lw + 2) return { lx: lx, rx: rx, y: y, ry: y, both: true, ra: true };
   var e = edgeShown(), ix = Math.max(2, Math.min(fb.x + e, innerWidth - 2 - rw));
   return above ? { lx: lx, rx: ix, y: y, ry: fb.y + e, both: false } : { lx: lx, rx: lx, y: y, ry: Math.min(y + 20, innerHeight - 20), both: false };
 }
@@ -732,7 +732,18 @@ function xoLabelsPlace(fb, lw, rw) {
   var e = edgeShown(), above = fb.y - 20 >= 0;
   var lx = Math.max(2, Math.min(fb.x + e, innerWidth - 2 - lw)), ly = Math.min(Math.max(fb.y + e, 0), innerHeight - 20);
   var rx = Math.min(innerWidth - 2, fb.x + fb.w) - rw, ry = above ? fb.y - 20 : Math.min(fb.y + fb.h, innerHeight - 20);
-  return { lx: lx, y: ly, rx: rx, ry: ry, both: false };
+  return { lx: lx, y: ly, rx: rx, ry: ry, both: false, ra: true };
+}
+// Anim J7: the size label rides the frame's right edge when it sits there — its width changes at once with its text, its
+// right edge glides with the frame's corner (before: placed by its NEW width from the start, its right edge began off the
+// corner by the change of width); left-anchored inside the frame (R33) or under the name. A switch between the two
+// glides too (« tt »: its offset transitions with the place). Both edges on device pixels (R45: the same text pixels on
+// hover and in the bubble's labels, placed by this same rule).
+var l2ra = null;
+function sizeAt(el, lp, rw, glides) {
+  if (glides) { if (l2ra !== null && l2ra !== !!lp.ra) el.classList.add('tt'); else el.classList.remove('tt'); l2ra = !!lp.ra; }
+  el.style.translate = lp.ra ? (-snap(rw)).toFixed(6) + 'px 0px' : '0px 0px';
+  atPx(el, lp.ra ? lp.rx + rw : lp.rx, lp.ry);
 }
 // The value labels keep off the element labels (both boxes, + 2 px of air).
 function labelBoxes(lp, lw, rw) {
@@ -776,7 +787,7 @@ function place(info) {
   placed = { el: info.el, range: info.range, key: key };
   if (first) moveOnly(true);
   boxTo(fill, fb);   // R27: one bordered box, the conversation frame's rectangle
-  atPx(label, lp.lx, lp.y); atPx(label2, lp.rx, lp.ry);   // R33: the size label never disappears; R45: device pixels
+  atPx(label, lp.lx, lp.y); sizeAt(label2, lp, rw, true);   // R33: the size label never disappears; R45: device pixels
   labelBox = labelBoxes(lp, lw, rw);
   if (first) { void getComputedStyle(fill).transform; moveOnly(false); setOpacity(1); shown = true; }
   else if (fading) { setOpacity(1); shown = true; }
@@ -1311,7 +1322,7 @@ function bxPlace(el, r, at) {
   if (bx.right.textContent !== t2) bx.right.textContent = t2;
   var lw = bx.left.offsetWidth || 120, rw = bx.right.offsetWidth || 60, lp = labelsPlace(fb, lw, rw);
   atPx(bx.left, lp.lx, lp.y);
-  atPx(bx.right, lp.rx, lp.ry);   // R33: under the name, inside the frame, when narrow; R45: placed as the hover labels
+  sizeAt(bx.right, lp, rw, false);   // R33: under the name, inside the frame, when narrow; R45: placed as the hover labels
   // R16: the padding and gap of the selected element stay drawn, bubble open. R37: computed in the same frame as the
   // frame and its labels (glued while scrolling); the soft transition only when a VALUE changed (padding, gap, size),
   // never for a move (scroll, window resize), and never while a restyle (R36) is followed frame by frame.
