@@ -419,6 +419,20 @@ int wmain(int argc, wchar_t** argv) {
             Expect(EqualRect(&fr.back().page, &restOn), "turn round: landed in place");
             Ann::Exit(L"jump audit test"); std::vector<Frame> out; drive(out);
         }
+        // the entry veil on the page at every frame, its bottom where the page will rest (item 18)
+        {   SetLayout(TP2::Top); Ann::s = Ann::Session{}; Ann::s.active = true; Ann::SyncChrome();
+            Ann::BandIn(false); Expect(Ann::veil.Start(Ann::VeilRect(Active()), false), "veil: started");
+            int off = 0, bottomMoved = 0; LONG bottom = Ann::veil.LayerForTest().Rect().bottom; const auto t0 = MO::Now();
+            for (int f = 1; f <= 60 && Ann::bandSliding; ++f) {
+                Ann::bandSlideClient.Frame(t0 + std::chrono::milliseconds(16 * f));
+                const RECT v = Ann::veil.LayerForTest().Rect(), pg = pages[current]->placed;
+                if (v.top != pg.top || v.left != pg.left || v.right != pg.right) ++off;
+                if (v.bottom != bottom) ++bottomMoved;
+            }
+            Expect(off == 0, "veil: on the page at every frame of the entry (" + std::to_string(off) + " frames off)");
+            Expect(bottomMoved == 0, "veil: its bottom stays where the page rests (no rim jump when the slide lands)");
+            Ann::veil.Destroy(); Ann::Exit(L"jump audit test"); std::vector<Frame> out; drive(out);
+        }
         // reduced motion: the band fades at its place; the page steps in at the start, out at the end; no half state (item 12)
         {   motion.SetReducedMotion(true); SetLayout(TP2::Top); Relayout();
             const RECT restOff = pages[current]->placed;

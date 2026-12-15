@@ -331,13 +331,21 @@ RECT PageClient(const std::shared_ptr<Tab>& t) {
     if (t && !IsRectEmpty(&t->placed)) return t->placed;
     RECT c{}; GetClientRect(window, &c); c.top = S(PageTopDip()); return c;   // Mode Focus: under the banner, not the toolbar
 }
+// The entry veil's rectangle: the page's, except while the band slides: the page then keeps its size and its bottom goes
+// past the window (ContentBox); the veil keeps the page's resting bottom (4 DIP above the window's), so its rim does not
+// jump up 32 DIP when the slide lands.
+RECT VeilRect(const std::shared_ptr<Tab>& t) {
+    RECT r = PageClient(t);
+    if (bandSliding && !InFullscreen()) r.bottom = std::max(r.top, std::min<LONG>(r.bottom, S(chrome.height - NativeChrome::Sidebar::Zone::inset)));
+    return r;
+}
 RECT ClientScreen() { RECT r{}; GetClientRect(window, &r); MapWindowPoints(window, nullptr, reinterpret_cast<POINT*>(&r), 2); return r; }
 RECT PageScreen(const std::shared_ptr<Tab>& t) { RECT r = PageClient(t); MapWindowPoints(window, nullptr, reinterpret_cast<POINT*>(&r), 2); return r; }
 void EnsureUi();
 void XoReposition();
 void Place() {
     if (s.active || bandSliding || bandFadeOut) banner.Move(CoveredBand());   // jump audit 1: also while it slides out after the exit
-    if (veil.Running()) veil.Move(PageClient(Active()));
+    if (veil.Running()) veil.Move(VeilRect(Active()));
     Chat::Layout();
     XoReposition();   // iframes case 2: the frame card and its panel follow the layout
 }
@@ -1029,7 +1037,7 @@ void Activate(const Start& st) {
         first.busy = connect.Visible() || OnboardingOpen();
         banner.SetReminder(!first.busy && !AnnotationOnboarding::ShouldShow(first) && ReminderWanted(), false);
     }
-    if (!veil.Start(PageClient(t), Reduced())) Log(L"ANNOTATE entry veil unavailable");   // V3-B: entry only
+    if (!veil.Start(VeilRect(t), Reduced())) Log(L"ANNOTATE entry veil unavailable");   // V3-B: entry only
     if (!purged) { purged = true; const std::int64_t retention = Prefs::Retention(settings); Run([retention] { std::lock_guard<std::mutex> g(writeLock); Store().Purge(retention); }, nullptr); }   // retention: first use of the session
     // Launch rule (« Ton agent »): the tutorial the first time; otherwise nothing opens by itself — the band's reminder only.
     const bool direct = st.kind != 0;   // started on an element from the page menu: its bubble or its chip comes first
