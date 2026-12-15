@@ -128,6 +128,9 @@ SJ::Value PanelStrings() {
         {"chat_cb_fetched", I::chat_cb_fetched}, {"chat_cb_fetching", I::chat_cb_fetching},
         {"chat_cb_moved_to", I::chat_cb_moved_to}, {"chat_cb_moving_to", I::chat_cb_moving_to},
         {"chat_cb_used_tool", I::chat_cb_used_tool},
+        {"chat_cb_thinking", I::chat_cb_thinking}, {"chat_cb_thought", I::chat_cb_thought},
+        {"chat_cb_dur_s", I::chat_cb_dur_s}, {"chat_cb_dur_min", I::chat_cb_dur_min}, {"chat_cb_dur_min_s", I::chat_cb_dur_min_s},
+        {"chat_cb_line", I::chat_cb_line}, {"chat_cb_conflict_one", I::chat_cb_conflict_one}, {"chat_cb_conflict_other", I::chat_cb_conflict_other},
         {"chat_cb_gauge_name", I::chat_cb_gauge_name}, {"chat_cb_gauge_detail", I::chat_cb_gauge_detail},
         {"chat_cb_gauge_full", I::chat_cb_gauge_full}, {"chat_cb_gauge_label", I::chat_cb_gauge_label},
         {"chat_cb_gauge_warn", I::chat_cb_gauge_warn}};

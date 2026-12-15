@@ -2803,6 +2803,11 @@
     chat_cb_failed_n_tool_one: "{0} outil en échec", chat_cb_failed_n_tool_other: "{0} outils en échec",
     chat_cb_searched: "A cherché « {0} »", chat_cb_searching: "Cherche « {0} »…", chat_cb_fetched: "A consulté {0}", chat_cb_fetching: "Consulte {0}…",
     chat_cb_moved_to: "A déplacé {0} vers {1}", chat_cb_moving_to: "Déplace {0} vers {1}…", chat_cb_used_tool: "A utilisé {0}",
+    // a thought in the thread, its duration; a preview's place; « Tout annuler » refused (whole sentences, one / several files)
+    chat_cb_thinking: "Réfléchit…", chat_cb_thought: "A réfléchi {0}",
+    chat_cb_dur_s: "{0} s", chat_cb_dur_min: "{0} min", chat_cb_dur_min_s: "{0} min {1} s", chat_cb_line: "ligne {0}",
+    chat_cb_conflict_one: "Rien n'a été annulé : {0} a changé depuis. Aucun fichier n'a été écrasé.",
+    chat_cb_conflict_other: "Rien n'a été annulé : {0} ont changé depuis. Aucun fichier n'a été écrasé.",
     // the header's memory gauge (track A)
     chat_cb_gauge_name: "Mémoire du chat · {0} %", chat_cb_gauge_detail: "{0} / {1} · se résume à 100 %", chat_cb_gauge_full: "{0} / {1} · résumé en cours",
     chat_cb_gauge_label: "Mémoire du chat : {0} %, {1} tokens sur {2}", chat_cb_gauge_warn: "Mémoire du chat presque pleine : elle se résumera bientôt.",
@@ -2814,6 +2819,13 @@
   // cas 7: big numbers keep a non-breaking space (« +1 248 »); counts in the words too
   const cbNum = (n) => (L10N.en ? Number(n).toLocaleString("en-US") : Number(n).toLocaleString("fr-FR").replace(/[ \s]/g, " "));
   const trp = (id, n) => tr(id + ((L10N.en ? n === 1 : n === 0 || n === 1) ? "_one" : "_other"), cbNum(n));
+  // a duration in the catalog's words (« 6 s », « 1 min 12 s »; English « 6s », « 1m 12s »)
+  function cbDur(ms) {
+    const s = Math.max(0, Math.round(ms / 1000));
+    if (s < 60) return tr("chat_cb_dur_s", s);
+    const m = Math.floor(s / 60), r = s % 60;
+    return r ? tr("chat_cb_dur_min_s", m, r) : tr("chat_cb_dur_min", m);
+  }
   const CB_WINDOW = 4;          // tool steps kept in the live thread
   const CB_EASE = "cubic-bezier(0.23, 1, 0.32, 1)";   // --ease-out
   // FLIP (transform only): where the nodes are before a change, then each slides from there to its new place.
@@ -2910,18 +2922,29 @@
     }
     return best;
   }
+  // A cut name is read whole by a screen reader (quality check, Val's go 15 Dec 2026). Inside the name: the cut text, hidden
+  // from it, then an empty inline `.cb-sr` (1 px, clipped, its 1 px given back) that says the whole name through its
+  // ::before (attr data-sr). No text is added (the name's textContent is the cut text, as drawn), nothing moves, never both
+  // (cut + whole), inline: heard in the row's sentence, no break, no added space. Made again with every cut: a recut
+  // (ResizeObserver, faces, resize), a row drawn in a new state.
+  function cbSrCut(nameEl, cut, full) {
+    const shown = h("span", { "aria-hidden": "true" }), sr = h("span", { class: "cb-sr" });
+    shown.textContent = cut; sr.dataset.sr = full;
+    nameEl.textContent = ""; nameEl.append(shown, sr);
+  }
   // `nameEl` holds the full name in data-full; it shrinks to what its row leaves it (the row's other parts never shrink)
   function cbFit(nameEl) {
     const full = nameEl.dataset.full;
     if (full == null || !nameEl.isConnected) return;
-    nameEl.textContent = full;
+    nameEl.textContent = full;   // measured as it is drawn: the whole name
     const box = nameEl.closest(".cb-fitbox") || nameEl.parentNode;
     const over = box.scrollWidth - box.clientWidth;
     if (over <= 0.5) { nameEl.classList.remove("cb-cut"); return; }
     const cs = getComputedStyle(nameEl);
     const room = nameEl.getBoundingClientRect().width - over - 1;
-    nameEl.textContent = midCut(full, room, cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily);
-    nameEl.classList.toggle("cb-cut", nameEl.textContent !== full);
+    const cut = midCut(full, room, cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily);
+    nameEl.classList.toggle("cb-cut", cut !== full);
+    if (cut !== full) cbSrCut(nameEl, cut, full); else nameEl.textContent = full;
   }
   // A cut is right only for the width it was made for. It was made once, when the row was drawn: the thread's scrollbar
   // appearing a moment later (8 px), a narrower panel or another zoom left the row too long — its « +14 −11 » clipped by the
@@ -3066,7 +3089,7 @@
     if (it.kind === "say") return { k: "say", w: { text: plain(it.seg.text) } };
     if (it.kind === "thought") {   // cas 5 · 1: like a step running / done; never counted, never a chip
       const s = it.seg;
-      return s.done ? { k: "done", w: { text: "A réfléchi " + dur(s.ms != null ? s.ms : 0) } } : { k: "run", w: { text: "Réfléchit…" } };
+      return s.done ? { k: "done", w: { text: tr("chat_cb_thought", cbDur(s.ms != null ? s.ms : 0)) } } : { k: "run", w: { text: tr("chat_cb_thinking") } };
     }
     const x = it.x;
     if (x.refused) return { k: "refused", w: cbRefusedWords(x) };
@@ -3456,7 +3479,8 @@
         clear(c.b).append(icon("undo", "cb-ic"), h("span", { class: "cb-lb", text: tr("chat_cb_undone") }));
         return;
       }
-      const text = state.conflicts ? "Rien n'a été annulé : " + state.conflicts.map(baseName).join(", ") + " " + (state.conflicts.length > 1 ? "ont" : "a") + " changé depuis. Aucun fichier n'a été écrasé." : state.message;
+      const nc = state.conflicts ? state.conflicts.length : 0;   // one sentence per number (« a » / « ont »), never glued from pieces
+      const text = state.conflicts ? tr((L10N.en ? nc === 1 : nc <= 1) ? "chat_cb_conflict_one" : "chat_cb_conflict_other", state.conflicts.map(baseName).join(", ")) : state.message;
       if (text) { noteEl = h("div", { class: "cb-conflict", role: "alert", text }); row.after(noteEl); }
     };
     box._open = (key) => { if (openKey !== key) toggle(key); };
@@ -3469,7 +3493,7 @@
     for (const l of d.lines.slice(0, 400)) {
       if (l.op === "@") {
         const m = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@\s*(.*)$/.exec(l.text);
-        box.appendChild(h("div", { class: "cb-pl cb-ph", text: m ? "ligne " + m[1] + (m[2] ? " · " + m[2] : "") : l.text }));
+        box.appendChild(h("div", { class: "cb-pl cb-ph", text: m ? tr("chat_cb_line", m[1]) + (m[2] ? " · " + m[2] : "") : l.text }));
       } else box.appendChild(h("div", { class: "cb-pl" + (l.op === "+" ? " cb-pa" : l.op === "-" ? " cb-pd" : ""), text: (l.op === "+" ? "+" : l.op === "-" ? "−" : " ") + "  " + l.text }));
     }
     return h("div", { class: "cb-prevw" }, box);

@@ -1,0 +1,274 @@
+"""Chat compact B — the quality check's small corrections (Val's go, 15 Dec 2026), headless, no window.
+
+  python -I tests/chat-panel/compact_b_lecture.py [--assets <folder with chat-panel/>] [--ref <commit>] [--edge <msedge.exe>]
+
+1 · A name cut in the middle (the thread, and each list: modified, read, failed, pages, tools) is read WHOLE by a screen reader
+    — the accessibility tree of the real Chromium (DevTools « Accessibility ») gives the row's full words once, never the cut
+    text, never both; after a recut (narrower panel, wider again) and after the row changes state. Commands and searches are
+    cut by CSS (their whole text is in the page): checked too. Nothing visible changes: the same pixels and the same text
+    boxes with and without the screen-reader layer; with `--ref <commit>`, the same pixels and text boxes as that commit's
+    panel files (the states of compact B).
+3 · The four French texts now in the catalog (src/i18n-catalog.inc, sent by PanelStrings() in src/chat-host.h):
+    « Réfléchit… », « A réfléchi 6 s » (the duration too), « ligne 42 », the undo conflict (whole sentences, one / several
+    files) — in English with an English `hello.strings` built from the catalog, French unchanged.
+4 · English « Couldn't search for “margin” » (chat_cb_failed_search).
+
+The panel (assets/chat-panel) in the WebView2 runtime's Chromium (EdgeCore), headless, over DevTools, throw-away profile in a
+kill-on-close job object; the fake host (dev-host.js). `--assets` replays the checks on older panel files (with this
+dev-host.js). No network, no agent, no browser profile, no registry. Exit code 0 when every check passes.
+"""
+import base64, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.parse
+
+sys.stdout.reconfigure(encoding="utf-8")
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import _headless as H
+
+args = sys.argv[1:]
+opt = lambda n, d=None: args[args.index(n) + 1] if n in args else d
+ASSETS = os.path.abspath(opt("--assets", os.path.join(H.ROOT, "assets")))
+REF = opt("--ref")
+OUT = os.path.abspath(opt("--out", os.path.join(H.ROOT, "build", "chat-qa", "compact-b-lecture")))
+os.makedirs(OUT, exist_ok=True)
+
+failures, count = [], [0]
+def check(ok, name, detail=""):
+    count[0] += 1
+    print(("ok   " if ok else "FAIL ") + name + (" — " + json.dumps(detail, ensure_ascii=False)[:1200] if not ok and detail != "" else ""))
+    if not ok: failures.append(name)
+norm = lambda s: re.sub(r"\s+", " ", s or "").strip()
+
+# ------------------------------------------------------------------ the catalog: what PanelStrings() sends, in both languages
+def catalog():
+    src = open(os.path.join(H.ROOT, "src", "i18n-catalog.inc"), encoding="utf-8").read()
+    host = open(os.path.join(H.ROOT, "src", "chat-host.h"), encoding="utf-8").read()
+    body = host[host.index("SJ::Value PanelStrings()"):]
+    body = body[:body.index("return o;")]
+    ids = re.findall(r'\{"(chat_cb_[a-z_]+)", I::(chat_cb_[a-z_]+)\}', body)
+    unq = lambda s: s.replace('\\"', '"').replace("\\\\", "\\")
+    cat = {m[1]: (unq(m[2]), unq(m[3])) for m in re.finditer(r'^I18N\((\w+), L"((?:[^"\\]|\\.)*)", L"((?:[^"\\]|\\.)*)"\)', src, re.M)}
+    return ids, cat
+ids, cat = catalog()
+NEW = ["chat_cb_thinking", "chat_cb_thought", "chat_cb_dur_s", "chat_cb_dur_min", "chat_cb_dur_min_s", "chat_cb_line", "chat_cb_conflict_one", "chat_cb_conflict_other"]
+check(all(a == b for a, b in ids) and all(a in cat for a, _ in ids), "PanelStrings(): every id it sends is in the catalog, under its own name", [a for a, b in ids if a != b or a not in cat])
+check(all(n in [a for a, _ in ids] for n in NEW), "PanelStrings(): the thought, its duration, « ligne », the conflict's two sentences are sent", [n for n in NEW if n not in [a for a, _ in ids]])
+check(cat.get("chat_cb_failed_search", ("", ""))[1] == "Couldn't search for “{0}”", "catalog: English « Couldn't search for “{0}” »", cat.get("chat_cb_failed_search"))
+EN = {a: cat[a][1] for a, _ in ids if a in cat}
+
+# ------------------------------------------------------------------ the reference panel files (--ref): that commit's chat-panel, this dev-host.js
+ref_dir = None
+if REF:
+    ref_dir = tempfile.mkdtemp(prefix="chat-cb-ref-")
+    os.makedirs(os.path.join(ref_dir, "chat-panel"))
+    for f in os.listdir(os.path.join(ASSETS, "chat-panel")):
+        dst = os.path.join(ref_dir, "chat-panel", f)
+        if f == "dev-host.js": shutil.copy(os.path.join(ASSETS, "chat-panel", f), dst); continue
+        r = subprocess.run(["git", "-C", H.ROOT, "show", f"{REF}:assets/chat-panel/{f}"], capture_output=True)
+        if r.returncode == 0: open(dst, "wb").write(r.stdout)
+        else: shutil.copy(os.path.join(ASSETS, "chat-panel", f), dst)
+    shutil.copytree(os.path.join(ASSETS, "fonts"), os.path.join(ref_dir, "fonts"))
+
+srv, BASE = H.serve(ASSETS)
+rsrv, RBASE = H.serve(ref_dir) if ref_dir else (None, None)
+br = None
+try:
+    edge = H.find_edge(opt("--edge"))
+    check(bool(edge and os.path.exists(edge)), "runtime: headless Chromium (EdgeCore) found", edge or "none")
+    if not edge: raise SystemExit(1)
+    br = H.Browser(edge)
+    cdp = br.cdp
+    for d in ("DOM", "Accessibility"): cdp.call(d + ".enable")
+    print("     panel files:", ASSETS)
+
+    def load(scen, w=380, h=698, en=False, reduced=False, base=None, settle=.35):
+        cdp.call("Emulation.setDeviceMetricsOverride", width=w, height=h, deviceScaleFactor=1, mobile=False)
+        cdp.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce" if reduced else "no-preference"}])
+        sid = cdp.call("Page.addScriptToEvaluateOnNewDocument", source="window.__hello=" + json.dumps({"locale": "en", "strings": EN}, ensure_ascii=False) + ";")["identifier"] if en else None
+        cdp.events.clear()
+        cdp.call("Page.navigate", url=f"{base or BASE}/chat-panel/dev.html?scenario={urllib.parse.quote(scen)}")
+        ok = cdp.js("new Promise(r=>{const t0=performance.now();const f=()=>{if(window.__scenarioDone)r(true);else if(performance.now()-t0>30000)r(false);else setTimeout(f,20)};f()})")
+        if sid: cdp.call("Page.removeScriptToEvaluateOnNewDocument", identifier=sid)
+        cdp.js(f"document.fonts.ready.then(()=>new Promise(r=>setTimeout(r,{int(settle * 1000)})))")
+        errs = [e for e in cdp.events if e["method"] == "Runtime.exceptionThrown" or (e["method"] == "Log.entryAdded" and e["params"]["entry"]["level"] == "error")]
+        if not ok or errs: check(False, f"{scen}: played without error", [e["params"] for e in errs])
+        return ok
+    def width(w, h=698):   # the panel narrower / wider: its ResizeObservers cut the names again
+        cdp.call("Emulation.setDeviceMetricsOverride", width=w, height=h, deviceScaleFactor=1, mobile=False)
+        cdp.js("window.dispatchEvent(new Event('resize'))"); time.sleep(.35)
+    def chip(key): cdp.js(f"document.querySelector('.cb-chip[data-cb={key}]').click()"); time.sleep(.4)
+
+    # ---- what a screen reader gets for each row: the real accessibility tree (its text, in order; a button: its name)
+    EXPECT = r"""(el)=>{const c=el.cloneNode(true);c.querySelectorAll('.cb-sr').forEach(n=>n.remove());
+      c.querySelectorAll('.cb-nm').forEach(n=>{n.removeAttribute('aria-hidden');n.textContent=n.dataset.full});
+      c.querySelectorAll('[aria-hidden=true]').forEach(n=>n.remove());
+      return {expect:c.textContent,fulls:Array.from(el.querySelectorAll('.cb-nm.cb-cut')).map(n=>n.dataset.full),cuts:Array.from(el.querySelectorAll('.cb-nm.cb-cut')).map(n=>n.textContent),
+        ends:Array.from(el.querySelectorAll('.cb-cutend')).filter(n=>n.scrollWidth-n.clientWidth>0.5).map(n=>n.textContent),label:el.getAttribute('aria-label')}}"""
+    def spoken(selector):
+        arr = cdp.call("Runtime.evaluate", expression=f"Array.from(document.querySelectorAll({json.dumps(selector)}))")["result"]["objectId"]
+        props = [p for p in cdp.call("Runtime.getProperties", objectId=arr, ownProperties=True)["result"] if p["name"].isdigit()]
+        props.sort(key=lambda p: int(p["name"]))
+        nodes = cdp.call("Accessibility.getFullAXTree")["nodes"]
+        by_id = {n["nodeId"]: n for n in nodes}
+        by_dom = {n.get("backendDOMNodeId"): n for n in nodes if n.get("backendDOMNodeId") is not None}
+        def text(n):
+            if n.get("ignored"): return "".join(text(by_id[c]) for c in n.get("childIds", []) if c in by_id) if not any(r.get("name") in ("ariaHiddenElement", "ariaHiddenSubtree") for r in n.get("ignoredReasons", [])) else ""
+            if (n.get("role") or {}).get("value") == "StaticText": return (n.get("name") or {}).get("value", "")
+            return "".join(text(by_id[c]) for c in n.get("childIds", []) if c in by_id)
+        out = []
+        for p in props:
+            oid = p["value"]["objectId"]
+            bid = cdp.call("DOM.describeNode", objectId=oid)["node"]["backendNodeId"]
+            info = cdp.call("Runtime.callFunctionOn", objectId=oid, functionDeclaration=EXPECT, arguments=[{"objectId": oid}], returnByValue=True)["result"]["value"]
+            n = by_dom.get(bid)
+            info.update(role=(n.get("role") or {}).get("value") if n else None, name=(n.get("name") or {}).get("value", "") if n else "", said=text(n) if n else "")
+            out.append(info)
+        return out
+    def heard(r):   # what is announced for this row: a button its name, anything else its text
+        return r["name"] if r["role"] in ("button", "link") else r["said"]
+    def whole(rows, what, need=1, ends=False):
+        """Every row with a name cut in the middle (or a text cut by CSS, ends=True) is heard whole: its words with the full
+        name, once, never the cut text."""
+        cut = [r for r in rows if r["fulls"] or (ends and r["ends"])]
+        bad = []
+        for r in cut:
+            said = norm(heard(r))
+            if r["role"] in ("button", "link") and r["label"]:   # named by its own label (the modified files: the path)
+                ok = all(f in said for f in r["fulls"])
+            else:
+                ok = said == norm(r["expect"]) and all(said.count(f) == 1 for f in r["fulls"])
+            ok = ok and not any(c in said for c in r["cuts"])
+            if not ok: bad.append({"heard": said, "expected": norm(r["expect"]), "cut": r["cuts"], "role": r["role"]})
+        check(len(cut) >= need and not bad, what, {"rows cut": len(cut), "wrong": bad})
+
+    # ================================================================== 1 · the thread
+    THREAD = ".cb-thread > .cb-row:not(.cb-ghost):not([hidden])"
+    load("cb-cas-7-fil", h=500)
+    whole(spoken(THREAD), "thread: a name cut in the middle is heard whole (« A modifié CheckoutShipping…css  +14 −11 »), once, never the cut text")
+    width(300, 500)
+    whole(spoken(THREAD), "thread, after a recut (panel 300 px): still heard whole, once (« Modifie AddressAutocomplete…tsx… » too)", need=2)
+    width(380, 500)
+    whole(spoken(THREAD), "thread, wider again (380 px, cut again): still heard whole, once")
+    width(300, 500)
+    cdp.js("devHost.send({type:'toolCallUpdate',id:'e1',status:'completed',diff:{path:'src/address/AddressAutocompleteSuggestions.tsx',added:62,removed:0,lines:[]}})"); time.sleep(.5)
+    rs = spoken(THREAD)
+    check(any(norm(heard(r)) == "A modifié AddressAutocompleteSuggestions.tsx +62" for r in rs) and any(r["fulls"] == ["AddressAutocompleteSuggestions.tsx"] for r in rs),
+          "thread, the row changes state (running → done, its +62 arrives): heard « A modifié AddressAutocompleteSuggestions.tsx +62 »", [norm(heard(r)) for r in rs])
+    whole(rs, "thread, after the state change: every cut row heard whole, once", need=2)
+    width(380, 500)
+    # the bubble still gives the whole words on hover (unchanged)
+    check(cdp.js("(()=>{const n=Array.from(document.querySelectorAll('.cb-thread .cb-row')).find(r=>r.querySelector('.cb-cut'));return !!n&&n._full.indexOf(n.querySelector('.cb-cut').dataset.full)>=0})()"), "thread: the hover bubble keeps the whole words")
+
+    # ================================================================== 1 · the lists
+    LIST = ".cb-list [role=listitem], .cb-list button.cb-file"
+    load("cb-cas-7-liste", h=700)
+    whole(spoken(LIST), "modified files: a cut name's row is named by its whole path (never the cut text)", need=1)
+    load("cb-noms-longs", h=700)
+    whole(spoken(LIST), "read files (380 px, the folders cut by CSS): heard whole, once", need=2, ends=True)
+    width(260, 700)
+    whole(spoken(LIST), "read files, after a recut (260 px, names cut in the middle): heard whole, its folder after it, once; the read that failed too, with « échec »", need=2)
+    chip("mcp")
+    whole(spoken(LIST), "external tools (260 px): a cut tool name heard whole, its server after it, once; the failed one with « échec »", need=2)
+    width(380, 700)
+    whole(spoken(LIST), "external tools, after a recut (380 px): heard whole, once", need=1, ends=True)
+    chip("find")
+    whole(spoken(LIST), "searches (cut at the end by CSS): the whole text searched is heard", need=1, ends=True)
+    load("cb-cas-13-modif", h=700); width(200, 700)
+    whole(spoken(LIST), "modified files with a failed change (200 px): the failed row heard whole with « échec », once", need=2)
+    load("cb-cas-12-pages", h=700); width(300, 700)
+    whole(spoken(LIST), "web pages (300 px): a path cut in the middle is heard whole (domain + whole path), once", need=1)
+    width(260, 700)
+    whole(spoken(LIST), "web pages, after a recut (260 px): heard whole, once", need=2)
+    load("cb-cas-14", h=700); chip("web"); width(200, 700)
+    whole(spoken(LIST), "a web page that failed (200 px): heard whole with « échec », once", need=1)
+    load("cb-cas-14", h=700); chip("mcp"); width(200, 700)
+    whole(spoken(LIST), "a tool that failed (200 px): heard whole with « échec », once", need=1)
+    load("cb-cas-14", h=700); width(200, 700)
+    whole(spoken(LIST), "commands (200 px, cut at the end by CSS): the whole command is heard", need=1, ends=True)
+
+    # ================================================================== 1 · nothing visible changes
+    FREEZE = "(()=>{document.getAnimations().forEach(a=>{try{a.pause();a.currentTime=0}catch(e){}});const w=document.querySelector('.turn .working .t');if(w)w.textContent='0 s'})()"
+    BOXES = r"""(()=>{const out=[];const tw=document.createTreeWalker(document.getElementById('app')||document.body,NodeFilter.SHOW_TEXT);let n;
+      while((n=tw.nextNode())){if(!n.textContent.trim())continue;const r=document.createRange();r.selectNodeContents(n);
+        const rs=Array.from(r.getClientRects()).map(b=>[Math.round(b.left*100)/100,Math.round(b.top*100)/100,Math.round(b.width*100)/100,Math.round(b.height*100)/100]);
+        if(rs.length)out.push([n.textContent,rs])}return out})()"""
+    STRIP = "document.querySelectorAll('.cb-sr').forEach(n=>n.remove())"
+    def picture():
+        cdp.js(FREEZE); time.sleep(.1)
+        return cdp.call("Page.captureScreenshot", format="png")["data"], cdp.js(BOXES)
+    STATES = [("cb-en-cours", 380, 698, None), ("cb-replie", 380, 698, None), ("cb-deplie", 380, 698, None), ("cb-cas-7-fil", 380, 500, None), ("cb-cas-7-fil", 340, 500, None),
+              ("cb-cas-7-liste", 380, 700, None), ("cb-noms-longs", 380, 700, None), ("cb-noms-longs", 260, 700, "mcp"), ("cb-noms-longs", 260, 700, None), ("cb-noms-longs", 380, 700, "find"), ("cb-cas-12-pages", 300, 700, None), ("cb-cas-10-pages", 200, 700, "mcp"),
+              ("cb-cas-13-modif", 200, 700, None), ("cb-cas-13-lecture", 220, 700, None), ("cb-cas-14", 200, 700, None), ("cb-cas-8-un", 380, 700, None), ("cb-cas-9-conflit", 380, 700, None)]
+    same, diff, refsame, refdiff = 0, [], 0, []
+    for scen, w, hh, open_key in STATES:
+        tag = f"{scen} @{w}"
+        load(scen, w=w, h=hh, reduced=True)
+        if open_key: chip(open_key)
+        if w != 380: width(w, hh)
+        a_png, a_box = picture()
+        cdp.js(STRIP); time.sleep(.1)
+        b_png, b_box = picture()
+        if a_png == b_png and a_box == b_box: same += 1
+        else:
+            diff.append({"state": tag, "pixels": a_png == b_png, "boxes": [x for x in zip(a_box, b_box) if x[0] != x[1]][:3] or (len(a_box), len(b_box))})
+            open(os.path.join(OUT, re.sub(r"\W+", "-", tag) + "-with.png"), "wb").write(base64.b64decode(a_png))
+            open(os.path.join(OUT, re.sub(r"\W+", "-", tag) + "-without.png"), "wb").write(base64.b64decode(b_png))
+        if REF:
+            load(scen, w=w, h=hh, reduced=True, base=RBASE)
+            if open_key: chip(open_key)
+            if w != 380: width(w, hh)
+            r_png, r_box = picture()
+            if r_png == a_png and r_box == a_box: refsame += 1
+            else:
+                refdiff.append({"state": tag, "pixels": r_png == a_png, "boxes": [x for x in zip(r_box, a_box) if x[0] != x[1]][:3] or (len(r_box), len(a_box))})
+                open(os.path.join(OUT, re.sub(r"\W+", "-", tag) + "-ref.png"), "wb").write(base64.b64decode(r_png))
+                open(os.path.join(OUT, re.sub(r"\W+", "-", tag) + "-now.png"), "wb").write(base64.b64decode(a_png))
+    check(not diff, f"nothing visible: the screen-reader layer changes no pixel and no text box ({same} states of compact B)", diff)
+    if REF: check(not refdiff, f"nothing visible: the same pixels and text boxes as {REF}'s panel files ({refsame} / {len(STATES)} states)", refdiff)
+
+    # ================================================================== 3 · 4 · the catalog's words, English and French
+    rows = lambda: [norm(t) for t in cdp.js(f"Array.from(document.querySelectorAll({json.dumps(THREAD)})).map(n=>n.querySelector('.cb-tx').textContent)")]
+    def thoughts(en):
+        load("cb-en-cours", en=en)
+        cdp.js("devHost.send({type:'thought',turnId:'t1',id:'thq',text:'…'})"); time.sleep(.3)
+        a = rows()[-1]
+        cdp.js("devHost.send({type:'thought',turnId:'t1',id:'thq',done:true,durationMs:6000})"); time.sleep(.3)
+        b = rows()[-1]
+        cdp.js("devHost.send({type:'thought',turnId:'t1',id:'thr',done:true,durationMs:72000})"); time.sleep(.3)
+        c = rows()[-1]
+        cdp.js("devHost.send({type:'thought',turnId:'t1',id:'ths',done:true,durationMs:60000})"); time.sleep(.3)
+        return [a, b, c, rows()[-1]]
+    t_en, t_fr = thoughts(True), thoughts(False)
+    check(t_en == ["Thinking…", "Thought for 6s", "Thought for 1m 12s", "Thought for 1m"], "English: « Thinking… », « Thought for 6s », « Thought for 1m 12s », « Thought for 1m »", t_en)
+    check(t_fr == ["Réfléchit…", "A réfléchi 6 s", "A réfléchi 1 min 12 s", "A réfléchi 1 min"], "French unchanged: « Réfléchit… », « A réfléchi 6 s », « A réfléchi 1 min 12 s », « A réfléchi 1 min »", t_fr)
+    def place(en):
+        load("cb-cas-8-un", h=700, en=en)
+        return cdp.js("(document.querySelector('.cb-prev .cb-ph')||{}).textContent")
+    p_en, p_fr = place(True), place(False)
+    check(p_en == "line 42 · .pay {", "English: the preview's place « line 42 · .pay { »", p_en)
+    check(p_fr == "ligne 42 · .pay {", "French unchanged: « ligne 42 · .pay { »", p_fr)
+    def conflict(en):
+        load("cb-cas-9-conflit", h=700, en=en)
+        two = cdp.js("(document.querySelector('.cb-conflict')||{}).textContent")
+        cdp.js("devHost.send({type:'turn.undone',turnId:'t1',ok:false,conflicts:['src/components/Field.tsx']})"); time.sleep(.3)
+        return [two, cdp.js("(document.querySelector('.cb-conflict')||{}).textContent"), cdp.js("document.querySelectorAll('.cb-conflict').length")]
+    c_en, c_fr = conflict(True), conflict(False)
+    check(c_en == ["Nothing was undone: Form.module.css, Field.tsx have changed since. No files were overwritten.", "Nothing was undone: Field.tsx has changed since. No file was overwritten.", 1],
+          "English: the undo conflict in whole sentences — several files « have changed », one file « has changed »", c_en)
+    check(c_fr == ["Rien n'a été annulé : Form.module.css, Field.tsx ont changé depuis. Aucun fichier n'a été écrasé.", "Rien n'a été annulé : Field.tsx a changé depuis. Aucun fichier n'a été écrasé.", 1],
+          "French unchanged: « … ont changé depuis » / « … a changé depuis »", c_fr)
+    def search(en):
+        load("cb-cas-14-direct", h=500, en=en)
+        cdp.js("document.querySelector('.cb-earlier')&&document.querySelector('.cb-earlier').click()"); time.sleep(.4)   # the older rows unfolded
+        return [r for r in rows() if "(max-width" in r]
+    s_en, s_fr = search(True), search(False)
+    check(s_en == ["Couldn't search for “(max-width”"], "English: « Couldn't search for “(max-width” »", s_en)
+    check(s_fr == ["N'a pas pu chercher « (max-width »"], "French unchanged: « N'a pas pu chercher « (max-width » »", s_fr)
+finally:
+    for s in (srv, rsrv):
+        try: s and s.shutdown()
+        except Exception: pass
+    if br: br.close()
+    if ref_dir: shutil.rmtree(ref_dir, ignore_errors=True)
+
+print(f"\n{count[0] - len(failures)} / {count[0]} checks")
+sys.exit(1 if failures else 0)

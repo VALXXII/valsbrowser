@@ -606,6 +606,12 @@
   // lists of cas 1a, 1c and 10 as they are; cas 13 · failures (counted in their type, marked in its list) and refusals (a
   // grey row with the word of their kind, never counted)
   const cbFail = (k, kind, path) => CBS(k, { title: (kind === "read" ? "Read " : "Edit ") + path, kind, status: "failed", locations: [{ path }] });
+  // QA (screen readers, Val's go 15 Dec 2026): long names in every list — read, a read that failed, a tool, a search
+  SC["cb-noms-longs"] = doneWith([cbRead("r0", "src/checkout/CheckoutShippingAddressFormValidation.module.css"), cbRead("r1", "src/address/AddressAutocompleteSuggestions.tsx"),
+    cbFail("r2", "read", "src/configuration/ApplicationEnvironmentConfiguration.json"), cbFind("s0", "grid-template-columns: repeat(auto-fill, minmax(240px, 1fr))", "src/components/checkout"),
+    CBS("t0", { title: "mcp__design-system-inspector__inspect_component_accessibility_tree", kind: "other", status: "completed" }),
+    CBS("t1", { title: "mcp__design-system-inspector__measure_typography_contrast_ratios", kind: "other", status: "failed" })],
+    { answer: "C'est fait.", ms: 30000, changes: [] }).concat(openChip("read"));
   const cbRefused = (k, extra) => CBS(k, Object.assign({ status: "failed", refused: true }, extra));
   const C13_EDITS = [cbEdit("e0", "src/styles/Form.module.css", 14, 11), cbEdit("e1", "src/components/Field.tsx", 4, 3), cbFail("e2", "edit", "src/pages/Checkout.tsx"),
     cbSay("m1", "Checkout.tsx est en lecture seule. Je le laisse et je continue."), cbEdit("e3", "src/styles/Address.module.css", 3, 4)];
@@ -923,7 +929,8 @@
   async function run() {
     const name = new URLSearchParams(location.search).get("scenario") || "interactive";
     window.__scenarioName = name;
-    send({ type: "hello", locale: "fr", platform: "windows", bubbleShown: !window.__oldHost });
+    // window.__hello (set by a test before the page): its fields replace the greeting's (locale, the catalog's strings)
+    send(Object.assign({ type: "hello", locale: "fr", platform: "windows", bubbleShown: !window.__oldHost }, window.__hello || {}));
     // dev.html?layout=bubble (no scenario): the interactive fake host in the comment-mode bubble
     const bubble = new URLSearchParams(location.search).get("layout") === "bubble";
     const steps = SC[name] || (bubble ? [LAY()] : []).concat([st(), { type: "thread.reset", conversationId: "new", items: [] }]);
