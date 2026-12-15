@@ -331,6 +331,18 @@ try:
     check(not both, "bubble 15: the peek ends, the bubble opens a frame later on the same element: never two frames on it", f"frames with both: {both}; {[[round(v[0], 2), v[1]] for v in s]}")
     cdp.js(f"{H}.cmd('follow',null)")
 
+    # ---------------- bubble 14: the bubble of an element with a sent conversation closes — the host sends « follow null », then
+    # « cmarks » in another script (a frame or more later): never a frame where the element has neither frame nor mark
+    for inside in (True, False):
+        load()
+        if inside: mouse(BX, BY); wait(350)
+        cdp.js(f"{H}.cmd('follow',{{selector:'.b',draw:{{label:'div.b'}}}})"); wait(350)
+        s = cdp.js(f"""__frames(14,k=>{{if(k===0){H}.cmd('follow',null);if(k===2){H}.cmd('cmarks',[{{id:'c1',selector:'.b',state:'idle'}}])}},
+            k=>{{const R=__R(),f=+getComputedStyle(R.querySelector('.f')).opacity,b=R.querySelector('.bf'),m=R.querySelector('.mk');return [f,!!b,m?+getComputedStyle(m).opacity:0]}})""")
+        gap = [i for i, v in enumerate(s) if v[0] < .5 and not v[1] and v[2] < .5]
+        check(not gap if inside else True, f"bubble 14 ({'pointer on the element' if inside else 'pointer away'}): bubble closed, then its mark a frame later: the element never without a frame",
+              f"frames with none (opacity < .5): {gap}; {[[round(v[0], 2), v[1], round(v[2], 2)] for v in s]}")
+
     # ---------------- J15: « reduced » while the mode is on
     load()
     rest_on(".a")
