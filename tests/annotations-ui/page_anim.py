@@ -304,12 +304,13 @@ try:
     load()
     cdp.js(f"{H}.cmd('follow',{{selector:'.b',draw:{{label:'div.b'}}}})"); wait(400)
     w0 = cdp.js("__R().querySelector('.bf').getBoundingClientRect().width")
-    s = cdp.js("__frames(12,k=>{if(k===0)document.querySelector('.b').style.padding='36px'},k=>{const R=__R();return [R.querySelector('.bf').getBoundingClientRect().width,window.__samePath(R.querySelector('.pb'))]})")
+    s = cdp.js("__frames(16,k=>{if(k===0)document.querySelector('.b').style.padding='36px'},k=>{const R=__R();return [R.querySelector('.bf').getBoundingClientRect().width,window.__samePath(R.querySelector('.pb'))]})")
     w1 = s[-1][0]
     mid = [v for v in s if between(v[0], w0, w1, .5)]
     moving = [v for v in s[1:] if not v[1]]
-    check(len(mid) >= 2 and len(moving) >= 2 and abs(w1 - w0 - 32) < 1, "J12: a value change: the bubble's frame and the hatches glide together (one clock)",
-          f"width {round(w0, 1)} -> {[round(v[0], 1) for v in s]}, hatches moving in {len(moving)} frames")
+    first = next((i for i, v in enumerate(s) if between(v[0], w0, w1, .5)), 99)
+    check(len(mid) >= 2 and len(moving) >= 2 and first <= 3 and abs(w1 - w0 - 32) < 1, "J12 / J5: a value change (padding): the bubble's frame and the hatches glide together, from the change's frame",
+          f"width {round(w0, 1)} -> {[round(v[0], 1) for v in s]}, hatches moving in {len(moving)} frames, first moving frame {first}")
     wait(300)
     s = cdp.js("__frames(5,k=>{if(k===0)document.querySelector('.b').style.padding='20px';if(k===1)scrollBy(0,40)},k=>{const R=__R(),e=__rect('.b'),f=R.querySelector('.bf').getBoundingClientRect();return [window.__samePath(R.querySelector('.pb')),f.top-(e[1]-4),R.querySelector('.pb').classList.contains('sm')]})")
     check(s[3][0] and abs(s[3][1]) < .6 and not s[3][2] and s[4][0], "J12 / bubble 16: a scroll right after a value change: frame and hatches glued at once (the soft update ended)", s)
