@@ -196,7 +196,7 @@ root.innerHTML = '<style>' +
   'width:max-content;flex:none}' +
   // iframes case 2 (Paper 26EO-0 / 26EP-0): the name label of an iframe of another site sits inside the frame, its inner corner
   // rounded: 18 high, padding 0 6 (the 12 px line centred), JetBrains Mono 400 10/12, white, normal tracking
-  '.l.xi{font:400 10px/12px "Browser Annotation Mono","JetBrains Mono",ui-monospace,monospace;height:18px;padding:3px 6px;border-radius:0 0 3px 0;letter-spacing:0}' +
+  '.bl.xi,.l.xi{font:400 10px/12px "Browser Annotation Mono","JetBrains Mono",ui-monospace,monospace;height:18px;padding:3px 6px;border-radius:0 0 3px 0;letter-spacing:0}' +
   // R16: the selected element's inspector follows a change of its values softly (same path structure: interpolated)
   '.pb.sm,.gb.sm,.mb.sm{transition:clip-path 160ms cubic-bezier(.23,1,.32,1)}.pl.sm,.gl.sm,.ml.sm{transition:transform 160ms cubic-bezier(.23,1,.32,1)}' +
   '.s{position:fixed;left:0;top:0;width:0;height:0;pointer-events:auto;background:transparent}' +
@@ -727,6 +727,11 @@ function labelsPlace(fb, lw, rw) {
 // Iframes case 2 (Paper 26EN-0 / 26EO-0): the name label of an iframe of another site INSIDE the frame, flush with its inner
 // top-left corner (kept in the viewport when the frame's top is out of it); the size label where it always is (flush with
 // the frame's right edge on its top, under the frame when there is no room above: labelsPlace's rules).
+function isXo(el) {   // an iframe whose document this page cannot read (another site): one box
+  if (!el || (el.localName !== 'iframe' && el.localName !== 'frame')) return false;
+  var cd = null; try { cd = el.contentDocument; } catch (e) { cd = null; }
+  return !cd || !cd.documentElement;
+}
 function xoOf(info) { return info && !info.range && info.kind === 'cross-origin' && info.el === info.frame ? info : null; }
 function xoLabelsPlace(fb, lw, rw) {
   var e = edgeShown(), above = fb.y - 20 >= 0;
@@ -1323,10 +1328,13 @@ function bxPlace(el, r, at) {
   bx.wrap.style.display = ''; anchor(bx.wrap, el);
   var fb = frameBox(vis);   // R15: 2 px from the window's sides; R27: the hover frame's box
   boxTo(bx.frame, fb); if (cmOn(el)) bx.frame.classList.add('nb'); else bx.frame.classList.remove('nb');
-  var t1 = String(follow.draw.label || seg(el)).slice(0, 120), t2 = Math.round(r.width) + 'x' + Math.round(r.height);
+  // anim J11: an iframe of another site keeps its hover label when its bubble opens (« iframe · autre site », mono, inside
+  // the frame — iframes case 2); before, the click swapped it for « iframe.x » above the frame, in another font, in one frame
+  var other = isXo(el), t1 = other ? XO_LABEL : String(follow.draw.label || seg(el)).slice(0, 120), t2 = Math.round(r.width) + 'x' + Math.round(r.height);
+  if (other) bx.left.classList.add('xi'); else bx.left.classList.remove('xi');
   if (bx.left.textContent !== t1) bx.left.textContent = t1;
   if (bx.right.textContent !== t2) bx.right.textContent = t2;
-  var lw = bx.left.offsetWidth || 120, rw = bx.right.offsetWidth || 60, lp = labelsPlace(fb, lw, rw);
+  var lw = bx.left.offsetWidth || 120, rw = bx.right.offsetWidth || 60, lp = other ? xoLabelsPlace(fb, lw, rw) : labelsPlace(fb, lw, rw);
   atPx(bx.left, lp.lx, lp.y);
   sizeAt(bx.right, lp, rw, false);   // R33: under the name, inside the frame, when narrow; R45: placed as the hover labels
   // R16: the padding and gap of the selected element stay drawn, bubble open. R37: computed in the same frame as the
