@@ -20,6 +20,7 @@
 //  * When: the first time the person turns the mode on (in the place of « Connecter un agent »); from the card of a live
 //    site (« Découvrir en 1 minute », E1b); from the welcome window's step 6 (« Essayer en 1 minute », E2), which starts
 //    at A2. Finished or skipped, it never opens by itself again (setting annotation-onboarded); E1b can always reopen it.
+#include <algorithm>
 #include <string>
 
 namespace AnnotationOnboarding {
@@ -130,5 +131,67 @@ inline const wchar_t* ReaderName(Reader r) { return r == Reader::Codex ? L"Codex
 // ---- A4: the button grows (160 → 260 DIP in Paper) --------------------------------------------------------
 inline constexpr float PayFrom = 160, PayTo = 260;
 inline constexpr int GrowMs = 400, ShowDoneMs = 200;   // Val's default #5: 400 ms, then « Fait » and the measure fade in
+
+// ---- the window's step changes, as numbers (pure: the window gives the time in ms) --------------------------------
+// The step drawn fades out over the first 40 % of the change, the next one fades in over the rest (220 ms; 120 with reduced
+// motion). Between two steps of the trial the fake page stays (opacity 1) and glides to its place (A3 sits 40 to the
+// left); with reduced motion it never moves: it fades with its step. A4's button grows 160 → 260 once A4 shows (at the
+// swap, never before: it used to grow unseen and appear 63 px wider), « Fait » and the measure fade in after it; going
+// back to A2 / A3 it shrinks along the change. Every change starts from what is DRAWN (animation audit #19 – #22): two
+// quick clicks never make the shown step jump back to full opacity, the page jump to its start, nor the button change
+// width in one frame.
+inline constexpr float StepSwap = .4f;
+struct Transition {
+    float leftPick = 150, leftWrite = 110;   // the page's left on A2 / A4 and on A3 (the window's Layout)
+    Step from = Step::What, to = Step::What;
+    double start = -1e12;                    // ms: when the change began (set back when it resumes a half-done fade)
+    int ms = 220;
+    bool animate = true, glide = false;
+    float glideFrom = 150; double glideAt = -1e12;
+    float payFrom = PayFrom, payTo = PayFrom; double payAt = -1e12; int payMs = GrowMs;
+    float doneFrozen = 0; double doneAt = -1e12;
+
+    static float Clamp01(double v) { return v <= 0 ? 0.f : v >= 1 ? 1.f : static_cast<float>(v); }
+    static float Ease(double u) { const float v = 1 - Clamp01(u); return 1 - v * v * v * v; }   // ease-out quart
+    float Left(Step s) const { return s == Step::Write ? leftWrite : leftPick; }
+    // A step shown at once (the window's opening, a test): nothing moving, the button as that step has it.
+    void Reset(Step s, bool anim, int transitionMs) {
+        from = to = s; start = -1e12; ms = transitionMs > 0 ? transitionMs : 1; animate = anim; glide = false;
+        glideFrom = Left(s); glideAt = -1e12;
+        payFrom = payTo = s == Step::Result ? PayTo : PayFrom; payAt = -1e12; payMs = GrowMs;
+        doneFrozen = s == Step::Result ? 1.f : 0.f; doneAt = -1e12;
+    }
+    float Raw(double now) const { return Clamp01((now - start) / ms); }
+    bool Swapped(double now) const { return Raw(now) >= StepSwap; }
+    Step Content(double now) const { return Swapped(now) ? to : from; }
+    float Alpha(double now) const { const float r = Raw(now); return r < StepSwap ? 1 - r / StepSwap : (r - StepSwap) / (1 - StepSwap); }
+    bool Gliding(double now) const { return glide && now - glideAt < ms; }
+    float Pay(double now) const { return now <= payAt ? payFrom : payFrom + (payTo - payFrom) * Ease((now - payAt) / payMs); }
+    bool PayMoving(double now) const { return payFrom != payTo && now < payAt + payMs; }
+    float Done(double now) const { return doneFrozen >= 0 ? doneFrozen : Clamp01((now - doneAt) / ShowDoneMs); }
+    bool DoneMoving(double now) const { return doneFrozen < 0 && now < doneAt + ShowDoneMs; }
+    // Something still moves (the window keeps asking for frames, and draws the page by the glide).
+    bool Moving(double now) const { return Raw(now) < 1 || Gliding(now) || PayMoving(now) || DoneMoving(now); }
+    // Where the page is drawn now: gliding, or (no glide) where it was when its step began to leave, else its step's place.
+    float SiteLeft(double now) const {
+        if (glide) return glideFrom + (Left(to) - glideFrom) * Ease((now - glideAt) / ms);
+        return Content(now) == from && Raw(now) < 1 ? glideFrom : Left(Content(now));
+    }
+    // A new step. `now` in ms; Trial() decides whether the page is on both sides.
+    void Go(Step next, double now) {
+        const Step visible = Content(now); const float a = Alpha(now); const bool running = Raw(now) < 1;
+        const float left = SiteLeft(now), pay = Pay(now), done = Done(now); const bool siteShown = Trial(visible);
+        // the drawn step goes on from its opacity: out (another step comes) or back in (it is the new one)
+        const float raw0 = !running ? 0.f : next == visible ? StepSwap + (1 - StepSwap) * a : StepSwap * (1 - a);
+        from = visible; to = next; start = now - raw0 * ms;
+        glide = animate && Trial(from) && Trial(to); glideFrom = left; glideAt = now;
+        if (!animate) { payFrom = payTo = next == Step::Result ? PayTo : PayFrom; payAt = now; doneFrozen = next == Step::Result ? 1.f : 0.f; return; }
+        if (next == Step::Result) {
+            if (siteShown && pay >= PayTo - .5f) { payFrom = payTo = PayTo; payAt = now; doneFrozen = -1; doneAt = now - done * ShowDoneMs; }   // already wide: « Fait » goes on
+            else { payFrom = siteShown ? pay : PayFrom; payTo = PayTo; payAt = std::max(now, start + StepSwap * ms); payMs = GrowMs; doneFrozen = -1; doneAt = payAt + GrowMs; }
+        } else if (Trial(next)) { payFrom = siteShown ? pay : PayFrom; payTo = PayFrom; payAt = now; payMs = ms; doneFrozen = done; }   // back to 160 along the change
+        else { payFrom = payTo = pay; payAt = now; doneFrozen = done; }   // the page leaves as it is drawn
+    }
+};
 
 } // namespace AnnotationOnboarding

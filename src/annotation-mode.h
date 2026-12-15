@@ -879,6 +879,7 @@ void ShowLocalCard(const std::shared_ptr<Tab>& t) {
     EnsureUi();
     if (OnboardingOpen()) return;
     if (localCard.Visible()) { localCard.Close(); return; }   // a second click puts it away
+    if (localCard.PutAwayWithin(500)) { Log(L"ANNOTATE live-site card put away by the click on « Annoter » (not opened again)"); return; }   // #16: that click took its activation first
     RECT button = RegionScreen('N');
     if (IsRectEmpty(&button)) { RECT c = ClientScreen(); button = {c.right - 120, c.top + 48, c.right - 96, c.top + 72}; }
     std::wstring host = t ? AH::Wide(ChatLocal::Classify(AH::Utf8(t->uri)).label) : std::wstring();
@@ -926,7 +927,8 @@ void XoHelpOpen() {
     xoHelp.Show(Reduced(), std::move(h));
     Log(L"ANNOTATE frame help panel opened (« En savoir plus »)");
 }
-bool XoCardPlace() {
+// `glide`: another iframe while the card is up — it glides there (#14); otherwise placed at once (the window moved).
+bool XoCardPlace(bool glide = false) {
     auto t = ModeTab(); if (!s.active || s.paused || !t || t != Active()) return false;
     if (!xoCard.Ensure(instance, window, base)) { Log(L"ANNOTATE frame card unavailable"); return false; }
     const RECT f = XoScreen(t), pa = PageScreen(t); const SIZE sz = xoCard.SizePx(); const double k = GetDpiForWindow(window) / 96.0;
@@ -939,7 +941,7 @@ bool XoCardPlace() {
     h.entered = [] { if (post) KillTimer(post, XoHideTimer); };   // the pointer reached the card: it stays
     h.left = [] { if (!xo.on && post && xoCard.Visible()) SetTimer(post, XoHideTimer, FC::CardSpec::leaveGraceMs, nullptr); };
     const bool was = xoCard.Visible();
-    if (!xoCard.Show({p.x, p.y}, AccentRgb(), std::move(h))) return false;
+    if (!xoCard.Show({p.x, p.y}, AccentRgb(), std::move(h), glide && !Reduced())) return false;
     if (!was) {
         Log(std::wstring(L"ANNOTATE frame card shown ") + (p.side == AH::CardSide::Below ? L"under" : p.side == AH::CardSide::Above ? L"above" : L"inside") + L" the iframe of another site (" +
             std::to_wstring(f.right - f.left) + L"x" + std::to_wstring(f.bottom - f.top) + L" px)");
@@ -954,14 +956,14 @@ void OnFrameHover(const std::shared_ptr<Tab>& t, const AH::Envelope& e) {
         RefreshZoom(t);
         xo.on = true; xo.n = e.serial; xo.x = e.x; xo.y = e.y; xo.w = e.w; xo.h = e.h;
         KillTimer(post, XoHideTimer);
-        if (xoCard.Visible()) XoCardPlace();   // another frame while the card is up: it goes there at once
+        if (xoCard.Visible()) XoCardPlace(true);   // another frame while the card is up: it glides there (#14)
         else SetTimer(post, XoShowTimer, FC::CardSpec::showDelayMs, nullptr);
         return;
     }
     if (e.serial != xo.n) return;   // the leave of an older entry
     xo.on = false; KillTimer(post, XoShowTimer);
     if (!xoCard.Visible()) return;
-    if (e.gone) { XoCardGone(true); Log(L"ANNOTATE frame card hidden (the page scrolled under the pointer)"); return; }   // the card would stay behind
+    if (e.gone) { XoCardGone(false); Log(L"ANNOTATE frame card hidden (the page scrolled under the pointer)"); return; }   // at once (#13): fading where the iframe was, it stayed behind the scrolled page
     if (!xoCard.PointerInside()) { SetTimer(post, XoHideTimer, FC::CardSpec::leaveGraceMs, nullptr); Log(L"ANNOTATE frame hover left: the card goes in 300 ms unless the pointer reaches it"); }
 }
 // The window moved or its layout changed: the card follows its frame, the panel its column.
