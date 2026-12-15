@@ -112,6 +112,11 @@ AUI::Ramp bandSlide; bool bandSliding = false, bandHideAtEnd = false, bandFadeOu
 // Jump audit 2, by construction: at the entry the band is shown (fully hidden) first and the ramp starts at the NEXT frame,
 // once that first present is on screen (bandArmed); the entry veil starts then too (veilOwed), never before the band.
 bool bandArmed = false, veilOwed = false;
+// The band's visible height while the slide drives it: max(this frame, last frame). The page's window reaches its new place
+// a compositor frame after its move (test server, real window: the band's pixels, updated at once, left a 5-6 px gap above
+// the page going up); growing, the band leads; shrinking, it keeps last frame's edge one frame more: an overlap of one step
+// at most, never a gap, whatever the compositor.
+float bandVisible = 0;
 // Jump audit 10: how far the toolbar button shows « on »: the slide's own value while it moves, else the mode's state.
 bool Selecting();
 float ToolbarOn() { return bandSliding ? NativeChrome::Motion::Clamp(bandSlide.Value(NativeChrome::Motion::Now())) : Selecting() ? 1.f : 0.f; }
@@ -339,7 +344,7 @@ RECT CoveredBandFor(float band) {
 RECT CoveredBand() { return CoveredBandFor(chrome.annotationBand); }
 // The band at its place: while the slide drives it, its window at the full rectangle and its pixels down to the page's top.
 void PlaceBand() {
-    if (banner.Driven()) banner.SlideTo(CoveredBandFor(float(AUI::BannerSpec::height)), BandRect().bottom);
+    if (banner.Driven()) banner.SlideTo(CoveredBandFor(float(AUI::BannerSpec::height)), BandRectFor(bandVisible).bottom);
     else banner.Move(CoveredBand());
 }
 RECT PageClient(const std::shared_ptr<Tab>& t) {
@@ -966,8 +971,8 @@ void XoReset() { XoCardGone(false); xo = XoHover{}; }
 // (an interruption turns round where it is); the band is rendered once per frame (Move from Layout).
 void BandSlideApply(NativeChrome::Motion::Time now) {
     const float full = float(AUI::BannerSpec::height), cur = AUI::BandSlideHeight(bandSlide.Value(now), full, false);
-    const bool growing = cur > chrome.annotationBand;
-    chrome.annotationBand = cur;
+    const float before = chrome.annotationBand; const bool growing = cur > before;
+    chrome.annotationBand = cur; bandVisible = std::max(cur, before);
     // Jump audit 2, the order by construction (never a frame with the page moved and no band under the toolbar): growing,
     // the band is presented before the page moves (for an instant it covers the page's top, never a gap); shrinking, the
     // page moves first (Layout -> Place presents the band after it).
@@ -1013,7 +1018,7 @@ void BandIn(bool reduced) {
     if (!turning) { bandSlide.Snap(0.f); bandArmed = true; }   // jump audit 2: the ramp waits for the band's first present (next frame)
     bandSliding = true; AUI::Animator::Get().Request(&bandSlideClient);   // first in the frame: the band and the veil follow its layout
     const auto now = NativeChrome::Motion::Now();
-    chrome.annotationBand = AUI::BandSlideHeight(bandSlide.Value(now), full, false);
+    chrome.annotationBand = AUI::BandSlideHeight(bandSlide.Value(now), full, false); bandVisible = chrome.annotationBand;
     banner.SetHidden(full - chrome.annotationBand);
     banner.Show(CoveredBandFor(full), false, true);   // jump audit 3: open at once, no lift of its own (the slide is the motion)
     PlaceBand();   // at its full rectangle, drawn down to the page's top (all hidden when it starts)
@@ -1035,7 +1040,7 @@ void BandOut(bool reduced) {
     bandFadeOut = false;
     if (!bandSliding) bandSlide.Snap(1.f);
     bandSlide.Set(0.f, now, BandSlideOutMs, AUI::Curves::easeOut);
-    bandHideAtEnd = true; bandSliding = true; banner.SetSlideDriven(true);
+    bandHideAtEnd = true; bandSliding = true; bandVisible = chrome.annotationBand; banner.SetSlideDriven(true);
     AUI::Animator::Get().Request(&bandSlideClient);
     BandSlideApply(now);
 }

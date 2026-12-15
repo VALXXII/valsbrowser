@@ -365,15 +365,17 @@ int wmain(int argc, wchar_t** argv) {
                 if (i + 1 < fr.size() && std::abs(height(b.page) - size) > 1) ++sizeOff;   // (1 px: the two edges rounded apart)
                 // the page has left its starting place while the slide runs: the band must be there, on its top
                 if (i + 1 < fr.size() && b.page.top != fr.front().page.top && !b.shown && !bare++) firstBare = "frame " + std::to_string(i) + ": page top " + std::to_string(b.page.top) + ", no band";
-                if (b.shown) {
-                    const bool glued = chrome.floating ? (b.vis <= b.page.top && b.page.top - b.vis <= px4) : b.vis == b.page.top;
+                if (b.shown) {   // growing: the edge exactly on the page's top; shrinking: on it or one step below it (never a gap above the page)
+                    const bool grew = b.page.top >= a.page.top;
+                    const bool glued = chrome.floating ? (b.page.top - b.vis <= px4 && b.vis - b.page.top <= px8)
+                                                       : grew ? b.vis == b.page.top : (b.vis >= b.page.top && b.vis - b.page.top <= px8);
                     if (!glued && !glueOff++) firstGlue = "frame " + std::to_string(i) + ": band bottom edge " + std::to_string(b.vis) + ", page top " + std::to_string(b.page.top);
                 }
             }
             Expect(worstStep <= px8, name + ": the page moves by at most 8 DIP a frame (worst " + std::to_string(worstStep) + " px)");
             Expect(back == 0, name + ": the page never goes back");
             Expect(bare == 0, name + ": no frame with the page moved and no band (" + std::to_string(bare) + (firstBare.empty() ? std::string() : ", first: " + firstBare) + ")");
-            Expect(glueOff == 0, name + ": the band's bottom edge on the page's top at every frame" + (firstGlue.empty() ? std::string() : " (first off: " + firstGlue + ")"));
+            Expect(glueOff == 0, name + (in ? ": the band's bottom edge on the page's top at every frame" : ": the band's bottom edge on the page's top or one step over it at every frame, never a gap") + (firstGlue.empty() ? std::string() : " (first off: " + firstGlue + ")"));
             Expect(sizeOff == 0, name + ": the page keeps its size while it moves (" + std::to_string(sizeOff) + " frames resized)");
             Expect(renders == 0, name + ": one render of the band per frame at most (" + std::to_string(renders) + " frames with more)");
             Expect(lifted == 0, name + ": the band drawn exactly down to its bottom edge at every frame (painted above it, clear below), no lift of its own (" + std::to_string(lifted) + " frames off)");
