@@ -216,6 +216,9 @@ static void V3B() {
     std::string target = GoodTarget;
     target.replace(target.find("\"sourceAttributes\":{}"), 21, "\"sourceAttributes\":{},\"spacing\":{\"padding\":[18,20,18,20],\"gap\":{\"row\":14,\"column\":0},\"layout\":\"flex\"}");
     auto c = AH::CheckMessage(Message(n, 7, "select", Select(target) + sp), n, 7);
+    {   auto r = AH::CheckMessage(Message(n, 7, "select", Select(target) + sp + ",\"retake\":true"), n, 7);   // anim J3b: the retake of a spoilt shot
+        CHECK(r.env.op == AH::Op::Select && r.selection.retake && r.selection.seq == 4 && r.selection.mark.present);
+        CHECK(AH::CheckMessage(Message(n, 7, "select", Select(target) + sp + ",\"retake\":1"), n, 7).env.op == AH::Op::Invalid); }
     CHECK(c.env.op == AH::Op::Select && c.selection.mark.present && c.selection.mark.hasPad && c.selection.mark.bands.size() == 2 && c.selection.mark.labels.size() == 2);
     CHECK(c.selection.mark.pad[2] == 338 && c.selection.mark.pad[7] == 137 && c.selection.mark.bands[1].y == 171 && c.selection.mark.labels[1].text == "14" && c.selection.mark.radius == 9 && c.selection.mark.vw == 1180);
     const auto& g = c.selection.target.spacing;

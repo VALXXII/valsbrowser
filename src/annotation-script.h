@@ -443,24 +443,46 @@ function sendSelect(info, selText, ev) {
     if (s0.unique && s0.sel.length <= 1000) post({ op: 'selecting', seq: mine, at: at, selector: s0.sel, rect: { x: r2(r0.x), y: r2(r0.y), width: r2(r0.w), height: r2(r0.h) },
                                               pt: { x: r2(px), y: r2(py) }, vw: innerWidth, vh: innerHeight });   // the viewport the rectangle belongs to   // final pass 1: where the page saw the click (host diagnostics)
   }
-  var m = describe(info, selText);
-  if (JSON.stringify(m).length > MAX_MSG) { m.target.text = m.target.text.slice(0, 400); if (m.target.selectionText) m.target.selectionText = m.target.selectionText.slice(0, 400); }
-  if (JSON.stringify(m).length > MAX_MSG) { m.target.styles = {}; m.target.path = m.target.path.slice(-4); m.target.selector = m.target.selector.slice(-200); }
-  if (JSON.stringify(m).length > MAX_MSG) return;
+  var m = fullSelect(info, selText);
+  if (!m) return;
+  lastSelText = selText;   // anim J3b: a retake describes the same thing
   // V3: nothing changes on screen at the click; the host takes the edges and label over (« handoff »).
   m.seq = mine; settle(); m.mark = geometry(info);   // V3: what the screen shows (nothing changed since the click)
   m.at = at;   // when the user acted (event time on the system clock): the host measures click -> image ready
   post(m);
 }
+function fullSelect(info, selText) {
+  var m = describe(info, selText);
+  if (JSON.stringify(m).length > MAX_MSG) { m.target.text = m.target.text.slice(0, 400); if (m.target.selectionText) m.target.selectionText = m.target.selectionText.slice(0, 400); }
+  if (JSON.stringify(m).length > MAX_MSG) { m.target.styles = {}; m.target.path = m.target.path.slice(-4); m.target.selector = m.target.selector.slice(-200); }
+  return JSON.stringify(m).length > MAX_MSG ? null : m;
+}
+var lastSelText = null;
 // Anim J3b (the lead's decision): the page scrolls or reflows while the host's native copy stands in for the frame (« handoff »):
 // the copy is a picture, it would stay where the frame was. The live frame comes back at once (it follows the page from this
 // frame on) and, once it is painted (two frames), the host is told « moved »: it drops the copy (and fails a shot not yet
 // taken: it could contain the live frame). Before: the copy's edges and labels stayed at the old place for ~200 ms.
 var handed = null;   // the « handoff » serial while the copy stands in for the frame
+var retakeSerial = null, retakeTimer = 0;   // the lead's follow-up: the shot is retaken once the page has settled
 function copyMoved() {
+  if (retakeSerial !== null) armRetake();   // still moving: the settle starts again
   if (handed === null) return;
   var serial = handed; handed = null; conceal(false);
   requestAnimationFrame(function () { requestAnimationFrame(function () { if (alive) post({ op: 'moved', serial: serial }); }); });
+  retakeSerial = serial; armRetake();
+}
+// The settle: 150 ms without a scroll or a reflow (the bubble's rule, SettleBubble). Then the same « select » again, flagged
+// « retake », with the same serial and what the screen shows now (the live frame's geometry): the host takes the shot
+// again the usual way (its native copy, then « handoff »: no blink); it fails it only if this one is spoilt too.
+function armRetake() {
+  if (retakeTimer) clearTimeout(retakeTimer);
+  retakeTimer = setTimeout(function () {
+    retakeTimer = 0; var serial = retakeSerial; retakeSerial = null;
+    if (!alive || serial === null || !cur || !frozen) return;
+    var m = fullSelect(cur, lastSelText); if (!m) return;
+    m.seq = serial; m.retake = true; settle(); m.mark = geometry(cur); m.at = Date.now();
+    post(m);
+  }, 150);
 }
 // marks: the edges and the label only (the fill stays: it is removed from the image by the host).
 function conceal(on, marksOnly) {
@@ -1534,6 +1556,7 @@ function teardown(fadeMs) {
   for (var i = 0; i < listeners.length; i++) { var l = listeners[i]; try { l[0].removeEventListener(l[1], l[2], l[3]); } catch (e) {} }
   listeners = []; cur = null; down = [];
   if (insTimer) { clearTimeout(insTimer); insTimer = 0; }
+  if (retakeTimer) { clearTimeout(retakeTimer); retakeTimer = 0; }
   for (var a = 0; a < adopted.length; a++) { try { var rn = adopted[a]; rn.adoptedStyleSheets = rn.adoptedStyleSheets.filter(function (x) { return x !== sheet; }); } catch (e) {} }
   adopted = [];
   var ms = Math.max(0, Math.min(1000, +fadeMs || 0));

@@ -175,6 +175,7 @@ struct Selection {
     bool keyboard = false;
     std::int64_t seq = -1;   // the page's selection counter: its « hidden » message carries it (frame hidden for the shot)
     double at = 0;           // the page's Date.now() at the click (ms since 1970): click -> host latency, measured only
+    bool retake = false;     // anim J3b: the same selection again, after a scroll spoilt its shot (fresh geometry, same seq)
 };
 
 
@@ -246,6 +247,7 @@ inline bool ParseSelection(const SJ::Value& v, Selection& out, std::string* why 
     if (const auto* k = v.Get("keyboard")) { if (!k->IsBool()) return bad("keyboard"); s.keyboard = k->boolean; }
     if (const auto* t0 = v.Get("at")) { if (!t0->IsNumber() || !std::isfinite(t0->number) || t0->number < 0 || t0->number > 1e14) return bad("at"); s.at = t0->number; }
     if (const auto* q = v.Get("seq")) { if (!q->IsNumber() || !q->integral || q->integer < 0 || q->integer > (std::int64_t(1) << 40)) return bad("seq"); s.seq = q->integer; }
+    if (const auto* r = v.Get("retake")) { if (!r->IsBool()) return bad("retake"); s.retake = r->boolean; }
     if (const auto* mk = v.Get("mark")) {
         constexpr double lim = 1e6; auto& m = s.mark;
         if (!mk->IsObject() || !Num(mk->Get("x"), m.x, -lim, lim) || !Num(mk->Get("y"), m.y, -lim, lim) || !Num(mk->Get("w"), m.w, 0, lim) || !Num(mk->Get("h"), m.h, 0, lim) ||
