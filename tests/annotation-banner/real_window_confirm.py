@@ -174,6 +174,9 @@ def case_entry_exit(g, x):
     if len(tops) >= 2:
         steps = [b - a for a, b in zip(tops, tops[1:])]
         say(f'entry: page top {tops[0]} -> {tops[-1]} in {len(tops) - 1} steps, largest step {max(steps, key=abs)} px')
+    rest = rows[0][1] if rows and rows[0][1] else None
+    bare = [(t, p) for t, p, b in rows if p and rest and p > rest and not b]
+    say(f'entry: captures with the page down and no band: {len(bare)}' + (f' (first at {bare[0][0]:.1f} ms, page top {bare[0][1]})' if bare else ''))
     time.sleep(1.0)
     frames = series(g, 700, lambda: command(ANNOTATE))
     rows, d = report('exit', g, frames, x); g.save(frames[-1][1], 'exit-9-after')
