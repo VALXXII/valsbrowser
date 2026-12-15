@@ -534,9 +534,11 @@ public:
     }
     bool ChatShown() const { return chat_; }
     // V2 (1.8): « Aucun agent connecté · Connecter » after « Plus tard »; fades in/out in 120 ms.
+    // animate false: shown as it is at once (also a fade under way: jump audit 9, the band's entry sets it before it shows).
     void SetReminder(bool on, bool animate = true) {
-        if (on == reminderOn_) return;
-        reminderOn_ = on; const auto now = Motion::Now();
+        const auto now = Motion::Now();
+        if (on == reminderOn_ && (animate || reminder_.Value(now) == (on ? 1.f : 0.f))) return;
+        reminderOn_ = on;
         reminder_.Set(on ? 1.f : 0.f, now, animate ? Spec::bannerFade : 0, Curves::out);
         if (!on && focusItem_ == BannerRemind) focusItem_ = BannerQuit;
         if (layer_.Window()) { Render(now); Animator::Get().Request(this); if (layer_.uia.Listening()) layer_.uia.ChildrenChanged(RootKey); }

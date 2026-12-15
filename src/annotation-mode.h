@@ -1018,8 +1018,14 @@ void Activate(const Start& st) {
     // Jump audit 1, 2 (owner's decision 2026-12-15, over V3's « the page moves by 32 DIP at once »): the band slides in and
     // the page with it, on the band's one clock; the page keeps its size while it moves, its viewport is the final one
     // when the slide lands.
+    const bool back = banner.OnScreen();   // an exit a moment ago: the band turns round where it is
     BandIn(Reduced());
     Chat::ModeEntered();   // the band's « Demander à l'agent » button
+    if (!back) {   // jump audit 9: the reminder as it will be, before anything of the band shows (not the last session's)
+        AnnotationOnboarding::Launch first; first.onboarded = Prefs::Onboarded(settings); first.forced = OnboardingForced(); first.direct = st.kind != 0; first.chatOpen = Chat::AskedFor();
+        first.busy = connect.Visible() || OnboardingOpen();
+        banner.SetReminder(!first.busy && !AnnotationOnboarding::ShouldShow(first) && ReminderWanted(), false);
+    }
     if (!veil.Start(PageClient(t), Reduced())) Log(L"ANNOTATE entry veil unavailable");   // V3-B: entry only
     if (!purged) { purged = true; const std::int64_t retention = Prefs::Retention(settings); Run([retention] { std::lock_guard<std::mutex> g(writeLock); Store().Purge(retention); }, nullptr); }   // retention: first use of the session
     // Launch rule (« Ton agent »): the tutorial the first time; otherwise nothing opens by itself — the band's reminder only.
