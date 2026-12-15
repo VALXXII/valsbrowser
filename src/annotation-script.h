@@ -454,7 +454,7 @@ function settle() {
   for (i = 0; i < parts.length; i++) parts[i].style.transition = 'none';
   if (shown) setOpacity(1);
   if (insTimer) { clearTimeout(insTimer); insTimer = 0; }
-  if (insData && insEl === (cur && cur.el)) insFade(true, false); else insFade(false, false);
+  if (insData && insEl === (cur && cur.el)) { drawSpace(insData); insFade(true, false); } else insFade(false, false);   // drawn now if it was waiting
   void getComputedStyle(ins).opacity; void getComputedStyle(insL).opacity;
   for (i = 0; i < parts.length; i++) { var cs = getComputedStyle(parts[i]); void cs.opacity; void cs.transform; }
   for (i = 0; i < parts.length; i++) parts[i].style.transition = '';
@@ -630,22 +630,33 @@ function drawSpace(g) {
   }
   trim('pl', counts.pl); trim('gl', counts.gl); trim('ml', counts.ml);
 }
-function insFade(on, animate) {
-  for (var i = 0, l = [ins, insL]; i < 2; i++) { if (animate && !reduced) l[i].classList.add('on'); else l[i].classList.remove('on'); l[i].style.opacity = on ? '1' : '0'; }
+// Anim J8: the inspector always fades (reduced motion too: an opacity only, never a half state); `quick`: the 90 ms fade-out
+// of the old values when the target changes (over before the new ones are drawn, 120 ms later).
+function insFade(on, animate, quick) {
+  for (var i = 0, l = [ins, insL]; i < 2; i++) {
+    if (animate) l[i].classList.add('on'); else l[i].classList.remove('on');
+    l[i].style.transition = animate && quick ? 'opacity 90ms ease-out' : '';
+    l[i].style.opacity = on ? '1' : '0';
+  }
   insShown = on;
 }
-// The inspector follows the frame: same element => updated in place; another element => hidden now, shown when the
-// pointer has rested 120 ms (the frame's glide); nothing at all during a fast movement.
+// The inspector follows the frame: same element => updated in place; another element => the old values fade out where
+// they are (anim J8: never cut), the new ones are drawn and fade in when the pointer has rested 120 ms (the frame's
+// glide); nothing new at all during a fast movement.
 function placeSpace(info, first, g) {
   var el = info ? info.el : null;
   insData = info ? (g === undefined ? spaceGeometry(info) : g) : null;
-  drawSpace(insData);
-  if (!insData) { if (insTimer) { clearTimeout(insTimer); insTimer = 0; } insFade(false, false); insEl = el; return; }
-  if (el === insEl) return;
+  if (el === insEl) {
+    if (insTimer) return;   // still waiting for the rest: drawn then, with the latest values
+    if (insData) { drawSpace(insData); if (!insShown) insFade(true, true); }
+    else if (insShown) insFade(false, true, true);
+    return;
+  }
   insEl = el; if (insTimer) { clearTimeout(insTimer); insTimer = 0; }
-  if (first) { insFade(true, true); return; }   // first appearance: with the frame's own fade
-  insFade(false, false);
-  insTimer = setTimeout(function () { insTimer = 0; if (alive && insData && insEl === el) insFade(true, true); }, reduced ? 0 : 120);
+  if (insData && first) { drawSpace(insData); insFade(true, true); return; }   // first appearance: with the frame's own fade
+  if (insShown) insFade(false, true, true);
+  if (!insData) return;
+  insTimer = setTimeout(function () { insTimer = 0; if (alive && insData && insEl === el) { drawSpace(insData); insFade(true, true); } }, 120);
 }
 
 // ---- glued to the page (V1.2, see the header)
