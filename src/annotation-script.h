@@ -1165,7 +1165,15 @@ function cmSet(list) {
     if (m.state !== String(it.state || 'idle') || m.waitLabel !== it.waitLabel) { m.state = String(it.state || 'idle'); m.waitLabel = it.waitLabel; cmTag(m); }
     m.el = null;
     if (cmPlace(m)) found.push(id);
-    if (!m.box.style.opacity) fadeIn(m.box);   // anim J9: a new one fades in
+    if (!m.box.style.opacity) {   // anim J9: a new one fades in …
+      // … unless its element is framed right now (the bubble's frame, the hover / selection frame, even fading): its contour is
+      // already on screen (the same pixels, R27) and the frame on it leaves its own border to the mark (R27: drawn once) —
+      // a mark at opacity 0 left the element without a contour (the chat team's single send at a close, bubble 14:
+      // measured 1 -> 0 -> 0.22 … in page_anim.py). It is there at once; only its tag (new) fades in.
+      if (m.el && ((bx && follow && follow.el === m.el && bx.wrap.style.display !== 'none') || (placed && placed.el === m.el && (shown || hiddenAt)))) {
+        m.box.style.opacity = '1'; m.tag.style.transition = 'opacity 120ms ease-out'; fadeIn(m.tag);
+      } else fadeIn(m.box);
+    }
   }
   for (var k in cmarks) if (!keep[k]) { fadeOut(cmarks[k].wrap, cmarks[k].box); delete cmarks[k]; }
   if (cmTimer) { clearInterval(cmTimer); cmTimer = 0; }
