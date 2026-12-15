@@ -45,6 +45,8 @@ URL = f'http://127.0.0.1:{PAGE_PORT}/'
 k32 = ctypes.WinDLL('kernel32', use_last_error=True); u32 = ctypes.WinDLL('user32', use_last_error=True)
 u32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 report = {'scenarios': {}}
+# VPS-HOWTO: Windows' « animations in windows » (SPI_GETCLIENTAREAANIMATION): off = the browser's reduced-motion path; written in the report
+_anim = W.BOOL(); u32.SystemParametersInfoW(0x1042, 0, ctypes.byref(_anim), 0); report['windows_animations'] = 'on' if _anim.value else 'off'
 T0 = time.perf_counter()
 def say(s): print(f'{time.perf_counter() - T0:8.3f}  {s}', flush=True)
 
