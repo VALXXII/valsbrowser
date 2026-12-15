@@ -72,7 +72,7 @@ function Shot([System.Windows.Rect]$r, [string]$name, [int]$margin = 16) {
 }
 function Window-Rect { $r = New-Object DupW+RECT; [void][DupW]::GetWindowRect($proc.MainWindowHandle, [ref]$r); New-Object System.Windows.Rect($r.Left, $r.Top, ($r.Right - $r.Left), ($r.Bottom - $r.Top)) }
 function Page-Rect { $w = Window-Rect; New-Object System.Windows.Rect(($w.X + 40), ($w.Y + 200), 600, 400) }   # inside the page, under the chrome
-function Diff($a, $b) { $n = 0; $sum = 0; for ($y = 0; $y -lt $a.Height; $y += 8) { for ($x = 0; $x -lt $a.Width; $x += 8) { $p = $a.GetPixel($x, $y); $q = $b.GetPixel($x, $y); $sum += [math]::Abs($p.R - $q.R) + [math]::Abs($p.G - $q.G) + [math]::Abs($p.B - $q.B); $n++ } }; $sum / [math]::Max(1, $n) }
+function Diff($a, $b) { $n = 0; [double]$sum = 0; $a = @($a)[-1]; $b = @($b)[-1]; for ($y = 0; $y -lt $a.Height; $y += 8) { for ($x = 0; $x -lt $a.Width; $x += 8) { $p = $a.GetPixel($x, $y); $q = $b.GetPixel($x, $y); $sum += [math]::Abs($p.R - $q.R) + [math]::Abs($p.G - $q.G) + [math]::Abs($p.B - $q.B); $n++ } }; $sum / [math]::Max(1, $n) }
 function Log-Has([string]$text) { (Test-Path $logPath) -and (Select-String -Path $logPath -SimpleMatch $text -Quiet) }
 function Log-Count([string]$text) { if (Test-Path $logPath) { @(Select-String -Path $logPath -SimpleMatch $text).Count } else { 0 } }
 function Keys([string]$k) { [System.Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds 900 }
@@ -103,7 +103,7 @@ try {
   "     menu box: $($mr.Width) x $($mr.Height) px"
   Start-Sleep -Milliseconds 400; [void](Shot $mr 'menu-light-rest' 24)
   $dupRow = $m | Where-Object { $_.Current.Name -like 'Dupliquer*' } | Select-Object -First 1
-  $rr = $dupRow.Current.BoundingRectangle; [DupW]::SetCursorPos([int]($rr.X + 60), [int]($rr.Y + $rr.Height / 2)); Start-Sleep -Milliseconds 500
+  $rr = $dupRow.Current.BoundingRectangle; [void][DupW]::SetCursorPos([int]($rr.X + 60), [int]($rr.Y + $rr.Height / 2)); Start-Sleep -Milliseconds 500
   [void](Shot $mr 'menu-light-hover' 24)
   [DupW]::Click([int]($rr.X + 60), [int]($rr.Y + $rr.Height / 2), $false); Start-Sleep 4
   "     tabs: $(Tab-Line)"
@@ -111,7 +111,7 @@ try {
   Check ($t.Count -eq 4 -and $t[0].Name -eq 'Clair' -and $t[1].Name -eq 'Clair' -and $t[2].Name -eq 'Sombre' -and (Active-Index) -eq 1) 'menu: the copy right of the original, active, the original in place'
   $back = (Main-Element).FindFirst($TS::Descendants, (Cond $UIA::NameProperty 'Précédent'))
   Check ($back -and -not $back.Current.IsEnabled) "the copy: Back greyed (history not copied)$(if ($back) { '' } else { ' [Back not found]' })"
-  $copyShot = Shot (Page-Rect) 'page-copy' 0; $d = Diff $orig $copyShot
+  $copyShot = Shot (Page-Rect) 'page-copy' 0; $d = [double](@(Diff $orig $copyShot)[-1])
   Check ($d -lt 12) "scroll restored in the copy (mean pixel difference with the original: $([math]::Round($d, 1)))"
   [void](Shot (Window-Rect) 'result-after-menu' 0)
 
@@ -121,7 +121,7 @@ try {
   if ($menuEl) { $mr = $menuEl.Current.BoundingRectangle }
   Start-Sleep -Milliseconds 400; [void](Shot $mr 'menu-dark-rest' 24)
   $dupRow = Menu-Items | Where-Object { $_.Current.Name -like 'Dupliquer*' } | Select-Object -First 1
-  if ($dupRow) { $rr = $dupRow.Current.BoundingRectangle; [DupW]::SetCursorPos([int]($rr.X + 60), [int]($rr.Y + $rr.Height / 2)); Start-Sleep -Milliseconds 500; [void](Shot $mr 'menu-dark-hover' 24) }
+  if ($dupRow) { $rr = $dupRow.Current.BoundingRectangle; [void][DupW]::SetCursorPos([int]($rr.X + 60), [int]($rr.Y + $rr.Height / 2)); Start-Sleep -Milliseconds 500; [void](Shot $mr 'menu-dark-hover' 24) }
   Keys '{ESC}'; Start-Sleep -Milliseconds 500
 
   # 3. Ctrl+Maj+K from the page, then from the chrome (F6).
