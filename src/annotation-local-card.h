@@ -47,6 +47,7 @@ private:
     Hooks hooks_; std::wstring host_; unsigned accent_ = 0x0099A0; bool reduced_ = false, offscreen_ = false, open_ = false, closing_ = false, keyboard_ = false;
     int hover_ = None, pressed_ = None, focus_ = Discover; std::map<int, float> glow_;
     UINT dpi_ = 96; Motion::Time opened_{}, left_{}, lastStep_{}; float leaveFrom_ = 1;   // the opacity shown when it began to leave
+    Motion::Time deactivatedAt_{};   // when a click elsewhere (it lost the activation) began to put it away
 
     float Scale() const { return dpi_ / 96.f; }
     int Px(float dip) const { return static_cast<int>(std::lround(dip * Scale())); }
@@ -166,7 +167,7 @@ private:
             if (w == VK_RETURN || w == VK_SPACE) { Activate(focus_); return 0; }
             return 0;
         case WM_APP + 1: Activate(static_cast<int>(w)); return 0;
-        case WM_ACTIVATE: if (LOWORD(w) == WA_INACTIVE && open_ && !closing_) Close(); return 0;   // a click elsewhere
+        case WM_ACTIVATE: if (LOWORD(w) == WA_INACTIVE && open_ && !closing_) { Close(); deactivatedAt_ = left_; } return 0;   // a click elsewhere
         case WM_MOUSEACTIVATE: return MA_ACTIVATE;
         }
         return DefWindowProcW(h, msg, w, l);
@@ -175,6 +176,10 @@ public:
     Card() = default; Card(const Card&) = delete; Card& operator=(const Card&) = delete;
     ~Card() { if (hwnd_) { hooks_.closed = nullptr; Finish(); } }
     bool Visible() const { return open_ && !closing_; }
+    // A click elsewhere began to put it away within the last `ms` (animation audit #16, confirmed in a real window: the click
+    // on « Annoter » first takes the activation from the card — it starts to fade — then reaches the button, which reopened a
+    // new card). That click is the « second click » that puts it away: the host does not open it again.
+    bool PutAwayWithin(int ms) const { return deactivatedAt_ != Motion::Time{} && Ms(deactivatedAt_, Motion::Now()) < static_cast<float>(ms); }
     HWND Window() const { return hwnd_; }
     // `button`: the toolbar button in screen pixels; `host`: the live site's name (« boutique-sable.fr »); `accent`: 0xRRGGBB.
     // `bottomLeft` (#127 side panel, provisional until Paper draws it): « Annoter » sits at the bottom of the column, so the
@@ -182,7 +187,7 @@ public:
     bool Show(HINSTANCE instance, HWND owner, const std::wstring& root, RECT button, std::wstring host, unsigned accent, bool reduced, Hooks hooks, const POINT* bottomLeft = nullptr) {
         if (hwnd_) { if (closing_) Finish(); else return true; }
         instance_ = instance; owner_ = owner; root_ = root; host_ = std::move(host); accent_ = accent; reduced_ = reduced; hooks_ = std::move(hooks);
-        hover_ = pressed_ = None; focus_ = Discover; keyboard_ = false; glow_.clear(); offscreen_ = false;
+        hover_ = pressed_ = None; focus_ = Discover; keyboard_ = false; glow_.clear(); offscreen_ = false; deactivatedAt_ = {};
         if (!PopupKit::Register(instance, L"BrowserAnnotationLocalCard", Proc)) return false;
         hwnd_ = PopupKit::CreatePopup(instance, owner, L"BrowserAnnotationLocalCard", TR(annotation_local_card_title), 0, this, Radius);
         if (!hwnd_) return false;

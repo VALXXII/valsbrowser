@@ -834,6 +834,7 @@ void ShowLocalCard(const std::shared_ptr<Tab>& t) {
     EnsureUi();
     if (OnboardingOpen()) return;
     if (localCard.Visible()) { localCard.Close(); return; }   // a second click puts it away
+    if (localCard.PutAwayWithin(500)) { Log(L"ANNOTATE live-site card put away by the click on « Annoter » (not opened again)"); return; }   // #16: that click took its activation first
     RECT button = RegionScreen('N');
     if (IsRectEmpty(&button)) { RECT c = ClientScreen(); button = {c.right - 120, c.top + 48, c.right - 96, c.top + 72}; }
     std::wstring host = t ? AH::Wide(ChatLocal::Classify(AH::Utf8(t->uri)).label) : std::wstring();
