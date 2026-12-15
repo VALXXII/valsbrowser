@@ -347,6 +347,29 @@ try:
         ok_pg = pg["atAck"] == 0 and 55 <= pg["ackT"] <= 140 and 3 <= first[1] <= 4.01 and pg["inn"][-1][1:] == [0, 1] and all(pg["inn"][i][1] <= pg["inn"][i - 1][1] + 0.01 for i in range(1, len(pg["inn"])))
         check(ok_pg, "side", "page: « out » fades to 0 in 60 ms and only then tells the host (`bubble.sideOut`); « in » above: from 4 px lower (toward its element) up to its place, 100 ms, with its fade", pg)
 
+    # ================================================================== recut — a middle-cut name made again during a motion
+    # (compact branch 878ae79a: the cut is made again when its row's width changes). A FLIP or a fade changes no layout width,
+    # so it never asks for a cut by itself; a width change during one (the thread's scrollbar coming, the panel resized) makes
+    # the cut again before that image — the row keeps its line and its place: on every image no clipped +/−, no jump.
+    if want("recut"):
+        bad = []
+        for dpr in (1, 1.5):
+            for narrow in (8, 40):
+                load("cb-cas-7-fil", w=380, h=500, dpr=dpr)
+                act = ("devHost.send({type:'toolCallUpdate',id:'e1',status:'completed'});devHost.send({type:'toolCall',turnId:'t1',id:'z9',title:'Read q.css',kind:'read',status:'completed',locations:[{path:'src/q.css'}]});"
+                       f"await __frames(3);document.getElementById('app').style.width='calc(100% - {narrow}px)'")
+                fr = sample(act, 600, """(()=>{const r=Array.from(document.querySelectorAll('.cb-thread > .cb-row:not(.cb-ghost)')).find(n=>n.querySelector('.cb-nm.cb-cut')||/CheckoutShipp/.test(n.textContent));
+                  if(!r)return {none:true};const t=r.querySelector('.cb-tx');return {top:Math.round(r.getBoundingClientRect().top*10)/10,h:r.getBoundingClientRect().height,over:Math.round((t.scrollWidth-t.clientWidth)*10)/10,
+                  moving:r.getAnimations().length>0}})()""")
+                fr = [x for x in fr if not x.get("none")]
+                over = [x["over"] for x in fr if x["over"] > 1]
+                tops = [x["top"] for x in fr]; D = max(tops) - min(tops) if tops else 0
+                steps = [abs(tops[i] - tops[i - 1]) for i in range(1, len(tops))]
+                jump = D > 1.5 and max(steps) > D * 0.75 and not any(x["moving"] for x in fr)
+                heights = set(x["h"] for x in fr)
+                if over or jump or len(heights) > 1 or not fr: bad.append({"dpr": dpr, "narrower by": narrow, "clipped": over[:4], "tops": tops[:12], "heights": sorted(heights)})
+        check(not bad, "recut", "a cut name made again while its row slides (a step arrives, then the panel 8 or 40 px narrower mid-motion): never clipped, one line, no jump — 100 % / 150 %", bad)
+
     # ================================================================== b18 — reduced motion both ways, live
     if want("b18"):
         load("c-3-termine")
