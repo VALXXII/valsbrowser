@@ -305,7 +305,8 @@ try:
         def judge(fr, final):
             over = [x for x in fr if x["over"]]
             ops = [x["o"] for x in fr]
-            restart = [i for i in range(1, len(ops)) if ops[i - 1] > 0.3 and ops[i] < 0.05 and abs(fr[i]["y"] - fr[i - 1]["y"]) < 0.5]   # a fade that starts again from 0
+            # a fade that starts again from 0 (a drop of more than 0.6 in one image — a 60 ms fade from 0.9 goes 0.6, 0.32, 0.04)
+            restart = [i for i in range(1, len(ops)) if ops[i - 1] - ops[i] > 0.6 and abs(fr[i]["y"] - fr[i - 1]["y"]) < 0.5]
             jump_up = [i for i in range(1, len(ops)) if ops[i] - ops[i - 1] > 0.6]
             moved_visible = [i for i in range(1, len(fr)) if abs(fr[i]["y"] - fr[i - 1]["y"]) > 6 and min(ops[i], ops[i - 1]) > 0.05]   # the window moved while seen
             end_ok = abs(fr[-1]["y"] - final[1]) < 0.6 and fr[-1]["o"] == 1
