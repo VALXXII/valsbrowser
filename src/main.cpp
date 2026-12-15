@@ -296,7 +296,7 @@ bool SyncFocusMode(); void FocusPlace(); void ToggleFocusMode(); void FocusEvalu
 NativeChrome::Motion::Wake FocusWake(NativeChrome::Motion::Time now); void InvalidateFocusPanel(); void FocusHoles(bool force);
 double FocusMs(NativeChrome::Motion::Time t); void FocusAnchor(const wchar_t* why=L"surface"); bool FocusPanelOver(const RECT& px); bool FocusHoleOver(const RECT& px); extern bool focusLive; void FocusSlideHide(); float PageTopDip(); float ChromeBottomDip(); RECT FocusPanelPixels();
 D2D1_POINT_2F ChromeOrigin(); D2D1_RECT_F ChromeClient(D2D1_RECT_F r); RECT ChromePx(D2D1_RECT_F r);
-void FocusAbove(); HWND AnnotationBannerWindow(); D2D1_RECT_F FocusChatCard(float widthDip);
+void FocusAbove(); HWND AnnotationBannerWindow(); bool AnnotationBannerSpan(int& left,int& right); void AnnotationReducedMotion(bool reduced); D2D1_RECT_F FocusChatCard(float widthDip);
 constexpr UINT_PTR FocusMotionTimerId=0x464F,FocusWarmTimerId=0x4650; void FocusMotionTimer(); void FocusMotionWarm(); void FocusMotionFrame(NativeChrome::Motion::Time now); NativeChrome::Motion::Wake FocusMotionWake(NativeChrome::Motion::Time now); bool FocusMotionKeepsFocus(); bool FocusMotionSliding(); void FocusMotionToggle(bool toFocus); void FocusMotionLayoutChanged(); bool FocusMotionRevealFrom(float& shown); void FocusMotionRevealMoved(); float FocusMotionChatTop(); // Mode Focus entry / exit motion (src/focus-motion.h); the side layouts' column revealed during it; the side chat card's top // Mode Focus with the annotation mode: the banner above the panel, the chat card beside it
 // restore=true (Escape, lost capture, Alt+Tab): the order before the press comes back.
 void CancelTabDrag(bool restore=false){EndSplitDrag(restore);tabDrag={};chrome.dragIndex=-1;chrome.dragOffset=0;chrome.sidebarDrag=-1;chrome.sidebarInsert=-1;InvalidateChrome();}
@@ -2520,7 +2520,7 @@ void ApplyReducedMotion(){
     motion.SetReducedMotion(reduced);chrome.SetTabsReducedMotion(reduced);if(reduced)ClearChromeMotion();
     downloadPanel.SetReducedMotion(reduced);downloadDrawer.SetReducedMotion(reduced);historyDrawer.SetReducedMotion(reduced);bookmarksDrawer.SetReducedMotion(reduced);
     SyncUpdateToastMotion();
-    settingsDrawer.SetReducedMotion();ElementsReducedMotion(reduced);
+    settingsDrawer.SetReducedMotion();ElementsReducedMotion(reduced);AnnotationReducedMotion(reduced); /* the annotation band, its page script and the chat page, both ways */
     if(reduced)ScrollbarSettleHover();
     InvalidateChrome();ScheduleMotion(NativeChrome::Motion::Now());
 }
@@ -6923,7 +6923,7 @@ struct FocusMotionState{
     // frame ~60 ms: 13 frames per motion on the screen). Its rounded clip goes from one layout's card radius to the other's.
     IDCompositionVisual2 *chatFrame=nullptr,*chatV=nullptr;IDCompositionSurface* chatS=nullptr;IDCompositionRectangleClip* chatClip=nullptr;
     bool hasChatPic=false;int chatW=0,chatH=0;FX::Rect chatInset;float chatRadiusN=0,chatRadiusF=0;
-    IDCompositionVisual2 *bannerFrame=nullptr,*banner=nullptr;IDCompositionSurface* bannerS=nullptr;bool hasBanner=false;int bannerW=0,bannerH=0;FX::Rect bannerNormal,bannerFocus;   // the annotation banner's picture
+    IDCompositionVisual2 *bannerFrame=nullptr,*banner=nullptr;IDCompositionSurface* bannerS=nullptr;bool hasBanner=false;int bannerW=0,bannerH=0;FX::Rect bannerNormal,bannerFocus; /* jump audit 5: three slices of the picture: the text at both ends keeps its size, only the text-free span between them stretches */IDCompositionVisual2 *bannerSliceL=nullptr,*bannerSliceM=nullptr,*bannerSliceR=nullptr,*bannerM=nullptr,*bannerR=nullptr;IDCompositionRectangleClip *bannerClipL=nullptr,*bannerClipM=nullptr,*bannerClipR=nullptr;bool bannerSliced=false;int bannerSpanL=0,bannerSpanR=0;   // the annotation banner's picture
     IDCompositionVisual2 *layer=nullptr,*root=nullptr,*coverPage=nullptr,*bandFrame=nullptr,*bandFill=nullptr,*pageFrame=nullptr,*page=nullptr,*bar=nullptr;
     IDCompositionSurface *canvasS=nullptr,*pageS=nullptr,*barS=nullptr;
     IDCompositionRectangleClip *pageClip=nullptr,*bandClip=nullptr;IDCompositionEffectGroup *barGroup=nullptr,*layerGroup=nullptr;
@@ -6942,7 +6942,7 @@ struct FocusMotionState{
 template<class T> void FocusMotionRelease(T*& p){if(p){p->Release();p=nullptr;}}
 // The transition's visual tree off the layer and released (the layer, the device and the canvas surface stay).
 void FocusMotionTear(){auto& m=focusMotion;if(m.layer&&m.root)m.layer->RemoveVisual(m.root);
-    FocusMotionRelease(m.chatV);FocusMotionRelease(m.chatFrame);FocusMotionRelease(m.chatClip);FocusMotionRelease(m.banner);FocusMotionRelease(m.bannerFrame);FocusMotionRelease(m.bar);FocusMotionRelease(m.columnV);FocusMotionRelease(m.page);FocusMotionRelease(m.pageFrame);FocusMotionRelease(m.bandFill);FocusMotionRelease(m.bandFrame);FocusMotionRelease(m.coverPage);FocusMotionRelease(m.root);
+    FocusMotionRelease(m.chatV);FocusMotionRelease(m.chatFrame);FocusMotionRelease(m.chatClip);FocusMotionRelease(m.banner);FocusMotionRelease(m.bannerM);FocusMotionRelease(m.bannerR);FocusMotionRelease(m.bannerSliceL);FocusMotionRelease(m.bannerSliceM);FocusMotionRelease(m.bannerSliceR);FocusMotionRelease(m.bannerClipL);FocusMotionRelease(m.bannerClipM);FocusMotionRelease(m.bannerClipR);FocusMotionRelease(m.bannerFrame);FocusMotionRelease(m.bar);FocusMotionRelease(m.columnV);FocusMotionRelease(m.page);FocusMotionRelease(m.pageFrame);FocusMotionRelease(m.bandFill);FocusMotionRelease(m.bandFrame);FocusMotionRelease(m.coverPage);FocusMotionRelease(m.root);
     FocusMotionRelease(m.pageClip);FocusMotionRelease(m.bandClip);FocusMotionRelease(m.columnClip);FocusMotionRelease(m.barClip);FocusMotionRelease(m.barGroup);FocusMotionRelease(m.layerGroup);m.built=false;
     if(auto* dev=contentTransition.Device())dev->Commit();}
 bool FocusMotionSliding(){return focusMotion.active&&focusMotion.sliding;}
@@ -7007,15 +7007,15 @@ bool FocusMotionBuild(){
     // filled again was not composed any more (hidden-desktop QA: only the first switch of a session moved).
     auto* dev=contentTransition.Device();
     bool ok=dev&&SUCCEEDED(dev->CreateVisual(&m.root))&&SUCCEEDED(dev->CreateVisual(&m.coverPage))&&SUCCEEDED(dev->CreateVisual(&m.bandFrame))&&SUCCEEDED(dev->CreateVisual(&m.bandFill))&&
-        SUCCEEDED(dev->CreateVisual(&m.pageFrame))&&SUCCEEDED(dev->CreateVisual(&m.page))&&SUCCEEDED(dev->CreateVisual(&m.bar))&&SUCCEEDED(dev->CreateVisual(&m.columnV))&&SUCCEEDED(dev->CreateVisual(&m.chatFrame))&&SUCCEEDED(dev->CreateVisual(&m.chatV))&&SUCCEEDED(dev->CreateRectangleClip(&m.chatClip))&&SUCCEEDED(dev->CreateVisual(&m.bannerFrame))&&SUCCEEDED(dev->CreateVisual(&m.banner))&&
+        SUCCEEDED(dev->CreateVisual(&m.pageFrame))&&SUCCEEDED(dev->CreateVisual(&m.page))&&SUCCEEDED(dev->CreateVisual(&m.bar))&&SUCCEEDED(dev->CreateVisual(&m.columnV))&&SUCCEEDED(dev->CreateVisual(&m.chatFrame))&&SUCCEEDED(dev->CreateVisual(&m.chatV))&&SUCCEEDED(dev->CreateRectangleClip(&m.chatClip))&&SUCCEEDED(dev->CreateVisual(&m.bannerFrame))&&SUCCEEDED(dev->CreateVisual(&m.banner))&&SUCCEEDED(dev->CreateVisual(&m.bannerM))&&SUCCEEDED(dev->CreateVisual(&m.bannerR))&&SUCCEEDED(dev->CreateVisual(&m.bannerSliceL))&&SUCCEEDED(dev->CreateVisual(&m.bannerSliceM))&&SUCCEEDED(dev->CreateVisual(&m.bannerSliceR))&&SUCCEEDED(dev->CreateRectangleClip(&m.bannerClipL))&&SUCCEEDED(dev->CreateRectangleClip(&m.bannerClipM))&&SUCCEEDED(dev->CreateRectangleClip(&m.bannerClipR))&&
         SUCCEEDED(dev->CreateRectangleClip(&m.pageClip))&&SUCCEEDED(dev->CreateRectangleClip(&m.bandClip))&&SUCCEEDED(dev->CreateRectangleClip(&m.columnClip))&&SUCCEEDED(dev->CreateRectangleClip(&m.barClip))&&SUCCEEDED(dev->CreateEffectGroup(&m.barGroup))&&SUCCEEDED(dev->CreateEffectGroup(&m.layerGroup));
     // layer -> root (cross-fade) -> [ coverPage, bandFrame (clip) -> bandFill, pageFrame (offset, rounded clip) -> page (scale),
-    // column (side layouts: offset, clip), bannerFrame -> banner, bar (offset, clip, opacity) ]
+    // column (side layouts: offset, clip), bannerFrame -> [ slice L / M / R (clip) -> banner / bannerM / bannerR ], bar (offset, clip, opacity) ]
     ok=ok&&SUCCEEDED(m.root->AddVisual(m.coverPage,FALSE,nullptr))&&SUCCEEDED(m.root->AddVisual(m.bandFrame,TRUE,m.coverPage))&&SUCCEEDED(m.bandFrame->AddVisual(m.bandFill,FALSE,nullptr))&&
-        SUCCEEDED(m.root->AddVisual(m.pageFrame,TRUE,m.bandFrame))&&SUCCEEDED(m.pageFrame->AddVisual(m.page,FALSE,nullptr))&&SUCCEEDED(m.root->AddVisual(m.chatFrame,TRUE,m.pageFrame))&&SUCCEEDED(m.chatFrame->AddVisual(m.chatV,FALSE,nullptr))&&SUCCEEDED(m.chatFrame->SetClip(m.chatClip))&&SUCCEEDED(m.root->AddVisual(m.columnV,TRUE,m.chatFrame))&&SUCCEEDED(m.root->AddVisual(m.bannerFrame,TRUE,m.columnV))&&SUCCEEDED(m.bannerFrame->AddVisual(m.banner,FALSE,nullptr))&&SUCCEEDED(m.root->AddVisual(m.bar,TRUE,m.bannerFrame))&&
+        SUCCEEDED(m.root->AddVisual(m.pageFrame,TRUE,m.bandFrame))&&SUCCEEDED(m.pageFrame->AddVisual(m.page,FALSE,nullptr))&&SUCCEEDED(m.root->AddVisual(m.chatFrame,TRUE,m.pageFrame))&&SUCCEEDED(m.chatFrame->AddVisual(m.chatV,FALSE,nullptr))&&SUCCEEDED(m.chatFrame->SetClip(m.chatClip))&&SUCCEEDED(m.root->AddVisual(m.columnV,TRUE,m.chatFrame))&&SUCCEEDED(m.root->AddVisual(m.bannerFrame,TRUE,m.columnV))&&SUCCEEDED(m.bannerFrame->AddVisual(m.bannerSliceL,FALSE,nullptr))&&SUCCEEDED(m.bannerFrame->AddVisual(m.bannerSliceM,TRUE,m.bannerSliceL))&&SUCCEEDED(m.bannerFrame->AddVisual(m.bannerSliceR,TRUE,m.bannerSliceM))&&SUCCEEDED(m.bannerSliceL->AddVisual(m.banner,FALSE,nullptr))&&SUCCEEDED(m.bannerSliceM->AddVisual(m.bannerM,FALSE,nullptr))&&SUCCEEDED(m.bannerSliceR->AddVisual(m.bannerR,FALSE,nullptr))&&SUCCEEDED(m.bannerSliceL->SetClip(m.bannerClipL))&&SUCCEEDED(m.bannerSliceM->SetClip(m.bannerClipM))&&SUCCEEDED(m.bannerSliceR->SetClip(m.bannerClipR))&&SUCCEEDED(m.root->AddVisual(m.bar,TRUE,m.bannerFrame))&&
         SUCCEEDED(m.pageFrame->SetClip(m.pageClip))&&SUCCEEDED(m.bandFrame->SetClip(m.bandClip))&&SUCCEEDED(m.columnV->SetClip(m.columnClip))&&SUCCEEDED(m.bar->SetClip(m.barClip))&&SUCCEEDED(m.bar->SetEffect(m.barGroup))&&SUCCEEDED(m.root->SetEffect(m.layerGroup))&&
         SUCCEEDED(m.layer->AddVisual(m.root,FALSE,nullptr));
-    if(ok)for(auto* v:{m.coverPage,m.bandFill,m.page,m.bar,m.columnV,m.chatV,m.banner}){v->SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD);v->SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR);}
+    if(ok)for(auto* v:{m.coverPage,m.bandFill,m.page,m.bar,m.columnV,m.chatV,m.banner,m.bannerM,m.bannerR}){v->SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD);v->SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR);}
     if(!ok){FocusMotionTear();m.broken=true;Log(L"FOCUS motion unavailable (composition): the switch is instant");return false;}
     m.built=true;return true;
 }
@@ -7095,8 +7095,18 @@ void FocusMotionApply(){
     m.pageClip->SetBottomLeftRadiusX(br);m.pageClip->SetBottomLeftRadiusY(br);m.pageClip->SetBottomRightRadiusX(br);m.pageClip->SetBottomRightRadiusY(br);
     m.page->SetContent(m.pageS);m.page->SetTransform(D2D1::Matrix3x2F::Scale(m.pageW?pw/m.pageW:1.f,m.pageH?ph/m.pageH:1.f));
     if(m.hasBanner){const auto b=FX::Lerp(m.bannerNormal,m.bannerFocus,static_cast<float>(std::clamp(x,0.0,1.0)));const float bw=(b.right-b.left)*s,bh=(b.bottom-b.top)*s;
-        m.bannerFrame->SetOffsetX(b.left*s);m.bannerFrame->SetOffsetY(b.top*s);m.banner->SetContent(m.bannerS);m.banner->SetTransform(D2D1::Matrix3x2F::Scale(m.bannerW?bw/m.bannerW:1.f,m.bannerH?bh/m.bannerH:1.f));}
-    else m.banner->SetContent(nullptr);
+        m.bannerFrame->SetOffsetX(b.left*s);m.bannerFrame->SetOffsetY(b.top*s);const float sy=m.bannerH?bh/m.bannerH:1.f,W0=(float)m.bannerW;
+        auto clip=[&](IDCompositionRectangleClip* c,float l,float r){c->SetLeft(l);c->SetTop(0.f);c->SetRight(std::max(l,r));c->SetBottom(bh);};
+        // Jump audit 5: the left end (mark, « Mode Annotation », BETA) as captured, the right end (reminder, switch, « Quitter »)
+        // moved with the band's right edge by whole pixels, the text-free span between them stretched (gradient, wave, mask):
+        // no text grows during the motion (the side layouts' banner changes width by the column's).
+        const float l=(float)m.bannerSpanL,r=(float)m.bannerSpanR,shift=std::round(bw-W0);
+        if(m.bannerSliced&&r-l+shift>1.f){const float sx=(r-l+shift)/(r-l);
+            m.banner->SetContent(m.bannerS);m.banner->SetTransform(D2D1::Matrix3x2F::Scale(1.f,sy));clip(m.bannerClipL,0.f,l);
+            m.bannerM->SetContent(m.bannerS);m.bannerM->SetTransform(D2D1::Matrix3x2F::Translation(-l,0.f)*D2D1::Matrix3x2F::Scale(sx,sy)*D2D1::Matrix3x2F::Translation(l,0.f));clip(m.bannerClipM,l,r+shift);
+            m.bannerR->SetContent(m.bannerS);m.bannerR->SetTransform(D2D1::Matrix3x2F::Scale(1.f,sy)*D2D1::Matrix3x2F::Translation(shift,0.f));clip(m.bannerClipR,r+shift,bw);}
+        else{m.banner->SetContent(m.bannerS);m.banner->SetTransform(D2D1::Matrix3x2F::Scale(W0>0?bw/W0:1.f,sy));clip(m.bannerClipL,0.f,bw);m.bannerM->SetContent(nullptr);m.bannerR->SetContent(nullptr);}}
+    else{m.banner->SetContent(nullptr);m.bannerM->SetContent(nullptr);m.bannerR->SetContent(nullptr);}
     if(m.hasBar){m.bar->SetContent(m.barS);m.bar->SetOffsetX(0.f);m.bar->SetOffsetY(fr.barOffset*s);m.barGroup->SetOpacity(fr.barOpacity);
         const float bl=m.side?m.columnW*s:0.f;m.barClip->SetLeft(bl);m.barClip->SetTop(0.f);m.barClip->SetRight(std::max(bl,W));m.barClip->SetBottom(m.normal.barHeight*s);}   // the top bar whole; side layouts: the window bar right of the column
     else m.bar->SetContent(nullptr);
@@ -7208,7 +7218,7 @@ void FocusMotionToggle(bool toFocus){
         if(w>0&&h>0){HDC screen=GetDC(window);HDC mem=CreateCompatibleDC(screen);BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(bi.bmiHeader);bi.bmiHeader.biWidth=w;bi.bmiHeader.biHeight=-h;bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
             void* bits=nullptr;HBITMAP dib=CreateDIBSection(screen,&bi,DIB_RGB_COLORS,&bits,nullptr,0);
             if(dib&&bits){HGDIOBJ old=SelectObject(mem,dib);if(PrintWindow(bw,mem,0x2)){std::vector<UINT32> b(static_cast<const UINT32*>(bits),static_cast<const UINT32*>(bits)+(size_t)w*h);for(auto& v:b)v|=0xFF000000u;
-                if(contentTransition.UploadSurface(b.data(),w,h,m.bannerS)){m.hasBanner=true;m.bannerW=w;m.bannerH=h;}}SelectObject(mem,old);}
+                if(contentTransition.UploadSurface(b.data(),w,h,m.bannerS)){m.hasBanner=true;m.bannerW=w;m.bannerH=h;m.bannerSliced=AnnotationBannerSpan(m.bannerSpanL,m.bannerSpanR)&&m.bannerSpanL>0&&m.bannerSpanR<w;}}SelectObject(mem,old);}
             if(dib)DeleteObject(dib);
             DeleteDC(mem);ReleaseDC(window,screen);}
         const float band=chrome.annotationBand,W=chrome.ClientWidth();const auto fb=FM::Banner(W,band);
