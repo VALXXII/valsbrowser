@@ -12,7 +12,7 @@
 // use (AgentRuntime::Prepare, the same lock as the panel's own preparation, logged the same way); then the adapter
 // starts, `initialize`, `session/new` in a folder of its own under %TEMP% (nothing in the user's projects; removed after),
 // its `configOptions` are read, and it stops. Never a prompt, never `authenticate`, no MCP server, no resume. In the
-// background: the menu shows the built-in list (chat-known-models.h) meanwhile and the agent's own one when it comes.
+// background: the menu shows the built-in list (chat-known-models.h) meanwhile and the agent's own one once it comes (from the menu's next opening: an open menu never changes, panel.js).
 // Once per launch when it works; a failed download or read is tried again at the next detection of the agents (the
 // next opening of the chat or start of the mode), at most MaxTries times per launch, and at every launch. The list is
 // then cached like any other (R13). A session/new is no model call: the adapters answer it
