@@ -163,6 +163,8 @@ def report(name, g, frames, x):
         if not distinct or (page, band) != distinct[-1][1:]: distinct.append((t, page, band))
     say(f'{name}: {len(frames)} captures, {len(distinct)} distinct states (page top, band rows) at x={x}:')
     for t, page, band in distinct: say(f'    {t:7.1f} ms  page top {page}  band {band}')
+    gaps = [(t, page, band) for t, page, band in rows if page and band and page - band[1] > 2]   # canvas between the band and the page
+    say(f'{name}: captures with a gap between the band and the page: {len(gaps)}' + (f' (first at {gaps[0][0]:.1f} ms: band bottom {gaps[0][2][1]}, page top {gaps[0][1]})' if gaps else ''))
     return rows, distinct
 
 # ------------------------------------------------------------------ cases
