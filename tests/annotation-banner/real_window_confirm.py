@@ -91,6 +91,7 @@ def main_hwnd():
         return True
     u32.EnumWindows(cb, 0); return found[0] if found else None
 
+_code = W.DWORD(0)
 def quit_browser():
     if not proc: return
     h = main_hwnd()
@@ -252,6 +253,8 @@ def main():
         say(f'agent guard: {"clean" if not problems else problems}')
         log = (APP / 'prototype.log').read_text(encoding='utf-8', errors='replace') if (APP / 'prototype.log').exists() else ''
         say('AGENTS ready line: ' + ('PRESENT (failure)' if any(l.startswith('AGENTS') and ' ready ' in l for l in log.splitlines()) else 'none'))
+        if (APP / 'prototype.log').exists(): shutil.copy2(APP / 'prototype.log', BASE / 'browser.log')   # the whole log, always (a crash needs it)
+        if proc: say(f'browser exit code {W.DWORD(0).value if not k32.GetExitCodeProcess(proc.hProcess, ctypes.byref(_code)) else _code.value}')
         (BASE / 'annotate.log').write_text('\n'.join(l for l in log.splitlines() if 'ANNOTATE' in l or 'FOCUS' in l or 'FULLSCREEN' in l), encoding='utf-8')
         (BASE / 'report.txt').write_text('\n'.join(out_lines) + '\n', encoding='utf-8')
         shutil.rmtree(APP, ignore_errors=True); shutil.rmtree(WORK, ignore_errors=True)
