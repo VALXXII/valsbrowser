@@ -362,19 +362,22 @@ try:
     mouse('mouseMoved', (r[0] + r[2]) / 2, (r[1] + r[3]) / 2); time.sleep(0.4)
     def click_scroll():
         x, y = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
-        click(x, y); time.sleep(0.01); mouse('mouseWheel', x, y, deltaX=0, deltaY=120)
+        click(x, y); time.sleep(0.01); mouse('mouseWheel', x, y, deltaX=0, deltaY=100)   # 100: not a multiple of the stripes' 12 px
     g, fr = record(box, click_scroll, 1.6)
     up = [i for i, f in enumerate(fr) if f[1]]
     if up:
-        lr = fr[up[0]][2]; inside = [lr[0] + 3, lr[1] + 3, lr[2] - 3, lr[3] - 3]
+        lr = fr[up[0]][2]; inside = [int(s[0] + 8 * k), int(s[1] + 8 * k), int(s[2] - 8 * k), int(s[3] - 8 * k)]   # the element's content (no mark there)
+        edge = [int(s[0]), int(s[1] - 4 * k), int(s[2]), int(s[1] - 2 * k)]   # the frame's top edge where it was at the click
         strip = [box[0] + 2, box[1] + 2, box[2] - 2, min(box[1] + 30, lr[1] - 2)]   # page above the copy: scrolls with the page
-        hin = [region_hash(g, f[3], inside) for f in fr]; hst = [region_hash(g, f[3], strip) for f in fr]
+        hin = [region_hash(g, f[3], inside) for f in fr]; hst = [region_hash(g, f[3], strip) for f in fr]; hed = [region_hash(g, f[3], edge) for f in fr]
         moved_while_up = [i for i in up if i > 0 and hst[i] != hst[up[0]]]
         frozen = [i for i in moved_while_up if hin[i] == hin[up[0]]]
         save(g, fr[up[0]][3], 'j3b-copy-first.png'); save(g, fr[up[-1]][3], 'j3b-copy-last.png'); save(g, fr[-1][3], 'j3b-after.png')
         sy = ev('scrollY')
+        stale = [i for i in moved_while_up if hed[i] == hed[up[0]]]
         verdict('J3b', (len(frozen) > 0) if moved_while_up else None, {'copy_frames': len(up), 'copy_ms': round((fr[up[-1]][0] - fr[up[0]][0]) * 1000),
-                'page_moved_while_copy_up': len(moved_while_up), 'copy_area_unchanged_meanwhile': len(frozen), 'scrollY_end': sy})
+                'page_moved_while_copy_up': len(moved_while_up), 'content_frozen_meanwhile': len(frozen), 'scrollY_end': sy})
+        verdict('J3b-marks', (len(stale) > 0) if moved_while_up else None, {'page_moved_while_copy_up': len(moved_while_up), 'frame_edge_left_at_the_old_place': len(stale)})
     else:
         verdict('J3b', None, {'why': 'the copy layer was never seen visible', 'grabs': len(fr)})
     for l in pump_log():
