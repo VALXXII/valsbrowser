@@ -1313,6 +1313,7 @@ bool AnnotationsCompiled() { return true; }
 // #127 column: Annoter greyed (still shown) where the mode cannot start — same rule as the toolbar button's state.
 bool AnnotationButtonDimmed() { if (Ann::s.active) return false; std::wstring why; return !Ann::Available(Active(), &why); }
 HWND AnnotationBannerWindow() { return Ann::uiReady && Ann::banner.Visible() ? Ann::banner.Window() : nullptr; }   // Mode Focus: kept above the sliding panel
+bool AnnotationBannerSpan(int& left, int& right) { return Ann::uiReady && Ann::banner.TextFreeSpanPx(left, right); }   // Mode Focus's picture: the text-free span (jump audit 5)
 // Page menu (PageContextMenu / ShowPageMenu): « Annoter l'élément », « Annoter la sélection ».
 constexpr int AnnotateElementItem = 0x10010, AnnotateSelectionItem = 0x10011;
 void AnnotationMenuItems(const std::shared_ptr<Tab>& tab, ICoreWebView2ContextMenuRequestedEventArgs* args, std::vector<CM::Item>& items) {
@@ -1380,6 +1381,7 @@ bool AnnotationSettingsAvailable() { return false; }
 bool AnnotationsCompiled() { return false; }
 bool AnnotationButtonDimmed() { return false; }
 HWND AnnotationBannerWindow() { return nullptr; }
+bool AnnotationBannerSpan(int&, int&) { return false; }
 void AnnotationOpenConnect(bool) {}
 void AnnotationOpenTutorial(bool) {}
 bool ChatAgentsAvailable() { return false; }

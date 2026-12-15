@@ -532,6 +532,13 @@ public:
     bool Closing() const { return closing_; }
     // On screen: open, or still fading out.
     bool OnScreen() const { return layer_.Window() && presence_.Visible(Motion::Now()); }
+    // The text-free span of the band (the wave's zone) in device px of its window: Mode Focus's picture is scaled there
+    // only, the text at both ends keeps its size (jump audit 5).
+    bool TextFreeSpanPx(int& left, int& right) {
+        if (!layer_.Window()) return false;
+        const auto z = WaveZones(Layout(), beta_, Motion::Clamp(reminder_.Value(Motion::Now()))); const float k = layer_.Scale();
+        left = int(std::ceil(z.left * k)); right = int(std::floor(z.right * k)); return right - left > 2;
+    }
     // Chat intégré: the layout switch (shown on local sites only; active = « Commentaire » is the chosen layout).
     void SetChat(bool shown, bool active) {
         if (closing_) { pendingChat_ = true; pendingShown_ = shown; pendingActive_ = active; return; }   // jump audit 7: after it is gone
