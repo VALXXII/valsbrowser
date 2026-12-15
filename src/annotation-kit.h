@@ -566,7 +566,9 @@ public:
         if (hwnd_) ++Created();
         return hwnd_ != nullptr;
     }
-    void Destroy() { uia.Detach(); DropTarget(); DropBitmap(); if (hwnd_ && IsWindow(hwnd_)) { HWND h = hwnd_; hwnd_ = nullptr; SetWindowLongPtrW(h, GWLP_USERDATA, 0); DestroyWindow(h); } hwnd_ = nullptr; shown_ = false; }
+    // A destroyed surface has presented nothing: Rect() is empty until the next window's first present (it kept the old
+    // window's last rectangle: a veil re-created for the next entry reported the previous one's place before painting).
+    void Destroy() { uia.Detach(); DropTarget(); DropBitmap(); if (hwnd_ && IsWindow(hwnd_)) { HWND h = hwnd_; hwnd_ = nullptr; SetWindowLongPtrW(h, GWLP_USERDATA, 0); DestroyWindow(h); } hwnd_ = nullptr; shown_ = false; rect_ = RECT{}; }
     HWND Window() const { return hwnd_; }
     bool Shown() const { return shown_; }
     UINT Dpi() const { const UINT d = GetDpiForWindow(hwnd_ ? hwnd_ : owner_); return d ? d : 96; }
