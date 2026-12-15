@@ -426,12 +426,15 @@ int wmain(int argc, wchar_t** argv) {
             std::vector<Frame> fr; fr.push_back(take()); const auto t0 = MO::Now();
             for (int f = 1; f <= 5; ++f) { Ann::bandSlideClient.Frame(t0 + std::chrono::milliseconds(16 * f)); fr.push_back(take()); }
             while (MO::Now() < t0 + std::chrono::milliseconds(80)) Sleep(1);   // the slide's clock is the real one: BandIn reads it now
-            const int midTop = fr.back().page.top;
+            // the last frame going up at the real time of the turn (Sleep wakes 1-15 ms late: the page has gone on meanwhile, on its
+            // own clock), then the turn a few microseconds later: « where it is » = where that frame left it
+            Ann::bandSlideClient.Frame(MO::Now()); fr.push_back(take());
+            const int midTop = fr.back().page.top; const size_t turn = fr.size();
             Ann::s.paused = false; Ann::BandIn(false); fr.push_back(take()); const auto t1 = MO::Now();
             for (int f = 1; f <= 60 && Ann::bandSliding; ++f) { Ann::bandSlideClient.Frame(t1 + std::chrono::milliseconds(16 * f)); fr.push_back(take()); }
             report("turn round", fr);
             int worst = 0; for (size_t i = 1; i < fr.size(); ++i) worst = std::max(worst, int(std::abs(fr[i].page.top - fr[i - 1].page.top)));
-            Expect(std::abs(fr[6].page.top - midTop) <= px4 && worst <= px8, "« sélection » on again while the band goes up: it turns round where it is (item 4; worst step " + std::to_string(worst) + " px)");
+            Expect(std::abs(fr[turn].page.top - midTop) <= px4 && worst <= px8, "« sélection » on again while the band goes up: it turns round where it is (item 4; worst step " + std::to_string(worst) + " px)");
             Expect(EqualRect(&fr.back().page, &restOn), "turn round: landed in place");
             Ann::Exit(L"jump audit test"); std::vector<Frame> out; drive(out);
         }
