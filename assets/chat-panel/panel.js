@@ -2900,12 +2900,14 @@
     chat_cb_view_said_other: "Changements : {0} fichiers. Échap pour revenir au fil.",
     chat_cb_view_files_one: "{0} fichier",
     chat_cb_view_files_other: "{0} fichiers",
-    chat_cb_view_lines_added_one: "{0} lignes ajoutées",
+    chat_cb_view_lines_added_one: "{0} ligne ajoutée",
     chat_cb_view_lines_added_other: "{0} lignes ajoutées",
-    chat_cb_view_lines_removed_one: "{0} lignes retirées",
+    chat_cb_view_lines_removed_one: "{0} ligne retirée",
     chat_cb_view_lines_removed_other: "{0} lignes retirées",
-    chat_cb_view_file_added: "{0} ajoutées",
-    chat_cb_view_file_removed: "{0} retirées",
+    chat_cb_view_file_added_one: "{0} ajoutée",
+    chat_cb_view_file_added_other: "{0} ajoutées",
+    chat_cb_view_file_removed_one: "{0} retirée",
+    chat_cb_view_file_removed_other: "{0} retirées",
     chat_cb_view_undo_all: "Tout annuler",
     chat_cb_view_files_label: "Fichiers modifiés",
     chat_cb_view_go_to: "Aller à {0}",
@@ -3861,7 +3863,7 @@
       const closed = !!v.folded.get("file:" + c.path);
       const fh = h("button", { class: "chg-fh", type: "button", "aria-expanded": String(!closed), "aria-controls": id + "-b", id: id + "-h" },
         icon("chevron", "cv"), h("span", { class: "p", text: c.path }), statusTag(c),
-        h("span", { class: "num plus", text: "+" + (c.added || 0), "aria-label": tr("chat_cb_view_file_added", c.added || 0) }), h("span", { class: "num minus", text: "−" + (c.removed || 0), "aria-label": tr("chat_cb_view_file_removed", c.removed || 0) }));
+        h("span", { class: "num plus", text: "+" + (c.added || 0), "aria-label": trn("chat_cb_view_file_added", c.added || 0) }), h("span", { class: "num minus", text: "−" + (c.removed || 0), "aria-label": trn("chat_cb_view_file_removed", c.removed || 0) }));
       fh.addEventListener("click", () => { v.folded.set("file:" + c.path, !closed); rerenderChanges(id + "-h"); });
       const body = h("div", { class: "chg-body", id: id + "-b", hidden: closed },
         d ? unifiedView(d, id) : h("div", { class: "chg-empty", role: "status", text: tr(v.loading ? "chat_cb_view_loading" : "chat_cb_view_no_preview") }));

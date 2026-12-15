@@ -313,6 +313,13 @@ try:
         out["fold"] = cdp.js("(()=>{const b=document.querySelector('#changes .unfold');const t=[...document.querySelectorAll('#changes .ul.hunk .tx')].map(n=>n.textContent).filter(x=>x.startsWith('…'));return b?[b.textContent,b.getAttribute('aria-label'),t]:null})()")
         cdp.js("document.querySelector('#changes .unfold').click()"); time.sleep(.6)
         out["foldSaid"] = said()
+        # agreement (Chief, 15 Dec 2026): 0 and 1 singular in French, plural from 2; English « 1 line added », « 2 lines added »
+        AGREE = ("[...document.querySelectorAll('#changes .chg-sub .num')].map(n=>n.getAttribute('aria-label'))"
+                 ".concat([...document.querySelectorAll('#changes .chg-fh .num')].map(n=>n.getAttribute('aria-label')))")
+        cdp.js("devHost.send({type:'changes.diff',turnId:'t1',files:[{path:'src/a.css',status:'modified',added:1,removed:1},{path:'src/b.css',status:'modified',added:0,removed:0}],diffs:[]})"); time.sleep(.4)
+        out["agree1"] = cdp.js(AGREE)
+        cdp.js("devHost.send({type:'changes.diff',turnId:'t1',files:[{path:'src/a.css',status:'modified',added:2,removed:2},{path:'src/b.css',status:'modified',added:0,removed:0}],diffs:[]})"); time.sleep(.4)
+        out["agree2"] = cdp.js(AGREE)
         load("cb-cas-10-deplacement", h=700, en=en)
         cdp.js("document.querySelector('.cb-view').click()"); time.sleep(.8)
         out["tags"] = cdp.js("[...new Set([...document.querySelectorAll('#changes .tag')].map(n=>n.textContent))]")
@@ -349,20 +356,26 @@ try:
     check(w_en["copy"] == ["Copy"] and w_fr["copy"] == ["Copier"], "« Copy » (French « Copier »)", [w_en["copy"], w_fr["copy"]])
     # the changes view (« Voir les changements »), Val's go 15 Dec 2026
     VIEW_FR = {"aria": "Changements", "h2": "Changements", "sub": "7 fichiers · +48 −31", "subAria": ["48 lignes ajoutées", "31 lignes retirées"], "back": "Retour au fil",
-               "undo": ["Tout annuler"], "nav": "Fichiers modifiés", "go": "Aller à src/styles/tokens.css", "fh": ["6 ajoutées", "0 retirées"],
+               "undo": ["Tout annuler"], "nav": "Fichiers modifiés", "go": "Aller à src/styles/tokens.css", "fh": ["6 ajoutées", "0 retirée"],
                "diff": "Différences dans src/pages/Checkout.tsx", "sr": ["ajouté : ", "retiré : "], "empty": ["Pas d'aperçu pour ce fichier."], "copy": "Copier le diff de src/pages/Checkout.tsx"}
-    VIEW_EN = {"aria": "Changes", "h2": "Changes", "sub": "7 files · +48 −31", "subAria": ["48 lines added", "31 lines removed"], "back": "Back to the thread",
-               "undo": ["Undo all"], "nav": "Changed files", "go": "Go to src/styles/tokens.css", "fh": ["6 added", "0 removed"],
-               "diff": "Differences in src/pages/Checkout.tsx", "sr": ["added: ", "removed: "], "empty": ["No preview for this file."], "copy": "Copy the diff of src/pages/Checkout.tsx"}
-    check(w_en["view"] == VIEW_EN, "the changes view in English: title, « 7 files », « Back to the thread », « Undo all », « Changed files », « Go to … », the +/− names, « Differences in … », « added: », « No preview for this file. », « Copy the diff of … »",
+    VIEW_EN = {"aria": "Changes", "h2": "Changes", "sub": "7 files · +48 −31", "subAria": ["48 lines added", "31 lines removed"], "back": "Back to thread",
+               "undo": ["Undo all"], "nav": "Files changed", "go": "Go to src/styles/tokens.css", "fh": ["6 added", "0 removed"],
+               "diff": "Changes in src/pages/Checkout.tsx", "sr": ["added: ", "removed: "], "empty": ["No preview for this file."], "copy": "Copy diff for src/pages/Checkout.tsx"}
+    check(w_en["view"] == VIEW_EN, "the changes view in English: title, « 7 files », « Back to thread », « Undo all », « Files changed », « Go to … », the +/− names, « Changes in … », « added: », « No preview for this file. », « Copy diff for … »",
           {k: [w_en["view"].get(k), v] for k, v in VIEW_EN.items() if w_en["view"].get(k) != v})
     check(w_fr["view"] == VIEW_FR, "the changes view in French: every text exactly as before", {k: [w_fr["view"].get(k), v] for k, v in VIEW_FR.items() if w_fr["view"].get(k) != v})
     check(w_en["fold"] == ["7 unchanged lines", "Show 7 unchanged lines", ["… preview truncated"]] and "7 lines shown." in w_en["foldSaid"]
           and w_fr["fold"] == ["7 lignes inchangées", "Afficher 7 lignes inchangées", ["… aperçu tronqué"]] and "7 lignes affichées." in w_fr["foldSaid"],
           "the changes view's fold: « 7 unchanged lines », « Show 7 unchanged lines », « 7 lines shown. », « … preview truncated » (French unchanged)", [w_en["fold"], w_en["foldSaid"], w_fr["fold"], w_fr["foldSaid"]])
+    check(w_fr["agree1"] == ["1 ligne ajoutée", "1 ligne retirée", "1 ajoutée", "1 retirée", "0 ajoutée", "0 retirée"]
+          and w_fr["agree2"] == ["2 lignes ajoutées", "2 lignes retirées", "2 ajoutées", "2 retirées", "0 ajoutée", "0 retirée"]
+          and w_en["agree1"] == ["1 line added", "1 line removed", "1 added", "1 removed", "0 added", "0 removed"]
+          and w_en["agree2"] == ["2 lines added", "2 lines removed", "2 added", "2 removed", "0 added", "0 removed"],
+          "the changes view's counts agree: « 1 ligne ajoutée », « 2 lignes ajoutées », « 0 / 1 ajoutée », « 2 ajoutées » (English « 1 line added », « 2 lines added »)",
+          {"fr": [w_fr["agree1"], w_fr["agree2"]], "en": [w_en["agree1"], w_en["agree2"]]})
     check(sorted(w_en["tags"]) == ["deleted", "new"] and sorted(w_fr["tags"]) == ["nouveau", "supprimé"], "the changes view's tags « new » / « deleted » (French « nouveau » / « supprimé »)", [w_en["tags"], w_fr["tags"]])
-    check("Changes: 7 files. Press Escape to go back to the thread." in w_en["viewSaid"] and "Changements : 7 fichiers. Échap pour revenir au fil." in w_fr["viewSaid"],
-          "said when the changes view opens: « Changes: 7 files. Press Escape to go back to the thread. » (French unchanged)", [w_en["viewSaid"], w_fr["viewSaid"]])
+    check("Changes: 7 files. Press Escape to go back." in w_en["viewSaid"] and "Changements : 7 fichiers. Échap pour revenir au fil." in w_fr["viewSaid"],
+          "said when the changes view opens: « Changes: 7 files. Press Escape to go back. » (French unchanged)", [w_en["viewSaid"], w_fr["viewSaid"]])
 finally:
     for s in (srv, rsrv):
         try: s and s.shutdown()
