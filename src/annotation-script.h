@@ -1031,9 +1031,14 @@ function servedOf() {
 // above the element) and 6.11 (frame + check tag). `current`: the element selected now (no reload since); otherwise
 // the selector must match exactly one element of the top document, or there is no mark at all.
 var mark = null, markTimer = 0;
+// Anim J9: a chat mark or a conversation frame fades in and out (its .mk rule: opacity 120 ms; reduced motion too) — before
+// it popped: created at opacity 1 in the task that inserted it (a new element has no style to start a transition from),
+// removed at once. Now made visible after a style flush, and removed once faded out.
+function fadeIn(box) { box.style.opacity = '0'; void getComputedStyle(box).opacity; box.style.opacity = '1'; }
+function fadeOut(node, box) { box.style.opacity = '0'; setTimeout(function () { try { node.remove(); } catch (e) {} }, 140); }
 function markClear() {
   if (markTimer) { clearInterval(markTimer); markTimer = 0; }
-  if (mark) { try { mark.box.remove(); } catch (e) {} mark = null; }
+  if (mark) { fadeOut(mark.box, mark.box); mark = null; }
 }
 function markPlace() {
   if (!mark || !alive) return;
@@ -1072,7 +1077,7 @@ function markSet(a) {
     try { ck.innerHTML = '<svg width="12" height="12" viewBox="0 0 256 256"><path d="M232.49,80.49l-128,128a12,12,0,0,1-17,0l-56-56a12,12,0,1,1,17-17L96,183,215.51,63.51a12,12,0,0,1,17,17Z" fill="#fff"/></svg>'; } catch (e) {}
     fr.appendChild(ck);
   }
-  markWrap.appendChild(box);
+  markWrap.appendChild(box); void getComputedStyle(box).opacity;   // anim J9: shown by markPlace with a fade
   mark = { el: el, ox: ox, oy: oy, box: box, frame: fr, tag: tag, state: a.state, anchor: a.current && cur && cur.el === el ? anchorEl(cur) : el };
   markPlace(); watch();   // anim J5: its size followed in the frame it changes
   markTimer = setInterval(markPlace, a.state === 'working' || a.state === 'show' ? 100 : 400);   // follows a layout change (HMR) without a frame loop
@@ -1117,9 +1122,9 @@ function cmSet(list) {
     keep[id] = 1;
     var m = cmarks[id];
     if (!m || m.selector !== isel || m.key !== ikey) {
-      if (m) try { m.wrap.remove(); } catch (e) {}
+      if (m) fadeOut(m.wrap, m.box);
       var wrap = D.createElement('div'); wrap.className = 'w';
-      var box = D.createElement('div'); box.className = 'mk'; box.style.opacity = '1';
+      var box = D.createElement('div'); box.className = 'mk';
       var fr = D.createElement('div'); fr.className = 'cf'; var tag = D.createElement('div'); tag.className = 'ct';
       fr.appendChild(tag); box.appendChild(fr); wrap.appendChild(box); root.insertBefore(wrap, markWrap);
       m = cmarks[id] = { id: id, selector: isel, key: ikey, wrap: wrap, box: box, frame: fr, tag: tag, el: null, state: '' };
@@ -1127,8 +1132,9 @@ function cmSet(list) {
     if (m.state !== String(it.state || 'idle') || m.waitLabel !== it.waitLabel) { m.state = String(it.state || 'idle'); m.waitLabel = it.waitLabel; cmTag(m); }
     m.el = null;
     if (cmPlace(m)) found.push(id);
+    if (!m.box.style.opacity) fadeIn(m.box);   // anim J9: a new one fades in
   }
-  for (var k in cmarks) if (!keep[k]) { try { cmarks[k].wrap.remove(); } catch (e) {} delete cmarks[k]; }
+  for (var k in cmarks) if (!keep[k]) { fadeOut(cmarks[k].wrap, cmarks[k].box); delete cmarks[k]; }
   if (cmTimer) { clearInterval(cmTimer); cmTimer = 0; }
   if (cmAny()) cmTimer = setInterval(cmPlaceAll, 400);   // follows a layout change (HMR) without a frame loop
   schedule();   // R27: a frame over one of these elements draws its contour once
