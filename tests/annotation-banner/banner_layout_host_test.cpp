@@ -444,7 +444,8 @@ int wmain(int argc, wchar_t** argv) {
                 const RECT v = Ann::veil.LayerForTest().Rect(), pg = pages[current]->placed;
                 if (IsRectEmpty(&v)) continue;   // not painted yet: the arming frame moves nothing (its own frame clock paints it; not driven here)
                 ++painted;
-                if (v.top != pg.top || v.left != pg.left || v.right != pg.right) ++off;
+                if (v.top != pg.top || v.left != pg.left || v.right != pg.right) { if (!off++) std::printf("     veil off at frame %d: veil %s, page %s, sliding %d
+", f, Text(v).c_str(), Text(pg).c_str(), int(Ann::bandSliding)); }
                 if (bottom < 0) bottom = v.bottom; else if (v.bottom != bottom) ++bottomMoved;
             }
             Expect(painted > 8 && off == 0, "veil: on the page at every frame of the entry once painted (" + std::to_string(painted) + " frames painted, " + std::to_string(off) + " off)");
