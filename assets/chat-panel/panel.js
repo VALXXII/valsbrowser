@@ -1917,7 +1917,10 @@
     const t = humanizeTools(raw) || (file && baseName(file)) || "Étape";
     return running && !/…$/.test(t) ? t + "…" : t;
   }
-  const isRunning = (x) => x.status === "in_progress" || x.status === "pending";
+  // Designer (16 Dec 2026): a step cut by « Arrêter » is not a failure, and one that had not started is not counted at all.
+  // `stopped` / `notStarted` come from the host (a failure reported after the stop was asked: in progress before, or not
+  // started yet), or from the turn's end « cancelled » for a step still running (in progress / pending). Neither is running.
+  const isRunning = (x) => !x.stopped && !x.notStarted && (x.status === "in_progress" || x.status === "pending");
   // Until the user answers, a step is only wanted: « Veut modifier style.css » — the card's own words (the host's, in the
   // browser's language: « … veut modifier … » / « … wants to edit … ») without the agent's name. « Modifie… » comes with
   // the agreement, « A modifié » when the change is made; a refused step is not shown at all.
@@ -2453,7 +2456,8 @@
     if (seg && seg.kind === "text" && t.running) markFollow(t, seg, true);   // R43
     if (!seg || seg.kind !== "steps") seg = stepsSeg(t);
     else noteNew(1);
-    const x = { id: m.id, title: m.title, kind: m.kind || "other", status: m.status || "pending", locations: m.locations || [], diff: m.diff, summary: validSummary(m.summary), refused: m.refused === true, args: validArgs(m.args) };
+    const x = { id: m.id, title: m.title, kind: m.kind || "other", status: m.status || "pending", locations: m.locations || [], diff: m.diff, summary: validSummary(m.summary), refused: m.refused === true, args: validArgs(m.args),
+                stopped: m.stopped === true, notStarted: m.notStarted === true };
     seg.tools.push(x);
     if (t.cbt) t.cbt.add({ kind: "tool", x });
     S.tools.set(m.id, { x, seg, t });
@@ -2468,9 +2472,11 @@
     if (m.args != null) r.x.args = Object.assign({}, r.x.args, validArgs(m.args));
     if (m.summary != null) r.x.summary = validSummary(m.summary);
     if (m.refused === true || (m.status === "failed" && r.x.dropped)) r.x.refused = true;
+    if (m.stopped === true) r.x.stopped = true;
+    if (m.notStarted === true) r.x.notStarted = true;
     queueRender(r.seg);
     refreshFollow(r.t);
-    if (m.status === "failed" && !r.x.refused) say("Étape en échec : " + r.x.title);
+    if (m.status === "failed" && !r.x.refused && !r.x.stopped && !r.x.notStarted) say("Étape en échec : " + r.x.title);
   }
 
   // ---------------------------------------------------------------- compact turn (Paper « 28 · Chat · actions regroupées »,
@@ -2503,6 +2509,7 @@
     chat_cb_refused_move: "Déplacement refusé · {0}", chat_cb_refused_delete: "Suppression refusée · {0}",
     chat_cb_failed_edit: "N'a pas pu modifier {0}", chat_cb_failed_read: "N'a pas pu lire {0}",
     chat_cb_failed_search: "N'a pas pu chercher « {0} »", chat_cb_failed_page: "N'a pas pu ouvrir {0}", chat_cb_failed_tool: "N'a pas pu utiliser {0}",
+    chat_cb_stopped_one: "{0} arrêtée", chat_cb_stopped_other: "{0} arrêtées", chat_cb_stopped_word: "arrêtée",
     chat_cb_failed_command: "Échec de {0}", chat_cb_failed_edit_tip: "Modification en échec · {0}",
     chat_cb_failed_tip_read: "Lecture en échec · {0}", chat_cb_failed_tip_command: "Commande en échec · {0}", chat_cb_failed_tip_search: "Recherche en échec · {0}",
     chat_cb_failed_tip_page: "Page web en échec · {0}", chat_cb_failed_tip_tool: "Outil en échec · {0}",
@@ -2759,6 +2766,8 @@
   }
   // cas 13: a failed row's mark in its list — a red cross and « échec », 64 px, at the right (the +/− columns' place)
   const failState = () => h("span", { class: "cb-state cb-fstate" }, icon("x"), h("span", { text: tr("chat_cb_failed") }));
+  // a command cut by « Arrêter »: a still square (the cross's 12 px slot) and « arrêtée », white 50 % (Designer, 16 Dec 2026)
+  const stopState = () => h("span", { class: "cb-state cb-fstate cb-sstate" }, h("i", { class: "cb-sq" }), h("span", { text: tr("chat_cb_stopped_word") }));
   const cbDiffOf = (x) => {
     const p = wantOf(x), d = (p && p.diff) || (x.diff && typeof x.diff === "object" ? x.diff : null);
     return { plus: d && d.added > 0 ? d.added | 0 : 0, minus: d && d.removed > 0 ? d.removed | 0 : 0 };
@@ -2776,6 +2785,11 @@
     }
     const x = it.x;
     if (x.refused) return { k: "refused", w: cbRefusedWords(x) };
+    if (x.stopped || x.notStarted) {   // cut by « Arrêter » (or never started): no red, no « échec » — a still square, the step's words
+      const w = cbStepWords(x, true);
+      for (const k of ["text", "after"]) if (typeof w[k] === "string") w[k] = w[k].replace(/…$/, "");
+      return { k: "stop", w };
+    }
     if (wantOf(x)) return Object.assign({ k: "want", w: cbStepWords(x, true) }, cbDiffOf(x));
     if (isRunning(x)) return { k: "run", w: cbStepWords(x, true) };
     if (x.status === "failed") return { k: "fail", w: cbFailedWords(x) };
@@ -2791,7 +2805,7 @@
     n.className = "cb-row cb-" + st.k + (n.classList.contains("enter") ? " enter" : "") + (n.classList.contains("cb-fade") ? " cb-fade" : "");
     const mk = h("span", { class: "cb-mk", "aria-hidden": "true" },
       st.k === "say" ? h("i", { class: "cb-dot" }) : st.k === "run" ? h("span", { class: "spin", style: "display:flex" }, icon("spinner")) :
-      st.k === "want" ? icon("clock") : st.k === "fail" ? icon("x") : st.k === "refused" ? icon("prohibit") : icon("check"));
+      st.k === "want" ? icon("clock") : st.k === "fail" ? icon("x") : st.k === "refused" ? icon("prohibit") : st.k === "stop" ? h("i", { class: "cb-sq" }) : icon("check"));
     const w = st.w;
     const tx = h("span", { class: "cb-tx" + (st.k === "say" ? "" : " cb-fitbox") });
     if (w.name != null) tx.append(w.before || "", nameSpan(w.name), w.after || ""); else tx.append(w.text);
@@ -2895,13 +2909,13 @@
   // opens its own list right under the rows; one list at a time; the open chip closes it.
   function cbGroups(t, changes) {
     const tools = [];
-    for (const s of t.segs) if (s.kind === "steps") for (const x of s.tools) if (!x.refused) tools.push(x);
+    for (const s of t.segs) if (s.kind === "steps") for (const x of s.tools) if (!x.refused && !x.notStarted) tools.push(x);   // never started: not counted at all
     const pathsOf = (x) => (x.locations || []).map((l) => l && l.path).filter((p) => typeof p === "string" && p);
     // cas 1a · files read: name + folder, once each, in reading order; a read that is no file (annotations) is apart
     // cas 13 · 2: a read that failed keeps its place, marked (a later read of the same file that worked clears it)
     const read = new Map();
     let notes = 0;
-    for (const x of tools) if (x.kind === "read" && !isRunning(x)) {
+    for (const x of tools) if (x.kind === "read" && !isRunning(x) && !x.stopped) {   // a read cut by the stop did not happen
       const paths = pathsOf(x), failed = x.status === "failed";
       for (const p of paths) { const r = read.get(p); if (!r) read.set(p, { path: p, failed }); else if (!failed) r.failed = false; }
       if (!failed && !paths.length && x.summary && x.summary.count) notes += x.summary.count;
@@ -2911,36 +2925,37 @@
     const changed = new Set(changes.map((c) => c.path));
     const order = new Map(), failedEdits = [];
     tools.forEach((x, i) => {
-      if (!["edit", "delete", "move"].includes(x.kind) || isRunning(x)) return;
+      if (!["edit", "delete", "move"].includes(x.kind) || isRunning(x) || x.stopped) return;   // a change cut by the stop: « Arrêté. X n'a pas été modifié. » says it
       const p = pathsOf(x)[0]; if (!p) return;
       if (!order.has(p)) order.set(p, i);
       if (x.status === "failed" && !changed.has(p) && !failedEdits.some((f) => f.path === p)) failedEdits.push({ path: p, failed: true });
       if (x.status !== "failed") { const k = failedEdits.findIndex((f) => f.path === p); if (k >= 0) failedEdits.splice(k, 1); }
     });
     // cas 1b · commands: as launched, in order; a command run again with success no longer counts as a failure (cas 5 · 5)
-    const runs = tools.filter((x) => x.kind === "execute" && !isRunning(x)).map((x) => ({ cmd: (x.args && x.args.command) || String(x.title || "").replace(/[`"]/g, "").trim(), failed: x.status === "failed" }));
+    // a command cut while running counts in the number, said « arrêtée » (Designer, 16 Dec 2026), never a failure
+    const runs = tools.filter((x) => x.kind === "execute" && !isRunning(x)).map((x) => ({ cmd: (x.args && x.args.command) || String(x.title || "").replace(/[`"]/g, "").trim(), failed: x.status === "failed" && !x.stopped, stopped: !!x.stopped }));
     const lastRun = new Map();
     for (const r of runs) lastRun.set(r.cmd, r.failed);
     const failures = Array.from(lastRun.values()).filter(Boolean).length;
     // cas 1c · searches: the text searched (mono), the folder searched in; the number of results is not told by the agents
     // cas 14: a failed search, page or tool keeps its place in its list (marked), never in the number — only what happened counts
-    const finds = tools.filter((x) => x.kind === "search" && !isRunning(x)).map((x) => ({ x, pattern: (x.args && x.args.pattern) || "", folder: (x.args && x.args.path) || "", words: stepTitle(x), failed: x.status === "failed" }));
+    const finds = tools.filter((x) => x.kind === "search" && !isRunning(x) && !x.stopped).map((x) => ({ x, pattern: (x.args && x.args.pattern) || "", folder: (x.args && x.args.path) || "", words: stepTitle(x), failed: x.status === "failed" }));
     // cas 10 · web pages (each opens in a tab) and external tools (MCP), by name and server
     const pages = new Map();
-    for (const x of tools) if (x.kind === "fetch" && !isRunning(x) && x.args && /^https?:\/\//i.test(x.args.url || "")) {
+    for (const x of tools) if (x.kind === "fetch" && !isRunning(x) && !x.stopped && x.args && /^https?:\/\//i.test(x.args.url || "")) {
       const was = pages.get(x.args.url), failed = x.status === "failed";
       if (!was) pages.set(x.args.url, { url: x.args.url, failed }); else if (!failed) was.failed = false;
     }
     const mcp = [];
     for (const x of tools) {
       const raw = String(x.title || "").replace(/[`"]/g, "").trim();
-      if (!isRunning(x) && !x.summary && TOOL_RE.test(raw)) { const p = parseTool(raw); mcp.push({ name: toolLabel(p.tool, p.server), server: serverLabel(p.server), failed: x.status === "failed" }); }
+      if (!isRunning(x) && !x.stopped && !x.summary && TOOL_RE.test(raw)) { const p = parseTool(raw); mcp.push({ name: toolLabel(p.tool, p.server), server: serverLabel(p.server), failed: x.status === "failed" }); }
     }
     const fails = (rows) => rows.filter((r) => r.failed).length;
     const out = [];
     if (changes.length || failedEdits.length) out.push({ key: "mod", icon: "pencil", rows: changes, failedRows: failedEdits, order, failures: failedEdits.length });
     if (read.size || notes) out.push({ key: "read", icon: "fileText", rows: Array.from(read.values()), notes, n: (read.size - readFailures) || notes, failures: readFailures });
-    if (runs.length) out.push({ key: "cmd", icon: "terminal", rows: runs, n: runs.length, failures });
+    if (runs.length) out.push({ key: "cmd", icon: "terminal", rows: runs, n: runs.length, failures, stopped: runs.filter((r) => r.stopped).length });
     if (finds.length) out.push({ key: "find", icon: "search", rows: finds, n: finds.length - fails(finds), failures: fails(finds) });
     if (pages.size) { const pr = Array.from(pages.values()); out.push({ key: "web", icon: "globe", rows: pr, n: pr.length - fails(pr), failures: fails(pr) }); }
     if (mcp.length) out.push({ key: "mcp", icon: "plugs", rows: mcp, n: mcp.length - fails(mcp), failures: fails(mcp) });
@@ -2979,7 +2994,7 @@
     if (onlyFails(g)) return failTipText(failTip(g));
     const fails = g.failures ? " · " + trp("chat_cb_failures", g.failures) : "";
     if (g.key === "read") return (g.rows.length ? trp("chat_cb_read", g.rows.length - (g.failures || 0)) + (g.notes ? " · " + trp("chat_cb_annotations", g.notes) : "") : trp("chat_cb_annotations_read", g.notes)) + fails;
-    if (g.key === "cmd") return trp("chat_cb_commands", g.n) + (g.failures ? " · " + trp("chat_cb_failures", g.failures) : "");
+    if (g.key === "cmd") return trp("chat_cb_commands", g.n) + (g.failures ? " · " + trp("chat_cb_failures", g.failures) : "") + (g.stopped ? " · " + trp("chat_cb_stopped", g.stopped) : "");
     if (g.key === "find") return trp("chat_cb_searches", g.n) + fails;
     if (g.key === "web") return trp("chat_cb_pages", g.n) + fails;
     if (g.key === "mcp") return trp("chat_cb_tools", g.n) + fails;
@@ -3005,7 +3020,7 @@
     const added = counted.reduce((a, c) => a + (c.added || 0), 0), removed = counted.reduce((a, c) => a + (c.removed || 0), 0);
     // cas 8: no « modifiés » chip — the others say their name if they fit; cas 14 · 3 (board, example 1): not when a chip has
     // only failures (they stay icon + number, « 1 échec », and its bubble names them)
-    const named = !groups.some((g) => g.key === "mod") && !groups.some(onlyFails);
+    const named = !groups.some((g) => g.key === "mod") && !groups.some(onlyFails) && !groups.some((g) => g.stopped);   // stopped (16 Dec): « 2 · 1 arrêtée » keeps its white 50 %
     for (const g of groups) {
       const listId = base + "-" + g.key;
       const b = h("button", { class: "cb-chip", type: "button", "aria-expanded": "false", "data-cb": g.key });   // aria-controls while its list exists
@@ -3028,6 +3043,9 @@
         b.setAttribute("aria-label", words);
         const short = onlyFails(g) ? h("span", { class: "cb-n cb-fails", text: trp("chat_cb_failures", g.failures) }) : h("span", { class: "cb-n" }, cbNum(g.n));   // cas 14: no « 0 »
         if (g.failures && !onlyFails(g)) short.append(h("span", { class: "cb-sep", text: " · " }), h("span", { class: "cb-m", text: trp("chat_cb_failures", g.failures) }));
+        // a command cut by the stop: « 2 · 1 arrêtée », all of them: « 2 arrêtées » — white 50 %, never red (Designer, 16 Dec)
+        if (g.stopped && g.stopped === g.n) { short.textContent = ""; short.append(h("span", { class: "cb-stopw", text: trp("chat_cb_stopped", g.stopped) })); }
+        else if (g.stopped) short.append(h("span", { class: "cb-sep", text: " · " }), h("span", { class: "cb-stopw", text: trp("chat_cb_stopped", g.stopped) }));
         const long = h("span", { class: "cb-n cb-long", hidden: true }, words);
         b.append(icon(g.icon, "cb-ic"), short, long);
         b._names = (on) => { short.hidden = on; long.hidden = !on; b.classList.toggle("cb-named", on); };
@@ -3092,8 +3110,8 @@
       } else if (g.key === "cmd") {   // cas 1b: the command in mono, cut at the end; a check, or « échec » in red
         for (const r of g.rows) {
           // Chief + cas 14: a failed command at 50 %, « × échec » (the cross before the word), a 64 px column for every row
-          const rw = h("div", { class: "cb-file cb-item cb-cmdrow" + (r.failed ? " cb-failed" : ""), role: "listitem" }, h("span", { class: "cb-code cb-cutend", text: r.cmd }),
-            r.failed ? failState() : h("span", { class: "cb-state" }, icon("check")));
+          const rw = h("div", { class: "cb-file cb-item cb-cmdrow" + (r.failed ? " cb-failed" : r.stopped ? " cb-stopped" : ""), role: "listitem" }, h("span", { class: "cb-code cb-cutend", text: r.cmd }),
+            r.failed ? failState() : r.stopped ? stopState() : h("span", { class: "cb-state" }, icon("check")));
           cbTipBind(rw, cutText(rw, r.cmd)); L.append(rw);
         }
       } else if (g.key === "find") {   // cas 1c: the text searched in mono, « dans » its folder in grey (cut first)
@@ -3431,6 +3449,10 @@
     const cbFirst = t.cbt && t.running ? flipFirst(flipScope(t)) : null;   // compact B: measured before anything moves
     t.running = false;
     t.stop = typeof m.stopReason === "string" ? m.stopReason : "end_turn";
+    if (t.stop === "cancelled") for (const s of t.segs) if (s.kind === "steps") for (const x of s.tools) {   // what the stop cut
+      if (x.stopped || x.notStarted || x.refused) continue;
+      if (x.status === "in_progress") x.stopped = true; else if (x.status === "pending") x.notStarted = true;
+    }
     t.el.setAttribute("aria-busy", "false");
     if (!t.cbt) t.workEl.remove();
     if (t.waitEl) { t.waitEl.remove(); t.waitEl = null; }

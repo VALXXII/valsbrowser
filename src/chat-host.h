@@ -106,6 +106,7 @@ SJ::Value PanelStrings() {
         {"chat_cb_failed_read", I::chat_cb_failed_read}, {"chat_cb_failed_search", I::chat_cb_failed_search},
         {"chat_cb_failed_page", I::chat_cb_failed_page}, {"chat_cb_failed_tool", I::chat_cb_failed_tool},
         {"chat_cb_failed_command", I::chat_cb_failed_command}, {"chat_cb_failed_edit_tip", I::chat_cb_failed_edit_tip},
+        {"chat_cb_stopped_one", I::chat_cb_stopped_one}, {"chat_cb_stopped_other", I::chat_cb_stopped_other}, {"chat_cb_stopped_word", I::chat_cb_stopped_word},
         {"chat_cb_failed_tip_read", I::chat_cb_failed_tip_read},
         {"chat_cb_failed_tip_command", I::chat_cb_failed_tip_command},
         {"chat_cb_failed_tip_search", I::chat_cb_failed_tip_search},

@@ -618,6 +618,24 @@
       cbRefused("t0", { title: "mcp__browser-annotations-preview__browser_page_capture", kind: "other" })], { changes: C_CHG7.slice(0, 3) }),
   });
   SC["cb-cas-12-pages"] = SC["cb-cas-10-pages"];
+  // Designer (16 Dec 2026): steps cut by « Arrêter » are not failures. As the host sends them: a step the agent reports failed
+  // after the stop — `stopped` (it was running) / `notStarted` (it was not) —, or a step still running when the turn ends
+  // « cancelled » (in progress: stopped; pending: never started).
+  const STOP = { stopReason: "cancelled" };
+  const cbStopCmd = (k, command, extra) => CBS(k, Object.assign({ title: command, kind: "execute", args: { command } }, extra));
+  const C_STOPANS = "Je passe le formulaire en une colonne.";
+  Object.assign(SC, {
+    "cb-arret-commande": doneWith([cbRead("r0", "src/landing.html"), cbCmd("x0", "npm run lint"), cbStopCmd("x1", "npm run build", { status: "failed", stopped: true }),
+      cbEdit("e0", "src/styles/landing.css", null, null, "in_progress")], { answer: C_STOPANS, ms: 38000, changes: [], end: STOP }).concat(openChip("cmd")),
+    "cb-arret-pas-commence": doneWith([cbRead("r0", "src/landing.html"), cbCmd("x0", "npm run lint"), cbStopCmd("x1", "npm run build", { status: "in_progress" }),
+      cbStopCmd("x2", "npm test", { status: "pending" }), cbStopCmd("x3", "npm run e2e", { status: "failed", notStarted: true }),
+      CBS("s0", { title: "Search grid", kind: "search", status: "pending", args: { pattern: "grid" } })], { answer: C_STOPANS, ms: 21000, changes: [], end: STOP }).concat(openChip("cmd")),
+    "cb-arret-tout": doneWith([cbRead("r0", "src/landing.html"), cbStopCmd("x0", "npm run build", { status: "failed", stopped: true }), cbStopCmd("x1", "npm test", { status: "in_progress" })],
+      { answer: C_STOPANS, ms: 12000, changes: [], end: STOP }).concat(openChip("cmd")),
+    "cb-arret-et-echec": doneWith([cbRead("r0", "src/landing.html"), cbCmd("x0", "npm run lint"), cbCmd("x1", "npx stylelint src", true), cbStopCmd("x2", "npm run build", { status: "failed", stopped: true }),
+      CBS("s0", { title: "Search grid", kind: "search", status: "failed", stopped: true, args: { pattern: "grid", path: "src" } }),
+      CBS("w0", { title: "Fetch", kind: "fetch", status: "failed", stopped: true, args: { url: "https://web.dev/learn/css" } })], { answer: C_STOPANS, ms: 44000, changes: [], end: STOP }).concat(openChip("cmd")),
+  });
   // cas 14 · failures of the other steps: a search, a page, a tool that could not happen, a command that ran then failed
   const cbFailed = (k, extra) => CBS(k, Object.assign({ status: "failed" }, extra));
   const C14 = [cbRead("r0", "src/pages/Checkout.tsx"), cbRead("r1", "src/components/Field.tsx"), cbRead("r2", "src/styles/Form.module.css"),
