@@ -128,7 +128,7 @@ NNBSP = "\u202f"
 PROBE = """(()=>{const g=document.querySelector('.gauge'),s=g.querySelector('svg').getBoundingClientRect(),l=g.querySelector('.lvl').getBoundingClientRect();
   const t=document.querySelector('.hd-title').getBoundingClientRect(),b=Array.from(document.querySelectorAll('.hd > .hd-btn')).map(n=>Math.round(n.getBoundingClientRect().left*100)/100);
   return {cut:Math.round((l.top-s.top)*16/s.height*1000)/1000,ring:getComputedStyle(g.querySelector('.ring')).stroke,lvl:getComputedStyle(g.querySelector('.lvl')).fill,
-    title:[Math.round(t.left*100)/100,Math.round(t.top*100)/100,Math.round(t.width*100)/100],gz:[Math.round(g.getBoundingClientRect().left*100)/100],btns:b}})()"""
+    vis:getComputedStyle(g).visibility,title:[Math.round(t.left*100)/100,Math.round(t.top*100)/100,Math.round(t.width*100)/100],gz:[Math.round(g.getBoundingClientRect().left*100)/100],btns:b}})()"""
 SAMPLER = r"""
 window.__sample = (act, ms, probe) => new Promise((res) => {
   const out = []; const t0 = performance.now(); let on = true;
@@ -341,6 +341,90 @@ try:
         cols = set(x["ring"] for x in fr)
         check(all(round(b, 3) in allowed for _, b in changes) and abs(cuts[-1] - end) < 0.02 and cols <= {AMBER, WHITE_RING},
               f"reduced motion ({name}): each new value in one step, no glide, no colour fade", {"changes": changes, "cols": sorted(cols)})
+
+    # ------------------------------------------------------------------ not the same chat's level: drawn at once (Designer, 15 Dec 2026)
+    # every path that gives the gauge a value that is not « this chat's level changed »: the new level and colour on the first
+    # image, no level in between, never an empty zone between the two
+    CONV2 = "devHost.send({type:'state',conversation:{id:'c2',title:'Bouton de paiement'}});devHost.send({type:'thread.reset',conversationId:'c2',items:[]});"
+    HELLO = "devHost.send({type:'hello',locale:'fr',platform:'windows'});"
+    SNAPS = [
+        ("another chat, 85 % → 10 %", "jauge-85", CONV2 + usage(20000), 12.0, WHITE_RING),
+        ("another chat, 2 % → 62 %", "jauge-2", CONV2 + usage(124000), 6.8, WHITE_RING),
+        ("another chat, its usage a moment after the reset", "jauge-85", CONV2 + "await __wait(0);" + usage(20000), 12.0, WHITE_RING),
+        ("a saved chat opened, 2 % → 85 %", "jauge-2", "devHost.send({type:'state',conversation:{id:'c3',title:'Ancien chat'}});devHost.send({type:'thread.reset',conversationId:'c3',items:[{type:'message.user',id:'u1',text:'Bonjour',at:new Date().toISOString(),elements:[]}]});" + usage(170000), 4.5, AMBER),
+        ("another model, same chat, 85 % → 10 %", "jauge-85", "devHost.send({type:'state',model:'opus'});" + usage(20000), 12.0, WHITE_RING),
+        ("another agent, same chat, 2 % → 62 %", "jauge-2", "devHost.send({type:'state',agentId:'codex'});" + usage(124000), 6.8, WHITE_RING),
+        ("another window size (model), 2 % → 50 %", "jauge-2", "devHost.send({type:'usage',used:200000,size:400000})", 8.0, WHITE_RING),
+        ("panel reopened (hello, the thread again), 85 % → 10 %", "jauge-85", HELLO + "devHost.send({type:'thread.reset',conversationId:'c1',items:[]});" + usage(20000), 12.0, WHITE_RING),
+        ("hello sent again, 85 % → 10 %", "jauge-85", HELLO + usage(20000), 12.0, WHITE_RING),
+    ]
+    for label, scen, act, end, ring in SNAPS:
+        load(scen)
+        start = probe()
+        fr = sample(act, 450)
+        if any(x.get("cut") is None for x in fr + [start]): check(False, f"drawn at once — {label}: probe", [start] + fr[:4]); continue
+        cuts = [x.get("cut") for x in fr]
+        mid = [x for x in fr if abs(x["cut"] - start["cut"]) > 0.02 and abs(x["cut"] - end) > 0.02]
+        cols = [x for x in fr if x["ring"] not in (start["ring"], ring)]
+        hidden = [x["t"] for x in fr if x["vis"] != "visible"]
+        late = fr[1:] and (abs(fr[1]["cut"] - end) > 0.02 or fr[1]["ring"] != ring)
+        check(not mid and not cols and not hidden and not late and abs(cuts[-1] - end) < 0.02 and fr[-1]["ring"] == ring,
+              f"drawn at once — {label}: the new level and colour on the first image, nothing in between, never an empty zone",
+              {"mid": mid[:3], "colour": cols[:2], "hidden": hidden[:5], "first": fr[:3], "last": fr[-1]})
+    # a new chat (no usage yet): the gauge goes (its place kept); the next value is drawn at once
+    load("jauge-85")
+    fr = sample("devHost.send({type:'state',conversation:{id:'new',title:'Nouveau chat'}});devHost.send({type:'thread.reset',conversationId:'new',items:[]});await __wait(150);" + usage(20000), 450)
+    gone = [x for x in fr if x["vis"] == "hidden"]
+    after = [x for x in fr if x["vis"] == "visible" and x["t"] > (gone[-1]["t"] if gone else 0)]
+    check(gone and after and all(abs(x["cut"] - 12.0) < 0.02 and x["ring"] == WHITE_RING for x in after) and len(set(x["title"][0] for x in fr)) == 1,
+          "new chat: the gauge goes (its place kept, the title still), then its first value is drawn at once", {"gone": len(gone), "after": after[:3]})
+    # the same chat still glides (the control)
+    load("jauge-2")
+    fr = sample("devHost.send({type:'state',conversation:{id:'c1',title:'Bouton de paiement'}});" + usage(124000), 450)
+    check(len(set(x["cut"] for x in fr)) > 6 and abs(fr[-1]["cut"] - 6.8) < 0.02, "same chat (its state sent again): the level still glides 2 % → 62 %", [x["cut"] for x in fr][:20])
+    load("jauge-2")
+    cdp.js(HELLO + "devHost.send({type:'thread.reset',conversationId:'c1',items:[]});" + usage(4000)); time.sleep(.2)
+    fr = sample(usage(124000), 450)
+    check(len(set(x["cut"] for x in fr)) > 6 and abs(fr[-1]["cut"] - 6.8) < 0.02, "panel reopened on the same chat at the same value, then a message: the level glides 2 % → 62 %", [x["cut"] for x in fr][:20])
+    load("jauge-2")
+    cdp.js("devHost.send({type:'state',model:'opus'});" + usage(4000)); time.sleep(.2)
+    fr = sample(usage(124000), 450)
+    check(len(set(x["cut"] for x in fr)) > 6, "model changed, its usage the same, then a message: the level glides", [x["cut"] for x in fr][:20])
+
+    # ------------------------------------------------------------------ the bubble kept 8 px inside the panel's right edge (never above)
+    TIPBOX = """(()=>{const a=document.getElementById('app'),ar=a.getBoundingClientRect(),g=document.querySelector('.gauge').getBoundingClientRect(),t=document.querySelector('.gauge .tip'),r=t.getBoundingClientRect();
+      const inR=ar.left+a.clientLeft+a.clientWidth;return {gap:Math.round((inR-r.right)*100)/100,top:Math.round((r.top-g.top)*100)/100,left:Math.round((r.left-g.left)*100)/100,room:inR-8-(g.left-8)>=r.width,w:Math.round(r.width*100)/100,op:getComputedStyle(t).opacity}})()"""
+    def hover_gauge():
+        gz = cdp.js("(()=>{const r=document.querySelector('.gauge').getBoundingClientRect();return [r.left+12,r.top+12]})()")
+        cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=gz[0], y=gz[1])
+    rows = []
+    for scen, w, used in (("jauge-titre-long", 380, 4000), ("jauge-titre-long", 320, 124000), ("jauge-titre-long", 280, 200000), ("jauge-62", 380, None), ("jauge-62", 260, None), ("jauge-en", 260, None)):
+        load(scen, w=w)
+        if used is not None: cdp.js(usage(used)); time.sleep(.1)
+        cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=5, y=300); time.sleep(.1)
+        hover_gauge()
+        # sampled from before it shows to after its fade: its place never changes once it is visible
+        fr = cdp.js(f"window.__sample(async()=>{{}}, 700, ()=>({TIPBOX}))")
+        shown = [x for x in fr if float(x["op"]) > 0]
+        places = sorted(set(x["left"] for x in shown))   # (its top rises 2 px as it fades in, by design)
+        b = cdp.js(TIPBOX)
+        ok = b["gap"] >= 7.99 and b["top"] == 28 and (b["left"] == -8 if b["room"] else b["left"] < -8) and len(places) == 1 and float(b["op"]) == 1
+        rows.append([scen, w, b])
+        check(ok, f"bubble at {w} px ({scen}{'' if used is None else ', ' + str(used // 2000) + ' %'}): 28 px under the zone, "
+                  f"{'its left edge 8 px left of it' if b['room'] else 'slid left'}, ≥ 8 px from the panel's right edge, placed before it shows (no move while it fades in)",
+              {"box": b, "places": places})
+        if scen == "jauge-titre-long" and w == 280 and CAPTURES:
+            shot(os.path.join(CAPTURES, "jauge-A-survol-etroit.png"), "(()=>{const h=document.querySelector('.hd').getBoundingClientRect(),t=document.querySelector('.gauge .tip').getBoundingClientRect();return {left:h.left,top:h.top,width:h.width,height:Math.ceil(t.bottom-h.top+12)}})()", 4)
+    # shown, then the panel narrower / its text longer: placed again, still ≥ 8 px from the edge
+    load("jauge-titre-long", w=380)
+    cdp.js(usage(4000)); time.sleep(.1)
+    cdp.js("document.querySelector('.gauge').focus()"); time.sleep(.4)   # keyboard: the gauge keeps the bubble while the panel changes
+    cdp.call("Emulation.setDeviceMetricsOverride", width=300, height=698, deviceScaleFactor=1, mobile=False); time.sleep(.3)
+    b1 = cdp.js(TIPBOX)
+    cdp.js("devHost.send({type:'hello',locale:'en',strings:{chat_cb_gauge_name:'Chat memory · {0}%',chat_cb_gauge_detail:'{0} / {1} · summarised automatically at 100%'}});" + usage(6000)); time.sleep(.3)
+    b2 = cdp.js(TIPBOX)
+    check(b1["gap"] >= 7.99 and b1["top"] == 28 and float(b1["op"]) == 1 and b2["gap"] >= 7.99 and b2["top"] == 28 and float(b2["op"]) == 1,
+          "bubble shown, then the panel narrowed and its text made longer: placed again, still ≥ 8 px from the right edge, 28 px under", [b1, b2])
 
     # ------------------------------------------------------------------ captures (enlarged header)
     if CAPTURES:

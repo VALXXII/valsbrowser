@@ -206,6 +206,23 @@
     el.addEventListener("pointerdown", tipHide);   // pressing it: the bubble goes, the action speaks
   }
   withTip(gauge);
+  // the gauge's bubble (Designer, 15 Dec 2026): 4 px under the gauge, its left edge 8 px left of it — slid to the left when
+  // needed so that at least 8 px stay between it and the panel's right edge (never above). Placed before it shows (in the
+  // same task as `tip-on` / the focus: no visible move while it fades in), and again when the panel, the title or its text change.
+  function placeGaugeTip() {
+    if (gauge.classList.contains("off")) return;
+    const ar = app.getBoundingClientRect(), gr = gauge.getBoundingClientRect();
+    const inL = ar.left + app.clientLeft, inR = inL + app.clientWidth;
+    const w = gaugeTip.getBoundingClientRect().width;   // its drawn width (offsetWidth rounds: 0.4 px short of the 8)
+    let x = gr.left - 8;
+    if (x + w > inR - 8) x = inR - 8 - w;
+    if (x < inL + 8) x = Math.min(gr.left - 8, inL + 8);   // a panel narrower than the bubble: its left edge stays inside
+    gaugeTip.style.left = Math.floor((x - gr.left) * 100) / 100 + "px";
+  }
+  gauge._tip = (on) => { if (on) placeGaugeTip(); };
+  gauge.addEventListener("focus", placeGaugeTip);
+  if (window.ResizeObserver) { const ro = new ResizeObserver(() => placeGaugeTip()); ro.observe(app); ro.observe(hdTitle); }
+  window.addEventListener("resize", placeGaugeTip);
   document.documentElement.addEventListener("pointerleave", tipHide);
   document.addEventListener("mouseout", (e) => { if (!e.relatedTarget) tipHide(); });
   window.addEventListener("blur", tipHide);
@@ -3737,28 +3754,54 @@
 
   // Track A's level (viewBox units, the disc's 10 of height): 10 × p from the bottom, at least 8 % once a measure says
   // something is used; 0 before that (ring alone). Rising: 200 ms; going down (after a summary): 400 ms, amber fading to
-  // white over 200 ms at the same time; « Réduire les animations »: no motion. Its first value is drawn at once (no glide).
-  let gaugeLevel = -1;
+  // white over 200 ms at the same time; « Réduire les animations »: no motion.
+  // The glide is only for the same chat's level changing (up after a message, down after a summary). Any other new value
+  // is shown at once, level and colour (Designer, 15 Dec 2026: otherwise one would think the memory moved): the first value,
+  // another conversation (thread.reset: switching, new chat, a saved chat opened, the layout switched, the panel reopened),
+  // another agent / model / window size (the key below), a `hello` sent again.
+  let gaugeLevel = -1, gaugeKey = "", gaugeSnapNext = true, gaugeHideRaf = 0, gaugeUsed = -1, gaugeSize = -1;
   function gaugeLevelOf(u) { return u.used > 0 ? Math.max(0.08, Math.min(1, u.used / u.size)) : 0; }
-  function renderGauge() {
+  const gaugeKeyOf = (u) => { const c = S.st.conversation; return [c && c.id || "", S.st.agentId || "", S.st.model || "", u.size].join("\u0001"); };
+  function gaugeOff() {
+    gaugeHideRaf = 0;
+    if (S.usage) return;
+    gauge.classList.add("off"); gaugeLevel = -1; gauge.removeAttribute("aria-label");
+    if (tipOn === gauge) tipHide();
+  }
+  function renderGauge(fromHost) {
     const u = S.usage;
-    gauge.classList.toggle("off", !u);
-    if (!u) { gaugeLevel = -1; gauge.removeAttribute("aria-label"); return; }
+    if (!u) {
+      // a reset is followed at once by the new chat's usage when it is known: the gauge goes only if none came before the
+      // next image (no blink between the two); its next value is drawn at once
+      gaugeSnapNext = true;
+      if (!gauge.classList.contains("off") && !gaugeHideRaf) gaugeHideRaf = requestAnimationFrame(gaugeOff);
+      return;
+    }
+    if (gaugeHideRaf) { cancelAnimationFrame(gaugeHideRaf); gaugeHideRaf = 0; }
+    gauge.classList.remove("off");
     const pct = Math.max(0, Math.min(100, Math.round((u.used / u.size) * 100)));
     const level = gaugeLevelOf(u);
     const tf = "translateY(" + (10 * (1 - level)).toFixed(3) + "px)";
-    const first = gaugeLevel < 0;
-    gauge.classList.toggle("snap", first);
-    gauge.classList.toggle("down", !first && level < gaugeLevel);
+    // another agent / model (a `state`) re-renders the old value first: the snap waits for the value that comes with it
+    const key = gaugeKeyOf(u);
+    if (key !== gaugeKey) { gaugeKey = key; gaugeSnapNext = true; }
+    const same = level === gaugeLevel && u.used === gaugeUsed && u.size === gaugeSize;
+    const snap = gaugeLevel < 0 || (gaugeSnapNext && !same);
+    // pending until a value changes, or until the host's own usage says the value is unchanged (nothing moved)
+    if (snap || (same && fromHost)) gaugeSnapNext = false;
+    gaugeUsed = u.used; gaugeSize = u.size;
+    gauge.classList.toggle("snap", snap);
+    gauge.classList.toggle("down", !snap && level < gaugeLevel);
     gaugeLvl.style.transform = tf;
     gauge.classList.toggle("high", pct > 80);   // Paper: amber strictly above 80 % (80 stays white, 81 turns amber)
-    if (first) { void gauge.getBoundingClientRect(); gauge.classList.remove("snap"); }
+    if (snap) { void gauge.getBoundingClientRect(); gauge.classList.remove("snap"); }
     gaugeLevel = level;
     // bubble (Paper, row A): « Mémoire du chat · 2 % » / « 4k / 200k · se résume à 100 % »; at 100 %: « … · résumé en cours »
     const k = (n) => (n >= 1000 ? Math.round(n / 1000) + "k" : String(n));
     gaugeTip1.textContent = tr("chat_cb_gauge_name", pct);
     gaugeTip2.textContent = tr(pct >= 100 ? "chat_cb_gauge_full" : "chat_cb_gauge_detail", k(u.used), k(u.size));
     gauge.setAttribute("aria-label", tr("chat_cb_gauge_label", pct, cbNum(u.used), cbNum(u.size)));
+    placeGaugeTip();
     if (pct > 80 && !S.usageWarned) { S.usageWarned = true; say(tr("chat_cb_gauge_warn")); }
     if (pct <= 80) S.usageWarned = false;
   }
@@ -3814,6 +3857,7 @@
   const H = {
     hello(m) {
       if (m.reducedMotion) document.documentElement.classList.add("reduce-motion"); app.removeAttribute("aria-busy");
+      gaugeSnapNext = true;   // the panel greeted again (reopened): the gauge's next value is drawn at once
       // B 1.10: the browser's own words for the compact turn (src/i18n-catalog.inc, chat_cb_*), in its language
       L10N.en = m.locale === "en";
       if (m.strings && typeof m.strings === "object" && !Array.isArray(m.strings)) {
@@ -3947,7 +3991,7 @@
       else cin.focus();
     },
     "copy.done": onCopyDone, "changes.diff": onChangesDiff,
-    usage(m) { S.usage = m.size > 0 ? { used: Math.min(m.used, m.size), size: m.size } : null; renderGauge(); },
+    usage(m) { S.usage = m.size > 0 ? { used: Math.min(m.used, m.size), size: m.size } : null; renderGauge(true); },
     // M2 / F4 (review): a real closing decided by the host (click elsewhere, element gone, mode switch, Échap): the surface goes at
     // once (no animation), inert and hidden from screen readers; the draft is put aside and the thread emptied, so the next
     // opening can never show the old conversation, even for one image before its thread.reset
