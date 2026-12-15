@@ -985,7 +985,8 @@ function onFocus(e) {
   if (t.getRootNode && t.getRootNode().host) { var info = hit(r.left + 1, r.top + 1); if (info && info.el === t) cur = info; }
   down = []; keyboard = true; place(cur);
 }
-function onScroll() { copyMoved(); if (follow) followPost();   // R39: the bubble moves with this very scroll, before any drawing
+function onScroll() { if (follow) followPost();   // R39: the bubble moves with this very scroll, before any drawing
+  copyMoved();   // anim J3b: the native copy stands in for the frame: the live frame back, the copy dropped
   if (xo) { xoHold = true; xoSync(null, true); }   // iframes case 2: the frame moved under a still pointer: its card goes (back at the next move)
   if (peek || tracking()) { schedule(); return; } if (follow || cmAny()) schedule(); if (off && !mark) return; if (!cur && !mark) return; if (cur && !frozen && px >= 0) haveMove = true; schedule(); }
 function onLeave(e) { if (!e.relatedTarget) inside = false; if (!idle() && !peek && !e.relatedTarget && !frozen) { haveMove = false; cur = null; place(null); xoSync(null); } }   // iframes case 2: out of the page (onto the card, too)
