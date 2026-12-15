@@ -130,7 +130,13 @@ def wait_for(fn, timeout, every=0.02):
 class BIH(ctypes.Structure):
     _fields_ = [('biSize', W.DWORD), ('biWidth', W.LONG), ('biHeight', W.LONG), ('biPlanes', W.WORD), ('biBitCount', W.WORD), ('biCompression', W.DWORD),
                 ('biSizeImage', W.DWORD), ('biXPelsPerMeter', W.LONG), ('biYPelsPerMeter', W.LONG), ('biClrUsed', W.DWORD), ('biClrImportant', W.DWORD)]
-g32.CreateCompatibleDC.restype = W.HDC; g32.CreateCompatibleBitmap.restype = W.HBITMAP; u32.GetDC.restype = W.HDC
+u32.GetDC.restype = W.HDC; u32.GetDC.argtypes = [W.HWND]; u32.ReleaseDC.argtypes = [W.HWND, W.HDC]
+g32.CreateCompatibleDC.restype = W.HDC; g32.CreateCompatibleDC.argtypes = [W.HDC]
+g32.CreateCompatibleBitmap.restype = W.HBITMAP; g32.CreateCompatibleBitmap.argtypes = [W.HDC, ctypes.c_int, ctypes.c_int]
+g32.SelectObject.restype = W.HGDIOBJ; g32.SelectObject.argtypes = [W.HDC, W.HGDIOBJ]
+g32.BitBlt.argtypes = [W.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, W.HDC, ctypes.c_int, ctypes.c_int, W.DWORD]
+g32.GetDIBits.argtypes = [W.HDC, W.HBITMAP, W.UINT, W.UINT, ctypes.c_void_p, ctypes.c_void_p, W.UINT]
+g32.DeleteObject.argtypes = [W.HGDIOBJ]; g32.DeleteDC.argtypes = [W.HDC]
 def grab(r):
     w, h = r[2] - r[0], r[3] - r[1]
     sdc = u32.GetDC(None); mdc = g32.CreateCompatibleDC(sdc); bmp = g32.CreateCompatibleBitmap(sdc, w, h); old = g32.SelectObject(mdc, bmp)

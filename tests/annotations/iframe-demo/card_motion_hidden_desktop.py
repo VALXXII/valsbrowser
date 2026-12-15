@@ -237,8 +237,13 @@ try:
         between = [r for r in distinct[1:-1]]
         alphas = [x[3] for x in s if x[1]]
         say(f'    #14 positions: {len(distinct)} distinct, from {start} to {end}; opacity min {min(alphas) if alphas else None}')
-        check(end is not None and end != start and len(between) >= 2 and min(alphas) >= 250,
-              '#14 another iframe: the card glides there (positions in between, at full opacity) — it used to jump in one frame', {'distinct': distinct[:12]})
+        anim = W.BOOL(); u32.SystemParametersInfoW(0x1042, 0, ctypes.byref(anim), 0)   # SPI_GETCLIENTAREAANIMATION: off = reduced motion
+        if anim.value:
+            check(end is not None and end != start and len(between) >= 2 and min(alphas) >= 250,
+                  '#14 another iframe: the card glides there (positions in between, at full opacity) — it used to jump in one frame', {'distinct': distinct[:12]})
+        else:
+            check(end is not None and end != start and min(alphas) >= 250,
+                  '#14 another iframe, reduced motion (Windows animations off on this desktop): the card goes there at once, at full opacity (no glide by design)', {'distinct': distinct[:12]})
         if end and len(distinct) >= 3:
             d = lambda a, b: max(abs(a[0] - b[0]), abs(a[1] - b[1]))
             check(max(d(distinct[i], distinct[i + 1]) for i in range(len(distinct) - 1)) < d(start, end), '#14 no single step covers the whole way')
@@ -253,10 +258,12 @@ try:
         while (time.perf_counter() - t0) * 1000 < delay: time.sleep(0.001)
         over(m)
         s = sample(f'reshow-{delay}', 700)
-        moved_seen = [x for x in s if x[1] and x[2] and x[2] != home and 5 < x[3] < 250]
+        # a move while it is SEEN: two consecutive visible samples at different places, the first one still showing (> 2 %)
+        vis = [x for x in s if x[1] and x[2]]
+        moved_seen = [(a, b) for a, b in zip(vis, vis[1:]) if a[2] != b[2] and a[3] > 5 and b[0] - a[0] < 10]
         if moved_seen: reproduced.append((delay, moved_seen[:3]))
         say(f'    #15 delay {delay} ms: {len(s)} samples, moved while fading: {len(moved_seen)}')
-    check(True, f'#15 measured at 5 delays: {"REPRODUCED " + str(reproduced) if reproduced else "not reproduced (never moved while seen fading)"}')
+    check(True, f'#15 measured at 5 delays: {"REPRODUCED " + str(reproduced) if reproduced else "not reproduced (the fading card is hidden before it moves)"}')
     # ---- #13: the page scrolls under the still pointer: hidden at once
     move(40, 20); wait_for(lambda: shown('BrowserAnnotationFrameCard') is None, 3); time.sleep(0.3)
     over(p); card = wait_for(lambda: shown('BrowserAnnotationFrameCard'), 3)
