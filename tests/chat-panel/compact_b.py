@@ -612,6 +612,50 @@ try:
     check(r11 == ["A lu Checkout.tsx", "A lu Form.module.css", "Les marges du formulaire sont écrites en dur, et la grille garde deux colonnes partout. Je commence par les variables du thème.", "Modifie tokens.css…"]
           and cdp.js("!document.querySelector('.turn > .text')"), "cas 11: once an action follows, the words are a row of the thread (a dot), nothing under it", r11)
     turn_shot("11-texte-rejoint", "11-texte-rejoint.png")
+    # cas 7 · the middle cut holds whatever the moment and the width (server, bf0bf075: 8 px over when the thread's scrollbar
+    # came after the cut; a narrower panel 48 px): never wider than its row — at its first image, after the faces, after 500 ms,
+    # in a narrower panel, at 125 %; « +14 −11 » never clipped
+    OVER = """Array.from(document.querySelectorAll('.cb-thread > .cb-row:not(.cb-ghost) .cb-tx.cb-fitbox')).filter(r=>r.querySelector('.cb-nm.cb-cut')).map(r=>Math.round((r.scrollWidth-r.clientWidth)*10)/10)"""
+    cdp.call("Emulation.setDeviceMetricsOverride", width=380, height=500, deviceScaleFactor=1, mobile=False)
+    cdp.call("Page.navigate", url=f"{BASE}/chat-panel/dev.html?scenario=cb-cas-7-fil")
+    cdp.js("new Promise(r=>{const f=()=>{if(window.__scenarioDone)r(1);else setTimeout(f,5)};f()})")
+    moments = {"first image": cdp.js(OVER)}
+    cdp.js("document.fonts.ready"); moments["faces ready"] = cdp.js(OVER)
+    time.sleep(.5); moments["500 ms"] = cdp.js(OVER)
+    cdp.call("Emulation.setDeviceMetricsOverride", width=340, height=500, deviceScaleFactor=1, mobile=False); time.sleep(.3); moments["panel 340 px"] = cdp.js(OVER)
+    cdp.call("Emulation.setDeviceMetricsOverride", width=380, height=500, deviceScaleFactor=1.25, mobile=False); time.sleep(.3); moments["125 %"] = cdp.js(OVER)
+    cdp.call("Emulation.setDeviceMetricsOverride", width=380, height=698, deviceScaleFactor=1, mobile=False)
+    check(all(v and max(v) <= 1 for v in moments.values()), "cas 7: a name cut in the middle is never wider than its row — at its first image, faces ready, 500 ms later, a narrower panel, 125 % (its +/− never clipped)", moments)
+
+    # ================================================================== steps cut by « Arrêter » (Designer, 15 Dec 2026)
+    STOPPROBE = """(()=>{const chips=Array.from(document.querySelectorAll('.cb-chip')).map(b=>[b.dataset.cb,b.innerText.replace(/\\n/g,''),b.getAttribute('aria-label')]);
+      const red=Array.from(document.querySelectorAll('.cb-chip .cb-m, .cb-chip .cb-fails')).filter(n=>/arr/.test(n.textContent)).length;
+      const st=Array.from(document.querySelectorAll('.cb-chip .cb-stopw')).map(n=>getComputedStyle(n).color);
+      const rows=Array.from(document.querySelectorAll('.cb-list:not(.cb-ghost) .cb-cmdrow')).map(r=>[r.querySelector('.cb-code').textContent,(r.querySelector('.cb-state')||{}).innerText||'',r.querySelector('.cb-sq')?'sq':r.querySelector('.cb-state svg')?'svg':'']);
+      const note=(document.querySelector('.turn .note, .turn .cb-note')||{}).textContent||'';return {chips,red,st,rows,note}})()"""
+    load("cb-arret-commande", h=600); r_a = cdp.js(STOPPROBE)
+    check(["cmd", "2 · 1 arrêtée", "2 commandes · 1 arrêtée"] in r_a["chips"] and r_a["st"] == ["rgba(255, 255, 255, 0.5)"] and r_a["red"] == 0 and "échec" not in json.dumps(r_a["chips"], ensure_ascii=False)
+          and r_a["rows"] == [["npm run lint", "", "svg"], ["npm run build", "arrêtée", "sq"]] and "landing.css n'a pas été modifié" in r_a["note"],
+          "stop during a command: it counts in N, « 2 · 1 arrêtée » white 50 % (never red, never « échec »); list ■ « arrêtée »; « Arrêté. landing.css n'a pas été modifié. » stays", r_a)
+    load("cb-arret-pas-commence", h=600); r_b = cdp.js(STOPPROBE)
+    check(["cmd", "2 · 1 arrêtée", "2 commandes · 1 arrêtée"] in r_b["chips"] and not any(c[0] == "find" for c in r_b["chips"]) and [r[0] for r in r_b["rows"]] == ["npm run lint", "npm run build"],
+          "stop with steps never started (pending, or reported failed after the stop without having run): not counted at all — a running one stopped counts", r_b)
+    load("cb-arret-tout", h=600); r_c = cdp.js(STOPPROBE)
+    check(["cmd", "2 arrêtées", "2 commandes · 2 arrêtées"] in r_c["chips"] and r_c["red"] == 0 and [r[1] for r in r_c["rows"]] == ["arrêtée", "arrêtée"],
+          "all commands stopped: « 2 arrêtées » (white 50 %), each row ■ « arrêtée »", r_c)
+    load("cb-arret-et-echec", h=600); r_d = cdp.js(STOPPROBE)
+    check(["cmd", "3 · 1 échec · 1 arrêtée", "3 commandes · 1 échec · 1 arrêtée"] in r_d["chips"] and not any(c[0] in ("find", "web") for c in r_d["chips"])
+          and r_d["rows"] == [["npm run lint", "", "svg"], ["npx stylelint src", "échec", "svg"], ["npm run build", "arrêtée", "sq"]],
+          "a real failure and a stop in the same turn: « × échec » red stays, the stopped one ■ « arrêtée »; a search / page cut by the stop is not counted (provisional wording « 3 · 1 échec · 1 arrêtée »)", r_d)
+    # ■ in the cross's slot: same 12 px box, same centre line as the ×
+    load("cb-arret-et-echec", h=600)
+    slot = cdp.js("""(()=>{const rows=Array.from(document.querySelectorAll('.cb-list:not(.cb-ghost) .cb-cmdrow'));const x=rows[1].querySelector('.cb-state svg').getBoundingClientRect(),q=rows[2].querySelector('.cb-sq').getBoundingClientRect(),
+      tx=rows[1].querySelector('.cb-state span').getBoundingClientRect(),tq=rows[2].querySelector('.cb-state span').getBoundingClientRect(),c=getComputedStyle(rows[2].querySelector('.cb-sq'));
+      return {x:[x.left,x.width,x.top-rows[1].getBoundingClientRect().top],q:[q.left-2,q.width+4,q.top-2-rows[2].getBoundingClientRect().top],sq:[q.width,q.height,c.borderTopLeftRadius,c.backgroundColor],word:[tx.right,tq.right,getComputedStyle(rows[2].querySelector('.cb-state span')).color]}})()""")
+    check(abs(slot["x"][1] - slot["q"][1]) < 0.01 and abs(slot["x"][2] - slot["q"][2]) < 0.6 and slot["sq"] == [8, 8, "1px", "rgba(255, 255, 255, 0.5)"]   # same box and line; its x follows the longer word (right-aligned column)
+          and abs(slot["word"][0] - slot["word"][1]) < 0.6 and slot["word"][2] == "rgba(255, 255, 255, 0.5)",
+          "the ■ takes the ×'s slot: the same 12 px box on the same line (right-aligned column: « arrêtée » is longer than « échec »), the square 8 x 8 radius 1 #FFFFFF80, « arrêtée » white 50 % ending where « échec » ends", slot)
+
     # ================================================================== cas 12 · 13 (Designer's decisions after round 2)
     # cas 12 · pages web: the address — domain 500 in clear, path in grey, cut in the middle of the path
     load("cb-cas-12-pages", h=700)

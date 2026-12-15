@@ -246,6 +246,12 @@ svg.i { display: block; flex-shrink: 0; }
 .cb-refused .cb-mk svg { opacity: .4; }
 .cb-want .cb-mk { color: #A6A6A6; }
 .cb-fail .cb-mk { color: var(--danger); }           /* cas 5 · 3: the panel's red #FF7B6E, the words stay #FFFFFF80 */
+/* a step cut by « Arrêter » (Designer, 15 Dec 2026): never red — a still square, white 50 %, in the 12 px slot of the cross
+   (12 x 12 box, the square 8 x 8, radius 1, centred: the same box and baseline as the ×) */
+.cb-sq { display: block; width: 8px; height: 8px; border-radius: 1px; background: #FFFFFF80; flex-shrink: 0; margin: 2px; }
+.cb-mk .cb-sq { margin: 0; }
+.cb-state.cb-fstate.cb-sstate { color: #FFFFFF80; }
+.cb-chip .cb-stopw { color: #FFFFFF80; }
 .cb-dot { display: block; width: 5px; height: 5px; border-radius: 3px; background: #FFFFFF4D; flex-shrink: 0; }
 .cb-tx { white-space: pre; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 /* cas 7: an announcement stops at 3 lines in the thread (the answer, after, is whole) */

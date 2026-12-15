@@ -778,6 +778,7 @@ void OnEvent(const Acp::Event& e) {
         CloseThought(); turn.lastMessageId.clear(); NoteAgentFiles(e.tool);
         SJ::Value m = ToolJson(e.tool, false); m.Set("turnId", Str(turn.id));
         if (turn.refusedTools.count(e.tool.id)) m.Set("refused", SJ::Value::Bool(true));
+        else if (e.tool.status == "failed" && turn.cancelled) m.Set("notStarted", SJ::Value::Bool(true));   // Designer (15 Dec): reported failed after « Arrêter », never started: not counted
         if (const auto ours = OurToolOf(e.tool); ours != ChatTools::Ours::None) {   // one of our annotation tools: the step says it in words
             auto& call = turn.ourCalls[e.tool.id]; call.tool = ours; if (call.annotation.empty()) call.annotation = ChatTools::AnnotationIdOf(e.tool.rawInput);
             WordOurCall(call, e.tool, m);
@@ -791,12 +792,18 @@ void OnEvent(const Acp::Event& e) {
         SJ::Value m = ToolJson(e.tool, true);
         if (e.tool.status == "failed" && turn.droppedTools.count(e.tool.id)) turn.refusedTools.insert(e.tool.id);   // its request was withdrawn unanswered: it never happened
         if (turn.refusedTools.count(e.tool.id)) m.Set("refused", SJ::Value::Bool(true));
+        // Designer (15 Dec 2026): a step the agent reports failed AFTER « Arrêter » was asked is not a failure — cut while it ran
+        // (`stopped`: a command counts, « arrêtée ») or never started (`notStarted`: not counted at all); kept in the saved item
+        else if (e.tool.status == "failed" && turn.cancelled) {
+            std::string was; if (auto it = turn.itemOf.find("tool:" + e.tool.id); it != turn.itemOf.end()) if (const auto* st = convo.data.items[it->second].Get("status"); st && st->IsString()) was = st->string;
+            m.Set(was == "in_progress" ? "stopped" : "notStarted", SJ::Value::Bool(true));
+        }
         if (auto call = turn.ourCalls.find(e.tool.id); call != turn.ourCalls.end() && call->second.tool != ChatTools::Ours::None) {
             if (call->second.annotation.empty()) call->second.annotation = ChatTools::AnnotationIdOf(e.tool.rawInput);
             WordOurCall(call->second, e.tool, m);
         }
         if (auto it = turn.itemOf.find("tool:" + e.tool.id); it != turn.itemOf.end()) { auto& item = convo.data.items[it->second]; for (const auto& f : m.members) if (f.first != "diff") item.Set(f.first, f.second); }
-        else { SJ::Value full = ToolJson(e.tool, false); full.Set("turnId", Str(turn.id)); if (turn.refusedTools.count(e.tool.id)) full.Set("refused", SJ::Value::Bool(true)); turn.itemOf["tool:" + e.tool.id] = Keep("toolCall", full); Send("toolCall", std::move(full)); break; }
+        else { SJ::Value full = ToolJson(e.tool, false); full.Set("turnId", Str(turn.id)); if (turn.refusedTools.count(e.tool.id)) full.Set("refused", SJ::Value::Bool(true)); else if (e.tool.status == "failed" && turn.cancelled) full.Set("notStarted", SJ::Value::Bool(true)); turn.itemOf["tool:" + e.tool.id] = Keep("toolCall", full); Send("toolCall", std::move(full)); break; }
         Send("toolCallUpdate", std::move(m));
         break; }
     case T::Plan: if (turn.active) { turn.lastPlan = e.plan; SendPlan(e.plan, false); } break;

@@ -691,6 +691,12 @@ check(land.find('PlaceBubble(false)') < land.find('SendSide("in", bubble.side, t
 check('w == 0xB9) { KillTimer(h, 0xB9); SwapLand();' in comment and 'type == "bubble.sideOut") { SwapLand();' in ui,
       'side change: the page answer « bubble.sideOut » (or the 250 ms safety, timer 0xB9) lands it')
 check(comment.count('bubble.swap = {}; if (bubble.hwnd) KillTimer(bubble.hwnd, 0xB9);') == 2, 'side change: an opening (A → B) and a close end any change of side in progress')
+# Designer (15 Dec 2026): a step reported failed after « Arrêter » is no failure — the host says stopped / not started
+upd = turn[turn.find('case T::ToolCallUpdate: {'):]
+upd = upd[:upd.find('break; }')]
+check('else if (e.tool.status == "failed" && turn.cancelled) {' in upd and 'm.Set(was == "in_progress" ? "stopped" : "notStarted", SJ::Value::Bool(true));' in upd
+      and 'else if (e.tool.status == "failed" && turn.cancelled) m.Set("notStarted", SJ::Value::Bool(true));' in turn,
+      'stop: a failure reported after « Arrêter » is sent as stopped (it was running) or notStarted (it was not), kept in the saved item')
 
 ok = all(checks)   # every contract above counts (the checks added after the first total were printed but never failed the run)
 print(f'{sum(checks)} / {len(checks)} host contracts')
