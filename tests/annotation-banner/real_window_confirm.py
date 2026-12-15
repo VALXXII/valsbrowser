@@ -110,6 +110,14 @@ class BIH(ctypes.Structure):
     _fields_ = [('biSize', W.DWORD), ('biWidth', W.LONG), ('biHeight', W.LONG), ('biPlanes', W.WORD), ('biBitCount', W.WORD), ('biCompression', W.DWORD),
                 ('biSizeImage', W.DWORD), ('biXPelsPerMeter', W.LONG), ('biYPelsPerMeter', W.LONG), ('biClrUsed', W.DWORD), ('biClrImportant', W.DWORD)]
 gdi.CreateDIBSection.restype = W.HBITMAP; gdi.CreateDIBSection.argtypes = [W.HDC, ctypes.c_void_p, W.UINT, ctypes.POINTER(ctypes.c_void_p), W.HANDLE, W.DWORD]
+# 64-bit handles: every GDI / user call that returns or takes one is typed (an untyped return truncates it to an int)
+u32.GetDC.restype = W.HDC; u32.GetDC.argtypes = [W.HWND]
+gdi.CreateCompatibleDC.restype = W.HDC; gdi.CreateCompatibleDC.argtypes = [W.HDC]
+gdi.SelectObject.restype = W.HGDIOBJ; gdi.SelectObject.argtypes = [W.HDC, W.HGDIOBJ]
+gdi.BitBlt.argtypes = [W.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, W.HDC, ctypes.c_int, ctypes.c_int, W.DWORD]
+u32.GetClientRect.argtypes = [W.HWND, ctypes.c_void_p]; u32.ClientToScreen.argtypes = [W.HWND, ctypes.c_void_p]
+u32.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]; u32.SetForegroundWindow.argtypes = [W.HWND]; u32.GetDpiForWindow.argtypes = [W.HWND]
+k32.WaitForSingleObject.argtypes = [W.HANDLE, W.DWORD]
 class Grabber:
     def __init__(self):
         r = RECT(); u32.GetClientRect(main_hwnd(), ctypes.byref(r)); pt = W.POINT(0, 0); u32.ClientToScreen(main_hwnd(), ctypes.byref(pt))
