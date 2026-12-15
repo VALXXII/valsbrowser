@@ -1697,12 +1697,13 @@ try:
 
         # B 1.2 — header gauge, one model menu, readable permission titles
         load("6.10-travaille")
-        check(cdp.js("!document.querySelector('.hd .spin, .hd svg.spin') && document.querySelector('.gauge').hidden"), "header: no spinner in the header while working (« Travaille » stays in the thread)")
+        check(cdp.js("!document.querySelector('.hd .spin, .hd svg.spin') && document.querySelector('.gauge').classList.contains('off') && getComputedStyle(document.querySelector('.gauge')).visibility==='hidden'"), "header: no spinner in the header while working (« Travaille » stays in the thread); no gauge before a measure (its place kept)")
         load("en-tete-jauge")
         g = cdp.js("(()=>{const g=document.querySelector('.gauge');const t=g.querySelector('.tip');return {label:g.getAttribute('aria-label'),high:g.classList.contains('high'),"
-                   "dash:g.querySelector('.arc').getAttribute('stroke-dasharray'),tip:getComputedStyle(t).opacity,text:t.textContent,focus:document.activeElement===g,tab:g.tabIndex}})()")
-        check(g["label"] == "Mémoire du chat : 124 000 tokens sur 200 000" and not g["high"] and g["tab"] == 0 and g["dash"].startswith("23.37"), "header: context gauge at 62 % is neutral, named, focusable", json.dumps(g, ensure_ascii=False)[:200])
-        check(g["focus"] and g["tip"] == "1" and g["text"] == "124k / 200k", "header: the bubble « 124k / 200k » shows on keyboard focus", str(g["tip"]) + " " + g["text"])
+                   "lvl:g.querySelector('.lvl').style.transform,tip:getComputedStyle(t).opacity,text:[t.querySelector('.t1').textContent,t.querySelector('.t2').textContent],focus:document.activeElement===g,tab:g.tabIndex,role:g.getAttribute('role')}})()")
+        check(g["label"] == "Mémoire du chat : 62\u202f%, 124\u00a0000 tokens sur 200\u00a0000" and not g["high"] and g["tab"] == 0 and g["role"] == "img" and g["lvl"] == "translateY(3.800px)",
+              "header: context gauge (track A) at 62 % is neutral, named with its percentage, focusable; its level cut at y 6.8", json.dumps(g, ensure_ascii=False)[:240])
+        check(g["focus"] and g["tip"] == "1" and g["text"] == ["Mémoire du chat · 62\u202f%", "124k / 200k · se résume à 100\u202f%"], "header: the two-line bubble shows on keyboard focus", json.dumps(g, ensure_ascii=False)[:240])
         load("jauge-survol")
         def tip(): return cdp.js("[document.querySelector('.gauge').classList.contains('tip-on'), getComputedStyle(document.querySelector('.gauge .tip')).opacity]")
         def hovers(): return cdp.js("window.__posted.filter(m=>m.type==='hover').map(m=>m.active)")
@@ -1751,7 +1752,7 @@ try:
               and on1["keys"] == "Control+Shift+A" and "Sélection" in on1["label"] and cdp.js("!!document.querySelector('.cin')") ,
               "selection switch (B 1.7): pressed while on (accent), a click sends pickElement off then on, aria-pressed follows; the chat stays", json.dumps([on1, off1, on2, sent2], ensure_ascii=False)[:300])
         load("en-tete-jauge-pleine")
-        check(cdp.js("document.querySelector('.gauge').classList.contains('high') && getComputedStyle(document.querySelector('.gauge .arc')).stroke==='rgb(230, 172, 61)'"), "header: above 80 % the ring turns amber (86 %)")
+        check(cdp.js("document.querySelector('.gauge').classList.contains('high') && getComputedStyle(document.querySelector('.gauge .ring')).stroke==='rgb(230, 172, 61)'"), "header: above 80 % the ring turns amber (86 %)")
         load("6.7a-vide")
         check(cdp.js("document.querySelectorAll('.model button').length") == 1, "model menu: the « modèle · effort » chip is a single trigger")
         cdp.js("document.querySelector('.model .m').click()"); time.sleep(.15)

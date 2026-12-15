@@ -1916,6 +1916,12 @@ I18N(chat_cb_fetching, L"Consulte {0}…", L"Visiting {0}…")
 I18N(chat_cb_moved_to, L"A déplacé {0} vers {1}", L"Moved {0} to {1}")
 I18N(chat_cb_moving_to, L"Déplace {0} vers {1}…", L"Moving {0} to {1}…")
 I18N(chat_cb_used_tool, L"A utilisé {0}", L"Used {0}")
+// the header's memory gauge, track A (Paper « 28 · Chat · actions regroupées »): its bubble, its name, its warning
+I18N(chat_cb_gauge_name, L"Mémoire du chat · {0} %", L"Chat memory · {0}%")
+I18N(chat_cb_gauge_detail, L"{0} / {1} · se résume à 100 %", L"{0} / {1} · summarised at 100%")
+I18N(chat_cb_gauge_full, L"{0} / {1} · résumé en cours", L"{0} / {1} · summarising")
+I18N(chat_cb_gauge_label, L"Mémoire du chat : {0} %, {1} tokens sur {2}", L"Chat memory: {0}%, {1} of {2} tokens")
+I18N(chat_cb_gauge_warn, L"Mémoire du chat presque pleine : elle se résumera bientôt.", L"Chat memory almost full: it will be summarised soon.")
 
 // ---- First-run onboarding window (src/onboarding.h; Paper p-R-0, boards 1 … 7: the French is the boards' copy) ----
 I18N(onboarding_welcome_title, L"Bienvenue dans Browser", L"Welcome to Browser")

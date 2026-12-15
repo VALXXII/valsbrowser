@@ -72,19 +72,28 @@ svg.i { display: block; flex-shrink: 0; }
 .hd-rename { min-width: 0; flex: 1; height: 24px; margin-left: -4px; padding: 0 4px; border: 0; border-radius: 6px; background: var(--fill8);
   box-shadow: inset 0 0 0 1px #8FA9FF99; color: #FFFFFF; font-size: 14px; font-weight: 600; line-height: 18px; outline: none; }
 .hd-row { display: flex; align-items: center; gap: 0; min-width: 0; }
-/* context gauge (B 1.2 usage) */
-.gauge { position: relative; flex-shrink: 0; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; border-radius: 6px; }
-.gauge svg { width: 12px; height: 12px; transform: rotate(-90deg); }
-.gauge .track { stroke: #FFFFFF26; }
-.gauge .arc { stroke: #FFFFFF; stroke-linecap: round; transition: stroke-dasharray 300ms var(--ease-out), stroke 150ms ease; }
-.gauge.high .arc { stroke: #E6AC3D; }
-/* bubble: Paper 17Y8-0 (canvas, radius 8, padding 6/8, 12/16 #FFFFFF99); a hairline and a shadow lift it off the same-coloured thread */
-.gauge .tip { position: absolute; top: calc(100% + 4px); left: 50%; z-index: 20; width: max-content; padding: 6px 8px; border-radius: 8px;
+/* context gauge (B 1.2 usage), track A — Paper « 28 · Chat · actions regroupées », board « … jauge « Mémoire du chat » · A / B »,
+   row A (Designer's values, 15 Dec 2026): a 24 × 24 zone (radius 6), the 14 px drawing (viewBox 16): ring r 7.25 / 1.5
+   #FFFFFF66, level #FFFFFFCC; amber #E6AC3D for both strictly above 80 %. The zone is always laid out (`off`: invisible). */
+.gauge { position: relative; flex-shrink: 0; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; border-radius: 6px;
+  --g-ring: #FFFFFF66; --g-lvl: #FFFFFFCC; }
+.gauge.off { visibility: hidden; }
+.gauge svg { width: 14px; height: 14px; display: block; overflow: visible; }
+.gauge .ring { stroke: var(--g-ring); transition: stroke 200ms var(--ease-out); }
+.gauge .lvl { fill: var(--g-lvl); transition: transform 200ms var(--ease-out), fill 200ms var(--ease-out); }
+.gauge.down .lvl { transition: transform 400ms var(--ease-out), fill 200ms var(--ease-out); }
+.gauge.high { --g-ring: #E6AC3D; --g-lvl: #E6AC3D; }
+.gauge.snap .ring, .gauge.snap .lvl { transition: none; }
+/* bubble (Paper, row A): under the zone, 4 px gap, its left edge 8 px left of the zone; #171717, 1 px #FFFFFF1A, radius 8,
+   padding 6/8, shadow 0 8 24 #00000080; two lines 12/16 with 2 px between them: #FFFFFFCC then #FFFFFF99, never wrapped */
+.gauge .tip { position: absolute; top: calc(100% + 4px); left: -8px; z-index: 20; display: flex; flex-direction: column; gap: 2px; width: max-content; padding: 6px 8px; border-radius: 8px;
   background: var(--canvas); border: 1px solid #FFFFFF1A; box-shadow: #00000080 0 8px 24px; color: #FFFFFF99; font-size: 12px; font-weight: 400; line-height: 16px; white-space: pre;
-  font-variant-numeric: tabular-nums; opacity: 0; transform: translate(-50%, -2px); pointer-events: none; transition: opacity 125ms ease-out, transform 125ms ease-out; transition-delay: 0ms; }
+  font-variant-numeric: tabular-nums; opacity: 0; transform: translateY(-2px); pointer-events: none; transition: opacity 125ms ease-out, transform 125ms ease-out; transition-delay: 0ms; }
+.gauge .tip .t1 { color: #FFFFFFCC; }
+.gauge .tip .t2 { color: #FFFFFF99; }
 /* B 1.5: shown by the pointer (class set by panel.js after 300 ms, removed at the leave, at the window's blur or at the host's
    pointer.leave), never by :hover — a :hover state the WebView never leaves kept the bubble on screen; keyboard: focus-visible */
-.gauge.tip-on .tip, .gauge:focus-visible .tip { opacity: 1; transform: translate(-50%, 0); }
+.gauge.tip-on .tip, .gauge:focus-visible .tip { opacity: 1; transform: none; }
 .gauge.tip-on { background: var(--fill6); }
 /* send button bubble (B 1.6): above the button, right-aligned, two rows « action — keys »; 125 ms, from its button */
 .sendw { position: relative; display: flex; flex-shrink: 0; }
@@ -96,7 +105,9 @@ svg.i { display: block; flex-shrink: 0; }
 .sendw.tip-on:not(.no-tip) .tip, .sendw:not(.no-tip):has(.send:focus-visible) .tip { opacity: 1; transform: none; }
 @media (prefers-reduced-motion: reduce) { .sendw .tip { transform: none; } }
 :root.reduce-motion .sendw .tip { transform: none; }
-@media (prefers-reduced-motion: reduce) { .gauge .tip, .gauge:focus-visible .tip { transform: translate(-50%, 0); } .gauge .arc { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .gauge .tip, .gauge:focus-visible .tip { transform: none; } .gauge .ring, .gauge .lvl { transition: none !important; } }
+:root.reduce-motion .gauge .tip { transform: none; }
+:root.reduce-motion .gauge .ring, :root.reduce-motion .gauge .lvl { transition: none !important; }
 .hd-btn { width: 28px; height: 28px; border-radius: 6px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .hd-btn svg { opacity: .7; width: 15px; height: 15px; }
 .hd-btn:last-child svg { width: 16px; height: 16px; }
