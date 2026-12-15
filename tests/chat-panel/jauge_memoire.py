@@ -263,7 +263,61 @@ try:
     # EN
     load("jauge-en")
     en = cdp.js("[[...document.querySelectorAll('.gauge .tip span')].map(s=>s.textContent), document.querySelector('.gauge').getAttribute('aria-label')]")
-    check(en == [["Chat memory · 62%", "124k / 200k · summarised at 100%"], "Chat memory: 62%, 124,000 of 200,000 tokens"], "EN: the browser's words (hello.strings)", en)
+    check(en == [["Chat memory · 62%", "124k / 200k · summarizes at 100%"], "Chat memory: 62%, 124,000 of 200,000 tokens. Summarizes at 100%."], "EN: the browser's words (hello.strings)", en)
+
+    # ------------------------------------------------------------------ the 4 corrections approved on 15 Dec 2026
+    # 3 · English, American spelling: the catalogue, and the dev page's « jauge-en » saying the same
+    cat = open(os.path.join(ROOT, "src", "i18n-catalog.inc"), encoding="utf-8").read()
+    dev = open(os.path.join(ASSETS, "chat-panel", "dev-host.js"), encoding="utf-8").read()
+    want_en = {"chat_cb_gauge_detail": "{0} / {1} · summarizes at 100%", "chat_cb_gauge_full": "{0} / {1} · summarizing",
+               "chat_cb_gauge_warn": "Chat memory almost full: it will be summarized soon.",
+               "chat_cb_gauge_label_detail": "Chat memory: {0}%, {1} of {2} tokens. Summarizes at 100%.", "chat_cb_gauge_label_full": "Chat memory: {0}%, {1} of {2} tokens. Summarizing."}
+    got_en = {k: (re.search(r'^I18N\(' + k + r', L"[^"]*", L"([^"]*)"\)', cat, re.M) or [None, None])[1] for k in want_en}
+    got_dev = {k: (re.search(k + r': "([^"]*)"', dev) or [None, None])[1] for k in want_en if k != "chat_cb_gauge_warn"} | {"chat_cb_gauge_warn": (re.search(r'chat_cb_gauge_warn: "([^"]*)"', dev[dev.index('"jauge-en"'):]) or [None, None])[1]}
+    check(got_en == want_en and got_dev == want_en and "summaris" not in cat[cat.index("chat_cb_gauge_name"):cat.index("chat_cb_gauge_warn") + 200],
+          "EN (catalogue and the dev page's « jauge-en »): « summarizes at 100% », « summarizing », « it will be summarized soon. », the two accessible names", {"catalogue": got_en, "dev": got_dev})
+    # 2 · « 100 % » and « résumé en cours » only when it is really full; 4 · the accessible name says the bubble's second line
+    def words():
+        return cdp.js("[[...document.querySelectorAll('.gauge .tip span')].map(s=>s.textContent), document.querySelector('.gauge').getAttribute('aria-label'), document.querySelector('.gauge').classList.contains('high')]")
+    load("jauge-62"); cdp.js(usage(199000)); time.sleep(.2); w99 = words()
+    cdp.js(usage(200000)); time.sleep(.2); w100 = words()
+    num = lambda n: f"{n:,}".replace(",", w99[1][w99[1].index("sur ") + 7]) if w99 and w99[1] and "sur " in w99[1] else str(n)
+    check(w99[0] == [f"Mémoire du chat · 99{NNBSP}%", f"199k / 200k · se résume à 100{NNBSP}%"] and w99[1] == f"Mémoire du chat : 99{NNBSP}%, {num(199000)} tokens sur {num(200000)}. Se résume à 100{NNBSP}%." and w99[2],
+          "199 000 / 200 000: « 99 % » and « se résume à 100 % » (never « 100 % » before it is full); named « … sur 200 000. Se résume à 100 %. »; still amber", w99)
+    check(w100[0] == [f"Mémoire du chat · 100{NNBSP}%", "200k / 200k · résumé en cours"] and w100[1] == f"Mémoire du chat : 100{NNBSP}%, {num(200000)} tokens sur {num(200000)}. Résumé en cours." and w100[2],
+          "200 000 / 200 000: « 100 % » and « résumé en cours »; named « … Résumé en cours. »", w100)
+    load("jauge-en"); cdp.js(usage(199000)); time.sleep(.2); e99 = words()
+    cdp.js(usage(200000)); time.sleep(.2); e100 = words()
+    check(e99[:2] == [["Chat memory · 99%", "199k / 200k · summarizes at 100%"], "Chat memory: 99%, 199,000 of 200,000 tokens. Summarizes at 100%."]
+          and e100[:2] == [["Chat memory · 100%", "200k / 200k · summarizing"], "Chat memory: 100%, 200,000 of 200,000 tokens. Summarizing."],
+          "EN: 99 % « summarizes at 100% » / full « summarizing », and the accessible name in both states", [e99, e100])
+    # 1 · Échap hides the gauge's bubble first: keyboard focus, then hover; never « stop » nor « close »; then as before
+    def esc():
+        cdp.call("Input.dispatchKeyEvent", type="rawKeyDown", key="Escape", code="Escape", windowsVirtualKeyCode=27)
+        cdp.call("Input.dispatchKeyEvent", type="keyUp", key="Escape", code="Escape", windowsVirtualKeyCode=27); time.sleep(.3)
+    sent = lambda: cdp.js("(window.__posted||[]).filter(m=>m.type==='stop'||m.type==='close').map(m=>m.type)")
+    op = lambda: cdp.js("getComputedStyle(document.querySelector('.gauge .tip')).opacity")
+    load("jauge-50")
+    cdp.js("devHost.send({type:'state',running:true})"); time.sleep(.1)
+    cdp.js("document.querySelector('.gauge').focus()"); time.sleep(.3)
+    k0 = op(); cdp.js("window.__posted.length=0"); esc()
+    k1 = [op(), cdp.js("document.activeElement===document.querySelector('.gauge')"), sent()]
+    esc(); k2 = sent()
+    cdp.js("document.querySelector('.gauge').blur()"); time.sleep(.1); cdp.js("document.querySelector('.gauge').focus()"); time.sleep(.3); k3 = op()
+    check(k0 == "1" and k1 == ["0", True, []] and k2 == ["stop"] and k3 == "1",
+          "Échap, gauge focused by keyboard: the first hides its bubble only (focus stays, no « stop »), the second stops the agent as before; the bubble is back at the next focus",
+          {"shown": k0, "after 1st": k1, "after 2nd": k2, "focus again": k3})
+    load("jauge-2")
+    gz = cdp.js("(()=>{const r=document.querySelector('.gauge').getBoundingClientRect();return [r.left+12,r.top+12]})()")
+    cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=gz[0], y=gz[1]); time.sleep(.6)
+    h0 = tipstate(); cdp.js("window.__posted.length=0"); esc()
+    h1 = [tipstate(), sent()]
+    cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=gz[0], y=gz[1] + 200); time.sleep(.2)
+    cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=gz[0], y=gz[1]); time.sleep(.6); h2 = tipstate()
+    esc(); esc(); h3 = sent()
+    check(h0 == [True, "1"] and h1 == [[False, "0"], []] and h2 == [True, "1"] and h3 == ["close"],
+          "Échap, gauge hovered: hides its bubble only (no « close »), it comes back when the pointer enters again; then Échap closes the panel as before",
+          {"shown": h0, "after Échap": h1, "hover again": h2, "then": h3})
 
     # ------------------------------------------------------------------ motion, frame by frame
     def segments(fr, marks):
@@ -451,7 +505,7 @@ try:
     cdp.js("document.querySelector('.gauge').focus()"); time.sleep(.4)   # keyboard: the gauge keeps the bubble while the panel changes
     cdp.call("Emulation.setDeviceMetricsOverride", width=300, height=698, deviceScaleFactor=1, mobile=False); time.sleep(.3)
     b1 = cdp.js(TIPBOX)
-    cdp.js("devHost.send({type:'hello',locale:'en',strings:{chat_cb_gauge_name:'Chat memory · {0}%',chat_cb_gauge_detail:'{0} / {1} · summarised automatically at 100%'}});" + usage(6000)); time.sleep(.3)
+    cdp.js("devHost.send({type:'hello',locale:'en',strings:{chat_cb_gauge_name:'Chat memory · {0}%',chat_cb_gauge_detail:'{0} / {1} · summarizes automatically at 100%'}});" + usage(6000)); time.sleep(.3)
     b2 = cdp.js(TIPBOX)
     check(b1["gap"] >= 7.99 and b1["top"] == 28 and float(b1["op"]) == 1 and b2["gap"] >= 7.99 and b2["top"] == 28 and float(b2["op"]) == 1,
           "bubble shown, then the panel narrowed and its text made longer: placed again, still ≥ 8 px from the right edge, 28 px under", [b1, b2])

@@ -97,6 +97,7 @@ svg.i { display: block; flex-shrink: 0; }
 /* B 1.5: shown by the pointer (class set by panel.js after 300 ms, removed at the leave, at the window's blur or at the host's
    pointer.leave), never by :hover — a :hover state the WebView never leaves kept the bubble on screen; keyboard: focus-visible */
 .gauge.tip-on .tip, .gauge:focus-visible .tip { opacity: 1; transform: none; }
+.gauge.tip-esc .tip { opacity: 0; transform: translateY(-2px); }   /* Échap: hidden until the focus leaves or the pointer enters again */
 .gauge.tip-on { background: var(--fill6); }
 /* send button bubble (B 1.6): above the button, right-aligned, two rows « action — keys »; 125 ms, from its button */
 .sendw { position: relative; display: flex; flex-shrink: 0; }

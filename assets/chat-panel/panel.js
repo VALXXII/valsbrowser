@@ -221,6 +221,19 @@
   }
   gauge._tip = (on) => { if (on) placeGaugeTip(); };
   gauge.addEventListener("focus", placeGaugeTip);
+  // Échap while its bubble shows (hover `tip-on`, or keyboard focus: shown by :focus-visible) hides only the bubble, like the
+  // compact chat's bubbles: never « stop » nor « close » (approved 15 Dec 2026). `tip-esc` keeps it hidden until the
+  // gauge loses the focus or the pointer enters it again; a second Échap then goes on as before.
+  const gaugeTipShown = () => !gauge.classList.contains("off") && !gauge.classList.contains("tip-esc") &&
+    (gauge.classList.contains("tip-on") || (document.activeElement === gauge && gauge.matches(":focus-visible")));
+  window.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !gaugeTipShown()) return;
+    e.preventDefault(); e.stopPropagation();
+    if (tipOn === gauge) tipHide();
+    gauge.classList.add("tip-esc");
+  }, true);
+  gauge.addEventListener("blur", () => gauge.classList.remove("tip-esc"));
+  gauge.addEventListener("pointerenter", () => gauge.classList.remove("tip-esc"));
   if (window.ResizeObserver) { const ro = new ResizeObserver(() => placeGaugeTip()); ro.observe(app); ro.observe(hdTitle); }
   window.addEventListener("resize", placeGaugeTip);
   document.documentElement.addEventListener("pointerleave", tipHide);
@@ -2810,7 +2823,8 @@
     chat_cb_conflict_other: "Rien n'a été annulé : {0} ont changé depuis. Aucun fichier n'a été écrasé.",
     // the header's memory gauge (track A)
     chat_cb_gauge_name: "Mémoire du chat · {0} %", chat_cb_gauge_detail: "{0} / {1} · se résume à 100 %", chat_cb_gauge_full: "{0} / {1} · résumé en cours",
-    chat_cb_gauge_label: "Mémoire du chat : {0} %, {1} tokens sur {2}", chat_cb_gauge_warn: "Mémoire du chat presque pleine : elle se résumera bientôt.",
+    chat_cb_gauge_label_detail: "Mémoire du chat : {0} %, {1} tokens sur {2}. Se résume à 100 %.", chat_cb_gauge_label_full: "Mémoire du chat : {0} %, {1} tokens sur {2}. Résumé en cours.",
+    chat_cb_gauge_warn: "Mémoire du chat presque pleine : elle se résumera bientôt.",
   };
   function tr(id, ...args) {
     const s = (L10N.strings && typeof L10N.strings[id] === "string" && L10N.strings[id]) || CB_FR[id] || "";
@@ -4062,6 +4076,9 @@
     if (gaugeHideRaf) { cancelAnimationFrame(gaugeHideRaf); clearTimeout(gaugeHideTimer); gaugeHideRaf = 0; gaugeHideTimer = 0; }
     gauge.classList.remove("off");
     const pct = Math.max(0, Math.min(100, Math.round((u.used / u.size) * 100)));
+    // the words: « 100 % » and « résumé en cours » only when it is really full (from 99.5 % it rounded to 100 before);
+    // the colour, the level and the warning keep `pct` as it was
+    const full = u.used >= u.size, said = full ? 100 : Math.min(99, pct);
     const level = gaugeLevelOf(u);
     const tf = "translateY(" + (10 * (1 - level)).toFixed(3) + "px)";
     // another agent / model (a `state`) re-renders the old value first: the snap waits for the value that comes with it
@@ -4080,9 +4097,10 @@
     gaugeLevel = level;
     // bubble (Paper, row A): « Mémoire du chat · 2 % » / « 4k / 200k · se résume à 100 % »; at 100 %: « … · résumé en cours »
     const k = (n) => (n >= 1000 ? Math.round(n / 1000) + "k" : String(n));
-    gaugeTip1.textContent = tr("chat_cb_gauge_name", pct);
-    gaugeTip2.textContent = tr(pct >= 100 ? "chat_cb_gauge_full" : "chat_cb_gauge_detail", k(u.used), k(u.size));
-    gauge.setAttribute("aria-label", tr("chat_cb_gauge_label", pct, cbNum(u.used), cbNum(u.size)));
+    gaugeTip1.textContent = tr("chat_cb_gauge_name", said);
+    gaugeTip2.textContent = tr(full ? "chat_cb_gauge_full" : "chat_cb_gauge_detail", k(u.used), k(u.size));
+    // its accessible name says both lines of the bubble (whole sentences in the catalogue, one per state)
+    gauge.setAttribute("aria-label", tr(full ? "chat_cb_gauge_label_full" : "chat_cb_gauge_label_detail", said, cbNum(u.used), cbNum(u.size)));
     placeGaugeTip();
     if (pct > 80 && !S.usageWarned) { S.usageWarned = true; say(tr("chat_cb_gauge_warn")); }
     if (pct <= 80) S.usageWarned = false;

@@ -422,8 +422,9 @@
     // a long title cut by the panel: the gauge's place is kept before its first value (the title never moves)
     "jauge-titre-long": [st(conv("Rendre le bouton de paiement pleine largeur sur mobile et aligné à droite")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", ASK)] }],
     // EN: the browser's words for the gauge
-    "jauge-en": [() => send({ type: "hello", locale: "en", platform: "windows", strings: { chat_cb_gauge_name: "Chat memory · {0}%", chat_cb_gauge_detail: "{0} / {1} · summarised at 100%",
-      chat_cb_gauge_full: "{0} / {1} · summarising", chat_cb_gauge_label: "Chat memory: {0}%, {1} of {2} tokens", chat_cb_gauge_warn: "Chat memory almost full: it will be summarised soon." } }),
+    "jauge-en": [() => send({ type: "hello", locale: "en", platform: "windows", strings: { chat_cb_gauge_name: "Chat memory · {0}%", chat_cb_gauge_detail: "{0} / {1} · summarizes at 100%",
+      chat_cb_gauge_full: "{0} / {1} · summarizing", chat_cb_gauge_label_detail: "Chat memory: {0}%, {1} of {2} tokens. Summarizes at 100%.",
+      chat_cb_gauge_label_full: "Chat memory: {0}%, {1} of {2} tokens. Summarizing.", chat_cb_gauge_warn: "Chat memory almost full: it will be summarized soon." } }),
       st(conv("Checkout button")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", ASK)].concat(doneTurn("t1")) }, { type: "usage", used: 124000, size: 200000 }],
     "6.1c-outil-mcp": [st(Object.assign({ running: true }, conv("Annotations en attente", { running: true }))),
       { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", "Traite les annotations en attente sur ce site.", null, []),

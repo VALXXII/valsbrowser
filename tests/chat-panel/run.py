@@ -1703,7 +1703,7 @@ try:
         load("en-tete-jauge")
         g = cdp.js("(()=>{const g=document.querySelector('.gauge');const t=g.querySelector('.tip');return {label:g.getAttribute('aria-label'),high:g.classList.contains('high'),"
                    "lvl:g.querySelector('.lvl').style.transform,tip:getComputedStyle(t).opacity,text:[t.querySelector('.t1').textContent,t.querySelector('.t2').textContent],focus:document.activeElement===g,tab:g.tabIndex,role:g.getAttribute('role')}})()")
-        check(g["label"] == "Mémoire du chat : 62\u202f%, 124\u00a0000 tokens sur 200\u00a0000" and not g["high"] and g["tab"] == 0 and g["role"] == "img" and g["lvl"] == "translateY(3.8px)",
+        check(g["label"] == "Mémoire du chat : 62\u202f%, 124\u00a0000 tokens sur 200\u00a0000. Se r\u00e9sume \u00e0 100\u202f%." and not g["high"] and g["tab"] == 0 and g["role"] == "img" and g["lvl"] == "translateY(3.8px)",
               "header: context gauge (track A) at 62 % is neutral, named with its percentage, focusable; its level cut at y 6.8", json.dumps(g, ensure_ascii=False)[:240])
         check(g["focus"] and g["tip"] == "1" and g["text"] == ["Mémoire du chat · 62\u202f%", "124k / 200k · se résume à 100\u202f%"], "header: the two-line bubble shows on keyboard focus", json.dumps(g, ensure_ascii=False)[:240])
         load("jauge-survol")

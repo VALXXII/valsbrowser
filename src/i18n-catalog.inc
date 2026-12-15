@@ -1928,10 +1928,12 @@ I18N(chat_cb_conflict_one, L"Rien n'a été annulé : {0} a changé depuis. Aucu
 I18N(chat_cb_conflict_other, L"Rien n'a été annulé : {0} ont changé depuis. Aucun fichier n'a été écrasé.", L"Nothing was undone: {0} have changed since. No files were overwritten.")
 // the header's memory gauge, track A (Paper « 28 · Chat · actions regroupées »): its bubble, its name, its warning
 I18N(chat_cb_gauge_name, L"Mémoire du chat · {0} %", L"Chat memory · {0}%")
-I18N(chat_cb_gauge_detail, L"{0} / {1} · se résume à 100 %", L"{0} / {1} · summarised at 100%")
-I18N(chat_cb_gauge_full, L"{0} / {1} · résumé en cours", L"{0} / {1} · summarising")
-I18N(chat_cb_gauge_label, L"Mémoire du chat : {0} %, {1} tokens sur {2}", L"Chat memory: {0}%, {1} of {2} tokens")
-I18N(chat_cb_gauge_warn, L"Mémoire du chat presque pleine : elle se résumera bientôt.", L"Chat memory almost full: it will be summarised soon.")
+I18N(chat_cb_gauge_detail, L"{0} / {1} · se résume à 100 %", L"{0} / {1} · summarizes at 100%")
+I18N(chat_cb_gauge_full, L"{0} / {1} · résumé en cours", L"{0} / {1} · summarizing")
+// the gauge's accessible name says both lines of its bubble: below full, then full
+I18N(chat_cb_gauge_label_detail, L"Mémoire du chat : {0} %, {1} tokens sur {2}. Se résume à 100 %.", L"Chat memory: {0}%, {1} of {2} tokens. Summarizes at 100%.")
+I18N(chat_cb_gauge_label_full, L"Mémoire du chat : {0} %, {1} tokens sur {2}. Résumé en cours.", L"Chat memory: {0}%, {1} of {2} tokens. Summarizing.")
+I18N(chat_cb_gauge_warn, L"Mémoire du chat presque pleine : elle se résumera bientôt.", L"Chat memory almost full: it will be summarized soon.")
 
 // ---- First-run onboarding window (src/onboarding.h; Paper p-R-0, boards 1 … 7: the French is the boards' copy) ----
 I18N(onboarding_welcome_title, L"Bienvenue dans Browser", L"Welcome to Browser")
