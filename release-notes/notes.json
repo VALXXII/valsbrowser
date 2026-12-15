@@ -16,6 +16,10 @@
     {
       "fr": "Réglages : les apps externes d’un site, Autorisées ou Demander à chaque fois.",
       "en": "Settings: External apps can be set to Allowed or Ask every time."
+    },
+    {
+      "fr": "Chat : le menu des modèles ne change plus de liste pendant qu’il est ouvert.",
+      "en": "Chat: the model menu no longer swaps its list while it is open."
     }
   ]
 }
