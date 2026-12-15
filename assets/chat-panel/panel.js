@@ -2631,7 +2631,23 @@
     nameEl.textContent = midCut(full, room, cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily);
     nameEl.classList.toggle("cb-cut", nameEl.textContent !== full);
   }
-  const cbFitAll = (root) => { for (const n of root.querySelectorAll("[data-full]")) cbFit(n); };
+  // A cut is right only for the width it was made for. It was made once, when the row was drawn: the thread's scrollbar
+  // appearing a moment later (8 px), a narrower panel or another zoom left the row too long — its « +14 −11 » clipped by the
+  // row's own ellipsis (8 px on the server's trial, depending on when the scrollbar came). Each row (or list) is watched:
+  // when its width changes the cut is made again, before that image is drawn (no re-flow seen); also when a face arrives.
+  const fitRO = window.ResizeObserver ? new ResizeObserver((list) => {
+    for (const e of list) {
+      const w = Math.round(e.contentRect.width * 4) / 4;
+      if (e.target.__fitW === w) continue;
+      e.target.__fitW = w;
+      if (e.target.isConnected) for (const n of e.target.querySelectorAll("[data-full]")) cbFit(n);
+    }
+  }) : null;
+  const cbFitAll = (root) => {
+    for (const n of root.querySelectorAll("[data-full]")) cbFit(n);
+    if (fitRO && !root.__fitWatched) { root.__fitWatched = true; root.__fitW = Math.round(root.getBoundingClientRect().width * 4) / 4; fitRO.observe(root); }
+  };
+  try { document.fonts.addEventListener("loadingdone", () => { for (const n of document.querySelectorAll("[data-full]")) cbFit(n); }); } catch (e) { /* no FontFaceSet */ }
   window.addEventListener("resize", () => { for (const n of log.querySelectorAll(".turn.live [data-full], .cb-list [data-full]")) cbFit(n); });
   const pathLines = (p) => { const d = dirOf(p); return d ? d + "/\n" + baseName(p) : p; };
   const nameSpan = (full, shown) => { const s = h("span", { class: "cb-nm" }); s.dataset.full = shown || full; s.textContent = shown || full; return s; };

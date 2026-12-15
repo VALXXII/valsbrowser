@@ -612,6 +612,21 @@ try:
     check(r11 == ["A lu Checkout.tsx", "A lu Form.module.css", "Les marges du formulaire sont écrites en dur, et la grille garde deux colonnes partout. Je commence par les variables du thème.", "Modifie tokens.css…"]
           and cdp.js("!document.querySelector('.turn > .text')"), "cas 11: once an action follows, the words are a row of the thread (a dot), nothing under it", r11)
     turn_shot("11-texte-rejoint", "11-texte-rejoint.png")
+    # cas 7 · the middle cut holds whatever the moment and the width (server, bf0bf075: 8 px over when the thread's scrollbar
+    # came after the cut; a narrower panel 48 px): never wider than its row — at its first image, after the faces, after 500 ms,
+    # in a narrower panel, at 125 %; « +14 −11 » never clipped
+    OVER = """Array.from(document.querySelectorAll('.cb-thread > .cb-row:not(.cb-ghost) .cb-tx.cb-fitbox')).filter(r=>r.querySelector('.cb-nm.cb-cut')).map(r=>Math.round((r.scrollWidth-r.clientWidth)*10)/10)"""
+    cdp.call("Emulation.setDeviceMetricsOverride", width=380, height=500, deviceScaleFactor=1, mobile=False)
+    cdp.call("Page.navigate", url=f"{BASE}/chat-panel/dev.html?scenario=cb-cas-7-fil")
+    cdp.js("new Promise(r=>{const f=()=>{if(window.__scenarioDone)r(1);else setTimeout(f,5)};f()})")
+    moments = {"first image": cdp.js(OVER)}
+    cdp.js("document.fonts.ready"); moments["faces ready"] = cdp.js(OVER)
+    time.sleep(.5); moments["500 ms"] = cdp.js(OVER)
+    cdp.call("Emulation.setDeviceMetricsOverride", width=340, height=500, deviceScaleFactor=1, mobile=False); time.sleep(.3); moments["panel 340 px"] = cdp.js(OVER)
+    cdp.call("Emulation.setDeviceMetricsOverride", width=380, height=500, deviceScaleFactor=1.25, mobile=False); time.sleep(.3); moments["125 %"] = cdp.js(OVER)
+    cdp.call("Emulation.setDeviceMetricsOverride", width=380, height=698, deviceScaleFactor=1, mobile=False)
+    check(all(v and max(v) <= 1 for v in moments.values()), "cas 7: a name cut in the middle is never wider than its row — at its first image, faces ready, 500 ms later, a narrower panel, 125 % (its +/− never clipped)", moments)
+
     # ================================================================== cas 12 · 13 (Designer's decisions after round 2)
     # cas 12 · pages web: the address — domain 500 in clear, path in grey, cut in the middle of the path
     load("cb-cas-12-pages", h=700)
