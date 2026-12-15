@@ -18,6 +18,9 @@ Scenarios (layout « panel »; a first click opens the panel, then each scenario
       stay as it was (a rectangle not glued to the page)?
 Each grab records the copy layer's visibility and rectangle (its HWND: class BrowserAnnotationLayer, click-through, no
 title). Report: report.json (verdict per scenario: reproduced / not reproduced / inconclusive, with the numbers).
+--scenario growth (layout « comment »; the chat team's item, Fix's bubble audit #3): the bubble open on an element, lines
+added to its composer one by one; every grab compares the bubble's bottom corners with its rounded rest state — a square
+corner (the surface's bottom cut by the window region) in any grab while it grows = reproduced.
 """
 import argparse, ctypes, ctypes.wintypes as W, hashlib, json, os, pathlib, re, shutil, subprocess, sys, threading, time, urllib.request
 
@@ -32,6 +35,7 @@ import chat_qa as C   # noqa: E402  (the tutorial marked as seen)
 
 ap = argparse.ArgumentParser()
 ap.add_argument('app'); ap.add_argument('label'); ap.add_argument('--ports', default='5197,9361')
+ap.add_argument('--scenario', default='copy', choices=('copy', 'growth'))
 args = ap.parse_args()
 SRC = pathlib.Path(args.app).resolve()
 PAGE_PORT, CDP_PORT = (int(x) for x in args.ports.split(','))
@@ -66,7 +70,7 @@ def copy_app():
     (APP / 'session').write_text('browser-session-2\n0\n1\n' + json.dumps(URL + 'probe.html') + '\n0\n', encoding='utf-8', newline='\n')
     C.mark_tutorial_seen(APP)
     cfg = APP / 'annotations-chat'; cfg.mkdir(parents=True, exist_ok=True)
-    (cfg / 'projects.json').write_text(json.dumps({'v': 1, 'layout': 'panel', 'sites': {}}), encoding='utf-8')
+    (cfg / 'projects.json').write_text(json.dumps({'v': 1, 'layout': 'comment' if args.scenario == 'growth' else 'panel', 'sites': {}}), encoding='utf-8')
     SITE.mkdir(parents=True); (SITE / 'probe.html').write_text(FIXTURE, encoding='utf-8')
 
 
@@ -233,8 +237,62 @@ def verdict(name, reproduced, numbers):
     report['scenarios'][name] = {'verdict': v, **numbers}; say(f'{name}: {v} {json.dumps(numbers)[:400]}')
 
 
+def region_screen(h):
+    gdi = ctypes.WinDLL('gdi32'); rg = gdi.CreateRectRgn(0, 0, 0, 0); kind = u32.GetWindowRgn(h, rg); r = RECT(); gdi.GetRgnBox(rg, ctypes.byref(r)); gdi.DeleteObject(rg)
+    if kind == 0: return None
+    w = win_rect(h); return (w[0] + r.l, w[1] + r.t, w[0] + r.r, w[1] + r.b)
+def px(g, raw, x, y):
+    x -= g.x0; y -= g.y0
+    if not (0 <= x < g.w and 0 <= y < g.h): return None
+    i = (y * g.w + x) * 4; return (raw[i + 2], raw[i + 1], raw[i])
+def near(a, b, t=24): return a is not None and b is not None and all(abs(p - q) <= t for p, q in zip(a, b))
+
+
+def growth():
+    s, r, k, pa = el_screen('.first'); x, y = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
+    mouse('mouseMoved', x, y); time.sleep(0.3); click(x, y)
+    assert wait_log(r'bubble shown', 10), 'the bubble never showed'
+    time.sleep(1.5); pump_log()
+    hb = next(iter(windows_of(proc.dwProcessId, 'BrowserChatBubble')), None); assert hb, 'no bubble window'
+    bub = next((t for t in targets() if t.get('type') == 'page' and t.get('url', '').startswith('https://chat.browser.internal')
+                and Q.WS(t['webSocketDebuggerUrl']).call('Runtime.evaluate', {'expression': "document.documentElement.classList.contains('bub')", 'returnByValue': True}).get('result', {}).get('value')), None)
+    assert bub, 'no bubble page'
+    bw = Q.WS(bub['webSocketDebuggerUrl'])
+    def bjs(js): return bw.call('Runtime.evaluate', {'expression': js, 'returnByValue': True}).get('result', {}).get('value')
+    bjs("document.getElementById('composer-input').focus()")
+    rest = region_screen(hb); assert rest, 'no bubble region'
+    box = (rest[0] - 20, rest[1] - 260, rest[2] + 20, rest[3] + 280)
+    g0 = Grabber(box); raw0 = g0.grab()
+    cx = (rest[0] + rest[2]) // 2
+    surf = px(g0, raw0, cx, rest[3] - 3); page = px(g0, raw0, rest[0] - 6, rest[3] + 6)
+    corner_rest = [px(g0, raw0, rest[0] + 2, rest[3] - 2), px(g0, raw0, rest[2] - 3, rest[3] - 2)]
+    if not corner_rest[0] or near(corner_rest[0], surf):
+        verdict('growth', None, {'why': 'the bottom corner of the bubble is not rounded at rest (cannot judge)', 'surface': surf, 'corner': corner_rest}); return
+    g = Grabber(box); frames = []; stop = [False]
+    def loop():
+        while not stop[0]: frames.append((time.perf_counter(), region_screen(hb), g.grab()))
+    th = threading.Thread(target=loop); th.start(); time.sleep(0.15)
+    for n in range(6):
+        bjs(f"document.execCommand('insertText',false,'ligne {n} du message'); document.execCommand('insertLineBreak')"); time.sleep(0.18)
+    for n in range(6):
+        bjs(r"(function(){var c=document.getElementById('composer-input');var t=c.innerText.replace(/\n+$/,'').split('\n');t.pop();c.innerText=t.join('\n');c.dispatchEvent(new InputEvent('input',{bubbles:true}))})()"); time.sleep(0.18)
+    time.sleep(0.4); stop[0] = True; th.join()
+    square = []; heights = []
+    for i, (t, rg, raw) in enumerate(frames):
+        if not rg: continue
+        heights.append(rg[3] - rg[1])
+        c = [px(g, raw, rg[0] + 2, rg[3] - 2), px(g, raw, rg[2] - 3, rg[3] - 2)]
+        if any(near(v, surf) and not near(v, page) for v in c): square.append(i)
+    if square: save(g, frames[square[0]][2], 'growth-square-corner.png')
+    save(g, frames[len(frames) // 2][2], 'growth-mid.png')
+    verdict('growth', bool(square), {'grabs': len(frames), 'square_corner_grabs': len(square), 'heights_px': sorted(set(heights))[:12], 'surface': surf, 'page': page})
+
+
 try:
     copy_app(); launch(); time.sleep(2); pump_log()
+    if args.scenario == 'growth':
+        command(3060); assert wait_log(r'ANNOTATE mode on', 20), 'mode never on'
+        time.sleep(2); growth(); raise SystemExit(0)
     command(3060)
     assert wait_log(r'ANNOTATE mode on', 20), 'mode never on'
     time.sleep(2)
