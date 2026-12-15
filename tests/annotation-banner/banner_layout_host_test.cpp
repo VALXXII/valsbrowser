@@ -323,14 +323,15 @@ int wmain(int argc, wchar_t** argv) {
     {   namespace MO = NativeChrome::Motion;
         Ann::veil.Init(instance, window, base);
         const int px4 = S(4), px8 = S(8);
-        struct Frame { RECT band{}, page{}; bool shown = false; float on = 0; unsigned long long presents = 0; bool bottomRowInk = true; };
+        struct Frame { RECT band{}, page{}; bool shown = false, zeroShown = false; float on = 0; unsigned long long presents = 0; bool bottomRowInk = true; };
         auto bottomRowInk = [] {   // the band's last pixel row is painted (its bottom border): no lift above its window's bottom
             auto& layer = Ann::banner.LayerForTest(); const RECT r = layer.Rect(); const int w = r.right - r.left, h = r.bottom - r.top; if (w <= 0 || h <= 0) return true;
             const auto px = layer.Pixels(); if (px.size() < size_t(w) * h) return true;
             int inked = 0; for (int x = w / 2; x < w; ++x) inked += (px[size_t(h - 1) * w + x] >> 24) == 255;   // the right half: past any cut
             return inked > (w - w / 2) * 9 / 10;
         };
-        auto take = [&] { Frame f; f.shown = BannerShownT() && IsWindowVisible(BannerHwnd()); f.band = BandClient(); f.page = pages[current]->placed; f.on = Ann::ToolbarOn();
+        auto take = [&] { Frame f; f.band = BandClient(); f.shown = BannerShownT() && IsWindowVisible(BannerHwnd()) && f.band.bottom - f.band.top > 1;   // (a 1-px transparent strip: nothing of the band in the window yet)
+                          f.zeroShown = BannerShownT() && IsWindowVisible(BannerHwnd()); f.page = pages[current]->placed; f.on = Ann::ToolbarOn();
             f.presents = Ann::banner.LayerForTest().Presents(); f.bottomRowInk = !f.shown || bottomRowInk(); return f; };
         // Drives the band's slide by hand until it lands; returns every frame (frame 0 = right after the call that started it).
         auto drive = [&](std::vector<Frame>& frames, int maxFrames = 60) {
@@ -382,6 +383,7 @@ int wmain(int argc, wchar_t** argv) {
             Ann::s = Ann::Session{}; Ann::s.active = true; Ann::SyncChrome();
             std::vector<Frame> in; Ann::BandIn(false);
             Expect(Ann::banner.Driven() && Ann::banner.PresenceForTest().Progress(MO::Now()) >= 1.f, std::string(label) + " entry: the band open at once, the slide is its motion (item 3)");
+            Expect(IsWindowVisible(BannerHwnd()), std::string(label) + " entry: the band's window shown from the slide's first frame (a transparent strip at height 0), so the first visible frame needs no show");
             drive(in); const RECT restOn = pages[current]->placed;
             checkSlide(std::string(label) + " entry", in, restOff, restOn, true);
             Expect(!Ann::banner.Driven(), std::string(label) + " entry: landed, the band back on its own clock");

@@ -303,9 +303,15 @@ class Banner : public Animator::Client {
     }
     void Render(Motion::Time now, bool waveOnly = false) {
         if (!layer_.Window()) return;
-        // Jump audit 3: nothing of the band is in the window yet (the slide's first frame) or any more: no surface at all
-        // (a 1-px window would show the band's bottom border over the page's first row).
-        if (rect_.bottom <= rect_.top || rect_.right <= rect_.left) { layer_.Hide(); presentedRect_ = rect_; presentedHidden_ = hidden_; presentedCut_ = cutPx_; lastRender_ = now; return; }
+        // Jump audit 3: nothing of the band is in the window yet (the slide's first frame) or any more: a 1-px surface left
+        // fully transparent (not its bottom border over the page's first row), but the window stays SHOWN. Hidden, it came
+        // back a compositor frame late at the slide's first frame (test server, real window: the page had moved 9 px, the
+        // band not there yet); shown, the next frame only updates its pixels.
+        if (rect_.bottom <= rect_.top || rect_.right <= rect_.left) {
+            if (rect_.right > rect_.left) { layer_.paint = [](Ink&, float, float) {}; layer_.Present({rect_.left, rect_.top, rect_.right, rect_.top + 1}, raiseNext_); raiseNext_ = false; }
+            else layer_.Hide();
+            presentedRect_ = rect_; presentedHidden_ = hidden_; presentedCut_ = cutPx_; lastRender_ = now; return;
+        }
         const float opacity = presence_.Progress(now), dy = driven_ ? 0.f : BannerOffset(opacity, reduced_);
         BannerVisual v; v.quit = motion_.Visual(BannerQuit, now); v.remind = motion_.Visual(BannerRemind, now); v.focus = focus_; v.keyboard = keyboard_;
         v.chat = motion_.Visual(BannerChat, now); v.comment = motion_.Visual(BannerComment, now); v.chatShown = chat_; v.chatActive = chatActive_; v.commentChosen = chosen_.Value(now);
