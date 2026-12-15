@@ -172,7 +172,10 @@ public:
     bool Success() const { return okReady_; }
     // The pose (ring / arrow frames, or the success frame >= 0) in `box` (its centre, 14 DIP). False: not drawn (no
     // assets): the caller draws the still glyph.
-    bool Draw(ID2D1RenderTarget* t, int slot, D2D1_RECT_F box, float scale, const DownloadIcon::Pose& pose, K::Rgb8 ink, float alpha) {
+    // `ring` false: the arrow / check layer alone — the end of an install shows the simple check of « ✓ Prêt » (design
+    // decision of 15 Dec 2026), never the Downloads button's circled check: its ring (download-ring-*.json held full) is
+    // left out; the shared Downloads assets and src/download-icon.h are untouched.
+    bool Draw(ID2D1RenderTarget* t, int slot, D2D1_RECT_F box, float scale, const DownloadIcon::Pose& pose, K::Rgb8 ink, float alpha, bool ring = true) {
         if (!t || root_.empty() || alpha <= 0 || slot < 0 || slot > 1) return false;
         const unsigned side = std::clamp(static_cast<unsigned>(std::ceil(14 * scale)), 1u, 64u);
         if (side != side_ && !Load(side)) { Drop(); return false; }
@@ -180,7 +183,7 @@ public:
         const bool success = pose.success >= 0 && okReady_;
         auto& s = slots_[slot];
         if (s.target != t) { if (s.bitmap) s.bitmap->Release(); s = Slot{}; s.target = t; }
-        const long long key = (((static_cast<long long>(pose.ring) * 256 + (success ? 128 + pose.success : pose.arrow)) * 2 + (success ? 1 : 0)) << 24) | (static_cast<long long>(ink.r) << 16) | (ink.g << 8) | ink.b;
+        const long long key = (((static_cast<long long>(pose.ring) * 256 + (success ? 128 + pose.success : pose.arrow)) * 2 + (success ? 1 : 0)) << 24) | (static_cast<long long>(ink.r) << 16) | (ink.g << 8) | ink.b | (ring ? 0LL : (1LL << 60));
         if (!s.bitmap || key != s.key) {
             auto at = [&](Lottie::Asset& a, int frame, int frames) { return a.Sample(static_cast<double>(frame) / (frames - 1), side); };
             const int ring = success ? DownloadIcon::FillEnd : pose.ring;
@@ -191,7 +194,7 @@ public:
             const std::size_t n = static_cast<std::size_t>(side) * side; px_.resize(n);
             for (std::size_t i = 0; i < n; ++i) {
                 const float ta = (tr->bgra[i] >> 24) / 255.f, fa = (fi->bgra[i] >> 24) / 255.f, aa = (ar->bgra[i] >> 24) / 255.f, keep = 1 - (cu->bgra[i] >> 24) / 255.f;
-                const float ringA = fa + ta * (1 - fa), a = std::clamp(aa + ringA * keep * (1 - aa), 0.f, 1.f);
+                const float ringA = ring ? fa + ta * (1 - fa) : 0.f, a = std::clamp(aa + ringA * keep * (1 - aa), 0.f, 1.f);
                 px_[i] = (static_cast<uint32_t>(std::lround(a * 255)) << 24) | (static_cast<uint32_t>(std::lround(ink.r * a)) << 16) | (static_cast<uint32_t>(std::lround(ink.g * a)) << 8) | static_cast<uint32_t>(std::lround(ink.b * a));
             }
             HRESULT hr = S_OK;
@@ -253,8 +256,8 @@ private:
     Motion::Time troubleAt_{};
     TonAgent::Look lookNow_[2] = {TonAgent::Look::Rest, TonAgent::Look::Rest}, lookWas_[2] = {TonAgent::Look::Rest, TonAgent::Look::Rest};
     bool lookSeen_[2] = {false, false}; Motion::Time lookAt_[2]{}; A::Ramp dim_[2];
-    InstallGlyph installGlyph_; bool morphForTest_ = false; int morphDrawsForTest_ = 0;   // tests: the morph drawn off screen
-    static constexpr float SuccessMs = DownloadIcon::SuccessMorph * 1000.f / 60, SuccessHoldMs = 600, FailMs = 150, GlideMs = 220;
+    InstallGlyph installGlyph_; bool morphForTest_ = false; int morphDrawsForTest_ = 0, plainMorphsForTest_ = 0;   // plain: the end's check drawn without the ring   // tests: the morph drawn off screen
+    static constexpr float SuccessMs = DownloadIcon::SuccessMorph * 1000.f / 60, SuccessHoldMs = 600, FailMs = 150, GlideMs = 220, HandMs = 100;
 
     // ---- small helpers ----
     float Scale() const { return dpi_ / 96.f; }
@@ -972,9 +975,23 @@ private:
         const bool animate = morphForTest_ || (!options_.reduced && !offscreen_); const bool ending = animate && Ending(i, now);
         const float endMs = ending ? Ms(ended_[i], now) : 0;
         const bool morphing = ending && endKind_[i] == 1 && installGlyph_.Success();   // success: the arrow morphs into the check (then the mark)
-        if (m == TonAgent::Mark::Ready && !morphing) {
+        const bool endedWell = ending && endKind_[i] == 1;   // « ✓ Prêt »'s own end (its assets load at the first frame)
+        if (m == TonAgent::Mark::Ready && !endedWell) {
             const std::wstring text = std::wstring(L"\u2713 ") + MarkWord(s); const K::Font f{13, 17, 500, 0}; const float w = K::Width(*c_, text, f);   // i18n-exempt: the check sign
             K::Text(*c_, text, {std::round(cx - w / 2), top, std::round(cx - w / 2) + w + 2, top + 17}, f, colour);
+            return;
+        }
+        if (m == TonAgent::Mark::Ready) {   // the install ended well: the arrow morphs into the check, without the Downloads ring
+            // « ✓ Prêt » laid out as it stays (the same text, font and centre: the words never move), the morph drawn where its
+            // « ✓ » is; over the morph's last 100 ms the drawn check hands over to the « ✓ » itself (never a swap in one frame).
+            const std::wstring sign = L"\u2713", rest = L" " + MarkWord(s); const K::Font f{13, 17, 500, 0};   // i18n-exempt: the check sign
+            const float w = K::Width(*c_, sign + rest, f), x0 = std::round(cx - w / 2), sw = K::Width(*c_, sign, f);
+            const float hand = Motion::Clamp((endMs - (SuccessMs - HandMs)) / HandMs);
+            const D2D1_RECT_F icon = Box(std::round(x0 + sw / 2 - 7), std::round(top + 17.f / 2 - 7), 14, 14);
+            DownloadIcon::Pose pose; pose.idle = false; pose.ring = DownloadIcon::FillEnd; pose.arrow = DownloadIcon::Morph; pose.success = std::min(DownloadIcon::SuccessMorph, static_cast<int>(endMs * 60 / 1000));
+            if (hand < 1 && installGlyph_.Draw(c_->RenderTarget(), i, icon, Scale(), pose, Tone(0x2FD1D9), alpha * (1 - hand), false)) { ++morphDrawsForTest_; ++plainMorphsForTest_; }
+            auto signColour = colour; signColour.a *= hand;
+            K::Spans(*c_, {{sign, signColour}, {rest, colour}}, {x0, top, x0 + w + 2, top + 17}, f);
             return;
         }
         const std::wstring word = MarkWord(s, retry); const bool tall = m == TonAgent::Mark::Error || m == TonAgent::Mark::SignInFailed;
@@ -984,7 +1001,7 @@ private:
         auto still = [&](const char* d, D2D1_COLOR_F col) { glyphs_.Fill(*c_, d, icon, TonGlyph::side, col); };
         if (morphing) {
             DownloadIcon::Pose pose; pose.idle = false; pose.ring = DownloadIcon::FillEnd; pose.arrow = DownloadIcon::Morph; pose.success = std::min(DownloadIcon::SuccessMorph, static_cast<int>(endMs * 60 / 1000));
-            if (installGlyph_.Draw(c_->RenderTarget(), i, icon, Scale(), pose, Tone(0x2FD1D9), alpha)) ++morphDrawsForTest_; else still(TonGlyph::download, colour);
+            if (installGlyph_.Draw(c_->RenderTarget(), i, icon, Scale(), pose, Tone(0x2FD1D9), alpha, false)) { ++morphDrawsForTest_; ++plainMorphsForTest_; } else still(TonGlyph::download, colour);   // never the circled check
         } else if (m == TonAgent::Mark::Installing && animate) {
             const auto pose = install_[i].At(now);
             if (!pose.idle && installGlyph_.Draw(c_->RenderTarget(), i, icon, Scale(), pose, Tone(0x2FD1D9), alpha)) ++morphDrawsForTest_; else still(TonGlyph::download, colour);
@@ -1453,6 +1470,12 @@ public:
     }
     int MorphDrawsForTest() const { return morphDrawsForTest_; }
     int EndKindForTest(AgentStatus::Agent a) const { return endKind_[TonAgent::Index(a)]; }
+    int PlainMorphsForTest() const { return plainMorphsForTest_; }
+    // An install of `a` that ended well `ms` ago, towards `to`: its success morph without the ring, then the mark.
+    void EndForTest(AgentStatus::Agent a, AgentStatus::State to, double ms) {
+        morphForTest_ = true; const int i = TonAgent::Index(a); endKind_[i] = 1; endTo_[i] = to;
+        ended_[i] = Motion::Now() - std::chrono::duration_cast<Motion::Clock::duration>(std::chrono::duration<double, std::milli>(ms));
+    }
     K::Rgb8 AccentForTest() const { return Accent(); }
     bool RenderForTest(UINT dpi, const wchar_t* path) {
         offscreen_ = true; dpi_ = dpi;

@@ -778,10 +778,10 @@ private:
     AnnotationSettings::ChatAgents chatAgents_;
     std::array<std::vector<std::wstring>, AnnotationSettings::ChatAppCount> chatLines_, chatNotes_;
     std::array<DownloadIcon::Model, AnnotationSettings::ChatAppCount> installIcons_;   // « Installation… »: the Downloads button's morph
-    // An install's end (audit #11): Installation… → Prêt plays the Downloads success morph into the check (as the tutorial's
-    // « Ton agent » does), → a failure fades the download icon into the error icon; 0 none, 1 success, 2 failure.
+    // An install's end (audit #11): the download icon fades into the state's own icon in 150 ms — the simple check of « Prêt »
+    // (design decision of 15 Dec 2026: never the Downloads button's circled check), or the error icon; 0 none, 1 success, 2 failure.
     std::array<int, AnnotationSettings::ChatAppCount> installEnd_{}; std::array<Motion::Time, AnnotationSettings::ChatAppCount> installEndAt_{};
-    static constexpr float InstallSuccessMs = DownloadIcon::SuccessMorph * 1000.f / 60, InstallFailMs = 150;
+    static constexpr float InstallEndMs = 150;
     // A row whose state changes height glides to it (200 ms, from where it is drawn), the rows under it with it (#12).
     std::array<Lane, AnnotationSettings::ChatAppCount> agentH_; mutable std::array<float, AnnotationSettings::ChatAppCount> agentHValue_{};
     std::vector<std::wstring> paidLines_, externalLines_;
@@ -1099,7 +1099,7 @@ private:
     }
     bool InstallEnding(int i, Motion::Time now) const {
         const auto k = installEnd_[static_cast<size_t>(i)]; if (!k) return false;
-        return std::chrono::duration<double, std::milli>(now - installEndAt_[static_cast<size_t>(i)]).count() < (k == 1 ? InstallSuccessMs : InstallFailMs);
+        return std::chrono::duration<double, std::milli>(now - installEndAt_[static_cast<size_t>(i)]).count() < InstallEndMs;
     }
     bool InstallAnimating() const {
         if (Reduced() || DepthOf(View::Agents) < 0) return false;
@@ -1126,13 +1126,10 @@ private:
             const D2D1_RECT_F iconBox{x, y + (Layout::agentStatus - Layout::agentIcon) / 2, x + Layout::agentIcon, y + (Layout::agentStatus + Layout::agentIcon) / 2};
             bool drawn = false; const size_t k = static_cast<size_t>(s.index);
             if (AS::ChatIconAnimated(agent) && !Reduced()) { const auto pose = installIcons_[k].At(now); drawn = !pose.idle && pc_->DrawDownloadIcon(pose, iconBox, Layout::agentIcon, 1); }
-            else if (!Reduced() && InstallEnding(s.index, now)) {   // #11: the install's end, as the tutorial plays it
+            else if (!Reduced() && InstallEnding(s.index, now)) {   // #11: the install's end, the download icon fading into its state's icon
                 const float ms = static_cast<float>(std::chrono::duration<double, std::milli>(now - installEndAt_[k]).count());
-                if (installEnd_[k] == 1 && icon == AS::ChatIcon::Check) {
-                    DownloadIcon::Pose pose; pose.idle = false; pose.ring = DownloadIcon::FillEnd; pose.arrow = DownloadIcon::Morph; pose.success = std::min(DownloadIcon::SuccessMorph, static_cast<int>(ms * 60 / 1000));
-                    drawn = pc_->DrawDownloadIcon(pose, iconBox, Layout::agentIcon, 1);
-                } else if (installEnd_[k] == 2) {
-                    const float u = Motion::Clamp(ms / InstallFailMs); auto from = Of(Design::Accent::Ink()); from.a *= 1 - u; auto to = ink; to.a *= u;
+                if ((installEnd_[k] == 1 && icon == AS::ChatIcon::Check) || (installEnd_[k] == 2 && icon == AS::ChatIcon::Error)) {
+                    const float u = Motion::Clamp(ms / InstallEndMs); auto from = Of(Design::Accent::Ink()); from.a *= 1 - u; auto to = ink; to.a *= u;
                     pc_->PathGlyph(AS::ChatGlyphs::For(AS::ChatIcon::Download), iconBox, Layout::agentIcon, from); pc_->PathGlyph(AS::ChatGlyphs::For(icon), iconBox, Layout::agentIcon, to); drawn = true;
                 }
             }

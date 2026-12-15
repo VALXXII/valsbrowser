@@ -250,6 +250,18 @@ int wmain(int argc, wchar_t** argv) {
         const auto claude = f.Item(UI::Window::ClaudeRow, measure), codex = f.Item(UI::Window::CodexRow, measure);
         Expect(Near(claude.left, 172) && Near(claude.top, 152) && Near(claude.right, 355) && Near(claude.bottom, 288) && Near(codex.left, 365) && Near(codex.right, 548), "A6 geometry: the tiles 183 × 136 at (172, 152) and x 365 (card at 140)");
     }
+    {   // Claude Code's install just ended well (design decision of 15 Dec 2026): the check without the Downloads ring, in the
+        // place of « ✓ Prêt »'s « ✓ », then « ✓ Prêt » itself — renders A6-install-end-*.png for the side-by-side audit
+        const int before = f.window.PlainMorphsForTest();
+        f.window.EndForTest(AgentStatus::Agent::Claude, AgentStatus::State::Ready, 200);
+        Expect(f.Shot(L"A6-install-end-200ms") && f.window.PlainMorphsForTest() > before, "A6 install ended (200 ms): the arrow morphs into the check WITHOUT the ring (never the circled check)");
+        const int mid = f.window.PlainMorphsForTest();
+        f.window.EndForTest(AgentStatus::Agent::Claude, AgentStatus::State::Ready, 360);
+        Expect(f.Shot(L"A6-install-end-360ms") && f.window.PlainMorphsForTest() > mid, "A6 install ended (360 ms): the drawn check hands over to « ✓ » (both, crossing)");
+        const int late = f.window.PlainMorphsForTest();
+        f.window.EndForTest(AgentStatus::Agent::Claude, AgentStatus::State::Ready, 1000);
+        Expect(f.Shot(L"A6-install-end-done") && f.window.PlainMorphsForTest() == late, "A6 install ended (1 s): « ✓ Prêt » only, the simple check of the boards");
+    }
     f.window.SetStatus(A::AgentKind::Codex, {A::ConnectState::Connected, L""});   // the MCP status: no longer shown
     Expect(f.connects == 0 && f.window.SecondaryForTest() == L"Plus tard" && f.window.PrimaryForTest() == L"Continuer" && f.window.PrimaryEnabledForTest(), "A6: Claude Code ready → « Plus tard », « Continuer » (no MCP row)");
     Expect(f.window.TileNameForTest(AgentStatus::Agent::Codex) == L"Se connecter à Codex" && f.window.TileEnabledForTest(AgentStatus::Agent::Codex) && !f.window.TileEnabledForTest(AgentStatus::Agent::Claude),
