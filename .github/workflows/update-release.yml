@@ -80,24 +80,34 @@ jobs:
         shell: pwsh
         run: ./setup.ps1
 
+      # A manual run on another branch (a grouped branch checked before its merge) builds the dev channel: the release
+      # channel (live icon) is refused for a commit that is not on main (tools/release/version.py require_on_main).
+      # Such a run builds and runs the suite only: no packaging, no signing, no publishing (main only below).
       - name: Build identity
         id: identity
         shell: pwsh
-        run: python tools/release/version.py --channel release --github-output "$env:GITHUB_OUTPUT"
+        env:
+          BUILD_CHANNEL: ${{ github.ref == 'refs/heads/main' && 'release' || 'dev' }}
+        run: python tools/release/version.py --channel $env:BUILD_CHANNEL --github-output "$env:GITHUB_OUTPUT"
 
       - name: Build browser.exe + update-helper.exe
         shell: pwsh
-        run: python tools/release/build.py --channel release --out build/release/app --update-repo VALXXII/browser-releases
+        env:
+          BUILD_CHANNEL: ${{ github.ref == 'refs/heads/main' && 'release' || 'dev' }}
+        run: python tools/release/build.py --channel $env:BUILD_CHANNEL --out build/release/app --update-repo VALXXII/browser-releases
 
       - name: Native regression and update tests (no WebView2 runtime is loaded)
         shell: pwsh
         run: python tests/update-integration/run_all.py --app build/release/app --ci
 
+      # Main only: a dev build carries its annotations bridge next to browser.exe, which the release payload refuses.
       - name: Package allowlisted payload (.lsrupd, portable ZIP, setup.exe)
+        if: github.ref == 'refs/heads/main'
         shell: pwsh
         run: python tools/release/package.py --app build/release/app --out build/release/dist --setup-stub build/release/app-setup/browser-setup.exe
 
       - name: Upload release assets (workflow artifact)
+        if: github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: browser-${{ steps.identity.outputs.version }}-win-x64
@@ -107,7 +117,7 @@ jobs:
 
       # Only when signing is asked for: the tested application and the setup stub, unsigned, for the `sign` job.
       - name: Upload the unsigned application (for the sign job)
-        if: vars.RELEASE_SIGNING == 'rehearsal' || vars.RELEASE_SIGNING == 'on'
+        if: github.ref == 'refs/heads/main' && (vars.RELEASE_SIGNING == 'rehearsal' || vars.RELEASE_SIGNING == 'on')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: browser-${{ steps.identity.outputs.version }}-unsigned-app

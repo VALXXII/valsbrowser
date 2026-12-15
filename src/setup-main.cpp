@@ -19,6 +19,7 @@
 #include <thread>
 
 #include "build-info.h"
+#include "elevation.h"
 #include "setup-core.h"
 #include "setup-uninstall-key.h"
 #include "ui-language.h"
@@ -244,11 +245,9 @@ void Finished() {
 
 void OpenInstalled() {
     const std::wstring launcher = g.env.root + L"\\browser.exe";
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
-    std::wstring cmd = L"\"" + launcher + L"\"";
-    if (CreateProcessW(launcher.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, g.env.root.c_str(), &si, &pi)) {
+    std::string how;   // an elevated setup starts it at the desktop user's level (src/elevation.h), else as before
+    if (Elevation::StartAsDesktopUser(launcher, L"\"" + launcher + L"\"", g.env.root, pi, how)) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
     }

@@ -758,7 +758,8 @@ def j_e4b(j):
     # bubble below div.plans (#130 C rule 10: height limited to the room under it) is offered more room at its next placement —
     # this click — and grows DOWN by 36 px; its foot moves under the still pointer, which then rests on « Effort »: the
     # sub-menu opens over the column measured here (the word « Élevé » read as the top edge). The pointer leaves at once:
-    # no sub-menu, the column stays the surface's. (That the bubble grows at the click is the product's: lot 4, rule 5.)
+    # no sub-menu, the column stays the surface's. (Lot 4, E4: the bubble now gets its new room 150 ms after the scroll — the
+    # 0.9 s above — and no longer grows at this click; the pointer still leaves, for the older builds this suite proves.)
     F.real_click_chat('button.m'); F.u32.SetCursorPos(pg[0] + 20, pg[1] + 20)
     time.sleep(0.7); film.stop = True; film.join()
     x = (sf[2] - sf[0]) - 14 + 40; tops = []   # near the surface's right edge: the model menu opens above its button, out of this column (H1)
@@ -770,6 +771,60 @@ def j_e4b(j):
     for i, (_, fr) in enumerate(film.frames[:: max(1, len(film.frames) // 6)][:6]):
         V5.save_png(fr, f'e4-{i:02d}.png')
     F.close_menus(); j.check('E4')
+
+
+@journey('o1_regle5_defilement', '#130 C rules 5, 6, 10, 11 (lot 4): the page scrolled until the room under the element is missing, past it, and back — wheel')
+def j_o1_regle5(j):
+    """Plan §3.2 / §4.4 (lot 4). For an element at its side (div.plan-featured: the bubble at its right) and one with no free
+    side (h2.section-title: below / above), notch by notch: while the element is WHOLE in the page area the bubble is whole,
+    8 px from its edges (rules 2, 3, 5), never over the element (rule 10); once the element is out, no bubble held at the
+    edge (rule 6); back where it started, the bubble back at its place. The slide itself (<= 120 ms, image by image) is
+    filmed by comment-v5; here, after each notch, the place it settled at."""
+    k = F.dpr(); m8 = 8 * k
+    for sel, side in (('div.plan-featured', 'side'), ('h2.section-title', 'below/above')):
+        F.scroll_into_view(sel, 'center')
+        j.open_on(sel, f'regle5 {sel}'); j.send(sel, 'reply')
+        F.front(); pg = F.page_area(); F.u32.SetCursorPos(pg[0] + 20, (pg[1] + pg[3]) // 2); time.sleep(0.2)
+        sy0 = F.scroll_y(); sf0 = F.bubble_surface(); el0 = F.element_screen(sel)
+        if not j.step(f'rule 5 · {sel}: the bubble is open before the scroll', bool(sf0 and el0)):
+            continue
+        bad_whole, bad_over, bad_held, seen = [], [], [], 0
+        for notch in [-1] * 7 + [1] * 14 + [-1] * 7:   # the element down to (and past) the bottom, up past the top, back
+            F.wheel(notch, 0.03); time.sleep(0.35)   # the slide (120 ms) and the settle (150 ms) are over
+            sf = F.bubble_surface(); el = F.element_screen(sel)
+            if not el:
+                continue
+            whole_el = el[1] >= pg[1] and el[3] <= pg[3]
+            gone = el[3] <= pg[1] or el[1] >= pg[3]
+            if whole_el and sf:
+                seen += 1
+                if sf[1] < pg[1] + m8 - 2 or sf[3] > pg[3] - m8 + 2:
+                    bad_whole.append({'surface': sf, 'element': el, 'page': pg})
+                if sf[0] < el[2] and sf[2] > el[0] and sf[1] < el[3] and sf[3] > el[1]:
+                    bad_over.append({'surface': sf, 'element': el})
+            elif whole_el and not sf:
+                bad_whole.append({'surface': None, 'element': el, 'page': pg})
+            if gone and sf and (abs(sf[1] - (pg[1] + m8)) <= 2 or abs(sf[3] - (pg[3] - m8)) <= 2):
+                bad_held.append({'surface': sf, 'element': el, 'page': pg})
+        j.step(f'rules 2, 3, 5 · {sel} ({side}): at every notch where the element is whole in the page area, the bubble is whole (8 px from its edges)', seen > 0 and not bad_whole, {'checked': seen, 'cut': bad_whole[:3]})
+        j.step(f'rule 10 · {sel}: never over its element', not bad_over, bad_over[:3])
+        j.step(f'rule 6 · {sel}: its element out of the screen, no bubble held at the edge', not bad_held, bad_held[:3])
+        for _ in range(20):   # a notch that met the document's end or top is not undone by the same notches back: wheel on to the start
+            sy = F.scroll_y()
+            if sy is None or sy0 is None or abs(sy - sy0) < 60:
+                break
+            F.wheel(1 if sy < sy0 else -1, 0.03); time.sleep(0.35)
+        sy = F.scroll_y(); sf = F.bubble_surface(); el = F.element_screen(sel)
+        # « At its place » is the bubble's place NEXT TO ITS ELEMENT (rule 6: back, at +12 / -4), the element whole on screen
+        # again. The page itself may not come back to the same scroll: when a notch reaches the document's end or top (a
+        # smaller window, the 1280 x 1024 test server), the same number of notches back does not undo it.
+        pg = F.page_area()
+        whole = bool(el and pg and el[1] >= pg[1] and el[3] <= pg[3])
+        back = sf and el and whole and abs((sf[0] - el[0]) - (sf0[0] - el0[0])) <= 2 and abs((sf[1] - el[1]) - (sf0[1] - el0[1])) <= 2
+        j.step(f'rule 6 · {sel}: scrolled back, the element whole on screen again, the bubble is back at its place next to it', bool(back),
+               {'scroll': [sy0, sy], 'now': sf, 'at start': sf0, 'element': [el0, el], 'element whole': whole})
+        j.inv.rebase(); j.check(f'rule 5 {sel}', wheel_moved=True)
+        j.close()
 
 
 @journey('e1_iframe_composant_web', 'review E1 (an iframe of the same origin, a web component with an open shadow root)')

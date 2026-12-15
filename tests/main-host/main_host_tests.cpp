@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <random>
 #include <thread>
 
 #define BROWSER_MAIN_HOST_TESTS 1
@@ -52,6 +53,9 @@ namespace Hosted::bookmarks_ui_test {
 namespace Hosted::settings_layout_keep_test {
 #include "../atelier-a/settings_layout_keep_test.cpp"
 }
+namespace Hosted::new_tab_test {
+#include "../new-tab/new_tab_test.cpp"
+}
 #undef main
 #undef wmain
 
@@ -78,6 +82,7 @@ int wmain(int argc, wchar_t** argv) {
     HOSTED(shortcuts_test)
     HOSTED(bookmarks_ui_test)
     HOSTED(settings_layout_keep_test)
+    HOSTED(new_tab_test)
     std::fprintf(stderr, "usage: main_host_tests <test> [its arguments]\ntests:%s\n", known.c_str());
     return 2;
 }

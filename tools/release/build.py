@@ -21,6 +21,9 @@ Output layout (the application directory, exactly the release payload):
 Test tools go to <out>-test (never in a package): the fake ACP agent fake-acp-agent.exe (tests/acp), built for
 non-release channels only; the browser uses it when BROWSER_ANNOTATIONS_TEST=1 and BROWSER_CHAT_FAKE_AGENT name it
 (named but missing: every agent refused, never a fall back — tests/agent-guard/agent_guard.py).
+Compiles: --jobs N (default: one per logical processor, within the free memory) compiles each translation unit to an
+object of <out>-obj/units/ side by side (src/main.cpp first), then links each program with the same flags, the same
+order and the same outputs (tools/release/parallel_compile.py says how); --jobs 1 runs today's one g++ per program.
 Intermediates (resources object, generated headers) go to <out>-obj so they can
 never leak into a package. Among them, release-notes-data.h: the « Nouveautés » card's notes, checked and
 generated from release-notes/notes.json and its history on main (tools/release/release_notes.py, release-notes/README.md).
@@ -33,6 +36,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import version as version_mod  # noqa: E402
 import release_notes as notes_mod  # noqa: E402
+import parallel_compile  # noqa: E402
 
 BIN = ROOT / 'tools/w64devkit/bin'
 SDK = ROOT / 'deps/webview2/build/native'
@@ -206,7 +210,7 @@ def clean_payload(out: Path) -> None:
 
 
 def build(out: Path, info: dict, repo: str, preview: bool = False, bridge: str | None = None,
-          annotations: bool = True) -> None:
+          annotations: bool = True, jobs: int = 1) -> None:
     for tool in ('g++.exe', 'windres.exe', 'strip.exe'):
         if not (BIN / tool).exists():
             raise SystemExit(f'Missing {BIN / tool}: run setup.ps1 (pinned w64devkit) first.')
@@ -242,24 +246,26 @@ def build(out: Path, info: dict, repo: str, preview: bool = False, bridge: str |
         common.append('-DBROWSER_NO_ANNOTATIONS')
     common += release_annotation_defines(info['channel'], bridge, annotations)
     chat = CHAT_SOURCES if annotations else []   # the chat lives inside the annotation mode
-    run([BIN / 'g++.exe', *common, '-mwindows', '-DTVG_STATIC', '-Ideps/thorvg-1.1.3/inc',
-         f'-I{SDK / "include"}', *BROWSER_SOURCES, *chat, res, THORVG, '-o', out / 'browser.exe',
-         *BROWSER_LIBS, *(CHAT_LIBS if annotations else [])])
-    run([BIN / 'g++.exe', *common, '-mwindows', *HELPER_SOURCES, helper_res, '-o', out / HELPER_NAME,
-         *HELPER_LIBS])
+    # Each program: [g++, *flags, *sources, *inputs, '-o', output, *libs]; --jobs 1 runs exactly that, at once.
+    plan = parallel_compile.Plan(jobs, obj / 'units', run, ROOT, BUILD_ENV, BIN / 'g++.exe')
+    plan.program('browser', [*common, '-mwindows', '-DTVG_STATIC', '-Ideps/thorvg-1.1.3/inc', f'-I{SDK / "include"}'],
+                 [*BROWSER_SOURCES, *chat], [res, THORVG], out / 'browser.exe',
+                 [*BROWSER_LIBS, *(CHAT_LIBS if annotations else [])])
+    plan.program('update-helper', [*common, '-mwindows'], HELPER_SOURCES, [helper_res], out / HELPER_NAME, HELPER_LIBS)
     executables = ['browser.exe', HELPER_NAME]
     if bridge:  # console subsystem: stdio is the MCP transport; linked in <out>-obj, placed below
-        run([BIN / 'g++.exe', *common, *BRIDGE_SOURCES, bridge_res, '-o', obj / BRIDGE_NAME, *BRIDGE_LIBS])
-        run([BIN / 'strip.exe', '--strip-debug', obj / BRIDGE_NAME])
+        plan.program('mcp-bridge', common, BRIDGE_SOURCES, [bridge_res], obj / BRIDGE_NAME, BRIDGE_LIBS)
+        plan.after(obj / BRIDGE_NAME, [BIN / 'strip.exe', '--strip-debug', obj / BRIDGE_NAME], f'strip {BRIDGE_NAME}')
     for exe in executables:
-        run([BIN / 'strip.exe', '--strip-debug', out / exe])
+        plan.after(out / exe, [BIN / 'strip.exe', '--strip-debug', out / exe], f'strip {exe}')
     tools_dir = test_tools_dir(out)
     if tools_dir.exists():
         shutil.rmtree(tools_dir)
     if annotations and info['channel'] != 'release':  # the sandbox's fake agent: no account, no network, no cost
         tools_dir.mkdir(parents=True)
-        run([BIN / 'g++.exe', *common, '-mconsole', *FAKE_AGENT_SOURCES, '-o', tools_dir / FAKE_AGENT_NAME])
-        run([BIN / 'strip.exe', '--strip-debug', tools_dir / FAKE_AGENT_NAME])
+        plan.program('fake-acp-agent', [*common, '-mconsole'], FAKE_AGENT_SOURCES, [], tools_dir / FAKE_AGENT_NAME, [])
+        plan.after(tools_dir / FAKE_AGENT_NAME, [BIN / 'strip.exe', '--strip-debug', tools_dir / FAKE_AGENT_NAME],
+                   f'strip {FAKE_AGENT_NAME}')
     if not preview:  # setup stub (no self-update in a preview, so no installer either)
         stub_dir = setup_stub_dir(out)
         if stub_dir.exists():
@@ -268,9 +274,10 @@ def build(out: Path, info: dict, repo: str, preview: bool = False, bridge: str |
         setup_res = obj / 'setup-res.o'
         run([BIN / 'windres.exe', '-I.', '-Isrc', f'-I{obj / "gen"}', '-DBROWSER_HAS_BUILD_INFO', 'src/setup.rc',
              '-O', 'coff', '-o', setup_res])
-        run([BIN / 'g++.exe', *common, '-mwindows', *SETUP_SOURCES, setup_res, '-o', stub_dir / SETUP_NAME, *SETUP_LIBS])
+        plan.program('browser-setup', [*common, '-mwindows'], SETUP_SOURCES, [setup_res], stub_dir / SETUP_NAME, SETUP_LIBS)
         # --strip-all: a COFF symbol table after the sections would read as an overlay (package.py refuses it).
-        run([BIN / 'strip.exe', '--strip-all', stub_dir / SETUP_NAME])
+        plan.after(stub_dir / SETUP_NAME, [BIN / 'strip.exe', '--strip-all', stub_dir / SETUP_NAME], f'strip {SETUP_NAME}')
+    plan.finish()   # --jobs > 1: every compile, link and strip above, now
     shutil.copy2(SDK / 'x64/WebView2Loader.dll', out / 'WebView2Loader.dll')
     for name, source in LICENSES.items():
         shutil.copy2(ROOT / source, out / name)
@@ -301,6 +308,9 @@ def main() -> int:
                    help=f'build {BRIDGE_NAME} (auto: release -> {RELEASE_BRIDGE}, other channels -> next to browser.exe)')
     p.add_argument('--no-annotations', action='store_true',
                    help='compile the annotation mode out of browser.exe (baseline for measurements); no bridge')
+    p.add_argument('--jobs', type=int, default=0,
+                   help='compiles side by side (default: one per logical processor, within the free memory; '
+                        '1: one g++ per program, one after the other, as before)')
     a = p.parse_args()
     out = (ROOT / a.out).resolve()
     if ROOT.resolve() not in out.parents:
@@ -313,7 +323,8 @@ def main() -> int:
     except subprocess.CalledProcessError:
         BUILD_ENV['SOURCE_DATE_EPOCH'] = '0'
     bridge = bridge_location(info['channel'], a.annotations_bridge, not a.no_annotations)
-    build(out, info, a.update_repo, a.preview, bridge, not a.no_annotations)
+    jobs = a.jobs if a.jobs > 0 else parallel_compile.default_jobs()
+    build(out, info, a.update_repo, a.preview, bridge, not a.no_annotations, jobs)
     return 0
 
 
