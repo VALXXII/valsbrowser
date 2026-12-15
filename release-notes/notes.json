@@ -20,6 +20,10 @@
     {
       "fr": "Chat : le menu des modèles ne change plus de liste pendant qu’il est ouvert.",
       "en": "Chat: the model menu no longer swaps its list while it is open."
+    },
+    {
+      "fr": "Chat : il reste ouvert quand le navigateur relance un de ses processus internes.",
+      "en": "Chat: it stays open when the browser restarts one of its internal processes."
     }
   ]
 }

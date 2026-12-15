@@ -258,6 +258,9 @@ def existing_fixtures() -> None:
     # The « Mode Annotation » banner's rectangle in the three tab layouts, the column's fold and its column over the page
     # (bug 2026-12-14, compact column): pure cut at 4 DPI, then src/main.cpp with the banner window on a hidden desktop.
     script('annotation banner: pure + host on a hidden desktop', ROOT / 'tests/annotation-banner/run.py', ['-I'])
+    # A WebView2 process fails with the annotation mode and the chat on (crash of 14 Dec 2026, test server): src/main.cpp with
+    # a stand-in engine raising ProcessFailed of every kind on the chat's view and the page's, alone and in a row.
+    script('process failed: chat panel, bubble and page on a hidden desktop', ROOT / 'tests/process-failed/run.py', ['-I'])
     # #143 · Infobulle B of the side column's tabs and favourites (src/side-tip.h): box, place, delay / chaining, motion (pure).
     fixture('side_tip_test', [*STRICT, 'tests/side_tip_test.cpp', '-luser32'])
     # The window's resize border over the chat panel, the drawers and the layers (src/resize-border.h; trial 0.3.952):
