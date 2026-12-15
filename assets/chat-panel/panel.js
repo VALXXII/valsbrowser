@@ -1917,7 +1917,7 @@
     const t = humanizeTools(raw) || (file && baseName(file)) || "Étape";
     return running && !/…$/.test(t) ? t + "…" : t;
   }
-  // Designer (16 Dec 2026): a step cut by « Arrêter » is not a failure, and one that had not started is not counted at all.
+  // Designer (15 Dec 2026): a step cut by « Arrêter » is not a failure, and one that had not started is not counted at all.
   // `stopped` / `notStarted` come from the host (a failure reported after the stop was asked: in progress before, or not
   // started yet), or from the turn's end « cancelled » for a step still running (in progress / pending). Neither is running.
   const isRunning = (x) => !x.stopped && !x.notStarted && (x.status === "in_progress" || x.status === "pending");
@@ -2766,7 +2766,7 @@
   }
   // cas 13: a failed row's mark in its list — a red cross and « échec », 64 px, at the right (the +/− columns' place)
   const failState = () => h("span", { class: "cb-state cb-fstate" }, icon("x"), h("span", { text: tr("chat_cb_failed") }));
-  // a command cut by « Arrêter »: a still square (the cross's 12 px slot) and « arrêtée », white 50 % (Designer, 16 Dec 2026)
+  // a command cut by « Arrêter »: a still square (the cross's 12 px slot) and « arrêtée », white 50 % (Designer, 15 Dec 2026)
   const stopState = () => h("span", { class: "cb-state cb-fstate cb-sstate" }, h("i", { class: "cb-sq" }), h("span", { text: tr("chat_cb_stopped_word") }));
   const cbDiffOf = (x) => {
     const p = wantOf(x), d = (p && p.diff) || (x.diff && typeof x.diff === "object" ? x.diff : null);
@@ -2932,7 +2932,7 @@
       if (x.status !== "failed") { const k = failedEdits.findIndex((f) => f.path === p); if (k >= 0) failedEdits.splice(k, 1); }
     });
     // cas 1b · commands: as launched, in order; a command run again with success no longer counts as a failure (cas 5 · 5)
-    // a command cut while running counts in the number, said « arrêtée » (Designer, 16 Dec 2026), never a failure
+    // a command cut while running counts in the number, said « arrêtée » (Designer, 15 Dec 2026), never a failure
     const runs = tools.filter((x) => x.kind === "execute" && !isRunning(x)).map((x) => ({ cmd: (x.args && x.args.command) || String(x.title || "").replace(/[`"]/g, "").trim(), failed: x.status === "failed" && !x.stopped, stopped: !!x.stopped }));
     const lastRun = new Map();
     for (const r of runs) lastRun.set(r.cmd, r.failed);
@@ -3020,7 +3020,7 @@
     const added = counted.reduce((a, c) => a + (c.added || 0), 0), removed = counted.reduce((a, c) => a + (c.removed || 0), 0);
     // cas 8: no « modifiés » chip — the others say their name if they fit; cas 14 · 3 (board, example 1): not when a chip has
     // only failures (they stay icon + number, « 1 échec », and its bubble names them)
-    const named = !groups.some((g) => g.key === "mod") && !groups.some(onlyFails) && !groups.some((g) => g.stopped);   // stopped (16 Dec): « 2 · 1 arrêtée » keeps its white 50 %
+    const named = !groups.some((g) => g.key === "mod") && !groups.some(onlyFails) && !groups.some((g) => g.stopped);   // stopped (15 Dec): « 2 · 1 arrêtée » keeps its white 50 %
     for (const g of groups) {
       const listId = base + "-" + g.key;
       const b = h("button", { class: "cb-chip", type: "button", "aria-expanded": "false", "data-cb": g.key });   // aria-controls while its list exists
@@ -3043,7 +3043,7 @@
         b.setAttribute("aria-label", words);
         const short = onlyFails(g) ? h("span", { class: "cb-n cb-fails", text: trp("chat_cb_failures", g.failures) }) : h("span", { class: "cb-n" }, cbNum(g.n));   // cas 14: no « 0 »
         if (g.failures && !onlyFails(g)) short.append(h("span", { class: "cb-sep", text: " · " }), h("span", { class: "cb-m", text: trp("chat_cb_failures", g.failures) }));
-        // a command cut by the stop: « 2 · 1 arrêtée », all of them: « 2 arrêtées » — white 50 %, never red (Designer, 16 Dec)
+        // a command cut by the stop: « 2 · 1 arrêtée », all of them: « 2 arrêtées » — white 50 %, never red (Designer, 15 Dec)
         if (g.stopped && g.stopped === g.n) { short.textContent = ""; short.append(h("span", { class: "cb-stopw", text: trp("chat_cb_stopped", g.stopped) })); }
         else if (g.stopped) short.append(h("span", { class: "cb-sep", text: " · " }), h("span", { class: "cb-stopw", text: trp("chat_cb_stopped", g.stopped) }));
         const long = h("span", { class: "cb-n cb-long", hidden: true }, words);

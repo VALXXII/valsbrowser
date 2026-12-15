@@ -618,7 +618,7 @@
       cbRefused("t0", { title: "mcp__browser-annotations-preview__browser_page_capture", kind: "other" })], { changes: C_CHG7.slice(0, 3) }),
   });
   SC["cb-cas-12-pages"] = SC["cb-cas-10-pages"];
-  // Designer (16 Dec 2026): steps cut by « Arrêter » are not failures. As the host sends them: a step the agent reports failed
+  // Designer (15 Dec 2026): steps cut by « Arrêter » are not failures. As the host sends them: a step the agent reports failed
   // after the stop — `stopped` (it was running) / `notStarted` (it was not) —, or a step still running when the turn ends
   // « cancelled » (in progress: stopped; pending: never started).
   const STOP = { stopReason: "cancelled" };

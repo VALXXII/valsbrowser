@@ -940,7 +940,7 @@ tests : `tests/chat-panel/compact_b.py`.
   commande (ou un texte cherché) trop longue coupée à la fin, un fichier ou un outil au milieu ; une page dit son domaine
   seul (coupé au milieu s'il est trop long). Une pastille qui n'a que des échecs garde les pastilles courtes (icône et nombre,
   pas les noms en entier du cas 8). La bulle est centrée au pixel près sur la pastille (depuis le bord intérieur du chat). Une commande lancée seule et en échec : la pastille dit « 1 échec ».
-- Étapes coupées par « Arrêter » (décision de Designer, 16 déc. 2026) : jamais un échec. L'hôte marque `stopped` (l'étape
+- Étapes coupées par « Arrêter » (décision de Designer, 15 déc. 2026) : jamais un échec. L'hôte marque `stopped` (l'étape
   tournait) ou `notStarted` (elle n'avait pas commencé) une étape que l'agent dit en échec après la demande d'arrêt ; la page
   fait de même pour une étape encore en cours (`in_progress` → arrêtée, `pending` → jamais commencée) quand le tour finit
   « cancelled ». Pas commencée : comptée nulle part. Commande arrêtée : comptée, « 2 · 1 arrêtée » / « 2 arrêtées » en blanc

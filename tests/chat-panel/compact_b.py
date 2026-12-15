@@ -627,7 +627,7 @@ try:
     cdp.call("Emulation.setDeviceMetricsOverride", width=380, height=698, deviceScaleFactor=1, mobile=False)
     check(all(v and max(v) <= 1 for v in moments.values()), "cas 7: a name cut in the middle is never wider than its row — at its first image, faces ready, 500 ms later, a narrower panel, 125 % (its +/− never clipped)", moments)
 
-    # ================================================================== steps cut by « Arrêter » (Designer, 16 Dec 2026)
+    # ================================================================== steps cut by « Arrêter » (Designer, 15 Dec 2026)
     STOPPROBE = """(()=>{const chips=Array.from(document.querySelectorAll('.cb-chip')).map(b=>[b.dataset.cb,b.innerText.replace(/\\n/g,''),b.getAttribute('aria-label')]);
       const red=Array.from(document.querySelectorAll('.cb-chip .cb-m, .cb-chip .cb-fails')).filter(n=>/arr/.test(n.textContent)).length;
       const st=Array.from(document.querySelectorAll('.cb-chip .cb-stopw')).map(n=>getComputedStyle(n).color);

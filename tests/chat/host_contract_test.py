@@ -603,7 +603,7 @@ check('Cmd(t, L"xoSelect", std::to_wstring(n));' in block_after(xo_mode, 'void X
       and 'XoReset(); xoCard.Destroy(); xoHelp.Hide(false, true);' in block_after(xo_mode, 'void Exit(const wchar_t* why) {'),
       'iframes case 2: « Annoter le cadre » = the page\'s xoSelect, « En savoir plus » = the help panel; both go with the mode')
 
-# Designer (16 Dec 2026): a step reported failed after « Arrêter » is no failure — the host says stopped / not started
+# Designer (15 Dec 2026): a step reported failed after « Arrêter » is no failure — the host says stopped / not started
 upd = turn[turn.find('case T::ToolCallUpdate: {'):]
 upd = upd[:upd.find('break; }')]
 check('else if (e.tool.status == "failed" && turn.cancelled) {' in upd and 'm.Set(was == "in_progress" ? "stopped" : "notStarted", SJ::Value::Bool(true));' in upd
