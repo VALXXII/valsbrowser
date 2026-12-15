@@ -583,6 +583,21 @@ static void V3Tests(Ink& ink) {
         for (LONG y = b.top; y < b.bottom; ++y) for (LONG x = b.left; x < b.right; ++x, ++wn)
             if ((cw.At(int(x - b.left), int(y - b.top)) | 0xFF000000u) != wm.whole.bits[size_t(wn)]) ++woff;
         CHECKM(woff == 0, "R45 native copy: the whole box as on screen, pixel for pixel (%d of %d differ)", woff, wn);
+        // anim J3: the opaque pieces only (edges, labels, value labels: as on screen, pixel for pixel), the hatches drawn —
+        // never the page under the frame (it stays live: an animation under it, a scroll, are not frozen by the copy)
+        FrameMark pm = m; pm.labels.push_back({0, 150, 85, 18, 14, L"20"});
+        const auto edgeRect = [&](double x0, double y0, double x1, double y1) { return RECT{LONG(std::lround(x0 * 2)), LONG(std::lround(y0 * 2)), LONG(std::lround(x1 * 2)), LONG(std::lround(y1 * 2))}; };
+        const double e = EdgeCss(2);
+        pm.pieces.push_back(pattern(edgeRect(pm.x, pm.y, pm.x + pm.w, pm.y + e), 7u));
+        pm.pieces.push_back(pattern(edgeRect(pm.lx, pm.ly, pm.lx + pm.lw, pm.ly + pm.lh), 11u));
+        pm.pieces.push_back(pattern(edgeRect(150, 85, 168, 99), 13u));
+        Canvas cp; Render(ink, w, h, dpi, 0xF4F4F3FF, [&](Ink& i, float, float) { SelectionFrame::Paint(i, pm, {b.left, b.top}, 2); }, cp);
+        int poff = 0, pn = 0;
+        for (const auto& p : pm.pieces) { int n2 = 0; for (LONG y = p.at.top; y < p.at.bottom; ++y) for (LONG x = p.at.left; x < p.at.right; ++x, ++n2, ++pn)
+            if ((cp.At(int(x - b.left), int(y - b.top)) | 0xFF000000u) != p.bits[size_t(n2)]) ++poff; }
+        CHECKM(poff == 0, "anim J3 native copy: its opaque pieces as on screen, pixel for pixel (%d of %d differ)", poff, pn);
+        const auto inside = Px(cp.At(int(std::lround(220 * 2 - b.left)), int(std::lround(110 * 2 - b.top))));
+        CHECKM(Close(inside, pageRgb, 1), "anim J3 native copy: inside the frame, nothing of its own: the live page shows (%s)", Hex6(inside).c_str());
     }
 }
 // Live: the band and the native frame in a real window.
