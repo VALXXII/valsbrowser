@@ -1,7 +1,7 @@
 ﻿param([string]$Build = 'build/builder-dupliquer-onglet', [string]$Fixture = 'build/e2e-duplicate-tab', [string]$Out = 'build/e2e-duplicate-tab-out')
 # Real app, real window (the test server's desktop, its screen lock held by the caller): « Dupliquer l'onglet »
 # (Paper « 27 · Dupliquer l'onglet » A).
-#   1. right click on a tab -> the menu: « Dupliquer l'onglet » right under « Actualiser », above « Copier le lien »;
+#   1. right click on a tab -> the menu: the duplicate row right under « Actualiser », above « Copier le lien »;
 #      captures of the menu over a light and a dark page (rest and the row hovered);
 #   2. the row clicked -> the copy right of the original, active; the original stays in place; Back greyed in the copy;
 #      the scroll position comes back (pixels of the page compared with the original's);
@@ -97,7 +97,7 @@ try {
   Click-Tab 0 $true; $m = Wait-Menu
   $names = @($m | ForEach-Object { $_.Current.Name })
   "     menu rows: $($names -join ' / ')"
-  Check ($names.Count -ge 4 -and $names[0] -like 'Nouvel onglet*' -and $names[1] -like 'Actualiser*' -and $names[2] -like "Dupliquer l$([char]0x2019)onglet*" -and $names[3] -like 'Copier le lien*') 'menu: « Dupliquer l’onglet » right under « Actualiser », above « Copier le lien »'
+  Check ($names.Count -ge 4 -and $names[0] -like 'Nouvel onglet*' -and $names[1] -like 'Actualiser*' -and $names[2] -like "Dupliquer l$([char]0x2019)onglet*" -and $names[3] -like 'Copier le lien*') 'menu: the duplicate row right under « Actualiser », above « Copier le lien »'
   $menuEl = [Windows.Automation.AutomationElement]::RootElement.FindFirst($TS::Descendants, (New-Object Windows.Automation.AndCondition((Cond $UIA::ControlTypeProperty ([Windows.Automation.ControlType]::Menu)), (Cond $UIA::ProcessIdProperty $proc.Id))))
   $mr = if ($menuEl) { $menuEl.Current.BoundingRectangle } else { New-Object System.Windows.Rect(0, 0, 400, 600) }
   "     menu box: $($mr.Width) x $($mr.Height) px"
