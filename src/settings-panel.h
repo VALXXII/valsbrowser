@@ -305,6 +305,7 @@ struct LayoutInput {
     // « Agents » (only when the chat is compiled in): the chat agents' status, wrapped status lines, the two notes.
     bool chat = false; const AnnotationSettings::ChatAgents* chatAgents = nullptr;
     std::array<std::vector<std::wstring>, AnnotationSettings::ChatAppCount> chatLines, chatNotes;
+    std::array<float, AnnotationSettings::ChatAppCount> chatHeights{};   // > 0: the row's height as drawn (it glides to a new state's height)
     std::vector<std::wstring> paidLines, externalLines;
     std::size_t annotationCount = SIZE_MAX;                     // SIZE_MAX: not counted yet
     // Réglages › Annotations · B: « S'ouvre en » (0 Commentaire, 1 Panneau; -1: no row), « Revoir le tutoriel », « Pour un
@@ -506,7 +507,8 @@ inline std::vector<Slot> ContentSlots(View view, const LayoutInput& in, float sc
             auto lines = in.chatLines[static_cast<size_t>(i)]; if (lines.empty()) lines.push_back(AS::ChatStatusText(agent));
             auto notes = in.chatNotes[static_cast<size_t>(i)]; if (notes.empty() && !AS::ChatNote(agent).empty()) notes.push_back(AS::ChatNote(agent));
             const bool manual = AS::ChatManualLink(agent); const auto action = AS::ChatActionFor(agent);
-            auto* s = add(Kind::Agent, action == AS::ChatAction::None ? None : AgentHit(app), AgentRow(lines.size(), notes.size() + (manual ? 1 : 0)), AS::ChatAppName(app), AS::ChatActionLabel(action));
+            const float natural = AgentRow(lines.size(), notes.size() + (manual ? 1 : 0)), drawn = in.chatHeights[static_cast<size_t>(i)];
+            auto* s = add(Kind::Agent, action == AS::ChatAction::None ? None : AgentHit(app), drawn > 0 ? drawn : natural, AS::ChatAppName(app), AS::ChatActionLabel(action));
             s->index = i; s->lines = std::move(lines); s->notes = std::move(notes); s->manual = manual; s->disabled = !AS::ChatActionEnabled(agent); s->error = AS::ChatStatusIsError(agent);
         }
         {   auto lines = in.paidLines; if (lines.empty()) lines.push_back(TR(agents_settings_paid_note));
@@ -776,6 +778,12 @@ private:
     AnnotationSettings::ChatAgents chatAgents_;
     std::array<std::vector<std::wstring>, AnnotationSettings::ChatAppCount> chatLines_, chatNotes_;
     std::array<DownloadIcon::Model, AnnotationSettings::ChatAppCount> installIcons_;   // « Installation… »: the Downloads button's morph
+    // An install's end (audit #11): Installation… → Prêt plays the Downloads success morph into the check (as the tutorial's
+    // « Ton agent » does), → a failure fades the download icon into the error icon; 0 none, 1 success, 2 failure.
+    std::array<int, AnnotationSettings::ChatAppCount> installEnd_{}; std::array<Motion::Time, AnnotationSettings::ChatAppCount> installEndAt_{};
+    static constexpr float InstallSuccessMs = DownloadIcon::SuccessMorph * 1000.f / 60, InstallFailMs = 150;
+    // A row whose state changes height glides to it (200 ms, from where it is drawn), the rows under it with it (#12).
+    std::array<Lane, AnnotationSettings::ChatAppCount> agentH_; mutable std::array<float, AnnotationSettings::ChatAppCount> agentHValue_{};
     std::vector<std::wstring> paidLines_, externalLines_;
     std::map<const char*, ID2D1PathGeometry*> glyphs_;   // logos and the annotation mark (factory resources)
     float heightOverride_ = 0;                            // RenderForTest: the offscreen page's height (DIP)
@@ -909,7 +917,7 @@ private:
         in.profiles = &profiles_; in.editorHeight = editor_.Height();
         in.state = state_; in.sites = &sites_; in.sitesLoaded = sitesLoaded_; in.sitesQuiet = LoadQuiet(Motion::Now()); in.site = site_;
         in.annotations = AnnotationsOn();
-        in.chat = ChatOn(); in.chatAgents = &chatAgents_; in.chatLines = chatLines_; in.chatNotes = chatNotes_; in.paidLines = paidLines_; in.externalLines = externalLines_;
+        in.chat = ChatOn(); in.chatAgents = &chatAgents_; in.chatLines = chatLines_; in.chatNotes = chatNotes_; in.paidLines = paidLines_; in.externalLines = externalLines_; in.chatHeights = agentHValue_;
         in.annotationCount = annotationCount_;
         in.layout = layout_; in.tutorial = static_cast<bool>(hooks_.openTutorial); in.newSite = NewSiteOn(); in.bValues = bValues_; in.bTitles = bTitles_;
         in.importData = static_cast<bool>(hooks_.importData);
@@ -919,6 +927,7 @@ private:
     void Reveals(Motion::Time now, bool target) const {
         customRevealValue_ = target ? customReveal_.Target() : customReveal_.Value(now);
         homeRevealValue_ = target ? homeReveal_.Target() : homeReveal_.Value(now);
+        for (size_t i = 0; i < agentH_.size(); ++i) agentHValue_[i] = target ? agentH_[i].Target() : agentH_[i].Value(now);
     }
     std::vector<Slot> Slots(View v, Motion::Time now, bool target = false) const {
         const int d = std::max(0, DepthOf(v)); Reveals(now, target);
@@ -994,16 +1003,21 @@ private:
         MeasureChat();
     }
     // « Agents »: the state (after its icon) and the note wrap in the text column, 10 DIP before the row's button.
-    void MeasureChat() {
+    // `glide`: a new status while « Agents » is on screen — each row glides to its new height (#12); otherwise at once.
+    void MeasureChat(bool glide = false) {
         if (!pc_->RenderTarget()) pc_->Resize();
-        namespace AS = AnnotationSettings;
+        namespace AS = AnnotationSettings; const auto now = Motion::Now();
         for (int i = 0; i < AS::ChatAppCount; ++i) {
-            const auto& a = chatAgents_[AS::ChatAppAt(i)]; const auto action = AS::ChatActionFor(a);
+            const auto& a = chatAgents_[AS::ChatAppAt(i)]; const auto action = AS::ChatActionFor(a); const size_t k = static_cast<size_t>(i);
             const float right = Layout::agentRight - (action == AS::ChatAction::None ? 0.f : ChatButtonWidth(AS::ChatActionLabel(action)) + Layout::agentGap);
             const float icon = AS::ChatIconFor(a) == AS::ChatIcon::None ? 0.f : Layout::agentIcon + Layout::agentIconGap;
-            chatLines_[static_cast<size_t>(i)] = Wrap(AS::ChatStatusText(a), right - Layout::agentText - icon, 13, true);
+            chatLines_[k] = Wrap(AS::ChatStatusText(a), right - Layout::agentText - icon, 13, true);
             const auto note = AS::ChatNote(a);
-            chatNotes_[static_cast<size_t>(i)] = note.empty() ? std::vector<std::wstring>{} : Greedy(note, right - Layout::agentText, 13);
+            chatNotes_[k] = note.empty() ? std::vector<std::wstring>{} : Greedy(note, right - Layout::agentText, 13);
+            // the row's height as ContentSlots lays it out (one state line at least, the note, the link)
+            const float h = Layout::AgentRow(std::max<size_t>(1, chatLines_[k].size()), chatNotes_[k].size() + (AS::ChatManualLink(a) ? 1 : 0));
+            if (glide && agentH_[k].Target() > 0) agentH_[k].Set(h, now, Motion::Milliseconds(0), Motion::Milliseconds(200), Downloads::Curves::emphasized);
+            else agentH_[k].Snap(h);
         }
     }
     // A vector glyph (Paper path, its own viewBox) fitted in `box` at `size` DIP.
@@ -1083,9 +1097,14 @@ private:
         const float y = AgentTextTop(s) + 22 + s.lines.size() * Layout::agentStatus + Layout::agentExtraGap + s.notes.size() * Layout::agentExtraLine;
         return {Layout::agentText, y, Layout::agentText + std::ceil(pc_->TextWidth(TR(agents_manual_install), 13, true)), y + Layout::agentExtraLine};
     }
+    bool InstallEnding(int i, Motion::Time now) const {
+        const auto k = installEnd_[static_cast<size_t>(i)]; if (!k) return false;
+        return std::chrono::duration<double, std::milli>(now - installEndAt_[static_cast<size_t>(i)]).count() < (k == 1 ? InstallSuccessMs : InstallFailMs);
+    }
     bool InstallAnimating() const {
         if (Reduced() || DepthOf(View::Agents) < 0) return false;
-        for (int i = 0; i < AnnotationSettings::ChatAppCount; ++i) if (AnnotationSettings::ChatIconAnimated(chatAgents_[AnnotationSettings::ChatAppAt(i)])) return true;
+        const auto now = Motion::Now();
+        for (int i = 0; i < AnnotationSettings::ChatAppCount; ++i) if (AnnotationSettings::ChatIconAnimated(chatAgents_[AnnotationSettings::ChatAppAt(i)]) || InstallEnding(i, now) || agentH_[static_cast<size_t>(i)].Moving(now)) return true;
         return false;
     }
     void AgentRow(const Slot& s, Motion::Time now) {
@@ -1105,8 +1124,18 @@ private:
         const auto icon = AS::ChatIconFor(agent);
         if (icon != AS::ChatIcon::None) {
             const D2D1_RECT_F iconBox{x, y + (Layout::agentStatus - Layout::agentIcon) / 2, x + Layout::agentIcon, y + (Layout::agentStatus + Layout::agentIcon) / 2};
-            bool drawn = false;
-            if (AS::ChatIconAnimated(agent) && !Reduced()) { const auto pose = installIcons_[static_cast<size_t>(s.index)].At(now); drawn = !pose.idle && pc_->DrawDownloadIcon(pose, iconBox, Layout::agentIcon, 1); }
+            bool drawn = false; const size_t k = static_cast<size_t>(s.index);
+            if (AS::ChatIconAnimated(agent) && !Reduced()) { const auto pose = installIcons_[k].At(now); drawn = !pose.idle && pc_->DrawDownloadIcon(pose, iconBox, Layout::agentIcon, 1); }
+            else if (!Reduced() && InstallEnding(s.index, now)) {   // #11: the install's end, as the tutorial plays it
+                const float ms = static_cast<float>(std::chrono::duration<double, std::milli>(now - installEndAt_[k]).count());
+                if (installEnd_[k] == 1 && icon == AS::ChatIcon::Check) {
+                    DownloadIcon::Pose pose; pose.idle = false; pose.ring = DownloadIcon::FillEnd; pose.arrow = DownloadIcon::Morph; pose.success = std::min(DownloadIcon::SuccessMorph, static_cast<int>(ms * 60 / 1000));
+                    drawn = pc_->DrawDownloadIcon(pose, iconBox, Layout::agentIcon, 1);
+                } else if (installEnd_[k] == 2) {
+                    const float u = Motion::Clamp(ms / InstallFailMs); auto from = Of(Design::Accent::Ink()); from.a *= 1 - u; auto to = ink; to.a *= u;
+                    pc_->PathGlyph(AS::ChatGlyphs::For(AS::ChatIcon::Download), iconBox, Layout::agentIcon, from); pc_->PathGlyph(AS::ChatGlyphs::For(icon), iconBox, Layout::agentIcon, to); drawn = true;
+                }
+            }
             if (!drawn) pc_->PathGlyph(AS::ChatGlyphs::For(icon), iconBox, Layout::agentIcon, ink);
             x += Layout::agentIcon + Layout::agentIconGap;
         }
@@ -1994,9 +2023,18 @@ private:
     // Installation… », « Codex : Version 0.9 »).
     void ApplyChat(const AnnotationSettings::ChatAgents& next, bool announce) {
         namespace AS = AnnotationSettings;
-        const auto was = chatAgents_; chatAgents_ = next; MeasureChat();
         const auto now = Motion::Now();   // the download icon runs while « Installation… » shows (no percentage: an empty ring, the arrow bobbing)
-        for (int i = 0; i < AS::ChatAppCount; ++i) installIcons_[static_cast<size_t>(i)].Update(AS::ChatIconAnimated(next[AS::ChatAppAt(i)]), 0.f, false, now, Reduced());
+        const bool shown = visible_ && DepthOf(View::Agents) >= 0 && !Reduced();
+        const auto was = chatAgents_; chatAgents_ = next; MeasureChat(shown);
+        for (int i = 0; i < AS::ChatAppCount; ++i) {
+            const auto app = AS::ChatAppAt(i); const size_t k = static_cast<size_t>(i);
+            installIcons_[k].Update(AS::ChatIconAnimated(next[app]), 0.f, false, now, Reduced());
+            // #11: an install that ends plays its end (success morph into the check, or the fade to the error icon)
+            if (was[app].state == AS::ChatState::Installing && next[app].state != AS::ChatState::Installing) {
+                installEnd_[k] = next[app].state == AS::ChatState::Ready ? 1 : next[app].state == AS::ChatState::InstallFailed ? 2 : 0; installEndAt_[k] = now;
+            } else if (next[app].state == AS::ChatState::Installing) installEnd_[k] = 0;
+        }
+        if (shown) Schedule(now);
         if (announce && visible_ && Current() == View::Agents)
             for (int i = 0; i < AS::ChatAppCount; ++i) { const auto app = AS::ChatAppAt(i); if (was[app].state != next[app].state) Announce(TRF(agents_announce_status, AS::ChatAppName(app), AS::ChatStatusText(next[app]))); }
         AnnotationsRelaid();
