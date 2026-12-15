@@ -390,7 +390,7 @@ try:
                 spec = FID[name] if isinstance(FID[name], dict) else {"nodes": FID[name]}
                 fidelity[name] = cdp.js("(" + FID_JS + ")(" + json.dumps(spec["nodes"]) + "," + json.dumps(spec.get("root", "#app")) + "," + str(spec.get("dy", 0)) + ")")
             over = cdp.js("(()=>{const s=document.querySelector('.scroller'),a=document.getElementById('app');return [s.scrollHeight-s.clientHeight, s.scrollTop, a.scrollTop, Math.round(a.getBoundingClientRect().height)]})()")
-            if name in ("c-2-autorisation", "c-fil-long", "c-menu-modele-fil-long", "c-autorisation-reouverte", "c-autorisation-courte", "c-autorisation-sans-refus"): check(over[0] > 0 and over[2] == 0, f"{name}: at its maximum height only the thread scrolls", str(over))
+            if name in ("c-2-autorisation", "c-fil-long", "c-menu-modele-fil-long", "c-autorisation-reouverte", "c-autorisation-courte", "c-autorisation-sans-refus", "c-2-envoye-max"): check(over[0] > 0 and over[2] == 0, f"{name}: at its maximum height only the thread scrolls", str(over))
             else: check(over[:3] == [0, 0, 0] and size and over[3] == size[1], f"{name}: the window fits the content exactly (nothing scrolls, nothing is cut)", str(over) + " " + str(size))
             out = os.path.join(COMMENT, name + ".png")
             cdp.call("Emulation.setDefaultBackgroundColorOverride", color={"r": 0, "g": 0, "b": 0, "a": 0})
@@ -920,9 +920,11 @@ try:
         cards2 = cdp.js("Array.from(document.querySelectorAll('.turn.bt > .bt-text')).map(c=>{const s=getComputedStyle(c);return [s.borderTopLeftRadius,s.borderTopRightRadius,s.borderBottomRightRadius,s.borderBottomLeftRadius].join(' ')})")
         check(cards2 == ["4px 10px 4px 4px", "4px 4px 16px 12px"], "bubble (R17): without a bar, the last card closes the group (4/4/16/12)", str(cards2))
         load("c-1-vide")
-        host({"type": "layout", "mode": "bubble", "maxWidth": 320, "maxHeight": 520, "side": "right", "element": "button.btn-primary"})
+        # another element's opening (the bubble already on screen for this one keeps its place: no entrance replayed, sauts #2)
+        host({"type": "layout", "mode": "bubble", "maxWidth": 320, "maxHeight": 520, "side": "right", "element": "h1.title", "elementKey": "h1.title"})
         an = cdp.js("(()=>{const a=document.getElementById('app'),s=getComputedStyle(a);return [s.animationName, s.animationDuration, a.style.getPropertyValue('--b-dx')]})()")
-        host({"type": "layout", "mode": "bubble", "maxWidth": 320, "maxHeight": 520, "side": "left", "element": "button.btn-primary"})
+        time.sleep(.45)   # sauts #8: the side is kept while the entrance plays — taken after it
+        host({"type": "layout", "mode": "bubble", "maxWidth": 320, "maxHeight": 520, "side": "left", "element": "h1.title", "elementKey": "h1.title"})
         an2 = cdp.js("document.getElementById('app').style.getPropertyValue('--b-dx')")
         check(an == ["b-in", "0.25s", "-12px"] and an2 == "12px", "bubble (R18): it slides in from the element's side (12 px, 250 ms — cv4 R30) — no scale", f"{an} {an2}")
         load("c-menu-modele")
@@ -1076,7 +1078,7 @@ try:
         check(m11 == ["S'est arrêté", False, "false"], "review M11: a turn replayed with no end (browser closed during it) shows « S'est arrêté », not a ring for ever", str(m11))
         # M2 / F4: the host closes the bubble (bubble.hidden): nothing visible nor readable, the old thread is gone before the next opening
         load("c-fil-long")
-        host({"type": "bubble.hidden"})
+        host({"type": "bubble.hidden"}); time.sleep(.1)   # sauts #1: its 120 ms exit plays (inert at once), then the thread is emptied
         m2 = cdp.js("(()=>{const a=document.getElementById('app');return [getComputedStyle(a).opacity, a.inert===true, a.getAttribute('aria-hidden'), document.querySelectorAll('.turn').length]})()")
         host({"type": "layout", "mode": "bubble", "maxWidth": 305, "maxHeight": 520, "element": "h1.title"})
         first = cdp.js("[document.querySelectorAll('.turn, .um').length, document.getElementById('app').inert===true, document.getElementById('app').getAttribute('aria-hidden')]")
@@ -1552,7 +1554,7 @@ try:
         # Owner decision (24 Nov 2026): the card tells the truth — « ↵ » on « Autoriser », its `aria-keyshortcuts` and the
         # announcement « Autoriser avec Entrée » are there only while Entrée really allows (the keyboard is in the card)
         keys_js = ("(()=>{const c=document.querySelector('.perm');if(!c)return null;const a=c.querySelector('.btn.primary');"
-                   "return {keys:c.classList.contains('kbd-on'),aria:a.getAttribute('aria-keyshortcuts'),kbd:getComputedStyle(a.querySelector('.kbd')).display!=='none',"
+                   "return {keys:c.classList.contains('kbd-on'),aria:a.getAttribute('aria-keyshortcuts'),kbd:(k=>getComputedStyle(k).display!=='none'&&+getComputedStyle(k).opacity>0&&k.getBoundingClientRect().width>0)(a.querySelector('.kbd')),"
                    "esc:c.querySelector('.btn:not(.primary)').getAttribute('aria-keyshortcuts'),refuse:c.querySelector('.btn:not(.primary)').textContent,said:document.querySelector('.sr-only[role=alert]').textContent,active:document.activeElement===c}})()")
         perm_msg = ("{type:'permission.request',requestId:'%s',turnId:'t1',title:'Claude veut modifier checkout.css',kind:'edit',"
                     "options:[{optionId:'allow',name:'Autoriser',kind:'allow_once'},{optionId:'reject',name:'Refuser',kind:'reject_once'}]}")
@@ -1582,7 +1584,7 @@ try:
               "permission (owner, 24 Nov): after the user's own message the card has no keyboard — no « ↵ », no aria-keyshortcuts on « Autoriser », « Entrée » is not announced (« Refuser avec Échap. » stays: it is true)", json.dumps(k2, ensure_ascii=False)[:300])
         cdp.js("document.querySelector('.perm').__shownAt = -1e6"); key("Enter")
         check(not any(x.startswith("permission.respond") for x in posted()), "permission (SEC-23 unchanged): Entrée answers nothing while the card has no keyboard", str(posted()[-3:]))
-        cdp.js("document.querySelector('.perm').focus()"); k3 = cdp.js(keys_js) or {}
+        cdp.js("document.querySelector('.perm').focus()"); time.sleep(.2); k3 = cdp.js(keys_js) or {}   # cards #4: « ↵ » opens its width in 120 ms
         cdp.js("document.querySelector('.perm .instead').focus()"); k3b = cdp.js(keys_js) or {}
         cdp.js("document.querySelector('.perm').focus()"); key("Enter")
         check(k3.get("keys") and k3.get("aria") == "Enter" and k3.get("kbd") and k3b.get("keys") and k3b.get("kbd") and "permission.respond:allow" in posted(),

@@ -603,6 +603,25 @@ check('Cmd(t, L"xoSelect", std::to_wstring(n));' in block_after(xo_mode, 'void X
       and 'XoReset(); xoCard.Destroy(); xoHelp.Hide(false, true);' in block_after(xo_mode, 'void Exit(const wchar_t* why) {'),
       'iframes case 2: « Annoter le cadre » = the page\'s xoSelect, « En savoir plus » = the help panel; both go with the mode')
 
+# Sauts (Fix's audit of 15 Dec 2026, the chat panel's 22): the host side of the bubble's size and region exchange
+reveal = block_after(comment, 'void RevealBubble(const wchar_t* why) {')
+check('SendShown();' in reveal and reveal.find('SetWindowRgn(') < reveal.find('SendShown();'),
+      'sauts #2: the reveal tells the page the surface is shown (bubble.shown), after its region is set')
+check('"bubbleShown", SJ::Value::Bool(true)' in ui, 'sauts #2: hello says this host sends bubble.shown (the page holds its entrance until then)')
+check('SendShown();' in block_after(comment, 'void BubbleBack(') and 'SendShown();' in block_after(comment, 'void EnsureOnScreen(') and 'SendShown();' in block_after(comment, 'void CheckBubbleShown('),
+      'sauts #2: every path that gives a hidden surface its region back says it (never a page waiting for its entrance)')
+ob2 = block_after(comment, 'void OpenBubble(')
+at_place = ob2.find('PlaceBubble();')
+check(0 <= ob2.find('bubble.waitingAck = true; SetWindowRgn(bubble.hwnd, CreateRectRgn(0, 0, 0, 0), FALSE);') < at_place and 'if (!keepShown) {' in ob2[:at_place],
+      'sauts #7: a new opening empties the region and waits for its page BEFORE it is placed (never the old surface at the new place)')
+check('else if (!keepShown) view.Reparent(bubble.hwnd, {0, 0, 10, 10});' in ob2, 'sauts #19: the bubble already open (again) keeps its WebView bounds')
+close2 = block_after(comment, 'void CloseBubble(bool focusPage) {')
+check('SetTimer(bubble.hwnd, 0xB6, 130, nullptr)' in close2 and '!Ann::Reduced()' in close2 and 'Send("bubble.hidden"' in close2
+      and 'if (m == WM_TIMER && w == 0xB6) { KillTimer(h, 0xB6); if (!bubble.open) SetWindowRgn(h, CreateRectRgn(0, 0, 0, 0), TRUE);' in comment
+      and 'KillTimer(bubble.hwnd, 0xB6)' in ob2,
+      'sauts #1: a close keeps the region for the page exit (120 ms), then empties it (at once in reduced motion; an opening meanwhile empties it at once)')
+check('m.Set("height", SJ::Value::Int(' in block_after(comment, 'void SendLayout(bool openNow) {'), 'sauts #3: the layout says the height its inset was placed for (a bubble above its element keeps its bottom)')
+
 ok = all(checks)   # every contract above counts (the checks added after the first total were printed but never failed the run)
 print(f'{sum(checks)} / {len(checks)} host contracts')
 sys.exit(0 if ok else 1)

@@ -235,7 +235,9 @@
   // Menus and hover bubbles live in their own layer, outside the surface: in the bubble they may leave it (B 1.9, R3) —
   // the host grows the transparent window around the surface for them. The layer has the surface's origin.
   const menuLayer = h("div", { class: "layer" }, btipEl);
-  app.append(hd, main, gripEl, live, alertLive);
+  // cards #2 / #3: what leaves the dock fades over what arrives (its own layer, over the surface, never in the flow)
+  const dockGhosts = h("div", { class: "dock-ghosts", "aria-hidden": "true" });
+  app.append(hd, main, gripEl, live, alertLive, dockGhosts);
   // R47: the fade covers the top of the thread only (it lives in the thread's box), never the permission card nor its buttons
   body.appendChild(fadeEl);
   let grip = null, gripFrame = 0;
@@ -270,13 +272,34 @@
     const at = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 24;
     S.atBottom = at;
     if (at && S.newCount) { S.newCount = 0; newSteps.hidden = true; }
-    bFade();
+    bFade(); noteLog();
   }, { passive: true });
   // Item heights settle after layout (content-visibility, fonts, code blocks): stay glued to the end.
   if (window.ResizeObserver) {
-    new ResizeObserver(() => { if (S.atBottom) scroller.scrollTop = scroller.scrollHeight; publishSize(); }).observe(log);
-    new ResizeObserver(() => { if (BUB()) { if (S.atBottom) scroller.scrollTop = scroller.scrollHeight; bFade(); } }).observe(scroller);
+    new ResizeObserver(() => { if (S.atBottom) scroller.scrollTop = scroller.scrollHeight; noteLog(); publishSize(); }).observe(log);
+    // cards #5: in the panel too — a request's card (or the input growing) makes the thread's box shorter: glued to the
+    // end, the last lines stay above the dock instead of sliding under it
+    new ResizeObserver(() => { pinAfterDock(); if (BUB()) bFade(); }).observe(scroller);
     new ResizeObserver(() => publishSize()).observe(dock);
+  }
+  // Cards #8 / #2 (measured frame by frame): glued to its end, the thread moved by the dock's whole change of height in one
+  // image (a card of 150 px arriving, or leaving with the answer) — now it glides there with the card (200 ms, the card's
+  // curve), from where it was drawn; a change during the glide adds to it (never a restart). Only for a change of the dock
+  // (a window resized moves it at once, as before). Scrolled up, a short thread (it sits at the bottom of its box) glides
+  // the same way. Reduced motion: at once.
+  // (where the thread was drawn: noted at each pin, scroll and change of content — a short thread sits at the bottom of its
+  // box, so the box growing moves it without any scroll)
+  let glideDockH = -1, logTop = null;
+  const noteLog = () => { logTop = log.getBoundingClientRect().top; };
+  function pinAfterDock() {
+    const dh = dock.offsetHeight, changed = glideDockH >= 0 && dh !== glideDockH; glideDockH = dh;
+    const was = changed && !S.replay && !isReduced() && log.animate ? logTop : null;
+    if (S.atBottom) scroller.scrollTop = scroller.scrollHeight;
+    noteLog();
+    if (was == null) return;
+    const d = was - logTop;
+    if (Math.abs(d) >= 0.5 && Math.abs(d) < scroller.clientHeight + 400)
+      log.animate([{ transform: "translateY(" + d + "px)" }, { transform: "translateY(0)" }], { duration: 200, easing: "cubic-bezier(0.23, 1, 0.32, 1)", composite: "add" });
   }
   let scrollQueued = false;
   function stick() {
@@ -444,7 +467,7 @@
     const msg = { text, elements: chipsInComposer().filter((id) => S.cEls.has(id)), attachments: Array.from(S.cAtt.keys()) };
     post("send", msg);
     if (BUB()) drafts.delete("b:el:" + (S.lay.elementKey || S.lay.element || ""));
-    if (BUB() && text) outboxSet(text);
+    if (BUB() && text) { holdInput(); outboxSet(text); }
     S.cEls.clear(); S.cAtt.clear(); clear(cin); renderThumbs(); closeMenu();
     updateSend();
   }
@@ -1173,19 +1196,58 @@
     else if (of) of.remove();
     return true;
   }
+  // Cards #2 / #3 (Fix's audit): the input left the dock in one image while the card rose from nothing (~100 ms of an
+  // almost empty dock), the card left in one image on the answer, and the next request blinked from nothing though it is
+  // the same card with other words. What leaves now stays where it was, over what arrives, and fades in 120 ms (a copy, in
+  // a layer of its own — out of the flow, out of the screen reader); the card still rises in, the input comes back with a
+  // fade, and a next request takes the answered one's place with only its words fading in.
+  let dockShown = "";
+  function dockHandOver(next) {
+    const was = dockShown; dockShown = next;
+    if (!was || was === next || was[0] === "v" || next[0] === "v" || S.replay || !dock.isConnected || !dock.firstChild) return "";
+    const r = dock.getBoundingClientRect(), ar = app.getBoundingClientRect();
+    if (!r.height || !dockGhosts.animate) return "";
+    const g = dock.cloneNode(true);
+    const ins = dock.querySelectorAll("input"), gins = g.querySelectorAll("input");
+    gins.forEach((n, i) => { if (ins[i]) n.value = ins[i].value; });
+    for (const n of [g, ...g.querySelectorAll("*")]) {   // a picture only: no id, no role, nothing to focus or read
+      for (const at of Array.from(n.attributes)) if (at.name === "id" || at.name === "role" || at.name === "tabindex" || at.name === "contenteditable" || at.name.startsWith("aria-")) n.removeAttribute(at.name);
+      n.classList.remove("pop-in", "dock-in", "perm-swap", "enter");
+    }
+    g.inert = true;
+    g.style.cssText = "position:absolute;margin:0;pointer-events:none;left:" + (r.left - ar.left - app.clientLeft) + "px;width:" + r.width + "px;bottom:" + (ar.top + app.clientTop + app.clientHeight - r.bottom) + "px";
+    dockGhosts.appendChild(g);
+    const a = g.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, easing: "ease-out", fill: "forwards" });
+    a.onfinish = a.oncancel = () => g.remove();
+    return was[0] === "p" && next[0] === "p" ? "swap" : "in";
+  }
+  function dockIn(n) { if (!n || S.replay) return; n.classList.remove("dock-in"); void n.offsetWidth; n.classList.add("dock-in"); }
+  // cards #9: a strip's progress (an agent being prepared: « … 42 % », then « … 70 % ») changes in place — its words and
+  // its bar's width; the bar glides (its 200 ms transition, which never ran on a bar drawn new at each step)
+  const dockStrip = (s) => (s ? Object.assign({}, s, { text: undefined, progress: s.progress != null ? 0 : undefined }) : s);
+  function stripProgress(s) {
+    const st = s ? dock.querySelector(".strip") : null, tx = st && st.querySelector(".tx");
+    if (!tx) return;
+    if (tx.firstChild && tx.firstChild.nodeType === 3 && tx.firstChild.data !== s.text) tx.firstChild.data = s.text;
+    const bar = s.progress != null ? tx.querySelector(".progress") : null;
+    if (!bar) return;
+    const v = Math.round(s.progress * 100);
+    if (bar.getAttribute("aria-valuenow") !== String(v)) { bar.setAttribute("aria-valuenow", String(v)); bar.firstChild.style.width = v + "%"; }
+  }
   let lastDockKey = "";
   function renderDock(force) {
     if (BUB()) { renderDockB(force); return; }
     const p = S.perms[0];
     const s = activeStrip();
-    const key = JSON.stringify([p && p.requestId, S.perms.length, s, S.queue, S.st.disabledReason]);
-    if (!force && key === lastDockKey) { composer.classList.toggle("disabled", !!(S.st.disabledReason || (s && s.tone === "danger"))); updateSend(); return; }
+    const key = JSON.stringify([p && p.requestId, S.perms.length, dockStrip(s), S.queue, S.st.disabledReason]);
+    if (!force && key === lastDockKey) { composer.classList.toggle("disabled", !!(S.st.disabledReason || (s && s.tone === "danger"))); updateSend(); stripProgress(s); return; }
     lastDockKey = key;
-    if (p && permKept(p)) return;
+    if (p && permKept(p)) { dockShown = "p:" + p.requestId; return; }
     const hadFocusInComposer = composer.contains(document.activeElement);
+    const ho = dockHandOver(p ? "p:" + p.requestId : "c");
     clear(dock);
     dock.className = "dock"; ruleEl.hidden = true;
-    if (p) { dock.appendChild(permCard(p, hadFocusInComposer)); return; }
+    if (p) { dock.appendChild(permCard(p, hadFocusInComposer, ho === "swap")); return; }
     for (const q of S.queue) {
       dock.appendChild(h("div", { class: "queue", role: "group", "aria-label": "Suite en file" },
         h("span", { class: "tag", text: "En file" }), h("span", { class: "tx", text: q.text }),
@@ -1195,6 +1257,7 @@
     const stack = h("div", { class: "stack" });
     if (s) stack.appendChild(stripNode(s));
     stack.appendChild(composer);
+    if (ho) dockIn(stack);
     composer.classList.toggle("disabled", !!(S.st.disabledReason || (s && s.tone === "danger")));
     cin.setAttribute("contenteditable", S.st.disabledReason ? "false" : "true");
     cin.setAttribute("aria-disabled", S.st.disabledReason ? "true" : "false");
@@ -1261,8 +1324,19 @@
   // click to allow for PERM_ARM_MS after it appears (or replaces the previous one); a key held down (repeat) never allows.
   // « Toujours » is sent only with its switch on: no fallback to an allow_always option.
   const PERM_ARM_MS = 600;
+  // cards #4: « ↵ »'s own width (padding included), measured once the faces are there
+  let kbdW = 0;
+  function kbdWidth() {
+    if (kbdW) return kbdW;
+    const probe = h("span", { class: "btn", style: "position:absolute;left:-9999px;top:0;visibility:hidden" }, h("span", { class: "kbd" }, "↵"));
+    document.body.appendChild(probe);
+    const w = Math.ceil(probe.firstChild.getBoundingClientRect().width * 64) / 64;
+    probe.remove();
+    if (w > 0 && (!document.fonts || document.fonts.status === "loaded")) kbdW = w;
+    return w > 0 ? w : 24;
+  }
   const permArmed = (card, e) => !(e && e.repeat) && performance.now() - (card.__shownAt || 0) >= PERM_ARM_MS;
-  function permCard(p, typing) {
+  function permCard(p, typing, swap) {
     const allowOnce = p.options.find((o) => o.kind === "allow_once");
     const allowAlways = p.options.find((o) => o.kind === "allow_always");
     const reject = p.options.find((o) => o.kind === "reject_once") || p.options.find((o) => /^reject/.test(o.kind));
@@ -1289,7 +1363,7 @@
     instead.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); if (instead.value.trim()) respond(reject, instead.value.trim()); else if (permArmed(card, e)) allow.click(); }
     });
-    const card = h("div", { class: "perm" + (S.replay ? "" : " pop-in"), role: "alertdialog", "aria-modal": "false", "aria-labelledby": "perm-t", "aria-describedby": "perm-d", tabindex: "-1" },
+    const card = h("div", { class: "perm" + (S.replay ? "" : swap ? " perm-swap" : " pop-in"), role: "alertdialog", "aria-modal": "false", "aria-labelledby": "perm-t", "aria-describedby": "perm-d", tabindex: "-1" },
       h("div", { class: "perm-hd" }, h("span", { class: "perm-t", id: "perm-t", text: p.title }),
         S.perms.length > 1 ? h("span", { class: "perm-of", text: "1 sur " + S.perms.length }) : null,
         p.diff ? h("span", { class: "num plus", text: "+" + p.diff.added }) : null, p.diff ? h("span", { class: "num minus", text: "−" + p.diff.removed }) : null),
@@ -1308,7 +1382,10 @@
     // stays out of it (SEC-23, unchanged): no symbol, nothing announced. They come back when the card takes the focus.
     // The class is `kbd-on`, never `keys`: `.keys` is the composer's shortcuts row (centred, its own padding) — the card
     // took that layout on the first click or Tab (owner's trial 0.3.952: title centred, the diff out of the card).
-    const keys = (on) => { card.classList.toggle("kbd-on", on); if (on) allow.setAttribute("aria-keyshortcuts", "Enter"); else allow.removeAttribute("aria-keyshortcuts"); };
+    const keys = (on) => {
+      if (on) card.style.setProperty("--kw", kbdWidth() + "px");   // cards #4: the width it opens to (its own)
+      card.classList.toggle("kbd-on", on); if (on) allow.setAttribute("aria-keyshortcuts", "Enter"); else allow.removeAttribute("aria-keyshortcuts");
+    };
     keys(card.__enter = !typing && document.hasFocus());
     // One request, one click: « ↵ » widens « Autoriser » and pushes « Refuser » — while a button of the mouse is down the
     // card does not change (the press and its release must land on the same button); the symbol comes at the release.
@@ -1334,10 +1411,29 @@
   function permViewGone() {
     if (S.bview && S.bview.kind === "perm" && !S.perms.some((p) => p.requestId === S.bview.p.requestId)) { closeView(true); updateView(); }
   }
+  // Cards #6: the arguments appeared in one image while the chevron turned for 150 ms — one clock now: they open and close
+  // with it (150 ms, its curve), their height and the gap above them with them, and fade. Turned around halfway: it goes
+  // back from where it is. Reduced motion: at once.
   function detailsBlock(text) {
     const pre = h("pre", { class: "detail", id: "perm-details", hidden: true, text });
     const b = h("button", { class: "more perm-more", type: "button", "aria-expanded": "false", "aria-controls": "perm-details" }, icon("chevron", "dcv"), "Détails");
-    b.addEventListener("click", () => { pre.hidden = !pre.hidden; b.setAttribute("aria-expanded", String(!pre.hidden)); });
+    let anim = null;
+    const settle = () => { const a = anim; anim = null; if (!a) return; if (a.closing) pre.hidden = true; pre.style.overflow = ""; a.cancel(); };
+    b.addEventListener("click", () => {
+      const opening = pre.hidden || !!(anim && anim.closing);
+      b.setAttribute("aria-expanded", String(opening));
+      if (anim) { anim.closing = !opening; anim.reverse(); return; }
+      if (S.replay || isReduced() || !pre.animate) { pre.hidden = !opening; return; }
+      pre.hidden = false;
+      const c = getComputedStyle(pre), hgt = pre.getBoundingClientRect().height;
+      pre.style.overflow = "hidden";
+      anim = pre.animate([{ height: "0px", paddingTop: "0px", paddingBottom: "0px", marginTop: "-6px", opacity: 0 },
+                          { height: hgt + "px", paddingTop: c.paddingTop, paddingBottom: c.paddingBottom, marginTop: "0px", opacity: 1 }],
+                         { duration: 150, easing: CB_EASE, fill: "both" });
+      anim.closing = !opening;
+      if (!opening) anim.reverse();
+      anim.onfinish = settle;
+    });
     return h("div", { class: "perm-details" }, b, pre);
   }
   function diffView(d) {
@@ -1414,15 +1510,18 @@
   }
   // `layout.inset`: where the host really put the surface in its window. Drawn at once; a side short of what was asked
   // becomes a limit and the floats move.
-  function applyInset(inset) {
+  function applyInset(inset, placedH) {
     const v = {};
     for (const k of SIDES) v[k] = inset && Number.isFinite(inset[k]) ? Math.max(0, Math.min(CAP, Math.floor(inset[k]))) : 0;
     S.insetKnown = !!inset;
     S.inset = v;
+    S.surfBottom = inset && Number.isFinite(placedH) && placedH > 0 ? v.top + Math.floor(placedH) : null;   // sauts #3: where the host has the surface's bottom
     const st = document.documentElement.style;
-    // R19: the height the page asked for and the host's inset land together — the surface never moves nor stretches
-    if (BUB() && S.pendH) { st.setProperty("--bh", S.pendH + "px"); st.setProperty("--bw", curW() + "px"); }
     for (const k of SIDES) st.setProperty("--i" + k[0], v[k] + "px");
+    if (BUB() && S.pendH && bottomFixed() && S.surfBottom != null) keepBottom(S.pendH);   // the height drawn since, on the same bottom
+    // R19: the height the page asked for and the host's inset land together — the surface never moves nor stretches
+    // (since sauts #3 the height is drawn when it is asked; the host's inset is the truth for its edges)
+    if (BUB() && S.pendH) drawBox(S.bview && S.bsize ? S.bsize.w : curW(), S.pendH);
     for (const k of SIDES) if (floats.size && S.ovAsk[k] > v[k] && lim[k] > v[k]) lim[k] = v[k];
     if (floats.size) publishSize();
   }
@@ -1430,6 +1529,38 @@
   // thread (which H1 sends right after the layout, in the same go), it said the empty bubble's height and the bubble grew
   // by up to 500 px once shown. The acknowledgement now leaves with the thread drawn — at its `thread.reset`, else at the
   // next image — still the first `bubble.size` after the layout, with the height the bubble keeps.
+  // Sauts #3 / #4 / cards #1 (Fix's audit of 15 Dec 2026, measured frame by frame): the content changed in the page's task,
+  // the surface's height only at the host's answer (`layout {open: false}`), one round trip later — for one or more images
+  // the new content was laid out in the old height (the thread squeezed and, glued to its end, jumped up then down; the
+  // input's foot cut), or the old taller surface was drawn under a region already shrunk. The page now draws the height in
+  // the same task it asks for it: the window is already as tall as the bubble may grow (R19), and the host's region follows
+  // (a shrink: the region last, nothing seen; a growth: the region one message late — to check on the server). A bubble
+  // whose bottom stays fixed (side « above ») keeps that bottom: the host's answer says the height it placed (`height`), so
+  // the page knows where the bottom is (inset top + that height) and moves its top with the new height, as the host will
+  // (its answer may correct the top by a device pixel of rounding). A host that does not say it: drawn at its answer.
+  // Saut #17: the surface's edges land on the device pixels of the host's region — px(inset) + lround(size × k)
+  // (chat-bubble.h Reframe, chat-comment.h OnBubbleSize), not round((inset + size) × k): one rounding for one edge.
+  function drawBox(w, hh) {
+    const st = document.documentElement.style, k = window.devicePixelRatio || 1;
+    const px = (c) => Math.floor(c * k + 0.5);
+    const edge = (start, size) => (px(start) + Math.round(size * k)) / k - start;
+    st.setProperty("--bw", edge(S.inset ? S.inset.left : 0, w) + "px"); st.setProperty("--bh", edge(S.inset ? S.inset.top : 0, hh) + "px");
+    // glued to the end in the same task: a scroll event of this new height (dispatched before the ResizeObservers of the
+    // next image) must find the thread at its end, not take it for a scroll up
+    if (S.atBottom && BUB()) pinAfterDock();
+  }
+  const bottomFixed = () => document.documentElement.classList.contains("bub-up") && !S.bsize;
+  function keepBottom(hh) {   // side « above »: the top that keeps the surface's bottom where the host has it
+    const it = S.surfBottom - hh;
+    if (it < 0 || it > CAP) return false;
+    if (it !== S.inset.top) { S.inset.top = it; document.documentElement.style.setProperty("--it", it + "px"); }
+    return true;
+  }
+  function drawHeightNow(w, hh) {
+    if (!BUB() || !S.insetKnown) return;
+    if (bottomFixed() && !(S.surfBottom != null && keepBottom(hh))) return;   // drawn at the host's answer
+    drawBox(w, hh);
+  }
   let ackPending = false;
   function ackSoon() { ackPending = true; requestAnimationFrame(ackNow); }
   function ackNow() { if (!ackPending) return; ackPending = false; publishSize(true); }
@@ -1454,15 +1585,15 @@
     const need = floats.size ? floatNeed(hgt) : { top: 0, right: 0, bottom: 0, left: 0 };
     const key = curW() + "x" + hgt + ":" + SIDES.map((k) => need[k]).join(",") + (S.bsize ? ":r" : "");
     bFade();
-    S.pendH = hgt;   // R19: drawn when the host answers (layout open:false), with its inset, in the same task
+    S.pendH = hgt;   // R19: drawn with the host's inset when it answers (layout open:false) — and now (sauts #3) at once
+    if (!S.bsize) drawHeightNow(curW(), hgt);
     if (!force && key === lastSize) return;
     lastSize = key;
     S.ovAsk = need;
     const m = { width: curW(), height: hgt };
     if (S.bview && S.bsize) {   // R40: a size chosen with the handle — drawn at once (the host only answers when it grants less)
       m.resized = true;
-      const st = document.documentElement.style;
-      st.setProperty("--bw", m.width + "px"); st.setProperty("--bh", hgt + "px");
+      drawBox(m.width, hgt);
     }
     if (need.top) m.overflowTop = need.top;
     if (need.right) m.overflowRight = need.right;
@@ -1535,7 +1666,7 @@
   // so no opening waits for a face (a code block's mono, a title's medium)
   try { for (const f of ["400 13px 'Inter Display'", "500 13px 'Inter Display'", "600 13px 'Inter Display'", "400 12px 'JetBrains Mono'"]) document.fonts.load(f).catch(() => {}); } catch (e) { /* no FontFaceSet */ }
   function resetThread() {
-    resetGen++;
+    resetGen++; dockShown = "";   // another conversation: its dock is drawn, not handed over
     closeChanges();
     S.usage = null; S.usageWarned = false; renderGauge();
     S.queueOpen = false;
@@ -1553,14 +1684,16 @@
       app.setAttribute("aria-label", S.lay.element ? "Commentaire sur " + S.lay.element : "Commentaire");
       root.style.setProperty("--bw", S.lay.maxW + "px");
       menuLayer.appendChild(sendTip); sendTip.classList.add("ftip");   // its bubble may leave the surface (R3)
-      app.style.setProperty("--b-origin", ({ left: "right top", above: "left bottom", inside: "right top" })[S.lay.side] || "left top");
       // R18: the slide comes from the element's side (the bubble is right of it: it comes from the left, and so on)
-      const from = ({ right: [-12, 0], left: [12, 0], below: [0, -12], above: [0, 12], inside: [-12, 0] })[S.lay.side] || [-12, 0];
-      app.style.setProperty("--b-dx", from[0] + "px"); app.style.setProperty("--b-dy", from[1] + "px");
+      // Saut #8: `var()` in the keyframes follows the live value — a new side while the entrance plays (the host placed
+      // the bubble again with its real height) turned the slide mid-way. The side is kept while it plays, taken after.
+      S.bSide = S.lay.side;
+      if (!app.classList.contains("b-in") || app.classList.contains("b-wait")) bSideApply();
     } else {
       for (const a of ["role", "aria-modal", "aria-label", "tabindex"]) app.removeAttribute(a);
       // GRAVE (Q 0.3.546): a real closing (bubble.hidden: inert, aria-hidden, b-gone) before « Chat à droite » left the panel dead
-      app.classList.remove("b-in", "b-out", "b-gone", "faded", "view", "running", "has-thread");
+      bGoneNow(false); clearTimeout(bWaitTimer); bWaitTimer = 0; S.bShown = false;
+      app.classList.remove("b-in", "b-wait", "b-out", "b-gone", "faded", "view", "running", "has-thread");
       app.inert = false; app.removeAttribute("aria-hidden");
       body.hidden = false; ruleEl.hidden = true; lastSize = "";
       if (sendTip.parentNode !== sendWrap) { sendWrap.appendChild(sendTip); sendTip.classList.remove("ftip", "on"); }
@@ -1572,23 +1705,64 @@
   }
   // Opening: from the element's side (transform-origin), 180 ms. Closing (Échap): the host is told at once — it hides the
   // bubble, the agent keeps working — and the surface goes in 120 ms; it stays invisible until the next `layout` / `focus`.
+  function bSideApply() {
+    const side = S.bSide || "right";
+    app.style.setProperty("--b-origin", ({ left: "right top", above: "left bottom", inside: "right top" })[side] || "left top");
+    const from = ({ right: [-12, 0], left: [12, 0], below: [0, -12], above: [0, 12], inside: [-12, 0] })[side] || [-12, 0];
+    app.style.setProperty("--b-dx", from[0] + "px"); app.style.setProperty("--b-dy", from[1] + "px");
+  }
+  // Saut #2: the entrance's clock started when the page got the opening layout; the host shows the surface later (at the
+  // page's acknowledgement, at its first measure of the element, or at its safety delay) — the bubble appeared already
+  // half faded in, part-way through its slide, or with its 250 ms over. A host that says when it shows it (`hello.bubbleShown`,
+  // then `bubble.shown`) gets an entrance held at its first image (`b-wait`) until then. A click on the element of the
+  // bubble on screen (the host's « again ») keeps it as it is: no entrance replayed over it.
+  let bWaitTimer = 0;
+  function bShownNow() {
+    clearTimeout(bWaitTimer); bWaitTimer = 0;
+    S.bShown = true;
+    if (app.classList.contains("b-wait")) { app.classList.remove("b-wait"); if (!app.classList.contains("b-in")) bSideApply(); }
+  }
   function bOpen() {
-    app.classList.remove("b-out", "b-in", "b-gone"); app.inert = false; app.removeAttribute("aria-hidden");
-    if (!S.replay) { void app.offsetWidth; app.classList.add("b-in"); }
+    bGoneNow(false);
+    const again = S.bShown && !app.classList.contains("b-out") && S.bShownKey === S.lay.elementKey + "\u0001" + S.lay.element;
+    app.classList.remove("b-out", "b-gone"); app.inert = false; app.removeAttribute("aria-hidden");
+    if (!S.replay && !again) {
+      app.classList.remove("b-in", "b-wait"); bSideApply();
+      void app.offsetWidth; app.classList.add("b-in");
+      if (S.hostShown) {
+        app.classList.add("b-wait"); S.bShown = false; clearTimeout(bWaitTimer);
+        bWaitTimer = setTimeout(bShownNow, 2600);   // the host's own longest wait is 2 s and its 300 ms after: never held longer
+      }
+    }
+    S.bShownKey = S.lay.elementKey + "\u0001" + S.lay.element;
     requestAnimationFrame(() => { if (BUB() && !S.perms.length && !S.bview && !S.st.running) cin.focus(); });
   }
-  app.addEventListener("animationend", (e) => { if (e.target === app) app.classList.remove("b-in"); });
+  app.addEventListener("animationend", (e) => { if (e.target === app && e.animationName !== "fade-out") { app.classList.remove("b-in"); if (S.bSide && BUB()) bSideApply(); } });
   // The surface never scrolls: a focus landing on something the window does not show yet (it is being resized) must not shift it.
   app.addEventListener("scroll", () => { if (BUB() && (app.scrollTop || app.scrollLeft)) { app.scrollTop = 0; app.scrollLeft = 0; } });
   document.addEventListener("scroll", () => { if (BUB() && (window.scrollX || window.scrollY)) window.scrollTo(0, 0); });
-  function bClose() { chipHover(null, false); post("close"); app.classList.remove("b-in"); app.classList.add("b-out"); app.inert = true; app.setAttribute("aria-hidden", "true"); }
+  function bClose() { chipHover(null, false); post("close"); app.classList.remove("b-in", "b-wait"); app.classList.add("b-out"); app.inert = true; app.setAttribute("aria-hidden", "true"); }
+  // Saut #1: a real closing (`bubble.hidden`) made the surface invisible in the same task — its 120 ms exit never showed.
+  // The exit now plays (inert and hidden from screen readers at once), and the surface is emptied when it is over — or
+  // at once when an opening comes first. The host keeps its region for those 120 ms (chat-comment.h CloseBubble).
+  let bGoneTimer = 0;
+  function bGoneNow(gone) {
+    if (!bGoneTimer) return;
+    clearTimeout(bGoneTimer); bGoneTimer = 0;
+    releaseInput(); stashDraft(); draftKey = ""; resetThread(); clear(cin); closeView(true);
+    if (gone && BUB()) app.classList.add("b-out", "b-gone");
+  }
 
+  function dockKeyB() {
+    const p = S.perms[0], s = activeStrip(), running = !!S.st.running, none = !log.firstChild, err = !running && !p ? S.berr : null;
+    return JSON.stringify(["b", p && p.requestId, S.perms.length, dockStrip(s), S.queue, S.queueOpen, S.st.disabledReason, running, err && err.id, !!S.bview, none, S.outbox && S.outbox.shown && S.outbox.text]);
+  }
   function renderDockB(force) {
     const p = S.perms[0], s = activeStrip(), running = !!S.st.running, none = !log.firstChild;
     const err = !running && !p ? S.berr : null;
     const off = !!(S.st.disabledReason || (s && s.tone === "danger"));
-    const key = JSON.stringify(["b", p && p.requestId, S.perms.length, s, S.queue, S.queueOpen, S.st.disabledReason, running, err && err.id, !!S.bview, none, S.outbox && S.outbox.shown && S.outbox.text]);
-    if (!force && key === lastDockKey) { composer.classList.toggle("disabled", off); updateSend(); return; }
+    const key = dockKeyB();
+    if (!force && key === lastDockKey) { composer.classList.toggle("disabled", off); updateSend(); stripProgress(s); return; }
     lastDockKey = key;
     const a = document.activeElement;
     const mine = composer.contains(a) || a === app || a === document.body || !a;
@@ -1602,17 +1776,19 @@
       if (composer.parentNode !== home) { if (home === app) app.insertBefore(composer, gripEl); else dock.appendChild(composer); }
       composer.classList.toggle("disabled", off); updateSend();
     };
-    if (p && permKept(p)) { permFoot(); ruleEl.hidden = none || !!S.bview; return; }
+    if (p && permKept(p)) { dockShown = (S.bview ? "v" : "") + "p:" + p.requestId; permFoot(); ruleEl.hidden = none || !!S.bview; return; }
+    const ho = dockHandOver((S.bview ? "v" : "") + (p ? "p:" + p.requestId : err ? "e:" + err.id : "c"));
     clear(dock);
     dock.className = "dock" + (p ? " has-perm" : "");
     app.classList.toggle("running", running); app.classList.remove("view-perm");
     if (composer.parentNode === app) composer.remove();   // back from the open diff of a request: the input goes home (the dock) below
-    if (p) { dock.appendChild(bPerm(p, composer.contains(a))); permFoot(); ruleEl.hidden = none || !!S.bview; return; }
+    if (p) { dock.appendChild(bPerm(p, composer.contains(a), ho === "swap")); permFoot(); ruleEl.hidden = none || !!S.bview; return; }
     if (err) {
       // H1 (monkey seed 1 #29): the input used to leave the page here — whatever was typed next went nowhere until
       // « Annuler ». It stays in the page, out of sight (Paper 1AAE-0 draws the two buttons alone), and keeps the keyboard:
       // the first character written brings it back (errGhostEnd). After an error the user can always write and send.
       dock.classList.add("err-ghost"); dock.append(composer, bErrFoot(err)); ruleEl.hidden = true;
+      if (ho) dockIn(dock.lastChild);
       composer.classList.toggle("disabled", off);
       cin.setAttribute("contenteditable", S.st.disabledReason ? "false" : "true");
       cin.setAttribute("aria-disabled", S.st.disabledReason ? "true" : "false");
@@ -1622,6 +1798,7 @@
     const waiting = bQueue(); if (waiting) dock.appendChild(waiting);
     if (s) dock.appendChild(stripNode(s));
     dock.append(composer, sendHint);
+    if (ho) dockIn(composer);
     if (waiting) bQueueFit(waiting);
     composer.classList.toggle("disabled", off);
     cin.setAttribute("contenteditable", S.st.disabledReason ? "false" : "true");
@@ -1655,7 +1832,7 @@
     else if (S.st.running) app.focus({ preventScroll: true }); else cin.focus();
   }
   // Paper 1ANU-0: the request sits in the bubble, in place of the input.
-  function bPerm(p, typing) {
+  function bPerm(p, typing, swap) {
     const allowOnce = p.options.find((o) => o.kind === "allow_once");
     const allowAlways = p.options.find((o) => o.kind === "allow_always");
     const reject = p.options.find((o) => o.kind === "reject_once") || p.options.find((o) => /^reject/.test(o.kind));
@@ -1675,7 +1852,7 @@
     instead.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); if (instead.value.trim()) permRespond(p, reject, instead.value.trim()); else if (permArmed(card, e)) allow.click(); }
     });
-    const card = h("div", { class: "bperm" + (S.replay || p.shown ? "" : " pop-in"), role: "alertdialog", "aria-modal": "false", "aria-labelledby": "perm-t", tabindex: "-1" },
+    const card = h("div", { class: "bperm" + (S.replay || p.shown ? "" : swap ? " perm-swap" : " pop-in"), role: "alertdialog", "aria-modal": "false", "aria-labelledby": "perm-t", tabindex: "-1" },
       h("div", { class: "bperm-rows" }, file, reject ? h("label", { class: "bperm-in" }, icon("pencilFill", "ic"), instead) : null),
       h("div", { class: "bperm-ft" }, sw, reject ? refuse : null, allow));   // F10
     card.__shownAt = p.shownAt || (p.shownAt = performance.now()); card.__req = p.requestId;   // SEC-23: armed from its first appearance (a redraw of the same request does not re-arm)
@@ -1710,13 +1887,24 @@
   function outboxSet(text) {
     clearTimeout(outboxTimer);
     S.outbox = { text, shown: false };
-    outboxTimer = setTimeout(() => { if (S.outbox) { S.outbox.shown = true; renderDock(); } }, 150);
+    outboxTimer = setTimeout(() => { releaseInput(); if (S.outbox) { S.outbox.shown = true; renderDock(); } }, 150);
   }
   function outboxEnd(text) {
     if (!S.outbox || (text != null && text.trim() !== S.outbox.text.trim())) return;
     clearTimeout(outboxTimer); const was = S.outbox.shown; S.outbox = null;
+    releaseInput();
     if (was) renderDock();
   }
+  // Saut #12: the words left the input at once (the bubble got shorter) and arrived in the thread a moment later (taller
+  // again). The input keeps its height until they arrive — the echo, the queue that holds them, or the 150 ms after which
+  // they show as sent — and gives it back in the same task as the thread grows: one change of height, not two.
+  let inputHold = 0;
+  function holdInput() {
+    if (S.replay || !cin.isConnected) return;
+    const hgt = cin.getBoundingClientRect().height;
+    if (hgt > 0) { cin.style.minHeight = hgt + "px"; clearTimeout(inputHold); inputHold = setTimeout(releaseInput, 400); }
+  }
+  function releaseInput() { clearTimeout(inputHold); inputHold = 0; if (cin.style.minHeight) cin.style.minHeight = ""; }
   // One agent turn at a time: a request written in another element's bubble waits (B 1.8 `queue.items[].after`).
   function bQueued(q) {
     if (q.local) return h("div", { class: "bq", role: "group", "aria-label": "Message envoyé" }, h("div", { class: "bubble pending" }, h("span", { class: "bq-tx", text: q.text })));
@@ -1743,14 +1931,34 @@
       const label = (n) => (S.queueMore && S.queueMore.includes("{n}") ? S.queueMore : "+{n} en attente").replace("{n}", String(n));
       const tx = h("span", { text: label(more) });
       box.__count = (hiddenList) => { const t = label(hiddenList ? all.length : more); if (tx.textContent !== t) tx.textContent = t; };   // bQueueRoom
-      box.appendChild(h("button", { class: "bq-more", type: "button", "aria-expanded": String(!!S.queueOpen), "aria-controls": "bq-list",
-        onclick: () => { S.queueOpen = !S.queueOpen; renderDock(true); const b = dock.querySelector(".bq-more"); if (b) b.focus(); } },
-        tx, icon("chevron", "cv")));
+      const moreBtn = h("button", { class: "bq-more", type: "button", "aria-expanded": String(!!S.queueOpen), "aria-controls": "bq-list",
+        onclick: () => bQueueToggle(box, moreBtn) }, tx, icon("chevron", "cv"));
+      box.appendChild(moreBtn);
     }
     const list = h("div", { class: "bq-list", id: "bq-list" });
     for (const q of (S.queueOpen ? all : all.slice(-2))) list.appendChild(bQueued(q));
     box.appendChild(list);
     return box;
+  }
+  // Saut #11: « +N en attente » rebuilt the whole dock — its chevron came back already turned (the 150 ms turn never
+  // played) and the list came whole. It now opens and closes in place: the same chevron turns, the 2 messages shown stay
+  // where they are, the older ones fade in above them.
+  function bQueueToggle(box, btn) {
+    const list = box.querySelector(".bq-list");
+    if (!box.isConnected || !list) { S.queueOpen = !S.queueOpen; renderDock(true); return; }
+    const all = S.queue.slice();
+    if (S.outbox && S.outbox.shown) all.push({ text: S.outbox.text, local: true });
+    S.queueOpen = !S.queueOpen;
+    box.classList.toggle("open", S.queueOpen); btn.setAttribute("aria-expanded", String(S.queueOpen));
+    if (S.queueOpen) {
+      const older = all.slice(0, Math.max(0, all.length - list.children.length)).map(bQueued);
+      if (!S.replay) for (const n of older) n.classList.add("bq-in");
+      list.prepend(...older);
+    } else while (list.children.length > 2) list.firstChild.remove();
+    lastDockKey = dockKeyB();
+    bQueueFit(box);
+    publishSize();
+    btn.focus();   // the focus stays on the line (a click by the keyboard or the mouse)
   }
   // Once in the page: which texts are cut (their fade), the open list at its end (the most recent), its top fade.
   function bQueueFit(box) {
@@ -3741,7 +3949,7 @@
     "turn.end": (m) => ID.test(m.turnId), "turn.undone": (m) => ID.test(m.turnId),
     error: (m) => ID.test(m.id) && isStr(m.title, 500), strip: (m) => ID.test(m.id), queue: (m) => Array.isArray(m.items),
     history: (m) => Array.isArray(m.items), "element.attached": (m) => validElement(m.element), "attachment.added": (m) => validAttachment(m.attachment),
-    "pick.state": (m) => typeof m.active === "boolean", mentions: (m) => isStr(m.query, 200), commands: (m) => Array.isArray(m.items),
+    "pick.state": (m) => typeof m.active === "boolean", "bubble.shown": () => true, mentions: (m) => isStr(m.query, 200), commands: (m) => Array.isArray(m.items),
     usage: (m) => Number.isFinite(m.used) && Number.isFinite(m.size) && m.used >= 0 && m.size >= 0,
     layout: (m) => m.mode === "panel" || m.mode === "bubble",
     "changes.diff": (m) => ID.test(m.turnId) && Array.isArray(m.diffs), "edit.confirm": (m) => ID.test(m.messageId), state: (m) => true, hello: (m) => true, focus: () => true, "copy.done": () => true, "pointer.leave": () => true,
@@ -3750,7 +3958,9 @@
   // ---------------------------------------------------------------- dispatch
   const H = {
     hello(m) {
-      if (m.reducedMotion) document.documentElement.classList.add("reduce-motion"); app.removeAttribute("aria-busy");
+      // Saut #18: sent again when « Réduire les animations » changes — the class follows it both ways
+      document.documentElement.classList.toggle("reduce-motion", !!m.reducedMotion); app.removeAttribute("aria-busy");
+      S.hostShown = m.bubbleShown === true;   // saut #2: this host says when it shows the bubble (`bubble.shown`)
       // B 1.10: the browser's own words for the compact turn (src/i18n-catalog.inc, chat_cb_*), in its language
       L10N.en = m.locale === "en";
       if (m.strings && typeof m.strings === "object" && !Array.isArray(m.strings)) {
@@ -3789,7 +3999,7 @@
       // host's answer to a `bubble.size` (granted `inset`, new bounds): the page answers it only if what it wants changed.
       const opening = m.open !== false;
       if (opening) { closeMenu(); bTipHide(); }
-      applyInset(m.inset);
+      applyInset(m.inset, m.height);
       if (opening) bOpen();
       updateView();
       if (opening) ackSoon(); else publishSize();
@@ -3890,12 +4100,17 @@
     // opening can never show the old conversation, even for one image before its thread.reset
     "bubble.hidden"() {
       if (!BUB()) return;
-      closeMenu(); bTipHide(); tipHide(); chipHover(null, false); closeView(true);
-      stashDraft(); draftKey = ""; resetThread(); clear(cin);
-      app.classList.remove("b-in"); app.classList.add("b-out", "b-gone");
+      closeMenu(); bTipHide(); tipHide(); chipHover(null, false);
+      clearTimeout(bWaitTimer); bWaitTimer = 0; S.bShown = false;
+      const shown = !app.classList.contains("b-gone") && !app.classList.contains("b-wait");
+      app.classList.remove("b-in", "b-wait"); app.classList.add("b-out");
       app.inert = true; app.setAttribute("aria-hidden", "true");
       lastSize = "";
+      clearTimeout(bGoneTimer); bGoneTimer = setTimeout(() => bGoneNow(true), shown ? 130 : 0);
+      if (!shown) bGoneNow(true);   // nothing was on screen: emptied at once, as before
     },
+    // Saut #2: the host shows the surface now (its region set): the entrance starts with what is seen
+    "bubble.shown"() { if (BUB()) bShownNow(); },
     "pointer.leave"() { tipHide(); chipHover(null, false); },   // B 1.5: the host saw the cursor leave the panel
   };
   function receive(m) {
@@ -3956,27 +4171,64 @@
     if (r.animate) return installingIcon();
     return icon(r.icon === "check" ? "check" : "ta-" + r.icon, "tas-i");
   }
+  // Cards #10: the host sends the whole block again on every change; drawn again, the « Installation… » morph was moved
+  // into a new row — an SVG timeline re-inserted restarts (the tray curled into the ring again, the arrow dropped again).
+  // Its rows are now updated in place: the morph never leaves the page while it plays.
+  // Cards #11: an install that ends cut from the morph to the still icon in one image; the morph now fades out over the
+  // still icon (150 ms, its own colour kept), as the tutorial's ending fades into the error icon.
+  function tasRowKids(r, ic) {
+    return [h("span", { class: "tas-logo" }, icon(r.id, "tas-l")),
+      h("span", { class: "tas-tx" }, h("span", { class: "tas-nm", text: r.name }),
+        h("span", { class: "tas-st " + r.ink }, ic, h("span", { text: r.status })),
+        r.note ? h("span", { class: "tas-rn", text: r.note }) : null,
+        r.manual ? h("button", { class: "tas-link", type: "button", "data-tas": "manual-" + r.id, onclick: () => post("agents.setup.manual", { agentId: r.id }) }, r.manual) : null),
+      r.action ? h("button", { class: "tas-btn" + (r.action.strong ? " strong" : ""), type: "button", "data-tas": r.id, "aria-label": r.action.label + " " + r.name,
+                               onclick: () => post("agents.setup.act", { agentId: r.id, action: r.action.id }) }, r.action.label) : null];
+  }
+  function tasIconOut(old, st) {
+    if (S.replay || isReduced() || !old.animate || !old.isConnected) { old.remove(); return; }
+    const r = old.getBoundingClientRect(), pr = st.getBoundingClientRect();
+    old.style.cssText += ";position:absolute;left:" + (r.left - pr.left) + "px;top:" + (r.top - pr.top) + "px;color:" + getComputedStyle(old).color + ";pointer-events:none";
+    old.setAttribute("aria-hidden", "true");
+    const a = old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 150, easing: "ease-out", fill: "forwards" });
+    a.onfinish = a.oncancel = () => old.remove();
+  }
   function renderTas() {
     const keep = tasEl.contains(document.activeElement) ? document.activeElement.dataset.tas : "";   // a click keeps its place
-    const was = new Map(Array.from(tasEl.querySelectorAll("[data-row]")).map((n) => [n.dataset.row, { key: n.dataset.st, icon: n.querySelector("svg.tas-anim") }]));
-    clear(tasEl); const t = TA; if (!t) return;
+    const t = TA;
+    if (!t) { clear(tasEl); return; }
     if (t.accent) tasEl.style.setProperty("--ta-accent", t.accent); else tasEl.style.removeProperty("--ta-accent");
-    const rows = t.rows.map((r) => {
-      const key = r.icon + "|" + r.animate + "|" + r.ink, before = was.get(r.id);
-      // the morph keeps running when the same state is sent again (the host resends the whole block on every change)
-      const ic = r.animate && before && before.key === key && before.icon ? before.icon : stateIcon(r);
-      return h("div", { class: "tas-row", role: "listitem", "data-row": r.id, "data-st": key },
-        h("span", { class: "tas-logo" }, icon(r.id, "tas-l")),
-        h("span", { class: "tas-tx" }, h("span", { class: "tas-nm", text: r.name }),
-          h("span", { class: "tas-st " + r.ink }, ic, h("span", { text: r.status })),
-          r.note ? h("span", { class: "tas-rn", text: r.note }) : null,
-          r.manual ? h("button", { class: "tas-link", type: "button", "data-tas": "manual-" + r.id, onclick: () => post("agents.setup.manual", { agentId: r.id }) }, r.manual) : null),
-        r.action ? h("button", { class: "tas-btn" + (r.action.strong ? " strong" : ""), type: "button", "data-tas": r.id, "aria-label": r.action.label + " " + r.name,
-                                 onclick: () => post("agents.setup.act", { agentId: r.id, action: r.action.id }) }, r.action.label) : null);
-    });
-    tasEl.append(h("h2", { class: "tas-h", id: "tas-h", text: t.title }), h("p", { class: "tas-sub", text: t.body }), h("div", { class: "tas-card", role: "list" }, rows));
-    tasEl.setAttribute("aria-labelledby", "tas-h");   // only once its title is there (the audit: no label pointing at nothing)
-    tasEl.append(h("p", { class: "tas-note", text: t.note }));
+    const card = tasEl.querySelector(".tas-card");
+    const same = !!card && Array.from(card.children).map((n) => n.dataset.row).join() === t.rows.map((r) => r.id).join();
+    if (!same) {
+      clear(tasEl);
+      const rows = t.rows.map((r) => h("div", { class: "tas-row", role: "listitem", "data-row": r.id, "data-st": r.icon + "|" + r.animate + "|" + r.ink }, tasRowKids(r, stateIcon(r))));
+      tasEl.append(h("h2", { class: "tas-h", id: "tas-h", text: t.title }), h("p", { class: "tas-sub", text: t.body }), h("div", { class: "tas-card", role: "list" }, rows));
+      tasEl.setAttribute("aria-labelledby", "tas-h");   // only once its title is there (the audit: no label pointing at nothing)
+      tasEl.append(h("p", { class: "tas-note", text: t.note }));
+    } else {
+      const txt = (sel, v) => { const n = tasEl.querySelector(sel); if (n && n.textContent !== v) n.textContent = v; };
+      txt(".tas-h", t.title); txt(".tas-sub", t.body); txt(".tas-note", t.note);
+      t.rows.forEach((r, i) => {
+        const row = card.children[i], key = r.icon + "|" + r.animate + "|" + r.ink;
+        const fresh = tasRowKids(r, null), tx = row.querySelector(".tas-tx"), st = row.querySelector(".tas-st");
+        if (!tx || !st) { row.replaceChildren(...tasRowKids(r, stateIcon(r))); row.dataset.st = key; return; }
+        // the row's nodes stay in the page (the status line and its icon above all); only what changed is replaced
+        txt("[data-row='" + r.id + "'] .tas-nm", r.name);
+        st.className = "tas-st " + r.ink;
+        const word = st.querySelector(":scope > span"); if (word && word.textContent !== r.status) word.textContent = r.status;
+        if (row.dataset.st !== key) {
+          const old = st.querySelector(":scope > svg:not(.gone)"), ic = stateIcon(r);
+          if (old) { if (old.classList.contains("tas-anim") && ic) { old.classList.add("gone"); tasIconOut(old, st); } else old.remove(); }
+          if (ic) st.insertBefore(ic, st.firstChild);
+          row.dataset.st = key;
+        }
+        for (const cls of ["tas-rn", "tas-link"]) { const n = tx.querySelector(":scope > ." + cls); if (n) n.remove(); }
+        for (const n of Array.from(fresh[1].children).slice(2)) tx.appendChild(n);
+        const btn = row.querySelector(":scope > .tas-btn"); if (btn) btn.remove();
+        if (fresh[2]) row.appendChild(fresh[2]);
+      });
+    }
     if (keep) { const b = tasEl.querySelector("[data-tas='" + keep + "']"); if (b) b.focus({ preventScroll: true }); }
   }
   REQ["agents.setup"] = (m) => !!validTa(m);
@@ -4022,6 +4274,10 @@
   if (/[?&]layout=bubble(&|$)/.test(location.search)) { S.lay.mode = "bubble"; applyLayout(false); }
   renderHeader(); renderComposerBar(); renderDock(true); updateView();
   if (wv) wv.addEventListener("message", (e) => receive(e.data));
-  window.addEventListener("error", (e) => post("panel.log", { level: "error", message: String(e.message).slice(0, 2000) }));
+  // Sauts #3: the bubble's height is drawn inside the ResizeObservers that see its content change (the same image); the
+  // thread's box, above them in the tree, then changes too and its observer is told at the next image — Chromium reports
+  // that as « ResizeObserver loop completed with undelivered notifications ». Nothing is lost (drawBox already keeps the
+  // thread at its end): not a fault of the page, not logged.
+  window.addEventListener("error", (e) => { if (/^ResizeObserver loop/.test(String(e.message))) return; post("panel.log", { level: "error", message: String(e.message).slice(0, 2000) }); });
   post("ready", { v: V, build: BUILD });
 })();

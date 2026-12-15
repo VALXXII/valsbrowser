@@ -356,7 +356,13 @@ svg.i { display: block; flex-shrink: 0; }
 .btn.ghost { background: transparent; color: var(--w80); padding: 0 10px; }
 /* the key on « Autoriser » (Paper, « carte d'autorisation · la carte a le clavier »): 16 high, radius 3, white 16 % on the accent (#3F995F on #1A8641), 11 / 14 white */
 .btn .kbd { display: flex; align-items: center; flex-shrink: 0; height: 16px; padding: 0 4px; border-radius: 3px; background: rgb(255 255 255 / 16%); color: #FFFFFF; font-size: 11px; line-height: 14px; font-weight: 400; }
-.perm:not(.kbd-on) .btn.primary .kbd { display: none; }   /* « ↵ » only while Entrée really allows (the keyboard is in the card) */
+/* « ↵ » only while Entrée really allows (the keyboard is in the card). Cards #4: it came and went in one image and pushed
+   « Refuser » ~20 px; it now opens and closes its own width in 120 ms (the buttons glide), and fades. Its width when shown
+   is its own (--kw, measured by the page); the button's 6 px gap goes with it. */
+.perm .btn.primary .kbd { overflow: hidden; max-width: var(--kw, 24px); transition: max-width 120ms var(--ease-out), padding 120ms var(--ease-out), margin-left 120ms var(--ease-out), opacity 120ms ease-out; }
+.perm:not(.kbd-on) .btn.primary .kbd { max-width: 0; padding-left: 0; padding-right: 0; margin-left: -6px; opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .perm .btn.primary .kbd { transition: none; } }
+:root.reduce-motion .perm .btn.primary .kbd { transition: none; }
 @media (hover: hover) { .btn:hover { background: var(--hover); } .btn.primary:hover { background: #5579FF; } .btn.ghost:hover { background: var(--fill6); color: #FFFFFF; } }
 
 /* error card (6.7 D) */
@@ -428,7 +434,7 @@ svg.i { display: block; flex-shrink: 0; }
 .tas-logo .tas-l { width: 16px; height: 16px; color: #FFFFFF; }
 .tas-tx { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; flex: 1; min-width: 0; }
 .tas-nm { font-size: 14px; font-weight: 500; line-height: 18px; color: #FFFFFF; }
-.tas-st { display: flex; align-items: center; gap: 4px; font-size: 12px; line-height: 16px; color: #A6A6A6; }
+.tas-st { position: relative; display: flex; align-items: center; gap: 4px; font-size: 12px; line-height: 16px; color: #A6A6A6; }   /* relative: an ending morph fades over the still icon (cards #11) */
 .tas-st.accent { color: #2FD1D9; }
 .tas-st.danger { color: var(--danger); }
 .tas-st .tas-i { width: 14px; height: 14px; }
@@ -554,6 +560,15 @@ svg.i { display: block; flex-shrink: 0; }
 .cmd { margin: 0; background: #0E0E0E; border-radius: 4px; padding: 6px 10px; font-family: var(--mono); font-size: 12px; line-height: 18px; color: var(--w90); white-space: pre-wrap; max-height: 120px; overflow: auto; }
 .pop-in { animation: none; }
 @media (prefers-reduced-motion: no-preference) { :root:not(.reduce-motion) .pop-in { animation: rise 200ms var(--ease-out) both; } }
+/* cards #7: reduced motion — the card fades in as the thread's items do (no rise); the switch's knob does not slide */
+@media (prefers-reduced-motion: reduce) { .pop-in { animation: fade 160ms ease both; } .sw i { transition: none; } }
+:root.reduce-motion .pop-in { animation: fade 160ms ease both; }
+:root.reduce-motion .sw i { transition: none; }
+/* cards #2 / #3: the dock's hand-over — what left fades in its own layer over what arrives (the page's dockHandOver); the
+   input comes back with a fade; the next request keeps the card and fades its words in. Opacity only (reduced motion too). */
+.dock-ghosts { position: absolute; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
+.dock-in { animation: fade 120ms ease-out both; }
+.perm.perm-swap > :not(.perm-ft), .bperm.perm-swap > .bperm-rows { animation: fade 120ms ease-out both; }
 
 /* ---------- menus (6.4, 6.5) ---------- */
 .menu { position: absolute; z-index: 10; background: var(--menu); border: 1px solid #FFFFFF1A; border-radius: 12px; box-shadow: #00000080 0 16px 48px;
@@ -752,6 +767,8 @@ svg.i { display: block; flex-shrink: 0; }
 @media (prefers-reduced-motion: reduce) { :root.bub #app.b-in { animation: fade 120ms ease both; } }
 :root.bub.reduce-motion #app.b-in { animation: fade 120ms ease both; }
 :root.bub #app.b-out { opacity: 0; transition: opacity 120ms ease-out, transform 120ms ease-out; pointer-events: none; }
+/* saut #2: the entrance held at its first image until the host shows the surface (`bubble.shown`) */
+:root.bub #app.b-in.b-wait { animation-play-state: paused; }
 /* R18: a short slide from the element's side (faster than the Settings drawer), with a fade; nothing scales */
 @keyframes b-in { from { opacity: 0; transform: translate(var(--b-dx, -12px), var(--b-dy, 0)); } to { opacity: 1; transform: none; } }
 /* the thread scrolls once the bubble is at its maximum: its top fades (1AS0-0) */
@@ -859,6 +876,7 @@ button.bt-st[aria-describedby="b-tip"] { background: #FFFFFF1A; border-radius: 4
 .bqs[hidden], .bq-list[hidden] { display: none; }
 .bq-more:disabled { cursor: default; }
 .bq-more:disabled .cv { display: none; }
+@media (prefers-reduced-motion: no-preference) { :root:not(.reduce-motion) .bq.bq-in { animation: fade 150ms ease-out both; } }   /* saut #11 */
 .bqs.open .bq-list.scrolled, .bqs.tight .bq-list.scrolled { -webkit-mask-image: linear-gradient(transparent, #000 20px); mask-image: linear-gradient(transparent, #000 20px); }
 .bq-tx { display: block; max-height: 40px; overflow: hidden; }
 .bq-tx.cut { -webkit-mask-image: linear-gradient(#000 calc(100% - 18px), transparent); mask-image: linear-gradient(#000 calc(100% - 18px), transparent); }

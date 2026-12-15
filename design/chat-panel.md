@@ -120,7 +120,7 @@ interface Action { id: Id; label: string; primary?: boolean; }
 | `type` | Champs | Effet dans le panneau |
 |---|---|---|
 | `layout` *(1.8)* | `mode` (`"panel"` / `"bubble"`), `maxWidth?`, `maxHeight?` (px CSS), `side?`, `element?`, `open?`, `inset?` *(1.9)* `{top, right, bottom, left}` | Disposition de la page : panneau à droite (défaut) ou **bulle compacte** du mode Commentaire (§19). Envoyé à l'ouverture et à chaque bascule. En bulle, le panneau répond `bubble.size`. |
-| `hello` | `v`, `locale` (`"fr"` / `"en"`), `platform` (`"windows"`), `reducedMotion?` (bool, si Windows le demande), `strings?` *(1.10)* (objet `id → texte` : les mots du tour compact dans la langue du navigateur, ids `chat_cb_*` du catalogue, paires `_one` / `_other`) | Initialise. `reducedMotion` s'ajoute à `prefers-reduced-motion`. `strings` : seules les clés `chat_cb_*` de 200 caractères au plus sont gardées ; sans elles, le panneau a ses mots français (§28). |
+| `hello` | `v`, `locale` (`"fr"` / `"en"`), `platform` (`"windows"`), `reducedMotion?` (bool, si Windows le demande), `strings?` *(1.10)* (objet `id → texte` : les mots du tour compact dans la langue du navigateur, ids `chat_cb_*` du catalogue, paires `_one` / `_other`) | Initialise (peut être renvoyé : `reducedMotion` suivi dans les deux sens ; `bubbleShown` : §29). `reducedMotion` s'ajoute à `prefers-reduced-motion`. `strings` : seules les clés `chat_cb_*` de 200 caractères au plus sont gardées ; sans elles, le panneau a ses mots français (§28). |
 | `state` | voir §4.1 | Fusion **par clé de premier niveau** : une clé absente garde sa valeur, `null` l'efface. |
 | `thread.reset` | `conversationId`, `items: Item[]` (§4.2) | Remplace tout le fil (ouverture d'une conversation, nouveau chat = `items: []`). |
 | `thread.append` | `items: Item[]` | Ajoute des éléments déjà terminés (suite d'un historique découpé). |
@@ -940,3 +940,26 @@ tests : `tests/chat-panel/compact_b.py`.
   commande (ou un texte cherché) trop longue coupée à la fin, un fichier ou un outil au milieu ; une page dit son domaine
   seul (coupé au milieu s'il est trop long). Une pastille qui n'a que des échecs garde les pastilles courtes (icône et nombre,
   pas les noms en entier du cas 8). La bulle est centrée au pixel près sur la pastille (depuis le bord intérieur du chat). Une commande lancée seule et en échec : la pastille dit « 1 échec ».
+  commande (ou un texte cherché) trop longue coupée à la fin, un fichier ou un outil au milieu, une adresse au milieu de son
+  chemin (le domaine reste). Une commande lancée seule et en échec : la pastille dit « 1 échec ».
+
+## 29. Les 22 sauts d'animation du panneau (audit de Fix, 15 déc. 2026)
+
+Règle de Val : aucune animation ne saute. Corrigé à la cause, sans retirer ni raccourcir d'animation ; preuve image par image
+`tests/chat-panel/sauts_22.py` (chaque saut échoue sur les fichiers d'avant, passe maintenant ; 100 % / 150 %, collé en bas /
+remonté, interrompu à mi-course). Compatible, `"v": 1` ; ajouts au contrat (bulle) :
+- **`hello.bubbleShown`** (bool, hôte → page) : l'hôte envoie **`bubble.shown`** quand il montre la surface (sa région posée : à
+  l'accusé, à la première mesure de l'élément, au délai de sûreté, au retour au premier plan). La page tient alors son entrée
+  à sa première image jusqu'à `bubble.shown` (2,6 s au plus) ; sans `bubbleShown`, comme avant. Une ouverture sur l'élément de
+  la bulle déjà à l'écran ne rejoue pas l'entrée.
+- **`layout.height`** (hôte → page, avec `open: false`) : la hauteur (px CSS) pour laquelle `inset` a été placé. La page dessine
+  une nouvelle hauteur **dans la tâche où elle la demande** (`bubble.size`), non plus à la réponse de l'hôte ; une bulle au-dessus
+  de son élément garde son bas (`inset.top + height`). Les bords de la surface tombent sur les pixels de la région de l'hôte
+  (`px(inset) + lround(taille × k)`, 125 % / 150 %).
+- **`bubble.hidden`** : la page joue sa sortie (120 ms, inerte et `aria-hidden` tout de suite) puis vide le fil ; une ouverture
+  pendant la sortie la termine aussitôt. L'hôte garde sa région 120 ms pour cette sortie (tout de suite en mouvement réduit).
+- `hello` peut être renvoyé : `reducedMotion` est suivi dans les deux sens.
+- Carte d'autorisation : ce qui quitte le dock (champ ou carte) s'efface dans sa couche (`.dock-ghosts`) au-dessus de ce qui
+  arrive ; la demande suivante garde la carte et fond seulement ses mots ; « ↵ » ouvre et ferme sa largeur (120 ms) ; « Détails »
+  s'ouvre avec son chevron ; le fil collé en bas glisse avec le dock (200 ms) ; barre de préparation et bloc « Ton agent » mis
+  à jour en place (la barre glisse, l'animation d'installation n'est jamais réinsérée, sa fin s'efface sur l'icône fixe).

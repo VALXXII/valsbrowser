@@ -7,15 +7,17 @@
   const posted = (window.__posted = []);
   window.__scenarioDone = false;
   window.__scenario = {};
-  let bubbleOn = false, curTurn = null, lastLay = {};
+  let bubbleOn = false, curTurn = null, lastLay = {}, waitingAck = false;
   function send(m) {
     const msg = JSON.parse(JSON.stringify(Object.assign({ v: 1 }, m)));
     if (msg.type === "layout") {   // the fake host's « window »: sized from bubble.size while in bubble layout
       bubbleOn = msg.mode === "bubble";
       lastLay = Object.assign({}, lastLay, msg);
+      if (bubbleOn && msg.open !== false) { waitingAck = true; window.__shownAt = 0; window.__region = null; }   // R18: shown at the page's acknowledgement
       if (!bubbleOn) { document.documentElement.style.width = ""; document.documentElement.style.height = ""; }
     }
     if (msg.type === "turn.start") curTurn = msg.turnId;
+    if (msg.type === "agents.setup") window.__taLastMsg = msg;   // QA (sauts c10): the block as last sent
     if (msg.type === "thread.reset") { curTurn = null; for (const it of msg.items || []) if (it.type === "turn.start") curTurn = it.turnId; }
     for (const f of listeners) f({ data: msg });
   }
@@ -145,6 +147,7 @@
     "c-profil-neuf": [LAY(), st({ agents: [{ id: "claude", name: "Claude Code", icon: "claude", status: "preparing", detail: "Préparation de Claude…", progress: 0 }], agentId: "claude", model: null, efforts: [], effort: null }), { type: "thread.reset", conversationId: "new", items: [] }],
     "profil-neuf": [st({ agents: [{ id: "claude", name: "Claude Code", icon: "claude", status: "ready" }], agentId: "claude", model: null, efforts: [], effort: null }), { type: "thread.reset", conversationId: "new", items: [] }],
     "c-2-envoye": cRun(),
+    "c-2-envoye-max": cRun({ maxHeight: 200 }),   // sauts c1: a request arriving in a bubble at its maximum height
     "c-2.1-survol": cRun(),
     "c-2.1-arrete": [LAY(), st(conv("Bouton de paiement")), { type: "thread.reset", conversationId: "c1", items: cRunning().concat([{ type: "turn.end", turnId: "t1", stopReason: "cancelled", durationMs: 9000 }]) }],
     "c-2-autorisation": cRun({ maxHeight: 303 }).concat([C_PERM, wait(60)]),   // Paper 1ANU-0 (card 26HS-0, 24 Nov 2026): « Auto. » drawn off
@@ -794,12 +797,35 @@
       // side (window.__grant caps a side, to play a screen edge); `layout {open: false, inset}` gives it after each
       // bubble.size. The overflow asked only sets the visible and clickable region (not played here).
       case "bubble.size": {
-        const g = window.__grant || {}, side = (k) => Math.max(0, Math.min(400, g[k] == null ? 400 : g[k]));
-        const inset = { top: side("top"), right: side("right"), bottom: side("bottom"), left: side("left") };
-        window.__inset = inset; window.__surface = { width: m.width, height: m.height };
-        window.__region = { x: inset.left - (m.overflowLeft || 0), y: inset.top - (m.overflowTop || 0), width: m.width + (m.overflowLeft || 0) + (m.overflowRight || 0), height: m.height + (m.overflowTop || 0) + (m.overflowBottom || 0) };
-        document.documentElement.style.width = (m.width + inset.left + inset.right) + "px"; document.documentElement.style.height = (m.height + inset.top + inset.bottom) + "px";
-        send({ type: "layout", mode: "bubble", open: false, maxWidth: lastLay.maxWidth, maxHeight: lastLay.maxHeight, side: lastLay.side, element: lastLay.element, inset });
+        // sauts (15 Dec 2026): the real host answers one message later (window.__hostLag images; the page's frames are
+        // drawn meanwhile), sets its region when it gets the size (window.__region, device px of the window as
+        // chat-bubble.h Reframe rounds them), says the height it placed (`height`) and, once the opening is
+        // acknowledged, shows the surface (`bubble.shown`, window.__revealLag ms later: its measure of the element)
+        const answer = () => {
+          const g = window.__grant || {}, side = (k) => Math.max(0, Math.min(400, g[k] == null ? 400 : g[k]));
+          const inset = { top: side("top"), right: side("right"), bottom: side("bottom"), left: side("left") };
+          // R19: a bubble above its element keeps its bottom: its window is as tall as it may grow, its top moves
+          if (lastLay.side === "above" && !m.resized) inset.top += Math.max(0, (lastLay.maxHeight || 520) - m.height);
+          window.__inset = inset; window.__surface = { width: m.width, height: m.height };
+          const k = window.devicePixelRatio || 1, px = (c) => Math.floor(c * k + 0.5);
+          const ot = Math.min(m.overflowTop || 0, inset.top), ol = Math.min(m.overflowLeft || 0, inset.left), ob = Math.min(m.overflowBottom || 0, inset.bottom), orr = Math.min(m.overflowRight || 0, inset.right);
+          window.__region = { x: inset.left - ol, y: inset.top - ot, width: m.width + ol + orr, height: m.height + ot + ob,
+            dev: { left: px(inset.left) - px(ol), top: px(inset.top) - px(ot), right: px(inset.left) + Math.round(m.width * k) + px(orr), bottom: px(inset.top) + Math.round(m.height * k) + px(ob) } };
+          (window.__regions = window.__regions || []).push([performance.now(), window.__region.dev]);
+          return () => {
+          document.documentElement.style.width = (m.width + inset.left + inset.right) + "px"; document.documentElement.style.height = (m.height + inset.top + inset.bottom) + "px";
+          send({ type: "layout", mode: "bubble", open: false, maxWidth: lastLay.maxWidth, maxHeight: lastLay.maxHeight, side: lastLay.side, element: lastLay.element, inset, height: m.height });
+          if (waitingAck) {
+            waitingAck = false;
+            const show = () => { window.__shownAt = performance.now(); if (bubbleOn) send({ type: "bubble.shown" }); };
+            if (window.__revealLag) setTimeout(show, window.__revealLag); else show();
+          }
+          };
+        };
+        // the host gets the size after window.__hostLag images and sets its region at once; its answer reaches the page
+        // window.__answerLag images later
+        const later = (n, fn) => { if (!n) { fn(); return; } const f = () => { if (--n > 0) requestAnimationFrame(f); else fn(); }; requestAnimationFrame(f); };
+        later(window.__hostLag || 0, () => { const send2 = answer(); later(window.__answerLag || 0, send2); });
         break;
       }
       case "close": if (bubbleOn && window.__scenarioName === "interactive") setTimeout(() => { send(LAY()); send({ type: "focus", target: "composer" }); }, 700); break;
@@ -832,7 +858,7 @@
   async function run() {
     const name = new URLSearchParams(location.search).get("scenario") || "interactive";
     window.__scenarioName = name;
-    send({ type: "hello", locale: "fr", platform: "windows" });
+    send({ type: "hello", locale: "fr", platform: "windows", bubbleShown: !window.__oldHost });
     // dev.html?layout=bubble (no scenario): the interactive fake host in the comment-mode bubble
     const bubble = new URLSearchParams(location.search).get("layout") === "bubble";
     const steps = SC[name] || (bubble ? [LAY()] : []).concat([st(), { type: "thread.reset", conversationId: "new", items: [] }]);

@@ -148,6 +148,11 @@ RECT ToScreen(double x, double y, double w, double h, double vw) {
 int FreeHeightCss() { const RECT a = PageArea(); return std::max(120, int((a.bottom - a.top) / Dpi()) - 2 * BubbleMarginCss); }
 const char* SideName(ChatBubble::Side s) { switch (s) { case ChatBubble::Side::Left: return "left"; case ChatBubble::Side::Below: return "below"; case ChatBubble::Side::Above: return "above"; case ChatBubble::Side::Inside: return "inside"; default: return "right"; } }
 
+// Sauts #2 (Fix's audit, 15 Dec 2026): the page started its entrance when it got the opening layout, the surface was shown
+// later (at the acknowledgement, at the page's first measure, at the safety delay) — half of it already played, or all of
+// it. The page now holds its entrance until the host says the surface is shown (`bubble.shown`, announced by
+// `hello.bubbleShown`). Sent wherever a hidden surface gets its region back.
+void SendShown() { if (panelReady && bubble.open) Send("bubble.shown", SJ::Value::Obj()); }
 // contract B 1.8 §19.1: the page's layout, sent at every opening of the bubble, every switch, and new bounds (open false)
 void SendLayout(bool openNow) {
     SJ::Value m = SJ::Value::Obj();
@@ -169,6 +174,9 @@ void SendLayout(bool openNow) {
         }
         {   SJ::Value in = SJ::Value::Obj(); in.Set("top", SJ::Value::Int(bubble.inset.top)); in.Set("right", SJ::Value::Int(bubble.inset.right)); in.Set("bottom", SJ::Value::Int(bubble.inset.bottom)); in.Set("left", SJ::Value::Int(bubble.inset.left));
             m.Set("inset", std::move(in)); }   // R3: where the surface sits in the window (0 at rest: Paper's bubble has no shadow)
+        // sauts #3: the height (CSS px) this inset was placed for — the page draws a new height at once and, for a bubble
+        // above its element, keeps the bottom where the host has it (inset top + this height)
+        if (bubble.sizeH > 0) m.Set("height", SJ::Value::Int(bubble.resized ? bubble.sizeH : std::clamp(bubble.sizeH, 40, BubbleMaxHeightCss)));
     } else m.Set("mode", Str(std::string("panel")));
     Send("layout", std::move(m));
 }
@@ -443,7 +451,7 @@ void BubbleBack(const wchar_t* why) {
     if (!bubble.open || !bubble.away || !bubble.hwnd) return;
     bubble.away = false;
     PlaceBubble();   // the page may have moved meanwhile
-    if (BubbleHidesBehindOthers && !bubble.waitingAck) { const RECT rg = bubble.region; SetWindowRgn(bubble.hwnd, CreateRectRgn(rg.left, rg.top, rg.right, rg.bottom), TRUE); ShowWindow(bubble.hwnd, SW_SHOWNA); }
+    if (BubbleHidesBehindOthers && !bubble.waitingAck) { const RECT rg = bubble.region; SetWindowRgn(bubble.hwnd, CreateRectRgn(rg.left, rg.top, rg.right, rg.bottom), TRUE); ShowWindow(bubble.hwnd, SW_SHOWNA); SendShown(); }
     if (bubble.hadKeyboard && !bubble.waitingAck && !MouseDown()) KeyboardToBubble(L"shown again");   // M4 (a): checked and retried   // i18n-exempt: log detail
     Diag(std::wstring(BubbleHidesBehindOthers ? L"the bubble is shown again (" : L"the browser is back with its bubble (") + why + L")");
 }
@@ -561,6 +569,7 @@ LRESULT CALLBACK BubbleProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_TIMER && w == 0xB5) { KillTimer(h, 0xB5); FlushFollowTrace(); followLastPlaced = FollowPos{}; return 0; }
     if (m == WM_APP + 5) { UiBeat(w); return 0; }   // R39: the UI thread watch
     if (m == WM_TIMER && w == 0xB3) { KeyboardTry(); return 0; }   // M4
+    if (m == WM_TIMER && w == 0xB6) { KillTimer(h, 0xB6); if (!bubble.open) SetWindowRgn(h, CreateRectRgn(0, 0, 0, 0), TRUE); return 0; }   // sauts #1: the page's exit has played
     if (m == WM_TIMER && w == 0xB2) { KillTimer(h, 0xB2);
         // C1 (« chat page delayed by 4 s », replayed on a hidden desktop): a click before the chat's page exists — its page was
         // ready 2.1 s after its request on a busy machine, the 2 s safety came first and showed an EMPTY bubble for ~0.1 s.
@@ -601,7 +610,7 @@ void WarmBubble() {
     EnsureInit(); if (!EnsureBubbleWindow()) return;
     if (post) KillTimer(post, DestroyTimer);
     const RECT a = PageArea(); const float k = Dpi(); const int w = int(std::lround((BubbleWidthCss + 2 * BubbleMarginCss) * k)), h = int(std::lround(BubbleMaxHeightCss * k));
-    SetWindowRgn(bubble.hwnd, CreateRectRgn(0, 0, 0, 0), FALSE);
+    KillTimer(bubble.hwnd, 0xB6); SetWindowRgn(bubble.hwnd, CreateRectRgn(0, 0, 0, 0), FALSE);
     SetWindowPos(bubble.hwnd, HWND_TOP, a.left, a.top, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     bubble.win = RECT{}; bubble.region = RECT{};
     if (!view.Usable(environment.p)) { view.Destroy(); panelReady = false; stats.requestedAt = stats.createdAt = stats.readyAt = 0;   // made in advance: no opening to time
@@ -613,7 +622,7 @@ void WarmBubble() {
 }
 void CoolBubble() {   // Mode Commentaire left (or the panel chosen): the window goes away; the WebView is destroyed when idle, as before
     if (!bubble.warm || bubble.open) return;
-    bubble.warm = false; if (bubble.hwnd) ShowWindow(bubble.hwnd, SW_HIDE);
+    bubble.warm = false; if (bubble.hwnd) { KillTimer(bubble.hwnd, 0xB6); ShowWindow(bubble.hwnd, SW_HIDE); }
     if (!Open()) { view.Show(false); if (post) SetTimer(post, DestroyTimer, PanelIdleMs(), nullptr); }
 }
 void FinishOpening();
@@ -630,7 +639,7 @@ void EnsureOnScreen(const wchar_t* why) {
         POINT c{}; bubble.click = GetCursorPos(&c) && PtInRect(&bubble.element, c) ? ChatBubble::Point{c.x, c.y, true} : ChatBubble::Point{};
         bubble.anchor = ChatBubble::Anchor{}; bubble.side = ChatBubble::Side::Right;
         PlaceBubble();
-        const RECT rg = bubble.region; SetWindowRgn(bubble.hwnd, CreateRectRgn(rg.left, rg.top, rg.right, rg.bottom), TRUE); ShowWindow(bubble.hwnd, SW_SHOWNA);
+        const RECT rg = bubble.region; SetWindowRgn(bubble.hwnd, CreateRectRgn(rg.left, rg.top, rg.right, rg.bottom), TRUE); ShowWindow(bubble.hwnd, SW_SHOWNA); SendShown();
     }
     SetForegroundWindow(bubble.hwnd); PostMessageW(bubble.hwnd, WM_APP + 2, 0, 0);
 }
@@ -661,9 +670,16 @@ void OpenBubble(const std::string& conv, const RECT* element, const std::string&
     if (!again) { bubble.side = ChatBubble::Side::Right; bubble.h = 0; bubble.over = bubble.inset = ChatBubble::Edges{}; bubble.sizeW = bubble.sizeH = -1; bubble.anchor = ChatBubble::Anchor{}; bubble.endAsked = false; bubble.roomCss = 0; bubble.resized = false; bubble.baseHCss = 0; bubble.resizeMax = ChatBubble::ResizeMax{}; }
     stats = OpenStats{}; stats.requestedAt = Ann::NowMs();
     UiSlow slowOpen("open");
+    // Sauts #19: an opening on the bubble already open (`again`) kept its window — its WebView was set to 10 x 10 and never
+    // placed back (PlaceBubble only places it when the window changes): it keeps its bounds now
+    const bool keepShown = again && IsWindowVisible(bubble.hwnd) && !bubble.waitingAck;
     if (!view.Usable(environment.p)) { view.Destroy(); panelReady = false; if (!view.Create(environment.p, bubble.hwnd, {0, 0, 10, 10})) { bubble.open = false; Diag(L"bubble WebView creation refused"); return; } }
-    else view.Reparent(bubble.hwnd, {0, 0, 10, 10});
+    else if (!keepShown) view.Reparent(bubble.hwnd, {0, 0, 10, 10});
     if (!again) { bubble.win = RECT{}; bubble.region = RECT{}; }
+    // Sauts #7: from A's bubble to element B, the region was set at B's place (A's old surface for an image there) before
+    // it was emptied: the opening waits for its page with an empty region BEFORE it is placed (PlaceBubble then only keeps
+    // the region for the reveal)
+    if (!keepShown) { KillTimer(bubble.hwnd, 0xB6); bubble.waitingAck = true; SetWindowRgn(bubble.hwnd, CreateRectRgn(0, 0, 0, 0), FALSE); }
     // Lot 1b (real-window monkey of 24 Nov 2026, seed 1 #185 / #219; replayed without a window): placing the bubble told the
     // page its new bounds (layout {open: false}) BEFORE the opening layout. The page answers such a layout at once, with the
     // height of what it still shows — the conversation of before — and the host took that size for the opening's
@@ -672,9 +688,8 @@ void OpenBubble(const std::string& conv, const RECT* element, const std::string&
     bubble.opening = panelReady; PlaceBubble(); bubble.opening = false;
     bubble.openedAt = Ann::NowMs();
     view.Show(true);   // the page renders and measures while the window shows nothing
-    if (again && IsWindowVisible(bubble.hwnd) && !bubble.waitingAck) { EnsureOnScreen(L"a click on its element"); }   // i18n-exempt: log detail
-    else {   // R18: an empty region (the page renders and measures), the surface revealed at its place once it says its size
-        bubble.waitingAck = true; SetWindowRgn(bubble.hwnd, CreateRectRgn(0, 0, 0, 0), FALSE);
+    if (keepShown) { EnsureOnScreen(L"a click on its element"); }   // i18n-exempt: log detail
+    else {   // R18: an empty region (the page renders and measures, set above), the surface revealed at its place once it says its size
         ShowWindow(bubble.hwnd, SW_SHOWNA); SetTimer(bubble.hwnd, 0xB2, panelReady ? 300 : 2000, nullptr);   // a page still being created answers later
     }
     // R18: the opening layout leaves first; everything else waits for the next turn of the message loop
@@ -699,7 +714,7 @@ void CheckBubbleShown() {
     if (visible && !empty && whole) return;
     Diag(std::wstring(L"the bubble was open but not on screen (") + (!visible ? L"window hidden" : empty ? L"empty region" : L"not whole in the visible area") + L"): placed again");   // i18n-exempt: log detail
     bubble.anchor = ChatBubble::Anchor{}; bubble.win = RECT{}; bubble.region = RECT{}; bubble.side = ChatBubble::Side::Right;
-    PlaceBubble(); ShowWindow(bubble.hwnd, SW_SHOWNA);
+    PlaceBubble(); ShowWindow(bubble.hwnd, SW_SHOWNA); SendShown();
 }
 void FinishOpening() {
     if (!bubble.open) return;
@@ -746,6 +761,7 @@ void RevealBubble(const wchar_t* why) {
     if (BubbleHidden()) { Diag(L"bubble ready at its place, hidden while another application is in front"); return; }   // BubbleBack shows it
     const RECT rg = bubble.region; SetWindowRgn(bubble.hwnd, CreateRectRgn(rg.left, rg.top, rg.right, rg.bottom), TRUE);   // the surface appears, at its place
     ShowWindow(bubble.hwnd, SW_SHOWNA);   // opening time (24 ms in a real window): the foreground is taken right after, with the keyboard (WM_APP + 2)
+    SendShown();   // sauts #2: the page's entrance starts with what is seen
     PostMessageW(bubble.hwnd, WM_APP + 2, 0, 0);   // the caret to the bubble
     Diag(std::wstring(L"bubble shown at its place ") + why + L" after " + Ann::Ms(Ann::NowMs() - bubble.openedAt) + L" ms");
     if (early.conv == bubble.conv && early.at > 0 && bubble.openedAt - early.at < 2000)   // opening time, by phase (section.hero 150 to 167 ms for 150)
@@ -767,10 +783,14 @@ void ForgetUnsent(const std::string& conv) {
 void CloseBubble(bool focusPage) {
     if (!bubble.open) return;
     ForgetUnsent(bubble.conv);   // M6 / F5
-    const bool wasAway = bubble.away;
+    const bool wasAway = bubble.away, wasWaiting = bubble.waitingAck;
     bubble.open = false; bubble.away = false; bubble.closedAt = Ann::NowMs(); uiWatch.to = nullptr; bubble.waitingAck = false; if (bubble.hwnd) KillTimer(bubble.hwnd, 0xB2);
     const bool keepWarm = CommentLayout() && Ann::s.active;   // R18: ready for the next click
-    if (bubble.hwnd) { if (keepWarm) { SetWindowRgn(bubble.hwnd, CreateRectRgn(0, 0, 0, 0), TRUE); if (wasAway) ShowWindow(bubble.hwnd, SW_SHOWNA); bubble.win = RECT{}; bubble.region = RECT{}; bubble.warm = true; } else ShowWindow(bubble.hwnd, SW_HIDE); }   // warm: shown, empty region
+    // Sauts #1 (Fix's audit): the region was emptied in the same instant — the page's 120 ms exit played in an empty region.
+    // A surface on screen now keeps its region for the exit (the page is inert, `bubble.hidden` below), then it is emptied
+    // (timer 0xB6); an opening meanwhile empties it at once (OpenBubble). Reduced motion, hidden, or not shown yet: at once.
+    const bool exitShown = keepWarm && !wasAway && !wasWaiting && !Ann::Reduced() && !IsRectEmpty(&bubble.region);
+    if (bubble.hwnd) { if (keepWarm) { if (exitShown) SetTimer(bubble.hwnd, 0xB6, 130, nullptr); else SetWindowRgn(bubble.hwnd, CreateRectRgn(0, 0, 0, 0), TRUE); if (wasAway) ShowWindow(bubble.hwnd, SW_SHOWNA); bubble.win = RECT{}; bubble.region = RECT{}; bubble.warm = true; } else { KillTimer(bubble.hwnd, 0xB6); ShowWindow(bubble.hwnd, SW_HIDE); } }   // warm: shown, empty region
     if (!keepWarm) { view.Show(false); bubble.warm = false; if (post) SetTimer(post, DestroyTimer, PanelIdleMs(), nullptr); }
     if (auto t = ChatTab()) Query(t, L"follow", L"null", nullptr);
     if (panelReady) Send("bubble.hidden", SJ::Value::Obj());   // M2 / F4 (P's contract): invisible, inert, aria-hidden, thread emptied — never the old one shown again
