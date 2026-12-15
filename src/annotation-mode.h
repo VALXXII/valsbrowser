@@ -109,6 +109,9 @@ bool Reduced() { return motion.ReducedMotion(); }
 // on / off). Reduced motion: no slide (the band fades at its place; the page steps in at the start, out at the end).
 inline constexpr int BandSlideInMs = 240, BandSlideOutMs = 240;   // R25: ~12 frames at 60 Hz, regular steps
 AUI::Ramp bandSlide; bool bandSliding = false, bandHideAtEnd = false, bandFadeOut = false; int bandFrames = 0;
+// Jump audit 2, by construction: at the entry the band is shown (fully hidden) first and the ramp starts at the NEXT frame,
+// once that first present is on screen (bandArmed); the entry veil starts then too (veilOwed), never before the band.
+bool bandArmed = false, veilOwed = false;
 // Jump audit 10: how far the toolbar button shows « on »: the slide's own value while it moves, else the mode's state.
 bool Selecting();
 float ToolbarOn() { return bandSliding ? NativeChrome::Motion::Clamp(bandSlide.Value(NativeChrome::Motion::Now())) : Selecting() ? 1.f : 0.f; }
@@ -312,22 +315,32 @@ void SyncChrome() {
         AUI::PaintToolbarButton(t, f, b, box, v);
     };
 }
-RECT BandRect() {
+// The band's rectangle when `band` DIP of it are shown (its top fixed, its bottom on the page's top): BandRect() for what is
+// shown now, BandRectFor(height) for where it rests (the slide's window, jump audit 2).
+RECT BandRectFor(float band) {
     RECT c{}; GetClientRect(window, &c);
     // Mode Focus (owner's rule 2026-11-24, Paper « Annotation + Focus · barre du haut » 203J-0): the banner at the very top,
     // 4 DIP in from the window's left and right edges; the tabs and toolbar float under it (src/focus-mode.h).
-    if (chrome.floating) { const auto b = NativeChrome::FocusMode::Banner(chrome.ClientWidth(), chrome.annotationBand); return {S(b.left), S(b.top), S(b.right), S(b.bottom)}; }
-    if (chrome.sidebar) return {S(chrome.SidebarZoneLeft()), S(chrome.ContentTop() - chrome.annotationBand), c.right - S(NativeChrome::Sidebar::Zone::inset), S(chrome.ContentTop())};   // #127: over the page's width (answer 6)
-    return {0, S(chrome.ContentTop() - chrome.annotationBand), c.right, S(chrome.ContentTop())};
+    if (chrome.floating) { const auto b = NativeChrome::FocusMode::Banner(chrome.ClientWidth(), band); return {S(b.left), S(b.top), S(b.right), S(b.bottom)}; }
+    const float top = chrome.ContentTop() - chrome.annotationBand;
+    if (chrome.sidebar) return {S(chrome.SidebarZoneLeft()), S(top), c.right - S(NativeChrome::Sidebar::Zone::inset), S(top + band)};   // #127: over the page's width (answer 6)
+    return {0, S(top), c.right, S(top + band)};
 }
+RECT BandRect() { return BandRectFor(chrome.annotationBand); }
 // The band in its rectangle, cut where the complete column is open over the page (a narrow window's fold button): the
 // same right edge as the hole src/main.cpp SidebarHoles cuts in the page windows. Mode Focus's column comes back UNDER
 // the banner (Paper 2091-0 / 20EJ-0): nothing to cut there.
-RECT CoveredBand() {
-    const RECT r = BandRect();
+RECT CoveredBandFor(float band) {
+    const RECT r = BandRectFor(band);
     const bool over = chrome.sidebar && chrome.sidebarOverlay && !chrome.sideHidden && !InFullscreen();
     banner.SetCover(r, over ? S(chrome.sideOver.column + NativeChrome::Sidebar::Overlay::border) : 0);
     return r;
+}
+RECT CoveredBand() { return CoveredBandFor(chrome.annotationBand); }
+// The band at its place: while the slide drives it, its window at the full rectangle and its pixels down to the page's top.
+void PlaceBand() {
+    if (banner.Driven()) banner.SlideTo(CoveredBandFor(float(AUI::BannerSpec::height)), BandRect().bottom);
+    else banner.Move(CoveredBand());
 }
 RECT PageClient(const std::shared_ptr<Tab>& t) {
     if (t && !IsRectEmpty(&t->placed)) return t->placed;
@@ -354,7 +367,7 @@ void Place() {
         if (banner.OnScreen()) { banner.Hide(false); banner.SetHidden(0); }
         if (s.active && EnsurePost()) PostMessageW(post, FullscreenExit, 0, 0);
     }
-    if (s.active || bandSliding || bandFadeOut) banner.Move(CoveredBand());   // jump audit 1: also while it slides out after the exit
+    if (s.active || bandSliding || bandFadeOut) PlaceBand();   // jump audit 1: also while it slides out after the exit
     if (veil.Running()) veil.Move(VeilRect(Active()));
     Chat::Layout();
     XoReposition();   // iframes case 2: the frame card and its panel follow the layout
@@ -953,9 +966,16 @@ void XoReset() { XoCardGone(false); xo = XoHover{}; }
 // (an interruption turns round where it is); the band is rendered once per frame (Move from Layout).
 void BandSlideApply(NativeChrome::Motion::Time now) {
     const float full = float(AUI::BannerSpec::height), cur = AUI::BandSlideHeight(bandSlide.Value(now), full, false);
-    chrome.annotationBand = cur; banner.SetHidden(full - cur); SyncChrome(); Layout();
-    banner.Move(CoveredBand());   // already placed by Layout (Place): no second render
+    const bool growing = cur > chrome.annotationBand;
+    chrome.annotationBand = cur;
+    // Jump audit 2, the order by construction (never a frame with the page moved and no band under the toolbar): growing,
+    // the band is presented before the page moves (for an instant it covers the page's top, never a gap); shrinking, the
+    // page moves first (Layout -> Place presents the band after it).
+    if (growing) PlaceBand();
+    SyncChrome(); Layout();
+    PlaceBand();   // already placed: no second render
 }
+void StartVeil() { if (!veil.Start(VeilRect(Active()), Reduced())) Log(L"ANNOTATE entry veil unavailable"); }   // V3-B: entry only
 struct BandSlideClient : AUI::Animator::Client {
     bool Frame(NativeChrome::Motion::Time now) override {
         if (bandFadeOut) {   // reduced motion's exit: the band fades at its place, then the page steps up
@@ -964,11 +984,16 @@ struct BandSlideClient : AUI::Animator::Client {
             Log(L"ANNOTATE band faded out (reduced motion)"); return false;
         }
         if (!bandSliding) return false;
+        if (bandArmed) {   // the band's first present (fully hidden) went out at the previous frame: the ramp starts now, on this clock
+            bandArmed = false; bandSlide.Set(1.f, now, BandSlideInMs, AUI::Curves::easeOut);
+            if (veilOwed) { veilOwed = false; StartVeil(); }   // the veil after the band, never holding its first frames back
+            return true;
+        }
         BandSlideApply(now); ++bandFrames;
         if (bandSlide.Moving(now)) return true;
         bandSliding = false; Layout();   // R25: the one size change, on the side that is out of sight
         if (bandHideAtEnd) { bandHideAtEnd = false; banner.Hide(false); banner.SetHidden(0); chrome.annotationBand = 0; SyncChrome(); Layout(); }
-        else banner.SetSlideDriven(false);
+        else { banner.SetHidden(0); banner.SetSlideDriven(false); }
         Log(L"ANNOTATE band slide done (" + std::to_wstring(int(chrome.annotationBand)) + L" DIP, " + std::to_wstring(bandFrames) + L" frames)"); bandFrames = 0;
         return false;
     }
@@ -977,27 +1002,28 @@ struct BandSlideClient : AUI::Animator::Client {
 void BandIn(bool reduced) {
     const float full = float(AUI::BannerSpec::height);
     bandHideAtEnd = false; bandFadeOut = false;
-    if (reduced) {   // a 150 ms fade at its place (the band's presence), the page under it at once
-        bandSliding = false; bandSlide.Snap(1.f); banner.SetSlideDriven(false); banner.SetHidden(0);
-        chrome.annotationBand = full; SyncChrome(); Layout();
-        banner.Show(CoveredBand(), true);
+    if (reduced) {   // no motion: the band whole at once, presented BEFORE the page steps under it (no frame with the page down and no band)
+        bandSliding = bandArmed = false; bandSlide.Snap(1.f); banner.SetHidden(0);
+        chrome.annotationBand = full;
+        banner.Show(CoveredBand(), true, true); banner.SetSlideDriven(false);   // open at once (not a fade over an empty strip)
+        SyncChrome(); Layout();
         return;
     }
     const bool turning = bandSliding;   // jump audit 4: it was sliding out: it turns round where it is
-    if (!turning) bandSlide.Snap(0.f);
+    if (!turning) { bandSlide.Snap(0.f); bandArmed = true; }   // jump audit 2: the ramp waits for the band's first present (next frame)
     bandSliding = true; AUI::Animator::Get().Request(&bandSlideClient);   // first in the frame: the band and the veil follow its layout
     const auto now = NativeChrome::Motion::Now();
-    banner.SetHidden(full - AUI::BandSlideHeight(bandSlide.Value(now), full, false));
-    banner.Show(CoveredBand(), false, true);   // jump audit 3: open at once, no lift of its own (the slide is the motion)
-    const auto at = NativeChrome::Motion::Now();   // R25: the ramp starts after the band's first render
-    if (!turning) bandSlide.Snap(0.f);
-    bandSlide.Set(1.f, at, BandSlideInMs, AUI::Curves::easeOut);
-    BandSlideApply(at);
+    chrome.annotationBand = AUI::BandSlideHeight(bandSlide.Value(now), full, false);
+    banner.SetHidden(full - chrome.annotationBand);
+    banner.Show(CoveredBandFor(full), false, true);   // jump audit 3: open at once, no lift of its own (the slide is the motion)
+    PlaceBand();   // at its full rectangle, drawn down to the page's top (all hidden when it starts)
+    if (turning) { const auto at = NativeChrome::Motion::Now(); bandSlide.Set(1.f, at, BandSlideInMs, AUI::Curves::easeOut); BandSlideApply(at); }
 }
 // The band goes out (the mode's exit, « sélection » off): it slides up with the page; reduced motion: it fades at its
 // place, then the page steps up (BandSlideClient).
 void BandOut(bool reduced) {
     const auto now = NativeChrome::Motion::Now();
+    bandArmed = veilOwed = false;   // an exit before the entry's ramp started: nothing more starts
     banner.BeginClose();   // jump audit 7, 8: inert, what it shows stays until it is gone
     if (reduced || !banner.OnScreen()) {
         bandSliding = false; bandHideAtEnd = false; bandSlide.Snap(0.f); banner.SetSlideDriven(false);
@@ -1047,7 +1073,7 @@ void Activate(const Start& st) {
         first.busy = connect.Visible() || OnboardingOpen();
         banner.SetReminder(!first.busy && !AnnotationOnboarding::ShouldShow(first) && ReminderWanted(), false);
     }
-    if (!veil.Start(VeilRect(t), Reduced())) Log(L"ANNOTATE entry veil unavailable");   // V3-B: entry only
+    if (bandArmed) veilOwed = true; else StartVeil();   // jump audit 2: the veil starts with the band's ramp, after its first present
     if (!purged) { purged = true; const std::int64_t retention = Prefs::Retention(settings); Run([retention] { std::lock_guard<std::mutex> g(writeLock); Store().Purge(retention); }, nullptr); }   // retention: first use of the session
     // Launch rule (« Ton agent »): the tutorial the first time; otherwise nothing opens by itself — the band's reminder only.
     const bool direct = st.kind != 0;   // started on an element from the page menu: its bubble or its chip comes first

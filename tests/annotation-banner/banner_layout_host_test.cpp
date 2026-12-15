@@ -323,16 +323,20 @@ int wmain(int argc, wchar_t** argv) {
     {   namespace MO = NativeChrome::Motion;
         Ann::veil.Init(instance, window, base);
         const int px4 = S(4), px8 = S(8);
-        struct Frame { RECT band{}, page{}; bool shown = false, zeroShown = false; float on = 0; unsigned long long presents = 0; bool bottomRowInk = true; };
-        auto bottomRowInk = [] {   // the band's last pixel row is painted (its bottom border): no lift above its window's bottom
-            auto& layer = Ann::banner.LayerForTest(); const RECT r = layer.Rect(); const int w = r.right - r.left, h = r.bottom - r.top; if (w <= 0 || h <= 0) return true;
+        // band = its window (while the slide drives it: the full rectangle where it will rest); vis = the visible band's bottom
+        // edge as presented (client px): the band is drawn down to it, transparent below.
+        struct Frame { RECT band{}, page{}; int vis = 0; bool shown = false, zeroShown = false; float on = 0; unsigned long long presents = 0; bool bottomRowInk = true; };
+        auto edgeInk = [](int visRow) {   // the row above the visible edge is painted (the band's bottom border), the row at it is clear
+            auto& layer = Ann::banner.LayerForTest(); const RECT r = layer.Rect(); const int w = r.right - r.left, h = r.bottom - r.top; if (w <= 0 || h <= 0 || visRow <= 0) return true;
             const auto px = layer.Pixels(); if (px.size() < size_t(w) * h) return true;
-            int inked = 0; for (int x = w / 2; x < w; ++x) inked += (px[size_t(h - 1) * w + x] >> 24) == 255;   // the right half: past any cut
-            return inked > (w - w / 2) * 9 / 10;
+            auto count = [&](int y, bool opaque) { int n = 0; for (int x = w / 2; x < w; ++x) n += opaque ? (px[size_t(y) * w + x] >> 24) == 255 : (px[size_t(y) * w + x] >> 24) == 0; return n; };   // the right half: past any cut
+            const int half = w - w / 2;
+            return count(std::min(visRow, h) - 1, true) > half * 9 / 10 && (visRow >= h || count(visRow, false) > half * 9 / 10);
         };
-        auto take = [&] { Frame f; f.band = BandClient(); f.shown = BannerShownT() && IsWindowVisible(BannerHwnd()) && f.band.bottom - f.band.top > 1;   // (a 1-px transparent strip: nothing of the band in the window yet)
-                          f.zeroShown = BannerShownT() && IsWindowVisible(BannerHwnd()); f.page = pages[current]->placed; f.on = Ann::ToolbarOn();
-            f.presents = Ann::banner.LayerForTest().Presents(); f.bottomRowInk = !f.shown || bottomRowInk(); return f; };
+        auto take = [&] { Frame f; f.band = BandClient(); f.vis = Ann::banner.VisibleBottomForTest();
+                          f.zeroShown = BannerShownT() && IsWindowVisible(BannerHwnd()); f.shown = f.zeroShown && f.vis > f.band.top;   // something of the band is visible
+                          f.page = pages[current]->placed; f.on = Ann::ToolbarOn();
+            f.presents = Ann::banner.LayerForTest().Presents(); f.bottomRowInk = !f.shown || edgeInk(f.vis - f.band.top); return f; };
         // Drives the band's slide by hand until it lands; returns every frame (frame 0 = right after the call that started it).
         auto drive = [&](std::vector<Frame>& frames, int maxFrames = 60) {
             frames.push_back(take()); const auto t0 = MO::Now();
@@ -340,16 +344,16 @@ int wmain(int argc, wchar_t** argv) {
             Pump(30);
         };
         auto height = [](const RECT& r) { return r.bottom - r.top; };
-        auto report = [&](const std::string& name, const std::vector<Frame>& fr) {
-            std::string line = "     " + name + ": page top per frame";
-            for (auto& f : fr) line += " " + std::to_string(f.page.top);
+        auto report = [&](const std::string& name, const std::vector<Frame>& fr) {   // what each frame reads: page top / band bottom edge (- = no band)
+            std::string line = "     " + name + ": per frame, page top / band bottom edge:";
+            for (auto& f : fr) line += " " + std::to_string(f.page.top) + "/" + (f.shown ? std::to_string(f.vis) : std::string("-"));
             std::printf("%s\n", line.c_str());
         };
         auto checkSlide = [&](const std::string& name, const std::vector<Frame>& fr, const RECT& from, const RECT& to, bool in) {
             report(name, fr);
             Expect(fr.size() >= 8, name + ": slides over several frames (" + std::to_string(fr.size()) + ")");
             Expect(std::abs(fr.front().page.top - from.top) <= px4, name + ": frame 0, the page where it was (top " + std::to_string(fr.front().page.top) + ", was " + std::to_string(from.top) + "): no snap at the start");
-            int worstStep = 0, glueOff = 0, sizeOff = 0, back = 0, renders = 0, lifted = 0, onBack = 0; std::string firstGlue;
+            int worstStep = 0, glueOff = 0, sizeOff = 0, back = 0, renders = 0, lifted = 0, onBack = 0, bare = 0; std::string firstGlue, firstBare;
             const int size = height(in ? from : to);   // the page keeps the size of the band-less layout while it moves
             for (size_t i = 1; i < fr.size(); ++i) {
                 const auto& a = fr[i - 1]; const auto& b = fr[i];
@@ -359,17 +363,20 @@ int wmain(int argc, wchar_t** argv) {
                 if (b.presents - a.presents > 1) ++renders;
                 if (!b.bottomRowInk) ++lifted;
                 if (i + 1 < fr.size() && std::abs(height(b.page) - size) > 1) ++sizeOff;   // (1 px: the two edges rounded apart)
-                if (b.shown && height(b.band) > 0) {
-                    const bool glued = chrome.floating ? (b.band.bottom <= b.page.top && b.page.top - b.band.bottom <= px4) : b.band.bottom == b.page.top;
-                    if (!glued && !glueOff++) firstGlue = "frame " + std::to_string(i) + ": band " + Text(b.band) + ", page " + Text(b.page);
+                // the page has left its starting place while the slide runs: the band must be there, on its top
+                if (i + 1 < fr.size() && b.page.top != fr.front().page.top && !b.shown && !bare++) firstBare = "frame " + std::to_string(i) + ": page top " + std::to_string(b.page.top) + ", no band";
+                if (b.shown) {
+                    const bool glued = chrome.floating ? (b.vis <= b.page.top && b.page.top - b.vis <= px4) : b.vis == b.page.top;
+                    if (!glued && !glueOff++) firstGlue = "frame " + std::to_string(i) + ": band bottom edge " + std::to_string(b.vis) + ", page top " + std::to_string(b.page.top);
                 }
             }
             Expect(worstStep <= px8, name + ": the page moves by at most 8 DIP a frame (worst " + std::to_string(worstStep) + " px)");
             Expect(back == 0, name + ": the page never goes back");
-            Expect(glueOff == 0, name + ": the band's bottom on the page's top at every frame" + (firstGlue.empty() ? std::string() : " (first off: " + firstGlue + ")"));
+            Expect(bare == 0, name + ": no frame with the page moved and no band (" + std::to_string(bare) + (firstBare.empty() ? std::string() : ", first: " + firstBare) + ")");
+            Expect(glueOff == 0, name + ": the band's bottom edge on the page's top at every frame" + (firstGlue.empty() ? std::string() : " (first off: " + firstGlue + ")"));
             Expect(sizeOff == 0, name + ": the page keeps its size while it moves (" + std::to_string(sizeOff) + " frames resized)");
             Expect(renders == 0, name + ": one render of the band per frame at most (" + std::to_string(renders) + " frames with more)");
-            Expect(lifted == 0, name + ": the band drawn down to its window's bottom at every frame, no lift of its own (" + std::to_string(lifted) + " frames lifted)");
+            Expect(lifted == 0, name + ": the band drawn exactly down to its bottom edge at every frame (painted above it, clear below), no lift of its own (" + std::to_string(lifted) + " frames off)");
             Expect(onBack == 0 && std::fabs(fr.back().on - (in ? 1.f : 0.f)) < 1e-4f, name + ": the toolbar button's « on » follows the slide to " + (in ? "1" : "0"));
             const RECT end = fr.back().page; Expect(EqualRect(&end, &to), name + ": landed where the layout puts the page " + Text(to) + " (" + Text(end) + ")");
         };
@@ -381,10 +388,14 @@ int wmain(int argc, wchar_t** argv) {
             const RECT restOff = pages[current]->placed;
             // entry
             Ann::s = Ann::Session{}; Ann::s.active = true; Ann::SyncChrome();
-            std::vector<Frame> in; Ann::BandIn(false);
+            std::vector<Frame> in; Ann::BandIn(false); Ann::veilOwed = true;   // as Activate: the veil owed until the ramp starts
             Expect(Ann::banner.Driven() && Ann::banner.PresenceForTest().Progress(MO::Now()) >= 1.f, std::string(label) + " entry: the band open at once, the slide is its motion (item 3)");
             Expect(IsWindowVisible(BannerHwnd()), std::string(label) + " entry: the band's window shown from the slide's first frame (a transparent strip at height 0), so the first visible frame needs no show");
+            const bool veilBefore = Ann::veil.Running(); const RECT firstPage = pages[current]->placed;
+            Expect(!veilBefore && Ann::bandArmed && EqualRect(&firstPage, &restOff), std::string(label) + " entry: the band presented first (window shown, all hidden), the page not moved, the ramp and the veil not started yet");
             drive(in); const RECT restOn = pages[current]->placed;
+            Expect(in.size() > 2 && EqualRect(&in[1].page, &restOff) && Ann::veil.Running(), std::string(label) + " entry: the frame after the band's first present starts the ramp and the veil, the page moves from the next frame on");
+            Ann::veil.Destroy();
             checkSlide(std::string(label) + " entry", in, restOff, restOn, true);
             Expect(!Ann::banner.Driven(), std::string(label) + " entry: landed, the band back on its own clock");
             CheckAtRest(std::string(label) + " entry landed");
@@ -439,7 +450,11 @@ int wmain(int argc, wchar_t** argv) {
         // reduced motion: the band fades at its place; the page steps in at the start, out at the end; no half state (item 12)
         {   motion.SetReducedMotion(true); SetLayout(TP2::Top); Relayout();
             const RECT restOff = pages[current]->placed;
-            Ann::s = Ann::Session{}; Ann::s.active = true; Ann::SyncChrome(); Ann::BandIn(true); Pump(400);
+            Ann::s = Ann::Session{}; Ann::s.active = true; Ann::SyncChrome(); Ann::BandIn(true);
+            {   const RECT pg = pages[current]->placed; const int vis = Ann::banner.VisibleBottomForTest(); const float op = Ann::banner.PresenceForTest().Progress(MO::Now());
+                std::printf("     reduced entry, its one frame: page top %ld (was %ld), band bottom edge %d, band opacity %.2f\n", pg.top, restOff.top, vis, op);
+                Expect(pg.top != restOff.top && vis == pg.top && op >= 1.f && IsWindowVisible(BannerHwnd()), "reduced entry: in its one frame the band whole on the page's new top (no frame with the page down and no band)"); }
+            Pump(400);
             CheckAtRest("reduced entry"); const RECT restOn = pages[current]->placed;
             Ann::Exit(L"jump audit test");
             const RECT during = pages[current]->placed; const bool fading = Ann::banner.OnScreen(); const RECT bandDuring = BandClient();

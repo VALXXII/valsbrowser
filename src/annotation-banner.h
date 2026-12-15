@@ -323,7 +323,8 @@ class Banner : public Animator::Client {
         const double seconds = std::chrono::duration<double>(now.time_since_epoch()).count(); auto backdrop = backdrop_; const float hidden = hidden_;
         const float cut = cutPx_ / layer_.Scale();
         layer_.paint = [v, opacity, dy, seconds, backdrop, hidden, cut](Ink& ink, float w, float hv) {
-            const float h = hv + hidden;   // R25: the band's full height; only its lower part is in the window while it slides
+            const float h = hv;   // the window is the band's full rectangle; while it slides `hidden` DIP of the band are still above
+                                  // its visible part: drawn shifted up, nothing below its bottom edge (transparent, click-through)
             auto* t = ink.Target(); D2D1_MATRIX_3X2_F base; t->GetTransform(&base);
             if (cut > 0) t->PushAxisAlignedClip({cut, 0, std::max(cut, w), hv}, D2D1_ANTIALIAS_MODE_ALIASED);   // under the column: nothing
             t->SetTransform(D2D1::Matrix3x2F::Translation(0, dy - hidden) * base);
@@ -527,7 +528,13 @@ public:
     float ChosenForTest(Motion::Time now) const { return chosen_.Value(now); }
     // R25: the band slides under the toolbar: `rect` is its visible part, `hiddenDip` what is still above it (drawn
     // shifted up, laid out at its full height). 0 = in place.
-    void Slide(RECT rect, float hiddenDip) { hidden_ = std::max(0.f, hiddenDip); Move(rect); }
+    // Jump audit 2, by construction: while the slide moves it, the band's window keeps its FULL rectangle (`full`: where it
+    // will rest) and only its pixels change; the band is drawn down to `visibleBottomPx` (client px: the page's top), exactly
+    // on that pixel row, transparent below. (A window growing frame by frame came out a compositor frame behind the page on
+    // the test server: the page down, no band.)
+    void SlideTo(RECT full, int visibleBottomPx) { hidden_ = std::max(0.f, float(full.bottom - visibleBottomPx) / layer_.Scale()); Move(full); }
+    // The visible band's bottom edge as last presented (client px of the parent): the page's top while it slides.
+    int VisibleBottomForTest() const { return presentedRect_.bottom - int(std::lround(presentedHidden_ * layer_.Scale())); }
     void SetHidden(float hiddenDip) { hidden_ = std::max(0.f, hiddenDip); }   // stored; the next Move presents it
     // The host's slide starts / lands (jump audit 21): while driven the band's own clock does not render (Move does).
     // Landed: what the slide's last frame presented is current, its own clock takes over from the next frame (no second render).
