@@ -29,6 +29,7 @@ import agent_guard as G   # noqa: E402
 ap = argparse.ArgumentParser()
 ap.add_argument('app'); ap.add_argument('label')
 ap.add_argument('--cases', default='entry,exit,fullscreen,tabswitch,focus')
+ap.add_argument('--reduced', action='store_true', help="Windows' « animations in windows » switched OFF for this run (reduced motion), put back in a finally block")
 args = ap.parse_args()
 SRC = pathlib.Path(args.app).resolve()
 BASE = ROOT / 'build' / f'rw-{args.label}'
@@ -232,7 +233,25 @@ def case_focus(g, x):
     for i, (t, buf) in enumerate(frames[:30:3]): g.save(buf, f'focus-{i}')
     time.sleep(1.0); command(FOCUS); time.sleep(1.5); command(ANNOTATE); time.sleep(1.0)
 
+# Windows' « animations in windows » (SPI_GETCLIENTAREAANIMATION): off, Browser takes its reduced-motion path. Read first and
+# written in the report (VPS-HOWTO, 15 Dec 2026); --reduced switches it off for this run only.
+SPI_GET, SPI_SET = 0x1042, 0x1043
+def client_animation() -> bool:
+    on = W.BOOL(0); u32.SystemParametersInfoW(SPI_GET, 0, ctypes.byref(on), 0); return bool(on.value)
+def set_client_animation(on: bool):
+    u32.SystemParametersInfoW(SPI_SET, 0, ctypes.c_void_p(1 if on else 0), 0x2)   # SPIF_SENDCHANGE (not written to the profile)
+
 def main():
+    before = client_animation()
+    say(f"Windows animations in windows: {'ON' if before else 'OFF'} at the start -> this run: {'REDUCED MOTION (switched off by --reduced)' if args.reduced else ('full motion' if before else 'REDUCED MOTION (the machine has them off)')}")
+    if args.reduced and before: set_client_animation(False)
+    try: run()
+    finally:
+        if args.reduced and before: set_client_animation(True)
+        say(f"Windows animations in windows at the end: {'ON' if client_animation() else 'OFF'}")
+        (BASE / 'report.txt').write_text('\n'.join(out_lines) + '\n', encoding='utf-8')
+
+def run():
     setup(); launch()
     try:
         end = time.time() + 40
