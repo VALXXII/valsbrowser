@@ -202,12 +202,14 @@ try:
         return cdp.call("Page.captureScreenshot", format="png")["data"], cdp.js(BOXES)
     STATES = [("cb-en-cours", 380, 698, None), ("cb-replie", 380, 698, None), ("cb-deplie", 380, 698, None), ("cb-cas-7-fil", 380, 500, None), ("cb-cas-7-fil", 340, 500, None),
               ("cb-cas-7-liste", 380, 700, None), ("cb-noms-longs", 380, 700, None), ("cb-noms-longs", 300, 700, "mcp"), ("cb-noms-longs", 380, 700, "find"), ("cb-cas-12-pages", 300, 700, None), ("cb-cas-10-pages", 200, 700, "mcp"),
-              ("cb-cas-13-modif", 200, 700, None), ("cb-cas-13-lecture", 220, 700, None), ("cb-cas-14", 200, 700, None), ("cb-cas-8-un", 380, 700, None), ("cb-cas-9-conflit", 380, 700, None)]
+              ("cb-cas-13-modif", 200, 700, None), ("cb-cas-13-lecture", 220, 700, None), ("cb-cas-14", 200, 700, None), ("cb-cas-8-un", 380, 700, None), ("cb-cas-9-conflit", 380, 700, None),
+              ("cb-deplie", 380, 700, "view"), ("cb-cas-10-deplacement", 380, 700, "view")]
     same, diff, refsame, refdiff = 0, [], 0, []
     for scen, w, hh, open_key in STATES:
         tag = f"{scen} @{w}"
         load(scen, w=w, h=hh, reduced=True)
-        if open_key: chip(open_key)
+        if open_key == "view": cdp.js("document.querySelector('.cb-view').click()"); time.sleep(.8)
+        elif open_key: chip(open_key)
         if w != 380: width(w, hh)
         a_png, a_box = picture()
         cdp.js(STRIP); time.sleep(.1)
@@ -219,7 +221,8 @@ try:
             open(os.path.join(OUT, re.sub(r"\W+", "-", tag) + "-without.png"), "wb").write(base64.b64decode(b_png))
         if REF:
             load(scen, w=w, h=hh, reduced=True, base=RBASE)
-            if open_key: chip(open_key)
+            if open_key == "view": cdp.js("document.querySelector('.cb-view').click()"); time.sleep(.8)
+            elif open_key: chip(open_key)
             if w != 380: width(w, hh)
             r_png, r_box = picture()
             if r_png == a_png and r_box == a_box: refsame += 1
@@ -303,18 +306,38 @@ try:
         load("cb-deplie", h=700, en=en)
         cdp.js("document.querySelector('.cb-view').click()"); time.sleep(.5)
         out["copy"] = cdp.js("[...new Set([...document.querySelectorAll('#changes .btn-s span')].map(n=>n.textContent))]")
+        out["view"] = cdp.js(VIEW)
+        # a diff with a long run of unchanged lines, cut short by the host: the fold and « … aperçu tronqué »
+        ctx = ",".join("{op:' ',text:'l%d'}" % i for i in range(10))
+        cdp.js(SAID); cdp.js("devHost.send({type:'changes.diff',turnId:'t1',diffs:[{path:'src/styles/tokens.css',added:1,removed:0,truncated:true,lines:[" + ctx + ",{op:'+',text:'x'}," + ctx + "]}]})"); time.sleep(.5)
+        out["fold"] = cdp.js("(()=>{const b=document.querySelector('#changes .unfold');const t=[...document.querySelectorAll('#changes .ul.hunk .tx')].map(n=>n.textContent).filter(x=>x.startsWith('…'));return b?[b.textContent,b.getAttribute('aria-label'),t]:null})()")
+        cdp.js("document.querySelector('#changes .unfold').click()"); time.sleep(.6)
+        out["foldSaid"] = said()
+        load("cb-cas-10-deplacement", h=700, en=en)
+        cdp.js("document.querySelector('.cb-view').click()"); time.sleep(.8)
+        out["tags"] = cdp.js("[...new Set([...document.querySelectorAll('#changes .tag')].map(n=>n.textContent))]")
+        load("cb-replie", h=700, en=en)
+        cdp.js(SAID); cdp.js("document.querySelector('.cb-chip.cb-mod').click()"); time.sleep(.4); cdp.js("document.querySelector('.cb-view').click()"); time.sleep(.8)
+        out["viewSaid"] = said()
         return out
+    VIEW = r"""(()=>{const v=document.getElementById('changes');const q=(s)=>v.querySelector(s);return {
+      aria:v.getAttribute('aria-label'),h2:(q('h2')||{}).textContent,sub:(q('.chg-sub')||{}).textContent,
+      subAria:[...v.querySelectorAll('.chg-sub .num')].map(n=>n.getAttribute('aria-label')),back:q('.chg-back').getAttribute('aria-label'),
+      undo:[...v.querySelectorAll('.chg-hd .btn-s')].map(b=>b.textContent),nav:(q('.chg-nav')||{getAttribute:()=>null}).getAttribute('aria-label'),
+      go:[...v.querySelectorAll('.chg-nav .file')].map(b=>b.getAttribute('aria-label'))[0],fh:[...v.querySelectorAll('.chg-fh .num')].map(n=>n.getAttribute('aria-label')).slice(0,2),
+      diff:[...v.querySelectorAll('.udiff')].map(n=>n.getAttribute('aria-label'))[0],sr:[...new Set([...v.querySelectorAll('.udiff .sr-only')].map(n=>n.textContent))].sort(),
+      empty:[...new Set([...v.querySelectorAll('.chg-empty')].map(n=>n.textContent))],copy:[...v.querySelectorAll('.card4-hd .btn-s')].map(b=>b.getAttribute('aria-label'))[0]}})()"""
     w_en, w_fr = words(True), words(False)
-    check(w_en["rows"] == ["8 earlier steps", "Les espacements sont écrits en dur. Je les remplace par les variables du thème.", "Changed tokens.css +6", "Changed Form.module.css +14 −11", "Changed Field.tsx +5 −4", "Changing Checkout.tsx…"]
+    check(w_en["rows"] == ["8 earlier steps", "Les espacements sont écrits en dur. Je les remplace par les variables du thème.", "Edited tokens.css +6", "Edited Form.module.css +14 −11", "Edited Field.tsx +5 −4", "Editing Checkout.tsx…"]
           and re.match(r"^Working… \d+s$", w_en["working"]) is not None,
-          "English: the thread's steps (« Changed … », « Changing …… ») and « Working… Ns »", [w_en["rows"], w_en["working"]])
+          "English: the thread's steps (« Edited … », « Editing …… ») and « Working… Ns »", [w_en["rows"], w_en["working"]])
     check(w_fr["rows"] == ["8 étapes plus tôt", "Les espacements sont écrits en dur. Je les remplace par les variables du thème.", "A modifié tokens.css +6", "A modifié Form.module.css +14 −11", "A modifié Field.tsx +5 −4", "Modifie Checkout.tsx…"]
           and re.match(r"^Travaille… \d+ s$", w_fr["working"]) is not None, "French unchanged: the thread's steps and « Travaille… N s »", [w_fr["rows"], w_fr["working"]])
     check(w_en["searchRun"] == "Searching the project…" and w_en["runAny"] == "Ran a command" and w_fr["searchRun"] == "Cherche dans le projet…" and w_fr["runAny"] == "A lancé une commande",
           "a search with no text and a command with no line: « Searching the project… », « Ran a command » (French unchanged)", [w_en["searchRun"], w_en["runAny"], w_fr["searchRun"], w_fr["runAny"]])
-    check(w_en["plan"] == ["Plan · 1 of 3", [" (done)", " (in progress)", ""]] and w_en["planProposed"] == ["Proposed plan · 2 steps", ["Run the plan", "Edit"]]
+    check(w_en["plan"] == ["Plan · 1 of 3", [" (done)", " (in progress)", ""]] and w_en["planProposed"] == ["Proposed plan · 2 steps", ["Run plan", "Edit"]]
           and w_fr["plan"] == ["Plan · 1 sur 3", [" (fait)", " (en cours)", ""]] and w_fr["planProposed"] == ["Plan proposé · 2 étapes", ["Lancer le plan", "Modifier"]],
-          "the plan block: « Plan · 1 of 3 », « (done) », « Proposed plan · 2 steps », « Run the plan », « Edit » (French unchanged)", [w_en["plan"], w_en["planProposed"], w_fr["plan"], w_fr["planProposed"]])
+          "the plan block: « Plan · 1 of 3 », « (done) », « Proposed plan · 2 steps », « Run plan », « Edit » (French unchanged)", [w_en["plan"], w_en["planProposed"], w_fr["plan"], w_fr["planProposed"]])
     check(w_en["meta"] == "Sonnet 5.5 · Élevé · 1m 12s" and w_fr["meta"] == "Sonnet 5.5 · Élevé · 1 min 12 s", "the turn's duration: « 1m 12s » (French « 1 min 12 s »)", [w_en["meta"], w_fr["meta"]])
     check("Proposed plan, 2 steps." in w_en["said"] and "Step failed: Search grid" in w_en["said"] and "Done. 2 files changed." in w_en["said"]
           and "Plan proposé, 2 étapes." in w_fr["said"] and "Étape en échec : Search grid" in w_fr["said"] and "Terminé. 2 fichiers modifiés." in w_fr["said"],
@@ -324,6 +347,22 @@ try:
           "the one-file preview's name: « Preview of the change in … » (French unchanged)", [w_en["preview"], w_fr["preview"]])
     check(w_en["stopped"] and w_en["stopped"].startswith("Stopped.") and w_fr["stopped"] and w_fr["stopped"].startswith("Arrêté."), "a stopped turn's note starts « Stopped. » (French « Arrêté. »)", [w_en["stopped"], w_fr["stopped"]])
     check(w_en["copy"] == ["Copy"] and w_fr["copy"] == ["Copier"], "« Copy » (French « Copier »)", [w_en["copy"], w_fr["copy"]])
+    # the changes view (« Voir les changements »), Val's go 15 Dec 2026
+    VIEW_FR = {"aria": "Changements", "h2": "Changements", "sub": "7 fichiers · +48 −31", "subAria": ["48 lignes ajoutées", "31 lignes retirées"], "back": "Retour au fil",
+               "undo": ["Tout annuler"], "nav": "Fichiers modifiés", "go": "Aller à src/styles/tokens.css", "fh": ["6 ajoutées", "0 retirées"],
+               "diff": "Différences dans src/pages/Checkout.tsx", "sr": ["ajouté : ", "retiré : "], "empty": ["Pas d'aperçu pour ce fichier."], "copy": "Copier le diff de src/pages/Checkout.tsx"}
+    VIEW_EN = {"aria": "Changes", "h2": "Changes", "sub": "7 files · +48 −31", "subAria": ["48 lines added", "31 lines removed"], "back": "Back to the thread",
+               "undo": ["Undo all"], "nav": "Changed files", "go": "Go to src/styles/tokens.css", "fh": ["6 added", "0 removed"],
+               "diff": "Differences in src/pages/Checkout.tsx", "sr": ["added: ", "removed: "], "empty": ["No preview for this file."], "copy": "Copy the diff of src/pages/Checkout.tsx"}
+    check(w_en["view"] == VIEW_EN, "the changes view in English: title, « 7 files », « Back to the thread », « Undo all », « Changed files », « Go to … », the +/− names, « Differences in … », « added: », « No preview for this file. », « Copy the diff of … »",
+          {k: [w_en["view"].get(k), v] for k, v in VIEW_EN.items() if w_en["view"].get(k) != v})
+    check(w_fr["view"] == VIEW_FR, "the changes view in French: every text exactly as before", {k: [w_fr["view"].get(k), v] for k, v in VIEW_FR.items() if w_fr["view"].get(k) != v})
+    check(w_en["fold"] == ["7 unchanged lines", "Show 7 unchanged lines", ["… preview truncated"]] and "7 lines shown." in w_en["foldSaid"]
+          and w_fr["fold"] == ["7 lignes inchangées", "Afficher 7 lignes inchangées", ["… aperçu tronqué"]] and "7 lignes affichées." in w_fr["foldSaid"],
+          "the changes view's fold: « 7 unchanged lines », « Show 7 unchanged lines », « 7 lines shown. », « … preview truncated » (French unchanged)", [w_en["fold"], w_en["foldSaid"], w_fr["fold"], w_fr["foldSaid"]])
+    check(sorted(w_en["tags"]) == ["deleted", "new"] and sorted(w_fr["tags"]) == ["nouveau", "supprimé"], "the changes view's tags « new » / « deleted » (French « nouveau » / « supprimé »)", [w_en["tags"], w_fr["tags"]])
+    check("Changes: 7 files. Press Escape to go back to the thread." in w_en["viewSaid"] and "Changements : 7 fichiers. Échap pour revenir au fil." in w_fr["viewSaid"],
+          "said when the changes view opens: « Changes: 7 files. Press Escape to go back to the thread. » (French unchanged)", [w_en["viewSaid"], w_fr["viewSaid"]])
 finally:
     for s in (srv, rsrv):
         try: s and s.shutdown()

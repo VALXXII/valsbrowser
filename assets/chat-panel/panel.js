@@ -2893,6 +2893,37 @@
     chat_cb_copy: "Copier",
     chat_cb_copied: "Copié",
     chat_cb_copied_said: "Copié.",
+    // the changes view (« Voir les changements »), Val's go 15 Dec 2026
+    chat_cb_view_title: "Changements",
+    chat_cb_view_back: "Retour au fil",
+    chat_cb_view_said_one: "Changements : {0} fichier. Échap pour revenir au fil.",
+    chat_cb_view_said_other: "Changements : {0} fichiers. Échap pour revenir au fil.",
+    chat_cb_view_files_one: "{0} fichier",
+    chat_cb_view_files_other: "{0} fichiers",
+    chat_cb_view_lines_added_one: "{0} lignes ajoutées",
+    chat_cb_view_lines_added_other: "{0} lignes ajoutées",
+    chat_cb_view_lines_removed_one: "{0} lignes retirées",
+    chat_cb_view_lines_removed_other: "{0} lignes retirées",
+    chat_cb_view_file_added: "{0} ajoutées",
+    chat_cb_view_file_removed: "{0} retirées",
+    chat_cb_view_undo_all: "Tout annuler",
+    chat_cb_view_files_label: "Fichiers modifiés",
+    chat_cb_view_go_to: "Aller à {0}",
+    chat_cb_view_loading: "Chargement du détail…",
+    chat_cb_view_no_preview: "Pas d'aperçu pour ce fichier.",
+    chat_cb_view_copy_diff: "Copier le diff de {0}",
+    chat_cb_view_diff_label: "Différences dans {0}",
+    chat_cb_view_line_added: "ajouté :",
+    chat_cb_view_line_removed: "retiré :",
+    chat_cb_view_show_unchanged_one: "Afficher {0} ligne inchangée",
+    chat_cb_view_show_unchanged_other: "Afficher {0} lignes inchangées",
+    chat_cb_view_unchanged_one: "{0} ligne inchangée",
+    chat_cb_view_unchanged_other: "{0} lignes inchangées",
+    chat_cb_view_shown_said_one: "{0} ligne affichée.",
+    chat_cb_view_shown_said_other: "{0} lignes affichées.",
+    chat_cb_view_truncated: "… aperçu tronqué",
+    chat_cb_tag_new: "nouveau",
+    chat_cb_tag_deleted: "supprimé",
     // the header's memory gauge (track A)
     chat_cb_gauge_name: "Mémoire du chat · {0} %", chat_cb_gauge_detail: "{0} / {1} · se résume à 100 %", chat_cb_gauge_full: "{0} / {1} · résumé en cours",
     chat_cb_gauge_label_detail: "Mémoire du chat : {0} %, {1} tokens sur {2}. Se résume à 100 %.", chat_cb_gauge_label_full: "Mémoire du chat : {0} %, {1} tokens sur {2}. Résumé en cours.",
@@ -2905,6 +2936,7 @@
   // cas 7: big numbers keep a non-breaking space (« +1 248 »); counts in the words too
   const cbNum = (n) => (L10N.en ? Number(n).toLocaleString("en-US") : Number(n).toLocaleString("fr-FR").replace(/[ \s]/g, " "));
   const trp = (id, n) => tr(id + ((L10N.en ? n === 1 : n === 0 || n === 1) ? "_one" : "_other"), cbNum(n));
+  const trn = (id, n) => tr(id + ((L10N.en ? n === 1 : n === 0 || n === 1) ? "_one" : "_other"), n);   // the plain number, as plural() writes it
   // a duration in the catalog's words (« 6 s », « 1 min 12 s »; English « 6s », « 1m 12s »)
   function cbDur(ms) {
     const s = Math.max(0, Math.round(ms / 1000));
@@ -3718,7 +3750,7 @@
     post("checkpoint.viewChanges", Object.assign({ turnId: t.id }, path ? { path } : {}));
     changesEl.hidden = false;
     renderChanges(true);
-    say("Changements : " + plural(t.changes.length, "fichier", "fichiers") + ". Échap pour revenir au fil.");
+    say(trn("chat_cb_view_said", t.changes.length));
   }
   function closeChanges() {
     if (!S.view) return;
@@ -3761,7 +3793,7 @@
   const diffText = (d) => d.lines.map((l) => (l.op === "@" ? l.text : l.op + l.text)).join("\n");
   function unifiedView(d, key) {
     const v = S.view;
-    const box = h("div", { class: "udiff", role: "region", tabindex: "0", id: key + "-d", "aria-label": "Différences dans " + d.path });
+    const box = h("div", { class: "udiff", role: "region", tabindex: "0", id: key + "-d", "aria-label": tr("chat_cb_view_diff_label", d.path) });
     let oldNo = null, newNo = null;
     const row = (l) => {
       if (l.op === "@") {
@@ -3774,7 +3806,7 @@
       return h("div", { class: "ul " + (l.op === "+" ? "add" : l.op === "-" ? "del" : "") },
         h("span", { class: "ln", "aria-hidden": "true", text: o }), h("span", { class: "ln", "aria-hidden": "true", text: n }),
         h("span", { class: "sg", "aria-hidden": "true", text: l.op === " " ? "" : l.op === "-" ? "−" : "+" }),
-        h("span", { class: "tx" }, l.op === "+" ? h("span", { class: "sr-only", text: "ajouté : " }) : l.op === "-" ? h("span", { class: "sr-only", text: "retiré : " }) : null, l.text || " "));
+        h("span", { class: "tx" }, l.op === "+" ? h("span", { class: "sr-only", text: tr("chat_cb_view_line_added") + " " }) : l.op === "-" ? h("span", { class: "sr-only", text: tr("chat_cb_view_line_removed") + " " }) : null, l.text || " "));
     };
     // Long runs of unchanged lines fold down to the 3 lines around each change.
     const L = d.lines;
@@ -3790,18 +3822,18 @@
         const hidden = run.length - head - tail;
         if (oldNo != null) oldNo += hidden;
         if (newNo != null) newNo += hidden;
-        const b = h("button", { class: "unfold", type: "button", "aria-expanded": "false", "aria-label": "Afficher " + plural(hidden, "ligne inchangée", "lignes inchangées") },
-          icon("chevronsUp"), plural(hidden, "ligne inchangée", "lignes inchangées"));
-        b.addEventListener("click", () => { v.folded.set(fkey, true); rerenderChanges(key + "-d"); say(plural(hidden, "ligne affichée", "lignes affichées") + "."); });
+        const b = h("button", { class: "unfold", type: "button", "aria-expanded": "false", "aria-label": trn("chat_cb_view_show_unchanged", hidden) },
+          icon("chevronsUp"), trn("chat_cb_view_unchanged", hidden));
+        b.addEventListener("click", () => { v.folded.set(fkey, true); rerenderChanges(key + "-d"); say(trn("chat_cb_view_shown_said", hidden)); });
         box.appendChild(b);
         run.slice(run.length - tail).forEach((l) => box.appendChild(row(l)));
       } else run.forEach((l) => box.appendChild(row(l)));
       i = j;
     }
-    if (d.truncated) box.appendChild(h("div", { class: "ul hunk" }, h("span", { class: "tx", text: "… aperçu tronqué" })));
+    if (d.truncated) box.appendChild(h("div", { class: "ul hunk" }, h("span", { class: "tx", text: tr("chat_cb_view_truncated") })));
     return box;
   }
-  const statusTag = (c) => c.status === "created" ? h("span", { class: "tag", text: "nouveau" }) : c.status === "deleted" ? h("span", { class: "tag", text: "supprimé" }) : null;
+  const statusTag = (c) => c.status === "created" ? h("span", { class: "tag", text: tr("chat_cb_tag_new") }) : c.status === "deleted" ? h("span", { class: "tag", text: tr("chat_cb_tag_deleted") }) : null;
   function renderChanges(first) {
     const v = S.view;
     if (!v) return;
@@ -3809,16 +3841,17 @@
     clear(changesEl);
     const files = v.files;
     const added = files.reduce((a, c) => a + (c.added || 0), 0), removed = files.reduce((a, c) => a + (c.removed || 0), 0);
-    const back = h("button", { class: "hd-btn chg-back", id: "chg-back", type: "button", "aria-label": "Retour au fil", "aria-keyshortcuts": "Escape", onclick: () => closeChanges() }, icon("chevron"));
+    const back = h("button", { class: "hd-btn chg-back", id: "chg-back", type: "button", "aria-label": tr("chat_cb_view_back"), "aria-keyshortcuts": "Escape", onclick: () => closeChanges() }, icon("chevron"));
+    changesEl.setAttribute("aria-label", tr("chat_cb_view_title"));
     const canUndo = v.t.undoable && !(v.t.changesEl && v.t.changesEl.querySelector(".undone"));
     changesEl.appendChild(h("div", { class: "chg-hd" }, back,
-      h("div", { class: "chg-t" }, h("h2", { id: "changes-h", text: "Changements" }),
-        h("div", { class: "chg-sub" }, plural(files.length, "fichier", "fichiers") + " · ", h("span", { class: "num plus", text: "+" + added, "aria-label": added + " lignes ajoutées" }), " ",
-          h("span", { class: "num minus", text: "−" + removed, "aria-label": removed + " lignes retirées" }))),
-      canUndo ? h("button", { class: "btn-s", type: "button", onclick: () => { post("undo.turn", { turnId: v.turnId }); closeChanges(); } }, icon("undo"), "Tout annuler") : null));
+      h("div", { class: "chg-t" }, h("h2", { id: "changes-h", text: tr("chat_cb_view_title") }),
+        h("div", { class: "chg-sub" }, trn("chat_cb_view_files", files.length) + " · ", h("span", { class: "num plus", text: "+" + added, "aria-label": trn("chat_cb_view_lines_added", added) }), " ",
+          h("span", { class: "num minus", text: "−" + removed, "aria-label": trn("chat_cb_view_lines_removed", removed) }))),
+      canUndo ? h("button", { class: "btn-s", type: "button", onclick: () => { post("undo.turn", { turnId: v.turnId }); closeChanges(); } }, icon("undo"), tr("chat_cb_view_undo_all")) : null));
     const ids = new Map(files.map((c, k) => [c.path, "chg-" + k]));
-    if (files.length > 1) changesEl.appendChild(h("div", { class: "files chg-nav", role: "group", "aria-label": "Fichiers modifiés" }, files.map((c) =>
-      h("button", { class: "file", type: "button", "aria-label": "Aller à " + c.path,
+    if (files.length > 1) changesEl.appendChild(h("div", { class: "files chg-nav", role: "group", "aria-label": tr("chat_cb_view_files_label") }, files.map((c) =>
+      h("button", { class: "file", type: "button", "aria-label": tr("chat_cb_view_go_to", c.path),
                     onclick: () => { const n = document.getElementById(ids.get(c.path)); if (n) { n.scrollIntoView({ block: "start", behavior: isReduced() ? "auto" : "smooth" }); n.querySelector(".chg-fh").focus({ preventScroll: true }); } } },
         h("span", { class: "p", text: c.path }), statusTag(c),
         h("span", { class: "num plus", text: "+" + (c.added || 0) }), h("span", { class: "num minus", text: "−" + (c.removed || 0) })))));
@@ -3828,12 +3861,12 @@
       const closed = !!v.folded.get("file:" + c.path);
       const fh = h("button", { class: "chg-fh", type: "button", "aria-expanded": String(!closed), "aria-controls": id + "-b", id: id + "-h" },
         icon("chevron", "cv"), h("span", { class: "p", text: c.path }), statusTag(c),
-        h("span", { class: "num plus", text: "+" + (c.added || 0), "aria-label": (c.added || 0) + " ajoutées" }), h("span", { class: "num minus", text: "−" + (c.removed || 0), "aria-label": (c.removed || 0) + " retirées" }));
+        h("span", { class: "num plus", text: "+" + (c.added || 0), "aria-label": tr("chat_cb_view_file_added", c.added || 0) }), h("span", { class: "num minus", text: "−" + (c.removed || 0), "aria-label": tr("chat_cb_view_file_removed", c.removed || 0) }));
       fh.addEventListener("click", () => { v.folded.set("file:" + c.path, !closed); rerenderChanges(id + "-h"); });
       const body = h("div", { class: "chg-body", id: id + "-b", hidden: closed },
-        d ? unifiedView(d, id) : h("div", { class: "chg-empty", role: "status", text: v.loading ? "Chargement du détail…" : "Pas d'aperçu pour ce fichier." }));
+        d ? unifiedView(d, id) : h("div", { class: "chg-empty", role: "status", text: tr(v.loading ? "chat_cb_view_loading" : "chat_cb_view_no_preview") }));
       changesEl.appendChild(h("section", { class: "card4 chg-file", id, "aria-labelledby": id + "-h" },
-        h("div", { class: "card4-hd" }, h("h3", { class: "chg-h3" }, fh), d ? copyButton(() => diffText(d), "Copier le diff de " + c.path) : null), body));
+        h("div", { class: "card4-hd" }, h("h3", { class: "chg-h3" }, fh), d ? copyButton(() => diffText(d), tr("chat_cb_view_copy_diff", c.path)) : null), body));
     });
     if (chgRO && v.pin) for (const c of changesEl.children) chgRO.observe(c);
     if (first) requestAnimationFrame(() => {
