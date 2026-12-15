@@ -446,13 +446,21 @@ int wmain(int argc, wchar_t** argv) {
             Expect(!Ann::banner.OnScreen() && !Ann::bandFadeOut && chrome.annotationBand == 0 && EqualRect(&pages[current]->placed, &restOff) && !Ann::banner.Closing(),
                    "reduced exit: faded, then the page in its band-less place; no half state");
         }
-        // Item 6, diagnosis (phase 2: confirmed or not before any fix): fullscreen with the mode on.
-        {   motion.SetReducedMotion(true); SetLayout(TP2::Top); ModeOn();
-            fullscreen.browser = true; ApplyFullscreen(false); Pump(200);
-            const RECT b = BandClient(), pg = pages[current]->placed; RECT both{}; const bool over = BannerShownT() && IntersectRect(&both, &b, &pg);
-            std::printf("     item 6 diagnosis: fullscreen with the mode on: banner %s %s, page %s -> %s\n", BannerShownT() ? "shown" : "hidden", Text(b).c_str(), Text(pg).c_str(), over ? "THE BAND IS OVER THE FULLSCREEN PAGE" : "not over the page");
-            fullscreen.browser = false; ApplyFullscreen(true); Pump(200); ModeOff();
+        // Item 6 (confirmed on the test server's real window, then fixed): fullscreen with the mode on: the band is gone in the
+        // switch's own frame (never over the fullscreen page), the mode ends; leaving fullscreen, the page under the chrome.
+        for (bool reduced : {true, false}) {
+            motion.SetReducedMotion(reduced); SetLayout(TP2::Top); Relayout(); const RECT restOff = pages[current]->placed;
+            Ann::s = Ann::Session{}; Ann::s.active = true; Ann::SyncChrome(); Ann::BandIn(reduced); Pump(500);
+            fullscreen.browser = true; ApplyFullscreen(false);
+            const RECT b = BandClient(), pg = pages[current]->placed; RECT both{}; const bool over = Ann::banner.OnScreen() && IsWindowVisible(BannerHwnd()) && IntersectRect(&both, &b, &pg);
+            std::printf("     item 6: fullscreen with the mode on (%s): banner %s %s, page %s\n", reduced ? "reduced" : "full motion", Ann::banner.OnScreen() ? "on screen" : "gone", Text(b).c_str(), Text(pg).c_str());
+            Expect(!over, std::string("item 6: F11 with the mode on: no band over the fullscreen page, from the switch's frame on") + (reduced ? " (reduced motion)" : ""));
+            Pump(200);
+            Expect(!Ann::s.active && !Ann::banner.OnScreen() && chrome.annotationBand == 0, "item 6: the mode ended with the switch, nothing of the band left");
+            fullscreen.browser = false; ApplyFullscreen(true); Pump(300);
+            Expect(EqualRect(&pages[current]->placed, &restOff), "item 6: out of fullscreen, the page in its place without the band " + Text(pages[current]->placed));
         }
+        motion.SetReducedMotion(true);
     }
     // ---- 7. « Réduire les animations » changed while the browser runs (lead's item, 2026-12-15): the change injected through
     //      src/main.cpp ApplyReducedMotion (the app's own setting, as Réglages does; WM_SETTINGCHANGE calls the same): the band,

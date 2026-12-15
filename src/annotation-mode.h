@@ -96,7 +96,7 @@ ShotJob shot; bool resumeOwed = false; std::uint64_t frameSerial = 0;
 bool uiReady = false, purged = false, laterThisSession = false, connectLaunch = false;
 std::unique_ptr<BA::Store> store; std::mutex writeLock;
 std::wstring loggedOnce;
-HWND post = nullptr; constexpr UINT JobDone = WM_APP + 1, WatchChanged = WM_APP + 2, ShotStart = WM_APP + 3; constexpr UINT_PTR HideTimer = 1, FrameTimer = 2, CtrlTimer = 4;
+HWND post = nullptr; constexpr UINT JobDone = WM_APP + 1, WatchChanged = WM_APP + 2, ShotStart = WM_APP + 3, FullscreenExit = WM_APP + 4; constexpr UINT_PTR HideTimer = 1, FrameTimer = 2, CtrlTimer = 4;
 struct Watch { HANDLE thread = nullptr, stop = nullptr; std::wstring root; } watch; std::atomic<bool> watchSignal{false};
 struct Menu { bool valid = false, selection = false; POINT at{}; std::wstring text; } menu;
 // Agents (src/agent-connect.h), read off the UI thread.
@@ -346,6 +346,14 @@ RECT PageScreen(const std::shared_ptr<Tab>& t) { RECT r = PageClient(t); MapWind
 void EnsureUi();
 void XoReposition();
 void Place() {
+    // Jump audit 6: fullscreen (F11, or a page's element) while the mode is on: the band stayed at the chrome's place over the
+    // fullscreen page. The mode ends with the switch, as it cannot start in fullscreen (Available): the band goes in the same
+    // frame as the chrome (the switch is instant), and the mode's exit follows from the message loop (not inside this Layout).
+    if ((s.active || bandSliding || bandFadeOut) && (InFullscreen() || PageFullscreenActive())) {
+        bandSliding = bandHideAtEnd = bandFadeOut = false; banner.SetSlideDriven(false);
+        if (banner.OnScreen()) { banner.Hide(false); banner.SetHidden(0); }
+        if (s.active && EnsurePost()) PostMessageW(post, FullscreenExit, 0, 0);
+    }
     if (s.active || bandSliding || bandFadeOut) banner.Move(CoveredBand());   // jump audit 1: also while it slides out after the exit
     if (veil.Running()) veil.Move(VeilRect(Active()));
     Chat::Layout();
@@ -1150,6 +1158,7 @@ LRESULT CALLBACK PostProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         std::vector<std::unique_ptr<Job>> done; { std::lock_guard<std::mutex> lock(jobsMutex); done.swap(jobsDone); }
         LogMigration(); for (auto& j : done) if (j->done && !halted) j->done(); return 0;
     }
+    if (m == FullscreenExit) { if (s.active && (InFullscreen() || PageFullscreenActive())) Exit(L"fullscreen"); return 0; }   // jump audit 6
     if (m == ShotStart) { if (s.active && shot.waiting && shot.deferred && shot.serial == std::uint64_t(w)) { shot.deferred = false; StartShot(ModeTab()); } return 0; }
     if (m == WatchChanged) {
         watchSignal = false; if (!watch.thread) return 0;
