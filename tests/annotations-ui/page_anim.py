@@ -346,6 +346,22 @@ try:
         check(not gap if inside else True, f"bubble 14 ({'pointer on the element' if inside else 'pointer away'}): bubble closed, then its mark a frame later: the element never without a frame",
               f"frames with none (opacity < .5): {gap}; {[[round(v[0], 2), v[1], round(v[2], 2)] for v in s]}")
 
+    # bubble 14 with the chat team's single send (a3163afd, QueryMarksFollow: « cmarks » then « follow null » in ONE call):
+    # the element's contour (the hover frame's border unless it leaves it to the mark, the bubble's frame, the mark) never
+    # dips in any frame, the pointer on the element or away
+    CONTOUR = ("k=>{const R=__R(),f=R.querySelector('.f'),cf=getComputedStyle(f),hb=cf.borderTopColor!=='rgba(0, 0, 0, 0)'?+cf.opacity:0,"
+               "bf=R.querySelector('.bf'),bb=bf&&getComputedStyle(bf.parentNode.parentNode).display!=='none'?1:0,m=R.querySelector('.mk'),mo=m?+getComputedStyle(m).opacity:0,"
+               "t=R.querySelector('.ct'),to=t?+getComputedStyle(t).opacity*mo:0;return [Math.round((1-(1-hb)*(1-bb)*(1-mo))*100)/100,Math.round(hb*100)/100,bb,Math.round(mo*100)/100,Math.round(to*100)/100]}")
+    for inside in (True, False):
+        load()
+        if inside: mouse(BX, BY); wait(350)
+        else: cdp.js("__leave()")
+        cdp.js(f"{H}.cmd('follow',{{selector:'.b',draw:{{label:'div.b'}}}})"); wait(350)
+        s = cdp.js(f"__frames(14,k=>{{if(k===0){{{H}.cmd('cmarks',[{{id:'c1',selector:'.b',state:'idle'}}]);{H}.cmd('follow',null)}}}},{CONTOUR})")
+        dips = [i for i, v in enumerate(s) if v[0] < .95]
+        check(not dips and s[-1][3] == 1, f"bubble 14, single send ({'pointer on the element' if inside else 'pointer away'}): the element's contour never dips, the mark there at the end",
+              f"dips at {dips}; [contour, hover border, bubble frame, mark, tag] {s}")
+
     # ---------------- J15: « reduced » while the mode is on
     load()
     rest_on(".a")
