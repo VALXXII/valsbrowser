@@ -2514,13 +2514,14 @@ bool ReducedMotionPreferred(){NativeChrome::Motion::SetAppReducedMotion(settings
 // SETTINGS(motion): every animated surface follows ReducedMotionPreferred(). Also on
 // startup and WM_SETTINGCHANGE. Popups re-read the process-wide preference on Show();
 // Lottie and the loading bar take motion.ReducedMotion() at each frame.
+void AnnotationMotionChanged(); /* src/annotation-mode.h: the mode's page script follows the setting (anim J15) */
 void ApplyReducedMotion(){
     const bool reduced=ReducedMotionPreferred();
     // Settles running interactions; a half-played copy Lottie must not resume later.
     motion.SetReducedMotion(reduced);chrome.SetTabsReducedMotion(reduced);if(reduced)ClearChromeMotion();
     downloadPanel.SetReducedMotion(reduced);downloadDrawer.SetReducedMotion(reduced);historyDrawer.SetReducedMotion(reduced);bookmarksDrawer.SetReducedMotion(reduced);
     SyncUpdateToastMotion();
-    settingsDrawer.SetReducedMotion();ElementsReducedMotion(reduced);
+    settingsDrawer.SetReducedMotion();ElementsReducedMotion(reduced);AnnotationMotionChanged();
     if(reduced)ScrollbarSettleHover();
     InvalidateChrome();ScheduleMotion(NativeChrome::Motion::Now());
 }

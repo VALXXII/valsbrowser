@@ -420,6 +420,12 @@ void SendAccent() {
     Cmd(t, L"accent", AH::Wide(SJ::Serialize(a)));
     Log(L"ANNOTATE accent " + AH::Wide(AccentInts(target)) + L" sent to the page");
 }
+// Anim J15: « Réduire les animations » (or Windows' switch) changed while the mode is on: the page script follows at once
+// (it was given the value only when it was injected: the page frames went on gliding, or stayed still, until the next entry).
+void MotionChanged() {
+    if (!s.active) return;
+    Cmd(ModeTab(), L"reduced", Reduced() ? L"true" : L"false");
+}
 void AccentChanged() {
     if (!uiReady) return;
     banner.AccentChanged(); connect.AccentChanged();
@@ -1136,6 +1142,7 @@ void AnnotationWindowState() { if (Ann::uiReady) Ann::banner.WindowStateChanged(
     if (IsIconic(window)) { Ann::XoCardGone(false); Ann::xoHelp.Hide(false, false); } }   // iframes case 2: minimised, the frame card and its panel go
 void AnnotationOwnerMoved() { Ann::XoReposition(); }   // iframes case 2: the window moved (WM_MOVE): the frame card and its panel follow
 void AnnotationAccentChanged() { Ann::AccentChanged(); }   // profiles-integration.h: the window's accent changed
+void AnnotationMotionChanged() { Ann::MotionChanged(); }   // main.cpp ApplyReducedMotion: the reduced-motion setting changed (anim J15)
 void AnnotationNavigation(const std::shared_ptr<Tab>& t) {
     if (Ann::localCard.Visible()) Ann::localCard.Close();   // #125 v2 E1b: the card was about the page that leaves
     if (!Ann::s.active || Ann::ModeTab() != t) return;
@@ -1311,6 +1318,7 @@ bool AnnotationModeActive() { return false; }
 bool AnnotationBandSliding() { return false; }
 bool AnnotationSurfaceFocus() { return false; }
 void AnnotationAccentChanged() {}
+void AnnotationMotionChanged() {}
 void AnnotationSyncChrome() {}
 void AnnotationLayout() {}
 HWND ChatHostWindow() { return nullptr; }

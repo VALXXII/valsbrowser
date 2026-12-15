@@ -180,7 +180,6 @@ function accentCss() {
 }
 root.innerHTML = '<style>' +
   '.x{position:fixed;left:0;top:0;transform-origin:0 0;opacity:0;pointer-events:none;will-change:transform,opacity}' +
-  '.on{transition:' + (reduced ? 'opacity 120ms ease-out' : T) + '}' +
   '.mv{transition:opacity 120ms ease-out}' +
   // R27: the hover / selection frame is ONE bordered box, exactly as the conversation frame (.cf) and the bubble's (.bf):
   // same rectangle (frameBox, snapped to device pixels), same border (edgePx), no layer of its own
@@ -229,8 +228,12 @@ root.innerHTML = '<style>' +
   '.bx{position:fixed;left:0;top:0;pointer-events:none}' +
   '.bf{box-sizing:border-box;position:absolute;left:0;top:0;border:2px solid rgb(var(--a));background:rgba(var(--a),.08)}' +
   '.bl{position:absolute;left:0;top:0;background:rgb(var(--a))}' +   // R45: the rest is .l's
-  '</style><style class="a"></style><div class="w fw"><div class="x f"></div><div class="i"><div class="pb"></div><div class="mb"></div><div class="gb"></div></div><div class="x l"></div><div class="x l"></div><div class="j"></div></div><div class="w mw"></div>';
+  '</style><style class="a"></style><style class="m"></style><div class="w fw"><div class="x f"></div><div class="i"><div class="pb"></div><div class="mb"></div><div class="gb"></div></div><div class="x l"></div><div class="x l"></div><div class="j"></div></div><div class="w mw"></div>';
 var accentStyle = root.querySelector('style.a'); accentStyle.textContent = accentCss();
+// Anim J15: the motion rules, rebuilt by the « reduced » command (the setting changed while the mode is on): the frame's
+// glide (reduced: its opacity only, the place jumps).
+function motionCss() { return '.on{transition:' + (reduced ? 'opacity 120ms ease-out' : T) + '}'; }
+var motionStyle = root.querySelector('style.m'); motionStyle.textContent = motionCss();
 var parts = root.querySelectorAll('.x'), shields = [];
 var fill = parts[0], label = parts[1], label2 = parts[2];   // R27: the frame's box (fill + border); R14: name | size
 var ins = root.querySelector('.i'), insL = root.querySelector('.j'), padEl = root.querySelector('.pb'), gapEl = root.querySelector('.gb'), marEl = root.querySelector('.mb');
@@ -1450,6 +1453,13 @@ function cmd(op, arg) {
     if (arg.svg) { buildCursor(arg.svg); if (sheet && !idle()) { try { sheet.replaceSync('*,*::before,*::after{' + cursorDecl(true) + '}'); } catch (e) {} } }
     accentStyle.textContent = accentCss();
     return;
+  }
+  if (op === 'reduced') {   // anim J15: « Réduire les animations » (or Windows' switch) changed while the mode is on
+    var rv = !!arg; if (rv === reduced) return true;
+    reduced = rv; motionStyle.textContent = motionCss();   // a running glide lands on its end at once: the same final state
+    if (reduced) { smooth(false); smUntil = 0; }
+    var sp = root.querySelectorAll('.ms'); for (var si = 0; si < sp.length; si++) { if (reduced) sp[si].classList.remove('spin'); else sp[si].classList.add('spin'); }
+    return true;
   }
   if (op === 'selection') { if (off) return; if (!selectSelection(arg)) post({ op: 'noselection' }); return; }
   if (op === 'pick') {   // V1.4: the selection on (true) or off (false); the chat's marks stay either way
