@@ -3,7 +3,8 @@
 owner's PC.
 
     python -X utf8 -I tests/process-failed/real_window_kill.py <build-dir> <label> [--cases gpu,chat,both,both-reverse] [--repeat N]
-    -> build/rw-pf-<label>/report.txt (+ <case>-<n>.log: the browser's whole log of each run)
+    [--layout panel|comment]
+    -> build/rw-pf-<label>-<layout>/report.txt (+ <case>-<n>.log: the browser's whole log of each run)
 
 Each case: a fresh copy of <build-dir> under build/rw-pf-<label>/app (its own profile there), one local file page, the
 layout « Panneau », annotation-onboarded=1, no agent at all (BROWSER_ANNOTATIONS_TEST=1 + tests/agent-guard
@@ -29,9 +30,10 @@ ap = argparse.ArgumentParser()
 ap.add_argument('app'); ap.add_argument('label')
 ap.add_argument('--cases', default='gpu,chat,both,both-reverse')
 ap.add_argument('--repeat', type=int, default=1)
+ap.add_argument('--layout', choices=('panel', 'comment'), default='panel', help='« Panneau » (the panel opens with the mode) or « Commentaire » (the page of the bubble is made at the start of the mode)')
 args = ap.parse_args()
 SRC = pathlib.Path(args.app).resolve()
-BASE = ROOT / 'build' / f'rw-pf-{args.label}'
+BASE = ROOT / 'build' / f'rw-pf-{args.label}-{args.layout}'
 APP, WORK, SITE = BASE / 'app', BASE / 'work', BASE / 'site'
 u32 = ctypes.WinDLL('user32', use_last_error=True); k32 = ctypes.WinDLL('kernel32', use_last_error=True)
 u32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
@@ -52,8 +54,8 @@ def setup():
                                    '<div style="padding:40px"><button id="buy">Acheter</button></div></body>', encoding='utf-8')
     (APP / 'session').write_text('browser-session-2\n0\n1\n' + f'"{(SITE / "one.html").as_uri()}"\n' + '0\n', encoding='utf-8', newline='\n')
     (APP / 'settings').write_text('browser-settings 1\nannotation-onboarded=1\nfocus-mode=0\n', encoding='utf-8', newline='\n')
-    cfg = APP / 'annotations-chat'; cfg.mkdir(parents=True, exist_ok=True)   # « Panneau »: the panel opens with the mode
-    (cfg / 'projects.json').write_text('{"v": 1, "layout": "panel", "sites": {}}', encoding='utf-8')
+    cfg = APP / 'annotations-chat'; cfg.mkdir(parents=True, exist_ok=True)   # « Panneau »: the panel opens with the mode; « Commentaire »: the warm bubble's page
+    (cfg / 'projects.json').write_text('{"v": 1, "layout": "' + args.layout + '", "sites": {}}', encoding='utf-8')
     for p in ('prototype.log', 'sessions'):
         q = APP / p
         shutil.rmtree(q, ignore_errors=True) if q.is_dir() else (q.unlink() if q.exists() else None)
@@ -190,7 +192,7 @@ def run_case(case: str, n: int) -> str:
 def main():
     BASE.mkdir(parents=True, exist_ok=True)
     on = W.BOOL(0); u32.SystemParametersInfoW(0x1042, 0, ctypes.byref(on), 0)
-    say(f"Windows animations in windows: {'ON (full motion)' if on.value else 'OFF (reduced motion)'}; build {SRC}")
+    say(f"Windows animations in windows: {'ON (full motion)' if on.value else 'OFF (reduced motion)'}; layout {args.layout}; build {SRC}")
     results = []
     try:
         for c in args.cases.split(','):

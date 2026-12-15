@@ -393,8 +393,9 @@ static int Main(int argc, wchar_t** argv) {
     }
     {   const std::string name = "Panneau, the page's view: render process exited";
         if (ModeOn(false, name)) {
+            const int closes = insideEventCloses;
             pageView->Failed(COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED); Pump(900);
-            Expect(!halted && insideEventCloses == 0, name + ": the browser goes on " + State());
+            Expect(!halted && insideEventCloses == closes, name + ": the browser goes on " + State());
             Expect(CrashPageOn(page), name + ": the tab's crash page " + State());
             Expect(!Ann::s.active && !Chat::Open(), name + ": the mode ends (its page is gone), the panel with it " + State());
         }
