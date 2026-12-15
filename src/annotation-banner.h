@@ -524,7 +524,8 @@ public:
     void Slide(RECT rect, float hiddenDip) { hidden_ = std::max(0.f, hiddenDip); Move(rect); }
     void SetHidden(float hiddenDip) { hidden_ = std::max(0.f, hiddenDip); }   // stored; the next Move presents it
     // The host's slide starts / lands (jump audit 21): while driven the band's own clock does not render (Move does).
-    void SetSlideDriven(bool on) { driven_ = on; if (!on && layer_.Window() && presence_.Visible(Motion::Now())) { Render(Motion::Now()); Animator::Get().Request(this); } }
+    // Landed: what the slide's last frame presented is current, its own clock takes over from the next frame (no second render).
+    void SetSlideDriven(bool on) { driven_ = on; if (!on && layer_.Window() && presence_.Visible(Motion::Now())) Animator::Get().Request(this); }
     bool Driven() const { return driven_; }
     // The band starts leaving (jump audit 7, 8): input off, what it shows stays until it is gone (Hide(false) at the end
     // of the host's slide, or the reduced-motion fade's last frame).

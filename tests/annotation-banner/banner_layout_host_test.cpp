@@ -376,7 +376,7 @@ int wmain(int argc, wchar_t** argv) {
         const std::pair<std::pair<TP2, bool>, const char*> cases[] = {{{TP2::Top, false}, "top"}, {{TP2::Side, false}, "side"}, {{TP2::Compact, false}, "compact"}, {{TP2::Top, true}, "Focus top"}};
         motion.SetReducedMotion(false); Resize(1180);
         for (const auto& [lay, label] : cases) {
-            SetLayout(lay.first); settings.focusMode = lay.second; Relayout();
+            SetLayout(lay.first); settings.focusMode = lay.second; Relayout(); Pump(1500);   // the column's fold spring (side -> compact) settled first
             const RECT restOff = pages[current]->placed;
             // entry
             Ann::s = Ann::Session{}; Ann::s.active = true; Ann::SyncChrome();
@@ -410,6 +410,7 @@ int wmain(int argc, wchar_t** argv) {
             Ann::s.paused = true; Ann::BandOut(false);
             std::vector<Frame> fr; fr.push_back(take()); const auto t0 = MO::Now();
             for (int f = 1; f <= 5; ++f) { Ann::bandSlideClient.Frame(t0 + std::chrono::milliseconds(16 * f)); fr.push_back(take()); }
+            while (MO::Now() < t0 + std::chrono::milliseconds(80)) Sleep(1);   // the slide's clock is the real one: BandIn reads it now
             const int midTop = fr.back().page.top;
             Ann::s.paused = false; Ann::BandIn(false); fr.push_back(take()); const auto t1 = MO::Now();
             for (int f = 1; f <= 60 && Ann::bandSliding; ++f) { Ann::bandSlideClient.Frame(t1 + std::chrono::milliseconds(16 * f)); fr.push_back(take()); }
@@ -422,12 +423,12 @@ int wmain(int argc, wchar_t** argv) {
         // the entry veil on the page at every frame, its bottom where the page will rest (item 18)
         {   SetLayout(TP2::Top); Ann::s = Ann::Session{}; Ann::s.active = true; Ann::SyncChrome();
             Ann::BandIn(false); Expect(Ann::veil.Start(Ann::VeilRect(Active()), false), "veil: started");
-            int off = 0, bottomMoved = 0; LONG bottom = Ann::veil.LayerForTest().Rect().bottom; const auto t0 = MO::Now();
+            int off = 0, bottomMoved = 0; LONG bottom = -1; const auto t0 = MO::Now();
             for (int f = 1; f <= 60 && Ann::bandSliding; ++f) {
                 Ann::bandSlideClient.Frame(t0 + std::chrono::milliseconds(16 * f));
                 const RECT v = Ann::veil.LayerForTest().Rect(), pg = pages[current]->placed;
                 if (v.top != pg.top || v.left != pg.left || v.right != pg.right) ++off;
-                if (v.bottom != bottom) ++bottomMoved;
+                if (bottom < 0) bottom = v.bottom; else if (v.bottom != bottom) ++bottomMoved;
             }
             Expect(off == 0, "veil: on the page at every frame of the entry (" + std::to_string(off) + " frames off)");
             Expect(bottomMoved == 0, "veil: its bottom stays where the page rests (no rim jump when the slide lands)");
