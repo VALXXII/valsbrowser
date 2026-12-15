@@ -1738,8 +1738,40 @@
     S.bShown = true;
     if (app.classList.contains("b-wait")) { app.classList.remove("b-wait"); if (!app.classList.contains("b-in")) bSideApply(); }
   }
+  // The bubble changes side (the host found no room on its side): Designer — it fades out in place (60 ms), then appears on
+  // the other side with a 100 ms fade and a 4 px slide that starts from its element and moves away from it; at once with
+  // « Réduire les animations » (the host then moves it in one step and sends nothing). The window cannot fade
+  // (WS_EX_NOREDIRECTIONBITMAP): the page does. « out »: from the opacity on screen to 0, then the page tells the host
+  // (`bubble.sideOut`) once that image is drawn — only then does the host move the window (never the old content at the new
+  // place, never a slide across the element). « in »: the host has placed it (its layout came first); from the opacity on
+  // screen to 1 and, when it moved, from 4 px toward its element to its place. Turned around halfway: from what is on screen.
+  let swapTimer = 0, swapDone = 0;
+  const SWAP_FROM = { above: [0, 4], below: [0, -4], left: [4, 0], right: [-4, 0], inside: [0, 0] };
+  function bSwap(phase, side, moved) {
+    clearTimeout(swapTimer); clearTimeout(swapDone); swapTimer = swapDone = 0;
+    const st = app.style;
+    if (app.classList.contains("b-in")) {   // an entrance still playing: taken over from where it is
+      const c = getComputedStyle(app); st.opacity = c.opacity; st.transform = c.transform === "none" ? "" : c.transform;
+      app.classList.remove("b-in", "b-wait");
+    }
+    if (isReduced()) {   // the host moves it in one step; nothing fades, nothing slides
+      st.transition = "none"; st.opacity = phase === "out" ? "0" : ""; st.transform = "";
+      if (phase === "out") requestAnimationFrame(() => post("bubble.sideOut"));
+      return;
+    }
+    if (phase === "out") {
+      st.transition = "opacity 60ms linear"; st.opacity = "0";
+      swapTimer = setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => post("bubble.sideOut"))), 60);
+      return;
+    }
+    const from = moved ? SWAP_FROM[side] || [0, 0] : null;
+    if (from) { st.transition = "none"; st.transform = "translate(" + from[0] + "px," + from[1] + "px)"; void app.offsetWidth; }
+    st.transition = "opacity 100ms var(--ease-out), transform 100ms var(--ease-out)"; st.opacity = "1"; st.transform = "translate(0px,0px)";
+    swapDone = setTimeout(() => { st.transition = ""; st.opacity = ""; st.transform = ""; }, 140);
+  }
   function bOpen() {
     bGoneNow(false);
+    clearTimeout(swapTimer); clearTimeout(swapDone); swapTimer = swapDone = 0; app.style.transition = ""; app.style.opacity = ""; app.style.transform = "";
     const again = S.bShown && !app.classList.contains("b-out") && S.bShownKey === S.lay.elementKey + "\u0001" + S.lay.element;
     app.classList.remove("b-out", "b-gone"); app.inert = false; app.removeAttribute("aria-hidden");
     if (!S.replay && !again) {
@@ -3965,7 +3997,7 @@
     "turn.end": (m) => ID.test(m.turnId), "turn.undone": (m) => ID.test(m.turnId),
     error: (m) => ID.test(m.id) && isStr(m.title, 500), strip: (m) => ID.test(m.id), queue: (m) => Array.isArray(m.items),
     history: (m) => Array.isArray(m.items), "element.attached": (m) => validElement(m.element), "attachment.added": (m) => validAttachment(m.attachment),
-    "pick.state": (m) => typeof m.active === "boolean", "bubble.shown": () => true, mentions: (m) => isStr(m.query, 200), commands: (m) => Array.isArray(m.items),
+    "pick.state": (m) => typeof m.active === "boolean", "bubble.shown": () => true, "bubble.side": (m) => m.phase === "out" || m.phase === "in", mentions: (m) => isStr(m.query, 200), commands: (m) => Array.isArray(m.items),
     usage: (m) => Number.isFinite(m.used) && Number.isFinite(m.size) && m.used >= 0 && m.size >= 0,
     layout: (m) => m.mode === "panel" || m.mode === "bubble",
     "changes.diff": (m) => ID.test(m.turnId) && Array.isArray(m.diffs), "edit.confirm": (m) => ID.test(m.messageId), state: (m) => true, hello: (m) => true, focus: () => true, "copy.done": () => true, "pointer.leave": () => true,
@@ -4117,6 +4149,10 @@
     // opening can never show the old conversation, even for one image before its thread.reset
     "bubble.hidden"() {
       if (!BUB()) return;
+      if (swapTimer || swapDone || app.style.opacity) {   // a change of side in progress: its exit goes on from what is on screen
+        clearTimeout(swapTimer); clearTimeout(swapDone); swapTimer = swapDone = 0;
+        app.style.transition = ""; app.style.transform = ""; app.style.opacity = "";
+      }
       closeMenu(); bTipHide(); tipHide(); chipHover(null, false);
       clearTimeout(bWaitTimer); bWaitTimer = 0; S.bShown = false;
       const shown = !app.classList.contains("b-gone") && !app.classList.contains("b-wait");
@@ -4128,6 +4164,8 @@
     },
     // Saut #2: the host shows the surface now (its region set): the entrance starts with what is seen
     "bubble.shown"() { if (BUB()) bShownNow(); },
+    // Bubble changing side (Designer, 15 Dec 2026: it never passes over its element): see bSwap
+    "bubble.side"(m) { if (BUB()) bSwap(m.phase, m.side, m.moved === true); },
     "pointer.leave"() { tipHide(); chipHover(null, false); },   // B 1.5: the host saw the cursor leave the panel
   };
   function receive(m) {

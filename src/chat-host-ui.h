@@ -1162,6 +1162,7 @@ void OnPanelMessage(const std::string& json) {
         return;
     }
     if (type == "close") { if (BubbleOpen()) CloseBubble(true); else ClosePanel(); return; }   // in the bubble: closes it, the agent goes on
+    if (type == "bubble.sideOut") { SwapLand(); return; }   // the bubble's page faded out for its change of side: it can move
     if (type == "hover") { WatchHover(m.Flag("active")); return; }   // contract B 1.5: a hover tooltip is up / down
     if (type == "panel.log") { Diag(L"panel " + W(m.Text("level", 8)) + L": " + W(ClipUtf8(m.Text("message", 2048), 600))); return; }
     Diag(L"panel message of an unknown type ignored: " + W(ClipUtf8(type, 60)));

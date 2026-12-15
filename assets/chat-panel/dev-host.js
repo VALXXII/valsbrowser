@@ -805,7 +805,7 @@
           const g = window.__grant || {}, side = (k) => Math.max(0, Math.min(400, g[k] == null ? 400 : g[k]));
           const inset = { top: side("top"), right: side("right"), bottom: side("bottom"), left: side("left") };
           // R19: a bubble above its element keeps its bottom: its window is as tall as it may grow, its top moves
-          if (lastLay.side === "above" && !m.resized) inset.top += Math.max(0, (lastLay.maxHeight || 520) - m.height);
+          if (lastLay.side === "above" && !m.resized && !window.__flatInsets) inset.top += Math.max(0, (lastLay.maxHeight || 520) - m.height);
           window.__inset = inset; window.__surface = { width: m.width, height: m.height };
           const k = window.devicePixelRatio || 1, px = (c) => Math.floor(c * k + 0.5);
           const ot = Math.min(m.overflowTop || 0, inset.top), ol = Math.min(m.overflowLeft || 0, inset.left), ob = Math.min(m.overflowBottom || 0, inset.bottom), orr = Math.min(m.overflowRight || 0, inset.right);
@@ -828,6 +828,7 @@
         later(window.__hostLag || 0, () => { const send2 = answer(); later(window.__answerLag || 0, send2); });
         break;
       }
+      case "bubble.sideOut": sideLand(); break;
       case "close": if (bubbleOn && window.__scenarioName === "interactive") setTimeout(() => { send(LAY()); send({ type: "focus", target: "composer" }); }, 700); break;
       case "retry": if (window.__scenarioName === "interactive") fakeTurn("Réessayer"); break;
       case "queue.remove": send({ type: "queue", items: [] }); break;
@@ -843,6 +844,37 @@
       default: break;
     }
   }
+  // QA (sauts « changement de côté »): the bubble's window on the screen — the page drawn in a box moved by `translate`, so the
+  // surface's rectangle is where a real window would show it — and the host's two ways of changing side: lot 4's 120 ms glide
+  // of the window (before), or now: `bubble.side out`, the page's `bubble.sideOut`, the window placed, `bubble.side in`.
+  // « reduced »: placed at once, nothing sent. window.__flatInsets keeps the 400 px margins on every side (the place is the box's).
+  const bubbleAt = (x, y) => { document.documentElement.style.translate = (x - 400) + "px " + (y - 400) + "px"; window.__at = [x, y]; };
+  let swap = null, glideRaf = 0;
+  function sideLand() {
+    if (!swap) return;
+    const s2 = swap; swap = null;
+    bubbleAt(s2.x, s2.y);
+    send(Object.assign({}, lastLay, { type: "layout", mode: "bubble", open: false, side: s2.to, inset: { top: 400, right: 400, bottom: 400, left: 400 } }));
+    send({ type: "bubble.side", phase: "in", side: s2.to, moved: true });
+  }
+  window.__bubbleAt = bubbleAt;
+  window.__sideChange = (to, x, y, mode) => {
+    if (mode === "glide") {
+      cancelAnimationFrame(glideRaf);
+      const [x0, y0] = window.__at || [x, y], t0 = performance.now();
+      send(Object.assign({}, lastLay, { type: "layout", mode: "bubble", open: false, side: to, inset: { top: 400, right: 400, bottom: 400, left: 400 } }));
+      const step = () => { const t = Math.min(1, (performance.now() - t0) / 120), left = Math.pow(1 - t, 3);
+        bubbleAt(x + (x0 - x) * left, y + (y0 - y) * left); if (t < 1) glideRaf = requestAnimationFrame(step); };
+      step(); return;
+    }
+    if (mode === "reduced") { bubbleAt(x, y); send(Object.assign({}, lastLay, { type: "layout", mode: "bubble", open: false, side: to, inset: { top: 400, right: 400, bottom: 400, left: 400 } })); return; }
+    if (swap) {   // already fading out: the room came back (back to its side), or another side
+      if (to === swap.from) { swap = null; send({ type: "bubble.side", phase: "in", side: to }); return; }
+      swap.to = to; swap.x = x; swap.y = y; return;
+    }
+    swap = { from: lastLay.side, to, x, y };
+    send({ type: "bubble.side", phase: "out", side: lastLay.side });
+  };
   function fakeTurn(text) {
     const id = "t" + (++turnSeq);
     send({ type: "message.user", id: "u" + turnSeq, text, at: new Date().toISOString(), elements: [] });

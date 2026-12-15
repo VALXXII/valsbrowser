@@ -280,6 +280,73 @@ try:
         check(all(g for _, g in before_gaps), "b14", "the two calls of before: an image comes with neither the bubble's frame nor the mark on the element (the blink, reproduced)", before_gaps)
         check(not bad, "b14", "close (pointer on the element or elsewhere) and A → B: in one call (marks, then follow) the element goes from its bubble's frame to its mark in one image — a contour on every image, no blink, no dip; B gets its frame", bad)
 
+    # ================================================================== side — the bubble changing side (Designer, 15 Dec 2026)
+    # « La bulle ne passe jamais par-dessus son élément »: fade out in place (60 ms), then on the other side a 100 ms fade with a
+    # 4 px slide from the element; at once with « Réduire les animations ». The fake host shows the bubble's window on the
+    # screen (its box moved by `translate`) and plays the host's two ways: lot 4's 120 ms glide (before) or the handshake (now:
+    # `bubble.side out` → the page's `bubble.sideOut` → placed → `bubble.side in`). Every image: the surface's rectangle (with
+    # what the page draws: opacity, transform) against its element's, both directions, interrupted halfway, reduced motion.
+    if want("side"):
+        E = {"x": 300, "y": 520, "w": 240, "h": 40}
+        SPROBE = """(()=>{const a=document.getElementById('app'),r=a.getBoundingClientRect(),o=+getComputedStyle(a).opacity,E=window.__E;
+          const over=o>0.01&&r.left<E.x+E.w&&r.right>E.x&&r.top<E.y+E.h&&r.bottom>E.y;return {x:Math.round(r.left*10)/10,y:Math.round(r.top*10)/10,h:Math.round(r.height),o:Math.round(o*100)/100,over}})()"""
+        def side_run(mode, dpr, steps, reduced=False):
+            load("c-3-termine", dpr=dpr, reduced=reduced, w=1400, h=1400)
+            cdp.js("window.__flatInsets=true;window.__E=" + json.dumps(E))
+            H_ = cdp.js("document.getElementById('app').getBoundingClientRect().height")
+            below = (E["x"] - 4, E["y"] + E["h"] + 12); above = (E["x"] - 4, E["y"] - 12 - H_)
+            cdp.js(f"devHost.send(Object.assign({{type:'layout',mode:'bubble',open:false,maxWidth:305,maxHeight:520,side:'below',element:'button.btn-primary',inset:{{top:400,right:400,bottom:400,left:400}}}}));window.__bubbleAt({below[0]},{below[1]})"); time.sleep(.3)
+            js = ""
+            for kind, wait in steps:
+                to = above if kind == "above" else below
+                js += f"window.__sideChange('{kind}',{to[0]},{to[1]},'{mode}');" + (f"await __wait({wait});" if wait else "")
+            fr = sample(js, 700, SPROBE)
+            return fr, below, above
+        def judge(fr, final):
+            over = [x for x in fr if x["over"]]
+            ops = [x["o"] for x in fr]
+            restart = [i for i in range(1, len(ops)) if ops[i - 1] > 0.3 and ops[i] < 0.05 and abs(fr[i]["y"] - fr[i - 1]["y"]) < 0.5]   # a fade that starts again from 0
+            jump_up = [i for i in range(1, len(ops)) if ops[i] - ops[i - 1] > 0.6]
+            moved_visible = [i for i in range(1, len(fr)) if abs(fr[i]["y"] - fr[i - 1]["y"]) > 6 and min(ops[i], ops[i - 1]) > 0.05]   # the window moved while seen
+            end_ok = abs(fr[-1]["y"] - final[1]) < 0.6 and fr[-1]["o"] == 1
+            return {"over": len(over), "restart": restart[:3], "jump up": jump_up[:3], "moved while seen": moved_visible[:3], "end": end_ok, "o": ops[:16], "y": [x["y"] for x in fr[:16]]}
+        CASES = [("below → above", [("above", 0)], "above"), ("above → below", [("above", 400), ("below", 0)], "below"),
+                 ("room back during the fade-out", [("above", 25), ("below", 0)], "below"), ("changed again during the fade-in", [("above", 160), ("below", 0)], "below"),
+                 ("a fast scroll reversing twice", [("above", 20), ("below", 20), ("above", 0)], "above")]
+        bad, before = [], []
+        for dpr in (1, 1.5):
+            for name, steps, end in CASES:
+                for mode in ("glide", "swap"):
+                    fr, below, above = side_run(mode, dpr, steps)
+                    j = judge(fr, above if end == "above" else below)
+                    if mode == "glide": before.append((name, dpr, j["over"]))
+                    elif j["over"] or j["restart"] or j["jump up"] or j["moved while seen"] or not j["end"]: bad.append(dict(j, case=name, dpr=dpr))
+        print("     side · lot 4's glide (before): images where the bubble covers its element:", before)
+        check(all(n > 0 for _, _, n in before), "side", "before (lot 4's 120 ms glide of the window): the bubble covers its element on some images (reproduced)", before)
+        check(not bad, "side", "now: no image where the bubble covers its element — both directions, room back during the fade-out, changed again during the fade-in, a fast scroll reversing twice; never moved while seen; fades go on from the opacity on screen; at its place at the end", bad[:3])
+        # reduced motion: one step, no fade, no slide, same final place
+        red = []
+        for dpr in (1, 1.5):
+            fr, below, above = side_run("reduced", dpr, [("above", 0)], reduced=True)
+            ys = sorted(set(x["y"] for x in fr)); ops = set(x["o"] for x in fr)
+            if any(x["over"] for x in fr) or ops != {1} or len(ys) > 2 or abs(fr[-1]["y"] - above[1]) > 0.6: red.append({"dpr": dpr, "y": ys[:6], "o": sorted(ops)})
+        check(not red, "side", "« Réduire les animations »: one step to the same final place, no fade, no slide, never over its element", red)
+        # the page's part: the fade-out ends at 0 before it says so; the fade-in slides 4 px away from the element (above: up)
+        load("c-3-termine", w=1400, h=1400)
+        cdp.js("window.__flatInsets=true;window.__E=" + json.dumps(E))
+        cdp.js("devHost.send({type:'layout',mode:'bubble',open:false,maxWidth:305,maxHeight:520,side:'below',element:'button.btn-primary',inset:{top:400,right:400,bottom:400,left:400}})"); time.sleep(.2)
+        pg = cdp.js("""(async()=>{const a=document.getElementById('app'),t0=performance.now(),L=[];window.__posted.length=0;
+          devHost.send({type:'bubble.side',phase:'out',side:'below'});
+          await new Promise(r=>{const f=()=>{L.push([Math.round(performance.now()-t0),+getComputedStyle(a).opacity]);if(window.__posted.some(m=>m.type==='bubble.sideOut'))r();else requestAnimationFrame(f)};f()});
+          const atAck=+getComputedStyle(a).opacity,ackT=Math.round(performance.now()-t0);
+          devHost.send({type:'layout',mode:'bubble',open:false,maxWidth:305,maxHeight:520,side:'above',element:'button.btn-primary',inset:{top:400,right:400,bottom:400,left:400}});
+          devHost.send({type:'bubble.side',phase:'in',side:'above',moved:true});
+          const tr=[];const t1=performance.now();await new Promise(r=>{const f=()=>{const m=new DOMMatrix(getComputedStyle(a).transform);tr.push([Math.round(performance.now()-t1),Math.round(m.m42*10)/10,Math.round(+getComputedStyle(a).opacity*100)/100]);if(performance.now()-t1>180)r();else requestAnimationFrame(f)};f()});
+          return {out:L.slice(-3),atAck,ackT,inn:tr}})()""")
+        first = pg["inn"][0] if pg["inn"] else [0, 0, 0]
+        ok_pg = pg["atAck"] == 0 and 55 <= pg["ackT"] <= 140 and 3 <= first[1] <= 4.01 and pg["inn"][-1][1:] == [0, 1] and all(pg["inn"][i][1] <= pg["inn"][i - 1][1] + 0.01 for i in range(1, len(pg["inn"])))
+        check(ok_pg, "side", "page: « out » fades to 0 in 60 ms and only then tells the host (`bubble.sideOut`); « in » above: from 4 px lower (toward its element) up to its place, 100 ms, with its fade", pg)
+
     # ================================================================== b18 — reduced motion both ways, live
     if want("b18"):
         load("c-3-termine")

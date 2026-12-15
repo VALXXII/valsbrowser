@@ -382,8 +382,8 @@ check('if (bubble.anchor.set && bubble.known && !bubble.lost) {' in place[i_side
       'lot 4 (rule 5): Stay at every placement of a known element (scroll or not), never for a lost one (C3: kept at its last place)')
 check('if (slide && !Ann::Reduced())' in place and 'bubble.glide = {true, Ann::NowMs(), ox, oy};' in place and 'SetTimer(bubble.hwnd, 0xB6, 8, nullptr)' in place
       and 'if (t >= ChatBubble::GlideMs || Ann::Reduced())' in place,
-      'lot 4 (rules 5, 11): a side change or a new place while shown slides (<= 120 ms, image by image); « Réduire les animations »: at once')
-check('const bool carry = (scrolling || (bubble.glide.on && shown.W() == before.W() && shown.H() == before.H()))' in place
+      'lot 4 (rules 5, 11): a new place while shown slides (<= 120 ms, image by image) — a change of SIDE now fades instead (Designer, 15 Dec 2026, below); « Réduire les animations »: at once')
+check('const bool carry = (scrolling || holding || (bubble.glide.on && shown.W() == before.W() && shown.H() == before.H()))' in place   # (holding: a change of side fading out at its old side, Designer 15 Dec)
       and 'if (carry) kept = ChatBubble::ScrollFrame(shown' in place and 'bubble.surface = shown;' in place,
       'lot 4 (rule 5): a slide carries the same window (only a move, nothing told to the page), the surface is where it is shown')
 check('ChatBubble::GrowthSlide(ChatBubble::SlideUp(where, area, margin), h, bubble.surface.H())' in place,
@@ -677,6 +677,20 @@ check('carried.batching = true; FollowBubbleElement(' in fo and fo.find('carried
       'sauts #14: an opening sends its follow with the marks (the previous element gets its mark in the image its frame leaves)')
 sm = block_after(comment, 'void SyncMarks() {')
 check('QueryMarksFollow(' in sm and sm.count('SendCarriedFollow();') >= 2, 'sauts #14: SyncMarks sends the carried follow with the marks, or alone when it stops early (never lost)')
+
+# The bubble changing side (Designer, 15 Dec 2026: never over its element): out in place, the page's answer, then placed and in
+pb3 = block_after(comment, 'void PlaceBubble(bool scrolling) {')
+check('SendSide("out", bubble.side, false)' in pb3 and 'SetTimer(bubble.hwnd, 0xB9, 250, nullptr)' in pb3 and 'p.side != bubble.side && !Ann::Reduced()' in pb3
+      and pb3.find('SendSide("out"') < pb3.find('if (slide && !Ann::Reduced())') and 'holding = true; slide = false;' in pb3,
+      'side change: while shown and not in reduced motion, a change of side is no slide — the page fades out first (bubble.side out), 250 ms safety')
+check('SwapHold(bubble.swap.held, er, bubble.swap.from, gap)' in pb3 and '(scrolling || holding ||' in pb3,
+      'side change: held at its old side (pushed along only by its element, never over it) while it fades out')
+land = block_after(comment, 'void SwapLand() {')
+check(land.find('PlaceBubble(false)') < land.find('SendSide("in", bubble.side, true)') and 'bubble.swap.landing = true' in land,
+      'side change: placed on its new side (no slide) only after its page faded out, then the page fades in')
+check('w == 0xB9) { KillTimer(h, 0xB9); SwapLand();' in comment and 'type == "bubble.sideOut") { SwapLand();' in ui,
+      'side change: the page answer « bubble.sideOut » (or the 250 ms safety, timer 0xB9) lands it')
+check(comment.count('bubble.swap = {}; if (bubble.hwnd) KillTimer(bubble.hwnd, 0xB9);') == 2, 'side change: an opening (A → B) and a close end any change of side in progress')
 
 ok = all(checks)   # every contract above counts (the checks added after the first total were printed but never failed the run)
 print(f'{sum(checks)} / {len(checks)} host contracts')

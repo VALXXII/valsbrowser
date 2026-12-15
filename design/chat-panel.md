@@ -965,3 +965,10 @@ remonté, interrompu à mi-course). Compatible, `"v": 1` ; ajouts au contrat (bu
   s'ouvre avec son chevron (le texte s'éclaire pendant que la carte grandit, la fermeture refait le même chemin à l'envers) ;
   de la bulle A à l'élément B, pas de sortie de A ni d'attente : B arrive tout de suite ; le fil collé en bas glisse avec le dock (200 ms) ; barre de préparation et bloc « Ton agent » mis
   à jour en place (la barre glisse, l'animation d'installation n'est jamais réinsérée, sa fin s'efface sur l'icône fixe).
+- **`bubble.side`** (hôte → page, `{ phase: "out" | "in", side, moved? }`) et **`bubble.sideOut`** (page → hôte) — la bulle
+  change de côté (décision de Designer, 15 déc. 2026 : elle ne passe jamais par-dessus son élément). « out » : la page s'efface
+  sur place (60 ms) puis répond `bubble.sideOut` une fois l'image à 0 dessinée ; l'hôte la garde à son ancien côté (poussée par
+  son élément seulement), la place de l'autre côté (sans glissement), puis « in » : 100 ms de fondu et 4 px de glissement depuis
+  l'élément (au-dessus : vers le haut ; en dessous : vers le bas ; à droite / à gauche : en s'en éloignant), « moved » absent
+  quand la place revient pendant la sortie (elle revient en fondu, sans bouger). Sûreté : 250 ms sans réponse. « Réduire les
+  animations » : l'hôte la place en une fois, rien n'est envoyé. Un déplacement du même côté garde le glissement de 120 ms.

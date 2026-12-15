@@ -56,6 +56,9 @@ struct BubbleState {
     bool endAsked = false;                                           // R29: the document's end asked once per opening
     int sizeW = -1, sizeH = -1;                                      // the last bubble.size (a repeat gets no answer: contract §20)
     struct Glide { bool on = false; double t0 = 0; int dx = 0, dy = 0; } glide;   // lot 4 (#130 C rules 5, 11): a slide to a new place (<= 120 ms): the offset it started with
+    // A change of side while shown (Designer, 15 Dec 2026): held at its old side while its page fades out, then placed (SwapLand)
+    struct Swap { bool out = false, landing = false, fromRight = false, fromBottom = false; ChatBubble::Side from = ChatBubble::Side::Right; ChatBubble::Rect held; } swap;
+    bool fromRightNow = false;                                       // the fixed corner of the place shown (with fromBottom)
     bool held = false;                                               // lot 4 (#130 C rule 5): kept whole by an edge of the page area while its element scrolls (logged when it starts / ends)
     std::string roomSent;                                            // E4 (lot 4): the room for its menus last told to the page (`layout.room`)
 } bubble;
@@ -262,6 +265,30 @@ int PlannedHeightPx(float k) {
     if (!mine) { const auto it = parked.find(bubble.conv); if (it != parked.end()) mine = &it->second; }
     return mine && !mine->data.items.empty() ? int(std::lround(BubbleMaxHeightCss * k)) : 0;   // real window: the bubble's own conversation, not the one shown
 }
+// The bubble changing side (Designer, 15 Dec 2026, « la bulle ne passe jamais par-dessus son élément »): it fades out in
+// place (its page, 60 ms), then appears on the other side (100 ms fade + 4 px slide from the element); at once with
+// « Réduire les animations ». Before, the change of side was lot 4's 120 ms glide — across its element.
+void SendSide(const char* phase, ChatBubble::Side side, bool moved) {
+    if (!panelReady || !bubble.open) return;
+    SJ::Value m = SJ::Value::Obj(); m.Set("phase", Str(std::string(phase))); m.Set("side", Str(std::string(SideName(side)))); if (moved) m.Set("moved", SJ::Value::Bool(true));
+    Send("bubble.side", std::move(m));
+}
+// While it fades out it stays where it was on screen — pushed along only if its element comes at it (never over it).
+ChatBubble::Rect SwapHold(ChatBubble::Rect r, const ChatBubble::Rect& el, ChatBubble::Side side, int gap) {
+    int dx = 0, dy = 0;
+    if (side == ChatBubble::Side::Below && r.top < el.bottom + gap) dy = el.bottom + gap - r.top;
+    else if (side == ChatBubble::Side::Above && r.bottom > el.top - gap) dy = el.top - gap - r.bottom;
+    else if (side == ChatBubble::Side::Right && r.left < el.right + gap) dx = el.right + gap - r.left;
+    else if (side == ChatBubble::Side::Left && r.right > el.left - gap) dx = el.left - gap - r.right;
+    return {r.left + dx, r.top + dy, r.right + dx, r.bottom + dy};
+}
+void SwapLand() {   // its page has faded out (`bubble.sideOut`, or the 250 ms safety): placed on its new side, then its page fades in
+    if (!bubble.swap.out) return;
+    bubble.swap.out = false; if (bubble.hwnd) KillTimer(bubble.hwnd, 0xB9);
+    if (!bubble.open) return;
+    bubble.swap.landing = true; PlaceBubble(false); bubble.swap.landing = false;
+    SendSide("in", bubble.side, true);
+}
 void PlaceBubble(bool scrolling) {   // scrolling (R39): the element moved — the window only follows it, nothing else
     if (!bubble.hwnd || !bubble.open) return;
     // Lot 4 (monkey seed 3 #98 #173, « R39: a scroll step changed the bubble's frame »): a move of the element while the bubble
@@ -355,6 +382,25 @@ void PlaceBubble(bool scrolling) {   // scrolling (R39): the element moved — t
         }
         p.rect = s;
     }
+    // Designer (15 Dec 2026): a change of SIDE is never a slide (it crossed the element) — the page fades out in place first.
+    // Held at its old side (and corner) until its page says it has faded (SwapLand); the room coming back meanwhile: it stays,
+    // its page fades back in from where it is. A move on the same side keeps lot 4's slide. Reduced motion: at once, as before.
+    bool holding = false;
+    if (bubble.swap.out) {
+        if (p.side == bubble.swap.from) { bubble.swap.out = false; KillTimer(bubble.hwnd, 0xB9); SendSide("in", p.side, false); }
+        else { holding = true; slide = false; }
+    } else if (!bubble.swap.landing && shownBefore && p.side != bubble.side && !Ann::Reduced()) {
+        bubble.swap = {true, false, bubble.fromRightNow, bubble.fromBottom, bubble.side, before};
+        bubble.glide.on = false; KillTimer(bubble.hwnd, 0xB6); SetTimer(bubble.hwnd, 0xB9, 250, nullptr);
+        holding = true; slide = false;
+        Diag(L"the bubble changes side: its page fades out in place first (60 ms), then it appears on the other side");   // i18n-exempt: log detail
+        SendSide("out", bubble.side, false);
+    }
+    if (holding) {
+        bubble.swap.held = SwapHold(bubble.swap.held, er, bubble.swap.from, gap);
+        p.rect = bubble.swap.held; p.side = bubble.swap.from; p.fromRight = bubble.swap.fromRight; p.fromBottom = bubble.swap.fromBottom;
+    }
+    if (bubble.swap.landing) { slide = false; bubble.glide.on = false; KillTimer(bubble.hwnd, 0xB6); }   // it appears at its place (its page fades in)
     // rule 11: « Réduire les animations » — at once; else what is left of the slide is added to where it must be now (in a
     // continuous scroll it keeps sticking to its element while it slides)
     if (slide && !Ann::Reduced()) {
@@ -371,7 +417,7 @@ void PlaceBubble(bool scrolling) {   // scrolling (R39): the element moved — t
             SetTimer(bubble.hwnd, 0xB6, 8, nullptr);   // its next image
         }
     }
-    const bool sideChanged = p.side != bubble.side; bubble.side = p.side; bubble.fromBottom = p.fromBottom; bubble.surface = shown;
+    const bool sideChanged = p.side != bubble.side; bubble.side = p.side; bubble.fromBottom = p.fromBottom; bubble.fromRightNow = p.fromRight; bubble.surface = shown;
     if (!scrolling) {   // R38 / R40: the room and the handle's bounds are told on a new size, never at each scroll step (R39)
         const bool areaResized = area.H() != bubble.roomAreaH; bubble.roomAreaH = area.H();   // M15: a new page area size measures it again
         // R38 / R47 (the user): the height offered is the room from the bubble's fixed edge to the page area's far side,
@@ -397,7 +443,7 @@ void PlaceBubble(bool scrolling) {   // scrolling (R39): the element moved — t
     // E4 (review R): not only a scroll step — every placement of this opening carries the window chosen at its opening
     // (relative to the surface's fixed corner): framed again only when the surface or its overflow does not fit any more
     // Lot 4 (rule 5): a slide to a new place, the surface's size unchanged, carries the window too (nothing told to the page)
-    const bool carry = (scrolling || (bubble.glide.on && shown.W() == before.W() && shown.H() == before.H())) && !bubble.waitingAck && bubble.win.right > bubble.win.left;
+    const bool carry = (scrolling || holding || (bubble.glide.on && shown.W() == before.W() && shown.H() == before.H())) && !bubble.waitingAck && bubble.win.right > bubble.win.left;
     if (placedNow && !carry) bubble.frameKept = false;
     ChatBubble::Kept kept;
     if (carry) kept = ChatBubble::ScrollFrame(shown, p.fromRight, p.fromBottom, bubble.frameKept, bubble.frameRel, bubble.inset, bubble.win.right - bubble.win.left, bubble.win.bottom - bubble.win.top, k, bubble.over);   // R39: a scroll only moves the same window
@@ -653,6 +699,7 @@ LRESULT CALLBACK BubbleProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_TIMER && w == 0xB5) { KillTimer(h, 0xB5); FlushFollowTrace(); followLastPlaced = FollowPos{}; return 0; }
     if (m == WM_TIMER && w == 0xB6) { KillTimer(h, 0xB6); if (bubble.open && bubble.glide.on) PlaceBubble(true); return 0; }   // lot 4 (#130 C rule 5): the slide's next image
     if (m == WM_TIMER && w == 0xB7) { KillTimer(h, 0xB7); SettleBubble(); return 0; }   // lot 4 (E4): the element stopped moving
+    if (m == WM_TIMER && w == 0xB9) { KillTimer(h, 0xB9); SwapLand(); return 0; }   // change of side: its page never said it faded — placed anyway
     if (m == WM_APP + 5) { UiBeat(w); return 0; }   // R39: the UI thread watch
     if (m == WM_TIMER && w == 0xB3) { KeyboardTry(); return 0; }   // M4
     if (m == WM_TIMER && w == 0xB8) { KillTimer(h, 0xB8); if (!bubble.open) SetWindowRgn(h, CreateRectRgn(0, 0, 0, 0), TRUE); return 0; }   // sauts #1: the page's exit has played
@@ -753,6 +800,7 @@ void OpenBubble(const std::string& conv, const RECT* element, const std::string&
         if (element && GetCursorPos(&c) && PtInRect(element, c)) bubble.click = ChatBubble::Point{c.x, c.y, true};
         bubble.fromBottom = false; bubble.surface = ChatBubble::Rect{}; bubble.measured = false; bubble.lost = false; bubble.frameKept = false;
         bubble.glide = {}; bubble.held = false; bubble.roomSent.clear(); if (bubble.hwnd) { KillTimer(bubble.hwnd, 0xB6); KillTimer(bubble.hwnd, 0xB7); }   // lot 4: a new opening starts with no slide
+        bubble.swap = {}; if (bubble.hwnd) KillTimer(bubble.hwnd, 0xB9);   // nor a change of side (A → B: no exit of A)
     }
     if (!again) { bubble.side = ChatBubble::Side::Right; bubble.h = 0; bubble.over = bubble.inset = ChatBubble::Edges{}; bubble.sizeW = bubble.sizeH = -1; bubble.anchor = ChatBubble::Anchor{}; bubble.endAsked = false; bubble.roomCss = 0; bubble.resized = false; bubble.baseHCss = 0; bubble.resizeMax = ChatBubble::ResizeMax{}; }
     stats = OpenStats{}; stats.requestedAt = Ann::NowMs();
@@ -877,6 +925,7 @@ void CloseBubble(bool focusPage) {
     const bool wasAway = bubble.away, wasWaiting = bubble.waitingAck;
     bubble.open = false; bubble.away = false; bubble.closedAt = Ann::NowMs(); uiWatch.to = nullptr; bubble.waitingAck = false; if (bubble.hwnd) KillTimer(bubble.hwnd, 0xB2);
     bubble.glide = {}; bubble.held = false; if (bubble.hwnd) { KillTimer(bubble.hwnd, 0xB6); KillTimer(bubble.hwnd, 0xB7); }   // lot 4: no slide, no settle after a close
+    bubble.swap = {}; if (bubble.hwnd) KillTimer(bubble.hwnd, 0xB9);   // nor a change of side
     const bool keepWarm = CommentLayout() && Ann::s.active;   // R18: ready for the next click
     // Sauts #1 (Fix's audit): the region was emptied in the same instant — the page's 120 ms exit played in an empty region.
     // A surface on screen now keeps its region for the exit (the page is inert, `bubble.hidden` below), then it is emptied
