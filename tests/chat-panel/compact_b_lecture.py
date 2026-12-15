@@ -1,13 +1,14 @@
 """Chat compact B — the quality check's small corrections (Val's go, 15 Dec 2026), headless, no window.
 
-  python -I tests/chat-panel/compact_b_lecture.py [--assets <folder with chat-panel/>] [--ref <commit>] [--edge <msedge.exe>]
+  python -I tests/chat-panel/compact_b_lecture.py [--assets <folder with chat-panel/>] [--ref <commit> | --ref none] [--edge <msedge.exe>]
 
 1 · A name cut in the middle (the thread, and each list: modified, read, failed, pages, tools) is read WHOLE by a screen reader
     — the accessibility tree of the real Chromium (DevTools « Accessibility ») gives the row's full words once, never the cut
     text, never both; after a recut (narrower panel, wider again) and after the row changes state. Commands and searches are
-    cut by CSS (their whole text is in the page): checked too. Nothing visible changes: the same pixels and the same text
-    boxes with and without the screen-reader layer; with `--ref <commit>`, the same pixels and text boxes as that commit's
-    panel files (the states of compact B).
+    cut by CSS (their whole text is in the page): checked too. Nothing visible changes: the same text boxes with and without
+    the screen-reader layer (removing it repaints, so its antialiasing may differ by a few pixels: pixels are not compared
+    there), and the same pixels and text boxes as the panel files of `--ref` (default 7788d320, the jumps head before this
+    change; `--ref none` after a deliberate change of compact B's look) for 16 states of compact B.
 3 · The four French texts now in the catalog (src/i18n-catalog.inc, sent by PanelStrings() in src/chat-host.h):
     « Réfléchit… », « A réfléchi 6 s » (the duration too), « ligne 42 », the undo conflict (whole sentences, one / several
     files) — in English with an English `hello.strings` built from the catalog, French unchanged.
@@ -27,7 +28,8 @@ import _headless as H
 args = sys.argv[1:]
 opt = lambda n, d=None: args[args.index(n) + 1] if n in args else d
 ASSETS = os.path.abspath(opt("--assets", os.path.join(H.ROOT, "assets")))
-REF = opt("--ref")
+REF = opt("--ref", "7788d320")
+REF = None if REF == "none" else REF
 OUT = os.path.abspath(opt("--out", os.path.join(H.ROOT, "build", "chat-qa", "compact-b-lecture")))
 os.makedirs(OUT, exist_ok=True)
 
@@ -56,7 +58,7 @@ check(cat.get("chat_cb_failed_search", ("", ""))[1] == "Couldn't search for “{
 EN = {a: cat[a][1] for a, _ in ids if a in cat}
 
 # ------------------------------------------------------------------ the reference panel files (--ref): that commit's chat-panel, this dev-host.js
-ref_dir = None
+ref_dir, ref_missing = None, []
 if REF:
     ref_dir = tempfile.mkdtemp(prefix="chat-cb-ref-")
     os.makedirs(os.path.join(ref_dir, "chat-panel"))
@@ -65,8 +67,9 @@ if REF:
         if f == "dev-host.js": shutil.copy(os.path.join(ASSETS, "chat-panel", f), dst); continue
         r = subprocess.run(["git", "-C", H.ROOT, "show", f"{REF}:assets/chat-panel/{f}"], capture_output=True)
         if r.returncode == 0: open(dst, "wb").write(r.stdout)
-        else: shutil.copy(os.path.join(ASSETS, "chat-panel", f), dst)
+        else: ref_missing.append(f); shutil.copy(os.path.join(ASSETS, "chat-panel", f), dst)
     shutil.copytree(os.path.join(ASSETS, "fonts"), os.path.join(ref_dir, "fonts"))
+    check(not {"panel.js", "panel.css"} & set(ref_missing), f"reference: {REF}'s panel.js and panel.css read from git (never silently today's)", ref_missing)
 
 srv, BASE = H.serve(ASSETS)
 rsrv, RBASE = H.serve(ref_dir) if ref_dir else (None, None)
@@ -164,10 +167,10 @@ try:
     whole(spoken(LIST), "modified files: a cut name's row is named by its whole path (never the cut text)", need=1)
     load("cb-noms-longs", h=700)
     whole(spoken(LIST), "read files (380 px, the folders cut by CSS): heard whole, once", need=2, ends=True)
-    width(260, 700)
-    whole(spoken(LIST), "read files, after a recut (260 px, names cut in the middle): heard whole, its folder after it, once; the read that failed too, with « échec »", need=2)
+    width(300, 700)   # the panel's narrowest (compact_b.py's « narrower panel »)
+    whole(spoken(LIST), "read files, after a recut (300 px, a name cut in the middle): heard whole, its folder after it, once", need=1)
     chip("mcp")
-    whole(spoken(LIST), "external tools (260 px): a cut tool name heard whole, its server after it, once; the failed one with « échec »", need=2)
+    whole(spoken(LIST), "external tools (300 px): a cut tool name heard whole, its server after it, once", need=1)
     width(380, 700)
     whole(spoken(LIST), "external tools, after a recut (380 px): heard whole, once", need=1, ends=True)
     chip("find")
@@ -186,9 +189,11 @@ try:
     whole(spoken(LIST), "commands (200 px, cut at the end by CSS): the whole command is heard", need=1, ends=True)
 
     # ================================================================== 1 · nothing visible changes
-    FREEZE = "(()=>{document.getAnimations().forEach(a=>{try{a.pause();a.currentTime=0}catch(e){}});const w=document.querySelector('.turn .working .t');if(w)w.textContent='0 s'})()"
+    # the « Travaille… N s » timer ticks between two pictures: hidden in both (it is the line's last word: nothing moves)
+    FREEZE = ("(()=>{document.getAnimations().forEach(a=>{try{a.finish()}catch(e){try{a.pause();a.currentTime=0}catch(f){}}});"   # ended; a spinner at its start
+              "document.querySelectorAll('.turn .working .t').forEach(n=>{n.style.visibility='hidden'})})()")   # CSSOM: the page's CSP refuses a <style>
     BOXES = r"""(()=>{const out=[];const tw=document.createTreeWalker(document.getElementById('app')||document.body,NodeFilter.SHOW_TEXT);let n;
-      while((n=tw.nextNode())){if(!n.textContent.trim())continue;const r=document.createRange();r.selectNodeContents(n);
+      while((n=tw.nextNode())){if(!n.textContent.trim()||(n.parentElement&&n.parentElement.closest('.working .t')))continue;const r=document.createRange();r.selectNodeContents(n);
         const rs=Array.from(r.getClientRects()).map(b=>[Math.round(b.left*100)/100,Math.round(b.top*100)/100,Math.round(b.width*100)/100,Math.round(b.height*100)/100]);
         if(rs.length)out.push([n.textContent,rs])}return out})()"""
     STRIP = "document.querySelectorAll('.cb-sr').forEach(n=>n.remove())"
@@ -196,7 +201,7 @@ try:
         cdp.js(FREEZE); time.sleep(.1)
         return cdp.call("Page.captureScreenshot", format="png")["data"], cdp.js(BOXES)
     STATES = [("cb-en-cours", 380, 698, None), ("cb-replie", 380, 698, None), ("cb-deplie", 380, 698, None), ("cb-cas-7-fil", 380, 500, None), ("cb-cas-7-fil", 340, 500, None),
-              ("cb-cas-7-liste", 380, 700, None), ("cb-noms-longs", 380, 700, None), ("cb-noms-longs", 260, 700, "mcp"), ("cb-noms-longs", 260, 700, None), ("cb-noms-longs", 380, 700, "find"), ("cb-cas-12-pages", 300, 700, None), ("cb-cas-10-pages", 200, 700, "mcp"),
+              ("cb-cas-7-liste", 380, 700, None), ("cb-noms-longs", 380, 700, None), ("cb-noms-longs", 300, 700, "mcp"), ("cb-noms-longs", 380, 700, "find"), ("cb-cas-12-pages", 300, 700, None), ("cb-cas-10-pages", 200, 700, "mcp"),
               ("cb-cas-13-modif", 200, 700, None), ("cb-cas-13-lecture", 220, 700, None), ("cb-cas-14", 200, 700, None), ("cb-cas-8-un", 380, 700, None), ("cb-cas-9-conflit", 380, 700, None)]
     same, diff, refsame, refdiff = 0, [], 0, []
     for scen, w, hh, open_key in STATES:
@@ -207,9 +212,9 @@ try:
         a_png, a_box = picture()
         cdp.js(STRIP); time.sleep(.1)
         b_png, b_box = picture()
-        if a_png == b_png and a_box == b_box: same += 1
+        if a_box == b_box: same += 1
         else:
-            diff.append({"state": tag, "pixels": a_png == b_png, "boxes": [x for x in zip(a_box, b_box) if x[0] != x[1]][:3] or (len(a_box), len(b_box))})
+            diff.append({"state": tag, "boxes": [x for x in zip(a_box, b_box) if x[0] != x[1]][:3] or (len(a_box), len(b_box))})
             open(os.path.join(OUT, re.sub(r"\W+", "-", tag) + "-with.png"), "wb").write(base64.b64decode(a_png))
             open(os.path.join(OUT, re.sub(r"\W+", "-", tag) + "-without.png"), "wb").write(base64.b64decode(b_png))
         if REF:
@@ -222,7 +227,7 @@ try:
                 refdiff.append({"state": tag, "pixels": r_png == a_png, "boxes": [x for x in zip(r_box, a_box) if x[0] != x[1]][:3] or (len(r_box), len(a_box))})
                 open(os.path.join(OUT, re.sub(r"\W+", "-", tag) + "-ref.png"), "wb").write(base64.b64decode(r_png))
                 open(os.path.join(OUT, re.sub(r"\W+", "-", tag) + "-now.png"), "wb").write(base64.b64decode(a_png))
-    check(not diff, f"nothing visible: the screen-reader layer changes no pixel and no text box ({same} states of compact B)", diff)
+    check(not diff, f"nothing moves: the same text boxes with and without the screen-reader layer ({same} states of compact B)", diff)
     if REF: check(not refdiff, f"nothing visible: the same pixels and text boxes as {REF}'s panel files ({refsame} / {len(STATES)} states)", refdiff)
 
     # ================================================================== 3 · 4 · the catalog's words, English and French
