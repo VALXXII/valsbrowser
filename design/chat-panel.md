@@ -934,3 +934,8 @@ tests : `tests/chat-panel/compact_b.py`.
   (« 2 · 1 échec ») ; recherches, pages et outils en échec ne comptent pas mais gardent leur ligne marquée. Une pastille qui
   n'a que des échecs : son icône et « 1 échec » en rouge, sans nombre ni +/− (bulle « Modification en échec · X ») ; ouverte,
   la ligne en échec seule, sans « Voir les changements ». Liste des commandes : une colonne de 64 px, la croix avant « échec ».
+- Cas 14 · 3 (bulle d'une pastille qui n'a que des échecs) : un échec — le type puis ce qui a échoué (« Commande en échec ·
+  npm run build », « Lecture en échec · config.json », « Page web en échec · web.dev », « Modification / Recherche / Outil en
+  échec · … ») ; plusieurs — le nombre et le type (« 2 pages web en échec »). Sur une ligne comme la bulle du cas 2 : une
+  commande (ou un texte cherché) trop longue coupée à la fin, un fichier ou un outil au milieu, une adresse au milieu de son
+  chemin (le domaine reste). Une commande lancée seule et en échec : la pastille dit « 1 échec ».

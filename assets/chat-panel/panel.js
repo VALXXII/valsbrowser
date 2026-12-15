@@ -2504,6 +2504,14 @@
     chat_cb_failed_edit: "N'a pas pu modifier {0}", chat_cb_failed_read: "N'a pas pu lire {0}",
     chat_cb_failed_search: "N'a pas pu chercher « {0} »", chat_cb_failed_page: "N'a pas pu ouvrir {0}", chat_cb_failed_tool: "N'a pas pu utiliser {0}",
     chat_cb_failed_command: "Échec de {0}", chat_cb_failed_edit_tip: "Modification en échec · {0}",
+    chat_cb_failed_tip_read: "Lecture en échec · {0}", chat_cb_failed_tip_command: "Commande en échec · {0}", chat_cb_failed_tip_search: "Recherche en échec · {0}",
+    chat_cb_failed_tip_page: "Page web en échec · {0}", chat_cb_failed_tip_tool: "Outil en échec · {0}",
+    chat_cb_failed_n_edit_one: "{0} modification en échec", chat_cb_failed_n_edit_other: "{0} modifications en échec",
+    chat_cb_failed_n_read_one: "{0} lecture en échec", chat_cb_failed_n_read_other: "{0} lectures en échec",
+    chat_cb_failed_n_command_one: "{0} commande en échec", chat_cb_failed_n_command_other: "{0} commandes en échec",
+    chat_cb_failed_n_search_one: "{0} recherche en échec", chat_cb_failed_n_search_other: "{0} recherches en échec",
+    chat_cb_failed_n_page_one: "{0} page web en échec", chat_cb_failed_n_page_other: "{0} pages web en échec",
+    chat_cb_failed_n_tool_one: "{0} outil en échec", chat_cb_failed_n_tool_other: "{0} outils en échec",
     chat_cb_searched: "A cherché « {0} »", chat_cb_searching: "Cherche « {0} »…", chat_cb_fetched: "A consulté {0}", chat_cb_fetching: "Consulte {0}…",
     chat_cb_moved_to: "A déplacé {0} vers {1}", chat_cb_moving_to: "Déplace {0} vers {1}…", chat_cb_used_tool: "A utilisé {0}",
   };
@@ -2597,9 +2605,9 @@
     cbCanvas.font = font;
     return cbCanvas.measureText(text).width;
   }
-  function midCut(name, room, font) {
+  function midCut(name, room, font, plain) {   // plain: no extension to keep (a path of an address)
     if (room <= 0 || cbMeasure(name, font) <= room) return name;
-    const dot = name.lastIndexOf(".");
+    const dot = plain ? -1 : name.lastIndexOf(".");
     const tailMin = dot > 0 ? name.length - dot : Math.min(6, name.length);
     let lo = 1, hi = name.length - 1, best = name.slice(0, 1) + "…" + name.slice(-tailMin);
     while (lo <= hi) {   // the most characters that fit, split about 1/3 before « … » and 2/3 after (the extension side)
@@ -2924,9 +2932,38 @@
   // what a chip says (its accessible name and its hover bubble, cas 2)
   // cas 14: a chip that has only failures says « 1 échec » alone (no « 0 », no +/−); its bubble the detail when it is drawn
   // (« Modification en échec · Checkout.tsx »), else the failures' number (not drawn for the other types)
-  const onlyFails = (g) => !!g.failures && (g.key === "mod" ? !g.rows.length : !g.n);
+  const onlyFails = (g) => !!g.failures && (g.key === "mod" ? !g.rows.length : g.key === "cmd" ? g.rows.every((r) => r.failed) : !g.n);
+  // cas 14 · 3: its bubble — one failure: the type, then what failed (« Commande en échec · npm run build », « Lecture en
+  // échec · config.json », « Page web en échec · web.dev »); several: the number and the type (« 2 pages web en échec »).
+  // On one line: a command (or a text searched) too long is cut at its end, a file, an address or a tool in the middle.
+  const FAIL_KIND = { mod: "edit", read: "read", cmd: "command", find: "search", web: "page", mcp: "tool" };
+  function failTip(g) {
+    const k = FAIL_KIND[g.key];
+    const failed = (g.key === "mod" ? g.failedRows || [] : g.rows).filter((r) => r.failed);
+    if (g.failures > 1 || failed.length !== 1) return { text: trp("chat_cb_failed_n_" + k, g.failures) };
+    const r = failed[0];
+    const tpl = tr(g.key === "mod" ? "chat_cb_failed_edit_tip" : "chat_cb_failed_tip_" + k, ""), at = tpl.indexOf("");
+    if (g.key === "web") {   // an address: its domain stays whole, its path is cut in the middle (as in its list, cas 12)
+      const a = shownUrl(r.url), cut = a.search(/[/?#]/);
+      if (cut > 0) return { before: tpl.slice(0, at) + a.slice(0, cut), what: a.slice(cut), after: tpl.slice(at + 1), plain: true };
+      return { before: tpl.slice(0, at), what: a, after: tpl.slice(at + 1), plain: true };
+    }
+    const what = g.key === "cmd" ? r.cmd : g.key === "find" ? r.pattern || r.words : g.key === "mcp" ? r.name : baseName(r.path);
+    return { before: tpl.slice(0, at), what, after: tpl.slice(at + 1), end: g.key === "cmd" || g.key === "find", plain: g.key === "mcp" };
+  }
+  const failTipText = (f) => (f.text != null ? f.text : f.before + f.what + f.after);
+  function failTipFit(f) {   // what the bubble shows: one line, at most the panel's width less 8 px each side
+    if (f.text != null) return f.text;
+    const font = "400 14px " + getComputedStyle(app).fontFamily;   // the bubble's 14 px (it may be out of the page until shown)
+    const room = app.clientWidth - 16 - 16 - 2 - cbMeasure(f.before + f.after, font) - 1;
+    if (cbMeasure(f.what, font) <= room) return failTipText(f);
+    let cut = f.what;
+    if (f.end) { let lo = 0, hi = f.what.length; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (cbMeasure(f.what.slice(0, m) + "…", font) <= room) lo = m; else hi = m - 1; } cut = f.what.slice(0, Math.max(1, lo)) + "…"; }
+    else cut = midCut(f.what, room, font, f.plain);
+    return f.before + cut + f.after;
+  }
   function chipWords(g) {
-    if (onlyFails(g)) return g.key === "mod" && g.failures === 1 && g.failedRows[0] ? tr("chat_cb_failed_edit_tip", baseName(g.failedRows[0].path)) : trp("chat_cb_failures", g.failures);
+    if (onlyFails(g)) return failTipText(failTip(g));
     const fails = g.failures ? " · " + trp("chat_cb_failures", g.failures) : "";
     if (g.key === "read") return (g.rows.length ? trp("chat_cb_read", g.rows.length - (g.failures || 0)) + (g.notes ? " · " + trp("chat_cb_annotations", g.notes) : "") : trp("chat_cb_annotations_read", g.notes)) + fails;
     if (g.key === "cmd") return trp("chat_cb_commands", g.n) + (g.failures ? " · " + trp("chat_cb_failures", g.failures) : "");
@@ -2964,7 +3001,7 @@
           const words = chipWords(g);
           b.setAttribute("aria-label", words);
           b.append(icon("pencil", "cb-ic"), h("span", { class: "cb-fails", text: trp("chat_cb_failures", g.failures) }));
-          cbTipBind(b, () => (openKey === g.key ? "" : words));
+          cbTipBind(b, () => (openKey === g.key ? "" : failTipFit(failTip(g))));
         } else {
           b.setAttribute("aria-label", [trp("chat_cb_modified", n), trp("chat_cb_added", added), trp("chat_cb_removed", removed)].join(", ") + (g.failures ? ", " + trp("chat_cb_failures", g.failures) : ""));
           b.append(icon("pencil", "cb-ic"), h("span", { class: "cb-lb", text: trp("chat_cb_modified", n) }),
@@ -2980,7 +3017,7 @@
         b.append(icon(g.icon, "cb-ic"), short, long);
         b._names = (on) => { short.hidden = on; long.hidden = !on; b.classList.toggle("cb-named", on); };
         // no bubble on a chip whose list is open (the list answers) nor once its name is written in full
-        cbTipBind(b, () => (openKey === g.key || b.classList.contains("cb-named") ? "" : words));
+        cbTipBind(b, () => (openKey === g.key || b.classList.contains("cb-named") ? "" : onlyFails(g) ? failTipFit(failTip(g)) : words));
       }
       b.addEventListener("click", () => toggle(g.key));
       chips.set(g.key, { b, g, listId });

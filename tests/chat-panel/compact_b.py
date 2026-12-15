@@ -677,7 +677,7 @@ try:
       (b.querySelector('.cb-fails')?getComputedStyle(b.querySelector('.cb-fails')).color:'')])""")
     check(r14b == [["mod", "2 fichiers modifiés+18−9", "2 fichiers modifiés, 18 lignes ajoutées, 9 retirées", ""], ["read", "3", "3 fichiers lus", ""],
                    ["cmd", "2 · 1 échec", "2 commandes · 1 échec", ""], ["find", "1 · 1 échec", "1 recherche · 1 échec", ""],
-                   ["web", "1 échec", "1 échec", "rgb(255, 138, 128)"], ["mcp", "1 échec", "1 échec", "rgb(255, 138, 128)"]],
+                   ["web", "1 échec", "Page web en échec · web.dev/learn/css", "rgb(255, 138, 128)"], ["mcp", "1 échec", "Outil en échec · Capturer la page", "rgb(255, 138, 128)"]],
           "cas 14: chips — a failed command counts (« 2 · 1 échec »), a failed search does not (« 1 · 1 échec »); a chip with only failures: its icon and « 1 échec » in red, no « 0 »", r14b)
     r14c = cdp.js("Array.from(document.querySelectorAll('.cb-list .cb-item')).map(r=>[r.querySelector('.cb-code').textContent,r.classList.contains('cb-failed'),getComputedStyle(r.querySelector('.cb-code')).color,Array.from(r.querySelector('.cb-state').children).map(n=>n.tagName.toLowerCase()).join('+'),Math.round(r.querySelector('.cb-state').getBoundingClientRect().width)])")
     check(r14c == [["npm run build", True, "rgba(255, 255, 255, 0.5)", "svg+span", 64], ["npm run typecheck", False, "rgba(255, 255, 255, 0.8)", "svg", 64]],
@@ -691,6 +691,35 @@ try:
       list:Array.from(document.querySelectorAll('.cb-list:not(.cb-ghost) > *')).map(n=>n.className),read:document.querySelector('.cb-chip[data-cb=read]').innerText}})()""")
     check(r14d == {"chip": "1 échec", "name": "Modification en échec · Checkout.tsx", "c": "rgb(255, 138, 128)", "list": ["cb-file cb-failed"], "read": "1"},
           "cas 14: only failures — « 1 échec » in red (no « 0 fichiers modifiés », no +/−), its bubble « Modification en échec · Checkout.tsx »; open, the failed row only, no « Voir les changements »", r14d)
+
+    # cas 14 · 3: the bubble of a chip that has only failures (keyboard focus shows it at once, as cas 2)
+    def tips(scen):
+        load(scen, h=500)
+        out = {}
+        for k in ("mod", "read", "cmd", "find", "web", "mcp"):
+            if not cdp.js(f"!!document.querySelector('.cb-chip[data-cb={k}]')"): continue
+            cdp.js(f"document.querySelector('.cb-chip[data-cb={k}]').focus({{focusVisible:true}})"); time.sleep(.25)
+            out[k] = cdp.js("""(()=>{const t=document.getElementById('cb-tip');if(!t||t.hidden||!t.classList.contains('on'))return null;const c=getComputedStyle(t),r=t.getBoundingClientRect(),a=document.getElementById('app').getBoundingClientRect();
+              return [t.textContent,c.backgroundColor,c.fontSize+'/'+c.lineHeight,Math.round(r.height),r.left>=a.left+7.5&&r.right<=a.right-7.5]})()""")
+            cdp.js("document.activeElement.blur()"); time.sleep(.15)
+        return out
+    t1 = tips("cb-cas-14-bulles-un")
+    want1 = {"mod": "Modification en échec · Checkout.tsx", "read": "Lecture en échec · config.json", "cmd": "Commande en échec · npm run build",
+             "find": "Recherche en échec · (max-width", "web": "Page web en échec · web.dev", "mcp": "Outil en échec · Capturer la page"}
+    check({k: v and v[0] for k, v in t1.items()} == want1 and all(v[1:] == ["rgb(23, 23, 23)", "14px/20px", 28, True] for v in t1.values()),
+          "cas 14 · 3: one failure — the bubble says its type, then what failed (C5 bubble of cas 2: #171717, 14/20, one line of 28 px, inside the panel)", t1)
+    check(cdp.js("Array.from(document.querySelectorAll('.cb-chip')).map(b=>b.innerText)") == ["1 échec"] * 6, "cas 14 · 3: each chip with only failures says « 1 échec » (a failed command alone too)",
+          cdp.js("Array.from(document.querySelectorAll('.cb-chip')).map(b=>b.innerText)"))
+    t2 = tips("cb-cas-14-bulles-plusieurs")
+    check({k: v and v[0] for k, v in t2.items()} == {"mod": "2 modifications en échec", "cmd": "2 commandes en échec", "web": "2 pages web en échec", "mcp": "2 outils en échec"},
+          "cas 14 · 3: several failures — the number and the type (« 2 pages web en échec », « 2 outils en échec »)", t2)
+    t3 = tips("cb-cas-14-bulles-longues")
+    c3, r3, w3 = (t3.get(k) and t3[k][0] for k in ("cmd", "read", "web"))
+    check(c3 and c3.startswith("Commande en échec · npx vitest run") and c3.endswith("…") and r3 and r3.startswith("Lecture en échec · Checkout") and "…" in r3 and r3.endswith(".module.css")
+          and w3 and w3.startswith("Page web en échec · developer.mozilla.org") and "…" in w3 and w3.endswith("queries") and all(v[3] == 28 and v[4] for v in t3.values()),
+          "cas 14 · 3: too long for one line — a command cut at its end, a file and an address in the middle (their end stays); one line, inside the panel", t3)
+    aria = cdp.js("document.querySelector('.cb-chip[data-cb=cmd]').getAttribute('aria-label')")
+    check(aria == "Commande en échec · npx vitest run src/components/checkout/shipping-address --reporter=verbose --coverage", "cas 14 · 3: the chip's name (screen reader) is the whole sentence, never cut", aria)
 
     if COMPARE:
         try:
