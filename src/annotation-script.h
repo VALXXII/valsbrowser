@@ -725,34 +725,48 @@ function labelBoxes(lp, lw, rw) {
   var a = { x: lp.lx - 2, y: lp.y - 2, w: lw + 4, h: 24 }, b = { x: lp.rx - 2, y: lp.ry - 2, w: rw + 4, h: 24 };
   return lp.both ? [{ x: a.x, y: a.y, w: lp.rx + rw - lp.lx + 4, h: 24 }] : [a, b];
 }
-function glide(on) { for (var i = 0; i < parts.length; i++) parts[i].style.transition = on ? '' : 'none'; }
+// `on` true: the 120 ms glide (the .on rule); false: nothing moves softly (an instant swap); 'jump' (anim J1): the place
+// jumps but a running fade goes on from the opacity on screen. Never `none` for a jump: a CSS transition whose property
+// leaves `transition-property` is cancelled and lands on its end at once (a fade-in cut after one frame).
+function glide(on) { for (var i = 0; i < parts.length; i++) parts[i].style.transition = on === 'jump' ? 'opacity 120ms ease-out' : on ? '' : 'none'; }
+var hiddenAt = 0;   // anim J10: when the frame began to fade out (0: not fading)
 
 // ---- drawing
 function place(info) {
   if (follow && follow.draw && !(peek && info === peek)) {   // D1: the bubble's frame (bx) replaces the hover / selection frame
     // final pass 1 (R45): in the same frame, never faded (a fade would show the two 8 % fills on top of each other)
     if (shown) { glide(false); setOpacity(0); for (var i = 0; i < parts.length; i++) void getComputedStyle(parts[i]).opacity; shown = false; }
-    glide(true); placed = null; return;
+    glide(true); placed = null; hiddenAt = 0; return;
   }   // R16: its inspector stays (bxPlace)
-  if (!info) { glide(true); placed = null; if (shown) { setOpacity(0); shown = false; } placeSpace(null, false); return; }
+  if (!info) { glide(true); placed = null; if (shown) { setOpacity(0); shown = false; hiddenAt = performance.now(); } placeSpace(null, false); return; }
   anchor(frameWrap, anchorEl(info));
-  glide(!(shown && placed && placed.el === info.el && placed.range === info.range));   // the same element: it jumps (no lag behind a scroll)
-  placed = { el: info.el, range: info.range };
+  var sameEl = shown && placed && placed.el === info.el && placed.range === info.range;
   var r = rectOf(info);
-  var first = !shown;
-  if (first) moveOnly(true);
+  // anim J10: a frame still fading out is not a first appearance: it glides from where it is, its opacity back up from
+  // the value on screen (a first appearance would make the half-visible frame jump to the new place)
+  var fading = !shown && hiddenAt > 0 && performance.now() - hiddenAt < 120;
+  var first = !shown && !fading;
   // Paper 18QJ-0: the frame goes 4 px out of the element; R15: never closer than 2 px to the window's left / right sides
-  var fb = frameBox(r), x = fb.x, y = fb.y, w = fb.w, h = fb.h;
-  boxTo(fill, fb); void x; void y; void w; void h;   // R27: one bordered box, the conversation frame's rectangle
-  if (cmOn(info.el)) fill.classList.add('nb'); else fill.classList.remove('nb');   // R27: its contour is already there: drawn once
+  var fb = frameBox(r);
   var other = xoOf(info);   // iframes case 2: an iframe of another site — « iframe · autre site », inside the frame
-  var tag = seg(other ? info.frame : info.el);
-  label.textContent = info.range ? 'texte' : other ? XO_LABEL : tag; label2.textContent = Math.round(r.w) + 'x' + Math.round(r.h);   // R14 (Paper writes « 240x44 »)
+  var tag = seg(other ? info.frame : info.el), t1 = info.range ? 'texte' : other ? XO_LABEL : tag, t2 = Math.round(r.w) + 'x' + Math.round(r.h);   // R14 (Paper writes « 240x44 »)
+  if (label.textContent !== t1) label.textContent = t1; if (label2.textContent !== t2) label2.textContent = t2;
   if (other) label.classList.add('xi'); else label.classList.remove('xi');
   var lw = label.offsetWidth || 120, rw = label2.offsetWidth || 60, lp = other ? xoLabelsPlace(fb, lw, rw) : labelsPlace(fb, lw, rw);
+  // anim J1: the same element and nothing moved (the pointer moving inside it, a frame with no change): nothing is written,
+  // so a running glide or fade-in goes on to its end; it moved (scroll, resize, reflow): it jumps, the fade goes on
+  var key = [fb.x, fb.y, fb.w, fb.h, edgePx(), lw, rw, lp.lx, lp.y, lp.rx, lp.ry, lp.both].join(',');
+  if (cmOn(info.el)) fill.classList.add('nb'); else fill.classList.remove('nb');   // R27: its contour is already there: drawn once
+  if (sameEl && placed.key === key) { placeSpace(info, false); return; }
+  glide(sameEl ? 'jump' : true);
+  placed = { el: info.el, range: info.range, key: key };
+  if (first) moveOnly(true);
+  boxTo(fill, fb);   // R27: one bordered box, the conversation frame's rectangle
   atPx(label, lp.lx, lp.y); atPx(label2, lp.rx, lp.ry);   // R33: the size label never disappears; R45: device pixels
   labelBox = labelBoxes(lp, lw, rw);
   if (first) { void getComputedStyle(fill).transform; moveOnly(false); setOpacity(1); shown = true; }
+  else if (fading) { setOpacity(1); shown = true; }
+  hiddenAt = 0;
   placeSpace(info, first);
 }
 // Shields over the visible top-level iframes (same and cross origin): their events reach our window
