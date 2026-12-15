@@ -51,6 +51,8 @@ def setup():
     urls = [(SITE / 'one.html').as_uri(), (SITE / 'two.html').as_uri()]
     (APP / 'session').write_text('browser-session-2\n0\n2\n' + ''.join(f'"{u}"\n' for u in urls) + '0\n', encoding='utf-8', newline='\n')
     (APP / 'settings').write_text('browser-settings 1\nannotation-onboarded=1\nfocus-mode=0\n', encoding='utf-8', newline='\n')
+    cfg = APP / 'annotations-chat'; cfg.mkdir(parents=True, exist_ok=True)   # Mode Commentaire: the chat panel does not open with the mode
+    (cfg / 'projects.json').write_text('{"v": 1, "layout": "comment", "sites": {}}', encoding='utf-8')
     for p in ('prototype.log', 'sessions'):
         q = APP / p
         shutil.rmtree(q, ignore_errors=True) if q.is_dir() else (q.unlink() if q.exists() else None)
@@ -231,9 +233,11 @@ def main():
         g = Grabber(); x = 2 * g.w // 3
         say(f'window client {g.w}x{g.h}, dpi {u32.GetDpiForWindow(h)}')
         for c in args.cases.split(','):
+            if k32.WaitForSingleObject(proc.hProcess, 0) == 0: say(f'BROWSER CRASHED or closed before the case {c}: stopped'); break
             u32.SetForegroundWindow(h); time.sleep(0.3)
             {'entry': lambda: case_entry_exit(g, x), 'exit': lambda: None, 'fullscreen': lambda: case_fullscreen(g, x),
              'tabswitch': lambda: case_tabswitch(g, x), 'focus': lambda: case_focus(g, x)}[c]()
+            if k32.WaitForSingleObject(proc.hProcess, 0) == 0: say(f'BROWSER CRASHED during the case {c}'); g.save(g.grab(), f'crash-after-{c}'); break
     finally:
         quit_browser()
         problems = G.check_log(APP / 'prototype.log', None, expect_agent=False)
