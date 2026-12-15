@@ -48,7 +48,10 @@ def say(s): line = f'{time.perf_counter() - T0:8.3f}  {s}'; out_lines.append(lin
 
 
 def setup():
-    shutil.rmtree(APP, ignore_errors=True); shutil.rmtree(WORK, ignore_errors=True)
+    for _ in range(40):   # the previous run's files may still be held for a moment
+        shutil.rmtree(APP, ignore_errors=True); shutil.rmtree(WORK, ignore_errors=True)
+        if not APP.exists() and not WORK.exists(): break
+        time.sleep(0.5)
     shutil.copytree(SRC, APP); WORK.mkdir(parents=True); SITE.mkdir(parents=True, exist_ok=True)
     (SITE / 'one.html').write_text('<!doctype html><title>one</title><body style="margin:0;background:#fff;font:16px sans-serif">'
                                    '<div style="padding:40px"><button id="buy">Acheter</button></div></body>', encoding='utf-8')
@@ -130,7 +133,19 @@ def kill(pid: int, what: str):
     say(f'  ended {what} (pid {pid}): {"yes" if ok else "NO"}')
 
 
+engine_pids: list[int] = []   # this run's WebView2 processes (by pid), ended after the browser if they stay
 def quit_browser():
+    try: quit_window()
+    finally:
+        end = time.time() + 10
+        for pid in engine_pids:
+            h = k32.OpenProcess(0x00100000 | 0x0001, False, pid)   # SYNCHRONIZE | PROCESS_TERMINATE, this pid only
+            if not h: continue
+            if k32.WaitForSingleObject(h, max(0, int((end - time.time()) * 1000))) != 0:
+                k32.TerminateProcess(h, 1); say(f'  a WebView2 process of this run was still there (pid {pid}): ended')
+            k32.CloseHandle(h)
+        engine_pids.clear()
+def quit_window():
     if not proc or not alive(): return
     h = main_hwnd()
     if h: u32.PostMessageW(h, 0x10, 0, 0)
@@ -157,7 +172,7 @@ def run_case(case: str, n: int) -> str:
         while time.time() < end and 'panel ready' not in log_text(): time.sleep(0.2)
         say(f'{case} #{n}: the mode on, the panel ' + ('ready' if 'panel ready' in log_text() else 'NOT ready in 15 s'))
         time.sleep(0.5)
-        procs = tree(); renderers = [p for p in procs if p['type'] == 'renderer']
+        procs = tree(); renderers = [p for p in procs if p['type'] == 'renderer']; engine_pids[:] = [p['pid'] for p in procs]
         chat = [p for p in renderers if p['pid'] not in before]; page = [p for p in renderers if p['pid'] in before]
         say(f'  WebView2 tree: {", ".join(p["type"] + ":" + str(p["pid"]) for p in procs)}; the panel\'s renderer(s) {[p["pid"] for p in chat]}, the page\'s {[p["pid"] for p in page]}')
         if case == 'gpu':
@@ -174,6 +189,7 @@ def run_case(case: str, n: int) -> str:
             time.sleep(0.1)
             for p in chat: kill(p['pid'], "the panel's renderer")
         time.sleep(6.0)
+        engine_pids.extend(p['pid'] for p in tree() if p['pid'] not in engine_pids)   # the ones the engine started again
         a, ans, box = alive(), (alive() and answers()), (alive() and error_dialog())
         code = W.DWORD(0); k32.GetExitCodeProcess(proc.hProcess, ctypes.byref(code))
         verdict = 'BROWSER GONE (exit code 0x%08X)' % code.value if not a else ('ERROR DIALOG (crashed)' if box else ('HUNG (no answer in 5 s)' if not ans else 'alive and answering'))
