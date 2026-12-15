@@ -268,6 +268,62 @@ try:
     s_en, s_fr = search(True), search(False)
     check(s_en == ["Couldn't search for “(max-width”"], "English: « Couldn't search for “(max-width” »", s_en)
     check(s_fr == ["N'a pas pu chercher « (max-width »"], "French unchanged: « N'a pas pu chercher « (max-width » »", s_fr)
+
+    # ================================================================== the rest of compact B's own words (Val's go, 15 Dec 2026)
+    # steps, « Travaille… » and its timer, the turn's duration, announcements, the preview's name, the turn's end, plan, copy:
+    # English with the catalogue's hello.strings, French exactly as before (the pixels: the --ref comparison above)
+    SAID = ("(()=>{window.__said=[];const l=document.querySelector('.sr-only[role=status]');"
+            "new MutationObserver(()=>{const t=l.textContent.trim();if(t)window.__said.push(t)}).observe(l,{childList:true,characterData:true,subtree:true});return 1})()")
+    said = lambda: cdp.js("(window.__said||[]).join(' | ')")
+    def words(en):
+        out = {}
+        load("cb-en-cours", en=en)
+        out["rows"] = rows()
+        out["working"] = norm(cdp.js("document.querySelector('.turn .working').textContent"))
+        cdp.js(SAID)
+        cdp.js("devHost.send({type:'plan',turnId:'t1',id:'pl',entries:[{content:'A',status:'completed'},{content:'B',status:'in_progress'},{content:'C',status:'pending'}]})"); time.sleep(.3)
+        out["plan"] = cdp.js("(()=>{const p=document.querySelector('.plan');return p?[p.getAttribute('aria-label'),[...p.querySelectorAll('.sr-only')].map(n=>n.textContent)]:null})()")
+        cdp.js("devHost.send({type:'plan',turnId:'t1',id:'pl',proposed:true,entries:[{content:'A',status:'pending'},{content:'B',status:'pending'}]})"); time.sleep(.6)
+        out["planProposed"] = cdp.js("(()=>{const p=document.querySelector('.plan');return p?[p.getAttribute('aria-label'),[...p.querySelectorAll('button')].map(b=>b.textContent)]:null})()")
+        cdp.js("devHost.send({type:'toolCall',turnId:'t1',id:'zf',title:'Search grid',kind:'search',status:'in_progress',args:{}})"); time.sleep(.2)
+        out["searchRun"] = rows()[-1]
+        cdp.js("devHost.send({type:'toolCallUpdate',id:'zf',status:'failed'})"); time.sleep(.2)
+        cdp.js("devHost.send({type:'toolCall',turnId:'t1',id:'zx',title:'npm run build -- --mode production --verbose --watch=false',kind:'execute',status:'completed'})"); time.sleep(.3)
+        out["runAny"] = rows()[-1]
+        cdp.js("devHost.send({type:'turn.end',turnId:'t1',stopReason:'end_turn',durationMs:72000,changes:[{path:'src/a.css',status:'modified',added:1,removed:0},{path:'src/b.css',status:'modified',added:1,removed:0}]})"); time.sleep(.8)
+        out["meta"] = cdp.js("document.querySelector('.turn .meta').textContent")
+        out["said"] = said()
+        load("cb-cas-8-un", h=700, en=en)
+        out["preview"] = cdp.js("(document.querySelector('.cb-prev')||{getAttribute:()=>null}).getAttribute('aria-label')")
+        load("cb-replie", h=700, en=en)
+        cdp.js(SAID); cdp.js("devHost.send({type:'turn.undone',turnId:'t1',ok:true})"); time.sleep(.6)
+        out["undone"] = said()
+        load("cb-cas-6-arrete", h=700, en=en)
+        out["stopped"] = cdp.js("(document.querySelector('.turn .note')||{}).textContent")
+        load("cb-deplie", h=700, en=en)
+        cdp.js("document.querySelector('.cb-view').click()"); time.sleep(.5)
+        out["copy"] = cdp.js("[...new Set([...document.querySelectorAll('#changes .btn-s span')].map(n=>n.textContent))]")
+        return out
+    w_en, w_fr = words(True), words(False)
+    check(w_en["rows"] == ["8 earlier steps", "Les espacements sont écrits en dur. Je les remplace par les variables du thème.", "Changed tokens.css +6", "Changed Form.module.css +14 −11", "Changed Field.tsx +5 −4", "Changing Checkout.tsx…"]
+          and re.match(r"^Working… \d+s$", w_en["working"]) is not None,
+          "English: the thread's steps (« Changed … », « Changing …… ») and « Working… Ns »", [w_en["rows"], w_en["working"]])
+    check(w_fr["rows"] == ["8 étapes plus tôt", "Les espacements sont écrits en dur. Je les remplace par les variables du thème.", "A modifié tokens.css +6", "A modifié Form.module.css +14 −11", "A modifié Field.tsx +5 −4", "Modifie Checkout.tsx…"]
+          and re.match(r"^Travaille… \d+ s$", w_fr["working"]) is not None, "French unchanged: the thread's steps and « Travaille… N s »", [w_fr["rows"], w_fr["working"]])
+    check(w_en["searchRun"] == "Searching the project…" and w_en["runAny"] == "Ran a command" and w_fr["searchRun"] == "Cherche dans le projet…" and w_fr["runAny"] == "A lancé une commande",
+          "a search with no text and a command with no line: « Searching the project… », « Ran a command » (French unchanged)", [w_en["searchRun"], w_en["runAny"], w_fr["searchRun"], w_fr["runAny"]])
+    check(w_en["plan"] == ["Plan · 1 of 3", [" (done)", " (in progress)", ""]] and w_en["planProposed"] == ["Proposed plan · 2 steps", ["Run the plan", "Edit"]]
+          and w_fr["plan"] == ["Plan · 1 sur 3", [" (fait)", " (en cours)", ""]] and w_fr["planProposed"] == ["Plan proposé · 2 étapes", ["Lancer le plan", "Modifier"]],
+          "the plan block: « Plan · 1 of 3 », « (done) », « Proposed plan · 2 steps », « Run the plan », « Edit » (French unchanged)", [w_en["plan"], w_en["planProposed"], w_fr["plan"], w_fr["planProposed"]])
+    check(w_en["meta"] == "Sonnet 5.5 · Élevé · 1m 12s" and w_fr["meta"] == "Sonnet 5.5 · Élevé · 1 min 12 s", "the turn's duration: « 1m 12s » (French « 1 min 12 s »)", [w_en["meta"], w_fr["meta"]])
+    check("Proposed plan, 2 steps." in w_en["said"] and "Step failed: Search grid" in w_en["said"] and "Done. 2 files changed." in w_en["said"]
+          and "Plan proposé, 2 étapes." in w_fr["said"] and "Étape en échec : Search grid" in w_fr["said"] and "Terminé. 2 fichiers modifiés." in w_fr["said"],
+          "screen-reader announcements: the plan, a failed step, the end of the turn (French unchanged)", [w_en["said"], w_fr["said"]])
+    check(w_en["undone"] == "Changes undone." and w_fr["undone"] == "Modifications annulées.", "announcement after « Tout annuler »: « Changes undone. » (French unchanged)", [w_en["undone"], w_fr["undone"]])
+    check(w_en["preview"] == "Preview of the change in src/styles/Button.module.css" and w_fr["preview"] == "Aperçu du changement dans src/styles/Button.module.css",
+          "the one-file preview's name: « Preview of the change in … » (French unchanged)", [w_en["preview"], w_fr["preview"]])
+    check(w_en["stopped"] and w_en["stopped"].startswith("Stopped.") and w_fr["stopped"] and w_fr["stopped"].startswith("Arrêté."), "a stopped turn's note starts « Stopped. » (French « Arrêté. »)", [w_en["stopped"], w_fr["stopped"]])
+    check(w_en["copy"] == ["Copy"] and w_fr["copy"] == ["Copier"], "« Copy » (French « Copier »)", [w_en["copy"], w_fr["copy"]])
 finally:
     for s in (srv, rsrv):
         try: s and s.shutdown()

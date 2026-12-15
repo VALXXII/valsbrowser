@@ -2225,6 +2225,30 @@
     return m ? cap(m[1].toLowerCase()) + " " + m[2] : "Attend votre accord";
   }
   const stepTitle = (x) => { const p = wantOf(x); return p ? wantLabel(p) : stepLabel(x, isRunning(x)); };
+  // Compact B (panel): the same words as stepLabel through the catalogue (chat_cb_did_* done / chat_cb_doing_* running), whole
+  // sentences per kind; the host's own `summary` and the agent's titles stay as they come. French identical to stepLabel's.
+  const CB_KIND = { read: "read", edit: "edit", delete: "delete", move: "move", search: "search", execute: "run" };
+  function cbStepLabel(x, running) {
+    const raw = String(x.title || "").replace(/[`"]/g, "").trim();
+    if (x.summary) return stepLabel(x, running);
+    const named = /(?:^|[\s(])((?:[^\s"'`()]*[\\/])?[\w@.-]+\.[A-Za-z][A-Za-z0-9]{0,7})(?=$|[\s:,)…])/.exec(raw);
+    const file = (x.locations || []).map((l) => l && l.path).find((p) => typeof p === "string" && p) || (named && !/^mcp__/.test(named[1]) ? named[1] : "");
+    const did = (k, o) => tr((running ? "chat_cb_doing_" : "chat_cb_did_") + k, o);
+    if (TOOL_RE.test(raw)) { const t = parseTool(raw); return running ? tr("chat_cb_using_tool", toolLabel(t.tool, t.server)) : tr("chat_cb_used_one_mcp"); }
+    if (x.kind === "think") return running ? tr("chat_cb_thinking") : tr("chat_cb_thought_plain");
+    if (x.kind === "fetch") return file ? tr(running ? "chat_cb_fetching" : "chat_cb_fetched", baseName(file)) : did("fetch_any");
+    if (CB_KIND[x.kind]) {
+      if (file) return did(CB_KIND[x.kind], baseName(file));
+      if (x.kind === "execute") {
+        const cmd = raw.replace(/^(run|execute|exécute|lance|a lancé|a exécuté)\s+/i, "").replace(/…$/, "");
+        return cmd && cmd.length <= 40 && !/\n/.test(cmd) ? did("run", cmd) : did("run_any");
+      }
+      if (x.kind === "search") return did("search_project");
+    }
+    const t = humanizeTools(raw) || (file && baseName(file)) || tr("chat_cb_step");
+    return running && !/…$/.test(t) ? t + "…" : t;
+  }
+  const cbStepTitle = (x) => { const p = wantOf(x); if (!p) return cbStepLabel(x, isRunning(x)); const m = /(?:^|\s)(veut|wants) (\S.*)$/i.exec(p.title); return m ? wantLabel(p) : tr("chat_cb_waiting_plain"); };
   function bTipShow(el) {
     const rows = el._rows ? el._rows() : [];
     if (!rows.length) { if (btipFor === el) bTipHide(); return; }
@@ -2449,7 +2473,7 @@
     t.el = h("div", { class: "turn", "data-turn": id, "aria-busy": "true" }, t.metaEl, t.workEl);
     t.who = (agentId && agentById(agentId)) || curAgent();
     setMeta(t, [t.model, t.effort].filter(Boolean).join(" · "));
-    t.workEl.append("Travaille… ", h("span", { class: "t", text: "0 s" }));
+    t.workEl.append(BUB() ? "Travaille… " : tr("chat_cb_working") + " ", h("span", { class: "t", text: BUB() ? "0 s" : cbDur(0) }));
     if (BUB()) {   // Paper 1B64-0: « modèle · effort » and the step in progress on one line, the agent's words in one block under it
       t.b = true;
       t.statusEl = h("span", { class: "bt-stw" });
@@ -2494,7 +2518,7 @@
     if (effort != null) t.effort = turnEffort(effort);
     if (agentId && agentById(agentId)) t.who = agentById(agentId);
     if (t.b) { bModel(t); return; }
-    setMeta(t, (t.running ? [t.model, t.effort] : [t.model, t.effort, dur(t.durMs || 0)]).filter(Boolean).join(" · "));   // B: « Sonnet 5.5 · Élevé · 1 min 12 s »
+    setMeta(t, (t.running ? [t.model, t.effort] : [t.model, t.effort, (t.b ? dur : cbDur)(t.durMs || 0)]).filter(Boolean).join(" · "));   // B: « Sonnet 5.5 · Élevé · 1 min 12 s »
   }
   // R43 (Paper « 5 · Suivi vs réponse », columns B and D): a text of the agent followed by an action in the same turn is an
   // announcement — a grey follow-up line without a card (13/20, #FFFFFF80; a 12 px check, white 40 %, once its action is
@@ -2771,7 +2795,7 @@
     if (m.notStarted === true) r.x.notStarted = true;
     queueRender(r.seg);
     refreshFollow(r.t);
-    if (m.status === "failed" && !r.x.refused && !r.x.stopped && !r.x.notStarted) say("Étape en échec : " + r.x.title);
+    if (m.status === "failed" && !r.x.refused && !r.x.stopped && !r.x.notStarted) say(r.t.cbt ? tr("chat_cb_step_failed_said", r.x.title) : "Étape en échec : " + r.x.title);
   }
 
   // ---------------------------------------------------------------- compact turn (Paper « 28 · Chat · actions regroupées »,
@@ -2821,6 +2845,54 @@
     chat_cb_dur_s: "{0} s", chat_cb_dur_min: "{0} min", chat_cb_dur_min_s: "{0} min {1} s", chat_cb_line: "ligne {0}",
     chat_cb_conflict_one: "Rien n'a été annulé : {0} a changé depuis. Aucun fichier n'a été écrasé.",
     chat_cb_conflict_other: "Rien n'a été annulé : {0} ont changé depuis. Aucun fichier n'a été écrasé.",
+    // the rest of compact B's own words (Val's go, 15 Dec 2026): steps, timer, announcements, turn end, plan, copy
+    chat_cb_did_read: "A lu {0}",
+    chat_cb_doing_read: "Lit {0}…",
+    chat_cb_did_edit: "A modifié {0}",
+    chat_cb_doing_edit: "Modifie {0}…",
+    chat_cb_did_delete: "A supprimé {0}",
+    chat_cb_doing_delete: "Supprime {0}…",
+    chat_cb_did_move: "A déplacé {0}",
+    chat_cb_doing_move: "Déplace {0}…",
+    chat_cb_did_search: "A cherché {0}",
+    chat_cb_doing_search: "Cherche {0}…",
+    chat_cb_did_search_project: "A cherché dans le projet",
+    chat_cb_doing_search_project: "Cherche dans le projet…",
+    chat_cb_did_run: "A lancé {0}",
+    chat_cb_doing_run: "Lance {0}…",
+    chat_cb_did_run_any: "A lancé une commande",
+    chat_cb_doing_run_any: "Lance une commande…",
+    chat_cb_did_fetch_any: "A consulté une page",
+    chat_cb_doing_fetch_any: "Consulte une page…",
+    chat_cb_using_tool: "Utilise l'outil « {0} »…",
+    chat_cb_used_one_mcp: "A utilisé 1 outil MCP",
+    chat_cb_thought_plain: "A réfléchi",
+    chat_cb_step: "Étape",
+    chat_cb_waiting_plain: "Attend votre accord",
+    chat_cb_working: "Travaille…",
+    chat_cb_step_failed_said: "Étape en échec : {0}",
+    chat_cb_undone_said: "Modifications annulées.",
+    chat_cb_not_undone_said: "Rien n'a été annulé.",
+    chat_cb_undo_failed: "L'annulation n'a pas abouti.",
+    chat_cb_preview_label: "Aperçu du changement dans {0}",
+    chat_cb_end_stopped: "Arrêté.",
+    chat_cb_end_refusal: "L'agent a refusé de continuer cette demande.",
+    chat_cb_end_max_tokens: "La réponse a atteint sa longueur maximale. Demandez la suite pour continuer.",
+    chat_cb_done_said: "Terminé.",
+    chat_cb_done_files_said_one: "Terminé. {0} fichier modifié.",
+    chat_cb_done_files_said_other: "Terminé. {0} fichiers modifiés.",
+    chat_cb_plan_proposed_one: "Plan proposé · {0} étape",
+    chat_cb_plan_proposed_other: "Plan proposé · {0} étapes",
+    chat_cb_plan_progress: "Plan · {0} sur {1}",
+    chat_cb_plan_said_one: "Plan proposé, {0} étape.",
+    chat_cb_plan_said_other: "Plan proposé, {0} étapes.",
+    chat_cb_plan_item_done: "(fait)",
+    chat_cb_plan_item_running: "(en cours)",
+    chat_cb_plan_run: "Lancer le plan",
+    chat_cb_plan_edit: "Modifier",
+    chat_cb_copy: "Copier",
+    chat_cb_copied: "Copié",
+    chat_cb_copied_said: "Copié.",
     // the header's memory gauge (track A)
     chat_cb_gauge_name: "Mémoire du chat · {0} %", chat_cb_gauge_detail: "{0} / {1} · se résume à 100 %", chat_cb_gauge_full: "{0} / {1} · résumé en cours",
     chat_cb_gauge_label_detail: "Mémoire du chat : {0} %, {1} tokens sur {2}. Se résume à 100 %.", chat_cb_gauge_label_full: "Mémoire du chat : {0} %, {1} tokens sur {2}. Résumé en cours.",
@@ -3048,7 +3120,7 @@
       const t = parseTool(String(x.title).replace(/[`"]/g, "").trim());
       return { text: tr("chat_cb_used_tool", toolLabel(t.tool, t.server)) };
     }
-    const text = stepTitle(x);
+    const text = cbStepTitle(x);
     const file = paths[0] && !x.summary ? baseName(paths[0]) : "";
     const at = file ? text.lastIndexOf(file) : -1;
     return at >= 0 ? { before: text.slice(0, at), name: file, after: text.slice(at + file.length) } : { text };
@@ -3068,7 +3140,7 @@
       const id = { edit: "chat_cb_refused_edit", read: "chat_cb_refused_read", move: "chat_cb_refused_move", delete: "chat_cb_refused_delete" }[x.kind];
       if (id) return fileWords(id, baseName(paths[0]));
     }
-    return { text: tr("chat_cb_refused_step", humanizeTools(raw) || stepLabel(x, false)) };   // the step's title
+    return { text: tr("chat_cb_refused_step", humanizeTools(raw) || cbStepLabel(x, false)) };   // the step's title
   }
   // cas 13 · 1 and 2: a failed change or read says it in its words — « N'a pas pu modifier Checkout.tsx », « N'a pas pu
   // lire config.json » (no « (échec) » after them, no +/−); another kind (not drawn) keeps its words and « (échec) »
@@ -3261,7 +3333,7 @@
     const failures = Array.from(lastRun.values()).filter(Boolean).length;
     // cas 1c · searches: the text searched (mono), the folder searched in; the number of results is not told by the agents
     // cas 14: a failed search, page or tool keeps its place in its list (marked), never in the number — only what happened counts
-    const finds = tools.filter((x) => x.kind === "search" && !isRunning(x) && !x.stopped).map((x) => ({ x, pattern: (x.args && x.args.pattern) || "", folder: (x.args && x.args.path) || "", words: stepTitle(x), failed: x.status === "failed" }));
+    const finds = tools.filter((x) => x.kind === "search" && !isRunning(x) && !x.stopped).map((x) => ({ x, pattern: (x.args && x.args.pattern) || "", folder: (x.args && x.args.path) || "", words: cbStepTitle(x), failed: x.status === "failed" }));
     // cas 10 · web pages (each opens in a tab) and external tools (MCP), by name and server
     const pages = new Map();
     for (const x of tools) if (x.kind === "fetch" && !isRunning(x) && !x.stopped && x.args && /^https?:\/\//i.test(x.args.url || "")) {
@@ -3503,7 +3575,7 @@
   // cas 8 · one file's short preview under its row: #0E0E0E, radius 4, JetBrains Mono 12/18; removed #FFB3AB on red 10 %,
   // added #A6E3B8 on green 10 %, the place in grey (« ligne 42 · .pay { »); scrolls beyond 186 px
   function cbPreview(d) {
-    const box = h("div", { class: "cb-prev", role: "region", tabindex: "0", "aria-label": "Aperçu du changement dans " + d.path });
+    const box = h("div", { class: "cb-prev", role: "region", tabindex: "0", "aria-label": tr("chat_cb_preview_label", d.path) });
     for (const l of d.lines.slice(0, 400)) {
       if (l.op === "@") {
         const m = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@\s*(.*)$/.exec(l.text);
@@ -3547,17 +3619,18 @@
       seg = { kind: "plan", id: m.id, entries: [], proposed: false, el, render() {
         clear(el);
         const done = seg.entries.filter((e) => e.status === "completed").length;
-        const title = seg.proposed ? "Plan proposé · " + plural(seg.entries.length, "étape", "étapes") : "Plan · " + done + " sur " + seg.entries.length;
+        const title = !t.b ? (seg.proposed ? trp("chat_cb_plan_proposed", seg.entries.length) : tr("chat_cb_plan_progress", done, seg.entries.length))
+          : seg.proposed ? "Plan proposé · " + plural(seg.entries.length, "étape", "étapes") : "Plan · " + done + " sur " + seg.entries.length;
         el.setAttribute("aria-label", title);
         el.appendChild(h("div", { class: "plan-hd" }, icon("list"), h("span", { text: title })));
         el.appendChild(h("ol", null, seg.entries.map((e, i) => h("li", { class: e.status || "pending" },
           h("span", { class: "n", "aria-hidden": "true" }, e.status === "completed" ? icon("check") : e.status === "in_progress" ? h("span", { class: "spin", style: "display:flex" }, icon("spinner")) : String(i + 1)),
-          h("span", { class: "tx", text: e.content }), h("span", { class: "sr-only", text: e.status === "completed" ? " (fait)" : e.status === "in_progress" ? " (en cours)" : "" })))));
+          h("span", { class: "tx", text: e.content }), h("span", { class: "sr-only", text: e.status === "completed" ? " " + (t.b ? "(fait)" : tr("chat_cb_plan_item_done")) : e.status === "in_progress" ? " " + (t.b ? "(en cours)" : tr("chat_cb_plan_item_running")) : "" })))));
         if (seg.proposed) {
           el.appendChild(h("hr"));
           el.appendChild(h("div", { class: "row" },
-            h("button", { class: "btn l primary", type: "button", onclick: () => { post("plan.run", { planId: seg.id }); S.planPending = null; seg.proposed = false; seg.render(); placeholder(); } }, "Lancer le plan"),
-            h("button", { class: "btn l", type: "button", onclick: () => { post("plan.edit", { planId: seg.id }); placeholder(); cin.focus(); } }, "Modifier")));
+            h("button", { class: "btn l primary", type: "button", onclick: () => { post("plan.run", { planId: seg.id }); S.planPending = null; seg.proposed = false; seg.render(); placeholder(); } }, t.b ? "Lancer le plan" : tr("chat_cb_plan_run")),
+            h("button", { class: "btn l", type: "button", onclick: () => { post("plan.edit", { planId: seg.id }); placeholder(); cin.focus(); } }, t.b ? "Modifier" : tr("chat_cb_plan_edit"))));
         }
       } };
       addSeg(t, seg);
@@ -3568,7 +3641,7 @@
     S.planPending = seg.proposed ? seg.id : S.planPending === seg.id ? null : S.planPending;
     queueRender(seg);
     placeholder();
-    if (seg.proposed) say("Plan proposé, " + plural(seg.entries.length, "étape", "étapes") + ".");
+    if (seg.proposed) say(!t.b ? trp("chat_cb_plan_said", seg.entries.length) : "Plan proposé, " + plural(seg.entries.length, "étape", "étapes") + ".");
   }
 
   function refreshWaiting() {
@@ -3616,7 +3689,8 @@
   }
 
   function copyButton(get, label) {
-    const b = h("button", { class: "btn-s", type: "button", "aria-label": label || "Copier" }, icon("copy"), h("span", { text: "Copier" }));
+    const word = BUB() ? "Copier" : tr("chat_cb_copy");
+    const b = h("button", { class: "btn-s", type: "button", "aria-label": label || word }, icon("copy"), h("span", { text: word }));
     b.addEventListener("click", () => { lastCopy = b; post("copy", { text: get() }); });
     return b;
   }
@@ -3625,8 +3699,9 @@
     const b = lastCopy;
     if (!b || !m.ok) return;
     const span = b.querySelector("span");
-    if (span) { span.textContent = "Copié"; setTimeout(() => { span.textContent = "Copier"; }, 1500); }
-    say("Copié.");
+    const cb = !BUB();
+    if (span) { span.textContent = cb ? tr("chat_cb_copied") : "Copié"; setTimeout(() => { span.textContent = cb ? tr("chat_cb_copy") : "Copier"; }, 1500); }
+    say(cb ? tr("chat_cb_copied_said") : "Copié.");
   }
 
   // ---------------------------------------------------------------- changes view (checkpoint.viewChanges → changes.diff)
@@ -3782,9 +3857,9 @@
     S.perms = S.perms.filter((p) => p.turnId !== t.id); permViewGone();
     const d = typeof m.durationMs === "number" ? m.durationMs : m.interrupted ? null : Date.now() - t.start;
     t.durMs = d;
-    setMeta(t, [t.b ? t.model.replace(/\s+[\d.]+$/, "") : t.model, t.effort, d == null ? "" : dur(d)].filter(Boolean).join(" · "));   // compact B (panel): « Sonnet 5.5 · Élevé · 1 min 12 s »
+    setMeta(t, [t.b ? t.model.replace(/\s+[\d.]+$/, "") : t.model, t.effort, d == null ? "" : (t.b ? dur : cbDur)(d)].filter(Boolean).join(" · "));   // compact B (panel): « Sonnet 5.5 · Élevé · 1 min 12 s »
     for (const s of t.segs) { if (s.kind === "text") { s.render(); s.el.classList.remove("streaming"); const rest = s.text.slice(s.spoken); if (rest.trim()) say(plain(rest)); s.spoken = s.text.length; } else s.render(); }
-    const notes = { cancelled: "Arrêté.", refusal: "L'agent a refusé de continuer cette demande.", max_tokens: "La réponse a atteint sa longueur maximale. Demandez la suite pour continuer." };
+    const notes = t.cbt ? { cancelled: tr("chat_cb_end_stopped"), refusal: tr("chat_cb_end_refusal"), max_tokens: tr("chat_cb_end_max_tokens") } : { cancelled: "Arrêté.", refusal: "L'agent a refusé de continuer cette demande.", max_tokens: "La réponse a atteint sa longueur maximale. Demandez la suite pour continuer." };
     let stopNote = null;
     if (notes[m.stopReason] && !(t.b && m.stopReason === "cancelled")) {
       stopNote = h("div", { class: "note", text: notes[m.stopReason] });
@@ -3818,13 +3893,13 @@
     placeholder();
     noteNew(1);
     stick();
-    if (!S.replay) say(changes.length ? "Terminé. " + plural(changes.length, "fichier modifié", "fichiers modifiés") + "." : notes[m.stopReason] || "Terminé.");
+    if (!S.replay) say(t.cbt ? (changes.length ? trp("chat_cb_done_files_said", changes.length) : notes[m.stopReason] || tr("chat_cb_done_said")) : changes.length ? "Terminé. " + plural(changes.length, "fichier modifié", "fichiers modifiés") + "." : notes[m.stopReason] || "Terminé.");
   }
   function onUndone(m) {
     const t = S.turns.get(m.turnId);
     if (!t || !t.changesEl) return;
-    t.changesEl._render(m.ok ? { undone: true } : { conflicts: m.conflicts && m.conflicts.length ? m.conflicts : null, message: m.conflicts && m.conflicts.length ? null : m.message || "L'annulation n'a pas abouti." });
-    say(m.ok ? "Modifications annulées." : "Rien n'a été annulé.");
+    t.changesEl._render(m.ok ? { undone: true } : { conflicts: m.conflicts && m.conflicts.length ? m.conflicts : null, message: m.conflicts && m.conflicts.length ? null : m.message || (t.cbt ? tr("chat_cb_undo_failed") : "L'annulation n'a pas abouti.") });
+    say(t.cbt ? tr(m.ok ? "chat_cb_undone_said" : "chat_cb_not_undone_said") : m.ok ? "Modifications annulées." : "Rien n'a été annulé.");
   }
 
   function onError(m) {
@@ -4110,7 +4185,7 @@
   let ticker = 0;
   function tick() {
     let any = false;
-    for (const t of S.turns.values()) if (t.running) { any = true; t.workEl.lastChild.textContent = dur(Date.now() - t.start); }
+    for (const t of S.turns.values()) if (t.running) { any = true; t.workEl.lastChild.textContent = (t.b ? dur : cbDur)(Date.now() - t.start); }
     if (any && !ticker) ticker = setInterval(tick, 1000);
     if (!any && ticker) { clearInterval(ticker); ticker = 0; }
   }
