@@ -55,6 +55,7 @@ namespace SwitchSpec { inline constexpr float pad = 4, seg = 24, gap = 2, radius
 struct BannerVisual {
     Motion::InteractionVisual quit, remind, chat, comment; bool focus = false, keyboard = false, reduced = false;
     bool chatShown = false, chatActive = false;   // chat intégré: the layout switch exists / « Commentaire » is the chosen layout
+    float commentChosen = -1;                     // jump audit 11: « Commentaire » chosen 0 .. 1 (a 120 ms crossfade); < 0: chatActive
     int focusItem = BannerQuit; bool beta = true; float reminder = 0;   // reminder: 0 hidden .. 1 shown (fade)
     bool texture = false; double waveSeconds = 0; float waveAmp = 0;     // V3-B: the dithered background (off in the static boards)
     std::uint32_t accent = AccentTone::reference;                        // the window's accent (0xRRGGBB) as presented
@@ -198,16 +199,18 @@ inline void PaintBanner(Ink& ink, float w, float h, const BannerVisual& v, const
     }
     if (v.chatShown) {   // Paper 1AYP-0: the chosen half on white 10 % (radius 6), its icon at 80 %; the other at 50 %
         namespace W = SwitchSpec;
-        auto seg = [&](const D2D1_RECT_F& r, const Glyph& g, float degrees, bool chosen, const Motion::InteractionVisual& iv, int item) {
+        // Jump audit 11: the chosen half crossfades (plate and icon) instead of swapping in one frame.
+        const float comment = v.commentChosen >= 0 ? Motion::Clamp(v.commentChosen) : (v.chatActive ? 1.f : 0.f);
+        auto seg = [&](const D2D1_RECT_F& r, const Glyph& g, float degrees, float chosen, const Motion::InteractionVisual& iv, int item) {
             ScaleScope scale(t, r, Motion::PressScale(iv.press, v.reduced));
-            const float plate = chosen ? .10f : .06f * iv.hover + .04f * iv.press;
+            const float plate = chosen * .10f + (1 - chosen) * (.06f * iv.hover + .04f * iv.press);
             if (plate > 0) ink.Fill(r, W::radius, {1, 1, 1, plate});
             const float cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
-            ink.Icon(g, {cx - W::icon / 2, cy - W::icon / 2, cx + W::icon / 2, cy + W::icon / 2}, {1, 1, 1, chosen ? .8f : .5f + .3f * iv.hover}, degrees);
+            ink.Icon(g, {cx - W::icon / 2, cy - W::icon / 2, cx + W::icon / 2, cy + W::icon / 2}, {1, 1, 1, chosen * .8f + (1 - chosen) * (.5f + .3f * iv.hover)}, degrees);
             if (v.focus && v.focusItem == item) FocusRing(ink, r, W::radius, v.keyboard);
         };
-        seg(l.comment, Glyphs::commentBubble, 0, v.chatActive, v.comment, BannerComment);
-        seg(l.chat, Glyphs::sidePanel, 180, !v.chatActive, v.chat, BannerChat);
+        seg(l.comment, Glyphs::commentBubble, 0, comment, v.comment, BannerComment);
+        seg(l.chat, Glyphs::sidePanel, 180, 1 - comment, v.chat, BannerChat);
     }
     {   // Quitter + Échap: hover plate, press 0.96.
         ScaleScope scale(t, l.quit, Motion::PressScale(v.quit.press, v.reduced));
@@ -280,6 +283,7 @@ class Banner : public Animator::Client {
     // Jump audit 7, 8: the band is leaving (sliding up, or its reduced-motion fade): no input, its visuals (hover plate,
     // press, focus ring, layout switch) stay as they are until it is gone; a layout change asked meanwhile waits for that.
     bool closing_ = false, pendingChat_ = false, pendingShown_ = false, pendingActive_ = false;
+    Ramp chosen_;                               // jump audit 11: « Commentaire » chosen (1) / « Panneau » (0), 120 ms
     RECT presentedRect_{}; float presentedHidden_ = -1; int presentedCut_ = -1;   // what the last full render showed (Move: no duplicate)
     int cutPx_ = 0;                             // device px of the band's left end under the column over the page (BannerCutPx)
     static long long KeyOf(int item) { return item == BannerQuit ? QuitKey : item == BannerChat ? ChatKey : item == BannerComment ? CommentKey : RemindKey; }
@@ -304,7 +308,7 @@ class Banner : public Animator::Client {
         if (rect_.bottom <= rect_.top || rect_.right <= rect_.left) { layer_.Hide(); presentedRect_ = rect_; presentedHidden_ = hidden_; presentedCut_ = cutPx_; lastRender_ = now; return; }
         const float opacity = presence_.Progress(now), dy = driven_ ? 0.f : BannerOffset(opacity, reduced_);
         BannerVisual v; v.quit = motion_.Visual(BannerQuit, now); v.remind = motion_.Visual(BannerRemind, now); v.focus = focus_; v.keyboard = keyboard_;
-        v.chat = motion_.Visual(BannerChat, now); v.comment = motion_.Visual(BannerComment, now); v.chatShown = chat_; v.chatActive = chatActive_;
+        v.chat = motion_.Visual(BannerChat, now); v.comment = motion_.Visual(BannerComment, now); v.chatShown = chat_; v.chatActive = chatActive_; v.commentChosen = chosen_.Value(now);
         v.accent = AccentRgb24();   // the window accent as presented (it follows the profile fade)
         v.reduced = reduced_; v.focusItem = focusItem_; v.beta = beta_; v.reminder = Motion::Clamp(reminder_.Value(now));
         v.texture = true; v.waveSeconds = WaveSeconds(now); v.waveAmp = Dither::Amplitude(std::chrono::duration<double, std::milli>(now - enteredAt_).count(), reduced_);
@@ -454,7 +458,7 @@ class Banner : public Animator::Client {
     }
     void ApplyPendingChat() {
         if (!pendingChat_) return;
-        pendingChat_ = false; const bool layout = pendingShown_ != chat_; chat_ = pendingShown_; chatActive_ = pendingActive_;
+        pendingChat_ = false; const bool layout = pendingShown_ != chat_; chat_ = pendingShown_; chatActive_ = pendingActive_; chosen_.Snap(chatActive_ ? 1.f : 0.f);
         if (!chat_ && focusItem_ == BannerChat) focusItem_ = BannerQuit;
         if (layout && layer_.uia.Listening()) layer_.uia.ChildrenChanged(RootKey);
     }
@@ -514,6 +518,7 @@ public:
     int CutForTest() const { return cutPx_; }
     float HiddenForTest() const { return hidden_; }
     int HoverForTest() const { return hover_; }
+    float ChosenForTest(Motion::Time now) const { return chosen_.Value(now); }
     // R25: the band slides under the toolbar: `rect` is its visible part, `hiddenDip` what is still above it (drawn
     // shifted up, laid out at its full height). 0 = in place.
     void Slide(RECT rect, float hiddenDip) { hidden_ = std::max(0.f, hiddenDip); Move(rect); }
@@ -533,6 +538,8 @@ public:
         pendingChat_ = false;
         if (shown == chat_ && active == chatActive_) return;
         const bool layout = shown != chat_; chat_ = shown; chatActive_ = active;
+        const auto at = Motion::Now();   // jump audit 11: the chosen half crossfades; a switch that just appeared shows its state as is
+        if (layout || !presence_.Visible(at)) chosen_.Snap(active ? 1.f : 0.f); else { chosen_.Set(active ? 1.f : 0.f, at, Spec::bannerFade, Curves::out); Animator::Get().Request(this); }
         if (!chat_ && focusItem_ == BannerChat) focusItem_ = BannerQuit;
         if (layer_.Window()) { Render(Motion::Now()); if (layout && layer_.uia.Listening()) layer_.uia.ChildrenChanged(RootKey); }
     }
@@ -559,7 +566,7 @@ public:
     bool Frame(Motion::Time now) override {
         if (!presence_.Visible(now)) { Gone(); return false; }
         if (driven_) return false;   // jump audit 21: the host's slide renders it (Move) at each of its frames
-        const bool moving = presence_.Moving(now) || reminder_.Moving(now) || motion_.NextWake(now).delay.has_value() || (backdropAnimates_ && presence_.IsOpen());
+        const bool moving = presence_.Moving(now) || reminder_.Moving(now) || chosen_.Moving(now) || motion_.NextWake(now).delay.has_value() || (backdropAnimates_ && presence_.IsOpen());
         const bool waveDue = presence_.IsOpen() && !reduced_ && now < enteredAt_ + std::chrono::milliseconds(Dither::Wave::startMs);   // waiting for 220 ms
         const bool wave = WaveWanted(now);
         if (wave) Unpause(now); else { Pause(now); DisarmWave(); }
