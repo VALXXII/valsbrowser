@@ -1465,7 +1465,8 @@ function onRestyle(e) {
 }
 // `fadeMs` (anim J16, the mode's exit): the page is the page again at once (listeners, cursor, shields, timers), and what
 // is drawn — hover frame, inspector, bubble frame, conversation frames, marks — fades out on the band's clock and curve
-// before it leaves (before: cut in one frame while the band slid away). 0 / none: at once (re-injection, reduced motion).
+// before it leaves (before: cut in one frame while the band slid away; reduced motion: the band's 150 ms fade). 0 / none:
+// at once (a re-injection).
 function teardown(fadeMs) {
   if (!alive) return; alive = false;
   for (var z = 0; z < shields.length; z++) shields[z].style.cssText = 'display:none';   // the iframes get their own clicks at once
@@ -1510,7 +1511,7 @@ function cmd(op, arg) {
     accentStyle.textContent = accentCss();
     return;
   }
-  if (op === 'reduced') {   // anim J15: « Réduire les animations » (or Windows' switch) changed while the mode is on
+  if (op === 'reduced') {   // anim J15: « Réduire les animations » (or Windows' switch) changed while the mode is on (the host sends it: #190)
     var rv = !!arg; if (rv === reduced) return true;
     reduced = rv; motionStyle.textContent = motionCss();   // a running glide lands on its end at once: the same final state
     if (reduced) { smooth(false); smUntil = 0; }
