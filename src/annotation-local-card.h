@@ -46,7 +46,7 @@ private:
     Chrome chrome_; Chrome* c_ = &chrome_; Accessibility::Bridge uia_; FrameClock::Clock clock_; bool clockOk_ = false;
     Hooks hooks_; std::wstring host_; unsigned accent_ = 0x0099A0; bool reduced_ = false, offscreen_ = false, open_ = false, closing_ = false, keyboard_ = false;
     int hover_ = None, pressed_ = None, focus_ = Discover; std::map<int, float> glow_;
-    UINT dpi_ = 96; Motion::Time opened_{}, left_{}, lastStep_{};
+    UINT dpi_ = 96; Motion::Time opened_{}, left_{}, lastStep_{}; float leaveFrom_ = 1;   // the opacity shown when it began to leave
 
     float Scale() const { return dpi_ / 96.f; }
     int Px(float dip) const { return static_cast<int>(std::lround(dip * Scale())); }
@@ -75,10 +75,13 @@ private:
         for (const auto& g : glow_) { const float want = g.first == hover_ ? 1.f : 0.f; if (std::fabs(g.second - want) > .001f) return true; }
         return false;
     }
+    float EnterAlpha(Motion::Time now) const { return Motion::Clamp(Ms(opened_, now) / 150.f); }
+    // Out in 120 ms from the opacity it shows (audit #17: closed during its 150 ms entrance, it jumped to 100 % first).
+    float LeaveAlpha(float u) const { return leaveFrom_ * (1 - Motion::Clamp(u)); }
     void Step() {
         const auto now = Motion::Now(); const float dt = lastStep_ == Motion::Time{} ? 16 : std::min(100.f, Ms(lastStep_, now)); lastStep_ = now;
-        if (closing_) { const float u = Motion::Clamp(Ms(left_, now) / 120.f); PopupKit::SetAlpha(hwnd_, 1 - u); if (u >= 1) { Finish(); return; } }
-        else PopupKit::SetAlpha(hwnd_, Motion::Clamp(Ms(opened_, now) / 150.f));
+        if (closing_) { const float u = Motion::Clamp(Ms(left_, now) / 120.f); PopupKit::SetAlpha(hwnd_, LeaveAlpha(u)); if (u >= 1) { Finish(); return; } }
+        else PopupKit::SetAlpha(hwnd_, EnterAlpha(now));
         for (auto& g : glow_) { const float want = g.first == hover_ ? 1.f : 0.f, step = dt / 120.f; g.second = want > g.second ? std::min(want, g.second + step) : std::max(want, g.second - step); }
         Invalidate();
         if (Animating()) RequestFrame(); else if (!clockOk_ && hwnd_) KillTimer(hwnd_, 1);
@@ -196,9 +199,15 @@ public:
         if (hooks_.announce) hooks_.announce(std::wstring(TR(annotation_local_card_title)) + L". " + Body());
         return true;
     }
-    void Close() { if (!hwnd_ || closing_) return; closing_ = true; left_ = Motion::Now(); if (owner_ && GetForegroundWindow() == hwnd_) SetForegroundWindow(owner_); RequestFrame(); }
+    void Close() { if (!hwnd_ || closing_) return; left_ = Motion::Now(); leaveFrom_ = EnterAlpha(left_); closing_ = true; if (owner_ && GetForegroundWindow() == hwnd_) SetForegroundWindow(owner_); RequestFrame(); }
 
     // ---- tests ----
+    // The opacity `ms` after the opening, and `leaveMs` after a close asked `closeAtMs` after the opening (< 0: none).
+    float AlphaForTest(float ms, float closeAtMs = -1, float leaveMs = 0) {
+        const auto t0 = Motion::Now(); const auto at = [&](float v) { return t0 + std::chrono::duration_cast<Motion::Clock::duration>(std::chrono::duration<double, std::milli>(v)); };
+        opened_ = t0; if (closeAtMs < 0) return EnterAlpha(at(ms));
+        leaveFrom_ = EnterAlpha(at(closeAtMs)); return LeaveAlpha(leaveMs / 120.f);
+    }
     void SetupForTest(const std::wstring& root, std::wstring host, unsigned accent, Hooks hooks) { root_ = root; host_ = std::move(host); accent_ = accent; hooks_ = std::move(hooks); offscreen_ = true; open_ = true; focus_ = Discover; }
     void ActivateForTest(int id) { if (id == Discover) { if (hooks_.discover) hooks_.discover(); } open_ = false; if (hooks_.closed) hooks_.closed(); }
     float HeightForTest(Chrome& c) { Chrome* keep = c_; c_ = &c; const float h = Height(); c_ = keep; return h; }
