@@ -164,17 +164,26 @@
     input.addEventListener("blur", () => done(false));
   }
   // Context gauge (B 1.2 `usage`): how much of the agent's context window this chat uses before it gets summarised.
-  const gaugeArc = document.createElementNS(SVGNS, "circle");
+  // Track A (Paper « 28 · Chat · actions regroupées », board « Proposition — Chat · jauge « Mémoire du chat » · A / B », row A;
+  // values read in Paper by Designer, 15 Dec 2026): a closed ring that fills from the bottom like a glass of water — a level,
+  // never a stroke that turns (the old arc read as a spinner at 2 %). viewBox 16: ring r 7.25 stroke 1.5; the level is the
+  // disc r 5 (y 3 … 13) cut horizontally, its height 10 × p from the bottom, never under 8 % once measured.
+  // Motion: the level is a rect translated (CSS transform) inside the disc's fixed clip — nothing is laid out again, and a
+  // new value mid-glide starts from the level on screen (a CSS transition restarts from the current value).
   const gaugeSvg = document.createElementNS(SVGNS, "svg");
-  gaugeSvg.setAttribute("viewBox", "0 0 16 16"); gaugeSvg.setAttribute("class", "i"); gaugeSvg.setAttribute("aria-hidden", "true");
-  for (const [c, track] of [[document.createElementNS(SVGNS, "circle"), true], [gaugeArc, false]]) {
-    c.setAttribute("cx", "8"); c.setAttribute("cy", "8"); c.setAttribute("r", "6"); c.setAttribute("fill", "none"); c.setAttribute("stroke-width", "2");
-    c.setAttribute("class", track ? "track" : "arc");
-    gaugeSvg.appendChild(c);
-  }
-  const gaugeTip = h("span", { class: "tip", "aria-hidden": "true" });
-  const gauge = h("span", { class: "gauge", tabindex: "0", role: "img", hidden: true }, gaugeSvg, gaugeTip);
-  const GAUGE_C = 2 * Math.PI * 6;
+  gaugeSvg.setAttribute("viewBox", "0 0 16 16"); gaugeSvg.setAttribute("aria-hidden", "true");
+  const svgEl = (tag, attrs) => { const n = document.createElementNS(SVGNS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); return n; };
+  const gaugeClip = svgEl("clipPath", { id: "gauge-cup" });
+  gaugeClip.appendChild(svgEl("circle", { cx: "8", cy: "8", r: "5" }));
+  const gaugeLvl = svgEl("rect", { class: "lvl", x: "3", y: "3", width: "10", height: "10" });
+  const gaugeCup = svgEl("g", { "clip-path": "url(#gauge-cup)" });
+  gaugeCup.appendChild(gaugeLvl);
+  gaugeSvg.append(svgEl("defs", {}), svgEl("circle", { class: "ring", cx: "8", cy: "8", r: "7.25", fill: "none", "stroke-width": "1.5" }), gaugeCup);
+  gaugeSvg.firstChild.appendChild(gaugeClip);
+  const gaugeTip1 = h("span", { class: "t1" }), gaugeTip2 = h("span", { class: "t2" });
+  const gaugeTip = h("span", { class: "tip", "aria-hidden": "true" }, gaugeTip1, gaugeTip2);
+  // its 24 × 24 place is kept from the start (`off`: invisible, not focusable): its first value never pushes the title
+  const gauge = h("span", { class: "gauge off", tabindex: "0", role: "img" }, gaugeSvg, gaugeTip);
   // B 1.5: the bubble shows 300 ms after the pointer enters and goes as soon as it leaves the gauge. The WebView does not
   // always get a leave when the pointer goes straight out of the panel (page, band, another window): the panel also
   // listens to the document's own leave and the window's blur, and tells the host a bubble is up (`hover`); the host
@@ -2777,6 +2786,9 @@
     chat_cb_failed_n_tool_one: "{0} outil en échec", chat_cb_failed_n_tool_other: "{0} outils en échec",
     chat_cb_searched: "A cherché « {0} »", chat_cb_searching: "Cherche « {0} »…", chat_cb_fetched: "A consulté {0}", chat_cb_fetching: "Consulte {0}…",
     chat_cb_moved_to: "A déplacé {0} vers {1}", chat_cb_moving_to: "Déplace {0} vers {1}…", chat_cb_used_tool: "A utilisé {0}",
+    // the header's memory gauge (track A)
+    chat_cb_gauge_name: "Mémoire du chat · {0} %", chat_cb_gauge_detail: "{0} / {1} · se résume à 100 %", chat_cb_gauge_full: "{0} / {1} · résumé en cours",
+    chat_cb_gauge_label: "Mémoire du chat : {0} %, {1} tokens sur {2}", chat_cb_gauge_warn: "Mémoire du chat presque pleine : elle se résumera bientôt.",
   };
   function tr(id, ...args) {
     const s = (L10N.strings && typeof L10N.strings[id] === "string" && L10N.strings[id]) || CB_FR[id] || "";
@@ -3979,18 +3991,31 @@
     if (canRename) hdTitle.setAttribute("aria-description", "Double-clic ou F2 pour renommer"); else hdTitle.removeAttribute("aria-description");
   }
 
+  // Track A's level (viewBox units, the disc's 10 of height): 10 × p from the bottom, at least 8 % once a measure says
+  // something is used; 0 before that (ring alone). Rising: 200 ms; going down (after a summary): 400 ms, amber fading to
+  // white over 200 ms at the same time; « Réduire les animations »: no motion. Its first value is drawn at once (no glide).
+  let gaugeLevel = -1;
+  function gaugeLevelOf(u) { return u.used > 0 ? Math.max(0.08, Math.min(1, u.used / u.size)) : 0; }
   function renderGauge() {
     const u = S.usage;
-    gauge.hidden = !u;
-    if (!u) return;
+    gauge.classList.toggle("off", !u);
+    if (!u) { gaugeLevel = -1; gauge.removeAttribute("aria-label"); return; }
     const pct = Math.max(0, Math.min(100, Math.round((u.used / u.size) * 100)));
-    gaugeArc.setAttribute("stroke-dasharray", (GAUGE_C * pct / 100).toFixed(2) + " " + GAUGE_C.toFixed(2));
-    gauge.classList.toggle("high", pct > 80);
-    // Paper 17Y8-0: the bubble only says « 86k / 270k »; the accessible name spells the numbers out.
+    const level = gaugeLevelOf(u);
+    const tf = "translateY(" + (10 * (1 - level)).toFixed(3) + "px)";
+    const first = gaugeLevel < 0;
+    gauge.classList.toggle("snap", first);
+    gauge.classList.toggle("down", !first && level < gaugeLevel);
+    gaugeLvl.style.transform = tf;
+    gauge.classList.toggle("high", pct > 80);   // Paper: amber strictly above 80 % (80 stays white, 81 turns amber)
+    if (first) { void gauge.getBoundingClientRect(); gauge.classList.remove("snap"); }
+    gaugeLevel = level;
+    // bubble (Paper, row A): « Mémoire du chat · 2 % » / « 4k / 200k · se résume à 100 % »; at 100 %: « … · résumé en cours »
     const k = (n) => (n >= 1000 ? Math.round(n / 1000) + "k" : String(n));
-    gaugeTip.textContent = k(u.used) + " / " + k(u.size);
-    gauge.setAttribute("aria-label", "Mémoire du chat : " + u.used.toLocaleString("fr-FR") + " tokens sur " + u.size.toLocaleString("fr-FR"));
-    if (pct > 80 && !S.usageWarned) { S.usageWarned = true; say("Mémoire du chat presque pleine : elle se résumera bientôt."); }
+    gaugeTip1.textContent = tr("chat_cb_gauge_name", pct);
+    gaugeTip2.textContent = tr(pct >= 100 ? "chat_cb_gauge_full" : "chat_cb_gauge_detail", k(u.used), k(u.size));
+    gauge.setAttribute("aria-label", tr("chat_cb_gauge_label", pct, cbNum(u.used), cbNum(u.size)));
+    if (pct > 80 && !S.usageWarned) { S.usageWarned = true; say(tr("chat_cb_gauge_warn")); }
     if (pct <= 80) S.usageWarned = false;
   }
 

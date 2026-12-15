@@ -127,7 +127,10 @@ SJ::Value PanelStrings() {
         {"chat_cb_searched", I::chat_cb_searched}, {"chat_cb_searching", I::chat_cb_searching},
         {"chat_cb_fetched", I::chat_cb_fetched}, {"chat_cb_fetching", I::chat_cb_fetching},
         {"chat_cb_moved_to", I::chat_cb_moved_to}, {"chat_cb_moving_to", I::chat_cb_moving_to},
-        {"chat_cb_used_tool", I::chat_cb_used_tool}};
+        {"chat_cb_used_tool", I::chat_cb_used_tool},
+        {"chat_cb_gauge_name", I::chat_cb_gauge_name}, {"chat_cb_gauge_detail", I::chat_cb_gauge_detail},
+        {"chat_cb_gauge_full", I::chat_cb_gauge_full}, {"chat_cb_gauge_label", I::chat_cb_gauge_label},
+        {"chat_cb_gauge_warn", I::chat_cb_gauge_warn}};
     SJ::Value o = SJ::Value::Obj();
     for (const auto& e : ids) o.Set(e.first, Str(T8(e.second)));
     return o;
