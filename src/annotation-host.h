@@ -71,7 +71,7 @@ inline bool Pairs(const SJ::Value* v, std::vector<BA::NamedValue>& out, std::siz
 }
 
 // ---------------------------------------------------------------- page messages
-enum class Op { Invalid, Select, Hidden, Shown, Escape, NoSelection, Anchor, Selecting, Mods, FrameHover };
+enum class Op { Invalid, Select, Hidden, Shown, Moved, Escape, NoSelection, Anchor, Selecting, Mods, FrameHover };   // Moved: anim J3b
 // FrameHover (iframes case 2, src/annotation-frame-card.h): the hover entered (on) or left (!on) an iframe of ANOTHER site —
 // one message each way, never during the moves. serial = n (the page's counter: a leave names the enter it ends; the card's
 // « Annoter le cadre » gives it back); on: x / y / w / h = the iframe's rectangle (CSS px of the top viewport), vw / vh = that
@@ -102,6 +102,7 @@ inline Envelope CheckEnvelope(const SJ::Value& v, const std::string& nonce, std:
     if (op->string == "select") e.op = Op::Select;
     else if (op->string == "hidden") { e.op = Op::Hidden; if (const auto* s = v.Get("serial"); s && s->IsNumber() && s->integral) e.serial = s->integer; }
     else if (op->string == "shown") { e.op = Op::Shown; if (const auto* s = v.Get("serial"); s && s->IsNumber() && s->integral) e.serial = s->integer; }
+    else if (op->string == "moved") { e.op = Op::Moved; if (const auto* s = v.Get("serial"); s && s->IsNumber() && s->integral) e.serial = s->integer; }   // anim J3b
     else if (op->string == "selecting") {
         const auto* q = v.Get("seq"); const auto* sel = v.Get("selector"); const auto* r = v.Get("rect");
         if (!q || !q->IsNumber() || !q->integral || q->integer < 0 || q->integer > (std::int64_t(1) << 40)) return bad("selecting seq");
@@ -164,6 +165,7 @@ struct Mark {
     double rx = 0, ry = 0, rw = 0, rh = 0; std::string rtext;   // R14: the size label at the right (absent: none)
     bool hasPad = false; double pad[8]{}; double radius = 0, innerRadius = 0, vw = 0, vh = 0;   // V3-B: padding ring, viewport
     std::vector<SpaceBand> bands; std::vector<SpaceLabel> labels;                                 // V3-B: gaps, value labels
+    std::vector<SpaceBand> keep;   // anim J3: the margin bands and their value labels (the native copy keeps those pixels too)
     bool HasSpace() const { return hasPad || !bands.empty(); }
 };
 struct Selection {
@@ -173,11 +175,12 @@ struct Selection {
     bool keyboard = false;
     std::int64_t seq = -1;   // the page's selection counter: its « hidden » message carries it (frame hidden for the shot)
     double at = 0;           // the page's Date.now() at the click (ms since 1970): click -> host latency, measured only
+    bool retake = false;     // anim J3b: the same selection again, after a scroll spoilt its shot (fresh geometry, same seq)
 };
 
 
 // V3-B: mark.sp — { pad: [ox, oy, ow, oh, ix, iy, iw, ih] | null, radius, inner, gaps: [[x, y, w, h]...],
-// labels: [[kind, x, y, w, h, text]...], vw, vh }. False = ignore it.
+// labels: [[kind, x, y, w, h, text]...], keep: [[x, y, w, h]...] (optional, anim J3), vw, vh }. False = ignore it.
 inline bool ParseSpaceMark(const SJ::Value& sp, Mark& m) {
     using namespace detail; constexpr double lim = 1e6;
     if (!sp.IsObject()) return false;
@@ -202,11 +205,20 @@ inline bool ParseSpaceMark(const SJ::Value& sp, Mark& m) {
             !Str(&i.items[5], x.text, 16)) return false;
         x.kind = k >= .5 ? 1 : 0; out.labels.push_back(x);
     }
+    if (const auto* k = sp.Get("keep"); k && !k->IsNull()) {
+        if (!k->IsArray() || k->items.size() > 128) return false;
+        for (const auto& i : k->items) {
+            if (!i.IsArray() || i.items.size() != 4) return false;
+            SpaceBand x;
+            if (!Num(&i.items[0], x.x, -lim, lim) || !Num(&i.items[1], x.y, -lim, lim) || !Num(&i.items[2], x.w, 0, lim) || !Num(&i.items[3], x.h, 0, lim)) return false;
+            out.keep.push_back(x);
+        }
+    }
     if (const auto* r = sp.Get("radius")) { if (!Num(r, out.radius, 0, 10000)) return false; }
     if (const auto* r = sp.Get("inner")) { if (!Num(r, out.innerRadius, 0, 10000)) return false; }
     if (!Num(sp.Get("vw"), out.vw, 1, 100000) || !Num(sp.Get("vh"), out.vh, 1, 100000)) return false;
     m.hasPad = out.hasPad; std::copy(out.pad, out.pad + 8, m.pad); m.radius = out.radius; m.innerRadius = out.innerRadius; m.vw = out.vw; m.vh = out.vh;
-    m.bands = std::move(out.bands); m.labels = std::move(out.labels); return true;
+    m.bands = std::move(out.bands); m.labels = std::move(out.labels); m.keep = std::move(out.keep); return true;
 }
 // V3-B: target.spacing from the page (tolerant: malformed => no spacing).
 inline BA::Spacing ParseSpacing(const SJ::Value* v) {
@@ -235,6 +247,7 @@ inline bool ParseSelection(const SJ::Value& v, Selection& out, std::string* why 
     if (const auto* k = v.Get("keyboard")) { if (!k->IsBool()) return bad("keyboard"); s.keyboard = k->boolean; }
     if (const auto* t0 = v.Get("at")) { if (!t0->IsNumber() || !std::isfinite(t0->number) || t0->number < 0 || t0->number > 1e14) return bad("at"); s.at = t0->number; }
     if (const auto* q = v.Get("seq")) { if (!q->IsNumber() || !q->integral || q->integer < 0 || q->integer > (std::int64_t(1) << 40)) return bad("seq"); s.seq = q->integer; }
+    if (const auto* r = v.Get("retake")) { if (!r->IsBool()) return bad("retake"); s.retake = r->boolean; }
     if (const auto* mk = v.Get("mark")) {
         constexpr double lim = 1e6; auto& m = s.mark;
         if (!mk->IsObject() || !Num(mk->Get("x"), m.x, -lim, lim) || !Num(mk->Get("y"), m.y, -lim, lim) || !Num(mk->Get("w"), m.w, 0, lim) || !Num(mk->Get("h"), m.h, 0, lim) ||
@@ -244,7 +257,7 @@ inline bool ParseSelection(const SJ::Value& v, Selection& out, std::string* why 
         if (mk->Get("rw")) {   // R14: optional; malformed drops the size label only
             if (!Num(mk->Get("rx"), m.rx, -lim, lim) || !Num(mk->Get("ry"), m.ry, -lim, lim) || !Num(mk->Get("rw"), m.rw, 0, 4000) || !Num(mk->Get("rh"), m.rh, 0, 200) || !Str(mk->Get("rtext"), m.rtext, 160)) { m.rw = m.rh = 0; m.rtext.clear(); }
         }
-        if (const auto* sp = mk->Get("sp"); sp && !sp->IsNull() && !ParseSpaceMark(*sp, m)) { m.hasPad = false; m.bands.clear(); m.labels.clear(); }
+        if (const auto* sp = mk->Get("sp"); sp && !sp->IsNull() && !ParseSpaceMark(*sp, m)) { m.hasPad = false; m.bands.clear(); m.labels.clear(); m.keep.clear(); }
     }
     auto& g = s.target;
     if (!Str(t->Get("kind"), g.kind, 16) || (g.kind != "element" && g.kind != "selection")) return bad("target.kind");

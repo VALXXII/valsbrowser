@@ -56,6 +56,9 @@ namespace Hosted::settings_layout_keep_test {
 namespace Hosted::new_tab_test {
 #include "../new-tab/new_tab_test.cpp"
 }
+namespace Hosted::duplicate_tab_test {
+#include "../ui/duplicate_tab_test.cpp"
+}
 #undef main
 #undef wmain
 
@@ -83,6 +86,7 @@ int wmain(int argc, wchar_t** argv) {
     HOSTED(bookmarks_ui_test)
     HOSTED(settings_layout_keep_test)
     HOSTED(new_tab_test)
+    HOSTED(duplicate_tab_test)
     std::fprintf(stderr, "usage: main_host_tests <test> [its arguments]\ntests:%s\n", known.c_str());
     return 2;
 }

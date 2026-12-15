@@ -25,6 +25,9 @@ int main(){
     Assert(Key('P')==PrintActive);   // Ctrl+P: our print window from anywhere, the page included (#121: never the engine's preview)
     Modifiers(true,true);Assert(Key(VK_PRIOR)==MoveTabLeft);Assert(Key(VK_NEXT)==MoveTabRight);Assert(Key(VK_TAB)=='[');Assert(Key('1')==0);Assert(Key('T')=='U');
     Assert(Key('N')=='P');Assert(chrome.Enabled('P'));   // Ctrl+Maj+N: nouvelle fenêtre privée, without any toolbar button
+    Assert(Key('K')==DuplicateTabCommand);Assert(chrome.Enabled(DuplicateTabCommand));   // Ctrl+Maj+K: « Dupliquer l’onglet » (as in Edge), the chrome and the page alike (AcceleratorKeyPressed calls Key())
+    Modifiers(true);Assert(Key('K')==0);Modifiers(true,true,true);Assert(Key('K')==0);Modifiers(false,true);Assert(Key('K')==0);Modifiers(true,true);
+    {bool listed=false;for(const auto& s:NativeChrome::ShortcutsPanel::Sections())for(const auto& r:s.rows)if(std::wstring(r.label)==TR(cmd_duplicate_tab))listed=r.keys.size()==3&&std::wstring(r.keys[0])==L"Ctrl"&&std::wstring(r.keys[1])==TR(key_shift)&&std::wstring(r.keys[2])==L"K";Assert(listed);}   // Ctrl+/ lists it
     // #127 layout: the top bar by default; Ctrl+Maj+, folds the side panel only while it is the layout (else the page
     // gets the key); turning the panel on and off keeps its complete / compact choice; --side-panel is not saved.
     {using P=BrowserSettings::TabsPosition;wchar_t tmp[MAX_PATH]{};GetTempPathW(MAX_PATH,tmp);dataDir=std::wstring(tmp)+L"browser-shortcuts-test-"+std::to_wstring(GetCurrentProcessId());CreateDirectoryW(dataDir.c_str(),nullptr);settingsFile=dataDir+L"\\settings";   // hermetic: SaveSettings writes here

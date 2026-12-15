@@ -85,7 +85,9 @@ compiled without it and keep linking only `native-lottie.cpp`.
 Files: `.github/workflows/update-release.yml`, `tools/release/{version,build,package,publish}.py`,
 core packer `tools/update-package/make_update_package.py`.
 
-* Triggers: `push` to `main`, `workflow_dispatch`. Default token permission `contents: read`.
+* Triggers: `push` to `main`, `workflow_dispatch`. Main only: on any other ref the `build` job is skipped, so the
+  whole run does nothing and costs nothing (branches are verified by `branch-check.yml`, below). Default token
+  permission `contents: read`.
 * `build` job (windows-2022): official actions pinned by commit SHA (checkout v4.2.2, setup-python
   v5.6.0 / Python 3.12.10, upload-artifact v4.6.2), full history, `setup.ps1` (w64devkit 2.11.0 and
   WebView2 SDK 1.0.4314.35, SHA-256 checked), ThorVG 1.1.3 (SHA-256 checked, meson 1.9.1 / ninja 1.13.0
@@ -108,6 +110,23 @@ core packer `tools/update-package/make_update_package.py`.
   same `.lsrupd` byte for byte; design/windows-setup-plan.md). Clients only ever read the manifest and `.lsrupd`.
   Payload: `browser.exe`, `update-helper.exe`, `WebView2Loader.dll`, `version.json`, licences/notices,
   `assets/**` only.
+
+### How to verify a branch
+
+```
+gh workflow run branch-check.yml -R VALXXII/browser --ref <branch>
+gh workflow run branch-check.yml -R VALXXII/browser --ref <branch> -f suites=integration   # one part of run_all.py
+```
+
+`.github/workflows/branch-check.yml` runs on our own test server (self-hosted runner, label `vps`), not on a
+GitHub machine (Actions minutes): checkout, `setup.ps1`, build identity and `build.py` in the **dev** channel, then
+`run_all.py --app build/release/app --ci` - what the release build does, without packaging, signing or publishing,
+without any secret. It is started by hand only: the full suite runs **once per grouped branch, before its merge**,
+not on every push. One at a time: a newer run of the same branch cancels the older one, a run of another branch
+waits (GitHub keeps one waiting run: a third branch dispatched meanwhile drops the waiting one, dispatch it again),
+and the build and the suite hold the server's build lock (`C:\work\locks\Lock.ps1`). Limit 240 minutes. Build
+outputs and the job's temp folder are removed at the end; the toolchain and the checkout stay. The release build of
+`main` stays on a GitHub-hosted machine on purpose: a clean machine builds what gets signed.
 
 ### Activation (owner, after review — nothing of this has been done)
 

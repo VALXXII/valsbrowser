@@ -70,6 +70,7 @@ struct Session {
     std::uint32_t pageAccent = 0x3E67FF;      // the accent the page script paints (0xRRGGBB): the window's SETTLED accent
     bool accentOwed = false;                  // an accent change waits for the capture under way (ShotDone)
     bool paused = false;                      // chat intégré (V1.4): selection switched off, the chat panel stays open
+    bool pageReduced = false;                 // the reduced motion the page script was given (Params, then « reduced »)
 } s;
 std::uint64_t serials = 0;                    // never reset: a new session never matches an old result
 AUI::Banner banner; AUI::ConnectModal connect; AUI::SelectionFrame frame; AUI::EntryVeil veil;
@@ -90,12 +91,13 @@ constexpr UINT_PTR XoShowTimer = 8, XoHideTimer = 16;   // the card's 120 ms bef
 bool buttonOff = false;                              // #125 v2 E1a: the toolbar button greyed on a live site (still clickable)
 // V3 capture pipeline (src/annotation-frame.h): one shot at a time; the page is only told to resume once the engine
 // has its frame.
-struct ShotJob { std::uint64_t serial = 0; std::int64_t pageSeq = -1; bool waiting = false, inFlight = false, deferred = false; AH::Selection sel; double selectedAt = 0, lag = -1, handoffAt = 0, frameMs = 0, hiddenAt = 0; };
+struct ShotJob { std::uint64_t serial = 0; std::int64_t pageSeq = -1; bool waiting = false, inFlight = false, deferred = false; AH::Selection sel; double selectedAt = 0, lag = -1, handoffAt = 0, frameMs = 0, hiddenAt = 0;
+                 bool invalid = false, retakeWait = false, retakeReady = false; int retakes = 0; AH::Selection retakeSel; };   // anim J3b: a shot spoilt by a scroll, retaken once
 ShotJob shot; bool resumeOwed = false; std::uint64_t frameSerial = 0;
 bool uiReady = false, purged = false, laterThisSession = false, connectLaunch = false;
 std::unique_ptr<BA::Store> store; std::mutex writeLock;
 std::wstring loggedOnce;
-HWND post = nullptr; constexpr UINT JobDone = WM_APP + 1, WatchChanged = WM_APP + 2, ShotStart = WM_APP + 3; constexpr UINT_PTR HideTimer = 1, FrameTimer = 2, CtrlTimer = 4;
+HWND post = nullptr; constexpr UINT JobDone = WM_APP + 1, WatchChanged = WM_APP + 2, ShotStart = WM_APP + 3, FullscreenExit = WM_APP + 4; constexpr UINT_PTR HideTimer = 1, FrameTimer = 2, CtrlTimer = 4;
 struct Watch { HANDLE thread = nullptr, stop = nullptr; std::wstring root; } watch; std::atomic<bool> watchSignal{false};
 struct Menu { bool valid = false, selection = false; POINT at{}; std::wstring text; } menu;
 // Agents (src/agent-connect.h), read off the UI thread.
@@ -103,6 +105,25 @@ struct Agents { bool known = false, claudeFolder = false, codexFolder = false; A
 bool agentsBusy = false; std::vector<std::function<void()>> agentsThen;
 bool connectBusy[2] = {false, false}, pendingInstall = false;
 bool Reduced() { return motion.ReducedMotion(); }
+// The band's one clock (R25, extended to the entry and the exit on 2026-12-15, jump audit 1-4): its visible height and the
+// page under it move together at every frame, on one ramp and one curve, whatever moves it (the mode on / off, « sélection »
+// on / off). Reduced motion: no slide (the band fades at its place; the page steps in at the start, out at the end).
+inline constexpr int BandSlideInMs = 240, BandSlideOutMs = 240;   // R25: ~12 frames at 60 Hz, regular steps
+AUI::Ramp bandSlide; bool bandSliding = false, bandHideAtEnd = false, bandDropOwed = false; int bandFrames = 0;
+// bandDropOwed (reduced motion's exit, « sélection » off): the page has stepped up; the band, still whole over the page's
+// top, is taken away at the next frame (the page's window lands a compositor frame after its move: never a frame with the
+// page down and no band). Place leaves the band where it is meanwhile.
+// Jump audit 2, by construction: at the entry the band is shown (fully hidden) first and the ramp starts at the NEXT frame,
+// once that first present is on screen (bandArmed); the entry veil starts then too (veilOwed), never before the band.
+bool bandArmed = false, veilOwed = false;
+// The band's visible height while the slide drives it: max(this frame, last frame). The page's window reaches its new place
+// a compositor frame after its move (test server, real window: the band's pixels, updated at once, left a 5-6 px gap above
+// the page going up); growing, the band leads; shrinking, it keeps last frame's edge one frame more: an overlap of one step
+// at most, never a gap, whatever the compositor.
+float bandVisible = 0;
+// Jump audit 10: how far the toolbar button shows « on »: the slide's own value while it moves, else the mode's state.
+bool Selecting();
+float ToolbarOn() { return bandSliding ? NativeChrome::Motion::Clamp(bandSlide.Value(NativeChrome::Motion::Now())) : Selecting() ? 1.f : 0.f; }
 } // namespace Ann
 // Chat intégré (src/chat-host.h, included at the end of this file): what the mode asks it.
 namespace Chat {
@@ -124,6 +145,7 @@ bool OpenEarly(const std::shared_ptr<Tab>& t, const AnnotationHost::Envelope& e)
 void Toggle(bool keyboard);                              // band button / Ctrl+Maj+D
 void ModeEntered();
 void ModeExited();
+void ReducedMotionChanged();                             // « Réduire les animations » changed: the chat page hears it again
 bool KeepsMode(const std::shared_ptr<Tab>& t);           // a navigation of the chat's page keeps the mode (re-armed after)
 void PageNavigating(const std::shared_ptr<Tab>& t);
 void Layout();
@@ -298,38 +320,64 @@ void SyncChrome() {
     chrome.SetEnabled('N', ok || s.active || buttonOff); chrome.annotateOff = buttonOff;   // E1a also for screen readers (AnnotateHelp)
     chrome.annotateTip = Selecting() ? std::wstring(TR(annotate_tip_quit)) : ok ? std::wstring(TR(chrome_tip_annotate)) : why == TR(annotate_local_only) ? why : TRF(annotate_tip_unavailable, why);   // #125 E1a: the live-site tooltip is a whole sentence
     if (!chrome.paintAnnotate) chrome.paintAnnotate = [](ID2D1RenderTarget* t, ID2D1Factory* f, ID2D1SolidColorBrush* b, D2D1_RECT_F box, NativeChrome::Motion::InteractionVisual iv, bool focus) {
-        AUI::ToolbarVisual v; v.active = Selecting(); v.hover = chrome.Enabled('N') ? iv.hover : 0; v.press = iv.press; v.focus = focus; v.keyboard = keyboardModality; v.reduced = Reduced(); v.off = buttonOff;
+        AUI::ToolbarVisual v; v.active = Selecting(); v.on = ToolbarOn(); v.hover = chrome.Enabled('N') ? iv.hover : 0; v.press = iv.press; v.focus = focus; v.keyboard = keyboardModality; v.reduced = Reduced(); v.off = buttonOff;
         AUI::PaintToolbarButton(t, f, b, box, v);
     };
 }
-RECT BandRect() {
+// The band's rectangle when `band` DIP of it are shown (its top fixed, its bottom on the page's top): BandRect() for what is
+// shown now, BandRectFor(height) for where it rests (the slide's window, jump audit 2).
+RECT BandRectFor(float band) {
     RECT c{}; GetClientRect(window, &c);
     // Mode Focus (owner's rule 2026-11-24, Paper « Annotation + Focus · barre du haut » 203J-0): the banner at the very top,
     // 4 DIP in from the window's left and right edges; the tabs and toolbar float under it (src/focus-mode.h).
-    if (chrome.floating) { const auto b = NativeChrome::FocusMode::Banner(chrome.ClientWidth(), chrome.annotationBand); return {S(b.left), S(b.top), S(b.right), S(b.bottom)}; }
-    if (chrome.sidebar) return {S(chrome.SidebarZoneLeft()), S(chrome.ContentTop() - chrome.annotationBand), c.right - S(NativeChrome::Sidebar::Zone::inset), S(chrome.ContentTop())};   // #127: over the page's width (answer 6)
-    return {0, S(chrome.ContentTop() - chrome.annotationBand), c.right, S(chrome.ContentTop())};
+    if (chrome.floating) { const auto b = NativeChrome::FocusMode::Banner(chrome.ClientWidth(), band); return {S(b.left), S(b.top), S(b.right), S(b.bottom)}; }
+    const float top = chrome.ContentTop() - chrome.annotationBand;
+    if (chrome.sidebar) return {S(chrome.SidebarZoneLeft()), S(top), c.right - S(NativeChrome::Sidebar::Zone::inset), S(top + band)};   // #127: over the page's width (answer 6)
+    return {0, S(top), c.right, S(top + band)};
 }
+RECT BandRect() { return BandRectFor(chrome.annotationBand); }
 // The band in its rectangle, cut where the complete column is open over the page (a narrow window's fold button): the
 // same right edge as the hole src/main.cpp SidebarHoles cuts in the page windows. Mode Focus's column comes back UNDER
 // the banner (Paper 2091-0 / 20EJ-0): nothing to cut there.
-RECT CoveredBand() {
-    const RECT r = BandRect();
+RECT CoveredBandFor(float band) {
+    const RECT r = BandRectFor(band);
     const bool over = chrome.sidebar && chrome.sidebarOverlay && !chrome.sideHidden && !InFullscreen();
     banner.SetCover(r, over ? S(chrome.sideOver.column + NativeChrome::Sidebar::Overlay::border) : 0);
     return r;
 }
+RECT CoveredBand() { return CoveredBandFor(chrome.annotationBand); }
+// The band at its place: while the slide drives it, its window at the full rectangle and its pixels down to the page's top.
+void PlaceBand() {
+    if (banner.Driven()) banner.SlideTo(CoveredBandFor(float(AUI::BannerSpec::height)), BandRectFor(bandVisible).bottom);
+    else banner.Move(CoveredBand());
+}
 RECT PageClient(const std::shared_ptr<Tab>& t) {
     if (t && !IsRectEmpty(&t->placed)) return t->placed;
     RECT c{}; GetClientRect(window, &c); c.top = S(PageTopDip()); return c;   // Mode Focus: under the banner, not the toolbar
+}
+// The entry veil's rectangle: the page's, except while the band slides: the page then keeps its size and its bottom goes
+// past the window (ContentBox); the veil keeps the page's resting bottom (4 DIP above the window's), so its rim does not
+// jump up 32 DIP when the slide lands.
+RECT VeilRect(const std::shared_ptr<Tab>& t) {
+    RECT r = PageClient(t);
+    if (bandSliding && !InFullscreen()) r.bottom = std::max(r.top, std::min<LONG>(r.bottom, S(chrome.height - NativeChrome::Sidebar::Zone::inset)));
+    return r;
 }
 RECT ClientScreen() { RECT r{}; GetClientRect(window, &r); MapWindowPoints(window, nullptr, reinterpret_cast<POINT*>(&r), 2); return r; }
 RECT PageScreen(const std::shared_ptr<Tab>& t) { RECT r = PageClient(t); MapWindowPoints(window, nullptr, reinterpret_cast<POINT*>(&r), 2); return r; }
 void EnsureUi();
 void XoReposition();
 void Place() {
-    if (s.active) banner.Move(CoveredBand());
-    if (veil.Running()) veil.Move(PageClient(Active()));
+    // Jump audit 6: fullscreen (F11, or a page's element) while the mode is on: the band stayed at the chrome's place over the
+    // fullscreen page. The mode ends with the switch, as it cannot start in fullscreen (Available): the band goes in the same
+    // frame as the chrome (the switch is instant), and the mode's exit follows from the message loop (not inside this Layout).
+    if ((s.active || bandSliding || bandDropOwed) && (InFullscreen() || PageFullscreenActive())) {
+        bandSliding = bandHideAtEnd = bandDropOwed = false; banner.SetSlideDriven(false);
+        if (banner.OnScreen()) { banner.Hide(false); banner.SetHidden(0); }
+        if (s.active && EnsurePost()) PostMessageW(post, FullscreenExit, 0, 0);
+    }
+    if ((s.active || bandSliding) && !bandDropOwed) PlaceBand();   // jump audit 1: also while it slides out after the exit
+    if (veil.Running()) veil.Move(VeilRect(Active()));
     Chat::Layout();
     XoReposition();   // iframes case 2: the frame card and its panel follow the layout
 }
@@ -387,7 +435,7 @@ std::wstring Params(const std::shared_ptr<Tab>& t, const Start& st) {
     p.Set("nonce", SJ::Value::Str(s.nonce)); p.Set("navStamp", SJ::Value::Int(std::int64_t(t->navStamp)));
     SJ::Value styles = SJ::Value::Arr(); for (const auto& n : BA::AllowedStyleProperties()) styles.Push(SJ::Value::Str(n));
     SJ::Value attrs = SJ::Value::Arr(); for (const auto& n : BA::AllowedAttributes()) attrs.Push(SJ::Value::Str(n));
-    p.Set("styles", std::move(styles)); p.Set("attrs", std::move(attrs)); p.Set("reduced", SJ::Value::Bool(Reduced()));
+    p.Set("styles", std::move(styles)); p.Set("attrs", std::move(attrs)); p.Set("reduced", SJ::Value::Bool(Reduced())); s.pageReduced = Reduced();
     p.Set("accent", SJ::Value::Str(AccentInts(s.pageAccent)));
     p.Set("xoLabel", SJ::Value::Str(AH::Utf8(TR(annotation_frame_label))));   // iframes case 2: « iframe · autre site » (the host's language)
     SJ::Value start = SJ::Value::Obj();
@@ -576,7 +624,7 @@ void Resume(bool focusPage = true) {   // focusPage false: Mode Commentaire, the
     s.frozen = false; s.captureWanted = false; s.pageSeq = -1; ++serials; s.serial = serials;
     // A shot still owed to the page's frame (the chat took the element within ~60 ms of the click): the page resumes
     // once the engine has rendered it, never before (resuming would show the page's own edges in the shot).
-    if (shot.waiting || shot.inFlight) resumeOwed = true; else Cmd(t, L"resume");
+    if (shot.waiting || shot.inFlight || shot.retakeWait) resumeOwed = true; else Cmd(t, L"resume");
     if (focusPage && t->controller.p) t->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
 }
 void OnCaptured(std::uint64_t serial, const AnnotationCapture::Result& r, double selectedAt, double lag, const std::wstring& timing = L"") {
@@ -602,6 +650,47 @@ void ShotDone(const std::shared_ptr<Tab>& t, std::uint64_t serial) {
     if (resumeOwed && !shot.waiting && !shot.inFlight) { resumeOwed = false; if (s.active && !s.frozen) Cmd(t, L"resume"); }
     if (s.accentOwed && !shot.waiting && !shot.inFlight) SendAccent();   // a colour change during the capture
 }
+// Anim J3b (the lead's decisions: end the copy at the first scroll; retake a spoilt shot once): the page scrolled or reflowed
+// while the native copy stood in for its frame; its live frame is painted again (two page frames ago): the copy goes now. A
+// shot not taken yet could contain that live frame: it is spoilt — its result is dropped and it is taken again once the
+// page has settled (the page's « select » flagged « retake »: fresh geometry, the same seq), the usual way (native copy,
+// « handoff »: no blink). A second spoilt shot, or an element out of the viewport by then: the existing failure path
+// (CaptureFailed, « capture unavailable »). A shot already taken stays valid.
+void StartShot(const std::shared_ptr<Tab>& t);
+void OnMoved(std::int64_t serial) {
+    if (serial != shot.pageSeq) return;
+    const bool spoilt = shot.waiting || shot.inFlight;
+    if (spoilt) shot.invalid = true;
+    if (frame.Visible()) { if (post) KillTimer(post, FrameTimer); frame.Hide(); }
+    Log(std::wstring(L"ANNOTATE the page moved during the shot: native frame dropped") + (spoilt ? L", the shot will be taken again once the page settles" : L", the shot was already taken"));
+}
+void StartRetake(const std::shared_ptr<Tab>& t) {
+    shot.retakeReady = false; shot.retakeWait = false;
+    const AH::Selection& r = shot.retakeSel;
+    if (shot.retakes >= 1 || !AH::PlanClip(r.target.rect, r.target.viewport).ok || !r.mark.present) {
+        const char* why = shot.retakes >= 1 ? "the page moved during the shot, twice" : "the element left the viewport during the shot";
+        Log(std::wstring(L"ANNOTATE shot not retaken: ") + AH::Wide(why));
+        ShotDone(t, shot.serial); CaptureFailed(shot.serial, why); return;
+    }
+    ++shot.retakes; shot.invalid = false;
+    shot.sel.mark = r.mark; shot.sel.target.rect = r.target.rect; shot.sel.target.viewport = r.target.viewport;
+    shot.waiting = true; shot.deferred = false;
+    Log(L"ANNOTATE shot retaken after the page settled");
+    StartShot(t);
+    if (EnsurePost()) SetTimer(post, HideTimer, 800, nullptr);
+}
+// The result of a spoilt shot: dropped; the shot waits for the page's retake (started now if it already came).
+bool SpoiltShot(const std::shared_ptr<Tab>& tab, std::uint64_t serial) {
+    if (shot.serial != serial || !shot.invalid) return false;
+    shot.inFlight = false; shot.waiting = false; shot.retakeWait = true;
+    if (shot.retakeReady && tab) StartRetake(tab);
+    return true;
+}
+void OnRetake(const std::shared_ptr<Tab>& t, const AH::Selection& sel) {
+    if (sel.seq != shot.pageSeq || !shot.invalid) return;   // nothing spoilt (a shot already taken stays valid), or stale
+    shot.retakeSel = sel; shot.retakeReady = true;
+    if (shot.retakeWait) StartRetake(t);   // else: when the spoilt shot's result comes back
+}
 void OnShown(std::int64_t serial) {
     if (!frame.Visible() || std::uint64_t(serial) != frameSerial) return;
     if (EnsurePost()) SetTimer(post, FrameTimer, 34, nullptr);   // two page frames + one compositor frame of margin
@@ -616,6 +705,7 @@ void Preview(const std::shared_ptr<Tab>& t, std::uint64_t serial, AH::Selection 
         std::string bytes;
         if (SUCCEEDED(hr)) { HGLOBAL mem = nullptr; STATSTG st{}; if (SUCCEEDED(GetHGlobalFromStream(stream, &mem)) && SUCCEEDED(stream->Stat(&st, STATFLAG_NONAME))) { if (const void* d = GlobalLock(mem)) { bytes.assign(static_cast<const char*>(d), size_t(st.cbSize.QuadPart)); GlobalUnlock(mem); } } }
         stream->Release();
+        if (SpoiltShot(weak.lock(), serial)) return S_OK;   // anim J3b (the stream is released above)
         ShotDone(weak.lock(), serial);   // the frame comes back right after the shot
         if (bytes.empty()) { AnnotationCapture::Result r; r.path = "preview"; r.why = "CapturePreview"; OnCaptured(serial, r, selectedAt, lag); return S_OK; }
         auto result = std::make_shared<AnnotationCapture::Result>(); auto input = std::make_shared<std::string>(std::move(bytes));
@@ -639,6 +729,7 @@ void Capture(const std::shared_ptr<Tab>& t, std::uint64_t serial) {
     auto cb = Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler, HRESULT, LPCWSTR>([weak, serial, sel, plan, viewW, selectedAt, lag, engineAt, accent, handoff, frameMs](HRESULT hr, LPCWSTR json) -> HRESULT {
         auto tab = weak.lock(); const double engineDone = NowMs();
         if (FAILED(hr) || !json || !*json) { Log(L"ANNOTATE Page.captureScreenshot failed: falling back to CapturePreview"); if (tab) Preview(tab, serial, sel, selectedAt, lag); else { ShotDone(tab, serial); CaptureFailed(serial, "tab closed"); } return S_OK; }
+        if (SpoiltShot(tab, serial)) return S_OK;   // anim J3b: the live frame may be in it: taken again
         ShotDone(tab, serial);
         auto wide = std::make_shared<std::wstring>(json); auto result = std::make_shared<AnnotationCapture::Result>(); auto work = std::make_shared<double>(0);
         auto mark = std::make_shared<AH::Mark>(sel.mark);
@@ -683,6 +774,7 @@ bool ShowFrame(const std::shared_ptr<Tab>& t, const AH::Selection& sel) {
     // V3-B: the spacing inspector (padding ring, gaps, value labels, the viewport of the hatches' phase)
     m.hasPad = sel.mark.hasPad; std::copy(sel.mark.pad, sel.mark.pad + 8, m.pad); m.radius = sel.mark.radius; m.innerRadius = sel.mark.innerRadius; m.vw = sel.mark.vw; m.vh = sel.mark.vh;
     for (const auto& b : sel.mark.bands) m.gaps.push_back({b.x, b.y, b.w, b.h});
+    for (const auto& b : sel.mark.keep) m.keep.push_back({b.x, b.y, b.w, b.h});   // anim J3: margin bands and their labels
     for (const auto& l : sel.mark.labels) m.labels.push_back({l.kind, l.x, l.y, l.w, l.h, AH::Wide(l.text)});
     if (sel.mark.HasSpace()) {   // QA evidence: what the native copy draws for the inspector
         std::wstring labels; for (const auto& l : m.labels) labels += (labels.empty() ? L"" : L",") + std::wstring(l.kind ? L"g" : L"p") + l.text;
@@ -834,6 +926,7 @@ void ShowLocalCard(const std::shared_ptr<Tab>& t) {
     EnsureUi();
     if (OnboardingOpen()) return;
     if (localCard.Visible()) { localCard.Close(); return; }   // a second click puts it away
+    if (localCard.PutAwayWithin(500)) { Log(L"ANNOTATE live-site card put away by the click on « Annoter » (not opened again)"); return; }   // #16: that click took its activation first
     RECT button = RegionScreen('N');
     if (IsRectEmpty(&button)) { RECT c = ClientScreen(); button = {c.right - 120, c.top + 48, c.right - 96, c.top + 72}; }
     std::wstring host = t ? AH::Wide(ChatLocal::Classify(AH::Utf8(t->uri)).label) : std::wstring();
@@ -881,7 +974,8 @@ void XoHelpOpen() {
     xoHelp.Show(Reduced(), std::move(h));
     Log(L"ANNOTATE frame help panel opened (« En savoir plus »)");
 }
-bool XoCardPlace() {
+// `glide`: another iframe while the card is up — it glides there (#14); otherwise placed at once (the window moved).
+bool XoCardPlace(bool glide = false) {
     auto t = ModeTab(); if (!s.active || s.paused || !t || t != Active()) return false;
     if (!xoCard.Ensure(instance, window, base)) { Log(L"ANNOTATE frame card unavailable"); return false; }
     const RECT f = XoScreen(t), pa = PageScreen(t); const SIZE sz = xoCard.SizePx(); const double k = GetDpiForWindow(window) / 96.0;
@@ -894,7 +988,7 @@ bool XoCardPlace() {
     h.entered = [] { if (post) KillTimer(post, XoHideTimer); };   // the pointer reached the card: it stays
     h.left = [] { if (!xo.on && post && xoCard.Visible()) SetTimer(post, XoHideTimer, FC::CardSpec::leaveGraceMs, nullptr); };
     const bool was = xoCard.Visible();
-    if (!xoCard.Show({p.x, p.y}, AccentRgb(), std::move(h))) return false;
+    if (!xoCard.Show({p.x, p.y}, AccentRgb(), std::move(h), glide && !Reduced())) return false;
     if (!was) {
         Log(std::wstring(L"ANNOTATE frame card shown ") + (p.side == AH::CardSide::Below ? L"under" : p.side == AH::CardSide::Above ? L"above" : L"inside") + L" the iframe of another site (" +
             std::to_wstring(f.right - f.left) + L"x" + std::to_wstring(f.bottom - f.top) + L" px)");
@@ -909,19 +1003,99 @@ void OnFrameHover(const std::shared_ptr<Tab>& t, const AH::Envelope& e) {
         RefreshZoom(t);
         xo.on = true; xo.n = e.serial; xo.x = e.x; xo.y = e.y; xo.w = e.w; xo.h = e.h;
         KillTimer(post, XoHideTimer);
-        if (xoCard.Visible()) XoCardPlace();   // another frame while the card is up: it goes there at once
+        if (xoCard.Visible()) XoCardPlace(true);   // another frame while the card is up: it glides there (#14)
         else SetTimer(post, XoShowTimer, FC::CardSpec::showDelayMs, nullptr);
         return;
     }
     if (e.serial != xo.n) return;   // the leave of an older entry
     xo.on = false; KillTimer(post, XoShowTimer);
     if (!xoCard.Visible()) return;
-    if (e.gone) { XoCardGone(true); Log(L"ANNOTATE frame card hidden (the page scrolled under the pointer)"); return; }   // the card would stay behind
+    if (e.gone) { XoCardGone(false); Log(L"ANNOTATE frame card hidden (the page scrolled under the pointer)"); return; }   // at once (#13): fading where the iframe was, it stayed behind the scrolled page
     if (!xoCard.PointerInside()) { SetTimer(post, XoHideTimer, FC::CardSpec::leaveGraceMs, nullptr); Log(L"ANNOTATE frame hover left: the card goes in 300 ms unless the pointer reaches it"); }
 }
 // The window moved or its layout changed: the card follows its frame, the panel its column.
 void XoReposition() { if (xoCard.Visible()) XoCardPlace(); xoHelp.Reposition(); }
 void XoReset() { XoCardGone(false); xo = XoHover{}; }
+// R25: the band slides in / out (the page and the chat panel are laid out under it at every frame: no jump), on the
+// panel's curve. Jump audit 1-4, 12, 21: the same slide for the mode's entry and exit; it starts from the value on screen
+// (an interruption turns round where it is); the band is rendered once per frame (Move from Layout).
+void BandSlideApply(NativeChrome::Motion::Time now) {
+    const float full = float(AUI::BannerSpec::height), cur = AUI::BandSlideHeight(bandSlide.Value(now), full, false);
+    const float before = chrome.annotationBand; const bool growing = cur > before;
+    chrome.annotationBand = cur; bandVisible = std::max(cur, before);
+    // Jump audit 2, the order by construction (never a frame with the page moved and no band under the toolbar): growing,
+    // the band is presented before the page moves (for an instant it covers the page's top, never a gap); shrinking, the
+    // page moves first (Layout -> Place presents the band after it).
+    if (growing) PlaceBand();
+    SyncChrome(); Layout();
+    PlaceBand();   // already placed: no second render
+}
+void StartVeil() { if (!veil.Start(VeilRect(Active()), Reduced())) Log(L"ANNOTATE entry veil unavailable"); }   // V3-B: entry only
+struct BandSlideClient : AUI::Animator::Client {
+    bool Frame(NativeChrome::Motion::Time now) override {
+        if (bandDropOwed) {   // reduced motion's exit: the page stepped up at the previous frame; the band goes now
+            bandDropOwed = false; banner.Hide(false); banner.SetHidden(0);
+            Log(L"ANNOTATE band gone with the page's step (reduced motion)"); return false;
+        }
+        if (!bandSliding) return false;
+        if (bandArmed) {   // the band's first present (fully hidden) went out at the previous frame: the ramp starts now, on this clock
+            bandArmed = false; bandSlide.Set(1.f, now, BandSlideInMs, AUI::Curves::easeOut);
+            if (veilOwed) { veilOwed = false; StartVeil(); }   // the veil after the band, never holding its first frames back
+            return true;
+        }
+        BandSlideApply(now); ++bandFrames;
+        if (bandSlide.Moving(now)) return true;
+        bandSliding = false; Layout();   // R25: the one size change, on the side that is out of sight
+        if (bandHideAtEnd) { bandHideAtEnd = false; banner.Hide(false); banner.SetHidden(0); chrome.annotationBand = 0; SyncChrome(); Layout(); }
+        else { banner.SetHidden(0); banner.SetSlideDriven(false); }
+        Log(L"ANNOTATE band slide done (" + std::to_wstring(int(chrome.annotationBand)) + L" DIP, " + std::to_wstring(bandFrames) + L" frames)"); bandFrames = 0;
+        return false;
+    }
+} bandSlideClient;
+// The band comes in (the mode's entry, « sélection » on): from where it is on screen.
+// `now`: the frame time the slide is read at (tests pass the frame times they drive; the browser, the clock now).
+void BandIn(bool reduced, NativeChrome::Motion::Time now = NativeChrome::Motion::Now()) {
+    const float full = float(AUI::BannerSpec::height);
+    bandHideAtEnd = false; bandDropOwed = false;
+    if (reduced) {   // no motion: the band whole at once, presented BEFORE the page steps under it (no frame with the page down and no band)
+        bandSliding = bandArmed = false; bandSlide.Snap(1.f); banner.SetHidden(0);
+        chrome.annotationBand = full;
+        banner.Show(CoveredBand(), true, true); banner.SetSlideDriven(false);   // open at once (not a fade over an empty strip)
+        SyncChrome(); Layout();
+        return;
+    }
+    const bool turning = bandSliding;   // jump audit 4: it was sliding out: it turns round where it is
+    if (!turning) { bandSlide.Snap(0.f); bandArmed = true; }   // jump audit 2: the ramp waits for the band's first present (next frame)
+    bandSliding = true; AUI::Animator::Get().Request(&bandSlideClient);   // first in the frame: the band and the veil follow its layout
+    chrome.annotationBand = AUI::BandSlideHeight(bandSlide.Value(now), full, false); bandVisible = chrome.annotationBand;
+    banner.SetHidden(full - chrome.annotationBand);
+    banner.Show(CoveredBandFor(full), false, true);   // jump audit 3: open at once, no lift of its own (the slide is the motion)
+    PlaceBand();   // at its full rectangle, drawn down to the page's top (all hidden when it starts)
+    if (turning) { bandSlide.Set(1.f, now, BandSlideInMs, AUI::Curves::easeOut); BandSlideApply(now); }   // from the value on screen at `now`
+}
+// The band goes out (the mode's exit, « sélection » off): it slides up with the page; reduced motion: it fades at its
+// place, then the page steps up (BandSlideClient).
+void BandOut(bool reduced, NativeChrome::Motion::Time now = NativeChrome::Motion::Now()) {
+    bandArmed = veilOwed = false;   // an exit before the entry's ramp started: nothing more starts
+    banner.BeginClose();   // jump audit 7, 8: inert, what it shows stays until it is gone
+    if (reduced || !banner.OnScreen()) {
+        // Reduced motion's rule here, as for the entry and the R25 slide: at once, the band and the page together (a fade at
+        // its place left the page 32 DIP down under an empty strip for ~105-155 ms on the real window: a half state). The
+        // page steps up now; the band, whole, stays over the page's top for this frame and goes at the next (bandDropOwed).
+        bandSliding = false; bandHideAtEnd = false; bandSlide.Snap(0.f); banner.SetSlideDriven(false);
+        const bool shown = banner.OnScreen();
+        bandDropOwed = shown;   // before the Layout: Place leaves the band where it is
+        chrome.annotationBand = 0; SyncChrome(); Layout();
+        if (shown) AUI::Animator::Get().Request(&bandSlideClient); else banner.Hide(false);
+        return;
+    }
+    bandDropOwed = false;
+    if (!bandSliding) bandSlide.Snap(1.f);
+    bandSlide.Set(0.f, now, BandSlideOutMs, AUI::Curves::easeOut);
+    bandHideAtEnd = true; bandSliding = true; bandVisible = chrome.annotationBand; banner.SetSlideDriven(true);
+    AUI::Animator::Get().Request(&bandSlideClient);
+    BandSlideApply(now);
+}
 void Activate(const Start& st) {
     auto t = Active(); std::wstring why;
     if (!Available(t, &why)) {
@@ -943,12 +1117,20 @@ void Activate(const Start& st) {
         else { s.injected = true; Chat::ScriptReady(); }   // Mode Commentaire: the frames of the page's conversations
         return S_OK; });
     const ULONGLONG started = GetTickCount64();
-    chrome.annotationBand = NativeChrome::Annotations::BannerSpec::height; SyncChrome(); Layout();   // the band first: the page is measured in its final viewport
-    if (FAILED(t->view->ExecuteScript(AUI::PageScriptCall(Params(t, st)).c_str(), cb))) { cb->Release(); s.active = false; chrome.annotationBand = 0; SyncChrome(); Layout(); Log(L"ANNOTATE ExecuteScript refused"); return; }
+    if (FAILED(t->view->ExecuteScript(AUI::PageScriptCall(Params(t, st)).c_str(), cb))) { cb->Release(); s.active = false; SyncChrome(); Log(L"ANNOTATE ExecuteScript refused"); return; }
     cb->Release();
-    banner.Show(CoveredBand(), Reduced());
+    // Jump audit 1, 2 (owner's decision 2026-12-15, over V3's « the page moves by 32 DIP at once »): the band slides in and
+    // the page with it, on the band's one clock; the page keeps its size while it moves, its viewport is the final one
+    // when the slide lands.
+    const bool back = banner.OnScreen();   // an exit a moment ago: the band turns round where it is
+    BandIn(Reduced());
     Chat::ModeEntered();   // the band's « Demander à l'agent » button
-    if (!veil.Start(PageClient(t), Reduced())) Log(L"ANNOTATE entry veil unavailable");   // V3-B: entry only
+    if (!back) {   // jump audit 9: the reminder as it will be, before anything of the band shows (not the last session's)
+        AnnotationOnboarding::Launch first; first.onboarded = Prefs::Onboarded(settings); first.forced = OnboardingForced(); first.direct = st.kind != 0; first.chatOpen = Chat::AskedFor();
+        first.busy = connect.Visible() || OnboardingOpen();
+        banner.SetReminder(!first.busy && !AnnotationOnboarding::ShouldShow(first) && ReminderWanted(), false);
+    }
+    if (bandArmed) veilOwed = true; else StartVeil();   // jump audit 2: the veil starts with the band's ramp, after its first present
     if (!purged) { purged = true; const std::int64_t retention = Prefs::Retention(settings); Run([retention] { std::lock_guard<std::mutex> g(writeLock); Store().Purge(retention); }, nullptr); }   // retention: first use of the session
     // Launch rule (« Ton agent »): the tutorial the first time; otherwise nothing opens by itself — the band's reminder only.
     const bool direct = st.kind != 0;   // started on an element from the page menu: its bubble or its chip comes first
@@ -968,26 +1150,6 @@ void Activate(const Start& st) {
 // Ctrl+Maj+A or the toolbar « Annoter » button while the chat is open). The page is the page again; the band goes up
 // and the toolbar button is no longer lit, as when the mode is off; the page script stays (the chat's marks, the
 // element's source). On again: the band comes back, the « viseur » too. Closing the chat while it is off ends the mode.
-// R25: the band slides in / out (the page and the chat panel are laid out under it at every frame: no jump). As short
-// as the band's own entrance, on the panel's curve; reduced motion: at once.
-inline constexpr int BandSlideInMs = 240, BandSlideOutMs = 240;   /* the entrance has more to do on its first frame (the band shown): a little longer */   // R25: ~12 frames at 60 Hz, regular steps
-AUI::Ramp bandSlide; bool bandSliding = false, bandHideAtEnd = false; int bandFrames = 0;
-void BandSlideApply(NativeChrome::Motion::Time now) {
-    const float full = float(AUI::BannerSpec::height), cur = AUI::BandSlideHeight(bandSlide.Value(now), full, Reduced());
-    chrome.annotationBand = cur; SyncChrome(); Layout();
-    banner.Slide(CoveredBand(), full - cur);
-}
-struct BandSlideClient : AUI::Animator::Client {
-    bool Frame(NativeChrome::Motion::Time now) override {
-        if (!s.active) { bandSliding = false; return false; }
-        BandSlideApply(now); ++bandFrames;
-        if (bandSlide.Moving(now)) return true;
-        bandSliding = false; Layout();   // R25: the one size change, on the side that is out of sight
-        if (bandHideAtEnd) { bandHideAtEnd = false; banner.Hide(false); chrome.annotationBand = 0; SyncChrome(); Layout(); }
-        Log(L"ANNOTATE band slide done (" + std::to_wstring(int(chrome.annotationBand)) + L" DIP, " + std::to_wstring(bandFrames) + L" frames)"); bandFrames = 0;
-        return false;
-    }
-} bandSlideClient;
 void SetSelecting(bool on) {
     if (!s.active || s.paused == !on) return;
     auto t = ModeTab();
@@ -999,16 +1161,7 @@ void SetSelecting(bool on) {
         Cmd(t, L"pick", L"true");
     }
     // R25: the band slides; the page and the panel follow it frame by frame (Layout at every step)
-    const auto now = NativeChrome::Motion::Now(); const bool reduced = Reduced();
-    if (!bandSliding) bandSlide.Snap(on ? 0.f : 1.f);
-    bandSlide.Set(on ? 1.f : 0.f, now, reduced ? 0 : (on ? BandSlideInMs : BandSlideOutMs), AUI::Curves::easeOut);   // R25: no front-loaded jump (the band curve moved 22 px in its first frame)
-    bandHideAtEnd = !on;
-    if (!reduced) bandSliding = true;   // R25: from the first frame, the page only moves
-    if (on) { banner.Show(CoveredBand(), reduced); Chat::ModeEntered(); }
-    if (on && !reduced) { const auto at = NativeChrome::Motion::Now(); bandSlide.Snap(0.f); bandSlide.Set(1.f, at, BandSlideInMs, AUI::Curves::easeOut); }   // R25: the ramp starts after the band's first render
-    BandSlideApply(NativeChrome::Motion::Now());
-    if (reduced) { bandSliding = false; if (!on) { bandHideAtEnd = false; banner.Hide(false); chrome.annotationBand = 0; SyncChrome(); Layout(); } }
-    else { bandSliding = true; AUI::Animator::Get().Request(&bandSlideClient); }
+    if (on) { BandIn(Reduced()); Chat::ModeEntered(); } else BandOut(Reduced());
     Announce(on ? TR(annotation_selection_on) : TR(annotation_selection_off));
     Log(std::wstring(L"ANNOTATE selection ") + (on ? L"on" : L"off (the chat stays open)"));
     Chat::SelectionChanged();
@@ -1016,16 +1169,17 @@ void SetSelecting(bool on) {
 void Exit(const wchar_t* why) {
     if (!s.active) return;
     auto t = ModeTab();
-    Cmd(t, L"exit");
+    Cmd(t, L"exit", std::to_wstring(Reduced() ? 150 : BandSlideOutMs));   // anim J16: the page's frames fade out with the band (its slide; reduced: its 150 ms fade, #190)
     if (post) { KillTimer(post, HideTimer); KillTimer(post, FrameTimer); }
     frame.Destroy(); shot = ShotJob{}; resumeOwed = false; frameSerial = 0;   // the page's frame is gone with its script
     XoReset(); xoCard.Destroy(); xoHelp.Hide(false, true);   // iframes case 2: the frame card and its panel go with the mode
     s = Session{}; ++serials;
     CtrlWatch();   // R31: the mode is off: no more reading, the state forgotten
-    banner.Hide(); if (connect.Visible()) connect.Close(false);
+    BandOut(Reduced());   // jump audit 1: the band slides up and the page with it (no snap); reduced: it fades, then the page
+    if (connect.Visible()) connect.Close(false);
     if (OnboardingOpen() && !onboarding->Aside()) { onboarding->Dismiss(); Log(L"ANNOTATE onboarding closed by the mode's exit (not answered: shown again next time)"); }
     veil.Interrupt();   // V3-B: an exit during the entry fades the veil from its value (none at the exit otherwise)
-    chrome.annotationBand = 0; SyncChrome(); Layout();
+    SyncChrome();
     SyncWatch();
     Log(std::wstring(L"ANNOTATE mode off (") + why + L")");
     Chat::ModeExited();
@@ -1087,6 +1241,7 @@ LRESULT CALLBACK PostProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         std::vector<std::unique_ptr<Job>> done; { std::lock_guard<std::mutex> lock(jobsMutex); done.swap(jobsDone); }
         LogMigration(); for (auto& j : done) if (j->done && !halted) j->done(); return 0;
     }
+    if (m == FullscreenExit) { if (s.active && (InFullscreen() || PageFullscreenActive())) Exit(L"fullscreen"); return 0; }   // jump audit 6
     if (m == ShotStart) { if (s.active && shot.waiting && shot.deferred && shot.serial == std::uint64_t(w)) { shot.deferred = false; StartShot(ModeTab()); } return 0; }
     if (m == WatchChanged) {
         watchSignal = false; if (!watch.thread) return 0;
@@ -1122,7 +1277,7 @@ void AnnotationShutdown() {
     Log(L"ANNOTATE private window closed: " + std::to_wstring(r.deleted) + L" note(s) erased, " + std::to_wstring(r.missing) + L" already gone, " + std::to_wstring(r.failed) + L" left for the next start" + (settled ? L"" : L" (a write was still running)"));
 }
 bool AnnotationModeActive() { return Ann::s.active; }
-bool AnnotationBandSliding() { return Ann::s.active && Ann::bandSliding; }   // R25: the page and the chat panel only move meanwhile
+bool AnnotationBandSliding() { return Ann::bandSliding; }   // R25: the page and the chat panel only move meanwhile (the exit's slide too: the mode is already off then)
 bool AnnotationSurfaceFocus() {
     if (!Ann::uiReady) return false;
     HWND f = GetFocus(); if (!f) return false;
@@ -1135,7 +1290,17 @@ void AnnotationLayout() { Ann::Place(); }
 void AnnotationWindowState() { if (Ann::uiReady) Ann::banner.WindowStateChanged(); Ann::CtrlWatch(); Ann::AgentsFocusBack();   // R31: Ctrl read only in front   // V3-B: the wave's clock   // « Ton agent »: back from a sign-in elsewhere
     if (IsIconic(window)) { Ann::XoCardGone(false); Ann::xoHelp.Hide(false, false); } }   // iframes case 2: minimised, the frame card and its panel go
 void AnnotationOwnerMoved() { Ann::XoReposition(); }   // iframes case 2: the window moved (WM_MOVE): the frame card and its panel follow
-void AnnotationAccentChanged() { Ann::AccentChanged(); }   // profiles-integration.h: the window's accent changed
+void AnnotationAccentChanged() { Ann::AccentChanged(); }
+// « Réduire les animations » or Windows' animation switch changed while the browser runs (src/main.cpp ApplyReducedMotion,
+// also called for every WM_SETTINGCHANGE: only a real change goes on). Every surface of the mode that kept the value it
+// was shown with takes the new one, both ways: the band (its wave, its press scale), the page script (« reduced »), the
+// chat page (its hello again). The R25 slide, the veil's next start and the cards read it when they start.
+void AnnotationReducedMotion(bool reduced) {
+    if (!Ann::uiReady) return;   // nothing of the mode shown yet: each surface reads it when it starts
+    Ann::banner.SetReducedMotion(reduced);   // (each surface compares with the value it holds: a WM_SETTINGCHANGE for another setting does nothing)
+    if (Ann::s.active && Ann::s.pageReduced != reduced) { Ann::s.pageReduced = reduced; Ann::Cmd(Ann::ModeTab(), L"reduced", reduced ? L"true" : L"false"); Log(std::wstring(L"ANNOTATE reduced motion ") + (reduced ? L"on" : L"off") + L": the page script told"); }
+    Chat::ReducedMotionChanged();
+}   // profiles-integration.h: the window's accent changed
 void AnnotationNavigation(const std::shared_ptr<Tab>& t) {
     if (Ann::localCard.Visible()) Ann::localCard.Close();   // #125 v2 E1b: the card was about the page that leaves
     if (!Ann::s.active || Ann::ModeTab() != t) return;
@@ -1172,6 +1337,7 @@ bool AnnotationPageMessage(const std::shared_ptr<Tab>& t, ICoreWebView2WebMessag
     if (c.env.op == AH::Op::Selecting || c.env.op == AH::Op::Select || c.env.op == AH::Op::Anchor) RefreshZoom(t);
     switch (c.env.op) {
     case AH::Op::Select: {
+        if (c.selection.retake) { OnRetake(t, c.selection); break; }   // anim J3b: the same selection, its shot taken again
         double lag = -1;   // click -> host, from the page's Date.now() (same system clock)
         if (c.selection.at > 0) { FILETIME ft; GetSystemTimeAsFileTime(&ft); ULARGE_INTEGER u{}; u.LowPart = ft.dwLowDateTime; u.HighPart = ft.dwHighDateTime;
             const double now = double(u.QuadPart / 10000ULL) - 11644473600000.0; if (now - c.selection.at > -50 && now - c.selection.at < 10000) lag = std::max(0.0, now - c.selection.at); }
@@ -1180,6 +1346,7 @@ bool AnnotationPageMessage(const std::shared_ptr<Tab>& t, ICoreWebView2WebMessag
         Log(L"ANNOTATE « select » handled in " + Ms(NowMs() - h0) + L" ms on the UI thread"); break; }
     case AH::Op::Hidden: OnHidden(t, c.env.serial); break;
     case AH::Op::Shown: OnShown(c.env.serial); break;
+    case AH::Op::Moved: OnMoved(c.env.serial); break;   // anim J3b
     case AH::Op::Escape:   // review M4 (b): an open bubble closes first, the mode stays
         switch (AH::OnEscape(s.paused, Chat::BubbleOpen())) { case AH::EscapeAction::CloseBubble: Chat::CloseBubble(true); break; case AH::EscapeAction::Leave: Exit(L"escape"); break; default: break; }
         break;
@@ -1260,6 +1427,7 @@ bool AnnotationsCompiled() { return true; }
 // #127 column: Annoter greyed (still shown) where the mode cannot start — same rule as the toolbar button's state.
 bool AnnotationButtonDimmed() { if (Ann::s.active) return false; std::wstring why; return !Ann::Available(Active(), &why); }
 HWND AnnotationBannerWindow() { return Ann::uiReady && Ann::banner.Visible() ? Ann::banner.Window() : nullptr; }   // Mode Focus: kept above the sliding panel
+bool AnnotationBannerSpan(int& left, int& right) { return Ann::uiReady && Ann::banner.TextFreeSpanPx(left, right); }   // Mode Focus's picture: the text-free span (jump audit 5)
 // Page menu (PageContextMenu / ShowPageMenu): « Annoter l'élément », « Annoter la sélection ».
 constexpr int AnnotateElementItem = 0x10010, AnnotateSelectionItem = 0x10011;
 void AnnotationMenuItems(const std::shared_ptr<Tab>& tab, ICoreWebView2ContextMenuRequestedEventArgs* args, std::vector<CM::Item>& items) {
@@ -1327,6 +1495,8 @@ bool AnnotationSettingsAvailable() { return false; }
 bool AnnotationsCompiled() { return false; }
 bool AnnotationButtonDimmed() { return false; }
 HWND AnnotationBannerWindow() { return nullptr; }
+bool AnnotationBannerSpan(int&, int&) { return false; }
+void AnnotationReducedMotion(bool) {}
 void AnnotationOpenConnect(bool) {}
 void AnnotationOpenTutorial(bool) {}
 bool ChatAgentsAvailable() { return false; }

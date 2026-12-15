@@ -288,6 +288,15 @@ check('RevealCard' not in host_all and 'RevealScrollCss' not in host_all and 'sc
 pb = block_after(comment, 'void PlaceBubble(bool scrolling) {')
 check('ChatBubble::FlipSide(' in pb and pb.find('ChatBubble::FlipSide(') < pb.find('if (!bubble.anchor.set) {') and 'BubbleMinRoomCss' in pb,
       '#130 C rule 10: PlaceBubble lets a bubble below / above its element switch side before it is placed again')
+# T4 (comment_v4b, real window, 4 runs out of 5 on main ce1d4745: the bubble went over its element at the end of the document):
+# the switch set `bubble.side` to its new side BEFORE it was placed, so the placement never saw a change of side — it was
+# taken for a move on the same side, the 120 ms slide straight across its element, and a change-of-side transition that
+# compares the new side with `bubble.side` never ran. The new side is only what Place() prefers; `bubble.side` stays the
+# side the bubble is on until it is placed.
+flip = pb[pb.find('ChatBubble::FlipSide('):pb.find('if (!bubble.anchor.set) {')]
+check('bubble.side = to' not in flip and re.search(r'\bprefer\s*=\s*to\b', flip) is not None
+      and re.search(r'ChatBubble::Place\(er, w, h, area, gap, margin, prefer,', pb) is not None,
+      '#130 C rule 10 (T4): the switch above <-> below is a change of side — bubble.side keeps the side it is on until Place() puts it on the new one')
 check('p.side == ChatBubble::Side::Below' in pb and 'area.bottom - margin - p.rect.top' in pb,
       '#130 C rule 10: below its element the height offered stops 8 px from the page area\'s bottom (its thread scrolls)')
 

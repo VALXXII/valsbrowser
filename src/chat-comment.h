@@ -333,17 +333,21 @@ void PlaceBubble(bool scrolling) {   // scrolling (R39): the element moved — t
     // #130 C rule 10 (Paper « C règles (validées) »): below or above an element with no free side, the bubble never goes over
     // the element — as high as its side allows and the other side holding more, it switches side (below <-> above); else its
     // height stays limited to its side's room and its thread scrolls (rule 4). Never at a scroll step, never resized by hand.
+    // T4 (comment_v4b, end of the document): the new side is only what Place() prefers — `bubble.side` keeps the side the
+    // bubble is on until it is placed, so this flip is a change of side like any other (sideChanged below), never taken for
+    // a move on the same side.
+    ChatBubble::Side prefer = bubble.side;
     if (!scrolling && bubble.anchor.set && bubble.known && !bubble.resized && !bubble.lost &&
         (bubble.anchor.side == ChatBubble::Side::Below || bubble.anchor.side == ChatBubble::Side::Above)) {
         const ChatBubble::Side to = ChatBubble::FlipSide(bubble.anchor.side, h, int(std::lround(bubble.roomCss * k)), ChatBubble::RoomBelow(er, area, gap, margin), ChatBubble::RoomAbove(er, area, gap, margin));
         if (to != bubble.anchor.side) {
             Diag(to == ChatBubble::Side::Above ? L"the bubble below its element has no more room: it goes above it (#130 C rule 10)" : L"the bubble above its element has no more room: it goes below it (#130 C rule 10)");   // i18n-exempt: log detail
-            bubble.anchor = ChatBubble::Anchor{}; bubble.side = to; bubble.roomCss = 0;
+            bubble.anchor = ChatBubble::Anchor{}; prefer = to; bubble.roomCss = 0;
         }
     }
     if (!bubble.anchor.set) {   // R29: the first placement chooses the side and the anchor (#130 C: then it only slides up along its element to stay whole)
         // R44: the side is chosen for the height the bubble may take (520), so that it is whole in the visible area
-        p = ChatBubble::Place(er, w, h, area, gap, margin, bubble.side, int(std::lround(BubbleLeadCss * k)),
+        p = ChatBubble::Place(er, w, h, area, gap, margin, prefer, int(std::lround(BubbleLeadCss * k)),
                               PlannedHeightPx(k), bubble.click, int(std::lround(BubbleGapCss * k)), int(std::lround(BubbleMinRoomCss * k)));   // r44: a conversation with content may take 520; #130 C rules 9 / 10: no free side
         if (bubble.known) {
             bubble.anchor = ChatBubble::AnchorOf(p, er); placedNow = true; bubble.anchorArea = a;

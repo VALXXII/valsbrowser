@@ -42,12 +42,18 @@ struct FrameMark {
     struct Pixels { RECT at{}; std::vector<std::uint32_t> bits; bool Ok() const { return at.right > at.left && at.bottom > at.top && bits.size() == size_t(at.right - at.left) * size_t(at.bottom - at.top); } };
     Pixels leftPx, rightPx;
     Pixels whole;   // final pass 1: the whole mark's box (edges, labels, hatches, value labels) as on screen; shown as is
+    // Anim J3 (confirmed on the test server's real window: an animated element frozen under the copy for 155 ms): `whole` is
+    // grabbed opaque — page included. KeepMask() makes it transparent everywhere but the mark's own areas (edges, labels,
+    // padding ring, gap and margin bands, value labels): those stay the page's very pixels (no second rendering: drawn
+    // hatches did not match the page's and doubled them before the handoff), the page between them stays live.
+    // (the margin bands and their value labels: `keep`, below)
     struct Gap { double x = 0, y = 0, w = 0, h = 0; };
     struct Label { int kind = 0; double x = 0, y = 0, w = 0, h = 0; std::wstring text; };   // 0 padding, 1 gap
     // V3-B inspector: pad = [outer x, y, w, h, inner x, y, w, h] (CSS px), radii of the outer / inner rounded rects,
     // vw / vh = the viewport (the hatches' gradient box); empty: none.
     bool hasPad = false; double pad[8]{}; double radius = 0, innerRadius = 0, vw = 0, vh = 0;
     std::vector<Gap> gaps; std::vector<Label> labels;
+    std::vector<Gap> keep;   // anim J3: the margin bands and their value labels (page: sp.keep)
 };
 // Page CSS constants of the inspector (annotation-script.h): hatch 1 px every 5 px, label 14 px high, radius 3,
 // 400 10/14 Inter Display (D8), padding 0 4; gap pink rgb(224 71 158), gap label #D63E92.
@@ -160,10 +166,10 @@ public:
         t->DrawBitmap(bm, d, 1, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR); bm->Release(); return true;
     }
     static void Paint(Ink& ink, const FrameMark& m, POINT origin, float dipScale) {
-        if (DrawPixels(ink, m.whole, origin, dipScale)) return;   // final pass 1: the box exactly as it was on screen
         const float k = float(m.dpr / dipScale);   // DIP per CSS px
         auto X = [&](double css) { return float((m.page.left - origin.x + css * m.dpr) / dipScale); };
         auto Y = [&](double css) { return float((m.page.top - origin.y + css * m.dpr) / dipScale); };
+        if (DrawPixels(ink, m.whole, origin, dipScale)) return;   // final pass 1: the box exactly as it was on screen
         const D2D1_COLOR_F accent{((m.accent >> 16) & 255) / 255.f, ((m.accent >> 8) & 255) / 255.f, (m.accent & 255) / 255.f, 1};
         if (m.hasPad || !m.gaps.empty()) PaintSpace(ink, m, X, Y, k);   // the hatches: under the edges and the label, as in the page
         const double e = EdgeCss(m.dpr), w = std::max(m.w, 1.0), h = std::max(m.h, 1.0);   // R27: the page's border, whole device pixels
@@ -206,6 +212,33 @@ public:
             }
             if (dib) DeleteObject(dib); if (mem) DeleteDC(mem); ReleaseDC(nullptr, screen);
     }
+    // Anim J3: `whole` (parent client px) keeps only the mark's own areas — the four edge strips, the two labels, the padding
+    // ring (its box minus the content box), the gaps, the value labels, the margin bands and their labels (`keep`); every
+    // other pixel becomes transparent (premultiplied 0): the live page shows there while the copy is up. Pure (tests).
+    static void KeepMask(FrameMark& m) {
+        if (!m.whole.Ok()) return;
+        const RECT at = m.whole.at; const int w = at.right - at.left, h = at.bottom - at.top;
+        std::vector<std::uint8_t> on(size_t(w) * size_t(h), 0);
+        auto mark = [&](double x0, double y0, double x1, double y1, std::uint8_t v) {
+            if (x1 <= x0 || y1 <= y0) return;
+            const LONG l = std::max<LONG>(at.left, LONG(std::floor(m.page.left + x0 * m.dpr))), t = std::max<LONG>(at.top, LONG(std::floor(m.page.top + y0 * m.dpr)));
+            const LONG r = std::min<LONG>(at.right, LONG(std::ceil(m.page.left + x1 * m.dpr))), b = std::min<LONG>(at.bottom, LONG(std::ceil(m.page.top + y1 * m.dpr)));
+            for (LONG y = t; y < b; ++y) for (LONG x = l; x < r; ++x) on[size_t(y - at.top) * size_t(w) + size_t(x - at.left)] = v;
+        };
+        if (m.hasPad) {   // the ring: its box, then the content box cleared (the gaps and margins inside it come back below)
+            mark(m.pad[0], m.pad[1], m.pad[0] + m.pad[2], m.pad[1] + m.pad[3], 1);
+            mark(m.pad[4], m.pad[5], m.pad[4] + m.pad[6], m.pad[5] + m.pad[7], 0);
+        }
+        for (const auto& g : m.gaps) mark(g.x, g.y, g.x + g.w, g.y + g.h, 1);
+        for (const auto& g : m.keep) mark(g.x, g.y, g.x + g.w, g.y + g.h, 1);
+        const double e = EdgeCss(m.dpr), ew = std::max(m.w, 1.0), eh = std::max(m.h, 1.0);
+        mark(m.x, m.y, m.x + ew, m.y + e, 1); mark(m.x, m.y + eh - e, m.x + ew, m.y + eh, 1);
+        mark(m.x, m.y, m.x + e, m.y + eh, 1); mark(m.x + ew - e, m.y, m.x + ew, m.y + eh, 1);
+        if (m.lw > 0 && m.lh > 0) mark(m.lx, m.ly, m.lx + m.lw, m.ly + m.lh, 1);
+        if (m.rw > 0 && m.rh > 0) mark(m.rx, m.ry, m.rx + m.rw, m.ry + m.rh, 1);
+        for (const auto& l : m.labels) mark(l.x, l.y, l.x + l.w, l.y + l.h, 1);
+        for (size_t i = 0; i < on.size(); ++i) if (!on[i]) m.whole.bits[i] = 0;
+    }
     static void GrabLabels(HWND parent, FrameMark& m) {
         auto grab = [&](double lx, double ly, double lw, double lh, FrameMark::Pixels& out) {
             out = {}; if (!parent || lw <= 0 || lh <= 0) return;
@@ -219,9 +252,10 @@ public:
     // Draws the mark and returns once the compositor has shown it (or false: no window, nothing visible).
     bool Show(const FrameMark& shown) {
         FrameMark m = shown;
-        // R45 / final pass 1: the whole box as the page shows it now (before the handoff hides its edges, labels, inspector):
-        // the copy is those very pixels — no second rendering of text, edges or hatches. The labels alone, else the drawing.
-        if (!m.whole.Ok()) GrabScreen(parent_, Bounds(m), m.whole, 8192, 8192);
+        // R45 / final pass 1 / anim J3: the mark's opaque pieces as the page shows them now (before the handoff hides its edges,
+        // labels, inspector): those very pixels — no second rendering of text or edges — and nothing of the page under it.
+        // The labels alone, else the drawing.
+        if (!m.whole.Ok()) { GrabScreen(parent_, Bounds(m), m.whole, 8192, 8192); KeepMask(m); }   // anim J3: the mark's own pixels only
         if (!m.whole.Ok() && !m.leftPx.Ok() && !m.rightPx.Ok()) GrabLabels(parent_, m);
         if (!Ink::Shared(root_)) return false;
         if (!layer_.Window()) {

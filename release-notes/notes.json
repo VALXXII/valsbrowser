@@ -1,29 +1,22 @@
 {
-  "ajouts": [],
+  "ajouts": [
+    {
+      "fr": "Chat : la jauge « Mémoire du chat » montre la place qui reste avant le résumé.",
+      "en": "Chat: the “Chat memory” gauge shows the room left before it summarizes."
+    },
+    {
+      "fr": "Chat : ses étapes, ses listes et ses changements s’affichent aussi en anglais.",
+      "en": "Chat: its steps, lists and changes now show in English too."
+    }
+  ],
   "corrections": [
     {
-      "fr": "« + » et Ctrl+T ouvrent toujours un nouvel onglet, même au démarrage.",
-      "en": "“+” and Ctrl+T always open a new tab, even at startup."
+      "fr": "Chat : les animations ne sautent plus (fil, bulle, cartes, jauge).",
+      "en": "Chat: animations no longer jump (thread, bubble, cards, gauge)."
     },
     {
-      "fr": "Mode Annotation : l’agent n’annonce plus une page rechargée qu’il n’a pas vue.",
-      "en": "Annotation mode: the agent no longer claims the page reloaded without seeing it."
-    },
-    {
-      "fr": "Mode Annotation : le bandeau ne recouvre plus le panneau ouvert sur la page.",
-      "en": "Annotation mode: the banner no longer covers the panel opened over the page."
-    },
-    {
-      "fr": "Réglages : les apps externes d’un site, Autorisées ou Demander à chaque fois.",
-      "en": "Settings: External apps can be set to Allowed or Ask every time."
-    },
-    {
-      "fr": "Chat : le menu des modèles ne change plus de liste pendant qu’il est ouvert.",
-      "en": "Chat: the model menu no longer swaps its list while it is open."
-    },
-    {
-      "fr": "Mode Annotation : la bulle suit la page pendant le défilement, sans être coupée.",
-      "en": "Annotation mode: the bubble follows the page as it scrolls, never cut off."
+      "fr": "Mode Annotation : la bulle ne passe plus sur son élément en changeant de côté.",
+      "en": "Annotation mode: the bubble no longer crosses its element when it changes side."
     }
   ]
 }

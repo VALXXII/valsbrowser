@@ -322,6 +322,37 @@ static void Captures(Ink& ink) {
 
 // ---------------------------------------------------------------------------------------
 // Motion strips: frames of the real paint code at sampled instants (offscreen, 2x).
+// Jump audit (zone banner and mode transitions), the painted states between two states: no state swaps in one frame.
+//   10: the toolbar « Annoter » button's active state (tint, mark, bar) on the band's slide value: half way = half way;
+//   11: the band's layout switch: the chosen half's plate and icon crossfade (commentChosen) instead of swapping.
+// The ends are the old steps exactly (on 0 / 1 = active false / true, commentChosen 0 / 1 = chatActive false / true).
+static void JumpAuditPaint(Ink& ink) {
+    const UINT dpi = 96;
+    auto same = [](const Canvas& a, const Canvas& b) { return a.width == b.width && a.height == b.height && a.pixels == b.pixels; };
+    auto button = [&](float on, bool active, Canvas& c) {
+        Render(ink, 40, 40, dpi, 0x171717FF, [&](Ink& i, float, float) { ToolbarVisual tv; tv.active = active; tv.on = on; PaintToolbarButton(i.Target(), i.Factory(), i.Brush({1, 1, 1, 1}), {8, 8, 32, 32}, tv); }, c);
+    };
+    Canvas off, half, on, stepOff, stepOn;
+    button(0, false, off); button(.5f, false, half); button(1, true, on); button(-1, false, stepOff); button(-1, true, stepOn);
+    CHECKM(same(off, stepOff) && same(on, stepOn), "jump audit 10: the ramp's ends are the old steps");
+    const Rgb barOff = Px(off.At(20, 35)), barHalf = Px(half.At(20, 35)), barOn = Px(on.At(20, 35));   // the 10x2 bar 2 DIP under the button
+    const Rgb tintOff = Px(off.At(11, 20)), tintHalf = Px(half.At(11, 20)), tintOn = Px(on.At(11, 20));   // the plate, clear of the mark
+    auto between = [](Rgb a, Rgb m, Rgb b) { auto mid = [](double x, double y, double z) { return std::fabs(y - (x + z) / 2) <= std::max(3.0, std::fabs(z - x) * .2); }; return mid(a.r, m.r, b.r) && mid(a.g, m.g, b.g) && mid(a.b, m.b, b.b); };
+    CHECKM(!Close(barOff, barOn, 20) && between(barOff, barHalf, barOn), "jump audit 10: the bar half way at on 0.5 (%s / %s / %s)", Hex6(barOff).c_str(), Hex6(barHalf).c_str(), Hex6(barOn).c_str());
+    CHECKM(!Close(tintOff, tintOn, 4) && between(tintOff, tintHalf, tintOn), "jump audit 10: the tint half way at on 0.5 (%s / %s / %s)", Hex6(tintOff).c_str(), Hex6(tintHalf).c_str(), Hex6(tintOn).c_str());
+    std::fprintf(stdout, "jump audit 10: toolbar bar %s -> %s -> %s, tint %s -> %s -> %s\n", Hex6(barOff).c_str(), Hex6(barHalf).c_str(), Hex6(barOn).c_str(), Hex6(tintOff).c_str(), Hex6(tintHalf).c_str(), Hex6(tintOn).c_str());
+    // 11: the switch, « Commentaire » chosen 0 / 0.5 / 1
+    auto band = [&](float chosen, bool active, Canvas& c) {
+        Render(ink, 1180, 32, dpi, 0x171717FF, [&](Ink& i, float w, float) { BannerVisual bv; bv.beta = true; bv.chatShown = true; bv.chatActive = active; bv.commentChosen = chosen; PaintBanner(i, w, 32, bv); }, c);
+    };
+    Canvas c0, c5, c1, s0, s1; band(0, false, c0); band(.5f, false, c5); band(1, true, c1); band(-1, false, s0); band(-1, true, s1);
+    CHECKM(same(c0, s0) && same(c1, s1), "jump audit 11: the crossfade's ends are the old steps");
+    Ink* ip = &ink; const auto l = LayoutBanner(*ip, 1180, true, true);
+    const int cx = int(l.comment.left) + 2, cy = int((l.comment.top + l.comment.bottom) / 2), px = int(l.chat.right) - 3;   // plate corners, clear of the icons
+    const Rgb a0 = Px(c0.At(cx, cy)), a5 = Px(c5.At(cx, cy)), a1 = Px(c1.At(cx, cy)), b0 = Px(c0.At(px, cy)), b5 = Px(c5.At(px, cy)), b1 = Px(c1.At(px, cy));
+    CHECKM(!Close(a0, a1, 3) && between(a0, a5, a1), "jump audit 11: « Commentaire »'s plate half way (%s / %s / %s)", Hex6(a0).c_str(), Hex6(a5).c_str(), Hex6(a1).c_str());
+    CHECKM(!Close(b0, b1, 3) && between(b1, b5, b0), "jump audit 11: « Panneau »'s plate half way, the other way (%s / %s / %s)", Hex6(b0).c_str(), Hex6(b5).c_str(), Hex6(b1).c_str());
+}
 static void MotionStrips(Ink& ink) {
     const UINT dpi = 192; Canvas c;
     ConnectView v = ConnectState_(SampleSetup()); const auto l = LayoutConnect(ink, v);
@@ -583,6 +614,20 @@ static void V3Tests(Ink& ink) {
         for (LONG y = b.top; y < b.bottom; ++y) for (LONG x = b.left; x < b.right; ++x, ++wn)
             if ((cw.At(int(x - b.left), int(y - b.top)) | 0xFF000000u) != wm.whole.bits[size_t(wn)]) ++woff;
         CHECKM(woff == 0, "R45 native copy: the whole box as on screen, pixel for pixel (%d of %d differ)", woff, wn);
+        // anim J3: the whole box as on screen, kept only on the mark's own areas (edges, labels, padding ring, gaps, value labels,
+        // margins): exactly the page's pixels there; transparent elsewhere — the live page shows (an animation, a scroll)
+        FrameMark km = m; km.whole = pattern(b, 40503u);
+        km.hasPad = true; const double pr[8] = {100.25 + 2, 80.5 + 2, 236, 40, 100.25 + 22, 80.5 + 22, 196, 10}; std::copy(pr, pr + 8, km.pad);
+        km.labels.push_back({0, 150, 85, 18, 14, L"20"});
+        SelectionFrame::KeepMask(km);
+        Canvas ck; Render(ink, w, h, dpi, 0xF4F4F3FF, [&](Ink& i, float, float) { SelectionFrame::Paint(i, km, {b.left, b.top}, 2); }, ck);
+        auto pix = [&](double cssX, double cssY) { const LONG x = LONG(std::floor(cssX * 2)), y = LONG(std::floor(cssY * 2)); return std::make_pair(ck.At(int(x - b.left), int(y - b.top)) | 0xFF000000u, km.whole.bits[size_t(y - b.top) * size_t(b.right - b.left) + size_t(x - b.left)]); };
+        const auto edgeP = pix(200, 81), ringP = pix(200, 90), labelP = pix(155, 90);
+        CHECKM(edgeP.first == edgeP.second && edgeP.second != 0, "anim J3 native copy: an edge pixel is the page's own");
+        CHECKM(ringP.first == ringP.second && ringP.second != 0, "anim J3 native copy: a padding-ring pixel is the page's own");
+        CHECKM(labelP.first == labelP.second && labelP.second != 0, "anim J3 native copy: a value-label pixel is the page's own");
+        const auto inside = Px(ck.At(int(std::lround(220 * 2 - b.left)), int(std::lround(110 * 2 - b.top))));
+        CHECKM(Close(inside, pageRgb, 1), "anim J3 native copy: inside the content box, nothing of the copy: the live page shows (%s)", Hex6(inside).c_str());
     }
 }
 // Live: the band and the native frame in a real window.
@@ -1066,6 +1111,7 @@ int wmain(int argc, wchar_t** argv) {
     V3B::Static(*ink);
     ProfileAccent::Static(*ink);
     MotionStrips(*ink);
+    JumpAuditPaint(*ink);
     if (windows) { WindowTests(*ink, root); V3Windows(*ink, root); V3B::Windows(*ink, root); ProfileAccent::Windows(*ink, root); }
     std::printf("\nGeometry (Paper box model vs native):\n");
     for (auto& g : geometry) std::printf("  %-44s Paper %7.2f  native %7.2f\n", g.surface.c_str(), g.paper, g.native);
