@@ -92,6 +92,7 @@ bool buttonOff = false;                              // #125 v2 E1a: the toolbar
 // has its frame.
 struct ShotJob { std::uint64_t serial = 0; std::int64_t pageSeq = -1; bool waiting = false, inFlight = false, deferred = false; AH::Selection sel; double selectedAt = 0, lag = -1, handoffAt = 0, frameMs = 0, hiddenAt = 0; };
 ShotJob shot; bool resumeOwed = false; std::uint64_t frameSerial = 0;
+std::uint64_t movedShot = 0;   // anim J3b: the shot during which the page scrolled / reflowed with its frame back: failed
 bool uiReady = false, purged = false, laterThisSession = false, connectLaunch = false;
 std::unique_ptr<BA::Store> store; std::mutex writeLock;
 std::wstring loggedOnce;
@@ -602,6 +603,20 @@ void ShotDone(const std::shared_ptr<Tab>& t, std::uint64_t serial) {
     if (resumeOwed && !shot.waiting && !shot.inFlight) { resumeOwed = false; if (s.active && !s.frozen) Cmd(t, L"resume"); }
     if (s.accentOwed && !shot.waiting && !shot.inFlight) SendAccent();   // a colour change during the capture
 }
+// Anim J3b (the lead's decision: end the copy at the first scroll): the page scrolled or reflowed while the native copy stood
+// in for its frame; its live frame is painted again (two page frames ago): the copy goes now. A shot not taken yet could
+// contain that live frame: it is FAILED by the existing path (CaptureFailed: « capture unavailable », the element keeps no
+// image), never retaken; a shot already taken stays valid.
+void OnMoved(std::int64_t serial) {
+    if (serial != shot.pageSeq) return;
+    if (shot.waiting || shot.inFlight) movedShot = shot.serial;
+    if (frame.Visible()) { if (post) KillTimer(post, FrameTimer); frame.Hide(); }
+    Log(std::wstring(L"ANNOTATE the page moved during the shot: native frame dropped") + (movedShot == shot.serial && (shot.waiting || shot.inFlight) ? L", the shot will be failed" : L", the shot was already taken"));
+}
+bool MovedDuringShot(const std::shared_ptr<Tab>& tab, std::uint64_t serial) {
+    if (movedShot != serial) return false;
+    movedShot = 0; ShotDone(tab, serial); CaptureFailed(serial, "the page scrolled during the shot"); return true;
+}
 void OnShown(std::int64_t serial) {
     if (!frame.Visible() || std::uint64_t(serial) != frameSerial) return;
     if (EnsurePost()) SetTimer(post, FrameTimer, 34, nullptr);   // two page frames + one compositor frame of margin
@@ -616,6 +631,7 @@ void Preview(const std::shared_ptr<Tab>& t, std::uint64_t serial, AH::Selection 
         std::string bytes;
         if (SUCCEEDED(hr)) { HGLOBAL mem = nullptr; STATSTG st{}; if (SUCCEEDED(GetHGlobalFromStream(stream, &mem)) && SUCCEEDED(stream->Stat(&st, STATFLAG_NONAME))) { if (const void* d = GlobalLock(mem)) { bytes.assign(static_cast<const char*>(d), size_t(st.cbSize.QuadPart)); GlobalUnlock(mem); } } }
         stream->Release();
+        if (MovedDuringShot(weak.lock(), serial)) return S_OK;   // anim J3b (the stream is released above)
         ShotDone(weak.lock(), serial);   // the frame comes back right after the shot
         if (bytes.empty()) { AnnotationCapture::Result r; r.path = "preview"; r.why = "CapturePreview"; OnCaptured(serial, r, selectedAt, lag); return S_OK; }
         auto result = std::make_shared<AnnotationCapture::Result>(); auto input = std::make_shared<std::string>(std::move(bytes));
@@ -639,6 +655,7 @@ void Capture(const std::shared_ptr<Tab>& t, std::uint64_t serial) {
     auto cb = Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler, HRESULT, LPCWSTR>([weak, serial, sel, plan, viewW, selectedAt, lag, engineAt, accent, handoff, frameMs](HRESULT hr, LPCWSTR json) -> HRESULT {
         auto tab = weak.lock(); const double engineDone = NowMs();
         if (FAILED(hr) || !json || !*json) { Log(L"ANNOTATE Page.captureScreenshot failed: falling back to CapturePreview"); if (tab) Preview(tab, serial, sel, selectedAt, lag); else { ShotDone(tab, serial); CaptureFailed(serial, "tab closed"); } return S_OK; }
+        if (MovedDuringShot(tab, serial)) return S_OK;   // anim J3b: the live frame may be in it
         ShotDone(tab, serial);
         auto wide = std::make_shared<std::wstring>(json); auto result = std::make_shared<AnnotationCapture::Result>(); auto work = std::make_shared<double>(0);
         auto mark = std::make_shared<AH::Mark>(sel.mark);
@@ -1181,6 +1198,7 @@ bool AnnotationPageMessage(const std::shared_ptr<Tab>& t, ICoreWebView2WebMessag
         Log(L"ANNOTATE « select » handled in " + Ms(NowMs() - h0) + L" ms on the UI thread"); break; }
     case AH::Op::Hidden: OnHidden(t, c.env.serial); break;
     case AH::Op::Shown: OnShown(c.env.serial); break;
+    case AH::Op::Moved: OnMoved(c.env.serial); break;   // anim J3b
     case AH::Op::Escape:   // review M4 (b): an open bubble closes first, the mode stays
         switch (AH::OnEscape(s.paused, Chat::BubbleOpen())) { case AH::EscapeAction::CloseBubble: Chat::CloseBubble(true); break; case AH::EscapeAction::Leave: Exit(L"escape"); break; default: break; }
         break;

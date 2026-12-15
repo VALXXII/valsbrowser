@@ -171,6 +171,7 @@ static void V3Capture() {
     bad = mark; bad.replace(bad.find("\"w\":120"), 7, "\"w\":\"1\"");
     CHECK(AH::CheckMessage(Message(n, 7, "select", Select(GoodTarget) + bad), n, 7).env.op == AH::Op::Invalid);
     auto shown = AH::CheckMessage(Message(n, 7, "shown", ",\"serial\":42"), n, 7); CHECK(shown.env.op == AH::Op::Shown && shown.env.serial == 42);
+    auto moved = AH::CheckMessage(Message(n, 7, "moved", ",\"serial\":43"), n, 7); CHECK(moved.env.op == AH::Op::Moved && moved.env.serial == 43);   // anim J3b
     // Plan: the clip's viewport origin is kept for the fill mapping.
     BA::Rect r; r.x = 411.5; r.y = 688.25; r.width = 120; r.height = 40; BA::Viewport vp; vp.width = 1000; vp.height = 800; vp.scrollY = 420; vp.devicePixelRatio = 1.5;
     const auto plan = AH::PlanClip(r, vp); CHECK(plan.ok && plan.viewX == 387 && plan.viewY == 664 && plan.y == 664 + 420);

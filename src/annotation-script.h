@@ -452,6 +452,16 @@ function sendSelect(info, selText, ev) {
   m.at = at;   // when the user acted (event time on the system clock): the host measures click -> image ready
   post(m);
 }
+// Anim J3b (the lead's decision): the page scrolls or reflows while the host's native copy stands in for the frame (« handoff »):
+// the copy is a picture, it would stay where the frame was. The live frame comes back at once (it follows the page from this
+// frame on) and, once it is painted (two frames), the host is told « moved »: it drops the copy (and fails a shot not yet
+// taken: it could contain the live frame). Before: the copy's edges and labels stayed at the old place for ~200 ms.
+var handed = null;   // the « handoff » serial while the copy stands in for the frame
+function copyMoved() {
+  if (handed === null) return;
+  var serial = handed; handed = null; conceal(false);
+  requestAnimationFrame(function () { requestAnimationFrame(function () { if (alive) post({ op: 'moved', serial: serial }); }); });
+}
 // marks: the edges and the label only (the fill stays: it is removed from the image by the host).
 function conceal(on, marksOnly) {
   for (var i = marksOnly ? 1 : 0; i < parts.length; i++) parts[i].style.visibility = on ? 'hidden' : '';
@@ -953,7 +963,7 @@ function onFocus(e) {
   if (t.getRootNode && t.getRootNode().host) { var info = hit(r.left + 1, r.top + 1); if (info && info.el === t) cur = info; }
   down = []; keyboard = true; place(cur);
 }
-function onScroll() { if (follow) followPost();   // R39: the bubble moves with this very scroll, before any drawing
+function onScroll() { copyMoved(); if (follow) followPost();   // R39: the bubble moves with this very scroll, before any drawing
   if (xo) { xoHold = true; xoSync(null, true); }   // iframes case 2: the frame moved under a still pointer: its card goes (back at the next move)
   if (peek || tracking()) { schedule(); return; } if (follow || cmAny()) schedule(); if (off && !mark) return; if (!cur && !mark) return; if (cur && !frozen && px >= 0) haveMove = true; schedule(); }
 function onLeave(e) { if (!e.relatedTarget) inside = false; if (!idle() && !peek && !e.relatedTarget && !frozen) { haveMove = false; cur = null; place(null); xoSync(null); } }   // iframes case 2: out of the page (onto the card, too)
@@ -1340,6 +1350,7 @@ function watch() {
 // may be another one after a reflow: the hover is hit-tested again.
 function relayout() {
   if (!alive) return;
+  copyMoved();   // anim J3b: a reflow too
   if (raf) { cancelAnimationFrame(raf); raf = 0; }
   if (!frozen && !peek && !idle() && inside && px >= 0) haveMove = true;
   frame();
@@ -1542,9 +1553,9 @@ function cmd(op, arg) {
     requestAnimationFrame(function () { requestAnimationFrame(function () { if (alive) post({ op: 'hidden', serial: arg }); }); });
     return;
   }
-  if (op === 'handoff') { conceal(true, true); post({ op: 'hidden', serial: arg }); return; }
+  if (op === 'handoff') { conceal(true, true); handed = arg; post({ op: 'hidden', serial: arg }); return; }
   if (op === 'show') {
-    conceal(false); syncShields();
+    handed = null; conceal(false); syncShields();
     if (arg !== null && arg !== undefined) requestAnimationFrame(function () { requestAnimationFrame(function () { if (alive) post({ op: 'shown', serial: arg }); }); });
     return;
   }
