@@ -809,9 +809,20 @@ def j_o1_regle5(j):
         j.step(f'rules 2, 3, 5 · {sel} ({side}): at every notch where the element is whole in the page area, the bubble is whole (8 px from its edges)', seen > 0 and not bad_whole, {'checked': seen, 'cut': bad_whole[:3]})
         j.step(f'rule 10 · {sel}: never over its element', not bad_over, bad_over[:3])
         j.step(f'rule 6 · {sel}: its element out of the screen, no bubble held at the edge', not bad_held, bad_held[:3])
+        for _ in range(20):   # a notch that met the document's end or top is not undone by the same notches back: wheel on to the start
+            sy = F.scroll_y()
+            if sy is None or sy0 is None or abs(sy - sy0) < 60:
+                break
+            F.wheel(1 if sy < sy0 else -1, 0.03); time.sleep(0.35)
         sy = F.scroll_y(); sf = F.bubble_surface(); el = F.element_screen(sel)
-        back = sf and el and sy is not None and sy0 is not None and abs(sy - sy0) < 2 and abs((sf[0] - el[0]) - (sf0[0] - el0[0])) <= 2 and abs((sf[1] - el[1]) - (sf0[1] - el0[1])) <= 2
-        j.step(f'rule 6 · {sel}: scrolled back where it started, the bubble is back at its place', bool(back), {'scroll': [sy0, sy], 'now': sf, 'at start': sf0, 'element': [el0, el]})
+        # « At its place » is the bubble's place NEXT TO ITS ELEMENT (rule 6: back, at +12 / -4), the element whole on screen
+        # again. The page itself may not come back to the same scroll: when a notch reaches the document's end or top (a
+        # smaller window, the 1280 x 1024 test server), the same number of notches back does not undo it.
+        pg = F.page_area()
+        whole = bool(el and pg and el[1] >= pg[1] and el[3] <= pg[3])
+        back = sf and el and whole and abs((sf[0] - el[0]) - (sf0[0] - el0[0])) <= 2 and abs((sf[1] - el[1]) - (sf0[1] - el0[1])) <= 2
+        j.step(f'rule 6 · {sel}: scrolled back, the element whole on screen again, the bubble is back at its place next to it', bool(back),
+               {'scroll': [sy0, sy], 'now': sf, 'at start': sf0, 'element': [el0, el], 'element whole': whole})
         j.inv.rebase(); j.check(f'rule 5 {sel}', wheel_moved=True)
         j.close()
 
