@@ -677,7 +677,7 @@ try:
       (b.querySelector('.cb-fails')?getComputedStyle(b.querySelector('.cb-fails')).color:'')])""")
     check(r14b == [["mod", "2 fichiers modifiés+18−9", "2 fichiers modifiés, 18 lignes ajoutées, 9 retirées", ""], ["read", "3", "3 fichiers lus", ""],
                    ["cmd", "2 · 1 échec", "2 commandes · 1 échec", ""], ["find", "1 · 1 échec", "1 recherche · 1 échec", ""],
-                   ["web", "1 échec", "Page web en échec · web.dev/learn/css", "rgb(255, 138, 128)"], ["mcp", "1 échec", "Outil en échec · Capturer la page", "rgb(255, 138, 128)"]],
+                   ["web", "1 échec", "Page web en échec · web.dev", "rgb(255, 138, 128)"], ["mcp", "1 échec", "Outil en échec · Capturer la page", "rgb(255, 138, 128)"]],
           "cas 14: chips — a failed command counts (« 2 · 1 échec »), a failed search does not (« 1 · 1 échec »); a chip with only failures: its icon and « 1 échec » in red, no « 0 »", r14b)
     r14c = cdp.js("Array.from(document.querySelectorAll('.cb-list .cb-item')).map(r=>[r.querySelector('.cb-code').textContent,r.classList.contains('cb-failed'),getComputedStyle(r.querySelector('.cb-code')).color,Array.from(r.querySelector('.cb-state').children).map(n=>n.tagName.toLowerCase()).join('+'),Math.round(r.querySelector('.cb-state').getBoundingClientRect().width)])")
     check(r14c == [["npm run build", True, "rgba(255, 255, 255, 0.5)", "svg+span", 64], ["npm run typecheck", False, "rgba(255, 255, 255, 0.8)", "svg", 64]],
@@ -716,8 +716,35 @@ try:
     t3 = tips("cb-cas-14-bulles-longues")
     c3, r3, w3 = (t3.get(k) and t3[k][0] for k in ("cmd", "read", "web"))
     check(c3 and c3.startswith("Commande en échec · npx vitest run") and c3.endswith("…") and r3 and r3.startswith("Lecture en échec · Checkout") and "…" in r3 and r3.endswith(".module.css")
-          and w3 and w3.startswith("Page web en échec · developer.mozilla.org") and "…" in w3 and w3.endswith("queries") and all(v[3] == 28 and v[4] for v in t3.values()),
-          "cas 14 · 3: too long for one line — a command cut at its end, a file and an address in the middle (their end stays); one line, inside the panel", t3)
+          and w3 == "Page web en échec · developer.mozilla.org" and all(v[3] == 28 and v[4] for v in t3.values()),
+          "cas 14 · 3: too long for one line — a command cut at its end, a file in the middle (its end stays); a page says its domain only; one line, inside the panel", t3)
+    # Designer's values (cas 14 · 3): C5 bubble — 28 px, padding 8, #171717, border 1 px #FFFFFF14, radius 6, no shadow, 14/20 400
+    # #FFFFFFE6; 4 px under the chip, centred, held 8 px from the chat's edges; « 2 échecs » chip 12/16 500 #FF8A80
+    load("cb-cas-14-bulles-plusieurs", h=500)
+    geo = []
+    for k in ("mod", "cmd", "web", "mcp"):
+        cdp.js(f"document.querySelector('.cb-chip[data-cb={k}]').focus({{focusVisible:true}})"); time.sleep(.25)
+        geo.append(cdp.js("""(()=>{const b=document.activeElement,t=document.getElementById('cb-tip'),r=b.getBoundingClientRect(),q=t.getBoundingClientRect(),a=document.getElementById('app').getBoundingClientRect(),c=getComputedStyle(t),n=b.querySelector('.cb-fails'),nc=getComputedStyle(n);
+          const ap=document.getElementById('app'),L=a.left+ap.clientLeft,R=L+ap.clientWidth,centre=(r.left+r.width/2)-(q.left+q.width/2),held=Math.min(q.left-L,R-q.right);
+          return {gap:Math.round(q.top-r.bottom),centredOrHeld:Math.abs(centre)<=1||Math.abs(held-8)<=1,inside:held>=7.5,h:q.height,pad:c.paddingLeft,bg:c.backgroundColor,bd:c.borderTopWidth+' '+c.borderTopColor,rad:c.borderTopLeftRadius,sh:c.boxShadow,
+            font:c.fontSize+'/'+c.lineHeight+' '+c.fontWeight+' '+c.color,ring:getComputedStyle(b).boxShadow,chip:[n.textContent,nc.fontSize+'/'+nc.lineHeight,nc.fontWeight,nc.color]}})()"""))
+        cdp.js("document.activeElement.blur()"); time.sleep(.15)
+    gok = lambda g: (g["gap"] == 4 and g["centredOrHeld"] and g["inside"] and g["h"] == 28 and g["pad"] == "8px" and g["bg"] == "rgb(23, 23, 23)" and g["bd"] == "1px rgba(255, 255, 255, 0.08)" and g["rad"] == "6px"
+              and g["sh"] == "none" and g["font"] == "14px/20px 400 rgba(255, 255, 255, 0.9)" and g["ring"] == "rgba(255, 255, 255, 0.5) 0px 0px 0px 1px inset"
+              and g["chip"][1:] == ["12px/16px", "500", "rgb(255, 138, 128)"] and g["chip"][0] in ("1 échec", "2 échecs"))
+    check(all(gok(g) for g in geo), "cas 14 · 3 (Designer's values): 4 px under the chip, centred or held 8 px from the chat's edge; 28 px, padding 8, #171717, border 1 px #FFFFFF14, radius 6, no shadow, 14/20 400 #FFFFFFE6; keyboard ring 1 px #FFFFFF80; « 2 échecs » 12/16 500 #FF8A80", [g for g in geo if not gok(g)])
+    # hover: after 600 ms (not before); none while the chip's list is open; Échap hides it
+    c = hover(".cb-chip[data-cb=web]", .35); early = tipNow(); time.sleep(.45); late = tipNow()
+    cdp.call("Input.dispatchKeyEvent", type="keyDown", key="Escape", code="Escape", windowsVirtualKeyCode=27); cdp.call("Input.dispatchKeyEvent", type="keyUp", key="Escape", code="Escape", windowsVirtualKeyCode=27); time.sleep(.2)
+    esc = tipNow(); unhover()
+    cdp.js("document.querySelector('.cb-chip[data-cb=web]').click()"); time.sleep(.3)
+    hover(".cb-chip[data-cb=web]", .8); opened = tipNow(); unhover()
+    load("cb-cas-14-3-survol", h=500)
+    named = cdp.js("Array.from(document.querySelectorAll('.cb-chip')).map(b=>b.innerText)")
+    hover(".cb-chip[data-cb=cmd]", .9); ex1 = tipNow(); unhover()
+    check(named == ["2", "1 échec"] and ex1 == "Commande en échec · npm run build", "cas 14 · 3 (board, example 1): with a chip of only failures the chips stay short (« 2 », « 1 échec »), and hovering the commands' chip shows « Commande en échec · npm run build »", [named, ex1])
+    check(early is None and late == "2 pages web en échec" and esc is None and opened is None, "cas 14 · 3: on hover after 600 ms (not at 350 ms), gone with Échap, none while the chip's list is open", [early, late, esc, opened])
+    load("cb-cas-14-bulles-longues", h=500)
     aria = cdp.js("document.querySelector('.cb-chip[data-cb=cmd]').getAttribute('aria-label')")
     check(aria == "Commande en échec · npx vitest run src/components/checkout/shipping-address --reporter=verbose --coverage", "cas 14 · 3: the chip's name (screen reader) is the whole sentence, never cut", aria)
 

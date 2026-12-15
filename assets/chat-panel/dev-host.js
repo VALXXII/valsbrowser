@@ -635,6 +635,12 @@
       cbFailed("w0", { title: "Fetch https://web.dev", kind: "fetch", args: { url: "https://web.dev/" } }),
       cbFailed("t0", { title: "mcp__browser-annotations-preview__browser_page_capture", kind: "other" }), cbFail("e0", "edit", "src/pages/Checkout.tsx")],
       { answer: "Rien n'a pu se faire.", ms: 9000, changes: [] }),
+    // the two examples of the board (cas 14 · 3): hover on a lone failed command; keyboard on two pages that failed
+    "cb-cas-14-3-survol": doneWith([cbRead("r0", "vite.config.ts"), cbRead("r1", "package.json"), cbCmd("x0", "npm run build", true)],
+      { answer: "Le build échoue : vite.config.ts est introuvable. Je n'ai rien changé, dis-moi où est la config.", ms: 41000, changes: [] }),
+    "cb-cas-14-3-focus": doneWith([cbFailed("w0", { title: "Fetch", kind: "fetch", args: { url: "https://web.dev/learn/css" } }),
+      cbFailed("w1", { title: "Fetch", kind: "fetch", args: { url: "https://developer.mozilla.org/fr/docs/Web/CSS" } })],
+      { answer: "C'est fait avec ce que je connais déjà : les deux pages de doc n'ont pas pu s'ouvrir.", ms: 64000, changes: [cbChg("src/styles/Form.module.css", 2, 1)] }),
     "cb-cas-14-bulles-plusieurs": doneWith([cbFail("e0", "edit", "src/pages/Checkout.tsx"), cbFail("e1", "edit", "src/pages/Cart.tsx"),
       cbFailed("w0", { title: "Fetch https://web.dev/learn/css", kind: "fetch", args: { url: "https://web.dev/learn/css" } }),
       cbFailed("w1", { title: "Fetch https://developer.mozilla.org/fr/docs/Web/CSS", kind: "fetch", args: { url: "https://developer.mozilla.org/fr/docs/Web/CSS" } }),

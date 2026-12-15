@@ -937,5 +937,6 @@ tests : `tests/chat-panel/compact_b.py`.
 - Cas 14 · 3 (bulle d'une pastille qui n'a que des échecs) : un échec — le type puis ce qui a échoué (« Commande en échec ·
   npm run build », « Lecture en échec · config.json », « Page web en échec · web.dev », « Modification / Recherche / Outil en
   échec · … ») ; plusieurs — le nombre et le type (« 2 pages web en échec »). Sur une ligne comme la bulle du cas 2 : une
-  commande (ou un texte cherché) trop longue coupée à la fin, un fichier ou un outil au milieu, une adresse au milieu de son
-  chemin (le domaine reste). Une commande lancée seule et en échec : la pastille dit « 1 échec ».
+  commande (ou un texte cherché) trop longue coupée à la fin, un fichier ou un outil au milieu ; une page dit son domaine
+  seul (coupé au milieu s'il est trop long). Une pastille qui n'a que des échecs garde les pastilles courtes (icône et nombre,
+  pas les noms en entier du cas 8). La bulle est centrée au pixel près sur la pastille (depuis le bord intérieur du chat). Une commande lancée seule et en échec : la pastille dit « 1 échec ».

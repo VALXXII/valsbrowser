@@ -2645,10 +2645,11 @@
   function cbTipPlace(el) {
     const ar = app.getBoundingClientRect(), r = el.getBoundingClientRect();
     const tw = cbTipEl.offsetWidth, th = cbTipEl.offsetHeight, W = app.clientWidth, H = app.clientHeight;
-    let x = r.left - ar.left + r.width / 2 - tw / 2;
+    const ox = ar.left + app.clientLeft, oy = ar.top + app.clientTop;   // its place counts from the chat's inner edge (inside its 1 px line): centred to the pixel
+    let x = r.left - ox + r.width / 2 - tw / 2;
     x = Math.max(8, Math.min(x, W - 8 - tw));
-    let y = r.bottom - ar.top + 4;
-    if (y + th > H - 8) y = r.top - ar.top - 4 - th;
+    let y = r.bottom - oy + 4;
+    if (y + th > H - 8) y = r.top - oy - 4 - th;
     cbTipEl.style.left = Math.round(x) + "px"; cbTipEl.style.top = Math.round(y) + "px";
   }
   function cbTipShow(el, now) {
@@ -2935,7 +2936,7 @@
   const onlyFails = (g) => !!g.failures && (g.key === "mod" ? !g.rows.length : g.key === "cmd" ? g.rows.every((r) => r.failed) : !g.n);
   // cas 14 · 3: its bubble — one failure: the type, then what failed (« Commande en échec · npm run build », « Lecture en
   // échec · config.json », « Page web en échec · web.dev »); several: the number and the type (« 2 pages web en échec »).
-  // On one line: a command (or a text searched) too long is cut at its end, a file, an address or a tool in the middle.
+  // On one line: a command (or a text searched) too long is cut at its end, a file, a domain or a tool in the middle.
   const FAIL_KIND = { mod: "edit", read: "read", cmd: "command", find: "search", web: "page", mcp: "tool" };
   function failTip(g) {
     const k = FAIL_KIND[g.key];
@@ -2943,11 +2944,7 @@
     if (g.failures > 1 || failed.length !== 1) return { text: trp("chat_cb_failed_n_" + k, g.failures) };
     const r = failed[0];
     const tpl = tr(g.key === "mod" ? "chat_cb_failed_edit_tip" : "chat_cb_failed_tip_" + k, ""), at = tpl.indexOf("");
-    if (g.key === "web") {   // an address: its domain stays whole, its path is cut in the middle (as in its list, cas 12)
-      const a = shownUrl(r.url), cut = a.search(/[/?#]/);
-      if (cut > 0) return { before: tpl.slice(0, at) + a.slice(0, cut), what: a.slice(cut), after: tpl.slice(at + 1), plain: true };
-      return { before: tpl.slice(0, at), what: a, after: tpl.slice(at + 1), plain: true };
-    }
+    if (g.key === "web") return { before: tpl.slice(0, at), what: domainOf(r.url) || shownUrl(r.url), after: tpl.slice(at + 1), plain: true };   // Designer: the domain only (cut in the middle if too long)
     const what = g.key === "cmd" ? r.cmd : g.key === "find" ? r.pattern || r.words : g.key === "mcp" ? r.name : baseName(r.path);
     return { before: tpl.slice(0, at), what, after: tpl.slice(at + 1), end: g.key === "cmd" || g.key === "find", plain: g.key === "mcp" };
   }
@@ -2990,7 +2987,9 @@
     let openKey = null, listEl = null, undoneState = null, noteEl = null;
     const counted = modRows(changes).map((r) => r.c).filter((c) => !c.from);   // a move alone adds no lines (cas 10)
     const added = counted.reduce((a, c) => a + (c.added || 0), 0), removed = counted.reduce((a, c) => a + (c.removed || 0), 0);
-    const named = !groups.some((g) => g.key === "mod");   // cas 8: no « modifiés » chip — the others say their name if they fit
+    // cas 8: no « modifiés » chip — the others say their name if they fit; cas 14 · 3 (board, example 1): not when a chip has
+    // only failures (they stay icon + number, « 1 échec », and its bubble names them)
+    const named = !groups.some((g) => g.key === "mod") && !groups.some(onlyFails);
     for (const g of groups) {
       const listId = base + "-" + g.key;
       const b = h("button", { class: "cb-chip", type: "button", "aria-expanded": "false", "data-cb": g.key });   // aria-controls while its list exists
