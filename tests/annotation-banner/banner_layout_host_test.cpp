@@ -363,8 +363,12 @@ int wmain(int argc, wchar_t** argv) {
                 if (b.presents - a.presents > 1) ++renders;
                 if (!b.bottomRowInk) ++lifted;
                 if (i + 1 < fr.size() && std::abs(height(b.page) - size) > 1) ++sizeOff;   // (1 px: the two edges rounded apart)
-                // the page has left its starting place while the slide runs: the band must be there, on its top
-                if (i + 1 < fr.size() && b.page.top != fr.front().page.top && !b.shown && !bare++) firstBare = "frame " + std::to_string(i) + ": page top " + std::to_string(b.page.top) + ", no band";
+                // The page is not at its band-less place (coming in: it has left it; going out: it has not reached it yet): the band
+                // must be there, on its top. Going out, a frame with the page already on its band-less pixel row while the slide
+                // has a sub-pixel left is not that (the band's visible height rounds to 0 rows there, rightly: nothing to cover);
+                // which frame falls on it depends on the frames' phase (the slow server's run showed it once in two).
+                const bool bandless = in ? b.page.top == fr.front().page.top : b.page.top == to.top;
+                if (i + 1 < fr.size() && !bandless && !b.shown && !bare++) firstBare = "frame " + std::to_string(i) + ": page top " + std::to_string(b.page.top) + ", no band";
                 if (b.shown) {   // growing: the edge exactly on the page's top; shrinking: on it or one step below it (never a gap above the page)
                     const bool grew = b.page.top >= a.page.top;
                     const bool glued = chrome.floating ? (b.page.top - b.vis <= px4 && b.vis - b.page.top <= px8)
