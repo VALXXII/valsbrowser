@@ -296,7 +296,7 @@ bool SyncFocusMode(); void FocusPlace(); void ToggleFocusMode(); void FocusEvalu
 NativeChrome::Motion::Wake FocusWake(NativeChrome::Motion::Time now); void InvalidateFocusPanel(); void FocusHoles(bool force);
 double FocusMs(NativeChrome::Motion::Time t); void FocusAnchor(const wchar_t* why=L"surface"); bool FocusPanelOver(const RECT& px); bool FocusHoleOver(const RECT& px); extern bool focusLive; void FocusSlideHide(); float PageTopDip(); float ChromeBottomDip(); RECT FocusPanelPixels();
 D2D1_POINT_2F ChromeOrigin(); D2D1_RECT_F ChromeClient(D2D1_RECT_F r); RECT ChromePx(D2D1_RECT_F r);
-void FocusAbove(); HWND AnnotationBannerWindow(); bool AnnotationBannerSpan(int& left,int& right); D2D1_RECT_F FocusChatCard(float widthDip);
+void FocusAbove(); HWND AnnotationBannerWindow(); bool AnnotationBannerSpan(int& left,int& right); void AnnotationReducedMotion(bool reduced); D2D1_RECT_F FocusChatCard(float widthDip);
 constexpr UINT_PTR FocusMotionTimerId=0x464F,FocusWarmTimerId=0x4650; void FocusMotionTimer(); void FocusMotionWarm(); void FocusMotionFrame(NativeChrome::Motion::Time now); NativeChrome::Motion::Wake FocusMotionWake(NativeChrome::Motion::Time now); bool FocusMotionKeepsFocus(); bool FocusMotionSliding(); void FocusMotionToggle(bool toFocus); void FocusMotionLayoutChanged(); bool FocusMotionRevealFrom(float& shown); void FocusMotionRevealMoved(); float FocusMotionChatTop(); // Mode Focus entry / exit motion (src/focus-motion.h); the side layouts' column revealed during it; the side chat card's top // Mode Focus with the annotation mode: the banner above the panel, the chat card beside it
 // restore=true (Escape, lost capture, Alt+Tab): the order before the press comes back.
 void CancelTabDrag(bool restore=false){EndSplitDrag(restore);tabDrag={};chrome.dragIndex=-1;chrome.dragOffset=0;chrome.sidebarDrag=-1;chrome.sidebarInsert=-1;InvalidateChrome();}
@@ -2520,7 +2520,7 @@ void ApplyReducedMotion(){
     motion.SetReducedMotion(reduced);chrome.SetTabsReducedMotion(reduced);if(reduced)ClearChromeMotion();
     downloadPanel.SetReducedMotion(reduced);downloadDrawer.SetReducedMotion(reduced);historyDrawer.SetReducedMotion(reduced);bookmarksDrawer.SetReducedMotion(reduced);
     SyncUpdateToastMotion();
-    settingsDrawer.SetReducedMotion();ElementsReducedMotion(reduced);
+    settingsDrawer.SetReducedMotion();ElementsReducedMotion(reduced);AnnotationReducedMotion(reduced); /* the annotation band, its page script and the chat page, both ways */
     if(reduced)ScrollbarSettleHover();
     InvalidateChrome();ScheduleMotion(NativeChrome::Motion::Now());
 }

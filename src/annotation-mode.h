@@ -70,6 +70,7 @@ struct Session {
     std::uint32_t pageAccent = 0x3E67FF;      // the accent the page script paints (0xRRGGBB): the window's SETTLED accent
     bool accentOwed = false;                  // an accent change waits for the capture under way (ShotDone)
     bool paused = false;                      // chat intégré (V1.4): selection switched off, the chat panel stays open
+    bool pageReduced = false;                 // the reduced motion the page script was given (Params, then « reduced »)
 } s;
 std::uint64_t serials = 0;                    // never reset: a new session never matches an old result
 AUI::Banner banner; AUI::ConnectModal connect; AUI::SelectionFrame frame; AUI::EntryVeil veil;
@@ -132,6 +133,7 @@ bool OpenEarly(const std::shared_ptr<Tab>& t, const AnnotationHost::Envelope& e)
 void Toggle(bool keyboard);                              // band button / Ctrl+Maj+D
 void ModeEntered();
 void ModeExited();
+void ReducedMotionChanged();                             // « Réduire les animations » changed: the chat page hears it again
 bool KeepsMode(const std::shared_ptr<Tab>& t);           // a navigation of the chat's page keeps the mode (re-armed after)
 void PageNavigating(const std::shared_ptr<Tab>& t);
 void Layout();
@@ -403,7 +405,7 @@ std::wstring Params(const std::shared_ptr<Tab>& t, const Start& st) {
     p.Set("nonce", SJ::Value::Str(s.nonce)); p.Set("navStamp", SJ::Value::Int(std::int64_t(t->navStamp)));
     SJ::Value styles = SJ::Value::Arr(); for (const auto& n : BA::AllowedStyleProperties()) styles.Push(SJ::Value::Str(n));
     SJ::Value attrs = SJ::Value::Arr(); for (const auto& n : BA::AllowedAttributes()) attrs.Push(SJ::Value::Str(n));
-    p.Set("styles", std::move(styles)); p.Set("attrs", std::move(attrs)); p.Set("reduced", SJ::Value::Bool(Reduced()));
+    p.Set("styles", std::move(styles)); p.Set("attrs", std::move(attrs)); p.Set("reduced", SJ::Value::Bool(Reduced())); s.pageReduced = Reduced();
     p.Set("accent", SJ::Value::Str(AccentInts(s.pageAccent)));
     p.Set("xoLabel", SJ::Value::Str(AH::Utf8(TR(annotation_frame_label))));   // iframes case 2: « iframe · autre site » (the host's language)
     SJ::Value start = SJ::Value::Obj();
@@ -1196,7 +1198,17 @@ void AnnotationLayout() { Ann::Place(); }
 void AnnotationWindowState() { if (Ann::uiReady) Ann::banner.WindowStateChanged(); Ann::CtrlWatch(); Ann::AgentsFocusBack();   // R31: Ctrl read only in front   // V3-B: the wave's clock   // « Ton agent »: back from a sign-in elsewhere
     if (IsIconic(window)) { Ann::XoCardGone(false); Ann::xoHelp.Hide(false, false); } }   // iframes case 2: minimised, the frame card and its panel go
 void AnnotationOwnerMoved() { Ann::XoReposition(); }   // iframes case 2: the window moved (WM_MOVE): the frame card and its panel follow
-void AnnotationAccentChanged() { Ann::AccentChanged(); }   // profiles-integration.h: the window's accent changed
+void AnnotationAccentChanged() { Ann::AccentChanged(); }
+// « Réduire les animations » or Windows' animation switch changed while the browser runs (src/main.cpp ApplyReducedMotion,
+// also called for every WM_SETTINGCHANGE: only a real change goes on). Every surface of the mode that kept the value it
+// was shown with takes the new one, both ways: the band (its wave, its press scale), the page script (« reduced »), the
+// chat page (its hello again). The R25 slide, the veil's next start and the cards read it when they start.
+void AnnotationReducedMotion(bool reduced) {
+    if (!Ann::uiReady) return;   // nothing of the mode shown yet: each surface reads it when it starts
+    Ann::banner.SetReducedMotion(reduced);   // (each surface compares with the value it holds: a WM_SETTINGCHANGE for another setting does nothing)
+    if (Ann::s.active && Ann::s.pageReduced != reduced) { Ann::s.pageReduced = reduced; Ann::Cmd(Ann::ModeTab(), L"reduced", reduced ? L"true" : L"false"); Log(std::wstring(L"ANNOTATE reduced motion ") + (reduced ? L"on" : L"off") + L": the page script told"); }
+    Chat::ReducedMotionChanged();
+}   // profiles-integration.h: the window's accent changed
 void AnnotationNavigation(const std::shared_ptr<Tab>& t) {
     if (Ann::localCard.Visible()) Ann::localCard.Close();   // #125 v2 E1b: the card was about the page that leaves
     if (!Ann::s.active || Ann::ModeTab() != t) return;
@@ -1390,6 +1402,7 @@ bool AnnotationsCompiled() { return false; }
 bool AnnotationButtonDimmed() { return false; }
 HWND AnnotationBannerWindow() { return nullptr; }
 bool AnnotationBannerSpan(int&, int&) { return false; }
+void AnnotationReducedMotion(bool) {}
 void AnnotationOpenConnect(bool) {}
 void AnnotationOpenTutorial(bool) {}
 bool ChatAgentsAvailable() { return false; }

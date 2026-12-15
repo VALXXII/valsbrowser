@@ -561,6 +561,15 @@ public:
         if (!on && focusItem_ == BannerRemind) focusItem_ = BannerQuit;
         if (layer_.Window()) { Render(now); Animator::Get().Request(this); if (layer_.uia.Listening()) layer_.uia.ChildrenChanged(RootKey); }
     }
+    // « Réduire les animations » changed while the band is up: on, the wave stops (the still texture) and presses no longer
+    // scale; off, the wave grows in again over its 400 ms (not at full amplitude in one frame).
+    void SetReducedMotion(bool reduced) {
+        if (reduced == reduced_) return;
+        reduced_ = reduced; motion_.SetReducedMotion(reduced); const auto now = Motion::Now();
+        if (!reduced && presence_.IsOpen()) enteredAt_ = now - std::chrono::milliseconds(Dither::Wave::startMs);
+        if (layer_.Window() && presence_.Visible(now)) { Render(now); WindowStateChanged(); }
+    }
+    bool ReducedForTest() const { return reduced_; }
     void SetBeta(bool beta) { beta_ = beta; if (layer_.Window() && presence_.Visible(Motion::Now())) Render(Motion::Now()); }
     void Hide(bool animate = true) {
         if (!layer_.Window()) return;

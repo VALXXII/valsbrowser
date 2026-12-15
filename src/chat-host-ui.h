@@ -683,6 +683,15 @@ void SyncChromeBits() {
     Ann::SyncReminder();   // « Ton agent » (worker C): the band's reminder is the chat's, and steps back while the chat is open
 }
 void OnPanelMessage(const std::string& json);
+// The page's hello (its first message, and again when « Réduire les animations » or Windows' animation switch changes while
+// the browser runs: the page's hello handler toggles its reduce-motion class both ways). One place for both.
+int helloReduced = -1;       // the value the page last heard (HelloMessage)
+SJ::Value HelloMessage() {
+    SJ::Value hello = SJ::Value::Obj(); hello.Set("locale", Str(std::string(I18n::Current() == I18n::Locale::En ? "en" : "fr"))); hello.Set("platform", Str(std::string("windows"))); hello.Set("reducedMotion", SJ::Value::Bool(Ann::Reduced())); helloReduced = int(Ann::Reduced());
+    return hello;
+}
+unsigned helloResends = 0;   // tests: the hellos sent again for a motion change
+void ReducedMotionChanged() { if (!panelReady || helloReduced == int(Ann::Reduced())) return; Send("hello", HelloMessage()); ++helloResends; Diag(std::wstring(L"reduced motion ") + (Ann::Reduced() ? L"on" : L"off") + L": the page told again (hello)"); }
 // R13: the lists each agent announced last, saved after every session start and change, read at the chat's first use:
 // the model picker and the current model · effort show from the first opening, before any session of this launch.
 void SaveOptionsCache() {
@@ -982,8 +991,7 @@ void OnPanelMessage(const std::string& json) {
     if (type == "ready") {
         panelReady = true; stats.readyAt = Ann::NowMs();
         Diag((stats.requestedAt > 0 ? L"panel ready " + Ann::Ms(stats.readyAt - stats.requestedAt) + L" ms after the request" : std::wstring(L"panel ready in advance")) + L" (build " + W(m.Text("build", 64)) + L")");
-        SJ::Value hello = SJ::Value::Obj(); hello.Set("locale", Str(std::string(I18n::Current() == I18n::Locale::En ? "en" : "fr"))); hello.Set("platform", Str(std::string("windows"))); hello.Set("reducedMotion", SJ::Value::Bool(Ann::Reduced()));
-        Send("hello", std::move(hello)); if (BubbleOpen()) SendLayout(true); else SendLayout(false);   // R34: the layout the page needs, always first
+        Send("hello", HelloMessage()); if (BubbleOpen()) SendLayout(true); else SendLayout(false);   // R34: the layout the page needs, always first
         if (BubbleOpen()) BubblePageReady();   // C1: a bubble that waited for this page shows with its acknowledgement (never empty)
         SendState(); SendThread(); SendTonAgent(); SendCommands(); SendQueue();   // C1 (review R): were left in the comment above — a bubble opened before the page was ready got no thread; « Ton agent »'s block after the thread (journeys C1, night of 25/11: the bubble's size published before its conversation)
         if (!BubbleOpen() && !BubbleWarm())   // R35: the panel's draft (its chips) stays the panel's

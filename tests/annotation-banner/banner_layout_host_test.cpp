@@ -453,6 +453,27 @@ int wmain(int argc, wchar_t** argv) {
             fullscreen.browser = false; ApplyFullscreen(true); Pump(200); ModeOff();
         }
     }
+    // ---- 7. « Réduire les animations » changed while the browser runs (lead's item, 2026-12-15): the change injected through
+    //      src/main.cpp ApplyReducedMotion (the app's own setting, as Réglages does; WM_SETTINGCHANGE calls the same): the band,
+    //      the page script and the chat page (its hello again) take the new value, both ways; an unrelated call sends nothing.
+    {   motion.SetReducedMotion(false); settings.reduceMotion = false; ApplyReducedMotion();
+        const bool systemReduced = ReducedMotionPreferred();   // Windows' own switch off on this machine: the « off » half cannot be shown
+        SetLayout(BrowserSettings::TabsPosition::Top); Ann::s = Ann::Session{}; Ann::s.active = true; Ann::SyncChrome();
+        Ann::BandIn(systemReduced); Pump(400);
+        Chat::panelReady = true; Chat::helloReduced = int(ReducedMotionPreferred());   // a chat page that heard the hello (no WebView here: Post sends nothing)
+        const unsigned before = Chat::helloResends;
+        settings.reduceMotion = true; ApplyReducedMotion();
+        Expect(Ann::banner.ReducedForTest() && Ann::s.pageReduced, "reduced motion on while running: the band and the page script take it");
+        Expect(Chat::helloResends == before + (systemReduced ? 0u : 1u), "reduced motion on while running: the chat page told again (hello) once");
+        ApplyReducedMotion();   // another WM_SETTINGCHANGE, nothing changed
+        Expect(Chat::helloResends == before + (systemReduced ? 0u : 1u), "an unrelated settings change: nothing sent");
+        settings.reduceMotion = false; ApplyReducedMotion();
+        if (!systemReduced) {
+            Expect(!Ann::banner.ReducedForTest() && !Ann::s.pageReduced, "reduced motion off while running: the band and the page script take it");
+            Expect(Chat::helloResends == before + 2, "reduced motion off while running: the chat page told again (hello)");
+        } else std::printf("     reduced motion off: not shown here (Windows' animation switch is off on this machine)\n");
+        Chat::panelReady = false; Ann::Exit(L"jump audit test"); Pump(400); motion.SetReducedMotion(true);
+    }
     std::printf("%s: %d checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);
     std::fflush(stdout); TerminateProcess(GetCurrentProcess(), failures ? 1 : 0); return failures ? 1 : 0;
 }
