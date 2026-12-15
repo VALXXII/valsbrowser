@@ -150,7 +150,7 @@ function adopt(rootNode) {
 try { sheet = new CSSStyleSheet(); sheet.replaceSync('*,*::before,*::after{' + cursorDecl(true) + '}'); } catch (e) { sheet = null; }
 var MAX_TEXT = 2000, MAX_MSG = 60000;
 var listeners = [], raf = 0, alive = true;
-var px = -1, py = -1, haveMove = false;
+var px = -1, py = -1, haveMove = false, inside = false;   // inside: the pointer is over the page (not left it)
 var cur = null, down = [], frozen = false, shown = false, keyboard = false, seq = 0;
 var off = false;   // V1.4: selection switched off (« pick » false): the page is the page again
 var ctrl = false;  // R31: Ctrl held = the page is the page again, for as long as it is held
@@ -801,6 +801,7 @@ function xoSync(info, moved) {
 function same(a, b) { return a && b && a.el === b.el && a.range === b.range; }
 function frame() {
   raf = 0; if (!alive) return;
+  watch();   // anim J5: what is drawn now is what the observer watches
   syncShields();
   if (mark) markPlace();
   cmPlaceAll(); followCheck();
@@ -825,7 +826,7 @@ var modsAt = 0;
 function onMove(e) {
   if (e.isTrusted && !e.ctrlKey) { var tn = performance.now(); if (tn - modsAt > 30) { modsAt = tn; post({ op: 'mods' }); } }   // R31: the host reads Ctrl (its keyboard)
   if (xoHold && (e.clientX !== px || e.clientY !== py)) xoHold = false;   // iframes case 2: a real move after a scroll (not the engine's hover update)
-  px = e.clientX; py = e.clientY; if (e.isTrusted && !!e.ctrlKey !== ctrl && !(hostCtrl && !e.ctrlKey)) setCtrl(!!e.ctrlKey); if (idle()) return; haveMove = true; keyboard = false; schedule(); }
+  px = e.clientX; py = e.clientY; inside = true; if (e.isTrusted && !!e.ctrlKey !== ctrl && !(hostCtrl && !e.ctrlKey)) setCtrl(!!e.ctrlKey); if (idle()) return; haveMove = true; keyboard = false; schedule(); }
 // R31: Ctrl held = the page as usual: its own cursors (the sheet is emptied), no hover frame nor inspector, no iframe
 // shields; clicks, scrolling and typing reach the site, nothing is selected. Released = the selection at once. A
 // selected element (note open, bubble) keeps its frame. The Ctrl+... shortcuts are never consumed here (onKey).
@@ -892,7 +893,7 @@ function onFocus(e) {
 function onScroll() { if (follow) followPost();   // R39: the bubble moves with this very scroll, before any drawing
   if (xo) { xoHold = true; xoSync(null, true); }   // iframes case 2: the frame moved under a still pointer: its card goes (back at the next move)
   if (peek || tracking()) { schedule(); return; } if (follow || cmAny()) schedule(); if (off && !mark) return; if (!cur && !mark) return; if (cur && !frozen && px >= 0) haveMove = true; schedule(); }
-function onLeave(e) { if (!idle() && !peek && !e.relatedTarget && !frozen) { haveMove = false; cur = null; place(null); xoSync(null); } }   // iframes case 2: out of the page (onto the card, too)
+function onLeave(e) { if (!e.relatedTarget) inside = false; if (!idle() && !peek && !e.relatedTarget && !frozen) { haveMove = false; cur = null; place(null); xoSync(null); } }   // iframes case 2: out of the page (onto the card, too)
 
 function selectionInfo(text) {
   var sel = null; try { sel = window.getSelection(); } catch (e) {}
@@ -1048,7 +1049,7 @@ function markSet(a) {
   }
   markWrap.appendChild(box);
   mark = { el: el, ox: ox, oy: oy, box: box, frame: fr, tag: tag, state: a.state, anchor: a.current && cur && cur.el === el ? anchorEl(cur) : el };
-  markPlace();
+  markPlace(); watch();   // anim J5: its size followed in the frame it changes
   markTimer = setInterval(markPlace, a.state === 'working' || a.state === 'show' ? 100 : 400);   // follows a layout change (HMR) without a frame loop
   return true;
 }
@@ -1116,7 +1117,7 @@ function followPost() {
   var el = follow.el;
   if (!el || !el.isConnected || !follow.chain) {   // removed, or its iframe reloaded / left the page (case 3): looked for again, at each check
     el = follow.el = follow.selector ? cmFind(follow.selector) : follow.key ? keyFind(follow.key) : follow.deep ? deepFind(follow.deep) : null;
-    follow.chain = el ? frameChain(el) : null; if (el && follow.chain) { followWins(follow, true); if (follow.ro) { try { follow.ro.observe(el); } catch (e) {} } }   // lot 4: the element found again is observed too
+    follow.chain = el ? frameChain(el) : null; if (el && follow.chain) { followWins(follow, true); watch(); }   // lot 4: the element found again is observed too
   }
   if (el && !follow.chain) el = null;
   // Review C3: « gone » only once the element has been missing for 500 ms and at least 2 checks (an agent's edit or a hot
@@ -1227,16 +1228,41 @@ function followWins(f, bind) {
 // Lot 4 (monkey « bascule puis clic » #117 #125 #252, compact #75: the bubble away from an element that shrank or grew while
 // the page reflowed): a change of the element's size, or of the document's (content arriving, a hot reload, a style that
 // changes — no scroll, no window resize), is posted to the host in the very frame it happens (a ResizeObserver runs after
-// the layout, before the paint), not at the next 250 ms check. Only while a bubble follows an element.
-function followObserve(f, bind) {
-  if (!f) return;
-  if (f.ro) { try { f.ro.disconnect(); } catch (e) {} f.ro = null; }
-  if (!bind || typeof ResizeObserver !== 'function') return;
-  try {
-    f.ro = new ResizeObserver(function () { if (alive && follow === f) followPost(); });
-    if (f.el) { try { f.ro.observe(f.el); } catch (e) {} }
-    f.ro.observe(D.documentElement); if (D.body) f.ro.observe(D.body);
-  } catch (e) { f.ro = null; }
+// the layout, before the paint), not at the next 250 ms check.
+// Anim J5 / bubble 5: one observer for every frame of the page — the hover / selection frame and its inspector, the
+// bubble's frame and its labels, the conversation frames, the chat mark — and the whole frame step runs in its callback:
+// the place goes to the host first, then everything is drawn, in the same image as the reflow (before: the bubble's frame
+// at the next 250 ms check, the conversation frames at 400 ms, the hover frame only at the next pointer move).
+var ro = null, roEls = [], roSize = typeof WeakMap === 'function' ? new WeakMap() : null;
+try {
+  if (typeof ResizeObserver === 'function') ro = new ResizeObserver(function (list) {
+    if (!alive) return;
+    var moved = false;
+    for (var i = 0; i < list.length; i++) {   // a first observation reports the size it starts with: not a change
+      var t = list[i].target, b = list[i].contentRect, sz = b.width + 'x' + b.height, was = roSize ? roSize.get(t) : undefined;
+      if (was !== undefined && was !== sz) moved = true;
+      if (roSize) roSize.set(t, sz);
+    }
+    if (moved) relayout();
+  });
+} catch (e) { ro = null; }
+// The elements whose size moves a frame: the document, the hovered / selected one (its iframe), the bubble's, the marked ones.
+function watch() {
+  if (!ro) return;
+  var want = [D.documentElement, D.body, cur && cur.el, cur && cur.frames && cur.frames[0], follow && follow.el, mark && mark.el, peek && peek.el], next = [];
+  for (var k in cmarks) want.push(cmarks[k].el);
+  for (var i = 0; i < want.length; i++) { var e = want[i]; if (e && e.nodeType === 1 && next.indexOf(e) < 0) next.push(e); }
+  for (var j = 0; j < roEls.length; j++) if (next.indexOf(roEls[j]) < 0) { try { ro.unobserve(roEls[j]); } catch (x) {} }
+  for (var n = 0; n < next.length; n++) if (roEls.indexOf(next[n]) < 0) { try { ro.observe(next[n]); } catch (x) {} }
+  roEls = next;
+}
+// The frame step now (in the observer's callback: after the layout, before the paint). The element under a still pointer
+// may be another one after a reflow: the hover is hit-tested again.
+function relayout() {
+  if (!alive) return;
+  if (raf) { cancelAnimationFrame(raf); raf = 0; }
+  if (!frozen && !peek && !idle() && inside && px >= 0) haveMove = true;
+  frame();
 }
 function followCheck() {
   if (!follow) return;
@@ -1305,7 +1331,7 @@ function smooth(on) {
 }
 function followSet(a) {
   if (followTimer) { clearInterval(followTimer); followTimer = 0; }
-  var drew = follow && follow.draw; followWins(follow, false); followObserve(follow, false); follow = null; followLast = ''; bxPlace(null);
+  var drew = follow && follow.draw; followWins(follow, false); follow = null; followLast = ''; bxPlace(null);
   if (drew) { smooth(false); placeSpace(null, false); haveMove = px >= 0; schedule(); }   // the hover frame (and its inspector) come back under the pointer
   if (!a) return true;
   var el = null, deep = '';
@@ -1315,7 +1341,7 @@ function followSet(a) {
   if (el && el.ownerDocument !== D && el.getRootNode() === el.ownerDocument) { var sf = selectorFor(el); if (sf.unique) deep = sf.sel; }   // case 3: found again when its iframe reloads
   follow = { el: el, selector: a.selector ? String(a.selector) : '', key: !a.selector && a.key ? String(a.key) : '', deep: deep, chain: el ? frameChain(el) : null, wins: [],
              draw: a.draw && !(cur && cur.range) ? { label: String(a.draw.label || '') } : null };
-  followWins(follow, true); followObserve(follow, true);
+  followWins(follow, true); watch();
   if (follow.draw) place(null);
   followCheck();
   followTimer = setInterval(followCheck, 250);
@@ -1356,7 +1382,8 @@ function onRestyle(e) {
 function teardown() {
   if (!alive) return; alive = false;
   markClear();
-  if (cmTimer) { clearInterval(cmTimer); cmTimer = 0; } if (followTimer) { clearInterval(followTimer); followTimer = 0; } cmarks = {}; followWins(follow, false); followObserve(follow, false); follow = null; peek = null;
+  if (cmTimer) { clearInterval(cmTimer); cmTimer = 0; } if (followTimer) { clearInterval(followTimer); followTimer = 0; } cmarks = {}; followWins(follow, false); follow = null; peek = null;
+  if (ro) { try { ro.disconnect(); } catch (e) {} ro = null; } roEls = [];
   if (raf) cancelAnimationFrame(raf); raf = 0;
   for (var i = 0; i < listeners.length; i++) { var l = listeners[i]; try { l[0].removeEventListener(l[1], l[2], l[3]); } catch (e) {} }
   listeners = []; cur = null; down = [];
