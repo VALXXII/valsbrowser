@@ -20,6 +20,8 @@ frame (computed style / boxes read inside requestAnimationFrame or a ResizeObser
   J12  bubble 16: a value change moves the bubble's frame and the hatches together; a scroll right after it ends the soft
        update at once (glued in the next frame)
   J15  « reduced » sent while the mode is on: no glide (the place jumps); sent back: the glide again
+  J6   a label held by the viewport (clamped to its bottom edge) is drawn from the viewport-fixed layer, at the same
+       place, and stays at that edge in every frame of a scroll; not clamped: the document-anchored copy
   J16  « exit » with the band's duration: the layer fades out (intermediate opacities), the page's own events at once
 Report: <out>/page-anim.json. Exit code 0 when every check passes.
 """
@@ -76,10 +78,11 @@ open(os.path.join(SITE, "index.html"), "w", encoding="utf-8").write("""<!doctype
 .b{position:absolute;left:40px;top:330px;width:220px;padding:20px;display:flex;gap:12px;background:#dde}
 .b>div{width:50px;height:40px;background:#99a}
 .xo{position:absolute;left:760px;top:60px;width:200px;height:120px;border:0}
+.tall{position:absolute;left:820px;top:250px;width:120px;height:1400px;background:#eef}
 .spacer{height:3000px}</style></head><body>
 <div id="top"></div><div class="flow"></div><div class="flow2"></div>
 <div class="a"></div><div class="big"></div><div class="b"><div></div><div></div><div></div></div>
-<iframe class="xo" src="OTHER/other.html"></iframe><div class="spacer"></div></body></html>""")
+<iframe class="xo" src="OTHER/other.html"></iframe><div class="tall"></div><div class="spacer"></div></body></html>""")
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -356,6 +359,20 @@ try:
     s = cdp.js(f"__frames(12,k=>__move({bx}+k,{by}),k=>__box(__R().querySelector('.f')))")
     mid = [v for v in s if between(v[0], a0[0], s[-1][0], 2)]
     check(len(mid) >= 3, "J15: … turned off again: the glide is back", [round(v[0], 1) for v in s])
+
+    # ---------------- J6: labels the viewport holds come from the viewport-fixed layer
+    load()
+    mouse(880, 400); wait(350)
+    VIS = "(()=>{const R=__R();return [...R.querySelectorAll('.l,.lv')].filter(e=>getComputedStyle(e).visibility!=='hidden'&&getComputedStyle(e).opacity==='1').map(e=>{const b=e.getBoundingClientRect();return [e.className.split(' ')[1],Math.round(b.top*100)/100,e.textContent]})})()"
+    top = cdp.js(VIS)
+    cdp.js("scrollTo(0,400)"); frames(4)
+    low = cdp.js(VIS); ih = cdp.js("innerHeight")
+    s = cdp.js(f"__frames(8,k=>scrollBy(0,30),k=>{VIS})")
+    held = all(v and v[0][0] == 'lv' and abs(v[0][1] - (ih - 20)) < .6 for v in s[1:])
+    check(top and top[0][0] == 'l' and low and low[0][0] == 'lv' and abs(low[0][1] - (ih - 20)) < .6 and held,
+          "J6: a label clamped to the window's bottom edge is drawn from the viewport-fixed layer, there in every frame of a scroll; not clamped: the page's",
+          {"at rest above": top, "clamped": low, "scrolling": s[:4]})
+    cdp.js("scrollTo(0,0)")
 
     # ---------------- J16: the exit fades the layer on the band's clock; the page's own at once
     load()

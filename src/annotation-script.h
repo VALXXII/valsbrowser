@@ -168,17 +168,10 @@ host.setAttribute('aria-hidden', 'true');
 host.style.cssText = 'all:initial;position:absolute;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none;';
 var root = host.attachShadow({ mode: 'closed' });
 var T = 'transform 120ms cubic-bezier(0.2,0,0,1),width 120ms cubic-bezier(0.2,0,0,1),height 120ms cubic-bezier(0.2,0,0,1),opacity 120ms ease-out';
-// The accent rules (frame fill 8 %, edges, label, padding hatches and their labels), rebuilt by the « accent » command.
-function accentCss() {
-  return ':host{--a:' + A + '}.cf,.ct,.bf,.bl{--a:' + A + '}' +
-    '.f{background:rgba(' + A + ',0.08);border-color:rgb(' + A + ')}' +
-    '.l{background:rgb(' + A + ')}' +
-    '.pb{background:repeating-linear-gradient(135deg,rgba(' + A + ',.4) 0 1px,transparent 1px 5px),rgba(' + A + ',.08)}' +
-    '.pl{background:rgb(' + A + ')}' +
-    '.mf{background:rgba(' + A + ',0.08);border:2px solid rgb(' + A + ')}.mt,.mc{background:rgb(' + A + ')}' +   // chat marks (Paper 6.10, 6.11)
-    '.s{' + cursorDecl(false) + '}';   // the iframe shields carry the cursor (its dot is the accent)
-}
-root.innerHTML = '<style>' +
+// The static rules of the layer (the accent ones are accentCss's). Anim J6: the labels the viewport holds have twins in a
+// viewport-fixed layer (see `held`); their classes are the same with a « v » (.lv .blv .plv .glv .mlv): their rules are
+// generated from these (twinCss), never written twice by hand.
+var BASE_CSS = '' +
   '.x{position:fixed;left:0;top:0;transform-origin:0 0;opacity:0;pointer-events:none;will-change:transform,opacity}' +
   '.mv{transition:opacity 120ms ease-out}' +
   // R27: the hover / selection frame is ONE bordered box, exactly as the conversation frame (.cf) and the bubble's (.bf):
@@ -230,7 +223,19 @@ root.innerHTML = '<style>' +
   '.bx{position:fixed;left:0;top:0;pointer-events:none}' +
   '.bf{box-sizing:border-box;position:absolute;left:0;top:0;border:2px solid rgb(var(--a));background:rgba(var(--a),.08)}' +
   '.bl{position:absolute;left:0;top:0;background:rgb(var(--a))}' +   // R45: the rest is .l's
-  '</style><style class="a"></style><style class="m"></style><div class="w fw"><div class="x f"></div><div class="i"><div class="pb"></div><div class="mb"></div><div class="gb"></div></div><div class="x l"></div><div class="x l"></div><div class="j"></div></div><div class="w mw"></div>';
+  '.w.vw{position:fixed}.vz{visibility:hidden}';
+function twinCss(c) { return c.replace(/\.(l|bl|pl|gl|ml)(?![\w-])/g, '.$1v'); }
+// The accent rules (frame fill 8 %, edges, label, padding hatches and their labels), rebuilt by the « accent » command.
+function accentCss() {
+  return ':host{--a:' + A + '}.cf,.ct,.bf,.bl,.blv{--a:' + A + '}' +
+    '.f{background:rgba(' + A + ',0.08);border-color:rgb(' + A + ')}' +
+    '.l{background:rgb(' + A + ')}.lv{background:rgb(' + A + ')}' +
+    '.pb{background:repeating-linear-gradient(135deg,rgba(' + A + ',.4) 0 1px,transparent 1px 5px),rgba(' + A + ',.08)}' +
+    '.pl{background:rgb(' + A + ')}.plv{background:rgb(' + A + ')}' +
+    '.mf{background:rgba(' + A + ',0.08);border:2px solid rgb(' + A + ')}.mt,.mc{background:rgb(' + A + ')}' +   // chat marks (Paper 6.10, 6.11)
+    '.s{' + cursorDecl(false) + '}';   // the iframe shields carry the cursor (its dot is the accent)
+}
+root.innerHTML = '<style>' + BASE_CSS + twinCss(BASE_CSS) + '</style><style class="a"></style><style class="m"></style><div class="w fw"><div class="x f"></div><div class="i"><div class="pb"></div><div class="mb"></div><div class="gb"></div></div><div class="x l"></div><div class="x l"></div><div class="j"></div></div><div class="w vw"><div class="x lv vz"></div><div class="x lv vz"></div><div class="j"></div></div><div class="w mw"></div>';
 var accentStyle = root.querySelector('style.a'); accentStyle.textContent = accentCss();
 // Anim J15: the motion rules, rebuilt by the « reduced » command (the setting changed while the mode is on): the frame's
 // glide (reduced: its opacity only, the place jumps).
@@ -238,9 +243,11 @@ function motionCss() { return '.on{transition:' + (reduced ? 'opacity 120ms ease
 var motionStyle = root.querySelector('style.m'); motionStyle.textContent = motionCss();
 var parts = root.querySelectorAll('.x'), shields = [];
 var fill = parts[0], label = parts[1], label2 = parts[2];   // R27: the frame's box (fill + border); R14: name | size
+label._tw = parts[3]; label2._tw = parts[4];   // anim J6: their twins in the viewport-fixed layer
 var ins = root.querySelector('.i'), insL = root.querySelector('.j'), padEl = root.querySelector('.pb'), gapEl = root.querySelector('.gb'), marEl = root.querySelector('.mb');
 var insPool = { pl: [], gl: [], ml: [] }, insData = null, insEl = null, insTimer = 0, insShown = false, labelBox = [];
 var frameWrap = root.querySelector('.fw'), markWrap = root.querySelector('.mw'), placed = null;
+var viewWrap = root.querySelector('.vw'), insLV = viewWrap.querySelector('.j');   // anim J6: the viewport-fixed layer (twins)
 var cmarks = {}, cmTimer = 0, follow = null, followTimer = 0, followLast = '';   // Mode Commentaire
 (D.documentElement || D).appendChild(host);
 adopt(D);
@@ -449,7 +456,7 @@ function sendSelect(info, selText, ev) {
 function conceal(on, marksOnly) {
   for (var i = marksOnly ? 1 : 0; i < parts.length; i++) parts[i].style.visibility = on ? 'hidden' : '';
   if (on && marksOnly) fill.classList.add('hb'); else fill.classList.remove('hb');   // R27: the border is the frame's edges
-  ins.style.visibility = insL.style.visibility = on ? 'hidden' : '';
+  ins.style.visibility = insL.style.visibility = insLV.style.visibility = on ? 'hidden' : '';
 }
 // At the click: the frame jumps to its final state (any glide or fade-in ends now, transitions off inline), so the
 // geometry and the fill opacity sent are exactly what the next frame shows (V3: a click within a fade-in left the
@@ -573,10 +580,10 @@ function spaceGeometry(info) {
 }
 function pool(kind, i) {
   var list = insPool[kind], d = list[i];
-  if (!d) { d = D.createElement('div'); d.className = kind; insL.appendChild(d); list.push(d); }
-  d.style.display = ''; return d;
+  if (!d) { d = D.createElement('div'); d.className = kind; insL.appendChild(d); list.push(d); d._tw = D.createElement('div'); d._tw.className = kind + 'v vz'; insLV.appendChild(d._tw); }
+  both(d, function (e) { e.style.display = ''; }); return d;
 }
-function trim(kind, n) { var list = insPool[kind]; for (var i = n; i < list.length; i++) list[i].style.display = 'none'; }
+function trim(kind, n) { var list = insPool[kind]; for (var i = n; i < list.length; i++) both(list[i], function (e) { e.style.display = 'none'; }); }
 function f2(v) { return (Math.round(v * 100) / 100).toString(); }
 function rectPath(x, y, w, h, r, arcs) {
   r = Math.max(0, Math.min(r, w / 2, h / 2));
@@ -612,9 +619,10 @@ function labelPlace(b, lw, obstacles, air) {
   for (var k = 0; k < c.length; k++) {
     var p = { x: Math.max(0, Math.min(c[k].x, innerWidth - lw)), y: Math.max(0, Math.min(c[k].y, innerHeight - lh)), w: lw, h: lh }, ok = true;
     for (var q = 0; q < obstacles.length && ok; q++) if (hits(p, obstacles[q])) ok = false;
-    if (ok) return p;
+    if (ok) { p.c = p.x !== c[k].x || p.y !== c[k].y; return p; }   // c (anim J6): held by the viewport
   }
-  return { x: Math.max(0, Math.min(x, innerWidth - lw)), y: Math.max(0, Math.min(y, innerHeight - lh)), w: lw, h: lh };
+  var px = Math.max(0, Math.min(x, innerWidth - lw)), py = Math.max(0, Math.min(y, innerHeight - lh));
+  return { x: px, y: py, w: lw, h: lh, c: px !== x || py !== y };
 }
 function drawSpace(g) {
   var counts = { pl: 0, gl: 0, ml: 0 };
@@ -625,12 +633,13 @@ function drawSpace(g) {
   layer(gapEl, gd || null, 'nonzero');
   var md = ''; for (var m = 0; m < g.margins.length && m < 96; m++) { var mb = g.margins[m]; md += rectPath(mb.x, mb.y, mb.w, mb.h, 0); }
   layer(marEl, md || null, 'nonzero');   // choice B: the children's own margins, flat
+  viewSize(viewWrap);
   var obstacles = labelBox.slice();
   for (var j = 0; j < g.labels.length && j < 12; j++) {
     var l = g.labels[j], lk = l.k === 2 ? 'ml' : l.k ? 'gl' : 'pl', e = pool(lk, counts[lk]++);
-    e.textContent = l.t;
-    var pl = labelPlace(l.b, e.offsetWidth || 20, obstacles, l.k === 2 ? 12 : 4); obstacles.push(pl);
-    e.style.transform = 'translate(' + pl.x.toFixed(2) + 'px,' + pl.y.toFixed(2) + 'px)';
+    txt(e, l.t);
+    var pl = labelPlace(l.b, e.offsetWidth || 20, obstacles, l.k === 2 ? 12 : 4), tv = 'translate(' + pl.x.toFixed(2) + 'px,' + pl.y.toFixed(2) + 'px)'; obstacles.push(pl);
+    both(e, function (x) { x.style.transform = tv; }); held(e, pl.c);
     l.x = pl.x; l.y = pl.y; l.w = pl.w; l.h = 14;
   }
   trim('pl', counts.pl); trim('gl', counts.gl); trim('ml', counts.ml);
@@ -638,7 +647,7 @@ function drawSpace(g) {
 // Anim J8: the inspector always fades (reduced motion too: an opacity only, never a half state); `quick`: the 90 ms fade-out
 // of the old values when the target changes (over before the new ones are drawn, 120 ms later).
 function insFade(on, animate, quick) {
-  for (var i = 0, l = [ins, insL]; i < 2; i++) {
+  for (var i = 0, l = [ins, insL, insLV]; i < 3; i++) {
     if (animate) l[i].classList.add('on'); else l[i].classList.remove('on');
     l[i].style.transition = animate && quick ? 'opacity 90ms ease-out' : '';
     l[i].style.opacity = on ? '1' : '0';
@@ -710,7 +719,19 @@ function frameBox(r) {
 }
 // The same box on any frame element (hover .f, conversation .cf, bubble .bf, chat mark .mf): position, size, border.
 // R45: a label at a point snapped to device pixels (the same text pixels in the hover and the bubble labels).
-function atPx(el, x, y) { el.style.transform = 'translate(' + snap(x).toFixed(6) + 'px,' + snap(y).toFixed(6) + 'px)'; }
+function atPx(el, x, y) { var v = 'translate(' + snap(x).toFixed(6) + 'px,' + snap(y).toFixed(6) + 'px)'; el.style.transform = v; if (el._tw) el._tw.style.transform = v; }
+// Anim J6 (the part kept from the label flip item): a label the viewport holds — clamped to an edge of the window, not to
+// its frame — sat in the document-anchored layer: a scroll moved it with the page for a frame (the compositor scrolls the
+// layer before the next frame puts it back), then it snapped back to the edge. Such a label is now drawn from its twin in a
+// viewport-fixed layer: every write goes to both (same text, classes, place, transitions: a glide runs in both on one
+// clock) and `held` only chooses which one is visible. Same places as before; the flip above / under the frame unchanged.
+function both(el, f) { f(el); if (el._tw) f(el._tw); }
+function txt(el, t) { both(el, function (e) { if (e.textContent !== t) e.textContent = t; }); }
+function cls(el, c, on) { both(el, function (e) { if (on) e.classList.add(c); else e.classList.remove(c); }); }
+function held(el, on) { if (!el._tw) return; if (on) { el.classList.add('vz'); el._tw.classList.remove('vz'); } else { el.classList.remove('vz'); el._tw.classList.add('vz'); } }
+function viewSize(w) {
+  var de = D.documentElement; w.style.width = Math.min(innerWidth, (de && de.clientWidth) || innerWidth) + 'px'; w.style.height = Math.min(innerHeight, (de && de.clientHeight) || innerHeight) + 'px';
+}
 function boxTo(el, fb, viaTransform) {
   if (viaTransform !== false) el.style.transform = 'translate(' + fb.x.toFixed(6) + 'px,' + fb.y.toFixed(6) + 'px)';
   el.style.width = fb.w.toFixed(6) + 'px'; el.style.height = fb.h.toFixed(6) + 'px'; el.style.borderWidth = edgePx().toFixed(6) + 'px';
@@ -719,12 +740,16 @@ function boxTo(el, fb, viaTransform) {
 // the frame's top (24 px above the element); under the frame when there is no room above. R15: 2 px from the sides.
 // `both`: false when the two do not fit side by side: R33, the size label then goes UNDER the name, inside the frame,
 // flush with its inner top-left corner (same style, same corners); under the name when the labels are below the frame.
+// lc / rc (anim J6): the name / size label is held by the viewport (clamped to one of its edges), not by its frame.
 function labelsPlace(fb, lw, rw) {
   var above = fb.y - 20 >= 0, y = above ? fb.y - 20 : Math.min(fb.y + fb.h, innerHeight - 20);
   var lx = Math.max(2, Math.min(fb.x, innerWidth - 2 - lw)), rx = Math.min(innerWidth - 2, fb.x + fb.w) - rw;
-  if (rx >= lx + lw + 2) return { lx: lx, rx: rx, y: y, ry: y, both: true, ra: true };
+  var yc = !above && y !== fb.y + fb.h, lc = lx !== fb.x || yc;
+  if (rx >= lx + lw + 2) return { lx: lx, rx: rx, y: y, ry: y, both: true, ra: true, lc: lc, rc: fb.x + fb.w > innerWidth - 2 || yc };
   var e = edgeShown(), ix = Math.max(2, Math.min(fb.x + e, innerWidth - 2 - rw));
-  return above ? { lx: lx, rx: ix, y: y, ry: fb.y + e, both: false } : { lx: lx, rx: lx, y: y, ry: Math.min(y + 20, innerHeight - 20), both: false };
+  if (above) return { lx: lx, rx: ix, y: y, ry: fb.y + e, both: false, lc: lc, rc: ix !== fb.x + e };
+  var ry = Math.min(y + 20, innerHeight - 20);
+  return { lx: lx, rx: lx, y: y, ry: ry, both: false, lc: lc, rc: lc || ry !== y + 20 };
 }
 // Iframes case 2 (Paper 26EN-0 / 26EO-0): the name label of an iframe of another site INSIDE the frame, flush with its inner
 // top-left corner (kept in the viewport when the frame's top is out of it); the size label where it always is (flush with
@@ -739,7 +764,7 @@ function xoLabelsPlace(fb, lw, rw) {
   var e = edgeShown(), above = fb.y - 20 >= 0;
   var lx = Math.max(2, Math.min(fb.x + e, innerWidth - 2 - lw)), ly = Math.min(Math.max(fb.y + e, 0), innerHeight - 20);
   var rx = Math.min(innerWidth - 2, fb.x + fb.w) - rw, ry = above ? fb.y - 20 : Math.min(fb.y + fb.h, innerHeight - 20);
-  return { lx: lx, y: ly, rx: rx, ry: ry, both: false, ra: true };
+  return { lx: lx, y: ly, rx: rx, ry: ry, both: false, ra: true, lc: lx !== fb.x + e || ly !== fb.y + e, rc: fb.x + fb.w > innerWidth - 2 || (!above && ry !== fb.y + fb.h) };
 }
 // Anim J7: the size label rides the frame's right edge when it sits there — its width changes at once with its text, its
 // right edge glides with the frame's corner (before: placed by its NEW width from the start, its right edge began off the
@@ -748,8 +773,8 @@ function xoLabelsPlace(fb, lw, rw) {
 // hover and in the bubble's labels, placed by this same rule).
 var l2ra = null;
 function sizeAt(el, lp, rw, glides) {
-  if (glides) { if (l2ra !== null && l2ra !== !!lp.ra) el.classList.add('tt'); else el.classList.remove('tt'); l2ra = !!lp.ra; }
-  el.style.translate = lp.ra ? (-snap(rw)).toFixed(6) + 'px 0px' : '0px 0px';
+  if (glides) { cls(el, 'tt', l2ra !== null && l2ra !== !!lp.ra); l2ra = !!lp.ra; }
+  var tl = lp.ra ? (-snap(rw)).toFixed(6) + 'px 0px' : '0px 0px'; both(el, function (e) { e.style.translate = tl; });
   atPx(el, lp.ra ? lp.rx + rw : lp.rx, lp.ry);
 }
 // The value labels keep off the element labels (both boxes, + 2 px of air).
@@ -783,8 +808,7 @@ function place(info) {
   var fb = frameBox(r);
   var other = xoOf(info);   // iframes case 2: an iframe of another site — « iframe · autre site », inside the frame
   var tag = seg(other ? info.frame : info.el), t1 = info.range ? 'texte' : other ? XO_LABEL : tag, t2 = Math.round(r.w) + 'x' + Math.round(r.h);   // R14 (Paper writes « 240x44 »)
-  if (label.textContent !== t1) label.textContent = t1; if (label2.textContent !== t2) label2.textContent = t2;
-  if (other) label.classList.add('xi'); else label.classList.remove('xi');
+  txt(label, t1); txt(label2, t2); cls(label, 'xi', !!other);
   var lw = label.offsetWidth || 120, rw = label2.offsetWidth || 60, lp = other ? xoLabelsPlace(fb, lw, rw) : labelsPlace(fb, lw, rw);
   // anim J1: the same element and nothing moved (the pointer moving inside it, a frame with no change): nothing is written,
   // so a running glide or fade-in goes on to its end; it moved (scroll, resize, reflow): it jumps, the fade goes on
@@ -796,6 +820,7 @@ function place(info) {
   if (first) moveOnly(true);
   boxTo(fill, fb);   // R27: one bordered box, the conversation frame's rectangle
   atPx(label, lp.lx, lp.y); sizeAt(label2, lp, rw, true);   // R33: the size label never disappears; R45: device pixels
+  viewSize(viewWrap); held(label, lp.lc); held(label2, lp.rc);   // anim J6: the one the viewport holds, from the fixed layer
   labelBox = labelBoxes(lp, lw, rw);
   if (first) { void getComputedStyle(fill).transform; moveOnly(false); setOpacity(1); shown = true; }
   else if (fading) { setOpacity(1); shown = true; }
@@ -1313,30 +1338,31 @@ function followCheck() {
 // D1: the frame + two labels of the bubble's element (document-anchored like the marks: glued while scrolling)
 var bx = null;
 function bxPlace(el, r, at) {
-  if (!follow || !follow.draw || !el) { if (bx) { try { bx.wrap.remove(); } catch (e) {} bx = null; } return; }
+  if (!follow || !follow.draw || !el) { if (bx) { try { bx.wrap.remove(); bx.vwrap.remove(); } catch (e) {} bx = null; } return; }
   var ox = at ? at.x : 0, oy = at ? at.y : 0, full = { left: r.left + ox, top: r.top + oy, width: r.width, height: r.height };
   // inside a frame: only what the frame shows of the element is framed (a frame's scroll may hide a part of it, or all of
   // it: then nothing is drawn over the page around the frame)
   var vis = { x: full.left, y: full.top, w: full.width, h: full.height };
   if (at && at.clip) {
     var c = at.clip, cl = Math.max(vis.x, c.x), ct = Math.max(vis.y, c.y), cr = Math.min(vis.x + vis.w, c.x + c.w), cb = Math.min(vis.y + vis.h, c.y + c.h);
-    if (cr - cl < 1 || cb - ct < 1) { if (bx) bx.wrap.style.display = 'none'; if (insEl === el) placeSpace(null, false); return; }
+    if (cr - cl < 1 || cb - ct < 1) { if (bx) bx.wrap.style.display = bx.vwrap.style.display = 'none'; if (insEl === el) placeSpace(null, false); return; }
     vis = { x: cl, y: ct, w: cr - cl, h: cb - ct };
   }
   if (!bx) {
     var wrap = D.createElement('div'); wrap.className = 'w'; var box = D.createElement('div'); box.className = 'bx';
     var fr = D.createElement('div'); fr.className = 'bf'; var l1 = D.createElement('div'); l1.className = 'bl'; var l2 = D.createElement('div'); l2.className = 'bl';
     box.appendChild(fr); box.appendChild(l1); box.appendChild(l2); wrap.appendChild(box); root.insertBefore(wrap, markWrap);
-    bx = { wrap: wrap, box: box, frame: fr, left: l1, right: l2 };
+    var vwr = D.createElement('div'); vwr.className = 'w vw'; var vbox = D.createElement('div'); vbox.className = 'bx';   // anim J6: the twins
+    l1._tw = D.createElement('div'); l1._tw.className = 'blv vz'; l2._tw = D.createElement('div'); l2._tw.className = 'blv vz';
+    vbox.appendChild(l1._tw); vbox.appendChild(l2._tw); vwr.appendChild(vbox); root.insertBefore(vwr, markWrap);
+    bx = { wrap: wrap, box: box, frame: fr, left: l1, right: l2, vwrap: vwr };
   }
-  bx.wrap.style.display = ''; anchor(bx.wrap, el);
+  bx.wrap.style.display = bx.vwrap.style.display = ''; anchor(bx.wrap, el); viewSize(bx.vwrap);
   var fb = frameBox(vis);   // R15: 2 px from the window's sides; R27: the hover frame's box
   // anim J11: an iframe of another site keeps its hover label when its bubble opens (« iframe · autre site », mono, inside
   // the frame — iframes case 2); before, the click swapped it for « iframe.x » above the frame, in another font, in one frame
   var other = isXo(el), t1 = other ? XO_LABEL : String(follow.draw.label || seg(el)).slice(0, 120), t2 = Math.round(r.width) + 'x' + Math.round(r.height);
-  if (other) bx.left.classList.add('xi'); else bx.left.classList.remove('xi');
-  if (bx.left.textContent !== t1) bx.left.textContent = t1;
-  if (bx.right.textContent !== t2) bx.right.textContent = t2;
+  cls(bx.left, 'xi', other); txt(bx.left, t1); txt(bx.right, t2);
   var lw = bx.left.offsetWidth || 120, rw = bx.right.offsetWidth || 60, lp = other ? xoLabelsPlace(fb, lw, rw) : labelsPlace(fb, lw, rw);
   // R16: the padding and gap of the selected element stay drawn, bubble open. R37: computed in the same frame as the
   // frame and its labels (glued while scrolling); the soft transition only when a VALUE changed (padding, gap, size),
@@ -1362,6 +1388,7 @@ function bxPlace(el, r, at) {
   boxTo(bx.frame, fb); if (cmOn(el)) bx.frame.classList.add('nb'); else bx.frame.classList.remove('nb');
   atPx(bx.left, lp.lx, lp.y);
   sizeAt(bx.right, lp, rw, false);   // R33: under the name, inside the frame, when narrow; R45: placed as the hover labels
+  held(bx.left, lp.lc); held(bx.right, lp.rc);   // anim J6
   if (spaced) {
     labelBox = labelBoxes(lp, lw, rw);
     anchor(frameWrap, el);
@@ -1390,6 +1417,7 @@ function spaceKey(g, r) {
 // R16: soft updates of the selected element's inspector (not for the hover, which jumps to another element)
 function smooth(on) {
   var l = [padEl, gapEl, marEl].concat(insPool.pl, insPool.gl, insPool.ml, bx ? [bx.frame, bx.left, bx.right] : []);   // anim J12: the frame and its labels too
+  for (var t = l.length - 1; t >= 0; t--) if (l[t]._tw) l.push(l[t]._tw);   // anim J6: and their twins
   for (var i = 0; i < l.length; i++) { if (on && !reduced) l[i].classList.add('sm'); else l[i].classList.remove('sm'); }
 }
 // Anim J4 / bubble 6: the bubble closes — its frame and labels become the hover / selection frame in the same image (same
@@ -1401,9 +1429,10 @@ function takeOver(el) {
   glide(false); moveOnly(false);
   fill.style.transform = bx.frame.style.transform; fill.style.width = bx.frame.style.width; fill.style.height = bx.frame.style.height; fill.style.borderWidth = bx.frame.style.borderWidth;
   if (bx.frame.classList.contains('nb')) fill.classList.add('nb'); else fill.classList.remove('nb');
-  label.textContent = bx.left.textContent; label2.textContent = bx.right.textContent;
-  if (bx.left.classList.contains('xi')) label.classList.add('xi'); else label.classList.remove('xi');
-  label.style.transform = bx.left.style.transform; label2.style.transform = bx.right.style.transform; label2.style.translate = bx.right.style.translate;
+  txt(label, bx.left.textContent); txt(label2, bx.right.textContent); cls(label, 'xi', bx.left.classList.contains('xi'));
+  var t1 = bx.left.style.transform, t2 = bx.right.style.transform, t3 = bx.right.style.translate;
+  both(label, function (e) { e.style.transform = t1; }); both(label2, function (e) { e.style.transform = t2; e.style.translate = t3; });
+  viewSize(viewWrap); held(label, bx.left.classList.contains('vz')); held(label2, bx.right.classList.contains('vz'));
   setOpacity(1); for (var i = 0; i < parts.length; i++) void getComputedStyle(parts[i]).opacity;
   glide(true);
   shown = true; hiddenAt = 0; placed = { el: el, range: null, key: '' };   // the next placement of this element writes the same values
