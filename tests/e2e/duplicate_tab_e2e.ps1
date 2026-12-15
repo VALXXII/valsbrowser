@@ -151,6 +151,12 @@ try {
   $modeOn = (Log-Count 'ANNOTATE mode on') -gt $on
   Check $modeOn 'annotation: the mode on (Ctrl+Maj+A)'
   [void](Shot (Window-Rect) 'annotation-on' 0)
+  # The mode's first-time tutorial keeps every key while it is open (AnnotationSurfaceFocus): « Plus tard » first.
+  $later = [Windows.Automation.AutomationElement]::RootElement.FindFirst($TS::Descendants, (New-Object Windows.Automation.AndCondition((Cond $UIA::NameProperty 'Plus tard'), (Cond $UIA::ProcessIdProperty $proc.Id))))
+  if ($later) { $lr = $later.Current.BoundingRectangle; [DupW]::Click([int]($lr.X + $lr.Width / 2), [int]($lr.Y + $lr.Height / 2), $false); Start-Sleep 2; '     annotation tutorial: « Plus tard »' }
+  else { Keys '{ESC}'; '     annotation tutorial: « Plus tard » not found, Échap' }
+  Front; Check ((Log-Count 'ANNOTATE mode off') -eq 0) 'annotation: the mode still on, tutorial set aside'
+  [void](Shot (Window-Rect) 'annotation-ready' 0)
   $off = Log-Count 'ANNOTATE mode off (tab change)'; $on2 = Log-Count 'ANNOTATE mode on'; Keys '^+k'; Start-Sleep 3
   Check ((Log-Count 'ANNOTATE mode off (tab change)') -eq $off + 1 -and (Log-Count 'ANNOTATE mode on') -eq $on2 -and (Active-Index) -eq 1) "annotation: the copy active, the mode left with the original, not on the copy ($(Tab-Line))"
   [void](Shot (Window-Rect) 'annotation-after-duplicate' 0)
