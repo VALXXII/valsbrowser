@@ -263,7 +263,7 @@ try:
         s = sample(f'reshow-{delay}', 700)
         # a move while it is SEEN: two consecutive visible samples at different places, the first one still showing (> 2 %)
         vis = [x for x in s if x[1] and x[2]]
-        moved_seen = [(a, b) for a, b in zip(vis, vis[1:]) if a[2] != b[2] and a[3] > 5 and b[0] - a[0] < 10]
+        moved_seen = [(a, b) for a, b in zip(vis, vis[1:]) if a[2] != b[2] and 5 < a[3] < 250 and b[0] - a[0] < 10]   # fading (not the #14 glide at full opacity)
         if moved_seen: reproduced.append((delay, moved_seen[:3]))
         say(f'    #15 delay {delay} ms: {len(s)} samples, moved while fading: {len(moved_seen)}')
     check(True, f'#15 measured at 5 delays: {"REPRODUCED " + str(reproduced) if reproduced else "not reproduced (the fading card is hidden before it moves)"}')
