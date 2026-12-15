@@ -1171,7 +1171,9 @@ function cmSet(list) {
       // a mark at opacity 0 left the element without a contour (the chat team's single send at a close, bubble 14:
       // measured 1 -> 0 -> 0.22 … in page_anim.py). It is there at once; only its tag (new) fades in.
       if (m.el && ((bx && follow && follow.el === m.el && bx.wrap.style.display !== 'none') || (placed && placed.el === m.el && (shown || hiddenAt)))) {
-        m.box.style.opacity = '1'; m.tag.style.transition = 'opacity 120ms ease-out'; fadeIn(m.tag);
+        // (its placement just computed its style at opacity 0: without « none » the 120 ms fade would still start)
+        m.box.style.transition = 'none'; m.box.style.opacity = '1'; void getComputedStyle(m.box).opacity; m.box.style.transition = '';
+        m.tag.style.transition = 'opacity 120ms ease-out'; fadeIn(m.tag);
       } else fadeIn(m.box);
     }
   }
