@@ -164,6 +164,7 @@ struct Mark {
     double rx = 0, ry = 0, rw = 0, rh = 0; std::string rtext;   // R14: the size label at the right (absent: none)
     bool hasPad = false; double pad[8]{}; double radius = 0, innerRadius = 0, vw = 0, vh = 0;   // V3-B: padding ring, viewport
     std::vector<SpaceBand> bands; std::vector<SpaceLabel> labels;                                 // V3-B: gaps, value labels
+    std::vector<SpaceBand> keep;   // anim J3: the margin bands and their value labels (the native copy keeps those pixels too)
     bool HasSpace() const { return hasPad || !bands.empty(); }
 };
 struct Selection {
@@ -177,7 +178,7 @@ struct Selection {
 
 
 // V3-B: mark.sp — { pad: [ox, oy, ow, oh, ix, iy, iw, ih] | null, radius, inner, gaps: [[x, y, w, h]...],
-// labels: [[kind, x, y, w, h, text]...], vw, vh }. False = ignore it.
+// labels: [[kind, x, y, w, h, text]...], keep: [[x, y, w, h]...] (optional, anim J3), vw, vh }. False = ignore it.
 inline bool ParseSpaceMark(const SJ::Value& sp, Mark& m) {
     using namespace detail; constexpr double lim = 1e6;
     if (!sp.IsObject()) return false;
@@ -202,11 +203,20 @@ inline bool ParseSpaceMark(const SJ::Value& sp, Mark& m) {
             !Str(&i.items[5], x.text, 16)) return false;
         x.kind = k >= .5 ? 1 : 0; out.labels.push_back(x);
     }
+    if (const auto* k = sp.Get("keep"); k && !k->IsNull()) {
+        if (!k->IsArray() || k->items.size() > 128) return false;
+        for (const auto& i : k->items) {
+            if (!i.IsArray() || i.items.size() != 4) return false;
+            SpaceBand x;
+            if (!Num(&i.items[0], x.x, -lim, lim) || !Num(&i.items[1], x.y, -lim, lim) || !Num(&i.items[2], x.w, 0, lim) || !Num(&i.items[3], x.h, 0, lim)) return false;
+            out.keep.push_back(x);
+        }
+    }
     if (const auto* r = sp.Get("radius")) { if (!Num(r, out.radius, 0, 10000)) return false; }
     if (const auto* r = sp.Get("inner")) { if (!Num(r, out.innerRadius, 0, 10000)) return false; }
     if (!Num(sp.Get("vw"), out.vw, 1, 100000) || !Num(sp.Get("vh"), out.vh, 1, 100000)) return false;
     m.hasPad = out.hasPad; std::copy(out.pad, out.pad + 8, m.pad); m.radius = out.radius; m.innerRadius = out.innerRadius; m.vw = out.vw; m.vh = out.vh;
-    m.bands = std::move(out.bands); m.labels = std::move(out.labels); return true;
+    m.bands = std::move(out.bands); m.labels = std::move(out.labels); m.keep = std::move(out.keep); return true;
 }
 // V3-B: target.spacing from the page (tolerant: malformed => no spacing).
 inline BA::Spacing ParseSpacing(const SJ::Value* v) {
@@ -244,7 +254,7 @@ inline bool ParseSelection(const SJ::Value& v, Selection& out, std::string* why 
         if (mk->Get("rw")) {   // R14: optional; malformed drops the size label only
             if (!Num(mk->Get("rx"), m.rx, -lim, lim) || !Num(mk->Get("ry"), m.ry, -lim, lim) || !Num(mk->Get("rw"), m.rw, 0, 4000) || !Num(mk->Get("rh"), m.rh, 0, 200) || !Str(mk->Get("rtext"), m.rtext, 160)) { m.rw = m.rh = 0; m.rtext.clear(); }
         }
-        if (const auto* sp = mk->Get("sp"); sp && !sp->IsNull() && !ParseSpaceMark(*sp, m)) { m.hasPad = false; m.bands.clear(); m.labels.clear(); }
+        if (const auto* sp = mk->Get("sp"); sp && !sp->IsNull() && !ParseSpaceMark(*sp, m)) { m.hasPad = false; m.bands.clear(); m.labels.clear(); m.keep.clear(); }
     }
     auto& g = s.target;
     if (!Str(t->Get("kind"), g.kind, 16) || (g.kind != "element" && g.kind != "selection")) return bad("target.kind");

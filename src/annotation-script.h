@@ -485,8 +485,13 @@ function spaceMark() {
   var gaps = [], labels = [], p = insData.pad;
   for (var i = 0; i < insData.gaps.length && i < 96; i++) { var b = insData.gaps[i]; gaps.push([r2(b.x), r2(b.y), r2(b.w), r2(b.h)]); }
   for (var j = 0; j < insData.labels.length && labels.length < 12; j++) { var l = insData.labels[j]; if (l.w && l.k < 2) labels.push([l.k, r2(l.x), r2(l.y), r2(l.w), 14, l.t]); }   // margins (k 2): the page's only
+  // anim J3: the rest of the inspector as drawn — the children's margin bands and their value labels — so that the native
+  // copy keeps exactly the mark's own pixels from the screen and nothing of the page around them
+  var keep = [];
+  for (var m = 0; m < insData.margins.length && keep.length < 96; m++) { var mb = insData.margins[m]; keep.push([r2(mb.x), r2(mb.y), r2(mb.w), r2(mb.h)]); }
+  for (var n = 0; n < insData.labels.length && keep.length < 128; n++) { var ml = insData.labels[n]; if (ml.w && ml.k === 2) keep.push([r2(ml.x), r2(ml.y), r2(ml.w), 14]); }
   return { pad: p ? [r2(p.ox), r2(p.oy), r2(p.ow), r2(p.oh), r2(p.ix), r2(p.iy), r2(p.iw), r2(p.ih)] : null, radius: p ? r2(p.r) : 0, inner: p ? r2(p.ri) : 0,
-           gaps: gaps, labels: labels, vw: innerWidth, vh: innerHeight };
+           gaps: gaps, labels: labels, keep: keep, vw: innerWidth, vh: innerHeight };
 }
 
 // ---- spacing inspector (V3-B, Paper 5.3)

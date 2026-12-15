@@ -226,6 +226,13 @@ static void V3B() {
     CHECK(b.env.op == AH::Op::Select && b.selection.mark.present && !b.selection.mark.HasSpace() && b.selection.mark.labels.empty());
     bad = sp; bad.replace(bad.find("[141,97,338,177,161,117,298,137]"), 32, "[141,97,338]");
     CHECK(!AH::CheckMessage(Message(n, 7, "select", Select(target) + bad), n, 7).selection.mark.HasSpace());
+    // anim J3: the optional « keep » rectangles (margin bands and their labels) reach the mark; a malformed one drops the inspector
+    {   std::string k = sp; k.replace(k.find("\"vw\":1180"), 9, "\"keep\":[[161,131,298,6],[300,128,16,14]],\"vw\":1180");
+        auto e = AH::CheckMessage(Message(n, 7, "select", Select(target) + k), n, 7);
+        CHECK(e.selection.mark.hasPad && e.selection.mark.keep.size() == 2 && e.selection.mark.keep[0].y == 131 && e.selection.mark.keep[1].w == 16);
+        CHECK(c.selection.mark.keep.empty());   // an older page: nothing more kept
+        k = sp; k.replace(k.find("\"vw\":1180"), 9, "\"keep\":[[161,131,\"x\",6]],\"vw\":1180");
+        CHECK(!AH::CheckMessage(Message(n, 7, "select", Select(target) + k), n, 7).selection.mark.HasSpace()); }
     std::string t2 = GoodTarget; t2.replace(t2.find("\"sourceAttributes\":{}"), 21, "\"sourceAttributes\":{},\"spacing\":{\"padding\":[1,2,3],\"layout\":\"flex\"}");
     auto d = AH::CheckMessage(Message(n, 7, "select", Select(t2)), n, 7);
     CHECK(d.env.op == AH::Op::Select && !d.selection.target.spacing.present);

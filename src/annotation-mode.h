@@ -683,6 +683,7 @@ bool ShowFrame(const std::shared_ptr<Tab>& t, const AH::Selection& sel) {
     // V3-B: the spacing inspector (padding ring, gaps, value labels, the viewport of the hatches' phase)
     m.hasPad = sel.mark.hasPad; std::copy(sel.mark.pad, sel.mark.pad + 8, m.pad); m.radius = sel.mark.radius; m.innerRadius = sel.mark.innerRadius; m.vw = sel.mark.vw; m.vh = sel.mark.vh;
     for (const auto& b : sel.mark.bands) m.gaps.push_back({b.x, b.y, b.w, b.h});
+    for (const auto& b : sel.mark.keep) m.keep.push_back({b.x, b.y, b.w, b.h});   // anim J3: margin bands and their labels
     for (const auto& l : sel.mark.labels) m.labels.push_back({l.kind, l.x, l.y, l.w, l.h, AH::Wide(l.text)});
     if (sel.mark.HasSpace()) {   // QA evidence: what the native copy draws for the inspector
         std::wstring labels; for (const auto& l : m.labels) labels += (labels.empty() ? L"" : L",") + std::wstring(l.kind ? L"g" : L"p") + l.text;
