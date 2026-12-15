@@ -198,7 +198,9 @@ root.innerHTML = '<style>' +
   // rounded: 18 high, padding 0 6 (the 12 px line centred), JetBrains Mono 400 10/12, white, normal tracking
   '.bl.xi,.l.xi{font:400 10px/12px "Browser Annotation Mono","JetBrains Mono",ui-monospace,monospace;height:18px;padding:3px 6px;border-radius:0 0 3px 0;letter-spacing:0}' +
   // R16: the selected element's inspector follows a change of its values softly (same path structure: interpolated)
-  '.pb.sm,.gb.sm,.mb.sm{transition:clip-path 160ms cubic-bezier(.23,1,.32,1)}.pl.sm,.gl.sm,.ml.sm{transition:transform 160ms cubic-bezier(.23,1,.32,1)}' +
+  '.pb.sm,.gb.sm,.mb.sm{transition:clip-path 160ms cubic-bezier(.23,1,.32,1)}.pl.sm,.gl.sm,.ml.sm,.bl.sm{transition:transform 160ms cubic-bezier(.23,1,.32,1)}' +
+  // anim J12: the bubble element's frame follows a value change on the inspector's clock and curve (its labels above)
+  '.bf.sm{transition:transform 160ms cubic-bezier(.23,1,.32,1),width 160ms cubic-bezier(.23,1,.32,1),height 160ms cubic-bezier(.23,1,.32,1)}' +
   '.s{position:fixed;left:0;top:0;width:0;height:0;pointer-events:auto;background:transparent}' +
   '.i,.j{position:fixed;left:0;top:0;width:0;height:0;opacity:0;pointer-events:none}.i.on,.j.on{transition:opacity 120ms ease-out}' +
   '.pb,.gb,.mb,.pl,.gl,.ml{position:fixed;left:0;top:0;box-sizing:border-box}' +
@@ -577,8 +579,7 @@ function pool(kind, i) {
 function trim(kind, n) { var list = insPool[kind]; for (var i = n; i < list.length; i++) list[i].style.display = 'none'; }
 function f2(v) { return (Math.round(v * 100) / 100).toString(); }
 function rectPath(x, y, w, h, r) {
-  r = Math.max(0, Math.min(r, w / 2, h / 2));
-  if (!(r > 0.01)) return 'M' + f2(x) + ' ' + f2(y) + 'h' + f2(w) + 'v' + f2(h) + 'h' + f2(-w) + 'z';
+  r = Math.max(0, Math.min(r, w / 2, h / 2)); if (!(r > 0.01)) r = 0;   // anim J12: always the same commands (arcs of radius 0): interpolable
   var a = 'a' + f2(r) + ' ' + f2(r) + ' 0 0 1 ';
   return 'M' + f2(x + r) + ' ' + f2(y) + 'h' + f2(w - 2 * r) + a + f2(r) + ' ' + f2(r) + 'v' + f2(h - 2 * r) + a + f2(-r) + ' ' + f2(r) +
          'h' + f2(-(w - 2 * r)) + a + f2(-r) + ' ' + f2(-r) + 'v' + f2(-(h - 2 * r)) + a + f2(r) + ' ' + f2(-r) + 'z';
@@ -1327,7 +1328,6 @@ function bxPlace(el, r, at) {
   }
   bx.wrap.style.display = ''; anchor(bx.wrap, el);
   var fb = frameBox(vis);   // R15: 2 px from the window's sides; R27: the hover frame's box
-  boxTo(bx.frame, fb); if (cmOn(el)) bx.frame.classList.add('nb'); else bx.frame.classList.remove('nb');
   // anim J11: an iframe of another site keeps its hover label when its bubble opens (« iframe · autre site », mono, inside
   // the frame — iframes case 2); before, the click swapped it for « iframe.x » above the frame, in another font, in one frame
   var other = isXo(el), t1 = other ? XO_LABEL : String(follow.draw.label || seg(el)).slice(0, 120), t2 = Math.round(r.width) + 'x' + Math.round(r.height);
@@ -1335,25 +1335,46 @@ function bxPlace(el, r, at) {
   if (bx.left.textContent !== t1) bx.left.textContent = t1;
   if (bx.right.textContent !== t2) bx.right.textContent = t2;
   var lw = bx.left.offsetWidth || 120, rw = bx.right.offsetWidth || 60, lp = other ? xoLabelsPlace(fb, lw, rw) : labelsPlace(fb, lw, rw);
-  atPx(bx.left, lp.lx, lp.y);
-  sizeAt(bx.right, lp, rw, false);   // R33: under the name, inside the frame, when narrow; R45: placed as the hover labels
   // R16: the padding and gap of the selected element stay drawn, bubble open. R37: computed in the same frame as the
   // frame and its labels (glued while scrolling); the soft transition only when a VALUE changed (padding, gap, size),
   // never for a move (scroll, window resize), and never while a restyle (R36) is followed frame by frame.
-  if (follow.el && !peek && !(cur && cur.range)) {
+  // Anim J12: decided BEFORE anything is written, for the frame, its two labels and the inspector together (one clock,
+  // one curve: before, the hatches grew for 160 ms inside a frame that had jumped); a change of the inspector's structure
+  // (a band, a value label, a rounded corner more or less: a path that cannot be interpolated) jumps everything together.
+  // Bubble 16: a move (the page or an inner box scrolled: the element moved without changing size) ends a soft update at
+  // once — the hatches no longer slide behind a scroll that starts right after a value change.
+  var spaced = !!(follow.el && !peek && !(cur && cur.range)), info = null, g = null, now = performance.now();
+  if (spaced) {
+    var whole = vis.w >= full.width - 0.5 && vis.h >= full.height - 0.5;   // cut by its frame: no padding / gap drawn out of it
+    info = { el: el, range: null, frame: null, ox: ox, oy: oy, kind: 'main' }; g = whole ? spaceGeometry(info) : null;
+    var key = spaceKey(g, full), sig = spaceSig(g);
+    var resized = innerWidth !== insVW || innerHeight !== insVH; insVW = innerWidth; insVH = innerHeight;
+    var moved = scrollX !== insSX || scrollY !== insSY || (Math.abs(full.width - insW) < .01 && Math.abs(full.height - insH) < .01 && (Math.abs(full.left - insX) > .01 || Math.abs(full.top - insY) > .01));
+    insSX = scrollX; insSY = scrollY; insX = full.left; insY = full.top; insW = full.width; insH = full.height;
+    if (insShown && insEl === el && key !== insKey && !resized && !moved && sig === insSig && !tracking()) smUntil = now + 200;
+    if (resized || moved || sig !== insSig) smUntil = 0;
+    insKey = key; insSig = sig;
+  }
+  smooth(spaced && now < smUntil);
+  boxTo(bx.frame, fb); if (cmOn(el)) bx.frame.classList.add('nb'); else bx.frame.classList.remove('nb');
+  atPx(bx.left, lp.lx, lp.y);
+  sizeAt(bx.right, lp, rw, false);   // R33: under the name, inside the frame, when narrow; R45: placed as the hover labels
+  if (spaced) {
     labelBox = labelBoxes(lp, lw, rw);
     anchor(frameWrap, el);
-    var whole = vis.w >= full.width - 0.5 && vis.h >= full.height - 0.5;   // cut by its frame: no padding / gap drawn out of it
-    var info = { el: el, range: null, frame: null, ox: ox, oy: oy, kind: 'main' }, g = whole ? spaceGeometry(info) : null, key = spaceKey(g, full), now = performance.now();
-    var resized = innerWidth !== insVW || innerHeight !== insVH; insVW = innerWidth; insVH = innerHeight;
-    if (insShown && insEl === el && key !== insKey && !resized && !tracking()) smUntil = now + 200;
-    smooth(now < smUntil);
-    insKey = key;
     placeSpace(info, !insShown, g);
   }
 }
 // R37: the inspector's values relative to the element (what a scroll does not change), rounded to 1/4 px.
-var insKey = '', insVW = 0, insVH = 0, smUntil = 0;
+var insKey = '', insVW = 0, insVH = 0, smUntil = 0, insSig = '', insSX = 0, insSY = 0, insX = 0, insY = 0, insW = -1, insH = -1;
+// Anim J12: what the inspector's drawing is made of (its paths' commands, its value labels by band): two drawings with the
+// same structure interpolate, others cannot (the clip-path would jump, a value label would glide across with another value).
+function spaceSig(g) {
+  if (!g) return '';
+  var o = [g.pad ? (g.pad.iw > 0 && g.pad.ih > 0 ? 'P2' : 'P1') : 'P0', g.gaps.length, g.margins.length];
+  for (var i = 0; i < g.labels.length && i < 12; i++) o.push(g.labels[i].k + (g.labels[i].b && g.labels[i].b.side || ''));
+  return o.join('|');
+}
 function spaceKey(g, r) {
   if (!g) return '';
   var q = function (v) { return Math.round(v * 4) / 4; }, out = [q(r.width), q(r.height)], p = g.pad;
@@ -1365,7 +1386,7 @@ function spaceKey(g, r) {
 }
 // R16: soft updates of the selected element's inspector (not for the hover, which jumps to another element)
 function smooth(on) {
-  var l = [padEl, gapEl, marEl].concat(insPool.pl, insPool.gl, insPool.ml);
+  var l = [padEl, gapEl, marEl].concat(insPool.pl, insPool.gl, insPool.ml, bx ? [bx.frame, bx.left, bx.right] : []);   // anim J12: the frame and its labels too
   for (var i = 0; i < l.length; i++) { if (on && !reduced) l[i].classList.add('sm'); else l[i].classList.remove('sm'); }
 }
 // Anim J4 / bubble 6: the bubble closes — its frame and labels become the hover / selection frame in the same image (same
