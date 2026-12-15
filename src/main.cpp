@@ -229,6 +229,9 @@ struct Tab { unsigned serial=NextTabSerial(); Com<ICoreWebView2Controller> contr
     bool navigationHeld=false; std::wstring heldUri;   // its first navigation waits while the ad blocker is replaced (AdBlockHoldStart)
     // Overlay scrollbar (Paper V3 "Scrollbar minimale"): root scroll metrics posted by the page.
     NativeChrome::Scrollbar::Metrics scroll;
+    // « Dupliquer l'onglet »: where the original was scrolled, restored once after the copy's first navigation if it
+    // still shows that very address (DuplicateNavigationCompleted). Best effort: no scroll, no restore.
+    struct { std::wstring uri; float x=0,y=0; bool pending=false; } duplicateScroll;
     // Link preview: the engine's status text (hovered link), drawn by our own bubble.
     std::wstring status;
     // Paper p-D-0 surfaces: network error page, debug sandbox (opened by the user in this tab),
@@ -1248,6 +1251,53 @@ void NewTab(std::wstring uri=L"",int index=-1,std::wstring title=TR(tab_new));
 // SETTINGS(tabs): where a user-created tab ("+", Ctrl+T, menu) opens; -1 = at the end.
 int UserTabIndex(){return !smoke&&settings.tabPosition==BrowserSettings::TabPosition::NextToActive&&current>=0&&current<(int)pages.size()?current+1:-1;}
 void ReopenTab(){if(closedTabs.empty()||pages.size()>=128)return;auto tab=closedTabs.back();NewTab(tab.uri,tab.index,tab.title);if(!halted)closedTabs.pop_back();}
+// ---- « Dupliquer l'onglet » (tab menu under « Actualiser », Ctrl+Maj+K; Paper « 27 · Dupliquer l'onglet » A) --------
+// A new tab with the original's address and title, just right of it, active, opened like every new tab (CreateTab: the
+// tab-opening transition). Zoom, session and private window are the window's own. Not copied (WebView2 exposes neither):
+// the Back / Forward history (Back is greyed in the copy) and form contents (never copied by script). The home tab gives a
+// new home tab; the QA sandbox is never copied; an error / « HTTPS seulement » page and a sleeping tab keep their real
+// address in tab->uri; a POST result is reopened by its address, the form never sent again.
+// In the split view on screen, the copy joins it right after the original when one more page fits (SV::Fits, as the
+// menu's « Ajouter » rows); otherwise, or when the original's group is not on screen, it is a tab right of the group.
+struct DuplicatePlan{std::wstring uri,title;int index=-1;int group=0,insert=-1; /* group member slot for the copy; -1: a plain tab */};
+SplitView GroupView(int group);
+DuplicatePlan PlanDuplicate(const std::shared_ptr<Tab>& tab){
+    DuplicatePlan p;const int at=TabIndexOf(tab);if(!tab||tab->closed||at<0)return p;
+    const bool blank=tab->home||tab->uri.empty()||tab->sandbox||tab->sandboxPending||IsSandboxUri(tab->uri);
+    p.uri=blank?L"":tab->uri;p.title=blank?std::wstring(TR(tab_new)):tab->title;p.index=at+1;
+    const int g=tab->group&&splitGroups.count(tab->group)&&Members(tab->group).size()>=2?tab->group:0;if(!g)return p;
+    auto v=g==VisibleGroup()?CurrentSplit():SplitView{};
+    if(v.group==g&&SV::Fits(SV::Extent(ContentBox(),v.a.orientation),v.min,(int)v.members.size()+1)){
+        const int slot=(int)(std::find(v.members.begin(),v.members.end(),tab)-v.members.begin());p.group=g;p.insert=slot+1;return p;}
+    for(auto& m:Members(g))p.index=std::max(p.index,TabIndexOf(m)+1);   // right of the whole group
+    return p;
+}
+void AnnounceDuplicated(const std::wstring& label);
+// After CreateTab placed and selected the copy: its split view slot, the scroll to restore, the announcement.
+void SettleDuplicate(const std::shared_ptr<Tab>& original,const std::shared_ptr<Tab>& copy,const DuplicatePlan& p){
+    if(!copy||copy->closed||halted)return;
+    if(p.insert>=0){auto v=GroupView(p.group);if(v.group&&p.insert<=(int)v.members.size()){SV::Target t;t.kind=SV::Kind::Insert;t.index=p.insert;t.orientation=v.a.orientation;ApplySplitTarget(copy,t,nullptr,v);}}
+    // Scroll (best effort): the original's last root position reported by its page (viewport-scrollbar-host.h), never
+    // from an error page; restored once, only if the copy's first navigation lands on the same address.
+    if(original&&!p.uri.empty()&&original->scroll.valid&&original->https.shown.empty()&&original->errorPage.shown.empty()&&(original->scroll.x!=0||original->scroll.y!=0))
+        copy->duplicateScroll={p.uri,original->scroll.x,original->scroll.y,true};
+    AnnounceDuplicated(TabLabel(copy));
+}
+void DuplicateTab(std::shared_ptr<Tab> tab){
+    if(halted||!tab||tab->closed)return;const auto p=PlanDuplicate(tab);if(p.index<0)return;
+    if(pages.size()>=128){ShowTabLimitToast(p.uri);return;}   // the usual « limit reached » message
+    const size_t before=pages.size();NewTab(p.uri,p.index,p.title);
+    if(pages.size()!=before+1||p.index>=(int)pages.size())return;   // no engine yet: nothing opened
+    auto copy=pages[p.index];if(copy==tab||copy!=Active())return;
+    Log(L"TABS duplicated"+std::wstring(p.insert>=0?L" into the split view":L""));SettleDuplicate(tab,copy,p);
+}
+// The copy's first navigation completed: its original's scroll, once, when it shows the planned address.
+void DuplicateNavigationCompleted(const std::shared_ptr<Tab>& t,bool ok){
+    if(!t||!t->duplicateScroll.pending)return;auto s=t->duplicateScroll;t->duplicateScroll={};
+    if(!ok||halted||t->closed||!t->view.p||t->uri!=s.uri||!std::isfinite(s.x)||!std::isfinite(s.y))return;
+    wchar_t js[160];swprintf(js,160,L"window.scrollTo({left:%.0f,top:%.0f,behavior:'instant'})",(double)s.x,(double)s.y);
+    CheckTab(t->view->ExecuteScript(js,nullptr),L"Duplicate scroll");
+}
 std::wstring HomeDocument(); // NEWTAB: HomeHtml, or the most visited sites (defined with the site icons)
 // SETTINGS(newtab): what a new tab (Ctrl+T, "+", a fresh start) opens: "" is the home tab.
 std::wstring NewTabTarget(){return settings.newTabPage==BrowserSettings::NewTabPage::Custom?settings.homepage:L"";}
@@ -1344,7 +1394,7 @@ void CloseAt(int index,CloseReason why=CloseReason::User){if(halted||index<0||in
     if(!WorkspaceParked()){motion.ClearInteractions();hover=pressed=keyboardFocus=0;}auto t=pages[index];if(why!=CloseReason::Placeholder&&!t->home&&!t->uri.empty()){if(closedTabs.size()==25)closedTabs.erase(closedTabs.begin());closedTabs.push_back({t->uri,t->title,index});}ElementsTabClosed(t);FormsTabClosed(t);t->closed=true;t->favicon.Close();if(t->controller.p&&!KeepControllerForDownloads(t))t->controller->Close();pages.erase(pages.begin()+index);DissolveSmallGroups();RefreshAudio();
     if(pages.empty()){current=-1;NewTab(NewTabTarget());}else if(active)Select(next);else{current=next;motion.SelectTab((int)pages[current]->serial,NativeChrome::Motion::Now());ApplyPages();Update();}
 }
-enum ShortcutCommand { FocusChrome=3000, FindPage, PrintActive, FocusChromeBack, MoveTabLeft='{', MoveTabRight='}', SelectTabBase=3010 };
+enum ShortcutCommand { FocusChrome=3000, FindPage, PrintActive, FocusChromeBack, MoveTabLeft='{', MoveTabRight='}', SelectTabBase=3010, DuplicateTabCommand=3080 };
 std::vector<int> ShownPanels(){std::vector<int> out;auto v=CurrentSplit();if(v.group)for(auto& s:v.a.slots)if(!s.rail)out.push_back(TabIndexOf(v.members[s.member]));return out;}
 void Close(){CloseAt(current);}
 // ---- Split view: hover frames (src/split-frames.h, src/split-frames-ui.h; Val's « Atelier » boards « Fenêtre ») -------
@@ -1413,7 +1463,7 @@ void SplitFramesInit(HINSTANCE hi){
 }
 bool HoldTab(const std::wstring& uri,const std::wstring& title); // a new tab asked before the engine is ready (CreateTab, below)
 void Command(int cmd){if(cmd==MotionLabCommand){if(motionLabMode)motionLab.Toggle();return;}if(halted||!chrome.Enabled(cmd))return;SideFocusCommand(cmd);
-    if(tabDrag.tab){CancelTabDrag();if(GetCapture()==window)ReleaseCapture();UpdateInteraction(hover,0);}auto t=Active();if(cmd>=SelectTabBase&&cmd<SelectTabBase+9){const auto before=Active();const int group=VisibleGroup();Select(cmd==SelectTabBase+8?(int)pages.size()-1:cmd-SelectTabBase);SplitFramesFlashIfMoved(before,group);return;}switch(cmd){case FocusChrome:ToggleChromeFocus();break;case FocusChromeBack:ToggleChromeFocus(true);break;case FindPage:OpenFindBar();break;case '{':MoveTab(current,current-1);break;case '}':MoveTab(current,current+1);break;case 'L':FocusAddress();break;case ']':if(!pages.empty()){const int group=VisibleGroup();Select((current+1)%(int)pages.size());SplitFramesFlashIfMoved(t,group);}break;case '[':if(!pages.empty()){const int group=VisibleGroup();Select((current+(int)pages.size()-1)%(int)pages.size());SplitFramesFlashIfMoved(t,group);}break;case 'T':if(HoldTab(NewTabTarget(),TR(tab_new)))break; /* the engine is still starting: opened once it is ready */NewTab(NewTabTarget(),UserTabIndex());FocusAddress();break;case 'W':Close();break;case 'U':ReopenTab();break;case 'R':if(t&&t->view.p&&t->loading.IsLoading()){Check(t->view->Stop(),L"Stop");break;}if(t&&t->view.p&&CheckTab(t->view->Reload(),L"Reload")){t->refreshing=true;auto now=NativeChrome::Motion::Now();chrome.lottie.RefreshBegin(now);SyncStopMorph(now);InvalidateChrome();ScheduleMotion(now);}break;case 'H':Navigate(t,L"");break;case 'B':if(t&&t->view.p){BOOL yes=FALSE;t->view->get_CanGoBack(&yes);if(yes&&Check(t->view->GoBack(),L"GoBack")){auto now=NativeChrome::Motion::Now();chrome.nav.back.Kick(-1,now,motion.ReducedMotion(),TravelParams(true));InvalidateChrome();ScheduleMotion(now);}}break;case 'F':if(t&&t->view.p){BOOL yes=FALSE;t->view->get_CanGoForward(&yes);if(yes&&Check(t->view->GoForward(),L"GoForward")){auto now=NativeChrome::Motion::Now();chrome.nav.forward.Kick(1,now,motion.ReducedMotion(),TravelParams(false));InvalidateChrome();ScheduleMotion(now);}}break;default:ExtraCommand(cmd);break;}}
+    if(tabDrag.tab){CancelTabDrag();if(GetCapture()==window)ReleaseCapture();UpdateInteraction(hover,0);}auto t=Active();if(cmd>=SelectTabBase&&cmd<SelectTabBase+9){const auto before=Active();const int group=VisibleGroup();Select(cmd==SelectTabBase+8?(int)pages.size()-1:cmd-SelectTabBase);SplitFramesFlashIfMoved(before,group);return;}switch(cmd){case FocusChrome:ToggleChromeFocus();break;case FocusChromeBack:ToggleChromeFocus(true);break;case FindPage:OpenFindBar();break;case '{':MoveTab(current,current-1);break;case '}':MoveTab(current,current+1);break;case 'L':FocusAddress();break;case ']':if(!pages.empty()){const int group=VisibleGroup();Select((current+1)%(int)pages.size());SplitFramesFlashIfMoved(t,group);}break;case '[':if(!pages.empty()){const int group=VisibleGroup();Select((current+(int)pages.size()-1)%(int)pages.size());SplitFramesFlashIfMoved(t,group);}break;case 'T':if(HoldTab(NewTabTarget(),TR(tab_new)))break; /* the engine is still starting: opened once it is ready */NewTab(NewTabTarget(),UserTabIndex());FocusAddress();break;case 'W':Close();break;case 'U':ReopenTab();break;case DuplicateTabCommand:DuplicateTab(t);break;case 'R':if(t&&t->view.p&&t->loading.IsLoading()){Check(t->view->Stop(),L"Stop");break;}if(t&&t->view.p&&CheckTab(t->view->Reload(),L"Reload")){t->refreshing=true;auto now=NativeChrome::Motion::Now();chrome.lottie.RefreshBegin(now);SyncStopMorph(now);InvalidateChrome();ScheduleMotion(now);}break;case 'H':Navigate(t,L"");break;case 'B':if(t&&t->view.p){BOOL yes=FALSE;t->view->get_CanGoBack(&yes);if(yes&&Check(t->view->GoBack(),L"GoBack")){auto now=NativeChrome::Motion::Now();chrome.nav.back.Kick(-1,now,motion.ReducedMotion(),TravelParams(true));InvalidateChrome();ScheduleMotion(now);}}break;case 'F':if(t&&t->view.p){BOOL yes=FALSE;t->view->get_CanGoForward(&yes);if(yes&&Check(t->view->GoForward(),L"GoForward")){auto now=NativeChrome::Motion::Now();chrome.nav.forward.Kick(1,now,motion.ReducedMotion(),TravelParams(false));InvalidateChrome();ScheduleMotion(now);}}break;default:ExtraCommand(cmd);break;}}
 bool BookmarkPopoverFocus();bool SmokeBookmarks();bool FolderRenameFocus();
 bool EscapeOwnedBySurface(HWND focus); // below, after the surfaces: a drawer or a toolbar popover with the keyboard closes on its own Échap
 bool EscapeLeavesAnnotation(bool modeActive,HWND focus); // below: Key()'s decision for Échap in the annotation mode (tests/shortcuts_test.cpp)
@@ -1447,6 +1497,7 @@ int Key(UINT key){
         // Ctrl+Z undoes a bookmark change only from the chrome, the toast or the Favoris drawer, never in a text field or the page.
         if(!shift&&key=='Z'){HWND f=GetFocus();return f&&(f==window||f==bookmarkToast.Window()||f==bookmarksDrawer.Window())?BookmarkUndoCommand:0;}
         if(shift&&key=='T')return 'U';
+        if(shift&&key=='K')return DuplicateTabCommand; // Ctrl+Maj+K: « Dupliquer l’onglet » (as in Edge)
         if(shift&&key=='N')return 'P'; // Ctrl+Maj+N: nouvelle fenêtre privée
         if(shift&&key=='M'&&(profilesEnabled||privateWindow))return 900; // Ctrl+Maj+M: menu des profils (Paper p-I-0) / fenêtre privée
         if(!shift&&key>='1'&&key<='9')return SelectTabBase+key-'1';
@@ -3476,7 +3527,7 @@ HRESULT DownloadNavigationFailed(const std::shared_ptr<Tab>& t,UINT64 navigation
 HRESULT NavigationCompleted(const std::shared_ptr<Tab>& t,ICoreWebView2NavigationCompletedEventArgs* a){
     if(halted||!t||t->closed)return S_OK;
     BOOL ok=FALSE;a->get_IsSuccess(&ok);
-    ElementsNavigationCompleted(t,ok!=FALSE);ChatNavigationCompleted(t);
+    ElementsNavigationCompleted(t,ok!=FALSE);ChatNavigationCompleted(t);DuplicateNavigationCompleted(t,ok!=FALSE);
     UINT64 navigationId=0;
     if(!Check(a->get_NavigationId(&navigationId),L"NavigationCompleted id"))return S_OK;
     t->loading.Finish(navigationId,NativeChrome::Motion::Now());t->refreshing=false;
@@ -4284,9 +4335,12 @@ void EmptyAreaMenu(int anchor){
     if(chosen==EmptyNewTab)Command('T');else if(chosen==EmptyReopen)Command('U');
     else if(chosen>=EmptyPosition&&chosen<EmptyPosition+BrowserSettings::TabsPositionCount)SetTabsPosition(static_cast<BrowserSettings::TabsPosition>(chosen-EmptyPosition));
 }
+enum TabMenuId{NewTabItem=1,ReloadItem,CopyItem,ReopenItem,CloseItem,CloseOthersItem,PrintItem,PdfItem,DuplicateItem,PlaceRight=20,PlaceLeft,PlaceTop,PlaceBottom,ReverseItem,OrientItem,ResizeItem,QuitItem,TabsPositionItem=40};
+// The menu's first group (Paper « 27 · Dupliquer l'onglet » A: « Dupliquer l’onglet » under « Actualiser », no icon, no separator).
+std::vector<CM::Item> TabMenuTop(const std::shared_ptr<Tab>& tab){const bool link=!tab->home&&!tab->uri.empty();
+    return {CM::Command(NewTabItem,TR(tab_new),L"Ctrl+T"),CM::Command(ReloadItem,TR(cmd_reload),L"Ctrl+R",tab->view.p!=nullptr),CM::Command(DuplicateItem,TR(cmd_duplicate_tab),TR(key_ctrl_shift_k)),CM::Command(CopyItem,TR(chrome_tip_copy_link),L"",link),CM::Separator()};}
 void TabContextMenu(int tabIndex,int anchor){
     if(tabIndex<0||tabIndex>=(int)pages.size())return;
-    enum{NewTabItem=1,ReloadItem,CopyItem,ReopenItem,CloseItem,CloseOthersItem,PrintItem,PdfItem,PlaceRight=20,PlaceLeft,PlaceTop,PlaceBottom,ReverseItem,OrientItem,ResizeItem,QuitItem,TabsPositionItem=40};
     auto tab=pages[tabIndex];const bool link=!tab->home&&!tab->uri.empty(),page=link&&tab->view.p;
     auto v=CurrentSplit();std::vector<CM::Item> split;
     if(v.group&&tab->group==v.group){
@@ -4297,7 +4351,7 @@ void TabContextMenu(int tabIndex,int anchor){
     }
     // V2 block: replaces the former four "Placer … de X" rows, same place, no shortcut.
     auto block=BuildSplitMenu(tab);
-    std::vector<CM::Item> items{CM::Command(NewTabItem,TR(tab_new),L"Ctrl+T"),CM::Command(ReloadItem,TR(cmd_reload),L"Ctrl+R",tab->view.p!=nullptr),CM::Command(CopyItem,TR(chrome_tip_copy_link),L"",link),CM::Separator()};
+    std::vector<CM::Item> items=TabMenuTop(tab);
     // A member of the shown group: its commands and "Avec un autre site ›" form one block (Paper 12b).
     if(!split.empty()){items.insert(items.end(),split.begin(),split.end());if(block.items.empty())items.push_back(CM::Separator());}
     if(!block.items.empty()){items.insert(items.end(),block.items.begin(),block.items.end());items.push_back(CM::Separator());}
@@ -4325,6 +4379,7 @@ void TabContextMenu(int tabIndex,int anchor){
     case ReloadItem:if(tabIndex==current)Command('R');else if(tab->view.p)CheckTab(tab->view->Reload(),L"Reload");break;
     case CopyItem:if(tabIndex==current)Command('C');else if(CopyToClipboard(tab->uri))AnnounceCopied();break;
     case ReopenItem:Command('U');break;
+    case DuplicateItem:DuplicateTab(tab);break;   // the clicked tab, active or not
     // The preview draws inside the page: a background tab is brought forward first.
     case PrintItem:{auto it=std::find(pages.begin(),pages.end(),tab);if(it==pages.end())break;if(tab!=Active())Select((int)(it-pages.begin()));PrintPage(tab);break;}
     case PdfItem:SavePageAsPdf(tab);break;
@@ -5676,6 +5731,7 @@ void SyncAccessibility(){
 }
 void AnnounceSplit(const std::wstring& text){accessibility.Notify(AccessibleTabKey(current),text.c_str(),L"SplitView");}
 void AnnounceCopied(){accessibility.Notify('C',TR(link_copied),L"CopyLink");}
+void AnnounceDuplicated(const std::wstring& label){accessibility.Notify(AccessibleTabKey(current),TRF(tab_duplicated,label).c_str(),L"DuplicateTab");}
 // Raised on the Réglages button: it always exists, unlike drawer rows.
 void AnnounceDataCleared(){accessibility.Notify('S',TR(a11y_data_cleared),L"ClearData");}
 // Raised on the History button that opened the drawer (the drawer is painted, it has no UIA tree of its own).

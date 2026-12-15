@@ -1,5 +1,10 @@
 {
-  "ajouts": [],
+  "ajouts": [
+    {
+      "fr": "Onglets : « Dupliquer l’onglet » au clic droit ou Ctrl+Maj+K, la copie à droite.",
+      "en": "Tabs: “Duplicate tab” on right-click or Ctrl+Shift+K, the copy on its right."
+    }
+  ],
   "corrections": [
     {
       "fr": "Mode Annotation : les animations ne sautent plus (bandeau, cadre, cartes, aide).",

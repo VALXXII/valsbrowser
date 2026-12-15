@@ -399,6 +399,9 @@ def existing_fixtures() -> None:
     fixture('split_view_test', [*STRICT, 'tests/split-view/split_view_test.cpp'])
     fixture('site_name_test', [*STRICT, 'tests/split-view/site_name_test.cpp'])
     hosted('split_ui_test')
+    # « Dupliquer l'onglet »: right of the original and active, edge cases, scroll guard, split view with / without room,
+    # the 128-tab limit, the menu row under « Actualiser » (the annotation case: tests/annotation-banner)
+    hosted('duplicate_tab_test')
     # Split view hover frames (Val's « Atelier » boards « Fenêtre »): the pure state machine and geometry, then the host
     # (réduire / fermer through the real split view, the layered windows under a never-shown window, renders).
     fixture('split_frames_test', [*STRICT, 'tests/split-view/split_frames_test.cpp'])
