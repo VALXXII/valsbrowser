@@ -20,6 +20,10 @@
     {
       "fr": "Chat : le menu des modèles ne change plus de liste pendant qu’il est ouvert.",
       "en": "Chat: the model menu no longer swaps its list while it is open."
+    },
+    {
+      "fr": "Mode Annotation : la bulle suit la page pendant le défilement, sans être coupée.",
+      "en": "Annotation mode: the bubble follows the page as it scrolls, never cut off."
     }
   ]
 }
