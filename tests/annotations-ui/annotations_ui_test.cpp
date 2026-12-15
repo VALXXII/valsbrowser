@@ -1030,9 +1030,15 @@ static void Windows(Ink& ink, const std::wstring& root) {
     Banner band; BannerHooks bh; band.Init(inst, host, root, bh); band.SetLiveForTest(0);   // the wave clock stopped: only AccentChanged repaints
     CHECK(band.Show({0, LONG(std::lround(85 * s)), client.right, LONG(std::lround(117 * s))}, true));
     CHECK(Settle());
-    auto chipPixel = [&] {   // the BETA chip, left edge, middle row (the layer's premultiplied BGRA, opaque there)
+    // The live band always draws its dithered texture under the content, and the BETA chip is a 16 % plate: its dots show
+    // through it. The plate alone is read on a row between two rows of dots (the texture's gap rows, the band's own grid:
+    // Dither::CellPx / GapPx), near the middle; at 96 DPI the middle row WAS a row of dots (test server: a dot read as the
+    // chip, #2E47AB / #175B31, the plate beside it exactly as expected), at 150 % it happened to fall in a gap.
+    const int chipRow = [&] { const int cp = Dither::CellPx(Dither::Wave::cell, s), dot = cp - Dither::GapPx(s); int y = int(16 * s); while (y % cp < dot) ++y; return y; }();
+    const double chipRowFrac = ((chipRow + .5) / s) / 32.0;   // where that row sits in the band's vertical gradient
+    auto chipPixel = [&] {   // the BETA chip, left edge, that row (the layer's premultiplied BGRA, opaque there)
         const auto l = band.LayoutForTest(); const auto px = band.LayerForTest().Pixels(); const RECT r = band.LayerForTest().Rect(); const int w = r.right - r.left;
-        const int x = int((l.beta.left + 1.5f) * s), y = int(16 * s); return px.size() > size_t(y) * w + x ? Px(px[size_t(y) * w + x]) : Rgb{0, 0, 0}; };
+        const int x = int((l.beta.left + 1.5f) * s), y = chipRow; return px.size() > size_t(y) * w + x ? Px(px[size_t(y) * w + x]) : Rgb{0, 0, 0}; };
     const Rgb before = chipPixel();
     SaveLayer(ink, band.LayerForTest(), L"pc-window-band-personnel.png");
     // A profile colour edit (green), reduced motion: SetAccents sets the accent at once and calls AnnotationAccentChanged
@@ -1042,7 +1048,7 @@ static void Windows(Ink& ink, const std::wstring& root) {
     band.AccentChanged();
     const Rgb after = chipPixel();
     SaveLayer(ink, band.LayerForTest(), L"pc-window-band-vert.png");
-    const Rgb expect = Of(AccentTone::Over(green, .16, AccentTone::Over(AccentTone::BandFor(green).gradientEnd, AccentTone::Paper::gradientAlpha * .5, 0x171717)));
+    const Rgb expect = Of(AccentTone::Over(green, .16, AccentTone::Over(AccentTone::BandFor(green).gradientEnd, AccentTone::Paper::gradientAlpha * chipRowFrac, 0x171717)));
     sampled.push_back({"live band BETA chip after AccentChanged (vert)", Hex6(expect), Hex6(after)});
     CHECKM(Close(after, expect, 5) && !Close(before, after, 5), "live band repainted in the new accent: before %s, after %s, expected %s", Hex6(before).c_str(), Hex6(after).c_str(), Hex6(expect).c_str());
     CHECKM(Animator::Get().Frames() == frames0, "AccentChanged paints synchronously, no animator frame requested");

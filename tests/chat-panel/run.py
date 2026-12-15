@@ -1892,6 +1892,14 @@ try:
         load("6.10-travaille")
         anim = cdp.js("[getComputedStyle(document.querySelector('.working')).animationName]")
         check(anim[0] == "shimmer", "motion: « Travaille… » shimmer runs when motion is allowed", str(anim))
+        # « Réduire les animations » changed while the browser runs: the host sends its hello again (src/chat-host-ui.h
+        # ReducedMotionChanged); the page follows it both ways, on, off, on again (the class and the shimmer it governs)
+        seq = []
+        for on in (True, False, True):
+            cdp.js("window.devHost.send(" + json.dumps({"type": "hello", "locale": "fr", "platform": "windows", "reducedMotion": on}) + ")"); time.sleep(.12)
+            seq.append([cdp.js("document.documentElement.classList.contains('reduce-motion')"), cdp.js("getComputedStyle(document.querySelector('.working')).animationName")])
+        check([c for c, _ in seq] == [True, False, True] and [a for _, a in seq] == ["none", "shimmer", "none"],
+              "motion: the hello sent again when « Réduire les animations » changes sets reduced motion both ways (on, off, on)", str(seq))
 
         # production page alone (no host): loads, no error, no request outside its files
         requests_seen.clear(); cdp.events.clear(); viewport(380, 698)

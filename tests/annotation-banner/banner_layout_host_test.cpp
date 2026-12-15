@@ -325,7 +325,7 @@ int wmain(int argc, wchar_t** argv) {
         const int px4 = S(4), px8 = S(8);
         // band = its window (while the slide drives it: the full rectangle where it will rest); vis = the visible band's bottom
         // edge as presented (client px): the band is drawn down to it, transparent below.
-        struct Frame { RECT band{}, page{}; int vis = 0; bool shown = false, zeroShown = false; float on = 0; unsigned long long presents = 0; bool bottomRowInk = true; };
+        struct Frame { RECT band{}, page{}; int vis = 0; bool shown = false, zeroShown = false, veil = false; float on = 0; unsigned long long presents = 0; bool bottomRowInk = true; };
         auto edgeInk = [](int visRow) {   // the row above the visible edge is painted (the band's bottom border), the row at it is clear
             auto& layer = Ann::banner.LayerForTest(); const RECT r = layer.Rect(); const int w = r.right - r.left, h = r.bottom - r.top; if (w <= 0 || h <= 0 || visRow <= 0) return true;
             const auto px = layer.Pixels(); if (px.size() < size_t(w) * h) return true;
@@ -335,7 +335,7 @@ int wmain(int argc, wchar_t** argv) {
         };
         auto take = [&] { Frame f; f.band = BandClient(); f.vis = Ann::banner.VisibleBottomForTest();
                           f.zeroShown = BannerShownT() && IsWindowVisible(BannerHwnd()); f.shown = f.zeroShown && f.vis > f.band.top;   // something of the band is visible
-                          f.page = pages[current]->placed; f.on = Ann::ToolbarOn();
+                          f.page = pages[current]->placed; f.on = Ann::ToolbarOn(); f.veil = Ann::veil.Running();
             f.presents = Ann::banner.LayerForTest().Presents(); f.bottomRowInk = !f.shown || edgeInk(f.vis - f.band.top); return f; };
         // Drives the band's slide by hand until it lands; returns every frame (frame 0 = right after the call that started it).
         auto drive = [&](std::vector<Frame>& frames, int maxFrames = 60) {
@@ -363,8 +363,12 @@ int wmain(int argc, wchar_t** argv) {
                 if (b.presents - a.presents > 1) ++renders;
                 if (!b.bottomRowInk) ++lifted;
                 if (i + 1 < fr.size() && std::abs(height(b.page) - size) > 1) ++sizeOff;   // (1 px: the two edges rounded apart)
-                // the page has left its starting place while the slide runs: the band must be there, on its top
-                if (i + 1 < fr.size() && b.page.top != fr.front().page.top && !b.shown && !bare++) firstBare = "frame " + std::to_string(i) + ": page top " + std::to_string(b.page.top) + ", no band";
+                // The page is not at its band-less place (coming in: it has left it; going out: it has not reached it yet): the band
+                // must be there, on its top. Going out, a frame with the page already on its band-less pixel row while the slide
+                // has a sub-pixel left is not that (the band's visible height rounds to 0 rows there, rightly: nothing to cover);
+                // which frame falls on it depends on the frames' phase (the slow server's run showed it once in two).
+                const bool bandless = in ? b.page.top == fr.front().page.top : b.page.top == to.top;
+                if (i + 1 < fr.size() && !bandless && !b.shown && !bare++) firstBare = "frame " + std::to_string(i) + ": page top " + std::to_string(b.page.top) + ", no band";
                 if (b.shown) {   // growing: the edge exactly on the page's top; shrinking: on it or one step below it (never a gap above the page)
                     const bool grew = b.page.top >= a.page.top;
                     const bool glued = chrome.floating ? (b.page.top - b.vis <= px4 && b.vis - b.page.top <= px8)
@@ -396,7 +400,9 @@ int wmain(int argc, wchar_t** argv) {
             const bool veilBefore = Ann::veil.Running(); const RECT firstPage = pages[current]->placed;
             Expect(!veilBefore && Ann::bandArmed && EqualRect(&firstPage, &restOff), std::string(label) + " entry: the band presented first (window shown, all hidden), the page not moved, the ramp and the veil not started yet");
             drive(in); const RECT restOn = pages[current]->placed;
-            Expect(in.size() > 2 && EqualRect(&in[1].page, &restOff) && Ann::veil.Running(), std::string(label) + " entry: the frame after the band's first present starts the ramp and the veil, the page moves from the next frame on");
+            // read on that frame (after the drive the veil may have ended: its 500 ms run on its own clock, longer than the
+            // whole drive on the slow server)
+            Expect(in.size() > 2 && EqualRect(&in[1].page, &restOff) && !in[0].veil && in[1].veil, std::string(label) + " entry: the frame after the band's first present starts the ramp and the veil, the page moves from the next frame on");
             Ann::veil.Destroy();
             checkSlide(std::string(label) + " entry", in, restOff, restOn, true);
             Expect(!Ann::banner.Driven(), std::string(label) + " entry: landed, the band back on its own clock");
