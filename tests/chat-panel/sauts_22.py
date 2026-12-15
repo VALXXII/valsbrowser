@@ -234,6 +234,52 @@ try:
                 if exit_ or a_at_b or not shown or wait > 110 or not b_ok: bad.append({"how": how, "dpr": dpr, "A's exit images": len(exit_), "A at B's place": len(a_at_b), "B shown after ms": wait and round(wait)})
         check(not bad, "b7", "bubble A → element B (A open, or A's exit just started): no exit of A, nothing of A where B shows, B shown with its own conversation within a few images (no 120 ms wait)", bad)
 
+    # ================================================================== b14 — the conversation mark at a close (and A → B)
+    # The page script (src/annotation-script.h, its raw string read here — nothing compiled; its shadow root opened in this
+    # copy only, to look at it) on a fixture page. The host's two calls of before (« follow null », then « cmarks » — two tasks
+    # of the page, an image may come between) against its one call now (chat-host-ui.h QueryMarksFollow: the marks, then the
+    # follow). Every image: the element has a contour — its bubble's frame or its mark — never neither, never a dip.
+    if want("b14"):
+        src = open(os.path.join(H.ROOT, "src", "annotation-script.h"), encoding="utf-8").read()
+        at = src.index('LR"JS(') + 6
+        PJS = src[at:src.index(')JS";', at)].replace("@@FONT400@@", "").replace("@@FONT500@@", "").replace("@@FONTMONO@@", "").replace("attachShadow({ mode: 'closed' })", "attachShadow({ mode: 'open' })")
+        PAGE = ("<!doctype html><html><body style='margin:0;background:#fff;font:16px sans-serif'><div style='padding:120px'><button id=btn style='width:160px;height:40px'>Payer</button>"
+                "<button id=b2 style='margin-left:40px;width:120px;height:40px'>Annuler</button></div><p style='margin:300px 0 0 40px'>ailleurs</p></body></html>")
+        MP = """(()=>{const host=Array.from(document.documentElement.children).concat(Array.from(document.body.children)).find(n=>n.shadowRoot);const R=host.shadowRoot;
+          const vis=(n)=>{if(!n||!n.isConnected)return 0;let o=1;for(let p=n;p&&p!==R;p=p.parentNode||p.host){if(p.nodeType!==1)continue;const c=getComputedStyle(p);if(c.display==='none'||c.visibility==='hidden')return 0;o*=+c.opacity}return Math.round(o*100)/100};
+          const at=(id)=>{const B=document.getElementById(id).getBoundingClientRect();const on=(n)=>{if(!n)return false;const r=n.getBoundingClientRect();return r.width>0&&Math.abs(r.left-B.left)<12&&Math.abs(r.top-B.top)<12};
+            const bf=Array.from(R.querySelectorAll('.bf')).find(on),cf=Array.from(R.querySelectorAll('.mk .cf')).find(on);
+            const bfb=bf&&getComputedStyle(bf).borderTopColor!=='rgba(0, 0, 0, 0)'?vis(bf):0;return {frame:bfb,mark:cf?vis(cf):0,icon:cf?vis(cf.querySelector('.ct')):0}};
+          return {a:at('btn'),b:at('b2')}})()"""
+        Hh = "window[Symbol.for('browser.annotation')]"
+        MA = "[{id:'c1',selector:'#btn',state:'idle'}]"
+        bad, before_gaps = [], []
+        for case in ("close · pointer on it", "close · pointer elsewhere", "A → B"):
+            for how in ("before", "now"):
+                cdp.call("Emulation.setDeviceMetricsOverride", width=800, height=900, deviceScaleFactor=1, mobile=False)
+                cdp.call("Page.navigate", url=BASE + "/chat-panel/index.html"); time.sleep(.4)
+                cdp.js("document.open();document.write(" + json.dumps(PAGE) + ");document.close();true")
+                cdp.js("(" + PJS + ")({nonce:'n1',navStamp:1,accent:'62,103,255',reduced:false,styles:[],attrs:[]})")
+                cdp.js(Hh + ".cmd('cmarks',[]);" + Hh + ".cmd('follow',{selector:'#btn',draw:{label:'button#btn'}});true"); time.sleep(.6)
+                x, y = (200, 140) if "on it" in case else (60, 560)
+                cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=10, y=10); cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y); time.sleep(.4)
+                follow = "{selector:'#b2',draw:{label:'button#b2'}}" if case == "A → B" else "null"
+                if how == "before": act = Hh + ".cmd('follow'," + follow + ");await new Promise(r=>requestAnimationFrame(()=>setTimeout(r,0)));" + Hh + ".cmd('cmarks'," + MA + ")"
+                else: act = Hh + ".cmd('cmarks'," + MA + ");" + Hh + ".cmd('follow'," + follow + ")"
+                pre = cdp.js(MP)
+                fr = sample(act, 400, MP)
+                seq = [pre] + fr
+                contour = [max(x["a"]["frame"], x["a"]["mark"]) for x in seq]
+                gap = [i for i, c in enumerate(contour) if c < 0.99]
+                end = seq[-1]["a"]
+                nb = case == "A → B" and not (seq[-1]["b"]["frame"] >= 0.99 and seq[-1]["b"]["mark"] == 0)
+                res = {"case": case, "how": how, "images without contour on A's element": gap[:6], "end": end}
+                if how == "now" and (gap or end["mark"] < 0.99 or end["icon"] < 0.99 or end["frame"] > 0 or nb): bad.append(res)
+                if how == "before": before_gaps.append((case, gap[:6]))
+        print("     b14 · the two calls of before (an image between them): images without a contour on the element:", before_gaps)
+        check(all(g for _, g in before_gaps), "b14", "the two calls of before: an image comes with neither the bubble's frame nor the mark on the element (the blink, reproduced)", before_gaps)
+        check(not bad, "b14", "close (pointer on the element or elsewhere) and A → B: in one call (marks, then follow) the element goes from its bubble's frame to its mark in one image — a contour on every image, no blink, no dip; B gets its frame", bad)
+
     # ================================================================== b18 — reduced motion both ways, live
     if want("b18"):
         load("c-3-termine")

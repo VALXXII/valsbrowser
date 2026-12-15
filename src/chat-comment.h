@@ -72,6 +72,14 @@ std::string BubbleSelector() { return bubble.selector; }
 void ForgetPage() { onPage.clear(); }
 void SyncMarks();
 void FollowBubbleElement(bool current);
+// Sauts #14: a « follow » that rides with the next marks (one call of the page script, QueryMarksFollow): set by a close
+// (« follow null ») and by an opening (FinishOpening), sent by SyncMarks; anything that stops SyncMarks sends it alone.
+struct CarriedFollow { bool on = false, batching = false; std::wstring arg; std::function<void(bool)> done; } carried;
+void SendCarriedFollow() {
+    if (!carried.on) return;
+    carried.on = false; auto done = std::move(carried.done); carried.done = nullptr;
+    if (auto t = ChatTab()) Query(t, L"follow", carried.arg, [done](const std::string& r) { if (done) done(r == "true"); });
+}
 // The page's script is (again) in the page — after a reload (the agent's edit reloads the page) its state is new: the
 // marks, and the open bubble's element (D1: its frame + labels, no hover frame), are given to it again.
 void WarmBubble(); void CoolBubble();
@@ -723,8 +731,10 @@ void FinishOpening() {
     CheckBubbleShown(); step("check shown");
     if (panelReady && !bubble.waitingAck) view.Focus(); step("focus");   // opening time (32 ms in a real window): a bubble still waiting gets the keyboard at its reveal (WM_APP + 2)
     ArmAgentIdle(); SyncChromeBits(); step("chrome bits");
-    FollowBubbleElement(bubble.followCurrent); step("follow");   // the page follows the element (its moves become `anchor` messages)
-    SyncMarks(); step("marks");
+    // sauts #14: the element's frame and the marks in one call of the page script (the old element gets its mark in the
+    // same image its frame leaves it; the new one loses its mark in the image its frame comes)
+    carried.batching = true; FollowBubbleElement(bubble.followCurrent); carried.batching = false; step("follow");   // the page follows the element (its moves become `anchor` messages)
+    SyncMarks(); step("marks + follow");
     MaybeStartSession(); step("agent start");   // R13: its agent starts now (model list, model · effort), as the panel's does
     if (!slow.empty()) Diag(L"opening: slow steps on the UI thread:" + slow);   // i18n-exempt: log detail
 }
@@ -750,7 +760,9 @@ void FollowBubbleElement(bool current) {
     SJ::Value d = SJ::Value::Obj(); d.Set("label", Str(bubble.label)); f.Set("draw", std::move(d));   // D1: the element's frame + its two labels
     if (!current && sel.empty() && key.empty()) { Diag(L"the bubble's element has no selector: not followed"); return; }
     const bool byKey = !current && sel.empty();
-    Query(t, L"follow", W(SJ::Serialize(f)), [current, byKey](const std::string& r) { if (!current) Diag(std::wstring(L"the bubble's element followed by its ") + (byKey ? L"key (an iframe's element): " : L"selector: ") + std::wstring(r == "true" ? L"found" : L"not found (" + W(r.substr(0, 40)) + L")")); });
+    auto said = [current, byKey](bool found) { if (!current) Diag(std::wstring(L"the bubble's element followed by its ") + (byKey ? L"key (an iframe's element): " : L"selector: ") + (found ? L"found" : L"not found")); };   // i18n-exempt: log detail
+    if (carried.batching) { carried.on = true; carried.arg = W(SJ::Serialize(f)); carried.done = said; return; }   // sauts #14: sent with the marks
+    Query(t, L"follow", W(SJ::Serialize(f)), [said](const std::string& r) { said(r == "true"); });
 }
 // R18: the window appears once, already at its place and size (the page plays its entrance slide).
 void RevealBubble(const wchar_t* why) {
@@ -792,7 +804,10 @@ void CloseBubble(bool focusPage) {
     const bool exitShown = keepWarm && !wasAway && !wasWaiting && !Ann::Reduced() && !IsRectEmpty(&bubble.region);
     if (bubble.hwnd) { if (keepWarm) { if (exitShown) SetTimer(bubble.hwnd, 0xB6, 130, nullptr); else SetWindowRgn(bubble.hwnd, CreateRectRgn(0, 0, 0, 0), TRUE); if (wasAway) ShowWindow(bubble.hwnd, SW_SHOWNA); bubble.win = RECT{}; bubble.region = RECT{}; bubble.warm = true; } else { KillTimer(bubble.hwnd, 0xB6); ShowWindow(bubble.hwnd, SW_HIDE); } }   // warm: shown, empty region
     if (!keepWarm) { view.Show(false); bubble.warm = false; if (post) SetTimer(post, DestroyTimer, PanelIdleMs(), nullptr); }
-    if (auto t = ChatTab()) Query(t, L"follow", L"null", nullptr);
+    // sauts #14 (Fix's audit: « the conversation mark blinks at close: follow null and cmarks in two scripts »): the element's
+    // frame + labels left in one call of the page script and its mark came in the next — an image could show the element with
+    // neither. « follow null » now rides with the marks (SyncMarks): the mark is drawn in the image the frame leaves.
+    if (ChatTab()) { carried.on = true; carried.arg = L"null"; carried.done = nullptr; }
     if (panelReady) Send("bubble.hidden", SJ::Value::Obj());   // M2 / F4 (P's contract): invisible, inert, aria-hidden, thread emptied — never the old one shown again
     ArmAgentIdle(); SyncMarks();
     Diag(L"bubble closed (the agent goes on)");
@@ -1055,11 +1070,11 @@ std::string MarkState(const std::string& id) {
     return "idle";
 }
 void SyncMarks() {
-    auto t = Ann::ModeTab(); if (!t || !Ann::s.active || !Ann::s.injected) return;
+    auto t = Ann::ModeTab(); if (!t || !Ann::s.active || !Ann::s.injected) { SendCarriedFollow(); return; }
     SJ::Value list = SJ::Value::Arr(); std::set<std::string> found0;   // found0: on the page, drawn by the bubble's frame
     const auto here = ChatLocal::SiteOf(U8(t->uri));
     if (CommentLayout() && here.local) {
-        if (anchoredOrigin != here.origin) { RefreshAnchored(); return; }   // read first, then drawn
+        if (anchoredOrigin != here.origin) { SendCarriedFollow(); RefreshAnchored(); return; }   // read first, then drawn
         const std::string page = ChatBubble::PageKey(U8(t->uri));
         std::vector<const ChatStore::Header*> all; for (const auto& h : anchored) all.push_back(&h);
         auto add = [&](const ChatStore::Header& h) { if (!h.Anchored() || !HasQueued(h.id)) return; for (auto* a : all) if (a->id == h.id) return; all.push_back(&h); };   // waiting, not saved yet
@@ -1083,10 +1098,16 @@ void SyncMarks() {
             list.Push(std::move(o));
         }
     }
-    Query(t, L"cmarks", W(SJ::Serialize(list)), [found0](const std::string& json) {
+    auto got = [found0](const std::string& json) {
         std::set<std::string> found = found0; SJ::Value v; if (SJ::Parse(json, v) && v.IsArray()) for (const auto& i : v.items) if (i.IsString()) found.insert(i.string);
         onPage = std::move(found);   // a conversation whose element is gone stays in the chat's history (« Panneau »)
-    });
+    };
+    if (carried.on) {   // sauts #14: the marks, then the bubble's element, in one call (one image)
+        carried.on = false; auto done = std::move(carried.done); carried.done = nullptr;
+        QueryMarksFollow(t, W(SJ::Serialize(list)), carried.arg, [got, done](const std::string& json, bool found) { got(json); if (done) done(found); });
+        return;
+    }
+    Query(t, L"cmarks", W(SJ::Serialize(list)), got);
 }
 
 // ---------------------------------------------------------------- a click in the page, in this layout

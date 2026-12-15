@@ -622,6 +622,19 @@ check('SetTimer(bubble.hwnd, 0xB6, 130, nullptr)' in close2 and '!Ann::Reduced()
       'sauts #1: a close keeps the region for the page exit (120 ms), then empties it (at once in reduced motion; an opening meanwhile empties it at once)')
 check('m.Set("height", SJ::Value::Int(' in block_after(comment, 'void SendLayout(bool openNow) {'), 'sauts #3: the layout says the height its inset was placed for (a bubble above its element keeps its bottom)')
 
+# Sauts #14: the conversation mark at a close / an opening — the marks and the follow in ONE call of the page script
+qmf = block_after(ui, 'void QueryMarksFollow(')
+check(0 <= qmf.find("h.cmd('cmarks',") < qmf.find("h.cmd('follow',") and qmf.count('ExecuteScript(') == 1,
+      'sauts #14: QueryMarksFollow is one call of the page script — the marks first, then the follow (one task, one image)')
+close3 = block_after(comment, 'void CloseBubble(bool focusPage) {')
+check('Query(t, L"follow", L"null"' not in close3 and 'carried.arg = L"null"' in close3 and close3.find('carried.arg = L"null"') < close3.find('SyncMarks();'),
+      'sauts #14: a close no longer sends « follow null » alone: it rides with the marks (SyncMarks)')
+fo = block_after(comment, 'void FinishOpening() {')
+check('carried.batching = true; FollowBubbleElement(' in fo and fo.find('carried.batching = true') < fo.find('SyncMarks();'),
+      'sauts #14: an opening sends its follow with the marks (the previous element gets its mark in the image its frame leaves)')
+sm = block_after(comment, 'void SyncMarks() {')
+check('QueryMarksFollow(' in sm and sm.count('SendCarriedFollow();') >= 2, 'sauts #14: SyncMarks sends the carried follow with the marks, or alone when it stops early (never lost)')
+
 ok = all(checks)   # every contract above counts (the checks added after the first total were printed but never failed the run)
 print(f'{sum(checks)} / {len(checks)} host contracts')
 sys.exit(0 if ok else 1)
