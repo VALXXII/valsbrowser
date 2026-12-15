@@ -1022,7 +1022,7 @@ void SetSelecting(bool on) {
 void Exit(const wchar_t* why) {
     if (!s.active) return;
     auto t = ModeTab();
-    Cmd(t, L"exit");
+    Cmd(t, L"exit", Reduced() ? L"0" : std::to_wstring(BandSlideOutMs));   // anim J16: the page's frames fade out on the band's clock
     if (post) { KillTimer(post, HideTimer); KillTimer(post, FrameTimer); }
     frame.Destroy(); shot = ShotJob{}; resumeOwed = false; frameSerial = 0;   // the page's frame is gone with its script
     XoReset(); xoCard.Destroy(); xoHelp.Hide(false, true);   // iframes case 2: the frame card and its panel go with the mode

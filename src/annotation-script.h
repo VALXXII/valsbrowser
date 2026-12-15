@@ -1462,8 +1462,12 @@ function onRestyle(e) {
   var ms = 0; try { ms = +(e.detail && e.detail.ms) || 0; } catch (x) {}
   trackUntil = performance.now() + Math.max(0, Math.min(2000, ms)) + 120; smooth(false); smUntil = 0; schedule();
 }
-function teardown() {
+// `fadeMs` (anim J16, the mode's exit): the page is the page again at once (listeners, cursor, shields, timers), and what
+// is drawn — hover frame, inspector, bubble frame, conversation frames, marks — fades out on the band's clock and curve
+// before it leaves (before: cut in one frame while the band slid away). 0 / none: at once (re-injection, reduced motion).
+function teardown(fadeMs) {
   if (!alive) return; alive = false;
+  for (var z = 0; z < shields.length; z++) shields[z].style.cssText = 'display:none';   // the iframes get their own clicks at once
   markClear();
   if (cmTimer) { clearInterval(cmTimer); cmTimer = 0; } if (followTimer) { clearInterval(followTimer); followTimer = 0; } cmarks = {}; followWins(follow, false); follow = null; peek = null;
   if (ro) { try { ro.disconnect(); } catch (e) {} ro = null; } roEls = [];
@@ -1473,13 +1477,18 @@ function teardown() {
   if (insTimer) { clearTimeout(insTimer); insTimer = 0; }
   for (var a = 0; a < adopted.length; a++) { try { var rn = adopted[a]; rn.adoptedStyleSheets = rn.adoptedStyleSheets.filter(function (x) { return x !== sheet; }); } catch (e) {} }
   adopted = [];
-  try { host.remove(); } catch (e) {}
-  for (var fi = 0; fi < faces.length; fi++) { try { D.fonts.delete(faces[fi]); } catch (e) {} }
+  var ms = Math.max(0, Math.min(1000, +fadeMs || 0));
+  function gone() {
+    try { host.remove(); } catch (e) {}
+    for (var fi = 0; fi < faces.length; fi++) { try { D.fonts.delete(faces[fi]); } catch (e) {} }   // after the fade: the labels keep their font
+  }
+  if (ms > 0) { host.style.transition = 'opacity ' + ms + 'ms cubic-bezier(0,0,.58,1)'; host.style.opacity = '0'; setTimeout(gone, ms + 20); }
+  else gone();
   try { if (window[KEY] && window[KEY].nonce === NONCE) delete window[KEY]; } catch (e) {}
 }
 function cmd(op, arg) {
   if (!alive) return;
-  if (op === 'exit') { teardown(); return; }
+  if (op === 'exit') { teardown(arg); return; }   // anim J16: arg = the band's slide-out (ms), 0 under reduced motion
   if (op === 'hide') {
     conceal(true);
     requestAnimationFrame(function () { requestAnimationFrame(function () { if (alive) post({ op: 'hidden', serial: arg }); }); });
