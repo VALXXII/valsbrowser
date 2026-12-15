@@ -438,14 +438,16 @@ int wmain(int argc, wchar_t** argv) {
         // the entry veil on the page at every frame, its bottom where the page will rest (item 18)
         {   SetLayout(TP2::Top); Ann::s = Ann::Session{}; Ann::s.active = true; Ann::SyncChrome();
             Ann::BandIn(false); Expect(Ann::veil.Start(Ann::VeilRect(Active()), false), "veil: started");
-            int off = 0, bottomMoved = 0; LONG bottom = -1; const auto t0 = MO::Now();
+            int off = 0, bottomMoved = 0, painted = 0; LONG bottom = -1; const auto t0 = MO::Now();
             for (int f = 1; f <= 60 && Ann::bandSliding; ++f) {
                 Ann::bandSlideClient.Frame(t0 + std::chrono::milliseconds(16 * f));
                 const RECT v = Ann::veil.LayerForTest().Rect(), pg = pages[current]->placed;
+                if (IsRectEmpty(&v)) continue;   // not painted yet: the arming frame moves nothing (its own frame clock paints it; not driven here)
+                ++painted;
                 if (v.top != pg.top || v.left != pg.left || v.right != pg.right) ++off;
                 if (bottom < 0) bottom = v.bottom; else if (v.bottom != bottom) ++bottomMoved;
             }
-            Expect(off == 0, "veil: on the page at every frame of the entry (" + std::to_string(off) + " frames off)");
+            Expect(painted > 8 && off == 0, "veil: on the page at every frame of the entry once painted (" + std::to_string(painted) + " frames painted, " + std::to_string(off) + " off)");
             Expect(bottomMoved == 0, "veil: its bottom stays where the page rests (no rim jump when the slide lands)");
             Ann::veil.Destroy(); Ann::Exit(L"jump audit test"); std::vector<Frame> out; drive(out);
         }
