@@ -112,6 +112,9 @@ int main() {
             DupCheck(top.size() == 5 && top[0].id == NewTabItem && top[1].id == ReloadItem && top[2].id == DuplicateItem && top[3].id == CopyItem && top[4].separator);
             DupCheck(top[2].label == label && top[2].shortcut == keys && top[2].enabled && top[2].icon.empty() && top[2].glyph == NativeChrome::ContextMenu::Glyph::None && top[2].icons.empty());
         }
+        // Paper « 27 · Dupliquer l’onglet »: the tab menu's French labels use the typographic apostrophe (U+2019) only.
+        if (I18n::Current() == I18n::Locale::Fr) for (const wchar_t* l : {TR(cmd_duplicate_tab), TR(cmd_reopen_tab), TR(cmd_close_tab), TR(cmd_close_other_tabs), TR(chrome_tip_copy_link), TR(cmd_print), TR(cmd_save_pdf), TR(split_menu_other_site), TR(split_cmd_quit)})
+            DupCheck(std::wstring(l).find(L'\x27') == std::wstring::npos);
         std::printf("menu: the duplicate row under reload, above copy link, its keys, no icon\n"); }
 
     pages.clear(); current = -1; DestroyWindow(window); window = nullptr;

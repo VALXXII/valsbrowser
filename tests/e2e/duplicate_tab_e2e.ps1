@@ -97,6 +97,7 @@ try {
   Click-Tab 0 $true; $m = Wait-Menu
   $names = @($m | ForEach-Object { $_.Current.Name })
   "     menu rows: $($names -join ' / ')"
+  Check (@($names | Where-Object { $_.Contains([string][char]39) }).Count -eq 0) 'menu: no straight apostrophe in its French labels'
   Check ($names.Count -ge 4 -and $names[0] -like 'Nouvel onglet*' -and $names[1] -like 'Actualiser*' -and $names[2] -like "Dupliquer l$([char]0x2019)onglet*" -and $names[3] -like 'Copier le lien*') 'menu: the duplicate row right under « Actualiser », above « Copier le lien »'
   $menuEl = [Windows.Automation.AutomationElement]::RootElement.FindFirst($TS::Descendants, (New-Object Windows.Automation.AndCondition((Cond $UIA::ControlTypeProperty ([Windows.Automation.ControlType]::Menu)), (Cond $UIA::ProcessIdProperty $proc.Id))))
   $mr = if ($menuEl) { $menuEl.Current.BoundingRectangle } else { New-Object System.Windows.Rect(0, 0, 400, 600) }
