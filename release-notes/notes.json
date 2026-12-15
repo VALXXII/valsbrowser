@@ -21,6 +21,10 @@
     {
       "fr": "Chat : il reste ouvert quand le navigateur relance un de ses processus internes.",
       "en": "Chat: it stays open when the browser restarts one of its internal processes."
+    },
+    {
+      "fr": "Clés d’accès : on passe par le bouton du site, la clé sous le champ échouait.",
+      "en": "Passkeys: use the site’s passkey button, the one under the field failed."
     }
   ]
 }
