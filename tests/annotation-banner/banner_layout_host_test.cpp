@@ -422,16 +422,17 @@ int wmain(int argc, wchar_t** argv) {
         // « sélection » off then on again before the band is up: it turns round where it is (item 4)
         {   SetLayout(TP2::Top); Ann::s = Ann::Session{}; Ann::s.active = true; Ann::SyncChrome();
             std::vector<Frame> in; Ann::BandIn(false); drive(in); const RECT restOn = pages[current]->placed;
-            Ann::s.paused = true; Ann::BandOut(false);
-            std::vector<Frame> fr; fr.push_back(take()); const auto t0 = MO::Now();
+            // On the frames' own clock (BandOut / BandIn read the slide at the time they are given, as each frame does): the
+            // turn at frame 5's time must leave the page exactly where frame 5 put it.
+            const auto t0 = MO::Now(); Ann::s.paused = true; Ann::BandOut(false, t0);
+            std::vector<Frame> fr; fr.push_back(take());
             for (int f = 1; f <= 5; ++f) { Ann::bandSlideClient.Frame(t0 + std::chrono::milliseconds(16 * f)); fr.push_back(take()); }
-            while (MO::Now() < t0 + std::chrono::milliseconds(80)) Sleep(1);   // the slide's clock is the real one: BandIn reads it now
-            const int midTop = fr.back().page.top;
-            Ann::s.paused = false; Ann::BandIn(false); fr.push_back(take()); const auto t1 = MO::Now();
+            const int midTop = fr.back().page.top; const size_t turn = fr.size(); const auto t1 = t0 + std::chrono::milliseconds(80);
+            Ann::s.paused = false; Ann::BandIn(false, t1); fr.push_back(take());
             for (int f = 1; f <= 60 && Ann::bandSliding; ++f) { Ann::bandSlideClient.Frame(t1 + std::chrono::milliseconds(16 * f)); fr.push_back(take()); }
             report("turn round", fr);
             int worst = 0; for (size_t i = 1; i < fr.size(); ++i) worst = std::max(worst, int(std::abs(fr[i].page.top - fr[i - 1].page.top)));
-            Expect(std::abs(fr[6].page.top - midTop) <= px4 && worst <= px8, "« sélection » on again while the band goes up: it turns round where it is (item 4; worst step " + std::to_string(worst) + " px)");
+            Expect(std::abs(fr[turn].page.top - midTop) <= px4 && worst <= px8, "« sélection » on again while the band goes up: it turns round where it is (item 4; worst step " + std::to_string(worst) + " px)");
             Expect(EqualRect(&fr.back().page, &restOn), "turn round: landed in place");
             Ann::Exit(L"jump audit test"); std::vector<Frame> out; drive(out);
         }
@@ -444,28 +445,60 @@ int wmain(int argc, wchar_t** argv) {
                 const RECT v = Ann::veil.LayerForTest().Rect(), pg = pages[current]->placed;
                 if (IsRectEmpty(&v)) continue;   // not painted yet: the arming frame moves nothing (its own frame clock paints it; not driven here)
                 ++painted;
-                if (v.top != pg.top || v.left != pg.left || v.right != pg.right) ++off;
+                if (v.top != pg.top || v.left != pg.left || v.right != pg.right) { if (!off++) std::printf("     veil off at frame %d of %d: veil %s, page %s, veil target %s, sliding %d\n", f, painted, Text(v).c_str(), Text(pg).c_str(), Text(Ann::VeilRect(Active())).c_str(), int(Ann::bandSliding)); }
                 if (bottom < 0) bottom = v.bottom; else if (v.bottom != bottom) ++bottomMoved;
             }
             Expect(painted > 8 && off == 0, "veil: on the page at every frame of the entry once painted (" + std::to_string(painted) + " frames painted, " + std::to_string(off) + " off)");
             Expect(bottomMoved == 0, "veil: its bottom stays where the page rests (no rim jump when the slide lands)");
             Ann::veil.Destroy(); Ann::Exit(L"jump audit test"); std::vector<Frame> out; drive(out);
         }
-        // reduced motion: the band fades at its place; the page steps in at the start, out at the end; no half state (item 12)
-        {   motion.SetReducedMotion(true); SetLayout(TP2::Top); Relayout();
-            const RECT restOff = pages[current]->placed;
-            Ann::s = Ann::Session{}; Ann::s.active = true; Ann::SyncChrome(); Ann::BandIn(true);
-            {   const RECT pg = pages[current]->placed; const int vis = Ann::banner.VisibleBottomForTest(); const float op = Ann::banner.PresenceForTest().Progress(MO::Now());
-                std::printf("     reduced entry, its one frame: page top %ld (was %ld), band bottom edge %d, band opacity %.2f\n", pg.top, restOff.top, vis, op);
-                Expect(pg.top != restOff.top && vis == pg.top && op >= 1.f && IsWindowVisible(BannerHwnd()), "reduced entry: in its one frame the band whole on the page's new top (no frame with the page down and no band)"); }
-            Pump(400);
-            CheckAtRest("reduced entry"); const RECT restOn = pages[current]->placed;
-            Ann::Exit(L"jump audit test");
-            const RECT during = pages[current]->placed; const bool fading = Ann::banner.OnScreen(); const RECT bandDuring = BandClient();
-            Expect(fading && EqualRect(&during, &restOn) && bandDuring.bottom == restOn.top, "reduced exit: the band fades at its place over the page that has not moved yet");
-            Pump(400);
-            Expect(!Ann::banner.OnScreen() && !Ann::bandFadeOut && chrome.annotationBand == 0 && EqualRect(&pages[current]->placed, &restOff) && !Ann::banner.Closing(),
-                   "reduced exit: faded, then the page in its band-less place; no half state");
+        // Reduced motion, no half state (group check 2026-12-15, real window: the exit and Ctrl+Tab left the page 32 DIP down
+        // under an empty strip for 105-155 ms). The rule, as at the entry and in the R25 slide: at once, the band and the page
+        // together. Every frame is read: page top / band (its bottom edge, or « - » when it is absent or not opaque). A half
+        // state = the page at its band-on place with no opaque band on its top. Top, side, compact, Mode Focus (top): the entry,
+        // the exit (the frame of the step, then the next one), « sélection » off then on (the band part of SetSelecting).
+        {   motion.SetReducedMotion(true);
+            struct RF { LONG page = 0; int vis = -1; bool band = false; };
+            auto rtake = [&] { RF f; f.page = pages[current]->placed.top; const RECT w = BandClient(); f.vis = Ann::banner.VisibleBottomForTest();
+                f.band = Ann::banner.OnScreen() && IsWindowVisible(BannerHwnd()) && Ann::banner.PresenceForTest().Progress(MO::Now()) >= 1.f && f.vis > w.top; return f; };
+            auto rline = [](const std::vector<RF>& fr) { std::string s; for (auto& f : fr) s += " " + std::to_string(f.page) + "/" + (f.band ? std::to_string(f.vis) : std::string("-")); return s; };
+            auto half = [](const std::vector<RF>& fr, LONG onTop) { int n = 0; for (auto& f : fr) if (f.page == onTop && !(f.band && f.vis >= f.page)) ++n; return n; };
+            for (const auto& [lay, label] : cases) {
+                SetLayout(lay.first); settings.focusMode = lay.second; Relayout(); Pump(1500);
+                const RECT restOff = pages[current]->placed;
+                Ann::s = Ann::Session{}; Ann::s.active = true; Ann::SyncChrome();
+                std::vector<RF> in; Ann::BandIn(true); in.push_back(rtake()); Pump(200); in.push_back(rtake());
+                const LONG onTop = pages[current]->placed.top;
+                // « sélection » off: the band part of SetSelecting(false), then on again
+                std::vector<RF> off; Ann::s.paused = true; Ann::BandOut(true); off.push_back(rtake()); Ann::bandSlideClient.Frame(MO::Now()); off.push_back(rtake());
+                std::vector<RF> on; Ann::s.paused = false; Ann::BandIn(true); on.push_back(rtake()); Pump(200); on.push_back(rtake());
+                // the mode's exit
+                std::vector<RF> out; Ann::Exit(L"jump audit test"); out.push_back(rtake()); Ann::bandSlideClient.Frame(MO::Now()); out.push_back(rtake()); Pump(200); out.push_back(rtake());
+                std::printf("     reduced %s, per frame page top / band bottom edge: entry%s | selection off%s | on%s | exit%s\n", label, rline(in).c_str(), rline(off).c_str(), rline(on).c_str(), rline(out).c_str());
+                const int h = half(in, onTop) + half(off, onTop) + half(on, onTop) + half(out, onTop);
+                Expect(h == 0, std::string("reduced ") + label + ": no frame with the page at its band-on place and no opaque band on its top (" + std::to_string(h) + ")");
+                Expect(in.front().page == onTop && on.front().page == onTop && off.front().page == restOff.top && out.front().page == restOff.top,
+                       std::string("reduced ") + label + ": the page steps at once, in the call's own frame, both ways");
+                Expect(!Ann::banner.OnScreen() && !Ann::bandDropOwed && chrome.annotationBand == 0 && pages[current]->placed.top == restOff.top && !Ann::banner.Closing(),
+                       std::string("reduced ") + label + ": at the end, the band gone, the page in its band-less place: no half state left");
+                settings.focusMode = false; Relayout();
+            }
+            // Ctrl+Tab to a tab without the mode: the new tab is first laid out where the mode put the page (ApplyPages), then the
+            // mode's exit steps it up; a second tab with the stand-in controller.
+            {   SetLayout(TP2::Top); Relayout(); Pump(300);
+                auto two = std::make_shared<Tab>(); two->title = L"Deux"; two->home = false; two->uri = L"http://localhost:5173/two"; two->revealed = true;
+                { auto* fake = new FakeController(); fake->host = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, 1, 1, window, nullptr, instance, nullptr);
+                  two->controller.p = fake; two->host = fake->host; }
+                pages.push_back(two); two->usedAt = ++useClock; Relayout();
+                const RECT restOff = pages[current]->placed;
+                Ann::s = Ann::Session{}; Ann::s.active = true; Ann::SyncChrome(); Ann::BandIn(true); Pump(200);
+                const LONG onTop = pages[current]->placed.top;
+                std::vector<RF> sw; current = 1; ApplyPages(); sw.push_back(rtake());   // the tab in front, laid out before the mode's exit
+                Ann::Exit(L"tab change"); sw.push_back(rtake()); Ann::bandSlideClient.Frame(MO::Now()); sw.push_back(rtake()); Pump(200); sw.push_back(rtake());
+                std::printf("     reduced Ctrl+Tab to a tab without the mode, per frame page top / band bottom edge:%s\n", rline(sw).c_str());
+                Expect(half(sw, onTop) == 0 && sw.back().page == restOff.top && !Ann::banner.OnScreen(), "reduced Ctrl+Tab: no frame with the new tab at the band-on place and no band; at the end the tab in its band-less place");
+                current = 0; pages.pop_back(); Relayout();
+            }
         }
         // Item 6 (confirmed on the test server's real window, then fixed): fullscreen with the mode on: the band is gone in the
         // switch's own frame (never over the fullscreen page), the mode ends; leaving fullscreen, the page under the chrome.
