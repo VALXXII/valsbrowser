@@ -270,6 +270,13 @@ class Banner : public Animator::Client {
     static constexpr long long RootKey = 1, QuitKey = 2, RemindKey = 3, ChatKey = 4, CommentKey = 5;
     bool chat_ = false, chatActive_ = false;   // the switch is shown / « Commentaire » is chosen
     float hidden_ = 0;                          // R25: DIP of the band still above its visible part while it slides
+    // Jump audit 1-3, 21: the host's slide (src/annotation-mode.h BandIn / BandOut, one clock for the entry, the exit and
+    // « sélection » on / off) moves the band: no presence lift or fade of its own then, and one render per frame (Move).
+    bool driven_ = false;
+    // Jump audit 7, 8: the band is leaving (sliding up, or its reduced-motion fade): no input, its visuals (hover plate,
+    // press, focus ring, layout switch) stay as they are until it is gone; a layout change asked meanwhile waits for that.
+    bool closing_ = false, pendingChat_ = false, pendingShown_ = false, pendingActive_ = false;
+    RECT presentedRect_{}; float presentedHidden_ = -1; int presentedCut_ = -1;   // what the last full render showed (Move: no duplicate)
     int cutPx_ = 0;                             // device px of the band's left end under the column over the page (BannerCutPx)
     static long long KeyOf(int item) { return item == BannerQuit ? QuitKey : item == BannerChat ? ChatKey : item == BannerComment ? CommentKey : RemindKey; }
     static int ItemOf(long long key) { return key == QuitKey ? BannerQuit : key == ChatKey ? BannerChat : key == CommentKey ? BannerComment : BannerRemind; }
@@ -288,7 +295,10 @@ class Banner : public Animator::Client {
     }
     void Render(Motion::Time now, bool waveOnly = false) {
         if (!layer_.Window()) return;
-        const float opacity = presence_.Progress(now), dy = BannerOffset(opacity, reduced_);
+        // Jump audit 3: nothing of the band is in the window yet (the slide's first frame) or any more: no surface at all
+        // (a 1-px window would show the band's bottom border over the page's first row).
+        if (rect_.bottom <= rect_.top || rect_.right <= rect_.left) { layer_.Hide(); presentedRect_ = rect_; presentedHidden_ = hidden_; presentedCut_ = cutPx_; lastRender_ = now; return; }
+        const float opacity = presence_.Progress(now), dy = driven_ ? 0.f : BannerOffset(opacity, reduced_);
         BannerVisual v; v.quit = motion_.Visual(BannerQuit, now); v.remind = motion_.Visual(BannerRemind, now); v.focus = focus_; v.keyboard = keyboard_;
         v.chat = motion_.Visual(BannerChat, now); v.comment = motion_.Visual(BannerComment, now); v.chatShown = chat_; v.chatActive = chatActive_;
         v.accent = AccentRgb24();   // the window accent as presented (it follows the profile fade)
@@ -321,7 +331,7 @@ class Banner : public Animator::Client {
             const auto& tones = AccentTone::BandCached(v.accent);
             if (span.right > span.left) done = layer_.PresentRegion(rect_, span, [&](std::uint32_t* px, int stride, RECT d) { RasterBandSpan(px, stride, d, w, h, k, v.waveSeconds, v.waveAmp, z, tones); });
         }
-        if (!done) layer_.Present(rect_, raiseNext_);
+        if (!done) { layer_.Present(rect_, raiseNext_); presentedRect_ = rect_; presentedHidden_ = hidden_; presentedCut_ = cutPx_; }
         raiseNext_ = false;
         QueryPerformanceCounter(&b); QueryPerformanceFrequency(&f); renderMs_ += double(b.QuadPart - a.QuadPart) * 1000.0 / double(f.QuadPart); ++renders_;
     }
@@ -370,6 +380,14 @@ class Banner : public Animator::Client {
     }
     bool Handle(UINT m, WPARAM w, LPARAM l, LRESULT& r) {
         const float s = 1 / layer_.Scale(); const float x = GET_X_LPARAM(l) * s, y = GET_Y_LPARAM(l) * s;
+        if (closing_) switch (m) {   // jump audit 8: leaving: inert, its visuals frozen (the pointer's leave still fades the hover)
+            case WM_MOUSEMOVE: case WM_LBUTTONDOWN: case WM_LBUTTONUP:
+                if (m == WM_LBUTTONUP && GetCapture() == layer_.Window()) ReleaseCapture();
+                pressed_ = 0; r = 0; return true;
+            case WM_SETFOCUS: case WM_KILLFOCUS: return false;
+            case WM_KEYDOWN: case WM_APP + 1: r = 0; return true;
+            default: break;
+        }
         switch (m) {
         case WM_NCHITTEST: {   // under the column over the page: its clicks go to the column (the window beneath)
             if (cutPx_ <= 0) return false;
@@ -405,7 +423,7 @@ class Banner : public Animator::Client {
         return false;
     }
     std::vector<Accessibility::Node> Nodes() {
-        std::vector<Accessibility::Node> n; if (!presence_.IsOpen()) return n;
+        std::vector<Accessibility::Node> n; if (!presence_.IsOpen() || closing_) return n;
         Accessibility::Node g; g.key = RootKey; g.role = Accessibility::Role::Group; g.name = TR(settings_group_annotation_mode); g.status = reminderOn_ ? TR(annotation_banner_on_no_agent) : TR(annotation_banner_on);
         g.help = TR(annotation_banner_help); g.automationId = L"AnnotationBanner"; g.focusable = false;
         GetWindowRect(layer_.Window(), &g.bounds); n.push_back(g);
@@ -424,6 +442,18 @@ class Banner : public Animator::Client {
         q.automationId = L"AnnotationQuit"; q.bounds = layer_.Screen(l.quit); n.push_back(q);
         return n;
     }
+    // Hidden for good: its visuals go now (nobody sees them), a layout change asked while it was leaving applies.
+    void Gone() {
+        layer_.Hide(); hover_ = pressed_ = 0; focus_ = false; motion_.ClearInteractions(); closing_ = false; driven_ = false;
+        if (GetCapture() == layer_.Window()) ReleaseCapture();
+        ApplyPendingChat();
+    }
+    void ApplyPendingChat() {
+        if (!pendingChat_) return;
+        pendingChat_ = false; const bool layout = pendingShown_ != chat_; chat_ = pendingShown_; chatActive_ = pendingActive_;
+        if (!chat_ && focusItem_ == BannerChat) focusItem_ = BannerQuit;
+        if (layout && layer_.uia.Listening()) layer_.uia.ChildrenChanged(RootKey);
+    }
 public:
     ~Banner() { DisarmWave(); if (Animator::Exists()) Animator::Get().Forget(this); }
     // Stores the context only: no window, no thread, no allocation of D2D resources.
@@ -436,7 +466,9 @@ public:
     // accent as presented now. No clock: the caller (the profile fade's own timer) calls it once per step.
     void AccentChanged() { if (layer_.Window() && presence_.Visible(Motion::Now())) Render(Motion::Now()); }
     // rect: the band in the parent's client pixels (full width, 32 DIP high, under the toolbar).
-    bool Show(RECT rect, bool reduced) {
+    // driven (jump audit 1-3): the host's slide is the motion (Slide / SetHidden + Move each frame): the band is open at
+    // once, no lift, no fade. Otherwise the V3 presence (a fade under reduced motion; the slide lift elsewhere).
+    bool Show(RECT rect, bool reduced, bool driven = false) {
         if (!Ink::Shared(root_)) return false;
         if (!layer_.Window()) {
             Layer::Options o; o.child = true; o.title = TR(settings_group_annotation_mode); o.tabStop = true;
@@ -450,17 +482,24 @@ public:
             motion_.EnablePolish();
         }
         rect_ = rect; reduced_ = reduced; motion_.SetReducedMotion(reduced); DropCovered(); const auto now = Motion::Now();
-        const bool was = presence_.IsOpen();
-        if (!was) { enteredAt_ = waveOrigin_ = now; paused_ = false; }
-        raiseNext_ = true;
-        presence_.Show(now, true, reduced); Render(now); Animator::Get().Request(this);
-        if (!was) {
+        const bool was = presence_.IsOpen(), back = closing_;   // back: called again while it was leaving (it turns round where it is)
+        closing_ = false; ApplyPendingChat();
+        if (!was) { enteredAt_ = waveOrigin_ = now; paused_ = false; }   // jump audit 17: a band turning round keeps its wave
+        driven_ = driven; raiseNext_ = true;
+        presence_.Show(now, !driven, reduced); Render(now); Animator::Get().Request(this);
+        if (!was || back) {
             if (hooks_.announce) hooks_.announce(TR(annotation_mode_on));
             else layer_.uia.Notify(RootKey, TR(annotation_mode_on), L"AnnotationModeOn");
         }
         return true;
     }
-    void Move(RECT rect) { rect_ = rect; raiseNext_ = true; DropCovered(); if (presence_.Visible(Motion::Now())) Render(Motion::Now()); }
+    // Jump audit 21: a render only when something it shows moved (the slide's frame calls Move from Layout and again after
+    // it: one render per frame).
+    void Move(RECT rect) {
+        rect_ = rect; DropCovered();
+        if (EqualRect(&rect_, &presentedRect_) && hidden_ == presentedHidden_ && cutPx_ == presentedCut_) return;
+        raiseNext_ = true; if (presence_.Visible(Motion::Now())) Render(Motion::Now());
+    }
     // The column over the page reaches `coverRight` (client px; <= the band's left: nothing covers it). Before Show / Move
     // / Slide, which present it; a change alone (the column opening over a band that does not move) presents at once.
     void SetCover(RECT rect, int coverRight) {
@@ -469,11 +508,25 @@ public:
         if (layer_.Window() && presence_.Visible(Motion::Now())) { Render(Motion::Now()); if (layer_.uia.Listening()) layer_.uia.ChildrenChanged(RootKey); }
     }
     int CutForTest() const { return cutPx_; }
+    float HiddenForTest() const { return hidden_; }
+    int HoverForTest() const { return hover_; }
     // R25: the band slides under the toolbar: `rect` is its visible part, `hiddenDip` what is still above it (drawn
     // shifted up, laid out at its full height). 0 = in place.
     void Slide(RECT rect, float hiddenDip) { hidden_ = std::max(0.f, hiddenDip); Move(rect); }
+    void SetHidden(float hiddenDip) { hidden_ = std::max(0.f, hiddenDip); }   // stored; the next Move presents it
+    // The host's slide starts / lands (jump audit 21): while driven the band's own clock does not render (Move does).
+    void SetSlideDriven(bool on) { driven_ = on; if (!on && layer_.Window() && presence_.Visible(Motion::Now())) { Render(Motion::Now()); Animator::Get().Request(this); } }
+    bool Driven() const { return driven_; }
+    // The band starts leaving (jump audit 7, 8): input off, what it shows stays until it is gone (Hide(false) at the end
+    // of the host's slide, or the reduced-motion fade's last frame).
+    void BeginClose() { if (layer_.Window() && presence_.IsOpen()) closing_ = true; }
+    bool Closing() const { return closing_; }
+    // On screen: open, or still fading out.
+    bool OnScreen() const { return layer_.Window() && presence_.Visible(Motion::Now()); }
     // Chat intégré: the layout switch (shown on local sites only; active = « Commentaire » is the chosen layout).
     void SetChat(bool shown, bool active) {
+        if (closing_) { pendingChat_ = true; pendingShown_ = shown; pendingActive_ = active; return; }   // jump audit 7: after it is gone
+        pendingChat_ = false;
         if (shown == chat_ && active == chatActive_) return;
         const bool layout = shown != chat_; chat_ = shown; chatActive_ = active;
         if (!chat_ && focusItem_ == BannerChat) focusItem_ = BannerQuit;
@@ -493,11 +546,13 @@ public:
         if (!layer_.Window()) return;
         DisarmWave();
         const auto now = Motion::Now();
-        presence_.Hide(now, animate, reduced_); hover_ = pressed_ = 0; focus_ = false; motion_.ClearInteractions();
-        if (!presence_.Visible(now)) layer_.Hide(); else Animator::Get().Request(this);
+        BeginClose(); driven_ = false;
+        presence_.Hide(now, animate, reduced_);   // jump audit 8: hover, press and focus ring fade with the band, cleared once gone
+        if (!presence_.Visible(now)) Gone(); else Animator::Get().Request(this);
     }
     bool Frame(Motion::Time now) override {
-        if (!presence_.Visible(now)) { layer_.Hide(); return false; }
+        if (!presence_.Visible(now)) { Gone(); return false; }
+        if (driven_) return false;   // jump audit 21: the host's slide renders it (Move) at each of its frames
         const bool moving = presence_.Moving(now) || reminder_.Moving(now) || motion_.NextWake(now).delay.has_value() || (backdropAnimates_ && presence_.IsOpen());
         const bool waveDue = presence_.IsOpen() && !reduced_ && now < enteredAt_ + std::chrono::milliseconds(Dither::Wave::startMs);   // waiting for 220 ms
         const bool wave = WaveWanted(now);

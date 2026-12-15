@@ -1,3 +1,5 @@
+// Section 6 (jump audit, banner and mode transitions): the mode's entry and exit frame by frame (the band and the page
+// glued, one clock, no snap, one render per frame), the band leaving inert with its visuals kept, reduced motion's fade.
 // The « Mode Annotation » banner's rectangle in the browser itself (bug of 2026-12-14: « in the compact column the
 // banner is broken: wrong place, wrong size, clipped or overlapping »). src/main.cpp's window procedure, Layout, the
 // side column (complete, compact, its fold, the narrow window's column over the page, Mode Focus) and the banner window
@@ -311,6 +313,129 @@ int wmain(int argc, wchar_t** argv) {
         CheckAtRest(std::string("Focus ") + label);
         Capture(std::wstring(L"focus-") + std::wstring(label, label + strlen(label)));
         ModeOff(); settings.focusMode = false; Relayout();
+    }
+    // ---- 6. Jump audit (zone banner and mode transitions, phase 2): the mode's entry and exit, « sélection » on / off ----
+    //      One clock: the band's visible height and the page under it move together at every frame, from the value on
+    //      screen; no snap at the start or the end (items 1-4); one render per frame (21); the band leaving keeps what it
+    //      shows (7, 8); the band shown by the slide has no lift of its own (3); the toolbar button follows the slide (10);
+    //      Mode Focus: the page moves from the first frame (16); the entry veil on the page at every frame (18); reduced
+    //      motion: the band fades at its place, no half state (12). Frames are driven by hand, 16 ms apart.
+    {   namespace MO = NativeChrome::Motion;
+        Ann::veil.Init(instance, window, base);
+        const int px4 = S(4), px8 = S(8);
+        struct Frame { RECT band{}, page{}; bool shown = false; float on = 0; unsigned long long presents = 0; bool bottomRowInk = true; };
+        auto bottomRowInk = [] {   // the band's last pixel row is painted (its bottom border): no lift above its window's bottom
+            auto& layer = Ann::banner.LayerForTest(); const RECT r = layer.Rect(); const int w = r.right - r.left, h = r.bottom - r.top; if (w <= 0 || h <= 0) return true;
+            const auto px = layer.Pixels(); if (px.size() < size_t(w) * h) return true;
+            int inked = 0; for (int x = w / 2; x < w; ++x) inked += (px[size_t(h - 1) * w + x] >> 24) == 255;   // the right half: past any cut
+            return inked > (w - w / 2) * 9 / 10;
+        };
+        auto take = [&] { Frame f; f.shown = BannerShownT() && IsWindowVisible(BannerHwnd()); f.band = BandClient(); f.page = pages[current]->placed;
+            f.presents = Ann::banner.LayerForTest().Presents(); f.bottomRowInk = !f.shown || bottomRowInk(); return f; };
+        // Drives the band's slide by hand until it lands; returns every frame (frame 0 = right after the call that started it).
+        auto drive = [&](std::vector<Frame>& frames, int maxFrames = 60) {
+            frames.push_back(take()); const auto t0 = MO::Now();
+            for (int f = 1; f <= maxFrames && Ann::bandSliding; ++f) { Ann::bandSlideClient.Frame(t0 + std::chrono::milliseconds(16 * f)); frames.push_back(take()); }
+            Pump(30);
+        };
+        auto height = [](const RECT& r) { return r.bottom - r.top; };
+        auto report = [&](const std::string& name, const std::vector<Frame>& fr) {
+            std::string line = "     " + name + ": page top per frame";
+            for (auto& f : fr) line += " " + std::to_string(f.page.top);
+            std::printf("%s\n", line.c_str());
+        };
+        auto checkSlide = [&](const std::string& name, const std::vector<Frame>& fr, const RECT& from, const RECT& to, bool in) {
+            report(name, fr);
+            Expect(fr.size() >= 8, name + ": slides over several frames (" + std::to_string(fr.size()) + ")");
+            Expect(std::abs(fr.front().page.top - from.top) <= px4, name + ": frame 0, the page where it was (top " + std::to_string(fr.front().page.top) + ", was " + std::to_string(from.top) + "): no snap at the start");
+            int worstStep = 0, glueOff = 0, sizeOff = 0, back = 0, renders = 0, lifted = 0; std::string firstGlue;
+            const int size = height(in ? from : to);   // the page keeps the size of the band-less layout while it moves
+            for (size_t i = 1; i < fr.size(); ++i) {
+                const auto& a = fr[i - 1]; const auto& b = fr[i];
+                worstStep = std::max(worstStep, int(std::abs(b.page.top - a.page.top)));
+                if (in ? b.page.top < a.page.top : b.page.top > a.page.top) ++back;
+                if (b.presents - a.presents > 1) ++renders;
+                if (!b.bottomRowInk) ++lifted;
+                if (i + 1 < fr.size() && std::abs(height(b.page) - size) > 1) ++sizeOff;   // (1 px: the two edges rounded apart)
+                if (b.shown && height(b.band) > 0) {
+                    const bool glued = chrome.floating ? (b.band.bottom <= b.page.top && b.page.top - b.band.bottom <= px4) : b.band.bottom == b.page.top;
+                    if (!glued && !glueOff++) firstGlue = "frame " + std::to_string(i) + ": band " + Text(b.band) + ", page " + Text(b.page);
+                }
+            }
+            Expect(worstStep <= px8, name + ": the page moves by at most 8 DIP a frame (worst " + std::to_string(worstStep) + " px)");
+            Expect(back == 0, name + ": the page never goes back");
+            Expect(glueOff == 0, name + ": the band's bottom on the page's top at every frame" + (firstGlue.empty() ? std::string() : " (first off: " + firstGlue + ")"));
+            Expect(sizeOff == 0, name + ": the page keeps its size while it moves (" + std::to_string(sizeOff) + " frames resized)");
+            Expect(renders == 0, name + ": one render of the band per frame at most (" + std::to_string(renders) + " frames with more)");
+            Expect(lifted == 0, name + ": the band drawn down to its window's bottom at every frame, no lift of its own (" + std::to_string(lifted) + " frames lifted)");
+            const RECT end = fr.back().page; Expect(EqualRect(&end, &to), name + ": landed where the layout puts the page " + Text(to) + " (" + Text(end) + ")");
+        };
+        using TP2 = BrowserSettings::TabsPosition;
+        const std::pair<std::pair<TP2, bool>, const char*> cases[] = {{{TP2::Top, false}, "top"}, {{TP2::Side, false}, "side"}, {{TP2::Compact, false}, "compact"}, {{TP2::Top, true}, "Focus top"}};
+        motion.SetReducedMotion(false); Resize(1180);
+        for (const auto& [lay, label] : cases) {
+            SetLayout(lay.first); settings.focusMode = lay.second; Relayout();
+            const RECT restOff = pages[current]->placed;
+            // entry
+            Ann::s = Ann::Session{}; Ann::s.active = true; Ann::SyncChrome();
+            std::vector<Frame> in; Ann::BandIn(false);
+            Expect(Ann::banner.Driven() && Ann::banner.PresenceForTest().Progress(MO::Now()) >= 1.f, std::string(label) + " entry: the band open at once, the slide is its motion (item 3)");
+            drive(in); const RECT restOn = pages[current]->placed;
+            checkSlide(std::string(label) + " entry", in, restOff, restOn, true);
+            Expect(!Ann::banner.Driven(), std::string(label) + " entry: landed, the band back on its own clock");
+            CheckAtRest(std::string(label) + " entry landed");
+            // exit (the real one), the layout switch shown, the pointer on « Quitter »
+            Ann::banner.SetChat(true, false); Relayout();
+            { const auto l = Ann::banner.LayoutForTest(); const float k = GetDpiForWindow(window) / 96.f;
+              SendMessageW(BannerHwnd(), WM_MOUSEMOVE, 0, MAKELPARAM(int((l.quit.left + l.quit.right) / 2 * k), int(16 * k))); }
+            Expect(Ann::banner.HoverForTest() == NativeChrome::Annotations::BannerQuit, std::string(label) + ": the pointer on « Quitter »");
+            const int quitsBefore = quits;
+            Ann::Exit(L"jump audit test");
+            std::vector<Frame> out; out.push_back(take());
+            const bool keptSwitch = Ann::banner.ChatShown(), keptHover = Ann::banner.HoverForTest() == NativeChrome::Annotations::BannerQuit, closing = Ann::banner.Closing();
+            { const auto l = Ann::banner.LayoutForTest(); const float k = GetDpiForWindow(window) / 96.f; const LPARAM at = MAKELPARAM(int((l.quit.left + l.quit.right) / 2 * k), int(16 * k));
+              SendMessageW(BannerHwnd(), WM_LBUTTONDOWN, MK_LBUTTON, at); SendMessageW(BannerHwnd(), WM_LBUTTONUP, 0, at); }
+            Expect(keptSwitch && keptHover && closing, std::string(label) + " exit: the leaving band keeps its layout switch and its hover plate (items 7, 8)");
+            Expect(quits == quitsBefore, std::string(label) + " exit: a click on the leaving band does nothing");
+            out.pop_back(); drive(out);
+            checkSlide(std::string(label) + " exit", out, restOn, restOff, false);
+            Expect(!BannerShownT() && chrome.annotationBand == 0 && !Ann::banner.Closing() && !Ann::banner.ChatShown(), std::string(label) + " exit: gone, no half state, the switch's change applied once hidden");
+            settings.focusMode = false; Relayout();
+        }
+        // « sélection » off then on again before the band is up: it turns round where it is (item 4)
+        {   SetLayout(TP2::Top); Ann::s = Ann::Session{}; Ann::s.active = true; Ann::SyncChrome();
+            std::vector<Frame> in; Ann::BandIn(false); drive(in); const RECT restOn = pages[current]->placed;
+            Ann::s.paused = true; Ann::BandOut(false);
+            std::vector<Frame> fr; fr.push_back(take()); const auto t0 = MO::Now();
+            for (int f = 1; f <= 5; ++f) { Ann::bandSlideClient.Frame(t0 + std::chrono::milliseconds(16 * f)); fr.push_back(take()); }
+            const int midTop = fr.back().page.top;
+            Ann::s.paused = false; Ann::BandIn(false); fr.push_back(take()); const auto t1 = MO::Now();
+            for (int f = 1; f <= 60 && Ann::bandSliding; ++f) { Ann::bandSlideClient.Frame(t1 + std::chrono::milliseconds(16 * f)); fr.push_back(take()); }
+            report("turn round", fr);
+            int worst = 0; for (size_t i = 1; i < fr.size(); ++i) worst = std::max(worst, int(std::abs(fr[i].page.top - fr[i - 1].page.top)));
+            Expect(std::abs(fr[6].page.top - midTop) <= px4 && worst <= px8, "« sélection » on again while the band goes up: it turns round where it is (item 4; worst step " + std::to_string(worst) + " px)");
+            Expect(EqualRect(&fr.back().page, &restOn), "turn round: landed in place");
+            Ann::Exit(L"jump audit test"); std::vector<Frame> out; drive(out);
+        }
+        // reduced motion: the band fades at its place; the page steps in at the start, out at the end; no half state (item 12)
+        {   motion.SetReducedMotion(true); SetLayout(TP2::Top); Relayout();
+            const RECT restOff = pages[current]->placed;
+            Ann::s = Ann::Session{}; Ann::s.active = true; Ann::SyncChrome(); Ann::BandIn(true); Pump(400);
+            CheckAtRest("reduced entry"); const RECT restOn = pages[current]->placed;
+            Ann::Exit(L"jump audit test");
+            const RECT during = pages[current]->placed; const bool fading = Ann::banner.OnScreen(); const RECT bandDuring = BandClient();
+            Expect(fading && EqualRect(&during, &restOn) && bandDuring.bottom == restOn.top, "reduced exit: the band fades at its place over the page that has not moved yet");
+            Pump(400);
+            Expect(!Ann::banner.OnScreen() && !Ann::bandFadeOut && chrome.annotationBand == 0 && EqualRect(&pages[current]->placed, &restOff) && !Ann::banner.Closing(),
+                   "reduced exit: faded, then the page in its band-less place; no half state");
+        }
+        // Item 6, diagnosis (phase 2: confirmed or not before any fix): fullscreen with the mode on.
+        {   motion.SetReducedMotion(true); SetLayout(TP2::Top); ModeOn();
+            fullscreen.browser = true; ApplyFullscreen(false); Pump(200);
+            const RECT b = BandClient(), pg = pages[current]->placed; RECT both{}; const bool over = BannerShownT() && IntersectRect(&both, &b, &pg);
+            std::printf("     item 6 diagnosis: fullscreen with the mode on: banner %s %s, page %s -> %s\n", BannerShownT() ? "shown" : "hidden", Text(b).c_str(), Text(pg).c_str(), over ? "THE BAND IS OVER THE FULLSCREEN PAGE" : "not over the page");
+            fullscreen.browser = false; ApplyFullscreen(true); Pump(200); ModeOff();
+        }
     }
     std::printf("%s: %d checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);
     std::fflush(stdout); TerminateProcess(GetCurrentProcess(), failures ? 1 : 0); return failures ? 1 : 0;

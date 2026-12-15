@@ -103,6 +103,11 @@ struct Agents { bool known = false, claudeFolder = false, codexFolder = false; A
 bool agentsBusy = false; std::vector<std::function<void()>> agentsThen;
 bool connectBusy[2] = {false, false}, pendingInstall = false;
 bool Reduced() { return motion.ReducedMotion(); }
+// The band's one clock (R25, extended to the entry and the exit on 2026-12-15, jump audit 1-4): its visible height and the
+// page under it move together at every frame, on one ramp and one curve, whatever moves it (the mode on / off, « sélection »
+// on / off). Reduced motion: no slide (the band fades at its place; the page steps in at the start, out at the end).
+inline constexpr int BandSlideInMs = 240, BandSlideOutMs = 240;   // R25: ~12 frames at 60 Hz, regular steps
+AUI::Ramp bandSlide; bool bandSliding = false, bandHideAtEnd = false, bandFadeOut = false; int bandFrames = 0;
 } // namespace Ann
 // Chat intégré (src/chat-host.h, included at the end of this file): what the mode asks it.
 namespace Chat {
@@ -328,7 +333,7 @@ RECT PageScreen(const std::shared_ptr<Tab>& t) { RECT r = PageClient(t); MapWind
 void EnsureUi();
 void XoReposition();
 void Place() {
-    if (s.active) banner.Move(CoveredBand());
+    if (s.active || bandSliding || bandFadeOut) banner.Move(CoveredBand());   // jump audit 1: also while it slides out after the exit
     if (veil.Running()) veil.Move(PageClient(Active()));
     Chat::Layout();
     XoReposition();   // iframes case 2: the frame card and its panel follow the layout
@@ -922,6 +927,71 @@ void OnFrameHover(const std::shared_ptr<Tab>& t, const AH::Envelope& e) {
 // The window moved or its layout changed: the card follows its frame, the panel its column.
 void XoReposition() { if (xoCard.Visible()) XoCardPlace(); xoHelp.Reposition(); }
 void XoReset() { XoCardGone(false); xo = XoHover{}; }
+// R25: the band slides in / out (the page and the chat panel are laid out under it at every frame: no jump), on the
+// panel's curve. Jump audit 1-4, 12, 21: the same slide for the mode's entry and exit; it starts from the value on screen
+// (an interruption turns round where it is); the band is rendered once per frame (Move from Layout).
+void BandSlideApply(NativeChrome::Motion::Time now) {
+    const float full = float(AUI::BannerSpec::height), cur = AUI::BandSlideHeight(bandSlide.Value(now), full, false);
+    chrome.annotationBand = cur; banner.SetHidden(full - cur); SyncChrome(); Layout();
+    banner.Move(CoveredBand());   // already placed by Layout (Place): no second render
+}
+struct BandSlideClient : AUI::Animator::Client {
+    bool Frame(NativeChrome::Motion::Time now) override {
+        if (bandFadeOut) {   // reduced motion's exit: the band fades at its place, then the page steps up
+            if (banner.OnScreen()) return true;
+            bandFadeOut = false; chrome.annotationBand = 0; SyncChrome(); Layout();
+            Log(L"ANNOTATE band faded out (reduced motion)"); return false;
+        }
+        if (!bandSliding) return false;
+        BandSlideApply(now); ++bandFrames;
+        if (bandSlide.Moving(now)) return true;
+        bandSliding = false; Layout();   // R25: the one size change, on the side that is out of sight
+        if (bandHideAtEnd) { bandHideAtEnd = false; banner.Hide(false); banner.SetHidden(0); chrome.annotationBand = 0; SyncChrome(); Layout(); }
+        else banner.SetSlideDriven(false);
+        Log(L"ANNOTATE band slide done (" + std::to_wstring(int(chrome.annotationBand)) + L" DIP, " + std::to_wstring(bandFrames) + L" frames)"); bandFrames = 0;
+        return false;
+    }
+} bandSlideClient;
+// The band comes in (the mode's entry, « sélection » on): from where it is on screen.
+void BandIn(bool reduced) {
+    const float full = float(AUI::BannerSpec::height);
+    bandHideAtEnd = false; bandFadeOut = false;
+    if (reduced) {   // a 150 ms fade at its place (the band's presence), the page under it at once
+        bandSliding = false; bandSlide.Snap(1.f); banner.SetSlideDriven(false); banner.SetHidden(0);
+        chrome.annotationBand = full; SyncChrome(); Layout();
+        banner.Show(CoveredBand(), true);
+        return;
+    }
+    const bool turning = bandSliding;   // jump audit 4: it was sliding out: it turns round where it is
+    if (!turning) bandSlide.Snap(0.f);
+    bandSliding = true; AUI::Animator::Get().Request(&bandSlideClient);   // first in the frame: the band and the veil follow its layout
+    const auto now = NativeChrome::Motion::Now();
+    banner.SetHidden(full - AUI::BandSlideHeight(bandSlide.Value(now), full, false));
+    banner.Show(CoveredBand(), false, true);   // jump audit 3: open at once, no lift of its own (the slide is the motion)
+    const auto at = NativeChrome::Motion::Now();   // R25: the ramp starts after the band's first render
+    if (!turning) bandSlide.Snap(0.f);
+    bandSlide.Set(1.f, at, BandSlideInMs, AUI::Curves::easeOut);
+    BandSlideApply(at);
+}
+// The band goes out (the mode's exit, « sélection » off): it slides up with the page; reduced motion: it fades at its
+// place, then the page steps up (BandSlideClient).
+void BandOut(bool reduced) {
+    const auto now = NativeChrome::Motion::Now();
+    banner.BeginClose();   // jump audit 7, 8: inert, what it shows stays until it is gone
+    if (reduced || !banner.OnScreen()) {
+        bandSliding = false; bandHideAtEnd = false; bandSlide.Snap(0.f); banner.SetSlideDriven(false);
+        banner.Hide(true);   // jump audit 12: the 150 ms fade, as at the entry
+        if (banner.OnScreen()) { bandFadeOut = true; AUI::Animator::Get().Request(&bandSlideClient); }
+        else { chrome.annotationBand = 0; SyncChrome(); Layout(); }
+        return;
+    }
+    bandFadeOut = false;
+    if (!bandSliding) bandSlide.Snap(1.f);
+    bandSlide.Set(0.f, now, BandSlideOutMs, AUI::Curves::easeOut);
+    bandHideAtEnd = true; bandSliding = true; banner.SetSlideDriven(true);
+    AUI::Animator::Get().Request(&bandSlideClient);
+    BandSlideApply(now);
+}
 void Activate(const Start& st) {
     auto t = Active(); std::wstring why;
     if (!Available(t, &why)) {
@@ -943,10 +1013,12 @@ void Activate(const Start& st) {
         else { s.injected = true; Chat::ScriptReady(); }   // Mode Commentaire: the frames of the page's conversations
         return S_OK; });
     const ULONGLONG started = GetTickCount64();
-    chrome.annotationBand = NativeChrome::Annotations::BannerSpec::height; SyncChrome(); Layout();   // the band first: the page is measured in its final viewport
-    if (FAILED(t->view->ExecuteScript(AUI::PageScriptCall(Params(t, st)).c_str(), cb))) { cb->Release(); s.active = false; chrome.annotationBand = 0; SyncChrome(); Layout(); Log(L"ANNOTATE ExecuteScript refused"); return; }
+    if (FAILED(t->view->ExecuteScript(AUI::PageScriptCall(Params(t, st)).c_str(), cb))) { cb->Release(); s.active = false; SyncChrome(); Log(L"ANNOTATE ExecuteScript refused"); return; }
     cb->Release();
-    banner.Show(CoveredBand(), Reduced());
+    // Jump audit 1, 2 (owner's decision 2026-12-15, over V3's « the page moves by 32 DIP at once »): the band slides in and
+    // the page with it, on the band's one clock; the page keeps its size while it moves, its viewport is the final one
+    // when the slide lands.
+    BandIn(Reduced());
     Chat::ModeEntered();   // the band's « Demander à l'agent » button
     if (!veil.Start(PageClient(t), Reduced())) Log(L"ANNOTATE entry veil unavailable");   // V3-B: entry only
     if (!purged) { purged = true; const std::int64_t retention = Prefs::Retention(settings); Run([retention] { std::lock_guard<std::mutex> g(writeLock); Store().Purge(retention); }, nullptr); }   // retention: first use of the session
@@ -968,26 +1040,6 @@ void Activate(const Start& st) {
 // Ctrl+Maj+A or the toolbar « Annoter » button while the chat is open). The page is the page again; the band goes up
 // and the toolbar button is no longer lit, as when the mode is off; the page script stays (the chat's marks, the
 // element's source). On again: the band comes back, the « viseur » too. Closing the chat while it is off ends the mode.
-// R25: the band slides in / out (the page and the chat panel are laid out under it at every frame: no jump). As short
-// as the band's own entrance, on the panel's curve; reduced motion: at once.
-inline constexpr int BandSlideInMs = 240, BandSlideOutMs = 240;   /* the entrance has more to do on its first frame (the band shown): a little longer */   // R25: ~12 frames at 60 Hz, regular steps
-AUI::Ramp bandSlide; bool bandSliding = false, bandHideAtEnd = false; int bandFrames = 0;
-void BandSlideApply(NativeChrome::Motion::Time now) {
-    const float full = float(AUI::BannerSpec::height), cur = AUI::BandSlideHeight(bandSlide.Value(now), full, Reduced());
-    chrome.annotationBand = cur; SyncChrome(); Layout();
-    banner.Slide(CoveredBand(), full - cur);
-}
-struct BandSlideClient : AUI::Animator::Client {
-    bool Frame(NativeChrome::Motion::Time now) override {
-        if (!s.active) { bandSliding = false; return false; }
-        BandSlideApply(now); ++bandFrames;
-        if (bandSlide.Moving(now)) return true;
-        bandSliding = false; Layout();   // R25: the one size change, on the side that is out of sight
-        if (bandHideAtEnd) { bandHideAtEnd = false; banner.Hide(false); chrome.annotationBand = 0; SyncChrome(); Layout(); }
-        Log(L"ANNOTATE band slide done (" + std::to_wstring(int(chrome.annotationBand)) + L" DIP, " + std::to_wstring(bandFrames) + L" frames)"); bandFrames = 0;
-        return false;
-    }
-} bandSlideClient;
 void SetSelecting(bool on) {
     if (!s.active || s.paused == !on) return;
     auto t = ModeTab();
@@ -999,16 +1051,7 @@ void SetSelecting(bool on) {
         Cmd(t, L"pick", L"true");
     }
     // R25: the band slides; the page and the panel follow it frame by frame (Layout at every step)
-    const auto now = NativeChrome::Motion::Now(); const bool reduced = Reduced();
-    if (!bandSliding) bandSlide.Snap(on ? 0.f : 1.f);
-    bandSlide.Set(on ? 1.f : 0.f, now, reduced ? 0 : (on ? BandSlideInMs : BandSlideOutMs), AUI::Curves::easeOut);   // R25: no front-loaded jump (the band curve moved 22 px in its first frame)
-    bandHideAtEnd = !on;
-    if (!reduced) bandSliding = true;   // R25: from the first frame, the page only moves
-    if (on) { banner.Show(CoveredBand(), reduced); Chat::ModeEntered(); }
-    if (on && !reduced) { const auto at = NativeChrome::Motion::Now(); bandSlide.Snap(0.f); bandSlide.Set(1.f, at, BandSlideInMs, AUI::Curves::easeOut); }   // R25: the ramp starts after the band's first render
-    BandSlideApply(NativeChrome::Motion::Now());
-    if (reduced) { bandSliding = false; if (!on) { bandHideAtEnd = false; banner.Hide(false); chrome.annotationBand = 0; SyncChrome(); Layout(); } }
-    else { bandSliding = true; AUI::Animator::Get().Request(&bandSlideClient); }
+    if (on) { BandIn(Reduced()); Chat::ModeEntered(); } else BandOut(Reduced());
     Announce(on ? TR(annotation_selection_on) : TR(annotation_selection_off));
     Log(std::wstring(L"ANNOTATE selection ") + (on ? L"on" : L"off (the chat stays open)"));
     Chat::SelectionChanged();
@@ -1022,10 +1065,11 @@ void Exit(const wchar_t* why) {
     XoReset(); xoCard.Destroy(); xoHelp.Hide(false, true);   // iframes case 2: the frame card and its panel go with the mode
     s = Session{}; ++serials;
     CtrlWatch();   // R31: the mode is off: no more reading, the state forgotten
-    banner.Hide(); if (connect.Visible()) connect.Close(false);
+    BandOut(Reduced());   // jump audit 1: the band slides up and the page with it (no snap); reduced: it fades, then the page
+    if (connect.Visible()) connect.Close(false);
     if (OnboardingOpen() && !onboarding->Aside()) { onboarding->Dismiss(); Log(L"ANNOTATE onboarding closed by the mode's exit (not answered: shown again next time)"); }
     veil.Interrupt();   // V3-B: an exit during the entry fades the veil from its value (none at the exit otherwise)
-    chrome.annotationBand = 0; SyncChrome(); Layout();
+    SyncChrome();
     SyncWatch();
     Log(std::wstring(L"ANNOTATE mode off (") + why + L")");
     Chat::ModeExited();
@@ -1122,7 +1166,7 @@ void AnnotationShutdown() {
     Log(L"ANNOTATE private window closed: " + std::to_wstring(r.deleted) + L" note(s) erased, " + std::to_wstring(r.missing) + L" already gone, " + std::to_wstring(r.failed) + L" left for the next start" + (settled ? L"" : L" (a write was still running)"));
 }
 bool AnnotationModeActive() { return Ann::s.active; }
-bool AnnotationBandSliding() { return Ann::s.active && Ann::bandSliding; }   // R25: the page and the chat panel only move meanwhile
+bool AnnotationBandSliding() { return Ann::bandSliding; }   // R25: the page and the chat panel only move meanwhile (the exit's slide too: the mode is already off then)
 bool AnnotationSurfaceFocus() {
     if (!Ann::uiReady) return false;
     HWND f = GetFocus(); if (!f) return false;
