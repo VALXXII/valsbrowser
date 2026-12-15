@@ -836,7 +836,17 @@ void Prompt(const SJ::Value& id, const SJ::Value* params) {
         Chunk("agent_message_chunk", "mcptool:" + option);
         return end("end_turn");
     }
-    if (has("compact")) return Compact(end);   // chat compact B: see Compact()
+    // chat compact B: see Compact(). « compact » as a word of its own only — never inside a path: the apply tests send
+    // absolute paths, and a work folder named …\compact-pr\… or …\builder-chat-compact\… started this scenario instead
+    const auto alone = [&](const std::string& w) {
+        for (std::size_t at = text.find(w); at != std::string::npos; at = text.find(w, at + 1)) {
+            const std::size_t after = at + w.size();
+            if ((at == 0 || std::string(" \t\n").find(text[at - 1]) != std::string::npos) &&
+                (after == text.size() || std::string(" \t\n.,;:!?").find(text[after]) != std::string::npos)) return true;
+        }
+        return false;
+    };
+    if (alone("compact")) return Compact(end);
     if (has("vrai-")) return Realistic(id, text, end);
     if (has("error-rate")) {
         Fail(id, -32603, "Internal error", Obj({{"details", S("API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}")}}));
