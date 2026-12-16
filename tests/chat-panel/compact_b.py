@@ -463,6 +463,33 @@ try:
     check(r1a["dir"] == ["rgba(255, 255, 255, 0.4)", "12px", "16px"] and r1a["nt"][0] == "rgba(255, 255, 255, 0.6)" and r1a["name"] == ["rgba(255, 255, 255, 0.8)", "13px", "18px"],
           "cas 1a: values — name 13/18 #FFFFFFCC, folder 12/16 #FFFFFF66, « N annotations » #FFFFFF99", [r1a["name"], r1a["dir"], r1a["nt"]])
     turn_shot("1a-lus-annotations", "1a-lus-annotations.png")
+
+    # cas 1a with the host's real messages (our list / get are kind « other », the ids read in « notesRead »): the « lus » chip
+    # counts each annotation once, after the end of the turn. Before the fix the host's message gave no annotation at all.
+    chipOf = lambda: cdp.js("(()=>{const b=document.querySelector('.cb-chip[data-cb=read]');return b?[b.getAttribute('aria-label'),b.innerText]:null})()")
+    listOf = lambda: cdp.js("(()=>{const l=document.querySelector('.cb-list');if(!l)return null;return {files:l.querySelectorAll('.cb-item:not(.cb-notes)').length,notes:Array.from(l.querySelectorAll('.cb-notes .cb-nt')).map(n=>n.textContent)}})()")
+    load("cb-notes-direct", h=700); time.sleep(.4)
+    dchip = chipOf(); hover(".cb-chip[data-cb=read]", .9); dtip = tipNow(); unhover()
+    cdp.js("document.querySelector('.cb-chip[data-cb=read]').click()"); time.sleep(.3); dlist = listOf()
+    check(dchip and dchip[0] == "2 annotations lues" and dchip[1].strip() == "2" and dtip == "2 annotations lues" and dlist == {"files": 0, "notes": ["2 annotations"]},
+          "cas 1a (host's real messages, live then turn end): a list of 2 then a get of one of them — chip « 2 annotations lues », bubble the same, its list the one row « 2 annotations »", [dchip, dtip, dlist])
+    load("cb-notes-liste-get", h=700)
+    lg = [chipOf(), listOf()]
+    check(lg[0] and lg[0][0] == "1 fichier lu · 2 annotations" and lg[1] == {"files": 1, "notes": ["2 annotations"]},
+          "cas 1a: list + get of the same annotation counts once; failed, refused, stopped, unfinished reads and « aucune annotation » count nothing", lg)
+    load("cb-notes-seules", h=700)
+    so = [chipOf(), listOf()]
+    check(so[0] and so[0][0] == "2 annotations lues" and so[0][1].strip() == "2" and so[1] == {"files": 0, "notes": ["2 annotations"]},
+          "cas 1a: annotations only — the chip says « 2 », its list has only that row", so)
+    load("cb-notes-seules-sans-modif", h=700)
+    sm = [chipOf(), listOf()]
+    check(sm[0] and sm[0][0] == "2 annotations lues" and "2" in sm[0][1] and sm[1] == {"files": 0, "notes": ["2 annotations"]},
+          "cas 1a + cas 8: annotations only and no modified file — the chip with its words, its list only the annotations row", sm)
+    load("cb-notes-aucune", h=700)
+    check(chipOf() is None, "cas 1a: « aucune annotation » (0) makes no chip", chipOf())
+    load("cb-notes-ancienne", h=700)
+    an = chipOf()
+    check(an and an[0] == "1 fichier lu", "cas 1a: a conversation saved before « notesRead » opens with the file chip only, never a false number of annotations", an)
     # cas 1b · commands in mono, the state column; the chip « 2 · 1 échec »
     load("cb-cas-1b", h=700)
     r1b = cdp.js("""(()=>{const b=document.querySelector('.cb-chip[data-cb=cmd]'),l=document.querySelector('.cb-list');const rows=Array.from(l.querySelectorAll('.cb-item'));

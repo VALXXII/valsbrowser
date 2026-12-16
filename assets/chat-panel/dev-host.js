@@ -359,12 +359,12 @@
       click(".cb-chip.cb-mod"), wait(30), () => { const b = Array.from(document.querySelectorAll(".cb-list .cb-file")).find((x) => x.textContent.includes("pay-button")); b && b.click(); }, wait(120)],
     "etapes-annotations": [st(conv("Annotations en attente")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", "Traite les annotations en attente sur ce site.", null, []),
         { type: "turn.start", turnId: "t1", model: "Sonnet 5.5", effort: "Élevé" },
-        { type: "toolCall", turnId: "t1", id: "a1", title: "A lu 2 annotations", kind: "read", status: "completed", summary: { verb: "a lu", object: "2 annotations", count: 2, one: "annotation", many: "annotations" } },
+        { type: "toolCall", turnId: "t1", id: "a1", title: "A lu 2 annotations", kind: "other", status: "completed", summary: { verb: "a lu", object: "2 annotations", count: 2, one: "annotation", many: "annotations" }, notesRead: ["ann_k3m7q2xw5tz4ha6pd2rn7vbe5c", "ann_f6t2ya4mq7wz3kc5ne2hr6ud4x"] },
         { type: "toolCall", turnId: "t1", id: "a2", title: "A lu landing.css", kind: "read", status: "completed", locations: [{ path: "src/styles/landing.css" }] },
         { type: "toolCall", turnId: "t1", id: "a3", title: "A marqué l'annotation « Bouton de paiement » comme terminée", kind: "other", status: "completed",
           summary: { verb: "a marqué", object: "l'annotation « Bouton de paiement »", after: "comme terminée", afterMany: "comme terminées" } },
         { type: "message.agentChunk", turnId: "t1", messageId: "m1", text: "C'est fait : le bouton est aligné et l'annotation est terminée." },
-        { type: "toolCall", turnId: "t1", id: "b1", title: "A lu 1 annotation", kind: "read", status: "completed", summary: { verb: "a lu", object: "1 annotation", count: 1, one: "annotation", many: "annotations" } },
+        { type: "toolCall", turnId: "t1", id: "b1", title: "A lu 1 annotation", kind: "other", status: "completed", summary: { verb: "a lu", object: "1 annotation", count: 1, one: "annotation", many: "annotations" }, notesRead: ["ann_f6t2ya4mq7wz3kc5ne2hr6ud4x"] },
         { type: "message.agentChunk", turnId: "t1", messageId: "m2", text: "Il en reste une, je la garde pour le prochain tour." },
         { type: "toolCall", turnId: "t1", id: "c1", title: "A marqué l'annotation « Titre » comme terminée", kind: "other", status: "completed",
           summary: { verb: "a marqué", object: "l'annotation « Titre »", after: "comme terminée", afterMany: "comme terminées" } },
@@ -541,9 +541,37 @@
     { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", CB_ASK, today(15, 34), [CB_EL]), cbStart(secs)].concat(items) }];
   const openChip = (k) => [wait(30), click(".cb-chip[data-cb=" + k + "]"), wait(300)];
   const C_STD = () => C_READ6.concat([cbCmd("x0", "npm run lint"), cbCmd("x1", "npm test"), cbFind("s0", "margin: 16px", "src"), cbFind("s1", "*.module.css", "src")]);
+  // our annotation steps as the host sends them (chat-host-turn.h WordOurCall): kind « other », never « read »; a finished
+  // list / get gives the ids of the annotations it read in « notesRead » (none when it read none)
+  const ANN = ["ann_k3m7q2xw5tz4ha6pd2rn7vbe5c", "ann_f6t2ya4mq7wz3kc5ne2hr6ud4x", "ann_b5w3zk7pe2qy4mt6ra2vn5cx3h"];
+  const annWords = (n) => n + (n > 1 ? " annotations" : " annotation");
+  const annSum = (n) => ({ verb: "a lu", object: annWords(n), count: n, one: "annotation", many: "annotations" });
+  const cbAnnList = (k, ids, extra) => CBS(k, { title: "A lu " + annWords(ids.length), kind: "other", status: "completed", summary: annSum(ids.length), notesRead: ids }, extra || {});
+  const cbAnnGet = (k, id, note, extra) => CBS(k, { title: "A ouvert l'annotation « " + note + " »", kind: "other", status: "completed", summary: { verb: "a ouvert", object: "l'annotation « " + note + " »" }, notesRead: [id] }, extra || {});
+  const cbAnnNone = (k) => CBS(k, { title: "N'a trouvé aucune annotation en attente", kind: "other", status: "completed", summary: { verb: "n'a trouvé", object: "aucune annotation en attente" } });
   Object.assign(SC, {
     // cas 1a · files read (name + folder), the annotations apart under a rule
-    "cb-cas-1a": doneWith(C_STD().concat([CBS("an", { title: "A lu 2 annotations", kind: "read", status: "completed", summary: { verb: "a lu", object: "2 annotations", count: 2, one: "annotation", many: "annotations" } })])).concat(openChip("read")),
+    "cb-cas-1a": doneWith(C_STD().concat([cbAnnList("an", ANN.slice(0, 2))])).concat(openChip("read")),
+    // cas 1a · the annotations read, counted once each: a list of two, then one of them opened; a failed, refused, stopped or
+    // unfinished read does not count, nor a list that found none
+    "cb-notes-liste-get": doneWith([cbRead("r0", "src/styles/landing.css"), cbAnnList("an", ANN.slice(0, 2)), cbAnnGet("ag", ANN[1], "Bouton de paiement"), cbAnnNone("a0"),
+      cbAnnGet("af", ANN[2], "Titre", { status: "failed" }), cbAnnGet("aq", ANN[2], "Titre", { status: "failed", refused: true }), cbAnnGet("as", ANN[2], "Titre", { status: "failed", stopped: true }),
+      cbAnnList("ar", [ANN[2]], { status: "in_progress" })], { changes: C_CHG7.slice(0, 1) }).concat(openChip("read")),
+    // annotations only: the chip says « 2 », its list has only that row; with no modified file, the words of cas 8
+    "cb-notes-seules": doneWith([cbAnnList("an", ANN.slice(0, 2))]).concat(openChip("read")),
+    "cb-notes-seules-sans-modif": doneWith([cbAnnList("an", ANN.slice(0, 2))], { changes: [] }).concat(openChip("read")),
+    // a list that found none: no chip
+    "cb-notes-aucune": doneWith([cbAnnNone("a0")], { changes: [] }),
+    // a conversation saved before « notesRead »: its annotation steps count nothing (no chip, never a false number)
+    "cb-notes-ancienne": doneWith([cbRead("r0", "src/styles/landing.css"), CBS("an", { title: "A lu 2 annotations", kind: "other", status: "completed", summary: annSum(2) }),
+      CBS("ag", { title: "A ouvert l'annotation « Titre »", kind: "other", status: "completed", summary: { verb: "a ouvert", object: "l'annotation « Titre »" } })], { changes: [] }),
+    // the host's own messages, live: each step starts, then is finished by an update with its ids; then the turn ends
+    "cb-notes-direct": runWith(4, []).concat([
+      CBS("an", { title: "Lit les annotations en attente", kind: "other", status: "in_progress" }), wait(40),
+      { type: "toolCallUpdate", id: "an", title: "A lu 2 annotations", kind: "other", status: "completed", summary: annSum(2), notesRead: ANN.slice(0, 2) }, wait(40),
+      CBS("ag", { title: "Ouvre l'annotation « Bouton de paiement »", kind: "other", status: "in_progress" }), wait(40),
+      { type: "toolCallUpdate", id: "ag", title: "A ouvert l'annotation « Bouton de paiement »", kind: "other", status: "completed", summary: { verb: "a ouvert", object: "l'annotation « Bouton de paiement »" }, notesRead: [ANN[0]] }, wait(40),
+      cbSay("ma", C_ANS), cbEnd2(9000, C_CHG7.slice(0, 1))]),
     // cas 1b · commands in mono, « échec » in red, the chip « 2 · 1 échec »
     "cb-cas-1b": doneWith(C_READ6.concat([cbCmd("x0", "npx stylelint \"src/**/*.css\"", true), cbCmd("x1", "npx vitest run src/components/form"), cbFind("s0", "margin: 16px", "src"), cbFind("s1", "*.module.css", "src")])).concat(openChip("cmd")),
     // cas 1c · texts searched in mono, the folder in grey (the number of results is not told by the agents)

@@ -686,13 +686,24 @@ std::vector<Acp::PlanEntry> PlanFromText(const std::string& text) {
 }
 // The step line of one of our annotation tools: what it does while it runs, what it did once done (« A lu 2 annotations »).
 void WordOurCall(Turn::OurCall& call, const Acp::ToolCall& t, SJ::Value& message) {
-    if (t.hasContent || !t.text.empty()) { LearnNotes(t.text); if (call.tool == ChatTools::Ours::List) { const int n = ChatTools::ListCount(t.text); if (n >= 0) call.count = n; } }
+    const bool reads = call.tool == ChatTools::Ours::List || call.tool == ChatTools::Ours::Get;
+    if (t.hasContent || !t.text.empty()) {
+        LearnNotes(t.text); if (call.tool == ChatTools::Ours::List) { const int n = ChatTools::ListCount(t.text); if (n >= 0) call.count = n; }
+        if (reads) for (const auto& a : ChatTools::AnnotationsIn(t.text)) if (call.read.size() < 500) call.read.insert(a.first);
+    }
     if (t.hasStatus || !t.status.empty()) call.done = t.status == "completed";
     message.Set("title", Str(OurToolTitle(call.tool, call.annotation, call.done, call.count)));
     // « other », never « read »: the panel folds finished steps into a count by kind, and « read » is counted as files
     // (« A lu 1 fichier »). An annotation is not a file: the folded line says « 1 étape », the step itself says the rest.
     message.Set("kind", Str(std::string("other")));
     if (call.done) message.Set("summary", OurToolSummary(call.tool, call.annotation, call.count));
+    // The annotations a finished list / get read, by id (« notesRead »): the panel counts each once in the « lus » chip,
+    // apart from the files (case 1a). Claim, resolve and release send none: they are not drawn there.
+    if (call.done && reads) {
+        if (call.tool == ChatTools::Ours::Get && !call.annotation.empty() && call.read.size() < 500) call.read.insert(call.annotation);
+        SJ::Value ids = SJ::Value::Arr(); for (const auto& id : call.read) ids.Push(Str(id));
+        if (!ids.items.empty()) message.Set("notesRead", std::move(ids));
+    }
 }
 // The step a request was for, once the request is over without an agreement. Refused by the user: the step never happened
 // — it is kept as `refused` in the conversation and the page says nothing of it (no « A modifié », no « échec »), now and

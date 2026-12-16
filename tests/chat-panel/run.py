@@ -1812,7 +1812,7 @@ try:
         # B 1.3 — never a false « fichier » (chat compact B: a finished turn's chips count real files only)
         load("etapes-annotations")
         chips = cdp.js("Array.from(document.querySelectorAll('.cb-chip')).map(b=>b.getAttribute('aria-label'))")
-        check(chips == ["1 fichier lu · 3 annotations"], "steps (chat compact B, cas 1a): « A lu 2 annotations » is no file — the « lus » chip counts landing.css, the annotations apart", json.dumps(chips, ensure_ascii=False))
+        check(chips == ["1 fichier lu · 2 annotations"], "steps (chat compact B, cas 1a): the host's annotation steps (kind « other », ids in « notesRead ») are no file — the « lus » chip counts landing.css, the annotations apart, each once (the second list read one of the first two again)", json.dumps(chips, ensure_ascii=False))
         load("6.3-termine")
         chips = cdp.js("Array.from(document.querySelectorAll('.cb-chip')).map(b=>b.getAttribute('aria-label'))")
         check(chips == ["1 fichier modifié, 6 lignes ajoutées, 2 retirées", "2 fichiers lus"], "steps (chat compact B): real file paths give « 1 fichier modifié +6 −2 » and « 2 fichiers lus » (6.3)", json.dumps(chips, ensure_ascii=False))
