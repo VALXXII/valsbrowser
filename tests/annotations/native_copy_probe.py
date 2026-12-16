@@ -40,7 +40,7 @@ import chat_qa as C   # noqa: E402  (the tutorial marked as seen)
 
 ap = argparse.ArgumentParser()
 ap.add_argument('app'); ap.add_argument('label'); ap.add_argument('--ports', default='5197,9361')
-ap.add_argument('--scenario', default='copy', choices=('copy', 'growth', 'j3b'))
+ap.add_argument('--scenario', default='copy', choices=('copy', 'growth', 'j3b', 'restless'))
 ap.add_argument('--repeat', type=int, default=10)   # j3b: runs
 ap.add_argument('--late', action='store_true')      # j3b: BROWSER_ANNOTATIONS_QA_J3B_LATE (the behaviour before the early « moved »)
 args = ap.parse_args()
@@ -65,9 +65,11 @@ FIXTURE = """<!doctype html><html><head><meta charset="utf-8"><title>native copy
 .anim{margin:50px 0 0 60px;width:240px;height:70px;background:#eee;overflow:hidden}
 .anim>i{display:block;width:60px;height:70px;background:#c33;animation:sl .6s linear infinite alternate}
 @keyframes sl{to{transform:translateX(180px)}}
+.live{margin:50px 0 0 60px;width:300px;height:60px;background:#cde}
 .text{margin:50px 0 0 60px;width:420px;height:90px;background:repeating-linear-gradient(0deg,#cfd6e0 0 6px,#f4f4f3 6px 12px)}
 .spacer{height:3000px}</style></head><body>
-<div class="first"></div><div class="pad"><div></div><div></div><div></div></div><div class="anim"><i></i></div><div class="text"></div><div class="spacer"></div></body></html>"""
+<div class="first"></div><div class="pad"><div></div><div></div><div></div></div><div class="anim"><i></i></div><div class="text"></div><div class="live"></div><div class="spacer"></div>
+<script>function startLive(){var e=document.querySelector('.live'),k=0;(function f(){k++;e.style.height=(60+(k%2))+'px';requestAnimationFrame(f)})()}</script></body></html>"""
 
 
 def copy_app():
@@ -328,6 +330,38 @@ def accent_px(g, raw, r):   # pixels of the frame's accent (#3E67FF-ish) in r
     return n
 
 
+def restless_runs(n=3):
+    # the lead's review of 683e2623: an element that never stops moving (its height changes every frame: a reflow each frame)
+    # never lets the page settle — the shot must still come (forced, WITHOUT the native copy, after the 1 s bound), and the
+    # resume owed to the page must be sent (the page not left frozen)
+    rows = []
+    ev('window.scrollTo(0,0)'); time.sleep(0.4); ev('startLive()'); time.sleep(0.3)
+    for run in range(n):
+        s, r, k, pa = el_screen('.live'); box = (int(s[0]) - 40, int(s[1]) - 40, int(s[2]) + 40, int(s[3]) + 40)
+        x, y = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
+        mouse('mouseMoved', x, y); time.sleep(0.4)
+        before = len(LOG.read_text(encoding='utf-8', errors='replace').splitlines()) if LOG.exists() else 0
+        t0 = [0]
+        def act(): t0[0] = time.time() * 1000; click(x, y)
+        g, fr = record(box, act, 2.4)
+        time.sleep(0.6)
+        lines = LOG.read_text(encoding='utf-8', errors='replace').splitlines()[before:] if LOG.exists() else []
+        def first(pat):
+            for l in lines:
+                m = re.search(pat, l)
+                if m: return int(m.group(1))
+            return None
+        forced = first(r'j3b forced shot.*utc=(\d+)'); cap = next((l for l in lines if l.startswith('ANNOTATE capture ') and 'unavailable' not in l), None)
+        cap_t = first(r'ANNOTATE capture \d+x\d+.* utc-ms=(\d+)'); resumed = first(r'j3b resume sent \(owed\) utc=(\d+)')
+        up = [i for i, f in enumerate(fr) if f[1]]
+        row = {'run': run + 1, 'forced_ms': (forced - round(t0[0])) if forced else None, 'picture_ms': (cap_t - round(t0[0])) if cap_t else None, 'picture': bool(cap),
+               'copy_up_grabs': len(up), 'resume_sent_ms': (resumed - round(t0[0])) if resumed else None, 'failed': [l[:120] for l in lines if 'capture unavailable' in l]}
+        rows.append(row); say(f'restless run {run + 1}: {json.dumps(row)}')
+        pump_log(); time.sleep(0.5)
+    ok = [r for r in rows if r['picture'] and r['forced_ms'] is not None and r['copy_up_grabs'] == 0 and r['resume_sent_ms'] is not None]
+    verdict('J3b-restless', len(ok) != len(rows), {'runs': len(rows), 'pass': len(ok), 'rows': rows})
+
+
 def j3b_runs():
     rows = []
     for run in range(args.repeat):
@@ -412,6 +446,12 @@ def j3b_runs():
 
 try:
     copy_app(); launch(); time.sleep(2); pump_log()
+    if args.scenario == 'restless':
+        command(3060); assert wait_log(r'ANNOTATE mode on', 20), 'mode never on'
+        time.sleep(2)
+        s0, r0, k0, pa0 = el_screen('.first'); mouse('mouseMoved', (r0[0] + r0[2]) / 2, (r0[1] + r0[3]) / 2); time.sleep(0.3); click((r0[0] + r0[2]) / 2, (r0[1] + r0[3]) / 2)
+        wait_log(r'ANNOTATE capture', 10); time.sleep(3); pump_log()   # the panel opens at the first selection
+        restless_runs(); raise SystemExit(0)
     if args.scenario == 'j3b':
         command(3060); assert wait_log(r'ANNOTATE mode on', 20), 'mode never on'
         time.sleep(2)

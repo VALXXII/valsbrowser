@@ -1603,7 +1603,13 @@ function cmd(op, arg) {
   if (op === 'exit') { teardown(arg); return; }   // anim J16: arg = the band's slide-out (ms), 0 under reduced motion
   if (op === 'hide') {
     conceal(true);
-    requestAnimationFrame(function () { requestAnimationFrame(function () { if (alive) post({ op: 'hidden', serial: arg }); }); });
+    requestAnimationFrame(function () { requestAnimationFrame(function () {
+      if (!alive) return;
+      // anim J3b bound: the host's forced shot (the page never settled) crops where the element is NOW, not at the click
+      var h = { op: 'hidden', serial: arg };
+      try { if (cur && cur.el && cur.el.isConnected) { var r = rectOf(cur); h.x = r2(r.x); h.y = r2(r.y); h.w = r2(r.w); h.h = r2(r.h); h.vw = innerWidth; h.vh = innerHeight; } } catch (e) {}
+      post(h);
+    }); });
     return;
   }
   if (op === 'handoff') {
@@ -1611,11 +1617,11 @@ function cmd(op, arg) {
     conceal(true, true); handed = arg; post({ op: 'hidden', serial: arg }); return;
   }
   if (op === 'show') {
-    handed = null; pending = null; movedEarly = false; conceal(false); syncShields();
+    handed = null; pending = null; movedEarly = false; retakeSerial = null; if (retakeTimer) { clearTimeout(retakeTimer); retakeTimer = 0; } conceal(false); syncShields();
     if (arg !== null && arg !== undefined) requestAnimationFrame(function () { requestAnimationFrame(function () { if (alive) post({ op: 'shown', serial: arg }); }); });
     return;
   }
-  if (op === 'resume') { pending = null; movedEarly = false; conceal(false); frozen = false; ++seq; haveMove = px >= 0; schedule(); if (!haveMove) place(null); return; }
+  if (op === 'resume') { pending = null; movedEarly = false; retakeSerial = null; if (retakeTimer) { clearTimeout(retakeTimer); retakeTimer = 0; } conceal(false); frozen = false; ++seq; haveMove = px >= 0; schedule(); if (!haveMove) place(null); return; }
   if (op === 'point') { if (!off) selectAtPoint(arg.x, arg.y); return; }
   if (op === 'accent') {   // { accent: 'r,g,b', svg: cursor } — colours only: no move, no transition, no new selection
     var a = rgbList(arg && arg.accent); if (!a) return;
