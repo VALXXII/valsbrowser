@@ -2919,7 +2919,8 @@
     chat_cb_view_go_to: "Aller à {0}",
     chat_cb_view_loading: "Aperçu en cours de chargement…",
     chat_cb_view_no_preview: "Aperçu indisponible pour l'instant. Patientez ou affichez le fichier dans son dossier.",
-    chat_cb_why_access: "Accès refusé par Windows",
+    chat_cb_why_access: "Accès refusé",
+    chat_cb_why_access_windows: "Accès refusé par Windows",
     chat_cb_why_not_found: "Introuvable",
     chat_cb_why_timeout: "Délai dépassé",
     chat_cb_why_exit: "La commande s'est arrêtée (code {0})",
@@ -2929,7 +2930,7 @@
     chat_cb_state_timeout: "délai dépassé",
     chat_cb_state_exit: "code {0}",
     chat_cb_view_open_file: "Afficher dans le dossier", chat_cb_view_open_file_label: "Afficher dans le dossier : {0}", chat_cb_view_file_deleted: "Fichier supprimé",
-    chat_cb_view_no_preview_type: "Pas d'aperçu pour les fichiers {0}. Affichez-le dans son dossier.",
+    chat_cb_view_no_preview_type: "Pas d'aperçu pour les fichiers {0}. Affichez ce fichier dans son dossier.",
     chat_cb_view_copy_diff: "Copier le diff de {0}",
     chat_cb_view_diff_label: "Différences dans {0}",
     chat_cb_view_line_added: "ajouté :",
@@ -2964,7 +2965,7 @@
   }
   // a failed step's reason as the host sends it: the cleaned message (`reason`, at most 120 characters, its case kept) and its
   // kind (`reasonKind`: access, notFound, timeout, exit with `reasonCode`) — the kind may come alone (its text held a path)
-  const WHY_KINDS = ["access", "notFound", "timeout", "exit"];
+  const WHY_KINDS = ["access", "accessWindows", "notFound", "timeout", "exit"];
   function takeWhy(x, m) {
     if (isStr(m.reason, 4000)) x.reason = cbReason(m.reason, true);
     if (WHY_KINDS.includes(m.reasonKind)) { x.reasonKind = m.reasonKind; x.reasonCode = Number.isInteger(m.reasonCode) && m.reasonCode >= 0 && m.reasonCode < 100000 ? m.reasonCode : null; }
@@ -2972,6 +2973,7 @@
   // its short reason (Designer): the kind in our words, else the cleaned message as it is, else "" (none)
   function cbWhy(x) {
     const k = x.reasonKind;
+    if (k === "accessWindows") return tr("chat_cb_why_access_windows");   // Windows' own words only
     if (k === "access") return tr("chat_cb_why_access");
     if (k === "notFound") return tr("chat_cb_why_not_found");
     if (k === "timeout") return tr("chat_cb_why_timeout");
@@ -2981,7 +2983,7 @@
   // a list's state column: the kind in a word or two, else « échec »
   function cbStateWord(r) {
     const k = r.reasonKind;
-    return k === "access" ? tr("chat_cb_state_access") : k === "notFound" ? tr("chat_cb_state_not_found") : k === "timeout" ? tr("chat_cb_state_timeout")
+    return k === "access" || k === "accessWindows" ? tr("chat_cb_state_access") : k === "notFound" ? tr("chat_cb_state_not_found") : k === "timeout" ? tr("chat_cb_state_timeout")
       : k === "exit" && r.reasonCode != null ? tr("chat_cb_state_exit", r.reasonCode) : tr("chat_cb_failed");
   }
   // inside a sentence of ours: its first letter lowered when it starts a sentence of its own (« Permission… » → « permission… »)

@@ -311,6 +311,8 @@ try:
         cdp.js("devHost.send({type:'toolCallUpdate',id:'zr',status:'failed',reason:'Permission denied while opening the file.',reasonKind:'access'})"); time.sleep(.2)
         cdp.js("devHost.send({type:'toolCall',turnId:'t1',id:'zl',title:'Read big.json',kind:'read',status:'in_progress',locations:[{path:'src/big.json'}]})"); time.sleep(.2)
         cdp.js("devHost.send({type:'toolCallUpdate',id:'zl',status:'failed',reason:'x'.repeat(300)})"); time.sleep(.2)
+        cdp.js("devHost.send({type:'toolCall',turnId:'t1',id:'zw',title:'Read win.ini',kind:'read',status:'in_progress',locations:[{path:'src/win.ini'}]})"); time.sleep(.2)
+        cdp.js("devHost.send({type:'toolCallUpdate',id:'zw',status:'failed',reason:'Access is denied.',reasonKind:'accessWindows'})"); time.sleep(.2)
         cdp.js("devHost.send({type:'toolCall',turnId:'t1',id:'zk',title:'npm test',kind:'execute',status:'in_progress',args:{command:'npm test'}})"); time.sleep(.2)
         cdp.js("devHost.send({type:'toolCallUpdate',id:'zk',status:'failed',reasonKind:'exit',reasonCode:1})"); time.sleep(.2)
         cdp.js("document.querySelector('.cb-earlier')&&document.querySelector('.cb-earlier').getAttribute('aria-expanded')!=='true'&&document.querySelector('.cb-earlier').click()"); time.sleep(.3)
@@ -451,9 +453,9 @@ try:
     check(w_en["undoReason"] == "Couldn't undo the changes: this restore point no longer exists. Check the affected files." and w_fr["undoReason"] == "Impossible d'annuler les changements : ce point de reprise n'existe plus. Vérifiez les fichiers concernés."
           and w_en["undoFallback"] == "Couldn't undo the changes. Check the affected files." and w_fr["undoFallback"] == "Impossible d'annuler les changements. Vérifiez les fichiers concernés.",
           "undo refused: « … : {raison}. Vérifiez les fichiers concernés. », else « … Vérifiez les fichiers concernés. » (English « … Check the affected files. »)", [w_en["undoReason"], w_en["undoFallback"], w_fr["undoReason"], w_fr["undoFallback"]])
-    check(w_fr["noPreview"] == ["Pas d'aperçu pour les fichiers PNG. Affichez-le dans son dossier.", "Pas d'aperçu pour les fichiers ENV. Affichez-le dans son dossier.", "Aperçu indisponible pour l'instant. Patientez ou affichez le fichier dans son dossier."]
-          and w_en["noPreview"] == ["No preview for PNG files. Show it in its folder.", "No preview for ENV files. Show it in its folder.", "Preview unavailable for now. Wait, or show the file in its folder."],
-          "no preview: « Pas d'aperçu pour les fichiers PNG. Affichez-le dans son dossier. » for a type with no text to show, else « Aperçu indisponible pour l'instant. Patientez ou affichez le fichier dans son dossier. » (English « No preview for PNG files. … », « Preview not available yet. … »)", [w_fr["noPreview"], w_en["noPreview"]])
+    check(w_fr["noPreview"] == ["Pas d'aperçu pour les fichiers PNG. Affichez ce fichier dans son dossier.", "Pas d'aperçu pour les fichiers ENV. Affichez ce fichier dans son dossier.", "Aperçu indisponible pour l'instant. Patientez ou affichez le fichier dans son dossier."]
+          and w_en["noPreview"] == ["No preview for PNG files. Show this file in its folder.", "No preview for ENV files. Show this file in its folder.", "Preview unavailable for now. Wait, or show the file in its folder."],
+          "no preview: « Pas d'aperçu pour les fichiers PNG. Affichez ce fichier dans son dossier. » for a type with no text to show, else « Aperçu indisponible pour l'instant. Patientez ou affichez le fichier dans son dossier. » (English « No preview for PNG files. … », « Preview not available yet. … »)", [w_fr["noPreview"], w_en["noPreview"]])
     check(w_fr["loading"] == [["Aperçu en cours de chargement…"], ["Aperçu indisponible pour l'instant. Patientez ou affichez le fichier dans son dossier."]] and w_en["loading"] == [["Loading preview…"], ["Preview unavailable for now. Wait, or show the file in its folder."]],
           "the host's detail awaited: « Aperçu en cours de chargement… », and when it never comes, « Aperçu indisponible pour l'instant. … » after 8 s (never loading forever)", [w_fr["loading"], w_en["loading"]])
     check(w_fr["open"][0] == ["Afficher dans le dossier", "Afficher dans le dossier : src/styles/tokens.css", "btn-s chg-open", "M248.23"] and w_en["open"][0] == ["Show in folder", "Show in folder: src/styles/tokens.css", "btn-s chg-open", "M248.23"]
@@ -476,10 +478,12 @@ try:
     big_en = whyOf(en_why, "fail", "Couldn't read big.json")
     srch_fr, srch_en = [r for r in fr_why if r[0] == "fail" and "(échec)" in r[1]], [r for r in en_why if r[0] == "fail" and "(failed)" in r[1]]
     exit_fr, exit_en = whyOf(fr_why, "fail", "Échec de npm test"), whyOf(en_why, "fail", "npm test failed")
-    check(cfg_fr and cfg_fr[0][2:] == ["Accès refusé par Windows", "Permission denied while opening the file"] and cfg_en and cfg_en[0][2:] == ["Access denied by Windows", "Permission denied while opening the file"]
+    win_fr, win_en = whyOf(fr_why, "fail", "N'a pas pu lire win.ini"), whyOf(en_why, "fail", "Couldn't read win.ini")
+    check(cfg_fr and cfg_fr[0][2:] == ["Accès refusé", "Permission denied while opening the file"] and cfg_en and cfg_en[0][2:] == ["Access denied", "Permission denied while opening the file"]
+          and win_fr and win_fr[0][2:] == ["Accès refusé par Windows", "Access is denied"] and win_en and win_en[0][2:] == ["Access denied by Windows", "Access is denied"]
           and exit_fr and exit_fr[0][2:] == ["La commande s'est arrêtée (code 1)", ""] and exit_en and exit_en[0][2:] == ["The command stopped (code 1)", ""]
           and srch_fr and srch_fr[0][2:] == ["Raison non transmise", ""] and srch_en and srch_en[0][2:] == ["No reason given", ""],
-          "A · Designer: the short reason alone under the step — « Accès refusé par Windows » (its message on hover), « La commande s'est arrêtée (code 1) » (a kind alone: no hover), « Raison non transmise »; the step's words unchanged",
+          "A · Designer: the short reason alone under the step — « Accès refusé par Windows » only in Windows' words, « Accès refusé » for another system (its message on hover), « La commande s'est arrêtée (code 1) » (a kind alone: no hover), « Raison non transmise »; the step's words unchanged",
           {"fr": fr_why, "en": en_why})
     check(big_en and big_en[0][2].startswith("xxx") and big_en[0][3] and big_en[0][3].startswith("xxx") and big_en[0][3].endswith("…") and len(big_en[0][3]) <= 121,
           "A · a message we cannot recognise shows as it is (cleaned), one line cut with « … », the whole cleaned message on hover", big_en)

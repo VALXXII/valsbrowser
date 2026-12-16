@@ -139,17 +139,28 @@ inline std::string Clean(std::string_view raw, std::string_view userName = {}) {
 }
 
 // The kind of a failure, read from the agent's raw text even when Clean refuses it (a path in it): only its clear forms, never
-// a guess (Designer, 16 Dec 2026). « access » only for a refusal by the system — not a web page's 403, nor the user or the
-// agent refusing. The panel says it in its own words (« Accès refusé par Windows », « Introuvable », « Délai dépassé », « La
-// commande s'est arrêtée (code 1) »); the text itself is never sent unless Clean keeps it.
-enum class Kind { None, Access, NotFound, Timeout, Exit };
+// a guess (Designer, 16 Dec 2026). Only the first line with words is read (the one Clean looks at: a build's output may say
+// « Module not found » on line 30), and the exit code is looked for first. « accessWindows » only for Windows' own words
+// (« access is denied »); any other refusal by the system (EACCES, EPERM, « Permission denied »: maybe a shell, maybe WSL —
+// the host does not know where the agent runs) is « access ». Never when the user, the agent or a web page refused (403).
+// The panel says it in its own words (« Accès refusé par Windows », « Accès refusé », « Introuvable », « Délai dépassé »,
+// « La commande s'est arrêtée (code 1) »); the text itself is never sent unless Clean keeps it.
+enum class Kind { None, Access, AccessWindows, NotFound, Timeout, Exit };
 struct Known { Kind kind = Kind::None; int code = 0; };
 inline const char* KindName(Kind k) {
-    switch (k) { case Kind::Access: return "access"; case Kind::NotFound: return "notFound"; case Kind::Timeout: return "timeout"; case Kind::Exit: return "exit"; default: return ""; }
+    switch (k) { case Kind::Access: return "access"; case Kind::AccessWindows: return "accessWindows"; case Kind::NotFound: return "notFound"; case Kind::Timeout: return "timeout"; case Kind::Exit: return "exit"; default: return ""; }
 }
 inline Known KindOf(std::string_view raw) {
     using namespace detail;
-    const std::string low = LowerAscii(raw.substr(0, raw.size() < ScanBytes ? raw.size() : ScanBytes));
+    const std::string_view head = raw.substr(0, raw.size() < ScanBytes ? raw.size() : ScanBytes);
+    std::string_view line;   // its first line with words
+    for (std::size_t at = 0; at < head.size();) {
+        std::size_t end = head.find_first_of("\r\n", at); if (end == std::string_view::npos) end = head.size();
+        const std::string_view l = head.substr(at, end - at);
+        if (l.find_first_not_of(" \t") != std::string_view::npos) { line = l; break; }
+        at = end + 1;
+    }
+    const std::string low = LowerAscii(line);
     // a whole word or code: not inside a longer word (« eperm » in « deperm… »)
     auto word = [&](std::string_view w) {
         for (std::size_t at = low.find(w); at != std::string::npos; at = low.find(w, at + 1)) {
@@ -160,14 +171,15 @@ inline Known KindOf(std::string_view raw) {
     };
     const bool refusedByUser = word("user denied") || word("by the user") || word("user rejected") || word("user refused") || word("user declined")
         || word("has been denied") || word("was denied by") || word("not allowed") || word("403") || word("forbidden");
-    if (!refusedByUser && (word("eacces") || word("eperm") || word("permission denied") || word("access is denied"))) return {Kind::Access, 0};
-    if (word("enoent") || word("no such file") || word("not found")) return {Kind::NotFound, 0};
-    if (word("etimedout") || word("timed out")) return {Kind::Timeout, 0};
-    for (std::size_t at = low.find("exit code"); at != std::string::npos; at = low.find("exit code", at + 1)) {   // « exit code 1 », « exit code: 127 »
+    for (std::size_t at = low.find("exit code"); at != std::string::npos; at = low.find("exit code", at + 1)) {   // first: « exit code 1 », « exit code: 127 »
         std::size_t i = at + 9; while (i < low.size() && (low[i] == ' ' || low[i] == ':')) ++i;
         std::size_t j = i; int code = 0; while (j < low.size() && j - i < 5 && low[j] >= '0' && low[j] <= '9') { code = code * 10 + (low[j] - '0'); ++j; }
         if (j > i && (j == low.size() || !Alnum(low[j])) && (at == 0 || !Alnum(low[at - 1]))) return {Kind::Exit, code};
     }
+    if (!refusedByUser && word("access is denied")) return {Kind::AccessWindows, 0};
+    if (!refusedByUser && (word("eacces") || word("eperm") || word("permission denied"))) return {Kind::Access, 0};
+    if (word("enoent") || word("no such file") || word("not found")) return {Kind::NotFound, 0};
+    if (word("etimedout") || word("timed out")) return {Kind::Timeout, 0};
     return {};
 }
 

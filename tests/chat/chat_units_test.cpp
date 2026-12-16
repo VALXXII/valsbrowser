@@ -1269,12 +1269,15 @@ static void TestReasonKind() {
     struct Case { const char* in; Kind kind; int code; };
     for (const Case& c : std::initializer_list<Case>{
              {"EACCES: permission denied, open 'C:\\Users\\jdupont\\a.css'", Kind::Access, 0}, {"Error: EPERM: operation not permitted, unlink 'a'", Kind::Access, 0},
-             {"Access is denied.", Kind::Access, 0}, {"bash: ./run.sh: Permission denied", Kind::Access, 0},
+             {"Access is denied.", Kind::AccessWindows, 0}, {"bash: ./run.sh: Permission denied", Kind::Access, 0},
              {"Permission to use Bash has been denied.", Kind::None, 0}, {"Permission denied by the user", Kind::None, 0}, {"403 Forbidden: permission denied", Kind::None, 0},
              {"The user rejected the change", Kind::None, 0}, {"ENOENT: no such file or directory, open 'src/a.css'", Kind::NotFound, 0}, {"404 Not Found", Kind::NotFound, 0},
              {"npm: command not found", Kind::NotFound, 0}, {"connect ETIMEDOUT 10.0.0.1:443", Kind::Timeout, 0}, {"Request timed out after 30 s", Kind::Timeout, 0},
              {"Command failed with exit code 1", Kind::Exit, 1}, {"Process finished, exit code: 127", Kind::Exit, 127}, {"Build failed", Kind::None, 0},
-             {"exit code unknown", Kind::None, 0}, {"no exit codes", Kind::None, 0}, {"deperm42 is fine", Kind::None, 0}, {"", Kind::None, 0}}) {
+             {"exit code unknown", Kind::None, 0},
+             {"Exit code 1\nModule not found: ./a", Kind::Exit, 1}, {"Command failed with exit code 1: file not found", Kind::Exit, 1},
+             {"\n  ENOENT: no such file or directory, open 'a'\nmore", Kind::NotFound, 0}, {"ok\nENOENT", Kind::None, 0},
+             {"Build failed\n... 0 tests not found ...", Kind::None, 0}, {"no exit codes", Kind::None, 0}, {"deperm42 is fine", Kind::None, 0}, {"", Kind::None, 0}}) {
         const auto k = KindOf(c.in);
         Check(k.kind == c.kind && (c.kind != Kind::Exit || k.code == c.code), c.in);
     }

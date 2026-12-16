@@ -202,6 +202,7 @@ SJ::Value PanelStrings() {
         {"chat_cb_view_no_preview", I::chat_cb_view_no_preview},
         {"chat_cb_view_no_preview_type", I::chat_cb_view_no_preview_type},
         {"chat_cb_why_access", I::chat_cb_why_access},
+        {"chat_cb_why_access_windows", I::chat_cb_why_access_windows},
         {"chat_cb_why_not_found", I::chat_cb_why_not_found},
         {"chat_cb_why_timeout", I::chat_cb_why_timeout},
         {"chat_cb_why_exit", I::chat_cb_why_exit},
