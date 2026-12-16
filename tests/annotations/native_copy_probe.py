@@ -402,7 +402,8 @@ def j3b_runs():
         try: ev("document.activeElement&&document.activeElement.blur&&document.activeElement.blur()")
         except Exception: pass
         pump_log()
-    ok = [r for r in rows if r['copy_up_while_page_scrolled_ms'] <= 60 and r['flash_grabs'] == 0 and r['copies'] >= 1]
+    # every run must end with its picture (a shot, retaken if spoilt): a capture line in the log
+    ok = [r for r in rows if r['copy_up_while_page_scrolled_ms'] <= 60 and r['flash_grabs'] == 0 and r['copies'] >= 1 and r['host']['captures']]
     verdict('J3b-runs', len(ok) != len(rows), {'mode': 'late (before)' if args.late else 'early (fix)', 'runs': len(rows), 'pass': len(ok),
             'copy_up_while_page_scrolled_ms': [r['copy_up_while_page_scrolled_ms'] for r in rows], 'copies': [r['copies'] for r in rows],
             'outlived_first_move_ms (screen strip, labels included)': [r['copy_outlived_first_move_ms'] for r in rows], 'flash_grabs': [r['flash_grabs'] for r in rows]})

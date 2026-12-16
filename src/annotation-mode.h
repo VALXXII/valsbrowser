@@ -700,7 +700,7 @@ bool SpoiltShot(const std::shared_ptr<Tab>& tab, std::uint64_t serial) {
     return true;
 }
 void OnRetake(const std::shared_ptr<Tab>& t, const AH::Selection& sel) {
-    if (sel.seq != shot.pageSeq || !shot.invalid) return;   // nothing spoilt (a shot already taken stays valid), or stale
+    if (sel.seq != shot.sel.seq || !shot.invalid) return;   // nothing spoilt (a shot already taken stays valid), or stale (choice B: a shot spoilt before its copy has no pageSeq yet)
     shot.retakeSel = sel; shot.retakeReady = true;
     if (shot.retakeWait) StartRetake(t);   // else: when the spoilt shot's result comes back
 }
