@@ -132,13 +132,14 @@ class Grabber:
         gdi.GdiFlush(); return ctypes.string_at(self.bits, self.w * self.h * 4)
     def px(self, buf, x, y):
         i = (y * self.w + x) * 4; return buf[i + 2], buf[i + 1], buf[i]
-    def column(self, buf, x):
+    def column(self, buf, x, spread=4):
         """(page top, band rows) in client px: the page = the first light row (l > 200) under 20 px, the band = the bluish
-        rows (b > r + 25) above the page's top."""
+        rows (b > r + 25) above the page's top. spread: a row is light when any pixel within `spread` columns of x is: the
+        entry veil's dither dots darken single pixels of the page's first rows (162 / 186 / 227 pixel by pixel), which made
+        one column read the page's top 1-2 rows low while it had not moved (spread=0: the former one-column reading)."""
         page = None
         for y in range(20, self.h):
-            r, g, b = self.px(buf, x, y)
-            if (r + g + b) / 3 > 200: page = y; break
+            if max(sum(self.px(buf, xx, y)) / 3 for xx in range(max(0, x - spread), min(self.w, x + spread + 1))) > 200: page = y; break
         band = [y for y in range(0, page if page else self.h) if (lambda p: p[2] > p[0] + 25)(self.px(buf, x, y))]
         return page, (min(band), max(band)) if band else None
     def save(self, buf, name):
@@ -162,7 +163,9 @@ def report(name, g, frames, x):
     for t, page, band in rows:
         if not distinct or (page, band) != distinct[-1][1:]: distinct.append((t, page, band))
     say(f'{name}: {len(frames)} captures, {len(distinct)} distinct states (page top, band rows) at x={x}:')
-    for t, page, band in distinct: say(f'    {t:7.1f} ms  page top {page}  band {band}')
+    for t, page, band in distinct:
+        one = next(g.column(buf, x, 0)[0] for tt, buf in frames if tt == t)
+        say(f'    {t:7.1f} ms  page top {page}  band {band}' + (f'  (one column: page top {one})' if one != page else ''))
     gaps = [(t, page, band) for t, page, band in rows if page and band and page - band[1] > 2]   # canvas between the band and the page
     say(f'{name}: captures with a gap between the band and the page: {len(gaps)}' + (f' (first at {gaps[0][0]:.1f} ms: band bottom {gaps[0][2][1]}, page top {gaps[0][1]})' if gaps else ''))
     return rows, distinct
