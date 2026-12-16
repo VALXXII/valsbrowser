@@ -359,28 +359,38 @@ def j3b_runs():
         strip = [box[0] + 2, box[1] + 2, box[2] - 2, box[1] + 40]   # page above the element: moves with the page only
         hst = [region_hash(g, f[3], strip) for f in fr]
         moved = next((i for i in range(1, len(fr)) if hst[i] != hst[0]), None)
-        last_up = up[-1] if up else None
-        gone = next((i for i in range(last_up + 1, len(fr)) if not fr[i][1]), None) if last_up is not None else None
+        # the original copy = the first contiguous block of grabs with the layer up; a later block is the retake's copy (put up
+        # after the page settled, at the new place): judged apart — the page must not move under it
+        first_end = None
+        if up:
+            first_end = up[0]
+            while first_end + 1 < len(fr) and fr[first_end + 1][1]: first_end += 1
+        last_up = first_end
+        gone = (first_end + 1 if first_end + 1 < len(fr) else None) if first_end is not None else None
+        later = [i for i in up if first_end is not None and i > first_end + 1]
+        retake_moving = [i for i in later if i > 0 and hst[i] != hst[i - 1]]
         acc = [accent_px(g, f[3], box) for f in fr]
         base = sorted(acc[: max(1, (up[0] if up else 5))])[-1] if acc else 0
         flash = [i for i in range((up[0] if up else 0), min(len(fr), (gone or 0) + 8)) if base and acc[i] < base * 0.3]
         t_moved = utc(fr[moved][0]) if moved is not None else None
         t_gone = utc(fr[gone][0]) if gone is not None else None
-        outlived = round(t_gone - t_moved) if (t_moved and t_gone and t_gone > t_moved) else (0 if (t_moved and t_gone) else None)
+        outlived = (round(t_gone - t_moved) if (t_moved and t_gone and t_gone > t_moved) else (0 if (t_moved and t_gone) else None)) if up else 0   # no copy put up: nothing outlived
         row = {'run': run + 1, 'wheel': round(tw[0]), 'page_first_scroll_event': round(sc[0]) if sc else None, 'page_first_scrolled_frame': round(ff) if ff else None,
                'screen_first_moved_grab': round(t_moved) if t_moved else None, 'screen_copy_gone_grab': round(t_gone) if t_gone else None,
-               'copy_up_grabs': len(up), 'copy_outlived_first_move_ms': outlived, 'flash_grabs': len(flash), 'host': host}
+               'copy_up_grabs': len(up), 'copy_outlived_first_move_ms': outlived, 'flash_grabs': len(flash), 'retake_copy_grabs': len(later),
+               'page_moved_under_retake_copy': len(retake_moving), 'host': host}
         rows.append(row)
         rel = lambda v: (round(v - tw[0]) if v else None)
         say(f"j3b run {run + 1}: rel. to the wheel (ms): page scroll {rel(row['page_first_scroll_event'])}, page frame {rel(row['page_first_scrolled_frame'])}, "
             f"screen moved {rel(row['screen_first_moved_grab'])}; host select {rel(host['select'])}, copy start {rel(host['copy_start'])}, copy up+handoff {rel(host['copy_up_handoff'])}, "
             f"hidden {rel(host['hidden'])}, moved: page-move {rel(host['moved_page_move'])} page-post {rel(host['moved_page_post'])} host-got {rel(host['moved_host_got'])} "
             f"copy-hidden {rel(host['moved_copy_hidden'])}{' (early)' if host['early'] else ''}, after-shot hide {rel(host['copy_hidden_after_shot'])}; screen gone {rel(row['screen_copy_gone_grab'])}; "
-            f"outlived {outlived} ms, flash grabs {len(flash)}, retaken {host['retaken']}")
+            f"outlived {outlived} ms, flash grabs {len(flash)}, retaken {host['retaken']} (its copy {len(later)} grabs, page moving under it {len(retake_moving)}), "
+            f"not put up: {any('copy not put up' in l for l in lines)}")
         try: ev("document.activeElement&&document.activeElement.blur&&document.activeElement.blur()")
         except Exception: pass
         pump_log()
-    ok = [r for r in rows if r['copy_outlived_first_move_ms'] is not None and r['copy_outlived_first_move_ms'] <= 60 and r['flash_grabs'] == 0]
+    ok = [r for r in rows if r['copy_outlived_first_move_ms'] is not None and r['copy_outlived_first_move_ms'] <= 60 and r['flash_grabs'] == 0 and r['page_moved_under_retake_copy'] == 0]
     verdict('J3b-runs', len(ok) != len(rows), {'mode': 'late (before)' if args.late else 'early (fix)', 'runs': len(rows), 'pass': len(ok),
             'outlived_ms': [r['copy_outlived_first_move_ms'] for r in rows], 'flash_grabs': [r['flash_grabs'] for r in rows]})
     report['j3b_runs'] = rows

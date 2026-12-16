@@ -92,12 +92,13 @@ bool buttonOff = false;                              // #125 v2 E1a: the toolbar
 // V3 capture pipeline (src/annotation-frame.h): one shot at a time; the page is only told to resume once the engine
 // has its frame.
 struct ShotJob { std::uint64_t serial = 0; std::int64_t pageSeq = -1; bool waiting = false, inFlight = false, deferred = false; AH::Selection sel; double selectedAt = 0, lag = -1, handoffAt = 0, frameMs = 0, hiddenAt = 0;
+                 long long copyStart = 0;   // anim J3b: when its copy was prepared (UTC ms, the log's timeline)
                  bool invalid = false, retakeWait = false, retakeReady = false; int retakes = 0; AH::Selection retakeSel; };   // anim J3b: a shot spoilt by a scroll, retaken once
 ShotJob shot; bool resumeOwed = false; std::uint64_t frameSerial = 0;
 bool uiReady = false, purged = false, laterThisSession = false, connectLaunch = false;
 std::unique_ptr<BA::Store> store; std::mutex writeLock;
 std::wstring loggedOnce;
-HWND post = nullptr; constexpr UINT JobDone = WM_APP + 1, WatchChanged = WM_APP + 2, ShotStart = WM_APP + 3, FullscreenExit = WM_APP + 4; constexpr UINT_PTR HideTimer = 1, FrameTimer = 2, CtrlTimer = 4;
+HWND post = nullptr; constexpr UINT JobDone = WM_APP + 1, WatchChanged = WM_APP + 2, ShotStart = WM_APP + 3, FullscreenExit = WM_APP + 4, ShotPresent = WM_APP + 5; constexpr UINT_PTR HideTimer = 1, FrameTimer = 2, CtrlTimer = 4;
 struct Watch { HANDLE thread = nullptr, stop = nullptr; std::wstring root; } watch; std::atomic<bool> watchSignal{false};
 struct Menu { bool valid = false, selection = false; POINT at{}; std::wstring text; } menu;
 // Agents (src/agent-connect.h), read off the UI thread.
@@ -793,15 +794,30 @@ bool ShowFrame(const std::shared_ptr<Tab>& t, const AH::Selection& sel) {
         Log(L"ANNOTATE inspector at the selection: padding ring " + std::wstring(m.hasPad ? L"yes" : L"no") + L", " + std::to_wstring(m.gaps.size()) + L" gap rectangles, labels " + labels + L"; style " + AH::StyleSummary(sel.target));
     }
     if (post) KillTimer(post, FrameTimer);
-    return frame.Show(m);
+    return frame.Prepare(m);   // anim J3b: put up by PresentShot, on the next turn of the message loop
 }
 // The shot's start: the native copy of the frame on screen, then the page hides its own (« handoff ») — or, without the
 // native layer, the page hides its whole frame (V2). Called at once, or right after OnSelect (Mode Commentaire).
+void PresentShot(std::uint64_t serial);
 void StartShot(const std::shared_ptr<Tab>& t) {
     if (!t || !shot.waiting) return;
     const auto& sel = shot.sel;
-    const long long u0 = UtcMs();
-    const double f0 = NowMs(); const bool native = ShowFrame(t, sel); shot.frameMs = NowMs() - f0; shot.handoffAt = NowMs();
+    shot.copyStart = UtcMs();
+    const double f0 = NowMs();
+    // anim J3b: the screen's pixels now; the copy goes up (and the handoff out) on the next turn of the message loop, after
+    // a « moved » the page already sent: then a spoilt shot puts nothing up
+    if (ShowFrame(t, sel) && EnsurePost() && PostMessageW(post, ShotPresent, WPARAM(shot.serial), 0)) { shot.frameMs = NowMs() - f0; return; }
+    frame.DropPrepared();
+    PresentShot(shot.serial);
+}
+void PresentShot(std::uint64_t serial) {
+    auto t = ModeTab();
+    if (!t || !s.active || shot.serial != serial || !shot.waiting || shot.invalid) {
+        frame.DropPrepared(); Log(L"ANNOTATE j3b copy not put up (the page moved first) seq=" + std::to_wstring(shot.sel.seq) + L" utc=" + std::to_wstring(UtcMs())); return;
+    }
+    const auto& sel = shot.sel;
+    const long long u0 = shot.copyStart;
+    const bool native = frame.PresentPrepared(); shot.handoffAt = NowMs();
     if (native) { frameSerial = shot.serial; shot.pageSeq = sel.seq; Cmd(t, L"handoff", std::to_wstring(sel.seq)); }
     else { shot.pageSeq = std::int64_t(shot.serial) + (std::int64_t(1) << 41); Cmd(t, L"hide", std::to_wstring(shot.pageSeq)); Log(L"ANNOTATE native frame unavailable: the page hides its frame for the shot"); }
     Log(L"ANNOTATE j3b copy seq=" + std::to_wstring(sel.seq) + L" start=" + std::to_wstring(u0) + L" up+handoff-sent=" + std::to_wstring(UtcMs()) + (native ? L"" : L" (no native copy)"));
@@ -1257,6 +1273,7 @@ LRESULT CALLBACK PostProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         LogMigration(); for (auto& j : done) if (j->done && !halted) j->done(); return 0;
     }
     if (m == FullscreenExit) { if (s.active && (InFullscreen() || PageFullscreenActive())) Exit(L"fullscreen"); return 0; }   // jump audit 6
+    if (m == ShotPresent) { PresentShot(std::uint64_t(w)); return 0; }   // anim J3b
     if (m == ShotStart) { if (s.active && shot.waiting && shot.deferred && shot.serial == std::uint64_t(w)) { shot.deferred = false; StartShot(ModeTab()); } return 0; }
     if (m == WatchChanged) {
         watchSignal = false; if (!watch.thread) return 0;
