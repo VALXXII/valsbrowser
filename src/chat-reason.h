@@ -138,4 +138,37 @@ inline std::string Clean(std::string_view raw, std::string_view userName = {}) {
     return out;
 }
 
+// The kind of a failure, read from the agent's raw text even when Clean refuses it (a path in it): only its clear forms, never
+// a guess (Designer, 16 Dec 2026). « access » only for a refusal by the system — not a web page's 403, nor the user or the
+// agent refusing. The panel says it in its own words (« Accès refusé par Windows », « Introuvable », « Délai dépassé », « La
+// commande s'est arrêtée (code 1) »); the text itself is never sent unless Clean keeps it.
+enum class Kind { None, Access, NotFound, Timeout, Exit };
+struct Known { Kind kind = Kind::None; int code = 0; };
+inline const char* KindName(Kind k) {
+    switch (k) { case Kind::Access: return "access"; case Kind::NotFound: return "notFound"; case Kind::Timeout: return "timeout"; case Kind::Exit: return "exit"; default: return ""; }
+}
+inline Known KindOf(std::string_view raw) {
+    using namespace detail;
+    const std::string low = LowerAscii(raw.substr(0, raw.size() < ScanBytes ? raw.size() : ScanBytes));
+    // a whole word or code: not inside a longer word (« eperm » in « deperm… »)
+    auto word = [&](std::string_view w) {
+        for (std::size_t at = low.find(w); at != std::string::npos; at = low.find(w, at + 1)) {
+            const bool before = at == 0 || !Alnum(low[at - 1]), after = at + w.size() >= low.size() || !Alnum(low[at + w.size()]);
+            if (before && after) return true;
+        }
+        return false;
+    };
+    const bool refusedByUser = word("user denied") || word("by the user") || word("user rejected") || word("user refused") || word("user declined")
+        || word("has been denied") || word("was denied by") || word("not allowed") || word("403") || word("forbidden");
+    if (!refusedByUser && (word("eacces") || word("eperm") || word("permission denied") || word("access is denied"))) return {Kind::Access, 0};
+    if (word("enoent") || word("no such file") || word("not found")) return {Kind::NotFound, 0};
+    if (word("etimedout") || word("timed out")) return {Kind::Timeout, 0};
+    for (std::size_t at = low.find("exit code"); at != std::string::npos; at = low.find("exit code", at + 1)) {   // « exit code 1 », « exit code: 127 »
+        std::size_t i = at + 9; while (i < low.size() && (low[i] == ' ' || low[i] == ':')) ++i;
+        std::size_t j = i; int code = 0; while (j < low.size() && j - i < 5 && low[j] >= '0' && low[j] <= '9') { code = code * 10 + (low[j] - '0'); ++j; }
+        if (j > i && (j == low.size() || !Alnum(low[j])) && (at == 0 || !Alnum(low[at - 1]))) return {Kind::Exit, code};
+    }
+    return {};
+}
+
 }  // namespace ChatReason

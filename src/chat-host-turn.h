@@ -573,8 +573,14 @@ SJ::Value ToolJson(const Acp::ToolCall& t, bool update) {
     if (SJ::Value a = ArgsJson(t); a.IsObject()) m.Set("args", std::move(a));
     // compact B, a failed step: the agent's words about it, only once cleaned (src/chat-reason.h); none when in doubt — the panel
     // then shows « Échec · raison inconnue ». The raw text is never sent nor kept.
-    if (t.status == "failed" && (!update || t.hasStatus || t.hasContent) && !t.text.empty())
+    if (t.status == "failed" && (!update || t.hasStatus || t.hasContent) && !t.text.empty()) {
         if (const std::string why = ChatReason::Clean(t.text, ThisUserName()); !why.empty()) m.Set("reason", Str(why));
+        // its kind, recognised even when the text itself is refused (a path in it): then the kind alone, never the text
+        if (const ChatReason::Known k = ChatReason::KindOf(t.text); k.kind != ChatReason::Kind::None) {
+            m.Set("reasonKind", Str(std::string(ChatReason::KindName(k.kind))));
+            if (k.kind == ChatReason::Kind::Exit) m.Set("reasonCode", SJ::Value::Int(k.code));
+        }
+    }
     if (!t.diffs.empty()) {   // SEC-14: kept with the conversation: a file that may hold secrets (.env, *.pem, .npmrc…) keeps its name and counts, never its lines
         SJ::Value d = AgentDiff(t.diffs.front());
         if (CS::MayHoldSecrets(FileName(t.diffs.front().path))) d.Set("lines", SJ::Value::Arr());

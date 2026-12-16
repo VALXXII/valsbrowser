@@ -308,21 +308,32 @@ try:
         cdp.js("devHost.send({type:'toolCall',turnId:'t1',id:'zf',title:'Search grid',kind:'search',status:'in_progress',args:{}})"); time.sleep(.2)
         cdp.js("devHost.send({type:'toolCallUpdate',id:'zf',status:'failed'})"); time.sleep(.2)
         cdp.js("devHost.send({type:'toolCall',turnId:'t1',id:'zr',title:'Read config.json',kind:'read',status:'in_progress',locations:[{path:'src/config.json'}]})"); time.sleep(.2)
-        cdp.js("devHost.send({type:'toolCallUpdate',id:'zr',status:'failed',reason:'Permission denied while opening the file.'})"); time.sleep(.2)
+        cdp.js("devHost.send({type:'toolCallUpdate',id:'zr',status:'failed',reason:'Permission denied while opening the file.',reasonKind:'access'})"); time.sleep(.2)
         cdp.js("devHost.send({type:'toolCall',turnId:'t1',id:'zl',title:'Read big.json',kind:'read',status:'in_progress',locations:[{path:'src/big.json'}]})"); time.sleep(.2)
         cdp.js("devHost.send({type:'toolCallUpdate',id:'zl',status:'failed',reason:'x'.repeat(300)})"); time.sleep(.2)
+        cdp.js("devHost.send({type:'toolCall',turnId:'t1',id:'zk',title:'npm test',kind:'execute',status:'in_progress',args:{command:'npm test'}})"); time.sleep(.2)
+        cdp.js("devHost.send({type:'toolCallUpdate',id:'zk',status:'failed',reasonKind:'exit',reasonCode:1})"); time.sleep(.2)
         cdp.js("document.querySelector('.cb-earlier')&&document.querySelector('.cb-earlier').getAttribute('aria-expanded')!=='true'&&document.querySelector('.cb-earlier').click()"); time.sleep(.3)
         cdp.js("devHost.send({type:'toolCall',turnId:'t1',id:'zs',title:'npm run build',kind:'execute',status:'in_progress',args:{command:'npm run build'}})"); time.sleep(.2)
         cdp.js("devHost.send({type:'toolCallUpdate',id:'zs',status:'failed',stopped:true,reason:'Killed'})"); time.sleep(.2)
         cdp.js("devHost.send({type:'toolCall',turnId:'t1',id:'zq',title:'Edit a.css',kind:'edit',status:'pending',locations:[{path:'src/a.css'}]})"); time.sleep(.2)
         cdp.js("devHost.send({type:'toolCallUpdate',id:'zq',status:'failed',refused:true,reason:'Denied'})"); time.sleep(.5)
         out["why"] = cdp.js("""Array.from(document.querySelectorAll('.cb-thread > .cb-row:not(.cb-ghost)')).filter(r=>r.querySelector('.cb-why')||/cb-(stop|refused)/.test(r.className)).map(r=>{
-          const w=r.querySelector('.cb-why');return [r.className.match(/cb-(fail|stop|refused)/)[1],r.querySelector('.cb-tx').textContent,w?w.textContent:null,w?(w.scrollWidth>w.clientWidth+0.5?w._cbTip():''):null]})""")
+          const w=r.querySelector('.cb-why');return [r.className.match(/cb-(fail|stop|refused)/)[1],r.querySelector('.cb-tx').textContent,w?w.textContent:null,w?w._cbTip():null]})""")
         load("cb-cas-8-un", h=700, en=en)
         out["preview"] = cdp.js("(document.querySelector('.cb-prev')||{getAttribute:()=>null}).getAttribute('aria-label')")
-        load("cb-cas-14", h=700, en=en)
+        load("cb-cas-14-direct", h=700, en=en)   # the lists are made at the turn's end: the reason comes before it
+        cdp.js("devHost.send({type:'toolCallUpdate',id:'w0',status:'failed',reason:'Request timed out after 30 s',reasonKind:'timeout'})"); time.sleep(.3)
+        cdp.js("devHost.send({type:'toolCallUpdate',id:'x1',status:'completed'});devHost.send({type:'turn.end',turnId:'t1',stopReason:'end_turn',durationMs:9000,changes:[]})"); time.sleep(.8)
+        STATES = """[...document.querySelectorAll('.cb-list .cb-failed')].map(r=>{const st=r.querySelector('.cb-fstate'),n=r.querySelector('.cb-fn,.cb-nm');
+          return [st.textContent,st.scrollWidth<=st.clientWidth+0.5,r._cbTip?r._cbTip():null,n?n.scrollWidth>n.clientWidth+0.5||!!r.querySelector('.cb-cut'):null,Math.round(st.getBoundingClientRect().right)]})"""
         cdp.js("document.querySelector('.cb-chip[data-cb=web]').click()"); time.sleep(.4)
-        out["listTip"] = cdp.js("(()=>{const r=document.querySelector('.cb-list .cb-failed');return r&&r._cbTip?r._cbTip():null})()")
+        out["listTip"] = cdp.js(STATES)
+        width(300, 700)
+        out["list300"] = cdp.js(STATES)
+        cdp.js("document.querySelector('.cb-chip[data-cb=mcp]').click()"); time.sleep(.4)
+        out["list300mcp"] = cdp.js(STATES)
+        width(380, 700)
         load("cb-replie", h=700, en=en)
         cdp.js(SAID); cdp.js("devHost.send({type:'turn.undone',turnId:'t1',ok:true})"); time.sleep(.6)
         out["undone"] = said()
@@ -366,7 +377,7 @@ try:
         load("cb-deplie", h=700, en=en)
         cdp.js("document.querySelector('.cb-view').click()"); time.sleep(.8)
         cdp.js("window.__posted.length=0;document.querySelector('#changes .chg-open').click()"); time.sleep(.2)
-        out["open"] = [cdp.js("(()=>{const b=document.querySelector('#changes .chg-open');return [b.textContent,b.getAttribute('aria-label'),b.className]})()"),
+        out["open"] = [cdp.js("(()=>{const b=document.querySelector('#changes .chg-open');return [b.textContent,b.getAttribute('aria-label'),b.className,(b.querySelector('path').getAttribute('d')||'').slice(0,7)]})()"),
                        cdp.js("window.__posted.filter(m=>m.type==='file.open').map(m=>[m.path,m.turnId])")]
         load("cb-cas-7-liste", h=700, en=en)
         cdp.js("document.querySelector('.cb-view').click()"); time.sleep(.8)
@@ -412,10 +423,10 @@ try:
     # the changes view (« Voir les changements »), Val's go 15 Dec 2026
     VIEW_FR = {"aria": "Changements", "h2": "Changements", "sub": "7 fichiers · +48 −31", "subAria": ["48 lignes ajoutées", "31 lignes retirées"], "back": "Retour au fil",
                "undo": ["Tout annuler"], "nav": "Fichiers modifiés", "go": "Aller à src/styles/tokens.css", "fh": ["6 ajoutées", "0 retirée"],
-               "diff": "Différences dans src/pages/Checkout.tsx", "sr": ["ajouté : ", "retiré : "], "empty": ["Aperçu indisponible pour l'instant. Patientez ou ouvrez le fichier."], "copy": "Copier le diff de src/pages/Checkout.tsx"}
+               "diff": "Différences dans src/pages/Checkout.tsx", "sr": ["ajouté : ", "retiré : "], "empty": ["Aperçu indisponible pour l'instant. Patientez ou affichez le fichier dans son dossier."], "copy": "Copier le diff de src/pages/Checkout.tsx"}
     VIEW_EN = {"aria": "Changes", "h2": "Changes", "sub": "7 files · +48 −31", "subAria": ["48 lines added", "31 lines removed"], "back": "Back to thread",
                "undo": ["Undo all"], "nav": "Files changed", "go": "Go to src/styles/tokens.css", "fh": ["6 added", "0 removed"],
-               "diff": "Changes in src/pages/Checkout.tsx", "sr": ["added: ", "removed: "], "empty": ["Preview not available yet. Wait or open the file."], "copy": "Copy diff for src/pages/Checkout.tsx"}
+               "diff": "Changes in src/pages/Checkout.tsx", "sr": ["added: ", "removed: "], "empty": ["Preview unavailable for now. Wait, or show the file in its folder."], "copy": "Copy diff for src/pages/Checkout.tsx"}
     check(w_en["view"] == VIEW_EN, "the changes view in English: title, « 7 files », « Back to thread », « Undo all », « Files changed », « Go to … », the +/− names, « Changes in … », « added: », « No preview for this file. », « Copy diff for … »",
           {k: [w_en["view"].get(k), v] for k, v in VIEW_EN.items() if w_en["view"].get(k) != v})
     check(w_fr["view"] == VIEW_FR, "the changes view in French: every text exactly as before", {k: [w_fr["view"].get(k), v] for k, v in VIEW_FR.items() if w_fr["view"].get(k) != v})
@@ -440,14 +451,14 @@ try:
     check(w_en["undoReason"] == "Couldn't undo the changes: this restore point no longer exists. Check the affected files." and w_fr["undoReason"] == "Impossible d'annuler les changements : ce point de reprise n'existe plus. Vérifiez les fichiers concernés."
           and w_en["undoFallback"] == "Couldn't undo the changes. Check the affected files." and w_fr["undoFallback"] == "Impossible d'annuler les changements. Vérifiez les fichiers concernés.",
           "undo refused: « … : {raison}. Vérifiez les fichiers concernés. », else « … Vérifiez les fichiers concernés. » (English « … Check the affected files. »)", [w_en["undoReason"], w_en["undoFallback"], w_fr["undoReason"], w_fr["undoFallback"]])
-    check(w_fr["noPreview"] == ["Pas d'aperçu pour les fichiers PNG. Ouvrez le fichier pour le voir.", "Pas d'aperçu pour les fichiers ENV. Ouvrez le fichier pour le voir.", "Aperçu indisponible pour l'instant. Patientez ou ouvrez le fichier."]
-          and w_en["noPreview"] == ["No preview for PNG files. Open the file to view it.", "No preview for ENV files. Open the file to view it.", "Preview not available yet. Wait or open the file."],
-          "no preview: « Pas d'aperçu pour les fichiers PNG. Ouvrez le fichier pour le voir. » for a type with no text to show, else « Aperçu indisponible pour l'instant. Patientez ou ouvrez le fichier. » (English « No preview for PNG files. … », « Preview not available yet. … »)", [w_fr["noPreview"], w_en["noPreview"]])
-    check(w_fr["loading"] == [["Aperçu en cours de chargement…"], ["Aperçu indisponible pour l'instant. Patientez ou ouvrez le fichier."]] and w_en["loading"] == [["Loading preview…"], ["Preview not available yet. Wait or open the file."]],
+    check(w_fr["noPreview"] == ["Pas d'aperçu pour les fichiers PNG. Affichez-le dans son dossier.", "Pas d'aperçu pour les fichiers ENV. Affichez-le dans son dossier.", "Aperçu indisponible pour l'instant. Patientez ou affichez le fichier dans son dossier."]
+          and w_en["noPreview"] == ["No preview for PNG files. Show it in its folder.", "No preview for ENV files. Show it in its folder.", "Preview unavailable for now. Wait, or show the file in its folder."],
+          "no preview: « Pas d'aperçu pour les fichiers PNG. Affichez-le dans son dossier. » for a type with no text to show, else « Aperçu indisponible pour l'instant. Patientez ou affichez le fichier dans son dossier. » (English « No preview for PNG files. … », « Preview not available yet. … »)", [w_fr["noPreview"], w_en["noPreview"]])
+    check(w_fr["loading"] == [["Aperçu en cours de chargement…"], ["Aperçu indisponible pour l'instant. Patientez ou affichez le fichier dans son dossier."]] and w_en["loading"] == [["Loading preview…"], ["Preview unavailable for now. Wait, or show the file in its folder."]],
           "the host's detail awaited: « Aperçu en cours de chargement… », and when it never comes, « Aperçu indisponible pour l'instant. … » after 8 s (never loading forever)", [w_fr["loading"], w_en["loading"]])
-    check(w_fr["open"][0] == ["Ouvrir le fichier", "Ouvrir le fichier src/styles/tokens.css", "btn-s chg-open"] and w_en["open"][0] == ["Open file", "Open file src/styles/tokens.css", "btn-s chg-open"]
+    check(w_fr["open"][0] == ["Afficher dans le dossier", "Afficher dans le dossier : src/styles/tokens.css", "btn-s chg-open", "M248.23"] and w_en["open"][0] == ["Show in folder", "Show in folder: src/styles/tokens.css", "btn-s chg-open", "M248.23"]
           and w_fr["open"][1] == [["src/styles/tokens.css", "t1"]] and w_fr["openBtn"] == 0,
-          "a file with no preview: « Ouvrir le fichier » (the chat's small button) asks the host to show that file of that turn (file.open with its turnId); none while loading",
+          "a file with no preview: « Afficher dans le dossier » with an open folder (the chat's small button) asks the host to show that file of that turn (file.open with its turnId); none while loading",
           [w_fr["open"], w_en["open"], w_fr["openBtn"]])
     check(w_fr["deleted"] and all(x == ["Fichier supprimé", False] for x in w_fr["deleted"]) and w_en["deleted"] and all(x == ["File deleted", False] for x in w_en["deleted"]),
           "a deleted file with no preview: « Fichier supprimé » (« File deleted »), no button", [w_fr["deleted"], w_en["deleted"]])
@@ -464,16 +475,23 @@ try:
     cfg_fr, cfg_en = whyOf(fr_why, "fail", "N'a pas pu lire config.json"), whyOf(en_why, "fail", "Couldn't read config.json")
     big_en = whyOf(en_why, "fail", "Couldn't read big.json")
     srch_fr, srch_en = [r for r in fr_why if r[0] == "fail" and "(échec)" in r[1]], [r for r in en_why if r[0] == "fail" and "(failed)" in r[1]]
-    check(cfg_fr and cfg_fr[0][2] == "Échec · Permission denied while opening the file" and cfg_en and cfg_en[0][2] == "Failed · Permission denied while opening the file"
-          and srch_fr and srch_fr[0][2] == "Échec · raison inconnue" and srch_en and srch_en[0][2] == "Failed · no reason given",
-          "A · a failed step shows « Échec · {raison} » under its words (« Failed · … »), else « Échec · raison inconnue » (« Failed · no reason given »); its words and name unchanged",
+    exit_fr, exit_en = whyOf(fr_why, "fail", "Échec de npm test"), whyOf(en_why, "fail", "npm test failed")
+    check(cfg_fr and cfg_fr[0][2:] == ["Accès refusé par Windows", "Permission denied while opening the file"] and cfg_en and cfg_en[0][2:] == ["Access denied by Windows", "Permission denied while opening the file"]
+          and exit_fr and exit_fr[0][2:] == ["La commande s'est arrêtée (code 1)", ""] and exit_en and exit_en[0][2:] == ["The command stopped (code 1)", ""]
+          and srch_fr and srch_fr[0][2:] == ["Raison non transmise", ""] and srch_en and srch_en[0][2:] == ["No reason given", ""],
+          "A · Designer: the short reason alone under the step — « Accès refusé par Windows » (its message on hover), « La commande s'est arrêtée (code 1) » (a kind alone: no hover), « Raison non transmise »; the step's words unchanged",
           {"fr": fr_why, "en": en_why})
-    check(big_en and big_en[0][3] and big_en[0][3].startswith("Failed · xxx") and big_en[0][3].endswith("…") and len(big_en[0][3]) <= 130,
-          "A · a long reason: one line cut with « … », the whole cleaned reason (at most 120 characters) on hover", big_en)
+    check(big_en and big_en[0][2].startswith("xxx") and big_en[0][3] and big_en[0][3].startswith("xxx") and big_en[0][3].endswith("…") and len(big_en[0][3]) <= 121,
+          "A · a message we cannot recognise shows as it is (cleaned), one line cut with « … », the whole cleaned message on hover", big_en)
     check(all(r[2] is None for r in fr_why if r[0] in ("stop", "refused")) and any(r[0] == "stop" for r in fr_why) and any(r[0] == "refused" for r in fr_why),
           "A · a stopped step is not a failure and a refused one keeps its own words: no « Échec · … » line on them", fr_why)
-    check(w_fr["listTip"] and w_fr["listTip"].endswith("Échec · raison inconnue") and w_en["listTip"] and w_en["listTip"].endswith("Failed · no reason given"),
-          "A · lists: the « × échec » column has no room — a failed row's hover bubble says « Échec · {raison} » (here none: « raison inconnue »)", [w_fr["listTip"], w_en["listTip"]])
+    lf, le = w_fr["listTip"], w_en["listTip"]
+    check(lf and lf[0][0] == "délai dépassé" and lf[0][2].endswith("Request timed out after 30 s") and le and le[0][0] == "timed out"
+          and w_fr["list300mcp"] and w_fr["list300mcp"][0][0] == "échec" and "chec" not in (w_fr["list300mcp"][0][2] or ""),
+          "A · lists: the state column says the short reason (« × délai dépassé »), « × échec » when it is unknown; the hover the whole message (no « Échec · »)", [lf, le, w_fr["list300mcp"]])
+    l3 = w_fr["list300"]
+    check(l3 and all(x[1] for x in l3 + w_fr["list300mcp"]) and len(set(x[4] for x in l3 + w_fr["list300mcp"])) == 1,
+          "A · lists at 300 px: the state is never cut (the address or the name is cut first), the states end on the same line", [l3, w_fr["list300mcp"]])
     check(sorted(w_en["tags"]) == ["deleted", "new"] and sorted(w_fr["tags"]) == ["nouveau", "supprimé"], "the changes view's tags « new » / « deleted » (French « nouveau » / « supprimé »)", [w_en["tags"], w_fr["tags"]])
     check("Changes: 7 files. Press Escape to go back." in w_en["viewSaid"] and "Changements : 7 fichiers. Échap pour revenir au fil." in w_fr["viewSaid"],
           "said when the changes view opens: « Changes: 7 files. Press Escape to go back. » (French unchanged)", [w_en["viewSaid"], w_fr["viewSaid"]])

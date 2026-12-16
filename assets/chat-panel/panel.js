@@ -2777,7 +2777,7 @@
     else noteNew(1);
     const x = { id: m.id, title: m.title, kind: m.kind || "other", status: m.status || "pending", locations: m.locations || [], diff: m.diff, summary: validSummary(m.summary), refused: m.refused === true, args: validArgs(m.args),
                 stopped: m.stopped === true, notStarted: m.notStarted === true };
-    if (isStr(m.reason, 4000)) x.reason = cbReason(m.reason, true);   // cleaned by the host (src/chat-reason.h); its own case kept
+    takeWhy(x, m);   // cleaned by the host (src/chat-reason.h): its reason, its kind
     seg.tools.push(x);
     if (t.cbt) t.cbt.add({ kind: "tool", x });
     S.tools.set(m.id, { x, seg, t });
@@ -2794,12 +2794,12 @@
     if (m.refused === true || (m.status === "failed" && r.x.dropped)) r.x.refused = true;
     // why it failed: the host sends a reason only once cleaned (src/chat-reason.h: no path of the PC, no secret, one short line;
     // none when in doubt — the fallback « raison inconnue » then shows); the panel cuts it again and never takes markup
-    if (isStr(m.reason, 4000)) r.x.reason = cbReason(m.reason, true);
+    takeWhy(r.x, m);
     if (m.stopped === true) r.x.stopped = true;
     if (m.notStarted === true) r.x.notStarted = true;
     queueRender(r.seg);
     refreshFollow(r.t);
-    if (m.status === "failed" && !r.x.refused && !r.x.stopped && !r.x.notStarted) say(r.t.cbt ? (r.x.reason ? tr("chat_cb_step_failed_said_reason", cbReason(r.x.title, true), cbLowerFirst(r.x.reason)) : tr("chat_cb_step_failed_said", cbReason(r.x.title, true))) : "Étape en échec : " + r.x.title);
+    if (m.status === "failed" && !r.x.refused && !r.x.stopped && !r.x.notStarted) say(r.t.cbt ? (cbWhy(r.x) ? tr("chat_cb_step_failed_said_reason", cbReason(r.x.title, true), cbLowerFirst(cbWhy(r.x))) : tr("chat_cb_step_failed_said", cbReason(r.x.title, true))) : "Étape en échec : " + r.x.title);
   }
 
   // ---------------------------------------------------------------- compact turn (Paper « 28 · Chat · actions regroupées »,
@@ -2918,10 +2918,18 @@
     chat_cb_view_files_label: "Fichiers modifiés",
     chat_cb_view_go_to: "Aller à {0}",
     chat_cb_view_loading: "Aperçu en cours de chargement…",
-    chat_cb_view_no_preview: "Aperçu indisponible pour l'instant. Patientez ou ouvrez le fichier.",
-    chat_cb_failed_why: "Échec · {0}", chat_cb_failed_why_unknown: "Échec · raison inconnue",
-    chat_cb_view_open_file: "Ouvrir le fichier", chat_cb_view_open_file_label: "Ouvrir le fichier {0}", chat_cb_view_file_deleted: "Fichier supprimé",
-    chat_cb_view_no_preview_type: "Pas d'aperçu pour les fichiers {0}. Ouvrez le fichier pour le voir.",
+    chat_cb_view_no_preview: "Aperçu indisponible pour l'instant. Patientez ou affichez le fichier dans son dossier.",
+    chat_cb_why_access: "Accès refusé par Windows",
+    chat_cb_why_not_found: "Introuvable",
+    chat_cb_why_timeout: "Délai dépassé",
+    chat_cb_why_exit: "La commande s'est arrêtée (code {0})",
+    chat_cb_why_none: "Raison non transmise",
+    chat_cb_state_access: "accès refusé",
+    chat_cb_state_not_found: "introuvable",
+    chat_cb_state_timeout: "délai dépassé",
+    chat_cb_state_exit: "code {0}",
+    chat_cb_view_open_file: "Afficher dans le dossier", chat_cb_view_open_file_label: "Afficher dans le dossier : {0}", chat_cb_view_file_deleted: "Fichier supprimé",
+    chat_cb_view_no_preview_type: "Pas d'aperçu pour les fichiers {0}. Affichez-le dans son dossier.",
     chat_cb_view_copy_diff: "Copier le diff de {0}",
     chat_cb_view_diff_label: "Différences dans {0}",
     chat_cb_view_line_added: "ajouté :",
@@ -2953,6 +2961,28 @@
     let t = String(s || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().replace(/[.!?…:;,\s]+$/, "");
     if (t.length > 120) t = t.slice(0, 119).replace(/\s+\S*$/, "") + "…";
     return keepCase ? t : cbLowerFirst(t);
+  }
+  // a failed step's reason as the host sends it: the cleaned message (`reason`, at most 120 characters, its case kept) and its
+  // kind (`reasonKind`: access, notFound, timeout, exit with `reasonCode`) — the kind may come alone (its text held a path)
+  const WHY_KINDS = ["access", "notFound", "timeout", "exit"];
+  function takeWhy(x, m) {
+    if (isStr(m.reason, 4000)) x.reason = cbReason(m.reason, true);
+    if (WHY_KINDS.includes(m.reasonKind)) { x.reasonKind = m.reasonKind; x.reasonCode = Number.isInteger(m.reasonCode) && m.reasonCode >= 0 && m.reasonCode < 100000 ? m.reasonCode : null; }
+  }
+  // its short reason (Designer): the kind in our words, else the cleaned message as it is, else "" (none)
+  function cbWhy(x) {
+    const k = x.reasonKind;
+    if (k === "access") return tr("chat_cb_why_access");
+    if (k === "notFound") return tr("chat_cb_why_not_found");
+    if (k === "timeout") return tr("chat_cb_why_timeout");
+    if (k === "exit" && x.reasonCode != null) return tr("chat_cb_why_exit", x.reasonCode);
+    return x.reason || "";
+  }
+  // a list's state column: the kind in a word or two, else « échec »
+  function cbStateWord(r) {
+    const k = r.reasonKind;
+    return k === "access" ? tr("chat_cb_state_access") : k === "notFound" ? tr("chat_cb_state_not_found") : k === "timeout" ? tr("chat_cb_state_timeout")
+      : k === "exit" && r.reasonCode != null ? tr("chat_cb_state_exit", r.reasonCode) : tr("chat_cb_failed");
   }
   // inside a sentence of ours: its first letter lowered when it starts a sentence of its own (« Permission… » → « permission… »)
   function cbLowerFirst(t) { return t && /^[A-ZÀ-Ý][a-zà-ÿ'’ ]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t; }
@@ -3211,7 +3241,7 @@
     return cbStepWords(x, false);   // not drawn: another kind keeps its words and « (échec) »
   }
   // cas 13: a failed row's mark in its list — a red cross and « échec », 64 px, at the right (the +/− columns' place)
-  const failState = () => h("span", { class: "cb-state cb-fstate" }, icon("x"), h("span", { text: tr("chat_cb_failed") }));
+  const failState = (r) => h("span", { class: "cb-state cb-fstate" }, icon("x"), h("span", { text: r ? cbStateWord(r) : tr("chat_cb_failed") }));
   // a command cut by « Arrêter »: a still square (the cross's 12 px slot) and « arrêtée », white 50 % (Designer, 15 Dec 2026)
   const stopState = () => h("span", { class: "cb-state cb-fstate cb-sstate" }, h("i", { class: "cb-sq" }), h("span", { text: tr("chat_cb_stopped_word") }));
   const cbDiffOf = (x) => {
@@ -3238,12 +3268,12 @@
     }
     if (wantOf(x)) return Object.assign({ k: "want", w: cbStepWords(x, true) }, cbDiffOf(x));
     if (isRunning(x)) return { k: "run", w: cbStepWords(x, true) };
-    if (x.status === "failed") return { k: "fail", w: cbFailedWords(x), why: x.reason ? tr("chat_cb_failed_why", x.reason) : tr("chat_cb_failed_why_unknown") };
+    if (x.status === "failed") return { k: "fail", w: cbFailedWords(x), why: cbWhy(x) || tr("chat_cb_why_none"), whyTip: x.reason || "" };
     return Object.assign({ k: "done", w: cbStepWords(x, false) }, cbDiffOf(x));
   }
   const wordsKey = (w) => [w.text, w.before, w.name, w.after].join("\u0002");
   function cbPaint(it) {
-    const st = cbRowState(it), sig = st.k + "|" + wordsKey(st.w) + "|" + (st.plus || 0) + "|" + (st.minus || 0) + "|" + (st.why || "");
+    const st = cbRowState(it), sig = st.k + "|" + wordsKey(st.w) + "|" + (st.plus || 0) + "|" + (st.minus || 0) + "|" + (st.why || "") + "|" + (st.whyTip || "");
     if (it.node && it.sig === sig) return it.node;
     it.sig = sig;
     const n = it.node || (it.node = h("div", { role: "listitem" }));
@@ -3263,9 +3293,10 @@
     }
     if (st.k === "fail" && !w.said) tx.append(" ", h("span", { class: "fail-tag", text: "(" + tr("chat_cb_failed") + ")" }));
     clear(n).append(mk, tx);
-    if (st.why) {   // Designer's « Échec · {raison} » (provisional place: a line of its own under the words, one line, « … » when cut)
+    if (st.why) {   // Designer: the short reason alone, red, on a line of its own under the words, one line, « … » when cut
       const why = h("span", { class: "cb-why", text: st.why });
-      cbTipBind(why, () => (why.scrollWidth - why.clientWidth > 0.5 ? st.why : ""));   // the whole cleaned reason on hover
+      // the whole cleaned message on hover, when there is one and the line does not already show it whole (a kind alone: none)
+      cbTipBind(why, () => (st.whyTip && (st.whyTip !== st.why || why.scrollWidth - why.clientWidth > 0.5) ? st.whyTip : ""));
       n.append(why);
     }
     n._full = w.name != null ? (w.before || "") + w.name + (w.after || "") : w.text;
@@ -3368,7 +3399,7 @@
     let notes = 0;
     for (const x of tools) if (x.kind === "read" && !isRunning(x) && !x.stopped) {   // a read cut by the stop did not happen
       const paths = pathsOf(x), failed = x.status === "failed";
-      for (const p of paths) { const r = read.get(p); if (!r) read.set(p, { path: p, failed, reason: x.reason }); else if (!failed) r.failed = false; else r.reason = x.reason; }
+      for (const p of paths) { const r = read.get(p); if (!r) read.set(p, { path: p, failed, reason: x.reason, reasonKind: x.reasonKind, reasonCode: x.reasonCode }); else if (!failed) r.failed = false; else Object.assign(r, { reason: x.reason, reasonKind: x.reasonKind, reasonCode: x.reasonCode }); }
       if (!failed && !paths.length && x.summary && x.summary.count) notes += x.summary.count;
     }
     const readFailures = Array.from(read.values()).filter((r) => r.failed).length;
@@ -3379,28 +3410,28 @@
       if (!["edit", "delete", "move"].includes(x.kind) || isRunning(x) || x.stopped) return;   // a change cut by the stop: « Arrêté. X n'a pas été modifié. » says it
       const p = pathsOf(x)[0]; if (!p) return;
       if (!order.has(p)) order.set(p, i);
-      if (x.status === "failed" && !changed.has(p) && !failedEdits.some((f) => f.path === p)) failedEdits.push({ path: p, failed: true, reason: x.reason });
+      if (x.status === "failed" && !changed.has(p) && !failedEdits.some((f) => f.path === p)) failedEdits.push({ path: p, failed: true, reason: x.reason, reasonKind: x.reasonKind, reasonCode: x.reasonCode });
       if (x.status !== "failed") { const k = failedEdits.findIndex((f) => f.path === p); if (k >= 0) failedEdits.splice(k, 1); }
     });
     // cas 1b · commands: as launched, in order; a command run again with success no longer counts as a failure (cas 5 · 5)
     // a command cut while running counts in the number, said « arrêtée » (Designer, 15 Dec 2026), never a failure
-    const runs = tools.filter((x) => x.kind === "execute" && !isRunning(x)).map((x) => ({ cmd: (x.args && x.args.command) || String(x.title || "").replace(/[`"]/g, "").trim(), failed: x.status === "failed" && !x.stopped, stopped: !!x.stopped, reason: x.reason }));
+    const runs = tools.filter((x) => x.kind === "execute" && !isRunning(x)).map((x) => ({ cmd: (x.args && x.args.command) || String(x.title || "").replace(/[`"]/g, "").trim(), failed: x.status === "failed" && !x.stopped, stopped: !!x.stopped, reason: x.reason, reasonKind: x.reasonKind, reasonCode: x.reasonCode }));
     const lastRun = new Map();
     for (const r of runs) lastRun.set(r.cmd, r.failed);
     const failures = Array.from(lastRun.values()).filter(Boolean).length;
     // cas 1c · searches: the text searched (mono), the folder searched in; the number of results is not told by the agents
     // cas 14: a failed search, page or tool keeps its place in its list (marked), never in the number — only what happened counts
-    const finds = tools.filter((x) => x.kind === "search" && !isRunning(x) && !x.stopped).map((x) => ({ x, pattern: (x.args && x.args.pattern) || "", folder: (x.args && x.args.path) || "", words: cbStepTitle(x), failed: x.status === "failed", reason: x.reason }));
+    const finds = tools.filter((x) => x.kind === "search" && !isRunning(x) && !x.stopped).map((x) => ({ x, pattern: (x.args && x.args.pattern) || "", folder: (x.args && x.args.path) || "", words: cbStepTitle(x), failed: x.status === "failed", reason: x.reason, reasonKind: x.reasonKind, reasonCode: x.reasonCode }));
     // cas 10 · web pages (each opens in a tab) and external tools (MCP), by name and server
     const pages = new Map();
     for (const x of tools) if (x.kind === "fetch" && !isRunning(x) && !x.stopped && x.args && /^https?:\/\//i.test(x.args.url || "")) {
       const was = pages.get(x.args.url), failed = x.status === "failed";
-      if (!was) pages.set(x.args.url, { url: x.args.url, failed, reason: x.reason }); else if (!failed) was.failed = false; else was.reason = x.reason;
+      if (!was) pages.set(x.args.url, { url: x.args.url, failed, reason: x.reason, reasonKind: x.reasonKind, reasonCode: x.reasonCode }); else if (!failed) was.failed = false; else Object.assign(was, { reason: x.reason, reasonKind: x.reasonKind, reasonCode: x.reasonCode });
     }
     const mcp = [];
     for (const x of tools) {
       const raw = String(x.title || "").replace(/[`"]/g, "").trim();
-      if (!isRunning(x) && !x.stopped && !x.summary && TOOL_RE.test(raw)) { const p = parseTool(raw); mcp.push({ name: toolLabel(p.tool, p.server), server: serverLabel(p.server), failed: x.status === "failed", reason: x.reason }); }
+      if (!isRunning(x) && !x.stopped && !x.summary && TOOL_RE.test(raw)) { const p = parseTool(raw); mcp.push({ name: toolLabel(p.tool, p.server), server: serverLabel(p.server), failed: x.status === "failed", reason: x.reason, reasonKind: x.reasonKind, reasonCode: x.reasonCode }); }
     }
     const fails = (rows) => rows.filter((r) => r.failed).length;
     const out = [];
@@ -3460,7 +3491,7 @@
     return rows.map((c) => ({ c, dup: names.get(baseName(c.path)) > 1 }));
   }
   // a failed row of a list: its bubble adds « Échec · {raison} » (or « … raison inconnue ») under what it said (provisional)
-  const failTipFor = (r, base) => () => { const b = base(); return r.failed ? [b, r.reason ? tr("chat_cb_failed_why", r.reason) : tr("chat_cb_failed_why_unknown")].filter(Boolean).join("\n") : b; };
+  const failTipFor = (r, base) => () => { const b = base(); return r.failed && r.reason ? [b, r.reason].filter(Boolean).join("\n") : b; };
   function cbChips(t, changes) {
     const groups = cbGroups(t, changes);
     const box = h("div", { class: "cb-acts" });
@@ -3537,7 +3568,7 @@
         // it does not open (there is nothing to show)
         for (const f of g.failedRows || []) {
           const r = h("div", { class: "cb-file cb-failed", role: "listitem", "aria-label": f.path + ", " + tr("chat_cb_failed") },
-            h("span", { class: "cb-fn cb-fitbox" }, nameSpan(baseName(f.path))), failState());
+            h("span", { class: "cb-fn cb-fitbox" }, nameSpan(baseName(f.path))), failState(f));
           cbTipBind(r, failTipFor(f, () => (r.querySelector(".cb-cut") ? pathLines(f.path) : "")));
           r._at = g.order.get(f.path); mrows.push(r);
         }
@@ -3552,7 +3583,7 @@
       const L = h("div", { class: "cb-list", id: c.listId, role: "list", "aria-label": chipWords(g) });
       if (g.key === "read") {   // cas 1a: name, folder in grey; the annotations apart, under a rule
         for (const r of g.rows) {
-          const d = dirOf(r.path), rw = folderRow(baseName(r.path), d, r.failed ? failState() : null);
+          const d = dirOf(r.path), rw = folderRow(baseName(r.path), d, r.failed ? failState(r) : null);
           if (r.failed) { rw.classList.add("cb-failed"); rw.setAttribute("aria-label", r.path + ", " + tr("chat_cb_failed")); }   // cas 13 · 2
           cbTipBind(rw, failTipFor(r, cutText(rw, r.path))); L.append(rw);
         }
@@ -3564,13 +3595,13 @@
         for (const r of g.rows) {
           // Chief + cas 14: a failed command at 50 %, « × échec » (the cross before the word), a 64 px column for every row
           const rw = h("div", { class: "cb-file cb-item cb-cmdrow" + (r.failed ? " cb-failed" : r.stopped ? " cb-stopped" : ""), role: "listitem" }, h("span", { class: "cb-code cb-cutend", text: r.cmd }),
-            r.failed ? failState() : r.stopped ? stopState() : h("span", { class: "cb-state" }, icon("check")));
+            r.failed ? failState(r) : r.stopped ? stopState() : h("span", { class: "cb-state" }, icon("check")));
           cbTipBind(rw, failTipFor(r, cutText(rw, r.cmd))); L.append(rw);
         }
       } else if (g.key === "find") {   // cas 1c: the text searched in mono, « dans » its folder in grey (cut first)
         for (const r of g.rows) {
           const rw = h("div", { class: "cb-file cb-item" + (r.failed ? " cb-failed" : ""), role: "listitem" }, h("span", { class: "cb-code cb-cutend", text: r.pattern || r.words }),
-            r.pattern && r.folder ? h("span", { class: "cb-dir cb-cutend", text: tr("chat_cb_in_folder", r.folder) }) : h("span", { class: "cb-grow" }), r.failed ? failState() : null);   // cas 14
+            r.pattern && r.folder ? h("span", { class: "cb-dir cb-cutend", text: tr("chat_cb_in_folder", r.folder) }) : h("span", { class: "cb-grow" }), r.failed ? failState(r) : null);   // cas 14
           cbTipBind(rw, failTipFor(r, cutText(rw, (r.pattern || r.words) + (r.folder ? "  " + tr("chat_cb_in_folder", r.folder) : "")))); L.append(rw);
         }
       } else if (g.key === "web") {   // cas 10: a page opens in a new tab
@@ -3582,12 +3613,12 @@
           const dom = cut < 0 ? shown : shown.slice(0, cut), path = cut < 0 ? "" : shown.slice(cut);
           const words = h("span", { class: "cb-fn cb-fitbox" }, h("span", { class: "cb-dom", text: dom }), path ? Object.assign(nameSpan(path), { className: "cb-nm cb-path" }) : null);
           // cas 14: a page that could not be opened keeps its place, marked; it opens nothing
-          const rw = r.failed ? h("div", { class: "cb-file cb-page cb-failed", role: "listitem" }, words, failState())
+          const rw = r.failed ? h("div", { class: "cb-file cb-page cb-failed", role: "listitem" }, words, failState(r))
             : h("button", { class: "cb-file cb-page", type: "button", onclick: () => post("link.open", { url: r.url }) }, words, icon("arrowOut", "cb-out"));
           cbTipBind(rw, failTipFor(r, cutText(rw, r.url))); L.append(rw);
         }
       } else if (g.key === "mcp") {   // cas 10: the tool's name, its server in grey
-        for (const r of g.rows) { const rw = folderRow(r.name, r.server, r.failed ? failState() : null); if (r.failed) rw.classList.add("cb-failed"); cbTipBind(rw, failTipFor(r, cutText(rw, r.name + " · " + r.server))); L.append(rw); }
+        for (const r of g.rows) { const rw = folderRow(r.name, r.server, r.failed ? failState(r) : null); if (r.failed) rw.classList.add("cb-failed"); cbTipBind(rw, failTipFor(r, cutText(rw, r.name + " · " + r.server))); L.append(rw); }
       }
       return L;
     }
@@ -3887,7 +3918,7 @@
     if (c.status === "deleted") return h("div", { class: "chg-empty", role: "status", text: tr("chat_cb_view_file_deleted") });
     return h("div", { class: "chg-empty" }, h("span", { role: "status", text: noPreviewText(c.path) }),
       h("button", { class: "btn-s chg-open", type: "button", "aria-label": tr("chat_cb_view_open_file_label", c.path), onclick: () => post("file.open", { path: c.path, turnId: v.turnId }) },
-        icon("arrowOut"), h("span", { text: tr("chat_cb_view_open_file") })));
+        icon("folderOpen"), h("span", { text: tr("chat_cb_view_open_file") })));
   }
   function renderChanges(first) {
     const v = S.view;

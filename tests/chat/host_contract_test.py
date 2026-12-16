@@ -717,7 +717,8 @@ check('L"explorer.exe", (L"/select,' in fo and 'StartsWithFolded(abs, root + "/"
 # Compact B, a failed step's reason (Chief, 16 Dec 2026): only through ChatReason::Clean (src/chat-reason.h, its unit tests in
 # chat_units_test), the PC's user name given to it; the agent's raw text is never put in a message to the panel
 tj = block_after(code('chat-host-turn.h'), 'SJ::Value ToolJson(')
-check('ChatReason::Clean(t.text, ThisUserName())' in tj and 'm.Set("reason", Str(why))' in tj and 'Str(t.text' not in tj and 'Str(ClipUtf8(t.text' not in tj,
+check('ChatReason::Clean(t.text, ThisUserName())' in tj and 'm.Set("reason", Str(why))' in tj and 'Str(t.text' not in tj and 'Str(ClipUtf8(t.text' not in tj
+      and 'ChatReason::KindOf(t.text)' in tj and 'm.Set("reasonKind", Str(std::string(ChatReason::KindName(k.kind))))' in tj,
       'a failed step\'s reason reaches the panel only cleaned (ChatReason::Clean), never the agent\'s raw text')
 
 ok = all(checks)   # every contract above counts (the checks added after the first total were printed but never failed the run)

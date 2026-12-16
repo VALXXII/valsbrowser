@@ -332,7 +332,7 @@ svg.i { display: block; flex-shrink: 0; }
 .cb-state svg { width: 12px; height: 12px; opacity: .5; color: #FFFFFF; }
 /* cas 13 (and Chief: the commands too): a failed row — its name #FFFFFF80, its folder #FFFFFF4D, a red cross (#FF7B6E) and
    « échec » (#FF8A80, 12/16) 4 px apart, right-aligned in 64 px (the +/− columns' place); it opens nothing */
-.cb-state.cb-fstate { width: 64px; gap: 4px; color: #FF8A80; }
+.cb-state.cb-fstate { width: auto; min-width: 64px; gap: 4px; color: #FF8A80; }   /* the short reason (« × accès refusé »): its whole words; the name is cut first */
 .cb-state.cb-fstate svg { opacity: 1; color: var(--danger); }
 .cb-failed .cb-fn, .cb-failed > .cb-nm { color: #FFFFFF80; }
 .cb-failed .cb-dir { color: #FFFFFF4D; }
@@ -696,6 +696,7 @@ svg.i { display: block; flex-shrink: 0; }
 .p.pp { display: flex; }
 .p.pp > .pd { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .p.pp > .pn { flex: 0 0 auto; white-space: pre; }   /* a name wider than the row is cut in its middle by cbFit (extension kept) */
+.p.pp > .pd:has(+ .pn.cb-cut) { display: none; }   /* the name itself cut: its folder goes (no scrap of a letter before it) */
 @media (hover: hover) { .chg-fh:hover { background: var(--fill6); } }
 .tag { display: inline-flex; align-items: center; height: 16px; padding: 0 5px; border-radius: 4px; background: var(--fill8); color: var(--w70); font-family: "Inter Display", system-ui, sans-serif; font-size: 10px; font-weight: 500; line-height: 12px; white-space: pre; flex-shrink: 0; }
 .chg-body { padding: 0 6px 6px; }
