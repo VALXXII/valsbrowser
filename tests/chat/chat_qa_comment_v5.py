@@ -139,12 +139,22 @@ def bubble_surface():
 
 
 def region_box(hwnd):
-    """The window's region on screen; None when empty or when the window moved during the reading (two reads disagree)."""
+    """The window's region on screen; None when empty or when the window moved during the reading (two reads disagree).
+    GetWindowRgnBox answering 0 (ERROR) is a read in the middle of a region change (test server, 10 runs a head: 2 on the jumps
+    head, 9 on main, 9 on the group, in about 17 700 reads each; an immediate new read finds the region, the browser's bar never
+    changes): read again at once, up to 5 times. Still 0: the window really has no region — its whole rect is returned, so the
+    check stays red for a real defect (never hidden as None)."""
     w0 = V3.win_rect(hwnd)
     rg = W.RECT(); kind = u32.GetWindowRgnBox(hwnd, ctypes.byref(rg))
+    for _ in range(5):
+        if kind != 0:
+            break
+        rg = W.RECT(); kind = u32.GetWindowRgnBox(hwnd, ctypes.byref(rg))
     wr = V3.win_rect(hwnd)
     if kind == 1 or wr != w0:
         return None
+    if kind == 0:
+        return wr
     return (wr[0] + rg.left, wr[1] + rg.top, wr[0] + rg.right, wr[1] + rg.bottom)
 
 
