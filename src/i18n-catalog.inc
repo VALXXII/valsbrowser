@@ -2003,7 +2003,7 @@ I18N(chat_cb_view_no_preview, L"Aperçu indisponible pour l'instant. Patientez o
 I18N(chat_cb_failed_why, L"Échec · {0}", L"Failed · {0}")
 I18N(chat_cb_failed_why_unknown, L"Échec · raison inconnue", L"Failed · no reason given")
 I18N(chat_cb_view_open_file, L"Ouvrir le fichier", L"Open file")
-I18N(chat_cb_view_open_file_label, L"Ouvrir {0}", L"Open {0}")
+I18N(chat_cb_view_open_file_label, L"Ouvrir le fichier {0}", L"Open file {0}")
 I18N(chat_cb_view_file_deleted, L"Fichier supprimé", L"File deleted")
 I18N(chat_cb_view_no_preview_type, L"Pas d'aperçu pour les fichiers {0}. Ouvrez le fichier pour le voir.", L"No preview for {0} files. Open the file to view it.")
 I18N(chat_cb_view_copy_diff, L"Copier le diff de {0}", L"Copy diff for {0}")

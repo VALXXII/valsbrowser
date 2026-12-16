@@ -372,7 +372,8 @@ try:
         cdp.js("document.querySelector('.cb-view').click()"); time.sleep(.8)
         width(300, 700)
         out["paths"] = cdp.js("""[...document.querySelectorAll('#changes .chg-fh .p')].map(p=>{const d=p.querySelector('.pd'),n=p.querySelector('.pn');
-          return [p.textContent,n.textContent,n.scrollWidth<=n.clientWidth+0.5,d?d.scrollWidth>d.clientWidth+0.5:false,d?Math.round(d.getBoundingClientRect().width*10)/10:0]})""")
+          const b=p.closest('button');return [n.dataset.full,n.textContent,n.classList.contains('cb-cut'),d?d.scrollWidth>d.clientWidth+0.5:false,d?Math.round(d.getBoundingClientRect().width*10)/10:0,
+            b&&b._cbTip?b._cbTip():'',p.scrollWidth<=p.clientWidth+1]})""")
         width(380, 700)
         load("cb-cas-10-deplacement", h=700, en=en)
         cdp.js("document.querySelector('.cb-view').click()"); time.sleep(.8)
@@ -444,17 +445,18 @@ try:
           "no preview: « Pas d'aperçu pour les fichiers PNG. Ouvrez le fichier pour le voir. » for a type with no text to show, else « Aperçu indisponible pour l'instant. Patientez ou ouvrez le fichier. » (English « No preview for PNG files. … », « Preview not available yet. … »)", [w_fr["noPreview"], w_en["noPreview"]])
     check(w_fr["loading"] == [["Aperçu en cours de chargement…"], ["Aperçu indisponible pour l'instant. Patientez ou ouvrez le fichier."]] and w_en["loading"] == [["Loading preview…"], ["Preview not available yet. Wait or open the file."]],
           "the host's detail awaited: « Aperçu en cours de chargement… », and when it never comes, « Aperçu indisponible pour l'instant. … » after 8 s (never loading forever)", [w_fr["loading"], w_en["loading"]])
-    check(w_fr["open"][0] == ["Ouvrir le fichier", "Ouvrir src/styles/tokens.css", "btn-s chg-open"] and w_en["open"][0] == ["Open file", "Open src/styles/tokens.css", "btn-s chg-open"]
+    check(w_fr["open"][0] == ["Ouvrir le fichier", "Ouvrir le fichier src/styles/tokens.css", "btn-s chg-open"] and w_en["open"][0] == ["Open file", "Open file src/styles/tokens.css", "btn-s chg-open"]
           and w_fr["open"][1] == [["src/styles/tokens.css", "t1"]] and w_fr["openBtn"] == 0,
           "a file with no preview: « Ouvrir le fichier » (the chat's small button) asks the host to show that file of that turn (file.open with its turnId); none while loading",
           [w_fr["open"], w_en["open"], w_fr["openBtn"]])
     check(w_fr["deleted"] and all(x == ["Fichier supprimé", False] for x in w_fr["deleted"]) and w_en["deleted"] and all(x == ["File deleted", False] for x in w_en["deleted"]),
           "a deleted file with no preview: « Fichier supprimé » (« File deleted »), no button", [w_fr["deleted"], w_en["deleted"]])
     long = [x for x in w_fr["paths"] if x[0] == "src/checkout/CheckoutShippingAddressFormValidation.module.css"]
-    bp = [x for x in w_fr["paths"] if x[1] == "breakpoints.css"]
-    check(long and long[0][1] == "CheckoutShippingAddressFormValidation.module.css" and bp and bp[0][2] and bp[0][3]
-          and all(x[2] or x[4] == 0 for x in w_fr["paths"]),
-          "changes view, panel 300 px: the folder is cut first (« src/sty… » + « breakpoints.css » whole); a name wider than the row alone takes it all, its folder gone; the row's text stays the whole path",
+    long = [x for x in w_fr["paths"] if x[0] == "CheckoutShippingAddressFormValidation.module.css"]
+    bp = [x for x in w_fr["paths"] if x[0] == "breakpoints.css"]
+    check(long and long[0][2] and "…" in long[0][1] and long[0][1].endswith(".module.css") and long[0][4] <= 8 and long[0][5] == "src/checkout/CheckoutShippingAddressFormValidation.module.css"
+          and bp and not bp[0][2] and bp[0][1] == "breakpoints.css" and bp[0][3] and bp[0][5] == "src/styles/breakpoints.css" and all(x[6] for x in w_fr["paths"]),
+          "changes view, panel 300 px: the folder is cut first (« src/sty… » + « breakpoints.css » whole); a name wider than the row is cut in its middle, its extension kept (cbFit), its folder down to « … »; the whole path on hover; nothing overflows",
           w_fr["paths"])
     def whyOf(rows, k, words):
         return [r for r in rows if r[0] == k and r[1].startswith(words)]

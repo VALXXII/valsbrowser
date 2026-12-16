@@ -2792,8 +2792,8 @@
     if (m.args != null) r.x.args = Object.assign({}, r.x.args, validArgs(m.args));
     if (m.summary != null) r.x.summary = validSummary(m.summary);
     if (m.refused === true || (m.status === "failed" && r.x.dropped)) r.x.refused = true;
-    // why it failed: only a reason the host has cleaned (no path of the PC, no secret, one short line); the host sends none
-    // today (an agent's raw text is not cleaned yet), so the announcement says the agent gave no reason
+    // why it failed: the host sends a reason only once cleaned (src/chat-reason.h: no path of the PC, no secret, one short line;
+    // none when in doubt — the fallback « raison inconnue » then shows); the panel cuts it again and never takes markup
     if (isStr(m.reason, 4000)) r.x.reason = cbReason(m.reason, true);
     if (m.stopped === true) r.x.stopped = true;
     if (m.notStarted === true) r.x.notStarted = true;
@@ -2920,7 +2920,7 @@
     chat_cb_view_loading: "Aperçu en cours de chargement…",
     chat_cb_view_no_preview: "Aperçu indisponible pour l'instant. Patientez ou ouvrez le fichier.",
     chat_cb_failed_why: "Échec · {0}", chat_cb_failed_why_unknown: "Échec · raison inconnue",
-    chat_cb_view_open_file: "Ouvrir le fichier", chat_cb_view_open_file_label: "Ouvrir {0}", chat_cb_view_file_deleted: "Fichier supprimé",
+    chat_cb_view_open_file: "Ouvrir le fichier", chat_cb_view_open_file_label: "Ouvrir le fichier {0}", chat_cb_view_file_deleted: "Fichier supprimé",
     chat_cb_view_no_preview_type: "Pas d'aperçu pour les fichiers {0}. Ouvrez le fichier pour le voir.",
     chat_cb_view_copy_diff: "Copier le diff de {0}",
     chat_cb_view_diff_label: "Différences dans {0}",
@@ -3872,9 +3872,13 @@
   }
   // A path in the changes view: its folder is cut (« … » at its end), its file name stays whole (Chief, 16 Dec 2026)
   function pathCell(path) {
-    const slash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-    return h("span", { class: "p pp" }, slash >= 0 ? h("span", { class: "pd", text: path.slice(0, slash + 1) }) : null, h("span", { class: "pn", text: path.slice(slash + 1) }));
+    const slash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")), name = path.slice(slash + 1);
+    const pn = h("span", { class: "pn", text: name }); pn.dataset.full = name;   // cut in its middle by cbFit when the folder is gone
+    return h("span", { class: "p pp" }, slash >= 0 ? h("span", { class: "pd", text: path.slice(0, slash + 1) }) : null, pn);
   }
+  // the whole path on hover (and keyboard focus) when its folder or its name is cut
+  const pathTip = (el, path) => cbTipBind(el, () => { const p = el.querySelector(".p.pp"), d = p && p.querySelector(".pd");
+    return p && (p.querySelector(".cb-cut") || (d && d.scrollWidth - d.clientWidth > 0.5)) ? path : ""; });
   // A file with no preview (Chief, 16 Dec 2026): « loading » while the detail is awaited; a deleted file says so, no button;
   // otherwise why, and « Ouvrir le fichier » — the host shows it selected in the Explorer, never runs it, and only for a file
   // of this turn inside the conversation's folder (checked host-side)
@@ -3902,10 +3906,10 @@
       canUndo ? h("button", { class: "btn-s", type: "button", onclick: () => { post("undo.turn", { turnId: v.turnId }); closeChanges(); } }, icon("undo"), tr("chat_cb_view_undo_all")) : null));
     const ids = new Map(files.map((c, k) => [c.path, "chg-" + k]));
     if (files.length > 1) changesEl.appendChild(h("div", { class: "files chg-nav", role: "group", "aria-label": tr("chat_cb_view_files_label") }, files.map((c) =>
-      h("button", { class: "file", type: "button", "aria-label": tr("chat_cb_view_go_to", c.path),
+      ((b) => (pathTip(b, c.path), b))(h("button", { class: "file", type: "button", "aria-label": tr("chat_cb_view_go_to", c.path),
                     onclick: () => { const n = document.getElementById(ids.get(c.path)); if (n) { n.scrollIntoView({ block: "start", behavior: isReduced() ? "auto" : "smooth" }); n.querySelector(".chg-fh").focus({ preventScroll: true }); } } },
         pathCell(c.path), statusTag(c),
-        h("span", { class: "num plus", text: "+" + (c.added || 0) }), h("span", { class: "num minus", text: "−" + (c.removed || 0) })))));
+        h("span", { class: "num plus", text: "+" + (c.added || 0) }), h("span", { class: "num minus", text: "−" + (c.removed || 0) }))))));
     files.forEach((c) => {
       const id = ids.get(c.path);
       const d = v.diffs.get(c.path);
@@ -3914,11 +3918,13 @@
         icon("chevron", "cv"), pathCell(c.path), statusTag(c),
         h("span", { class: "num plus", text: "+" + (c.added || 0), "aria-label": trn("chat_cb_view_file_added", c.added || 0) }), h("span", { class: "num minus", text: "−" + (c.removed || 0), "aria-label": trn("chat_cb_view_file_removed", c.removed || 0) }));
       fh.addEventListener("click", () => { v.folded.set("file:" + c.path, !closed); rerenderChanges(id + "-h"); });
+      pathTip(fh, c.path);
       const body = h("div", { class: "chg-body", id: id + "-b", hidden: closed },
         d ? unifiedView(d, id) : emptyCell(v, c));
       changesEl.appendChild(h("section", { class: "card4 chg-file", id, "aria-labelledby": id + "-h" },
         h("div", { class: "card4-hd" }, h("h3", { class: "chg-h3" }, fh), d ? copyButton(() => diffText(d), tr("chat_cb_view_copy_diff", c.path)) : null), body));
     });
+    cbFitAll(changesEl);   // the names cut in their middle when the row is too short (and again when its width changes)
     if (chgRO && v.pin) for (const c of changesEl.children) chgRO.observe(c);
     if (first) requestAnimationFrame(() => {
       if (v.path) scrollToFile(v.path);

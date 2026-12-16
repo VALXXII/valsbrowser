@@ -692,10 +692,10 @@ svg.i { display: block; flex-shrink: 0; }
 .chg-fh .cv { width: 11px; height: 11px; opacity: .45; flex-shrink: 0; transform: rotate(-90deg); transition: transform 150ms var(--ease-out); }
 .chg-fh[aria-expanded="true"] .cv { transform: none; }
 .chg-fh .p { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; font-family: var(--mono); font-size: 12px; line-height: 16px; color: var(--w90); }
-/* a path: the folder is cut first (its end « … »), the file name stays whole — cut only if it alone is wider than the row */
+/* a path: the folder is cut first (its end « … »), the file name stays whole — cut in its middle only if it alone is wider */
 .p.pp { display: flex; }
 .p.pp > .pd { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
-.p.pp > .pn { flex: 0 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.p.pp > .pn { flex: 0 0 auto; white-space: pre; }   /* a name wider than the row is cut in its middle by cbFit (extension kept) */
 @media (hover: hover) { .chg-fh:hover { background: var(--fill6); } }
 .tag { display: inline-flex; align-items: center; height: 16px; padding: 0 5px; border-radius: 4px; background: var(--fill8); color: var(--w70); font-family: "Inter Display", system-ui, sans-serif; font-size: 10px; font-weight: 500; line-height: 12px; white-space: pre; flex-shrink: 0; }
 .chg-body { padding: 0 6px 6px; }

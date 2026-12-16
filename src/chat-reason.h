@@ -27,7 +27,7 @@ inline bool Decode(std::string_view s, std::vector<char32_t>& out) {
     for (std::size_t i = 0; i < s.size();) {
         const unsigned char c = static_cast<unsigned char>(s[i]);
         if (c < 0x80) { out.push_back(c); ++i; continue; }
-        int n = c >= 0xF0 && c <= 0xF4 ? 3 : c >= 0xE0 ? 2 : c >= 0xC2 && c < 0xE0 ? 1 : -1;
+        int n = c >= 0xF5 ? -1 : c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC2 ? 1 : -1;   // 0x80-0xC1 and 0xF5-0xFF start nothing
         if (n < 0 || i + std::size_t(n) >= s.size()) return false;   // a sequence cut short
         char32_t cp = c & (n == 1 ? 0x1F : n == 2 ? 0x0F : 0x07);
         for (int k = 1; k <= n; ++k) { const unsigned char d = static_cast<unsigned char>(s[i + std::size_t(k)]); if ((d & 0xC0) != 0x80) return false; cp = (cp << 6) | (d & 0x3F); }
@@ -45,7 +45,8 @@ inline void Encode(char32_t cp, std::string& o) {
 // control characters (C0 but tab, DEL, C1) and the invisible / bidirectional ones that can reorder or hide what is read
 inline bool Hidden(char32_t c) {
     return (c < 0x20 && c != '\t') || (c >= 0x7F && c <= 0x9F) || c == 0x061C || (c >= 0x200B && c <= 0x200F) || (c >= 0x202A && c <= 0x202E)
-        || (c >= 0x2060 && c <= 0x2069) || c == 0xFEFF || (c >= 0xFFF9 && c <= 0xFFFB);
+        || (c >= 0x2060 && c <= 0x2069) || c == 0xFEFF || (c >= 0xFFF9 && c <= 0xFFFB) || c == 0x2028 || c == 0x2029 || c == 0x00AD || c == 0x180E
+        || (c >= 0xE0000 && c <= 0xE007F);
 }
 // The words of the line (split on spaces and the quotes / brackets around a path or a value).
 inline std::vector<std::string_view> Tokens(std::string_view s) {
@@ -104,27 +105,35 @@ inline std::string Clean(std::string_view raw, std::string_view userName = {}) {
     if (out.empty() || n > MaxChars) return "";
     // 5. what must never be shown
     const std::string low = LowerAscii(out);
-    if (out.find('\\') != std::string::npos || Has(low, "://") || Has(low, "../") || Has(low, "~/") || Has(low, "%userprofile%") || Has(low, "%appdata%")
+    if (out.find('\\') != std::string::npos || Has(low, ":/") || Has(low, "../") || Has(low, "~/") || Has(low, "%userprofile%") || Has(low, "%appdata%")
         || Has(low, "%username%") || Has(low, "$home") || Has(low, "$env:")) return "";                                            // paths of the PC
     for (char c : {'{', '}', ';', '`', '=', '|', '$'}) if (out.find(c) != std::string::npos) return "";                         // code, assignments
+    for (std::size_t i = 0; i + 2 < low.size(); ++i)                                                                             // « x:C:… », « x=D:… »
+        if ((low[i] == ':' || low[i] == '=') && low[i + 1] >= 'a' && low[i + 1] <= 'z' && low[i + 2] == ':') return "";
     for (std::string_view w : {"password", "passwd", "secret", "token", "apikey", "api_key", "api-key", "authorization", "bearer ", "basic ", "credential",
-                               "private key", "-----begin", "cookie", "session id", "ssh-rsa", "ssh-ed25519", "traceback", "stack trace"})
+                               "private key", "-----begin", "cookie", "session id", "ssh-rsa", "ssh-ed25519", "traceback", "stack trace",
+                               "mot de passe", "passphrase", "pwd", "jeton", "clé privée", "clé api", "clÉ privÉe", "clÉ api"})   // i18n-exempt: words looked for in the agent's text, never shown
         if (Has(low, w)) return "";                                                                                                  // secrets, dumps
     if (low.rfind("at ", 0) == 0 || low.rfind("file \"", 0) == 0) return "";
     const std::string user = LowerAscii(userName);
     for (std::string_view tok : Tokens(out)) {
         const std::string t = LowerAscii(tok);
-        if (t.size() >= 2 && t[1] == ':' && Alnum(t[0]) && (t.size() == 2 || t[2] == '/')) return "";                            // C: C:/…
-        if (t[0] == '/' && t.find('/', 1) != std::string::npos) return "";                                                      // /mnt/c/… /home/… /etc/…
+        if (t.size() >= 2 && t[1] == ':' && t[0] >= 'a' && t[0] <= 'z') return "";                                              // C: C:/… C:secret.txt
+        if (t[0] == '/' && t.find_first_of("abcdefghijklmnopqrstuvwxyz", 1) != std::string::npos) return "";                     // /root /etc: /mnt/c/…
         if (t.find('@') != std::string::npos && t.find('@') > 0 && t.find('@') + 1 < t.size()) return "";                       // e-mail, user@host
         for (std::string_view p : {"sk-", "sk_", "pk_", "rk_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "xoxa-", "xoxr-",
                                    "xoxs-", "akia", "asia", "aiza", "npm_", "pypi-", "hf_"})
             if (t.rfind(p, 0) == 0 && t.size() > p.size() + 3) return "";                                                       // key prefixes
         if (tok.rfind("eyJ", 0) == 0) return "";                                                                                 // a JWT
         if (!user.empty() && user.size() >= 3 && Has(t, user)) return "";                                                       // the PC's user
-        std::size_t run = 0, best = 0; bool digit = false, letter = false;                                                       // a key-looking run
-        for (char c : tok) { if (Alnum(c) || c == '-' || c == '_' || c == '+') { ++run; if (run > best) best = run; digit |= c >= '0' && c <= '9'; letter |= Alnum(c) && !(c >= '0' && c <= '9'); } else run = 0; }
-        if (best >= 24 && digit && letter) return "";
+        // a key-looking run: 16 letters and digits mixed with no separator, or 24 with - _ + (an unusual file name may fall to the
+        // fallback: a doubt gives no reason)
+        std::size_t run = 0, wide = 0; bool rd = false, rl = false, wd = false, wl = false;
+        for (char c : tok) {
+            const bool dg = c >= '0' && c <= '9', lt = Alnum(c) && !dg;
+            if (Alnum(c)) { ++run; rd |= dg; rl |= lt; if (run >= 16 && rd && rl) return ""; } else { run = 0; rd = rl = false; }
+            if (Alnum(c) || c == '-' || c == '_' || c == '+') { ++wide; wd |= dg; wl |= lt; if (wide >= 24 && wd && wl) return ""; } else { wide = 0; wd = wl = false; }
+        }
     }
     return out;
 }
