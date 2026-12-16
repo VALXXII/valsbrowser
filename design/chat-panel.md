@@ -120,7 +120,7 @@ interface Action { id: Id; label: string; primary?: boolean; }
 | `type` | Champs | Effet dans le panneau |
 |---|---|---|
 | `layout` *(1.8)* | `mode` (`"panel"` / `"bubble"`), `maxWidth?`, `maxHeight?` (px CSS), `side?`, `element?`, `open?`, `inset?` *(1.9)* `{top, right, bottom, left}` | Disposition de la page : panneau à droite (défaut) ou **bulle compacte** du mode Commentaire (§19). Envoyé à l'ouverture et à chaque bascule. En bulle, le panneau répond `bubble.size`. |
-| `hello` | `v`, `locale` (`"fr"` / `"en"`), `platform` (`"windows"`), `reducedMotion?` (bool, si Windows le demande), `strings?` *(1.10)* (objet `id → texte` : les mots du tour compact dans la langue du navigateur, ids `chat_cb_*` du catalogue, paires `_one` / `_other`) | Initialise. `reducedMotion` s'ajoute à `prefers-reduced-motion`. `strings` : seules les clés `chat_cb_*` de 200 caractères au plus sont gardées ; sans elles, le panneau a ses mots français (§28). |
+| `hello` | `v`, `locale` (`"fr"` / `"en"`), `platform` (`"windows"`), `reducedMotion?` (bool, si Windows le demande), `strings?` *(1.10)* (objet `id → texte` : les mots du tour compact dans la langue du navigateur, ids `chat_cb_*` du catalogue, paires `_one` / `_other`) | Initialise (peut être renvoyé : `reducedMotion` suivi dans les deux sens ; `bubbleShown` : §29). `reducedMotion` s'ajoute à `prefers-reduced-motion`. `strings` : seules les clés `chat_cb_*` de 200 caractères au plus sont gardées ; sans elles, le panneau a ses mots français (§28). |
 | `state` | voir §4.1 | Fusion **par clé de premier niveau** : une clé absente garde sa valeur, `null` l'efface. |
 | `thread.reset` | `conversationId`, `items: Item[]` (§4.2) | Remplace tout le fil (ouverture d'une conversation, nouveau chat = `items: []`). |
 | `thread.append` | `items: Item[]` | Ajoute des éléments déjà terminés (suite d'un historique découpé). |
@@ -946,3 +946,33 @@ tests : `tests/chat-panel/compact_b.py`.
   « cancelled ». Pas commencée : comptée nulle part. Commande arrêtée : comptée, « 2 · 1 arrêtée » / « 2 arrêtées » en blanc
   50 % ; liste : ■ (8 × 8, rayon 1, #FFFFFF80, dans la case 12 px de la croix) et « arrêtée ». Lecture, recherche, page, outil,
   modification arrêtées : comptées nulle part (« Arrêté. X n'a pas été modifié. » reste la seule explication).
+
+## 29. Les 22 sauts d'animation du panneau (audit de Fix, 15 déc. 2026)
+
+Règle de Val : aucune animation ne saute. Corrigé à la cause, sans retirer ni raccourcir d'animation ; preuve image par image
+`tests/chat-panel/sauts_22.py` (chaque saut échoue sur les fichiers d'avant, passe maintenant ; 100 % / 150 %, collé en bas /
+remonté, interrompu à mi-course). Compatible, `"v": 1` ; ajouts au contrat (bulle) :
+- **`hello.bubbleShown`** (bool, hôte → page) : l'hôte envoie **`bubble.shown`** quand il montre la surface (sa région posée : à
+  l'accusé, à la première mesure de l'élément, au délai de sûreté, au retour au premier plan). La page tient alors son entrée
+  à sa première image jusqu'à `bubble.shown` (2,6 s au plus) ; sans `bubbleShown`, comme avant. Une ouverture sur l'élément de
+  la bulle déjà à l'écran ne rejoue pas l'entrée.
+- **`layout.height`** (hôte → page, avec `open: false`) : la hauteur (px CSS) pour laquelle `inset` a été placé. La page dessine
+  une nouvelle hauteur **dans la tâche où elle la demande** (`bubble.size`), non plus à la réponse de l'hôte ; une bulle au-dessus
+  de son élément garde son bas (`inset.top + height`). Les bords de la surface tombent sur les pixels de la région de l'hôte
+  (`px(inset) + lround(taille × k)`, 125 % / 150 %).
+- **`bubble.hidden`** : la page joue sa sortie (120 ms, inerte et `aria-hidden` tout de suite) puis vide le fil ; une ouverture
+  pendant la sortie la termine aussitôt. L'hôte garde sa région 120 ms pour cette sortie (tout de suite en mouvement réduit).
+- `hello` peut être renvoyé : `reducedMotion` est suivi dans les deux sens.
+- Carte d'autorisation : ce qui quitte le dock (champ ou carte) s'efface dans sa couche (`.dock-ghosts`) au-dessus de ce qui
+  arrive ; la demande suivante garde la carte et fond seulement ses mots ; « ↵ » garde sa place (la largeur d'« Autoriser » avec
+  « ↵ », « Refuser » ne bouge jamais) et seul le signe s'efface (120 ms, décision de Designer) ; « Détails »
+  s'ouvre avec son chevron (le texte s'éclaire pendant que la carte grandit, la fermeture refait le même chemin à l'envers) ;
+  de la bulle A à l'élément B, pas de sortie de A ni d'attente : B arrive tout de suite ; le fil collé en bas glisse avec le dock (200 ms) ; barre de préparation et bloc « Ton agent » mis
+  à jour en place (la barre glisse, l'animation d'installation n'est jamais réinsérée, sa fin s'efface sur l'icône fixe).
+- **`bubble.side`** (hôte → page, `{ phase: "out" | "in", side, moved? }`) et **`bubble.sideOut`** (page → hôte) — la bulle
+  change de côté (décision de Designer, 15 déc. 2026 : elle ne passe jamais par-dessus son élément). « out » : la page s'efface
+  sur place (60 ms) puis répond `bubble.sideOut` une fois l'image à 0 dessinée ; l'hôte la garde à son ancien côté (poussée par
+  son élément seulement), la place de l'autre côté (sans glissement), puis « in » : 100 ms de fondu et 4 px de glissement depuis
+  l'élément (au-dessus : vers le haut ; en dessous : vers le bas ; à droite / à gauche : en s'en éloignant), « moved » absent
+  quand la place revient pendant la sortie (elle revient en fondu, sans bouger). Sûreté : 250 ms sans réponse. « Réduire les
+  animations » : l'hôte la place en une fois, rien n'est envoyé. Un déplacement du même côté garde le glissement de 120 ms.

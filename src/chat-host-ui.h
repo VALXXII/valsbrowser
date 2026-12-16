@@ -35,6 +35,23 @@ void Query(const std::shared_ptr<Tab>& t, const std::wstring& what, const std::w
     if (FAILED(t->view->ExecuteScript(AUI::PageQuery(W(Ann::s.nonce), what, arg).c_str(), cb)) && done) done("");
     cb->Release();
 }
+// Sauts #14 (Fix's audit): the conversation marks and the bubble's element (« follow ») in ONE call of the page script — two
+// calls are two tasks of the page, and an image could be drawn between them: at a close the element had neither its bubble's
+// frame nor its mark (a blink); at an opening the old element lost its frame before its mark came. The marks first, then the
+// follow (the frame drawn with the marks of the same image: R27's single contour). `done(marksJson, followFound)`.
+void QueryMarksFollow(const std::shared_ptr<Tab>& t, const std::wstring& marksJson, const std::wstring& followJson, std::function<void(const std::string&, bool)> done) {
+    if (!t || !t->view.p || t->closed || !Ann::s.active || Ann::ModeTab() != t || !Ann::s.injected) { if (done) done("", false); return; }
+    const std::wstring js = L"(function(){try{var h=window[Symbol.for('browser.annotation')];if(h&&h.nonce==='" + W(Ann::s.nonce) + L"'){var m=h.cmd('cmarks'," + marksJson +
+        L")||[];var f=!!h.cmd('follow'," + followJson + L");return JSON.stringify({m:m,f:f});}}catch(e){}return '';})()";
+    auto cb = Callback<ICoreWebView2ExecuteScriptCompletedHandler, HRESULT, LPCWSTR>([done](HRESULT hr, LPCWSTR result) -> HRESULT {
+        std::string marks; bool found = false;
+        if (SUCCEEDED(hr) && result) { SJ::Value v, o; if (SJ::Parse(U8(result), v) && v.IsString() && SJ::Parse(v.string, o) && o.IsObject()) {
+            if (const auto* m = o.Get("m")) marks = SJ::Serialize(*m);
+            if (const auto* f = o.Get("f"); f && f->IsBool()) found = f->boolean; } }
+        if (done) done(marks, found); return S_OK; });
+    if (FAILED(t->view->ExecuteScript(js.c_str(), cb)) && done) done("", false);
+    cb->Release();
+}
 // state: "working" (Paper 6.10: « ⟳ titre - modèle » above the element), "done" (6.11: frame + check), "clear".
 void ApplyMark(const char* state, const std::string& selector) {
     auto t = ChatTab(); if (!t || t != Ann::ModeTab()) return;
@@ -687,7 +704,9 @@ void OnPanelMessage(const std::string& json);
 // the browser runs: the page's hello handler toggles its reduce-motion class both ways). One place for both.
 int helloReduced = -1;       // the value the page last heard (HelloMessage)
 SJ::Value HelloMessage() {
-    SJ::Value hello = SJ::Value::Obj(); hello.Set("locale", Str(std::string(I18n::Current() == I18n::Locale::En ? "en" : "fr"))); hello.Set("platform", Str(std::string("windows"))); hello.Set("reducedMotion", SJ::Value::Bool(Ann::Reduced())); hello.Set("strings", PanelStrings()); helloReduced = int(Ann::Reduced());
+    SJ::Value hello = SJ::Value::Obj(); hello.Set("locale", Str(std::string(I18n::Current() == I18n::Locale::En ? "en" : "fr"))); hello.Set("platform", Str(std::string("windows"))); hello.Set("reducedMotion", SJ::Value::Bool(Ann::Reduced())); helloReduced = int(Ann::Reduced());
+    hello.Set("bubbleShown", SJ::Value::Bool(true));   // sauts #2: this host sends `bubble.shown`
+    hello.Set("strings", PanelStrings());   // compact B (contract B 1.10): the panel's words, every hello (a resend keeps the language)
     return hello;
 }
 unsigned helloResends = 0;   // tests: the hellos sent again for a motion change
@@ -1155,6 +1174,7 @@ void OnPanelMessage(const std::string& json) {
         return;
     }
     if (type == "close") { if (BubbleOpen()) CloseBubble(true); else ClosePanel(); return; }   // in the bubble: closes it, the agent goes on
+    if (type == "bubble.sideOut") { SwapLand(); return; }   // the bubble's page faded out for its change of side: it can move
     if (type == "hover") { WatchHover(m.Flag("active")); return; }   // contract B 1.5: a hover tooltip is up / down
     if (type == "panel.log") { Diag(L"panel " + W(m.Text("level", 8)) + L": " + W(ClipUtf8(m.Text("message", 2048), 600))); return; }
     Diag(L"panel message of an unknown type ignored: " + W(ClipUtf8(type, 60)));

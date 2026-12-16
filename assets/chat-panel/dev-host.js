@@ -7,15 +7,17 @@
   const posted = (window.__posted = []);
   window.__scenarioDone = false;
   window.__scenario = {};
-  let bubbleOn = false, curTurn = null, lastLay = {};
+  let bubbleOn = false, curTurn = null, lastLay = {}, waitingAck = false;
   function send(m) {
     const msg = JSON.parse(JSON.stringify(Object.assign({ v: 1 }, m)));
     if (msg.type === "layout") {   // the fake host's « window »: sized from bubble.size while in bubble layout
       bubbleOn = msg.mode === "bubble";
       lastLay = Object.assign({}, lastLay, msg);
+      if (bubbleOn && msg.open !== false) { waitingAck = true; window.__shownAt = 0; window.__region = null; }   // R18: shown at the page's acknowledgement
       if (!bubbleOn) { document.documentElement.style.width = ""; document.documentElement.style.height = ""; }
     }
     if (msg.type === "turn.start") curTurn = msg.turnId;
+    if (msg.type === "agents.setup") window.__taLastMsg = msg;   // QA (sauts c10): the block as last sent
     if (msg.type === "thread.reset") { curTurn = null; for (const it of msg.items || []) if (it.type === "turn.start") curTurn = it.turnId; }
     for (const f of listeners) f({ data: msg });
   }
@@ -145,6 +147,7 @@
     "c-profil-neuf": [LAY(), st({ agents: [{ id: "claude", name: "Claude Code", icon: "claude", status: "preparing", detail: "Préparation de Claude…", progress: 0 }], agentId: "claude", model: null, efforts: [], effort: null }), { type: "thread.reset", conversationId: "new", items: [] }],
     "profil-neuf": [st({ agents: [{ id: "claude", name: "Claude Code", icon: "claude", status: "ready" }], agentId: "claude", model: null, efforts: [], effort: null }), { type: "thread.reset", conversationId: "new", items: [] }],
     "c-2-envoye": cRun(),
+    "c-2-envoye-max": cRun({ maxHeight: 200 }),   // sauts c1: a request arriving in a bubble at its maximum height
     "c-2.1-survol": cRun(),
     "c-2.1-arrete": [LAY(), st(conv("Bouton de paiement")), { type: "thread.reset", conversationId: "c1", items: cRunning().concat([{ type: "turn.end", turnId: "t1", stopReason: "cancelled", durationMs: 9000 }]) }],
     "c-2-autorisation": cRun({ maxHeight: 303 }).concat([C_PERM, wait(60)]),   // Paper 1ANU-0 (card 26HS-0, 24 Nov 2026): « Auto. » drawn off
@@ -407,6 +410,22 @@
       { type: "usage", used: 124000, size: 200000 }, () => document.querySelector(".gauge").focus(), wait(160)],
     "en-tete-jauge-pleine": [st(conv("Bouton de paiement")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", ASK)].concat(doneTurn("t1")) },
       { type: "usage", used: 172000, size: 200000 }, () => document.querySelector(".gauge").focus(), wait(160)],
+    // the memory gauge, track A (Paper « 28 · Chat · actions regroupées »): one state per level, 200k window.
+    // « jauge-sans » = no measure yet (the zone kept, nothing shown); « jauge-0 » = a measure of 0 (ring alone).
+    "jauge-sans": [st(conv("Bouton de paiement")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", ASK)] }],
+    ...Object.fromEntries([["0", 0], ["1", 2000], ["2", 4000], ["50", 100000], ["62", 124000], ["80", 160000], ["81", 162000], ["85", 170000], ["100", 200000]].map(([n, used]) =>
+      ["jauge-" + n, [st(conv("Bouton de paiement")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", ASK)].concat(doneTurn("t1")) },
+        { type: "usage", used, size: 200000 }]])),
+    // after a summary: full (100 %, amber, still), then the summary done — the level goes down to 15 %, amber fades to white
+    "jauge-resume": [st(conv("Bouton de paiement")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", ASK)].concat(doneTurn("t1")) },
+      { type: "usage", used: 200000, size: 200000 }, wait(120), { type: "usage", used: 30000, size: 200000 }, wait(600)],
+    // a long title cut by the panel: the gauge's place is kept before its first value (the title never moves)
+    "jauge-titre-long": [st(conv("Rendre le bouton de paiement pleine largeur sur mobile et aligné à droite")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", ASK)] }],
+    // EN: the browser's words for the gauge
+    "jauge-en": [() => send({ type: "hello", locale: "en", platform: "windows", strings: { chat_cb_gauge_name: "Chat memory · {0}%", chat_cb_gauge_detail: "{0} / {1} · summarizes at 100%",
+      chat_cb_gauge_full: "{0} / {1} · summarizing", chat_cb_gauge_label_detail: "Chat memory: {0}%, {1} of {2} tokens. Summarizes at 100%.",
+      chat_cb_gauge_label_full: "Chat memory: {0}%, {1} of {2} tokens. Summarizing.", chat_cb_gauge_warn: "Chat memory almost full: it will be summarized soon." } }),
+      st(conv("Checkout button")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", ASK)].concat(doneTurn("t1")) }, { type: "usage", used: 124000, size: 200000 }],
     "6.1c-outil-mcp": [st(Object.assign({ running: true }, conv("Annotations en attente", { running: true }))),
       { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", "Traite les annotations en attente sur ce site.", null, []),
         { type: "turn.start", turnId: "t1", model: "Sonnet 5.5", effort: "Élevé", at: ago(6000) },
@@ -588,6 +607,12 @@
   // lists of cas 1a, 1c and 10 as they are; cas 13 · failures (counted in their type, marked in its list) and refusals (a
   // grey row with the word of their kind, never counted)
   const cbFail = (k, kind, path) => CBS(k, { title: (kind === "read" ? "Read " : "Edit ") + path, kind, status: "failed", locations: [{ path }] });
+  // QA (screen readers, Val's go 15 Dec 2026): long names in every list — read, a read that failed, a tool, a search
+  SC["cb-noms-longs"] = doneWith([cbRead("r0", "src/checkout/CheckoutShippingAddressFormValidation.module.css"), cbRead("r1", "src/address/AddressAutocompleteSuggestions.tsx"),
+    cbFail("r2", "read", "src/configuration/ApplicationEnvironmentConfiguration.json"), cbFind("s0", "grid-template-columns: repeat(auto-fill, minmax(240px, 1fr))", "src/components/checkout"),
+    CBS("t0", { title: "mcp__design-system-inspector__inspect_component_accessibility_tree", kind: "other", status: "completed" }),
+    CBS("t1", { title: "mcp__design-system-inspector__measure_typography_contrast_ratios", kind: "other", status: "failed" })],
+    { answer: "C'est fait.", ms: 30000, changes: [] }).concat(openChip("read"));
   const cbRefused = (k, extra) => CBS(k, Object.assign({ status: "failed", refused: true }, extra));
   const C13_EDITS = [cbEdit("e0", "src/styles/Form.module.css", 14, 11), cbEdit("e1", "src/components/Field.tsx", 4, 3), cbFail("e2", "edit", "src/pages/Checkout.tsx"),
     cbSay("m1", "Checkout.tsx est en lecture seule. Je le laisse et je continue."), cbEdit("e3", "src/styles/Address.module.css", 3, 4)];
@@ -804,7 +829,7 @@
       case "copy": send({ type: "copy.done", ok: true }); break;
       case "pickElement": send({ type: "pick.state", active: !!m.active }); break;
       case "setAgent": send({ type: "state", agentId: m.id, model: m.id === "codex" ? "terra" : "sonnet", conversation: null }); send({ type: "thread.reset", conversationId: "new", items: [] }); break;
-      case "checkpoint.viewChanges": send({ type: "changes.diff", turnId: m.turnId, diffs: /^c-/.test(window.__scenarioName || "") && window.__scenarioName !== "c-diff-plusieurs-fichiers" ? [C_DIFF] : FULL_DIFFS }); break;
+      case "checkpoint.viewChanges": if (window.__noChangesDiff) break; send({ type: "changes.diff", turnId: m.turnId, diffs: /^c-/.test(window.__scenarioName || "") && window.__scenarioName !== "c-diff-plusieurs-fichiers" ? [C_DIFF] : FULL_DIFFS }); break;
       // bubble layout: the fake host's window follows the bubble (a real host resizes the WebView)
       // B 1.9: the overflow asked around the surface is granted (window.__grant caps a side, to play a screen edge) and
       // answered with `layout {open: false, inset}`, as the real host does
@@ -812,14 +837,38 @@
       // side (window.__grant caps a side, to play a screen edge); `layout {open: false, inset}` gives it after each
       // bubble.size. The overflow asked only sets the visible and clickable region (not played here).
       case "bubble.size": {
-        const g = window.__grant || {}, side = (k) => Math.max(0, Math.min(400, g[k] == null ? 400 : g[k]));
-        const inset = { top: side("top"), right: side("right"), bottom: side("bottom"), left: side("left") };
-        window.__inset = inset; window.__surface = { width: m.width, height: m.height };
-        window.__region = { x: inset.left - (m.overflowLeft || 0), y: inset.top - (m.overflowTop || 0), width: m.width + (m.overflowLeft || 0) + (m.overflowRight || 0), height: m.height + (m.overflowTop || 0) + (m.overflowBottom || 0) };
-        document.documentElement.style.width = (m.width + inset.left + inset.right) + "px"; document.documentElement.style.height = (m.height + inset.top + inset.bottom) + "px";
-        send({ type: "layout", mode: "bubble", open: false, maxWidth: lastLay.maxWidth, maxHeight: lastLay.maxHeight, side: lastLay.side, element: lastLay.element, inset });
+        // sauts (15 Dec 2026): the real host answers one message later (window.__hostLag images; the page's frames are
+        // drawn meanwhile), sets its region when it gets the size (window.__region, device px of the window as
+        // chat-bubble.h Reframe rounds them), says the height it placed (`height`) and, once the opening is
+        // acknowledged, shows the surface (`bubble.shown`, window.__revealLag ms later: its measure of the element)
+        const answer = () => {
+          const g = window.__grant || {}, side = (k) => Math.max(0, Math.min(400, g[k] == null ? 400 : g[k]));
+          const inset = { top: side("top"), right: side("right"), bottom: side("bottom"), left: side("left") };
+          // R19: a bubble above its element keeps its bottom: its window is as tall as it may grow, its top moves
+          if (lastLay.side === "above" && !m.resized && !window.__flatInsets) inset.top += Math.max(0, (lastLay.maxHeight || 520) - m.height);
+          window.__inset = inset; window.__surface = { width: m.width, height: m.height };
+          const k = window.devicePixelRatio || 1, px = (c) => Math.floor(c * k + 0.5);
+          const ot = Math.min(m.overflowTop || 0, inset.top), ol = Math.min(m.overflowLeft || 0, inset.left), ob = Math.min(m.overflowBottom || 0, inset.bottom), orr = Math.min(m.overflowRight || 0, inset.right);
+          window.__region = { x: inset.left - ol, y: inset.top - ot, width: m.width + ol + orr, height: m.height + ot + ob,
+            dev: { left: px(inset.left) - px(ol), top: px(inset.top) - px(ot), right: px(inset.left) + Math.round(m.width * k) + px(orr), bottom: px(inset.top) + Math.round(m.height * k) + px(ob) } };
+          (window.__regions = window.__regions || []).push([performance.now(), window.__region.dev]);
+          return () => {
+          document.documentElement.style.width = (m.width + inset.left + inset.right) + "px"; document.documentElement.style.height = (m.height + inset.top + inset.bottom) + "px";
+          send({ type: "layout", mode: "bubble", open: false, maxWidth: lastLay.maxWidth, maxHeight: lastLay.maxHeight, side: lastLay.side, element: lastLay.element, inset, height: m.height });
+          if (waitingAck) {
+            waitingAck = false;
+            const show = () => { window.__shownAt = performance.now(); if (bubbleOn) send({ type: "bubble.shown" }); };
+            if (window.__revealLag) setTimeout(show, window.__revealLag); else show();
+          }
+          };
+        };
+        // the host gets the size after window.__hostLag images and sets its region at once; its answer reaches the page
+        // window.__answerLag images later
+        const later = (n, fn) => { if (!n) { fn(); return; } const f = () => { if (--n > 0) requestAnimationFrame(f); else fn(); }; requestAnimationFrame(f); };
+        later(window.__hostLag || 0, () => { const send2 = answer(); later(window.__answerLag || 0, send2); });
         break;
       }
+      case "bubble.sideOut": sideLand(); break;
       case "close": if (bubbleOn && window.__scenarioName === "interactive") setTimeout(() => { send(LAY()); send({ type: "focus", target: "composer" }); }, 700); break;
       case "retry": if (window.__scenarioName === "interactive") fakeTurn("Réessayer"); break;
       case "queue.remove": send({ type: "queue", items: [] }); break;
@@ -835,6 +884,37 @@
       default: break;
     }
   }
+  // QA (sauts « changement de côté »): the bubble's window on the screen — the page drawn in a box moved by `translate`, so the
+  // surface's rectangle is where a real window would show it — and the host's two ways of changing side: lot 4's 120 ms glide
+  // of the window (before), or now: `bubble.side out`, the page's `bubble.sideOut`, the window placed, `bubble.side in`.
+  // « reduced »: placed at once, nothing sent. window.__flatInsets keeps the 400 px margins on every side (the place is the box's).
+  const bubbleAt = (x, y) => { document.documentElement.style.translate = (x - 400) + "px " + (y - 400) + "px"; window.__at = [x, y]; };
+  let swap = null, glideRaf = 0;
+  function sideLand() {
+    if (!swap) return;
+    const s2 = swap; swap = null;
+    bubbleAt(s2.x, s2.y);
+    send(Object.assign({}, lastLay, { type: "layout", mode: "bubble", open: false, side: s2.to, inset: { top: 400, right: 400, bottom: 400, left: 400 } }));
+    send({ type: "bubble.side", phase: "in", side: s2.to, moved: true });
+  }
+  window.__bubbleAt = bubbleAt;
+  window.__sideChange = (to, x, y, mode) => {
+    if (mode === "glide") {
+      cancelAnimationFrame(glideRaf);
+      const [x0, y0] = window.__at || [x, y], t0 = performance.now();
+      send(Object.assign({}, lastLay, { type: "layout", mode: "bubble", open: false, side: to, inset: { top: 400, right: 400, bottom: 400, left: 400 } }));
+      const step = () => { const t = Math.min(1, (performance.now() - t0) / 120), left = Math.pow(1 - t, 3);
+        bubbleAt(x + (x0 - x) * left, y + (y0 - y) * left); if (t < 1) glideRaf = requestAnimationFrame(step); };
+      step(); return;
+    }
+    if (mode === "reduced") { bubbleAt(x, y); send(Object.assign({}, lastLay, { type: "layout", mode: "bubble", open: false, side: to, inset: { top: 400, right: 400, bottom: 400, left: 400 } })); return; }
+    if (swap) {   // already fading out: the room came back (back to its side), or another side
+      if (to === swap.from) { swap = null; send({ type: "bubble.side", phase: "in", side: to }); return; }
+      swap.to = to; swap.x = x; swap.y = y; return;
+    }
+    swap = { from: lastLay.side, to, x, y };
+    send({ type: "bubble.side", phase: "out", side: lastLay.side });
+  };
   function fakeTurn(text) {
     const id = "t" + (++turnSeq);
     send({ type: "message.user", id: "u" + turnSeq, text, at: new Date().toISOString(), elements: [] });
@@ -850,7 +930,8 @@
   async function run() {
     const name = new URLSearchParams(location.search).get("scenario") || "interactive";
     window.__scenarioName = name;
-    send({ type: "hello", locale: "fr", platform: "windows" });
+    // window.__hello (set by a test before the page): its fields replace the greeting's (locale, the catalog's strings)
+    send(Object.assign({ type: "hello", locale: "fr", platform: "windows", bubbleShown: !window.__oldHost }, window.__hello || {}));
     // dev.html?layout=bubble (no scenario): the interactive fake host in the comment-mode bubble
     const bubble = new URLSearchParams(location.search).get("layout") === "bubble";
     const steps = SC[name] || (bubble ? [LAY()] : []).concat([st(), { type: "thread.reset", conversationId: "new", items: [] }]);

@@ -7,6 +7,14 @@
     {
       "fr": "Chat : les étapes de l’agent s’affichent en direct, puis se rangent par type.",
       "en": "Chat: the agent’s steps show live, then fold into one row of chips by type."
+    },
+    {
+      "fr": "Chat : la jauge « Mémoire du chat » montre la place qui reste avant le résumé.",
+      "en": "Chat: the “Chat memory” gauge shows the room left before it summarizes."
+    },
+    {
+      "fr": "Chat : ses étapes, ses listes et ses changements s’affichent aussi en anglais.",
+      "en": "Chat: its steps, lists and changes now show in English too."
     }
   ],
   "corrections": [
@@ -25,6 +33,14 @@
     {
       "fr": "Clés d’accès : on passe par le bouton du site, la clé sous le champ échouait.",
       "en": "Passkeys: use the site’s passkey button, the one under the field failed."
+    },
+    {
+      "fr": "Chat : les animations ne sautent plus (fil, bulle, cartes, jauge).",
+      "en": "Chat: animations no longer jump (thread, bubble, cards, gauge)."
+    },
+    {
+      "fr": "Mode Annotation : la bulle ne passe plus sur son élément en changeant de côté.",
+      "en": "Annotation mode: the bubble no longer crosses its element when it changes side."
     }
   ]
 }

@@ -139,13 +139,55 @@ def bubble_surface():
 
 
 def region_box(hwnd):
-    """The window's region on screen; None when empty or when the window moved during the reading (two reads disagree)."""
+    """The window's region on screen; None when empty or when the window moved during the reading (two reads disagree).
+    GetWindowRgnBox answering 0 (ERROR) is a read in the middle of a region change (test server, 10 runs a head: 2 on the jumps
+    head, 9 on main, 9 on the group, in about 17 700 reads each; an immediate new read finds the region, the browser's bar never
+    changes): read again at once, up to 5 times. Still 0: the window really has no region — its whole rect is returned, so the
+    check stays red for a real defect (never hidden as None)."""
     w0 = V3.win_rect(hwnd)
     rg = W.RECT(); kind = u32.GetWindowRgnBox(hwnd, ctypes.byref(rg))
+    for _ in range(5):
+        if kind != 0:
+            break
+        rg = W.RECT(); kind = u32.GetWindowRgnBox(hwnd, ctypes.byref(rg))
     wr = V3.win_rect(hwnd)
     if kind == 1 or wr != w0:
         return None
+    if kind == 0:
+        return wr
     return (wr[0] + rg.left, wr[1] + rg.top, wr[0] + rg.right, wr[1] + rg.bottom)
+
+
+def find_scrollbar(pg):
+    """The page's vertical scrollbar as the screen shows it: its width as the page counts it (innerWidth - clientWidth: 0
+    for an overlay scrollbar), the thumb drawn in the last 20 px of the page area once the pointer rests there (an overlay
+    scrollbar appears on hover), the press point in the middle of the thumb, and the page's hit test at that point."""
+    out = {'width': C.page('innerWidth-document.documentElement.clientWidth'), 'scrollY': C.page('scrollY')}
+    l, t, r, b = pg[2] - 20, pg[1], pg[2], pg[3]
+    out['pointer'] = (pg[2] - 4, pg[1] + 60); u32.SetCursorPos(*out['pointer'])
+    for _ in range(12):   # up to ~1.2 s for the thumb to be drawn
+        time.sleep(0.1)
+        w, h, raw = grab((l, t, r, b))
+        rows = {}
+        for y in range(h):
+            hit = [x for x in range(w) if sum(px((w, h, raw), x, y)) < 600]   # not the page's white: the thumb (grey)
+            if len(hit) >= 2: rows[y] = hit
+        runs = []   # the longest vertical run of such rows (a 1 px border line of the page is not a thumb)
+        for y in sorted(rows):
+            if runs and y - runs[-1][-1] <= 2: runs[-1].append(y)
+            else: runs.append([y])
+        best = max(runs, key=len) if runs else []
+        if len(best) >= 20:
+            cols = [x for y in best for x in rows[y]]
+            out['thumb'] = (l + min(cols), t + best[0], l + max(cols) + 1, t + best[-1] + 1)
+            break
+    if out.get('thumb'):
+        th = out['thumb']; x = (th[0] + th[2]) // 2; y = th[1] + min(20, (th[3] - th[1]) // 2)
+        out['press'] = (x, y)
+        dpr = C.page('devicePixelRatio') or 1
+        out['hit'] = C.page(f"(function(){{var e=document.elementFromPoint({(x - pg[0]) / dpr},{(y - pg[1]) / dpr});"
+                            "return e?e.tagName.toLowerCase()+(e.id?'#'+e.id:'')+(e.className&&e.className.baseVal===undefined?'.'+String(e.className).split(' ').join('.'):''):null})()")
+    return out
 
 
 # ---------------------------------------------------------------- R39 / R39b
@@ -199,6 +241,28 @@ def follow(label, act, edge="bottom"):
     C.objective('suivi-2px', moved and not bad, {'maxGapChangePx': m['maxGapChangePx'], 'imagesOff': m['imagesOff'], 'images': len(seen)}, f'comment-v5 R39 {label}')
     step(f'R39b · {label}: never drawn over the browser\'s bar, no black image', bars == 0 and blacks == 0, {'barChanged': bars, 'blackImages': blacks})
     return not bad
+
+
+def edge_rule(label, show, hide):
+    """#130 C rules 2 and 6 at an edge, at rest: the element whole on screen — its bubble whole in the page area (8 px from
+    its edges); the element gone past the edge — its bubble gone with it (empty region, never held at the edge); back —
+    whole again, next to it. `show` / `hide` scroll the page there."""
+    bh = V.bubble_hwnd(); pg = CC.page_widget(); seen = {}
+    for name, act in (('shown', show), ('gone', hide), ('back', show)):
+        act(); time.sleep(0.5)
+        r = None
+        for _ in range(5):   # a reading while the window moves is None: read again
+            r = region_box(bh[0][0]) if bh else None
+            if r is not None: break
+            time.sleep(0.1)
+        seen[name] = {'element': CC.element_screen('#qa-mag'), 'region': r}
+    def whole(s):
+        e, r = s['element'], s['region']
+        return e[1] >= pg[1] and e[3] <= pg[3] and r is not None and r[1] >= pg[1] + 7 and r[3] <= pg[3] - 7 and not (r[0] < e[2] and r[2] > e[0] and r[1] < e[3] and r[3] > e[1])
+    gone = seen['gone']['element'][1] >= pg[3] and (seen['gone']['region'] is None or seen['gone']['region'][3] - seen['gone']['region'][1] <= 0)
+    report['measures']['rule-' + label] = {**seen, 'page': pg}
+    return step(f'R39b · {label}: element on screen — its bubble whole (8 px inside the page area, not over it); element gone past the edge — its bubble gone with it; back — whole again',
+                whole(seen['shown']) and gone and whole(seen['back']), {**seen, 'page': pg})
 
 
 def edge_frames(label, act, near):
@@ -340,9 +404,27 @@ def run_main():
         reset(0); u32.SetCursorPos(*park); time.sleep(0.2)
         follow('molette-rapide', lambda: wheel(8, 0.012))
         reset(0)
-        def scrollbar():
-            x = pg[2] - 7; drag(x, pg[1] + 40, x, pg[1] + 150, steps=14, every=0.016)
-        follow('barre-de-defilement', scrollbar)
+        # The real scrollbar, not an assumed place (comment_v5 on the test server, main ce1d4745 r2 and 7788d320 r1: the press
+        # at pg.right - 7 found no scrollbar drawn there — the page is white to its last pixel at rest, an overlay scrollbar
+        # shown only on hover — it reached the page and selected main.checkout; every later check then measured THAT
+        # element's bubble, above the screen at the bottom-edge check). The pointer rests at the edge until the thumb is
+        # drawn, the press goes in the middle of what is drawn; where it is, its hit test and what the host did are logged.
+        bar = find_scrollbar(pg)
+        report['measures']['scrollbar'] = bar
+        print('scrollbar', bar, flush=True)
+        m_bar = mark()
+        if bar.get('thumb'):
+            def scrollbar():
+                x, y = bar['press']; drag(x, y, x, y + 110, steps=14, every=0.016)
+            follow('barre-de-defilement', scrollbar)
+        else:
+            step('R39 · barre-de-defilement: the page\'s scrollbar is found on the screen (classic, or overlay on hover)', False, bar)
+        opened = [l for l in C.log_text()[m_bar:].splitlines() if 'CHAT bubble opened on' in l]
+        # never hidden by the reset below: a drag on the scrollbar that selects something is its own check
+        step('R39 · barre-de-defilement: a drag on the scrollbar selects nothing (the bubble stays on #qa-mag)', not opened,
+             {'press': bar.get('press'), 'thumb': bar.get('thumb'), 'hit': bar.get('hit'), 'opened': opened[:2]})
+        if opened:   # the following checks measure #qa-mag's bubble, as they were written to
+            reset(0); m_back = mark(); C.click_page('#qa-mag'); logged(r'CHAT bubble opened on', m_back, 10); time.sleep(1.2)
         reset(0)
         reset(0)
         def keyboard():
@@ -360,11 +442,15 @@ def run_main():
         follow('bord-haut', lambda: wheel(2, 0.2), edge='bottom')
         reset(320 - 24); u32.SetCursorPos(*park); time.sleep(0.2)
         edge_frames('bord-haut', lambda: wheel(2, 0.2), 'top')
-        # the element lower in the document (the bubble follows it), its top 40 px above the page area's bottom
+        # the element lower in the document (the bubble follows it), its top 120 px above the page area's bottom (it was 60:
+        # after ~44 px of scroll the element or the bubble is cut and no longer measured — less than one image of the
+        # wheel's step on the test server, 3 images at rest measured, « scrolled 1 px »)
         reset(1500 - 300); C.page("(function(){document.getElementById('qa-mag').style.top='1500px';return 1})()"); time.sleep(0.6)
-        reset(int(1500 - vh + 60)); u32.SetCursorPos(*park); time.sleep(0.2)
+        near_bottom = int(1500 - vh + 120)
+        edge_rule('bord-bas', lambda: reset(near_bottom), lambda: reset(int(1500 - vh - 200)))
+        reset(near_bottom); u32.SetCursorPos(*park); time.sleep(0.2)
         follow('bord-bas', lambda: wheel(-2, 0.2), edge='top')
-        reset(int(1500 - vh + 60)); u32.SetCursorPos(*park); time.sleep(0.2)
+        reset(near_bottom); u32.SetCursorPos(*park); time.sleep(0.2)
         edge_frames('bord-bas', lambda: wheel(-2, 0.2), 'bottom')
         reset(1500 - 300); C.page("(function(){document.getElementById('qa-mag').style.top='320px';return 1})()"); time.sleep(0.4)
 

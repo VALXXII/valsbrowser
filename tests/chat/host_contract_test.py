@@ -288,6 +288,15 @@ check('RevealCard' not in host_all and 'RevealScrollCss' not in host_all and 'sc
 pb = block_after(comment, 'void PlaceBubble(bool scrolling) {')
 check('ChatBubble::FlipSide(' in pb and pb.find('ChatBubble::FlipSide(') < pb.find('if (!bubble.anchor.set) {') and 'BubbleMinRoomCss' in pb,
       '#130 C rule 10: PlaceBubble lets a bubble below / above its element switch side before it is placed again')
+# T4 (comment_v4b, real window, 4 runs out of 5 on main ce1d4745: the bubble went over its element at the end of the document):
+# the switch set `bubble.side` to its new side BEFORE it was placed, so the placement never saw a change of side — it was
+# taken for a move on the same side, the 120 ms slide straight across its element, and a change-of-side transition that
+# compares the new side with `bubble.side` never ran. The new side is only what Place() prefers; `bubble.side` stays the
+# side the bubble is on until it is placed.
+flip = pb[pb.find('ChatBubble::FlipSide('):pb.find('if (!bubble.anchor.set) {')]
+check('bubble.side = to' not in flip and re.search(r'\bprefer\s*=\s*to\b', flip) is not None
+      and re.search(r'ChatBubble::Place\(er, w, h, area, gap, margin, prefer,', pb) is not None,
+      '#130 C rule 10 (T4): the switch above <-> below is a change of side — bubble.side keeps the side it is on until Place() puts it on the new one')
 check('p.side == ChatBubble::Side::Below' in pb and 'area.bottom - margin - p.rect.top' in pb,
       '#130 C rule 10: below its element the height offered stops 8 px from the page area\'s bottom (its thread scrolls)')
 
@@ -382,8 +391,8 @@ check('if (bubble.anchor.set && bubble.known && !bubble.lost) {' in place[i_side
       'lot 4 (rule 5): Stay at every placement of a known element (scroll or not), never for a lost one (C3: kept at its last place)')
 check('if (slide && !Ann::Reduced())' in place and 'bubble.glide = {true, Ann::NowMs(), ox, oy};' in place and 'SetTimer(bubble.hwnd, 0xB6, 8, nullptr)' in place
       and 'if (t >= ChatBubble::GlideMs || Ann::Reduced())' in place,
-      'lot 4 (rules 5, 11): a side change or a new place while shown slides (<= 120 ms, image by image); « Réduire les animations »: at once')
-check('const bool carry = (scrolling || (bubble.glide.on && shown.W() == before.W() && shown.H() == before.H()))' in place
+      'lot 4 (rules 5, 11): a new place while shown slides (<= 120 ms, image by image) — a change of SIDE now fades instead (Designer, 15 Dec 2026, below); « Réduire les animations »: at once')
+check('const bool carry = (scrolling || holding || (bubble.glide.on && shown.W() == before.W() && shown.H() == before.H()))' in place   # (holding: a change of side fading out at its old side, Designer 15 Dec)
       and 'if (carry) kept = ChatBubble::ScrollFrame(shown' in place and 'bubble.surface = shown;' in place,
       'lot 4 (rule 5): a slide carries the same window (only a move, nothing told to the page), the surface is where it is shown')
 check('ChatBubble::GrowthSlide(ChatBubble::SlideUp(where, area, margin), h, bubble.surface.H())' in place,
@@ -646,6 +655,51 @@ check('Cmd(t, L"xoSelect", std::to_wstring(n));' in block_after(xo_mode, 'void X
       and 'XoReset(); xoCard.Destroy(); xoHelp.Hide(false, true);' in block_after(xo_mode, 'void Exit(const wchar_t* why) {'),
       'iframes case 2: « Annoter le cadre » = the page\'s xoSelect, « En savoir plus » = the help panel; both go with the mode')
 
+# Sauts (Fix's audit of 15 Dec 2026, the chat panel's 22): the host side of the bubble's size and region exchange
+reveal = block_after(comment, 'void RevealBubble(const wchar_t* why) {')
+check('SendShown();' in reveal and reveal.find('SetWindowRgn(') < reveal.find('SendShown();'),
+      'sauts #2: the reveal tells the page the surface is shown (bubble.shown), after its region is set')
+check('"bubbleShown", SJ::Value::Bool(true)' in ui, 'sauts #2: hello says this host sends bubble.shown (the page holds its entrance until then)')
+check('SendShown();' in block_after(comment, 'void BubbleBack(') and 'SendShown();' in block_after(comment, 'void EnsureOnScreen(') and 'SendShown();' in block_after(comment, 'void CheckBubbleShown('),
+      'sauts #2: every path that gives a hidden surface its region back says it (never a page waiting for its entrance)')
+ob2 = block_after(comment, 'void OpenBubble(')
+at_place = ob2.find('PlaceBubble();')
+check(0 <= ob2.find('bubble.waitingAck = true; SetWindowRgn(bubble.hwnd, CreateRectRgn(0, 0, 0, 0), FALSE);') < at_place and 'if (!keepShown) {' in ob2[:at_place],
+      'sauts #7: a new opening empties the region and waits for its page BEFORE it is placed (never the old surface at the new place)')
+check('else if (!keepShown) view.Reparent(bubble.hwnd, {0, 0, 10, 10});' in ob2, 'sauts #19: the bubble already open (again) keeps its WebView bounds')
+close2 = block_after(comment, 'void CloseBubble(bool focusPage) {')
+check('SetTimer(bubble.hwnd, 0xB8, 130, nullptr)' in close2 and '!Ann::Reduced()' in close2 and 'Send("bubble.hidden"' in close2
+      and 'if (m == WM_TIMER && w == 0xB8) { KillTimer(h, 0xB8); if (!bubble.open) SetWindowRgn(h, CreateRectRgn(0, 0, 0, 0), TRUE);' in comment
+      and 'KillTimer(bubble.hwnd, 0xB8)' in ob2,
+      'sauts #1: a close keeps the region for the page exit (120 ms), then empties it (at once in reduced motion; an opening meanwhile empties it at once)')
+check('m.Set("height", SJ::Value::Int(' in block_after(comment, 'void SendLayout(bool openNow) {'), 'sauts #3: the layout says the height its inset was placed for (a bubble above its element keeps its bottom)')
+
+# Sauts #14: the conversation mark at a close / an opening — the marks and the follow in ONE call of the page script
+qmf = block_after(ui, 'void QueryMarksFollow(')
+check(0 <= qmf.find("h.cmd('cmarks',") < qmf.find("h.cmd('follow',") and qmf.count('ExecuteScript(') == 1,
+      'sauts #14: QueryMarksFollow is one call of the page script — the marks first, then the follow (one task, one image)')
+close3 = block_after(comment, 'void CloseBubble(bool focusPage) {')
+check('Query(t, L"follow", L"null"' not in close3 and 'carried.arg = L"null"' in close3 and close3.find('carried.arg = L"null"') < close3.find('SyncMarks();'),
+      'sauts #14: a close no longer sends « follow null » alone: it rides with the marks (SyncMarks)')
+fo = block_after(comment, 'void FinishOpening() {')
+check('carried.batching = true; FollowBubbleElement(' in fo and fo.find('carried.batching = true') < fo.find('SyncMarks();'),
+      'sauts #14: an opening sends its follow with the marks (the previous element gets its mark in the image its frame leaves)')
+sm = block_after(comment, 'void SyncMarks() {')
+check('QueryMarksFollow(' in sm and sm.count('SendCarriedFollow();') >= 2, 'sauts #14: SyncMarks sends the carried follow with the marks, or alone when it stops early (never lost)')
+
+# The bubble changing side (Designer, 15 Dec 2026: never over its element): out in place, the page's answer, then placed and in
+pb3 = block_after(comment, 'void PlaceBubble(bool scrolling) {')
+check('SendSide("out", bubble.side, false)' in pb3 and 'SetTimer(bubble.hwnd, 0xB9, 250, nullptr)' in pb3 and 'p.side != bubble.side && !Ann::Reduced()' in pb3
+      and pb3.find('SendSide("out"') < pb3.find('if (slide && !Ann::Reduced())') and 'holding = true; slide = false;' in pb3,
+      'side change: while shown and not in reduced motion, a change of side is no slide — the page fades out first (bubble.side out), 250 ms safety')
+check('SwapHold(bubble.swap.held, er, bubble.swap.from, gap)' in pb3 and '(scrolling || holding ||' in pb3,
+      'side change: held at its old side (pushed along only by its element, never over it) while it fades out')
+land = block_after(comment, 'void SwapLand() {')
+check(land.find('PlaceBubble(false)') < land.find('SendSide("in", bubble.side, true)') and 'bubble.swap.landing = true' in land,
+      'side change: placed on its new side (no slide) only after its page faded out, then the page fades in')
+check('w == 0xB9) { KillTimer(h, 0xB9); SwapLand();' in comment and 'type == "bubble.sideOut") { SwapLand();' in ui,
+      'side change: the page answer « bubble.sideOut » (or the 250 ms safety, timer 0xB9) lands it')
+check(comment.count('bubble.swap = {}; if (bubble.hwnd) KillTimer(bubble.hwnd, 0xB9);') == 2, 'side change: an opening (A → B) and a close end any change of side in progress')
 # Designer (15 Dec 2026): a step reported failed after « Arrêter » is no failure — the host says stopped / not started
 upd = turn[turn.find('case T::ToolCallUpdate: {'):]
 upd = upd[:upd.find('break; }')]

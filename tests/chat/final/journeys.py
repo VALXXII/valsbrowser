@@ -773,6 +773,19 @@ def j_e4b(j):
     F.close_menus(); j.check('E4')
 
 
+def settle_motion(sel, quiet=0.25, limit=2.0):
+    """After a notch, the end of the motion — not a fixed 0.35 s (shorter than a smooth scroll + the 150 ms settle + the
+    motion): the bubble's surface, its element and the scroll unchanged for `quiet` s (at most `limit` s). `quiet` covers a
+    change of side (Designer, 15 Dec 2026: 60 ms out in place, the page's answer, 100 ms in) and a slide on its side (120 ms)."""
+    t0 = time.time(); last = None; since = t0
+    while time.time() - t0 < limit:
+        now = (F.bubble_surface(), F.element_screen(sel), F.scroll_y())
+        if now != last: last, since = now, time.time()
+        elif time.time() - since >= quiet: return True
+        time.sleep(0.03)
+    return False
+
+
 @journey('o1_regle5_defilement', '#130 C rules 5, 6, 10, 11 (lot 4): the page scrolled until the room under the element is missing, past it, and back — wheel')
 def j_o1_regle5(j):
     """Plan §3.2 / §4.4 (lot 4). For an element at its side (div.plan-featured: the bubble at its right) and one with no free
@@ -790,7 +803,7 @@ def j_o1_regle5(j):
             continue
         bad_whole, bad_over, bad_held, seen = [], [], [], 0
         for notch in [-1] * 7 + [1] * 14 + [-1] * 7:   # the element down to (and past) the bottom, up past the top, back
-            F.wheel(notch, 0.03); time.sleep(0.35)   # the slide (120 ms) and the settle (150 ms) are over
+            F.wheel(notch, 0.03); settle_motion(sel)   # the smooth scroll, the settle (150 ms) and the motion (slide, or change of side) are over
             sf = F.bubble_surface(); el = F.element_screen(sel)
             if not el:
                 continue
@@ -813,7 +826,7 @@ def j_o1_regle5(j):
             sy = F.scroll_y()
             if sy is None or sy0 is None or abs(sy - sy0) < 60:
                 break
-            F.wheel(1 if sy < sy0 else -1, 0.03); time.sleep(0.35)
+            F.wheel(1 if sy < sy0 else -1, 0.03); settle_motion(sel)
         sy = F.scroll_y(); sf = F.bubble_surface(); el = F.element_screen(sel)
         # « At its place » is the bubble's place NEXT TO ITS ELEMENT (rule 6: back, at +12 / -4), the element whole on screen
         # again. The page itself may not come back to the same scroll: when a notch reaches the document's end or top (a
