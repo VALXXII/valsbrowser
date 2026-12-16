@@ -71,7 +71,7 @@ inline bool Pairs(const SJ::Value* v, std::vector<BA::NamedValue>& out, std::siz
 }
 
 // ---------------------------------------------------------------- page messages
-enum class Op { Invalid, Select, Hidden, Shown, Moved, Escape, NoSelection, Anchor, Selecting, Mods, FrameHover };   // Moved: anim J3b
+enum class Op { Invalid, Select, Hidden, Shown, Moved, Still, Escape, NoSelection, Anchor, Selecting, Mods, FrameHover };   // Moved, Still: anim J3b
 // FrameHover (iframes case 2, src/annotation-frame-card.h): the hover entered (on) or left (!on) an iframe of ANOTHER site —
 // one message each way, never during the moves. serial = n (the page's counter: a leave names the enter it ends; the card's
 // « Annoter le cadre » gives it back); on: x / y / w / h = the iframe's rectangle (CSS px of the top viewport), vw / vh = that
@@ -100,9 +100,21 @@ inline Envelope CheckEnvelope(const SJ::Value& v, const std::string& nonce, std:
     if (!st || !st->IsNumber() || !st->integral || st->integer != navStamp) return bad("navStamp");
     if (!op || !op->IsString()) return bad("op");
     if (op->string == "select") e.op = Op::Select;
-    else if (op->string == "hidden") { e.op = Op::Hidden; if (const auto* s = v.Get("serial"); s && s->IsNumber() && s->integral) e.serial = s->integer; }
+    else if (op->string == "hidden") {
+        e.op = Op::Hidden; if (const auto* s = v.Get("serial"); s && s->IsNumber() && s->integral) e.serial = s->integer;
+        // anim J3b bound: the element's place when the page hid its frame (optional: x, y, w, h, vw, vh; w = 0 = none)
+        constexpr double lim = 1e6; double x = 0, y = 0, w = 0, h = 0, vw = 0, vh = 0;
+        if (detail::Num(v.Get("x"), x, -lim, lim) && detail::Num(v.Get("y"), y, -lim, lim) && detail::Num(v.Get("w"), w, 0, lim) && detail::Num(v.Get("h"), h, 0, lim) &&
+            detail::Num(v.Get("vw"), vw, 1, 100000) && detail::Num(v.Get("vh"), vh, 1, 100000)) { e.x = x; e.y = y; e.w = w; e.h = h; e.vw = vw; e.vh = vh; }
+    }
     else if (op->string == "shown") { e.op = Op::Shown; if (const auto* s = v.Get("serial"); s && s->IsNumber() && s->integral) e.serial = s->integer; }
-    else if (op->string == "moved") { e.op = Op::Moved; if (const auto* s = v.Get("serial"); s && s->IsNumber() && s->integral) e.serial = s->integer; }   // anim J3b
+    else if (op->string == "still") { e.op = Op::Still; if (const auto* s = v.Get("serial"); s && s->IsNumber() && s->integral) e.serial = s->integer; }   // anim J3b, choice B
+    else if (op->string == "moved") {   // anim J3b: at = the first move (ms since 1970), x = when it was posted, gone = before the handoff
+        e.op = Op::Moved; if (const auto* s = v.Get("serial"); s && s->IsNumber() && s->integral) e.serial = s->integer;
+        if (const auto* a = v.Get("t"); a && a->IsNumber() && std::isfinite(a->number) && a->number > 0 && a->number < 1e14) e.at = a->number;
+        if (const auto* p = v.Get("tp"); p && p->IsNumber() && std::isfinite(p->number) && p->number > 0 && p->number < 1e14) e.x = p->number;
+        if (const auto* b = v.Get("early"); b && b->IsBool()) e.gone = b->boolean;
+    }
     else if (op->string == "selecting") {
         const auto* q = v.Get("seq"); const auto* sel = v.Get("selector"); const auto* r = v.Get("rect");
         if (!q || !q->IsNumber() || !q->integral || q->integer < 0 || q->integer > (std::int64_t(1) << 40)) return bad("selecting seq");
