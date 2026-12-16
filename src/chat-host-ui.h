@@ -1167,6 +1167,15 @@ void OnPanelMessage(const std::string& json) {
     if (type == "link.open") { const std::string url = m.Text("url", 2000); if (url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0) CreateTab(W(url), -1, TR(tab_new), nullptr); else Diag(L"link refused: " + W(ClipUtf8(url, 120))); return; }
     if (type == "file.open") {   // shown in the Explorer (never executed): a file of the project folder only
         std::string rel = m.Text("path", 1024), abs; if (rel.empty() || folder.empty()) return;
+        // from the changes view (« Ouvrir le fichier »): only a file that this turn changed, as its turn.end lists it
+        if (const std::string turnId = m.Id("turnId"); !turnId.empty()) {
+            auto same = [](std::string a, std::string b) { for (auto& c : a) if (c == '\\') c = '/'; for (auto& c : b) if (c == '\\') c = '/'; return a == b; };
+            bool ofTurn = false;
+            for (const auto& item : ShownItems()) { const auto* ty = item.Get("type"); const auto* id = item.Get("turnId"); const auto* ch = item.Get("changes");
+                if (ty && ty->IsString() && ty->string == "turn.end" && id && id->IsString() && id->string == turnId && ch && ch->IsArray())
+                    for (const auto& c : ch->items) if (const auto* p = c.Get("path"); p && p->IsString() && same(p->string, rel)) ofTurn = true; }
+            if (!ofTurn) { Diag(L"file.open: not a file of that turn, ignored"); return; }   // i18n-exempt: log detail
+        }
         std::string root = U8(folder); for (auto& c : root) if (c == '\\') c = '/'; for (auto& c : rel) if (c == '\\') c = '/';
         if (!ChatPrompt::detail::Normalize(ChatPrompt::detail::Absolute(rel) ? rel : root + "/" + rel, abs) || !ChatPrompt::detail::StartsWithFolded(abs, root + "/")) return;
         std::wstring w = W(abs); for (auto& c : w) if (c == L'/') c = L'\\';

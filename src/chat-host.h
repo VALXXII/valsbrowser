@@ -200,6 +200,8 @@ SJ::Value PanelStrings() {
         {"chat_cb_view_loading", I::chat_cb_view_loading},
         {"chat_cb_view_no_preview", I::chat_cb_view_no_preview},
         {"chat_cb_view_no_preview_type", I::chat_cb_view_no_preview_type},
+        {"chat_cb_view_open_file", I::chat_cb_view_open_file}, {"chat_cb_view_open_file_label", I::chat_cb_view_open_file_label},
+        {"chat_cb_view_file_deleted", I::chat_cb_view_file_deleted},
         {"chat_cb_view_copy_diff", I::chat_cb_view_copy_diff},
         {"chat_cb_view_diff_label", I::chat_cb_view_diff_label},
         {"chat_cb_view_line_added", I::chat_cb_view_line_added},

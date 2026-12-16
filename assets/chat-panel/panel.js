@@ -2918,6 +2918,7 @@
     chat_cb_view_go_to: "Aller à {0}",
     chat_cb_view_loading: "Aperçu en cours de chargement…",
     chat_cb_view_no_preview: "Aperçu indisponible pour l'instant. Patientez ou ouvrez le fichier.",
+    chat_cb_view_open_file: "Ouvrir le fichier", chat_cb_view_open_file_label: "Ouvrir {0}", chat_cb_view_file_deleted: "Fichier supprimé",
     chat_cb_view_no_preview_type: "Pas d'aperçu pour les fichiers {0}. Ouvrez le fichier pour le voir.",
     chat_cb_view_copy_diff: "Copier le diff de {0}",
     chat_cb_view_diff_label: "Différences dans {0}",
@@ -3863,6 +3864,16 @@
     const slash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
     return h("span", { class: "p pp" }, slash >= 0 ? h("span", { class: "pd", text: path.slice(0, slash + 1) }) : null, h("span", { class: "pn", text: path.slice(slash + 1) }));
   }
+  // A file with no preview (Chief, 16 Dec 2026): « loading » while the detail is awaited; a deleted file says so, no button;
+  // otherwise why, and « Ouvrir le fichier » — the host shows it selected in the Explorer, never runs it, and only for a file
+  // of this turn inside the conversation's folder (checked host-side)
+  function emptyCell(v, c) {
+    if (v.loading) return h("div", { class: "chg-empty", role: "status", text: tr("chat_cb_view_loading") });
+    if (c.status === "deleted") return h("div", { class: "chg-empty", role: "status", text: tr("chat_cb_view_file_deleted") });
+    return h("div", { class: "chg-empty" }, h("span", { role: "status", text: noPreviewText(c.path) }),
+      h("button", { class: "btn-s chg-open", type: "button", "aria-label": tr("chat_cb_view_open_file_label", c.path), onclick: () => post("file.open", { path: c.path, turnId: v.turnId }) },
+        icon("arrowOut"), h("span", { text: tr("chat_cb_view_open_file") })));
+  }
   function renderChanges(first) {
     const v = S.view;
     if (!v) return;
@@ -3893,7 +3904,7 @@
         h("span", { class: "num plus", text: "+" + (c.added || 0), "aria-label": trn("chat_cb_view_file_added", c.added || 0) }), h("span", { class: "num minus", text: "−" + (c.removed || 0), "aria-label": trn("chat_cb_view_file_removed", c.removed || 0) }));
       fh.addEventListener("click", () => { v.folded.set("file:" + c.path, !closed); rerenderChanges(id + "-h"); });
       const body = h("div", { class: "chg-body", id: id + "-b", hidden: closed },
-        d ? unifiedView(d, id) : h("div", { class: "chg-empty", role: "status", text: v.loading ? tr("chat_cb_view_loading") : noPreviewText(c.path) }));
+        d ? unifiedView(d, id) : emptyCell(v, c));
       changesEl.appendChild(h("section", { class: "card4 chg-file", id, "aria-labelledby": id + "-h" },
         h("div", { class: "card4-hd" }, h("h3", { class: "chg-h3" }, fh), d ? copyButton(() => diffText(d), tr("chat_cb_view_copy_diff", c.path)) : null), body));
     });

@@ -707,6 +707,13 @@ check('else if (e.tool.status == "failed" && turn.cancelled) {' in upd and 'm.Se
       and 'else if (e.tool.status == "failed" && turn.cancelled) m.Set("notStarted", SJ::Value::Bool(true));' in turn,
       'stop: a failure reported after « Arrêter » is sent as stopped (it was running) or notStarted (it was not), kept in the saved item')
 
+# Changes view « Ouvrir le fichier » (Chief, 16 Dec 2026): the file is shown in the Explorer (/select), never run — an .exe,
+# .bat, .ps1 or .lnk is only selected there; only inside the conversation's folder, and with a turn, only a file that turn changed
+fo = block_after(code('chat-host-ui.h'), 'if (type == "file.open")')
+check('L"explorer.exe", (L"/select,' in fo and 'StartsWithFolded(abs, root + "/")' in fo and 'm.Id("turnId")' in fo and 'ofTurn' in fo
+      and fo.index('ofTurn') < fo.index('ShellExecuteW') and 'ShellExecuteW(window, L"open", w.c_str()' not in fo,
+      'file.open: shown in the Explorer, never run; a file of the folder only, and of that turn when the changes view asks')
+
 ok = all(checks)   # every contract above counts (the checks added after the first total were printed but never failed the run)
 print(f'{sum(checks)} / {len(checks)} host contracts')
 sys.exit(0 if ok else 1)
