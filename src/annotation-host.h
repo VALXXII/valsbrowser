@@ -102,7 +102,12 @@ inline Envelope CheckEnvelope(const SJ::Value& v, const std::string& nonce, std:
     if (op->string == "select") e.op = Op::Select;
     else if (op->string == "hidden") { e.op = Op::Hidden; if (const auto* s = v.Get("serial"); s && s->IsNumber() && s->integral) e.serial = s->integer; }
     else if (op->string == "shown") { e.op = Op::Shown; if (const auto* s = v.Get("serial"); s && s->IsNumber() && s->integral) e.serial = s->integer; }
-    else if (op->string == "moved") { e.op = Op::Moved; if (const auto* s = v.Get("serial"); s && s->IsNumber() && s->integral) e.serial = s->integer; }   // anim J3b
+    else if (op->string == "moved") {   // anim J3b: at = the first move (ms since 1970), x = when it was posted, gone = before the handoff
+        e.op = Op::Moved; if (const auto* s = v.Get("serial"); s && s->IsNumber() && s->integral) e.serial = s->integer;
+        if (const auto* a = v.Get("t"); a && a->IsNumber() && std::isfinite(a->number) && a->number > 0 && a->number < 1e14) e.at = a->number;
+        if (const auto* p = v.Get("tp"); p && p->IsNumber() && std::isfinite(p->number) && p->number > 0 && p->number < 1e14) e.x = p->number;
+        if (const auto* b = v.Get("early"); b && b->IsBool()) e.gone = b->boolean;
+    }
     else if (op->string == "selecting") {
         const auto* q = v.Get("seq"); const auto* sel = v.Get("selector"); const auto* r = v.Get("rect");
         if (!q || !q->IsNumber() || !q->integral || q->integer < 0 || q->integer > (std::int64_t(1) << 40)) return bad("selecting seq");

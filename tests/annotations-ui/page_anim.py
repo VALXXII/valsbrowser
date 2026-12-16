@@ -420,6 +420,21 @@ try:
           {"seq": seq, "first retake": first, "last scroll at ms": last_scroll_t, "samples": s[::5]})
     cdp.js(f"{H}.cmd('resume')")
 
+    # measured on the test server (16 Dec): the scroll usually starts BEFORE the handoff reaches the page — told at once
+    # (« moved », early), and that selection's handoff answered « moved » (never concealed), not « hidden »
+    load()
+    x, y = BX, BY; mouse(x, y); wait(350)
+    cdp.call("Input.dispatchMouseEvent", type="mousePressed", x=x, y=y, button="left", clickCount=1); cdp.call("Input.dispatchMouseEvent", type="mouseReleased", x=x, y=y, button="left", clickCount=1)
+    frames(2)
+    seq = cdp.js("window.__msgs.filter(m=>m.op==='select').pop().seq")
+    cdp.js("window.__msgs.length=0")
+    s = cdp.js(f"""__frames(8,k=>{{if(k===0)scrollBy(0,30);if(k===4){H}.cmd('handoff',{seq})}},k=>{{const l=__R().querySelector('.l');
+        return [getComputedStyle(l).visibility,window.__msgs.filter(m=>m.op==='moved').map(m=>[m.serial,!!m.early]),window.__msgs.filter(m=>m.op==='hidden').length]}})""")
+    early = next((i for i, v in enumerate(s) if v[1]), None)
+    check(early is not None and early <= 2 and s[early][1][0] == [seq, True] and all(v[0] == 'visible' and v[2] == 0 for v in s) and len(s[-1][1]) == 2,
+          "J3b early: a scroll after the click but before the handoff: « moved » (early) at once; the handoff then answered « moved », never concealed, no « hidden »", s)
+    cdp.js(f"{H}.cmd('resume')")
+
     load()
     mouse(BX, BY); wait(350)
     cdp.js("window.__msgs.length=0")
