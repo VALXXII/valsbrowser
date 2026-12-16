@@ -553,6 +553,16 @@ SJ::Value ArgsJson(const Acp::ToolCall& t) {
     if (const std::string u = text({"url"}); !u.empty() && (u.rfind("http://", 0) == 0 || u.rfind("https://", 0) == 0)) out.Set("url", Str(u));   // i18n-exempt: tool argument name
     return out.members.empty() ? SJ::Value() : out;
 }
+// This PC's user name (never shown in a reason): USERNAME, else the last folder of USERPROFILE; "" when unknown.
+std::string ThisUserName() {
+    static const std::string name = [] {
+        wchar_t b[256] = {};
+        if (GetEnvironmentVariableW(L"USERNAME", b, 256) && b[0]) return U8(b);
+        if (GetEnvironmentVariableW(L"USERPROFILE", b, 256) && b[0]) { std::wstring p = b; const auto at = p.find_last_of(L"\\/"); return U8(at == std::wstring::npos ? p : p.substr(at + 1)); }
+        return std::string();
+    }();
+    return name;
+}
 SJ::Value ToolJson(const Acp::ToolCall& t, bool update) {
     SJ::Value m = SJ::Value::Obj(); m.Set("id", Str(t.id));
     const std::wstring known = KnownStepTitle(t.title);   // the sentence is the whole step: its kind's own wording (« A lancé … ») must not replace it
@@ -561,6 +571,10 @@ SJ::Value ToolJson(const Acp::ToolCall& t, bool update) {
     if (!update || t.hasStatus) m.Set("status", Str(t.status.empty() ? std::string("pending") : t.status));
     if (t.hasLocations || (!update && !t.locations.empty())) { SJ::Value ls = SJ::Value::Arr(); for (const auto& l : t.locations) { if (ls.items.size() >= 20) break; SJ::Value o = SJ::Value::Obj(); o.Set("path", Str(RelPath(l.path))); if (l.line >= 0) o.Set("line", SJ::Value::Int(l.line)); ls.Push(std::move(o)); } m.Set("locations", std::move(ls)); }
     if (SJ::Value a = ArgsJson(t); a.IsObject()) m.Set("args", std::move(a));
+    // compact B, a failed step: the agent's words about it, only once cleaned (src/chat-reason.h); none when in doubt — the panel
+    // then shows « Échec · raison inconnue ». The raw text is never sent nor kept.
+    if (t.status == "failed" && (!update || t.hasStatus || t.hasContent) && !t.text.empty())
+        if (const std::string why = ChatReason::Clean(t.text, ThisUserName()); !why.empty()) m.Set("reason", Str(why));
     if (!t.diffs.empty()) {   // SEC-14: kept with the conversation: a file that may hold secrets (.env, *.pem, .npmrc…) keeps its name and counts, never its lines
         SJ::Value d = AgentDiff(t.diffs.front());
         if (CS::MayHoldSecrets(FileName(t.diffs.front().path))) d.Set("lines", SJ::Value::Arr());

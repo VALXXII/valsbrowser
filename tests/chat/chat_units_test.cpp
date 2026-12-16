@@ -17,6 +17,7 @@
 #include "../../src/chat-options.h"
 #include "../../src/chat-bubble.h"
 #include "../../src/annotation-settings.h"
+#include "../../src/chat-reason.h"
 
 static int checks = 0, failures = 0;
 static void Check(bool ok, const char* what) { ++checks; if (!ok) { ++failures; std::printf("FAIL %s\n", what); } }
@@ -1218,7 +1219,47 @@ static void TestAnchorStore(const std::wstring& root) {
     CS::Projects q; q.Save(file); Check(CS::Projects::Load(file).layout.empty(), "never chosen: no layout");
 }
 
+// Chat compact B, a failed step's reason (src/chat-reason.h): kept only when it is one clean short line; any doubt gives ""
+static void TestReason() {
+    using ChatReason::Clean;
+    struct Keep { const char* in; const char* out; };
+    for (const Keep& k : std::initializer_list<Keep>{
+             {"File does not exist.", "File does not exist."},
+             {"<tool_use_error>File has not been read yet. Read it first before writing to it.</tool_use_error>", "File has not been read yet. Read it first before writing to it."},
+             {"Error: ENOENT: no such file or directory, open 'src/a.css'", "ENOENT: no such file or directory, open 'src/a.css'"},
+             {"\n\n  npm ERR! missing script: build\n    at run (cli.js:12)", "npm ERR! missing script: build"},
+             {"\x1b[31mBuild failed\x1b[0m with 2 errors", "Build failed with 2 errors"},
+             {"Le fichier n\xE2\x80\x99" "existe pas.", "Le fichier n\xE2\x80\x99" "existe pas."},
+             {"Command   failed\twith exit code 1", "Command failed with exit code 1"},
+             {"npm ERR! 404 Not Found - @scope/pkg", "npm ERR! 404 Not Found - @scope/pkg"}})
+        Check(Clean(k.in) == k.out, k.in);
+    for (const char* bad : {
+             "", "   \n\t\n", "Cannot open C:\\Users\\jdupont\\Desktop\\a.css", "cannot open c:/users/jdupont/a.css", "Access denied: D:",
+             "\\\\server\\share\\project\\a.css not found", "open /mnt/c/Users/jdupont/site/a.css: denied", "/home/jdupont/.ssh/id_rsa: permission denied",
+             "/etc/passwd unreadable", "~/project/a.css missing", "../../secrets.txt missing", "file:///C:/site/index.html not found", "see file://server/share",
+             "\"C:\\Program Files\\App\\app.exe\" was not found", "'/Users/John Doe/site/a.css' not found", "%USERPROFILE% not set", "$HOME/a missing",
+             "Authorization: Bearer abc.def.ghi", "invalid bearer token", "sk-ant-api03-AbCdEf123456 rejected", "key sk_live_51HxYzAbCd rejected",
+             "ghp_" "16C7e42F292c6912E7710c838347Ae178B4a was revoked", "github_pat_11ABCDEFG0123 expired", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig invalid",
+             "AKIAIOSFODNN7EXAMPLE not authorized", "API_KEY=abc123 missing", "export TOKEN=xyz", "password is wrong", "DATABASE_URL=postgres://u:p@h/db",
+             "fetch https://user:pass@example.com/x failed", "fetch https://example.com/?token=abc failed", "GET http://localhost:5173/api 500",
+             "mail jdupont@example.com rejected", "deadbeef0123456789abcdef0123456789abcdef mismatch", "function f() { return 1; }", "a; b",
+             "Traceback (most recent call last):", "at Object.<anonymous> (index.js:1:1)", "<script>alert(1)</script>", "1 > 0",
+             "Bad \x07 bell", "Bad \x1b]0;title\x07 escape", "Hidden \xE2\x80\xAE reversed", "Zero\xE2\x80\x8Bwidth", "Bad \xC3 utf-8", "Overlong \xC0\xAF",
+             "-----BEGIN RSA PRIVATE KEY-----", "ssh-rsa AAAAB3NzaC1yc2E", "This line is much too long to be a short reason: it goes on and on about what the "
+             "agent tried, what it saw and what it will try next, well past the limit."})
+        Check(Clean(bad).empty(), bad);
+    Check(Clean("Permission denied for jdupont", "jdupont").empty() && Clean("Permission denied for JDUPONT", "jdupont").empty()
+          && Clean("Permission denied", "jdupont") == "Permission denied", "the PC's user name is never shown");
+    std::string big(256u << 10, 'x');
+    Check(Clean(big).empty(), "256 KiB on one line: no reason (cut by the scan, never sent whole)");
+    std::string bigLines = "Build failed\n" + std::string(256u << 10, 'y');
+    Check(Clean(bigLines) == "Build failed", "256 KiB after a first line: the first line only");
+    std::string long120(120, 'a'); for (std::size_t i = 10; i < 120; i += 11) long120[i] = ' ';
+    Check(Clean(long120).size() == 120 && Clean(long120 + "b").empty(), "120 characters kept, 121 not");
+}
+
 int wmain() {
+    TestReason();
     TestLocal(); TestAgentStatusText(); TestTurnOutcome(); TestPrompt(); TestTools(); TestMarks(); TestAgentPaths(); TestOptions(); TestBubble(); TestLot4();
     const std::wstring root = TempDir();
     TestStore(root); TestFolder(root); TestServed(root); TestAnchorStore(root);

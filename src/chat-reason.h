@@ -1,0 +1,132 @@
+#pragma once
+// Chat compact B — the reason of a failed step (Chief, 16 Dec 2026; Designer's « Échec · {raison} »).
+// What the agent said when one of its steps failed (the tool call's text, ACP `content`, up to 256 KiB) is untrusted: it can
+// hold the paths of this PC, the user's name, tokens and keys printed by a command, whole outputs and stack traces. The host
+// sends the panel a reason only after this cleaning: one short line, never a path of the PC (Windows, UNC, WSL, file://,
+// absolute Unix), a user name, an e-mail, a URL, a token, key or secret-looking text, an assignment, code or markup, control
+// or bidirectional characters. When the cleaning leaves any doubt it returns "" and the panel shows its fallback
+// (« Échec · raison inconnue »). Pure functions, no Windows header: tests/chat/chat_units_test.cpp.
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace ChatReason {
+
+constexpr std::size_t MaxChars = 120;       // what is kept: one short line (code points)
+constexpr std::size_t ScanBytes = 4096;     // only the start of the text is read: the first line is the reason
+
+namespace detail {
+inline char Lower(char c) { return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c; }
+inline bool Alnum(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+inline std::string LowerAscii(std::string_view s) { std::string o(s); for (auto& c : o) c = Lower(c); return o; }
+inline bool Has(std::string_view lower, std::string_view needle) { return lower.find(needle) != std::string_view::npos; }
+// UTF-8 decoded to code points; false when it is not valid UTF-8 (overlong, surrogate, out of range, cut).
+inline bool Decode(std::string_view s, std::vector<char32_t>& out) {
+    for (std::size_t i = 0; i < s.size();) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c < 0x80) { out.push_back(c); ++i; continue; }
+        int n = c >= 0xF0 && c <= 0xF4 ? 3 : c >= 0xE0 ? 2 : c >= 0xC2 && c < 0xE0 ? 1 : -1;
+        if (n < 0 || i + std::size_t(n) >= s.size()) return false;   // a sequence cut short
+        char32_t cp = c & (n == 1 ? 0x1F : n == 2 ? 0x0F : 0x07);
+        for (int k = 1; k <= n; ++k) { const unsigned char d = static_cast<unsigned char>(s[i + std::size_t(k)]); if ((d & 0xC0) != 0x80) return false; cp = (cp << 6) | (d & 0x3F); }
+        if ((n == 2 && cp < 0x800) || (n == 3 && (cp < 0x10000 || cp > 0x10FFFF)) || (cp >= 0xD800 && cp <= 0xDFFF)) return false;
+        out.push_back(cp); i += std::size_t(n) + 1;
+    }
+    return true;
+}
+inline void Encode(char32_t cp, std::string& o) {
+    if (cp < 0x80) o += char(cp);
+    else if (cp < 0x800) { o += char(0xC0 | (cp >> 6)); o += char(0x80 | (cp & 0x3F)); }
+    else if (cp < 0x10000) { o += char(0xE0 | (cp >> 12)); o += char(0x80 | ((cp >> 6) & 0x3F)); o += char(0x80 | (cp & 0x3F)); }
+    else { o += char(0xF0 | (cp >> 18)); o += char(0x80 | ((cp >> 12) & 0x3F)); o += char(0x80 | ((cp >> 6) & 0x3F)); o += char(0x80 | (cp & 0x3F)); }
+}
+// control characters (C0 but tab, DEL, C1) and the invisible / bidirectional ones that can reorder or hide what is read
+inline bool Hidden(char32_t c) {
+    return (c < 0x20 && c != '\t') || (c >= 0x7F && c <= 0x9F) || c == 0x061C || (c >= 0x200B && c <= 0x200F) || (c >= 0x202A && c <= 0x202E)
+        || (c >= 0x2060 && c <= 0x2069) || c == 0xFEFF || (c >= 0xFFF9 && c <= 0xFFFB);
+}
+// The words of the line (split on spaces and the quotes / brackets around a path or a value).
+inline std::vector<std::string_view> Tokens(std::string_view s) {
+    std::vector<std::string_view> out; std::size_t i = 0;
+    auto sep = [](char c) { return c == ' ' || c == '\t' || c == '"' || c == '\'' || c == '(' || c == ')' || c == '[' || c == ']' || c == ',' || c == '`'; };
+    while (i < s.size()) { while (i < s.size() && sep(s[i])) ++i; std::size_t j = i; while (j < s.size() && !sep(s[j])) ++j; if (j > i) out.push_back(s.substr(i, j - i)); i = j; }
+    return out;
+}
+}  // namespace detail
+
+// The reason to show and say, or "" (doubt). `userName`: this PC's user (never shown; "" when unknown).
+inline std::string Clean(std::string_view raw, std::string_view userName = {}) {
+    using namespace detail;
+    std::string_view head = raw.substr(0, raw.size() < ScanBytes ? raw.size() : ScanBytes);
+    // 1. the colour codes of a terminal (ESC [ … letter) go; any other escape is a doubt
+    std::string plain; plain.reserve(head.size());
+    for (std::size_t i = 0; i < head.size(); ++i) {
+        if (head[i] != '\x1b') { plain += head[i]; continue; }
+        if (i + 1 < head.size() && head[i + 1] == '[') { std::size_t j = i + 2; while (j < head.size() && ((head[j] >= '0' && head[j] <= '9') || head[j] == ';')) ++j;
+            if (j < head.size() && head[j] >= '@' && head[j] <= '~') { i = j; continue; } }
+        return "";
+    }
+    // 2. its first line with words (a line that is cut by the 4 KiB scan is not complete: a doubt)
+    std::size_t at = 0; std::string_view line;
+    while (at < plain.size()) {
+        std::size_t end = plain.find_first_of("\r\n", at);
+        if (end == std::string::npos) { if (raw.size() > ScanBytes) return ""; end = plain.size(); }
+        std::string_view l = std::string_view(plain).substr(at, end - at);
+        if (l.find_first_not_of(" \t") != std::string_view::npos) { line = l; break; }
+        at = end + 1;
+    }
+    if (line.empty()) return "";
+    // 3. the markup some adapters wrap their errors in (<tool_use_error>…</tool_use_error>) goes; any other < or > is a doubt
+    std::string text; text.reserve(line.size());
+    for (std::size_t i = 0; i < line.size(); ++i) {
+        if (line[i] == '<') { std::size_t j = i + 1; if (j < line.size() && line[j] == '/') ++j; std::size_t k = j;
+            while (k < line.size() && (Alnum(line[k]) || line[k] == '_' || line[k] == '-')) ++k;
+            const std::string name = LowerAscii(line.substr(j, k - j));   // only the adapters' own wrappers; any other tag: a doubt
+            if (k < line.size() && line[k] == '>' && (name == "tool_use_error" || name == "error" || name == "stderr" || name == "stdout" || name == "output")) { i = k; text += ' '; continue; }
+            return ""; }
+        if (line[i] == '>') return "";
+        text += line[i];
+    }
+    // 4. code points: valid UTF-8, nothing hidden, spaces collapsed, short
+    std::vector<char32_t> cps; if (!Decode(text, cps)) return "";
+    std::string out; std::size_t n = 0; bool space = true;
+    for (char32_t c : cps) {
+        if (Hidden(c)) return "";
+        if (c == ' ' || c == '\t' || c == 0xA0 || c == 0x202F) { if (!space) { out += ' '; ++n; } space = true; continue; }
+        Encode(c, out); ++n; space = false;
+    }
+    while (!out.empty() && out.back() == ' ') { out.pop_back(); --n; }
+    // « Error: » / « error: » before the words: the panel's « Échec · » says it already
+    for (std::string_view p : {"error: ", "erreur : ", "erreur: "})
+        if (LowerAscii(out.substr(0, p.size())) == p) { out.erase(0, p.size()); n -= p.size(); break; }
+    if (out.empty() || n > MaxChars) return "";
+    // 5. what must never be shown
+    const std::string low = LowerAscii(out);
+    if (out.find('\\') != std::string::npos || Has(low, "://") || Has(low, "../") || Has(low, "~/") || Has(low, "%userprofile%") || Has(low, "%appdata%")
+        || Has(low, "%username%") || Has(low, "$home") || Has(low, "$env:")) return "";                                            // paths of the PC
+    for (char c : {'{', '}', ';', '`', '=', '|', '$'}) if (out.find(c) != std::string::npos) return "";                         // code, assignments
+    for (std::string_view w : {"password", "passwd", "secret", "token", "apikey", "api_key", "api-key", "authorization", "bearer ", "basic ", "credential",
+                               "private key", "-----begin", "cookie", "session id", "ssh-rsa", "ssh-ed25519", "traceback", "stack trace"})
+        if (Has(low, w)) return "";                                                                                                  // secrets, dumps
+    if (low.rfind("at ", 0) == 0 || low.rfind("file \"", 0) == 0) return "";
+    const std::string user = LowerAscii(userName);
+    for (std::string_view tok : Tokens(out)) {
+        const std::string t = LowerAscii(tok);
+        if (t.size() >= 2 && t[1] == ':' && Alnum(t[0]) && (t.size() == 2 || t[2] == '/')) return "";                            // C: C:/…
+        if (t[0] == '/' && t.find('/', 1) != std::string::npos) return "";                                                      // /mnt/c/… /home/… /etc/…
+        if (t.find('@') != std::string::npos && t.find('@') > 0 && t.find('@') + 1 < t.size()) return "";                       // e-mail, user@host
+        for (std::string_view p : {"sk-", "sk_", "pk_", "rk_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "xoxa-", "xoxr-",
+                                   "xoxs-", "akia", "asia", "aiza", "npm_", "pypi-", "hf_"})
+            if (t.rfind(p, 0) == 0 && t.size() > p.size() + 3) return "";                                                       // key prefixes
+        if (tok.rfind("eyJ", 0) == 0) return "";                                                                                 // a JWT
+        if (!user.empty() && user.size() >= 3 && Has(t, user)) return "";                                                       // the PC's user
+        std::size_t run = 0, best = 0; bool digit = false, letter = false;                                                       // a key-looking run
+        for (char c : tok) { if (Alnum(c) || c == '-' || c == '_' || c == '+') { ++run; if (run > best) best = run; digit |= c >= '0' && c <= '9'; letter |= Alnum(c) && !(c >= '0' && c <= '9'); } else run = 0; }
+        if (best >= 24 && digit && letter) return "";
+    }
+    return out;
+}
+
+}  // namespace ChatReason

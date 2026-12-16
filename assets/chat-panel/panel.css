@@ -273,6 +273,11 @@ svg.i { display: block; flex-shrink: 0; }
 .cb-say .cb-tx { white-space: pre-wrap; flex: 1 1 0%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .cb-p { color: var(--plus); } .cb-m { color: var(--minus); }
 .cb-tx .fail-tag { color: var(--danger); }
+/* a failed step's « Échec · {raison} » (Designer's text; provisional place, not drawn): a line of its own under the words,
+   aligned with them (12 marker + 8 gap), one line cut with « … », the failure's red; the row grows by one line */
+.cb-row.cb-fail { flex-wrap: wrap; row-gap: 0; }
+.cb-row .cb-why { flex: 0 0 100%; box-sizing: border-box; padding-left: 20px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre;
+  font-size: 12px; line-height: 16px; color: #FF8A80; }
 /* « 8 étapes plus tôt »: #FFFFFF66, the chevron 11 px at 45 % turned 180° (folded), 0° (unfolded, cas 3) */
 .cb-earlier { align-self: flex-start; color: #FFFFFF66; border-radius: 4px; transition: color 120ms ease; }
 .cb-earlier .cb-chev { width: 11px; height: 11px; opacity: .45; flex-shrink: 0; transform: rotate(180deg); transition: transform 150ms var(--ease-out), opacity 120ms ease; }

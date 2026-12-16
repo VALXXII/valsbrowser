@@ -302,8 +302,27 @@ try:
         cdp.js("devHost.send({type:'toolCall',turnId:'t1',id:'zl',title:'Read big.json',kind:'read',status:'in_progress',locations:[{path:'src/big.json'}]})"); time.sleep(.2)
         cdp.js("devHost.send({type:'toolCallUpdate',id:'zl',status:'failed',reason:'x'.repeat(300)})"); time.sleep(.6)
         out["saidReason"] = said()
+        # A · the visible line under a failed step: « Échec · {raison} », else « Échec · raison inconnue »; never on a stopped or
+        # refused step; the whole cleaned reason on hover when the line is cut; the step's own words (its name) unchanged
+        load("cb-en-cours", en=en)
+        cdp.js("devHost.send({type:'toolCall',turnId:'t1',id:'zf',title:'Search grid',kind:'search',status:'in_progress',args:{}})"); time.sleep(.2)
+        cdp.js("devHost.send({type:'toolCallUpdate',id:'zf',status:'failed'})"); time.sleep(.2)
+        cdp.js("devHost.send({type:'toolCall',turnId:'t1',id:'zr',title:'Read config.json',kind:'read',status:'in_progress',locations:[{path:'src/config.json'}]})"); time.sleep(.2)
+        cdp.js("devHost.send({type:'toolCallUpdate',id:'zr',status:'failed',reason:'Permission denied while opening the file.'})"); time.sleep(.2)
+        cdp.js("devHost.send({type:'toolCall',turnId:'t1',id:'zl',title:'Read big.json',kind:'read',status:'in_progress',locations:[{path:'src/big.json'}]})"); time.sleep(.2)
+        cdp.js("devHost.send({type:'toolCallUpdate',id:'zl',status:'failed',reason:'x'.repeat(300)})"); time.sleep(.2)
+        cdp.js("document.querySelector('.cb-earlier')&&document.querySelector('.cb-earlier').getAttribute('aria-expanded')!=='true'&&document.querySelector('.cb-earlier').click()"); time.sleep(.3)
+        cdp.js("devHost.send({type:'toolCall',turnId:'t1',id:'zs',title:'npm run build',kind:'execute',status:'in_progress',args:{command:'npm run build'}})"); time.sleep(.2)
+        cdp.js("devHost.send({type:'toolCallUpdate',id:'zs',status:'failed',stopped:true,reason:'Killed'})"); time.sleep(.2)
+        cdp.js("devHost.send({type:'toolCall',turnId:'t1',id:'zq',title:'Edit a.css',kind:'edit',status:'pending',locations:[{path:'src/a.css'}]})"); time.sleep(.2)
+        cdp.js("devHost.send({type:'toolCallUpdate',id:'zq',status:'failed',refused:true,reason:'Denied'})"); time.sleep(.5)
+        out["why"] = cdp.js("""Array.from(document.querySelectorAll('.cb-thread > .cb-row:not(.cb-ghost)')).filter(r=>r.querySelector('.cb-why')||/cb-(stop|refused)/.test(r.className)).map(r=>{
+          const w=r.querySelector('.cb-why');return [r.className.match(/cb-(fail|stop|refused)/)[1],r.querySelector('.cb-tx').textContent,w?w.textContent:null,w?(w.scrollWidth>w.clientWidth+0.5?w._cbTip():''):null]})""")
         load("cb-cas-8-un", h=700, en=en)
         out["preview"] = cdp.js("(document.querySelector('.cb-prev')||{getAttribute:()=>null}).getAttribute('aria-label')")
+        load("cb-cas-14", h=700, en=en)
+        cdp.js("document.querySelector('.cb-chip[data-cb=web]').click()"); time.sleep(.4)
+        out["listTip"] = cdp.js("(()=>{const r=document.querySelector('.cb-list .cb-failed');return r&&r._cbTip?r._cbTip():null})()")
         load("cb-replie", h=700, en=en)
         cdp.js(SAID); cdp.js("devHost.send({type:'turn.undone',turnId:'t1',ok:true})"); time.sleep(.6)
         out["undone"] = said()
@@ -437,6 +456,22 @@ try:
           and all(x[2] or x[4] == 0 for x in w_fr["paths"]),
           "changes view, panel 300 px: the folder is cut first (« src/sty… » + « breakpoints.css » whole); a name wider than the row alone takes it all, its folder gone; the row's text stays the whole path",
           w_fr["paths"])
+    def whyOf(rows, k, words):
+        return [r for r in rows if r[0] == k and r[1].startswith(words)]
+    fr_why, en_why = w_fr["why"], w_en["why"]
+    cfg_fr, cfg_en = whyOf(fr_why, "fail", "N'a pas pu lire config.json"), whyOf(en_why, "fail", "Couldn't read config.json")
+    big_en = whyOf(en_why, "fail", "Couldn't read big.json")
+    srch_fr, srch_en = [r for r in fr_why if r[0] == "fail" and "(échec)" in r[1]], [r for r in en_why if r[0] == "fail" and "(failed)" in r[1]]
+    check(cfg_fr and cfg_fr[0][2] == "Échec · Permission denied while opening the file" and cfg_en and cfg_en[0][2] == "Failed · Permission denied while opening the file"
+          and srch_fr and srch_fr[0][2] == "Échec · raison inconnue" and srch_en and srch_en[0][2] == "Failed · no reason given",
+          "A · a failed step shows « Échec · {raison} » under its words (« Failed · … »), else « Échec · raison inconnue » (« Failed · no reason given »); its words and name unchanged",
+          {"fr": fr_why, "en": en_why})
+    check(big_en and big_en[0][3] and big_en[0][3].startswith("Failed · xxx") and big_en[0][3].endswith("…") and len(big_en[0][3]) <= 130,
+          "A · a long reason: one line cut with « … », the whole cleaned reason (at most 120 characters) on hover", big_en)
+    check(all(r[2] is None for r in fr_why if r[0] in ("stop", "refused")) and any(r[0] == "stop" for r in fr_why) and any(r[0] == "refused" for r in fr_why),
+          "A · a stopped step is not a failure and a refused one keeps its own words: no « Échec · … » line on them", fr_why)
+    check(w_fr["listTip"] and w_fr["listTip"].endswith("Échec · raison inconnue") and w_en["listTip"] and w_en["listTip"].endswith("Failed · no reason given"),
+          "A · lists: the « × échec » column has no room — a failed row's hover bubble says « Échec · {raison} » (here none: « raison inconnue »)", [w_fr["listTip"], w_en["listTip"]])
     check(sorted(w_en["tags"]) == ["deleted", "new"] and sorted(w_fr["tags"]) == ["nouveau", "supprimé"], "the changes view's tags « new » / « deleted » (French « nouveau » / « supprimé »)", [w_en["tags"], w_fr["tags"]])
     check("Changes: 7 files. Press Escape to go back." in w_en["viewSaid"] and "Changements : 7 fichiers. Échap pour revenir au fil." in w_fr["viewSaid"],
           "said when the changes view opens: « Changes: 7 files. Press Escape to go back. » (French unchanged)", [w_en["viewSaid"], w_fr["viewSaid"]])

@@ -32,6 +32,7 @@
 #include "chat-tools.h"
 #include "chat-options.h"
 #include "chat-bubble.h"
+#include "chat-reason.h"   // compact B: a failed step's reason, cleaned before the panel sees it
 #if __has_include("chat-transition.h")
 #include "chat-transition.h"   // R36 (H2): the page shows the agent's changes with a fade / the values gliding
 #define CHAT_HAS_TRANSITION 1
@@ -200,6 +201,7 @@ SJ::Value PanelStrings() {
         {"chat_cb_view_loading", I::chat_cb_view_loading},
         {"chat_cb_view_no_preview", I::chat_cb_view_no_preview},
         {"chat_cb_view_no_preview_type", I::chat_cb_view_no_preview_type},
+        {"chat_cb_failed_why", I::chat_cb_failed_why}, {"chat_cb_failed_why_unknown", I::chat_cb_failed_why_unknown},
         {"chat_cb_view_open_file", I::chat_cb_view_open_file}, {"chat_cb_view_open_file_label", I::chat_cb_view_open_file_label},
         {"chat_cb_view_file_deleted", I::chat_cb_view_file_deleted},
         {"chat_cb_view_copy_diff", I::chat_cb_view_copy_diff},
