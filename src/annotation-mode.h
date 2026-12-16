@@ -689,6 +689,7 @@ void OnBound() {
     shot.bound = false;
     if (!s.active || shot.forced || !(shot.retakeWait || shot.invalid)) return;
     if (shot.inFlight) { shot.forceOnReturn = true; return; }   // the spoilt capture comes back first (SpoiltShot)
+    // i18n-exempt-next: log reason of the forced shot (English diagnostics)
     ForceShot(ModeTab(), L"no retake within 1 s of the first move (the page never settled)");
 }
 void OnMoved(const AH::Envelope& e) {
@@ -714,6 +715,7 @@ void StartRetake(const std::shared_ptr<Tab>& t) {
         if (post) KillTimer(post, RetakeBound); shot.bound = false;
         ShotDone(t, shot.serial); CaptureFailed(shot.serial, why); return;
     }
+    // i18n-exempt-next: log reason of the forced shot (English diagnostics)
     if (shot.retakes >= 1) { ForceShot(t, L"the page moved during the retake too"); return; }   // twice: without the copy, not failed
     if (post) KillTimer(post, RetakeBound); shot.bound = false;
     ++shot.retakes; shot.invalid = false; shot.awaitStill = false;   // the page has settled: no « still » to wait for
@@ -727,6 +729,7 @@ void StartRetake(const std::shared_ptr<Tab>& t) {
 bool SpoiltShot(const std::shared_ptr<Tab>& tab, std::uint64_t serial) {
     if (shot.serial != serial || !shot.invalid) return false;
     shot.inFlight = false; shot.waiting = false; shot.retakeWait = true;
+    // i18n-exempt-next: log reason of the forced shot (English diagnostics)
     if (shot.forceOnReturn) { ForceShot(tab, L"no retake within 1 s of the first move (the page never settled)"); return true; }
     if (shot.retakeReady && tab) StartRetake(tab);
     return true;
