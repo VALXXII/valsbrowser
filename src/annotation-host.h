@@ -71,7 +71,7 @@ inline bool Pairs(const SJ::Value* v, std::vector<BA::NamedValue>& out, std::siz
 }
 
 // ---------------------------------------------------------------- page messages
-enum class Op { Invalid, Select, Hidden, Shown, Moved, Escape, NoSelection, Anchor, Selecting, Mods, FrameHover };   // Moved: anim J3b
+enum class Op { Invalid, Select, Hidden, Shown, Moved, Still, Escape, NoSelection, Anchor, Selecting, Mods, FrameHover };   // Moved, Still: anim J3b
 // FrameHover (iframes case 2, src/annotation-frame-card.h): the hover entered (on) or left (!on) an iframe of ANOTHER site —
 // one message each way, never during the moves. serial = n (the page's counter: a leave names the enter it ends; the card's
 // « Annoter le cadre » gives it back); on: x / y / w / h = the iframe's rectangle (CSS px of the top viewport), vw / vh = that
@@ -102,6 +102,7 @@ inline Envelope CheckEnvelope(const SJ::Value& v, const std::string& nonce, std:
     if (op->string == "select") e.op = Op::Select;
     else if (op->string == "hidden") { e.op = Op::Hidden; if (const auto* s = v.Get("serial"); s && s->IsNumber() && s->integral) e.serial = s->integer; }
     else if (op->string == "shown") { e.op = Op::Shown; if (const auto* s = v.Get("serial"); s && s->IsNumber() && s->integral) e.serial = s->integer; }
+    else if (op->string == "still") { e.op = Op::Still; if (const auto* s = v.Get("serial"); s && s->IsNumber() && s->integral) e.serial = s->integer; }   // anim J3b, choice B
     else if (op->string == "moved") {   // anim J3b: at = the first move (ms since 1970), x = when it was posted, gone = before the handoff
         e.op = Op::Moved; if (const auto* s = v.Get("serial"); s && s->IsNumber() && s->integral) e.serial = s->integer;
         if (const auto* a = v.Get("t"); a && a->IsNumber() && std::isfinite(a->number) && a->number > 0 && a->number < 1e14) e.at = a->number;

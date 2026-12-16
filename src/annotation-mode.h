@@ -93,6 +93,7 @@ bool buttonOff = false;                              // #125 v2 E1a: the toolbar
 // has its frame.
 struct ShotJob { std::uint64_t serial = 0; std::int64_t pageSeq = -1; bool waiting = false, inFlight = false, deferred = false; AH::Selection sel; double selectedAt = 0, lag = -1, handoffAt = 0, frameMs = 0, hiddenAt = 0;
                  long long copyStart = 0;   // anim J3b: when its copy was prepared (UTC ms, the log's timeline)
+                 bool awaitStill = false;   // anim J3b, choice B: the copy waits for the page's « still »
                  bool invalid = false, retakeWait = false, retakeReady = false; int retakes = 0; AH::Selection retakeSel; };   // anim J3b: a shot spoilt by a scroll, retaken once
 ShotJob shot; bool resumeOwed = false; std::uint64_t frameSerial = 0;
 bool uiReady = false, purged = false, laterThisSession = false, connectLaunch = false;
@@ -668,7 +669,7 @@ void OnMoved(const AH::Envelope& e) {
     if (e.serial != shot.sel.seq || shot.serial == 0) return;
     const bool notRequested = shot.waiting && !shot.inFlight, spoilt = shot.waiting || shot.inFlight;
     if (spoilt) shot.invalid = true;
-    if (notRequested) { shot.waiting = false; shot.retakeWait = true; if (post) KillTimer(post, HideTimer); }
+    if (notRequested) { shot.waiting = false; shot.awaitStill = false; shot.retakeWait = true; if (post) KillTimer(post, HideTimer); }
     const bool was = frame.Visible();
     if (was) { if (post) KillTimer(post, FrameTimer); frame.Hide(); }
     Log(std::wstring(L"ANNOTATE j3b moved") + (e.gone ? L" early" : L"") + L" seq=" + std::to_wstring(e.serial) + L" page-move=" + std::to_wstring((long long)e.at) +
@@ -684,7 +685,7 @@ void StartRetake(const std::shared_ptr<Tab>& t) {
         Log(std::wstring(L"ANNOTATE shot not retaken: ") + AH::Wide(why));
         ShotDone(t, shot.serial); CaptureFailed(shot.serial, why); return;
     }
-    ++shot.retakes; shot.invalid = false;
+    ++shot.retakes; shot.invalid = false; shot.awaitStill = false;   // the page has settled: no « still » to wait for
     shot.sel.mark = r.mark; shot.sel.target.rect = r.target.rect; shot.sel.target.viewport = r.target.viewport;
     shot.waiting = true; shot.deferred = false;
     Log(L"ANNOTATE shot retaken after the page settled");
@@ -800,7 +801,7 @@ bool ShowFrame(const std::shared_ptr<Tab>& t, const AH::Selection& sel) {
 // native layer, the page hides its whole frame (V2). Called at once, or right after OnSelect (Mode Commentaire).
 void PresentShot(std::uint64_t serial);
 void StartShot(const std::shared_ptr<Tab>& t) {
-    if (!t || !shot.waiting) return;
+    if (!t || !shot.waiting || shot.awaitStill) return;   // choice B: OnStill starts it
     const auto& sel = shot.sel;
     shot.copyStart = UtcMs();
     const double f0 = NowMs();
@@ -822,6 +823,13 @@ void PresentShot(std::uint64_t serial) {
     else { shot.pageSeq = std::int64_t(shot.serial) + (std::int64_t(1) << 41); Cmd(t, L"hide", std::to_wstring(shot.pageSeq)); Log(L"ANNOTATE native frame unavailable: the page hides its frame for the shot"); }
     Log(L"ANNOTATE j3b copy seq=" + std::to_wstring(sel.seq) + L" start=" + std::to_wstring(u0) + L" up+handoff-sent=" + std::to_wstring(UtcMs()) + (native ? L"" : L" (no native copy)"));
     if (s.serial == shot.serial) s.pageSeq = shot.pageSeq;
+}
+// Anim J3b, choice B: the page has been still for 120 ms after the selection: the copy may go up now (never over a moving page).
+void OnStill(std::int64_t serial) {
+    if (!shot.awaitStill || serial != shot.sel.seq) return;
+    shot.awaitStill = false;
+    Log(L"ANNOTATE j3b still seq=" + std::to_wstring(serial) + L" host-got=" + std::to_wstring(UtcMs()));
+    if (shot.waiting && !shot.deferred) StartShot(ModeTab());   // deferred (Mode Commentaire): its ShotStart starts it
 }
 void OnSelect(const std::shared_ptr<Tab>& t, AH::Selection sel, double lag) {
     if (s.paused) return;   // V1.4: the selection is off (the page script sends none then)
@@ -858,6 +866,7 @@ void OnSelect(const std::shared_ptr<Tab>& t, AH::Selection sel, double lag) {
         Log(L"ANNOTATE capture unavailable (plan): outside the viewport");
     } else {
         shot = ShotJob{}; shot.serial = s.serial; shot.sel = sel; shot.selectedAt = s.selectedAt; shot.lag = lag; shot.waiting = true; s.captureWanted = true;
+        shot.awaitStill = sel.mark.present;   // choice B: the native copy only once the page is still (the page says so)
         // Mode Commentaire (H1's opening time): the bubble is already open; the native frame (screen copy + a wait for the
         // compositor, ~20 ms) and the shot start right after this message, so the UI thread goes back to the bubble now.
         // The page's commands keep their order (the chat's « follow » was sent above, the « handoff » comes after).
@@ -1280,7 +1289,9 @@ LRESULT CALLBACK PostProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (connect.Visible() || OnboardingOpen() || pendingInstall) RefreshAgents();
         return 0;
     }
-    if (m == WM_TIMER && w == HideTimer) { KillTimer(h, HideTimer); if (s.active && shot.waiting) { s.captureWanted = false; Log(L"ANNOTATE page did not confirm the hidden frame: capturing anyway"); Capture(ModeTab(), shot.serial); } return 0; }
+    if (m == WM_TIMER && w == HideTimer) { KillTimer(h, HideTimer);
+        if (s.active && shot.waiting && shot.awaitStill) { shot.awaitStill = false; Log(L"ANNOTATE j3b no « still » from the page: the copy goes up now"); StartShot(ModeTab()); SetTimer(h, HideTimer, 800, nullptr); return 0; }   // choice B's fallback
+        if (s.active && shot.waiting) { s.captureWanted = false; Log(L"ANNOTATE page did not confirm the hidden frame: capturing anyway"); Capture(ModeTab(), shot.serial); } return 0; }
     if (m == WM_TIMER && w == CtrlTimer) { if (!s.active || !OursInFront()) { CtrlWatch(); return 0; } CtrlArm(PointerOverPage() ? 30 : 200); CtrlPoll(); return 0; }   // R31, PERF-20
     if (m == WM_TIMER && w == FrameTimer) { KillTimer(h, FrameTimer); const bool was = frame.Visible(); frame.Hide(); if (was) Log(L"ANNOTATE j3b copy-hidden (after the shot) utc=" + std::to_wstring(UtcMs())); return 0; }
     if (m == WM_TIMER && w == XoShowTimer) { KillTimer(h, XoShowTimer); if (s.active && xo.on) XoCardPlace(); return 0; }   // iframes case 2
@@ -1379,6 +1390,7 @@ bool AnnotationPageMessage(const std::shared_ptr<Tab>& t, ICoreWebView2WebMessag
     case AH::Op::Hidden: OnHidden(t, c.env.serial); break;
     case AH::Op::Shown: OnShown(c.env.serial); break;
     case AH::Op::Moved: OnMoved(c.env); break;   // anim J3b
+    case AH::Op::Still: OnStill(c.env.serial); break;   // anim J3b, choice B
     case AH::Op::Escape:   // review M4 (b): an open bubble closes first, the mode stays
         switch (AH::OnEscape(s.paused, Chat::BubbleOpen())) { case AH::EscapeAction::CloseBubble: Chat::CloseBubble(true); break; case AH::EscapeAction::Leave: Exit(L"escape"); break; default: break; }
         break;

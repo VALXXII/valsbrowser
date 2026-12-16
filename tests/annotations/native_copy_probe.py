@@ -379,6 +379,18 @@ def j3b_runs():
                'screen_first_moved_grab': round(t_moved) if t_moved else None, 'screen_copy_gone_grab': round(t_gone) if t_gone else None,
                'copy_up_grabs': len(up), 'copy_outlived_first_move_ms': outlived, 'flash_grabs': len(flash), 'retake_copy_grabs': len(later),
                'page_moved_under_retake_copy': len(retake_moving), 'host': host}
+        # the measure that matters (choice B): did the page scroll while a copy was up? For each copy (its « up » in the host's
+        # log), the page's scroll events between that and its hiding (host log, then the screen grab where the layer is gone)
+        ups = [int(m.group(1)) for l in lines for m in [re.search(r'j3b copy seq=\d+ start=\d+ up\+handoff-sent=(\d+)', l)] if m]
+        hides = sorted([int(m.group(1)) for l in lines for m in [re.search(r'copy-hidden=(\d+)', l) or re.search(r'copy-hidden \(after the shot\) utc=(\d+)', l)] if m])
+        stale = 0
+        for u in ups:
+            h = next((v for v in hides if v >= u), None)
+            during = [v for v in sc if u < v < (h or u + 2000)]
+            if during:
+                gone_t = next((utc(f[0]) for f in fr if not f[1] and utc(f[0]) > (h or u)), None)
+                stale = max(stale, round((gone_t or (h or u + 2000)) - during[0]))
+        row['copy_up_while_page_scrolled_ms'] = stale; row['copies'] = len(ups)
         rows.append(row)
         rel = lambda v: (round(v - tw[0]) if v else None)
         say(f"j3b run {run + 1}: rel. to the wheel (ms): page scroll {rel(row['page_first_scroll_event'])}, page frame {rel(row['page_first_scrolled_frame'])}, "
@@ -386,13 +398,14 @@ def j3b_runs():
             f"hidden {rel(host['hidden'])}, moved: page-move {rel(host['moved_page_move'])} page-post {rel(host['moved_page_post'])} host-got {rel(host['moved_host_got'])} "
             f"copy-hidden {rel(host['moved_copy_hidden'])}{' (early)' if host['early'] else ''}, after-shot hide {rel(host['copy_hidden_after_shot'])}; screen gone {rel(row['screen_copy_gone_grab'])}; "
             f"outlived {outlived} ms, flash grabs {len(flash)}, retaken {host['retaken']} (its copy {len(later)} grabs, page moving under it {len(retake_moving)}), "
-            f"not put up: {any('copy not put up' in l for l in lines)}")
+            f"not put up: {any('copy not put up' in l for l in lines)}, still: {rel(num(r'j3b still seq=\d+ host-got=(\d+)'))}")
         try: ev("document.activeElement&&document.activeElement.blur&&document.activeElement.blur()")
         except Exception: pass
         pump_log()
-    ok = [r for r in rows if r['copy_outlived_first_move_ms'] is not None and r['copy_outlived_first_move_ms'] <= 60 and r['flash_grabs'] == 0 and r['page_moved_under_retake_copy'] == 0]
+    ok = [r for r in rows if r['copy_up_while_page_scrolled_ms'] <= 60 and r['flash_grabs'] == 0 and r['copies'] >= 1]
     verdict('J3b-runs', len(ok) != len(rows), {'mode': 'late (before)' if args.late else 'early (fix)', 'runs': len(rows), 'pass': len(ok),
-            'outlived_ms': [r['copy_outlived_first_move_ms'] for r in rows], 'flash_grabs': [r['flash_grabs'] for r in rows]})
+            'copy_up_while_page_scrolled_ms': [r['copy_up_while_page_scrolled_ms'] for r in rows], 'copies': [r['copies'] for r in rows],
+            'outlived_first_move_ms (screen strip, labels included)': [r['copy_outlived_first_move_ms'] for r in rows], 'flash_grabs': [r['flash_grabs'] for r in rows]})
     report['j3b_runs'] = rows
 
 

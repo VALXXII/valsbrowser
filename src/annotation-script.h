@@ -451,6 +451,7 @@ function sendSelect(info, selText, ev) {
   m.at = at;   // when the user acted (event time on the system clock): the host measures click -> image ready
   pending = mine; movedEarly = false;   // anim J3b: until its shot is over, a move is told
   post(m);
+  armStill(mine);   // choice B: the copy goes up once the page is still
 }
 function fullSelect(info, selText) {
   var m = describe(info, selText);
@@ -473,13 +474,22 @@ var retakeSerial = null, retakeTimer = 0;   // the lead's follow-up: the shot is
 // drops its copy and takes the shot again once the page has settled. `pending`: the selection whose shot is not over.
 var EARLY = P.earlyMoved !== false;   // QA only (BROWSER_ANNOTATIONS_QA_J3B_LATE): the behaviour before, to measure it
 var pending = null, movedEarly = false, firstMoveT = 0;
+// Choice B (measured: putting the copy up blocks the host 70-160 ms, a scroll begun meanwhile is heard only after it): the
+// host puts its copy up only once the page has been still for 120 ms after the selection (« still »). A move in that time
+// is said at once (« moved », early) and the shot is taken after the settle (the retake): no copy over a moving page.
+var stillTimer = 0;
+function armStill(serial) {
+  if (stillTimer) clearTimeout(stillTimer);
+  if (!EARLY) { post({ op: 'still', serial: serial }); return; }   // QA: the behaviour before (no wait)
+  stillTimer = setTimeout(function () { stillTimer = 0; if (alive && pending === serial && !movedEarly) post({ op: 'still', serial: serial }); }, 120);
+}
 function utcNow() { return performance.timeOrigin ? performance.timeOrigin + performance.now() : Date.now(); }
 function copyMoved(ev) {
   if (retakeSerial !== null) armRetake();   // still moving: the settle starts again
   var t = ev && ev.timeStamp > 0 && performance.timeOrigin ? performance.timeOrigin + ev.timeStamp : utcNow();
   if (handed === null) {
     if (!EARLY || pending === null || movedEarly) return;
-    movedEarly = true; firstMoveT = t;
+    movedEarly = true; firstMoveT = t; if (stillTimer) { clearTimeout(stillTimer); stillTimer = 0; }
     post({ op: 'moved', serial: pending, t: t, tp: utcNow(), early: true });   // the frame was never concealed: nothing to paint first
     retakeSerial = pending; armRetake();
     return;
@@ -1576,6 +1586,7 @@ function teardown(fadeMs) {
   listeners = []; cur = null; down = [];
   if (insTimer) { clearTimeout(insTimer); insTimer = 0; }
   if (retakeTimer) { clearTimeout(retakeTimer); retakeTimer = 0; }
+  if (stillTimer) { clearTimeout(stillTimer); stillTimer = 0; }
   for (var a = 0; a < adopted.length; a++) { try { var rn = adopted[a]; rn.adoptedStyleSheets = rn.adoptedStyleSheets.filter(function (x) { return x !== sheet; }); } catch (e) {} }
   adopted = [];
   var ms = Math.max(0, Math.min(1000, +fadeMs || 0));

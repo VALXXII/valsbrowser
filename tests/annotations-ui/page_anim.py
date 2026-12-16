@@ -434,6 +434,18 @@ try:
     check(early is not None and early <= 2 and s[early][1][0] == [seq, True] and all(v[0] == 'visible' and v[2] == 0 for v in s) and len(s[-1][1]) == 2,
           "J3b early: a scroll after the click but before the handoff: « moved » (early) at once; the handoff then answered « moved », never concealed, no « hidden »", s)
     cdp.js(f"{H}.cmd('resume')")
+    # choice B: « still » 120 ms after the selection when the page did not move (the host's copy waits for it), never after a move
+    for moving in (False, True):
+        load()
+        x, y = BX, BY; mouse(x, y); wait(350)
+        cdp.js("window.__msgs.length=0")
+        cdp.call("Input.dispatchMouseEvent", type="mousePressed", x=x, y=y, button="left", clickCount=1); cdp.call("Input.dispatchMouseEvent", type="mouseReleased", x=x, y=y, button="left", clickCount=1)
+        if moving: cdp.js("scrollBy(0,30)")
+        wait(400)
+        st = cdp.js("(()=>{const s=window.__msgs.filter(m=>m.op==='select')[0];return [s&&s.seq,window.__msgs.filter(m=>m.op==='still').map(m=>m.serial),window.__msgs.filter(m=>m.op==='moved'&&m.early).length]})()")
+        check((st[1] == [] and st[2] >= 1) if moving else (st[1] == [st[0]] and st[2] == 0),
+              f"J3b choice B: « still » {'never after a move' if moving else 'once, 120 ms after a selection with no move'}", st)
+        cdp.js(f"{H}.cmd('resume')")
 
     load()
     mouse(BX, BY); wait(350)
