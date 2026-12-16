@@ -803,8 +803,8 @@ void StartShot(const std::shared_ptr<Tab>& t) {
     const long long u0 = UtcMs();
     const double f0 = NowMs(); const bool native = ShowFrame(t, sel); shot.frameMs = NowMs() - f0; shot.handoffAt = NowMs();
     if (native) { frameSerial = shot.serial; shot.pageSeq = sel.seq; Cmd(t, L"handoff", std::to_wstring(sel.seq)); }
-    Log(L"ANNOTATE j3b copy seq=" + std::to_wstring(sel.seq) + L" start=" + std::to_wstring(u0) + L" up+handoff-sent=" + std::to_wstring(UtcMs()) + (native ? L"" : L" (no native copy)"));
     else { shot.pageSeq = std::int64_t(shot.serial) + (std::int64_t(1) << 41); Cmd(t, L"hide", std::to_wstring(shot.pageSeq)); Log(L"ANNOTATE native frame unavailable: the page hides its frame for the shot"); }
+    Log(L"ANNOTATE j3b copy seq=" + std::to_wstring(sel.seq) + L" start=" + std::to_wstring(u0) + L" up+handoff-sent=" + std::to_wstring(UtcMs()) + (native ? L"" : L" (no native copy)"));
     if (s.serial == shot.serial) s.pageSeq = shot.pageSeq;
 }
 void OnSelect(const std::shared_ptr<Tab>& t, AH::Selection sel, double lag) {
