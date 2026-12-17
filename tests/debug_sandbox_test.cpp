@@ -238,7 +238,7 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
                     const auto close = t.CloseBoxForTest(), lane = t.LaneForTest();
                     Require(close.top == 7 && close.bottom == 31 && lane.top == 9, "✕ (top 7) on the title's line, the text from the top");
                     Require(std::abs(close.left - 10 - lane.right) < .01f && std::abs(lane.left - (1 + 12 + 16 + 10)) < .01f, "text from the icon + 10 to the ✕ - 10");
-                    if (button) { const auto a = t.ActionBoxForTest(); Require(std::abs(a.right - lane.right) < .01f && std::abs(a.top - (lane.bottom + 8)) < .01f && a.bottom - a.top == 32 && std::abs(a.bottom + 8 + 1 - sz.cy) < .01f, "the button under the text, on the lane's right edge, 8 above and 8 below"); }
+                    if (button) { const auto a = t.ActionBoxForTest(); Require(std::abs(a.left - lane.left) < .01f && a.right <= lane.right + .01f && std::abs(a.top - (lane.bottom + 8)) < .01f && a.bottom - a.top == 32 && std::abs(a.bottom + 8 + 1 - sz.cy) < .01f, "the button under the text, aligned on it (Adresse 4 / 17 boards), 8 above and 8 below"); }
                     if (lines > reached) {
                         reached = std::min(lines, 4);
                         if (lines > 3) {
@@ -321,6 +321,31 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
         t.SetReducedMotion(true); t.Show(ContextToast::BriefSpec(L"Lien copié", ContextToast::Icon::Link), page, [](bool) {});
         Require(t.FrameDipForTest().cx == t.SizeDip().cx && t.FrameDipForTest().cy == 40, "reduced motion: the new size at once");
         t.SetReducedMotion(false);
+        t.Dispose();
+    }
+    // Adresse 17 (Designer 17/12): the bookmarks' toast in the C8 system. One line: 40 high at its text's width, the C8 button
+    // 4 from the top and bottom, the ✕; its text at most 420, then « … » and the tooltip. An information wraps its reason at 420
+    // and keeps its 6 s; a failure's button under the text, aligned on it.
+    {
+        ContextToast::Toast t; Require(t.Create(instance, owner, root), "bookmark line toast created");
+        ContextToast::Spec s; s.automationId = L"BookmarkUndoToast"; s.icon = ContextToast::Icon::Trash; s.line = true; s.durationMs = 6000;
+        s.message = L"Dossier « Projet Lisière » supprimé (6 favoris)"; s.action = TR(common_undo);
+        t.Show(s, page, [](bool) {}); auto sz = t.SizeDip(); const auto a = t.ActionBoxForTest(), c = t.CloseBoxForTest(), lane = t.LaneForTest();
+        Require(sz.cy == 40 && !t.TitleCutForTest() && std::abs(t.StatusLaneWidthForTest() - std::ceil(t.MessageWidthForTest())) < 1.01f, "one line: 40 high, at its text's width (the board: 459 for this one)");
+        Require(a.top == 4 && a.bottom == 36 && std::abs(c.left - 10 - a.right) < .01f && std::abs(a.left - 10 - lane.right) < .01f && std::abs(lane.left - (1 + 12 + 16 + 10)) < .01f, "the C8 button 4 from the top and bottom, then the ✕");
+        Require(t.Current().durationMs == 6000, "a removal keeps its 6 s");
+        s.message = L"Dossier « " + std::wstring(80, L'x') + L" » supprimé (6 favoris)"; t.Show(s, page, [](bool) {});
+        Require(t.TitleCutForTest() && !t.TipForTest().empty(), "a text over 420: « … » and the whole text as tooltip");
+        RECT narrow = page; narrow.right = narrow.left + static_cast<LONG>(std::lround(360 * scale)); t.Show(s, narrow, [](bool) {});
+        Require(t.SizeDip().cx <= 332, "a 360 page: the page less 2 x 14");
+        ContextToast::Spec i; i.automationId = L"BookmarkNoticeToast"; i.icon = ContextToast::Icon::Info; i.wrap = true; i.durationMs = 6000;
+        i.message = L"Rien n’a été déplacé"; i.detail = L"Ce favori a changé dans une autre fenêtre. Refaites le déplacement.";
+        t.Show(i, page, [](bool) {}); sz = t.SizeDip();
+        Require(sz.cx == 420 && t.LinesForTest() == 2 && sz.cy == 2 + 8 + 20 + 40 + 8 && t.Current().durationMs == 6000, "an information: its reason on 2 lines at 420, 78 high, gone after 6 s");
+        ContextToast::Spec e = i; e.icon = ContextToast::Icon::Error; e.error = true; e.wrap = false; e.message = L"Favoris non enregistrés sur le disque";
+        e.detail = L"Une autre fenêtre bloque le profil. Réessayez dans un instant."; e.action = TR(downloads_action_retry);
+        t.Show(e, page, [](bool) {}); sz = t.SizeDip(); const auto b = t.ActionBoxForTest(), l2 = t.LaneForTest();
+        Require(sz.cx == 420 && sz.cy == 118 && std::abs(b.left - l2.left) < .01f && t.Current().durationMs == 0, "a failure: 420 x 118, the button under the text aligned on it, stays");
         t.Dispose();
     }
     // --- Tooltip (C5): never activates, never takes clicks, delay then neighbour instant.

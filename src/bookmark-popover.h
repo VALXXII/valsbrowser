@@ -429,6 +429,8 @@ public:
         if (uia_.Listening()) { uia_.ChildrenChanged(GroupKey); uia_.Raise(GroupKey, UIA_Window_WindowOpenedEventId); }
     }
     void Hide() { Close(false); }
+    // Adresse 4 (« Changer de dossier » on the refusal toast): the keyboard on the Dossier menu, as after choosing a folder.
+    void FocusFolder() { if (!visible_) return; keyboard_ = true; SetFocus(hwnd_); focus_ = FolderHit; InvalidateRect(hwnd_, nullptr, FALSE); }
     // Test hooks (smoke run): type an address, press a key in a field.
     void SetUrlForTest(const std::wstring& text) { SetWindowTextW(url_, text.c_str()); Validate(); }
     void SetNameForTest(const std::wstring& text) { SetWindowTextW(name_, text.c_str()); }

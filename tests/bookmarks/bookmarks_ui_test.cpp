@@ -242,10 +242,10 @@ static void Client(){
         Later([]{EditBookmark(lemonde,RegionScreen('K'),true,true);});
         Expect(WaitFor([]{bool v=false;OnUi([&]{v=bookmarkPopover.Visible();});return v;}),"popover opens again");
         OnUi([]{bookmarkPopover.SetNameForTest(L"Le Monde renommé");bookmarkPopover.SetUrlForTest(L"lemonde..fr/x");bookmarkPopover.ClickedAwayForTest();});
-        bool shown=false;std::wstring said;OnUi([&]{shown=bookmarkPopover.Visible();said=bookmarkToast.Visible()?bookmarkToast.Message():L"";});
+        bool shown=false;std::wstring said;OnUi([&]{shown=bookmarkPopover.Visible();said=contextToast.Showing(L"BookmarkNoticeToast")?contextToast.Showing(L"BookmarkNoticeToast")->Current().message:L"";});
         Expect(!shown&&bookmarks.Find(lemonde)->title==L"Le Monde renommé"&&bookmarks.Find(lemonde)->url==oldUrl,"click elsewhere, invalid address: new name kept, old address kept");
         Expect(said==L"Adresse non valide : l'ancienne est gardée","click elsewhere, invalid address: the toast says the old address was kept");
-        OnUi([&]{bookmarkToast.HideNow();bookmarks.Rename(lemonde,oldTitle);BookmarksChanged();});}
+        OnUi([&]{contextToast.HideNow();bookmarks.Rename(lemonde,oldTitle);BookmarksChanged();});}
 
     // 6. Drawer: List with levels and expand states.
     OnUi([]{ShowBookmarksDrawer(true);});
@@ -262,7 +262,7 @@ static void Client(){
     OnUi([]{RemoveBookmark(demoPaper);});
     Expect(WaitFor([&]{return note.Has(L"Favori supprimé");}),"removal announced « Favori supprimé. Ctrl+Z pour annuler »");
     OnUi([]{
-        HWND toast=bookmarkToast.Window();
+        HWND toast=contextToast.WindowOf(L"BookmarkUndoToast");
         HRGN outline=CreateRectRgn(0,0,0,0);const int shape=GetWindowRgn(toast,outline);DeleteObject(outline);
         // The DWM-rounded corner (and its shadow) was revoked: no popup of ours casts a drop shadow.
         Expect(NativeUI::IsShadowless(toast)&&shape!=ERROR,"toast HWND is shadowless: region-rounded, never DWM-rounded (DWM rounding casts a shadow)");
@@ -274,9 +274,9 @@ static void Client(){
     for(auto lang:{I18n::Locale::Fr,I18n::Locale::En})OnUi([&]{
         I18n::SetForProcess(lang);
         ShowBookmarkToast(TRF(bookmark_folder_deleted,L"Veille technologique, design produit et lectures à reprendre plus tard"));
-        const auto slot=bookmarkToast.TextSlotForTest();
-        Expect(slot.right-slot.left<=NativeChrome::BookmarkToast::Layout::maxText+1&&bookmarkToast.TextTrimmedForTest(),lang==I18n::Locale::En?"toast (en): long folder name trimmed with an ellipsis inside the text lane":"toast (fr): long folder name trimmed with an ellipsis inside the text lane");
-        Capture(bookmarkToast.Window(),lang==I18n::Locale::En?L"toast-long-folder-en":L"toast-long-folder-fr");bookmarkToast.HideNow();
+        auto* card=contextToast.Showing(L"BookmarkUndoToast");   // Adresse 17: the C8 line toast, its text at most 420 then « … » and the tooltip
+        Expect(card&&card->SizeDip().cy==40&&card->TitleCutForTest()&&card->TipForTest()==card->Current().message,lang==I18n::Locale::En?"toast (en): long folder name ends in « … », the whole text as tooltip":"toast (fr): long folder name ends in « … », the whole text as tooltip");
+        if(card)Capture(card->Window(),lang==I18n::Locale::En?L"toast-long-folder-en":L"toast-long-folder-fr");contextToast.HideNow();
         I18n::SetForProcess(I18n::Locale::Fr);
     });
     // QA 16/12 Adresse 18: a deleted folder with a long name: the name is shortened, the end of the sentence (deleted, how many) stays.
@@ -284,10 +284,10 @@ static void Client(){
         I18n::SetForProcess(lang);
         const std::wstring longName=L"Recettes de cuisine de grand-mère et astuces de saison à reprendre plus tard";
         const auto sentence=[](const std::wstring& name){return TRP(bookmark_folder_deleted_links,24,name);};
-        ShowBookmarkToast(bookmarkToast.Fit(sentence,longName));const std::wstring shown=bookmarkToast.Message(),tail=lang==I18n::Locale::En?L"” deleted (24 bookmarks)":L"… » supprimé (24 favoris)";
-        Expect(shown.size()>tail.size()&&shown.compare(shown.size()-tail.size(),tail.size(),tail)==0&&!bookmarkToast.TextTrimmedForTest(),lang==I18n::Locale::En?"toast (en): long folder name shortened, « deleted (24 bookmarks) » kept":"toast (fr): long folder name shortened, « supprimé (24 favoris) » kept");
-        Expect(bookmarkToast.Fit(sentence,L"Recettes")==sentence(L"Recettes"),"a name that fits is never shortened");
-        Capture(bookmarkToast.Window(),lang==I18n::Locale::En?L"toast-long-folder-count-en":L"toast-long-folder-count-fr");bookmarkToast.HideNow();
+        ShowBookmarkToast(contextToast.Fit(sentence,longName));auto* card=contextToast.Showing(L"BookmarkUndoToast");const std::wstring shown=card?card->Current().message:L"",tail=lang==I18n::Locale::En?L"” deleted (24 bookmarks)":L"… » supprimé (24 favoris)";
+        Expect(shown.size()>tail.size()&&shown.compare(shown.size()-tail.size(),tail.size(),tail)==0&&card&&!card->TitleCutForTest(),lang==I18n::Locale::En?"toast (en): long folder name shortened, « deleted (24 bookmarks) » kept":"toast (fr): long folder name shortened, « supprimé (24 favoris) » kept");
+        Expect(contextToast.Fit(sentence,L"Recettes")==sentence(L"Recettes"),"a name that fits is never shortened");
+        if(card)Capture(card->Window(),lang==I18n::Locale::En?L"toast-long-folder-count-en":L"toast-long-folder-count-fr");contextToast.HideNow();
         I18n::SetForProcess(I18n::Locale::Fr);
     });
     if(uia5&&root)uia5->RemoveNotificationEventHandler(root,&note);
@@ -317,13 +317,48 @@ static void Interactions(){
     Expect(bookmarks.IndexOf(first)>0&&!bookmarkUndo.empty(),"drag reorders the band live and is undoable");
     UndoBookmark();Expect(bookmarks.IndexOf(first)==0,"drag undone");
     // Drop onto a folder's middle: moves inside.
+    // QA 16/12 Adresse 4 (Designer 17/12): the five refusals are seen, not only heard: a C8 failure (warning, title, reason and
+    // what to do), staying until acted on; the next change that works closes it. The store and the undo steps are put back after.
+    OnUi([&]{
+        namespace CT=NativeChrome::ContextToast;const BM::Store savedStore=bookmarks;const auto savedUndo=bookmarkUndo;contextToast.HideNow();
+        auto refused=[]{return contextToast.Showing(L"BookmarkRefusedToast");};
+        auto is=[&](const std::wstring& title,const std::wstring& reason,const std::wstring& action){auto* c=refused();return c&&c->Current().message==title&&c->Current().detail==reason&&c->Current().action==action&&c->Current().icon==CT::Icon::Error&&c->Current().error&&c->Current().durationMs==0;};
+        BM::Id deep=BM::BarRoot;for(int i=0;i<12;++i){const BM::Id f=bookmarks.AddFolder(deep,BM::End,L"Niveau "+std::to_wstring(i),0);if(!f)break;deep=f;}
+        // 1. A new folder past 8 levels.
+        Expect(!NewFolder(deep)&&is(TR(bookmark_folder_not_created),TR(bookmark_depth_create),L""),"Adresse 4.1: « Dossier non créé », 8 levels, no button, stays");
+        if(refused())Capture(refused()->Window(),L"refused-1-folder-depth");
+        // 2. Move to: past 8 levels; a folder into itself.
+        const BM::Id box=bookmarks.AddFolder(BM::BarRoot,BM::End,L"Boîte",0),inner=bookmarks.AddFolder(box,BM::End,L"Dedans",0);
+        MoveBookmarkTo(box,deep);Expect(bookmarks.Find(box)->parent==BM::BarRoot&&is(TR(bookmark_folder_not_moved),TR(bookmark_depth_move),L""),"Adresse 4.2: « Dossier non déplacé », 8 levels");
+        if(refused())Capture(refused()->Window(),L"refused-2-move-depth");
+        MoveBookmarkTo(box,inner);Expect(is(TR(bookmark_folder_not_moved),TR(bookmark_into_itself),L""),"Adresse 4.2: a folder into itself says so");
+        const BM::Id works=NewFolder(BM::BarRoot);Expect(works&&!refused(),"Adresse 4: the next change that works closes the refusal");
+        // 3. The edit bubble: the name saved, the folder refused; « Changer de dossier » reopens the bubble, the keyboard on Dossier.
+        CommitBookmark(box,L"Boîte renommée",L"",deep);
+        Expect(bookmarks.Find(box)->title==L"Boîte renommée"&&bookmarks.Find(box)->parent==BM::BarRoot&&is(TR(bookmark_folder_not_changed),TR(bookmark_depth_edit),TR(bookmark_change_folder)),"Adresse 4.3: « Dossier non changé », the name and address saved, « Changer de dossier »");
+        if(refused()){Capture(refused()->Window(),L"refused-3-edit-depth");refused()->ActivateForTest(1);}
+        Expect(bookmarkPopover.Visible()&&GetFocus()==bookmarkPopover.Window(),"Adresse 4.3: « Changer de dossier » reopens the bubble, the focus on the Dossier menu");
+        bookmarkPopover.Hide();
+        // 5 (before 4: it needs the room). Ctrl+Z past 10 000: nothing changes, the step stays, « refaites Ctrl+Z » is true.
+        const BM::Id part=bookmarks.AddFolder(BM::BarRoot,BM::End,L"Partie",0);bookmarks.Add(part,BM::End,L"a",L"https://example.com/a",0);RemoveBookmark(part);
+        std::vector<BM::Id> filler;for(int i=0;bookmarks.HasRoom();++i)filler.push_back(bookmarks.Add(BM::OtherRoot,BM::End,L"x",L"https://example.com/"+std::to_wstring(i),0));
+        const size_t steps=bookmarkUndo.size();UndoBookmark();
+        Expect(!bookmarks.Find(part)&&bookmarkUndo.size()==steps&&is(TR(bookmark_undo_failed),TR(bookmark_limit_undo),TR(bookmarks_manage)),"Adresse 4.5: « Annulation impossible », 10 000, the step kept");
+        if(refused())Capture(refused()->Window(),L"refused-5-undo-limit");
+        // 4. Adding at 10 000; « Gérer les favoris » opens the drawer.
+        BookmarkAddRefused();Expect(is(TR(bookmark_not_added),TR(bookmark_limit_add),TR(bookmarks_manage)),"Adresse 4.4: « Favori non ajouté », 10 000, « Gérer les favoris »");
+        if(refused()){Capture(refused()->Window(),L"refused-4-add-limit");refused()->ActivateForTest(1);}
+        Expect(bookmarksDrawer.Visible(),"Adresse 4.4: « Gérer les favoris » opens the bookmarks drawer");bookmarksDrawer.Hide(false,false);
+        for(int i=0;i<4;++i)bookmarks.Remove(filler[i]);UndoBookmark();Expect(bookmarks.Find(part)&&bookmarks.CountLinks(part)==1,"Adresse 4.5: room made, the same Ctrl+Z restores");
+        bookmarks=savedStore;bookmarkUndo=savedUndo;contextToast.HideNow();BookmarksChanged();
+    });
     {const BM::Id gh=chrome.bandItems[2].id;auto a=chrome.BandRect(2),f=chrome.BandRect(3);
         WndProc(window,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(px(a.left+10),px(y)));WndProc(window,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(px(a.left+40),px(y)));
         WndProc(window,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(px((f.left+f.right)/2),px(y)));WndProc(window,WM_LBUTTONUP,0,MAKELPARAM(px((f.left+f.right)/2),px(y)));
         Expect(bookmarks.Find(gh)->parent==projet,"dropping on a folder's middle moves the bookmark inside");UndoBookmark();Expect(bookmarks.Find(gh)->parent==BM::BarRoot,"drop undone");}
     // Delete from the keyboard, then undo.
     keyboardFocus=NativeChrome::BookmarkBase+1;const BM::Id folder=chrome.bandItems[1].id;BandKey(VK_DELETE);
-    Expect(!bookmarks.Find(folder)&&bookmarkToast.Visible()&&bookmarkToast.Message().find(L"Veille")!=std::wstring::npos,"Suppr removes the folder at once, toast names it");
+    Expect(!bookmarks.Find(folder)&&contextToast.Showing(L"BookmarkUndoToast")&&contextToast.Showing(L"BookmarkUndoToast")->Current().message.find(L"Veille")!=std::wstring::npos,"Suppr removes the folder at once, toast names it");
     Command(BookmarkUndoCommand);Expect(bookmarks.Find(folder)&&bookmarks.IndexOf(folder)==1&&bookmarks.CountLinks(folder)==4,"Ctrl+Z restores folder, place and contents");
     // Duplicate and remove the copy.
     const BM::Id copy=DuplicateBookmark(lemonde);Expect(copy&&bookmarks.IndexOf(copy)==bookmarks.IndexOf(lemonde)+1,"Dupliquer inserts the copy right after");UndoBookmark();Expect(!bookmarks.Find(copy),"duplicate undone");
@@ -420,7 +455,7 @@ int wmain(int argc,wchar_t** argv){setvbuf(stdout,nullptr,_IONBF,0);
     MSG msg;while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
     client.join();
     Interactions();Customize();Persistence();
-    bookmarkPopover.Hide();bookmarkToast.HideNow();
+    bookmarkPopover.Hide();contextToast.HideNow();
     DestroyWindow(window);DestroyWindow(helper);
     if(failures){std::fprintf(stderr,"%d bookmark UI check(s) failed\n",failures);return 1;}
     std::puts("PASS: bookmarks band, star, menus (UIA), popover, drawer, toast, keyboard, drag, undo, persistence");return 0;
