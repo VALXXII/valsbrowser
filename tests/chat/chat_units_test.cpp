@@ -1361,6 +1361,7 @@ static void TestOurCallArgs() {
         && !OurResultOk(Ours::Get, "Annotation introuvable : ann_x."), "the bridge's errors: not found, wrong token, too long, bad cursor");
     Check(!OurResultOk(Ours::Resolve, "Annotation ann_other close : resolved.", "ann_k3"), "resolve: another annotation's sentence is not this one's");
     Check(!OurResultOk(Ours::Claim, R"({"content":[{"type":"text","text":"Conflit"}],"isError":true})") && OurResultOk(Ours::Claim, R"({"content":[],"isError":false})"), "the whole MCP result relayed: its isError decides");
+    Check(OurResultOk(Ours::Resolve, R"({"ok":true})", "ann_k3") && OurResultOk(Ours::Release, R"({"done":1})"), "a structured answer without isError: a success (the bridge's errors are bare sentences)");
 }
 static void TestNoteReason() {
     using ChatReason::Clean; const std::size_t N = ChatReason::NoteReasonChars;
