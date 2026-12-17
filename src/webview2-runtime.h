@@ -268,22 +268,22 @@ struct InstallReport {
 };
 inline std::wstring InstallMessage(const InstallReport& r) {
     using O = InstallReport::Outcome;
-    wchar_t code[16]; swprintf(code, 16, L"0x%08lX", static_cast<unsigned long>(r.code));
+    // Never a code in the sentence (the HTTP status / error code is in the WEBVIEW2 RECOVERY log line): the reason and the next step.
     switch (r.outcome) {
-    case O::Finished: return r.code == 0 ? std::wstring(TR(wv2_install_finished_ok)) : TRF(wv2_install_finished_code, code);
+    case O::Finished: return r.code == 0 ? std::wstring(TR(wv2_install_finished_ok)) : std::wstring(TR(wv2_install_finished_code));
     case O::Cancelled: return TR(wv2_install_cancelled);
     case O::Detached: return TR(wv2_install_detached);
     case O::Busy: return TR(wv2_install_busy);
     case O::DownloadTimeout: return TR(wv2_install_download_timeout);
     case O::Network: return TR(wv2_install_network);
-    case O::Http: return TRF(wv2_install_http, std::to_wstring(r.code));
+    case O::Http: return TR(wv2_install_http);
     case O::Rejected: return TR(wv2_install_rejected);
     case O::TooLarge: return TR(wv2_install_too_large);
-    case O::Storage: return TRF(wv2_install_storage, code);
-    case O::Trust: return TRF(wv2_install_trust, code);
+    case O::Storage: return TR(wv2_install_storage);
+    case O::Trust: return TR(wv2_install_trust);
     case O::Publisher: return TR(wv2_install_publisher);
     case O::Unexpected: return TR(wv2_install_unexpected);
-    case O::Launch: return TRF(wv2_install_launch, code);
+    case O::Launch: return TR(wv2_install_launch);
     case O::Elevation: return TR(wv2_install_elevation);
     case O::Timeout: return TR(wv2_install_timeout);
     }

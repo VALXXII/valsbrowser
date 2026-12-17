@@ -606,6 +606,9 @@ LRESULT CALLBACK PostProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (w == PanelFocusTimer) { void PanelKeyboardTry(); PanelKeyboardTry(); return 0; }   // M4 panel (2)
         if (w == KeysBackTimer) { void KeysBackTick(); KeysBackTick(); return 0; }   // « Ton agent »: the browser back in front after a sign-in console
         if (w == HeldTimer) { KillTimer(h, HeldTimer); ReleaseHeld(); return 0; }   // M14: the element never came: the message leaves without it
+#if CHAT_HAS_TRANSITION
+        if (w == PeekTimer) { KillTimer(h, PeekTimer); if (auto t = ChatTab()) Query(t, L"peek", W(AnnotationHost::PeekArg("", false)), nullptr); return 0; }   // case 15: the frame of « annotation.show » goes
+#endif
         if (w == StopTimer) { KillTimer(h, StopTimer); if (turn.active && turn.cancelled) { DisposeSession(L"stop not answered"); if (turn.active) FinishTurn("cancelled"); } return 0; }   // M1   // i18n-exempt: log reason
         if (w == HoverTimer) { if ((!Open() && !BubbleOpen()) || !panelReady) { KillTimer(h, HoverTimer); return 0; } if (!PointerInPanel()) { KillTimer(h, HoverTimer); Send("pointer.leave"); Diag(L"pointer left the panel: hover tooltip closed"); } return 0; }
     }
@@ -1045,6 +1048,33 @@ void OnPanelMessage(const std::string& json) {
 #endif
         return;
     }
+    // Case 15 (contract 1.4 « annotation.show »): a row of the « terminées » chip — its element brought on screen (soft scroll)
+    // and framed a moment, as the chips' peek does (R26). Its selector comes from this session (the element sent with the
+    // message, a list / get result) or else from the annotation store by its id; gone, or on another page: nothing on screen, the log says why.
+    if (type == "annotation.show") {
+        const std::string id = m.Text("id", 64);
+        const auto show = [](const std::string& selector) {
+#if CHAT_HAS_TRANSITION
+            if (auto t = ChatTab()) { Query(t, L"peek", W(AnnotationHost::PeekArg(selector, true)), nullptr); if (post) SetTimer(post, PeekTimer, 1600, nullptr); }
+#else
+            (void)selector;
+#endif
+        };
+        if (const auto it = annotationTargets.find(id); it != annotationTargets.end() && !it->second.selector.empty()) { show(it->second.selector); return; }
+        // Not learnt in this session (a conversation opened again): read from the annotation store by its id, off the UI thread.
+        // Gone, or its element on another page: the same as the message's element card — nothing on screen, the log says why.
+        if (id.rfind("ann_", 0) != 0) { Diag(L"annotation.show: not an annotation id"); return; }   // i18n-exempt: log detail
+        auto found = std::make_shared<ChatTools::TargetFacts>();
+        Ann::Run([id, found] {
+                BA::Entry e; std::lock_guard<std::mutex> g(Ann::writeLock);
+                if (Ann::Store().Find(id, e).ok()) { found->id = id; found->selector = e.annotation.target.selector; found->name = e.annotation.target.accessibleName; }
+            }, [id, found, show] {
+                if (found->selector.empty()) { Diag(L"annotation.show: annotation not in the store, or without a selector"); return; }   // i18n-exempt: log detail
+                if (annotationTargets.size() < 2000) annotationTargets[id] = *found;
+                show(found->selector);
+            });
+        return;
+    }
     if (type == "bubble.size") {   // contract B 1.8, + R3 overflow (§20)
         const auto* w = v.Get("width"); const auto* h = v.Get("height"); if (!w || !h || !w->IsNumber() || !h->IsNumber()) return;
         auto edge = [&](const char* k) { const auto* e = v.Get(k); return e && e->IsNumber() && e->number >= 0 && e->number <= 10000 ? int(e->number) : 0; };
@@ -1173,6 +1203,15 @@ void OnPanelMessage(const std::string& json) {
     if (type == "link.open") { const std::string url = m.Text("url", 2000); if (url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0) CreateTab(W(url), -1, TR(tab_new), nullptr); else Diag(L"link refused: " + W(ClipUtf8(url, 120))); return; }
     if (type == "file.open") {   // shown in the Explorer (never executed): a file of the project folder only
         std::string rel = m.Text("path", 1024), abs; if (rel.empty() || folder.empty()) return;
+        // from the changes view (« Ouvrir le fichier »): only a file that this turn changed, as its turn.end lists it
+        if (const std::string turnId = m.Id("turnId"); !turnId.empty()) {
+            auto same = [](std::string a, std::string b) { for (auto& c : a) if (c == '\\') c = '/'; for (auto& c : b) if (c == '\\') c = '/'; return a == b; };
+            bool ofTurn = false;
+            for (const auto& item : ShownItems()) { const auto* ty = item.Get("type"); const auto* id = item.Get("turnId"); const auto* ch = item.Get("changes");
+                if (ty && ty->IsString() && ty->string == "turn.end" && id && id->IsString() && id->string == turnId && ch && ch->IsArray())
+                    for (const auto& c : ch->items) if (const auto* p = c.Get("path"); p && p->IsString() && same(p->string, rel)) ofTurn = true; }
+            if (!ofTurn) { Diag(L"file.open: not a file of that turn, ignored"); return; }   // i18n-exempt: log detail
+        }
         std::string root = U8(folder); for (auto& c : root) if (c == '\\') c = '/'; for (auto& c : rel) if (c == '\\') c = '/';
         if (!ChatPrompt::detail::Normalize(ChatPrompt::detail::Absolute(rel) ? rel : root + "/" + rel, abs) || !ChatPrompt::detail::StartsWithFolded(abs, root + "/")) return;
         std::wstring w = W(abs); for (auto& c : w) if (c == L'/') c = L'\\';

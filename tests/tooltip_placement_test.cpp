@@ -104,6 +104,24 @@ int main() {
         r = Place(rightmost, s, screen, gap, margin);
         Require(r.at.x + s.cx == screen.right - margin, "scaled: right edge margin");
     }
+    // The notice's ✕ (QA toasts 17/12): its tip goes above the notice, aligned with the ✕, never over the notice's lines;
+    // kept inside the screen; no room above: PlaceAbove refuses and the caller keeps today's place (Place).
+    {
+        const RECT screen{0, 0, 1280, 800};
+        const RECT card{14, 640, 434, 786}, close{398, 652, 422, 676};   // a long error: the ✕ on its first line
+        const SIZE s{250, 28};
+        TooltipPlacement::Result r;
+        Require(TooltipPlacement::PlaceAbove(close, card, s, screen, 6, 8, r) && r.above, "✕: room above the notice: above");
+        Require(r.at.y + s.cy + 6 == card.top, "✕: the usual gap over the notice's top");
+        Require(r.at.y + s.cy <= card.top, "✕: never over the notice's lines");
+        Require(std::labs(r.at.x + s.cx / 2 - Center(close)) <= 1 && r.at.x + r.arrowX == Center(close), "✕: aligned with the ✕ (centred on it)");
+        const RECT edge{1250, 652, 1274, 676}, wide{840, 640, 1280, 786};
+        Require(TooltipPlacement::PlaceAbove(edge, wide, s, screen, 6, 8, r) && r.at.x + s.cx == screen.right - 8, "✕ at the screen's edge: kept inside the screen");
+        const RECT high{14, 30, 434, 176}, highClose{398, 42, 422, 66};
+        Require(!TooltipPlacement::PlaceAbove(highClose, high, s, screen, 6, 8, r), "no room above the notice: refused");
+        const auto today = Place(highClose, s, screen, 6, 8);
+        Require(today.at.y == highClose.bottom + 6 && !today.above, "…then today's place, under the ✕");
+    }
     std::printf("tooltip placement: %d checks passed\n", checks);
     return 0;
 }

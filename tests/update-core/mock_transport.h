@@ -20,6 +20,7 @@ struct MockResponse {
     std::uint64_t declaredLength = UINT64_MAX;  // UINT64_MAX => body size
     std::size_t chunk = 64 * 1024;
     DWORD chunkDelayMs = 0;
+    bool connection = false;  // Failed with no HTTP answer at all (as WinHTTP send / receive / read errors)
 };
 
 // In-memory transport keyed by exact URL. Unknown URL => Failed (offline).
@@ -47,6 +48,7 @@ public:
             if (it == responses_.end()) return r.error = "offline", r;
             resp = it->second;
         }
+        if (resp.connection) return r.status = UpdateCore::HttpResult::Failed, r.connection = true, r.error = "network error", r;
         if (resp.status != UpdateCore::HttpResult::Ok) return r.status = resp.status, r;
         std::uint64_t length = resp.declaredLength == UINT64_MAX ? resp.body.size() : resp.declaredLength;
         if (length > maxBytes) return r.status = UpdateCore::HttpResult::TooLarge, r;

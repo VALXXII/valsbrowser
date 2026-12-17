@@ -21,6 +21,9 @@
 // may coalesce engine requests), counter « n sur m » (« 1 sur 999+ » beyond 999), arrows wrap,
 // Entrée / Maj+Entrée = next / previous, F3 / Maj+F3 too, Alt+C / Alt+W toggle the options,
 // Échap or ✕ close the bar and give focus back, Ctrl+F re-selects the field.
+// Exit: focus goes back at once, the bar leaves the way it came in 150 ms (the bookmark toast's exit time), fading
+// and rising its 8 DIP back, click-through; reopened meanwhile it comes back from where it is on screen (no snap).
+// Reduced motion: in and out at once.
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
@@ -37,7 +40,7 @@ inline constexpr float width = 420, height = 40, radius = 6, inset = 8;         
 inline constexpr float fieldLeft = 5, fieldRight = 242, fieldTop = 4, fieldBottom = 36, fieldRadius = 3, fieldPad = 8, fieldGap = 8;
 inline constexpr float button = 32, buttonRadius = 3, icon = 16;
 inline constexpr float caseLeft = 246, wordLeft = 278, separatorX = 314, prevLeft = 319, nextLeft = 351, closeLeft = 383;
-inline constexpr float textLine = 18, textSize = 14, enterMs = 160, slide = 8;
+inline constexpr float textLine = 18, textSize = 14, enterMs = 160, exitMs = 150, slide = 8;
 inline constexpr unsigned surface = 0x292929, hover = 0x333333, pressed = 0x3E3E3E;
 inline constexpr float border = 0x0F / 255.f, field = 0x0A / 255.f, danger = 0x14 / 255.f, text = 0xE6 / 255.f, counter = 0x99 / 255.f;
 inline constexpr float placeholder = 0x66 / 255.f, off = 0x80 / 255.f, separator = 0x1F / 255.f, glyph = .7f, disabled = .32f;
@@ -71,6 +74,7 @@ private:
     Chrome chrome_; Chrome* surface_ = &chrome_; Motion::State motion_; PopupKit::Pump pump_; PopupKit::GlyphCache glyphs_; Accessibility::Bridge uia_;
     Tooltip::Tip tip_; Hooks hooks_; Options options_; State state_ = State::Idle; int active_ = 0, count_ = 0;
     RECT page_{}; bool visible_ = false, reduced_ = false, keyboard_ = false, silent_ = false;
+    bool leaving_ = false;   // hidden for everyone (Visible() false, no node, no input), still fading out on screen
     int hover_ = 0, pressed_ = 0, focus_ = 0; Motion::Tween enter_; HFONT font_ = nullptr; HBRUSH fieldBrush_ = nullptr; COLORREF fieldColor_ = 0;
     NativeUI::AccentCaret caret_; std::wstring announced_;
 
@@ -169,6 +173,9 @@ private:
         SetWindowPos(hwnd_, HWND_TOP, p.x, p.y - Px(slide), Px(Layout::width), Px(Layout::height), SWP_NOACTIVATE);
         PopupKit::SetAlpha(hwnd_, progress);
     }
+    // While it fades out the bar lets the pointer through to the page (layered + transparent).
+    void PassThrough(bool through) { if (!hwnd_) return; const LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE); const LONG_PTR want = through ? ex | WS_EX_TRANSPARENT : ex & ~static_cast<LONG_PTR>(WS_EX_TRANSPARENT); if (want != ex) SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, want); }
+    void FinishExit() { leaving_ = false; PassThrough(false); if (hwnd_) ShowWindow(hwnd_, SW_HIDE); }
     RECT ScreenBox(int hit) const { const auto b = HitBox(hit); RECT r{Px(b.left), Px(b.top), Px(b.right), Px(b.bottom)}; MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT*>(&r), 2); return r; }
     // The tip keeps tooltipMargin from the page edges: Tip adds its own 8 DIP edge margin to these bounds.
     RECT TipBounds() const { const int inset = Px(Layout::tooltipMargin - TooltipPlacement::marginDip); RECT r = page_; r.right -= inset; r.left += inset; return r; }
@@ -262,7 +269,7 @@ private:
         case WM_KILLFOCUS: tip_.Hide(); Repaint(); return 0;
         case WM_APP + 1: keyboard_ = true; Activate(static_cast<int>(w)); return 0;
         case WM_DPICHANGED: if (visible_) Reposition(page_); return 0;
-        case WM_NCDESTROY: uia_.Detach(); hwnd_ = edit_ = nullptr; visible_ = false; break;
+        case WM_NCDESTROY: uia_.Detach(); hwnd_ = edit_ = nullptr; visible_ = leaving_ = false; break;
         }
         return DefWindowProcW(h, msg, w, l);
     }
@@ -312,7 +319,7 @@ public:
         pump_.Stop(); tip_.Dispose(); uia_.Detach(); chrome_.Dispose(); glyphs_.Clear();
         if (hwnd_ && IsWindow(hwnd_)) DestroyWindow(hwnd_);
         if (font_) DeleteObject(font_); if (fieldBrush_) DeleteObject(fieldBrush_);
-        font_ = nullptr; fieldBrush_ = nullptr; hwnd_ = edit_ = nullptr; visible_ = false;
+        font_ = nullptr; fieldBrush_ = nullptr; hwnd_ = edit_ = nullptr; visible_ = leaving_ = false;
     }
     // Opens (or re-focuses) the bar over `pageScreen` (screen px of the page area). `seed`
     // (selection or the tab's last search) replaces the text, selected; empty keeps it.
@@ -324,7 +331,12 @@ public:
         font_ = CreateFontW(-Px(Layout::textSize), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Inter Display");
         SendMessageW(edit_, WM_SETFONT, reinterpret_cast<WPARAM>(font_), FALSE);
         visible_ = true; chrome_.Resize();
-        if (!was) { enter_.Snap(reduced_ ? 1.f : 0.f); enter_.Set(1, Motion::Now(), Motion::Milliseconds(static_cast<int>(Layout::enterMs)), false, Motion::Curve::EaseOut); Place(enter_.Value(Motion::Now())); }
+        if (!was) {
+            // Reopened while it fades out: back in from where it is on screen (the same path, no snap).
+            const bool resumed = leaving_; leaving_ = false; PassThrough(false);
+            if (!resumed) enter_.Snap(reduced_ ? 1.f : 0.f);
+            enter_.Set(1, Motion::Now(), Motion::Milliseconds(static_cast<int>(Layout::enterMs)), reduced_, Motion::Curve::EaseOut); Place(enter_.Value(Motion::Now()));
+        }
         else Place(1);
         if (!seed.empty() && seed != Text()) SetWindowTextW(edit_, seed.c_str()); // EN_CHANGE → query
         PlaceEdit(); ShowWindow(hwnd_, SW_SHOW); chrome_.Resize(); Paint(); ValidateRect(hwnd_, nullptr);
@@ -333,13 +345,18 @@ public:
         Wake();
     }
     // Hides without notifying (main's tab switch, page navigation). Focus goes back to what had
-    // it at Show() when it still exists; main then moves focus into the page.
+    // it at Show() when it still exists; main then moves focus into the page. The bar is hidden
+    // for everyone at once (Visible() false, no accessible node, no input) and fades out on screen.
     void Hide() {
         if (!hwnd_ || !visible_) return;
         const bool had = GetFocus() == edit_ || GetFocus() == hwnd_;
-        visible_ = false; tip_.HideNow(); hover_ = pressed_ = focus_ = 0; motion_.ClearInteractions(); ShowWindow(hwnd_, SW_HIDE);
+        visible_ = false; tip_.HideNow(); hover_ = pressed_ = focus_ = 0; motion_.ClearInteractions();
+        if (GetCapture() == hwnd_) ReleaseCapture();
+        const auto now = Motion::Now(); const float shown = enter_.Value(now);
+        if (reduced_ || shown <= 0) { enter_.Snap(0); FinishExit(); }
+        else { leaving_ = true; PassThrough(true); enter_.Snap(shown); enter_.Set(0, now, Motion::Milliseconds(static_cast<int>(Layout::exitMs)), false, Motion::Curve::EaseOut); }
         if (had) { if (restore_ && IsWindow(restore_)) SetFocus(restore_); else if (owner_) SetForegroundWindow(owner_); }
-        restore_ = nullptr; pump_.Request({});
+        restore_ = nullptr; pump_.Request(NextWake(now));
     }
     void Focus() { if (visible_) { SetForegroundWindow(hwnd_); FocusField(); } }
     bool HasFocus() const { HWND f = GetFocus(); return hwnd_ && (f == hwnd_ || f == edit_); }
@@ -363,17 +380,20 @@ public:
     State CurrentState() const { return state_; }
     std::wstring CounterLabel() const { return Counter(); }
     bool Visible() const { return visible_; }
+    bool LeavingForTest() const { return leaving_; }
+    float OpacityForTest(Motion::Time now) const { return enter_.Value(now); }
     HWND Window() const { return hwnd_; }
     HWND Edit() const { return edit_; }
     Tooltip::Tip& TooltipForTest() { return tip_; }
-    void SetReducedMotion(bool reduced) { reduced_ = reduced; motion_.SetReducedMotion(reduced); tip_.SetReducedMotion(reduced); if (reduced) enter_.Settle(); }
+    void SetReducedMotion(bool reduced) { reduced_ = reduced; motion_.SetReducedMotion(reduced); tip_.SetReducedMotion(reduced); if (reduced) { enter_.Settle(); if (leaving_) FinishExit(); } }
     Motion::Wake NextWake(Motion::Time now) const {
         auto w = Motion::Earlier(motion_.NextWake(now), tip_.NextWake(now));
-        if (visible_ && enter_.Moving(now)) w = Motion::Earlier(w, Motion::Frame());
+        if (leaving_ || (visible_ && enter_.Moving(now))) w = Motion::Earlier(w, Motion::Frame());   // leaving_ ends in Frame: no timer at rest
         return w;
     }
     void Frame(Motion::Time now) {
         tip_.Frame(now);
+        if (leaving_) { if (enter_.Moving(now)) Place(enter_.Value(now)); else FinishExit(); return; }
         if (!visible_) return;
         Place(enter_.Value(now)); Paint(); ValidateRect(hwnd_, nullptr);
     }

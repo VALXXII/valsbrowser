@@ -88,6 +88,37 @@ inline bool AdmitInitialUri(const std::wstring& uri, bool (*isSandbox)(const std
     return web && !(isSandbox && isSandbox(uri));
 }
 
+// `uri` starts with `prefix` (lower case ASCII), whatever the case of its letters.
+inline bool StartsNoCase(const std::wstring& uri, const wchar_t* prefix) {
+    size_t i = 0;
+    for (; prefix[i]; ++i) { if (i >= uri.size()) return false; wchar_t c = uri[i]; if (c >= L'A' && c <= L'Z') c = wchar_t(c - L'A' + L'a'); if (c != prefix[i]) return false; }
+    return true;
+}
+// The origin of an http(s) address: « scheme://host[:port] », lower case, without user info; empty for anything else.
+inline std::wstring WebOrigin(const std::wstring& uri) {
+    std::wstring scheme;
+    if (StartsNoCase(uri, L"https://")) scheme = L"https://";
+    else if (StartsNoCase(uri, L"http://")) scheme = L"http://";
+    else return L"";
+    std::wstring host = uri.substr(scheme.size());
+    host = host.substr(0, host.find_first_of(L"/?#\\"));
+    if (const auto at = host.rfind(L'@'); at != std::wstring::npos) host = host.substr(at + 1);
+    if (host.empty()) return L"";
+    for (auto& c : host) if (c >= L'A' && c <= L'Z') c = wchar_t(c - L'A' + L'a');
+    return scheme + host;
+}
+
+// A document the page made itself and opens in a new tab (QA Fenêtres 17: an invoice or a statement as a PDF,
+// window.open(URL.createObjectURL(blob))): admitted when it is a blob: of the opener page's OWN origin, and, when the
+// engine says which frame asked, of that frame's origin too. Never another origin's blob (an ad frame of another site),
+// never blob:null (a sandboxed or opaque document), never data: or any other scheme (still refused, as before).
+inline bool AdmitOwnBlob(const std::wstring& uri, const std::wstring& openerPage, const std::wstring& sourceFrame) {
+    if (uri.size() < 6 || !StartsNoCase(uri, L"blob:")) return false;
+    const std::wstring made = WebOrigin(uri.substr(5));
+    if (made.empty() || made != WebOrigin(openerPage)) return false;
+    return sourceFrame.empty() || made == WebOrigin(sourceFrame);
+}
+
 // A refused window toward an application rather than a page (figma://…, zoommtg:, mailto: in a new tab or a
 // window.open): never a tab of ours, but Chrome and Edge still ask « Ouvrir l'application ? » for it, as for the same
 // link opened in the page. WebView2 raises no LaunchingExternalUriScheme for it (no navigation ever starts once the
