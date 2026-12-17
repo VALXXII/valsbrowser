@@ -282,6 +282,9 @@ struct Slot {
     // Réglages › Annotations · B's template (Layout::b…): Value rows wrap their title (`lines`) before a 14/18 value and a 12
     // DIP caret-down; Nav rows have a 14 DIP caret-right and 14/18 descriptions; Notes are 14/18 lines at `alpha` from `padTop`.
     bool tall = false; float alpha = .5f, padTop = 0;
+    // A note folding in or out under the row (QC Réglages 5): `lines` from `noteAt` on are drawn at `noteAlpha`, `noteShift`
+    // DIP from their place (they arrive from 8 DIP above as the row opens).
+    size_t noteAt = SIZE_MAX; float noteAlpha = 1, noteShift = 0;
 };
 // Key in LayoutInput::lines of the section's shortcut reminder (no hit: it is read, not focused).
 inline constexpr int ShortcutsNoteKey = -2;
@@ -295,6 +298,9 @@ inline constexpr int PendingSwitchKey = -6, PendingValueKey = -7, PendingLeadKey
 inline constexpr int SentLineKey(int k) { return -10 - k; }
 // One profile as the drawer lists it (Paper P02 « Profils · liste »).
 struct ProfileItem { std::wstring id, name; const char* glyph = nullptr; D2D1_COLOR_F ink{1, 1, 1, 1}; bool current = false; };
+inline constexpr float DrawerNoteTravel = 8;   // QC Réglages 5 (Paper): the note glides 8 DIP down as its row opens
+// A row's note as drawn (QC Réglages 5): its lines (kept while it leaves), the row's share of their height, their opacity.
+struct NoteFold { std::vector<std::wstring> lines; float h = 0, a = 0; };
 // Per-frame inputs of the pure layout.
 struct LayoutInput {
     const std::map<int, std::vector<std::wstring>>* lines = nullptr; // wrapped descriptions by hit
@@ -325,6 +331,9 @@ struct LayoutInput {
     float editorHeight = 0;                                    // Profils › <profil>: the editor block
     // « Langue » (shown when the host can save the preference): the saved language, and whether the last save failed.
     bool language = false; I18n::Locale languageSaved = I18n::Locale::Fr; bool languageFailed = false;
+    // The notes of « Langue », « Lecture automatique », « Bloquer les cookies tiers », « Affichage lissé » as they fold (by
+    // hit). No entry: the note as it stands, fully open.
+    std::map<int, NoteFold> noteFold;
 };
 // Phosphor Bold « translate » (official @phosphor-icons/core path, Paper p-K-0), drawn like the Profils glyph.
 inline constexpr const char* TranslateGlyph = "M250.73,210.63l-56-112a12,12,0,0,0-21.46,0l-20.52,41A84.2,84.2,0,0,1,114,126.22,107.48,107.48,0,0,0,139.33,68H160a12,12,0,0,0,0-24H108V32a12,12,0,0,0-24,0V44H32a12,12,0,0,0,0,24h83.13A83.69,83.69,0,0,1,96,110.35,84,84,0,0,1,83.6,91a12,12,0,1,0-21.81,10A107.55,107.55,0,0,0,78,126.24,83.54,83.54,0,0,1,32,140a12,12,0,0,0,0,24,107.47,107.47,0,0,0,64-21.07,108.4,108.4,0,0,0,45.39,19.44l-24.13,48.26a12,12,0,1,0,21.46,10.73L151.41,196h65.17l12.68,25.36a12,12,0,1,0,21.47-10.73ZM163.41,172,184,130.83,204.58,172Z";
@@ -362,7 +371,17 @@ inline std::vector<Slot> ContentSlots(View view, const LayoutInput& in, float sc
     };
     auto lead = [&](Kind kind, int hit, const wchar_t* icon, const wchar_t* text, std::wstring value) { auto* s = add(kind, hit, row, text, std::move(value)); s->icon = icon; return s; };
     auto pendingNote = [&](int key) { auto lines = described(key); if (lines.empty()) lines.push_back(TR(language_pending)); return lines; };
-    auto pending = [&](int hit, bool note) { auto lines = described(hit); if (note) { const auto p = pendingNote(PendingSwitchKey); lines.insert(lines.end(), p.begin(), p.end()); } return lines; };
+    auto noteOf = [&](int hit, std::vector<std::wstring> current) { NoteFold f; const auto it = in.noteFold.find(hit); if (it != in.noteFold.end()) f = it->second; else { f.lines = std::move(current); f.h = f.a = f.lines.empty() ? 0.f : 1.f; } return f; };
+    auto withNote = [](Slot* s, const NoteFold& f) { s->noteAt = s->lines.size(); s->lines.insert(s->lines.end(), f.lines.begin(), f.lines.end()); s->noteAlpha = f.a; s->noteShift = -(1 - f.h) * DrawerNoteTravel; };
+    // A switch whose note folds under its description; a value row whose note folds under its label.
+    auto switchNoted = [&](int hit, const wchar_t* label, bool on) {
+        auto desc = described(hit); const auto f = noteOf(hit, on ? pendingNote(PendingSwitchKey) : std::vector<std::wstring>{});
+        auto* s = add(Kind::Switch, hit, TwoLine(desc.size()) + f.h * f.lines.size() * descriptionLine, label); s->lines = std::move(desc); withNote(s, f); return s;
+    };
+    auto valueNoted = [&](int hit, const wchar_t* label, std::wstring value, std::vector<std::wstring> current) {
+        const auto f = noteOf(hit, std::move(current));
+        auto* s = add(Kind::Value, hit, f.lines.empty() ? row : row + f.h * (TwoLine(f.lines.size()) - row), label, std::move(value)); withNote(s, f); return s;
+    };
     if (view == View::Main) {
         add(Kind::Search, SearchField, field);
         endGroup();
@@ -381,8 +400,8 @@ inline std::vector<Slot> ContentSlots(View view, const LayoutInput& in, float sc
             std::vector<std::wstring> lines;
             if (in.languageFailed) { lines = described(LanguageFailedKey); if (lines.empty()) lines.push_back(TR(language_save_failed)); }
             else if (in.languageSaved != I18n::Current()) lines = pendingNote(PendingLeadKey);
-            auto* s = add(Kind::Value, LanguageHit, lines.empty() ? row : TwoLine(lines.size()), TR(language_label), UiLanguage::Autonym(in.languageSaved));
-            s->path = TranslateGlyph; s->lines = std::move(lines); s->error = in.languageFailed;
+            auto* s = valueNoted(LanguageHit, TR(language_label), UiLanguage::Autonym(in.languageSaved), std::move(lines));
+            s->path = TranslateGlyph; s->error = in.languageFailed;
         }
         endGroup();
         lead(Kind::Nav, CatTabs, L"tabs-mask", TR(settings_tabs), st ? (st->restoreTabs ? TR(settings_tabs_restored) : TR(settings_tabs_not_restored)) : L"");
@@ -420,7 +439,7 @@ inline std::vector<Slot> ContentSlots(View view, const LayoutInput& in, float sc
         add(Kind::Value, Tracking, row, TR(settings_tracking), st ? BrowserSettings::Info(st->tracking).label : L"");
         twoLine(AdBlock, TR(settings_ad_blocker));
         twoLine(HttpsOnly, TR(settings_https_only));
-        { auto lines = pending(ThirdPartyCookies, in.cookiesPending); auto* s = add(Kind::Switch, ThirdPartyCookies, TwoLine(lines.size()), TR(settings_third_party_cookies)); s->lines = std::move(lines); }
+        switchNoted(ThirdPartyCookies, TR(settings_third_party_cookies), in.cookiesPending);
         endGroup();
         labelAt(TR(settings_group_forms));
         twoLine(Passwords, TR(settings_passwords));
@@ -447,14 +466,10 @@ inline std::vector<Slot> ContentSlots(View view, const LayoutInput& in, float sc
         add(Kind::Value, BookmarksBarHit, row, TR(settings_bookmarks_bar), st ? BrowserSettings::ShortLabel(st->bookmarksBar) : L"");
         twoLine(ReduceMotion, TR(settings_reduce_motion));
         twoLine(FocusModeHit, TR(settings_focus_mode));
-        { auto lines = pending(GrayscaleText, in.grayscalePending); auto* s = add(Kind::Switch, GrayscaleText, TwoLine(lines.size()), TR(settings_grayscale_text)); s->lines = std::move(lines); }
+        switchNoted(GrayscaleText, TR(settings_grayscale_text), in.grayscalePending);
         endGroup();
         labelAt(TR(settings_group_sound));
-        {
-            auto note = in.autoplayPending ? pendingNote(PendingValueKey) : std::vector<std::wstring>{};
-            auto* s = add(Kind::Value, AutoplayHit, note.empty() ? row : TwoLine(note.size()), TR(settings_autoplay), st ? BrowserSettings::Info(st->autoplay).label : L"");
-            s->lines = std::move(note);
-        }
+        valueNoted(AutoplayHit, TR(settings_autoplay), st ? BrowserSettings::Info(st->autoplay).label : L"", in.autoplayPending ? pendingNote(PendingValueKey) : std::vector<std::wstring>{});
         twoLine(MuteBackground, TR(settings_mute_background));
         y -= rowGap;
     } else if (view == View::Annotations) {
@@ -813,6 +828,33 @@ private:
     // Address fields: reveal lanes, a choice waiting for its address, the edit in progress.
     Lane customReveal_, homeReveal_; bool customPending_ = false, homePending_ = false;
     Lane customLines_, homeLines_; mutable float customLinesValue_ = 1, homeLinesValue_ = 1;   // lines under each field (hint or error)
+    // QC Réglages 5: the notes that come and go under four rows (« Fermez toutes les fenêtres… », or why the language was not
+    // saved) fold their row open on DrawerMotion::fold and fade in gliding 8 DIP down; reduced motion: the height at once, a
+    // 100 ms fade (leaving: the fade first, then the height).
+    struct NoteLane { Lane h, a; std::vector<std::wstring> lines; bool on = false; };
+    static constexpr int NoteHits[] = {LanguageHit, AutoplayHit, ThirdPartyCookies, GrayscaleText};
+    std::map<int, NoteLane> noteLanes_; mutable Motion::Time revealNow_{}; mutable bool revealTarget_ = false;
+    std::vector<std::wstring> Measured(int key, const wchar_t* text) const { const auto it = lines_.find(key); return it != lines_.end() && !it->second.empty() ? it->second : std::vector<std::wstring>{text}; }
+    std::vector<std::wstring> NoteNow(int hit) const {
+        if (!state_) return {};
+        if (hit == LanguageHit) { if (!hooks_.saveLanguage) return {}; if (languageFailed_) return Measured(LanguageFailedKey, TR(language_save_failed)); return languageSaved_ != I18n::Current() ? Measured(PendingLeadKey, TR(language_pending)) : std::vector<std::wstring>{}; }
+        const bool pending = hit == AutoplayHit ? state_->autoplay != launchAutoplay_ : hit == ThirdPartyCookies ? state_->blockThirdPartyCookies != launchCookies_ : state_->grayscaleText != launchGrayscale_;
+        if (!pending) return {};
+        return hit == AutoplayHit ? Measured(PendingValueKey, TR(language_pending)) : Measured(PendingSwitchKey, TR(language_pending));
+    }
+    void SyncNotes(Motion::Time now, bool snap = false) {
+        for (const int hit : NoteHits) {
+            auto& n = noteLanes_[hit]; auto current = NoteNow(hit); const bool on = !current.empty(); if (on) n.lines = std::move(current);
+            const float v = on ? 1.f : 0.f;
+            if (snap) { n.on = on; n.h.Snap(v); n.a.Snap(v); continue; }
+            if (on == n.on) continue;
+            n.on = on;
+            if (!Reduced()) { n.h.Set(v, now, Motion::Milliseconds(0), Downloads::DrawerMotion::fold, Downloads::DrawerMotion::foldSpring); n.a.Set(v, now, Motion::Milliseconds(0), Downloads::DrawerMotion::fold, Downloads::DrawerMotion::foldSpring); }
+            else if (on) { n.h.Snap(1); n.a.Set(1, now, Motion::Milliseconds(0), Downloads::Reveal::fade); }
+            else { n.a.Set(0, now, Motion::Milliseconds(0), Downloads::Reveal::fade); n.h.Set(0, now, Downloads::Reveal::fade, Motion::Milliseconds(1)); }
+        }
+        Invalidate(); Schedule(now);
+    }
     // Root footer's layout switch: 1 while a hover / keyboard label shows (the hairline sits 10 DIP higher).
     Lane switchReveal_;
     HWND edit_ = nullptr; int editing_ = 0; RECT editRect_{}; bool editShown_ = false; bool cancelEdit_ = false; HFONT editFont_ = nullptr; UINT editDpi_ = 0;
@@ -930,6 +972,7 @@ private:
         LayoutInput in; in.lines = &lines_;
         if (state_) { std::wstring f = FolderText(hooks_.downloadFolder ? hooks_.downloadFolder() : state_->downloadFolder); if (f.rfind(L"…\\", 0) == 0) f = f.substr(2); in.folderName = f; } in.noSitesLines = noSitesLines_;   // i18n-exempt: path elision mark
         in.customReveal = customRevealValue_; in.homeReveal = homeRevealValue_; in.customLines = customLinesValue_; in.homeLines = homeLinesValue_;
+        for (const auto& [hit, n] : noteLanes_) { NoteFold f; f.lines = n.lines; f.h = revealTarget_ ? n.h.Target() : n.h.Value(revealNow_); f.a = revealTarget_ ? n.a.Target() : n.a.Value(revealNow_); if (f.h <= 0 && f.a <= 0 && !n.on) f.lines.clear(); in.noteFold[hit] = std::move(f); }
         in.language = static_cast<bool>(hooks_.saveLanguage); in.languageSaved = languageSaved_; in.languageFailed = languageFailed_;
         in.autoplayPending = state_ && state_->autoplay != launchAutoplay_;
         in.cookiesPending = state_ && state_->blockThirdPartyCookies != launchCookies_;
@@ -945,6 +988,7 @@ private:
     }
     mutable float customRevealValue_ = 0, homeRevealValue_ = 0;
     void Reveals(Motion::Time now, bool target) const {
+        revealNow_ = now; revealTarget_ = target;
         customRevealValue_ = target ? customReveal_.Target() : customReveal_.Value(now);
         homeRevealValue_ = target ? homeReveal_.Target() : homeReveal_.Value(now);
         customLinesValue_ = target ? customLines_.Target() : customLines_.Value(now); homeLinesValue_ = target ? homeLines_.Target() : homeLines_.Value(now);
@@ -1202,7 +1246,10 @@ private:
         else {
             // Two-line row (Paper): label 16 DIP, description 14 DIP at 50%, 2 DIP apart, 8 DIP padding.
             Label16(s.text, Layout::textLeft, s.top + Layout::twoLinePad, track.left - 16, .7f + .3f * on);
-            for (size_t k = 0; k < s.lines.size(); ++k) Label14(s.lines[k], Layout::textLeft, s.top + Layout::twoLinePad + 22 + k * Layout::descriptionLine, track.left - 8, .5f);
+            for (size_t k = 0; k < s.lines.size(); ++k) {
+                const bool note = k >= s.noteAt; const float a = note ? s.noteAlpha : 1.f; if (a <= .002f) continue;
+                Label14(s.lines[k], Layout::textLeft, s.top + Layout::twoLinePad + 22 + k * Layout::descriptionLine + (note ? s.noteShift : 0.f), track.left - 8, .5f * a);
+            }
         }
         // Track: 10% white off, 70% on. Knob: 70% white off, the canvas on.
         const auto v = Interaction(s.hit, now);
@@ -1265,7 +1312,10 @@ private:
         // (x 44 when the row has a glyph, Paper p-K-0), danger ink for an error.
         const float noteLeft = (s.icon || s.path || s.glyph) ? Layout::nameLeft : Layout::textLeft;
         if (s.error) pc_->ink = D2D1::ColorF(Design::Danger::r, Design::Danger::g, Design::Danger::b, 1);
-        for (size_t k = 0; k < s.lines.size(); ++k) Label14(s.lines[k], noteLeft, s.top + 6 + 22 + k * Layout::descriptionLine, Layout::rowRight - 8, s.error ? 1.f : .5f);
+        for (size_t k = 0; k < s.lines.size(); ++k) {
+            const bool note = k >= s.noteAt; const float a = note ? s.noteAlpha : 1.f; if (a <= .002f) continue;
+            Label14(s.lines[k], noteLeft, s.top + 6 + 22 + k * Layout::descriptionLine + (note ? s.noteShift : 0.f), Layout::rowRight - 8, (s.error ? 1.f : .5f) * a);
+        }
         pc_->ink = D2D1::ColorF(1, 1, 1, 1);
     }
     // ---- Réglages › Annotations · B (Paper 27IH-0) -------------------------------------------------------------
@@ -2503,6 +2553,7 @@ private:
         // « À propos de Browser »: the host closes the drawer and opens the A8 window (not Modal(): the drawer must not
         // take the keyboard back from it). `keyboard`: Entrée / Espace / UIA, for the window's focus ring.
         else if (hit == AboutVersion) { if (AboutOn()) { hooks_.about(keyboard); return; } }
+        SyncNotes(Motion::Now());   // a choice that brings or takes away a note folds its row
         Repoint(); RefreshTips(); Invalidate(); Schedule(Motion::Now());
     }
     // ---- Address fields -----------------------------------------------------------
@@ -2838,7 +2889,7 @@ public:
     Design::Box AgentActionForTest(const Slot& s) const { return AgentAction(s); }
     TrailingSpan TrailingForTest(const Slot& s) const { return Trailing(s); }
     float TextWidthForTest(const std::wstring& text, float size) const { return pc_->TextWidth(text, size, false, false, size >= 16 ? -.16f : -.14f); }
-    void SettleForTest() { for (auto& h : agentH_) h.Snap(h.Target()); installEnd_ = {}; opens_.Snap(opens_.Target()); slide_.Snap(slide_.Target()); page_.Snap(page_.Target()); for (auto& l : scrolls_) l.Snap(l.Target()); for (int i = 0; i < SwitchCount; ++i) { switches_[i].Snap(switches_[i].Target()); knobPress_[i].Snap(0); } customLines_.Snap(customLines_.Target()); homeLines_.Snap(homeLines_.Target()); }
+    void SettleForTest() { for (auto& h : agentH_) h.Snap(h.Target()); installEnd_ = {}; opens_.Snap(opens_.Target()); slide_.Snap(slide_.Target()); page_.Snap(page_.Target()); for (auto& l : scrolls_) l.Snap(l.Target()); for (int i = 0; i < SwitchCount; ++i) { switches_[i].Snap(switches_[i].Target()); knobPress_[i].Snap(0); } customLines_.Snap(customLines_.Target()); homeLines_.Snap(homeLines_.Target()); for (auto& [hit, n] : noteLanes_) { n.h.Snap(n.h.Target()); n.a.Snap(n.a.Target()); } }
     void ScrollForTest(float y) { scrolls_[depth_].Snap(std::clamp(y, 0.f, MaxScroll(Current(), Motion::Now(), true))); }
     void HoverForTest(int hit) { Interact(hit, 0); }
     // The root footer's layout switch and « BETA » chip (tests/settings_layout_switch_test.cpp).
@@ -2939,6 +2990,7 @@ public:
             LoadChat(target == View::Agents); // the « Agents » row shows the ready agents (detected again when it opens on « Agents »)
             RefreshProfiles(); // the « Profils » row (and its current profile) is there from the first frame
             if (hooks_.savedLanguage) { languageSaved_ = hooks_.savedLanguage(); languageFailed_ = false; }   // « Langue »: the preference as stored now
+            SyncNotes(now, true);   // the notes as they stand, open from the first frame
             defaultBrowser_ = hooks_.defaultBrowser ? hooks_.defaultBrowser() : -1;   // the card: Windows' answer now
             cardClock_ = now; cardLayer_.shaded = {};                               // its halftone loop starts on Paper's frame
             if (target != View::Main) { views_[1] = target; depth_ = 1; page_.Snap(1); scrolls_[1].Snap(0); }
@@ -3012,7 +3064,7 @@ public:
         RefreshProfiles(); MeasureB();
         const auto now = Motion::Now(); const bool reduced = Reduced();
         for (int i = 0; i < SwitchCount; ++i) switches_[i].Set(SwitchValue(SwitchHits[i]) ? 1.f : 0.f, now, Motion::Milliseconds(0), reduced ? Motion::Milliseconds(0) : Timing::toggle, Timing::switchSpring);
-        SyncReveals(now);
+        SyncReveals(now); SyncNotes(now);
         plate_.Set(EngineTop(SelectedIndex()), now, Motion::Milliseconds(0), reduced ? Motion::Milliseconds(0) : Timing::select, Timing::selectSpring);
         SetChecking(hooks_.version && hooks_.version().checking, now);
         if (Searching()) results_ = Find();
@@ -3042,6 +3094,7 @@ public:
         for (auto& lane : scrolls_) moving = moving || lane.Moving(now);
         for (auto& lane : switches_) moving = moving || lane.Moving(now);
         for (auto& lane : knobPress_) moving = moving || lane.Moving(now);
+        for (const auto& [hit, n] : noteLanes_) moving = moving || n.h.Moving(now) || n.a.Moving(now);
         return moving;
     }
     Motion::Wake NextWake(Motion::Time now) const {
