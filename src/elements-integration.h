@@ -1165,6 +1165,9 @@ NativeChrome::ContextToast::Spec WindowLaunchFailedSpec(WindowLaunchFailure why)
     NativeChrome::ContextToast::Spec s;s.automationId=L"WindowLaunchFailedToast";s.icon=NativeChrome::ContextToast::Icon::Error;s.error=true;s.durationMs=0;
     s.message=TR(window_launch_failed);
     s.detail=why==WindowLaunchFailure::Busy?TR(window_launch_failed_busy):why==WindowLaunchFailure::Disk?TR(window_launch_failed_disk):TR(window_launch_failed_refused);
+    // The reason and what to do (Spec::help). Refused: the handover was written before the launch (OpenWindowWith), so its
+    // tabs are kept and the next start reopens them; never said for Busy / Disk, where they live only in this toast.
+    s.help=why==WindowLaunchFailure::Busy?TR(window_launch_failed_busy_help):why==WindowLaunchFailure::Disk?TR(window_launch_failed_disk_help):TR(window_launch_failed_refused_help);
     s.action=TR(downloads_action_retry);return s;
 }
 void ShowWindowLaunchFailed(const std::wstring& id){

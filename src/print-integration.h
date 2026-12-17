@@ -274,8 +274,8 @@ PdfFailure PdfFailureIn(const std::wstring& folder,DWORD error=0){
 NativeChrome::ContextToast::Spec PdfFailedSpec(PdfFailure why){
     namespace CT=NativeChrome::ContextToast;CT::Spec s;s.automationId=L"PdfFailedToast";s.icon=CT::Icon::Error;s.error=true;s.durationMs=0;s.closable=true;
     s.message=TR(pdf_failed);
-    switch(why){case PdfFailure::Folder:s.detail=TR(pdf_failed_folder);break;case PdfFailure::Disk:s.detail=TR(download_error_disk_full);break;
-        case PdfFailure::ReadOnly:s.detail=TR(pdf_failed_read_only);break;case PdfFailure::Page:s.detail=TR(pdf_failed_page);break;case PdfFailure::TabClosed:s.detail=TR(pdf_failed_tab_closed);break;}
+    switch(why){case PdfFailure::Folder:s.detail=TR(pdf_failed_folder);s.help=TR(pdf_failed_folder_help);break;case PdfFailure::Disk:s.detail=TR(download_error_disk_full);s.help=TR(pdf_failed_disk_help);break;
+        case PdfFailure::ReadOnly:s.detail=TR(pdf_failed_read_only);s.help=TR(pdf_failed_read_only_help);break;case PdfFailure::Page:s.detail=TR(pdf_failed_page);break;case PdfFailure::TabClosed:s.detail=TR(pdf_failed_tab_closed);break;}
     if(why!=PdfFailure::TabClosed)s.action=TR(print_retry);
     return s;
 }
@@ -345,6 +345,7 @@ PrintFailure PrintFailureOf(COREWEBVIEW2_PRINT_STATUS status,bool tabGone){
 NativeChrome::ContextToast::Spec PrintErrorSpec(PrintFailure why){
     namespace CT=NativeChrome::ContextToast;CT::Spec s;s.automationId=PrintErrorToastId;s.icon=CT::Icon::Error;s.error=true;
     s.message=TR(print_failed);s.detail=why==PrintFailure::Offline?TR(print_offline):why==PrintFailure::TabClosed?TR(print_failed_tab_closed):TR(print_failed_windows);
+    if(why==PrintFailure::Windows)s.help=TR(print_failed_windows_help);   // the reason and what to do (Spec::help)
     s.action=why==PrintFailure::TabClosed?std::wstring():std::wstring(TR(print_retry));s.durationMs=0;s.closable=true;return s;
 }
 std::map<UINT_PTR,std::function<void()>> printLater;UINT_PTR printLaterId=100;
