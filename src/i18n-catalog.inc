@@ -658,6 +658,7 @@ I18N(close_window_reopen_with, L"Rouvrez-les depuis l'historique ou avec", L"Reo
 I18N(key_shift, L"Maj", L"Shift")
 I18N(common_dont_ask_again, L"Ne plus demander", L"Don’t ask again")
 I18N(close_window_download_running, L"Un téléchargement est en cours et sera annulé.", L"A download is in progress and will be canceled.")
+I18N(close_window_download_paused, L"Un téléchargement est en pause et sera annulé.", L"A download is paused and will be canceled.")
 I18N(close_window_cancel_download, L"Fermer et annuler le téléchargement", L"Close and cancel the download")
 I18N(open_many_partial_title, L"Ouvrir {0} des {1} favoris ?", L"Open {0} of {1} bookmarks?")
 I18N(open_many_partial_body, L"Cette fenêtre compte déjà {0} onglets et en accepte {1} au maximum. Les {2} derniers favoris ne seront pas ouverts.", L"This window already has {0} tabs and allows {1} at most. The last {2} bookmarks won’t be opened.")

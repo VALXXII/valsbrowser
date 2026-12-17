@@ -351,10 +351,10 @@ void PublishDirtyWorkspaces() {
         WorkspaceScope scope(w); PublishProfileWindow(w != activeWorkspace);
     }
 }
-// Downloads running in a profile cached in this window (closing the window cancels them: asked first).
+// Downloads running or paused in a profile cached in this window (closing the window cancels them: asked first).
 int ParkedDownloadsRunning() {
     int n = 0;
-    for (auto* w : LiveWorkspaces()) { if (w == activeWorkspace) continue; WorkspaceScope scope(w); for (const auto& d : downloads) if (d.state == DL::State::InProgress) ++n; }
+    for (auto* w : LiveWorkspaces()) { if (w == activeWorkspace) continue; WorkspaceScope scope(w); for (const auto& d : downloads) if (DL::LostOnClose(d)) ++n; }
     return n;
 }
 

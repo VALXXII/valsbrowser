@@ -392,6 +392,8 @@ inline bool FromUtf8(const std::string& s, std::wstring& out) {
     return true;
 }
 inline bool Persistent(const Item& item) { return item.state == State::Completed || item.state == State::Failed || item.state == State::Cancelled; }
+// Closing the window cancels these, so the close question names them: running (held included) or paused by the user.
+inline bool LostOnClose(const Item& item) { return item.state == State::InProgress || item.state == State::Paused; }
 inline void WriteHistory(std::ostream& out, const std::vector<Item>& items) {
     out << "browser-downloads 2\n";
     size_t written = 0;
