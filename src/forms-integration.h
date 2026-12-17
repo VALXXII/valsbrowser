@@ -267,8 +267,8 @@ std::wstring FormsDrawerReason(FormsWhy why, bool withAction) {
 // the raw detail for the sentence's tooltip (the file's name, never its path or content, and the code).
 int FormsDrawerTrouble(std::wstring& tip) {
     tip.clear(); if (!FormsListWanted() || dataDir.empty() || FormsCached()) return 0;
-    if (formsTrouble == Forms::FileTrouble::Damaged) { tip = L"form-entries \u00B7 code 1 (damaged)"; return 1; }
-    if (formsTrouble == Forms::FileTrouble::Newer) { tip = L"form-entries \u00B7 code 2 (version " + std::to_wstring(formsNewerVersion) + L")"; return 2; }
+    if (formsTrouble == Forms::FileTrouble::Damaged) { tip = L"form-entries \u00B7 code 1 (damaged)"; return 1; }   // i18n-exempt: the raw technical detail (file name and code), tooltip only
+    if (formsTrouble == Forms::FileTrouble::Newer) { tip = L"form-entries \u00B7 code 2 (version " + std::to_wstring(formsNewerVersion) + L")"; return 2; }   // i18n-exempt: the raw technical detail (file name and code), tooltip only
     return 0;
 }
 // « Repartir d'une liste vide »: the damaged file copied aside first, then an empty list (Forms::StartEmptyList).
