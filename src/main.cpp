@@ -5733,8 +5733,8 @@ void AnnounceDuplicated(const std::wstring& label){accessibility.Notify(Accessib
 // Raised on the Réglages button: it always exists, unlike drawer rows.
 void AnnounceDataCleared(){accessibility.Notify('S',TR(a11y_data_cleared),L"ClearData");}
 // Raised on the History button that opened the drawer (the drawer is painted, it has no UIA tree of its own).
-void AnnounceHistory(const std::wstring& text){accessibility.Notify('Y',text.c_str(),L"History");}
-void AnnounceDownloadRestarted(const std::wstring& file){accessibility.Notify('D',TRF(downloads_restarted,file).c_str(),L"DownloadRestarted");}   // i18n-exempt: UIA activity id   // i18n-exempt: UIA activity id
+void AnnounceHistory(const std::wstring& text){accessibility.Notify('Y',text.c_str(),L"History");}   // i18n-exempt: UIA activity id
+void AnnounceDownloadRestarted(const std::wstring& file){accessibility.Notify('D',TRF(downloads_restarted,file).c_str(),L"DownloadRestarted");}   // i18n-exempt: UIA activity id
 LRESULT CALLBACK AddressProc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
     if(msg==WM_IME_STARTCOMPOSITION)addressKeys.SetComposing(true);
     if(msg==WM_IME_ENDCOMPOSITION)addressKeys.SetComposing(false);
