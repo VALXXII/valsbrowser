@@ -963,7 +963,11 @@ bool CloseWindowAllowed(bool demo,std::function<void(bool)> result){
     DL::Item parkedItem;if(!running&&parkedRunning){parkedItem.path=TRP(close_window_other_profile_downloads,parkedRunning);running=&parkedItem;}
     if(!demo&&!running&&(n<=1||!settings.confirmCloseTabs))return true;
     if(modalOpen&&!demo)return false; // one question at a time
-    auto spec=running&&!demo?MD::CloseWindowSpec(std::max(n,1),DL::FileName(running->path),BrowserUpdate::ToastModel::FormatSize((std::uint64_t)std::max<std::int64_t>(running->received,0),(std::uint64_t)std::max<std::int64_t>(running->total,0)) /* E2: 1 decimal, total unknown = received only */):MD::CloseWindowSpec(std::max(n,2));
+    // « Onglets » 13: the sentence says what really happens. Another window of the profile open: this window's session is
+    // removed at its close (WindowSessions::Release); else they come back at the next start only with « Rouvrir les
+    // onglets » on. Never by Ctrl+Maj+T (the closed tabs list is the window's own).
+    const bool reopenAtStart=settings.restoreTabs&&(windowId.empty()||!WindowSessions::OthersOpen(dataDir,windowId));
+    auto spec=running&&!demo?MD::CloseWindowSpec(std::max(n,1),DL::FileName(running->path),BrowserUpdate::ToastModel::FormatSize((std::uint64_t)std::max<std::int64_t>(running->received,0),(std::uint64_t)std::max<std::int64_t>(running->total,0)) /* E2: 1 decimal, total unknown = received only */):MD::CloseWindowSpec(std::max(n,2),L"",L"",reopenAtStart);
     if(running&&!demo&&n<=1)spec.title=TR(close_window_question);
     // F4: a private window's tabs cannot be reopened (no history, no Ctrl+Maj+T) and « Ne plus demander »
     // is not offered here (its settings write belongs to the normal windows' transaction).
