@@ -1038,11 +1038,12 @@ bool SplitDragMove(POINT point){
     return true;
 }
 // Release while lifted. A refused or empty target cancels (the tab flies home).
+bool splitCancelSaid=false;   // the refusal's reason was just said: no « Glisser annulé » over it (same UIA activity: it would replace it)
 void CommitSplitDrag(){
     auto tab=tabDrag.tab;auto target=tabDrag.target;auto v=CurrentSplit();auto partner=v.group?nullptr:SplitPartner(tab);
     if(!tab||target.kind==SV::Kind::None||target.kind==SV::Kind::Refuse||(target.kind==SV::Kind::Split&&!partner)){
-        if(target.kind==SV::Kind::Refuse)AnnounceSplit(TRF(split_announce_drag_canceled_reason,RefusalTitle(target.needed)));
-        EndSplitDrag(true);return;
+        if(target.kind==SV::Kind::Refuse){AnnounceSplit(TRF(split_announce_drag_canceled_reason,RefusalTitle(target.needed)));splitCancelSaid=true;}
+        EndSplitDrag(true);splitCancelSaid=false;return;
     }
     tabDrag.lifted=false;chrome.liftedIndex=-1;
     ApplySplitTarget(tab,target,partner,v);
@@ -1077,7 +1078,7 @@ void EndSplitDrag(bool restore){
             if(chrome.sidebar&&i<(int)chrome.SideColumn().tabs.size()){const auto& r=chrome.SideColumn().tabs[i];splitAnim.card.Set({r.left,r.top,r.right,r.bottom});}   /* #127: back to its row in the column */
             splitAnim.fade=.30f;splitAnim.plateOpacity.Set(0);splitAnim.cardScale.Set(100);splitAnim.frame.pill.shown=false;splitAnim.returning=true;
             splitAnim.last=NativeChrome::Motion::Now();ScheduleMotion(splitAnim.last);
-            if(restore)AnnounceSplit(TR(split_announce_drag_canceled));
+            if(restore&&!splitCancelSaid)AnnounceSplit(TR(split_announce_drag_canceled));
         }else FinishSplitAnimation();
     }
     SyncSplitDecor();InvalidateRect(window,nullptr,FALSE);
@@ -5734,7 +5735,7 @@ void SyncAccessibility(){
     const long long focus=AccessibleFocus();
     if(focus!=accessibleState.focus){accessibleState.focus=focus;accessibility.Raise(focus,UIA_AutomationFocusChangedEventId);}
 }
-void AnnounceSplit(const std::wstring& text){accessibility.Notify(AccessibleTabKey(current),text.c_str(),L"SplitView");}
+void AnnounceSplit(const std::wstring& text){TabsAnnounce(AccessibleTabKey(current),text,L"SplitView");}
 void AnnounceCopied(){accessibility.Notify('C',TR(link_copied),L"CopyLink");}
 void AnnounceDuplicated(const std::wstring& label){accessibility.Notify(AccessibleTabKey(current),TRF(tab_duplicated,label).c_str(),L"DuplicateTab");}
 // Raised on the Réglages button: it always exists, unlike drawer rows.

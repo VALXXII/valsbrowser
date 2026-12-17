@@ -108,6 +108,16 @@ int wmain(int argc, wchar_t** argv) {
         tabsToastShown = {}; Command('U'); QaExpect(tabsToastShown.id.empty(), "10: nothing closed: no toast");
     }
 
+    // 15. A refused split view drop: the reason is said, not covered by « Glisser annulé ».
+    {   auto a = QaTab(L"Left"), b = QaTab(L"Right"); pages = {a, b}; current = 0; ApplyPages(); chrome.Build(2, current);
+        tabDrag = {}; tabDrag.tab = b; tabDrag.active = true; tabDrag.lifted = true; tabDrag.origin = 1; tabDrag.target.kind = SV::Kind::Refuse; tabDrag.target.needed = 4;
+        tabsSaid = {}; CommitSplitDrag();
+        QaExpect(tabsSaid.activity == L"SplitView" && tabsSaid.text.find(RefusalTitle(4)) != std::wstring::npos && tabsSaid.text != TR(split_announce_drag_canceled),
+                 "15: the refusal's reason is the last thing said");
+        QaExpect(!tabDrag.lifted && !b->group && pages[1] == b, "15: the drag is over, nothing split, the tab at its place");
+        CancelTabDrag();
+    }
+
     pages.clear(); current = -1; DestroyWindow(window); window = nullptr;
     std::printf("%s: %d checks, %d failures\n", qaFailures ? "FAIL" : "PASS", qaChecks, qaFailures);
     std::fflush(stdout); TerminateProcess(GetCurrentProcess(), qaFailures ? 1 : 0); return qaFailures ? 1 : 0;
