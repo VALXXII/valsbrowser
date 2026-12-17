@@ -50,6 +50,9 @@ namespace Hosted::shortcuts_test {
 namespace Hosted::bookmarks_ui_test {
 #include "../bookmarks/bookmarks_ui_test.cpp"
 }
+namespace Hosted::history_undo_test {
+#include "../ui/history_undo_test.cpp"
+}
 namespace Hosted::settings_layout_keep_test {
 #include "../atelier-a/settings_layout_keep_test.cpp"
 }
@@ -84,6 +87,7 @@ int wmain(int argc, wchar_t** argv) {
     HOSTED(navigation_errors_test)
     HOSTED(shortcuts_test)
     HOSTED(bookmarks_ui_test)
+    HOSTED(history_undo_test)
     HOSTED(settings_layout_keep_test)
     HOSTED(new_tab_test)
     HOSTED(duplicate_tab_test)

@@ -358,8 +358,44 @@ static void Interactions(){
         BookmarkAddRefused();Expect(is(TR(bookmark_not_added),TR(bookmark_limit_add),TR(bookmarks_manage)),"Adresse 4.4: « Favori non ajouté », 10 000, « Gérer les favoris »");
         if(refused()){Capture(refused()->Window(),L"refused-4-add-limit");refused()->ActivateForTest(1);}
         Expect(bookmarksDrawer.Visible(),"Adresse 4.4: « Gérer les favoris » opens the bookmarks drawer");bookmarksDrawer.Hide(false,false);
+        // Review 8: a new folder at 10 000 says the real reason (not « 8 niveaux »), with « Gérer les favoris »; the band, the
+        // drawer and the edit bubble all create through NewFolder.
+        Expect(!NewFolder(BM::BarRoot)&&is(TR(bookmark_folder_not_created),TR(bookmark_limit_add),TR(bookmarks_manage)),"Review 8: « Dossier non créé » at 10 000: 10 000 favoris, « Gérer les favoris »");
         for(int i=0;i<4;++i)bookmarks.Remove(filler[i]);UndoBookmark();Expect(bookmarks.Find(part)&&bookmarks.CountLinks(part)==1,"Adresse 4.5: room made, the same Ctrl+Z restores");
         bookmarks=savedStore;bookmarkUndo=savedUndo;contextToast.HideNow();BookmarksChanged();
+    });
+    // Review 5, 6, 7: the stack's queue and the bookmark cards.
+    OnUi([&]{
+        namespace CT=NativeChrome::ContextToast;contextToast.HideNow();
+        auto failure=[](const wchar_t* id){CT::Spec s;s.automationId=id;s.icon=CT::Icon::Error;s.error=true;s.durationMs=0;s.message=L"Échec";s.detail=L"Raison";s.action=L"Réessayer";return s;};
+        auto fill=[&]{for(const wchar_t* id:{L"Q1",L"Q2",L"Q3"})contextToast.Show(failure(id),PageScreenRect(),[](bool){});};
+        // 5. A print sent while its progress card waits in the queue: the card leaves the queue, never shows later.
+        fill();auto job=std::make_shared<PrintJob>();job->printer=L"Imprimante";
+        contextToast.Show(PrintProgressSpec(job->printer),PageScreenRect(),[](bool){});
+        Expect(contextToast.WaitingForTest()==1,"Review 5: the progress card queued behind 3 failures");
+        PrintJobEnded(job,S_OK,COREWEBVIEW2_PRINT_STATUS_SUCCEEDED);
+        Expect(contextToast.WaitingForTest()==0&&!contextToast.Visible(PrintProgressToastId),"Review 5: printed: the queued progress card is gone, it never comes in as « Impression en cours… »");
+        contextToast.HideNow();
+        // 6. « Profil supprimé » queued: its countdown does not run unseen.
+        fill();const auto savedUndo=profileUndo;profileUndo.active=true;profileUndo.tomb.profile.name=L"Test";profileUndo.until=GetTickCount64()+10000;
+        ShowDeletedToast();Expect(contextToast.WaitingForTest()==1,"Review 6: « Profil supprimé » queued");
+        const ULONGLONG until=profileUndo.until;Sleep(300);ProfileUndoTick();
+        Expect(profileUndo.active&&profileUndo.until>until,"Review 6: while queued, the countdown holds (its end moves on)");
+        KillTimer(window,ProfileUndoTimerId);profileUndo=savedUndo;contextToast.HideNow();
+        // 7. A failed save, then the success that follows: two cards, the failure stays.
+        ShowBookmarkSaveFailed(ProfileStore::Result::Failed,nullptr);ShowBookmarkToast(TR(bookmark_deleted));
+        Expect(contextToast.Showing(BookmarkSaveToastId)&&contextToast.Showing(BookmarkUndoToastId),"Review 7: « Favori supprimé » never replaces « Favoris non enregistrés »");
+        // Two different failures coexist.
+        ShowBookmarkRefused(TR(bookmark_folder_not_changed),TR(bookmark_depth_edit));
+        Expect(contextToast.Showing(BookmarkSaveToastId)&&contextToast.Showing(BookmarkRefusedToastId),"Review 7: two different failures side by side");
+        contextToast.HideNow();
+        // A failure takes the place of the passing bookmark card (its window, morphing).
+        ShowBookmarkToast(TR(bookmark_deleted));HWND passing=contextToast.WindowOf(BookmarkUndoToastId);
+        ShowBookmarkRefused(TR(bookmark_folder_not_moved),TR(bookmark_into_itself));
+        Expect(!contextToast.Showing(BookmarkUndoToastId)&&contextToast.WindowOf(BookmarkRefusedToastId)==passing&&contextToast.CountForTest()==1,"Review 7: a failure takes the passing bookmark card's place");
+        contextToast.HideNow();
+        // 9. Minimised: the bookmark cards go at once (no fade left to finish when the window comes back).
+        ShowBookmarkToast(TR(bookmark_deleted));passing=contextToast.WindowOf(BookmarkUndoToastId);HideBookmarkToasts();Expect(passing&&!contextToast.Showing(BookmarkUndoToastId)&&!IsWindowVisible(passing),"Review 9: minimised: the card is gone at once");
     });
     {const BM::Id gh=chrome.bandItems[2].id;auto a=chrome.BandRect(2),f=chrome.BandRect(3);
         WndProc(window,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(px(a.left+10),px(y)));WndProc(window,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(px(a.left+40),px(y)));
