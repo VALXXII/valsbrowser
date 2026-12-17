@@ -106,6 +106,14 @@ $e = $win.FindFirst($S::Descendants, (New-Object System.Windows.Automation.Prope
 if (-not $e) {{ 'error=no {name}'; exit }}
 $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); 'invoked=' + $e.Current.Name
 '''
+# The same, the toast found first then pressed at a set moment (PowerShell takes seconds to start: « after 9 s » is 9 s).
+PS_INVOKE_AT = PS_HEAD + r'''
+$e = $win.FindFirst($S::Descendants, (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, '{name}')))
+if (-not $e) {{ 'error=no {name}'; exit }}
+$p = $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+while ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -lt {at}) {{ Start-Sleep -Milliseconds 20 }}
+$late = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - {at}; $p.Invoke(); 'invoked=' + $e.Current.Name; 'late=' + $late
+'''
 
 
 def ps(script):
@@ -201,20 +209,29 @@ def rows(d, word):
     return [n for n in drawer_nodes(d) if n[1].startswith(word + ',')]
 
 
-def click_remove(d, remove_name, index=0):
+def click_remove(d, remove_name, index=0, then=None, gap=0.06):
+    """Clicks row `index`'s ✕; `then`: row `then`'s ✕ `gap` s later (both found first: reading the tree takes seconds).
+    The first row folds where it was, so the next one is still at its own place when clicked mid-fold."""
     xs = [n for n in drawer_nodes(d) if n[0] == remove_name]
-    if len(xs) <= index:
+    wanted = [index] + ([then] if then is not None else [])
+    if len(xs) <= max(wanted):
         return False
-    l, t, r, b = map(int, xs[index][3].split(','))
-    w = wt.RECT(); u32.GetWindowRect(d, ctypes.byref(w)); x, y = (l + r) // 2 - w.left, (t + b) // 2 - w.top
-    lp = (y << 16) | (x & 0xFFFF)
-    u32.PostMessageW(d, WM_MOUSEMOVE, 0, lp); u32.PostMessageW(d, WM_LBUTTONDOWN, 1, lp); u32.PostMessageW(d, WM_LBUTTONUP, 0, lp)
+    w = wt.RECT(); u32.GetWindowRect(d, ctypes.byref(w))
+    for k, i in enumerate(wanted):
+        l, t, r, b = map(int, xs[i][3].split(',')); x, y = (l + r) // 2 - w.left, (t + b) // 2 - w.top
+        lp = (y << 16) | (x & 0xFFFF)
+        if k:
+            time.sleep(gap)
+        u32.PostMessageW(d, WM_MOUSEMOVE, 0, lp); u32.PostMessageW(d, WM_LBUTTONDOWN, 1, lp); u32.PostMessageW(d, WM_LBUTTONUP, 0, lp)
     return True
 
 
-def toast_undo(p, undo):
+def toast_undo(p, undo, at):
+    """Presses the toast's button at `at` (time.time() seconds); False if it is gone by then."""
     t = windows(p.pid, 'LisiereContextToast')
-    return bool(t) and 'invoked' in ps(PS_INVOKE.format(hwnd=int(t[0]), name=undo))
+    r = ps(PS_INVOKE_AT.format(hwnd=int(t[0]), name=undo, at=int(at * 1000))) if t else {}
+    print(f'     toast pressed {int(r["late"]) if r.get("late", "").lstrip("-").isdigit() else "?"} ms after the set moment' if 'invoked' in r else f'     toast: {r.get("error", "no window")}', flush=True)
+    return 'invoked' in r
 
 
 def ctrl_z(d):
@@ -241,11 +258,10 @@ def scenario(name, language='fr', reduced=False):
     check(bool(listed) and listed[0][1] == (f'adresse, 1 sur 4, Suppr pour retirer' if fr else 'address, 1 of 4, press Delete to remove'), f'{name}: read « {listed[0][1] if listed else "?"} »')
     shoot(f'{name}-list-96', d)
     for wait in ([1.0, 9.0] if not reduced else [1.0]):
-        click_remove(d, W['remove'], 0); time.sleep(0.4)
+        click_remove(d, W['remove'], 0); clicked = time.time(); time.sleep(0.4)
         check(stored(data) == order[1:], f'{name}: ✕ removes at once (the file has 3)')
         shoot(f'{name}-removed-{int(wait)}s-96', d)
-        time.sleep(max(0, wait - 0.4))
-        check(toast_undo(p, W['undo']), f'{name}: « {W["undo"]} » after {wait:.0f} s')
+        check(toast_undo(p, W['undo'], clicked + wait), f'{name}: « {W["undo"]} » after {wait:.0f} s')
         time.sleep(0.6)
         check(stored(data) == order, f'{name}: after {wait:.0f} s the address is back, same order')
         check([n[0] for n in rows(d, W['word'])] == order, f'{name}: the list shows it again')
@@ -254,7 +270,7 @@ def scenario(name, language='fr', reduced=False):
         check(not windows(p.pid, 'LisiereContextToast') and stored(data) == order[1:], f'{name}: 10 s later the toast is gone and the removal stays')
         click_remove(d, W['remove'], 0); time.sleep(0.4); ctrl_z(d); time.sleep(0.8)
         check(stored(data) == order[1:], f'{name}: Ctrl+Z in the drawer puts it back')
-        click_remove(d, W['remove'], 0); time.sleep(0.06); click_remove(d, W['remove'], 0); time.sleep(1.0)
+        click_remove(d, W['remove'], 0, then=1, gap=0.06); time.sleep(1.0)
         check(len(stored(data)) == 1 and len(rows(d, W['word'])) == 1, f'{name}: two removals 60 ms apart (the first still folding): 1 left')
         shoot(f'{name}-interrupted-96', d)
         click_remove(d, W['remove'], 0); time.sleep(0.3)
