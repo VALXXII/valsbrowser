@@ -61,6 +61,19 @@ struct TabLayoutFrame {
 // curve runs backwards on close, so both directions travel the same path.
 inline float TabContentOpacity(float presence) noexcept { return Ease((presence-.3f)/.7f); }
 
+// A sleeping tab draws dimmed (favicon 40 %, title 32 %, never the selected tab). Its dimming `dim` (1 asleep at rest,
+// 0 none) follows the selection's fade like the surface (QC Onglets 6): selecting a sleeping tab wakes it at once (the
+// host), so the tabs seen asleep stay in `dozing` until their selection fade ends, and nothing switches mid-fade.
+namespace TabSleep {
+inline constexpr float favicon = .4f, title = .32f;
+inline float Favicon(float dim) noexcept { return 1-(1-favicon)*Clamp(dim); }
+inline float Title(float rest, float dim) noexcept { return rest+(title-rest)*Clamp(dim); }
+inline float Dim(std::set<unsigned>& dozing, unsigned key, bool asleep, bool selected, float emphasis) {
+    if (asleep || (selected && emphasis < 1 && dozing.count(key))) { dozing.insert(key); return 1-Clamp(emphasis); }
+    dozing.erase(key); return 0;
+}
+}
+
 class TabStripMotion {
     struct Entry { unsigned key = 0; Spring presence{.002f}; Tween fade, exit; bool closing = false, fresh = false; Time born{}; };
     TabMotionParams params_;

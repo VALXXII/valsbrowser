@@ -335,6 +335,12 @@ public:
     }
     void ClearFaviconBitmaps(){for(auto& item:faviconBitmaps)Drop(item.second);faviconBitmaps.clear();}
     std::vector<bool> sleeping; // per tab (set with the favicons): suspended background tabs draw dimmed
+    std::set<unsigned> dozing;  // tabs drawn asleep, until their selection fade ends (Motion::TabSleep, QC Onglets 6)
+    // A tab's sleep dimming (1 asleep, 0 none) on the selection's fade `emphasis` (closed tabs' keys pruned).
+    float SleepDim(int n,int selected,float emphasis){
+        if(dozing.size()>tabKeys.size())for(auto it=dozing.begin();it!=dozing.end();)it=std::find(tabKeys.begin(),tabKeys.end(),*it)==tabKeys.end()?dozing.erase(it):std::next(it);
+        return Motion::TabSleep::Dim(dozing,TabKey(n),n<(int)sleeping.size()&&sleeping[n],n==selected,Motion::Clamp(emphasis));
+    }
     // Keeps the GPU copy of every image this chrome still draws (tabs, closing-tab ghosts, bookmarks bar,
     // the field's suggestion icon): each is uploaded once per target, not on every paint.
     void SetFavicons(std::vector<std::shared_ptr<const FaviconImage>> images){favicons=std::move(images);
@@ -1460,14 +1466,14 @@ public:
         alpha*=content;
         const Sidebar::Box rb{row.left,row.top,row.right,row.bottom};
         const auto fav=Sidebar::FaviconIn(rb,L.mode);
-        const bool asleep=!active&&i<(int)sleeping.size()&&sleeping[i];
-        DrawFavicon(i,R(fav),(asleep?.4f:1.f)*alpha);
+        const float dim=SleepDim(i,selected,emphasis);   // asleep: dimmed on the selection's fade (Onglets 6), never switched at its middle
+        DrawFavicon(i,R(fav),Motion::TabSleep::Favicon(dim)*alpha);
         if(focus==TabBase+i)FocusRing(row,Design::Radius::control);
         if(!full){if(shown)target->PopAxisAlignedClip();return fill;}   // compact: the icon alone
         const bool closeShown=h>0||focus==CloseBase+i;
         const auto t=Sidebar::TitleIn(rb,closeShown);
         // A sleeping row's title rests at 32 % and its hover rises from there (Onglets 5: it no longer jumps to the awake rest first).
-        const float restBase=asleep?.32f:K::titleRest,rest=restBase+(K::titleHover-restBase)*h;
+        const float restBase=Motion::TabSleep::Title(K::titleRest,dim),rest=restBase+(K::titleHover-restBase)*h;
         const float o=(rest+(K::titleActive-rest)*emphasis)*labels*alpha;
         FadedText(title,R(t),Design::Type::label.size,o,false,active,0);
         if(closeShown){const auto cb=R(Sidebar::CloseIn(rb));const float press=motion?motion->Visual(CloseBase+i,now).press:0;
@@ -1950,16 +1956,17 @@ public:
                 if(emphasis>0||tabHover>0||n==dragIndex||group==visibleTabGroup){FillShape(tab,rl,rr,fill);filled=true;}
                 StrokeShape({tab.left+.5f,tab.top+.5f,tab.right-.5f,tab.bottom-.5f},std::max(0.f,rl-.5f),std::max(0.f,rr-.5f),1,Design::Focus::pointerOpacity);}
             else if(emphasis>0||tabHover>0||n==dragIndex){Color(fill);target->FillRoundedRectangle(D2D1::RoundedRect(tab,radius,radius),brush);filled=true;}
-            // Sleeping (never the selected tab): favicon at 40%, title at 32% instead of muted.
-            const bool asleep=n!=selected&&n<(int)sleeping.size()&&sleeping[n];
+            // Sleeping (never the selected tab): favicon at 40%, title at 32% instead of muted. The title (muted -> secondary)
+            // and the dimming follow the surface's selection fade (Onglets 6), not the selection itself.
+            const float dim=SleepDim(n,selected,emphasis),selectedness=Motion::Clamp(emphasis),titleRest=Motion::TabSleep::Title(Design::Text::muted,dim);
             if(keyed){auto& snap=tabSnapshots[item.key];if(n<(int)titles.size())snap.title=titles[n];snap.favicon=n<(int)favicons.size()?favicons[n]:nullptr;snap.fill=filled?fill:Design::Surface::canvas;snap.selected=n==selected;}
             if(focus==TabBase+n)FocusRing(tab,radius);
             if(partial)target->PushAxisAlignedClip(tab,D2D1_ANTIALIAS_MODE_ALIASED);
             const float a=item.opacity;
             // Narrow selected tab: the close glyph cross-fades in over the favicon it replaces.
             const float closeShown=closable?(focus==CloseBase+n?1.f:tabHover):0.f;
-            DrawFavicon(n,{favicon.left,favicon.top,favicon.right,favicon.bottom},(strip.SwapsClose(n,selected)?1-closeShown:1)*(asleep?.4f:1)*a);
-            if(strip.Titled()&&title.right-title.left>=Design::Size::icon)Text(titles[n],{title.left,title.top,title.right,title.bottom},Design::Type::label.size,(n==selected?Design::Text::secondary:asleep?.32f:Design::Text::muted)*a,false,Design::Type::label.medium,Design::Type::label.tracking);
+            DrawFavicon(n,{favicon.left,favicon.top,favicon.right,favicon.bottom},(strip.SwapsClose(n,selected)?1-closeShown:1)*Motion::TabSleep::Favicon(dim)*a);
+            if(strip.Titled()&&title.right-title.left>=Design::Size::icon)Text(titles[n],{title.left,title.top,title.right,title.bottom},Design::Type::label.size,(titleRest+(Design::Text::secondary-titleRest)*selectedness)*a,false,Design::Type::label.medium,Design::Type::label.tracking);
             // Paper v2: with the close showing, the title dissolves into the tab surface over 20 DIP
             // and the close sits on solid surface; at rest the title keeps the full width and its « … ».
             const float titleVeil=strip.Titled()&&strip.HasClose()&&closable?std::min(1.f,closeShown):0.f;
