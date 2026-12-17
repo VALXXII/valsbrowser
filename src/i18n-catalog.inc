@@ -934,6 +934,7 @@ I18N(shortcut_undo_bookmark, L"Annuler la dernière modification de favori", L"U
 I18N(shortcut_section_help, L"Aide", L"Help")
 I18N(shortcuts_title, L"Raccourcis clavier", L"Keyboard shortcuts")
 I18N(shortcut_sandbox, L"Sandbox des composants", L"Component sandbox")
+I18N(shortcut_profile_menu, L"Menu des profils", L"Profiles menu")
 I18N(shortcuts_no_match, L"Aucun raccourci ne correspond.", L"No shortcut matches.")
 I18N(shortcuts_filter, L"Filtrer les raccourcis", L"Filter shortcuts")
 I18N(toast_tab_limit_detail, L"C'est le maximum pour une fenêtre. Fermez-en ou continuez dans une nouvelle fenêtre.", L"That’s the maximum for one window. Close some or continue in a new window.")
