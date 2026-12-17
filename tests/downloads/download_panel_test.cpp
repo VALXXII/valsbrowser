@@ -620,7 +620,8 @@ static int FailureTipChecks(const std::wstring& root) {
     items[2].id = 3; items[2].state = State::Cancelled; items[2].path = L"C:\\d\\stopped.bin";
     expect(FailureText(items[0].reason) == L"Disk full" && FailureText(items[0].reason).find(L"Failed") == std::wstring::npos, "T3: the row shows the short reason alone (no « Failed · »)");
     const auto help = FailureTip(items[0]);
-    expect(help.sentence == L"There isn\u2019t enough space left on drive C:. Free up some space, then try again." && help.code == L"Code: FILE_NO_SPACE", "T3: the tooltip names the real drive, then « Code: FILE_NO_SPACE »");
+    expect(help.sentence == L"There isn\u2019t enough space left on drive C. Free up some space, then try again." && help.code == L"Code: FILE_NO_SPACE", "T3: the tooltip names the real drive, then « Code: FILE_NO_SPACE »");
+    { Item d = items[0]; d.path = L"e:\\photos\\full.zip"; expect(FailureTip(d).sentence.find(L":.") == std::wstring::npos && FailureTip(d).sentence.find(L"drive E.") != std::wstring::npos, "QA N1 lot: the drive is its letter alone (« drive E. », never « E:. »)"); }
     { Item d = items[0]; d.path = L"\\\\server\\share\\full.zip"; expect(FailureTip(d).sentence.empty(), "T3: no drive letter (network path): no sentence naming a drive"); }
     { Item d = items[0]; d.reason = ReasonFor(Engine::FileAccessDenied); d.path = L"D:\\Work\\Reports\\a.pdf"; expect(FailureTip(d).sentence == L"Windows won\u2019t save to \u201cReports\u201d. Try again and choose another folder.", "T3: « Protected folder » names the folder, never its path"); }
     expect(FailureTip(items[1]).sentence.empty() && FailureTip(items[2]).code == L"Code: USER_CANCELED", "T3: text from an old version has no tooltip; a cancel has its own, with USER_CANCELED");

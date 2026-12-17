@@ -405,9 +405,9 @@ inline std::wstring FolderOf(const std::wstring& path) {
     const auto start = path.find_last_of(L"\\/", end - 1);
     return path.substr(start == std::wstring::npos ? 0 : start + 1, end - (start == std::wstring::npos ? 0 : start + 1));
 }
-// The drive letter of the real destination (« C: »), empty for a network path.
+// The drive letter of the real destination, alone (« C » : « sur le disque C. », never « C:. »), empty for a network path.
 inline std::wstring DriveOf(const std::wstring& path) {
-    return path.size() >= 2 && path[1] == L':' && std::iswalpha(path[0]) ? std::wstring{static_cast<wchar_t>(std::towupper(path[0])), L':'} : std::wstring();
+    return path.size() >= 2 && path[1] == L':' && std::iswalpha(path[0]) ? std::wstring(1, static_cast<wchar_t>(std::towupper(path[0]))) : std::wstring();
 }
 // A failed or canceled row's tooltip (C5, over its reason): the sentence, what happened and what to do next, then
 // « Code : <engine code> » when the engine gave one. Empty sentence: no tooltip (text stored by an old version).
