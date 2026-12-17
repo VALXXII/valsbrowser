@@ -153,6 +153,7 @@ struct PrintSession {
     bool previewed=false;              // a first preview arrived (else a failure falls back to the engine)
     bool fromPage=false;               // opened by the page's window.print()
     int paperFor=-1;                   // the destination whose paper the dialog has
+    bool addPrinterAsked=false;        // « Ajouter une imprimante… » sent the person to Windows' Settings (QA Fenêtres 19)
 };
 std::shared_ptr<PrintSession> printSession;
 std::wstring printLastDestination;          // the last chosen destination (« » = PDF), for the session
@@ -160,7 +161,7 @@ ULONGLONG printPageQuietUntil=0;            // a page's window.print() right aft
 HWND printPump=nullptr;                     // message-only window: worker results reach the UI thread here
 constexpr UINT PrintPreviewMessage=WM_APP+1,PrintPaperMessage=WM_APP+2,PrintSavedMessage=WM_APP+3,PrintRetryMessage=WM_APP+4;
 struct PrintPaperResult{unsigned generation=0;int printer=-1;float width=0,height=0;bool ok=false;};
-struct PrintSavedResult{std::wstring path,uri;std::int64_t started=0,size=0;bool ok=false;Workspace* owner=nullptr;};
+struct PrintSavedResult{std::wstring path,uri;std::int64_t started=0,size=0;bool ok=false;Workspace* owner=nullptr;DWORD error=0;PD::State st;std::weak_ptr<Tab> tab;};   // error/st/tab: a failed write is said, with « Réessayer » (QA Fenêtres 16)
 
 // One engine print operation at a time (SDK rule). Each op ends with PrintOpDone(its token); a late or repeated end
 // (the tab closed first, then the engine answered) is ignored.
@@ -251,13 +252,56 @@ void PrintDestinationChanged(){
     catch(...){float w,h;PrintSpool::RegionPaper(w,h);printDialog.SetPaper(w,h);PrintPreviewNow();}
 }
 
+// ---- « Enregistrer en PDF » that fails (QA Fenêtres 16, Onglets 4) ---------------------------------------------------
+// The tab menu's and the page menu's « Enregistrer en PDF » (main.cpp SavePageAsPdf) and the print window's
+// « Enregistrer »: a failure was a log line only, the person waited for a file that never came. Now the C8 error toast
+// (as « Impression impossible ») says why in its one line (the folder, the disk, a read-only folder, the page) with
+// « Réessayer »; a tab closed meanwhile says so, without « Réessayer ».
+enum class PdfFailure{Folder,Disk,ReadOnly,Page,TabClosed};
+// `error`: the Windows error of our own write when known (the print window writes the bytes itself); 0: the engine wrote
+// (the tab menu) and gave no reason, so the folder is looked at.
+PdfFailure PdfFailureIn(const std::wstring& folder,DWORD error=0){
+    switch(error){case ERROR_DISK_FULL:case ERROR_HANDLE_DISK_FULL:return PdfFailure::Disk;case ERROR_ACCESS_DENIED:case ERROR_WRITE_PROTECT:return PdfFailure::ReadOnly;case ERROR_PATH_NOT_FOUND:return PdfFailure::Folder;default:break;}
+    if(folder.empty())return PdfFailure::Folder;
+    const DWORD a=GetFileAttributesW(folder.c_str());if(a==INVALID_FILE_ATTRIBUTES||!(a&FILE_ATTRIBUTE_DIRECTORY))return PdfFailure::Folder;
+    ULARGE_INTEGER room{};if(GetDiskFreeSpaceExW(folder.c_str(),&room,nullptr,nullptr)&&room.QuadPart<16ull*1024*1024)return PdfFailure::Disk;
+    // Can a file be written there? A hidden probe, deleted as it closes (never left behind).
+    const std::wstring probe=folder+L"\\.browser-pdf-check-"+std::to_wstring(GetCurrentProcessId())+L".tmp";
+    HANDLE h=CreateFileW(probe.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_TEMPORARY|FILE_FLAG_DELETE_ON_CLOSE,nullptr);
+    if(h==INVALID_HANDLE_VALUE){const DWORD e=GetLastError();return e==ERROR_ACCESS_DENIED||e==ERROR_WRITE_PROTECT?PdfFailure::ReadOnly:e==ERROR_DISK_FULL?PdfFailure::Disk:PdfFailure::Page;}
+    CloseHandle(h);return PdfFailure::Page;
+}
+NativeChrome::ContextToast::Spec PdfFailedSpec(PdfFailure why){
+    namespace CT=NativeChrome::ContextToast;CT::Spec s;s.automationId=L"PdfFailedToast";s.icon=CT::Icon::Error;s.error=true;s.durationMs=0;s.closable=true;
+    s.message=TR(pdf_failed);
+    switch(why){case PdfFailure::Folder:s.detail=TR(pdf_failed_folder);break;case PdfFailure::Disk:s.detail=TR(download_error_disk_full);break;
+        case PdfFailure::ReadOnly:s.detail=TR(pdf_failed_read_only);break;case PdfFailure::Page:s.detail=TR(pdf_failed_page);break;case PdfFailure::TabClosed:s.detail=TR(pdf_failed_tab_closed);break;}
+    if(why!=PdfFailure::TabClosed)s.action=TR(print_retry);
+    return s;
+}
+void PdfSaveFailed(PdfFailure why,std::function<void()> retry){
+    if(halted)return;Log(L"PDF failure said to the user, reason "+std::to_wstring((int)why));
+    if(WorkspaceParked())return;   // a hidden profile's tab: the window shows another profile
+    contextToast.Show(PdfFailedSpec(why),PageScreenRect(),[retry=std::move(retry)](bool acted){if(acted&&retry&&!halted)retry();});
+}
+// The tab and page menus (main.cpp SavePageAsPdf): « Réessayer » saves the same tab again.
+void PdfMenuSaveFailed(const std::wstring& folder,const std::weak_ptr<Tab>& tab){
+    PdfSaveFailed(PdfFailureIn(folder),[tab]{auto t=tab.lock();if(!t||t->closed){PdfSaveFailed(PdfFailure::TabClosed,nullptr);return;}SavePageAsPdf(t);});
+}
+void PrintSavePdf(const PD::State& st,const std::weak_ptr<Tab>& tab);
+// The print window's « Enregistrer »: « Réessayer » saves the same pages of the same tab again (the window stays closed).
+void PdfDialogSaveFailed(PdfFailure why,const PD::State& st,const std::weak_ptr<Tab>& tab){
+    PdfSaveFailed(why,[st,tab]{auto t=tab.lock();if(!t||t->closed){PdfSaveFailed(PdfFailure::TabClosed,nullptr);return;}PrintSavePdf(st,tab);});
+}
+
 // ---- accept ----------------------------------------------------------------------------------------
-void PrintSaveBytes(const std::shared_ptr<std::vector<BYTE>>& bytes,const std::wstring& path,const std::wstring& uri,std::int64_t started){
+void PrintSaveBytes(const std::shared_ptr<std::vector<BYTE>>& bytes,const std::wstring& path,const std::wstring& uri,std::int64_t started,const PD::State& st,const std::weak_ptr<Tab>& tab){
     Workspace* owner=WorkspaceNow();HWND pump=printPump;
-    auto job=[bytes,path,uri,started,owner,pump]{
-        auto* r=new PrintSavedResult;r->path=path;r->uri=uri;r->started=started;r->owner=owner;
+    auto job=[bytes,path,uri,started,owner,pump,st,tab]{
+        auto* r=new PrintSavedResult;r->path=path;r->uri=uri;r->started=started;r->owner=owner;r->st=st;r->tab=tab;
         HANDLE f=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
-        if(f!=INVALID_HANDLE_VALUE){size_t at=0;r->ok=true;while(at<bytes->size()){DWORD wrote=0;const DWORD n=(DWORD)std::min<size_t>(bytes->size()-at,1u<<20);if(!WriteFile(f,bytes->data()+at,n,&wrote,nullptr)||!wrote){r->ok=false;break;}at+=wrote;}
+        if(f==INVALID_HANDLE_VALUE)r->error=GetLastError();
+        if(f!=INVALID_HANDLE_VALUE){size_t at=0;r->ok=true;while(at<bytes->size()){DWORD wrote=0;const DWORD n=(DWORD)std::min<size_t>(bytes->size()-at,1u<<20);if(!WriteFile(f,bytes->data()+at,n,&wrote,nullptr)||!wrote){r->error=GetLastError();r->ok=false;break;}at+=wrote;}
             CloseHandle(f);if(!r->ok)DeleteFileW(path.c_str());r->size=(std::int64_t)bytes->size();}
         if(!pump||!PostMessageW(pump,PrintSavedMessage,0,(LPARAM)r))delete r;
     };
@@ -266,7 +310,7 @@ void PrintSaveBytes(const std::shared_ptr<std::vector<BYTE>>& bytes,const std::w
 void PrintSaved(PrintSavedResult* r){
     std::unique_ptr<PrintSavedResult> keep(r);if(halted||!r||WorkspaceDead(r->owner))return;
     WorkspaceScope scope(r->owner);
-    if(!r->ok){Log(L"PRINT PDF not written "+r->path);return;}
+    if(!r->ok){Log(L"PRINT PDF not written "+r->path);PdfDialogSaveFailed(PdfFailureIn(std::filesystem::path(r->path).parent_path().wstring(),r->error),r->st,r->tab);return;}
     DL::Item item;item.id=nextDownloadId++;item.path=r->path;item.uri=r->uri;item.started=r->started;item.state=DL::State::Completed;item.total=item.received=r->size;
     downloads.insert(downloads.begin(),item);SaveDownloads();Log(L"PRINT PDF saved "+DL::FileName(r->path));
     if(downloadPanel.Visible()||(downloadDrawer.Visible()&&!downloadDrawer.Closing()))DownloadsChanged();else ShowDownloads();
@@ -291,9 +335,17 @@ NativeChrome::ContextToast::Spec PrintProgressSpec(const std::wstring& printer){
     namespace CT=NativeChrome::ContextToast;CT::Spec s;s.automationId=PrintProgressToastId;s.icon=CT::Icon::Progress;s.progress=PrintToastArc;
     s.message=TR(print_printing);s.detail=printer;s.action=TR(common_cancel);s.durationMs=0;s.closable=false;return s;
 }
-NativeChrome::ContextToast::Spec PrintErrorSpec(const std::wstring& reason){
+// State 8 always says why (QA Fenêtres 6): the printer offline (the board's line), Windows refusing the job (the engine's
+// other failures), or the tab closed before the end; « Réessayer » only where trying again can work (never for a closed tab).
+enum class PrintFailure{Offline,Windows,TabClosed};
+PrintFailure PrintFailureOf(COREWEBVIEW2_PRINT_STATUS status,bool tabGone){
+    if(tabGone)return PrintFailure::TabClosed;
+    return status==COREWEBVIEW2_PRINT_STATUS_PRINTER_UNAVAILABLE?PrintFailure::Offline:PrintFailure::Windows;
+}
+NativeChrome::ContextToast::Spec PrintErrorSpec(PrintFailure why){
     namespace CT=NativeChrome::ContextToast;CT::Spec s;s.automationId=PrintErrorToastId;s.icon=CT::Icon::Error;s.error=true;
-    s.message=TR(print_failed);s.detail=reason;s.action=TR(print_retry);s.durationMs=0;s.closable=true;return s;
+    s.message=TR(print_failed);s.detail=why==PrintFailure::Offline?TR(print_offline):why==PrintFailure::TabClosed?TR(print_failed_tab_closed):TR(print_failed_windows);
+    s.action=why==PrintFailure::TabClosed?std::wstring():std::wstring(TR(print_retry));s.durationMs=0;s.closable=true;return s;
 }
 std::map<UINT_PTR,std::function<void()>> printLater;UINT_PTR printLaterId=100;
 void PrintAfter(UINT ms,std::function<void()> f){if(!printPump){f();return;}const UINT_PTR id=++printLaterId;printLater[id]=std::move(f);SetTimer(printPump,id,ms,nullptr);}
@@ -308,11 +360,12 @@ void PrintJobEnded(const std::shared_ptr<PrintJob>& job,HRESULT hr,COREWEBVIEW2_
     const bool ours=contextToast.Visible()&&contextToast.Current().automationId==PrintProgressToastId;
     if(SUCCEEDED(hr)&&status==COREWEBVIEW2_PRINT_STATUS_SUCCEEDED){Log(L"PRINT job sent to the printer");if(ours)contextToast.Hide();return;}
     Log(L"PRINT job failed hr="+HrText(hr)+L" status="+std::to_wstring((int)status));
-    const std::wstring reason=status==COREWEBVIEW2_PRINT_STATUS_PRINTER_UNAVAILABLE?std::wstring(TR(print_offline)):std::wstring();   // other failures: no reason on the board
-    contextToast.Show(PrintErrorSpec(reason),PageScreenRect(),[job](bool retry){if(!retry||halted)return;auto again=std::make_shared<PrintJob>(*job);again->cancelled=again->done=false;PrintJobStart(again);});
+    const auto tab=job->tab.lock();
+    contextToast.Show(PrintErrorSpec(PrintFailureOf(status,!tab||tab->closed)),PageScreenRect(),[job](bool retry){if(!retry||halted)return;auto again=std::make_shared<PrintJob>(*job);again->cancelled=again->done=false;PrintJobStart(again);});
 }
 void PrintJobStart(const std::shared_ptr<PrintJob>& job){
-    auto tab=job->tab.lock();if(halted||!tab||tab->closed)return;
+    auto tab=job->tab.lock();if(halted)return;
+    if(!tab||tab->closed){PrintJobEnded(job,E_ABORT,COREWEBVIEW2_PRINT_STATUS_OTHER_ERROR);return;}   // « Réessayer » after the tab closed: said, never silent
     GetSystemTime(&job->startedUtc);job->title=tab->title;
     contextToast.Show(PrintProgressSpec(job->printer),PageScreenRect(),[job](bool cancel){if(cancel)PrintJobCancel(job);});
     const bool qa=!PrintSpool::QaValue(L"BROWSER_PRINT_QA_SINK").empty();
@@ -346,22 +399,29 @@ void PrintAccepted(const PD::State& st){
     const std::wstring printer=st.printer>=0&&st.printer<(int)session->names.size()?session->names[(size_t)st.printer]:L"";
     printRenderer.Drop(++session->generation);
     if(!st.SavesPdf()){auto job=std::make_shared<PrintJob>();job->st=st;job->printer=printer;job->tab=tab;PrintJobStart(job);return;}
-    PrintOp op;op.serial=tab->serial;
-    op.start=[st,weak=std::weak_ptr<Tab>(tab)](unsigned token){   // « Enregistrer »: the PDF with the ranges, into the download folder
+    PrintSavePdf(st,tab);
+}
+// « Enregistrer »: the PDF with the ranges, into the download folder. Every failure is said (QA Fenêtres 16).
+void PrintSavePdf(const PD::State& st,const std::weak_ptr<Tab>& tab){
+    auto first=tab.lock();if(halted||!first||first->closed){if(!halted)PdfSaveFailed(PdfFailure::TabClosed,nullptr);return;}
+    PrintOp op;op.serial=first->serial;
+    op.start=[st,weak=tab](unsigned token){
         auto t=weak.lock();Com<ICoreWebView2_16> v16;
-        if(halted||!t||t->closed||!t->view.p||FAILED(t->view->QueryInterface(IID_ICoreWebView2_16,(void**)&v16.p))||!v16.p){PrintOpDone(token);return;}
+        if(halted){PrintOpDone(token);return;}
+        if(!t||t->closed){PrintOpDone(token);PdfSaveFailed(PdfFailure::TabClosed,nullptr);return;}
+        if(!t->view.p||FAILED(t->view->QueryInterface(IID_ICoreWebView2_16,(void**)&v16.p))||!v16.p){PrintOpDone(token);PdfDialogSaveFailed(PdfFailure::Page,st,weak);return;}
         auto settings=PrintSettingsFor(st,true,L"");
         const auto folder=EffectiveDownloadFolder();
-        if(folder.empty()){Log(L"PRINT no download folder");PrintOpDone(token);return;}
+        if(folder.empty()){Log(L"PRINT no download folder");PrintOpDone(token);PdfDialogSaveFailed(PdfFailure::Folder,st,weak);return;}
         std::error_code ignored;std::filesystem::create_directories(folder,ignored);const std::wstring path=UniqueDownloadPath(folder,PdfFileName(*t));
         const auto uri=t->home?std::wstring():t->uri;const auto started=NativeChrome::DownloadsUI::UnixNowMs();
-        auto done=Callback<ICoreWebView2PrintToPdfStreamCompletedHandler,HRESULT,IStream*>([path,uri,started,token](HRESULT hr,IStream* stream)->HRESULT{
+        auto done=Callback<ICoreWebView2PrintToPdfStreamCompletedHandler,HRESULT,IStream*>([path,uri,started,token,st,weak](HRESULT hr,IStream* stream)->HRESULT{
             PrintOpDone(token);
-            if(FAILED(hr)||!stream){Log(L"PRINT PDF failed hr="+HrText(hr));return S_OK;}
-            auto bytes=PrintBytes(stream);if(bytes->empty()){Log(L"PRINT PDF empty");return S_OK;}
-            PrintSaveBytes(bytes,path,uri,started);return S_OK;});
+            if(FAILED(hr)||!stream){Log(L"PRINT PDF failed hr="+HrText(hr));PdfDialogSaveFailed(PdfFailure::Page,st,weak);return S_OK;}
+            auto bytes=PrintBytes(stream);if(bytes->empty()){Log(L"PRINT PDF empty");PdfDialogSaveFailed(PdfFailure::Page,st,weak);return S_OK;}
+            PrintSaveBytes(bytes,path,uri,started,st,weak);return S_OK;});
         const HRESULT hr=settings.p?v16->PrintToPdfStream(settings.p,done):E_NOINTERFACE;done->Release();
-        if(FAILED(hr)){Log(L"PRINT PrintToPdfStream refused hr="+HrText(hr));PrintOpDone(token);}
+        if(FAILED(hr)){Log(L"PRINT PrintToPdfStream refused hr="+HrText(hr));PrintOpDone(token);PdfDialogSaveFailed(PdfFailure::Page,st,weak);}
     };
     PrintQueue(std::move(op));
 }
@@ -437,7 +497,15 @@ void CreatePrintSurfaces(){
     h.want=[](int page,UINT w,UINT hgt){if(auto s=printSession)printRenderer.Want(s->generation,page,w,hgt);};
     h.accept=[](const PD::State& st){Log(L"PRINT accepted: "+std::wstring(st.SavesPdf()?L"PDF":L"printer"));PrintAccepted(st);if(auto t=PrintTab();t&&t==Active())FocusPage();};
     h.cancel=[]{auto s=printSession;Log(L"PRINT cancelled");if(s&&s->fromPage)printPageQuietUntil=GetTickCount64()+1000;if(s)printRenderer.Drop(++s->generation);if(auto t=PrintTab();t&&t==Active())FocusPage();};
-    h.addPrinter=[]{Log(L"PRINT Windows printer settings asked for");if(PrintSpool::QaMode())return; /* QA: never opens Windows Settings */if((INT_PTR)ShellExecuteW(window,L"open",L"ms-settings:printers",nullptr,nullptr,SW_SHOWNORMAL)<=32)Log(L"PRINT printer settings could not open");};
+    // QA Fenêtres 19: back in front after Windows' Settings (or with no printer at all), the list is read again: a printer
+    // installed meanwhile shows without closing the window. Only then: a printer list can be slow to read.
+    h.activated=[]{auto s=printSession;if(halted||!s||!printDialog.Visible())return;if(!s->addPrinterAsked&&!printDialog.Current().NoPrinter())return;
+        std::vector<std::wstring> shown{TR(cmd_save_pdf)},names{L""};for(auto& name:PrintSpool::Names()){shown.push_back(name);names.push_back(name);}
+        if(shown==printDialog.Current().printers)return;
+        const std::wstring paper=s->paperFor>=0&&s->paperFor<(int)s->names.size()?s->names[(size_t)s->paperFor]:L"";
+        s->names=names;s->paperFor=-1;for(size_t i=0;i<names.size();++i)if(names[i]==paper){s->paperFor=(int)i;break;}   // the same printer keeps its paper at its new place
+        printDialog.SetPrinters(shown);Log(L"PRINT printer list read again: "+std::to_wstring(names.size()-1)+L" printer(s)");};
+    h.addPrinter=[]{if(auto s=printSession)s->addPrinterAsked=true;Log(L"PRINT Windows printer settings asked for");if(PrintSpool::QaMode())return; /* QA: never opens Windows Settings */if((INT_PTR)ShellExecuteW(window,L"open",L"ms-settings:printers",nullptr,nullptr,SW_SHOWNORMAL)<=32)Log(L"PRINT printer settings could not open");};
     if(!printDialog.Create(instance,window,base,std::move(h)))Log(L"PRINT window unavailable: the engine's preview is kept");
 }
 void DisposePrintSurfaces(){

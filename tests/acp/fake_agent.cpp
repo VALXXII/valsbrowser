@@ -64,6 +64,13 @@
 //   commands            available_commands_update                       title        session_info_update
 //   mcptool             an MCP tool asked for by its raw name: "mcptool <title>|<arguments JSON>[|<result text>]" in the message
 //                       several calls in one turn: specs separated by ";;"; a part "wait <ms>" pauses between two calls
+//   pont-annotations    the browser's REAL annotation bridge (the first MCP server handed over at session/new, started here as
+//                       the adapters do): list the open annotations, get the first, then for up to 4 of them claim and resolve
+//                       « resolved » / « needs_info » (« Quel bouton ? ») / « dismissed » (« Hors de ce projet ! ») or release
+//                       (« Introuvable dans le code. »), then resolve that one with its old token (the bridge's error,
+//                       reported « completed » as an adapter that does not relay isError would). Each call announced as
+//                       Claude's adapter does: rawInput {} first, the whole arguments in a later update, the result in the last.
+//   suite               « pont-annotations » (nothing when no annotation waits), then « compact » — the owner's trial of cas 15
 //   annotations         a message naming browser_annotation_claim (the browser's « Traiter les annotations » instruction): for
 //                       each line "- ann_<id> : "<note>"", get, claim, a pause, resolve with a summary; « impossible » in the
 //                       note -> release with a reason; « oublie » in the note -> no call at all
@@ -76,6 +83,7 @@
 // an element description placed before it never triggers one.
 #include <windows.h>
 
+#include <algorithm>
 #include <condition_variable>
 #include <functional>
 #include <deque>
@@ -215,6 +223,8 @@ void Fail(const SJ::Value& id, int code, const std::string& message, SJ::Value d
 // ---------------------------------------------------------------- session state
 std::string sessionId, sessionCwd;
 std::string mcpServer;   // the first MCP server the client handed to the session (its name titles the « annotations » scenario's calls)
+struct McpSpec { std::string name, command; std::vector<std::string> args; std::vector<std::pair<std::string, std::string>> env; };
+McpSpec mcpSpec;         // that server whole: « pont-annotations » starts it
 std::string mode = "default", model = "sonnet", effort = "medium";
 std::string collaboration = "default", developer, promptAll;   // --codex-like: its plan option; the instructions appended at session/new; the whole text of the prompt running
 std::string heard;   // everything the session was told so far (instructions + every prompt): a real agent remembers its preamble
@@ -336,6 +346,126 @@ std::wstring Widen(const std::string& s) {
     std::wstring w(std::size_t(n), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), w.data(), n);
     return w;
+}
+// ---------------------------------------------------------------- « pont-annotations »: the browser's real annotation bridge
+std::wstring QuoteArg(const std::wstring& a) {
+    if (!a.empty() && a.find_first_of(L" \t\"") == std::wstring::npos) return a;
+    std::wstring q = L"\""; std::size_t bs = 0;
+    for (wchar_t c : a) {
+        if (c == L'\\') { ++bs; continue; }
+        q.append(c == L'"' ? bs * 2 + 1 : bs, L'\\'); q += c; bs = 0;
+    }
+    q.append(bs * 2, L'\\'); q += L'"'; return q;
+}
+// An MCP server on stdio, one JSON-RPC message per line, as the adapters run the browser's bridge.
+class BridgeClient {
+public:
+    ~BridgeClient() {
+        if (in_) CloseHandle(in_);   // its stdin closed: the bridge ends by itself
+        if (proc_) { if (WaitForSingleObject(proc_, 3000) != WAIT_OBJECT_0) TerminateProcess(proc_, 1); CloseHandle(proc_); }
+        if (out_) CloseHandle(out_);
+    }
+    bool Start(const McpSpec& s, std::string& why) {
+        if (s.command.empty()) { why = "no MCP server was handed to the session"; return false; }
+        SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+        HANDLE inR = nullptr, outW = nullptr;
+        if (!CreatePipe(&inR, &in_, &sa, 0) || !CreatePipe(&out_, &outW, &sa, 0)) { why = "pipes " + std::to_string(GetLastError()); return false; }
+        SetHandleInformation(in_, HANDLE_FLAG_INHERIT, 0); SetHandleInformation(out_, HANDLE_FLAG_INHERIT, 0);
+        const HANDLE nul = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
+        std::wstring cmd = QuoteArg(Widen(s.command));
+        for (const auto& a : s.args) cmd += L" " + QuoteArg(Widen(a));
+        std::vector<std::wstring> vars;   // ours, then the server's own variables (they win)
+        if (wchar_t* block = GetEnvironmentStringsW()) { for (const wchar_t* p = block; *p; p += wcslen(p) + 1) vars.emplace_back(p); FreeEnvironmentStringsW(block); }
+        for (const auto& kv : s.env) {
+            const std::wstring k = Widen(kv.first) + L"=";
+            vars.erase(std::remove_if(vars.begin(), vars.end(), [&](const std::wstring& v) { return _wcsnicmp(v.c_str(), k.c_str(), k.size()) == 0; }), vars.end());
+            vars.push_back(k + Widen(kv.second));
+        }
+        std::wstring env; for (const auto& v : vars) { env += v; env += L'\0'; } env += L'\0';
+        STARTUPINFOW si{}; si.cb = sizeof(si); si.dwFlags = STARTF_USESTDHANDLES; si.hStdInput = inR; si.hStdOutput = outW; si.hStdError = nul;
+        PROCESS_INFORMATION pi{};
+        const BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, env.data(), nullptr, &si, &pi);
+        const DWORD err = GetLastError();
+        CloseHandle(inR); CloseHandle(outW); if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul);
+        if (!ok) { why = "the bridge did not start (" + std::to_string(err) + ")"; return false; }
+        CloseHandle(pi.hThread); proc_ = pi.hProcess; return true;
+    }
+    bool Write(const SJ::Value& msg) { const std::string line = SJ::Serialize(msg) + "\n"; DWORD put = 0; return WriteFile(in_, line.data(), DWORD(line.size()), &put, nullptr) && put == line.size(); }
+    void Notify(const char* method) { Write(Obj({{"jsonrpc", S("2.0")}, {"method", S(method)}})); }
+    bool Call(const std::string& method, SJ::Value params, SJ::Value& result, std::string& why) {
+        const int id = next_++;
+        if (!Write(Obj({{"jsonrpc", S("2.0")}, {"id", I(id)}, {"method", S(method)}, {"params", std::move(params)}}))) { why = "the bridge does not read"; return false; }
+        const DWORD until = GetTickCount() + 15000;
+        for (;;) {
+            for (std::size_t nl; (nl = buf_.find('\n')) != std::string::npos;) {
+                const std::string one = buf_.substr(0, nl); buf_.erase(0, nl + 1);
+                SJ::Value msg; if (!SJ::Parse(one, msg) || !msg.IsObject()) continue;
+                const SJ::Value* mid = msg.Get("id"); if (!mid || !mid->IsNumber() || mid->integer != id) continue;
+                if (const SJ::Value* r = msg.Get("result")) { result = *r; return true; }
+                why = "JSON-RPC error: " + Str(msg.Get("error"), "message"); return false;
+            }
+            DWORD avail = 0;
+            if (!PeekNamedPipe(out_, nullptr, 0, nullptr, &avail, nullptr)) { why = "the bridge ended"; return false; }
+            if (!avail) { if (int(until - GetTickCount()) <= 0) { why = "the bridge did not answer in 15 s"; return false; } Sleep(10); continue; }
+            char tmp[8192]; DWORD got = 0;
+            if (!ReadFile(out_, tmp, std::min<DWORD>(avail, DWORD(sizeof tmp)), &got, nullptr)) { why = "the bridge ended"; return false; }
+            buf_.append(tmp, got);
+        }
+    }
+private:
+    HANDLE proc_ = nullptr, in_ = nullptr, out_ = nullptr; std::string buf_; int next_ = 1;
+};
+// What a real agent does with the open annotations, through the bridge; returns its one-line account (also in --log).
+std::string Pont() {
+    BridgeClient bridge; std::string why; SJ::Value r;
+    if (!bridge.Start(mcpSpec, why)) return "pont: " + why;
+    if (!bridge.Call("initialize", Obj({{"protocolVersion", S("2025-06-18")}, {"capabilities", SJ::Value::Obj()},
+                                         {"clientInfo", Obj({{"name", S("fake-agent")}, {"version", S("1")}})}}), r, why)) return "pont: initialize: " + why;
+    bridge.Notify("notifications/initialized");
+    int n = 0;
+    // hideError: the bridge's error reported « completed » (an adapter that does not relay isError); Claude's adapter says « failed »
+    const auto call = [&](const char* tool, const SJ::Value& args, bool hideError, SJ::Value& structured) -> bool {
+        const std::string callId = "pont-" + std::to_string(++n);
+        Update(Obj({{"sessionUpdate", S("tool_call")}, {"toolCallId", S(callId)}, {"title", S("mcp__" + mcpSpec.name + "__" + tool)}, {"kind", S("other")},
+                    {"status", S("pending")}, {"rawInput", SJ::Value::Obj()}}));
+        Pump(40, -1, nullptr);
+        Update(Obj({{"sessionUpdate", S("tool_call_update")}, {"toolCallId", S(callId)}, {"status", S("in_progress")}, {"rawInput", args}}));
+        SJ::Value res; std::string err;
+        const bool ok = bridge.Call("tools/call", Obj({{"name", S(tool)}, {"arguments", args}}), res, err);
+        std::string text;
+        if (const SJ::Value* c = ok ? res.Get("content") : nullptr; c && c->IsArray()) for (const auto& b : c->items) { if (!text.empty()) text += "\n\n"; text += Str(&b, "text"); }
+        if (!ok) text = err;
+        const SJ::Value* e = ok ? res.Get("isError") : nullptr; const bool isError = !ok || (e && e->IsBool() && e->boolean);
+        std::string one = text.substr(0, 200); for (auto& ch : one) if (ch == '\n' || ch == '\r') ch = ' ';
+        Append(opt.log, "pont " + std::string(tool) + (isError ? " error " : " ok ") + one + "\n");
+        Update(Obj({{"sessionUpdate", S("tool_call_update")}, {"toolCallId", S(callId)}, {"status", S(isError && !hideError ? "failed" : "completed")},
+                    {"content", Arr({Obj({{"type", S("content")}, {"content", Obj({{"type", S("text")}, {"text", S(text)}})}})})}}));
+        Pump(80, -1, nullptr);
+        const SJ::Value* s = ok ? res.Get("structuredContent") : nullptr; structured = s ? *s : SJ::Value();
+        return !isError;
+    };
+    SJ::Value list;
+    if (!call("browser_annotations_list", Obj({{"status", S("open")}}), false, list)) return "pont: the list failed";
+    std::vector<std::string> ids;
+    if (const SJ::Value* a = list.Get("annotations"); a && a->IsArray()) for (const auto& x : a->items) if (ids.size() < 4 && !Str(&x, "id").empty()) ids.push_back(Str(&x, "id"));
+    if (ids.empty()) return "pont: no open annotation";
+    static const char* const outcome[] = {"resolved", "needs_info", "dismissed"};
+    static const char* const summary[] = {"Bouton align\xC3\xA9 \xC3\xA0 droite.", "Quel bouton ?", "Hors de ce projet !"};
+    int done = 0;
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        SJ::Value got, claim, end;
+        if (i == 0) call("browser_annotation_get", Obj({{"id", S(ids[i])}}), false, got);
+        if (!call("browser_annotation_claim", Obj({{"id", S(ids[i])}, {"agent_label", S("Faux agent")}}), false, claim)) continue;
+        const std::string token = Str(&claim, "claim_token");
+        if (i + 1 < ids.size() && i < 3) {   // the last one is given back
+            if (call("browser_annotation_resolve", Obj({{"id", S(ids[i])}, {"claim_token", S(token)}, {"outcome", S(outcome[i])}, {"summary", S(summary[i])}}), false, end)) ++done;
+        } else {
+            if (call("browser_annotation_release", Obj({{"id", S(ids[i])}, {"claim_token", S(token)}, {"reason", S("Introuvable dans le code.")}}), false, end)) ++done;
+            // then resolved with its old token: the bridge's error — counted, it would turn « given back » into « done »
+            call("browser_annotation_resolve", Obj({{"id", S(ids[i])}, {"claim_token", S(token)}, {"outcome", S("resolved")}, {"summary", S("Fait.")}}), true, end);
+        }
+    }
+    return "pont: " + std::to_string(done) + " / " + std::to_string(ids.size());
 }
 // The absolute path of `relative` inside the session folder, or "" when it would leave it.
 std::wstring InsideProject(const std::string& relative) {
@@ -516,7 +646,7 @@ const char* const kLongAnswer =
 // move (src/CartSummary.jsx ↔ src/cart/CartSummary.jsx, so a second run moves it back), an external tool, a build that
 // fails then passes, a test that fails, then the answer. Each step takes a little time: « Arrêter » during an edit shows the
 // stopped turn. Only files inside the project folder are touched.
-void Compact(const std::function<void(const char*)>& end) {
+void Compact(const std::function<void(const char*)>& end, bool trial = false) {
     const auto inside = [](const std::string& rel) { const std::wstring p = InsideProject(rel); return p.empty() ? rel : Narrow(p); };
     int n = 0;
     const auto wait = [&](unsigned ms) { for (unsigned waited = 0; waited < ms && !cancelled; waited += 50) Pump(50); };
@@ -602,6 +732,17 @@ void Compact(const std::function<void(const char*)>& end) {
         Update(Obj({{"sessionUpdate", S("tool_call_update")}, {"toolCallId", S(call)}, {"status", S("completed")},
                     {"content", Arr({Obj({{"type", S("diff")}, {"path", S(inside(rel))}, {"oldText", existed ? S(before) : SJ::Value()}, {"newText", S(after)}})})}}));
     }
+    if (trial) {   // « suite »: an image changed — no preview, so « Ouvrir le fichier » in « Voir les changements »
+        const std::string rel = "images/badge-paiement.png";
+        const std::wstring path = InsideProject(rel);
+        const std::string call = step("Write " + rel, "edit", {rel}, Obj({{"file_path", S(inside(rel))}}), 600);
+        if (cancelled) { set(call, "failed"); return end("cancelled"); }
+        static const unsigned char png[] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 'I', 'H', 'D', 'R', 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1F, 0x15, 0xC4, 0x89,
+                                            0, 0, 0, 0x0D, 'I', 'D', 'A', 'T', 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0, 0x1F, 0, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D,
+                                            0, 0, 0, 0, 'I', 'E', 'N', 'D', 0xAE, 0x42, 0x60, 0x82};
+        if (!path.empty()) { CreateDirectoryW(path.substr(0, path.find_last_of(L'\\')).c_str(), nullptr); WriteWhole(path, std::string(reinterpret_cast<const char*>(png), sizeof png)); }
+        done(call);
+    }
     // a real move (cas 10: one of the modified files, « déplacé »), back and forth between two runs
     {
         std::string from = "src/CartSummary.jsx", to = "src/cart/CartSummary.jsx";
@@ -618,7 +759,11 @@ void Compact(const std::function<void(const char*)>& end) {
     set(step("npm run build", "execute", {}, Obj({{"command", S("npm run build")}}), 700), "failed");
     Stream("Le build bloque sur un import. Je le corrige et je relance. ");
     done(step("npm run build", "execute", {}, Obj({{"command", S("npm run build")}}), 800));
-    set(step("npm test", "execute", {}, Obj({{"command", S("npm test")}}), 900), "failed");
+    if (trial) {   // « suite »: the failed test says why (its reason in the step's bubble)
+        const std::string call = step("npm test", "execute", {}, Obj({{"command", S("npm test")}}), 900);
+        Update(Obj({{"sessionUpdate", S("tool_call_update")}, {"toolCallId", S(call)}, {"status", S("failed")},
+                    {"content", Arr({Obj({{"type", S("content")}, {"content", Obj({{"type", S("text")}, {"text", S("Le test du panier attend encore l'ancienne marge de 16px.")}})}})})}}));
+    } else set(step("npm test", "execute", {}, Obj({{"command", S("npm test")}}), 900), "failed");
     if (cancelled) return end("cancelled");
     Stream("C'est fait. Les espacements des styles et des composants suivent maintenant les variables du thème ; un test du panier échoue encore, il attend l'ancienne marge.");
     Update(Obj({{"sessionUpdate", S("usage_update")}, {"used", I(6543)}, {"size", I(200000)}}));
@@ -779,6 +924,11 @@ void Prompt(const SJ::Value& id, const SJ::Value* params) {
     const auto has = [&](const char* word) { return text.find(word) != std::string::npos; };
     const auto end = [&](const char* reason) { Result(id, Obj({{"stopReason", S(cancelled ? "cancelled" : reason)}})); };
 
+    if (has("pont-annotations")) {   // the real annotation bridge (see Pont)
+        const std::string said = Pont(); Append(opt.log, said + "\n");
+        Chunk("agent_message_chunk", said);
+        return end("end_turn");
+    }
     if (has("mcptool ")) {   // first: its title, arguments and result are free text and must not pick another scenario
         // "mcptool <title>|<arguments as JSON>[|<result text>]": an MCP tool asked for by its raw name, as the real adapters
         // title it (Claude Code "mcp__<server>__<tool>", Codex "mcp.<server>.<tool>"), with its arguments in rawInput.
@@ -847,6 +997,7 @@ void Prompt(const SJ::Value& id, const SJ::Value* params) {
         return false;
     };
     if (alone("compact")) return Compact(end);
+    if (alone("suite")) { Append(opt.log, Pont() + "\n"); return Compact(end, true); }   // the trial « chat suite »: the open annotations through the real bridge (none: nothing), then « compact »
     if (has("vrai-")) return Realistic(id, text, end);
     if (has("error-rate")) {
         Fail(id, -32603, "Internal error", Obj({{"details", S("API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}")}}));
@@ -1083,7 +1234,12 @@ bool Dispatch(const SJ::Value& msg, std::int64_t waitFor, SJ::Value* response) {
             Append(opt.log, "system-prompt " + one.substr(0, 1500) + "\n");
         }
         if (opt.newDelay) Sleep(opt.newDelay);
-        if (const SJ::Value* servers = params ? params->Get("mcpServers") : nullptr; servers && servers->IsArray() && !servers->items.empty()) mcpServer = Str(&servers->items.front(), "name");
+        if (const SJ::Value* servers = params ? params->Get("mcpServers") : nullptr; servers && servers->IsArray() && !servers->items.empty()) {
+            const SJ::Value& s = servers->items.front(); mcpServer = Str(&s, "name");
+            mcpSpec = McpSpec{}; mcpSpec.name = mcpServer; mcpSpec.command = Str(&s, "command");
+            if (const SJ::Value* a = s.Get("args"); a && a->IsArray()) for (const auto& x : a->items) if (x.IsString()) mcpSpec.args.push_back(x.string);
+            if (const SJ::Value* e = s.Get("env"); e && e->IsArray()) for (const auto& x : e->items) mcpSpec.env.emplace_back(Str(&x, "name"), Str(&x, "value"));
+        }
         if (!fresh && Str(params, "sessionId") != "sess-known") {
             Fail(*id, -32002, "Resource not found", Obj({{"details", S("no such session")}}));
             return false;

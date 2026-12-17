@@ -429,7 +429,8 @@ gone_host = ('PoseBatch', 'StartBatchTurn', 'BatchItem', 'composerBatch', 'activ
              'OpenFromHistory', 'AnnotateHistoryCommand', 'AnnotateMarkdownItem', 'OnSubmit', 'ShowCardFor', 'RefreshStatus')
 left = [w for w in gone_host if w in host_all]
 check(not left, 'lot R (O7 and the removal): the host names no batch, no « garder en annotation », no note panel, no launcher, no card, no annotation history', left)
-gone_page = ('annotations.batch', 'annotations.status', 'annotation.show', 'annotations.request', 'pendingAnnotations', 'renderBatch', 'batch-row', 'ann-card', 'annotation.kept', 'Garder en annotation',
+# « annotation.show » is back with cas 15 (Designer, cas-15-valeurs.md: a row of the finished annotations shows its element)
+gone_page = ('annotations.batch', 'annotations.status', 'annotations.request', 'pendingAnnotations', 'renderBatch', 'batch-row', 'ann-card', 'annotation.kept', 'Garder en annotation',
              'Gardé en annotation', 'post("annotate"', 'Traiter ')
 left = [w for w in gone_page if w in page_all]
 check(not left, 'lot R: the page of the chat (panel.js, panel.css, dev-host.js) names no batch and no « garder en annotation »', left)
@@ -706,6 +707,55 @@ upd = upd[:upd.find('break; }')]
 check('else if (e.tool.status == "failed" && turn.cancelled) {' in upd and 'm.Set(was == "in_progress" ? "stopped" : "notStarted", SJ::Value::Bool(true));' in upd
       and 'else if (e.tool.status == "failed" && turn.cancelled) m.Set("notStarted", SJ::Value::Bool(true));' in turn,
       'stop: a failure reported after « Arrêter » is sent as stopped (it was running) or notStarted (it was not), kept in the saved item')
+
+# Changes view « Ouvrir le fichier » (Chief, 16 Dec 2026): the file is shown in the Explorer (/select), never run — an .exe,
+# .bat, .ps1 or .lnk is only selected there; only inside the conversation's folder, and with a turn, only a file that turn changed
+fo = block_after(code('chat-host-ui.h'), 'if (type == "file.open")')
+check('L"explorer.exe", (L"/select,' in fo and 'StartsWithFolded(abs, root + "/")' in fo and 'm.Id("turnId")' in fo and 'ofTurn' in fo
+      and fo.index('ofTurn') < fo.index('ShellExecuteW') and 'ShellExecuteW(window, L"open", w.c_str()' not in fo,
+      'file.open: shown in the Explorer, never run; a file of the folder only, and of that turn when the changes view asks')
+
+# Compact B, a failed step's reason (Chief, 16 Dec 2026): only through ChatReason::Clean (src/chat-reason.h, its unit tests in
+# chat_units_test), the PC's user name given to it; the agent's raw text is never put in a message to the panel
+tj = block_after(code('chat-host-turn.h'), 'SJ::Value ToolJson(')
+check('ChatReason::Clean(t.text, ThisUserName())' in tj and 'm.Set("reason", Str(why))' in tj and 'Str(t.text' not in tj and 'Str(ClipUtf8(t.text' not in tj
+      and 'ChatReason::KindOf(t.text)' in tj and 'm.Set("reasonKind", Str(std::string(ChatReason::KindName(k.kind))))' in tj,
+      'a failed step\'s reason reaches the panel only cleaned (ChatReason::Clean), never the agent\'s raw text')
+
+# Compact B, case 15 (Designer, 17 Dec 2026): the chip of finished annotations. Only a call of ours that worked counts (done, not
+# refused, once); the agent's words reach the panel only cleaned (ChatReason::Clean, 280 characters, the PC's user name given);
+# the list goes with the turn's end, kept with it (Keep before Send); a failed list / get is named (« annotationTool »)
+woc = block_after(turn, 'void WordOurCall(')
+rec = block_after(woc, 'if (call.done && !call.counted')
+check('!turn.refusedTools.count(t.id)' in woc[woc.find('if (call.done && !call.counted'):woc.find('if (call.done && !call.counted') + 160]
+      and 'turn.notes.Claimed(call.annotation)' in rec and 'turn.notes.Released(call.annotation, why("reason"))' in rec and 'turn.notes.Resolved(call.annotation, outcome' in rec,
+      'cas 15: a claim / release / resolve is recorded only once done (completed), once, never when refused', rec[:200])
+check('ChatReason::Clean(ChatTools::TextArg(call.input, key, 8 * 1024), ThisUserName(), ChatReason::NoteReasonChars)' in rec and 'Str(call.input' not in turn,
+      'cas 15: a release\'s reason and a resolve\'s summary reach the panel only cleaned (ChatReason::Clean, 280), never as the agent wrote them')
+check('message.Set("annotationTool", Str(std::string(ChatTools::OursName(call.tool))));' in woc, 'case 14 for annotations: each step of ours says which tool it is (a failed list / get is a failed read)')
+# Review of 6045b453: the arguments announced "{}" and sent whole later (Claude's adapter) are kept, the richest, on both paths;
+# one of the bridge's errors reported « completed » counts for nothing (before the ledger and the read ids)
+check('ChatTools::BetterArgs(call.input, t.rawInput)' in woc and 'call.input.empty() &&' not in woc and 'ChatTools::BetterArgs(call.input, p.toolCall.rawInput)' in turn,
+      'review 1: the richest arguments of a call are kept across its updates, a later "{}" never erases them (both paths)')
+check(0 <= woc.find('ChatTools::OurResultOk(call.tool, call.result, call.annotation)') < woc.find('if (call.done && !call.counted') and woc.find('ChatTools::OurResultOk(') < woc.find('if (call.done && reads)'),
+      'review 2: a bridge error reported « completed » makes the call failed before anything is counted')
+ct = block_after(turn, 'void CompleteTurn(')
+check(0 <= ct.find('turn.notes.Final(') < ct.find('m.Set("notesDone"') < ct.find('Keep("turn.end", m)') < ct.find('Send("turn.end"') and ct.find('Keep("turn.end", m)') < ct.find('CloseAnnotations(turn.elements, resolved'),
+      'cas 15: the list (notesDone) goes with the turn\'s end and is kept with the conversation, computed with the same outcome as the elements\' closing')
+check('TR(chat_ann_turn_stopped)' in ct and 'o.Set("reason", Str(n.reason))' in ct and 'Str(t.text' not in ct, 'cas 15: a line given back by « Arrêter » says « tour arrêté »; reasons as recorded (cleaned or ours)')
+# Designer's §7 (cas-15-valeurs.md): the element sent with the message is left out when the agent only answered (a plan
+# included); a failed answer's lines are marked « end: failed » with the chat's short reason (its card's title), cleaned
+check('if (!answeredOnly) elementIds.push_back(e.annId);' in ct and 'if (answeredOnly && n.byEnd &&' in ct and 'outcome == End::Unchanged || outcome == End::Planned' in ct,
+      '§7.1: answered only (nothing changed, or a plan): the element sent with the message is not in the list')
+check('if (failedEnd && n.byEnd) o.Set("end", Str(std::string("failed")));' in ct and 'ChatReason::Clean(U8(title), ThisUserName(), ChatReason::NoteReasonChars)' in ct
+      and 'TR(chat_err_generic_title)' in ct and 'TR(chat_release_failed)' not in ct[ct.find('// Case 15'):ct.find('Keep("turn.end", m)')],
+      '§7.5: a failed answer gives its annotations back marked « failed », with the cleaned short reason the chat shows (never the generic one)')
+sh = block_after(ui, 'if (type == "annotation.show")')
+check('annotationTargets.find(id)' in sh and 'AnnotationHost::PeekArg(selector, true)' in sh and 'SetTimer(post, PeekTimer' in sh and 'Diag(' in sh,
+      'cas 15: « annotation.show » brings the element on screen and frames it (the peek), else the log says why')
+check(0 <= sh.find('annotationTargets.find(id)') < sh.find('Ann::Run(') and 'Ann::Store().Find(id, e)' in sh and 'std::lock_guard<std::mutex> g(Ann::writeLock)' in sh and sh.find('show(found->selector)') > sh.find('Ann::Run('),
+      'review 3: an annotation this session does not know (conversation opened again) is read from the store by its id, off the UI thread, then shown')
+check('if (w == PeekTimer) { KillTimer(h, PeekTimer);' in ui and 'PeekArg("", false)' in ui[ui.find('if (w == PeekTimer)'):ui.find('if (w == PeekTimer)') + 220], 'cas 15: the frame goes after a moment (PeekTimer), the timer killed')
 
 ok = all(checks)   # every contract above counts (the checks added after the first total were printed but never failed the run)
 print(f'{sum(checks)} / {len(checks)} host contracts')

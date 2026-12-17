@@ -51,12 +51,12 @@ int main() {
 
     // English, set explicitly (never the OS language nor the user's real preference).
     I18n::SetForProcess(Locale::En);
-    Check(std::wstring(TR(language_label)) == L"Language" && std::wstring(TR(language_pending)) == L"Applies at next start.", "TR in English once set");
+    Check(std::wstring(TR(language_label)) == L"Language" && std::wstring(TR(language_pending)) == L"Close all Browser windows to apply it.", "TR in English once set");
     Check(std::wstring(I18n::Tag()) == L"en-US" && std::string(I18n::HtmlLang()) == "en", "engine tag en-US, html lang en");
     Check(I18n::Decimal(1.5, 1) == L"1.5" && I18n::Percent(100) == L"100%", "English decimal point, « 100% »");
     Check(I18n::U8(I18n::Id::language_label) == "Language", "U8 follows the language");
     I18n::SetForProcess(Locale::Fr);
-    Check(std::string(I18n::U8(I18n::Id::language_pending)) == "Au prochain d\xC3\xA9marrage.", "back to French");
+    Check(std::string(I18n::U8(I18n::Id::language_pending)) == "Fermez toutes les fen\xC3\xAAtres de Browser pour l\xE2\x80\x99" "appliquer.", "back to French");
 
     // Preference file: parse.
     using UiLanguage::Status;
@@ -161,6 +161,20 @@ int main() {
         Check(TRP(bookmarks_folder_summary, 1) == L"Folder, 1 item" && TRP(bookmarks_results, 0) == L"0 results", "English folder summary and result count");
         Check(TRF(settings_announce_disconnected, L"Claude Desktop") == L"Claude Desktop disconnected" && std::wstring(TR(chat_strip_limit)) == L"10 elements max. Send your request or remove one.", "English annotation announcements");
         I18n::SetForProcess(Locale::Fr);
+    }
+
+    {   // Quality review 16/12, « Onglets » 12 and 21: one English word for the column (« panel », as « panneau »), one
+        // text for a tab without a title (its tooltip, the column's row, the screen reader and the tab list).
+        using I18n::Id; using I18n::Locale;
+        bool panel = true;
+        for (const Id id : {Id::sidebar_tip_collapse, Id::sidebar_tip_expand, Id::sidebar_collapse, Id::sidebar_expand, Id::sidebar_collapsed, Id::sidebar_expanded,
+                            Id::sidebar_shortcut_fold, Id::sidebar_tip_resize, Id::sidebar_resize_compact, Id::tabs_position_side, Id::tabs_position_compact}) {
+            const std::wstring en = I18n::In(Locale::En, id);
+            panel = panel && en.find(L"idebar") == std::wstring::npos && (en.find(L"panel") != std::wstring::npos || en.find(L"Panel") != std::wstring::npos);
+        }
+        Check(panel, "English: « panel » for the column everywhere, never « sidebar »");
+        Check(std::wstring(I18n::In(Locale::Fr, Id::chrome_tab_untitled_tip)) == I18n::In(Locale::Fr, Id::tab_untitled) &&
+              std::wstring(I18n::In(Locale::En, Id::chrome_tab_untitled_tip)) == I18n::In(Locale::En, Id::tab_untitled), "a tab without a title: one text (« Onglet sans titre »)");
     }
 
     std::printf("\n%d checks, %d failures\n", checks, failures);

@@ -33,6 +33,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / 'tests' / 'annotations'))
 import sandbox_qa as Q   # noqa: E402  (CDP WebSocket client, PrintWindow)
+sys.path.insert(0, str(ROOT / 'tests' / 'agent-guard'))
+import agent_guard as G   # noqa: E402  the test browser: no agent, never this computer's (tests/agent-guard)
 
 APP = ROOT / 'build' / 'fullscreen-e2e-app'
 OUT = ROOT / 'build' / 'fullscreen-e2e'
@@ -207,6 +209,19 @@ foreach ($w in $AE::RootElement.FindAll([System.Windows.Automation.TreeScope]::C
 }
 $ids -join ','
 '''
+
+
+UIA_FOCUS_PS = r'''
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$f = [System.Windows.Automation.AutomationElement]::FocusedElement
+if ($f -and $f.Current.ProcessId -eq [int]__PID__) { $f.Current.AutomationId }
+'''
+
+
+def uia_focused(pid):
+    """The AutomationId of the element with the keyboard focus when it belongs to our browser, else ''."""
+    r = subprocess.run(['powershell', '-NoProfile', '-Command', UIA_FOCUS_PS.replace('__PID__', str(pid))], capture_output=True, text=True, timeout=60)
+    return r.stdout.strip()
 
 
 def uia_children(pid):
@@ -395,7 +410,10 @@ def run(app_src, split=False):
     srv = socketserver.ThreadingTCPServer(('127.0.0.1', WEB), Handler); threading.Thread(target=srv.serve_forever, daemon=True).start()
     env = dict(__import__('os').environ)
     env['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = f'--remote-debugging-port={PORT} --remote-allow-origins=http://127.0.0.1:{PORT}'
+    OUT.mkdir(parents=True, exist_ok=True)
+    env = G.secure_env(env, work=OUT, exe=APP / 'browser.exe', agent=False)   # no agent, sealed folders, the test switch
     proc = subprocess.Popen([str(APP / 'browser.exe')], cwd=str(APP), env=env)
+    guard = G.watch(proc.pid, env, log=APP / 'prototype.log', work=OUT, expect_agent=False)
     try:
         h = wait(lambda: main_window(proc.pid), 20)
         check(bool(h), 'the throwaway copy starts')
@@ -450,12 +468,15 @@ def run(app_src, split=False):
             user32.PostMessageW(h, 0x0201, 1, (20 << 16) | 200); user32.PostMessageW(h, 0x0202, 0, (20 << 16) | 200)   # where the tab strip was
             time.sleep(1.0)
             check(len([t for t in targets() if t.get('type') == 'page']) == tabs, 'F11: a click where the tab strip was hits no hidden chrome control')
-            # Chrome shortcuts inside fullscreen: Ctrl+L / F6 have no chrome to reach; the page keeps the keyboard.
+            # Chrome shortcuts inside fullscreen: Ctrl+L / F6 have no chrome to reach. F6 brings the hint back with the
+            # keyboard on its « Quitter le plein écran » (QA Fenêtres 1, f72bcdc7); where Windows refuses that focus (the
+            # window not in front), the page keeps the keyboard. Never an address field, never the hidden chrome.
             post(h, ord('L')); time.sleep(0.8)
             check(not visible_edit(h), 'F11: Ctrl+L shows no address field over the page')
             post(h, 3000); time.sleep(0.8)   # FocusChrome (F6)
-            mt = metrics(blue)
-            check(bool(mt) and mt['focus'] and not visible_edit(h), 'F11: F6 keeps the keyboard in the page (document.hasFocus())')
+            mt = metrics(blue); on = uia_focused(proc.pid)
+            check(not visible_edit(h) and ((bool(mt) and mt['focus']) or on == 'FullscreenExit'),
+                  f'F11: F6 puts the keyboard on « Quitter le plein écran » or leaves it in the page (focus: {on or ("page" if mt and mt["focus"] else "none")})')
             check(not (set(uia_children(proc.pid)) & CHROME_IDS), 'F11: still no chrome in UI Automation after Ctrl+L / F6')
             post(h, FullscreenCommand); time.sleep(1.2)
             check_restored(h, proc.pid, blue, maxed, True, 'F11 off after the tab change')
@@ -486,6 +507,12 @@ def run(app_src, split=False):
         except Exception:
             subprocess.run(['taskkill', '/F', '/T', '/PID', str(proc.pid)], capture_output=True)
         srv.shutdown()
+        guard.stop()
+        try:
+            guard.check(); G.check_log(APP / 'prototype.log', None, expect_agent=False); G.check_agents_quiet(APP / 'prototype.log')
+            check(True, 'agent guard: no agent started, no « AGENTS … ready » line in the log')
+        except G.AgentGuardError as e:
+            check(False, f'agent guard: {e}')
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / 'report.txt').write_text('\n'.join(lines) + f'\n{failures} failures\n', encoding='utf-8')
     log(f'{failures} failures; report in {OUT}')

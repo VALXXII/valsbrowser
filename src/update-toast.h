@@ -11,9 +11,22 @@ namespace BrowserUpdate {
 // « Plus tard » (Val, 2026-11-26, choice B): the host remembers, for this session only, the version that was put off;
 // the card shows nothing for it while the engine keeps its offer (nothing saved, so it comes back at the next start).
 // Any other view — a newer version, a download, the manual check's result once the host forgot it — passes through.
-inline View CardView(const View& v, const std::wstring& laterVersion) {
-    if (v.phase == Phase::Available && !laterVersion.empty() && v.version == laterVersion) return View{};
+// The card's cross (QA 16/12 Téléchargements 10, Designer 17/12) puts off « En cours » and « Prête » the same way: the
+// host remembers the version AND the phase that were hidden. A new state that asks for a gesture (« Prête » after a
+// hidden download, a failure, the install) ends the memory (ForgetLater), so the card comes back with it; « Rechercher
+// une mise à jour » and a new start forget it too. Hiding never cancels a download: the engine is not told.
+struct Later { std::wstring version; Phase phase = Phase::Available; };
+inline View CardView(const View& v, const Later& later) {
+    if (!later.version.empty() && v.version == later.version && v.phase == later.phase) return View{};
     return v;
+}
+inline View CardView(const View& v, const std::wstring& laterVersion) { return CardView(v, Later{laterVersion, Phase::Available}); }
+// What the cross or « Plus tard » hides: the offer, the download or the staged update; nothing else.
+inline bool CanPutOff(Phase p) { return p == Phase::Available || p == Phase::Downloading || p == Phase::Ready; }
+inline void ForgetLater(Later& later, const View& v) {
+    if (later.version.empty() || v.phase == later.phase) return;
+    if (v.phase == Phase::Downloading || v.phase == Phase::Ready || v.phase == Phase::Error || v.phase == Phase::Installing || v.phase == Phase::Installed)
+        later = Later{};
 }
 struct ToastOptions {
     float edgeInset = 14;              // DIP from the page area's left edge (the side column's, SetSides) and the client's bottom (Paper)

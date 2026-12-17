@@ -523,6 +523,11 @@ int main(){
                 CloseWindowAllowed(false,nullptr);run();
                 Expect(modalOpen&&modalActive.spec.body==L"5 téléchargements, dont 2 en pause, seront annulés.","review 2: a private window (its list goes with it): the first sentence alone");
                 finish(MD::CancelButton);
+                privateWindow=false;settings.clearOnExit=true;   // « Effacer en quittant » erases the « Coupé à la fermeture » rows at this close
+                CloseWindowAllowed(false,nullptr);run();
+                Expect(modalOpen&&modalActive.spec.body==L"5 téléchargements, dont 2 en pause, seront annulés.","group 18/12: « Effacer en quittant » on: no « Réessayer » promised, the first sentence alone");
+                finish(MD::CancelButton);
+                settings.clearOnExit=false;privateWindow=true;
                 {   std::vector<NativeChrome::Downloads::Item> five(downloads.begin(),downloads.begin()+5);downloads.erase(downloads.begin(),downloads.begin()+4);   // the paused rapport.pdf alone
                     CloseWindowAllowed(false,nullptr);run();
                     Expect(modalOpen&&modalActive.spec.body==L"Un téléchargement en pause sera annulé.","review 2: one paused in a private window: the first sentence alone");
@@ -618,6 +623,29 @@ int main(){
         exitClear=ExitClear::Waiting;
         Expect(CloseWindowAllowed()&&!modalOpen,"clear on exit under way: close continues, no new question");
         exitClear=ExitClear::Idle;
+        // QA Fenêtres 8: the cross while a site's alert (or another question) is open: the close question waits its turn,
+        // once however many clicks, and comes when the alert is answered (it was dropped: the cross did nothing).
+        {   MD::Spec alert;alert.automationId=L"SiteAlert";alert.title=L"exemple.test";alert.buttons={{MD::AcceptButton,L"OK",MD::Role::Primary}};
+            AskModal(alert,nullptr,nullptr);run();
+            Expect(modalOpen&&modal.CurrentSpec().automationId==L"SiteAlert","QA Fenêtres 8 setup: a site's alert is open");
+            Expect(!CloseWindowAllowed()&&!CloseWindowAllowed()&&modal.CurrentSpec().automationId==L"SiteAlert","QA Fenêtres 8: the cross keeps the window and leaves the alert in front");
+            const auto queued=std::count_if(modalQueue.begin(),modalQueue.end(),[](const ModalJob& j){return j.spec.automationId==L"CloseWindow";});
+            Expect(queued==1,"QA Fenêtres 8: the close question waits its turn, once for two clicks");
+            modal.Finish(MD::AcceptButton);run();
+            Expect(modalOpen&&modal.CurrentSpec().automationId==L"CloseWindow","QA Fenêtres 8: the alert answered, the close question comes");
+            modal.Finish(MD::CancelButton);run();
+            Expect(!modalOpen&&!closeConfirmed&&!closePosted(),"QA Fenêtres 8: « Annuler »: the window stays"); }
+        // QA Fenêtres 13: « Agrandir » acts on the release over it, like Windows' caption buttons. A press alone, a press
+        // slid off the button (the pointer leaves the non-client area) or released over the caption changes nothing.
+        {   const bool zoomed=IsZoomed(window)!=FALSE;
+            ChromeProc(window,WM_NCLBUTTONDOWN,HTMAXBUTTON,0);
+            Expect((IsZoomed(window)!=FALSE)==zoomed&&maximizePress.held,"QA Fenêtres 13: a press on « Agrandir » changes nothing yet");
+            ChromeProc(window,WM_NCMOUSELEAVE,0,0);ChromeProc(window,WM_NCLBUTTONUP,HTMAXBUTTON,0);
+            Expect((IsZoomed(window)!=FALSE)==zoomed&&!maximizePress.held,"QA Fenêtres 13: pressed, slid off and back, released: nothing");
+            ChromeProc(window,WM_NCLBUTTONDOWN,HTMAXBUTTON,0);ChromeProc(window,WM_NCLBUTTONUP,HTCAPTION,0);
+            Expect((IsZoomed(window)!=FALSE)==zoomed&&!maximizePress.held,"QA Fenêtres 13: pressed, released over the caption: nothing");
+            CaptionPress::Press p;p.Down();const bool go=p.Up(true);
+            Expect(go&&!p.held&&!p.Up(true),"QA Fenêtres 13: pressed and released on the button: once"); }
         modal.Abort();run();deferredJobs.clear();pages={live};current=0;
         DestroyWindow(window);window=nullptr;
     }
@@ -808,7 +836,12 @@ int main(){
         { const bool wasActive=Vault::ActiveFlag();Vault::ActiveFlag()=false;const std::wstring off=ClearOnExitNote();Vault::ActiveFlag()=true;const std::wstring on=ClearOnExitNote();Vault::ActiveFlag()=wasActive;
           Expect(off.find(L"mots de passe")!=std::wstring::npos&&on.find(L"mots de passe")!=std::wstring::npos&&off!=on,"clear on exit: the note names the saved passwords it deletes (vault inactive: all of them; active: those not kept yet)"); }
         // A5 with engine categories but no engine profile (no live tab / older runtime): a real failure, never « effacé ».
-        { HRESULT got=S_FALSE;StartClearSelected({false,true,true,false,false},1,[&](HRESULT hr){got=hr;});Expect(FAILED(got),"A5: cookies/cache selected without an engine profile is reported as a failure"); }
+        { HRESULT got=S_FALSE;StartClearSelected({false,true,true,false,false},1,[&](HRESULT hr){got=hr;});Expect(FAILED(got),"A5: cookies/cache selected without an engine profile is reported as a failure");
+          // QA Fenêtres 7: that failure says why and what to do (open a page), never a code.
+          Expect(ClearDataFailureText(got)==TR(clear_data_failed_no_page),"QA Fenêtres 7: no live page: « Ouvrez une page, puis réessayez »");
+          for(HRESULT hr:{HRESULT_FROM_WIN32(ERROR_LOCK_VIOLATION),HRESULT_FROM_WIN32(ERROR_WRITE_FAULT),HRESULT_FROM_WIN32(ERROR_FILE_INVALID),E_NOINTERFACE,E_FAIL,E_ABORT}){
+              const std::wstring t=ClearDataFailureText(hr);Expect(!t.empty()&&t.find(L"0x")==std::wstring::npos&&t.find(L"(")==std::wstring::npos,"QA Fenêtres 7: the clear-data failure line carries no code");}
+          Expect(ClearDataFailureText(HRESULT_FROM_WIN32(ERROR_LOCK_VIOLATION))==TR(clear_data_failed_busy)&&ClearDataFailureText(HRESULT_FROM_WIN32(ERROR_WRITE_FAULT))==TR(clear_data_failed_disk)&&ClearDataFailureText(HRESULT_FROM_WIN32(ERROR_FILE_INVALID))==TR(clear_data_failed_format)&&ClearDataFailureText(E_FAIL)==TR(clear_data_failed_engine),"QA Fenêtres 7: one reason per cause"); }
         // Startup recovery relaunch (PR62 contract): the mode and this window's session are kept.
         Expect(RelaunchArgs(L"--private",true,L"wabc")==L"--private","recovery relaunch of a private window stays private, claims no session");
         Expect(RelaunchArgs(L"",false,L"wabc")==L"--restore-window wabc","recovery relaunch of a normal window adopts its own session again");
@@ -816,6 +849,31 @@ int main(){
         Expect(std::wstring(PrivateProfileName)==L"browser-private","private window: dedicated InPrivate profile name, never the live profile");
     }
     Expect(AboutStatusNow().title==L"Mises à jour indisponibles"&&!AboutStatusNow().hasButton,"about: build without the update engine says so, no fake check");
+    // QA Fenêtres 25: our « Imprimer… » in a page menu (link, selection) shows Ctrl+P, as in the tab menu.
+    { const auto g=PagePrintGroup();Expect(g.size()==3&&g[0].separator&&g[1].id==PagePrintItem&&g[1].shortcut==L"Ctrl+P"&&g[2].id==PagePdfItem,"QA Fenêtres 25: « Imprimer… » in a page menu shows Ctrl+P"); }
+    Expect(PageMenuLabel(L"Imprimer...")==L"Imprimer\u2026"&&PageMenuLabel(L"Save as...")==L"Save as\u2026"&&PageMenuLabel(L"Copier")==L"Copier"&&
+           std::wstring(TR(cmd_print)).find(L"...")==std::wstring::npos,"QA Fenêtres 25: the engine's « Imprimer... » / « Save as... » read with the single « … »");
+    // QA Fenêtres 6: « Impression impossible » always says why; « Réessayer » only where trying again can work.
+    {   const auto off=PrintErrorSpec(PrintFailureOf(COREWEBVIEW2_PRINT_STATUS_PRINTER_UNAVAILABLE,false)),win=PrintErrorSpec(PrintFailureOf(COREWEBVIEW2_PRINT_STATUS_OTHER_ERROR,false));
+        const auto gone=PrintErrorSpec(PrintFailureOf(COREWEBVIEW2_PRINT_STATUS_OTHER_ERROR,true));
+        Expect(off.detail==TR(print_offline)&&off.action==TR(print_retry),"QA Fenêtres 6: printer offline: the board's reason and « Réessayer »");
+        Expect(win.detail==TR(print_failed_windows)&&!win.detail.empty()&&win.action==TR(print_retry),"QA Fenêtres 6: any other failure says Windows refused it, with « Réessayer »");
+        Expect(gone.detail==TR(print_failed_tab_closed)&&gone.action.empty()&&gone.error&&gone.durationMs==0,"QA Fenêtres 6: tab closed: says so and what to do, no « Réessayer » that cannot work"); }
+    // QA Fenêtres 16 / Onglets 4: « Enregistrer en PDF » that fails says why (C8 error toast), with « Réessayer ».
+    {   wchar_t tmp[MAX_PATH]{};GetTempPathW(MAX_PATH,tmp);std::wstring here=tmp;while(!here.empty()&&(here.back()==L'\\'||here.back()==L'/'))here.pop_back();
+        Expect(PdfFailureIn(L"")==PdfFailure::Folder&&PdfFailureIn(here+L"\\no-such-folder-qa-16")==PdfFailure::Folder,"QA Fenêtres 16: no download folder: « Dossier introuvable »");
+        Expect(PdfFailureIn(here)==PdfFailure::Page,"QA Fenêtres 16: a writable folder with room: the page refused the PDF");
+        Expect(PdfFailureIn(here,ERROR_DISK_FULL)==PdfFailure::Disk&&PdfFailureIn(here,ERROR_ACCESS_DENIED)==PdfFailure::ReadOnly&&PdfFailureIn(here,ERROR_PATH_NOT_FOUND)==PdfFailure::Folder,"QA Fenêtres 16: our own write's error gives the reason");
+        bool probeLeft=false;for(const auto& e:std::filesystem::directory_iterator(here))if(e.path().filename().wstring().rfind(L".browser-pdf-check-",0)==0)probeLeft=true;
+        Expect(!probeLeft,"QA Fenêtres 16: the folder check leaves no file behind");
+        const auto folder=PdfFailedSpec(PdfFailure::Folder),disk=PdfFailedSpec(PdfFailure::Disk),gone=PdfFailedSpec(PdfFailure::TabClosed);
+        Expect(folder.message==TR(pdf_failed)&&folder.detail==TR(pdf_failed_folder)&&folder.action==TR(print_retry)&&folder.error&&folder.durationMs==0,"QA Fenêtres 16: « PDF non enregistré · Dossier introuvable », « Réessayer », stays");
+        Expect(disk.detail==TR(download_error_disk_full)&&PdfFailedSpec(PdfFailure::ReadOnly).detail==TR(pdf_failed_read_only)&&PdfFailedSpec(PdfFailure::Page).detail==TR(pdf_failed_page),"QA Fenêtres 16: one reason per cause");
+        Expect(gone.detail==TR(pdf_failed_tab_closed)&&gone.action.empty(),"QA Fenêtres 16: tab closed: said, no « Réessayer »"); }
+    // QA Fenêtres 9: « Impossible d'ouvrir la fenêtre » says why and always offers « Réessayer » (the tabs are never lost).
+    for(auto why:{WindowLaunchFailure::Busy,WindowLaunchFailure::Disk,WindowLaunchFailure::Refused}){const auto s=WindowLaunchFailedSpec(why);
+        Expect(s.message==TR(window_launch_failed)&&!s.detail.empty()&&s.action==TR(downloads_action_retry)&&s.error&&s.durationMs==0,"QA Fenêtres 9: every window launch failure has its reason and « Réessayer »");}
+    Expect(WindowLaunchFailedSpec(WindowLaunchFailure::Busy).detail==TR(window_launch_failed_busy)&&WindowLaunchFailedSpec(WindowLaunchFailure::Disk).detail==TR(window_launch_failed_disk)&&WindowLaunchFailedSpec(WindowLaunchFailure::Refused).detail==TR(window_launch_failed_refused),"QA Fenêtres 9: one reason per cause");
     // Origin labels shown in dialogs.
     Expect(OriginLabel(L"https://www.exemple.test:8443/a?b")==L"exemple.test:8443"&&OriginLabel(L"about:blank")==L"Cette page"&&OriginLabel(L"https://user@site.test/")==L"site.test","origin label");
     pages.clear();
