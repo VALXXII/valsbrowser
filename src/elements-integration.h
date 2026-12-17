@@ -949,7 +949,7 @@ void AskClearBrowsingData(bool demo,std::function<void(bool)> result){
 }
 bool closeConfirmed=false;
 // WM_CLOSE: true = close now. Otherwise the modal asks and re-posts WM_CLOSE on « Fermer ».
-std::vector<DL::Item> DownloadsLostOnClose();
+std::vector<DL::Item> DownloadsLostOnClose();void StopDownloadsOnClose();
 bool CloseWindowAllowed(bool demo,std::function<void(bool)> result){
     // Never asked for the updater's install handoff (closeWithoutPrompt) or a clear on exit
     // already under way: a question there would block the install / the shutdown.
