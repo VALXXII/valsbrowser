@@ -89,6 +89,10 @@ struct Node {
     int level=0;              // tree depth for list items (drawer folders), 0 = none
     // RangeValue (Role::Slider): current value, bounds and keyboard steps.
     double rangeValue=0,rangeMin=0,rangeMax=100,smallChange=1,largeChange=10;
+    // Scroll (a menu taller than the screen, QA Fenêtres 2): vertical only. scrollPercent < 0: no Scroll pattern;
+    // scrollView: the visible part in percent. scrollItem: a row of such a container (ScrollItem pattern).
+    double scrollPercent=-1,scrollView=100;
+    bool scrollItem=false;
 };
 // Callbacks run on the window's UI thread (providers use COM threading in its STA).
 // Actions must not block: invoke/select/setValue are expected to post their work.
@@ -102,6 +106,9 @@ struct Host {
     std::function<void(long long,bool)> expand;     // true = expand, false = collapse
     std::function<void(long long)> toggle;
     std::function<void(long long,double)> setRange; // Role::Slider: value already clamped to its bounds
+    std::function<void(long long,int)> scroll;      // Scroll: -2 / -1 / +1 / +2 = a page or a line up / down
+    std::function<void(long long,double)> scrollTo; // Scroll: vertical percent, already checked 0..100
+    std::function<void(long long)> scrollIntoView;  // ScrollItem
 };
 
 class Root;
@@ -139,7 +146,8 @@ inline int ControlType(Role role){
 constexpr ProviderOptions Options=ProviderOptions(ProviderOptions_ServerSideProvider|ProviderOptions_UseComThreading);
 
 class Element final:public IRawElementProviderSimple,public IRawElementProviderFragment,public IInvokeProvider,
-    public ISelectionProvider,public ISelectionItemProvider,public IValueProvider,public IExpandCollapseProvider,public IToggleProvider,public IRangeValueProvider {
+    public ISelectionProvider,public ISelectionItemProvider,public IValueProvider,public IExpandCollapseProvider,public IToggleProvider,public IRangeValueProvider,
+    public IScrollProvider,public IScrollItemProvider {
     LONG refs=1;Context* context;long long key;
 public:
     Element(Context* c,long long k):context(c),key(k){context->AddRef();}
@@ -157,6 +165,8 @@ public:
         else if(iid==__uuidof(IExpandCollapseProvider))*out=static_cast<IExpandCollapseProvider*>(this);
         else if(iid==__uuidof(IToggleProvider))*out=static_cast<IToggleProvider*>(this);
         else if(iid==__uuidof(IRangeValueProvider))*out=static_cast<IRangeValueProvider*>(this);
+        else if(iid==__uuidof(IScrollProvider))*out=static_cast<IScrollProvider*>(this);
+        else if(iid==__uuidof(IScrollItemProvider))*out=static_cast<IScrollItemProvider*>(this);
         else return E_NOINTERFACE;
         AddRef();return S_OK;
     }
@@ -171,7 +181,8 @@ public:
             (pattern==UIA_ExpandCollapsePatternId&&n.expand)||(pattern==UIA_TogglePatternId&&n.toggle)||
             (pattern==UIA_SelectionPatternId&&(n.role==Role::Tab||n.role==Role::List))||
             (pattern==UIA_SelectionItemPatternId&&(n.role==Role::TabItem||n.role==Role::ListItem))||
-            (pattern==UIA_ValuePatternId&&n.role==Role::Edit)||(pattern==UIA_RangeValuePatternId&&n.role==Role::Slider);
+            (pattern==UIA_ValuePatternId&&n.role==Role::Edit)||(pattern==UIA_RangeValuePatternId&&n.role==Role::Slider)||
+            (pattern==UIA_ScrollPatternId&&n.scrollPercent>=0)||(pattern==UIA_ScrollItemPatternId&&n.scrollItem);
         if(supported){*out=static_cast<IRawElementProviderSimple*>(this);AddRef();}
         return S_OK;
     }
@@ -283,6 +294,26 @@ public:
     HRESULT STDMETHODCALLTYPE get_Minimum(double* out)override{if(!out)return E_POINTER;*out=0;Node n;if(!context->Find(key,n))return NotAvailable;*out=n.rangeMin;return S_OK;}
     HRESULT STDMETHODCALLTYPE get_LargeChange(double* out)override{if(!out)return E_POINTER;*out=0;Node n;if(!context->Find(key,n))return NotAvailable;*out=n.largeChange;return S_OK;}
     HRESULT STDMETHODCALLTYPE get_SmallChange(double* out)override{if(!out)return E_POINTER;*out=0;Node n;if(!context->Find(key,n))return NotAvailable;*out=n.smallChange;return S_OK;}
+    // IScrollProvider (a menu taller than the screen, QA Fenêtres 2): vertical only; -1 is UIA's « no scroll ».
+    static constexpr double NoScroll=-1;
+    HRESULT STDMETHODCALLTYPE Scroll(ScrollAmount horizontal,ScrollAmount vertical)override{
+        Node n;if(!context->Find(key,n))return NotAvailable;if(n.scrollPercent<0||horizontal!=ScrollAmount_NoAmount)return InvalidOperation;
+        const int step=vertical==ScrollAmount_LargeDecrement?-2:vertical==ScrollAmount_SmallDecrement?-1:vertical==ScrollAmount_LargeIncrement?2:vertical==ScrollAmount_SmallIncrement?1:0;
+        if(step&&context->host.scroll)context->host.scroll(key,step);return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE SetScrollPercent(double horizontal,double vertical)override{
+        Node n;if(!context->Find(key,n))return NotAvailable;if(n.scrollPercent<0||horizontal!=NoScroll)return InvalidOperation;
+        if(vertical==NoScroll)return S_OK;if(!(vertical>=0&&vertical<=100))return E_INVALIDARG;
+        if(context->host.scrollTo)context->host.scrollTo(key,vertical);return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE get_HorizontalScrollPercent(double* out)override{if(!out)return E_POINTER;*out=NoScroll;return S_OK;}
+    HRESULT STDMETHODCALLTYPE get_VerticalScrollPercent(double* out)override{if(!out)return E_POINTER;*out=NoScroll;Node n;if(!context->Find(key,n))return NotAvailable;if(n.scrollPercent>=0)*out=n.scrollPercent;return S_OK;}
+    HRESULT STDMETHODCALLTYPE get_HorizontalViewSize(double* out)override{if(!out)return E_POINTER;*out=100;return S_OK;}
+    HRESULT STDMETHODCALLTYPE get_VerticalViewSize(double* out)override{if(!out)return E_POINTER;*out=100;Node n;if(!context->Find(key,n))return NotAvailable;if(n.scrollPercent>=0)*out=n.scrollView;return S_OK;}
+    HRESULT STDMETHODCALLTYPE get_HorizontallyScrollable(BOOL* out)override{if(!out)return E_POINTER;*out=FALSE;return S_OK;}
+    HRESULT STDMETHODCALLTYPE get_VerticallyScrollable(BOOL* out)override{if(!out)return E_POINTER;*out=FALSE;Node n;if(!context->Find(key,n))return NotAvailable;*out=n.scrollPercent>=0;return S_OK;}
+    // IScrollItemProvider (a row of such a menu)
+    HRESULT STDMETHODCALLTYPE ScrollIntoView()override{Node n;if(!context->Find(key,n))return NotAvailable;if(!n.scrollItem)return InvalidOperation;if(context->host.scrollIntoView)context->host.scrollIntoView(key);return S_OK;}
 };
 
 // Properties only, merged over a child HWND's own providers (its patterns and its
