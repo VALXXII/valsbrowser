@@ -289,39 +289,124 @@ inline bool RemovedDuringCheck(bool seenAtPath, bool goneNow, std::int64_t goneF
     return seenAtPath && goneNow && goneForMs >= RemovedConfirmMs && !keptByUs;
 }
 // Failure reasons the browser generates are stored as a stable code, « @<catalog id> » (the downloads file
-// keeps its format), and rendered in the interface language here. Rows saved before the codes (generated
-// text in French or English) are recognised too; any other text is shown as it was stored.
+// keeps its format), then « #<engine code> » when the engine gave one (« @download_error_disk_full#FILE_NO_SPACE »,
+// QA 16/12 Téléchargements 3: its tooltip shows it), and rendered in the interface language here. Rows saved before
+// the codes (generated text in French or English) are recognised too; any other text is shown as it was stored.
 inline constexpr I18n::Id GeneratedReasons[] = {
     I18n::Id::download_error_access_denied, I18n::Id::download_error_disk_full, I18n::Id::download_error_name_too_long,
     I18n::Id::download_error_too_large, I18n::Id::download_error_offline, I18n::Id::download_error_network,
     I18n::Id::download_error_interrupted, I18n::Id::download_error_server, I18n::Id::download_error_file,
     I18n::Id::download_blocked_dangerous, I18n::Id::download_blocked_check_failed, I18n::Id::download_blocked_policy,
     I18n::Id::downloads_unavailable, I18n::Id::download_removed_during_check,
+    I18n::Id::download_error_invalid_link, I18n::Id::download_error_stopped_on_close, I18n::Id::download_error_incomplete,
 };
+// COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON values (static_assert in main.cpp), as the engine names them.
+namespace Engine {
+inline constexpr const wchar_t* Codes[] = {
+    L"NONE", L"FILE_FAILED", L"FILE_ACCESS_DENIED", L"FILE_NO_SPACE", L"FILE_NAME_TOO_LONG", L"FILE_TOO_LARGE", L"FILE_MALICIOUS",
+    L"FILE_TRANSIENT_ERROR", L"FILE_BLOCKED_BY_POLICY", L"FILE_SECURITY_CHECK_FAILED", L"FILE_TOO_SHORT", L"FILE_HASH_MISMATCH",
+    L"NETWORK_FAILED", L"NETWORK_TIMEOUT", L"NETWORK_DISCONNECTED", L"NETWORK_SERVER_DOWN", L"NETWORK_INVALID_REQUEST",
+    L"SERVER_FAILED", L"SERVER_NO_RANGE", L"SERVER_BAD_CONTENT", L"SERVER_UNAUTHORIZED", L"SERVER_CERTIFICATE_PROBLEM",
+    L"SERVER_FORBIDDEN", L"SERVER_UNEXPECTED_RESPONSE", L"SERVER_CONTENT_LENGTH_MISMATCH", L"SERVER_CROSS_ORIGIN_REDIRECT",
+    L"USER_CANCELED", L"USER_SHUTDOWN", L"USER_PAUSED", L"DOWNLOAD_PROCESS_CRASHED",
+};
+inline constexpr int CodeCount = static_cast<int>(sizeof(Codes) / sizeof(Codes[0]));
+inline constexpr int FileFailed = 1, FileAccessDenied = 2, FileNoSpace = 3, FileNameTooLong = 4, FileTooLarge = 5, FileTooShort = 10,
+    FileHashMismatch = 11, NetworkFailed = 12, NetworkTimeout = 13, NetworkDisconnected = 14, NetworkServerDown = 15,
+    NetworkInvalidRequest = 16, ServerFailed = 17, ServerCrossOriginRedirect = 25, ProcessCrashed = 29;
+}
+inline std::wstring ReasonCode(I18n::Id id);
+// The stored reason for an engine interrupt reason: the short reason the row shows (table of QA 16/12 Téléchargements 3), then its code.
+inline std::wstring ReasonFor(int engine) {
+    using namespace Engine; I18n::Id id = I18n::Id::download_error_file;   // FILE_FAILED, FILE_TRANSIENT_ERROR and any code not listed
+    switch (engine) {
+    case FileNoSpace: id = I18n::Id::download_error_disk_full; break;
+    case FileAccessDenied: id = I18n::Id::download_error_access_denied; break;
+    case FileNameTooLong: id = I18n::Id::download_error_name_too_long; break;
+    case FileTooLarge: id = I18n::Id::download_error_too_large; break;
+    case ReasonFileMalicious: id = I18n::Id::download_blocked_dangerous; break;   // E6: three distinct reasons, shown alone
+    case ReasonFileSecurityCheckFailed: id = I18n::Id::download_blocked_check_failed; break;
+    case ReasonFileBlockedByPolicy: id = I18n::Id::download_blocked_policy; break;
+    case NetworkDisconnected: id = I18n::Id::download_error_offline; break;
+    case NetworkFailed: case NetworkTimeout: case NetworkServerDown: id = I18n::Id::download_error_network; break;
+    case NetworkInvalidRequest: id = I18n::Id::download_error_invalid_link; break;
+    case ReasonUserShutdown: id = I18n::Id::download_error_stopped_on_close; break;
+    case ProcessCrashed: id = I18n::Id::download_error_interrupted; break;
+    case FileTooShort: case FileHashMismatch: id = I18n::Id::download_error_incomplete; break;
+    default: if (engine >= ServerFailed && engine <= ServerCrossOriginRedirect) id = I18n::Id::download_error_server; break;
+    }
+    return engine > 0 && engine < CodeCount ? ReasonCode(id) + L"#" + Codes[engine] : ReasonCode(id);
+}
+// The engine's code kept with a stored reason (« FILE_NO_SPACE »), empty when there is none.
+inline std::wstring EngineCodeOf(const std::wstring& stored) {
+    const auto hash = stored.rfind(L'#');
+    return !stored.empty() && stored[0] == L'@' && hash != std::wstring::npos ? stored.substr(hash + 1) : std::wstring();
+}
 inline bool BlockedReason(I18n::Id id) {
     return id == I18n::Id::download_blocked_dangerous || id == I18n::Id::download_blocked_check_failed || id == I18n::Id::download_blocked_policy;
 }
 inline std::wstring ReasonCode(I18n::Id id) { const char* n = I18n::EntryOf(id).name; return L"@" + std::wstring(n, n + std::strlen(n)); }
-inline const I18n::Id* GeneratedReason(const std::wstring& stored) {
+inline const I18n::Id* GeneratedReason(const std::wstring& storedReason) {
+    const auto hash = !storedReason.empty() && storedReason[0] == L'@' ? storedReason.rfind(L'#') : std::wstring::npos;
+    const std::wstring stored = hash == std::wstring::npos ? storedReason : storedReason.substr(0, hash);
     for (const auto& id : GeneratedReasons) {
         const auto& e = I18n::EntryOf(id);
         if (stored == ReasonCode(id) || stored == e.fr || stored == e.en) return &id;
     }
     return nullptr;
 }
-// Reasons that are the whole status line (no « Échec · »): the engine's security blocks (E6), a file removed during the check.
-inline bool OwnStatusLine(I18n::Id id) { return BlockedReason(id) || id == I18n::Id::download_removed_during_check; }
 inline bool RemovedDuringCheckRow(const Item& item) {
     const I18n::Id* id = item.state == State::Failed ? GeneratedReason(item.reason) : nullptr;
     return id && *id == I18n::Id::download_removed_during_check;
 }
+// The row's second line: the short reason alone, no « Échec · » (the warning glyph says it already; QA 16/12
+// Téléchargements 3); its sentence and the engine's code go to the tooltip (FailureTip).
 inline std::wstring FailureText(const std::wstring& reason) {
-    if (const I18n::Id* id = GeneratedReason(reason))   // engine security blocks, a removal during the check: their own wording
-        return OwnStatusLine(*id) ? std::wstring(I18n::T(*id)) : TRF(downloads_failed_reason, I18n::T(*id));
+    if (const I18n::Id* id = GeneratedReason(reason)) return I18n::T(*id);
     if (!reason.empty() && reason[0] == L'@') return TR(downloads_failed);   // a code from a newer version: never shown raw
-    const auto& blocked = I18n::EntryOf(I18n::Id::downloads_blocked_prefix);
-    if (reason.rfind(blocked.fr, 0) == 0 || reason.rfind(blocked.en, 0) == 0) return reason;
-    return reason.empty() ? std::wstring(TR(downloads_failed)) : TRF(downloads_failed_reason, reason);
+    return reason.empty() ? std::wstring(TR(downloads_failed)) : reason;   // text stored by an old version: as stored
+}
+// The folder a file was saved to, by its own name (a drive root: « D: »), empty when the path has none.
+inline std::wstring FolderOf(const std::wstring& path) {
+    const auto end = path.find_last_of(L"\\/"); if (end == std::wstring::npos || end == 0) return L"";
+    const auto start = path.find_last_of(L"\\/", end - 1);
+    return path.substr(start == std::wstring::npos ? 0 : start + 1, end - (start == std::wstring::npos ? 0 : start + 1));
+}
+// The drive letter of the real destination (« C: »), empty for a network path.
+inline std::wstring DriveOf(const std::wstring& path) {
+    return path.size() >= 2 && path[1] == L':' && std::iswalpha(path[0]) ? std::wstring{static_cast<wchar_t>(std::towupper(path[0])), L':'} : std::wstring();
+}
+// A failed or canceled row's tooltip (C5, over its reason): the sentence, what happened and what to do next, then
+// « Code : <engine code> » when the engine gave one. Empty sentence: no tooltip (text stored by an old version).
+struct FailureHelp { std::wstring sentence, code; };
+inline FailureHelp FailureTip(const Item& item) {
+    if (item.state == State::Cancelled) return {TR(download_tip_canceled), TRF(download_tip_code, Engine::Codes[Engine::ReasonUserCanceled])};
+    if (item.state != State::Failed) return {};
+    const I18n::Id* id = GeneratedReason(item.reason); if (!id) return {};
+    std::wstring sentence;
+    switch (*id) {
+    case I18n::Id::download_error_offline: sentence = TR(download_tip_offline); break;
+    case I18n::Id::download_error_network: sentence = TR(download_tip_network); break;
+    case I18n::Id::download_error_invalid_link: sentence = TR(download_tip_invalid_link); break;
+    case I18n::Id::download_error_server: sentence = TR(download_tip_server); break;
+    case I18n::Id::download_error_disk_full: { const auto drive = DriveOf(item.path); sentence = drive.empty() ? std::wstring() : TRF(download_tip_disk_full, drive); break; }
+    case I18n::Id::download_error_access_denied: { const auto folder = FolderOf(item.path); sentence = folder.empty() ? std::wstring() : TRF(download_tip_access_denied, folder); break; }
+    case I18n::Id::download_error_name_too_long: sentence = TR(download_tip_name_too_long); break;
+    case I18n::Id::download_error_too_large: sentence = TR(download_tip_too_large); break;
+    case I18n::Id::download_error_stopped_on_close: sentence = TR(download_tip_stopped_on_close); break;
+    case I18n::Id::download_error_interrupted: sentence = TR(download_tip_interrupted); break;
+    case I18n::Id::download_error_incomplete: sentence = TR(download_tip_incomplete); break;
+    case I18n::Id::download_error_file: sentence = TR(download_tip_file); break;
+    case I18n::Id::downloads_unavailable: sentence = TR(download_tip_no_address); break;
+    case I18n::Id::download_blocked_dangerous: sentence = TR(download_blocked_reason_dangerous); break;   // the B07 card's sentences
+    case I18n::Id::download_blocked_check_failed: sentence = TR(download_blocked_reason_check); break;
+    case I18n::Id::download_blocked_policy: sentence = std::wstring(TR(download_blocked_reason_policy)) + L" " + TR(download_tip_ask_admin); break;
+    case I18n::Id::download_removed_during_check: sentence = TR(download_tip_antivirus); break;
+    default: break;
+    }
+    if (sentence.empty()) return {};
+    const auto code = EngineCodeOf(item.reason);
+    return {sentence, code.empty() ? std::wstring() : TRF(download_tip_code, code)};
 }
 
 

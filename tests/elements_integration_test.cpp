@@ -409,14 +409,33 @@ int main(){
             Expect(DL::FailureText(InterruptText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_MALICIOUS))==L"Bloqué · fichier dangereux"
                 &&DL::FailureText(InterruptText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_SECURITY_CHECK_FAILED))==L"Bloqué · analyse impossible"
                 &&DL::FailureText(InterruptText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_BLOCKED_BY_POLICY))==L"Bloqué · règle de sécurité"
-                &&DL::FailureText(InterruptText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED))==L"Échec · Hors ligne","E6: blocked rows in French, by reason");
+                &&DL::FailureText(InterruptText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED))==L"Hors ligne","E6: blocked rows in French, by reason; QA 16/12 Téléchargements 3: a failure shows its short reason alone");
+            // QA 16/12 Téléchargements 3: every engine reason of the table gets its short reason, stored with the engine's code.
+            {
+                struct Row{COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON r;const wchar_t* fr;const wchar_t* code;};
+                const Row table[]={{COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED,L"Hors ligne",L"NETWORK_DISCONNECTED"},
+                    {COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED,L"Connexion coupée",L"NETWORK_FAILED"},{COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_TIMEOUT,L"Connexion coupée",L"NETWORK_TIMEOUT"},
+                    {COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_SERVER_DOWN,L"Connexion coupée",L"NETWORK_SERVER_DOWN"},{COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_INVALID_REQUEST,L"Lien non valide",L"NETWORK_INVALID_REQUEST"},
+                    {COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FAILED,L"Refusé par le site",L"SERVER_FAILED"},{COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FORBIDDEN,L"Refusé par le site",L"SERVER_FORBIDDEN"},
+                    {COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CROSS_ORIGIN_REDIRECT,L"Refusé par le site",L"SERVER_CROSS_ORIGIN_REDIRECT"},{COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE,L"Disque plein",L"FILE_NO_SPACE"},
+                    {COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_ACCESS_DENIED,L"Dossier protégé",L"FILE_ACCESS_DENIED"},{COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NAME_TOO_LONG,L"Nom trop long",L"FILE_NAME_TOO_LONG"},
+                    {COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TOO_LARGE,L"Trop gros pour ce disque",L"FILE_TOO_LARGE"},{COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_SHUTDOWN,L"Coupé à la fermeture",L"USER_SHUTDOWN"},
+                    {COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_DOWNLOAD_PROCESS_CRASHED,L"Interrompu",L"DOWNLOAD_PROCESS_CRASHED"},{COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_HASH_MISMATCH,L"Fichier reçu incomplet",L"FILE_HASH_MISMATCH"},
+                    {COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TOO_SHORT,L"Fichier reçu incomplet",L"FILE_TOO_SHORT"},{COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_FAILED,L"Écriture impossible",L"FILE_FAILED"},
+                    {COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TRANSIENT_ERROR,L"Écriture impossible",L"FILE_TRANSIENT_ERROR"},{COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_MALICIOUS,L"Bloqué · fichier dangereux",L"FILE_MALICIOUS"}};
+                bool all=true;std::wstring wrong;
+                for(const auto& row:table){DL::Item it;it.state=DL::State::Failed;it.path=L"C:\\fixture\\f.zip";it.reason=InterruptText(row.r);const auto tip=DL::FailureTip(it);
+                    if(DL::FailureText(it.reason)!=row.fr||DL::EngineCodeOf(it.reason)!=row.code||tip.sentence.empty()||tip.code!=std::wstring(L"Code : ")+row.code){all=false;wrong+=std::wstring(row.code)+L" ";}}
+                Expect(all,"T3: each engine reason gets its short reason, sentence and « Code : <engine code> »");
+                if(!all)Log(L"T3 wrong rows: "+wrong);
+            }
             // E2: the toast's progress format, no invented total (French interface: decimal comma, « Mo »).
             Expect(BrowserUpdate::ToastModel::FormatSize(52848230,209715200)==L"50,4/200,0 Mo"&&BrowserUpdate::ToastModel::FormatSize(52848230,0)==L"50,4 Mo","E2: one decimal, unknown total = received only (no %)");
             // The same rows and format in an English interface (the Paper copy), from the same stored codes.
             I18n::SetForProcess(I18n::Locale::En);
             Expect(DL::FailureText(InterruptText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_MALICIOUS))==L"Blocked · dangerous file"
-                &&DL::FailureText(InterruptText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED))==L"Failed · Offline"
-                &&BrowserUpdate::ToastModel::FormatSize(52848230,209715200)==L"50.4/200.0MB","E6/E2 in English: « Blocked · dangerous file », « Failed · Offline », « 50.4/200.0MB »");
+                &&DL::FailureText(InterruptText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED))==L"Offline"
+                &&BrowserUpdate::ToastModel::FormatSize(52848230,209715200)==L"50.4/200.0MB","E6/E2 in English: « Blocked · dangerous file », « Offline », « 50.4/200.0MB »");
             I18n::SetForProcess(I18n::Locale::Fr);
         }
         // A2/A4/A6 real variants on the production modal surface.

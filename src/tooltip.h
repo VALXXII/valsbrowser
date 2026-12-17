@@ -454,8 +454,8 @@ struct MenuMute {
 // the button, inside the browser window. The window is subclassed to follow the pointer; a
 // click, the wheel, a key, leaving or hiding the window dismisses the tip.
 class Tools {
-    struct Tool { UINT_PTR id; RECT rect; std::wstring text; };
-    Tip tip_; HWND hwnd_ = nullptr; std::vector<Tool> tools_; UINT_PTR current_ = 0; bool dismissed_ = false, tracking_ = false;
+    struct Tool { UINT_PTR id; RECT rect; std::wstring text, detail; };
+    Tip tip_; HWND hwnd_ = nullptr; std::vector<Tool> tools_; UINT_PTR current_ = 0; bool dismissed_ = false, tracking_ = false, focusedNow_ = false;
     const Tool* At(POINT p) const { for (const auto& t : tools_) if (PtInRect(&t.rect, p)) return &t; return nullptr; }
     void Pointer(POINT p) {
         if (!tracking_) { TRACKMOUSEEVENT e{sizeof(e), TME_LEAVE, hwnd_, 0}; tracking_ = TrackMouseEvent(&e) != FALSE; }
@@ -465,17 +465,18 @@ class Tools {
         if (!t) { tip_.Hide(); return; }
         RECT target = t->rect; MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT*>(&target), 2);
         const RECT bounds = TooltipPlacement::VisibleRect(GetAncestor(hwnd_, GA_ROOTOWNER));
-        tip_.Hover(Content{t->text, L"", L""}, target, bounds.right > bounds.left ? &bounds : nullptr);
+        tip_.Hover(Content{t->text, L"", t->detail}, target, bounds.right > bounds.left ? &bounds : nullptr);
     }
     // Stays dismissed until the pointer reaches another tool (like the toolbar after a click).
     void Dismiss() { if (current_) dismissed_ = true; tip_.Hide(); }
     static LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
-        auto* self = reinterpret_cast<Tools*>(data);
+        auto* self = reinterpret_cast<Tools*>(data); self->focusedNow_ = false;
         const LRESULT result = DefSubclassProc(h, msg, w, l);   // after the window: its hover / tools are current
         switch (msg) {
         case WM_MOUSEMOVE: { const POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)}; const Tool* t = self->At(p); if (self->dismissed_ && t && t->id == self->current_) break; self->Pointer(p); break; }
         case WM_MOUSELEAVE: self->tracking_ = false; self->current_ = 0; self->dismissed_ = false; self->tip_.Hide(); break;
-        case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN: case WM_MOUSEWHEEL: case WM_KEYDOWN: case WM_CAPTURECHANGED: self->Dismiss(); break;
+        case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN: case WM_MOUSEWHEEL: case WM_CAPTURECHANGED: self->Dismiss(); break;
+        case WM_KEYDOWN: if (!self->focusedNow_) self->Dismiss(); break;   // a key that moved the focus onto a tool keeps its tip
         case WM_SHOWWINDOW: if (!w) { self->current_ = 0; self->tip_.HideNow(); } break;
         case WM_WINDOWPOSCHANGED: if (reinterpret_cast<const WINDOWPOS*>(l)->flags & SWP_HIDEWINDOW) { self->current_ = 0; self->tip_.HideNow(); } break;
         case WM_ACTIVATE: if (LOWORD(w) == WA_INACTIVE) { self->current_ = 0; self->tip_.Hide(); } break;
@@ -493,7 +494,16 @@ public:
     explicit operator bool() const { return hwnd_ != nullptr; }
     // Tools are client rects in px; RefreshTips rebuilds them as the layout moves.
     void Clear() { tools_.clear(); }
-    void Add(UINT_PTR id, RECT clientPx, std::wstring text) { tools_.push_back({id, clientPx, std::move(text)}); }
+    void Add(UINT_PTR id, RECT clientPx, std::wstring text, std::wstring detail = L"") { tools_.push_back({id, clientPx, std::move(text), std::move(detail)}); }
+    // Keyboard focus on a tool shows its tip at once, as hover would show it (0 or no such tool: hidden).
+    void Focus(UINT_PTR id) {
+        const Tool* t = nullptr; for (const auto& tool : tools_) if (tool.id == id) t = &tool;
+        if (!t || !hwnd_) { if (current_) { current_ = 0; tip_.Hide(); } return; }
+        current_ = id; dismissed_ = false; focusedNow_ = true;
+        RECT target = t->rect; MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT*>(&target), 2);
+        const RECT bounds = TooltipPlacement::VisibleRect(GetAncestor(hwnd_, GA_ROOTOWNER));
+        tip_.Show(Content{t->text, L"", t->detail}, target, bounds.right > bounds.left ? &bounds : nullptr);
+    }
     Tip& TipForTest() { return tip_; }
     UINT_PTR CurrentForTest() const { return current_; }
     size_t CountForTest() const { return tools_.size(); }

@@ -512,7 +512,7 @@ static int CancelSurfaceChecks(const std::wstring& root) {
                 if (n.key == UI::ActionHit(3, 0)) folder = &n;
                 if (n.key == UI::ActionHit(3, 1)) open3 = &n;
             }
-            expect(done && paused && stopped && folder && open3 && done->focusable && !paused->focusable && !stopped->focusable, "UIA: a finished row is focusable (Invoke opens it); other rows are not");
+            expect(done && paused && stopped && folder && open3 && done->focusable && !paused->focusable && stopped->focusable, "UIA: a finished row is focusable (Invoke opens it), a cancelled one too (its reason's tooltip, QA 16/12 Téléchargements 3); active rows are not");
             auto midY = [&](const Accessibility::Node* n) { return ((n->bounds.top + n->bounds.bottom) / 2.f - w.top) / k; };
             auto midX = [&](const Accessibility::Node* n) { return ((n->bounds.left + n->bounds.right) / 2.f - w.left) / k; };
             if (done && paused && stopped && folder && open3) {
@@ -528,8 +528,8 @@ static int CancelSurfaceChecks(const std::wstring& root) {
                 expect(fired.empty(), "pointer: a paused or cancelled row's name does nothing");
                 // Entrée on the focused row.
                 const auto order = host->FocusOrderForTest(); const auto at = std::find(order.begin(), order.end(), UI::RowHit(3));
-                bool rows = true; for (int id : {1, 2, 4}) rows = rows && std::find(order.begin(), order.end(), UI::RowHit(id)) == order.end();
-                expect(at != order.end() && at + 1 != order.end() && *(at + 1) == UI::ActionHit(3, 0) && rows, "focus order: a finished row comes before its buttons; other rows are not stops");
+                bool rows = std::find(order.begin(), order.end(), UI::RowHit(4)) != order.end(); for (int id : {1, 2}) rows = rows && std::find(order.begin(), order.end(), UI::RowHit(id)) == order.end();
+                expect(at != order.end() && at + 1 != order.end() && *(at + 1) == UI::ActionHit(3, 0) && rows, "focus order: a finished row comes before its buttons, a cancelled row is a stop; active rows are not");
                 fired.clear(); for (size_t i = 0; i < order.size() && host->FocusForTest() != UI::RowHit(3); ++i) SendMessageW(host->Window(), WM_KEYDOWN, VK_TAB, 0);
                 SendMessageW(host->Window(), WM_KEYDOWN, VK_RETURN, 0);
                 expect(host->FocusForTest() == UI::RowHit(3) && fired.size() == 1 && fired[0].first == 3 && fired[0].second == Action::Open, "keyboard: Entrée on the focused finished row opens the file");
@@ -603,6 +603,54 @@ static int CancelSurfaceChecks(const std::wstring& root) {
         else expect(tip == nullptr, "held card: a short name has no tip");
         pop.Dispose(); DestroyWindow(pop.Window());
     }
+    DestroyWindow(owner);
+    return failures;
+}
+
+// ---- QA 16/12 Téléchargements 3: a failure's short reason, its sentence and code in a tooltip (hover and keyboard) ----
+static int FailureTipChecks(const std::wstring& root) {
+    using namespace NativeChrome; using namespace NativeChrome::Downloads; namespace UI = NativeChrome::DownloadsUI;
+    int failures = 0; auto expect = [&](bool ok, const char* what) { std::printf("%s %s\n", ok ? "ok  " : "FAIL", what); if (!ok) ++failures; };
+    I18n::SetForProcess(I18n::Locale::En);
+    WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"DownloadFailureTipOwner"; RegisterClassW(&wc);
+    HWND owner = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"", WS_POPUP, -12000, -12000, 10, 10, nullptr, nullptr, wc.hInstance, nullptr);
+    std::vector<Item> items(3);
+    items[0].id = 1; items[0].state = State::Failed; items[0].path = L"C:\\d\\full.zip"; items[0].reason = ReasonFor(Engine::FileNoSpace);
+    items[1].id = 2; items[1].state = State::Failed; items[1].path = L"C:\\d\\old.zip"; items[1].reason = L"Disk quota exceeded";   // stored by an old version
+    items[2].id = 3; items[2].state = State::Cancelled; items[2].path = L"C:\\d\\stopped.bin";
+    expect(FailureText(items[0].reason) == L"Disk full" && FailureText(items[0].reason).find(L"Failed") == std::wstring::npos, "T3: the row shows the short reason alone (no « Failed · »)");
+    const auto help = FailureTip(items[0]);
+    expect(help.sentence == L"There isn\u2019t enough space left on drive C:. Free up some space, then try again." && help.code == L"Code: FILE_NO_SPACE", "T3: the tooltip names the real drive, then « Code: FILE_NO_SPACE »");
+    { Item d = items[0]; d.path = L"\\\\server\\share\\full.zip"; expect(FailureTip(d).sentence.empty(), "T3: no drive letter (network path): no sentence naming a drive"); }
+    { Item d = items[0]; d.reason = ReasonFor(Engine::FileAccessDenied); d.path = L"D:\\Work\\Reports\\a.pdf"; expect(FailureTip(d).sentence == L"Windows won\u2019t save to \u201cReports\u201d. Try again and choose another folder.", "T3: « Protected folder » names the folder, never its path"); }
+    expect(FailureTip(items[1]).sentence.empty() && FailureTip(items[2]).code == L"Code: USER_CANCELED", "T3: text from an old version has no tooltip; a cancel has its own, with USER_CANCELED");
+    {   Item b = items[0]; b.reason = ReasonFor(Engine::ReasonFileBlockedByPolicy);
+        expect(FailureText(b.reason) == L"Blocked \u00b7 security policy" && FailureTip(b).sentence == L"A security policy blocks this download. Ask your administrator if you need this file.", "T3: a block keeps its line; its tooltip adds the next step"); }
+    std::vector<std::pair<int, Action>> fired;
+    UI::Host::Hooks hooks; hooks.schedule = [](Motion::Time) {}; hooks.action = [&](int id, Action a) { fired.push_back({id, a}); };
+    UI::Popover pop;
+    if (pop.Create(wc.hInstance, owner, root, &items, hooks)) {
+        pop.ShowForTest(Panel::width, Panel::Height(3, false));
+        const auto* tip = pop.TipsForTest().ToolForTest(UI::ReasonTip(1));
+        expect(tip && tip->text == help.sentence && tip->detail == help.code, "T3: the reason carries the sentence and the code line as its tooltip");
+        if (tip) {
+            const float k = GetDpiForWindow(pop.Window()) / 96.f; const auto d = Panel::Detail(Panel::RowTop(0));
+            expect(tip->rect.left == static_cast<LONG>(d.left * k + .5f) && tip->rect.top >= static_cast<LONG>(d.top * k) && tip->rect.right <= static_cast<LONG>(Panel::MaskSolid() * k + 1), "T3: the tooltip's target is the reason, left of the buttons");
+        }
+        expect(pop.TipsForTest().ToolForTest(UI::ReasonTip(2)) == nullptr && pop.TipsForTest().ToolForTest(UI::ReasonTip(3)) != nullptr, "T3: no tooltip for old text; the cancel has one");
+        const auto order = pop.FocusOrderForTest();
+        expect(std::find(order.begin(), order.end(), UI::RowHit(1)) != order.end() && std::find(order.begin(), order.end(), UI::RowHit(2)) == order.end(), "T3: the keyboard reaches a failed row with a sentence, not one without");
+        for (size_t i = 0; i < order.size() && pop.FocusForTest() != UI::RowHit(1); ++i) SendMessageW(pop.Window(), WM_KEYDOWN, VK_TAB, 0);
+        expect(pop.FocusForTest() == UI::RowHit(1) && pop.TipsForTest().CurrentForTest() == UI::ReasonTip(1), "T3: keyboard focus on the row shows the same tooltip as hover");
+        fired.clear(); SendMessageW(pop.Window(), WM_KEYDOWN, VK_RETURN, 0);
+        expect(fired.empty(), "T3: Entrée on a failed row does nothing");
+        SendMessageW(pop.Window(), WM_KEYDOWN, VK_TAB, 0);
+        expect(pop.TipsForTest().CurrentForTest() != UI::ReasonTip(1), "T3: Tab to its button hides the row's tooltip");
+        bool named = false;
+        for (const auto& n : pop.AccessibleNodes()) if (n.key == UI::Host::RowKeyBaseForTest() + 1) named = n.name == L"full.zip, Failed: Disk full. " + help.sentence && n.focusable;
+        expect(named, "T3: UI Automation reads « <file>, Failed: <reason>. <sentence> »");
+        pop.Dispose(); DestroyWindow(pop.Window());
+    } else expect(false, "T3: popover created");
     DestroyWindow(owner);
     return failures;
 }
@@ -753,6 +801,7 @@ int wmain(int argc, wchar_t** argv) {
         if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 2;
         Fixture f(argv[1], argv[2]);
         failures += CancelSurfaceChecks(f.root);
+        failures += FailureTipChecks(f.root);
         failures += MorphFlashChecks(f.root);
         // Same scales as the Paper exports: x2.875 (first frame), x1.875 (View all + drawer).
         const UINT paper = 276, drawerPaper = 180;
@@ -798,6 +847,8 @@ int wmain(int argc, wchar_t** argv) {
                 const float empty = measure.TextWidth(TR(downloads_empty), Panel::line, false, false, -.16f);
                 std::printf("text fit (%s): blocked line %.1f / %.1f DIP, empty state %.1f / %.1f DIP\n", en ? "en" : "fr", blocked, blockedRoom, empty, emptyRoom);
                 Expect(blocked <= blockedRoom, en ? "text fit (en): the blocked download line fits whole" : "text fit (fr): the blocked download line fits whole");
+                bool reasons = true; for (const auto& id : GeneratedReasons) { const float w = measure.TextWidth(FailureText(ReasonCode(id)), Panel::detailText, false, true, -.14f); if (w > blockedRoom) { reasons = false; std::wprintf(L"too wide: %ls %.1f\n", FailureText(ReasonCode(id)).c_str(), w); } }
+                Expect(reasons, en ? "text fit (en): every short failure reason fits its 178 DIP (QA 16/12 T3)" : "text fit (fr): every short failure reason fits its 178 DIP (QA 16/12 T3)");
                 Expect(empty <= emptyRoom, en ? "text fit (en): the empty state fits whole" : "text fit (fr): the empty state fits whole");
             }
             measure.Dispose();
