@@ -3,7 +3,9 @@
 // and erased by this test only (the sandbox root is checked before any recursive deletion). Real
 // child processes (this exe relaunched) cover concurrent writers, open windows and crashes.
 #include "../src/profiles.h"
+#include "../src/kept-downloads.h"
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <regex>
 #include <set>
@@ -327,6 +329,86 @@ int wmain(int argc, wchar_t** argv) {
         Tombstone t2; const bool ok = Delete(root, reg, DefaultId, t2, error); CloseHandle(f);
         Check(!ok && error == L"in-use" && ReadFile(root + L"\\history") == "h" && fs::exists(root + L"\\profile\\Default\\Cookies") && reg.Find(DefaultId), "multi-entry set-aside interrupted by a locked file: every moved entry rolled back");
     }
+    { // Deleting the default profile takes ALL its stores: kept-downloads, screen-share-blocked, external-apps-allowed,
+      // bookmark-imports, form-entries and form-entries-engine too (they stayed at the root before), with their side files,
+      // and Undo brings them back byte for byte. A kept download (« Conserver », src/kept-downloads.h: our name, a hard
+      // link of the user's file, and its note) never makes the delete fail and is never erased: the final erase gives
+      // the file back where it is missing, as the profile's next start would.
+        const auto root = Case(L"default-delete-stores");
+        const std::wstring dl = root + L"\\dl", kept = root + L"\\kept-downloads", name = kept + L"\\123-7-report.pdf";
+        WriteFile(root + L"\\history", "h"); WriteFile(root + L"\\screen-share-blocked", "https://a.example\n"); WriteFile(root + L"\\external-apps-allowed", "https://b.example mailto\n");
+        WriteFile(root + L"\\bookmark-imports", "browser-bookmark-imports 1\n"); WriteFile(root + L"\\bookmark-imports.tmp4242", "half");
+        WriteFile(root + L"\\form-entries", "browser-form-entries 1\nperson@example.com\n"); WriteFile(root + L"\\form-entries.tmp4242", "half"); WriteFile(root + L"\\form-entries-engine", "done\n");
+        WriteFile(dl + L"\\report.pdf", "report bytes"); fs::create_directories(kept);
+        Check(CreateHardLinkW(name.c_str(), (dl + L"\\report.pdf").c_str(), nullptr) && KeptDownloads::WriteSidecar(name, dl + L"\\report.pdf"), "fixture: a kept download waiting in kept-downloads (our name and its note)");
+        auto reg = Load(root);
+        const auto work = Create(root, reg, Seed(L"Travail")), fam = Create(root, reg, Seed(L"Famille", L"users-three", 40)), sport = Create(root, reg, Seed(L"Sport", L"bicycle", 260)), trip = Create(root, reg, Seed(L"Voyage", L"airplane-tilt", 200));
+        auto Mine = [](std::map<std::wstring, std::string> m) {
+            for (auto it = m.begin(); it != m.end();) it = it->first == L"profiles.txt" || it->first == L"profiles" || it->first.rfind(L"profiles\\", 0) == 0 ? m.erase(it) : std::next(it);
+            return m; };
+        auto Files = [](const std::wstring& dir) { std::set<std::wstring> s; std::error_code ec; for (const auto& e : fs::recursive_directory_iterator(dir, ec)) if (e.is_regular_file()) s.insert(fs::relative(e.path(), dir).wstring()); return s; };
+        const auto before = Mine(Snapshot(root));
+        const char* stores[] = {"screen-share-blocked", "external-apps-allowed", "bookmark-imports", "bookmark-imports.tmp4242", "form-entries", "form-entries.tmp4242", "form-entries-engine", "history"};
+        auto Gone = [&] { bool g = true; for (const char* s : stores) g = g && !fs::exists(root + L"\\" + std::wstring(s, s + std::strlen(s))); return g; };
+        Tombstone t; std::wstring error;
+        Check(Delete(root, reg, DefaultId, t, error) && Gone() && !fs::exists(kept), "default delete: kept-downloads, screen-share-blocked, external-apps-allowed, bookmark-imports, form-entries, form-entries-engine (and side files) move with the rest");
+        Check(ReadFile(dl + L"\\report.pdf") == "report bytes", "default delete: the downloaded file itself is untouched");
+        Check(Undo(root, reg, t) && Mine(Snapshot(root)) == before, "default delete undone: every store (and the kept file) back byte for byte");
+        // A program holds the kept file (an antivirus scanning it): the folder cannot move, the delete still succeeds.
+        HANDLE held = CreateFileW(name.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        Tombstone th; const bool heldOk = Delete(root, reg, DefaultId, th, error); const std::wstring heldError = error;
+        Check(held != INVALID_HANDLE_VALUE && heldOk && Gone() && ReadFile(name) == "report bytes" && ReadFile(dl + L"\\report.pdf") == "report bytes", "a kept file held by another program: the delete succeeds, kept-downloads stays in place with it");
+        if (held != INVALID_HANDLE_VALUE) CloseHandle(held);
+        Check(heldOk && Undo(root, reg, th) && Mine(Snapshot(root)) == before, "and its undo brings every other store back (nothing refused by the folder left in place)");
+        if (!heldOk) std::printf("     delete refused: %ls\n", heldError.c_str());
+        { // A crash between the moves and the « aside » journal while kept-downloads stayed in place (held): every store back.
+            std::vector<std::wstring> rootNames; for (const auto& e : fs::directory_iterator(root)) rootNames.push_back(e.path().filename().wstring());
+            Detail::Journal cj; cj.state = "moving"; cj.profile = *reg.Find(DefaultId); cj.index = 0; for (const auto& q : reg.items) cj.order.push_back(q.id);
+            const std::wstring ctomb = Detail::TrashRoot(root) + L"\\default-crash1"; fs::create_directories(ctomb + L"\\data");
+            for (const auto& n : rootNames) for (const auto& base : DefaultEntries()) if (Detail::Lower(n) == base || Detail::StartsWithI(n, base + L".")) { cj.moves.push_back({root + L"\\" + n, ctomb + L"\\data\\" + n}); break; }
+            HANDLE h2 = CreateFileW(name.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+            bool journal = Detail::WriteJournal(root, ctomb, cj), keptStayed = false, othersMoved = true;
+            for (const auto& m : cj.moves) { const bool moved = Detail::MoveEntry(m.from, m.to); if (m.from == kept) keptStayed = !moved; else othersMoved = othersMoved && moved; }
+            if (h2 != INVALID_HANDLE_VALUE) CloseHandle(h2);
+            Check(journal && keptStayed && othersMoved && Gone(), "fixture: crash after the moves, kept-downloads held in place, journal still « moving »");
+            PurgeTrash(root);
+            Check(!fs::exists(ctomb) && Load(root).Find(DefaultId) && Mine(Snapshot(root)) == before, "PurgeTrash after that crash: every store back at the root, the default listed, the tomb gone");
+        }
+        // The final erase: the engine removed the user's file meanwhile, our name is the only copy: given back, never erased.
+        Tombstone tf; Check(Delete(root, reg, DefaultId, tf, error) && !fs::exists(kept), "default deleted again (kept-downloads moved)");
+        DeleteFileW((dl + L"\\report.pdf").c_str());
+        Check(Finalize(root, tf) && !fs::exists(tf.trashDir) && ReadFile(dl + L"\\report.pdf") == "report bytes", "the final erase gives a kept file back where it was missing, then the tomb goes");
+        Check(Gone() && !fs::exists(kept) && !fs::exists(root + L"\\profile"), "after the final erase no store of the default profile is left at the root");
+        // Another profile goes as a whole folder: its kept files are given back the same way (a missing place, a taken one).
+        const std::wstring wk = ResolvePaths(root, work.id).dataDir + L"\\kept-downloads";
+        WriteFile(wk + L"\\456-8-notes.txt", "notes"); KeptDownloads::WriteSidecar(wk + L"\\456-8-notes.txt", dl + L"\\notes.txt");
+        WriteFile(wk + L"\\456-9-taken.txt", "ours"); KeptDownloads::WriteSidecar(wk + L"\\456-9-taken.txt", dl + L"\\taken.txt"); WriteFile(dl + L"\\taken.txt", "other");
+        Tombstone tw; Check(Delete(root, reg, work.id, tw, error) && Finalize(root, tw) && !fs::exists(tw.trashDir), "another profile deleted for good (its whole folder)");
+        Check(ReadFile(dl + L"\\notes.txt") == "notes" && ReadFile(dl + L"\\taken.txt") == "other" && ReadFile(dl + L"\\taken (1).txt") == "ours", "its kept files given back: at their place, or beside another file under a free name");
+        // A kept file without its note: nowhere known to give it back. It alone stays (with the journal); the rest of the
+        // deleted profile goes at once, and nothing can bring back an almost empty profile.
+        const std::wstring fd = ResolvePaths(root, fam.id).dataDir, fk = fd + L"\\kept-downloads", photo = L"data\\" + fam.id + L"\\kept-downloads\\789-1-photo.jpg";
+        WriteFile(fd + L"\\history", "h"); WriteFile(fd + L"\\settings", "browser-settings 1\n"); WriteFile(fd + L"\\profile\\EBWebView\\Default\\Cookies", "c"); WriteFile(fk + L"\\789-1-photo.jpg", "photo");
+        const std::set<std::wstring> only = {L"journal.txt", photo};
+        Tombstone tn; Check(Delete(root, reg, fam.id, tn, error) && !Finalize(root, tn), "a kept file without its note: the final erase cannot end");
+        Check(Files(tn.trashDir) == only && ReadFile(tn.trashDir + L"\\" + photo) == "photo", "the rest is erased at once (no cookie, history or settings left): only the kept file and the journal stay");
+        Check(!Undo(root, reg, tn) && !Load(root).Find(fam.id), "that profile can never be restored (no Undo, not listed)");
+        PurgeTrash(root);
+        Check(Files(tn.trashDir) == only && !Load(root).Find(fam.id), "PurgeTrash keeps only that file while its note is missing, and restores nothing");
+        KeptDownloads::WriteSidecar(tn.trashDir + L"\\" + photo, dl + L"\\photo.jpg");
+        PurgeTrash(root);
+        Check(!fs::exists(tn.trashDir) && ReadFile(dl + L"\\photo.jpg") == "photo", "once its note is readable, PurgeTrash gives the file back and ends the erase");
+        // A crash in the middle of that erase (journal already « erasing », everything still there): PurgeTrash finishes it.
+        const std::wstring sd = ResolvePaths(root, sport.id).dataDir, sphoto = L"data\\" + sport.id + L"\\kept-downloads\\790-1-clip.mp4";
+        WriteFile(sd + L"\\history", "h"); WriteFile(sd + L"\\profile\\EBWebView\\Default\\Cookies", "c"); WriteFile(sd + L"\\kept-downloads\\790-1-clip.mp4", "clip");
+        Tombstone ts; Check(Delete(root, reg, sport.id, ts, error), "fixture: Sport deleted");
+        Detail::Journal sj; const bool marked = Detail::ReadJournal(root, ts.trashDir, sj) && (sj.state = "erasing", Detail::WriteJournal(root, ts.trashDir, sj));
+        if (ts.hold) { CloseHandle(ts.hold); ts.hold = nullptr; }   // the owner died with the erase just begun
+        Check(marked && fs::exists(ts.trashDir + L"\\data\\" + sport.id + L"\\history"), "fixture: crash with the journal « erasing » and nothing erased yet");
+        Check(!Undo(root, reg, ts), "an « erasing » tomb refuses Undo");
+        PurgeTrash(root);
+        Check(Files(ts.trashDir) == std::set<std::wstring>{L"journal.txt", sphoto} && !Load(root).Find(sport.id) && Load(root).Find(trip.id), "PurgeTrash finishes that erase: only the kept file and the journal, the profile not restored");
+    }
     { // Crash recovery.
         const auto root = Case(L"crash");
         auto reg = Load(root); const auto work = Create(root, reg, Seed(L"Travail")), fam = Create(root, reg, Seed(L"Famille", L"users-three"));
@@ -382,14 +464,23 @@ int wmain(int argc, wchar_t** argv) {
         Detail::DeleteTree(trash + L"\\ptomb-1");
         Check(junction && !fs::exists(trash + L"\\ptomb-1") && ReadFile(root + L"\\outside\\precious") == "keep", "a junction inside a tomb is removed, its target never entered");
     }
-    { // Every store main.cpp keeps in the data dir is part of the default profile's own entries.
-        std::set<std::wstring> known(DefaultEntries().begin(), DefaultEntries().end()); bool all = true; int seen = 0;
-        std::regex re(R"(dataDir\+L\"\\\\([A-Za-z0-9_.-]+))");
+    { // Every store main.cpp keeps in the data dir is part of the default profile's own entries, however its path is
+      // written: dataDir + L"\\name" (spaces or not, paths.dataDir, a parameter named dataDir), std::filesystem::path(dataDir)
+      // / L"name", or the vault's VaultDir() + L"\\name".
+        std::set<std::wstring> known(DefaultEntries().begin(), DefaultEntries().end()); bool all = true; int seen = 0; std::set<std::string> names;
+        // At the data root but never the default profile's: the registry (profiles.txt, profiles\) and the build's own log.
+        const std::set<std::string> notProfile = {"profiles.txt", "profiles", "browser.log"};
+        const std::regex res[] = {std::regex(R"(dataDir\s*\+\s*L\"\\\\([A-Za-z0-9_.-]+))"), std::regex(R"(path\(\s*dataDir\s*\)\s*/\s*L\"([A-Za-z0-9_.-]+))"), std::regex(R"(VaultDir\(\)\s*\+\s*L\"\\\\([A-Za-z0-9_.-]+))")};
         for (const auto& e : fs::directory_iterator(L"src")) {
             std::ifstream in(e.path()); std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-            for (std::sregex_iterator it(text.begin(), text.end(), re), end; it != end; ++it) { ++seen; const std::string n = (*it)[1]; if (!known.count(std::wstring(n.begin(), n.end()))) { std::printf("     missing default entry: %s\n", n.c_str()); all = false; } }
+            for (const auto& re : res)
+                for (std::sregex_iterator it(text.begin(), text.end(), re), end; it != end; ++it) {
+                    ++seen; const std::string n = (*it)[1]; names.insert(n);
+                    if (!notProfile.count(n) && !known.count(std::wstring(n.begin(), n.end()))) { std::printf("     missing default entry: %s (%s)\n", n.c_str(), e.path().filename().string().c_str()); all = false; }
+                }
         }
-        Check(seen > 0 && all, "DefaultEntries covers every dataDir+L\"\\…\" store in src");
+        Check(seen > 0 && all, "DefaultEntries covers every dataDir store in src (any spacing, path(dataDir) / L\"…\", VaultDir())");
+        Check(names.count("form-entries") && names.count("bookmark-imports") && names.count("passwords") && names.count("favicons"), "the scan sees the spaced and helper forms (form-entries, bookmark-imports, VaultDir, path(dataDir))");
     }
     { // Annotations are global: their entries are application-wide (never a profile's), and src never derives
       // the annotation store from a profile's dataDir (it follows the data root: GlobalStoreRoot(profile root)).

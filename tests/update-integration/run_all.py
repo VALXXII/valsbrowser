@@ -246,6 +246,10 @@ def existing_fixtures() -> None:
     # test-lottie.py: loading, frame clock, lottie, clipboard gate, design system, hover, ui
     script('test-lottie.py (native lottie/ui fixtures)', ROOT / 'test-lottie.py')
     fixture('session_test', [*STRICT, 'tests/session_test.cpp'])
+    # Profiles backend (src/profiles.h, test-profiles.ps1): registry, delete / undo / crash recovery, window routing, and
+    # DefaultEntries covering every dataDir store in src (a default-profile delete leaves none behind). Inside
+    # build\profiles-sandbox only, real child processes, no window.
+    fixture('profiles_test', ['-O1', *STRICT, '-municode', 'tests/profiles_test.cpp'])
     # Mode Focus (src/focus-mode.h, design/focus-mode-plan.md): panel geometry, hit box, slide timing, easing, hole spans.
     fixture('focus_mode_test', [*STRICT, 'tests/focus_mode_test.cpp'])
     # Its entry / exit motion (src/focus-motion.h, design/focus-motion-report.md): spring 1.0 / 0.3 s, interruption, fades, glued layout.
