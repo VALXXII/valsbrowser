@@ -10,8 +10,9 @@
 // opacity and blur, 150 ms ease-out) under its neighbours while its slot collapses
 // and they glide back together.
 // Shared tab width, scroll and visible width spring between layouts only for
-// structural changes (open/close, explicit reflow): window resizing, DPI changes
-// and wheel scrolling snap so direct manipulation never lags.
+// structural changes (open/close, explicit reflow, a new selection scrolled into
+// view: the host passes animateLayout): window resizing, DPI changes and wheel
+// scrolling snap so direct manipulation never lags.
 //
 // Interruptible by construction: every retarget starts from the presented value
 // and velocity (Spring), so rapid opens/closes and reversals never jump.
@@ -165,7 +166,7 @@ public:
                 view_.Set(target.view, now, response);
             } else view_.Snap(target.view);
         } else {
-            // Resize, DPI, wheel, selection scroll: follow immediately.
+            // Resize, DPI, wheel: follow immediately (a selection scroll asks for animateLayout, QC Onglets 19).
             if (tab_.Target() != target.tab) tab_.Snap(target.tab);
             if (scroll_.Target() != target.scroll) scroll_.Snap(target.scroll);
             if (view_.Target() != target.view) view_.Snap(target.view);

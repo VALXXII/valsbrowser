@@ -450,15 +450,20 @@ public:
     void SettleTabs(){tabMotion.Settle();sideMotion.Settle();selTop.Settle();selBottom.Settle();selLeft.Settle();selRight.Settle();}
     void SetTabsReducedMotion(bool reduced){tabMotion.SetReducedMotion(reduced);sideMotion.SetReducedMotion(reduced);}
     void ResetTabMotion(){tabMotion.Reset();sideMotion.Reset();sideFrame={};sideSnapshots.clear();selPlateKey=0;splitMarks.clear();splitMarksPrimed=false;menuOutlines.clear();sideKeysSeen.clear();}   // a layout switch: no stale open / close
-    void SyncSideMotion(int count,Motion::Time now){
+    // Onglets 19: the selected tab changed (Ctrl+Tab, Ctrl+1…9, the tab list) and the list scrolled to show it: the scroll
+    // glides on the model's reflow spring, as the selection plate slides; the wheel and resizes still follow at once.
+    unsigned stripSelKey=0,sideSelKey=0;
+    bool SelectionMoved(unsigned& shown,int count,int selected,bool dragging){const unsigned key=selected>=0&&TabKeysValid(count)?TabKey(selected):0;const bool moved=key&&shown&&key!=shown&&!dragging;shown=key;return moved;}
+    void SyncSideMotion(int count,Motion::Time now,int selected=-1){
         const auto m=Sidebar::Rows(side.mode);const float pitch=m.row+m.gap;
+        const bool follow=SelectionMoved(sideSelKey,count,selected,sidebarDrag>=0);
         // The model's content is the rows alone: its view leaves out the lead and « + Nouvel onglet », so its scroll range
         // is the column's (Layout::maxScroll).
         const float view=side.tabsView.Height()-m.lead-m.row;
         if(!TabKeysValid(count)){sideFrame={};sideFrame.tab=m.row;sideFrame.scroll=side.scroll;sideFrame.view=view;for(int i=0;i<count;i++){Motion::TabItem it;it.key=TabKey(i);it.index=i;it.slot=pitch*i;sideFrame.items.push_back(it);}sideFrame.content=pitch*count;return;}
         sideMotion.SetParams(ColumnTabMotion());
         if(sideMotion.ReducedMotion()!=motion->ReducedMotion())sideMotion.SetReducedMotion(motion->ReducedMotion());
-        if(sideMotion.Sync(tabKeys,{m.row,side.scroll,view,true},m.gap,now,false))   /* overflow: the model honours the list's own view */tabMotionStarted=true;
+        if(sideMotion.Sync(tabKeys,{m.row,side.scroll,view,true},m.gap,now,follow))   /* overflow: the model honours the list's own view */tabMotionStarted=true;
         sideFrame=sideMotion.Sample(now);
         // §4: the tabs present before and after in another order (not a drop: RowDropped throws that row itself) start from
         // their former slot (opening / closing shift indices, not this order: the model slides those).
@@ -480,7 +485,8 @@ public:
     // Presented surface of live tab n (split separators, menu outline, drag grab), falling back to the layout.
     Design::Box ShownTab(int n)const{for(auto& it:tabFrame.items)if(it.index==n)return ShownSurface(it);return strip.Surface(n);}
     float ShownTabLeft(int n)const{return ShownTab(n).left;}
-    void SyncTabMotion(int count,Motion::Time now){
+    void SyncTabMotion(int count,Motion::Time now,int selected=-1){
+        const bool follow=SelectionMoved(stripSelKey,count,selected,dragIndex>=0);
         if(!TabKeysValid(count)){
             tabFrame={};tabFrame.tab=strip.tab;tabFrame.scroll=strip.scroll;tabFrame.view=strip.view;tabFrame.content=strip.Content();
             for(int i=0;i<count;i++){Motion::TabItem it;it.key=TabKey(i);it.index=i;it.slot=strip.Pitch()*i;tabFrame.items.push_back(it);}
@@ -488,7 +494,7 @@ public:
         }
         tabMotion.SetParams(TopBarTabMotion());
         if(tabMotion.ReducedMotion()!=motion->ReducedMotion())tabMotion.SetReducedMotion(motion->ReducedMotion());
-        if(tabMotion.Sync(tabKeys,{strip.tab,strip.scroll,strip.view,strip.Overflow()},Design::Space::tabGap,now,animateTabLayout))tabMotionStarted=true;
+        if(tabMotion.Sync(tabKeys,{strip.tab,strip.scroll,strip.view,strip.Overflow()},Design::Space::tabGap,now,animateTabLayout||follow))tabMotionStarted=true;
         animateTabLayout=false;tabFrame=tabMotion.Sample(now);
     }
     // ---- Closing tab blur-out --------------------------------------------------------
@@ -1332,7 +1338,7 @@ public:
     void BuildSidebar(int count,int selected,const std::vector<std::wstring>* titles,Motion::Time now=Motion::Now()){
         namespace SB=Sidebar;
         sideTools.clear();if(annotateShown)sideTools.push_back('N');if(audioShown)sideTools.push_back('V');sideTools.push_back('Y');sideTools.push_back('D');sideTools.push_back('S');
-        side=SB::Compute(SideInput(sidebarMode,count,sidebarColumn));sidebarScroll=side.scroll;   /* the page's edge is always the presented width (the host's ContentBox): one value */if(side.gridOpen||!side.grid.Scrolls())sidebarGridScroll=side.grid.scroll;SyncSideMotion(count,now);
+        side=SB::Compute(SideInput(sidebarMode,count,sidebarColumn));sidebarScroll=side.scroll;   /* the page's edge is always the presented width (the host's ContentBox): one value */if(side.gridOpen||!side.grid.Scrolls())sidebarGridScroll=side.grid.scroll;SyncSideMotion(count,now,selected);
         if(sidebarOverlay){sideOver=SB::Compute(SideInput(SB::Mode::Complete,count,side.column,true));sideOver.scroll=side.scroll;}
         // The compact « » » popover: all the bookmarks, its tiles first (it covers the column's right and the page).
         if(sidebarPopover&&!sidebarOverlay&&side.more&&side.mode==SB::Mode::Compact&&!side.tiles.empty()){sidePop=SB::ComputePopover(side.column,side.tiles.back(),(int)bandItems.size(),sidebarPopoverScroll,height);sidebarPopoverScroll=sidePop.grid.scroll;
@@ -1861,7 +1867,7 @@ public:
         // Private window: reserve the chip and its 6 DIP row gap before any tab computation (capacity,
         // scroll, drag, hit tests and focus all go through TS::Left()).
         TS::leading=privateChip?Design::PrivateChip::Width(TextWidth(Design::PrivateChip::label(),14,true))+Design::Space::tabGap:0;
-        strip=TS::Layout(width,count,selected,scroll,lockedTab);scroll=strip.scroll;SyncTabMotion(count,now);
+        strip=TS::Layout(width,count,selected,scroll,lockedTab);scroll=strip.scroll;SyncTabMotion(count,now,selected);
         brandTip=profileButton.shown?(profileButton.privateWindow?std::wstring(TR(chrome_tip_private_window)):TRF(chrome_tip_profile,profileButton.name)):TRF(chrome_tip_tab_list,std::to_wstring(count));
         auto brand=Design::Brand::Region();regions.push_back({900,{brand.left,brand.top,brand.right,brand.bottom},brandTip.c_str()});
         if(privateChip){const auto c=PrivateChipRect();regions.push_back({PrivateChipId,{c.left,c.top,c.right,c.bottom},nullptr});}
