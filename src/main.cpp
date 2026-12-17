@@ -3287,6 +3287,13 @@ void ShowSettingsAt(NativeChrome::SettingsUI::View v){
     CloseAudioDrawer();CloseDownloadSurfaces();historyDrawer.Hide(false,true);bookmarksDrawer.Hide(false,true);chrome.latched='S';InvalidateChrome();
     settingsDrawer.Show(v);SyncUpdateToastReserve();
 }
+// QC Réglages 3: « Gérer la saisie automatique » under a field: Réglages › Confidentialité › Adresses e‑mail.
+void ShowSettingsEmails(){
+    if(!settingsDrawer.Window())return;
+    DrawerOpening();
+    CloseAudioDrawer();CloseDownloadSurfaces();historyDrawer.Hide(false,true);bookmarksDrawer.Hide(false,true);chrome.latched='S';InvalidateChrome();
+    settingsDrawer.ShowEmails();SyncUpdateToastReserve();
+}
 // QC Réglages 1: « Annuler » (the toast) and Ctrl+Z (the drawer) — the copy goes back, the rows come back, « Autorisations
 // rétablies » 3 s. Time-out, ✕ or another toast: the removal stays and the copy is dropped.
 void UndoSitePermissions(){
@@ -3343,6 +3350,11 @@ void CreateSettingsPanel(){
     hooks.removePermissions=RemoveSitePermissions;hooks.undoPermissions=UndoSitePermissions;   // QC Réglages 1
     hooks.focusToast=[]{return permissionsUndo.active&&!permissionsUndo.undone&&contextToast.Focus();};
     hooks.keepOpenFor=[](HWND h){return h&&h==contextToast.Window();};
+    if(!privateWindow){   // QC Réglages 3: a private window keeps no e-mail, and shows none
+        hooks.emails=[](std::vector<std::wstring>& out){return FormsDrawerList(out);};
+        hooks.removeEmails=[](const std::vector<std::wstring>& values){return FormsDrawerRemove(values);};
+        hooks.undoEmails=[]{FormsDrawerUndo();};
+    }
     // Réglages › Langue: one preference for the whole browser (the global data root, every profile and window).
     // Saving never switches this process: the next start of a window reads it (src/ui-language.h).
     hooks.savedLanguage=[]{return UiLanguage::Load(profileRoot.empty()?dataDir:profileRoot).locale;};

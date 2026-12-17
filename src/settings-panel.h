@@ -79,6 +79,9 @@ enum Hit : int {
     // are « Ton agent »'s CatAgents and ManualBase (+ 2 agents); 58, 59, 67 stay free (lot R removed those rows).
     TabsLayoutBase = 96,
     SiteBase = 100, PermissionBase = 400, ResultBase = 600,
+    // QC Réglages 3: Confidentialité › « Adresses e‑mail » (its row 58, its « Tout retirer » 59), one hit per e-mail and one
+    // per ✕ (Forms::Store::Limit = 500 each).
+    EmailsHit = 58, EmailsResetAll = 59, EmailBase = 1000, EmailRemoveBase = 1600,
     // The root footer's layout switch (Val's « Atelier », « 01 · Réglages — racine »): Classique, Panneau latéral,
     // Compact, 500..502 (the same setting as « Position des onglets » above, one source of truth).
     LayoutSwitchBase = 500,
@@ -97,6 +100,8 @@ inline bool IsResult(int hit) { return hit >= ResultBase && hit < ResultBase + 3
 inline int EngineHit(int index) { return EngineBase + index; }
 inline bool IsEngine(int hit) { return hit >= EngineBase && hit < EngineBase + BrowserSettings::EngineCount; }
 inline bool IsSite(int hit) { return hit >= SiteBase && hit < PermissionBase; }
+inline bool IsEmail(int hit) { return hit >= EmailBase && hit < EmailBase + 500; }
+inline bool IsEmailRemove(int hit) { return hit >= EmailRemoveBase && hit < EmailRemoveBase + 500; }
 inline bool IsPermission(int hit) { return hit >= PermissionBase && hit < PermissionBase + 100; }
 inline bool IsProfileRow(int hit) { return hit >= ProfileRowBase && hit < ProfileRowBase + 64; }
 inline constexpr bool IsLayoutSwitch(int hit) { return hit >= LayoutSwitchBase && hit < LayoutSwitchBase + BrowserSettings::TabsPositionCount; }
@@ -121,6 +126,8 @@ inline constexpr float padTop = 16, headerHeight = 24, padBottom = 16, groupGap 
 inline constexpr float viewTop = padTop + headerHeight + groupGap;                                 // 72: content scrolls under the header
 inline constexpr float label = 24, rowGap = 6, row = 32, pitch = row + rowGap;                    // label: 20 + 4 below
 inline constexpr float folderRow = 54, twoLinePad = 8, descriptionLine = 18, siteRow = 54;
+inline constexpr float emailRow = 36, emailRemove = 24, emailRemoveGlyph = 12;   // QC Réglages 3: « Adresses e‑mail » rows, their ✕
+inline constexpr Box EmailRemoveBox(float y) { return {rowRight - 6 - emailRemove, y + (emailRow - emailRemove) / 2, rowRight - 6, y + (emailRow + emailRemove) / 2}; }
 // Address field: a 32 DIP field, 6 DIP, one 18 DIP hint line.
 inline constexpr float field = 32, fieldHint = 6, fieldRow = field + fieldHint + descriptionLine;
 inline constexpr float TwoLine(size_t lines) { return 2 * twoLinePad + 20 + 2 + lines * descriptionLine; }
@@ -245,7 +252,7 @@ inline constexpr Motion::Milliseconds opens{120};   // « S'ouvre en »: the bor
 inline constexpr Motion::Milliseconds select = Settle(.26f), toggle = Settle(.2f), press{120}, spin{900}, page = Settle(.34f);
 }
 
-enum class View { Main, Engine, Tabs, Privacy, Downloads, Display, Sites, Site, Profiles, Profile, Annotations, Agents, Sent };
+enum class View { Main, Engine, Tabs, Privacy, Downloads, Display, Sites, Site, Profiles, Profile, Annotations, Agents, Sent, Emails };
 inline const wchar_t* Title(View v) {
     switch (v) {
     case View::Engine: return TR(settings_engine); case View::Tabs: return TR(settings_tabs); case View::Privacy: return TR(settings_privacy);
@@ -254,6 +261,7 @@ inline const wchar_t* Title(View v) {
     case View::Annotations: return TR(settings_annotations);
     case View::Agents: return TR(agents_settings_title);
     case View::Sent: return TR(annotations_sent_title);
+    case View::Emails: return TR(settings_emails);
     default: return TR(settings_title);
     }
 }
@@ -262,11 +270,11 @@ inline int Opener(View v) {
     switch (v) {
     case View::Engine: return CatEngine; case View::Tabs: return CatTabs; case View::Privacy: return CatPrivacy;
     case View::Downloads: return CatDownloads; case View::Display: return CatDisplay; case View::Sites: return Permissions; case View::Profiles: return CatProfiles;
-    case View::Annotations: return CatAnnotations; case View::Agents: return CatAgents; case View::Sent: return SentHit; default: return None;
+    case View::Annotations: return CatAnnotations; case View::Agents: return CatAgents; case View::Sent: return SentHit; case View::Emails: return EmailsHit; default: return None;
     }
 }
 // One laid-out element of a view's scrolling list (content coordinates).
-enum class Kind { Label, Engine, Switch, Folder, Value, Nav, SiteRow, Note, Field, Search, Danger, ProfileRow, Editor, Agent, Segmented, Cards, Card };
+enum class Kind { Label, Engine, Switch, Folder, Value, Nav, SiteRow, Note, Field, Search, Danger, ProfileRow, Editor, Agent, Segmented, Cards, Card, EmailRow };
 struct Slot {
     Kind kind = Kind::Label; int hit = 0, index = -1;
     float top = 0, height = Layout::row, opacity = 1;
@@ -341,12 +349,18 @@ struct LayoutInput {
     // took leaving (`ghost`, fading), the rows an undo brought back entering (ms since they landed; -1: none).
     std::vector<std::wstring> removedLines; float removedAlpha = 1;
     const std::vector<BrowserSettings::Site>* ghost = nullptr; float ghostAlpha = 0, sitesEnterMs = -1; bool reduced = false;
+    // QC Réglages 3: « Adresses e‑mail » (shown: the host can read them, normal windows), most recently used first; its notes
+    // wrapped; the ones « Retirer » / « Tout retirer » took, leaving where they stood (index in the list before; fade, fold).
+    bool emailsShown = false, autofillOff = false; const std::vector<std::wstring>* emails = nullptr;
+    std::vector<std::wstring> emailsOffLines, emailsEmptyLines; std::vector<std::pair<int, std::wstring>> emailsLeaving; float emailsLeaveA = 0, emailsLeaveH = 0;
     // The notes of « Langue », « Lecture automatique », « Bloquer les cookies tiers », « Affichage lissé » as they fold (by
     // hit). No entry: the note as it stands, fully open.
     std::map<int, NoteFold> noteFold;
 };
 // Phosphor Bold « translate » (official @phosphor-icons/core path, Paper p-K-0), drawn like the Profils glyph.
 inline constexpr const char* TranslateGlyph = "M250.73,210.63l-56-112a12,12,0,0,0-21.46,0l-20.52,41A84.2,84.2,0,0,1,114,126.22,107.48,107.48,0,0,0,139.33,68H160a12,12,0,0,0,0-24H108V32a12,12,0,0,0-24,0V44H32a12,12,0,0,0,0,24h83.13A83.69,83.69,0,0,1,96,110.35,84,84,0,0,1,83.6,91a12,12,0,1,0-21.81,10A107.55,107.55,0,0,0,78,126.24,83.54,83.54,0,0,1,32,140a12,12,0,0,0,0,24,107.47,107.47,0,0,0,64-21.07,108.4,108.4,0,0,0,45.39,19.44l-24.13,48.26a12,12,0,1,0,21.46,10.73L151.41,196h65.17l12.68,25.36a12,12,0,1,0,21.47-10.73ZM163.41,172,184,130.83,204.58,172Z";
+// Phosphor regular « envelope » (the list under a field's, src/field-list.h): « Adresses e‑mail » rows (QC Réglages 3).
+inline constexpr const char* EnvelopeGlyph = "M224,48H32a8,8,0,0,0-8,8V192a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A8,8,0,0,0,224,48Zm-20.57,16L128,133.15,52.57,64ZM216,192H40V74.19l82.59,75.71a8,8,0,0,0,10.82,0L216,74.19V192Z";
 // Phosphor Bold « robot » (official @phosphor-icons/core 2.1.1 path): the root « Agents » row, drawn like the Profils
 // glyph. Not on the board (« Réglages › Agents » shows the view only): the Designer may swap it.
 inline constexpr const char* AgentsGlyph = "M72,104a16,16,0,1,1,16,16A16,16,0,0,1,72,104Zm96,16a16,16,0,1,0-16-16A16,16,0,0,0,168,120Zm68-40V192a36,36,0,0,1-36,36H56a36,36,0,0,1-36-36V80A36,36,0,0,1,56,44h60V16a12,12,0,0,1,24,0V44h60A36,36,0,0,1,236,80Zm-24,0a12,12,0,0,0-12-12H56A12,12,0,0,0,44,80V192a12,12,0,0,0,12,12H200a12,12,0,0,0,12-12Zm-12,82a30,30,0,0,1-30,30H86a30,30,0,0,1,0-60h84A30,30,0,0,1,200,162Zm-80-6v12h16V156ZM86,168H96V156H86a6,6,0,0,0,0,12Zm90-6a6,6,0,0,0-6-6H160v12h10A6,6,0,0,0,176,162Z";
@@ -461,6 +475,8 @@ inline std::vector<Slot> ContentSlots(View view, const LayoutInput& in, float sc
         // E8: the vault's manager, a separate entry from the switch (shown only while the vault is active).
         if (in.vaultManager) add(Kind::Nav, ManagePasswords, row, TR(settings_manage_passwords), in.vaultCount == SIZE_MAX ? std::wstring(TR(settings_vault_unreadable)) : std::to_wstring(in.vaultCount));
         twoLine(Autofill, TR(settings_autofill));
+        // QC Réglages 3: always there, even with the switch off (to empty the list); no fill at rest, like « Autorisations ».
+        if (in.emailsShown) add(Kind::Nav, EmailsHit, row, TR(settings_emails), std::to_wstring(in.emails ? in.emails->size() : 0));
         endGroup();
         labelAt(TR(settings_group_data));
         if (in.sitesLoaded && in.sites && in.sites->empty()) {
@@ -557,6 +573,30 @@ inline std::vector<Slot> ContentSlots(View view, const LayoutInput& in, float sc
         labelAt(TR(agents_settings_group_advanced));
         {   auto lines = in.externalLines; if (lines.empty()) lines.push_back(TR(agents_settings_external_note));
             auto* s = add(Kind::Nav, ExternalAgents, TwoLine(lines.size()), TR(agents_settings_external)); s->lines = std::move(lines); }
+        y -= rowGap;
+    } else if (view == View::Emails) {
+        // QC Réglages 3 (Paper « Adresses e-mail retenues »): the switch-off note (14/18, 50 %, 12 above the count), « N
+        // adresses », 36 DIP rows (envelope 16, the address, ✕ 24 on hover / focus); empty: « Aucune adresse retenue » and how
+        // it fills. A removed row fades out (Reveal exit 140 ms), then the rows under it rise on DrawerMotion::fold.
+        const size_t n = in.emails ? in.emails->size() : 0, leaving = in.emailsLeaving.size();
+        if (in.autofillOff) { auto* s = add(Kind::Note, None, in.emailsOffLines.size() * bLine, TR(settings_emails_off)); s->lines = in.emailsOffLines; s->tall = true; y += 12 - rowGap; }
+        if (n || leaving) {
+            labelAt(TRP(settings_emails_count, n ? n : leaving)); if (!n) slots.back().opacity = in.emailsLeaveA;
+            size_t kept = 0, gone = 0;
+            for (size_t k = 0; k < n + leaving; ++k) {
+                if (gone < leaving && in.emailsLeaving[gone].first == static_cast<int>(k)) {
+                    const float h = emailRow * in.emailsLeaveH;
+                    Slot s; s.kind = Kind::EmailRow; s.top = y; s.height = emailRow; s.text = in.emailsLeaving[gone].second; s.opacity = in.emailsLeaveA;
+                    s.clipTop = y; s.clipBottom = y + h; slots.push_back(s); y += (emailRow + rowGap) * in.emailsLeaveH; ++gone; continue;
+                }
+                if (kept >= n) break;
+                auto* s = add(Kind::EmailRow, EmailBase + static_cast<int>(kept), emailRow, (*in.emails)[kept]); s->index = static_cast<int>(kept); ++kept;
+            }
+        } else {
+            auto* t = add(Kind::EmailRow, None, 20, TR(settings_emails_empty)); t->tall = true; t->index = -1;
+            y += 4 - rowGap;
+            auto* s = add(Kind::Note, None, in.emailsEmptyLines.size() * bLine, TR(settings_emails_empty_note)); s->lines = in.emailsEmptyLines; s->tall = true;
+        }
         y -= rowGap;
     } else if (view == View::Sites) {
         const size_t n = in.sites ? in.sites->size() : 0;
@@ -784,6 +824,12 @@ public:
         // F6 while « Annuler » stands: focus the toast's button (true when it took it); the drawer stays open while the window
         // that took the activation is `keepOpenFor`'s (the toast), and F6 there brings the focus back.
         std::function<bool()> focusToast; std::function<bool(HWND)> keepOpenFor;
+        // QC Réglages 3: the e-mails Browser keeps for the list under a field, most recently used first (false: none to show —
+        // a private window, an unreadable file: no row). removeEmails: gone at once, « Annuler » 10 s in the host's toast (false:
+        // nothing removed, the host said why); undoEmails: Ctrl+Z. The host calls EmailsUndoEnded.
+        std::function<bool(std::vector<std::wstring>&)> emails;
+        std::function<bool(const std::vector<std::wstring>&)> removeEmails;
+        std::function<void()> undoEmails;
         std::function<int(const std::vector<ContextMenu::Item>&, RECT, bool)> choose;            // modal native menu, 0 = dismissed
         // Réglages › Profils (Paper p-I-0 P02). Empty `profiles` hides the row (private window).
         std::function<std::vector<ProfileItem>()> profiles;
@@ -877,6 +923,28 @@ private:
     static constexpr int loadGraceMs = 250; Motion::Time loadStart_{};
     bool LoadQuiet(Motion::Time now) const { return !sitesLoaded_ && now < loadStart_ + Motion::Milliseconds(loadGraceMs); }
     std::map<int, std::vector<std::wstring>> lines_; std::vector<std::wstring> noSitesLines_, sitesNoteLines_;
+    // QC Réglages 3: the e-mails (most recently used first), whether the host can show them, their notes, the rows leaving.
+    std::vector<std::wstring> emails_, emailsNoteLines_, emailsOffLines_, emailsEmptyLines_; bool emailsShown_ = false, emailsUndoPending_ = false;
+    std::vector<std::pair<int, std::wstring>> emailsLeaving_; Lane emailsLeaveA_, emailsLeaveH_;
+    void LoadEmails() { emails_.clear(); emailsShown_ = hooks_.emails && hooks_.emails(emails_); if (!emailsShown_) emails_.clear(); }
+    // « Retirer » (one) or « Tout retirer » (all): gone from the store at once (the host keeps a copy for « Annuler »), the
+    // rows fade out where they stood (140 ms; reduced: 100 ms) and fold (DrawerMotion::fold; reduced: at once after).
+    void RemoveEmails(std::vector<int> which, Motion::Time now) {
+        if (!hooks_.removeEmails || which.empty()) return;
+        std::vector<std::wstring> values; for (const int i : which) if (i >= 0 && i < static_cast<int>(emails_.size())) values.push_back(emails_[static_cast<size_t>(i)]);
+        if (values.empty() || !hooks_.removeEmails(values)) return;   // not removed: the host says why (its toast), the list stays
+        emailsLeaving_.clear(); for (const int i : which) emailsLeaving_.push_back({i, emails_[static_cast<size_t>(i)]});
+        std::sort(emailsLeaving_.begin(), emailsLeaving_.end());
+        for (auto it = emailsLeaving_.rbegin(); it != emailsLeaving_.rend(); ++it) emails_.erase(emails_.begin() + it->first);
+        emailsUndoPending_ = true;
+        emailsLeaveA_.Snap(1); emailsLeaveH_.Snap(1);
+        if (Reduced()) { emailsLeaveA_.Set(0, now, Motion::Milliseconds(0), Downloads::Reveal::fade); emailsLeaveH_.Set(0, now, Downloads::Reveal::fade, Motion::Milliseconds(1)); }
+        else { emailsLeaveA_.Set(0, now, Motion::Milliseconds(0), Downloads::Reveal::exit); emailsLeaveH_.Set(0, now, Downloads::Reveal::exit, Downloads::DrawerMotion::fold, Downloads::DrawerMotion::foldSpring); }
+        if (focus_ && (IsEmail(focus_) || IsEmailRemove(focus_))) focus_ = emails_.empty() ? Back : EmailBase + std::min(which.front(), static_cast<int>(emails_.size()) - 1);
+        if (uia_.Listening()) uia_.ChildrenChanged(DrawerKey);
+        Repoint(); RefreshTips(); Invalidate(); Schedule(now);
+    }
+
     // Address fields: reveal lanes, a choice waiting for its address, the edit in progress.
     Lane customReveal_, homeReveal_; bool customPending_ = false, homePending_ = false;
     Lane customLines_, homeLines_; mutable float customLinesValue_ = 1, homeLinesValue_ = 1;   // lines under each field (hint or error)
@@ -1014,13 +1082,14 @@ private:
     // The footer's version line (every view but Sites / Site / Profile): top of its 24 DIP slot; an entry to
     // « À propos de Browser » when the host gives the hook and there is a version to show.
     float VersionTop() const { return Height() - Layout::padBottom - Layout::slot; }
-    bool VersionIn(View view) const { return view != View::Profile && view != View::Sites && view != View::Site; }
+    bool VersionIn(View view) const { return view != View::Profile && view != View::Sites && view != View::Site && view != View::Emails; }
     bool AboutOn() const { return hooks_.about && hooks_.version && !hooks_.version().text.empty(); }
     int DepthOf(View v) const { for (int d = depth_; d >= 0; --d) if (views_[d] == v) return d; return -1; }
     bool Searching() const { return !BrowserSettings::TrimText(query_).empty(); }
     // Footer height per view (DIP): main = clear + version; sites = note + "Tout retirer"; site = one danger row.
     float FooterHeight(View v) const {
         if (v == View::Profile) { const auto& note = LastProfile() ? lastProfileNoteLines_ : profileNoteLines_; return 1 + 12 + note.size() * Layout::descriptionLine + 8 + Layout::row + Layout::padBottom; }
+        if (v == View::Emails) return 1 + 12 + emailsNoteLines_.size() * 20 + 8 + Layout::row + Layout::padBottom;   // QC Réglages 3: note + « Tout retirer »
         return v == View::Sites ? 1 + 12 + 40 + 8 + Layout::row + Layout::padBottom : v == View::Site ? 1 + 12 + Layout::row + Layout::padBottom : Layout::footer + (CardShown(v) && !CardInList() ? Layout::CardBlock(CardLines().size()) * CardFold() : 0) + SwitchHeight(v);
     }
     // Root footer's layout switch (Val's « Atelier » boards): the root view only, under the « navigateur par défaut »
@@ -1061,6 +1130,8 @@ private:
         in.annotationCount = annotationCount_;
         in.layout = layout_; in.tutorial = static_cast<bool>(hooks_.openTutorial); in.newSite = NewSiteOn(); in.bValues = bValues_; in.bTitles = bTitles_;
         in.importData = static_cast<bool>(hooks_.importData);
+        in.emailsShown = emailsShown_; in.emails = &emails_; in.autofillOff = state_ && !state_->autofill; in.emailsOffLines = emailsOffLines_; in.emailsEmptyLines = emailsEmptyLines_;
+        if (!emailsLeaving_.empty()) { in.emailsLeaveA = revealTarget_ ? emailsLeaveA_.Target() : emailsLeaveA_.Value(revealNow_); in.emailsLeaveH = revealTarget_ ? emailsLeaveH_.Target() : emailsLeaveH_.Value(revealNow_); if (in.emailsLeaveH > .001f || in.emailsLeaveA > .002f) in.emailsLeaving = emailsLeaving_; }
         if (removalPending_) { in.removedLines = removedLines_; in.removedAlpha = revealTarget_ ? 1.f : removedFade_.Value(revealNow_); }
         if (!ghostSites_.empty()) { const float g = revealTarget_ ? ghost_.Target() : ghost_.Value(revealNow_); if (g > .002f) { in.ghost = &ghostSites_; in.ghostAlpha = g; } }
         in.sitesEnterMs = revealTarget_ ? -1.f : SitesEnterMs(revealNow_); in.reduced = Reduced();
@@ -1134,6 +1205,8 @@ private:
         noSitesLines_ = Wrap(NoSitesDescription(), Layout::rowRight - 8 - Layout::textLeft);
         if (hooks_.clearOnExitNote) lines_[ClearOnExit] = Wrap(hooks_.clearOnExitNote(), Layout::descriptionWidth);
         sitesNoteLines_ = Wrap(SitesNote(), Layout::rowRight - Layout::textLeft - 4);
+        emailsNoteLines_ = Wrap(TR(settings_emails_note), Layout::rowRight - Layout::textLeft - 4);   // QC Réglages 3
+        emailsOffLines_ = Wrap(TR(settings_emails_off), Layout::slotRight + 1 - Layout::textLeft); emailsEmptyLines_ = Wrap(TR(settings_emails_empty_note), Layout::slotRight + 1 - Layout::textLeft);
         profileNoteLines_ = Wrap(TR(settings_profile_delete_note), Layout::rowRight - Layout::textLeft - 4);
         lastProfileNoteLines_ = Wrap(TR(settings_last_profile_note), Layout::rowRight - Layout::textLeft - 4);
         lines_[LanguageFailedKey] = Wrap(TR(language_save_failed), Layout::rowRight - 8 - Layout::nameLeft);   // under « Langue »'s label (x 44 .. 312)
@@ -1626,6 +1699,24 @@ private:
         const float h = Motion::Clamp(v.hover);
         pc_->FolderGlyph(R(box), 14 * Motion::PressScale(v.press, Reduced()), .7f + .3f * h, h, Reduced());
     }
+    // QC Réglages 3: envelope 16 (#FFFFFF99, 90 % hovered), the address 16; the ✕ (24, plate #FFFFFF14, radius 6) on hover
+    // or focus, « Retirer » as its tip. Empty state: « Aucune adresse retenue » (16, 90 %).
+    void EmailRow(const Slot& s, Motion::Time now) {
+        if (s.tall) { Label16(s.text, Layout::textLeft, s.top, Layout::rowRight, .9f); return; }
+        const auto row = Layout::Row(s.top, s.height); const int x = s.hit ? EmailRemoveBase + s.index : None;
+        const auto v = Interaction(s.hit, now); const auto xv = x ? Interaction(x, now) : Motion::InteractionVisual{};
+        if (xv.hover > .0005f) pc_->Round(R(row), Design::Radius::control, Tint(hoverTint * xv.hover));   // the row stays lit under its ✕
+        RowFocus(row, s.hit);
+        const float lit = std::max({v.hover, xv.hover, focus_ == s.hit || focus_ == x ? 1.f : 0.f});
+        pc_->PathGlyph(EnvelopeGlyph, R(Layout::Icon(s.top + 8, 20)), 16, D2D1::ColorF(1, 1, 1, .6f + .3f * lit));
+        const auto box = Layout::EmailRemoveBox(s.top);
+        Label16(s.text, Layout::nameLeft, s.top + 8, (lit > .001f ? box.left : Layout::rowRight) - 8, .8f + .2f * lit);
+        if (x && lit > .001f) {
+            pc_->Round(R(box), Design::Radius::button, Tint(.08f * lit + .04f * xv.hover));
+            if (focus_ == x) pc_->FocusRing(R(box), Design::Radius::button);
+            pc_->PathGlyph(DialogKit::Glyph::close, R(Design::Box{box.left + 6, box.top + 6, box.right - 6, box.bottom - 6}), Layout::emailRemoveGlyph, D2D1::ColorF(1, 1, 1, (.7f + .3f * xv.hover) * lit));
+        }
+    }
     void SiteRow(const Slot& s, Motion::Time now) {
         RowFocus(Layout::Row(s.top, s.height), s.hit);
         auto* t = pc_->RenderTarget(); const auto v = Interaction(s.hit, now); const auto chevron = Layout::Chevron(s.top, s.height);
@@ -1856,6 +1947,9 @@ private:
                 t->SetTransform(D2D1::Matrix3x2F::Rotation(-90, {(chevron.left + chevron.right) / 2, (chevron.top + chevron.bottom) / 2}) * base);
                 pc_->Icon(L"caret", R(chevron), 14, .5f + .3f * v.hover); t->SetTransform(base);
             } else DangerRow(TR(settings_delete_profile), y, ProfileDelete, now, !ProfilesReadOnly());
+        } else if (view == View::Emails) {
+            for (size_t k = 0; k < emailsNoteLines_.size(); ++k) Label14(emailsNoteLines_[k], Layout::textLeft, top + 13 + k * 20, Layout::rowRight, .5f, 20);
+            DangerRow(TR(settings_remove_all), top + 13 + emailsNoteLines_.size() * 20 + 8, EmailsResetAll, now, !emails_.empty() && hooks_.removeEmails);
         } else if (view != View::Sites && view != View::Site) {
             if (CardShown(view) && !CardInList()) { const float o = CardOpacity() * CardSwap(); if (o > .002f) { const bool layered = o < .998f; if (layered) PushOpacity(o); Card(top + 13, now); if (layered) t->PopLayer(); } }
             const float settle = FooterSettle(now); const bool settling = settle < .998f; if (settling) PushOpacity(settle);
@@ -1940,6 +2034,7 @@ private:
             case Kind::Nav: if (s.tall) NavRowB(s, now); else NavRow(s, now); break;
             case Kind::Cards: OpensCards(s, now); break;
             case Kind::SiteRow: SiteRow(s, now); break;
+            case Kind::EmailRow: EmailRow(s, now); break;
             case Kind::Field: FieldRow(s, now); break;
             case Kind::ProfileRow: ProfileRow(s, now); break;
             case Kind::Editor: editor_.Paint(*pc_, {Layout::textLeft, s.top}); break;
@@ -2014,7 +2109,8 @@ private:
         if (view == View::Profile) {
             const float y = footerTop + 13 + (LastProfile() ? lastProfileNoteLines_ : profileNoteLines_).size() * Layout::descriptionLine + 8;
             if (in(Layout::Row(y))) return LastProfile() ? ProfileClearData : ProfilesReadOnly() ? None : ProfileDelete;
-        } else if (view != View::Sites && view != View::Site) {
+        } else if (view == View::Emails) { if (!emails_.empty() && hooks_.removeEmails && in(Layout::Row(footerTop + 13 + emailsNoteLines_.size() * 20 + 8))) return EmailsResetAll; }
+        else if (view != View::Sites && view != View::Site) {
             if (in(Layout::Trailing(h - Layout::padBottom - Layout::slot, Layout::slot))) return CheckUpdates;
             if (AboutOn() && in(Layout::About(h - Layout::padBottom - Layout::slot))) return AboutVersion;
             if (SwitchIn(view)) { const int k = SwitchAt(x, y); if (k >= 0) return LayoutSwitchBase + k; }
@@ -2035,6 +2131,7 @@ private:
             if (s.kind == Kind::Agent && s.manual && s.opacity >= .5f && in(ManualLink(s))) return ManualHit(AnnotationSettings::ChatAppAt(s.index));   // the link, whatever its button does
             if (s.kind == Kind::Card) { if (CardIn(view) && s.opacity >= .5f && y >= s.clipTop && y < s.clipBottom) { const auto c = CardBoxes(s.top); if (in(c.later)) return DefaultLater; if (in(c.make)) return DefaultMake; } continue; }
             if (!s.hit || s.opacity < .5f || s.disabled) continue;
+            if (s.kind == Kind::EmailRow && in(Layout::EmailRemoveBox(s.top)) && y >= s.clipTop && y < s.clipBottom) return EmailRemoveBase + s.index;   // its ✕
             if (s.kind == Kind::Agent) { if (in(AgentAction(s))) return s.hit; continue; }   // only the button answers
             if (s.kind == Kind::Segmented) { for (int k = 0; k < BrowserSettings::TabsPositionCount; ++k) { const auto b = SegmentBox(s, k); if (x >= b.left && x < b.right && y >= b.top && y < b.bottom && y >= s.clipTop && y < s.clipBottom) return TabsLayoutBase + k; } continue; }
             if (s.kind == Kind::Cards) { for (int k = 0; k < 2; ++k) if (in(Layout::OpensCard(s.top, k))) return OpensBase + k; continue; }   // a whole card (preview and caption)
@@ -2055,6 +2152,7 @@ private:
             if (s.kind == Kind::Agent && s.manual && s.opacity > .5f) order.push_back(ManualHit(AnnotationSettings::ChatAppAt(s.index)));   // then its link
         }
         if (view == View::Profile) { if (LastProfile()) order.push_back(ProfileClearData); else if (!ProfilesReadOnly()) order.push_back(ProfileDelete); }
+        else if (view == View::Emails) { if (!emails_.empty() && hooks_.removeEmails) order.push_back(EmailsResetAll); }
         else if (view != View::Sites && view != View::Site) {
             if (CardIn(view) && !CardInList()) { order.push_back(DefaultLater); order.push_back(DefaultMake); }
             if (SwitchIn(view)) for (int k = 0; k < BrowserSettings::TabsPositionCount; ++k) order.push_back(LayoutSwitchBase + k);   // the layout switch, left to right
@@ -2373,7 +2471,12 @@ private:
                        if (s.hit == ImportData) n->automationId = L"SettingsImportData"; else if (s.hit == ExternalAgents) n->automationId = L"SettingsExternalAgents"; else if (s.hit == CatAgents) n->automationId = L"SettingsAgents"; } break;
             case Kind::Folder: n = &add(s.hit, Role::Button, s.text.empty() ? std::wstring(TR(settings_save_in)) : s.text, box);
                 n->help = hooks_.downloadFolder ? hooks_.downloadFolder() : L""; break;
-            case Kind::SiteRow: if (!s.hit) break; n = &add(s.hit, Role::Button, s.text, box); n->help = s.value; break;   // a removed row leaving is not read
+            case Kind::SiteRow: if (!s.hit) break; n = &add(s.hit, Role::Button, s.text, box); n->help = s.value; break;
+            case Kind::EmailRow:   // « adresse, 1 sur 4, Suppr pour retirer » (the value read as the name); the ✕ as its button
+                if (s.tall) { n = &add(textKey++, Role::Text, s.text, box); n->focusable = false; break; }
+                if (!s.hit) break;
+                n = &add(s.hit, Role::Button, s.text, box); n->help = TRF(settings_email_a11y, std::to_wstring(s.index + 1), std::to_wstring(emails_.size()));
+                n->offscreen = offscreen; n = &add(EmailRemoveBase + s.index, Role::Button, TR(settings_email_remove), Layout::EmailRemoveBox(s.top)); n->help = s.text; n->focusable = false; break;   // a removed row leaving is not read
             case Kind::Danger: n = &add(s.hit, Role::Button, s.text, box); n->enabled = !s.disabled; n->focusable = !s.disabled;
                 if (s.hit == AnnotationClear && annotationCount_ != SIZE_MAX) n->help = annotationCount_ == 0 ? std::wstring(TR(settings_no_annotation)) : AnnotationSettings::ClearAction(annotationCount_); break;
             case Kind::ProfileRow: case Kind::Editor: break;   // Profils views: described by UiaNodes
@@ -2402,7 +2505,10 @@ private:
             if (n) n->offscreen = offscreen;
         }
         const float h = Height(), footerTop = h - FooterHeight(view);
-        if (view != View::Sites && view != View::Site) {
+        if (view == View::Emails) {
+            add(textKey++, Role::Text, TR(settings_emails_note), {Layout::textLeft, footerTop + 13, Layout::rowRight, footerTop + 13 + emailsNoteLines_.size() * 20}).focusable = false;
+            auto& n = add(EmailsResetAll, Role::Button, TR(settings_remove_all), Layout::Row(footerTop + 13 + emailsNoteLines_.size() * 20 + 8)); n.enabled = n.focusable = !emails_.empty() && hooks_.removeEmails;
+        } else if (view != View::Sites && view != View::Site) {
             if (CardIn(view) && !CardInList()) {
                 const auto c = CardBoxes(footerTop + 13);
                 add(textKey++, Role::Text, TR(settings_default_browser_question), c.text).focusable = false;
@@ -2607,6 +2713,9 @@ private:
             const int chosen = Choose(items, hit, keyboard);
             if (chosen > 0 && static_cast<BrowserSettings::BookmarksBar>(chosen - 1) != state_->bookmarksBar) { state_->bookmarksBar = static_cast<BrowserSettings::BookmarksBar>(chosen - 1); if (hooks_.changed) hooks_.changed(Change::BookmarksBar); }
         } else if (hit == Permissions) { LoadSites(); Push(View::Sites, now); }
+        else if (hit == EmailsHit) { LoadEmails(); Push(View::Emails, now); }   // QC Réglages 3
+        else if (IsEmailRemove(hit)) RemoveEmails({hit - EmailRemoveBase}, now);
+        else if (hit == EmailsResetAll && !emails_.empty()) { std::vector<int> all; for (int i = 0; i < static_cast<int>(emails_.size()); ++i) all.push_back(i); RemoveEmails(all, now); }
         else if (IsSite(hit)) { site_ = hit - SiteBase; Push(View::Site, now); }
         else if (IsPermission(hit) && site_ >= 0 && site_ < static_cast<int>(sites_.size())) {
             auto& site = sites_[site_]; const int index = hit - PermissionBase;
@@ -2831,6 +2940,10 @@ private:
         add(Close, Layout::CloseButton(), TR(settings_close_tip));
         const View view = Current();
         if (view != View::Main) add(Back, Layout::BackButton(), TR(common_back));
+        if (view == View::Emails) {   // « Retirer » on each ✕ in sight
+            for (const auto& s : Slots(view, Motion::Now())) if (s.kind == Kind::EmailRow && s.hit && s.top >= Layout::viewTop - 1 && s.top + s.height <= ViewBottom(view)) add(EmailRemoveBase + s.index, Layout::EmailRemoveBox(s.top), TR(settings_email_remove));
+            return;
+        }
         if (view == View::Sites || view == View::Site) return;
         add(CheckUpdates, Layout::Trailing(Height() - Layout::padBottom - Layout::slot, Layout::slot), TR(settings_check_updates));
         if (AboutOn() && VersionIn(view)) add(AboutVersion, Layout::About(VersionTop()), TR(settings_about));   // Paper 1V0O-0 « À propos de Browser »
@@ -2940,6 +3053,8 @@ private:
         case WM_MOUSEWHEEL: { const auto now = Motion::Now(); ScrollTo(scrolls_[depth_].Target() - GET_WHEEL_DELTA_WPARAM(w) / 120.f * Layout::pitch * 1.5f, now); Repoint(); Schedule(now); return 0; }
         case WM_KEYDOWN: {
             if (focus_ == ProfileEditorHit && Current() == View::Profile && w != VK_ESCAPE && w != VK_BACK && editor_.Key(w)) { keyboard_ = true; Invalidate(); return 0; }
+            if (w == VK_DELETE && IsEmail(focus_) && Current() == View::Emails) { keyboard_ = true; RemoveEmails({focus_ - EmailBase}, Motion::Now()); return 0; }   // QC Réglages 3: Suppr = Retirer
+            if (w == 'Z' && GetKeyState(VK_CONTROL) < 0 && emailsUndoPending_ && Current() == View::Emails && hooks_.undoEmails) { keyboard_ = true; hooks_.undoEmails(); return 0; }
             if (w == 'Z' && GetKeyState(VK_CONTROL) < 0 && removalPending_ && hooks_.undoPermissions) { keyboard_ = true; hooks_.undoPermissions(); return 0; }   // QC Réglages 1: = « Annuler »
             if (w == VK_F6 && GetKeyState(VK_CONTROL) >= 0 && removalPending_ && hooks_.focusToast && hooks_.focusToast()) return 0;   // to the toast's « Annuler »
             // Escape and Backspace step back out of a sub-view; Escape on the main view closes.
@@ -3000,7 +3115,7 @@ public:
     Design::Box AgentActionForTest(const Slot& s) const { return AgentAction(s); }
     TrailingSpan TrailingForTest(const Slot& s) const { return Trailing(s); }
     float TextWidthForTest(const std::wstring& text, float size) const { return pc_->TextWidth(text, size, false, false, size >= 16 ? -.16f : -.14f); }
-    void SettleForTest() { for (auto& h : agentH_) h.Snap(h.Target()); installEnd_ = {}; opens_.Snap(opens_.Target()); slide_.Snap(slide_.Target()); page_.Snap(page_.Target()); for (auto& l : scrolls_) l.Snap(l.Target()); for (int i = 0; i < SwitchCount; ++i) { switches_[i].Snap(switches_[i].Target()); knobPress_[i].Snap(0); } customLines_.Snap(customLines_.Target()); homeLines_.Snap(homeLines_.Target()); for (auto& [hit, n] : noteLanes_) { n.h.Snap(n.h.Target()); n.a.Snap(n.a.Target()); } cardFade_.Snap(cardFade_.Target()); cardFold_.Snap(cardFold_.Target()); cardLeaving_ = false; cardSwap_.Snap(cardSwap_.Target()); removedFade_.Snap(removedFade_.Target()); ghost_.Snap(ghost_.Target()); ghostSites_.clear(); sitesEntering_ = false; }
+    void SettleForTest() { for (auto& h : agentH_) h.Snap(h.Target()); installEnd_ = {}; opens_.Snap(opens_.Target()); slide_.Snap(slide_.Target()); page_.Snap(page_.Target()); for (auto& l : scrolls_) l.Snap(l.Target()); for (int i = 0; i < SwitchCount; ++i) { switches_[i].Snap(switches_[i].Target()); knobPress_[i].Snap(0); } customLines_.Snap(customLines_.Target()); homeLines_.Snap(homeLines_.Target()); for (auto& [hit, n] : noteLanes_) { n.h.Snap(n.h.Target()); n.a.Snap(n.a.Target()); } cardFade_.Snap(cardFade_.Target()); cardFold_.Snap(cardFold_.Target()); cardLeaving_ = false; cardSwap_.Snap(cardSwap_.Target()); removedFade_.Snap(removedFade_.Target()); ghost_.Snap(ghost_.Target()); ghostSites_.clear(); sitesEntering_ = false; emailsLeaveA_.Snap(0); emailsLeaveH_.Snap(0); emailsLeaving_.clear(); }
     void ScrollForTest(float y) { scrolls_[depth_].Snap(std::clamp(y, 0.f, MaxScroll(Current(), Motion::Now(), true))); }
     void HoverForTest(int hit) { Interact(hit, 0); }
     // The root footer's layout switch and « BETA » chip (tests/settings_layout_switch_test.cpp).
@@ -3096,6 +3211,7 @@ public:
             MeasureDescriptions(); SyncFieldLines(now, true);
             for (int i = 0; i < SwitchCount; ++i) { switches_[i].Snap(SwitchValue(SwitchHits[i]) ? 1.f : 0.f); knobPress_[i].Snap(0); }
             LoadSites(); // the Autorisations row shows how many sites
+            LoadEmails(); // « Adresses e‑mail » and its count (QC Réglages 3)
             LoadAnnotations(); // the « Annotations » section's count
             ReadChatSettings(false); // « Annotations » · B: the chat's layout and new-site choices
             LoadChat(target == View::Agents); // the « Agents » row shows the ready agents (detected again when it opens on « Agents »)
@@ -3155,6 +3271,27 @@ public:
         if (visible_) { if (uia_.Listening()) uia_.ChildrenChanged(DrawerKey); RefreshTips(); Invalidate(); Schedule(Motion::Now()); }
     }
     bool RemovalPendingForTest() const { return removalPending_; }
+    // QC Réglages 3: « Gérer la saisie automatique » under a field opens « Adresses e‑mail » (Retour: Confidentialité).
+    void ShowEmails() {
+        if (!hwnd_ || !state_) return;
+        if (!hooks_.emails) { Show(View::Privacy); return; }
+        const bool cold = !visible_ || closing_;
+        if (!cold && Current() == View::Emails) { LoadEmails(); Invalidate(); return; }
+        Show(View::Privacy); LoadEmails();
+        if (!visible_ || depth_ != 1 || depth_ + 1 >= MaxDepth) return;
+        const auto now = Motion::Now();
+        if (cold) { views_[2] = View::Emails; depth_ = 2; page_.Snap(2); scrolls_[2].Snap(0); }
+        else Push(View::Emails, now);
+        Repoint(); RefreshTips(); Invalidate(); Schedule(now);
+    }
+    // The host's « Annuler » window for the e-mails ended: restored (the list read again) or for good.
+    void EmailsUndoEnded(bool restored) {
+        emailsUndoPending_ = false; if (!hwnd_) return;
+        if (restored) { emailsLeaving_.clear(); emailsLeaveA_.Snap(0); emailsLeaveH_.Snap(0); }
+        LoadEmails();
+        if (visible_) { if (uia_.Listening()) uia_.ChildrenChanged(DrawerKey); RefreshTips(); Invalidate(); Schedule(Motion::Now()); }
+    }
+    const std::vector<std::wstring>& EmailsForTest() const { return emails_; }
     // Leaves along the path it came in on; `animate` false hides at once.
     void Hide(bool keyboard, bool animate) {
         if (!visible_ || closing_) { if (visible_ && !animate) Finish(); return; }
@@ -3217,7 +3354,7 @@ public:
     Motion::Wake NextWakeForTest() const { return NextWake(Motion::Now()); }
     void SetReducedMotion() { SyncReducedMotion(); Invalidate(); }
     bool Moving(Motion::Time now) const {
-        bool moving = slide_.Moving(now) || plate_.Moving(now) || CardLeaving(now) || removedFade_.Moving(now) || ghost_.Moving(now) || SitesEnterMoving(now) || cardSwap_.Moving(now) || (cardLeaving_ && Reduced() && FooterSettle(now) < 1) || page_.Moving(now) || Spinning(now) || customReveal_.Moving(now) || homeReveal_.Moving(now) || customLines_.Moving(now) || homeLines_.Moving(now) || switchReveal_.Moving(now) || InstallAnimating() || opens_.Moving(now);
+        bool moving = slide_.Moving(now) || plate_.Moving(now) || CardLeaving(now) || removedFade_.Moving(now) || ghost_.Moving(now) || SitesEnterMoving(now) || emailsLeaveA_.Moving(now) || emailsLeaveH_.Moving(now) || cardSwap_.Moving(now) || (cardLeaving_ && Reduced() && FooterSettle(now) < 1) || page_.Moving(now) || Spinning(now) || customReveal_.Moving(now) || homeReveal_.Moving(now) || customLines_.Moving(now) || homeLines_.Moving(now) || switchReveal_.Moving(now) || InstallAnimating() || opens_.Moving(now);
         for (auto& lane : scrolls_) moving = moving || lane.Moving(now);
         for (auto& lane : switches_) moving = moving || lane.Moving(now);
         for (auto& lane : knobPress_) moving = moving || lane.Moving(now);
@@ -3237,6 +3374,7 @@ public:
         if (closing_ && !slide_.Moving(now)) { Finish(); return; }
         if (cardLeaving_ && !CardLeaving(now) && FooterSettle(now) >= 1) cardLeaving_ = false;   // « Plus tard »: the card has gone
         if (sitesEntering_ && !SitesEnterMoving(now)) sitesEntering_ = false;
+        if (!emailsLeaving_.empty() && !emailsLeaveH_.Moving(now) && emailsLeaveH_.Value(now) <= 0) emailsLeaving_.clear();
         if (!ghostSites_.empty() && !ghost_.Moving(now) && ghost_.Value(now) <= 0) ghostSites_.clear();
         PlaceEdit(now); SyncEditor(now);
         // A slide step is painted by ApplyGeometry (with its region); other motion repaints here.

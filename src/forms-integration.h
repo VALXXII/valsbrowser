@@ -182,11 +182,12 @@ void FormsTyped(const std::shared_ptr<Tab>& t, const Forms::Report& r, long long
     if (!FormsPlaceList(t, Forms::FieldScreen(r, TabScreenRect(t)))) return refuse(L"no room inside the page");   // i18n-exempt: log line only
 }
 void ShowSettingsAt(NativeChrome::SettingsUI::View v);
+void ShowSettingsEmails();
 // The footer: « Gérer la saisie automatique » / « … et la saisie » → Réglages › Confidentialité; accounts only → B05.
 void FormsManage(bool keyboard) {
     const bool accountsOnly = !fieldState.rows.accounts.empty() && fieldState.rows.infos.empty();
     FormsHideList(true);
-    if (accountsOnly) ShowVaultManager(keyboard); else ShowSettingsAt(NativeChrome::SettingsUI::View::Privacy);
+    if (accountsOnly) ShowVaultManager(keyboard); else ShowSettingsEmails();   // QC Réglages 3: straight on « Adresses e‑mail »
 }
 // P9: the value goes to the SAME element of the SAME document (the world checks it), or nothing happens.
 void FormsFillValue(const std::shared_ptr<Tab>& t, const std::wstring& value, bool info) {
@@ -225,6 +226,58 @@ void FormsRemove(int row) {
     auto t = Active(); if (!t) return;
     auto& infos = fieldState.rows.infos; infos.erase(std::remove(infos.begin(), infos.end(), value), infos.end());
     if (fieldState.rows.Empty() || t->serial != fieldState.serial || !FormsPlaceList(t, fieldState.field)) FormsHideList(true);   // same field, the list re-placed (and re-armed)
+}
+// ---- QC Réglages 3: Réglages › « Adresses e‑mail » ------------------------------------------------------------------
+// Removed at once; what went stays in memory only (never written, never logged: counts only) while the toast offers
+// « Annuler » 10 s (Ctrl+Z in the drawer). An address used again meanwhile keeps its new date. Normal windows only.
+struct EmailsUndo { bool active = false; unsigned ticket = 0; std::vector<Forms::Entry> entries; } emailsUndo; unsigned emailsUndoTicket = 0;
+bool FormsDrawerList(std::vector<std::wstring>& out) {
+    out.clear(); if (!FormsListWanted() || dataDir.empty() || !FormsCached()) return false;
+    out = formEntries.Recent(); return true;
+}
+void FormsDrawerUndo();
+void FormsDrawerUndoEnded(unsigned ticket, bool acted) {
+    if (!emailsUndo.active || emailsUndo.ticket != ticket) return;
+    if (acted) { FormsDrawerUndo(); return; }
+    emailsUndo = EmailsUndo{}; settingsDrawer.EmailsUndoEnded(false);   // the copy leaves memory
+}
+bool FormsDrawerRemove(const std::vector<std::wstring>& values) {
+    namespace CT = NativeChrome::ContextToast;
+    std::vector<Forms::Entry> removed; bool matched = false, ran = false;
+    const bool ok = FormsChange([&](Forms::Store& s) {
+        ran = true; removed.clear(); for (const auto& v : values) for (const auto& e : s.Entries()) if (Forms::SameI(e.value, v)) { removed.push_back(e); break; }
+        bool any = false; for (const auto& v : values) any = s.Remove(v) || any; matched = any; return any; });
+    if (!ok && (matched || !ran)) {   // the profile busy (another window writing): nothing removed, say why
+        CT::Spec s; s.automationId = L"EmailsRemoveFailedToast"; s.icon = CT::Icon::Error; s.error = true; s.message = TR(settings_emails_remove_failed); s.durationMs = 0;
+        contextToast.Show(s, PageScreenRect(), [](bool) {}); Log(L"FORMS typed info NOT removed from Réglages (profile busy)"); return false;
+    }
+    if (!ok) return true;   // already gone (another window removed them): the list is simply up to date
+    Log(L"FORMS typed info removed from Réglages (" + std::to_wstring(removed.size()) + L")");
+    emailsUndo = EmailsUndo{true, ++emailsUndoTicket, std::move(removed)}; const unsigned ticket = emailsUndo.ticket;
+    CT::Spec s; s.automationId = L"EmailsRemovedToast"; s.icon = CT::Icon::Success; s.action = TR(common_undo); s.durationMs = 10000;
+    s.message = values.size() == 1 ? TR(toast_email_removed) : TR(toast_emails_removed);
+    s.detail = values.size() == 1 ? values.front() : TRP(settings_emails_count, values.size());
+    contextToast.Show(s, PageScreenRect(), [ticket](bool acted) { FormsDrawerUndoEnded(ticket, acted); });
+    return true;
+}
+void FormsDrawerUndo() {
+    namespace CT = NativeChrome::ContextToast;
+    if (!emailsUndo.active) return;
+    const unsigned ticket = emailsUndo.ticket; const auto entries = emailsUndo.entries;
+    emailsUndo.active = false;   // the toast's own callback (Hide below) finds nothing left to do
+    if (contextToast.Visible() && contextToast.Current().automationId == L"EmailsRemovedToast") contextToast.Hide();
+    bool busy = false;
+    FormsChange([&](Forms::Store& s) { bool any = false; for (const auto& e : entries) any = s.Restore(e) || any; return any; });
+    if (FormsCached()) for (const auto& e : entries) if (std::none_of(formEntries.Entries().begin(), formEntries.Entries().end(), [&](const Forms::Entry& o) { return Forms::SameI(o.value, e.value); })) { busy = true; break; }
+    if (busy) {   // not written (profile busy): the copy kept, « Réessayer »
+        emailsUndo = EmailsUndo{true, ticket, entries};
+        CT::Spec s; s.automationId = L"EmailsRestoreFailedToast"; s.icon = CT::Icon::Error; s.error = true; s.message = TR(settings_emails_restore_failed); s.action = TR(downloads_action_retry); s.durationMs = 0;
+        contextToast.Show(s, PageScreenRect(), [ticket](bool acted) { FormsDrawerUndoEnded(ticket, acted); });
+        Log(L"FORMS typed info NOT restored (profile busy): kept for « Réessayer »"); return;
+    }
+    emailsUndo = EmailsUndo{};
+    Log(L"FORMS typed info restored in Réglages (" + std::to_wstring(entries.size()) + L")");
+    settingsDrawer.EmailsUndoEnded(true);
 }
 // P12: what the person typed and sent; normal windows, « Saisie automatique » on, the tab's own https document.
 void FormsSaved(const std::shared_ptr<Tab>& t, const Forms::Report& r) {

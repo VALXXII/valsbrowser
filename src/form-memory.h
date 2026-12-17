@@ -83,6 +83,18 @@ public:
     }
     // A value picked from our list: only its date (P12: never counted as typed).
     bool Touch(const std::wstring& value, std::int64_t now) { for (auto& e : entries_) if (SameI(e.value, value)) { e.used = std::max(e.used, now); return true; } return false; }
+    // « Annuler » in Réglages › Adresses e‑mail (QC Réglages 3): the entry back as it was (date and count kept); one used
+    // again meanwhile is already there and keeps its new date.
+    bool Restore(const Entry& e) {
+        if (!EmailShaped(e.value) || std::any_of(entries_.begin(), entries_.end(), [&](const Entry& o) { return SameI(o.value, e.value); })) return false;
+        entries_.push_back(e); Trim(); return true;
+    }
+    // Every value, most recently used first (Réglages › Adresses e‑mail).
+    std::vector<std::wstring> Recent() const {
+        std::vector<const Entry*> all; for (const auto& e : entries_) all.push_back(&e);
+        std::stable_sort(all.begin(), all.end(), [](const Entry* a, const Entry* b) { return a->used > b->used; });
+        std::vector<std::wstring> out; for (const auto* e : all) out.push_back(e->value); return out;
+    }
     bool Remove(const std::wstring& value) { const auto n = entries_.size(); entries_.erase(std::remove_if(entries_.begin(), entries_.end(), [&](const Entry& e) { return SameI(e.value, value); }), entries_.end()); return n != entries_.size(); }
     // Values starting with `prefix` (case-insensitive), most recently used first. An empty prefix matches nothing.
     std::vector<std::wstring> Match(const std::wstring& prefix, std::size_t max) const {
