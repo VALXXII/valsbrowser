@@ -2314,15 +2314,18 @@ void ChromeTipDrag(){if(chromeTip.Window()&&(chromeTip.Visible()||chromeTip.Pend
 void ChromeTipLeft(){chromeTipMute.Muted(0,ChromeTipMenuOpen(chromeTipMute.id));if(chromeTip.Window())chromeTip.Hide();sideTip.Leave();}
 // #127 compact column (Val, 24 nov.): the icons carry their names as tooltips, so the keyboard focus shows the focused
 // control's tooltip too (a tab's title, a bookmark's, a tool's); anywhere else it just hides the pointer's.
+// Quality review 16/12, « Onglets » 11: a focused TAB shows its tooltip in every layout (the top bar, the complete
+// column), as the pointer does: there a cut title or an icon-only tab was otherwise unreadable from the keyboard.
 void ChromeTipFocus(int id){
     if(!chromeTip.Window())return;
     ChromeTipMenuSync();if(chromeTipMute.Muted(id,ChromeTipMenuOpen(chromeTipMute.id))){chromeTip.HideNow();return;}   // #143: never over the menu it opened (until the focus leaves it)
-    if(id&&chrome.sidebar&&!chrome.sidebarOverlay&&chrome.side.mode==NativeChrome::Sidebar::Mode::Compact)   // #143: a tab / favourite: Infobulle B at once
+    const bool compact=chrome.sidebar&&!chrome.sidebarOverlay&&chrome.side.mode==NativeChrome::Sidebar::Mode::Compact;
+    if(id&&chrome.sidebar&&!chrome.sidebarOverlay&&(compact||NativeChrome::IsTab(id)))   // #143: a tab / favourite: Infobulle B at once
         for(auto& r:chrome.regions)if(r.id==id&&r.tip&&*r.tip&&SideTipItem(r)){chromeTip.Hide();SideTipHover(r,true);return;}
     sideTip.Leave();
-    if(id&&chrome.sidebar&&!chrome.sidebarOverlay&&chrome.side.mode==NativeChrome::Sidebar::Mode::Compact)
+    if(id&&(compact||(!chrome.sidebar&&NativeChrome::IsTab(id))))
         for(auto& r:chrome.regions){if(r.id!=id||!r.tip||!*r.tip)continue;
-            RECT target{S(r.rect.left),S(r.rect.top),S(r.rect.right),S(r.rect.bottom)};MapWindowPoints(window,nullptr,reinterpret_cast<POINT*>(&target),2);
+            RECT target=compact?RECT{S(r.rect.left),S(r.rect.top),S(r.rect.right),S(r.rect.bottom)}:ChromePx(r.rect) /* the top bar: placed as the pointer's (Mode Focus: the panel's offset) */;MapWindowPoints(window,nullptr,reinterpret_cast<POINT*>(&target),2);
             RECT bounds=NativeChrome::TooltipPlacement::VisibleRect(window);chromeTip.Show(TipContent(r.tip),target,&bounds);return;}
     chromeTip.Hide();
 }
