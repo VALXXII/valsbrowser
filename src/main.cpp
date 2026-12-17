@@ -4411,6 +4411,8 @@ struct PendingPageMenu{Com<ICoreWebView2ContextMenuRequestedEventArgs> args;Com<
 std::shared_ptr<PendingPageMenu> pendingPageMenu;
 // Our own page-menu entries: ids far above the engine command indices (1..commands.size()).
 constexpr int PagePrintItem=0x10000,PagePdfItem=0x10001;
+// Our print group in a page menu without the engine's print item (a link, a selection): « Imprimer… » shows Ctrl+P as in the tab menu (QA Fenêtres 25).
+std::vector<CM::Item> PagePrintGroup(){return {CM::Separator(),CM::Command(PagePrintItem,TR(cmd_print),L"Ctrl+P"),CM::Command(PagePdfItem,TR(cmd_save_pdf))};}
 void ReadPageMenu(ICoreWebView2ContextMenuItemCollection* list,std::vector<CM::Item>& out,std::vector<INT32>& commands){
     UINT32 count=0;if(!list||FAILED(list->get_Count(&count)))return;
     for(UINT32 i=0;i<count;++i){
@@ -4441,7 +4443,7 @@ HRESULT PageContextMenu(const std::shared_ptr<Tab>& tab,ICoreWebView2ContextMenu
     auto& items=pending->items;std::function<bool(const std::vector<CM::Item>&)> has=[&](const std::vector<CM::Item>& v){for(auto& m:v)if(m.id==PagePdfItem||has(m.children))return true;return false;};
     if(!tab->home&&!has(items)){
         auto last=std::find_if(items.rbegin(),items.rend(),[](const CM::Item& m){return m.separator;});auto at=last==items.rend()?items.end():std::prev(last.base());
-        items.insert(at,{CM::Separator(),CM::Command(PagePrintItem,TR(cmd_print)),CM::Command(PagePdfItem,TR(cmd_save_pdf))});
+        const auto group=PagePrintGroup();items.insert(at,group.begin(),group.end());
     }
     AnnotationMenuItems(tab,args,items); // « Annoter l'élément » / « Annoter la sélection »
     if(FAILED(args->GetDeferral(&pending->deferral.p))||!pending->deferral.p)return S_OK;

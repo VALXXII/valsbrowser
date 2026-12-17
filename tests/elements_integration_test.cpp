@@ -721,6 +721,8 @@ int main(){
         Expect(std::wstring(PrivateProfileName)==L"browser-private","private window: dedicated InPrivate profile name, never the live profile");
     }
     Expect(AboutStatusNow().title==L"Mises à jour indisponibles"&&!AboutStatusNow().hasButton,"about: build without the update engine says so, no fake check");
+    // QA Fenêtres 25: our « Imprimer… » in a page menu (link, selection) shows Ctrl+P, as in the tab menu.
+    { const auto g=PagePrintGroup();Expect(g.size()==3&&g[0].separator&&g[1].id==PagePrintItem&&g[1].shortcut==L"Ctrl+P"&&g[2].id==PagePdfItem,"QA Fenêtres 25: « Imprimer… » in a page menu shows Ctrl+P"); }
     // Origin labels shown in dialogs.
     Expect(OriginLabel(L"https://www.exemple.test:8443/a?b")==L"exemple.test:8443"&&OriginLabel(L"about:blank")==L"Cette page"&&OriginLabel(L"https://user@site.test/")==L"site.test","origin label");
     pages.clear();
