@@ -708,7 +708,11 @@ std::vector<Acp::PlanEntry> PlanFromText(const std::string& text) {
 // The step line of one of our annotation tools: what it does while it runs, what it did once done (« A lu 2 annotations »).
 void WordOurCall(Turn::OurCall& call, const Acp::ToolCall& t, SJ::Value& message) {
     const bool reads = call.tool == ChatTools::Ours::List || call.tool == ChatTools::Ours::Get;
-    if (call.input.empty() && !t.rawInput.empty() && t.rawInput.size() <= 64 * 1024) call.input = t.rawInput;
+    // Claude's adapter announces the call with "{}" (or a part of its arguments) and sends them whole in a later update: the
+    // richest arguments are kept, a later "" or "{}" never erases them (BetterArgs)
+    if (t.rawInput.size() <= 64 * 1024 && ChatTools::BetterArgs(call.input, t.rawInput)) {
+        call.input = t.rawInput; if (auto id = ChatTools::AnnotationIdOf(call.input); !id.empty()) call.annotation = std::move(id);
+    }
     if (t.hasContent || !t.text.empty()) {
         LearnNotes(t.text); if (call.tool == ChatTools::Ours::List) { const int n = ChatTools::ListCount(t.text); if (n >= 0) call.count = n; }
         if (reads) for (const auto& a : ChatTools::AnnotationsIn(t.text)) if (call.read.size() < 500) call.read.insert(a.first);
@@ -769,7 +773,7 @@ void OnPermission(const Acp::PermissionRequest& p) {
     if (const auto ours = ChatTools::OurTool(mcp, Ann::ServerName()); ours != ChatTools::Ours::None && session && ChatTools::LooksLikeOurs(ours, p.toolCall.kind, p.toolCall.rawInput)) {   // SEC-28: not on the title alone
         for (const auto& o : p.options) if (o.kind == "allow_once" && ChatStore::ValidId(o.id)) {
             session->RespondPermission(p.requestId, o.id);
-            if (!p.toolCall.id.empty() && !turn.ourCalls.count(p.toolCall.id)) { auto& call = turn.ourCalls[p.toolCall.id]; call.tool = ours; call.annotation = ChatTools::AnnotationIdOf(p.toolCall.rawInput); if (p.toolCall.rawInput.size() <= 64 * 1024) call.input = p.toolCall.rawInput; }
+            if (!p.toolCall.id.empty() && !turn.ourCalls.count(p.toolCall.id)) { auto& call = turn.ourCalls[p.toolCall.id]; call.tool = ours; call.annotation = ChatTools::AnnotationIdOf(p.toolCall.rawInput); if (p.toolCall.rawInput.size() <= 64 * 1024 && ChatTools::BetterArgs(call.input, p.toolCall.rawInput)) call.input = p.toolCall.rawInput; }
             Diag(L"annotation tool allowed without a card: " + W(mcp.tool));
             return;
         }

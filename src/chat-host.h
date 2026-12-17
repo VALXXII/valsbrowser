@@ -353,7 +353,7 @@ struct Turn {
     std::string markSelector; std::string planPermission, planId; std::vector<Acp::PlanEntry> lastPlan; std::vector<Acp::PermissionOption> planOptions;
     Acp::Error failure; Problem problem;   // why it failed (an agent error code, or our own sentence)
     struct OurCall { ChatTools::Ours tool = ChatTools::Ours::None; std::string annotation; int count = -1; bool done = false; std::set<std::string> read;   // read: ids of the annotations a list / get read
-                     std::string input; bool counted = false; };   // its arguments (outcome, reason, summary); counted: in `notes` once
+                     std::string input; bool counted = false;; };   // its arguments (outcome, reason, summary), the richest the adapter sent; counted: in `notes` once
     ChatTools::NotesLedger notes;   // case 15: the annotations this turn finished or gave back, each with its last state
     std::map<std::string, OurCall> ourCalls;   // tool call id -> one of our annotation tools (its step line is ours to word)
     std::map<std::string, std::string> toolKinds;   // tool call id -> its ACP kind (an update may not repeat it)

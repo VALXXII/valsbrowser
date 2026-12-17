@@ -1337,6 +1337,19 @@ static void TestNotesLedger() {
         Check(std::string(ChatTools::OursName(ChatTools::Ours::Get)) == "get" && std::string(ChatTools::OursName(ChatTools::Ours::None)).empty(), "OursName: the step's « annotationTool »"); }
 }
 // Case 15's reasons: the same cleaning as a failed step's, up to 280 characters (the bridge's limit for « reason »)
+// The arguments of one of our calls across its updates, as WordOurCall keeps them.
+static void TestOurCallArgs() {
+    using ChatTools::BetterArgs; using ChatTools::TextArg;
+    const auto keep = [](std::initializer_list<const char*> updates) { std::string kept; for (const char* u : updates) if (BetterArgs(kept, u)) kept = u; return kept; };
+    const char* full = R"({"id":"ann_k3","claim_token":"t1","outcome":"needs_info","summary":"Quel bouton ?"})";
+    Check(TextArg(keep({"{}", full}), "summary", 280) == "Quel bouton ?", "announced with {} then the whole arguments: the whole ones are kept");
+    Check(TextArg(keep({full, "{}"}), "summary", 280) == "Quel bouton ?" && TextArg(keep({full, ""}), "outcome", 32) == "needs_info", "whole arguments then {} or nothing: they stay");
+    Check(TextArg(keep({"", "", full}), "outcome", 32) == "needs_info", "whole arguments only with the completed update: taken then");
+    Check(TextArg(keep({R"({"id":"ann_k3"})", full}), "summary", 280) == "Quel bouton ?", "a part of the arguments then the whole: the whole");
+    Check(TextArg(keep({full, R"({"id":"ann_k3"})"}), "summary", 280) == "Quel bouton ?", "the whole then a poorer part: the whole stays");
+    Check(TextArg(keep({full, "{\"id\":"}), "outcome", 32) == "needs_info" && TextArg(keep({full, "[1,2,3,4,5]"}), "outcome", 32) == "needs_info", "unreadable or not an object: never replaces");
+    Check(TextArg(keep({full, R"({"id":"ann_k3","claim_token":"t1","outcome":"dismissed","summary":"Hors projet"})"}), "outcome", 32) == "dismissed", "newer arguments as rich: the newer");
+}
 static void TestNoteReason() {
     using ChatReason::Clean; const std::size_t N = ChatReason::NoteReasonChars;
     std::string r280(280, 'a'); for (std::size_t i = 10; i < 280; i += 11) r280[i] = ' ';
@@ -1348,7 +1361,7 @@ static void TestNoteReason() {
 }
 
 int wmain() {
-    TestReason(); TestReasonKind(); TestNotesLedger(); TestNoteReason();
+    TestReason(); TestReasonKind(); TestNotesLedger(); TestNoteReason(); TestOurCallArgs();
     TestLocal(); TestAgentStatusText(); TestTurnOutcome(); TestPrompt(); TestTools(); TestMarks(); TestAgentPaths(); TestOptions(); TestBubble(); TestLot4();
     const std::wstring root = TempDir();
     TestStore(root); TestFolder(root); TestServed(root); TestAnchorStore(root);

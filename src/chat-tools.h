@@ -136,6 +136,19 @@ inline int ListCount(std::string_view resultText) {
     StrictJson::Value v; if (!detail::ParseObjectIn(resultText, v)) return -1;
     const auto* list = v.Get("annotations"); return list && list->IsArray() ? int(list->items.size()) : -1;
 }
+// The arguments of one of our calls, kept across its updates: Claude's adapter announces a call with "{}" (or a part of them) and
+// sends the whole arguments in a later update. The newer ones replace the kept ones when they are a JSON object at least as rich
+// (as many members or more); "", "{}" or something unreadable never erases readable ones.
+inline bool BetterArgs(std::string_view kept, std::string_view next) {
+    const auto members = [](std::string_view j) -> int {
+        if (j.empty()) return -1;
+        StrictJson::Limits lim; lim.maxBytes = 64 * 1024; lim.maxDepth = 8;
+        StrictJson::Value v; if (!StrictJson::Parse(j, v, nullptr, lim) || !v.IsObject()) return -1;
+        return int(v.members.size());
+    };
+    const int n = members(next), k = members(kept);
+    return n >= 0 && (n > k || (n == k && n > 0));
+}
 // The name of a tool of ours, as the panel gets it on the step (« annotationTool »): a failed list / get is a failed read of
 // annotations in the « lus » chip (case 14), as a failed file read is.
 inline const char* OursName(Ours tool) {
