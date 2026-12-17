@@ -4604,8 +4604,9 @@ void RemoveBookmark(BM::Id id){
     auto removed=bookmarks.Remove(id);if(!removed)return;
     BookmarkStep step;step.kind=BookmarkStep::Removed;step.id=id;step.removed=std::move(*removed);
     PushUndo({std::move(step)},folder?TR(bookmark_undo_folder_restored):TR(bookmark_undo_restored));SaveBookmarks();BookmarksChanged();
-    const std::wstring text=folder?(links?TRP(bookmark_folder_deleted_links,links,title):TRF(bookmark_folder_deleted,title)):std::wstring(TR(bookmark_deleted));
-    ShowBookmarkToast(text);AnnounceBookmark(TRF(bookmark_announce_undo_hint,text));
+    const auto sentence=[links](const std::wstring& name){return links?TRP(bookmark_folder_deleted_links,links,name):TRF(bookmark_folder_deleted,name);};
+    const std::wstring text=folder?sentence(title):std::wstring(TR(bookmark_deleted));
+    ShowBookmarkToast(folder?bookmarkToast.Fit(sentence,title):text);AnnounceBookmark(TRF(bookmark_announce_undo_hint,text)); /* QA Adresse 18: the name shortens, never « supprimé (24 favoris) »; the reader hears it whole */
 }
 // Replays the newest entry backwards. Restoring a subtree whose folder is gone lands in "Autres favoris".
 void UndoBookmark(){

@@ -150,6 +150,16 @@ public:
     HWND Window() const { return hwnd_; }
     bool Visible() const { return visible_ && !leaving_; }
     const std::wstring& Message() const { return text_; }
+    // QA 16/12 Adresse 18: a sentence built around a name (« Dossier « … » supprimé (24 favoris) ») that does not fit the
+    // text lane shortens the name with « … », never the end of the sentence (what happened, how many).
+    std::wstring Fit(const std::function<std::wstring(const std::wstring&)>& sentence, const std::wstring& name) {
+        auto fits = [&](const std::wstring& s) { return std::ceil(chrome_.TextWidth(s, 14, true, false, -.28f)) <= Layout::maxText; };
+        auto cut = [&](size_t k) { if (k >= name.size()) return name; if (k > 0 && IS_HIGH_SURROGATE(name[k - 1])) --k; std::wstring r = name.substr(0, k); while (!r.empty() && r.back() == L' ') r.pop_back(); return r + L"…"; };
+        const std::wstring whole = sentence(name); if (!hwnd_ || name.empty() || fits(whole)) return whole;
+        size_t lo = 0, hi = name.size() - 1;   // the longest cut name whose sentence fits
+        while (lo < hi) { const size_t mid = (lo + hi + 1) / 2; if (fits(sentence(cut(mid)))) lo = mid; else hi = mid - 1; }
+        return sentence(cut(lo));
+    }
     const std::wstring& ActionLabel() const { return action_; }
     D2D1_RECT_F TextSlotForTest() { return TextSlot(); }
     bool TextTrimmedForTest() { return chrome_.MeasureText(text_, TextSlot(), 14, true, false, -.28f).trimmed; }

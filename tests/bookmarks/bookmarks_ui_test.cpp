@@ -279,6 +279,17 @@ static void Client(){
         Capture(bookmarkToast.Window(),lang==I18n::Locale::En?L"toast-long-folder-en":L"toast-long-folder-fr");bookmarkToast.HideNow();
         I18n::SetForProcess(I18n::Locale::Fr);
     });
+    // QA 16/12 Adresse 18: a deleted folder with a long name: the name is shortened, the end of the sentence (deleted, how many) stays.
+    for(auto lang:{I18n::Locale::Fr,I18n::Locale::En})OnUi([&]{
+        I18n::SetForProcess(lang);
+        const std::wstring longName=L"Recettes de cuisine de grand-mère et astuces de saison à reprendre plus tard";
+        const auto sentence=[](const std::wstring& name){return TRP(bookmark_folder_deleted_links,24,name);};
+        ShowBookmarkToast(bookmarkToast.Fit(sentence,longName));const std::wstring shown=bookmarkToast.Message(),tail=lang==I18n::Locale::En?L"” deleted (24 bookmarks)":L"… » supprimé (24 favoris)";
+        Expect(shown.size()>tail.size()&&shown.compare(shown.size()-tail.size(),tail.size(),tail)==0&&!bookmarkToast.TextTrimmedForTest(),lang==I18n::Locale::En?"toast (en): long folder name shortened, « deleted (24 bookmarks) » kept":"toast (fr): long folder name shortened, « supprimé (24 favoris) » kept");
+        Expect(bookmarkToast.Fit(sentence,L"Recettes")==sentence(L"Recettes"),"a name that fits is never shortened");
+        Capture(bookmarkToast.Window(),lang==I18n::Locale::En?L"toast-long-folder-count-en":L"toast-long-folder-count-fr");bookmarkToast.HideNow();
+        I18n::SetForProcess(I18n::Locale::Fr);
+    });
     if(uia5&&root)uia5->RemoveNotificationEventHandler(root,&note);
     if(root)root->Release();if(uia5)uia5->Release();uia->Release();uia=nullptr;CoUninitialize();
     PostThreadMessageW(uiThread,WM_QUIT,0,0);
