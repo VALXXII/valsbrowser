@@ -17,6 +17,7 @@
 #include <commoncontrols.h>
 #include <commctrl.h>
 #include <array>
+#include <cmath>
 #include <functional>
 #include <map>
 #include <vector>
@@ -637,6 +638,118 @@ protected:
     virtual void Configure() {}
     virtual D2D1_POINT_2F Origin(Motion::Time) const { return {0, 0}; } // column offset in the window (DIP)
     virtual void KeyOut(Motion::Time) {}          // paints what the frame must not show in the key colour (the drawer, NativeUI::KeyedDrawer)
+    // QC Téléchargements 12 / N3: when the list changes, what stays glides from where it shows to its new place on the
+    // sections' fold (DrawerMotion::fold, foldSpring); what arrives unfolds into the room it opens (opacity, 8 DIP tuck,
+    // clipped like a folding section's rows); what leaves folds away the same way (a ghost: its last picture, never hit,
+    // focused nor read). Reduced motion: everything at once, as before.
+    struct Glide { Lane offset, open; Glide() { open.Snap(1); } };
+    struct Settle { float top = 0, span = Panel::pitch; Slot slot; bool seen = false; Item item; };
+    struct Ghost { Slot slot; float span = Panel::pitch; Item item; Lane open; };
+    std::map<long long, Glide> glides_;
+    std::map<long long, Settle> settled_;   // by key: the layout the list settles to, and what of it was on screen
+    std::vector<Ghost> ghosts_;
+    std::vector<Item> paintItems_;          // a frame with ghosts: the items, then the ghosts' own
+    static constexpr long long NoKey = -1000000000000LL;
+    virtual std::vector<Slot> Settled(Motion::Time now) const = 0;   // the layout without glides (scroll 0, target folds)
+    virtual float ContentShift(Motion::Time) const { return 0; }     // content -> surface (the drawer's scroll)
+    virtual bool Relayout(Motion::Time now, bool animate) { return Resettle(now, animate); }
+    long long KeyOf(const Slot& slot) const {
+        switch (slot.kind) {
+        case SlotKind::Row: return items_ && slot.index >= 0 && slot.index < static_cast<int>(items_->size()) ? 1000000000LL + (*items_)[slot.index].id : NoKey;
+        case SlotKind::Section: return -1000 - slot.index;
+        case SlotKind::ViewAll: return -1;
+        case SlotKind::Empty: return -2;
+        }
+        return NoKey;
+    }
+    // The glides on a laid-out list (surface coordinates).
+    void ApplyGlides(std::vector<Slot>& slots, Motion::Time now) const {
+        if (glides_.empty()) return;
+        for (auto& slot : slots) {
+            const long long key = KeyOf(slot); const auto g = glides_.find(key); if (g == glides_.end()) continue;
+            slot.top += g->second.offset.Value(now);
+            const float o = Motion::Clamp(g->second.open.Value(now)); if (o >= .999f) continue;
+            const auto s = settled_.find(key); const float span = s != settled_.end() ? s->second.span : Panel::pitch;
+            slot.clipTop = std::max(slot.clipTop, slot.top); slot.clipBottom = std::min(slot.clipBottom, slot.top + o * span);
+            slot.top -= (1 - o) * DrawerMotion::foldTravel; slot.opacity *= o;
+        }
+    }
+    bool Gliding(Motion::Time now) const {
+        for (const auto& g : glides_) if (g.second.offset.Moving(now) || g.second.open.Moving(now)) return true;
+        for (const auto& g : ghosts_) if (g.open.Moving(now)) return true;
+        return false;
+    }
+    // Records the layout the list settles to, and the picture of what shows now (a ghost's, should it leave).
+    void Record(Motion::Time now) {
+        std::map<long long, Settle> next;
+        const auto slots = Settled(now);
+        for (size_t i = 0; i < slots.size(); ++i) {
+            const long long key = KeyOf(slots[i]); if (key == NoKey) continue;
+            Settle& s = next[key]; s.top = slots[i].top; s.slot = slots[i];
+            const float extent = slots[i].kind == SlotKind::Section ? DrawerLayout::sectionHeight : slots[i].height > 0 ? slots[i].height : Panel::tile;
+            s.span = std::max(extent, i + 1 < slots.size() ? slots[i + 1].top - slots[i].top : extent);   // the room it takes, up to the next one
+        }
+        const float bottom = SurfaceHeight();
+        for (const auto& slot : Slots(now)) {
+            const auto it = next.find(KeyOf(slot));
+            if (it == next.end() || slot.top + it->second.span < 0 || slot.top > bottom) continue;
+            const auto g = glides_.find(it->first); const bool arriving = g != glides_.end() && g->second.open.Value(now) < .999f;
+            if (!arriving && (slot.opacity < .99f || slot.clipTop > -1e5f)) continue;   // under a folding section: no picture of its own (an arrival has one)
+            it->second.seen = true;
+            if (slot.kind == SlotKind::Row) it->second.item = (*items_)[slot.index];
+        }
+        settled_ = std::move(next);
+    }
+    // The list changed: everything that moved glides from where it shows now. True when something moves.
+    bool Resettle(Motion::Time now, bool animate) {
+        if (!items_) return false;
+        if (!animate || motion_.ReducedMotion() || settled_.empty()) { glides_.clear(); ghosts_.clear(); Record(now); return false; }
+        std::map<long long, float> tops;
+        for (const auto& slot : Settled(now)) { const long long key = KeyOf(slot); if (key != NoKey) tops[key] = slot.top; }
+        bool moving = false;
+        for (const auto& entry : settled_) {
+            const long long key = entry.first; const Settle& was = entry.second;
+            const auto g = glides_.find(key);
+            const float offset = g != glides_.end() ? g->second.offset.Value(now) : 0.f, open = g != glides_.end() ? Motion::Clamp(g->second.open.Value(now)) : 1.f;
+            const auto to = tops.find(key);
+            if (to == tops.end()) {   // it leaves: its picture folds away where it shows
+                if (was.seen && open > .01f) {
+                    Ghost ghost; ghost.slot = was.slot; ghost.slot.top = was.top + offset; ghost.span = was.span; ghost.item = was.item;
+                    ghost.open.Snap(open); ghost.open.Set(0, now, Motion::Milliseconds(0), DrawerMotion::fold, DrawerMotion::foldSpring);
+                    ghosts_.push_back(std::move(ghost)); moving = true;
+                }
+                if (g != glides_.end()) glides_.erase(g);
+                continue;
+            }
+            if (std::abs(was.top - to->second) < .01f) continue;   // same place
+            Glide& glide = glides_[key];
+            glide.offset.Snap(was.top + offset - to->second);
+            glide.offset.Set(0, now, Motion::Milliseconds(0), DrawerMotion::fold, DrawerMotion::foldSpring); moving = true;
+        }
+        for (const auto& entry : tops) {
+            if (settled_.count(entry.first)) continue;   // it arrives: it unfolds into its place
+            Glide& glide = glides_[entry.first]; glide.offset.Snap(0); glide.open.Snap(0);
+            glide.open.Set(1, now, Motion::Milliseconds(0), DrawerMotion::fold, DrawerMotion::foldSpring); moving = true;
+        }
+        Record(now);
+        return moving;
+    }
+    void Prune(Motion::Time now) {
+        ghosts_.erase(std::remove_if(ghosts_.begin(), ghosts_.end(), [now](const Ghost& g) { return !g.open.Moving(now); }), ghosts_.end());
+        for (auto it = glides_.begin(); it != glides_.end();) { if (!it->second.offset.Moving(now) && !it->second.open.Moving(now)) it = glides_.erase(it); else ++it; }
+    }
+    // A frame with ghosts paints them after the list, from their own copy of their item.
+    void WithGhosts(std::vector<Slot>& slots, Motion::Time now) {
+        paintItems_ = *items_; const float shift = ContentShift(now);
+        for (const auto& ghost : ghosts_) {
+            const float o = Motion::Clamp(ghost.open.Value(now)); if (o <= .002f) continue;
+            Slot slot = ghost.slot; slot.top += shift;
+            if (slot.kind == SlotKind::Row) { slot.index = static_cast<int>(paintItems_.size()); paintItems_.push_back(ghost.item); }
+            slot.clipTop = slot.top; slot.clipBottom = slot.top + o * ghost.span;
+            slot.top -= (1 - o) * DrawerMotion::foldTravel; slot.opacity = o;
+            slots.push_back(slot);
+        }
+    }
 public:
     virtual void Dismiss(bool keyboard) = 0;
 protected:
@@ -770,9 +883,10 @@ protected:
     void PaintNow(Motion::Time now) {
         if (!chrome_.RenderTarget()) chrome_.Resize();
         auto* target = chrome_.RenderTarget(); if (!target || !items_) return;
-        const auto scene = MakeScene(now);
+        auto scene = MakeScene(now); auto slots = Slots(scene.now);
+        if (!ghosts_.empty()) { WithGhosts(slots, scene.now); scene.items = &paintItems_; }
         target->BeginDraw();
-        view_.Paint(scene, Slots(scene.now), SurfaceHeight()); KeyOut(scene.now);
+        view_.Paint(scene, slots, SurfaceHeight()); KeyOut(scene.now);
         if (target->EndDraw() == D2DERR_RECREATE_TARGET) { view_.Release(); chrome_.RecreateTarget(); }
     }
     // ---- UI Automation (the actions were reachable by pointer / keyboard only) ----------------------------------
@@ -898,10 +1012,16 @@ public:
     void ShowForTest(float width, float height) {
         if (!hwnd_) {return;} visible_ = true; motion_.SetReducedMotion(true);
         SetWindowPos(hwnd_, HWND_BOTTOM, -12000, -12000, Px(width), Px(height), SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        chrome_.Resize(); UpdateReveals(Motion::Now()); RefreshTips();
+        Relayout(Motion::Now(), false); chrome_.Resize(); UpdateReveals(Motion::Now()); RefreshTips();
     }
     bool RevealShownForTest(int id) const { auto it = reveals_.find(id); return it != reveals_.end() && it->second.Shown(); }
     void ModelChangedForTest() { UpdateReveals(Motion::Now()); }
+    // QC Téléchargements 12 / N3: the list changed at `now` (the test's clock), as Changed() relays it; a row as shown.
+    bool RelayoutForTest(Motion::Time now) { return Relayout(now, true); }
+    Slot RowForTest(int id, Motion::Time now) const { for (const auto& slot : Slots(now)) if (slot.kind == SlotKind::Row && (*items_)[slot.index].id == id) return slot; Slot none; none.opacity = 0; none.top = -1e6f; return none; }
+    std::size_t GhostsForTest() const { return ghosts_.size(); }
+    bool GlidingForTest(Motion::Time now) const { return Gliding(now); }
+    void PruneForTest(Motion::Time now) { Prune(now); }
     static constexpr UINT InvokeMessageForTest() { return InvokeMessage; }
     static constexpr long long RowKeyBaseForTest() { return RowKeyBase; }
     std::vector<int> FocusOrderForTest() const { return FocusOrder(); }
@@ -919,11 +1039,13 @@ public:
     Motion::Wake NextWake(Motion::Time now) const {
         if (!visible_) return {};
         auto wake = Motion::Earlier(motion_.NextWake(now), ExtraWake(now));
+        if (Gliding(now)) wake = Motion::Earlier(wake, Motion::Frame());
         for (auto& item : reveals_) wake = Motion::Earlier(wake, item.second.NextWake(now));
         return wake;
     }
     // Display-paced frame from the host clock; also paints the frame after motion ends.
     virtual void Frame(Motion::Time now) {
+        Prune(now);
         const bool moving = NextWake(now).delay.has_value();
         if (moving || animatingPainted_) Invalidate();
         if (!moving && animatingPainted_) RefreshTips();
@@ -934,37 +1056,44 @@ public:
 
 class Popover final : public Host {
     Motion::Tween entrance_;
+    Lane height_;   // the window's height as shown (QC Téléchargements 12: it glides with the rows)
     float anchorRight_ = 0, anchorTop_ = 0;
     float anchorLeft_ = -1, anchorBottom_ = 0;   // #127: opened from the column, left / bottom edges (screen px)
     int Rows() const { return items_ ? std::min<int>(Panel::popoverRows, static_cast<int>(items_->size())) : 0; }
     float CardHeight() const { return const_cast<View&>(view_).CardHeight(); }
-    float Height() const { if (!items_ || items_->empty()) return Panel::Height(Rows(), false); return PopoverHeight(Slots(Motion::Time{})); }
-    std::vector<Slot> Slots(Motion::Time) const override { static const std::vector<Item> none; return PopoverSlots(items_ ? *items_ : none, [this](const Item& item) { return const_cast<View&>(view_).CardHeight(item); }); }
+    float SettledHeight() const { if (!items_ || items_->empty()) return Panel::Height(Rows(), false); return PopoverHeight(Settled(Motion::Time{})); }
+    float Height(Motion::Time now = Motion::Now()) const { return height_.Value(now); }
+    std::vector<Slot> Slots(Motion::Time now) const override { auto slots = Settled(now); ApplyGlides(slots, now); return slots; }
+    bool Relayout(Motion::Time now, bool animate) override {
+        if (animate && !motion_.ReducedMotion()) height_.Set(SettledHeight(), now, Motion::Milliseconds(0), DrawerMotion::fold, DrawerMotion::foldSpring); else height_.Snap(SettledHeight());
+        return Resettle(now, animate) || height_.Moving(now);
+    }
+    std::vector<Slot> Settled(Motion::Time) const override { static const std::vector<Item> none; return PopoverSlots(items_ ? *items_ : none, [this](const Item& item) { return const_cast<View&>(view_).CardHeight(item); }); }
     float SurfaceHeight() const override { return Height(); }
     void Decorate(Scene& scene) const override {
-        scene.entrance = entrance_.Value(scene.now); scene.viewBottom = Height() - Panel::padding / 2;
+        scene.entrance = entrance_.Value(scene.now); scene.viewBottom = Height(scene.now) - Panel::padding / 2;
         // The hairline DWM used to draw, on the region's rounded outline.
-        scene.frame = {0, 0, Panel::width, Height()}; scene.frameRadius = Panel::radius; scene.frameOpacity = 1;
+        scene.frame = {0, 0, Panel::width, Height(scene.now)}; scene.frameRadius = Panel::radius; scene.frameOpacity = 1;
     }
-    Motion::Wake ExtraWake(Motion::Time now) const override { return entrance_.Moving(now) ? Motion::Frame() : Motion::Wake{}; }
+    Motion::Wake ExtraWake(Motion::Time now) const override { return entrance_.Moving(now) || height_.Moving(now) ? Motion::Frame() : Motion::Wake{}; }
     bool ActivateOther(int hit, bool) override { if (hit != ViewAllHit) return false; if (hooks_.viewAll) hooks_.viewAll(); return true; }
     const wchar_t* ClassName() const override { return L"LisiereDownloads"; }
     void Configure() override {
         // A region rounds the corners (no DWM rounding: it always casts a shadow); the hairline is painted (Decorate).
         NativeUI::ConfigureShadowlessPopup(hwnd_, Panel::radius);
     }
-    void Place() {
+    void Place(Motion::Time now = Motion::Now(), bool tips = true) {
         if (!hwnd_) return;
-        const int w = Px(Panel::width), h = Px(Height());
+        const int w = Px(Panel::width), h = Px(Height(now));
         const int x = anchorLeft_ >= 0 ? static_cast<int>(std::lround(anchorLeft_)) : static_cast<int>(std::lround(anchorRight_)) - w;
         const int y = anchorLeft_ >= 0 ? static_cast<int>(std::lround(anchorBottom_)) - h : static_cast<int>(std::lround(anchorTop_));
         SetWindowPos(hwnd_, HWND_TOP, x, y, w, h, SWP_NOACTIVATE);
-        RefreshTips();
+        if (tips) RefreshTips();
     }
     LRESULT Handle(HWND h, UINT msg, WPARAM w, LPARAM l) override { if (msg == WM_DPICHANGED) { Place(); return 0; } return Host::Handle(h, msg, w, l); }
 public:
     bool Create(HINSTANCE instance, HWND owner, const std::wstring& root, std::vector<Item>* items, Hooks hooks) {
-        items_ = items; return CreateSurface(instance, owner, root, items, std::move(hooks), 0, Panel::width, Height());
+        items_ = items; height_.Snap(SettledHeight()); return CreateSurface(instance, owner, root, items, std::move(hooks), 0, Panel::width, Height());
     }
     // anchor: toolbar button rectangle in screen pixels; the popover's right edge aligns with it.
     void Show(RECT anchor) {
@@ -984,6 +1113,7 @@ public:
         focus_ = 0; keyboard_ = false; ClearPointer();
         auto now = Motion::Now();
         entrance_.Snap(0); entrance_.Set(1, now, Entrance::duration, motion_.ReducedMotion(), Motion::Curve::Icon);
+        Relayout(now, false);   // opens at its height, nothing gliding
         Place(); visible_ = true;
         // Shown first without activation, painted, then activated: never a blank frame.
         SetWindowPos(hwnd_, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -991,6 +1121,8 @@ public:
         Repoint(); Ticker(); // pointer already over the panel: reveal immediately
     }
     void Dismiss(bool keyboard) override { Hide(keyboard); }
+    float HeightForTest(Motion::Time now) const { return Height(now); }   // as shown (QC Téléchargements 12)
+    float SettledHeightForTest() const { return SettledHeight(); }
     void Hide(bool keyboard) {
         if (!visible_) return;
         visible_ = false; hiddenAt = GetTickCount64();
@@ -1003,8 +1135,16 @@ public:
         if (!hwnd_ || !visible_) return;
         auto order = FocusOrder(); if (focus_ && std::find(order.begin(), order.end(), focus_) == order.end()) focus_ = 0;
         RECT r; GetWindowRect(hwnd_, &r);
+        { const auto now = Motion::Now(); if (Relayout(now, true) && hooks_.schedule) hooks_.schedule(now); }   // QC Téléchargements 12: rows and height glide (Frame)
         if (r.bottom - r.top != Px(Height())) Place(); else RefreshTips();
         Repoint(); Ticker(); // the row under the pointer may have changed
+    }
+    // The height glides: each frame resizes the window and presents its picture at once (one present, never a bare strip).
+    void Frame(Motion::Time now) override {
+        Host::Frame(now);
+        if (!hwnd_ || !visible_) return;
+        RECT r; GetWindowRect(hwnd_, &r);
+        if (r.bottom - r.top != Px(Height(now))) { Place(now, !height_.Moving(now)); PaintNow(now); ValidateRect(hwnd_, nullptr); }
     }
 };
 
@@ -1081,9 +1221,11 @@ class Drawer final : public Host {
         return std::max(0.f, bottom - SurfaceHeight());
     }
     float Morph(Motion::Time now) const { return Motion::Clamp(morph_.Value(now)); }
+    std::vector<Slot> Settled(Motion::Time now) const override { static const std::vector<Item> none; return DrawerSlots(items_ ? *items_ : none, Groups(), Folds(now, true), 0); }
+    float ContentShift(Motion::Time now) const override { return -scroll_.Value(now); }
     std::vector<Slot> Slots(Motion::Time now) const override {
         static const std::vector<Item> none; const auto& items = items_ ? *items_ : none;
-        auto slots = DrawerSlots(items, Groups(), Folds(now), scroll_.Value(now));
+        auto slots = DrawerSlots(items, Groups(), Folds(now), scroll_.Value(now)); ApplyGlides(slots, now);
         const float t = Morph(now);
         return t < 1 ? MorphSlots(items, slots, t, [this](const Item& item) { return const_cast<View&>(view_).CardHeight(item); }) : slots;
     }
@@ -1229,6 +1371,7 @@ class Drawer final : public Host {
         if (!IsSection(hit)) return false;
         auto now = Motion::Now(); auto& lane = fold_[static_cast<int>(HitPeriod(hit))];
         lane.Set(lane.Target() > .5f ? 0.f : 1.f, now, Motion::Milliseconds(0), motion_.ReducedMotion() ? Motion::Milliseconds(0) : DrawerMotion::fold, DrawerMotion::foldSpring);
+        Record(now);   // the sections' new room: a later change glides from it
         ScrollTo(scroll_.Target(), now, DrawerMotion::fold); // content got shorter: settle within bounds
         Repoint(); RefreshTips(); if (hooks_.schedule) hooks_.schedule(now);
         return true;
@@ -1307,6 +1450,7 @@ class Drawer final : public Host {
             slide_.Set(1, now, Motion::Milliseconds(0), reduced ? Motion::Milliseconds(0) : DrawerMotion::enter, DrawerMotion::enterSpring);
         }
         closing_ = false; visible_ = true;
+        Resettle(now, false);   // opens on the list as it is, nothing gliding
         // Hand-off without a blank frame. A window only keeps what it is painted
         // with while it is really on screen, so the drawer is shown *underneath*
         // the popover (which still covers it), is painted there in the popover's
@@ -1377,9 +1521,14 @@ public:
     void Reposition() { if (visible_) ApplyGeometry(Motion::Now()); }   // Mode Focus: a new live top / right / radius counts as a move (ApplyGeometry)
     void Changed() {
         if (!hwnd_ || !visible_) return;
+        const float scrollFrom = scroll_.Value(Motion::Now()), scrollGoal = scroll_.Target();   // QC Téléchargements N3 (below)
         auto now = Motion::Now();
         auto order = FocusOrder(); if (focus_ && std::find(order.begin(), order.end(), focus_) == order.end()) focus_ = 0;
         scroll_.Snap(std::clamp(scroll_.Value(now), 0.f, MaxScroll(now, true)));
+        // QC Téléchargements N3: the rows glide to their new places, and the scroll settles from where it shows (a wheel glide goes on).
+        bool moving = Resettle(now, true);
+        if (!motion_.ReducedMotion()) { const float goal = std::clamp(scrollGoal, 0.f, MaxScroll(now, true)); if (std::abs(goal - scrollFrom) > .01f) { scroll_.Snap(scrollFrom); ScrollTo(goal, now, goal == scrollGoal ? DrawerMotion::scroll : DrawerMotion::fold); moving = true; } }
+        if (moving && hooks_.schedule) hooks_.schedule(now);
         RefreshTips(); Repoint(); Ticker();
     }
     void Frame(Motion::Time now) override {
