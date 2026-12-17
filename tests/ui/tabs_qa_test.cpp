@@ -84,7 +84,7 @@ int wmain(int argc, wchar_t** argv) {
         sessionFile = bad + L"\\session"; tabsToastShown = {}; SaveSession();
         QaExpect(tabsToastShown.id == L"TabsNotSavedToast" && tabsToastShown.done, "9: session not written: the error toast");
         QaExpect(tabsToastShown.detail == TR(not_saved_busy) && tabsToastShown.help == TR(not_saved_busy_help),
-                 "9: a folder that is not there: « Fichier occupé ou inaccessible » on the line, the whole sentence for the tooltip and screen readers");
+                 "9: a folder that is not there: « Fichier occupé ou bloqué » on the line, the whole sentence for the tooltip and screen readers");
         sessionFile = good + L"\\session"; std::filesystem::remove(sessionFile); tabsToastCleared.clear(); if (tabsToastShown.done) tabsToastShown.done(true);
         QaExpect(tabsToastCleared == L"TabsNotSavedToast", "9: the save that worked takes the toast away");
         {   std::string bytes; ProfileStore::ReadAll(sessionFile, bytes); std::istringstream in(bytes); const auto back = BrowserSession::Read(in);
