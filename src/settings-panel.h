@@ -172,6 +172,10 @@ inline constexpr float CardButtons(size_t lines) { return cardText + lines * car
 inline constexpr float CardHeight(size_t lines) { return CardButtons(lines) + cardButton + 12 + 1; }
 inline constexpr float CardBlock(size_t lines) { return CardHeight(lines) + 12; }                       // the card and the gap under it
 static_assert(CardHeight(2) == 203, "Paper 1DQM-0: 203 high with the two French lines");
+// QC Réglages 18 (Paper « Carte par défaut, petite fenêtre »): the card stays in the footer while the list keeps the search
+// and 3 rows (32 + 24 + 3 x 38 = 170 under the 72 DIP header) next to the 312 DIP footer: a drawer of 554 DIP or more.
+// Shorter, the footer keeps the switch and the version (97) and the card is the list's last row, 32 under the last rubric.
+inline constexpr float cardFooterMin = 554, cardListGap = 32;
 // Search results: a card 6 DIP under the field; rows of title + path (8 / 10 / 12 padding).
 inline constexpr float resultGap = 6, resultRow = 8 + 20 + 2 + 18 + 8, resultPadLeft = 10, resultPadRight = 12, maxResults = 7;
 inline constexpr float searchDim = .32f;                                                           // the root behind results (--opacity-browser-disabled)
@@ -262,7 +266,7 @@ inline int Opener(View v) {
     }
 }
 // One laid-out element of a view's scrolling list (content coordinates).
-enum class Kind { Label, Engine, Switch, Folder, Value, Nav, SiteRow, Note, Field, Search, Danger, ProfileRow, Editor, Agent, Segmented, Cards };
+enum class Kind { Label, Engine, Switch, Folder, Value, Nav, SiteRow, Note, Field, Search, Danger, ProfileRow, Editor, Agent, Segmented, Cards, Card };
 struct Slot {
     Kind kind = Kind::Label; int hit = 0, index = -1;
     float top = 0, height = Layout::row, opacity = 1;
@@ -331,6 +335,8 @@ struct LayoutInput {
     float editorHeight = 0;                                    // Profils › <profil>: the editor block
     // « Langue » (shown when the host can save the preference): the saved language, and whether the last save failed.
     bool language = false; I18n::Locale languageSaved = I18n::Locale::Fr; bool languageFailed = false;
+    // QC Réglages 18: the « navigateur par défaut » card as the root's last row (a short drawer): its lines, fold, opacity.
+    bool card = false; size_t cardLines = 2; float cardFold = 1, cardOpacity = 1;
     // The notes of « Langue », « Lecture automatique », « Bloquer les cookies tiers », « Affichage lissé » as they fold (by
     // hit). No entry: the note as it stands, fully open.
     std::map<int, NoteFold> noteFold;
@@ -410,6 +416,11 @@ inline std::vector<Slot> ContentSlots(View view, const LayoutInput& in, float sc
         lead(Kind::Nav, CatDisplay, L"eye-mask", TR(settings_display), st ? BrowserSettings::ZoomLabel(st->zoomPercent) : L"");
         if (in.annotations) { auto* s = lead(Kind::Nav, CatAnnotations, nullptr, TR(settings_annotations), L""); s->glyph = &AnnotationSettings::Mark; }
         if (in.chat) { auto* s = lead(Kind::Nav, CatAgents, nullptr, TR(agents_settings_title), in.chatAgents ? AnnotationSettings::ChatSummary(*in.chatAgents) : L""); s->path = AgentsGlyph; }
+        if (in.card) {   // QC Réglages 18: 32 under the last rubric, its 203 DIP kept, no hairline under it; it folds away with « Plus tard »
+            y += cardListGap * in.cardFold - rowGap;
+            Slot s; s.kind = Kind::Card; s.top = y; s.height = CardHeight(in.cardLines) * in.cardFold; s.opacity = in.cardOpacity; s.clipTop = y; s.clipBottom = y + s.height;
+            slots.push_back(s); y += s.height + rowGap;
+        }
         y -= rowGap;
     } else if (view == View::Engine) {
         for (int i = 0; i < BrowserSettings::EngineCount; ++i) { auto* s = add(Kind::Engine, EngineHit(i), row); s->index = i; }
@@ -875,6 +886,16 @@ private:
     bool CardShown(View v) const { return v == View::Main && (CardIn(v) || CardLeaving(Motion::Now())); }
     float CardFold() const { return cardLeaving_ && !CardIn(View::Main) ? Motion::Clamp(cardFold_.Value(Motion::Now())) : 1.f; }
     float CardOpacity() const { return cardLeaving_ && !CardIn(View::Main) ? Motion::Clamp(cardFade_.Value(Motion::Now())) : 1.f; }
+    // QC Réglages 18: a drawer under 554 DIP lists the card last; a change of mode (resize, zoom) cross-fades it in 120 ms.
+    bool CardInList() const { return Height() < Layout::cardFooterMin; }
+    Lane cardSwap_; int cardMode_ = -1;
+    float CardSwap() const { return Motion::Clamp(cardSwap_.Value(Motion::Now())); }
+    void SyncCardMode(Motion::Time now, bool snap = false) {
+        const int mode = CardInList() ? 1 : 0;
+        if (!snap && cardMode_ >= 0 && mode != cardMode_ && CardShown(View::Main)) { cardSwap_.Snap(0); cardSwap_.Set(1, now, Motion::Milliseconds(0), Reduced() ? Motion::Milliseconds(0) : Motion::Milliseconds(120), Downloads::Curves::emphasized); }
+        else if (snap) cardSwap_.Snap(1);
+        cardMode_ = mode;
+    }
     // Reduced motion: the switch and the version fade back in at their new place once the size changed.
     float FooterSettle(Motion::Time now) const {
         if (!cardLeaving_ || !Reduced()) return 1;
@@ -959,7 +980,7 @@ private:
     // Footer height per view (DIP): main = clear + version; sites = note + "Tout retirer"; site = one danger row.
     float FooterHeight(View v) const {
         if (v == View::Profile) { const auto& note = LastProfile() ? lastProfileNoteLines_ : profileNoteLines_; return 1 + 12 + note.size() * Layout::descriptionLine + 8 + Layout::row + Layout::padBottom; }
-        return v == View::Sites ? 1 + 12 + 40 + 8 + Layout::row + Layout::padBottom : v == View::Site ? 1 + 12 + Layout::row + Layout::padBottom : Layout::footer + (CardShown(v) ? Layout::CardBlock(CardLines().size()) * CardFold() : 0) + SwitchHeight(v);
+        return v == View::Sites ? 1 + 12 + 40 + 8 + Layout::row + Layout::padBottom : v == View::Site ? 1 + 12 + Layout::row + Layout::padBottom : Layout::footer + (CardShown(v) && !CardInList() ? Layout::CardBlock(CardLines().size()) * CardFold() : 0) + SwitchHeight(v);
     }
     // Root footer's layout switch (Val's « Atelier » boards): the root view only, under the « navigateur par défaut »
     // card when it shows, above the version line. Selected segment = the « Position des onglets » setting.
@@ -999,6 +1020,7 @@ private:
         in.annotationCount = annotationCount_;
         in.layout = layout_; in.tutorial = static_cast<bool>(hooks_.openTutorial); in.newSite = NewSiteOn(); in.bValues = bValues_; in.bTitles = bTitles_;
         in.importData = static_cast<bool>(hooks_.importData);
+        in.card = CardShown(View::Main) && CardInList(); if (in.card) { in.cardLines = CardLines().size(); in.cardFold = CardFold(); in.cardOpacity = CardOpacity() * CardSwap(); }
         if (hooks_.vaultInfo) { const auto v = hooks_.vaultInfo(); in.vaultManager = v.first; in.vaultCount = v.second; } return in;
     }
     mutable float customRevealValue_ = 0, homeRevealValue_ = 0;
@@ -1717,7 +1739,7 @@ private:
         const float w = pc_->TextWidth(label, 14, true, false, 0), x = (box.left + box.right - w) / 2, y = (box.top + box.bottom - 20) / 2;
         pc_->Text(label, {x, y, x + w + 1, y + 20}, 14, primary ? 1.f : 0xBF / 255.f + (1 - 0xBF / 255.f) * std::max(v.hover, v.press), false, true, 0);   // #FFFFFF / #FFFFFFBF
     }
-    void Card(float top, Motion::Time now) {
+    void Card(float top, Motion::Time now, bool hairline = true) {
         auto* t = pc_->RenderTarget(); auto* brush = pc_->SolidBrush(); if (!t || !brush) return;
         const auto c = CardBoxes(top);
         CardArt(c.art, now);
@@ -1729,7 +1751,7 @@ private:
         CardButton(c.later, TR(settings_default_browser_later), DefaultLater, false, now);
         CardButton(c.make, TR(settings_default_browser_make), DefaultMake, true, now);
         const float px = t->GetSize().width / std::max(1.f, static_cast<float>(t->GetPixelSize().width));
-        brush->SetColor(D2D1::ColorF(1, 1, 1, .04f)); t->FillRectangle(D2D1::RectF(c.card.left, c.card.bottom - px, c.card.right, c.card.bottom), brush);   // border-bottom: the footer's white 4 % hairline (designer, 2026-11-23; Paper had #FFFFFF14)
+        if (hairline) { brush->SetColor(D2D1::ColorF(1, 1, 1, .04f)); t->FillRectangle(D2D1::RectF(c.card.left, c.card.bottom - px, c.card.right, c.card.bottom), brush); }   // border-bottom: the footer's white 4 % hairline (designer, 2026-11-23; Paper had #FFFFFF14)
     }
     // « BETA » before the version (Paper 2716-0): the chip centred on the version's 24 DIP slot at `y`, from the text's
     // left edge; returns where the version starts (6 DIP after the chip).
@@ -1791,7 +1813,7 @@ private:
                 pc_->Icon(L"caret", R(chevron), 14, .5f + .3f * v.hover); t->SetTransform(base);
             } else DangerRow(TR(settings_delete_profile), y, ProfileDelete, now, !ProfilesReadOnly());
         } else if (view != View::Sites && view != View::Site) {
-            if (CardShown(view)) { const float o = CardOpacity(); if (o > .002f) { const bool layered = o < .998f; if (layered) PushOpacity(o); Card(top + 13, now); if (layered) t->PopLayer(); } }
+            if (CardShown(view) && !CardInList()) { const float o = CardOpacity() * CardSwap(); if (o > .002f) { const bool layered = o < .998f; if (layered) PushOpacity(o); Card(top + 13, now); if (layered) t->PopLayer(); } }
             const float settle = FooterSettle(now); const bool settling = settle < .998f; if (settling) PushOpacity(settle);
             if (SwitchIn(view)) LayoutSwitch(now);
             // Version + check for updates. The glyph spins while a check runs.
@@ -1851,7 +1873,7 @@ private:
         const auto slots = Slots(view, now);
         // Three passes: row fills, then the selection plate over them, then row contents.
         auto pass = [&](bool surfaces) { for (const auto& s : slots) {
-            if (s.top + s.height < viewTop || s.top > viewBottom || s.opacity <= .002f || (surfaces && (s.kind == Kind::Label || s.kind == Kind::Note || s.kind == Kind::Field || s.kind == Kind::Search || s.kind == Kind::Danger || s.kind == Kind::ProfileRow || s.kind == Kind::Editor || s.kind == Kind::Agent || s.kind == Kind::Cards))) continue;
+            if (s.top + s.height < viewTop || s.top > viewBottom || s.opacity <= .002f || (surfaces && (s.kind == Kind::Label || s.kind == Kind::Note || s.kind == Kind::Field || s.kind == Kind::Search || s.kind == Kind::Danger || s.kind == Kind::ProfileRow || s.kind == Kind::Editor || s.kind == Kind::Agent || s.kind == Kind::Cards || s.kind == Kind::Card))) continue;
             if (s.kind == Kind::Search) searchTop = s.top;
             const float opacity = s.opacity * (dim && s.kind != Kind::Search ? Layout::searchDim : 1.f); // results own the root while a query stands
             const bool clipped = s.clipTop > -1e5f, fading = opacity < .998f;
@@ -1878,6 +1900,7 @@ private:
             case Kind::ProfileRow: ProfileRow(s, now); break;
             case Kind::Editor: editor_.Paint(*pc_, {Layout::textLeft, s.top}); break;
             case Kind::Agent: AgentRow(s, now); break;
+            case Kind::Card: Card(s.top, now, false); break;   // QC Réglages 18: the list's last row
             }
             if (fading) target->PopLayer();
             if (clipped) target->PopAxisAlignedClip();
@@ -1951,7 +1974,7 @@ private:
             if (in(Layout::Trailing(h - Layout::padBottom - Layout::slot, Layout::slot))) return CheckUpdates;
             if (AboutOn() && in(Layout::About(h - Layout::padBottom - Layout::slot))) return AboutVersion;
             if (SwitchIn(view)) { const int k = SwitchAt(x, y); if (k >= 0) return LayoutSwitchBase + k; }
-            if (CardIn(view)) { const auto c = CardBoxes(footerTop + 13); if (in(c.later)) return DefaultLater; if (in(c.make)) return DefaultMake; }
+            if (CardIn(view) && !CardInList()) { const auto c = CardBoxes(footerTop + 13); if (in(c.later)) return DefaultLater; if (in(c.make)) return DefaultMake; }
         } else if (view == View::Sites) { if (!sites_.empty() && in(Layout::Row(footerTop + 13 + 40 + 8))) return ResetAll; }
         else if (in(Layout::Row(footerTop + 13))) return ResetSite;
         if (y < Layout::viewTop - Layout::groupGap / 2 || y >= footerTop) return None;
@@ -1966,6 +1989,7 @@ private:
         }
         for (const auto& s : Slots(view, Motion::Now())) {
             if (s.kind == Kind::Agent && s.manual && s.opacity >= .5f && in(ManualLink(s))) return ManualHit(AnnotationSettings::ChatAppAt(s.index));   // the link, whatever its button does
+            if (s.kind == Kind::Card) { if (CardIn(view) && s.opacity >= .5f && y >= s.clipTop && y < s.clipBottom) { const auto c = CardBoxes(s.top); if (in(c.later)) return DefaultLater; if (in(c.make)) return DefaultMake; } continue; }
             if (!s.hit || s.opacity < .5f || s.disabled) continue;
             if (s.kind == Kind::Agent) { if (in(AgentAction(s))) return s.hit; continue; }   // only the button answers
             if (s.kind == Kind::Segmented) { for (int k = 0; k < BrowserSettings::TabsPositionCount; ++k) { const auto b = SegmentBox(s, k); if (x >= b.left && x < b.right && y >= b.top && y < b.bottom && y >= s.clipTop && y < s.clipBottom) return TabsLayoutBase + k; } continue; }
@@ -1980,6 +2004,7 @@ private:
         order.push_back(Close);
         if (view == View::Main && Searching()) { order.push_back(SearchField); for (size_t i = 0; i < results_.size(); ++i) order.push_back(ResultBase + static_cast<int>(i)); return order; }
         for (const auto& s : Slots(view, Motion::Now())) {
+            if (s.kind == Kind::Card) { if (CardIn(view)) { order.push_back(DefaultLater); order.push_back(DefaultMake); } continue; }   // after the last rubric
             if (s.kind == Kind::Segmented) { for (int k = 0; k < BrowserSettings::TabsPositionCount; ++k) order.push_back(TabsLayoutBase + k); continue; }   // #127: each segment
             if (s.kind == Kind::Cards) { if (s.index >= 0) order.push_back(OpensBase + s.index); continue; }   // a radio group: Tab reaches the chosen card, ← → the other
             if (s.hit && s.opacity > .5f && (!s.disabled || s.kind == Kind::Agent)) order.push_back(s.hit);   // a busy agent button keeps the focus
@@ -1987,7 +2012,7 @@ private:
         }
         if (view == View::Profile) { if (LastProfile()) order.push_back(ProfileClearData); else if (!ProfilesReadOnly()) order.push_back(ProfileDelete); }
         else if (view != View::Sites && view != View::Site) {
-            if (CardIn(view)) { order.push_back(DefaultLater); order.push_back(DefaultMake); }
+            if (CardIn(view) && !CardInList()) { order.push_back(DefaultLater); order.push_back(DefaultMake); }
             if (SwitchIn(view)) for (int k = 0; k < BrowserSettings::TabsPositionCount; ++k) order.push_back(LayoutSwitchBase + k);   // the layout switch, left to right
             if (AboutOn()) order.push_back(AboutVersion);   // the version line, then its update button (left to right)
             if (hooks_.version && hooks_.version().canCheck) order.push_back(CheckUpdates);
@@ -2017,7 +2042,7 @@ private:
     void Reveal(int hit) {
         const auto now = Motion::Now(); const float scroll = scrolls_[depth_].Target();
         for (const auto& s : Slots(Current(), now, true)) {
-            if (s.hit != hit && !(s.kind == Kind::Cards && IsOpens(hit))) continue;   // « S'ouvre en »: either card is in its slot
+            if (s.hit != hit && !(s.kind == Kind::Cards && IsOpens(hit)) && !(s.kind == Kind::Card && (hit == DefaultLater || hit == DefaultMake))) continue;   // « S'ouvre en »: either card is in its slot
             // Clear of the edge fades, so a focused row never sits half dissolved.
             const float top = Layout::viewTop + (scroll > 0 ? Layout::topFade / 2 : 0), bottom = ViewBottom(Current()) - Layout::bottomFade;
             if (s.top < top) ScrollTo(scroll - (top - s.top), now);
@@ -2307,6 +2332,12 @@ private:
             case Kind::Danger: n = &add(s.hit, Role::Button, s.text, box); n->enabled = !s.disabled; n->focusable = !s.disabled;
                 if (s.hit == AnnotationClear && annotationCount_ != SIZE_MAX) n->help = annotationCount_ == 0 ? std::wstring(TR(settings_no_annotation)) : AnnotationSettings::ClearAction(annotationCount_); break;
             case Kind::ProfileRow: case Kind::Editor: break;   // Profils views: described by UiaNodes
+            case Kind::Card: if (CardIn(view)) {   // QC Réglages 18: the card as the list's last row, read in its place
+                const auto c = CardBoxes(s.top);
+                add(textKey++, Role::Text, TR(settings_default_browser_question), c.text).focusable = false; out.back().offscreen = offscreen;
+                auto& later = add(DefaultLater, Role::Button, TR(settings_default_browser_later), c.later); later.automationId = L"SettingsDefaultBrowserLater"; later.help = TR(settings_default_browser_later_help); later.offscreen = offscreen;
+                auto& make = add(DefaultMake, Role::Button, TR(settings_default_browser_make), c.make); make.automationId = L"SettingsDefaultBrowser"; make.help = TR(settings_default_browser_help); make.offscreen = offscreen;
+            } break;
             case Kind::Agent: {
                 // The row reads as one sentence (« Claude Code : Version 2.1, Prêt »); its button names the agent it acts on.
                 n = &add(textKey++, Role::Text, s.text + L" : " + join(s.lines) + (s.notes.empty() ? L"" : L". " + join(s.notes)), box); n->focusable = false; n->offscreen = offscreen;
@@ -2327,7 +2358,7 @@ private:
         }
         const float h = Height(), footerTop = h - FooterHeight(view);
         if (view != View::Sites && view != View::Site) {
-            if (CardIn(view)) {
+            if (CardIn(view) && !CardInList()) {
                 const auto c = CardBoxes(footerTop + 13);
                 add(textKey++, Role::Text, TR(settings_default_browser_question), c.text).focusable = false;
                 auto& later = add(DefaultLater, Role::Button, TR(settings_default_browser_later), c.later); later.automationId = L"SettingsDefaultBrowserLater"; later.help = TR(settings_default_browser_later_help);
@@ -2778,6 +2809,7 @@ private:
         if (force || resized || entered != appliedEntered_) { SetWindowRgn(hwnd_, NativeUI::DrawerRegion(entered, column, height, OwnerPx(20), IsZoomed(owner_) || !NativeUI::DrawerOnWindowCorner(left, dock, inset, DL::Side::roundAgainstPanel), left), FALSE); appliedEntered_ = entered; }   // Mode Focus / against the panel: off the window's corner, square
         if (lead_ > 0) corners_.HideLeading();   // Mode Focus: it moves with the content: back at rest
         if (restyled && !force) InvalidateRect(hwnd_, nullptr, FALSE);   // the corners keyed out (or no longer) by the next paint
+        if (resized) SyncCardMode(now);   // QC Réglages 18: footer or list, cross-faded
         if (resized) { for (int d = 0; d <= depth_; ++d) scrolls_[d].Snap(std::clamp(scrolls_[d].Target(), 0.f, MaxScroll(views_[d], now, true))); RefreshTips(); Invalidate(); }
         if (force || !slid || shown == 0 || !IsWindowVisible(hwnd_)) { SyncCorners(); return false; }
         PaintNow(); ValidateRect(hwnd_, nullptr); SyncCorners();
@@ -2881,7 +2913,7 @@ private:
 public:
     // Recently closed by deactivation: the click that caused it must not reopen it.
     ULONGLONG hiddenAt = 0;
-    Drawer() { slide_.Snap(0); page_.Snap(0); customReveal_.Snap(0); homeReveal_.Snap(0); customLines_.Snap(1); homeLines_.Snap(1); }
+    Drawer() { slide_.Snap(0); page_.Snap(0); customReveal_.Snap(0); homeReveal_.Snap(0); customLines_.Snap(1); homeLines_.Snap(1); cardFade_.Snap(1); cardFold_.Snap(1); cardSwap_.Snap(1); }
     // Tests: the navigation stack and page position (to prove which view each frame paints).
     View CurrentViewForTest() const { return Current(); }
     void ActivateForTest(int hit, bool keyboard) { Activate(hit, keyboard); }   // as a click (false) or Entrée / Espace / UIA (true)
@@ -2909,7 +2941,7 @@ public:
     Design::Box AgentActionForTest(const Slot& s) const { return AgentAction(s); }
     TrailingSpan TrailingForTest(const Slot& s) const { return Trailing(s); }
     float TextWidthForTest(const std::wstring& text, float size) const { return pc_->TextWidth(text, size, false, false, size >= 16 ? -.16f : -.14f); }
-    void SettleForTest() { for (auto& h : agentH_) h.Snap(h.Target()); installEnd_ = {}; opens_.Snap(opens_.Target()); slide_.Snap(slide_.Target()); page_.Snap(page_.Target()); for (auto& l : scrolls_) l.Snap(l.Target()); for (int i = 0; i < SwitchCount; ++i) { switches_[i].Snap(switches_[i].Target()); knobPress_[i].Snap(0); } customLines_.Snap(customLines_.Target()); homeLines_.Snap(homeLines_.Target()); for (auto& [hit, n] : noteLanes_) { n.h.Snap(n.h.Target()); n.a.Snap(n.a.Target()); } cardFade_.Snap(cardFade_.Target()); cardFold_.Snap(cardFold_.Target()); cardLeaving_ = false; }
+    void SettleForTest() { for (auto& h : agentH_) h.Snap(h.Target()); installEnd_ = {}; opens_.Snap(opens_.Target()); slide_.Snap(slide_.Target()); page_.Snap(page_.Target()); for (auto& l : scrolls_) l.Snap(l.Target()); for (int i = 0; i < SwitchCount; ++i) { switches_[i].Snap(switches_[i].Target()); knobPress_[i].Snap(0); } customLines_.Snap(customLines_.Target()); homeLines_.Snap(homeLines_.Target()); for (auto& [hit, n] : noteLanes_) { n.h.Snap(n.h.Target()); n.a.Snap(n.a.Target()); } cardFade_.Snap(cardFade_.Target()); cardFold_.Snap(cardFold_.Target()); cardLeaving_ = false; cardSwap_.Snap(cardSwap_.Target()); }
     void ScrollForTest(float y) { scrolls_[depth_].Snap(std::clamp(y, 0.f, MaxScroll(Current(), Motion::Now(), true))); }
     void HoverForTest(int hit) { Interact(hit, 0); }
     // The root footer's layout switch and « BETA » chip (tests/settings_layout_switch_test.cpp).
@@ -3014,6 +3046,7 @@ public:
             defaultBrowser_ = hooks_.defaultBrowser ? hooks_.defaultBrowser() : -1;   // the card: Windows' answer now
             cardClock_ = now; cardLayer_.shaded = {};                               // its halftone loop starts on Paper's frame
             cardLeaving_ = false; cardFade_.Snap(1); cardFold_.Snap(1);            // a card that returns 30 days later is already there
+            cardMode_ = -1; cardSwap_.Snap(1);                                      // its place (footer or list) set by the first geometry, no fade
             if (target != View::Main) { views_[1] = target; depth_ = 1; page_.Snap(1); scrolls_[1].Snap(0); }
         }
         { const auto version = hooks_.version ? hooks_.version() : Version{}; SetChecking(version.checking, now); }
@@ -3103,7 +3136,11 @@ public:
     int DefaultBrowserForTest() const { return defaultBrowser_; }
     // The card: whether it shows, its boxes (DIP, drawer-local), whether its halftone loops, the loop's clock for captures.
     bool CardShownForTest() const { return visible_ && CardIn(Current()); }
-    CardBox CardForTest() const { return CardBoxes(Height() - FooterHeight(View::Main) + 13); }
+    CardBox CardForTest() const {
+        if (CardInList()) for (const auto& s : Slots(View::Main, Motion::Now(), true)) if (s.kind == Kind::Card) return CardBoxes(s.top);   // QC Réglages 18: in the list
+        return CardBoxes(Height() - FooterHeight(View::Main) + 13);
+    }
+    bool CardInListForTest() const { return CardInList(); }
     bool CardLoopsForTest() const { return CardLoops(); }
     bool CardShaderReadyForTest() const { return gpu_.Ready(); }
     void CardSecondsForTest(double seconds) { cardSecondsForTest_ = seconds; }
@@ -3111,7 +3148,7 @@ public:
     Motion::Wake NextWakeForTest() const { return NextWake(Motion::Now()); }
     void SetReducedMotion() { SyncReducedMotion(); Invalidate(); }
     bool Moving(Motion::Time now) const {
-        bool moving = slide_.Moving(now) || plate_.Moving(now) || CardLeaving(now) || (cardLeaving_ && Reduced() && FooterSettle(now) < 1) || page_.Moving(now) || Spinning(now) || customReveal_.Moving(now) || homeReveal_.Moving(now) || customLines_.Moving(now) || homeLines_.Moving(now) || switchReveal_.Moving(now) || InstallAnimating() || opens_.Moving(now);
+        bool moving = slide_.Moving(now) || plate_.Moving(now) || CardLeaving(now) || cardSwap_.Moving(now) || (cardLeaving_ && Reduced() && FooterSettle(now) < 1) || page_.Moving(now) || Spinning(now) || customReveal_.Moving(now) || homeReveal_.Moving(now) || customLines_.Moving(now) || homeLines_.Moving(now) || switchReveal_.Moving(now) || InstallAnimating() || opens_.Moving(now);
         for (auto& lane : scrolls_) moving = moving || lane.Moving(now);
         for (auto& lane : switches_) moving = moving || lane.Moving(now);
         for (auto& lane : knobPress_) moving = moving || lane.Moving(now);
