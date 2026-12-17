@@ -103,31 +103,33 @@ def main() -> int:
     shutil.copytree(src / 'assets', app / 'assets')
     downloads = out / 'downloads'; downloads.mkdir()
     agent_lines = []
-    b = hd.Browser(app, base, downloads, desk)
-    try:
-        op = b.connect(lambda t: t.get('url', '') == base + '/page', 60)
-        if not op or not dn.wait(lambda: 'NAVIGATION OK ' + base + '/page' in b.log(), 30):
-            raise RuntimeError('the fixture page did not load')
-        time.sleep(1)
 
-        loads = {'n': 0}
+    def session(scenario):
+        """One browser session per scenario: the engine asks before a tab's second automatic download (its « several
+        files » question), a fresh session never does. The same profile each time, one after the other."""
+        b = hd.Browser(app, base, downloads, desk)
+        try:
+            op = b.connect(lambda t: t.get('url', '') == base + '/page', 60)
+            if not op or not dn.wait(lambda: 'NAVIGATION OK ' + base + '/page' in b.log(), 30):
+                raise RuntimeError('the fixture page did not load')
+            time.sleep(1)
+            scenario(b, op)
+            agent_lines.extend(l for l in b.log().splitlines() if dn.AGENT_ACTIVE.search(l))
+        finally:
+            b.close()
 
-        def cancelled(start_js, name):
-            """A download started by a freshly loaded page (one download per page: never the engine's « several files »
-            question), cancelled while it runs (the slow first answer)."""
-            SLOW['value'] = True; loads['n'] += 1; fresh = f'{base}/page?n={loads["n"]}'
-            mark = len(b.log()); dn.ev(op, f"location.href='{fresh}'")
-            dn.wait(lambda: 'NAVIGATION OK ' + fresh in b.log()[mark:], 20); time.sleep(.5)
-            mark = len(b.log())
-            dn.ev(op, start_js)
-            started = dn.wait(lambda: f'DOWNLOAD started {name}' in b.log()[mark:], 20)
-            time.sleep(1.5)
-            cancel = b.uia(uia, 'DownloadCancel')
-            stopped = dn.wait(lambda: f'DOWNLOAD state=4 {name}' in b.log()[mark:], 15)
-            return bool(started), cancel, bool(stopped)
+    def cancelled(b, op, start_js, name):
+        """A download started by the page, cancelled while it runs (the slow first answer)."""
+        SLOW['value'] = True; mark = len(b.log())
+        dn.ev(op, start_js)
+        started = dn.wait(lambda: f'DOWNLOAD started {name}' in b.log()[mark:], 20)
+        time.sleep(1.5)
+        cancel = b.uia(uia, 'DownloadCancel')
+        stopped = dn.wait(lambda: f'DOWNLOAD state=4 {name}' in b.log()[mark:], 15)
+        return bool(started), cancel, bool(stopped)
 
-        # ---- 1. an attachment, Réessayer twice at once
-        started, cancel, stopped = cancelled(f"location.href='{base}/report.bin'", 'report.bin')
+    def attachment(b, op):   # 1. an attachment, Réessayer twice at once
+        started, cancel, stopped = cancelled(b, op, f"location.href='{base}/report.bin'", 'report.bin')
         SLOW['value'] = False; mark = len(b.log())
         retry = b.uia(uia, 'DownloadRetry', times=2)
         done = dn.wait(lambda: 'DOWNLOAD state=2 report.bin' in b.log()[mark:], 40)
@@ -142,8 +144,8 @@ def main() -> int:
               and listed[0][0] == 'C' and not (downloads / 'report (1).bin').exists(),
               retries=seg.count('DOWNLOAD retry from its address'), rows=[r[:2] for r in listed], files=sorted(p.name for p in downloads.iterdir()))
 
-        # ---- 2. a PDF the server shows inline: saved, never shown
-        started, cancel, stopped = cancelled("document.getElementById('pdf').click()", 'invoice.pdf')
+    def inline_pdf(b, op):   # 2. a PDF the server shows inline: saved, never shown
+        started, cancel, stopped = cancelled(b, op, "document.getElementById('pdf').click()", 'invoice.pdf')
         SLOW['value'] = False; mark = len(b.log())
         retry = b.uia(uia, 'DownloadRetry')
         done = dn.wait(lambda: 'DOWNLOAD state=2 invoice.pdf' in b.log()[mark:], 40)
@@ -152,20 +154,22 @@ def main() -> int:
         check('inline_pdf_saved_by_the_retry', started and stopped and bool(done) and pdf.exists() and pdf.stat().st_size == SIZE,
               cancel=cancel, retry=retry, log=[l for l in b.log()[mark:].splitlines() if l.startswith('DOWNLOAD')][-10:])
 
-        # ---- 3. an expired link: a sign-in page instead of the file
-        started, cancel, stopped = cancelled(f"location.href='{base}/expiring.zip'", 'expiring.zip')
+    def expired(b, op):   # 3. an expired link: a sign-in page instead of the file
+        started, cancel, stopped = cancelled(b, op, f"location.href='{base}/expiring.zip'", 'expiring.zip')
         EXPIRED['value'] = True; mark = len(b.log())
         retry = b.uia(uia, 'DownloadRetry')
-        failed = dn.wait(lambda: 'DOWNLOAD retry' in b.log()[mark:] and ('retry refused' in b.log()[mark:] or 'retry failed' in b.log()[mark:]), 40)
+        failed = dn.wait(lambda: 'retry refused' in b.log()[mark:] or 'retry failed' in b.log()[mark:], 40)
         time.sleep(2)
         listed = rows(b.model(), 'expiring.zip')
         check('expired_link_says_refused_saves_nothing', started and stopped and bool(failed) and len(listed) == 1 and listed[0][0] == 'F'
               and listed[0][5].startswith('@download_error_server') and not (downloads / 'expiring.zip').exists(),
-              rows=[r[:1] + r[5:6] for r in listed], files=sorted(p.name for p in downloads.iterdir()),
+              retry=retry, rows=[r[:1] + r[5:6] for r in listed], files=sorted(p.name for p in downloads.iterdir()),
               log=[l for l in b.log()[mark:].splitlines() if l.startswith('DOWNLOAD')][-10:])
-        agent_lines += [l for l in b.log().splitlines() if dn.AGENT_ACTIVE.search(l)]
+
+    try:
+        for scenario in (attachment, inline_pdf, expired):
+            session(scenario)
     finally:
-        b.close()
         srv.shutdown()
     check('no_agent_found_or_started', not agent_lines, lines=agent_lines[:5])
     res['observed']['server_hits'] = HITS
