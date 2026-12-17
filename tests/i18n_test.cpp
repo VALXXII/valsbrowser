@@ -162,6 +162,20 @@ int main() {
         I18n::SetForProcess(Locale::Fr);
     }
 
+    {   // Quality review 16/12, « Onglets » 12 and 21: one English word for the column (« panel », as « panneau »), one
+        // text for a tab without a title (its tooltip, the column's row, the screen reader and the tab list).
+        using I18n::Id; using I18n::Locale;
+        bool panel = true;
+        for (const Id id : {Id::sidebar_tip_collapse, Id::sidebar_tip_expand, Id::sidebar_collapse, Id::sidebar_expand, Id::sidebar_collapsed, Id::sidebar_expanded,
+                            Id::sidebar_shortcut_fold, Id::sidebar_tip_resize, Id::sidebar_resize_compact, Id::tabs_position_side, Id::tabs_position_compact}) {
+            const std::wstring en = I18n::In(Locale::En, id);
+            panel = panel && en.find(L"idebar") == std::wstring::npos && (en.find(L"panel") != std::wstring::npos || en.find(L"Panel") != std::wstring::npos);
+        }
+        Check(panel, "English: « panel » for the column everywhere, never « sidebar »");
+        Check(std::wstring(I18n::In(Locale::Fr, Id::chrome_tab_untitled_tip)) == I18n::In(Locale::Fr, Id::tab_untitled) &&
+              std::wstring(I18n::In(Locale::En, Id::chrome_tab_untitled_tip)) == I18n::In(Locale::En, Id::tab_untitled), "a tab without a title: one text (« Onglet sans titre »)");
+    }
+
     std::printf("\n%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }
