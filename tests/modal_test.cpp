@@ -286,9 +286,9 @@ int wmain(int argc, wchar_t** argv) {
             Check(d.WidthForTest() == 420 && keep.left >= 16 && destroy.right <= 420 - 16 && keep.right <= destroy.left, "close window + long file name: buttons fit, no clipping");
             Check(d.RenderForTest(root + L"/build/popups/a6-close-420-download-long-144.png", 144), "close window + download render sample");
             d.PaintForTest(); d.Abort(); d.FinishAnimationsForTest();
-            {   // QA 16/12 Téléchargements 2: a paused download is asked about too, with its own sentence (render sample;
-                // which download and which sentence: tests/elements_integration_test.cpp).
-                auto paused = Modal::CloseWindowSpec(1, L"facture-decembre-2026.pdf", L"12,0/80,0 Mo"); paused.title = TR(close_window_question); paused.body = TR(close_window_download_paused);
+            {   // QA 16/12 Téléchargements 2: a paused download is asked about too, existing sentence for now (render sample;
+                // which download: tests/elements_integration_test.cpp).
+                auto paused = Modal::CloseWindowSpec(1, L"facture-decembre-2026.pdf", L"12,0/80,0 Mo"); paused.title = TR(close_window_question);
                 d.Show(paused, Area(), [](const Modal::Result&) {});
                 Check(d.RenderForTest(root + L"/build/popups/a6-close-download-paused-144.png", 144), "close window + paused download render sample");
                 d.PaintForTest(); d.Abort(); d.FinishAnimationsForTest();

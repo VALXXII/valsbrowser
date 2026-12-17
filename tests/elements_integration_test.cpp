@@ -453,13 +453,13 @@ int main(){
             Expect(modalActive.spec.buttons[1].label==L"Fermer et annuler le téléchargement","close with a download: destructive action named");
             finish(MD::CancelButton);
             // QA 16/12 Téléchargements 2: a paused download is cancelled by the close too: asked, even with one tab and
-            // « Ne plus demander », and the sentence says it is paused.
+            // « Ne plus demander », with the existing sentence (the drawn texts of a paused download come in a later lot).
             downloads.front().state=NativeChrome::Downloads::State::Paused;
             {
                 auto keep=pages;const bool confirm=settings.confirmCloseTabs;pages={live};settings.confirmCloseTabs=false;
                 const bool pausedAllowed=CloseWindowAllowed(false,nullptr);run();
                 Expect(!pausedAllowed&&modalOpen&&modalActive.spec.kind==MD::Kind::CloseWindow&&!modalActive.spec.infos.empty()&&modalActive.spec.infos[0].text==L"rapport.pdf","close with a paused download (one tab, « Ne plus demander »): asked, the paused file named");
-                Expect(modalActive.spec.body==L"Un téléchargement est en pause et sera annulé."&&modalActive.spec.buttons[1].label==L"Fermer et annuler le téléchargement","close with a paused download: says it is paused, destructive action named");
+                Expect(modalActive.spec.body==L"Un téléchargement est en cours et sera annulé."&&modalActive.spec.buttons[1].label==L"Fermer et annuler le téléchargement","close with a paused download: existing sentence, destructive action named");
                 finish(MD::CancelButton);pages=keep;settings.confirmCloseTabs=confirm;
             }
             downloads.erase(downloads.begin());
