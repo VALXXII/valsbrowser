@@ -721,7 +721,10 @@ void WordOurCall(Turn::OurCall& call, const Acp::ToolCall& t, SJ::Value& message
     if (t.hasStatus || !t.status.empty()) call.done = t.status == "completed";
     // One of the bridge's errors (not found, conflict, wrong token…) reported « completed » by the agent's adapter: the call
     // failed — no claim, resolve or release counted, no annotation read. (Claude's adapter already reports it « failed ».)
-    if (call.done && !ChatTools::OurResultOk(call.tool, call.result, call.annotation)) { call.done = false; message.Set("status", Str(std::string("failed"))); }
+    if (call.done && !ChatTools::OurResultOk(call.tool, call.result, call.annotation)) {
+        call.done = false; message.Set("status", Str(std::string("failed")));
+        if (const std::string why = ChatReason::Clean(call.result, ThisUserName()); !why.empty()) message.Set("reason", Str(why));   // the bridge's words, cleaned
+    }
     message.Set("title", Str(OurToolTitle(call.tool, call.annotation, call.done, call.count)));
     // « other », never « read »: the panel folds finished steps into a count by kind, and « read » is counted as files
     // (« A lu 1 fichier »). An annotation is not a file: the folded line says « 1 étape », the step itself says the rest.

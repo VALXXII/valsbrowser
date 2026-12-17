@@ -646,7 +646,7 @@ const char* const kLongAnswer =
 // move (src/CartSummary.jsx ↔ src/cart/CartSummary.jsx, so a second run moves it back), an external tool, a build that
 // fails then passes, a test that fails, then the answer. Each step takes a little time: « Arrêter » during an edit shows the
 // stopped turn. Only files inside the project folder are touched.
-void Compact(const std::function<void(const char*)>& end) {
+void Compact(const std::function<void(const char*)>& end, bool trial = false) {
     const auto inside = [](const std::string& rel) { const std::wstring p = InsideProject(rel); return p.empty() ? rel : Narrow(p); };
     int n = 0;
     const auto wait = [&](unsigned ms) { for (unsigned waited = 0; waited < ms && !cancelled; waited += 50) Pump(50); };
@@ -732,6 +732,17 @@ void Compact(const std::function<void(const char*)>& end) {
         Update(Obj({{"sessionUpdate", S("tool_call_update")}, {"toolCallId", S(call)}, {"status", S("completed")},
                     {"content", Arr({Obj({{"type", S("diff")}, {"path", S(inside(rel))}, {"oldText", existed ? S(before) : SJ::Value()}, {"newText", S(after)}})})}}));
     }
+    if (trial) {   // « suite »: an image changed — no preview, so « Ouvrir le fichier » in « Voir les changements »
+        const std::string rel = "images/badge-paiement.png";
+        const std::wstring path = InsideProject(rel);
+        const std::string call = step("Write " + rel, "edit", {rel}, Obj({{"file_path", S(inside(rel))}}), 600);
+        if (cancelled) { set(call, "failed"); return end("cancelled"); }
+        static const unsigned char png[] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 'I', 'H', 'D', 'R', 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1F, 0x15, 0xC4, 0x89,
+                                            0, 0, 0, 0x0D, 'I', 'D', 'A', 'T', 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0, 0x1F, 0, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D,
+                                            0, 0, 0, 0, 'I', 'E', 'N', 'D', 0xAE, 0x42, 0x60, 0x82};
+        if (!path.empty()) { CreateDirectoryW(path.substr(0, path.find_last_of(L'\\')).c_str(), nullptr); WriteWhole(path, std::string(reinterpret_cast<const char*>(png), sizeof png)); }
+        done(call);
+    }
     // a real move (cas 10: one of the modified files, « déplacé »), back and forth between two runs
     {
         std::string from = "src/CartSummary.jsx", to = "src/cart/CartSummary.jsx";
@@ -748,7 +759,11 @@ void Compact(const std::function<void(const char*)>& end) {
     set(step("npm run build", "execute", {}, Obj({{"command", S("npm run build")}}), 700), "failed");
     Stream("Le build bloque sur un import. Je le corrige et je relance. ");
     done(step("npm run build", "execute", {}, Obj({{"command", S("npm run build")}}), 800));
-    set(step("npm test", "execute", {}, Obj({{"command", S("npm test")}}), 900), "failed");
+    if (trial) {   // « suite »: the failed test says why (its reason in the step's bubble)
+        const std::string call = step("npm test", "execute", {}, Obj({{"command", S("npm test")}}), 900);
+        Update(Obj({{"sessionUpdate", S("tool_call_update")}, {"toolCallId", S(call)}, {"status", S("failed")},
+                    {"content", Arr({Obj({{"type", S("content")}, {"content", Obj({{"type", S("text")}, {"text", S("Le test du panier attend encore l'ancienne marge de 16px.")}})}})})}}));
+    } else set(step("npm test", "execute", {}, Obj({{"command", S("npm test")}}), 900), "failed");
     if (cancelled) return end("cancelled");
     Stream("C'est fait. Les espacements des styles et des composants suivent maintenant les variables du thème ; un test du panier échoue encore, il attend l'ancienne marge.");
     Update(Obj({{"sessionUpdate", S("usage_update")}, {"used", I(6543)}, {"size", I(200000)}}));
@@ -982,7 +997,7 @@ void Prompt(const SJ::Value& id, const SJ::Value* params) {
         return false;
     };
     if (alone("compact")) return Compact(end);
-    if (alone("suite")) { Append(opt.log, Pont() + "\n"); return Compact(end); }   // the trial « chat suite »: the open annotations through the real bridge (none: nothing), then « compact »
+    if (alone("suite")) { Append(opt.log, Pont() + "\n"); return Compact(end, true); }   // the trial « chat suite »: the open annotations through the real bridge (none: nothing), then « compact »
     if (has("vrai-")) return Realistic(id, text, end);
     if (has("error-rate")) {
         Fail(id, -32603, "Internal error", Obj({{"details", S("API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}")}}));
