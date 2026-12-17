@@ -3,8 +3,10 @@
 
 #include <winhttp.h>
 #include <bcrypt.h>
+#include <netlistmgr.h>
 
 #include <algorithm>
+#include <cstring>
 #include <cwchar>
 #include <vector>
 
@@ -22,6 +24,37 @@ constexpr std::uint64_t ProgressIntervalMs = 100;
 std::wstring Lower(std::wstring s) {
     CharLowerBuffW(s.data(), DWORD(s.size()));
     return s;
+}
+
+// Windows' own connectivity verdict (Network List Manager, as the browser's offline page), asked only after a request
+// got no answer. ole32 is loaded at run time: no new link dependency for the setup, the helper or the test fakes.
+// Unknown (no COM, no answer) counts as online: « Hors ligne » is never said by guess.
+template <class F> void BindProc(F& f, HMODULE module, const char* name) {
+    FARPROC p = module ? GetProcAddress(module, name) : nullptr;
+    static_assert(sizeof(f) == sizeof(p), "function pointer size");
+    std::memcpy(&f, &p, sizeof(p));
+}
+bool WindowsOnline() {
+    static const CLSID clsid{0xDCB00C01, 0x570F, 0x4A9B, {0x8D, 0x69, 0x19, 0x9F, 0xDB, 0xA5, 0x72, 0x3B}};   // CLSID_NetworkListManager
+    static const IID iid{0xDCB00000, 0x570F, 0x4A9B, {0x8D, 0x69, 0x19, 0x9F, 0xDB, 0xA5, 0x72, 0x3B}};     // IID_INetworkListManager
+    HMODULE ole = LoadLibraryExW(L"ole32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    HRESULT(WINAPI * init)(LPVOID, DWORD) = nullptr;
+    void(WINAPI * uninit)() = nullptr;
+    HRESULT(WINAPI * create)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID*) = nullptr;
+    BindProc(init, ole, "CoInitializeEx");
+    BindProc(uninit, ole, "CoUninitialize");
+    BindProc(create, ole, "CoCreateInstance");
+    if (!init || !uninit || !create) return true;
+    const HRESULT com = init(nullptr, COINIT_MULTITHREADED);
+    bool online = true;
+    INetworkListManager* nlm = nullptr;
+    if (SUCCEEDED(create(clsid, nullptr, CLSCTX_ALL, iid, reinterpret_cast<void**>(&nlm))) && nlm) {
+        VARIANT_BOOL connected = VARIANT_TRUE;
+        if (SUCCEEDED(nlm->IsConnectedToInternet(&connected))) online = connected != VARIANT_FALSE;
+        nlm->Release();
+    }
+    if (SUCCEEDED(com)) uninit();
+    return online;
 }
 std::wstring Parent(const std::wstring& p) {
     auto pos = p.find_last_of(L"\\/");
@@ -287,6 +320,7 @@ public:
             if (!WinHttpSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
                 !WinHttpReceiveResponse(request, nullptr)) {
                 r.error = "network error " + std::to_string(GetLastError());
+                r.connection = true;
                 return finish(r);
             }
             DWORD status = 0, size = sizeof(status);
@@ -344,6 +378,7 @@ public:
                 DWORD got = 0;
                 if (!WinHttpReadData(request, buffer.data(), DWORD(buffer.size()), &got)) {
                     r.error = "read error " + std::to_string(GetLastError());
+                    r.connection = true;
                     return finish(r);
                 }
                 if (!got) break;
@@ -510,7 +545,7 @@ bool Engine::Start(const Config& config) {
     if (startup.phase != Phase::Hidden) {
         std::lock_guard<std::mutex> lock(mutex_);
         view_ = startup;
-        if (startup.phase == Phase::Error) { failedOp_ = Op::Check; failure_ = Failure::Install; }  // last-result: install failed
+        if (startup.phase == Phase::Error) { failedOp_ = Op::Check; failure_ = Failure::Install; cause_ = Cause::Other; }  // last-result: install failed
     }
     if (startup.phase != Phase::Hidden) Post();
     if (!enabled_) return true;
@@ -542,6 +577,15 @@ Engine::LastCheck Engine::LastCheckResult() const {
 Engine::Failure Engine::LastFailure() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return failure_;
+}
+Engine::Cause Engine::LastCause() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return cause_;
+}
+Engine::Cause Engine::Classify(const HttpResult& r) const {
+    if (r.status != HttpResult::Failed || !r.connection) return Cause::Server;
+    const bool online = config_.online ? config_.online() : WindowsOnline();
+    return online ? Cause::Unreachable : Cause::Offline;
 }
 
 bool Engine::Publish(std::uint64_t gen, const BrowserUpdate::View& view) {
@@ -737,6 +781,9 @@ void Engine::RunCheck(std::uint64_t gen, bool manual, bool startup, bool thenDow
         upToDate = UP::CompareVersion(v, currentVersion_) <= 0;  // never downgrade, never reinstall
     }
     if (failed) {
+        // The real cause, with what to do (QA 16/12 Téléchargements 9): no Internet => « Hors ligne · Réessayer »;
+        // no answer while online => the server can't be reached; any other answer => the server answered badly.
+        const Cause cause = Classify(r);
         state.failures = std::min<std::uint32_t>(state.failures + 1, 30);
         std::int64_t backoff = FailureBase << std::min<std::uint32_t>(state.failures - 1, 5);
         state.nextCheck = Now() + std::min(backoff, FailureMax);
@@ -747,12 +794,19 @@ void Engine::RunCheck(std::uint64_t gen, bool manual, bool startup, bool thenDow
             lastCheck_ = LastCheck::Failed;
             failedOp_ = Op::Check;
             failure_ = Failure::Check;
+            cause_ = cause;
         }
-        if (manual) Publish(gen, Make(Phase::Error, "", TR(update_error_check_failed)));
+        if (manual)
+            Publish(gen, Make(Phase::Error, "", cause == Cause::Offline ? TR(update_error_offline)
+                                                : cause == Cause::Unreachable ? TR(update_error_unreachable) : TR(update_error_check_failed)));
         return;
     }
     state.failures = 0;
     state.nextCheck = Now() + SuccessTtl;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (gen == generation_) cause_ = Cause::None;
+    }
     if (upToDate) {
         state.available.clear();
         state.availableSize = 0;
@@ -784,12 +838,13 @@ void Engine::RunCheck(std::uint64_t gen, bool manual, bool startup, bool thenDow
 }
 
 void Engine::RunDownload(std::uint64_t gen, UP::Manifest m) {
-    auto fail = [&](const std::wstring& message) {
+    auto fail = [&](const std::wstring& message, Cause cause = Cause::Other) {
         {
             std::lock_guard<std::mutex> lock(mutex_);
             if (gen != generation_) return;
             failedOp_ = Op::Download;
             failure_ = Failure::Download;
+            cause_ = cause;
         }
         BrowserUpdate::View v = Make(Phase::Error, m.version, message);
         v.total = m.size;
@@ -841,7 +896,13 @@ void Engine::RunDownload(std::uint64_t gen, UP::Manifest m) {
     auto discard = [&] { DeleteFileW(partial.c_str()); };
     if (r.status == HttpResult::Cancelled || cancel_) return discard();
     if (writeFailed || !flushed) return discard(), fail(TR(update_error_disk));
-    if (r.status != HttpResult::Ok) return discard(), fail(TR(update_error_download_failed));
+    if (r.status != HttpResult::Ok) {
+        discard();
+        const Cause cause = Classify(r);
+        return fail(cause == Cause::Offline ? TR(update_error_offline) : cause == Cause::Unreachable ? TR(update_error_unreachable)
+                                                                                                   : TR(update_error_download_failed),
+                    cause);
+    }
     if (received != m.size || hash.Final() != m.sha256)
         return discard(), fail(TR(update_error_package_digest));
     progress(true);
@@ -968,6 +1029,7 @@ ActionResult Engine::Perform(Action action) {
         std::lock_guard<std::mutex> lock(mutex_);
         failedOp_ = Op::Check;
         failure_ = Failure::Install;
+        cause_ = Cause::Other;
         stagedVersion_.clear();
         return ActionResult::Handled;
     };

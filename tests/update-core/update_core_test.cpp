@@ -3,6 +3,7 @@
 
 #include <vector>
 
+#include "../../src/i18n.h"
 #include "mock_transport.h"
 #include "test_util.h"
 
@@ -751,6 +752,77 @@ void TestEngineCancelAndFailures() {
     }
 }
 
+// QA 16/12 Téléchargements 9: a failed check or download says its real cause. No answer + Windows offline => « Hors ligne ·
+// Réessayer »; no answer while online => the server can't be reached; an HTTP error => the server answered badly. Retry
+// still works once the cause is gone, and a later success forgets the cause.
+void TestFailureCauses() {
+    using Cause = UpdateCore::Engine::Cause;
+    Fixture f;
+    f.root = TempDir(L"engine-causes");
+    bool online = false;
+    auto manualCheck = [&](const MockResponse& feed, std::wstring& error, Cause& cause) {
+        f.transport->Set(UpdateCore::ManifestUrl(Repo), feed);
+        UpdateCore::Engine e;
+        g_engine = &e;
+        auto c = f.Config();
+        c.automaticCheck = false;
+        c.online = [&] { return online; };
+        e.Start(c);
+        e.CheckNow();
+        CHECK(PumpUntil([&] { return PhaseOf(e) == Phase::Error; }, 3000));
+        error = e.View().error;
+        cause = e.LastCause();
+        CHECK(e.LastFailure() == UpdateCore::Engine::Failure::Check && e.LastCheckResult() == UpdateCore::Engine::LastCheck::Failed);
+        e.Shutdown();
+    };
+    MockResponse noAnswer;
+    noAnswer.connection = true;
+    std::wstring error;
+    Cause cause = Cause::None;
+    manualCheck(noAnswer, error, cause);
+    CHECK(cause == Cause::Offline && error == TR(update_error_offline));
+    online = true;
+    manualCheck(noAnswer, error, cause);
+    CHECK(cause == Cause::Unreachable && error == TR(update_error_unreachable));
+    MockResponse broken;
+    broken.status = UpdateCore::HttpResult::Failed;   // an answer, but not 200 / 404 (HTTP 503)
+    manualCheck(broken, error, cause);
+    CHECK(cause == Cause::Server && error == TR(update_error_check_failed));
+    MockResponse garbage;
+    garbage.body = "not a manifest";
+    manualCheck(garbage, error, cause);
+    CHECK(cause == Cause::Server && error == TR(update_error_check_failed));
+
+    // A download cut by the network while offline: « Hors ligne · Réessayer », and Retry downloads once it is back.
+    Fixture g;
+    g.root = TempDir(L"engine-causes-download");
+    g.Publish("0.3.2", 0);
+    const auto pkg = UpdateCore::PackageUrl(Repo, "0.3.2");
+    UpdateCore::Engine e;
+    g_engine = &e;
+    auto c = g.Config();
+    c.automaticCheck = false;
+    online = false;
+    c.online = [&] { return online; };
+    e.Start(c);
+    e.CheckNow();
+    CHECK(PumpUntil([&] { return PhaseOf(e) == Phase::Available; }, 3000));
+    CHECK(e.LastCause() == Cause::None);
+    MockResponse cut;
+    cut.connection = true;
+    g.transport->Set(pkg, cut);
+    e.Perform(Action::Download);
+    CHECK(PumpUntil([&] { return PhaseOf(e) == Phase::Error; }, 3000));
+    CHECK(e.View().error == TR(update_error_offline) && e.LastCause() == Cause::Offline && e.LastFailure() == UpdateCore::Engine::Failure::Download);
+    online = true;
+    MockResponse good;   // the same package bytes the feed announced
+    good.body = ReadBinary(g.root + L"\\..\\0.3.2.lsrupd");
+    g.transport->Set(pkg, good);
+    CHECK(e.Perform(Action::Retry) == UpdateCore::ActionResult::Handled);
+    CHECK(PumpUntil([&] { return PhaseOf(e) == Phase::Ready; }, 5000));
+    e.Shutdown();
+}
+
 void TestNoteStartup() {
     std::wstring root = TempDir(L"note-startup");
     CreateDirectoryW((root + L"\\updates").c_str(), nullptr);
@@ -998,6 +1070,7 @@ int wmain() {
     TestLaterIgnoreInstalled();
     TestEngineDownload();
     TestEngineCancelAndFailures();
+    TestFailureCauses();
     TestAutoCheck();
     TestPortableForward();
     TestMoveDirectoryTransientHold();

@@ -667,6 +667,9 @@ static void SnapshotTests(Painter& painter) {
         {L"available", V(Phase::Available)}, {L"downloading", V(Phase::Downloading, PaperReceived, PaperTotal, 14)}, {L"ready", V(Phase::Ready)},
         {L"installed", V(Phase::Installed)}, {L"installing", V(Phase::Installing)},
         {L"error", V(Phase::Error, 0, 0, -1, L"Impossible de vérifier le paquet de mise à jour.")},
+        // The engine's own failure texts (QA 16/12 Téléchargements 9): a download cut by the server, and no Internet.
+        {L"error-download", V(Phase::Error, 0, 0, -1, TR(update_error_download_failed))},
+        {L"error-offline", V(Phase::Error, 0, 0, -1, TR(update_error_offline))},
         {L"downloading-unknown-total", V(Phase::Downloading, 3 * 1048576 + 300000, 0, -1)},
     };
     for (float dpi : {96.f, 120.f, 144.f, 192.f}) for (const State& s : states) {

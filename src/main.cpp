@@ -5414,6 +5414,10 @@ void StartUpdates(UpdateCore::Config config=UpdateConfig()){
     ShowUpdateView();ArmUpdateTimer();
 }
 bool UpdateCheckAvailable(){return updatesStarted&&!closingForInstall;}
+// A failed check's detail, from its real cause (QA 16/12 Fenêtres 10): empty = no Internet (the drawn « Aucune connexion
+// internet »), else the server that can't be reached, the server's bad answer, or the generic text when the cause is unknown.
+std::wstring UpdateCheckFailedDetail(){using C=UpdateCore::Engine::Cause;const auto c=updates.LastCause();return c==C::Offline?std::wstring():c==C::Unreachable?std::wstring(TR(update_error_unreachable)):c==C::Server?std::wstring(TR(update_error_check_failed)):std::wstring(TR(updates_check_failed));}
+bool UpdateOffline(){return updates.LastCause()==UpdateCore::Engine::Cause::Offline;} // Windows said « not on the Internet » after a request got no answer
 // A8 « À propos »: the engine's real state (same source as the toast and the Réglages footer).
 NativeChrome::Modal::Status AboutStatusNow(){
     namespace MD=NativeChrome::Modal;using P=BrowserUpdate::Phase;using L=UpdateCore::Engine::LastCheck;
@@ -5431,7 +5435,7 @@ NativeChrome::Modal::Status AboutStatusNow(){
     case P::Installing:case P::Installed:{auto st=MD::AboutStatus(MD::AboutChecking);st.title=TR(updates_installing);st.hasButton=false;return st;} // no Annuler after the #60 handoff
     case P::Error:{ // E4: the failed step is named; the action is the engine's real retry
         using F=UpdateCore::Engine::Failure;const F f=updates.LastFailure();
-        auto st=MD::AboutStatus(MD::AboutOffline,TR(updates_check_failed)); // check: cause unknown, never « Aucune connexion » by guess
+        auto st=MD::AboutStatus(MD::AboutOffline,UpdateCheckFailedDetail()); // check: « Aucune connexion internet » only when Windows says so
         // Download / install failures (contract KS4-0 / KT4-0): « Rechercher à nouveau » = a real Check.
         // F1: after a download failure the engine's Retry downloads again (manifest kept): « Réessayer ».
         if(f==F::Download){st.title=TR(updates_download_failed_title);st.detail=!v.error.empty()&&v.error!=TR(update_error_download_failed)?v.error:v.version.empty()?std::wstring(TR(updates_download_failed)):TRF(updates_download_failed_version,v.version);st.button.label=TR(downloads_action_retry);}
@@ -5440,7 +5444,7 @@ NativeChrome::Modal::Status AboutStatusNow(){
         else if(f==F::Install){st.title=TR(updates_install_failed_title);st.detail=v.error.empty()?std::wstring(TR(updates_install_failed)):v.error;st.button.label=TR(updates_check_again);}
         return st;}
     default:{const auto last=updates.LastCheckResult();
-        if(last==L::Failed)return MD::AboutStatus(MD::AboutOffline,TR(updates_check_failed));
+        if(last==L::Failed)return MD::AboutStatus(MD::AboutOffline,UpdateCheckFailedDetail());
         if(last==L::UpToDate)return MD::AboutStatus(MD::AboutUpToDate,TR(updates_last_check_ok)); // a real UpToDate result for this version
         // No positive result yet: never « browser est à jour ».
         auto st=MD::AboutStatus(MD::AboutUpToDate,TR(updates_check_prompt));st.icon=MD::StatusIcon::None;st.title=TR(updates_title);return st;}
@@ -5465,14 +5469,14 @@ NativeChrome::SettingsUI::Drawer::Version SettingsVersion(){
     if(!updatesStarted||!updates.Enabled())return {AboutTitle(),false,false};
     const auto v=updates.View();std::wstring status;
     switch(v.phase){
-    case P::Hidden:{const auto last=updates.LastCheckResult();status=last==L::UpToDate?TR(updates_status_up_to_date):last==L::Available?TR(updates_status_available):last==L::Failed?TR(updates_status_check_failed):L"";break;} // F5: the cause is not known: never « Hors ligne »
+    case P::Hidden:{const auto last=updates.LastCheckResult();status=last==L::UpToDate?TR(updates_status_up_to_date):last==L::Available?TR(updates_status_available):last==L::Failed?(UpdateOffline()?TR(download_error_offline):TR(updates_status_check_failed)):L"";break;} // F5: « Hors ligne » only when it is the real cause
     case P::Checking:status=TR(updates_status_checking);break;
     case P::Available:status=TR(updates_status_available);break;
     case P::Downloading:status=v.total?TRF(updates_status_downloading_percent,I18n::Percent((long long)std::min<std::uint64_t>(100,v.received*100/v.total))):std::wstring(TR(updates_status_downloading));break;
     case P::Ready:status=TR(updates_status_ready);break;
     case P::Installing:status=TR(updates_installing);break;
     case P::Installed:status=TR(updates_status_installed);break;
-    case P::Error:status=v.version.empty()?TR(updates_status_check_failed):TR(downloads_failed);break; // empty version = the check itself failed (cause unknown)
+    case P::Error:status=UpdateOffline()?TR(download_error_offline):v.version.empty()?TR(updates_status_check_failed):TR(downloads_failed);break; // empty version = the check itself failed
     }
     const bool busy=v.phase==P::Checking||v.phase==P::Downloading||v.phase==P::Installing;
     return {status.empty()?AboutTitle():AboutTitle()+L" · "+status,v.phase==P::Checking,UpdateCheckAvailable()&&!busy};

@@ -30,6 +30,7 @@ struct HttpResult {
     enum Status { Ok, NotFound, Failed, Cancelled, TooLarge, Rejected } status = Failed;
     DWORD httpStatus = 0;
     std::string error;
+    bool connection = false;  // Failed with no HTTP answer at all (send / receive / read): the network, not the server's reply
 };
 class Transport {
 public:
@@ -61,6 +62,9 @@ struct Config {
     std::shared_ptr<Transport> transport;          // null => WinHTTP
     std::function<std::int64_t()> clock;           // unix seconds; null => system time
     std::function<std::uint64_t()> ticks;          // monotonic ms; null => GetTickCount64
+    // Asked only after a request got no HTTP answer: is this computer on the Internet? null => Windows' own verdict
+    // (Network List Manager; unknown counts as online). « Hors ligne » is said only when this answers false.
+    std::function<bool()> online;
 };
 
 enum class ActionResult { Ignored, Handled, CloseForInstall };
@@ -109,6 +113,11 @@ public:
     // Which step the current Error view comes from (read-only, for wording: A8 E4). Retry is unchanged.
     enum class Failure { None, Check, Download, Install };
     Failure LastFailure() const;
+    // Why the last check or download failed (read-only, for wording): Offline = no answer and Windows says this
+    // computer is not on the Internet; Unreachable = no answer while online; Server = an answer that was not the
+    // expected one (HTTP error, invalid feed or package size); Other = a local cause (disk, folder, package).
+    enum class Cause { None, Offline, Unreachable, Server, Other };
+    Cause LastCause() const;
     bool Enabled() const { return enabled_; }
 
 private:
@@ -141,6 +150,7 @@ private:
     std::wstring Updates() const { return root_ + L"\\updates"; }
     bool EnsureDir(const std::wstring& dir) const;
     BrowserUpdate::View Make(BrowserUpdate::Phase phase, const std::string& version, const std::wstring& error = L"") const;
+    Cause Classify(const HttpResult& r) const;  // a failed request: Offline / Unreachable (no answer) or Server
     void SetView(const BrowserUpdate::View& v);  // UI thread, bumps nothing
 
     Config config_;
@@ -163,6 +173,7 @@ private:
     std::thread worker_;
     Op failedOp_ = Op::None;
     Failure failure_ = Failure::None;
+    Cause cause_ = Cause::None;
     LastCheck lastCheck_ = LastCheck::None;
     bool haveManifest_ = false;
     UpdatePackage::Manifest manifest_;
