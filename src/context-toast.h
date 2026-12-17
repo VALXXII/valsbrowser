@@ -95,6 +95,7 @@ private:
     HWND hwnd_ = nullptr, owner_ = nullptr, restore_ = nullptr; Chrome chrome_; Chrome* surface_ = &chrome_; Motion::State motion_; PopupKit::Pump pump_; PopupKit::GlyphCache glyphs_; Accessibility::Bridge uia_;
     Spec spec_; std::function<void(bool)> done_; RECT page_{}; float bottomReserve_ = 0;
     bool visible_ = false, leaving_ = false, reduced_ = false, hovered_ = false, keyboard_ = false, helpTip_ = false;
+    int tipKind_ = 0;                                    // the tooltip up: 0 none, 1 the text lane, 2 the ✕ (closeName)
     int hover_ = 0, pressed_ = 0, focus_ = 0; Motion::Time phase_{}; float width_ = 0, height_ = 0;
     ULONGLONG remaining_ = 0, resumed_ = 0; Motion::Time deadline_{}; bool timing_ = false;
     // Long error: the reason under the title (wide_), `lines_` lines, `shown_` = the reason as drawn (cut with « … »).
@@ -313,23 +314,28 @@ private:
     // `help` (or a reason cut with « … ») as the tooltip of the status toast's text lane: the pointer over it (not over a
     // button), or the keyboard focus in the toast.
     std::wstring TipText() const { return !spec_.help.empty() ? spec_.help : cut_ ? spec_.detail : std::wstring(); }
+    // The ✕'s `closeName` (when closing means more than « Fermer ») as its own tooltip: the pointer over the ✕, or the
+    // keyboard focus on it. It wins over the text lane's tooltip.
+    bool CloseTipWanted() const { return visible_ && !leaving_ && HasClose() && !spec_.closeName.empty() && (hover_ == CloseHit || (keyboard_ && focus_ == CloseHit)); }
     void HelpTip(bool over) {
-        const bool show = over && visible_ && !leaving_ && !TipText().empty() && spec_.kind == Kind::Status;
-        if (show == helpTip_ || !onTip) { helpTip_ = show && onTip; return; }
-        helpTip_ = show;
-        if (!show) { onTip(RECT{}, L""); return; }
-        const auto lane = StatusLane(); RECT r{Px(lane.left), Px(lane.top), Px(lane.right), Px(lane.bottom)}; MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT*>(&r), 2);
-        onTip(r, TipText());
+        const int kind = CloseTipWanted() ? 2 : (over && visible_ && !leaving_ && !TipText().empty() && spec_.kind == Kind::Status) ? 1 : 0;
+        if (kind == tipKind_ || !onTip) { tipKind_ = onTip ? kind : 0; helpTip_ = tipKind_ == 1; return; }
+        tipKind_ = kind; helpTip_ = kind == 1;
+        if (!kind) { onTip(RECT{}, L""); return; }
+        const auto box = kind == 2 ? CloseBox() : StatusLane(); RECT r{Px(box.left), Px(box.top), Px(box.right), Px(box.bottom)}; MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT*>(&r), 2);
+        onTip(r, kind == 2 ? spec_.closeName : TipText());
     }
+    // Hides whichever tooltip is up (the toast leaves or changes content).
+    void HideTip() { if (tipKind_ && onTip) onTip(RECT{}, L""); tipKind_ = 0; helpTip_ = false; }
     const std::wstring& Said() const { return spec_.help.empty() ? spec_.detail : spec_.help; }
     void Finish(bool actioned) {
-        HelpTip(false);
+        HideTip();
         visible_ = leaving_ = timing_ = morphing_ = false; remaining_ = 0; ShowWindow(hwnd_, SW_HIDE);
         auto done = std::move(done_); done_ = nullptr; if (done) done(actioned);
     }
     void Leave(bool actioned) {
         if (!visible_ || leaving_) return;
-        HelpTip(false);
+        HideTip();
         const bool focused = GetFocus() == hwnd_;
         timing_ = false; remaining_ = 0; leaving_ = true; phase_ = Motion::Now();
         auto done = std::move(done_); done_ = nullptr;      // exactly once, at the decision
@@ -359,7 +365,7 @@ private:
         case WM_LBUTTONUP: { const int hit = HitAt(GET_X_LPARAM(l) * s, GET_Y_LPARAM(l) * s), was = pressed_; pressed_ = 0; if (GetCapture() == h) ReleaseCapture(); Interact(); if (was && was == hit) Activate(hit); return 0; }
         case WM_KEYDOWN: {
             const auto o = Order();
-            if ((w == VK_TAB || w == VK_LEFT || w == VK_RIGHT) && !o.empty()) { keyboard_ = true; auto it = std::find(o.begin(), o.end(), focus_); size_t i = it == o.end() ? 0 : (static_cast<size_t>(it - o.begin()) + 1) % o.size(); focus_ = o[i]; Paint(); ValidateRect(h, nullptr); if (uia_.Listening()) uia_.Raise(focus_, UIA_AutomationFocusChangedEventId); return 0; }
+            if ((w == VK_TAB || w == VK_LEFT || w == VK_RIGHT) && !o.empty()) { keyboard_ = true; auto it = std::find(o.begin(), o.end(), focus_); size_t i = it == o.end() ? 0 : (static_cast<size_t>(it - o.begin()) + 1) % o.size(); focus_ = o[i]; HelpTip(true); Paint(); ValidateRect(h, nullptr); if (uia_.Listening()) uia_.Raise(focus_, UIA_AutomationFocusChangedEventId); return 0; }
             if ((w == VK_RETURN || w == VK_SPACE) && focus_) { Activate(focus_); return 0; }
             if (w == VK_ESCAPE) { Leave(false); return 0; }                                  // Paper: Échap ferme le toast focalisé
             if (w == VK_F6) { if (restore_ && IsWindow(restore_)) SetFocus(restore_); else if (owner_) SetFocus(owner_); return 0; }
@@ -406,7 +412,7 @@ public:
     // visible toast (its callback receives false first). Returns false without a window.
     bool Show(Spec spec, RECT pageScreen, std::function<void(bool actioned)> done) {
         if (!hwnd_) { if (done) done(false); return false; }
-        HelpTip(false);
+        HideTip();
         if (auto previous = std::move(done_)) { done_ = nullptr; previous(false); }
         const bool was = visible_ && !leaving_;
         Look before; if (was) before = Copy();
@@ -434,7 +440,7 @@ public:
         spec_ = std::move(spec); Measure(); if (wide_) spec_.durationMs = 0;
         const bool restart = spec_.durationMs != duration;
         if (morphing_ || width_ != before.width || height_ != before.height || spec_.message != before.spec.message || spec_.icon != before.spec.icon || spec_.kind != before.spec.kind) Morph(std::move(before));
-        HelpTip(false);
+        HideTip();
         NativeUI::ConfigureShadowlessPopup(hwnd_, Radius()); Place(1, false); chrome_.Resize(); Paint(); ValidateRect(hwnd_, nullptr);
         if (restart) { timing_ = false; remaining_ = spec_.durationMs > 0 ? static_cast<ULONGLONG>(spec_.durationMs) : 0; Resume(); }
         Wake();
@@ -457,7 +463,7 @@ public:
     void HideNow() { if (!visible_) return; if (!leaving_) { auto done = std::move(done_); done_ = nullptr; if (done) done(false); } Finish(false); }
     void Reposition(RECT pageScreen) {
         page_ = pageScreen; if (!visible_ || leaving_) return;
-        if (spec_.error && spec_.kind == Kind::Status) { const float w = width_, h = height_; Measure(); if (wide_) spec_.durationMs = 0; if (w != width_ || h != height_) { morphing_ = false; HelpTip(false); } }
+        if (spec_.error && spec_.kind == Kind::Status) { const float w = width_, h = height_; Measure(); if (wide_) spec_.durationMs = 0; if (w != width_ || h != height_) { morphing_ = false; HideTip(); } }
         Place(1, false); chrome_.Resize(); Paint(); ValidateRect(hwnd_, nullptr);
     }
     void SetBottomReserve(float dip) { bottomReserve_ = dip; if (visible_ && !leaving_) Place(1, false); }
@@ -511,6 +517,8 @@ public:
     std::pair<float, float> MorphAlphasForTest(Motion::Time now) const { return morphing_ ? MorphAlphas(now) : std::pair<float, float>{0, 1}; }
     Motion::Time MorphStartForTest() const { return morphAt_; }
     void HoverTextForTest(bool over) { hovered_ = over; HelpTip(over); }
+    void HoverCloseForTest(bool over) { hovered_ = over; hover_ = over ? CloseHit : 0; HelpTip(false); }
+    int TipKindForTest() const { return tipKind_; }
     void KeyboardFocusForTest() { keyboard_ = true; SendMessageW(hwnd_, WM_SETFOCUS, 0, 0); }
     void BlurForTest() { SendMessageW(hwnd_, WM_KILLFOCUS, 0, 0); }
 };

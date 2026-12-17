@@ -262,6 +262,26 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
                 t.HideNow();
             }
         }
+        // The ✕'s closeName (« Fermer : le profil sera supprimé définitivement ») as its tooltip: pointer over the ✕ and
+        // keyboard focus on it; none without a closeName; it goes when the pointer or the focus leaves.
+        {
+            const std::wstring name = L"Fermer : le profil sera supprimé définitivement";
+            auto named = spec(L"Disque plein", true); named.closeName = name;
+            t.Show(named, page, [](bool) {}); t.Frame(Motion::Now() + Motion::Milliseconds(500));
+            tips = 0; tip.clear(); t.HoverCloseForTest(true);
+            Require(tips == 1 && tip == name && t.TipKindForTest() == 2, "pointer over the ✕: its closeName as tooltip");
+            Require(tipAt.right > tipAt.left && tipAt.bottom > tipAt.top, "the ✕'s tooltip has the ✕'s box");
+            t.HoverCloseForTest(false); Require(tips == 2 && tip.empty() && t.TipKindForTest() == 0, "pointer away from the ✕: the tooltip goes");
+            t.KeyboardFocusForTest(); Require(tip.empty() && t.TipKindForTest() == 0, "keyboard focus on « Réessayer »: no tooltip (short reason)");
+            t.KeyForTest(VK_TAB); Require(tip == name && t.TipKindForTest() == 2, "Tab to the ✕: its closeName as tooltip");
+            t.KeyForTest(VK_TAB); Require(tip.empty() && t.TipKindForTest() == 0, "Tab back to « Réessayer »: the tooltip goes");
+            t.KeyForTest(VK_TAB); Require(tip == name, "the ✕ again"); t.BlurForTest(); Require(tip.empty() && t.TipKindForTest() == 0, "focus back to the page: the tooltip goes");
+            t.HoverCloseForTest(true); t.Show(spec(L"Disque plein", true), page, [](bool) {});
+            Require(tip.empty() && t.TipKindForTest() == 0, "a new notice: the ✕'s tooltip goes");
+            t.Frame(Motion::Now() + Motion::Milliseconds(500)); tips = 0; t.HoverCloseForTest(true);
+            Require(tips == 0 && t.TipKindForTest() == 0, "no closeName: no tooltip on the ✕");
+            t.HoverCloseForTest(false); t.HideNow();
+        }
         I18n::SetForProcess(I18n::Locale::Fr);
         // Fenêtres 12: « Lien copié » becomes « Page enregistrée »: the frame follows from the size on screen on the fold
         // spring, bottom-left fixed; old content 40 % / new 23 % at 60 ms, 0 / 71 % at 120 ms; settled after the spring.
