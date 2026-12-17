@@ -258,6 +258,8 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
         ContextToast::Toast t; Require(t.Create(instance, owner, root), "long error toast created");
         RECT tipAt{}; std::wstring tip; int tips = 0; t.onTip = [&](RECT r, const std::wstring& text) { tipAt = r; tip = text; ++tips; };
         const std::wstring ev = root + L"/build/sandbox/toast-lines"; CreateDirectoryW((root + L"/build").c_str(), nullptr); CreateDirectoryW((root + L"/build/sandbox").c_str(), nullptr); CreateDirectoryW(ev.c_str(), nullptr);
+        Require(ContextToast::Ellipsis(L"dans un instant.") == L"dans un instant\u2026" && ContextToast::Ellipsis(L"vérifiez le câble, ") == L"vérifiez le câble\u2026"
+                && ContextToast::Ellipsis(L"Attention\u00A0:") == L"Attention\u2026", "B1: the punctuation before « … » goes (« instant… », not « instant.… »)");
         auto spec = [](const std::wstring& detail, bool button) { ContextToast::Spec s; s.automationId = L"LongErrorToast"; s.icon = ContextToast::Icon::Error; s.error = true; s.durationMs = 6000;
             s.message = TR(toast_save_failed); s.detail = detail; if (button) s.action = TR(downloads_action_retry); return s; };
         const std::wstring words[2] = {L"L’imprimante est hors ligne ou ne répond plus. Allumez-la, vérifiez le câble et le papier, puis réessayez dans un instant",
@@ -270,11 +272,11 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
                 // One line: the C8 toast, 360 x 58, as before.
                 t.Show(spec(L"Disque plein", button), pg, [](bool) {});
                 Require(!t.WideForTest() && t.SizeDip().cx == 360 && t.SizeDip().cy == 58, "short reason: 360 x 58, one line, as before");
-                // Grow word by word: each reason's first text that reaches 1 (wider), 2, 3 and 4 lines.
+                // Grow letter by letter: each reason's first text that reaches 1 (wider), 2, 3 and 4 lines.
                 std::wstring all; for (int k = 0; k < 8; ++k) all += (k ? L" " : L"") + words[en];
                 int reached = 0; bool wider = false;
                 for (size_t i = 1; i <= all.size() && reached < 4; ++i) {
-                    if (i < all.size() && all[i] != L' ') continue;
+                    // letter by letter: on some fonts one word is wider than the one-line widening (60 DIP)
                     const std::wstring d = all.substr(0, i);
                     t.Show(spec(d, button), pg, [](bool) {}); const auto sz = t.SizeDip();
                     if (!t.WideForTest()) {
@@ -282,7 +284,7 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
                             Require(t.LongForTest() && t.Current().durationMs == 0 && !t.TimingForTest(), "widened on one line: never closes by itself either"); }
                         continue;
                     }
-                    const int lines = t.LinesForTest(), shown = std::min(lines, 3);
+                    const int lines = t.CutForTest() ? 4 : t.LinesForTest(), shown = std::min(lines, 3);   // the toast keeps 3: a cut reason counts as 4+
                     Require(sz.cx == static_cast<LONG>(most), "a reason that wraps: the toast at 420, or the page less 2 x 14");
                     Require(sz.cy == 2 + 8 + 20 + 20 * shown + 8 + (button ? 8 + 32 : 0), "height 2 + 8 + 20 + 20 x lines + 8 (+ 8 + 32 with the button)");
                     Require(t.Current().durationMs == 0, "an error on several lines never closes by itself");
@@ -294,6 +296,7 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
                         reached = std::min(lines, 4);
                         if (lines > 3) {
                             Require(t.CutForTest() && t.ShownForTest().size() > 1 && t.ShownForTest().back() == L'…' && t.ShownForTest().size() <= d.size() + 1, "past 3 lines: cut with « … »");
+                            Require(std::wstring_view(L" .,;:!?").find(t.ShownForTest()[t.ShownForTest().size() - 2]) == std::wstring_view::npos, "no space or punctuation before « … »");
                             Require(t.TipForTest() == d, "the whole reason as tooltip");
                             tips = 0; t.HoverTextForTest(true); Require(tips == 1 && tip == d && tipAt.right > tipAt.left, "pointer over the text: the whole reason in the tooltip");
                             t.HoverTextForTest(false); Require(tips == 2 && tip.empty(), "pointer away: the tooltip goes");
