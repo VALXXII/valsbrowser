@@ -1,5 +1,5 @@
 // Réglages › « Langue » (src/settings-panel.h, src/ui-language.h, Paper p-K-0) on the real drawer:
-// the row under Profils, its two-autonym menu (saved choice checked), « Au prochain démarrage. » while
+// the row under Profils, its two-autonym menu (saved choice checked), « Fermez toutes les fenêtres de Browser pour l’appliquer. » while
 // the saved language differs from the process language, an honest error when the save fails (value
 // unchanged, danger ink), the bilingual search, the UIA view, and the same drawer in an English process.
 // The preference is written ONLY to a temporary folder. Captures (96 / 144 dpi) go to <capture folder>.
@@ -22,6 +22,7 @@ static void Check(bool ok, const char* what) { ++checks; if (!ok) { ++failures; 
 // AccessibleNodesForTest return copies). A pointer into a temporary dangles once the line ends; the next
 // allocation (a Load) could reuse it: the « failed save » check read freed memory about 1 run in 20.
 static const SettingsUI::Slot* Hit(const std::vector<SettingsUI::Slot>& slots, int hit) { for (auto& s : slots) if (s.hit == hit) return &s; return nullptr; }
+static std::wstring LinesOf(const SettingsUI::Slot& s) { std::wstring t; for (const auto& l : s.lines) t += (t.empty() ? L"" : L" ") + l; return t; }   // a wrapped note, read back whole
 static const Accessibility::Node* Node(const std::vector<Accessibility::Node>& nodes, int hit) { const long long key = SettingsUI::Drawer::UiaKey(hit); for (auto& n : nodes) if (n.key == key) return &n; return nullptr; }
 
 int wmain(int argc, wchar_t** argv) {
@@ -75,10 +76,10 @@ int wmain(int argc, wchar_t** argv) {
     Check(saves == 1 && UiLanguage::Load(data).locale == Locale::En, "English saved to the browser-wide preference");
     {
         const auto rows = dr.SlotsForTest(); const auto* row = Hit(rows, SettingsUI::LanguageHit);
-        Check(row && row->value == L"English" && row->lines.size() == 1 && row->lines[0] == L"Au prochain démarrage." && !row->error, "pending: « English » + « Au prochain démarrage. »");
-        Check(row && row->height == SettingsUI::Layout::TwoLine(1), "pending: two-line row (56 DIP)");
+        Check(row && row->value == L"English" && LinesOf(*row) == L"Fermez toutes les fenêtres de Browser pour l\u2019appliquer." && !row->error, "pending: « English » + « Fermez toutes les fenêtres de Browser pour l’appliquer. » (QC Réglages 13)");
+        Check(row && !row->lines.empty() && row->height == SettingsUI::Layout::TwoLine(static_cast<int>(row->lines.size())), "pending: the row grows with its note's lines");
         const auto nodes = dr.AccessibleNodesForTest(); const auto* n = Node(nodes, SettingsUI::LanguageHit);
-        Check(n && n->name == L"Langue" && n->status == L"English" && n->help == L"Au prochain démarrage." && n->expand == 1, "UIA: « Langue », value English, the note as help, opens a list");
+        Check(n && n->name == L"Langue" && n->status == L"English" && n->help == L"Fermez toutes les fenêtres de Browser pour l\u2019appliquer." && n->expand == 1, "UIA: « Langue », value English, the note as help, opens a list");
         Check(std::wstring(TR(settings_title)) == L"Réglages", "the open window stays in French (no half switch)");
     }
     shot(dr, L"fr-pending-en");
@@ -89,7 +90,7 @@ int wmain(int argc, wchar_t** argv) {
     {
         const auto rows = dr.SlotsForTest(); const auto* row = Hit(rows, SettingsUI::LanguageHit);
         Check(saves == 2 && UiLanguage::Load(data).locale == Locale::En, "failed save: the preference on disk is unchanged");
-        Check(row && row->value == L"English" && row->error && row->lines.size() == 1 && row->lines[0] == L"Impossible d'enregistrer la langue.", "failed save: value unchanged, error note in danger ink");
+        Check(row && row->value == L"English" && row->error && LinesOf(*row) == L"La langue n\u2019a pas été enregistrée : le fichier n\u2019a pas pu être écrit sur le disque. Vérifiez qu\u2019il reste de la place, puis réessayez.", "failed save: value unchanged, error note (cause + what to do, QC Réglages 6) in danger ink");
     }
     shot(dr, L"fr-save-failed");
     failSave = false; choice = 1; dr.ActivateForTest(SettingsUI::LanguageHit, false); dr.SettleForTest();
@@ -173,7 +174,7 @@ int wmain(int argc, wchar_t** argv) {
     {
         const auto slots = en.SlotsForTest(); const auto* row = Hit(slots, SettingsUI::LanguageHit);
         Check(std::wstring(SettingsUI::Title(SettingsUI::View::Main)) == L"Settings", "English: « Settings »");
-        Check(row && row->text == L"Language" && row->value == L"Français" && row->lines.size() == 1 && row->lines[0] == L"Applies at next start.", "English: « Language · Français » + « Applies at next start. »");
+        Check(row && row->text == L"Language" && row->value == L"Français" && LinesOf(*row) == L"Close all Browser windows to apply it.", "English: « Language · Français » + « Close all Browser windows to apply it. »");
         const auto* tabs = Hit(slots, SettingsUI::CatTabs); const auto* prof = Hit(slots, SettingsUI::CatProfiles);
         Check(tabs && tabs->text == L"Tabs" && tabs->value == L"Restored" && prof && prof->text == L"Profiles" && prof->value == L"Personnel", "English: Tabs · Restored, Profiles · Personnel (a name is data)");
         const auto lang = SettingsUI::SearchSettings(L"lang");

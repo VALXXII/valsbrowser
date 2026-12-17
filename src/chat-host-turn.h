@@ -553,6 +553,16 @@ SJ::Value ArgsJson(const Acp::ToolCall& t) {
     if (const std::string u = text({"url"}); !u.empty() && (u.rfind("http://", 0) == 0 || u.rfind("https://", 0) == 0)) out.Set("url", Str(u));   // i18n-exempt: tool argument name
     return out.members.empty() ? SJ::Value() : out;
 }
+// This PC's user name (never shown in a reason): USERNAME, else the last folder of USERPROFILE; "" when unknown.
+std::string ThisUserName() {
+    static const std::string name = [] {
+        wchar_t b[256] = {};
+        if (GetEnvironmentVariableW(L"USERNAME", b, 256) && b[0]) return U8(b);
+        if (GetEnvironmentVariableW(L"USERPROFILE", b, 256) && b[0]) { std::wstring p = b; const auto at = p.find_last_of(L"\\/"); return U8(at == std::wstring::npos ? p : p.substr(at + 1)); }
+        return std::string();
+    }();
+    return name;
+}
 SJ::Value ToolJson(const Acp::ToolCall& t, bool update) {
     SJ::Value m = SJ::Value::Obj(); m.Set("id", Str(t.id));
     const std::wstring known = KnownStepTitle(t.title);   // the sentence is the whole step: its kind's own wording (« A lancé … ») must not replace it
@@ -561,6 +571,16 @@ SJ::Value ToolJson(const Acp::ToolCall& t, bool update) {
     if (!update || t.hasStatus) m.Set("status", Str(t.status.empty() ? std::string("pending") : t.status));
     if (t.hasLocations || (!update && !t.locations.empty())) { SJ::Value ls = SJ::Value::Arr(); for (const auto& l : t.locations) { if (ls.items.size() >= 20) break; SJ::Value o = SJ::Value::Obj(); o.Set("path", Str(RelPath(l.path))); if (l.line >= 0) o.Set("line", SJ::Value::Int(l.line)); ls.Push(std::move(o)); } m.Set("locations", std::move(ls)); }
     if (SJ::Value a = ArgsJson(t); a.IsObject()) m.Set("args", std::move(a));
+    // compact B, a failed step: the agent's words about it, only once cleaned (src/chat-reason.h); none when in doubt — the panel
+    // then shows « Échec · raison inconnue ». The raw text is never sent nor kept.
+    if (t.status == "failed" && (!update || t.hasStatus || t.hasContent) && !t.text.empty()) {
+        if (const std::string why = ChatReason::Clean(t.text, ThisUserName()); !why.empty()) m.Set("reason", Str(why));
+        // its kind, recognised even when the text itself is refused (a path in it): then the kind alone, never the text
+        if (const ChatReason::Known k = ChatReason::KindOf(t.text); k.kind != ChatReason::Kind::None) {
+            m.Set("reasonKind", Str(std::string(ChatReason::KindName(k.kind))));
+            if (k.kind == ChatReason::Kind::Exit) m.Set("reasonCode", SJ::Value::Int(k.code));
+        }
+    }
     if (!t.diffs.empty()) {   // SEC-14: kept with the conversation: a file that may hold secrets (.env, *.pem, .npmrc…) keeps its name and counts, never its lines
         SJ::Value d = AgentDiff(t.diffs.front());
         if (CS::MayHoldSecrets(FileName(t.diffs.front().path))) d.Set("lines", SJ::Value::Arr());
@@ -637,6 +657,7 @@ ChatTools::Ours OurToolOf(const Acp::ToolCall& t) { return ChatTools::OurTool(Ch
 void LearnNotes(const std::string& resultText) {
     if (resultText.empty()) return;
     for (auto& a : ChatTools::AnnotationsIn(resultText)) { if (annotationNotes.size() > 2000) annotationNotes.clear(); if (!a.second.empty()) annotationNotes[a.first] = ClipUtf8(a.second, 400); }
+    for (auto& t : ChatTools::TargetsIn(resultText)) { if (annotationTargets.size() > 2000) annotationTargets.clear(); t.name = ChatPrompt::OneLine(t.name, 120); annotationTargets[t.id] = std::move(t); }
 }
 std::wstring PermissionTitle(const Acp::ToolCall& t) {
     const std::wstring who = AgentShort(agentId); std::string file;
@@ -687,16 +708,40 @@ std::vector<Acp::PlanEntry> PlanFromText(const std::string& text) {
 // The step line of one of our annotation tools: what it does while it runs, what it did once done (« A lu 2 annotations »).
 void WordOurCall(Turn::OurCall& call, const Acp::ToolCall& t, SJ::Value& message) {
     const bool reads = call.tool == ChatTools::Ours::List || call.tool == ChatTools::Ours::Get;
+    // Claude's adapter announces the call with "{}" (or a part of its arguments) and sends them whole in a later update: the
+    // richest arguments are kept, a later "" or "{}" never erases them (BetterArgs)
+    if (t.rawInput.size() <= 64 * 1024 && ChatTools::BetterArgs(call.input, t.rawInput)) {
+        call.input = t.rawInput; if (auto id = ChatTools::AnnotationIdOf(call.input); !id.empty()) call.annotation = std::move(id);
+    }
     if (t.hasContent || !t.text.empty()) {
+        call.result = t.text.size() <= 512 * 1024 ? t.text : t.text.substr(0, 512 * 1024);
         LearnNotes(t.text); if (call.tool == ChatTools::Ours::List) { const int n = ChatTools::ListCount(t.text); if (n >= 0) call.count = n; }
         if (reads) for (const auto& a : ChatTools::AnnotationsIn(t.text)) if (call.read.size() < 500) call.read.insert(a.first);
     }
     if (t.hasStatus || !t.status.empty()) call.done = t.status == "completed";
+    // One of the bridge's errors (not found, conflict, wrong token…) reported « completed » by the agent's adapter: the call
+    // failed — no claim, resolve or release counted, no annotation read. (Claude's adapter already reports it « failed ».)
+    if (call.done && !ChatTools::OurResultOk(call.tool, call.result, call.annotation)) {
+        call.done = false; message.Set("status", Str(std::string("failed")));
+        if (const std::string why = ChatReason::Clean(call.result, ThisUserName()); !why.empty()) message.Set("reason", Str(why));   // the bridge's words, cleaned
+    }
     message.Set("title", Str(OurToolTitle(call.tool, call.annotation, call.done, call.count)));
     // « other », never « read »: the panel folds finished steps into a count by kind, and « read » is counted as files
     // (« A lu 1 fichier »). An annotation is not a file: the folded line says « 1 étape », the step itself says the rest.
     message.Set("kind", Str(std::string("other")));
+    message.Set("annotationTool", Str(std::string(ChatTools::OursName(call.tool))));   // a failed list / get: a failed read of annotations (case 14)
     if (call.done) message.Set("summary", OurToolSummary(call.tool, call.annotation, call.count));
+    // Case 15: a claim, resolve or release that worked, once — its annotation's last state in the turn (a refused or failed call:
+    // nothing). The agent's words (the release's « reason », the summary of « to precise » / « dismissed ») only once cleaned.
+    if (call.done && !call.counted && !call.annotation.empty() && !turn.refusedTools.count(t.id)) {
+        const auto why = [&](const char* key) { return ChatReason::Clean(ChatTools::TextArg(call.input, key, 8 * 1024), ThisUserName(), ChatReason::NoteReasonChars); };
+        if (call.tool == ChatTools::Ours::Claim) { turn.notes.Claimed(call.annotation); call.counted = true; }
+        else if (call.tool == ChatTools::Ours::Release) { turn.notes.Released(call.annotation, why("reason")); call.counted = true; }
+        else if (call.tool == ChatTools::Ours::Resolve) {
+            const std::string outcome = ChatTools::TextArg(call.input, "outcome", 32);
+            if (turn.notes.Resolved(call.annotation, outcome, outcome == "resolved" ? std::string() : why("summary"))) call.counted = true;
+        }
+    }
     // The annotations a finished list / get read, by id (« notesRead »): the panel counts each once in the « lus » chip,
     // apart from the files (case 1a). Claim, resolve and release send none: they are not drawn there.
     if (call.done && reads) {
@@ -735,7 +780,7 @@ void OnPermission(const Acp::PermissionRequest& p) {
     if (const auto ours = ChatTools::OurTool(mcp, Ann::ServerName()); ours != ChatTools::Ours::None && session && ChatTools::LooksLikeOurs(ours, p.toolCall.kind, p.toolCall.rawInput)) {   // SEC-28: not on the title alone
         for (const auto& o : p.options) if (o.kind == "allow_once" && ChatStore::ValidId(o.id)) {
             session->RespondPermission(p.requestId, o.id);
-            if (!p.toolCall.id.empty() && !turn.ourCalls.count(p.toolCall.id)) { auto& call = turn.ourCalls[p.toolCall.id]; call.tool = ours; call.annotation = ChatTools::AnnotationIdOf(p.toolCall.rawInput); }
+            if (!p.toolCall.id.empty() && !turn.ourCalls.count(p.toolCall.id)) { auto& call = turn.ourCalls[p.toolCall.id]; call.tool = ours; call.annotation = ChatTools::AnnotationIdOf(p.toolCall.rawInput); if (p.toolCall.rawInput.size() <= 64 * 1024 && ChatTools::BetterArgs(call.input, p.toolCall.rawInput)) call.input = p.toolCall.rawInput; }
             Diag(L"annotation tool allowed without a card: " + W(mcp.tool));
             return;
         }
@@ -874,7 +919,7 @@ void WriteAnnotations(std::vector<Element>& elements, const std::string& note) {
         if (privateWindow && !Ann::RecordPrivate(a)) { Diag(L"private window: the ledger could not be written, the element is not stored"); continue; }
         auto png = e.png.empty() ? nullptr : std::make_shared<std::string>(e.png);
         if (png) { a.screenshot.scale = e.shotScale; a.screenshot.crop = e.shotCrop; }
-        e.annId = a.id;
+        e.annId = a.id; if (!a.note.empty()) annotationNotes[a.id] = ClipUtf8(a.note, 400);   // case 15: its row says the note as written
         struct Out { BA::Outcome write, claim; BA::ClaimResult lease; std::string siteKey; };
         auto out = std::make_shared<Out>(); const std::string elementId = e.id, turnId = turn.id;
         Ann::Run([a, png, out, actor]() mutable {
@@ -1075,8 +1120,6 @@ void CompleteTurn(const std::string& stopReason, const CS::TurnSummary* summary,
         m.Set("snapshotTurn", Str(summary->turnId)); snapshotOfTurn[turn.id] = summary->turnId;   // host field: kept with the history for « Tout annuler » after a restart
     } else m.Set("undoable", SJ::Value::Bool(false));
     if (!turn.summaryText.empty()) m.Set("copyText", Str(ClipUtf8(turn.summaryText, 60000)));
-    Keep("turn.end", m); Send("turn.end", std::move(m));
-    if (failed) { if (!turn.problem.title.empty()) SendError(turn.problem, ""); else ShowTurnFailure(turn.failure, agentId, turn.id); }
     const bool done = stopReason == "end_turn";
     // Lot 5's real Codex trial: an annotation is « resolved » only when the turn changed something (a plan, an answer, a
     // refusal are not a change: it goes back to waiting, with the reason). Without a snapshot, the files the agent's own
@@ -1084,6 +1127,39 @@ void CompleteTurn(const std::string& stopReason, const CS::TurnSummary* summary,
     const bool worked = summary ? changed : !turn.agentFiles.empty();
     const auto outcome = ChatOptions::AnnotationOutcome(stopReason, worked, CurrentModeKind() == "plan");
     const bool resolved = outcome == ChatOptions::AnnotationEnd::Resolved;
+    {   // Case 15: the chip of finished annotations — each annotation's last state in the turn, kept with the turn's end
+        // Designer (cas-15-valeurs §7, 17 Dec 2026): the element sent with the message is left out when the agent only answered
+        // (nothing changed, a plan included); a failed answer gives its annotations back with the short reason the chat shows
+        // (its card's title: « Limite d'utilisation atteinte »), cleaned, or none — the panel says « l'agent n'a pas pu terminer »
+        using End = ChatOptions::AnnotationEnd;
+        const bool failedEnd = outcome == End::Failed, answeredOnly = outcome == End::Unchanged || outcome == End::Planned;
+        std::string failWhy;
+        if (failedEnd) {
+            const std::wstring title = !turn.problem.title.empty() ? turn.problem.title : ChatAgentStatus::Rechecked(turn.failure.code) ? std::wstring() : ProblemFor(turn.failure, agentId).title;
+            if (!title.empty() && title != std::wstring(TR(chat_err_generic_title))) failWhy = ChatReason::Clean(U8(title), ThisUserName(), ChatReason::NoteReasonChars);
+        }
+        const std::string stopped = U8(std::wstring(TR(chat_ann_turn_stopped)));   // « tour arrêté » (Designer's row)
+        const std::string endWhy = outcome == End::Stopped ? stopped : failWhy;
+        const std::string elementWhy = resolved ? std::string() : outcome == End::Stopped ? stopped : failWhy;
+        std::vector<std::string> elementIds;
+        for (const auto& e : turn.elements) if (!e.annId.empty()) {
+            if (!answeredOnly) elementIds.push_back(e.annId);
+            auto& f = annotationTargets[e.annId]; f.id = e.annId; if (f.name.empty()) f.name = ChatPrompt::OneLine(e.text.empty() ? e.label : e.text, 120); if (f.selector.empty()) f.selector = e.selector;
+        }
+        SJ::Value notes = SJ::Value::Arr();
+        for (const auto& n : turn.notes.Final(endWhy, elementIds, resolved, elementWhy)) {
+            if (answeredOnly && n.byEnd && std::any_of(turn.elements.begin(), turn.elements.end(), [&](const auto& e) { return e.annId == n.id; })) continue;   // §7.1: only answered
+            SJ::Value o = SJ::Value::Obj(); o.Set("id", Str(n.id)); o.Set("state", Str(std::string(ChatTools::NoteStateName(n.state))));
+            if (failedEnd && n.byEnd) o.Set("end", Str(std::string("failed")));   // §7.5: « non traitée · l'agent n'a pas pu terminer… »
+            if (!n.reason.empty()) o.Set("reason", Str(n.reason));
+            if (const auto it = annotationNotes.find(n.id); it != annotationNotes.end() && !it->second.empty()) o.Set("note", Str(ChatPrompt::OneLine(it->second, 200)));
+            if (const auto it = annotationTargets.find(n.id); it != annotationTargets.end() && !it->second.name.empty()) o.Set("name", Str(it->second.name));
+            notes.Push(std::move(o));
+        }
+        if (!notes.items.empty()) m.Set("notesDone", std::move(notes));
+    }
+    Keep("turn.end", m); Send("turn.end", std::move(m));
+    if (failed) { if (!turn.problem.title.empty()) SendError(turn.problem, ""); else ShowTurnFailure(turn.failure, agentId, turn.id); }
     if (done && !resolved) Diag(std::wstring(L"the turn changed nothing: its annotation is given back, not resolved (") + (outcome == ChatOptions::AnnotationEnd::Planned ? L"a plan" : L"no file changed") + L")");   // i18n-exempt: log detail
     CloseAnnotations(turn.elements, resolved, resolved ? (LastParagraph(turn.summaryText).empty() ? U8(TRF(chat_resolve_default, AgentShort(agentId))) : LastParagraph(turn.summaryText))
                                                : U8(outcome == ChatOptions::AnnotationEnd::Planned ? std::wstring(TR(chat_release_planned)) : outcome == ChatOptions::AnnotationEnd::Unchanged ? std::wstring(TR(chat_release_unchanged))

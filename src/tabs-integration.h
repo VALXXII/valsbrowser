@@ -12,7 +12,7 @@ void TabsAnnounce(long long key,const std::wstring& text,const wchar_t* activity
 void TabsToast(NativeChrome::ContextToast::Spec spec,std::function<void(bool)> done){
     tabsToastShown={spec.automationId,spec.detail,spec.help,done};
     // The toast's tooltip (its `help`, the whole sentence when the visible line is short): the chrome's own tooltip.
-    contextToast.onTip=[](RECT r,const std::wstring& text){if(!chromeTip.Window())return;if(text.empty()){chromeTip.Hide();return;}RECT bounds=NativeChrome::TooltipPlacement::VisibleRect(window);chromeTip.Hover(TipContent(text.c_str()),r,&bounds);};
+    contextToast.onTip=[](RECT r,const std::wstring& text){if(!chromeTip.Window())return;if(text.empty()){chromeTip.Hide();return;}RECT bounds=NativeChrome::TooltipPlacement::VisibleRect(window);const RECT above=contextToast.TipAbove();chromeTip.Hover(TipContent(text.c_str()),r,&bounds,IsRectEmpty(&above)?nullptr:&above);};
     contextToast.Show(std::move(spec),PageScreenRect(),std::move(done));}
 
 // ---- Point 2: the keyboard stays in the strip after a close or a move ------------------------------------------------

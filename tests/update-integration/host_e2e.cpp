@@ -27,7 +27,7 @@ struct DiskTransport final:UpdateCore::Transport {
     UpdateCore::HttpResult Get(const std::wstring& url,std::uint64_t maxBytes,const std::function<bool(std::uint64_t)>& onLength,
                                const std::function<bool(const void*,std::size_t)>& sink,const std::atomic<bool>& cancel) override{
         ++requests;aborted=false;UpdateCore::HttpResult r;
-        if(offline){r.status=UpdateCore::HttpResult::Failed;r.error="fixture: network unreachable";return r;}
+        if(offline){r.status=UpdateCore::HttpResult::Failed;r.error="fixture: network unreachable";r.connection=true;return r;} // no HTTP answer at all
         // Only URLs the production policy accepts for the configured feed are served.
         if(!UpdateCore::AllowedUrl(url,BROWSER_UPDATE_REPO_WIDE,true)){r.status=UpdateCore::HttpResult::Rejected;++rejected;return r;}
         auto name=url.substr(url.find_last_of(L'/')+1);std::ifstream in(std::filesystem::path(dir)/name,std::ios::binary);
@@ -96,7 +96,7 @@ int wmain(int argc,wchar_t** argv){
     auto transport=std::make_shared<DiskTransport>();transport->dir=mode==L"periodic"?serve+L"\\not-yet-published":serve;transport->chunkDelayMs=mode==L"cancel"?40:4;transport->offline=mode==L"offline";const bool quietMode=mode==L"offline"||mode==L"norelease";
     UpdateCore::Config config=UpdateConfig();
     config.currentVersion=version;config.installRoot=root;config.transport=transport;config.startupDelayMs=quietMode?0:50;
-    config.enabled=true;
+    config.enabled=true;if(mode==L"offline")config.online=[]{return false;}; // Windows says: not on the Internet (QA 16/12 Téléchargements 9)
     if(mode==L"periodic")config.clock=[]{return mockNow.load();};
     StartUpdates(config);
     Expect(updatesStarted,"engine started from the host");
@@ -141,7 +141,7 @@ int wmain(int argc,wchar_t** argv){
             if(quietMode&&!manualOffline){
                 Expect(updates.View().phase==BrowserUpdate::Phase::Hidden,mode==L"offline"?"offline startup check stays silent (Hidden)":"startup check without a published release stays silent (Hidden)");
                 Expect(transport->requests>0,"startup check actually ran");
-                {const auto quiet=SettingsVersion();const std::wstring want=mode==L"offline"?L" · Vérif. impossible":L" · À jour";
+                {const auto quiet=SettingsVersion();const std::wstring want=mode==L"offline"?L" · Hors ligne":L" · À jour";
                  Expect(quiet.text==AboutTitle()+want&&quiet.canCheck&&!quiet.checking,"settings footer reports the silent startup result");}
                 manualOffline=true;Command(CheckUpdatesCommand);
                 {const auto now=SettingsVersion();
@@ -195,8 +195,8 @@ int wmain(int argc,wchar_t** argv){
                 PostMessageW(window,WM_CLOSE,0,0);rechecked=false;Note("closing during download t="+std::to_string(GetTickCount64()-t0));
             }
         }else if(mode==L"offline"){
-            if(manualOffline&&v.phase==P::Error){Expect(true,"manual check reports the failure (Error with Retry)");Expect(updates.LastFailure()==UpdateCore::Engine::Failure::Check&&AboutStatusNow().title==L"Vérification impossible"&&AboutStatusNow().detail==L"La recherche de mises à jour a échoué. Réessayez."&&AboutStatusNow().button.label==L"Réessayer","E4: a failed check is named as such in « À propos »");
-                Expect(SettingsVersion().text==AboutTitle()+L" · Vérif. impossible"&&SettingsVersion().canCheck,"settings footer shows the failed check and allows another");PostMessageW(window,WM_CLOSE,0,0);}
+            if(manualOffline&&v.phase==P::Error){Expect(true,"manual check reports the failure (Error with Retry)");Expect(updates.LastFailure()==UpdateCore::Engine::Failure::Check&&AboutStatusNow().title==L"Vérification impossible"&&AboutStatusNow().detail==L"Aucune connexion internet"&&AboutStatusNow().button.label==L"Réessayer"&&v.error==L"Hors ligne · Réessayer"&&updates.LastCause()==UpdateCore::Engine::Cause::Offline,"E4: a failed check is named as such in « À propos »");
+                Expect(SettingsVersion().text==AboutTitle()+L" · Hors ligne"&&SettingsVersion().canCheck,"settings footer says « Hors ligne » (the real cause) and allows another check");PostMessageW(window,WM_CLOSE,0,0);}
         }else if(mode==L"norelease"){
             if(manualOffline&&v.phase==P::Checking)sawManualCheck=true;
             if(manualOffline&&sawManualCheck&&v.phase==P::Hidden&&!noReleaseDone){noReleaseDone=true;

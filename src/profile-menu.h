@@ -16,6 +16,15 @@
 // Track() is modal like ContextMenu::Menu::Track: it runs its own loop and returns the choice.
 // Clicking a profile row always switches profile (it never just opens the preview); → enters
 // the preview, Entrée there opens that tab in its window; ← or Échap returns to the row.
+//
+// Many profiles (QC 16/12 Réglages 19): the menu never leaves the work area. It drops 4 under the button, or flips
+// above it, at most to 8 from the work area's edge. When it is taller, only the profile rows scroll: « Liste des
+// onglets » + separator stay on top, separator + « Nouveau profil… » / « Nouvelle fenêtre privée » / « Gérer les
+// profils… » at the bottom. Below a 64 DIP profile zone the whole menu scrolls instead. Wheel / touchpad and the
+// keyboard (the chosen row is brought whole into view) glide on DrawerMotion::scroll (160 ms; reduced motion: at once).
+// 16 DIP fades at the zone's ends only where content remains; a 3 DIP #FFFFFF33 bar (r 2, 2 from the zone's right
+// edge) while the pointer is over the zone; scrolling profile rows keep 16 DIP on their right. The zone opens on the
+// current profile; the tab preview follows its row. Rows read « Travail, profil 1 sur 10, actuel ».
 #include <windows.h>
 #include <windowsx.h>
 #include <algorithm>
@@ -28,6 +37,7 @@
 #include "accessibility.h"
 #include "tooltip.h"        // PopupKit (text, fills, glyph cache, offscreen render)
 #include "profile-icons.h"
+#include "downloads.h"      // Lane, DrawerMotion::scroll
 
 namespace NativeChrome {
 namespace ProfileMenu {
@@ -69,6 +79,8 @@ inline constexpr UINT openDelayMs = 400, closeDelayMs = 300;
 inline constexpr float enterMs = 180, exitMs = 150, previewMs = 150, reducedMs = 100, enterSlide = 6, previewSlide = 4;
 inline constexpr float tint = .10f, neutralHover = .08f, focusRing = .5f;
 inline constexpr unsigned border = 0x0F;
+// QC Réglages 19: long menus.
+inline constexpr float edgeMargin = 8, minZone = 64, fade = 16, bar = 3, barInset = 2, barRadius = 2, barAlpha = .2f, scrollPadX = 16, wheelStep = 48;
 }
 
 // The French plural used by the windows lane and the accessible row name.
@@ -76,6 +88,10 @@ inline std::wstring WindowsPhrase(int n) { return TRP(profile_open_windows, n); 
 inline std::wstring RowName(const Profile& p) {
     std::wstring s = p.current ? TRF(settings_profile_this_window, p.name) : p.name;
     return TRF(a11y_status_and_prefix, s, p.windows > 0 ? WindowsPhrase(p.windows) : std::wstring(TR(profile_no_window)));
+}
+// The accessible name of a profile row: « Travail, profil 1 sur 10, actuel » (QC Réglages 19); its windows go in the help.
+inline std::wstring ProfileRowName(const Profile& p, int position, int count) {
+    return p.current ? TRF(profile_menu_row_current, p.name, std::to_wstring(position), std::to_wstring(count)) : TRF(profile_menu_row, p.name, std::to_wstring(position), std::to_wstring(count));
 }
 // « + 8 autres onglets · 2 autres fenêtres » (only the parts that are hidden).
 inline std::wstring OverflowLine(const Profile& p, int shown) {
@@ -111,6 +127,10 @@ private:
     bool done_ = false, reduced_ = false, keyed_ = false, previewShown_ = false, active_ = false; Choice choice_;
     int previewRow_ = -1, pendingRow_ = -1;       // row whose tabs the preview shows / will show
     POINT lastPointer_{}; bool corridor_ = false;
+    // Long menus: what scrolls, how far. Row tops stay in content coordinates (rows_); RowY gives the place on screen.
+    enum class Scroll { None, Zone, Whole };
+    Scroll mode_ = Scroll::None; float natural_ = 0, zoneTop_ = 0, zoneH_ = 0, zoneContent_ = 0, overflow_ = 0; int firstProfile_ = -1, lastProfile_ = -1;
+    Downloads::Lane scroll_, bar_; float pointerY_ = -1;
     static constexpr UINT InvokeMessage = WM_APP + 41;
     static constexpr UINT_PTR FrameTimer = 1, OpenTimer = 2, CloseTimer = 3;
 
@@ -128,7 +148,7 @@ private:
     bool PreviewHasOverflow() const { const Profile* p = TabsAt(previewRow_); return p && !OverflowLine(*p, PreviewCount()).empty(); }
 
     void Build() {
-        rows_.clear(); float y = Layout::pad + 1;
+        rows_.clear(); mode_ = Scroll::None; float y = Layout::pad + 1;
         auto add = [&](Kind k, int profile = -1) { Row r{k, profile, y, k == Kind::Separator ? Layout::separator : Layout::row}; y += r.height; rows_.push_back(r); };
         add(Kind::TabList); if (model_->reopenRow && !model_->privateWindow) add(Kind::Reopen); add(Kind::Separator);
         if (model_->privateWindow) { add(Kind::Private); menu_.width = Layout::width; menu_.height = y + Layout::pad + 1; return; }
@@ -137,6 +157,80 @@ private:
         // no registry record, nothing restored: the existing --private window).
         add(Kind::Separator); add(Kind::Create); add(Kind::Private); add(Kind::Manage);
         menu_.width = Layout::width; menu_.height = y + Layout::pad + 1;
+    }
+    // ---- long menus (QC Réglages 19) ------------------------------------------------------------
+    // Places the built menu against `anchor` (screen px) inside `work`: returns the window's top in px and sets the
+    // visible height (menu_.height, DIP) and what scrolls.
+    int Fit(RECT work, RECT anchor) {
+        natural_ = menu_.height; mode_ = Scroll::None; scroll_.Snap(0); bar_.Snap(0); zoneH_ = zoneContent_ = overflow_ = 0; firstProfile_ = lastProfile_ = -1;
+        for (int i = 0; i < static_cast<int>(rows_.size()); ++i) if (rows_[i].kind == Kind::Profile) { if (firstProfile_ < 0) firstProfile_ = i; lastProfile_ = i; }
+        const int h = Px(menu_, natural_), g = Px(menu_, 4), m = Px(menu_, Layout::edgeMargin), below = anchor.bottom + g;
+        if (below + h <= work.bottom) return below;                                                  // fits under the button
+        if (anchor.top - g - h >= work.top) return anchor.top - g - h;                               // fits above it
+        const int spaceBelow = work.bottom - m - below, spaceAbove = anchor.top - g - (work.top + m);
+        const bool down = spaceBelow >= spaceAbove;
+        int view = std::max(std::min(h, Px(menu_, 3 * Layout::row)), down ? spaceBelow : spaceAbove);
+        view = std::min(view, static_cast<int>(work.bottom - work.top));
+        int y = down ? below : anchor.top - g - view; y = std::max<int>(work.top, std::min<int>(y, work.bottom - view));
+        menu_.height = view / Scale(menu_);
+        if (menu_.height >= natural_ - .5f) { menu_.height = natural_; return y; }
+        if (firstProfile_ >= 0) {
+            zoneTop_ = rows_[firstProfile_].top; zoneContent_ = rows_[lastProfile_].top + rows_[lastProfile_].height - zoneTop_;
+            const float fixed = natural_ - zoneContent_; zoneH_ = menu_.height - fixed;
+            if (zoneH_ >= Layout::minZone) { mode_ = Scroll::Zone; overflow_ = zoneContent_ - zoneH_; return y; }
+        }
+        mode_ = Scroll::Whole; zoneTop_ = 0; zoneH_ = menu_.height; zoneContent_ = natural_; return y;
+    }
+    float ScrollNow() const { return mode_ == Scroll::None ? 0.f : scroll_.Value(Motion::Now()); }
+    float MaxScroll() const { return mode_ == Scroll::None ? 0.f : std::max(0.f, zoneContent_ - zoneH_); }
+    bool InZone(int i) const { return mode_ == Scroll::Whole || (mode_ == Scroll::Zone && rows_[i].kind == Kind::Profile); }
+    float RowY(int i) const {
+        const Row& r = rows_[i];
+        if (InZone(i)) return r.top - ScrollNow();
+        if (mode_ == Scroll::Zone && i > lastProfile_) return r.top - overflow_;
+        return r.top;
+    }
+    // Whole (or at least half) inside the visible zone: hittable and announced.
+    bool RowVisible(int i) const {
+        if (!InZone(i)) return true; const float y = RowY(i), top = mode_ == Scroll::Zone ? zoneTop_ : 0.f;
+        return y + rows_[i].height / 2 > top && y + rows_[i].height / 2 < top + zoneH_;
+    }
+    void ScrollTo(float target, bool animate) {
+        target = std::clamp(target, 0.f, MaxScroll()); const auto now = Motion::Now();
+        scroll_.Set(target, now, Motion::Milliseconds(0), animate && !reduced_ ? Downloads::DrawerMotion::scroll : Motion::Milliseconds(0));
+        if (menu_.hwnd) { SetTimer(menu_.hwnd, FrameTimer, 10, nullptr); InvalidateRect(menu_.hwnd, nullptr, FALSE); }
+        ScrollFrame();
+    }
+    // Brings row `i` whole into the zone (keyboard, the current profile at opening).
+    void RevealRow(int i, bool animate) {
+        if (i < 0 || i >= static_cast<int>(rows_.size()) || !InZone(i)) return;
+        const float rel = rows_[i].top - (mode_ == Scroll::Zone ? zoneTop_ : 0.f); float target = scroll_.Target();
+        if (rel < target) target = rel; else if (rel + rows_[i].height > target + zoneH_) target = rel + rows_[i].height - zoneH_;
+        if (mode_ == Scroll::Whole && i == 0) target = 0; if (mode_ == Scroll::Whole && i + 1 == static_cast<int>(rows_.size())) target = MaxScroll();
+        if (target != scroll_.Target()) ScrollTo(target, animate);
+    }
+    // Each scroll frame: the preview stays beside its row (closed once the row leaves the zone); under a still pointer the
+    // hovered row follows the content.
+    void ScrollFrame() {
+        if (mode_ == Scroll::None) return;
+        if (previewShown_ && previewRow_ >= 0) {
+            if (!RowVisible(previewRow_)) ClosePreview();
+            else if (preview_.hwnd && !preview_.entering && !preview_.leaving) {
+                const RECT work = WorkArea({menu_.final.x, menu_.final.y}); const int h = Px(preview_, preview_.height);
+                int y = menu_.final.y + Px(menu_, RowY(previewRow_)) - Px(menu_, Layout::pad + 1); y = std::max<int>(work.top, std::min<int>(y, work.bottom - h));
+                if (y != preview_.final.y) { preview_.final.y = y; SetWindowPos(preview_.hwnd, nullptr, preview_.final.x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
+            }
+        }
+        if (!menu_.keyboard && pointerY_ >= 0 && scroll_.Moving(Motion::Now())) { const int row = HitRow(pointerY_); if (row != menu_.hover && !corridor_) SetHover(row, false); }
+    }
+    void ShowBar(bool on) { bar_.Set(on ? 1.f : 0.f, Motion::Now(), Motion::Milliseconds(0), Motion::Milliseconds(reduced_ ? 100 : 120)); if (menu_.hwnd) SetTimer(menu_.hwnd, FrameTimer, 10, nullptr); }
+    void Fade(Chrome& c, float x0, float x1, float edge, float inner, float alpha) {
+        if (alpha <= 0) return; auto* t = c.RenderTarget(); const float k = Design::Surface::canvas;
+        const D2D1_GRADIENT_STOP stops[2] = {{0, D2D1::ColorF(k, k, k, alpha)}, {1, D2D1::ColorF(k, k, k, 0)}};
+        ID2D1GradientStopCollection* col = nullptr; ID2D1LinearGradientBrush* br = nullptr;
+        if (SUCCEEDED(t->CreateGradientStopCollection(stops, 2, &col)) && SUCCEEDED(t->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({0, edge}, {0, inner}), col, &br)))
+            t->FillRectangle({x0, std::min(edge, inner), x1, std::max(edge, inner)}, br);
+        if (br) br->Release(); if (col) col->Release();
     }
     std::wstring Label(const Row& r) const {
         switch (r.kind) {
@@ -221,7 +315,7 @@ private:
         const int w = Px(preview_, preview_.width), h = Px(preview_, preview_.height), g = Px(menu_, Layout::previewGap);
         int x = r.right + g, fromX = -1;
         if (x + w > work.right) { x = r.left - g - w; fromX = 1; }
-        int y = r.top + Px(menu_, rows_[row].top) - Px(menu_, Layout::pad + 1);
+        int y = r.top + Px(menu_, RowY(row)) - Px(menu_, Layout::pad + 1);
         y = std::max<int>(work.top, std::min<int>(y, work.bottom - h));
         Show(preview_, std::max<int>(x, work.left), y, false, fromX); previewShown_ = true;
         Invalidate(menu_);
@@ -259,12 +353,16 @@ private:
         preview_.keyboard = keyboard; if (preview_.hover == i) return; preview_.hover = i; Interact(preview_);
         if (keyboard && i >= 0 && preview_.uia.Listening()) preview_.uia.Raise(RowKey(i), UIA_AutomationFocusChangedEventId);
     }
-    int HitRow(float y) const { for (size_t i = 0; i < rows_.size(); ++i) if (y >= rows_[i].top && y < rows_[i].top + rows_[i].height) return Selectable(rows_[i]) ? static_cast<int>(i) : -1; return -1; }
+    int HitRow(float y) const {
+        if (mode_ == Scroll::Zone && y >= zoneTop_ && y < zoneTop_ + zoneH_) { for (int i = firstProfile_; i <= lastProfile_; ++i) { const float t = RowY(i); if (y >= t && y < t + rows_[i].height) return i; } return -1; }
+        for (size_t i = 0; i < rows_.size(); ++i) { if (mode_ == Scroll::Zone && rows_[i].kind == Kind::Profile) continue; const float t = RowY(static_cast<int>(i)); if (y >= t && y < t + rows_[i].height) return Selectable(rows_[i]) ? static_cast<int>(i) : -1; }
+        return -1;
+    }
     bool IsReopen(int row) const { return row >= 0 && row < static_cast<int>(rows_.size()) && rows_[row].kind == Kind::Reopen; }
     int HitPreview(float y) const { const int i = static_cast<int>(std::floor((y - Layout::pad - 1) / Layout::previewRow)); return i >= 0 && i < PreviewCount() ? i : -1; }
     void Move(int step, bool fromStart = false) {
         const int n = static_cast<int>(rows_.size()); int i = fromStart ? (step > 0 ? -1 : n) : menu_.hover;
-        for (int k = 0; k < n; ++k) { i = (i + step + n) % n; if (Selectable(rows_[i])) { SetHover(i, true); return; } }
+        for (int k = 0; k < n; ++k) { i = (i + step + n) % n; if (Selectable(rows_[i])) { SetHover(i, true); RevealRow(i, true); return; } }
     }
     void MovePreview(int step, bool fromStart = false) {
         const int n = PreviewCount(); if (!n) return; int i = fromStart ? (step > 0 ? 0 : n - 1) : (preview_.hover < 0 ? 0 : (preview_.hover + step + n) % n);
@@ -292,7 +390,7 @@ private:
         if (i < 0 || i >= static_cast<int>(rows_.size()) || rows_[i].kind != Kind::Profile) return;
         Choice c; c.action = Action::NewWindow; c.profile = model_->profiles[rows_[i].profile].id; c.keyboard = true; Finish(c);
     }
-    POINT RowAnchor(int i) const { RECT r{}; GetWindowRect(menu_.hwnd, &r); const float k = menu_.dpi / 96.f; return {r.left + static_cast<LONG>((Layout::pad + Layout::padX) * k), r.top + static_cast<LONG>((rows_[i].top + rows_[i].height) * k)}; }
+    POINT RowAnchor(int i) const { RECT r{}; GetWindowRect(menu_.hwnd, &r); const float k = menu_.dpi / 96.f; return {r.left + static_cast<LONG>((Layout::pad + Layout::padX) * k), r.top + static_cast<LONG>((RowY(i) + rows_[i].height) * k)}; }
     void ActivateTab(int i) {
         const Profile* p = TabsAt(previewRow_); if (!p || i < 0 || i >= PreviewCount()) return;
         Choice c; c.action = IsReopen(previewRow_) ? Action::ReopenWindow : Action::OpenTab; c.profile = p->id; c.session = p->tabs[i].session; c.tab = p->tabs[i].index; Finish(c);
@@ -334,7 +432,7 @@ private:
         const auto now = Motion::Now();
         t->BeginDraw(); if (&s == &menu_) PaintMenu(s.chrome, now); else PaintPreview(s.chrome, now);
         if (t->EndDraw() == D2DERR_RECREATE_TARGET) s.chrome.RecreateTarget();
-        if (!s.motion.NextWake(now).delay && !s.entering && !s.leaving) KillTimer(s.hwnd, FrameTimer);
+        if (!s.motion.NextWake(now).delay && !s.entering && !s.leaving && !(&s == &menu_ && (scroll_.Moving(now) || bar_.Moving(now)))) KillTimer(s.hwnd, FrameTimer);
     }
     void Glyph(Chrome& c, const char* path, D2D1_RECT_F box, float size, D2D1_COLOR_F color) { glyphs_.Draw(c, path, box, size, color); }
     void PaintMenu(Chrome& c, Motion::Time now) {
@@ -342,10 +440,14 @@ private:
         c.keyboardModality = menu_.keyboard;
         const float left = Layout::pad + 1, right = menu_.width - Layout::pad - 1;
         PopupKit::Type label{14, 20};
+        const bool scrolls = mode_ != Scroll::None; const float zoneBottom = zoneTop_ + zoneH_;
         for (size_t i = 0; i < rows_.size(); ++i) {
-            const Row& r = rows_[i];
-            if (r.kind == Kind::Separator) { PopupKit::Fill(c, {left + Layout::padX, r.top + 4, right - Layout::padX, r.top + 5}, 0, PopupKit::White(Layout::border / 255.f)); continue; }
-            const D2D1_RECT_F box{left, r.top, right, r.top + r.height};
+            const Row& r = rows_[i]; const float y = RowY(static_cast<int>(i)); const bool zoned = InZone(static_cast<int>(i));
+            if (zoned && (y + r.height <= zoneTop_ || y >= zoneBottom)) continue;
+            if (zoned && mode_ == Scroll::Zone) t->PushAxisAlignedClip({0, zoneTop_, menu_.width, zoneBottom}, D2D1_ANTIALIAS_MODE_ALIASED);
+            struct Pop { ID2D1RenderTarget* t; bool on; ~Pop() { if (on) t->PopAxisAlignedClip(); } } pop{t, zoned && mode_ == Scroll::Zone};
+            if (r.kind == Kind::Separator) { PopupKit::Fill(c, {left + Layout::padX, y + 4, right - Layout::padX, y + 5}, 0, PopupKit::White(Layout::border / 255.f)); continue; }
+            const D2D1_RECT_F box{left, y, right, y + r.height};
             const Profile* p = r.kind == Kind::Profile ? &model_->profiles[r.profile] : nullptr;
             const auto v = menu_.motion.Visual(static_cast<int>(i) + 1, now);
             // Hover / keyboard focus / the row whose preview is open: profile ink at 10 % (white 8 % elsewhere).
@@ -364,7 +466,7 @@ private:
             const char* path = r.kind == Kind::TabList ? ProfileIcons::Bold::tabs : r.kind == Kind::Reopen ? ContextGlyph::clockCounterClockwise : r.kind == Kind::Create ? ProfileIcons::Bold::plus : r.kind == Kind::Private ? Design::PrivateChip::eyeSlash : r.kind == Kind::Manage ? ProfileIcons::Bold::gear : ProfileIcons::Fill(p->icon.c_str());
             Glyph(c, path, gbox, Layout::glyph, p ? D2D1::ColorF(p->ink.r, p->ink.g, p->ink.b, 1) : PopupKit::White(.7f * dim));
             x = gbox.right + Layout::gap;
-            float tail = box.right - Layout::padX;
+            float tail = box.right - (scrolls && zoned ? Layout::scrollPadX : Layout::padX);   // room for the bar
             if (r.kind == Kind::Reopen) {   // the chevron of « Avec un autre site »: the row opens a preview
                 const D2D1_RECT_F chevron{tail - Layout::chevron, cy - Layout::chevron / 2, tail, cy + Layout::chevron / 2};
                 Glyph(c, ContextGlyph::caretRight, chevron, Layout::chevron, PopupKit::White(.5f * dim));
@@ -386,6 +488,16 @@ private:
                 tail = lane.left - Layout::gap;
             }
             PopupKit::DrawText(c, Label(r), {x, cy - 10, tail, cy + 10}, label, PopupKit::White((.9f + .1f * h) * dim));
+        }
+        if (scrolls) {   // fades where content remains, then the bar
+            const float s = ScrollNow(), max = MaxScroll();
+            Fade(c, left, right, zoneTop_, zoneTop_ + Layout::fade, std::clamp(s / Layout::fade, 0.f, 1.f));
+            Fade(c, left, right, zoneBottom, zoneBottom - Layout::fade, std::clamp((max - s) / Layout::fade, 0.f, 1.f));
+            const float a = bar_.Value(now);
+            if (a > 0 && zoneContent_ > 0) {
+                const float len = std::max(24.f, zoneH_ * zoneH_ / zoneContent_), y = zoneTop_ + (max > 0 ? s / max : 0.f) * (zoneH_ - len), x = right - Layout::barInset - Layout::bar;
+                PopupKit::Fill(c, {x, y, x + Layout::bar, y + len}, Layout::barRadius, PopupKit::White(Layout::barAlpha * a));
+            }
         }
         PopupKit::Outline(c, menu_.width, menu_.height, Layout::radius, PopupKit::White(Layout::border / 255.f));
     }
@@ -447,7 +559,7 @@ private:
         case WM_ACTIVATE: if (LOWORD(w) != WA_INACTIVE) active_ = true; else if (active_ && !done_ && !Of(reinterpret_cast<HWND>(lp))) Finish({}); return 0;
         case WM_TIMER:
             if (!s) return 0;
-            if (w == FrameTimer) { if (s->entering || s->leaving) Step(*s, Motion::Now()); if (IsWindowVisible(h)) InvalidateRect(h, nullptr, FALSE); return 0; }
+            if (w == FrameTimer) { if (s->entering || s->leaving) Step(*s, Motion::Now()); if (isMenu) ScrollFrame(); if (IsWindowVisible(h)) InvalidateRect(h, nullptr, FALSE); return 0; }
             if (w == OpenTimer) { KillTimer(h, OpenTimer); if (pendingRow_ >= 0 && pendingRow_ == menu_.hover) OpenPreview(pendingRow_, false); return 0; }
             if (w == CloseTimer) { KillTimer(h, CloseTimer); if (preview_.hover < 0 && menu_.hover != previewRow_) { ClosePreview(); if (menu_.hover >= 0) { const int row = menu_.hover; menu_.hover = -1; SetHover(row, false); } } return 0; }
             return 0;
@@ -457,7 +569,9 @@ private:
             POINT screen{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}; ClientToScreen(h, &screen);
             keyed_ = false;
             if (isMenu) {
-                const int row = HitRow(GET_Y_LPARAM(lp) / Scale(menu_));
+                pointerY_ = GET_Y_LPARAM(lp) / Scale(menu_);
+                if (mode_ != Scroll::None) ShowBar(mode_ == Scroll::Whole || (pointerY_ >= zoneTop_ && pointerY_ < zoneTop_ + zoneH_));
+                const int row = HitRow(pointerY_);
                 // Safe corridor: while heading for the open preview, other rows do not steal it.
                 if (previewShown_ && row != previewRow_ && InCorridor(screen)) { corridor_ = true; SetTimer(menu_.hwnd, CloseTimer, Layout::closeDelayMs, nullptr); lastPointer_ = screen; return 0; }
                 corridor_ = false; lastPointer_ = screen; SetHover(row, false);
@@ -466,9 +580,11 @@ private:
         }
         case WM_MOUSELEAVE:
             if (!s || ignorePointer) return 0;
-            if (isMenu) { if (!menu_.keyboard && !corridor_) SetHover(-1, false); if (previewShown_) SetTimer(menu_.hwnd, CloseTimer, Layout::closeDelayMs, nullptr); }
+            if (isMenu) { pointerY_ = -1; if (mode_ != Scroll::None) ShowBar(false); if (!menu_.keyboard && !corridor_) SetHover(-1, false); if (previewShown_) SetTimer(menu_.hwnd, CloseTimer, Layout::closeDelayMs, nullptr); }
             else { SetPreviewHover(-1, false); SetTimer(menu_.hwnd, CloseTimer, Layout::closeDelayMs, nullptr); }
             return 0;
+        // Wheel and touchpad: the zone glides 48 DIP a notch (DrawerMotion::scroll; reduced motion: at once).
+        case WM_MOUSEWHEEL: if (isMenu && mode_ != Scroll::None) ScrollTo(scroll_.Target() - GET_WHEEL_DELTA_WPARAM(w) / 120.f * Layout::wheelStep, true); return 0;
         case WM_RBUTTONUP: if (s && isMenu) { keyed_ = false; const int row = HitRow(GET_Y_LPARAM(lp) / Scale(*s)); POINT at{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}; ClientToScreen(h, &at); RowMenu(row, at); } return 0;
         case WM_LBUTTONDOWN: if (s) { s->pressed = isMenu ? HitRow(GET_Y_LPARAM(lp) / Scale(*s)) : HitPreview(GET_Y_LPARAM(lp) / Scale(*s)); Interact(*s); } return 0;
         case WM_LBUTTONUP: {
@@ -504,12 +620,12 @@ public:
         std::vector<Accessibility::Node> nodes; if (!model_) return nodes;
         RECT window{}; if (menu_.hwnd) GetWindowRect(menu_.hwnd, &window); const float k = (menu_.dpi ? menu_.dpi : 96) / 96.f;   // no window: the test tree
         Accessibility::Node m; m.key = MenuKey; m.role = Accessibility::Role::Menu; m.name = TR(settings_profiles); m.automationId = L"ProfileMenu"; m.focusable = false; m.bounds = window; nodes.push_back(m);
-        int count = 0; for (const auto& r : rows_) if (r.kind != Kind::Separator) ++count;
-        int position = 0;
+        int count = 0, profiles = 0; for (const auto& r : rows_) { if (r.kind != Kind::Separator) ++count; if (r.kind == Kind::Profile) ++profiles; }
+        int position = 0, profilePosition = 0;
         for (size_t i = 0; i < rows_.size(); ++i) {
             const Row& r = rows_[i]; if (r.kind == Kind::Separator) continue;
             Accessibility::Node n; n.key = RowKey(static_cast<int>(i)); n.parent = MenuKey; n.role = Accessibility::Role::MenuItem; n.position = ++position; n.count = count;
-            n.name = r.kind == Kind::Profile ? RowName(model_->profiles[r.profile]) : Label(r);
+            n.name = r.kind == Kind::Profile ? ProfileRowName(model_->profiles[r.profile], ++profilePosition, profiles) : Label(r);
             if (r.kind == Kind::TabList) n.automationId = L"ProfileMenuTabList";
             else if (r.kind == Kind::Reopen) {
                 n.automationId = L"ProfileMenuReopenWindow"; n.enabled = ReopenEnabled();
@@ -526,14 +642,16 @@ public:
             else {
                 const Profile& p = model_->profiles[r.profile]; n.automationId = L"ProfileMenuProfile"; if (p.current) n.status = TR(menu_item_selected);
                 n.accelerator = TR(key_shift_f10);   // its context menu: « Ouvrir dans une nouvelle fenêtre »
+                n.help = p.windows > 0 ? WindowsPhrase(p.windows) : std::wstring(TR(profile_no_window));   // its windows, then its tabs
                 if (!p.tabs.empty()) {   // the preview, also exposed as the row's description
-                    std::wstring help; const int shown = std::min<int>(Layout::maxPreview, static_cast<int>(p.tabs.size()));
-                    for (int t = 0; t < shown; ++t) help += (t ? L" ; " : L"") + (p.tabs[t].title.empty() ? p.tabs[t].site : p.tabs[t].title);
+                    std::wstring help = n.help + L" ; "; const int shown = std::min<int>(Layout::maxPreview, static_cast<int>(p.tabs.size()));
+                    for (int t = 0; t < shown; ++t) help += std::wstring(t ? L" ; " : L"") + (p.tabs[t].title.empty() ? p.tabs[t].site : p.tabs[t].title);
                     const auto more = OverflowLine(p, shown); if (!more.empty()) help += L" ; " + more;
                     n.help = help;   // no ExpandCollapse: a MenuItem with it loses Invoke (UIA bridge), and the row must switch
                 }
             }
-            n.bounds = {window.left + static_cast<LONG>(Layout::pad * k), window.top + static_cast<LONG>(r.top * k), window.right - static_cast<LONG>(Layout::pad * k), window.top + static_cast<LONG>((r.top + r.height) * k)};
+            const float ry = RowY(static_cast<int>(i)); if (!RowVisible(static_cast<int>(i))) n.offscreen = true;
+            n.bounds = {window.left + static_cast<LONG>(Layout::pad * k), window.top + static_cast<LONG>(ry * k), window.right - static_cast<LONG>(Layout::pad * k), window.top + static_cast<LONG>((ry + r.height) * k)};
             const RECT rowBounds = n.bounds; const bool profile = r.kind == Kind::Profile;
             nodes.push_back(std::move(n));
             if (profile) {   // the row's context action as a real Invoke target (Shift+F10 / Menu / right-click open the same)
@@ -577,11 +695,11 @@ public:
         if (!owner_ || Open()) return {};
         model_ = &model; done_ = false; active_ = false; reduced_ = reduced; keyed_ = keyboard; choice_ = {}; previewShown_ = false; previewRow_ = pendingRow_ = -1; corridor_ = false;
         Create(menu_); if (!menu_.hwnd) return {};
-        menu_.dpi = GetDpiForWindow(owner_); Build(); menu_.hover = menu_.pressed = -1; menu_.keyboard = false;
+        menu_.dpi = GetDpiForWindow(owner_); Build(); menu_.hover = menu_.pressed = -1; menu_.keyboard = false; pointerY_ = -1;
         const RECT work = WorkArea({anchor.left, anchor.bottom});
-        const int w = Px(menu_, menu_.width), h = Px(menu_, menu_.height), g = Px(menu_, 4);
-        int x = std::max<int>(work.left, std::min<int>(anchor.left, work.right - w)), y = anchor.bottom + g;
-        if (y + h > work.bottom) y = std::max<int>(work.top, anchor.top - g - h);
+        const int w = Px(menu_, menu_.width);
+        const int x = std::max<int>(work.left, std::min<int>(anchor.left, work.right - w)), y = Fit(work, anchor);
+        for (int i = 0; i < static_cast<int>(rows_.size()); ++i) if (rows_[i].kind == Kind::Profile && model_->profiles[rows_[i].profile].current) RevealRow(i, false);   // opens on the current profile
         Show(menu_, x, y, true, 0);
         if (keyboard) Move(1, true);
         MSG msg;
@@ -602,6 +720,21 @@ public:
     }
     // ---- test hooks (offscreen render, state) ----
     const std::vector<Row>& Rows() const { return rows_; }
+    // Long menus: placement and scrolling without a window (`dpi` as the owner's). Returns the window's top (px).
+    struct FitResult { int y = 0; float height = 0, zone = 0, scroll = 0; int mode = 0; };
+    FitResult TestFit(const Model& m, RECT work, RECT anchor, UINT dpi, bool reduced = true) {
+        model_ = &m; reduced_ = reduced; menu_.dpi = dpi; Build(); FitResult r; r.y = Fit(work, anchor);
+        for (int i = 0; i < static_cast<int>(rows_.size()); ++i) if (rows_[i].kind == Kind::Profile && m.profiles[rows_[i].profile].current) RevealRow(i, false);
+        r.height = menu_.height; r.zone = zoneH_; r.mode = static_cast<int>(mode_); r.scroll = ScrollNow(); return r;   // model kept: TestScroll / TestRowY follow
+    }
+    float TestRowY(int i) const { return RowY(i); }
+    int TestHitRow(float y) const { return HitRow(y); }
+    float TestMaxScroll() const { return MaxScroll(); }
+    void TestWheel(int delta) { ScrollTo(scroll_.Target() - delta / 120.f * Layout::wheelStep, true); }
+    void TestMove(int step, bool fromStart = false) { Move(step, fromStart); }
+    float TestScrollTarget() const { return scroll_.Target(); }
+    std::vector<Accessibility::Node> TestNodesAfterFit() const { return MenuNodes(); }
+    void TestDone() { model_ = nullptr; mode_ = Scroll::None; menu_.hover = -1; }
     int HoverRow() const { return menu_.hover; }
     // Motion test hooks: presence of the menu surface entering / leaving at `ms` after the gesture.
     float TestEnterPresence(float ms, bool reduced) { reduced_ = reduced; menu_.entering = true; menu_.leaving = false; menu_.enterFrom = 0; const auto t = Motion::Now(); menu_.opened = t; return Presence(menu_, t + std::chrono::duration_cast<Motion::Clock::duration>(std::chrono::duration<double, std::milli>(ms))); }

@@ -246,6 +246,10 @@ def existing_fixtures() -> None:
     # test-lottie.py: loading, frame clock, lottie, clipboard gate, design system, hover, ui
     script('test-lottie.py (native lottie/ui fixtures)', ROOT / 'test-lottie.py')
     fixture('session_test', [*STRICT, 'tests/session_test.cpp'])
+    # Profiles backend (src/profiles.h, test-profiles.ps1): registry, delete / undo / crash recovery, window routing, and
+    # DefaultEntries covering every dataDir store in src (a default-profile delete leaves none behind). Inside
+    # build\profiles-sandbox only, real child processes, no window.
+    fixture('profiles_test', ['-O1', *STRICT, '-municode', 'tests/profiles_test.cpp'])
     # Mode Focus (src/focus-mode.h, design/focus-mode-plan.md): panel geometry, hit box, slide timing, easing, hole spans.
     fixture('focus_mode_test', [*STRICT, 'tests/focus_mode_test.cpp'])
     # Its entry / exit motion (src/focus-motion.h, design/focus-motion-report.md): spring 1.0 / 0.3 s, interruption, fades, glued layout.
@@ -299,6 +303,12 @@ def existing_fixtures() -> None:
     default_browser_evidence.mkdir(parents=True, exist_ok=True)
     fixture('default_browser_settings_test', [*LOOSE, '-Werror', '-municode', *TVG, WV2, 'tests/default_browser_settings_test.cpp', 'src/native-lottie.cpp', THORVG,
             *UI_LIBS, '-loleaut32', '-lshell32', '-lmsimg32', '-lbcrypt'], [ROOT, default_browser_evidence])
+    # QC 16/12 « Réglages » (search 2, errors 6 / 7, texts 13 / 14, the card 5 / 18 at 300…920 DIP, « Tout retirer » with
+    # « Annuler » 1, « Adresses e‑mail » 3): the real drawer, fake hooks, captures FR / EN at 96 and 192 dpi.
+    settings_qc_evidence = ROOT / 'build/settings-qc/captures'
+    settings_qc_evidence.mkdir(parents=True, exist_ok=True)
+    fixture('settings_qc_test', [*LOOSE, '-Werror', '-municode', *TVG, WV2, 'tests/settings_qc_test.cpp', 'src/native-lottie.cpp', THORVG,
+            *UI_LIBS, '-loleaut32', '-lshell32', '-lmsimg32', '-lbcrypt'], [ROOT, settings_qc_evidence])
     # Réglages › the version line opens « À propos de Browser » (Paper « À propos : point d'entrée » A). Windowless: the
     # drawer is never shown. Its real-window twin (night run only): tests/e2e/about_entry_e2e.py.
     about_evidence = ROOT / 'build/settings-about/captures'
@@ -428,6 +438,11 @@ def existing_fixtures() -> None:
     # Screen-reader view of the chrome through a real UI Automation client (issue #2)
     # Native menus: a submenu's row hover follows the pointer mid-entrance (cascade, keyboard, reduced motion)
     fixture('context_menu_hover_test', [*LOOSE, '-municode', *TVG, 'tests/ui/context_menu_hover_test.cpp', 'src/native-lottie.cpp', THORVG, *UI_LIBS, '-lshell32', '-loleaut32'], [ROOT])
+    # QA Fenêtres 2: a menu taller than the screen stays inside it and scrolls (wheel, keys, bar, UIA); renders the board's states
+    menu_scroll_evidence = ROOT / 'build/context-menu-scroll-qa'
+    menu_scroll_evidence.mkdir(parents=True, exist_ok=True)
+    fixture('context_menu_scroll_test', [*LOOSE, '-municode', *TVG, 'tests/ui/context_menu_scroll_test.cpp', 'src/native-lottie.cpp', THORVG, *UI_LIBS, '-lshell32', '-loleaut32'],
+            [ROOT, menu_scroll_evidence])
     # Suggestions popup and Favoris drawer redraw at the DPI of the monitor they land on (SKIP with a single DPI, as on CI).
     fixture('address_popup_dpi_test', [*LOOSE, '-Werror', '-municode', *TVG, WV2, 'tests/ui/address_popup_dpi_test.cpp', 'src/native-lottie.cpp', THORVG, *UI_LIBS, '-lshell32', '-loleaut32', '-lmsimg32', '-lshcore'], [ROOT])
     fixture('select_all_test', [*STRICT, 'tests/ui/select_all_test.cpp', '-luser32', '-lcomctl32', '-ldwmapi', '-lgdi32'])
@@ -448,6 +463,8 @@ def existing_fixtures() -> None:
     fixture('download_file_kinds_test', [*STRICT, '-municode', *TVG, 'tests/downloads/download_file_kinds_test.cpp', 'src/native-lottie.cpp', THORVG,
             '-ld2d1', '-ldwrite', '-lwindowscodecs', '-lole32', '-luuid', '-lcomctl32', '-lgdi32', '-ldwmapi', '-lshell32'],
             [ROOT, downloads_evidence])
+    # Screen readers: a download finished, failed, blocked or held is said once, several together as one message (no window)
+    fixture('download_announce_test', [*STRICT, 'tests/downloads/download_announce_test.cpp'])
     # Browsing history drawer opened by the toolbar button (same line as test-history.ps1)
     history_evidence = ROOT / 'build/history-qa'
     history_evidence.mkdir(parents=True, exist_ok=True)

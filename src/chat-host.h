@@ -32,6 +32,7 @@
 #include "chat-tools.h"
 #include "chat-options.h"
 #include "chat-bubble.h"
+#include "chat-reason.h"   // compact B: a failed step's reason, cleaned before the panel sees it
 #if __has_include("chat-transition.h")
 #include "chat-transition.h"   // R36 (H2): the page shows the agent's changes with a fade / the values gliding
 #define CHAT_HAS_TRANSITION 1
@@ -95,6 +96,29 @@ SJ::Value PanelStrings() {
         {"chat_cb_failures_other", I::chat_cb_failures_other}, {"chat_cb_annotations_one", I::chat_cb_annotations_one},
         {"chat_cb_annotations_other", I::chat_cb_annotations_other}, {"chat_cb_annotations_read_one", I::chat_cb_annotations_read_one},
         {"chat_cb_annotations_read_other", I::chat_cb_annotations_read_other}, {"chat_cb_kept_one", I::chat_cb_kept_one},
+        {"chat_cb_ann_done_one", I::chat_cb_ann_done_one},
+        {"chat_cb_ann_done_other", I::chat_cb_ann_done_other},
+        {"chat_cb_ann_left_one", I::chat_cb_ann_left_one},
+        {"chat_cb_ann_left_other", I::chat_cb_ann_left_other},
+        {"chat_cb_ann_left_alone_one", I::chat_cb_ann_left_alone_one},
+        {"chat_cb_ann_left_alone_other", I::chat_cb_ann_left_alone_other},
+        {"chat_cb_ann_released", I::chat_cb_ann_released},
+        {"chat_cb_ann_released_why", I::chat_cb_ann_released_why},
+        {"chat_cb_ann_needs", I::chat_cb_ann_needs},
+        {"chat_cb_ann_needs_why", I::chat_cb_ann_needs_why},
+        {"chat_cb_ann_dismissed", I::chat_cb_ann_dismissed},
+        {"chat_cb_ann_dismissed_why", I::chat_cb_ann_dismissed_why},
+        {"chat_cb_ann_released_tip", I::chat_cb_ann_released_tip},
+        {"chat_cb_ann_released_tip_why", I::chat_cb_ann_released_tip_why},
+        {"chat_cb_ann_needs_tip", I::chat_cb_ann_needs_tip},
+        {"chat_cb_ann_needs_tip_why", I::chat_cb_ann_needs_tip_why},
+        {"chat_cb_ann_dismissed_tip", I::chat_cb_ann_dismissed_tip},
+        {"chat_cb_ann_dismissed_tip_why", I::chat_cb_ann_dismissed_tip_why},
+        {"chat_cb_ann_no_note", I::chat_cb_ann_no_note},
+        {"chat_cb_ann_failed", I::chat_cb_ann_failed},
+        {"chat_cb_ann_failed_why", I::chat_cb_ann_failed_why},
+        {"chat_cb_ann_failed_tip", I::chat_cb_ann_failed_tip},
+        {"chat_cb_ann_failed_tip_why", I::chat_cb_ann_failed_tip_why},
         {"chat_cb_kept_other", I::chat_cb_kept_other}, {"chat_cb_failed", I::chat_cb_failed},
         {"chat_cb_moved", I::chat_cb_moved}, {"chat_cb_on_page", I::chat_cb_on_page},
         {"chat_cb_in_folder", I::chat_cb_in_folder}, {"chat_cb_waiting", I::chat_cb_waiting},
@@ -200,6 +224,18 @@ SJ::Value PanelStrings() {
         {"chat_cb_view_loading", I::chat_cb_view_loading},
         {"chat_cb_view_no_preview", I::chat_cb_view_no_preview},
         {"chat_cb_view_no_preview_type", I::chat_cb_view_no_preview_type},
+        {"chat_cb_why_access", I::chat_cb_why_access},
+        {"chat_cb_why_access_windows", I::chat_cb_why_access_windows},
+        {"chat_cb_why_not_found", I::chat_cb_why_not_found},
+        {"chat_cb_why_timeout", I::chat_cb_why_timeout},
+        {"chat_cb_why_exit", I::chat_cb_why_exit},
+        {"chat_cb_why_none", I::chat_cb_why_none},
+        {"chat_cb_state_access", I::chat_cb_state_access},
+        {"chat_cb_state_not_found", I::chat_cb_state_not_found},
+        {"chat_cb_state_timeout", I::chat_cb_state_timeout},
+        {"chat_cb_state_exit", I::chat_cb_state_exit},
+        {"chat_cb_view_open_file", I::chat_cb_view_open_file}, {"chat_cb_view_open_file_label", I::chat_cb_view_open_file_label},
+        {"chat_cb_view_file_deleted", I::chat_cb_view_file_deleted},
         {"chat_cb_view_copy_diff", I::chat_cb_view_copy_diff},
         {"chat_cb_view_diff_label", I::chat_cb_view_diff_label},
         {"chat_cb_view_line_added", I::chat_cb_view_line_added},
@@ -320,7 +356,10 @@ struct Turn {
     std::size_t startItem = std::size_t(-1);       // D6: its `turn.start` in convo.items (model + effort filled in once known)
     std::string markSelector; std::string planPermission, planId; std::vector<Acp::PlanEntry> lastPlan; std::vector<Acp::PermissionOption> planOptions;
     Acp::Error failure; Problem problem;   // why it failed (an agent error code, or our own sentence)
-    struct OurCall { ChatTools::Ours tool = ChatTools::Ours::None; std::string annotation; int count = -1; bool done = false; std::set<std::string> read; };   // read: ids of the annotations a list / get read
+    struct OurCall { ChatTools::Ours tool = ChatTools::Ours::None; std::string annotation; int count = -1; bool done = false; std::set<std::string> read;   // read: ids of the annotations a list / get read
+                     std::string input; bool counted = false;   // its arguments (outcome, reason, summary), the richest the adapter sent; counted: in `notes` once
+                     std::string result; };   // the bridge's last answer (its text): one of its errors makes the call count for nothing
+    ChatTools::NotesLedger notes;   // case 15: the annotations this turn finished or gave back, each with its last state
     std::map<std::string, OurCall> ourCalls;   // tool call id -> one of our annotation tools (its step line is ours to word)
     std::map<std::string, std::string> toolKinds;   // tool call id -> its ACP kind (an update may not repeat it)
     std::set<std::string> refusedTools, droppedTools;   // tool call id -> its request was refused by the user / withdrawn unanswered (stop): the step never happened
@@ -328,7 +367,7 @@ struct Turn {
 };
 struct Convo { ChatStore::Conversation data; int turnSeq = 0; bool preambleSent = false; std::string recap; };   // recap (R42): given with the next prompt to the agent that took the chat over
 ChatPanelView::View view; PanelState panelState = PanelState::Closed; bool panelReady = false, uiInit = false, picking = false;
-HWND post = nullptr; constexpr UINT AcpWake = WM_APP + 21; constexpr UINT_PTR DestroyTimer = 1, AgentIdleTimer = 2, RearmTimer = 3, MarkTimer = 4, FolderTimer = 5, HoverTimer = 6, WarmTimer = 7, StopTimer = 8, HeldTimer = 9, PanelFocusTimer = 10, LimitTimer = 11, ModelReadTimer = 12, KeysBackTimer = 13;
+HWND post = nullptr; constexpr UINT AcpWake = WM_APP + 21; constexpr UINT_PTR DestroyTimer = 1, AgentIdleTimer = 2, RearmTimer = 3, MarkTimer = 4, FolderTimer = 5, HoverTimer = 6, WarmTimer = 7, StopTimer = 8, HeldTimer = 9, PanelFocusTimer = 10, LimitTimer = 11, ModelReadTimer = 12, KeysBackTimer = 13, PeekTimer = 14;
 // QA (C1, Q's « c1_prechauffage_retarde »): BROWSER_CHAT_TEST_WARM_DELAY_MS=<ms>, read only with BROWSER_ANNOTATIONS_TEST=1, holds
 // back the creation in advance of the bubble's and the panel's WebView by that long (a click lands before the page is ready).
 unsigned WarmDelayMs() {
@@ -372,6 +411,7 @@ std::map<std::uint64_t, Element> aiming;                // elements being aimed 
 std::uint64_t turnNavStamp = 0; int rearmTries = 0; std::function<void()> afterTurn; std::function<void(bool)> afterUndo;
 std::map<std::string, SJ::Value> waitingPermissions, activeStrips;   // what the panel must show again when its WebView is (re)created: cards still waiting, strips still true
 std::map<std::string, std::string> annotationNotes;   // annotation id -> its note, as seen in this session (turns, tool results): the « … » of a step line
+std::map<std::string, ChatTools::TargetFacts> annotationTargets;   // case 15: annotation id -> its element's name and selector (no note: the name; « annotation.show »)
 std::shared_ptr<CS::Store> snapshots; std::map<std::string, std::string> checkpointOfTurn;   // panel turn id -> checkpoint id
 std::map<std::string, std::string> snapshotOfTurn;                                              // panel turn id -> snapshot turn id
 bool rearmOwed = false; std::string doneMarkSelector; int elementSeq = 0;

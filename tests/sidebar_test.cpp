@@ -592,6 +592,22 @@ int main() {
         Check(!step(730, 342) && !step(1029, 342) && step(1030, 342) && !r.open, "past the margin for 300 ms: it goes");
         Check(!step(1100, -10, false) && !step(1500, -10, false) && !r.open, "another app in front: the edge does nothing");
     }
+    // ---- QC Onglets 6: a sleeping tab's dimming follows the selection's fade (top bar and rows alike), never switched.
+    {
+        namespace TS = NativeChrome::Motion::TabSleep; std::set<unsigned> dozing;
+        Check(Near(TS::Dim(dozing, 7, true, false, 0), 1) && dozing.count(7), "asleep at rest: fully dimmed, remembered");
+        Check(Near(TS::Favicon(1), .4f) && Near(TS::Title(.6f, 1), .32f) && Near(TS::Favicon(0), 1) && Near(TS::Title(.6f, 0), .6f), "40 % favicon, 32 % title asleep; none awake");
+        // Selected: the host wakes it at once; the dimming still fades out with the surface.
+        Check(Near(TS::Dim(dozing, 7, false, true, 0), 1), "just selected, woken: still dimmed on the fade's first frame");
+        float last = 1; bool down = true; for (float e = .1f; e < 1; e += .1f) { const float d = TS::Dim(dozing, 7, false, true, e); down &= d <= last + 1e-6f && Near(d, 1 - e); last = d; }
+        Check(down, "the dimming falls with the selection fade, frame by frame");
+        Check(Near(TS::Dim(dozing, 7, false, true, 1), 0) && !dozing.count(7), "fade ended: awake, forgotten");
+        Check(Near(TS::Dim(dozing, 8, false, false, 0), 0) && Near(TS::Dim(dozing, 8, false, true, .3f), 0), "a tab never asleep is never dimmed");
+        // The title (rest -> selected) is continuous through the fade: no step at its middle.
+        dozing.clear(); TS::Dim(dozing, 9, true, false, 0); float prev = TS::Title(.6f, 1); bool smooth = true;
+        for (float e = 0; e <= 1.0001f; e += .05f) { const float d = TS::Dim(dozing, 9, false, true, std::min(e, 1.f)), rest = TS::Title(.6f, d), o = rest + (.9f - rest) * std::min(e, 1.f); smooth &= std::fabs(o - prev) < .06f; prev = o; }
+        Check(smooth, "title opacity glides from 32 % to selected without a jump");
+    }
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("sidebar_test: ok\n");
     return 0;

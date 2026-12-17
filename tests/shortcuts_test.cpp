@@ -28,6 +28,16 @@ int main(){
     Assert(Key('K')==DuplicateTabCommand);Assert(chrome.Enabled(DuplicateTabCommand));   // Ctrl+Maj+K: « Dupliquer l’onglet » (as in Edge), the chrome and the page alike (AcceleratorKeyPressed calls Key())
     Modifiers(true);Assert(Key('K')==0);Modifiers(true,true,true);Assert(Key('K')==0);Modifiers(false,true);Assert(Key('K')==0);Modifiers(true,true);
     {bool listed=false;for(const auto& s:NativeChrome::ShortcutsPanel::Sections())for(const auto& r:s.rows)if(std::wstring(r.label)==TR(cmd_duplicate_tab))listed=r.keys.size()==3&&std::wstring(r.keys[0])==L"Ctrl"&&std::wstring(r.keys[1])==TR(key_shift)&&std::wstring(r.keys[2])==L"K";Assert(listed);}   // Ctrl+/ lists it
+    // QC 16/12 Réglages 11: Ctrl+Maj+M (profile menu) and Ctrl+Maj+N (private window) are listed; the sandbox row is listed
+    // only in a development build (no BROWSER_CHANNEL_RELEASE, as here).
+    {auto listed=[](const wchar_t* label,const wchar_t* key){for(const auto& s:NativeChrome::ShortcutsPanel::Sections())for(const auto& r:s.rows)if(std::wstring(r.label)==label)return r.keys.size()==3&&std::wstring(r.keys[0])==L"Ctrl"&&std::wstring(r.keys[1])==TR(key_shift)&&std::wstring(r.keys[2])==key;return false;};
+     Assert(listed(TR(shortcut_profile_menu),L"M"));Assert(listed(TR(a11y_new_private_window),L"N"));Assert(Key('N')=='P');
+#ifndef BROWSER_CHANNEL_RELEASE
+     Assert(listed(TR(shortcut_sandbox),L"F12"));
+#else
+     Assert(!listed(TR(shortcut_sandbox),L"F12"));
+#endif
+    }
     // #127 layout: the top bar by default; Ctrl+Maj+, folds the side panel only while it is the layout (else the page
     // gets the key); turning the panel on and off keeps its complete / compact choice; --side-panel is not saved.
     {using P=BrowserSettings::TabsPosition;wchar_t tmp[MAX_PATH]{};GetTempPathW(MAX_PATH,tmp);dataDir=std::wstring(tmp)+L"browser-shortcuts-test-"+std::to_wstring(GetCurrentProcessId());CreateDirectoryW(dataDir.c_str(),nullptr);settingsFile=dataDir+L"\\settings";   // hermetic: SaveSettings writes here

@@ -17,6 +17,12 @@
 //     hex field 96 × 32 #FFFFFF14 r8 pad 10, 14/20 tnum
 // Keys: icons ← → ↑ ↓ / Début / Fin (radio group); sliders ← → 1, Maj 10, Page↑↓ 30, Début/Fin,
 // the hue wraps 359 ↔ 0 from the keyboard; full-lane 24 DIP hit area, jump on press, x-only 1:1 drag.
+// Refused input in the drawer (QC 16/12 Réglages 9, replaces P02's « back to the last valid name, silently »): a refused
+// name or an incomplete colour code stays in its field with the reason (warning-circle 16 · gap 6 · 14/18 danger, at
+// least 36 high), the field turns #FF7B6E14 with a 1 px danger inset; nothing is saved. The error leaves at the next
+// keystroke; Échap goes back to the saved value. The draft lives as long as the window (drawer closed and reopened).
+// Help → error: 120 ms cross-fade; the colour code's line opens 8 under the preview row on the fold spring, its text
+// fading in 8 px down; reduced motion: 100 ms fades. Screen readers read the error as the field's help, announced once.
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
@@ -24,9 +30,11 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 #include "chrome.h"
+#include "downloads.h"          // Lane, DrawerMotion (the drawer's fold spring)
 #include "accessibility.h"
 #include "tooltip.h"            // PopupKit
 #include "profile-icons.h"
@@ -42,6 +50,7 @@ inline constexpr float cell = 32, cellGap = 4, cellRadius = 8, glyph = 16; inlin
 inline constexpr float sliderRow = 24, rowGap = 8, track = 12, trackRadius = 6, valueLane = 36, laneGap = 8;
 inline constexpr float thumbW = 4, thumbH = 20, dragW = 6, dragH = 24, focusRing = 3;
 inline constexpr float previewTop = 4, plate = 32, chipW = 40, hexW = 96;
+inline constexpr float errorIcon = 16, errorGap = 6, errorMin = 36, hexErrorGap = 8;   // QC Réglages 9
 inline constexpr float GridWidth() { return columns * cell + (columns - 1) * cellGap; } // 212
 }
 static_assert(Layout::GridWidth() == 212, "Paper icon grid: 6 × 32 + 5 × 4");
@@ -57,7 +66,7 @@ inline std::wstring NameErrorText(Profiles::NameError e) {
     switch (e) {
     case Profiles::NameError::Empty: return TR(profile_name_empty);
     case Profiles::NameError::TooLong: return TR(profile_name_max);
-    case Profiles::NameError::Duplicate: return TR(profile_name_duplicate);
+    case Profiles::NameError::Duplicate: return TR(profile_name_duplicate_choose);
     default: return L"";
     }
 }
@@ -74,7 +83,11 @@ public:
         std::function<void(Stop)> focusChanged;                                // a stop took the focus (host focus bookkeeping)
         std::function<void(int)> tabOut;                                       // Tab past the last / before the first stop (+1 / -1)
         std::function<void()> submit;                                          // Entrée in the name field (dialog: create)
+        std::function<void(const std::wstring&)> announce;                     // a refused input's reason, once (screen readers)
+        std::function<bool()> reduced;                                         // « Réduire les animations »
     };
+    // A refused input kept while the window lives (drawer), per profile.
+    struct Draft { bool name = false, hex = false; std::wstring nameText, hexText; Profiles::NameError error = Profiles::NameError::None; };
 private:
     HWND host_ = nullptr; Hooks hooks_; Style style_ = Style::Dialog;
     Profiles::Profile value_; std::wstring savedName_; Profiles::NameError error_ = Profiles::NameError::None; bool showError_ = false;
@@ -83,6 +96,31 @@ private:
     D2D1_POINT_2F origin_{}; float width_ = 368; float scale_ = 1;
     PopupKit::GlyphCache glyphs_;
     bool syncing_ = false;
+    bool hexError_ = false; std::wstring nameText_, hexText_;      // the fields' text when no native edit exists (tests)
+    Downloads::Lane errorFade_, hexSpace_, hexReveal_; bool hexSlide_ = true;
+    std::map<std::wstring, Draft> drafts_;
+    HBRUSH errorBrush_ = nullptr; COLORREF errorBrushColor_ = 0;
+    bool Reduced() const { return hooks_.reduced && hooks_.reduced(); }
+    static constexpr float HexErrorBlock() { return Layout::hexErrorGap + Layout::errorMin; }
+    void SyncErrorLanes(bool snap) {
+        const auto now = Motion::Now(); const float name = showError_ ? 1.f : 0.f, hex = hexError_ ? 1.f : 0.f;
+        if (snap || style_ != Style::Drawer) { errorFade_.Snap(name); hexSpace_.Snap(hex); hexReveal_.Snap(hex); return; }
+        const bool reduced = Reduced();
+        errorFade_.Set(name, now, Motion::Milliseconds(0), Motion::Milliseconds(reduced ? 100 : 120));
+        if (reduced) { hexSpace_.Snap(hex); hexReveal_.Set(hex, now, Motion::Milliseconds(0), Motion::Milliseconds(100)); hexSlide_ = false; }
+        else { hexSpace_.Set(hex, now, Motion::Milliseconds(0), Downloads::DrawerMotion::fold, Downloads::DrawerMotion::foldSpring); hexReveal_.Set(hex, now, Motion::Milliseconds(0), Downloads::DrawerMotion::fold, Downloads::DrawerMotion::foldSpring); hexSlide_ = true; }
+    }
+    void Announce(const std::wstring& text) { if (hooks_.announce && !text.empty()) hooks_.announce(text); }
+    Draft* DraftOf() { if (style_ != Style::Drawer || value_.id.empty()) return nullptr; return &drafts_[value_.id]; }
+    void DropDraft(bool name) {
+        auto it = drafts_.find(value_.id); if (it == drafts_.end()) return;
+        if (name) { it->second.name = false; it->second.nameText.clear(); } else { it->second.hex = false; it->second.hexText.clear(); }
+        if (!it->second.name && !it->second.hex) drafts_.erase(it);
+    }
+    void ClearNameError() { if (!showError_) return; showError_ = false; SyncErrorLanes(false); Invalidate(); }
+    void ClearHexError() { if (!hexError_) return; hexError_ = false; SyncErrorLanes(false); Invalidate(); }
+    void SetNameText(const std::wstring& s) { nameText_ = s; if (!name_) return; syncing_ = true; SetWindowTextW(name_, s.c_str()); syncing_ = false; }
+    void SetHexText(const std::wstring& s) { hexText_ = s; if (!hex_) return; syncing_ = true; SetWindowTextW(hex_, s.c_str()); syncing_ = false; }
 
     // The drawer's help wraps to two lines (« … Enregistré avec Entrée ou en quittant le champ. »).
     float HelpHeight() const { return style_ == Style::Drawer ? 2 * Layout::help : Layout::help; }
@@ -92,7 +130,11 @@ private:
     float Gap() const { return style_ == Style::Drawer ? 20.f : 16.f; }
 public:
     // ---- geometry (block-local DIP; origin added by the host) ----
-    float Height() const { return NameBlock() + Gap() + IconBlock() + Gap() + ColorBlock(); }
+    float Height() const { return NameBlock() + Gap() + IconBlock() + Gap() + ColorBlock() + hexSpace_.Value(Motion::Now()) * HexErrorBlock(); }
+    // Bottom of the last field (the colour code): the native edits fit when this is in view.
+    float FieldsBottom() const { return PreviewTop() + Layout::plate; }
+    D2D1_RECT_F HexErrorRect() const { const float y = FieldsBottom() + Layout::hexErrorGap; return {0, y, width_, y + Layout::errorMin}; }
+    bool Moving(Motion::Time now) const { return errorFade_.Moving(now) || hexSpace_.Moving(now) || hexReveal_.Moving(now); }
     D2D1_RECT_F NameField() const { const float y = Layout::label + Layout::labelGap; return {0, y, width_, y + Layout::field}; }
     float IconsTop() const { return NameBlock() + Gap() + Layout::label + Layout::labelGap; }
     D2D1_RECT_F Cell(int i) const { const int c = i % Layout::columns, r = i / Layout::columns; const float x = c * (Layout::cell + Layout::cellGap), y = IconsTop() + r * (Layout::cell + Layout::cellGap); return {x, y, x + Layout::cell, y + Layout::cell}; }
@@ -110,16 +152,37 @@ public:
 
     // ---- state ----
     const Profiles::Profile& Value() const { return value_; }
-    std::wstring NameText() const { if (!name_) return value_.name; const int n = GetWindowTextLengthW(name_); std::wstring s(static_cast<size_t>(n) + 1, L'\0'); GetWindowTextW(name_, s.data(), n + 1); s.resize(static_cast<size_t>(n)); return s; }
+    std::wstring NameText() const { if (!name_) return nameText_; const int n = GetWindowTextLengthW(name_); std::wstring s(static_cast<size_t>(n) + 1, L'\0'); GetWindowTextW(name_, s.data(), n + 1); s.resize(static_cast<size_t>(n)); return s; }
+    // Shows `p` as saved. In the drawer, a refused input kept for this profile (Draft) comes back in its field with its
+    // reason (re-checked against the registry), never announced again.
     void SetValue(const Profiles::Profile& p) {
-        value_ = p; savedName_ = p.name; error_ = Profiles::NameError::None; showError_ = false;
+        Draft d; bool kept = false;
+        if (style_ == Style::Drawer) if (auto it = drafts_.find(p.id); it != drafts_.end()) { d = it->second; kept = true; }
+        value_ = p; savedName_ = p.name; error_ = Profiles::NameError::None; showError_ = false; hexError_ = false;
         if (!Profiles::IconKnown(value_.icon)) value_.icon = Profiles::DefaultIcon;
-        syncing_ = true; if (name_) SetWindowTextW(name_, p.name.c_str()); SyncHex(); syncing_ = false; Invalidate();
+        SetNameText(p.name); SetHexText(ProfileColor::Hex(InkOf(value_)));
+        if (kept) {
+            if (d.name) {
+                const std::wstring t = Profiles::TrimName(d.nameText);
+                const auto e = hooks_.validateName ? hooks_.validateName(t) : (t.empty() ? Profiles::NameError::Empty : Profiles::NameError::None);
+                if (t == savedName_) DropDraft(true);
+                else { SetNameText(d.nameText); error_ = e; showError_ = e != Profiles::NameError::None; }
+            }
+            if (d.hex) { SetHexText(d.hexText); hexError_ = true; }
+        }
+        SyncErrorLanes(true); RepaintEdits(); Invalidate();
     }
     int Focus() const { return focus_; }
     bool Dragging() const { return dragging_ != None; }
     Profiles::NameError Error() const { return showError_ ? error_ : Profiles::NameError::None; }
-    void ShowNameError(Profiles::NameError e) { error_ = e; showError_ = e != Profiles::NameError::None; Invalidate(); }
+    bool HexError() const { return hexError_; }
+    std::wstring HexText() const { if (!hex_) return hexText_; const int n = GetWindowTextLengthW(hex_); std::wstring s(static_cast<size_t>(n) + 1, L'\0'); GetWindowTextW(hex_, s.data(), n + 1); s.resize(static_cast<size_t>(n)); return s; }
+    // The name's reason under the field; announced once when it appears or changes (drawer and dialog hosts alike).
+    void ShowNameError(Profiles::NameError e) {
+        const bool fresh = e != Profiles::NameError::None && (!showError_ || error_ != e);
+        error_ = e; showError_ = e != Profiles::NameError::None; SyncErrorLanes(false); RepaintEdits(); Invalidate();
+        if (fresh) Announce(NameErrorText(e));
+    }
     std::vector<int> Stops() const { return {Name, Icons, Hue, Intensity, Hex}; }
     void SetStyle(Style s) { style_ = s; }
     void SetWidth(float w) { width_ = w; }
@@ -138,6 +201,7 @@ public:
         for (HWND* e : {&name_, &hex_}) if (*e) { RemoveWindowSubclass(*e, EditProc, 0); DestroyWindow(*e); *e = nullptr; }
         if (nameFont_) { DeleteObject(nameFont_); nameFont_ = nullptr; } if (hexFont_) { DeleteObject(hexFont_); hexFont_ = nullptr; }
         if (editBrush_) { DeleteObject(editBrush_); editBrush_ = nullptr; }
+        if (errorBrush_) { DeleteObject(errorBrush_); errorBrush_ = nullptr; }
         glyphs_.Clear(); host_ = nullptr;
     }
     ~Editor() { Detach(); }
@@ -145,8 +209,18 @@ public:
     bool CtlColor(HWND edit, HDC dc, LRESULT& result) {
         if (edit != name_ && edit != hex_) return false;
         NativeUI::EditBuffer::Clip(edit, dc);
+        // A field in error (drawer): its fill is #FF7B6E14 over #171717 = #291F1E, followed through the cross-fade.
+        const float f = style_ != Style::Drawer ? 0.f : edit == name_ ? errorFade_.Value(Motion::Now()) : hexReveal_.Value(Motion::Now());
+        if (f > 0) {
+            auto mix = [f](int a, int z) { return static_cast<BYTE>(std::lround(a + (z - a) * f)); };
+            const COLORREF c = RGB(mix(0x2C, 0x29), mix(0x2C, 0x1F), mix(0x2C, 0x1E));
+            if (!errorBrush_ || errorBrushColor_ != c) { if (errorBrush_) DeleteObject(errorBrush_); errorBrush_ = CreateSolidBrush(c); errorBrushColor_ = c; }
+            SetTextColor(dc, RGB(255, 255, 255)); SetBkColor(dc, c); result = reinterpret_cast<LRESULT>(errorBrush_); return true;
+        }
         SetTextColor(dc, RGB(255, 255, 255)); SetBkColor(dc, RGB(0x2C, 0x2C, 0x2C)); result = reinterpret_cast<LRESULT>(editBrush_); return true;
     }
+    // The native edits repaint their own background (CtlColor) while a field turns to / from its error fill.
+    void RepaintEdits() const { if (name_) InvalidateRect(name_, nullptr, TRUE); if (hex_) InvalidateRect(hex_, nullptr, TRUE); }
     bool Owns(HWND h) const { return h && (h == name_ || h == hex_); }
     // From the host's WM_PAINT, once the block is painted: the two fields follow in the same turn.
     void Flush() const { NativeUI::EditBuffer::Flush(name_); NativeUI::EditBuffer::Flush(hex_); }
@@ -266,32 +340,56 @@ public:
     }
 
     // ---- name / hex commits ----
-    // Entrée (stay) on an invalid name: error under the field, focus kept. Leaving the field: back to
-    // the last valid name, silently (Paper P02 rules). Returns true when the name is valid.
+    // Entrée (stay) on an invalid name: error under the field, focus kept. Leaving the field (click elsewhere, Tab, the
+    // drawer closing): in the drawer the same — the refused text stays with its reason, nothing is saved, the draft is
+    // kept while the window lives (QC 16/12 Réglages 9; this replaces P02's silent return to the last valid name). The
+    // dialog keeps its text and says why at « Créer ». Returns true when the name is valid.
     bool CommitName(bool stay) {
-        const std::wstring text = Profiles::TrimName(NameText());
+        const std::wstring raw = NameText(), text = Profiles::TrimName(raw);
         const auto e = hooks_.validateName ? hooks_.validateName(text) : (text.empty() ? Profiles::NameError::Empty : Profiles::NameError::None);
         if (e != Profiles::NameError::None) {
-            if (stay) { ShowNameError(e); return false; }
-            if (style_ == Style::Drawer) { syncing_ = true; if (name_) SetWindowTextW(name_, savedName_.c_str()); syncing_ = false; value_.name = savedName_; showError_ = false; Invalidate(); }
+            if (style_ == Style::Drawer) { if (auto* d = DraftOf()) { d->name = true; d->nameText = raw; d->error = e; } value_.name = savedName_; }
+            if (stay || style_ == Style::Drawer) ShowNameError(e);
             return false;
         }
-        showError_ = false; value_.name = text;
-        if (text != savedName_) { savedName_ = text; if (hooks_.changed) hooks_.changed(value_, Name); }
-        syncing_ = true; if (name_ && NameText() != text) SetWindowTextW(name_, text.c_str()); syncing_ = false;
+        DropDraft(true); ClearNameError(); value_.name = text;
+        if (text != savedName_) {
+            const std::wstring before = savedName_; savedName_ = text;
+            if (hooks_.changed) hooks_.changed(value_, Name);
+            if (showError_) {   // refused by the host (the name was taken meanwhile in another window): the saved name stays, the text stays as a draft with its reason
+                savedName_ = before; value_.name = before;
+                if (style_ == Style::Drawer) if (auto* d = DraftOf()) { d->name = true; d->nameText = raw; d->error = error_; }
+                if (name_ && NameText() != raw) SetNameText(raw);
+                Invalidate(); return false;
+            }
+            if (savedName_ != text) { Invalidate(); return false; }   // not written: the host showed the saved name again
+        }
+        if (name_ && NameText() != text) SetNameText(text);
         Invalidate(); return true;
     }
+    // Échap in the name field (drawer): back to the saved name on purpose, the draft and its reason dropped.
+    void RevertName() { SetNameText(savedName_); value_.name = savedName_; DropDraft(true); ClearNameError(); RepaintEdits(); }
+    // A colour code that does not read (« #E6AC3 »): in the drawer it stays with « Code incomplet… », the colour unchanged;
+    // the dialog keeps its old behaviour (the field shows the colour again).
     void CommitHex() {
-        if (!hex_) return; int n = GetWindowTextLengthW(hex_); std::wstring s(static_cast<size_t>(n) + 1, L'\0'); GetWindowTextW(hex_, s.data(), n + 1); s.resize(static_cast<size_t>(n));
+        if (!hex_ && style_ != Style::Drawer) return;
+        const std::wstring s = HexText();
         int hue = value_.hue; float chroma = value_.intensity;
         if (ProfileColor::FromHex(s, hue, chroma)) {
             value_.hue = hue; value_.intensity = chroma; value_.neutral = chroma <= 0;
             if (value_.neutral) value_.intensity = 0;
             if (hooks_.changed) hooks_.changed(value_, Hex);
+        } else if (style_ == Style::Drawer && s != ProfileColor::Hex(InkOf(value_))) {
+            if (auto* d = DraftOf()) { d->hex = true; d->hexText = s; }
+            const bool fresh = !hexError_; hexError_ = true; SyncErrorLanes(false); RepaintEdits(); Invalidate();
+            if (fresh) Announce(TR(profile_hex_incomplete));
+            return;
         }
         SyncHex(); Invalidate();
     }
-    void SyncHex() { if (!hex_) return; syncing_ = true; const auto t = ProfileColor::Hex(InkOf(value_)); SetWindowTextW(hex_, t.c_str()); syncing_ = false; }
+    void RevertHex() { SyncHex(); RepaintEdits(); }
+    // The field shows the profile's colour: any kept code and its reason go (a slider, Échap, a valid code).
+    void SyncHex() { SetHexText(ProfileColor::Hex(InkOf(value_))); DropDraft(false); ClearHexError(); }
 
     // ---- paint ----
     void Invalidate() { if (hooks_.invalidate) hooks_.invalidate(); }
@@ -303,15 +401,21 @@ public:
         PopupKit::Type labelType{14, 20, 0, drawer}, field{16, 20, -.16f}, help{14, 18}, value{13, 16, 0, true, true};
         // Name
         PopupKit::DrawText(c, TR(bookmark_field_name), {0, 0, width_, Layout::label}, labelType, PopupKit::White((drawer ? .5f : .7f) * opacity));
-        const auto nf = NameField();
-        PopupKit::Fill(c, nf, 8, PopupKit::White((.08f + (hover_ == Name && focus_ != Name ? .02f : 0)) * opacity));
+        const auto nf = NameField(); const auto now = Motion::Now();
+        const float nameErr = drawer ? errorFade_.Value(now) : 0.f, hexErr = drawer ? hexReveal_.Value(now) : 0.f;
+        if (drawer && Moving(now)) RepaintEdits();   // the edits' own fill follows the cross-fade (frames: the host asks Moving())
+        PopupKit::Fill(c, nf, 8, PopupKit::White((.08f + (hover_ == Name && focus_ != Name ? .02f : 0)) * (1 - nameErr) * opacity));
+        if (nameErr > 0) { PopupKit::Fill(c, nf, 8, Danger(.08f * nameErr * opacity)); DangerRing(c, nf, nameErr * opacity); }
         // Focused field: keyboard = the 1 px #FFFFFF80 inset ring (Paper P03 « Prêt »); pointer = a discreet
-        // 1 px #FFFFFF33 edge — never stacked with another ring (user correction 2026-11-14).
-        if (focus_ == Name) Ring(c, nf, 8, (keyboard_ ? .5f : .2f) * opacity, 1, true);
-        if (!name_ || !IsWindowVisible(name_)) PopupKit::DrawText(c, value_.name, {nf.left + Layout::fieldPad, nf.top + 6, nf.right - Layout::fieldPad, nf.bottom}, field, PopupKit::White(opacity));
+        // 1 px #FFFFFF33 edge — never stacked with another ring (user correction 2026-11-14). In error: the danger edge.
+        if (focus_ == Name && nameErr < 1) Ring(c, nf, 8, (keyboard_ ? .5f : .2f) * (1 - nameErr) * opacity, 1, true);
+        if (!name_ || !IsWindowVisible(name_)) PopupKit::DrawText(c, NameText(), {nf.left + Layout::fieldPad, nf.top + 6, nf.right - Layout::fieldPad, nf.bottom}, field, PopupKit::White(opacity));
         const float hy = nf.bottom + Layout::labelGap;
-        if (showError_) PopupKit::DrawText(c, NameErrorText(error_), {0, hy, width_, hy + HelpHeight()}, help, D2D1::ColorF(Design::Danger::r, Design::Danger::g, Design::Danger::b, opacity), true);
-        else PopupKit::DrawText(c, drawer ? TR(profile_name_max_drawer) : TR(profile_name_max), {0, hy, width_, hy + HelpHeight()}, help, PopupKit::White(.5f * opacity), drawer);
+        if (drawer) {   // help ↔ error cross-fade in the same 36 high place: nothing moves
+            if (nameErr < 1) PopupKit::DrawText(c, TR(profile_name_max_drawer), {0, hy, width_, hy + HelpHeight()}, help, PopupKit::White(.5f * (1 - nameErr) * opacity), true);
+            if (nameErr > 0) ErrorLine(c, NameErrorText(error_), hy, nameErr * opacity);
+        } else if (showError_) PopupKit::DrawText(c, NameErrorText(error_), {0, hy, width_, hy + HelpHeight()}, help, D2D1::ColorF(Design::Danger::r, Design::Danger::g, Design::Danger::b, opacity), true);
+        else PopupKit::DrawText(c, TR(profile_name_max), {0, hy, width_, hy + HelpHeight()}, help, PopupKit::White(.5f * opacity), false);
         // Icons
         const float iy = NameBlock() + Gap();
         PopupKit::DrawText(c, TR(profile_icon), {0, iy, width_, iy + Layout::label}, PopupKit::Type{14, 20}, PopupKit::White(.7f * opacity));
@@ -334,12 +438,26 @@ public:
         glyphs_.Draw(c, ProfileIcons::Fill(value_.icon.c_str()), plate, Layout::glyph, Color(ink, opacity));
         PopupKit::Fill(c, chip, 8, Color(FillOf(value_), opacity));
         PopupKit::DrawText(c, L"Aa", {chip.left, chip.top + 7, chip.right, chip.bottom}, PopupKit::Type{14, 18, 0, true}, PopupKit::White(opacity), false, DWRITE_TEXT_ALIGNMENT_CENTER);
-        PopupKit::Fill(c, hex, 8, PopupKit::White((.08f + (hover_ == Hex && focus_ != Hex ? .02f : 0)) * opacity));
-        if (focus_ == Hex) Ring(c, hex, 8, (keyboard_ ? .5f : .2f) * opacity, 1, true);
-        if (!hex_ || !IsWindowVisible(hex_)) PopupKit::DrawText(c, ProfileColor::Hex(ink), {hex.left + Layout::fieldPad, hex.top + 6, hex.right - 4, hex.bottom}, PopupKit::Type{14, 20, 0, false, true}, PopupKit::White(opacity));
+        PopupKit::Fill(c, hex, 8, PopupKit::White((.08f + (hover_ == Hex && focus_ != Hex ? .02f : 0)) * (1 - hexErr) * opacity));
+        if (hexErr > 0) { PopupKit::Fill(c, hex, 8, Danger(.08f * hexErr * opacity)); DangerRing(c, hex, hexErr * opacity); }
+        if (focus_ == Hex && hexErr < 1) Ring(c, hex, 8, (keyboard_ ? .5f : .2f) * (1 - hexErr) * opacity, 1, true);
+        if (!hex_ || !IsWindowVisible(hex_)) PopupKit::DrawText(c, hexError_ ? HexText() : ProfileColor::Hex(ink), {hex.left + Layout::fieldPad, hex.top + 6, hex.right - 4, hex.bottom}, PopupKit::Type{14, 20, 0, false, true}, PopupKit::White(opacity));
+        if (hexErr > 0) ErrorLine(c, TR(profile_hex_incomplete), HexErrorRect().top - (hexSlide_ ? (1 - hexErr) * 8 : 0.f), hexErr * opacity);
         t->SetTransform(base);
     }
 private:
+    static D2D1_COLOR_F Danger(float a) { return D2D1::ColorF(Design::Danger::r, Design::Danger::g, Design::Danger::b, a); }
+    // 1 px inset edge in --color-browser-danger (#FF7B6E).
+    void DangerRing(Chrome& c, D2D1_RECT_F r, float alpha) {
+        auto* t = c.RenderTarget(); auto* b = c.SolidBrush(); b->SetColor(Danger(alpha));
+        t->DrawRoundedRectangle(D2D1::RoundedRect({r.left + .5f, r.top + .5f, r.right - .5f, r.bottom - .5f}, 7.5f, 7.5f), b, 1);
+    }
+    // warning-circle 16 · gap 6 · 14/18 danger text (wraps), at least 36 high.
+    void ErrorLine(Chrome& c, const std::wstring& text, float top, float alpha) {
+        glyphs_.Draw(c, PopupKit::Glyphs::warningCircle, {0, top + 1, Layout::errorIcon, top + 1 + Layout::errorIcon}, Layout::errorIcon, Danger(alpha));
+        const float x = Layout::errorIcon + Layout::errorGap;
+        PopupKit::DrawText(c, text, {x, top, width_, top + Layout::errorMin}, PopupKit::Type{14, 18}, Danger(alpha), true);
+    }
     void Ring(Chrome& c, D2D1_RECT_F r, float radius, float alpha, float stroke, bool inset) {
         auto* t = c.RenderTarget(); auto* b = c.SolidBrush(); b->SetColor(PopupKit::White(alpha)); const float k = inset ? stroke / 2 : -stroke / 2;
         t->DrawRoundedRectangle(D2D1::RoundedRect({r.left + k, r.top + k, r.right - k, r.bottom - k}, std::max(0.f, radius - k), std::max(0.f, radius - k)), b, stroke);
@@ -371,9 +489,10 @@ private:
         case WM_KEYDOWN:
             if (w == VK_TAB) { self->keyboard_ = true; self->Tab(GetKeyState(VK_SHIFT) < 0); return 0; }
             if (w == VK_RETURN) { if (isName) { if (self->CommitName(true) && self->hooks_.submit) self->hooks_.submit(); } else self->CommitHex(); return 0; }
+            if (w == VK_DELETE) { if (isName) self->ClearNameError(); else self->ClearHexError(); }   // a keystroke: the reason leaves
             if (w == VK_ESCAPE) {
-                if (isName && self->style_ == Style::Drawer) { self->syncing_ = true; SetWindowTextW(h, self->savedName_.c_str()); self->syncing_ = false; self->showError_ = false; self->Invalidate(); }
-                if (!isName) self->SyncHex();
+                if (isName && self->style_ == Style::Drawer) self->RevertName();
+                if (!isName) self->RevertHex();
                 // Échap also reaches the host (dialog: Annuler; drawer: back / close).
                 SendMessageW(GetParent(h), WM_KEYDOWN, VK_ESCAPE, 0); return 0;
             }
@@ -381,7 +500,7 @@ private:
         case WM_CHAR: if (w == L'\r' || w == 27 || w == L'\t') return 0;
             // Name: typing stops at 32 user-perceived characters (a surrogate pair counts once).
             if (isName && w >= 0x20 && !IS_LOW_SURROGATE(static_cast<wchar_t>(w))) { DWORD a = 0, b = 0; SendMessageW(h, EM_GETSEL, reinterpret_cast<WPARAM>(&a), reinterpret_cast<LPARAM>(&b)); if (a == b && Profiles::NameLength(self->NameText()) >= Profiles::MaxNameLength) { MessageBeep(MB_OK); return 0; } }
-            { const LRESULT r = DefSubclassProc(h, msg, w, l); if (isName && self->showError_) { self->showError_ = false; self->Invalidate(); } if (isName && self->style_ == Style::Dialog) { self->value_.name = Profiles::TrimName(self->NameText()); self->Invalidate(); } return r; }
+            { const LRESULT r = DefSubclassProc(h, msg, w, l); if (isName) self->ClearNameError(); else self->ClearHexError(); if (isName && self->style_ == Style::Dialog) { self->value_.name = Profiles::TrimName(self->NameText()); self->Invalidate(); } return r; }
         case WM_SETFOCUS: { const LRESULT r = DefSubclassProc(h, msg, w, l); const int stop = isName ? Name : Hex; if (self->focus_ != stop) { self->focus_ = stop; if (self->hooks_.focusChanged) self->hooks_.focusChanged(static_cast<Stop>(stop)); self->Invalidate(); } return r; }
         case WM_KILLFOCUS: { const LRESULT r = DefSubclassProc(h, msg, w, l); if (isName) self->CommitName(false); else self->CommitHex(); return r; }
         case WM_NCDESTROY: RemoveWindowSubclass(h, EditProc, 0); break;
@@ -393,7 +512,7 @@ public:
     std::vector<Accessibility::Node> Nodes(long long base, long long parent, RECT hostScreen) const {
         std::vector<Accessibility::Node> out;
         auto bounds = [&](D2D1_RECT_F r) { return RECT{hostScreen.left + static_cast<LONG>((origin_.x + r.left) * scale_), hostScreen.top + static_cast<LONG>((origin_.y + r.top) * scale_), hostScreen.left + static_cast<LONG>((origin_.x + r.right) * scale_), hostScreen.top + static_cast<LONG>((origin_.y + r.bottom) * scale_)}; };
-        Accessibility::Node name; name.key = base + Name; name.parent = parent; name.role = Accessibility::Role::Edit; name.name = TR(bookmark_field_name); name.value = value_.name; name.help = showError_ ? NameErrorText(error_) : TR(profile_name_max); name.automationId = L"ProfileName"; name.bounds = bounds(NameField()); out.push_back(name);
+        Accessibility::Node name; name.key = base + Name; name.parent = parent; name.role = Accessibility::Role::Edit; name.name = TR(bookmark_field_name); name.help = showError_ ? NameErrorText(error_) : style_ == Style::Drawer ? TR(profile_name_max_drawer) : TR(profile_name_max); name.value = NameText(); name.automationId = L"ProfileName"; name.bounds = bounds(NameField()); out.push_back(name);
         Accessibility::Node grid; grid.key = base + Icons; grid.parent = parent; grid.role = Accessibility::Role::List; grid.name = TR(profile_icon); grid.automationId = L"ProfileIcons"; grid.focusable = false;
         grid.bounds = bounds({0, IconsTop(), Layout::GridWidth(), IconsTop() + 2 * Layout::cell + Layout::cellGap}); out.push_back(grid);
         const int sel = IconIndex();
@@ -407,7 +526,7 @@ public:
             s.value = which == Hue ? std::to_wstring(value_.hue) + L"°, " + ProfileColor::HueName(value_.hue) : std::to_wstring(IntensityPercent(value_)) + L" %";
             s.bounds = bounds(Lane(which)); out.push_back(s);
         }
-        Accessibility::Node hex; hex.key = base + Hex; hex.parent = parent; hex.role = Accessibility::Role::Edit; hex.name = TR(profile_hex); hex.value = ProfileColor::Hex(InkOf(value_)); hex.automationId = L"ProfileHex"; hex.bounds = bounds(HexField()); out.push_back(hex);
+        Accessibility::Node hex; hex.key = base + Hex; hex.parent = parent; hex.role = Accessibility::Role::Edit; hex.name = TR(profile_hex); hex.value = hexError_ ? HexText() : ProfileColor::Hex(InkOf(value_)); if (hexError_) hex.help = TR(profile_hex_incomplete); hex.automationId = L"ProfileHex"; hex.bounds = bounds(HexField()); out.push_back(hex);
         return out;
     }
     // UIA actions routed by the host for keys of this block.
@@ -419,15 +538,17 @@ public:
         if (k >= Name && k <= Hex) { SetFocusStop(static_cast<int>(k), true); return true; }
         return false;
     }
-    // UIA ValuePattern on Nom / Couleur hexadécimale: the text is set as if typed, then committed.
+    // UIA ValuePattern on Nom / Code couleur: the text is set as if typed, then committed.
     bool AccessibleValue(long long base, long long key, const std::wstring& text) {
         const long long k = key - base;
-        if (k == Name) { syncing_ = true; if (name_) SetWindowTextW(name_, text.c_str()); else value_.name = text; syncing_ = false; if (style_ == Style::Dialog) value_.name = Profiles::TrimName(text); CommitName(style_ == Style::Dialog); Invalidate(); return true; }
-        if (k == Hex) { if (hex_) SetWindowTextW(hex_, text.c_str()); CommitHex(); return true; }
+        if (k == Name) { SetNameText(text); if (!name_) value_.name = text; if (style_ == Style::Dialog) value_.name = Profiles::TrimName(text); CommitName(style_ == Style::Dialog); Invalidate(); return true; }
+        if (k == Hex) { hexText_ = text; if (hex_) SetWindowTextW(hex_, text.c_str()); CommitHex(); return true; }
         return false;
     }
     // Test hooks.
-    void TestSetName(const std::wstring& s) { if (name_) SetWindowTextW(name_, s.c_str()); else value_.name = s; }
+    void TestSetName(const std::wstring& s) { nameText_ = s; if (name_) SetWindowTextW(name_, s.c_str()); else value_.name = s; if (style_ == Style::Dialog) { value_.name = Profiles::TrimName(s); Invalidate(); } }   // the dialog: as typed
+    void TestSetHex(const std::wstring& s) { hexText_ = s; if (hex_) SetWindowTextW(hex_, s.c_str()); }
+    void TestAttach(Hooks h, Style s) { hooks_ = std::move(h); style_ = s; }   // hooks without native edits (headless tests)
     void TestFocus(int stop) { focus_ = stop; keyboard_ = true; }
 };
 
