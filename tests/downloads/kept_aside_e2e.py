@@ -19,6 +19,8 @@ tests/downloads/held_download_e2e.py keep-aside-removed and keep-blocked.
   5. erasing data (review 1b, Val): « the last hour » then « all » (the real ClearLocalTracesSelected / ClearLocalTraces,
      through --workspace-test's « qa clear-downloads »): the kept-aside row and its copy stay, without their address, the
      other finished row goes; after a restart the row is still there and « Enregistrer sous… » (step 2) still saves it;
+  5b. review 2 (after the restart): a kept-aside row whose hidden copy is gone (an antivirus took it): « Enregistrer sous… »
+     opens no dialog, the row says « Non conservé · copie ratée » (KEEP_COPY_GONE) with « Retirer » (its address was erased);
   6. no agent found or started (guard), nothing left running.
 
 Isolation as tests/downloads/retry_more_e2e.py (held_download_e2e.py's helpers): a throwaway copy of the app and its profile,
@@ -37,6 +39,7 @@ hd, dn, k32, u32 = rm.hd, rm.dn, rm.k32, rm.u32
 WM_KEYDOWN, VK_APPS, VK_DOWN, VK_RETURN = 0x0100, 0x5D, 0x28, 0x0D
 QA_COPYDATA = 0x464F5250   # « PROF »: the window protocol's « qa ... » commands, --workspace-test only
 NAME_TAKEN, REMOVED, NOT_KEPT, SAVED_AS = 'rapport-annuel.pdf', 'outil-installation.exe', 'archive-photos.zip', 'rapport-final.pdf'
+GONE = 'notes-reunion.docx'   # kept aside, its hidden copy gone before the start (the oldest row: out of the popover's four until step 5b)
 
 INVOKE = r'''param([int]$Hwnd, [string]$Id, [string]$Out)
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -109,6 +112,7 @@ def main() -> int:
     (folder / NAME_TAKEN).write_bytes(b'another file with the same name')   # what took the name
     now = int(time.time() * 1000)
     seeded = [
+        ['F', '2048', str(now - 240000), str(folder / GONE), 'https://exemple.test/notes-reunion.docx', '@download_kept_removed#KEEP_REMOVED', '', str(aside / f'4242-9-{GONE}')],
         ['F', str(len(contents[NAME_TAKEN])), str(now - 60000), str(folder / NAME_TAKEN), 'https://exemple.test/rapport-annuel.pdf', '@download_kept_name_taken#KEEP_NAME_TAKEN', 'application/pdf', str(copies[NAME_TAKEN])],
         ['F', str(len(contents[REMOVED])), str(now - 120000), str(folder / REMOVED), 'https://exemple.test/outil-installation.exe', '@download_kept_removed#KEEP_REMOVED', '', str(copies[REMOVED])],
         ['F', '3000000', str(now - 180000), str(folder / NOT_KEPT), 'https://exemple.test/archive-photos.zip', '@download_not_kept#KEEP_COPY_FAILED (112)', 'application/zip'],
@@ -203,7 +207,8 @@ def main() -> int:
               and not any(r[3].endswith(NOT_KEPT) for r in on_disk), answered=answered, rows=[r[:1] + r[3:6] for r in on_disk])
         answered, kept, on_disk = erased('all')
         check('erase_all_keeps_the_kept_aside_row_and_its_copy', answered == 1 and kept[5:6] == ['@download_kept_name_taken#KEEP_NAME_TAKEN']
-              and kept[7:8] == [str(copies[NAME_TAKEN])] and copies[NAME_TAKEN].exists() and len(on_disk) == 1, answered=answered, rows=[r[:1] + r[3:6] for r in on_disk])
+              and kept[7:8] == [str(copies[NAME_TAKEN])] and copies[NAME_TAKEN].exists() and len(on_disk) == 2
+              and all(r[5].startswith('@download_kept_') and r[4] == '' for r in on_disk), answered=answered, rows=[r[:1] + r[3:6] for r in on_disk])
         agent_lines.extend(l for l in b.log().splitlines() if dn.AGENT_ACTIVE.search(l))
         b.close()
         b = hd.Browser(app, base, folder, desk, browser_args='--workspace-test')   # the restart: the same profile, read from its files
@@ -224,6 +229,19 @@ def main() -> int:
         check('save_as_moves_the_copy_where_chosen_after_erase_and_restart', bool(saved) and target.read_bytes() == contents[NAME_TAKEN] and row[:1] == ['C'] and len(row) < 8
               and (folder / NAME_TAKEN).read_bytes() == b'another file with the same name',
               invoked=invoked, answer=[l for l in answer.splitlines() if not l.startswith('el:')][:6], row=row, copy_left=copies[NAME_TAKEN].exists())
+        # ---- 5b. review 2: the hidden copy is gone: no dialog, the row says it (now the first « Enregistrer sous… »)
+        dn.ev(op, f"location.href='{base}/small.bin'"); pop = dn.wait(lambda: b.popover(), 20); time.sleep(1.5)
+        tree = ps(scripts['dump'], f'-Hwnd {pop}') if pop else 'no popover'; lines = tree.splitlines()
+        gone_before = named(GONE)
+        invoked = b.uia(uia, 'DownloadSaveAs')
+        no_dialog = not dn.wait(lambda: next(iter(visible_of(b.pid, '#32770')), None), 4)
+        gone_row = dn.wait(lambda: next((r for r in rows(b) if r[3].endswith(GONE) and r[5] == '@download_not_kept#KEEP_COPY_GONE'), None), 10)
+        pop = b.popover() or pop
+        tree = ps(scripts['dump'], f'-Hwnd {pop}') if pop else 'no popover'; lines = tree.splitlines()
+        check('copy_gone_save_as_says_it_instead_of_a_failed_save', gone_before.startswith(f'DownloadItem|{GONE}, Gardé à part') and no_dialog and bool(gone_row)
+              and len(gone_row) < 8 and named(GONE).startswith(f'DownloadItem|{GONE}, Échec : Non conservé · copie ratée.') and ids_after(GONE)[:1] == ['DownloadRemove']
+              and any('hidden copy is gone (before Save as)' in l for l in b.log().splitlines()),
+              invoked=invoked, before=gone_before, after=named(GONE), after_ids=ids_after(GONE), row=gone_row)
     except Exception as e:   # noqa: BLE001 - reported as a failure
         check('harness', False, error=repr(e))
     finally:
