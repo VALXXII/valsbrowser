@@ -38,13 +38,32 @@ void RetryFailed(const std::shared_ptr<RetryJob>& job, I18n::Id reason) {
     if (!job || job->done) return;
     const int id = job->id; EndRetry(job);
     auto* item = FindDownload(id); if (!item) return;
-    item->state = DL::State::Failed; item->canResume = false; item->reason = DL::ReasonCode(reason);
+    item->state = DL::State::Failed; item->canResume = false; item->retrying = false; item->reason = DL::ReasonCode(reason);
     Log(L"DOWNLOAD retry failed (" + std::wstring(I18n::EntryOf(reason).en) + L"): " + DL::FileName(item->path));
     SaveDownloads(); DownloadsChanged(); UpdateDownloadIcon(false);
 }
-// A profile closed or made cold, the window closing: its retries go, nothing left behind (no row changed).
-void DropRetries(Workspace* owner) { auto jobs = retryJobs; for (auto& j : jobs) if (!owner || j->owner == owner) EndRetry(j, false, true); }   // at once
-void CancelRetry(int id) { if (auto job = RetryOf(id)) EndRetry(job); }
+// A profile closed or made cold (called in its scope): its retries go at once, their rows « Coupé à la fermeture ».
+// The window closing (owner null): the views go at once, StopDownloadsOnClose then stops every row.
+void DropRetries(Workspace* owner) {
+    bool changed = false;
+    auto jobs = retryJobs;
+    for (auto& j : jobs) {
+        if (owner && j->owner != owner) continue;
+        const int id = j->id; EndRetry(j, false, true);
+        if (!owner) continue;
+        if (auto* item = FindDownload(id); item && item->retrying) { DL::StopOnClose(*item); changed = true; Log(L"DOWNLOAD retry stopped with its profile: " + DL::FileName(item->path)); }
+    }
+    if (changed) SaveDownloads();
+}
+// × while the site has not answered: back to « Annulé ».
+void CancelRetry(int id) {
+    auto job = RetryOf(id); if (!job) return;
+    EndRetry(job);
+    auto* item = FindDownload(id); if (!item || !item->retrying) return;
+    item->state = DL::State::Cancelled; item->retrying = false; item->received = 0; item->endTime = 0;
+    Log(L"DOWNLOAD retry cancelled: " + DL::FileName(item->path));
+    SaveDownloads(); DownloadsChanged(); UpdateDownloadIcon(false);
+}
 // The address's origin as the engine writes it (lower case, no user name, no default port): the page must match it exactly.
 std::wstring RetryOrigin(const std::wstring& uri) {
     const auto scheme = uri.find(L"://"); if (scheme == std::wstring::npos) return L"";
@@ -171,6 +190,9 @@ void StartRetry(int id, const std::wstring& target) {
     { std::random_device random; wchar_t tag[17]{}; swprintf_s(tag, L"%08x%08x", random(), random()); job->page = RetryOrigin(item->uri) + L"/.browser-retry-" + tag; }   // nothing about this process
     retryJobs.push_back(job); std::weak_ptr<RetryJob> weak = job;
     Log(L"DOWNLOAD retry from its address: " + DL::FileName(item->path));
+    // At once: the in-progress look at 0, only × (until the site answers, up to 30 s).
+    item->state = DL::State::InProgress; item->retrying = true; item->canResume = false; item->held = false; item->checking = false; item->received = 0; item->endTime = 0;
+    SaveDownloads(); DownloadsChanged(); UpdateDownloadIcon(false);
     auto done = Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler, HRESULT, ICoreWebView2Controller*>([weak](HRESULT hr, ICoreWebView2Controller* c) -> HRESULT {
         auto job = weak.lock();
         if (!job || job->done) { if (c) c->Close(); return S_OK; }

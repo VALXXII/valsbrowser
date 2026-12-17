@@ -41,6 +41,9 @@ struct Item {
     // InProgress only, not held: every byte is in and the engine's own check of the file still runs (« Vérification… »,
     // no Pause): it completes by itself, or becomes held.
     bool checking = false;
+    // InProgress only: « Réessayer » clicked, the site not answered yet (QA 16/12 Téléchargements 1): the in-progress look
+    // at 0, only ×. Saved as « Coupé à la fermeture » (Saved), never as anything else.
+    bool retrying = false;
 };
 // Row actions, left to right. None marks an empty slot.
 enum class Action { None, Pause, Resume, Cancel, Retry, Remove, ShowInFolder, Open, Discard, Keep, RetryElsewhere };
@@ -71,7 +74,7 @@ inline Action RetryFor(const Item& item) {
 }
 inline Actions ActionsFor(const Item& item) {
     switch (item.state) {
-    case State::InProgress: return item.held ? Actions{Action::Discard, Action::Keep} : item.checking ? Actions{Action::None, Action::Cancel} : Actions{Action::Pause, Action::Cancel};
+    case State::InProgress: return item.held ? Actions{Action::Discard, Action::Keep} : item.checking || item.retrying ? Actions{Action::None, Action::Cancel} : Actions{Action::Pause, Action::Cancel};
     case State::Paused: return {Action::Resume, Action::Cancel};
     case State::Completed: return item.missing ? Actions{Action::None, Action::Remove} : Actions{Action::ShowInFolder, Action::Open};
     case State::Failed: case State::Cancelled: return {RetryFor(item), Action::Remove};
@@ -515,17 +518,21 @@ inline bool FromUtf8(const std::string& s, std::wstring& out) {
     }
     return true;
 }
-inline bool Persistent(const Item& item) { return item.state == State::Completed || item.state == State::Failed || item.state == State::Cancelled; }
+inline bool Persistent(const Item& item) { return item.state == State::Completed || item.state == State::Failed || item.state == State::Cancelled || item.retrying; }
 // Closing the window cancels these, so the close question names them: running (held included) or paused by the user.
 inline bool LostOnClose(const Item& item) { return item.state == State::InProgress || item.state == State::Paused; }
 inline std::wstring ReasonFor(int engine);
 // After the close: « Coupé à la fermeture » (USER_SHUTDOWN), a failure the list keeps.
-inline void StopOnClose(Item& item) { item.state = State::Failed; item.canResume = false; item.held = false; item.checking = false; item.endTime = 0; item.reason = ReasonFor(Engine::ReasonUserShutdown); }
+inline void StopOnClose(Item& item) { item.state = State::Failed; item.canResume = false; item.held = false; item.checking = false; item.retrying = false; item.endTime = 0; item.reason = ReasonFor(Engine::ReasonUserShutdown); }
+// What the list file keeps of a row: a retry still waiting for the site is « Coupé à la fermeture » (what a close or a
+// crash would leave), never its temporary in-progress look.
+inline Item Saved(const Item& item) { Item out = item; if (item.retrying) StopOnClose(out); return out; }
 inline void WriteHistory(std::ostream& out, const std::vector<Item>& items) {
     out << "browser-downloads 2\n";
     size_t written = 0;
-    for (const auto& item : items) {
-        if (!Persistent(item) || item.path.empty() || written >= HistoryLimit) continue;
+    for (const auto& row : items) {
+        if (!Persistent(row) || row.path.empty() || written >= HistoryLimit) continue;
+        const Item item = Saved(row);
         const char state = item.state == State::Completed ? 'C' : item.state == State::Failed ? 'F' : 'X';
         // The MIME type is a trailing field (2026-11-26): still version 2, older builds read the five before it.
         out << state << '\t' << (item.total > 0 ? item.total : item.received) << '\t' << item.started << '\t' << ToUtf8(item.path) << '\t' << ToUtf8(item.uri) << '\t' << ToUtf8(item.reason);
@@ -540,7 +547,8 @@ inline void WriteHistory(std::ostream& out, const std::vector<Item>& items) {
 // join the file's. In-progress rows (not persisted) of this window stay as they are; rows coming
 // from the file get fresh ids. Result: this window's live rows, then the finished ones, newest first.
 inline std::string HistoryKey(const Item& i) { return ToUtf8(i.path) + "\t" + std::to_string(i.started) + "\t" + ToUtf8(i.uri); }
-inline bool SameRow(const Item& a, const Item& b) {
+inline bool SameRow(const Item& x, const Item& y) {
+    const Item a = Saved(x), b = Saved(y);
     return a.state == b.state && a.reason == b.reason && (a.total > 0 ? a.total : a.received) == (b.total > 0 ? b.total : b.received);
 }
 inline std::vector<Item> MergeHistory(const std::vector<Item>& base, const std::vector<Item>& mine, const std::vector<Item>& theirs, int& nextId) {
@@ -555,7 +563,7 @@ inline std::vector<Item> MergeHistory(const std::vector<Item>& base, const std::
         if (b.count(k) && !m.count(k)) continue;                       // removed here
         const auto mi = m.find(k);
         if (mi != m.end() && (!b.count(k) || !SameRow(*b[k], *mi->second))) { done.push_back(*mi->second); taken[k] = true; continue; }   // changed here
-        if (mi != m.end()) { Item keep = t; keep.id = mi->second->id; keep.missing = mi->second->missing; done.push_back(keep); taken[k] = true; continue; }
+        if (mi != m.end()) { Item keep = mi->second->retrying ? *mi->second : t; keep.id = mi->second->id; keep.missing = mi->second->missing; done.push_back(keep); taken[k] = true; continue; }
         Item other = t; other.id = nextId++; done.push_back(other);     // another window's row
     }
     for (const auto& [k, i] : m) if (!taken.count(k) && !b.count(k)) done.push_back(*i);   // new here

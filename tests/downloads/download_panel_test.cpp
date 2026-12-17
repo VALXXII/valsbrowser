@@ -829,6 +829,14 @@ static void RetryChecks() {
     for (auto id : {I18n::Id::downloads_unavailable, I18n::Id::download_error_not_sent, I18n::Id::download_removed_during_check})
         if (promises(FailureTip(row(State::Failed, L"blob:x", ReasonCode(id))).sentence)) honest = false;
     Expect(honest, ("review 1: no sentence says Retry / try again on a row without Réessayer" + broken).c_str());
+    // Review of #206, point 3: the click shows the in-progress look at once, with only ×; saved as « Coupé à la fermeture ».
+    {   Item r = row(State::InProgress, web); r.retrying = true; r.total = 4096; r.started = 7;
+        Expect(ActionsFor(r).first == Action::None && ActionsFor(r).second == Action::Cancel, "review 3: a retry waiting for the site offers × only");
+        std::stringstream io; WriteHistory(io, {r}); int next = 1; const auto back = ReadHistory(io, next);
+        Expect(back.size() == 1 && back[0].state == State::Failed && back[0].reason == ReasonFor(Engine::ReasonUserShutdown) && back[0].total == 4096, "review 3: written as « Coupé à la fermeture », never as anything else");
+        int nid = 50; const auto merged = MergeHistory({r}, {r}, back, nid);
+        Expect(merged.size() == 1 && merged[0].retrying && merged[0].state == State::InProgress, "review 3: a save keeps the waiting row as it is on screen");
+        Item s = Saved(r); Expect(!s.retrying && s.state == State::Failed, "review 3: Saved() is « Coupé à la fermeture »"); }
 }
 
 int wmain(int argc, wchar_t** argv) {

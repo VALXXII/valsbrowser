@@ -2,13 +2,16 @@
 
     python tests/downloads/retry_e2e.py --app <built app dir> --out <dir under the repo's build/> [--desktop hidden|visible]
 
-One window, downloads from a local fixture server, each cancelled while it runs, then « Réessayer » (UI Automation):
+One fresh window and profile per case, downloads from a local fixture server, each cancelled while it runs, then « Réessayer » (UI Automation):
   1. an attachment: Réessayer invoked twice at once starts ONE new download from the address, in the same folder under the
      same name, on the same row (one row in the list, completed);
   2. a PDF the server shows inline (the original came from a link with the download attribute): the retry still saves it
      (the hidden view's link with the download attribute), never shows it;
   3. an expired link (the server now answers a sign-in page): no file saved, the row says « Refusé par le site »;
-  4. no agent found or started (guard), nothing left running.
+  4. a slow site: right after the click the row is in progress with only ×, saved meanwhile as « Coupé à la fermeture »;
+     × brings « Annulé » back and the late answer starts nothing; the site sees only its origin as Referer;
+  5. the window closed while the site has not answered: « Coupé à la fermeture », no file;
+  6. no temporary file left, no agent found or started (guard), nothing left running.
 
 Isolation as tests/downloads/held_download_e2e.py (whose helpers it uses): a throwaway copy of the app with its own profile,
 a sealed environment with the agent guard (BROWSER_ANNOTATIONS_TEST=1, no agent reachable, AgentQuietWatch), a never-displayed
@@ -29,6 +32,7 @@ SIZE = 8 << 20
 CHUNK = b'\x5a' * (64 << 10)
 SLOW = {'value': True}          # the first answer of each address runs slowly (cancelled while it runs)
 EXPIRED = {'value': False}      # /expiring.zip answers a sign-in page once set
+HOLD = {'value': False}         # /hold.zip waits 15 s before answering once set (a slow site)
 HITS = {}
 REFERERS = {}                   # path -> the Referer of each request
 
@@ -66,6 +70,10 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             return self.stream('application/octet-stream', 'attachment; filename="report.bin"')
         if path == '/invoice.pdf':   # shown inline by the server: only the download attribute saves it
             return self.stream('application/pdf')
+        if path == '/hold.zip':
+            if HOLD['value']:
+                time.sleep(15)
+            return self.stream('application/zip', 'attachment; filename="hold.zip"')
         if path == '/expiring.zip':
             if EXPIRED['value']:
                 return self.body('text/html; charset=utf-8', b'<!doctype html><title>Sign in</title><form>sign in</form>')
@@ -101,6 +109,16 @@ def main() -> int:
     downloads = out / 'downloads'; downloads.mkdir()
     agent_lines = []
 
+    def uia_on(hwnd, automation_id):
+        o = work / f'uia-{time.monotonic_ns()}.txt'
+        cmd = f'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{uia}" -Hwnd {hwnd} -Id {automation_id} -Out "{o}"'
+        pi = desk.start(None, cmd, str(work), flags=0x08000000)
+        k32.WaitForSingleObject(pi.hProcess, 120000); k32.CloseHandle(pi.hProcess); k32.CloseHandle(pi.hThread)
+        try:
+            return o.read_text(encoding='utf-8-sig').strip()
+        except OSError:
+            return 'no output'
+
     def session(scenario):
         """One browser and one fresh profile per scenario, one after the other: the engine asks before a tab's second
         automatic download (its « several files » question), and an earlier session's engine can still be closing."""
@@ -118,11 +136,12 @@ def main() -> int:
             scenario(b, op)
             agent_lines.extend(l for l in b.log().splitlines() if dn.AGENT_ACTIVE.search(l))
         finally:
-            b.close()
+            if not getattr(b, 'closed_by_test', False):
+                b.close()
 
     def cancelled(b, op, start_js, name):
         """A download started by the page, cancelled while it runs (the slow first answer)."""
-        SLOW['value'] = True; mark = len(b.log())
+        SLOW['value'] = True; HOLD['value'] = False; mark = len(b.log())
         dn.ev(op, start_js)
         started = dn.wait(lambda: f'DOWNLOAD started {name}' in b.log()[mark:], 20)
         time.sleep(1.5)
@@ -171,8 +190,45 @@ def main() -> int:
               started=started, cancel=cancel, stopped=stopped, retry=retry, rows=[r[:1] + r[5:6] for r in listed], files=sorted(p.name for p in downloads.iterdir()),
               log=[l for l in b.log()[mark:].splitlines() if l.startswith('DOWNLOAD')][-10:])
 
+    def slow_site(b, op):   # 4. a slow site: the row is in progress at once, × brings « Annulé » back, nothing comes later
+        started, cancel, stopped = cancelled(b, op, f"location.href='{base}/hold.zip'", 'hold.zip')
+        HOLD['value'] = True; SLOW['value'] = False; mark = len(b.log())
+        retry = b.uia(uia, 'DownloadRetry')
+        time.sleep(1.5)
+        saved = rows(b.model(), 'hold.zip')
+        only_cancel = b.uia(uia, 'DownloadRetry', probe=True) == 'missing' and b.uia(uia, 'DownloadPause', probe=True) == 'missing'
+        x = b.uia(uia, 'DownloadCancel')
+        back = dn.wait(lambda: 'DOWNLOAD retry cancelled: hold.zip' in b.log()[mark:], 10)
+        time.sleep(1)
+        listed = rows(b.model(), 'hold.zip')
+        check('retry_in_progress_at_once_with_only_cancel', bool(started and stopped) and only_cancel and x.startswith('invoked:') and bool(back),
+              retry=retry, only_cancel=only_cancel, cancel=x)
+        check('waiting_row_saved_as_stopped_on_close', len(saved) == 1 and saved[0][0] == 'F' and saved[0][5].startswith('@download_error_stopped_on_close'),
+              saved=[r[:1] + r[5:6] for r in saved])
+        time.sleep(16)   # the site answers after all: nothing starts
+        seg = b.log()[mark:]
+        check('cancel_while_waiting_back_to_cancelled', len(listed) == 1 and listed[0][0] == 'X' and 'DOWNLOAD started hold.zip' not in seg and not (downloads / 'hold.zip').exists(),
+              rows=[r[:1] + r[5:6] for r in rows(b.model(), 'hold.zip')], log=[l for l in seg.splitlines() if l.startswith('DOWNLOAD')][-8:])
+
+    def close_while_waiting(b, op):   # 5. the window closed while the site has not answered: « Coupé à la fermeture »
+        started, cancel, stopped = cancelled(b, op, f"location.href='{base}/hold.zip'", 'hold.zip')
+        HOLD['value'] = True; SLOW['value'] = False; mark = len(b.log())
+        retry = b.uia(uia, 'DownloadRetry'); time.sleep(1.5)
+        for h in desk.run(lambda: hd.windows_of(b.pid, 'LisiereBrowser')) or []:
+            u32.PostMessageW(h, hd.WM_CLOSE, 0, 0)
+        modal = dn.wait(lambda: next(iter(desk.run(lambda: [h for h in hd.windows_of(b.pid, 'BrowserModalDialog') if u32.IsWindowVisible(h)]) or []), None), 10)
+        confirm = uia_on(modal, 'DialogCloseWindow') if modal else 'no dialog'
+        exited = k32.WaitForSingleObject(b.pi.hProcess, 30000) == 0
+        seg = b.log()[mark:]
+        b.finish(); b.closed_by_test = True
+        listed = rows(b.model(), 'hold.zip')
+        time.sleep(16)
+        check('close_while_waiting_leaves_stopped_on_close', bool(started and stopped) and exited and len(listed) == 1 and listed[0][0] == 'F'
+              and listed[0][5].startswith('@download_error_stopped_on_close') and not (downloads / 'hold.zip').exists(),
+              retry=retry, confirm=confirm, exited=exited, rows=[r[:1] + r[5:6] for r in listed], log=[l for l in seg.splitlines() if l.startswith('DOWNLOAD')][-8:])
+
     try:
-        for scenario in (attachment, inline_pdf, expired):
+        for scenario in (attachment, inline_pdf, expired, slow_site, close_while_waiting):
             session(scenario)
     finally:
         srv.shutdown()
