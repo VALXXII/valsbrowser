@@ -452,7 +452,7 @@ try:
     # cas 1a · files read: name + folder; annotations apart under a rule, outside the count
     load("cb-cas-1a", h=700)
     r1a = cdp.js("""(()=>{const l=document.querySelector('.cb-list');const rows=Array.from(l.querySelectorAll('.cb-item:not(.cb-notes)')).map(r=>[r.querySelector('.cb-nm').textContent,(r.querySelector('.cb-dir')||{}).textContent||'']);
-      const n=l.querySelector('.cb-notes');const c=(s)=>{const e=l.querySelector(s);const k=getComputedStyle(e);return [k.color,k.fontSize,k.lineHeight]};
+      const n=l.querySelector('.cb-notes');const c=(s)=>{const e=l.querySelector(s);if(!e)return null;const k=getComputedStyle(e);return [k.color,k.fontSize,k.lineHeight]};
       return {rows,notes:n?[n.querySelector('.cb-nt').textContent,(n.querySelector('.cb-dir')||{}).textContent,n.getBoundingClientRect().height]:null,rule:!!l.querySelector('.cb-rule'),h:l.getBoundingClientRect().height,
         dir:c('.cb-dir'),nt:c('.cb-nt'),name:c('.cb-nm'),buttons:l.querySelectorAll('button').length,chip:document.querySelector('.cb-chip[data-cb=read]').getAttribute('aria-label'),n:document.querySelector('.cb-chip[data-cb=read]').innerText}})()""")
     check(r1a["rows"] == [["Checkout.tsx", "src/pages/checkout"], ["Form.module.css", "src/components/form"], ["Field.tsx", "src/components/form"], ["tokens.css", "src/styles"], ["breakpoints.css", "src/styles"],
@@ -460,23 +460,23 @@ try:
           and r1a["n"] == "6" and r1a["chip"] == "6 fichiers lus · 2 annotations" and r1a["buttons"] == 0 and r1a["h"] == 6 * 28 + 1 + 32 + 8,
           "cas 1a: each file read with its folder in grey; « 2 annotations » apart under a rule (32 px), not in the « 6 »; « 6 fichiers lus · 2 annotations »; nothing to click; 209 px", r1a)
     check(r1a["notes"] and r1a["notes"][1] is None, "cas 12: « 2 annotations » alone — no page nor site after it (the browser is not told where they were read)", r1a["notes"])
-    check(r1a["dir"] == ["rgba(255, 255, 255, 0.4)", "12px", "16px"] and r1a["nt"][0] == "rgba(255, 255, 255, 0.6)" and r1a["name"] == ["rgba(255, 255, 255, 0.8)", "13px", "18px"],
+    check(r1a["dir"] == ["rgba(255, 255, 255, 0.4)", "12px", "16px"] and (r1a["nt"] or [None])[0] == "rgba(255, 255, 255, 0.6)" and r1a["name"] == ["rgba(255, 255, 255, 0.8)", "13px", "18px"],
           "cas 1a: values — name 13/18 #FFFFFFCC, folder 12/16 #FFFFFF66, « N annotations » #FFFFFF99", [r1a["name"], r1a["dir"], r1a["nt"]])
     turn_shot("1a-lus-annotations", "1a-lus-annotations.png")
 
     # cas 1a with the host's real messages (our list / get are kind « other », the ids read in « notesRead »): the « lus » chip
     # counts each annotation once, after the end of the turn. Before the fix the host's message gave no annotation at all.
     chipOf = lambda: cdp.js("(()=>{const b=document.querySelector('.cb-chip[data-cb=read]');return b?[b.getAttribute('aria-label'),b.innerText]:null})()")
-    listOf = lambda: cdp.js("(()=>{const l=document.querySelector('.cb-list');if(!l)return null;return {files:l.querySelectorAll('.cb-item:not(.cb-notes)').length,notes:Array.from(l.querySelectorAll('.cb-notes .cb-nt')).map(n=>n.textContent)}})()")
+    listOf = lambda: cdp.js("(()=>{const l=document.querySelector('.cb-list');if(!l)return null;return {files:l.querySelectorAll('.cb-item:not(.cb-notes):not(.cb-notefail)').length,notes:Array.from(l.querySelectorAll('.cb-notes .cb-nt')).map(n=>n.textContent)}})()")
     load("cb-notes-direct", h=700); time.sleep(.4)
     dchip = chipOf(); hover(".cb-chip[data-cb=read]", .9); dtip = tipNow(); unhover()
-    cdp.js("document.querySelector('.cb-chip[data-cb=read]').click()"); time.sleep(.3); dlist = listOf()
+    cdp.js("(document.querySelector('.cb-chip[data-cb=read]')||{click(){}}).click()"); time.sleep(.3); dlist = listOf()
     check(dchip and dchip[0] == "2 annotations lues" and dchip[1].strip() == "2" and dtip == "2 annotations lues" and dlist == {"files": 0, "notes": ["2 annotations"]},
           "cas 1a (host's real messages, live then turn end): a list of 2 then a get of one of them — chip « 2 annotations lues », bubble the same, its list the one row « 2 annotations »", [dchip, dtip, dlist])
     load("cb-notes-liste-get", h=700)
     lg = [chipOf(), listOf()]
-    check(lg[0] and lg[0][0] == "1 fichier lu · 2 annotations" and lg[1] == {"files": 1, "notes": ["2 annotations"]},
-          "cas 1a: list + get of the same annotation counts once; failed, refused, stopped, unfinished reads and « aucune annotation » count nothing", lg)
+    check(lg[0] and lg[0][0] == "1 fichier lu · 2 annotations · 1 échec" and lg[1] == {"files": 1, "notes": ["2 annotations"]},
+          "cas 1a: list + get of the same annotation counts once; refused, stopped, unfinished reads and « aucune annotation » count nothing; the failed get is « 1 échec » (cas 14), never in the number", lg)
     load("cb-notes-seules", h=700)
     so = [chipOf(), listOf()]
     check(so[0] and so[0][0] == "2 annotations lues" and so[0][1].strip() == "2" and so[1] == {"files": 0, "notes": ["2 annotations"]},
@@ -490,6 +490,120 @@ try:
     load("cb-notes-ancienne", h=700)
     an = chipOf()
     check(an and an[0] == "1 fichier lu", "cas 1a: a conversation saved before « notesRead » opens with the file chip only, never a false number of annotations", an)
+    # cas 14 for annotations (Chief, 17 Dec 2026): a list / get of ours that failed shows as a failed file read does — counted in
+    # « échec », its row marked under the annotations (its step's words), its bubble « Lecture en échec · … »; before: in no chip
+    nfail = lambda: cdp.js("(()=>{const l=document.querySelector('.cb-list');return l?Array.from(l.querySelectorAll('.cb-notefail')).map(r=>[r.querySelector('.cb-nm').dataset.full,r.getAttribute('aria-label'),r.classList.contains('cb-failed'),(r.querySelector('.cb-state')||{}).textContent||'']):null})()")
+    load("cb-notes-echec", h=700)
+    ne = [chipOf(), listOf(), nfail()]
+    check(ne[0] and ne[0][0] == "1 fichier lu · 2 annotations · 2 échecs" and ne[1] == {"files": 1, "notes": ["2 annotations"]} and ne[2] and [r[0] for r in ne[2]] == ["Lire les annotations en attente de ce site", "Ouvrir l'annotation « Titre »"]
+          and all(r[2] and r[1].endswith(", échec") for r in ne[2]),
+          "cas 14 · annotations: a failed list and a failed get — « 2 échecs » in the chip, two marked rows under « 2 annotations », in the step's words", ne)
+    load("cb-notes-echec-seul", h=700)
+    es = chipOf(); cdp.js("document.querySelector('.cb-chip[data-cb=read]').focus({focusVisible:true})"); time.sleep(.25); estip = tipNow(); cdp.js("document.activeElement.blur()")
+    check(es and es[0] == "Lecture en échec · Lire les annotations en attente de ce site" and es[1].strip() == "1 échec" and estip and estip.startswith("Lecture en échec · Lire les annotations") and (estip == es[0] or estip.endswith("…")),
+          "cas 14 · annotations: a failed list alone — « 1 échec » in red, its bubble « Lecture en échec · Lire les annotations… » (cut at its end when too long, as a command)", [es, estip])
+
+    # ================================================================== cas 15 · the chip of finished annotations (Designer, 17 Dec 2026)
+    ann = lambda: cdp.js("""(()=>{const b=document.querySelector('.cb-chip[data-cb=ann]');if(!b)return null;const c=getComputedStyle(b),ic=b.querySelector('svg'),n=b.querySelector('.cb-n'),lf=b.querySelector('.cb-left');
+      const f=(e)=>{if(!e)return null;const k=getComputedStyle(e);return [e.textContent,k.fontSize+'/'+k.lineHeight,k.fontWeight,k.color]};
+      return {order:Array.from(document.querySelectorAll('.cb-chip')).map(x=>x.dataset.cb),label:b.getAttribute('aria-label'),exp:b.getAttribute('aria-expanded'),h:b.getBoundingClientRect().height,pad:c.paddingLeft+' '+c.paddingRight,rad:c.borderTopLeftRadius,gap:c.columnGap,bg:c.backgroundColor,
+        icon:ic?[ic.getBoundingClientRect().width,getComputedStyle(ic).opacity,(ic.querySelector('path')||{getAttribute(){return ''}}).getAttribute('d').slice(0,12)]:null,n:f(n),left:f(lf),text:b.textContent}})()""")
+    annList = lambda: cdp.js("""(()=>{const l=document.querySelector('.cb-list');if(!l)return null;const rows=Array.from(l.querySelectorAll('.cb-ann'));const k=(e)=>getComputedStyle(e);
+      return {rows:rows.map(r=>({left:r.classList.contains('cb-annleft'),note:r.querySelector('.cb-fn').textContent,why:(r.querySelector('.cb-annwhy')||{}).textContent||null,label:r.getAttribute('aria-label'),tag:r.tagName,h:Math.round(r.getBoundingClientRect().height),
+          pad:k(r).paddingTop+' '+k(r).paddingLeft,align:k(r).alignItems,ic:Math.round(r.querySelector('.cb-annic').getBoundingClientRect().height),noteFont:k(r.querySelector('.cb-fn')).fontSize+'/'+k(r.querySelector('.cb-fn')).lineHeight+' '+k(r.querySelector('.cb-fn')).color,
+          whyFont:r.querySelector('.cb-annwhy')?k(r.querySelector('.cb-annwhy')).fontSize+'/'+k(r.querySelector('.cb-annwhy')).lineHeight+' '+k(r.querySelector('.cb-annwhy')).color:null})),
+        rule:(()=>{const u=l.querySelector('.cb-annrule');return u?[k(u).marginTop,k(u).marginBottom,k(u).height,k(u).backgroundColor]:null})(),bg:k(l).backgroundColor,rad:k(l).borderTopLeftRadius,padL:k(l).paddingLeft,in:l.classList.contains('cb-in'),anim:k(l).animationName,role:l.getAttribute('role')}})()""")
+    load("cb-cas-15", h=700)
+    a0 = ann(); hover(".cb-chip[data-cb=ann]", .9); a0tip = tipNow(); unhover()
+    check(a0 and a0["order"] == ["mod", "read", "find", "ann"] and a0["label"] == "2 annotations terminées · 1 non traitée" and a0["exp"] == "false" and a0tip == a0["label"],
+          "cas 15 · closed: the chip comes last; its name and its bubble « 2 annotations terminées · 1 non traitée », folded", [a0, a0tip])
+    check(a0 and a0["h"] == 28 and a0["pad"] == "8px 8px" and a0["rad"] == "6px" and a0["gap"] == "6px" and a0["bg"] == "rgb(31, 31, 31)" and a0["icon"] and a0["icon"][0] == 12 and a0["icon"][1] == "0.5" and a0["icon"][2] == "M232.49,80.4"
+          and a0["n"] == ["2", "12px/16px", "500", "rgba(255, 255, 255, 0.8)"] and a0["left"] == ["· 1 non traitée", "12px/16px", "400", "rgba(255, 255, 255, 0.5)"],
+          "cas 15 · closed, the values: 28 high, 0 8, radius 6, gap 6, #1F1F1F; the check 12 px at 50 %; « 2 » 12/16 500 #FFFFFFCC; « · 1 non traitée » 12/16 400 #FFFFFF80", a0)
+    load("cb-cas-15-liste", h=700)
+    a1 = ann(); l1 = annList()
+    turn_shot("15-annotations-terminees", "15-annotations-terminees.png")
+    check(a1 and a1["exp"] == "true" and a1["bg"] == "rgb(51, 51, 51)" and l1 and [r["note"] for r in l1["rows"]] == ["Aligne le bouton à droite", "Titre sur une seule ligne", "Agrandis le logo"]
+          and [r["left"] for r in l1["rows"]] == [False, False, True] and l1["rows"][2]["why"] == "non traitée · introuvable dans le code" and l1["rows"][2]["label"] == "Agrandis le logo, non traitée · introuvable dans le code",
+          "cas 15 · open: done first, then under a rule the one given back with « non traitée · introuvable dans le code » (the reason, its first letter lowered)", [a1, l1])
+    check(l1 and l1["bg"] == "rgb(31, 31, 31)" and l1["rad"] == "8px" and l1["padL"] == "4px" and l1["rule"] == ["4px", "4px", "1px", "rgba(255, 255, 255, 0.06)"] and l1["role"] == "group"
+          and all(r["tag"] == "BUTTON" for r in l1["rows"]) and [r["h"] for r in l1["rows"][:2]] == [28, 28] and l1["rows"][0]["noteFont"] == "13px/18px rgba(255, 255, 255, 0.8)"
+          and l1["rows"][2]["pad"] == "5px 8px" and l1["rows"][2]["align"] in ("flex-start", "flow-start") and l1["rows"][2]["ic"] == 18 and l1["rows"][2]["whyFont"] == "12px/16px rgba(255, 255, 255, 0.4)" and l1["rows"][2]["h"] == 5 + 18 + 2 + 16 + 5,
+          "cas 15 · the list's values: #1F1F1F radius 8 padding 4; rows 28; the rule 1 px #FFFFFF0F 4 above and under; the given-back row 5 8, at the top, the arrow in 18, its reason 12/16 #FFFFFF66 2 under the note", l1)
+    check(l1 and l1["in"] and l1["anim"] == "drop", "cas 15 · the list opens with the other lists' motion (cb-in, « drop »), nothing new", l1 and [l1["in"], l1["anim"]])
+    cdp.js("document.querySelectorAll('.cb-list .cb-annleft')[0].focus({focusVisible:true})"); time.sleep(.25); t1 = tipNow(); cdp.js("document.activeElement.blur()")
+    check(t1 == "Non traitée : introuvable dans le code. Elle reste en attente et reviendra au prochain lot.", "cas 15 · the given-back row's bubble « Non traitée : <raison>. Elle reste en attente et reviendra au prochain lot. »", t1)
+    cdp.js("window.__posted.length=0; document.querySelectorAll('.cb-list .cb-ann')[1].click()"); time.sleep(.2)
+    check(posted("annotation.show") == [{"type": "annotation.show", "id": "ann_t2m6ra4qx7wz3kc5ne2hu6dy4f"}], "cas 15 · a click on a row asks the host to show it on the page (« annotation.show » with its id)", posted("annotation.show"))
+    # keyboard: the chip opens with Entrée, Tab goes into its list, Entrée on a row shows it; the chip again closes it
+    load("cb-cas-15", h=700)
+    cdp.js("window.__posted.length=0; document.querySelector('.cb-chip[data-cb=ann]').focus({focusVisible:true})"); time.sleep(.1)
+    cdp.call("Input.dispatchKeyEvent", type="keyDown", key="Enter", code="Enter", windowsVirtualKeyCode=13, text=chr(13)); cdp.call("Input.dispatchKeyEvent", type="keyUp", key="Enter", code="Enter", windowsVirtualKeyCode=13); time.sleep(.35)
+    k1 = cdp.js("[document.querySelector('.cb-chip[data-cb=ann]').getAttribute('aria-expanded'), !!document.querySelector('.cb-list .cb-ann'), document.querySelector('.cb-chip[data-cb=ann]').getAttribute('aria-controls')===(document.querySelector('.cb-list')||{}).id]")
+    cdp.call("Input.dispatchKeyEvent", type="keyDown", key="Tab", code="Tab", windowsVirtualKeyCode=9); cdp.call("Input.dispatchKeyEvent", type="keyUp", key="Tab", code="Tab", windowsVirtualKeyCode=9); time.sleep(.1)
+    k2 = cdp.js("(document.activeElement.querySelector('.cb-fn')||{}).textContent||null")
+    cdp.call("Input.dispatchKeyEvent", type="keyDown", key="Enter", code="Enter", windowsVirtualKeyCode=13, text=chr(13)); cdp.call("Input.dispatchKeyEvent", type="keyUp", key="Enter", code="Enter", windowsVirtualKeyCode=13); time.sleep(.2)
+    k3 = [m["id"] for m in posted("annotation.show")]
+    check(k1 == ["true", True, True] and k2 == "Aligne le bouton à droite" and k3 == ["ann_p4ya2kq7wm3zt6hc5nr2vd4bx"],
+          "cas 15 · keyboard: Entrée opens the chip's list (aria-expanded, aria-controls), Tab reaches its first row, Entrée shows it", [k1, k2, k3])
+    # given back only: the return arrow, « 1 non traitée », its bubble and name « 1 annotation non traitée »; « tour arrêté »
+    load("cb-cas-15-rendues", h=700)
+    a2 = ann(); l2 = annList()
+    check(a2 and a2["icon"] and a2["icon"][2] == "M236,144a68." and a2["n"] is None and a2["left"] and a2["left"][0] == "1 non traitée" and a2["label"] == "1 annotation non traitée"
+          and l2 and [(r["note"], r["why"]) for r in l2["rows"]] == [("Agrandis le logo", "non traitée · tour arrêté")] and l2["rule"] is None,
+          "cas 15 · given back only: the return arrow and « 1 non traitée »; a stopped turn's line « non traitée · tour arrêté », no rule", [a2, l2])
+    # Designer's section 6: the check counts only the real « terminées »; to precise and dismissed under the rule after the given back
+    load("cb-cas-15-etats", h=800)
+    a3 = ann(); l3 = annList(); tips3 = []
+    for i in range(4):
+        cdp.js(f"document.querySelectorAll('.cb-list .cb-annleft')[{i}].focus({{focusVisible:true}})"); time.sleep(.25); tips3.append(tipNow()); cdp.js("document.activeElement.blur()")
+    check(a3 and a3["label"] == "1 annotation terminée · 4 non traitées" and a3["text"] == "1· 4 non traitées" and l3
+          and [(r["note"], r["why"]) for r in l3["rows"]] == [("Aligne le bouton à droite", None), ("Bouton Payer", "non traitée"), ("Annotation sans note", "non traitée"),
+                                                              ("Change la police du site", "écartée · hors de ce projet"), ("Mets-le en couleur", "à préciser · quelle couleur voulez-vous ?")],
+          "cas 15 · §6: « 1 annotation terminée · 4 non traitées »; given back (no note: the element's name, else « Annotation sans note »), then dismissed and to precise", [a3, l3 and [(r["note"], r["why"]) for r in l3["rows"]]])
+    check(tips3 == ["Non traitée. Elle reste en attente et reviendra au prochain lot.", "Non traitée. Elle reste en attente et reviendra au prochain lot.",
+                    "Écartée par l’agent : hors de ce projet. Annotez à nouveau l’élément si besoin.",
+                    "À préciser : quelle couleur voulez-vous ? Répondez à l’agent dans le chat pour continuer."],
+          "cas 15 · §7.3–7.4 bubbles: given back without a reason, dismissed, to precise — no « historique », the « ? » kept and no period after it", tips3)
+    check(l3 and len({r["noteFont"] for r in l3["rows"]}) == 1, "cas 15 · §6: a name or « Annotation sans note » in the notes' own colour", l3 and [r["noteFont"] for r in l3["rows"]])
+    # §7.5 (Designer): a failed answer's annotations — the chat's short reason, or none; they count in « non traitées »; « ! » kept
+    def tipsOf(n):
+        out = []
+        for i in range(n):
+            cdp.js(f"document.querySelectorAll('.cb-list .cb-annleft')[{i}].focus({{focusVisible:true}})"); time.sleep(.25); out.append(tipNow()); cdp.js("document.activeElement.blur()")
+        return out
+    load("cb-cas-15-erreur", h=800)
+    a5 = ann(); l5 = annList(); tips5 = tipsOf(4)
+    check(a5 and a5["label"] == "4 annotations non traitées" and l5
+          and [(r["note"], r["why"]) for r in l5["rows"]] == [("Agrandis le logo", "non traitée · l’agent n’a pas pu terminer : limite d'utilisation atteinte"), ("Titre sur une seule ligne", "non traitée · l’agent n’a pas pu terminer"),
+                                                              ("Change la police du site", "écartée"), ("Mets-le en couleur", "à préciser · pas dans la charte !")],
+          "cas 15 · §7.5: « non traitée · l’agent n’a pas pu terminer : … » (the chat's reason, lowered), without a reason the short line; counted in « non traitées »", [a5, l5 and [(r["note"], r["why"]) for r in l5["rows"]]])
+    check(tips5 == ["L’agent n’a pas pu terminer : limite d'utilisation atteinte. Renvoyez votre message pour réessayer.", "L’agent n’a pas pu terminer. Renvoyez votre message pour réessayer.",
+                    "Écartée par l’agent, sans raison donnée. Annotez à nouveau l’élément si besoin.", "À préciser : pas dans la charte ! Répondez à l’agent dans le chat pour continuer."],
+          "cas 15 · §7.3–7.5 bubbles: failed with and without a reason, dismissed without a reason, « ! » kept with no period after it", tips5)
+    load("cb-cas-15-erreur-en", h=800)
+    l6 = annList(); tips6 = tipsOf(2)
+    check(l6 and [r["why"] for r in l6["rows"]][:2] == ["not handled · the agent couldn’t finish: limite d'utilisation atteinte", "not handled · the agent couldn’t finish"]
+          and tips6 == ["The agent couldn’t finish: limite d'utilisation atteinte. Send your message again to retry.", "The agent couldn’t finish. Send your message again to retry."],
+          "cas 15 · §7.5 English: « not handled · the agent couldn’t finish… » and its bubbles", [l6, tips6])
+    # 320 px: the note cut with « … » (its bubble the whole note), the reason wrapped and never cut, the list inside the panel
+    load("cb-cas-15-long", w=320, h=800)
+    lw = cdp.js("""(()=>{const l=document.querySelector('.cb-list'),a=document.getElementById('app').getBoundingClientRect(),r=l.getBoundingClientRect();const fns=Array.from(l.querySelectorAll('.cb-fn')),why=l.querySelector('.cb-annwhy');
+      return {cut:fns.map(f=>f.scrollWidth>f.clientWidth+0.5&&getComputedStyle(f).textOverflow==='ellipsis'),whyLines:Math.round(why.getBoundingClientRect().height/16),whyCut:why.scrollWidth>why.clientWidth+0.5,inside:r.left>=a.left&&r.right<=a.right+0.5,
+        chips:Math.round(document.querySelector('.cb-chips').getBoundingClientRect().height)}})()""")
+    hover(".cb-list .cb-ann", .9); lwtip = tipNow(); unhover()
+    check(lw["cut"] == [True, True] and lw["whyLines"] >= 2 and not lw["whyCut"] and lw["inside"] and lwtip == "Aligne le bouton de paiement à droite sur grand écran et en pleine largeur sous 640 px dans le panier",
+          "cas 15 · 320 px: the notes cut with « … » (the whole note in the done row's bubble), the reason on several lines, never cut, the list inside the panel", [lw, lwtip])
+    # an older conversation (no « notesDone »): no chip, no error
+    load("cb-cas-15-ancienne", h=700)
+    check(ann() is None and cdp.js("Array.from(document.querySelectorAll('.cb-chip')).map(x=>x.dataset.cb)") == ["mod", "read", "find"], "cas 15 · a conversation saved before: no chip of annotations, the others as they were")
+    # English (hello.strings)
+    load("cb-cas-15-en", h=800)
+    a4 = ann(); l4 = annList()
+    cdp.js("document.querySelectorAll('.cb-list .cb-annleft')[0].focus({focusVisible:true})"); time.sleep(.25); t4 = tipNow(); cdp.js("document.activeElement.blur()")
+    check(a4 and a4["label"] == "1 annotation done · 4 not handled" and l4 and [r["why"] for r in l4["rows"]] == [None, "not handled", "not handled", "dismissed · hors de ce projet", "needs details · quelle couleur voulez-vous ?"]
+          and l4["rows"][2]["note"] == "Annotation without a note" and t4 == "Not handled. It stays pending and comes back in the next batch.",
+          "cas 15 · English: « 1 annotation done · 4 not handled », « not handled », « dismissed · … », « needs details · … », « Annotation without a note », the bubbles", [a4, l4, t4])
     # cas 1b · commands in mono, the state column; the chip « 2 · 1 échec »
     load("cb-cas-1b", h=700)
     r1b = cdp.js("""(()=>{const b=document.querySelector('.cb-chip[data-cb=cmd]'),l=document.querySelector('.cb-list');const rows=Array.from(l.querySelectorAll('.cb-item'));
@@ -920,6 +1034,11 @@ try:
     run_frames("cas 13: a running step refused (its grey row)", "cb-cas-13-modif-live", None, "devHost.send({type:'toolCallUpdate',id:'e3',status:'failed',refused:true})", h=330)
     run_frames("cas 13: the failed change's list opens and closes", "cb-cas-13-modif", chip("mod"), chip("mod") + ";" + W.format(300) + ";" + chip("mod"), h=380, ms=800)
     run_frames("cas 14: a command fails, then a search that could not happen", "cb-cas-14-direct", None, "devHost.send({type:'toolCallUpdate',id:'x1',status:'failed'});devHost.send({type:'toolCall',turnId:'t1',id:'s9',title:'Search grid',kind:'search',status:'failed',args:{pattern:'grid'}})", h=330)
+    # cas 15: the chip of finished annotations and its list move as the other chips and lists (nothing of their own)
+    run_frames("cas 15: the annotations' list opens and closes", "cb-cas-15", None, chip("ann") + ";" + W.format(300) + ";" + chip("ann"), h=420, ms=800)
+    run_frames("cas 15: from the « lus » list to the annotations' list, interrupted", "cb-cas-15", chip("read"), chip("ann") + ";" + W.format(70) + ";" + chip("read"), h=420)
+    run_frames("cas 15: the turn ends with finished annotations — their chip rises in with the others", "cb-en-cours", None,
+               END.replace("changes:[", "notesDone:[{id:'ann_p4ya2kq7wm3zt6hc5nr2vd4bx',state:'resolved',note:'Aligne le bouton à droite'},{id:'ann_l7c3yb5pe2qx4mt6ra2vn5wz3k',state:'released',note:'Agrandis le logo',reason:'tour arrêté'}],changes:["), h=330)
     run_frames("a chip clicked during the end of the turn (interrupted)", "cb-en-cours", None, END + ";" + W.format(90) + ";document.querySelector('.cb-chip.cb-mod').click()", h=330)
     cdp.call("Emulation.setDeviceMetricsOverride", width=380, height=698, deviceScaleFactor=1, mobile=False)
 
