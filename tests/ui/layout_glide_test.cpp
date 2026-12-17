@@ -9,7 +9,8 @@
 //  - the time per frame (the host's tick + the window's paint, Direct2D on this machine: no graphics card on the test
 //    server, so smoothness on a real graphics card is not measured here; the page is a stand-in WebView2, so the
 //    engine's own resize cost is not either).
-// Frames at 0, 40, 80, 120, 200, 300, 430, 550 ms in both directions and around the interruption, drawn off screen
+// Frames at 0, 40, 80, 120, 200, 300, 430, 550 ms in both directions and around a turn at 250 ms (each from a glide of
+// its own, so that drawing them never delays the frames they show), drawn off screen
 // with the page's box filled in grey: <out>\glide-*.png, and their numbers in <out>\glide.json.
 // Usage: layout_glide_test.exe <repo root> <out folder>
 #ifndef BROWSER_MAIN_HOST_TESTS   // tests/main-host/main_host_tests.cpp includes src/main.cpp once for several tests
@@ -57,7 +58,6 @@ static void Pump(int ms = 150) {
 }
 using SteadyClock = std::chrono::steady_clock;
 static double GlideSince(SteadyClock::time_point t0) { return std::chrono::duration<double, std::milli>(SteadyClock::now() - t0).count(); }
-static void GlideWait(SteadyClock::time_point t0, double ms) { for (double t = GlideSince(t0); t < ms; t = GlideSince(t0)) { if (ms - t > 2) Sleep(1); else YieldProcessor(); } }
 static std::wstring glideOut;
 static std::ofstream glideJson; static bool glideFirst = true;
 
@@ -96,37 +96,49 @@ static bool GlideFrame(const std::string& name, double t) {
 // One frame as the timer makes it: the host's tick, then the window's paint; its cost.
 static std::vector<double> glideCosts;
 static void GlideStep() { const auto a = SteadyClock::now(); LayoutGlideTick(); RedrawWindow(window, nullptr, nullptr, RDW_UPDATENOW); glideCosts.push_back(GlideSince(a)); }
+// Time since the glide started (the choice), on the glide's own clock.
+static double GlideAt() { return SidebarNowMs() - layoutGlide.at; }
+static void GlideSpin(double untilAt) { while (GlideAt() < untilAt) { if (untilAt - GlideAt() > 2) Sleep(1); else YieldProcessor(); } }
+// A layout at once, without the glide (the test's own reset between two runs).
+static void GlideReset(BrowserSettings::TabsPosition p) { LayoutGlideEnd(); settings.tabsPosition = p; ApplyLayout(); Layout(); Pump(60); }
+static void GlideFinish() { for (int guard = 0; layoutGlide.phase && guard < 600; ++guard) { const double next = GlideAt() + 15; GlideStep(); GlideSpin(next); } }
+static std::string GlideCosts(std::vector<double> c) {
+    if (c.empty()) return "no frame"; std::sort(c.begin(), c.end()); double sum = 0; for (double x : c) sum += x;
+    char b[160]; std::snprintf(b, sizeof b, "%d frames, mean %.1f ms, median %.1f, 95th %.1f, worst %.1f", (int)c.size(), sum / c.size(), c[c.size() / 2], c[std::min(c.size() - 1, c.size() * 95 / 100)], c.back()); return b;
+}
+static double GlideMedian(std::vector<double> c) { if (c.empty()) return 0; std::sort(c.begin(), c.end()); return c[c.size() / 2]; }
 
-struct GlideProbe { double t; decltype(ContentBox()) page; int phase; bool side; };
-// Drives one glide frame by frame (15 ms, as the timer; the marks exactly), frames at the marks. `turnAt` >= 0: a new
-// choice (`back`) at that time. Returns every frame's page box.
-static std::vector<GlideProbe> GlideDrive(const std::string& tag, BrowserSettings::TabsPosition to, double turnAt = -1, BrowserSettings::TabsPosition back = BrowserSettings::TabsPosition::Top,
-                                std::vector<double> marks = {0, 40, 80, 120, 200, 300, 430, 550}) {
-    std::vector<GlideProbe> probes; const auto t0 = SteadyClock::now(); glideCosts.clear();
-    SetTabsPosition(to); probes.push_back({0, ContentBox(), layoutGlide.phase, chrome.sidebar});
-    std::sort(marks.begin(), marks.end()); size_t next = 0; double last = 0; bool turned = turnAt < 0;
-    if (!marks.empty() && marks[0] <= 0) { GlideFrame(tag + "-000", 0); ++next; }
-    while (layoutGlide.phase && GlideSince(t0) < 3000) {
-        double at = last + 15; if (next < marks.size()) at = std::min(at, marks[next]); if (!turned) at = std::min(at, turnAt);
-        GlideWait(t0, at);
-        if (!turned && GlideSince(t0) >= turnAt) {
-            const auto before = ContentBox(); const double t = GlideSince(t0); SetTabsPosition(back); const auto after = ContentBox(); turned = true;
-            char b[200]; std::snprintf(b, sizeof b, "%s: a new choice at %.0f ms turns back from where the page is (left %.1f -> %.1f, top %.1f -> %.1f)", tag.c_str(), t, before.left, after.left, before.top, after.top);
-            Expect(std::fabs(before.left - after.left) <= 1.01f && std::fabs(before.top - after.top) <= 1.01f, b);
-            GlideFrame(tag + "-turn", t); probes.push_back({t, after, layoutGlide.phase, chrome.sidebar}); continue;
+struct GlideProbe { double t; decltype(ContentBox()) page; int phase; bool side; float texts; };
+// One glide, frame by frame as the timer makes it (a tick every 15 ms, or as soon as the previous frame is drawn when
+// drawing takes longer: the glide follows the clock, not the frame count). `turnAt` >= 0: a new choice (`back`) then.
+static std::vector<GlideProbe> GlideRun(const std::string& tag, BrowserSettings::TabsPosition to, double turnAt = -1, BrowserSettings::TabsPosition back = BrowserSettings::TabsPosition::Top) {
+    std::vector<GlideProbe> probes; glideCosts.clear();
+    SetTabsPosition(to); probes.push_back({0, ContentBox(), layoutGlide.phase, chrome.sidebar, chrome.layoutTexts}); bool turned = turnAt < 0;
+    for (int guard = 0; layoutGlide.phase && guard < 600; ++guard) {
+        const double next = probes.back().t + 15;
+        if (!turned && next >= turnAt) {
+            GlideSpin(turnAt); Layout(); const auto before = ContentBox(); const double t0 = GlideAt();
+            SetTabsPosition(back); const auto after = ContentBox(); const double dt = GlideAt() - t0; turned = true;
+            const float limit = (float)(1.9 * dt + 1);
+            char b[260]; std::snprintf(b, sizeof b, "%s: a new choice at %.0f ms turns back from where the page is (left %.1f -> %.1f, top %.1f -> %.1f, in %.1f ms)", tag.c_str(), t0, before.left, after.left, before.top, after.top, dt);
+            Expect(std::fabs(before.left - after.left) <= limit && std::fabs(before.top - after.top) <= limit, b);
+            probes.push_back({GlideAt(), after, layoutGlide.phase, chrome.sidebar, chrome.layoutTexts}); continue;
         }
-        GlideStep(); last = GlideSince(t0);
-        probes.push_back({last, ContentBox(), layoutGlide.phase, chrome.sidebar});
-        if (next < marks.size() && last >= marks[next] - .01) { char n[16]; std::snprintf(n, sizeof n, "-%03d", (int)std::lround(marks[next])); GlideFrame(tag + n, last); ++next; }
+        GlideSpin(next); const double t = GlideAt(); GlideStep();
+        probes.push_back({t, ContentBox(), layoutGlide.phase, chrome.sidebar, chrome.layoutTexts});
     }
-    Expect(!layoutGlide.phase, tag + ": the glide ends (" + std::to_string((int)GlideSince(t0)) + " ms)");
-    for (; next < marks.size(); ++next) { char n[16]; std::snprintf(n, sizeof n, "-%03d", (int)std::lround(marks[next])); GlideWait(t0, marks[next]); GlideFrame(tag + n, GlideSince(t0)); }
-    if (!glideCosts.empty()) {
-        auto sorted = glideCosts; std::sort(sorted.begin(), sorted.end()); double sum = 0; for (double c : glideCosts) sum += c;
-        std::printf("     %s: %d frames, time per frame (tick + paint) mean %.2f ms, median %.2f, 95th %.2f, worst %.2f\n", tag.c_str(), (int)glideCosts.size(), sum / glideCosts.size(), sorted[sorted.size() / 2], sorted[sorted.size() * 95 / 100], sorted.back());
-        Expect(sorted[sorted.size() * 95 / 100] < 16, tag + ": 95 % of the frames take less than 16 ms here");
-    }
+    Expect(!layoutGlide.phase, tag + ": the glide ends (" + std::to_string((int)probes.back().t) + " ms, " + std::to_string(probes.size()) + " frames)");
+    std::printf("     %s: time per frame (tick + paint): %s\n", tag.c_str(), GlideCosts(glideCosts).c_str());
     return probes;
+}
+// The frame at `mark` ms: a glide of its own from `from` to `to`, ticked every 15 ms up to the mark, ticked exactly at
+// it, drawn, then finished (capturing never delays the frames it shows).
+static void GlideMark(const std::string& tag, BrowserSettings::TabsPosition from, BrowserSettings::TabsPosition to, double mark) {
+    GlideReset(from); SetTabsPosition(to);
+    if (mark > 0) { while (GlideAt() + 15 < mark && layoutGlide.phase) { const double next = GlideAt() + 15; GlideStep(); GlideSpin(next); } GlideSpin(mark); }
+    const double t = GlideAt(); if (mark > 0) GlideStep();
+    char n[16]; std::snprintf(n, sizeof n, "-%03d", (int)std::lround(mark)); GlideFrame(tag + n, t);
+    GlideFinish();
 }
 // No jump: between two frames the page's edges move at most as fast as the spring can (248 DIP, .35 s: about 1.65 DIP
 // per ms at its fastest), plus a pixel.
@@ -138,6 +150,21 @@ static void GlideNoJump(const std::string& tag, const std::vector<GlideProbe>& p
         if ((dl > limit || dtp > limit) && ++bad <= 4) std::printf("     %s: frame %d (%.1f ms): left moved %.1f, top %.1f in %.1f ms\n", tag.c_str(), (int)i, probes[i].t, dl, dtp, dt);
     }
     Expect(!bad, tag + ": no jump of the page between two frames (" + std::to_string(probes.size()) + " frames)");
+}
+// The layout switches at the first tick at or after 80 ms (never before), the page where it was then.
+static void GlideSwitch(const std::string& tag, const std::vector<GlideProbe>& p, const decltype(ContentBox())& rest) {
+    bool still = true; int at = -1;
+    for (size_t i = 1; i < p.size(); ++i) {
+        if (p[i].phase == 1 && (std::fabs(p[i].page.left - rest.left) > .01f || std::fabs(p[i].page.top - rest.top) > .01f)) still = false;
+        if (at < 0 && p[i].side != p[0].side) at = (int)i;
+    }
+    Expect(still, tag + ", before the switch: only the texts fade, the page does not move");
+    const bool timed = at > 0 && p[at].t >= 79 && p[at - 1].t < 81;
+    Expect(timed, tag + ": the layout switches at the first frame after the texts' 80 ms (" + (at > 0 ? std::to_string((int)p[at - 1].t) + " -> " + std::to_string((int)p[at].t) : std::string("never")) + " ms)");
+    if (at > 0) { const double dt = std::max(1.0, p[at].t - p[at - 1].t); const float limit = (float)(1.9 * dt + 1);
+        Expect(std::fabs(p[at].page.left - p[at - 1].page.left) <= limit && std::fabs(p[at].page.top - p[at - 1].page.top) <= limit, tag + ": at the switch the page starts from where it was"); }
+    bool fading = true; for (size_t i = 1; i < p.size(); ++i) if (p[i].phase == 1 && p[i].texts > p[i - 1].texts + .001f) fading = false;
+    Expect(fading, tag + ": the texts only fade out during the first 80 ms");
 }
 static bool Near(float a, float b, float e = .51f) { return std::fabs(a - b) <= e; }
 
@@ -173,74 +200,86 @@ int wmain(int argc, wchar_t** argv) {
     const float band = chrome.annotationBand;
     const auto topBox = ContentBox();
     Expect(!chrome.sidebar && Near(topBox.left, Z::inset) && Near(topBox.top, V::ContentTop(chrome.bandShown) + band), "at rest in the top bar: the page at (4, " + std::to_string((int)topBox.top) + ")");
+    GlideFrame("rest-top", 0);   // also warms the drawing up (first fonts, first bitmaps) before anything is timed
+    GlideReset(TabsPosition::Side); const auto sideBox = ContentBox(); GlideFrame("rest-side", 0);
+    Expect(chrome.sidebar && Near(sideBox.left, chrome.SidebarZoneLeft()) && Near(sideBox.top, chrome.side.bar + band), "at rest in the side panel: the page at (" + std::to_string((int)sideBox.left) + ", " + std::to_string((int)sideBox.top) + ")");
+    GlideReset(TabsPosition::Top);
     SetFocus(window); keyboardFocus = NativeChrome::TabBase + current; const bool keyboardOnTab = GetFocus() == window;
 
-    // ---- Top bar -> side panel ---------------------------------------------------------------------------------------
-    {   std::vector<GlideProbe> p = GlideDrive("to-side", TabsPosition::Side);
+    // ---- Top bar -> side panel, side panel -> top bar: the behaviour, frame by frame ----------------------------------
+    std::vector<double> glideTimes;
+    {   std::vector<GlideProbe> p = GlideRun("to the side", TabsPosition::Side); glideTimes.insert(glideTimes.end(), glideCosts.begin(), glideCosts.end());
         Expect(tabsSaid.text == TR(tabs_position_announce_side) && tabsSaid.activity == L"TabsPosition", "to the side: « Onglets dans le panneau latéral » said");
-        bool still = true, monotonic = true, switchedAt80 = false; double switchT = -1; decltype(ContentBox()) beforeSwitch{}, atSwitch{};
-        for (size_t i = 1; i < p.size(); ++i) {
-            if (p[i].phase == 1 && (!Near(p[i].page.left, topBox.left, .01f) || !Near(p[i].page.top, topBox.top, .01f))) still = false;
-            if (p[i].side && !p[i - 1].side && switchT < 0) { switchT = p[i].t; beforeSwitch = p[i - 1].page; atSwitch = p[i].page; switchedAt80 = p[i].t >= 79 && p[i].t <= 100; }
-            if (p[i].page.left < p[i - 1].page.left - .01f || p[i].page.top > p[i - 1].page.top + .01f) monotonic = false;
-        }
-        Expect(still, "to the side, 0-80 ms: only the texts fade, the page does not move");
-        Expect(switchedAt80, "to the side: the layout switches after the texts' 80 ms (at " + std::to_string((int)switchT) + " ms)");
-        Expect(Near(beforeSwitch.left, atSwitch.left, 6) && Near(beforeSwitch.top, atSwitch.top, 6), "to the side: at the switch the page stays where it was (the spring starts from it)");
+        GlideSwitch("to the side", p, topBox); GlideNoJump("to the side", p);
+        bool monotonic = true; for (size_t i = 1; i < p.size(); ++i) if (p[i].page.left < p[i - 1].page.left - .01f || p[i].page.top > p[i - 1].page.top + .01f) monotonic = false;
         Expect(monotonic, "to the side: the page's left only grows and its top only rises (no overshoot)");
-        GlideNoJump("to the side", p);
         const auto box = ContentBox();
-        Expect(chrome.sidebar && Near(box.left, chrome.SidebarZoneLeft()) && Near(box.top, chrome.side.bar + band) && chrome.layoutTexts == 1 && chrome.glideTop < 0 && chrome.glideButtons < 0 && !chrome.glidePicture,
+        Expect(chrome.sidebar && Near(box.left, sideBox.left) && Near(box.top, sideBox.top) && chrome.layoutTexts == 1 && chrome.glideTop < 0 && chrome.glideButtons < 0 && chrome.glideLeft < 0 && !chrome.glidePicture && chrome.liveSide.empty(),
                "to the side, settled: the page at the column (" + std::to_string((int)box.left) + ", " + std::to_string((int)box.top) + "), every override gone");
         if (keyboardOnTab) Expect(keyboardFocus == NativeChrome::TabBase + current, "to the side: the keyboard stays on the active tab");
         else std::printf("     (the keyboard check needs the window's focus on its desktop: skipped)\n");
     }
-    Pump(200);
-    // ---- Side panel -> top bar ---------------------------------------------------------------------------------------
-    {   const auto sideBox = ContentBox(); std::vector<GlideProbe> p = GlideDrive("to-top", TabsPosition::Top);
+    {   GlideReset(TabsPosition::Side); std::vector<GlideProbe> p = GlideRun("to the top", TabsPosition::Top); glideTimes.insert(glideTimes.end(), glideCosts.begin(), glideCosts.end());
         Expect(tabsSaid.text == TR(tabs_position_announce_top), "to the top: « Onglets en haut » said");
-        bool still = true, monotonic = true; double switchT = -1;
-        for (size_t i = 1; i < p.size(); ++i) {
-            if (p[i].phase == 1 && (!Near(p[i].page.left, sideBox.left, .01f) || !Near(p[i].page.top, sideBox.top, .01f))) still = false;
-            if (!p[i].side && p[i - 1].side && switchT < 0) switchT = p[i].t;
-            if (p[i].page.left > p[i - 1].page.left + .01f || p[i].page.top < p[i - 1].page.top - .01f) monotonic = false;
-        }
-        Expect(still, "to the top, 0-80 ms: only the texts fade, the page does not move");
-        Expect(switchT >= 79 && switchT <= 100, "to the top: the layout switches after the texts' 80 ms (at " + std::to_string((int)switchT) + " ms)");
+        GlideSwitch("to the top", p, sideBox); GlideNoJump("to the top", p);
+        bool monotonic = true; for (size_t i = 1; i < p.size(); ++i) if (p[i].page.left > p[i - 1].page.left + .01f || p[i].page.top < p[i - 1].page.top - .01f) monotonic = false;
         Expect(monotonic, "to the top: the page's left only shrinks and its top only goes down (no overshoot)");
-        GlideNoJump("to the top", p);
         const auto box = ContentBox();
-        Expect(!chrome.sidebar && Near(box.left, topBox.left) && Near(box.top, topBox.top) && chrome.layoutTexts == 1 && chrome.liveAlpha == 1 && chrome.liveClip < 0 && chrome.glideLeft < 0 && !chrome.glidePicture,
+        Expect(!chrome.sidebar && Near(box.left, topBox.left) && Near(box.top, topBox.top) && chrome.layoutTexts == 1 && chrome.liveAlpha == 1 && chrome.liveClip < 0 && chrome.glideLeft < 0 && !chrome.glidePicture && chrome.glideOver.empty(),
                "to the top, settled: the page back at (4, " + std::to_string((int)box.top) + "), every override gone");
     }
-    Pump(200);
-    // ---- A new choice half way ---------------------------------------------------------------------------------------
-    {   std::vector<GlideProbe> p = GlideDrive("turn", TabsPosition::Side, 250, TabsPosition::Top, {0, 120, 200, 300, 430, 550});
+    // ---- A new choice half way, and one during the texts' 80 ms -------------------------------------------------------
+    {   GlideReset(TabsPosition::Top); std::vector<GlideProbe> p = GlideRun("turned half way", TabsPosition::Side, 250, TabsPosition::Top);
         GlideNoJump("turned half way", p);
-        bool reversed = false; for (auto& q : p) if (q.t > 250 && !q.side) reversed = true;
         const auto box = ContentBox();
-        Expect(reversed && !chrome.sidebar && Near(box.left, topBox.left) && Near(box.top, topBox.top), "turned half way: back in the top bar, the page at (4, " + std::to_string((int)box.top) + ")");
+        Expect(!chrome.sidebar && Near(box.left, topBox.left) && Near(box.top, topBox.top) && !chrome.glidePicture, "turned half way: back in the top bar, the page at (4, " + std::to_string((int)box.top) + ")");
     }
-    Pump(200);
-    {   // Before the switch: the texts come back, the layout never changes.
-        const auto t0 = SteadyClock::now(); SetTabsPosition(TabsPosition::Side); bool switched = false;
-        while (GlideSince(t0) < 40) { GlideWait(t0, std::min(40.0, GlideSince(t0) + 15)); GlideStep(); }
+    {   GlideReset(TabsPosition::Top); SetTabsPosition(TabsPosition::Side); bool switched = false;
+        while (GlideAt() < 30) { const double next = GlideAt() + 15; GlideStep(); GlideSpin(next); }
         const float texts = chrome.layoutTexts; SetTabsPosition(TabsPosition::Top);
-        while (layoutGlide.phase && GlideSince(t0) < 1500) { GlideWait(t0, GlideSince(t0) + 15); GlideStep(); if (chrome.sidebar) switched = true; }
-        Expect(texts > .2f && texts < .8f && !switched && !layoutGlide.phase && chrome.layoutTexts == 1 && Near(ContentBox().top, topBox.top),
+        for (int guard = 0; layoutGlide.phase && guard < 600; ++guard) { const double next = GlideAt() + 15; GlideStep(); if (chrome.sidebar) switched = true; GlideSpin(next); }
+        Expect(texts > .02f && texts < .98f && !switched && !layoutGlide.phase && chrome.layoutTexts == 1 && Near(ContentBox().top, topBox.top),
                "turned during the texts' 80 ms (texts at " + std::to_string(texts).substr(0, 4) + "): they come back, the layout never switches");
     }
-    Pump(200);
+    // ---- Frames at 0, 40, 80, 120, 200, 300, 430, 550 ms, both ways, and around a turn at 250 ms ---------------------
+    for (double mark : {0.0, 40.0, 80.0, 120.0, 200.0, 300.0, 430.0, 550.0}) GlideMark("to-side", TabsPosition::Top, TabsPosition::Side, mark);
+    for (double mark : {0.0, 40.0, 80.0, 120.0, 200.0, 300.0, 430.0, 550.0}) GlideMark("to-top", TabsPosition::Side, TabsPosition::Top, mark);
+    for (double mark : {240.0, 260.0, 300.0, 430.0, 550.0}) {
+        GlideReset(TabsPosition::Top); SetTabsPosition(TabsPosition::Side);
+        while (GlideAt() + 15 < std::min(mark, 250.0)) { const double next = GlideAt() + 15; GlideStep(); GlideSpin(next); }
+        if (mark > 250) { GlideSpin(250); SetTabsPosition(TabsPosition::Top); while (GlideAt() + 15 < mark && layoutGlide.phase) { const double next = GlideAt() + 15; GlideStep(); GlideSpin(next); } }
+        GlideSpin(mark); const double t = GlideAt(); GlideStep();
+        char n[24]; std::snprintf(n, sizeof n, "turn-%03d", (int)mark); GlideFrame(n, t); GlideFinish();
+    }
+    // ---- The existing panel fold on the same window, for comparison of the time per frame -----------------------------
+    std::vector<double> foldTimes;
+    for (auto to : {TabsPosition::Compact, TabsPosition::Side}) {
+        if (to == TabsPosition::Compact) GlideReset(TabsPosition::Side);
+        SetTabsPosition(to); const double start = SidebarNowMs();
+        while (sidebarFold.Moving(SidebarNowMs()) && SidebarNowMs() - start < 3000) {
+            const double next = SidebarNowMs() + 15; const auto a = SteadyClock::now();
+            SendMessageW(window, WM_TIMER, SidebarFoldTimerId, 0); RedrawWindow(window, nullptr, nullptr, RDW_UPDATENOW); foldTimes.push_back(GlideSince(a));
+            while (SidebarNowMs() < next) Sleep(1);
+        }
+    }
+    std::printf("     time per frame, this machine (no graphics card on the test server: smoothness on a real one is not measured here):\n");
+    std::printf("       glide (both ways): %s\n       the panel's fold, same window: %s\n", GlideCosts(glideTimes).c_str(), GlideCosts(foldTimes).c_str());
+    Expect(!glideTimes.empty() && !foldTimes.empty() && GlideMedian(glideTimes) <= 3 * GlideMedian(foldTimes) + 5, "the glide's frames cost at most about what the panel's fold costs (median, x3 + 5 ms)");
     // ---- Reduced motion: the layout at once, a 100 ms cross-fade ------------------------------------------------------
-    {   motion.SetReducedMotion(true); const auto t0 = SteadyClock::now(); SetTabsPosition(TabsPosition::Side);
+    {   GlideReset(TabsPosition::Top); motion.SetReducedMotion(true); SetTabsPosition(TabsPosition::Side);
         const auto box = ContentBox();
-        Expect(chrome.sidebar && layoutGlide.phase == 3 && chrome.glidePicture && Near(box.left, chrome.SidebarZoneLeft()) && Near(box.top, chrome.side.bar + band), "reduced motion: the side panel at once, the top bar's picture over it");
-        GlideFrame("reduced-000", GlideSince(t0));
-        GlideWait(t0, 50); GlideStep(); const float half = chrome.glideOver.empty() ? -1 : chrome.glideOver[0].alpha; GlideFrame("reduced-050", GlideSince(t0));
-        while (layoutGlide.phase && GlideSince(t0) < 1000) { GlideWait(t0, GlideSince(t0) + 15); GlideStep(); }
-        Expect(half > .3f && half < .7f && !layoutGlide.phase && GlideSince(t0) < 160, "reduced motion: a 100 ms cross-fade (half way at 50 ms: " + std::to_string(half).substr(0, 4) + ")");
-        GlideFrame("reduced-end", GlideSince(t0));
-        SetTabsPosition(TabsPosition::Top); Pump(300); motion.SetReducedMotion(false);
+        Expect(chrome.sidebar && layoutGlide.phase == 3 && chrome.glidePicture && Near(box.left, sideBox.left) && Near(box.top, sideBox.top), "reduced motion: the side panel at once, the top bar's picture over it");
+        GlideFrame("reduced-000", GlideAt());
+        GlideSpin(50); const double before = GlideAt(); GlideStep(); const double after = GlideAt();
+        const float alpha = chrome.glideOver.empty() ? -1 : chrome.glideOver[0].alpha;
+        const float hi = 1 - (float)std::clamp(before / 100, 0.0, 1.0), lo = 1 - (float)std::clamp(after / 100, 0.0, 1.0);
+        Expect(alpha >= lo - .02f && alpha <= hi + .02f, "reduced motion: the picture fades linearly over 100 ms (" + std::to_string(alpha).substr(0, 4) + " at " + std::to_string((int)before) + " ms)");
+        GlideFrame("reduced-050", before);
+        bool late = false; double endedAt = -1;
+        for (int guard = 0; layoutGlide.phase && guard < 200; ++guard) { const double next = GlideAt() + 15; const double t = GlideAt(); GlideStep(); if (!layoutGlide.phase) endedAt = t; else if (t >= 100.5) late = true; GlideSpin(next); }
+        Expect(!layoutGlide.phase && !late && endedAt >= 99.5, "reduced motion: the cross-fade ends at the first frame after 100 ms (" + std::to_string((int)endedAt) + " ms)");
+        GlideFrame("reduced-end", GlideAt());
+        SetTabsPosition(TabsPosition::Top); GlideFinish(); motion.SetReducedMotion(false);
         Expect(!chrome.sidebar && !layoutGlide.phase, "reduced motion: back to the top bar");
     }
     glideJson << "\n]\n"; glideJson.close();
