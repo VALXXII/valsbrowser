@@ -11,6 +11,7 @@ param([string]$Fixture = 'build/address-draft-app', [int]$Port = 8773, [string]$
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 . "$PSScriptRoot\job_guard.ps1"
+. "$PSScriptRoot\..\agent-guard\agent-guard.ps1"   # repo agent guard: no agent credential, the launch in test mode
 $fix = (Resolve-Path $Fixture).Path
 $root = Join-Path $env:TEMP ("browser-draftqa-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 $script:fails = 0
@@ -57,8 +58,7 @@ $u = "http://127.0.0.1:$Port"
 $VK_CONTROL = 0x11; $VK_SHIFT = 0x10; $VK_TAB = 0x09; $VK_ESCAPE = 0x1B
 
 # Agent guard: no real Claude Code or Codex may start (repo rule); proven before the launch.
-$env:BROWSER_ANNOTATIONS_TEST = '1'
-Check ($env:BROWSER_ANNOTATIONS_TEST -eq '1') 'agent guard: BROWSER_ANNOTATIONS_TEST=1 before the launch'
+Check ((Get-Command Use-AgentGuardBrowser -ErrorAction SilentlyContinue) -ne $null) 'agent guard loaded before the launch'
 New-Item -ItemType Directory -Force $root | Out-Null
 robocopy $fix $root /E /NFL /NDL /NJH /NJS /NP /XD profile sessions profiles adblock favicons windows /XF profiles.txt session settings history downloads bookmarks prototype.log engine-args | Out-Null
 W "$root\profiles.txt" "browser-profiles 1`nlast=default`np=default|house|0|0|1|Personnel`n"
@@ -69,7 +69,7 @@ Start-Sleep 1
 "root: $root"
 $form = $null
 try {
-  $p = Start-Process "$root\browser.exe" -ArgumentList '--profile default --restore-window wsD' -PassThru
+  $p = $null; Use-AgentGuardBrowser { $script:p = Start-Process "$root\browser.exe" -ArgumentList '--profile default --restore-window wsD' -PassThru }; $p = $script:p
   $main = Main $p.Id; Start-Sleep 5
   $addr = Address $p.Id; $edit = [Draftqa]::FindWindowEx($main, [IntPtr]::Zero, 'Edit', $null)
   Check ($edit -ne [IntPtr]::Zero) 'native address EDIT found'
