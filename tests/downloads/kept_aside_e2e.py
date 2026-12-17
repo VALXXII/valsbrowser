@@ -164,15 +164,16 @@ def main() -> int:
         check('row_menu_from_the_keyboard_keeps_the_popover_open', focused.startswith('focused:') and still
               and 'Enregistrer sous…' in items and 'Supprimer la copie…' in items and items.index('Enregistrer sous…') < items.index('Supprimer la copie…'),
               focused=focused[:80], popover_still_open=still, menu=items)
-        check('delete_question_asks_and_cancel_keeps_everything', f'Supprimer la copie de {REMOVED} ?' in said and 'Elle ne pourra pas être récupérée.' in said
-              and 'Annuler' in said and 'Supprimer' in said and done.startswith('invoked') and copies[REMOVED].exists()
+        # the body (« Elle ne pourra pas être récupérée. ») is drawn text, not a UIA element: it shows on the capture
+        check('delete_question_asks_and_cancel_keeps_everything', f'Supprimer la copie de {REMOVED} ?' in said
+              and 'DialogCancel|Annuler' in said and 'DialogDelete|Supprimer' in said and done.startswith('invoked') and copies[REMOVED].exists()
               and any(r[3].endswith(REMOVED) for r in rows(b)), question=said, answer=done)
         # the popover went when the question took the focus: shown again by a new download
         dn.ev(op, f"location.href='{base}/small.bin'"); dn.wait(lambda: b.popover(), 20); time.sleep(1.5)
         focused, items, still, said, done, *_ = menu_delete('supprimer')
         gone = dn.wait(lambda: not copies[REMOVED].exists() and not any(r[3].endswith(REMOVED) for r in rows(b)), 10)
-        check('delete_copy_removes_the_copy_and_the_row', done.startswith('invoked') and bool(gone), answer=done,
-              copy_left=copies[REMOVED].exists(), rows=[r[:1] + r[3:4] for r in rows(b)])
+        check('delete_copy_removes_the_copy_and_the_row', done.startswith('invoked') and bool(gone), answer=done, focused=focused[:60], menu=items, popover_open=still,
+              copy_left=copies[REMOVED].exists(), rows=[r[:1] + r[3:4] for r in rows(b)], log=[l for l in b.log().splitlines() if 'kept aside' in l or 'MODAL' in l][-12:])
 
         # ---- 2. « Enregistrer sous… » on the « nom pris » row
         dn.ev(op, f"location.href='{base}/small.bin'"); dn.wait(lambda: b.popover(), 20); time.sleep(1.5)

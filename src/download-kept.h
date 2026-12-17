@@ -83,12 +83,14 @@ void DeleteKeptCopy(int id){
 }
 void AskDeleteKeptCopy(int id){
     auto* item=FindDownload(id);if(!item||!DL::KeptAside(*item))return;
-    AskModal(DeleteKeptCopySpec(DL::FileName(item->path)),nullptr,[id](const NativeChrome::Modal::Result& r){if(r.button==NativeChrome::Modal::AcceptButton)DeleteKeptCopy(id);});
+    Log(L"DOWNLOAD kept aside: delete question asked");
+    AskModal(DeleteKeptCopySpec(DL::FileName(item->path)),nullptr,[id](const NativeChrome::Modal::Result& r){Log(std::wstring(L"DOWNLOAD kept aside: delete question answered ")+(r.button==NativeChrome::Modal::AcceptButton?L"Delete":L"Cancel"));if(r.button==NativeChrome::Modal::AcceptButton)DeleteKeptCopy(id);});
 }
 // The row's menu (right click, Shift+F10, the Menu key): « Enregistrer sous… », a separator, « Supprimer la copie… ».
 DL::Action DownloadRowMenu(int,POINT at,const RECT* anchor,bool keyboard){
     namespace CM=NativeChrome::ContextMenu;
     const std::vector<CM::Item> items{CM::Command(1,TR(downloads_action_save_as)),CM::Separator(),CM::Command(2,TR(downloads_menu_delete_copy))};
     const int cmd=contextMenu.Track(items,at,anchor,keyboard,motion.ReducedMotion());
+    Log(std::wstring(L"DOWNLOAD kept aside: row menu ")+(keyboard?L"(keyboard) ":L"")+(cmd==1?L"Save as":cmd==2?L"Delete copy":L"dismissed"));
     return cmd==1?DL::Action::SaveAs:cmd==2?DL::Action::DeleteCopy:DL::Action::None;
 }
