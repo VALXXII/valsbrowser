@@ -4480,7 +4480,7 @@ void ShowPageMenu(){
 // replace); a damaged file is copied aside before any rewrite, and the last file
 // read cleanly is kept as bookmarks.bak. Smoke runs neither read nor write it.
 namespace BM=Bookmarks;
-BM::Store bookmarks; BM::Id lastFolder=BM::BarRoot; bool bookmarksSaveFailed=false;
+BM::Store bookmarks; BM::Id lastFolder=BM::BarRoot; bool bookmarksSaveFailed=false; ProfileStore::Result bookmarksSaveCause=ProfileStore::Result::Failed; /* QA Adresse 5: why the last save failed */
 // What this process last read from or wrote to the shared file: the base of its next three-way
 // merge (src/profile-store.h). Another window's changes arrive with every commit and on activation.
 BM::Store bookmarksBase;
@@ -4499,6 +4499,10 @@ struct BookmarkUndo { std::vector<BookmarkStep> steps; std::wstring done; };
 std::vector<BookmarkUndo> bookmarkUndo;
 std::wstring BookmarksFile(){return dataDir+L"\\bookmarks";}
 void AnnounceBookmark(const std::wstring& text){Log(L"BOOKMARKS "+text);accessibility.Notify('K',text.c_str(),L"Bookmarks" /* i18n-exempt: UIA activity id */);}
+// QA 16/12 Adresse 5: the failed-save toast says why, and offers « Réessayer » only where trying again can work
+// (a file of a newer version is never overwritten: « OK »).
+std::wstring BookmarkSaveFailedText(ProfileStore::Result r){return r==ProfileStore::Result::Busy?TR(bookmark_save_busy):r==ProfileStore::Result::UnknownFormat?TR(bookmark_save_newer):TR(bookmark_save_failed);}
+void ShowBookmarkSaveFailed(ProfileStore::Result r,std::function<void()> retry){bookmarksSaveCause=r;if(!bookmarkToast.Window())return;bookmarkToast.SetBottomReserve(UpdateToastHeight());const bool newer=r==ProfileStore::Result::UnknownFormat;bookmarkToast.Show(BookmarkSaveFailedText(r),newer?std::function<void()>([]{}):std::move(retry),motion.ReducedMotion(),newer?TR(common_ok):TR(downloads_action_retry),true);}
 void SaveBookmarks(){
     if(smoke)return;
     // Transaction under the profile lock: this window's changes (base → mine) replayed onto the file as
@@ -4517,7 +4521,7 @@ void SaveBookmarks(){
     if(r==ProfileStore::Result::UnknownFormat)Log(L"BOOKMARKS file of an unknown format: not overwritten");
     // The data stays in memory; a sticky toast offers to try again.
     Log(L"BOOKMARKS save failed");bookmarksSaveFailed=true;
-    if(bookmarkToast.Window())bookmarkToast.Show(TR(bookmark_save_failed),[]{SaveBookmarks();},motion.ReducedMotion(),TR(downloads_action_retry),true);
+    ShowBookmarkSaveFailed(r,[]{SaveBookmarks();});
 }
 std::wstring TimeStamp(){SYSTEMTIME t;GetLocalTime(&t);wchar_t s[32];swprintf(s,32,L"%04u%02u%02u-%02u%02u%02u",t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond);return s;}
 void LoadBookmarks(){
@@ -4673,7 +4677,7 @@ void CommitFolderRename(BM::Id id,const std::wstring& typed,const std::wstring& 
     if(title==old||!bookmarks.Rename(id,title))return;
     PushUndo({{BookmarkStep::Renamed,id,0,0,old}},TR(bookmark_undo_edit));SaveBookmarks();BookmarksChanged();
     // Never « saved » when the file was not written: the sticky retry toast is already showing.
-    AnnounceBookmark(bookmarksSaveFailed?TR(bookmark_save_failed):TR(bookmark_saved));
+    AnnounceBookmark(bookmarksSaveFailed?BookmarkSaveFailedText(bookmarksSaveCause):TR(bookmark_saved));
 }
 void FolderRenameDone(BM::Id id,bool committed,const std::wstring& text){
     const auto state=folderRenameState;folderRenameState={};MarkFolderRename();
@@ -4911,7 +4915,7 @@ void PromoteToBar(BM::Id id){
     const auto* f=bookmarks.Find(id);if(smoke||!f||f->kind!=BM::Kind::Folder||BM::Store::IsRoot(id)||f->children.empty())return;
     const auto r=BookmarkPromote::Commit(dataDir,BookmarksFile(),bookmarksBase,bookmarks,id,[](const BM::Store& s,BM::Id folder){return ImportOwnedFolder(s,folder);});
     if(!r.remap.empty())bookmarkUndo.clear();
-    if(!r.Saved()){Log(L"BOOKMARKS promote to bar: save failed, nothing changed");if(bookmarkToast.Window())bookmarkToast.Show(TR(bookmark_save_failed),[id]{PromoteToBar(id);},motion.ReducedMotion(),TR(downloads_action_retry),true);return;}
+    if(!r.Saved()){Log(L"BOOKMARKS promote to bar: save failed, nothing changed");ShowBookmarkSaveFailed(r.store,[id]{PromoteToBar(id);});return;}
     BookmarksChanged();
     if(r.refused){Log(L"BOOKMARKS promote to bar: the folder changed in another window, nothing moved");const std::wstring t=TR(bookmark_promote_folder_changed);if(bookmarkToast.Window()){bookmarkToast.SetBottomReserve(UpdateToastHeight());bookmarkToast.Show(t,[]{},motion.ReducedMotion(),TR(common_ok));}AnnounceBookmark(t);return;}
     if(r.moved.empty())return;
@@ -5047,8 +5051,8 @@ void CommitBookmarkDrop(const BookmarkMove::Request& q,Workspace* owner){
     if(!r.remap.empty()){bookmarkUndo.clear();Log(L"BOOKMARKS new ids remapped (another window used them)");}
     if(r.outcome==BookmarkMove::Outcome::SaveFailed){
         Log(L"BOOKMARKS drag drop not saved");bookmarksSaveFailed=true;
-        if(bookmarkToast.Window()){bookmarkToast.SetBottomReserve(UpdateToastHeight());bookmarkToast.Show(TR(bookmark_save_failed),[q,owner]{CommitBookmarkDrop(q,owner);},motion.ReducedMotion(),TR(downloads_action_retry),true);}
-        AnnounceBookmark(TR(bookmark_save_failed));return;
+        ShowBookmarkSaveFailed(r.store,[q,owner]{CommitBookmarkDrop(q,owner);});
+        AnnounceBookmark(BookmarkSaveFailedText(r.store));return;
     }
     if(bookmarksSaveFailed){bookmarksSaveFailed=false;Log(L"BOOKMARKS saved again");}
     if(!bookmarks.Find(lastFolder))lastFolder=BM::BarRoot;

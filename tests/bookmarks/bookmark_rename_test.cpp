@@ -301,7 +301,10 @@ int wmain(int argc,wchar_t** argv){setvbuf(stdout,nullptr,_IONBF,0);
       F2OnBand(game);Type(folderRename.Edit(),L"Jamais écrit");KeyTo(folderRename.Edit(),VK_RETURN,L'\r');
       std::ifstream logIn{fs::path(logFile)};std::string log((std::istreambuf_iterator<char>(logIn)),{});
       Expect(bookmarksSaveFailed&&bookmarks.Find(game)->title==L"Jamais écrit","save failed: the name stays in memory, the retry toast is up");
-      Expect(log.find(Utf8(std::wstring(L"BOOKMARKS ")+TR(bookmark_saved)))==std::string::npos&&log.find(Utf8(std::wstring(L"BOOKMARKS ")+TR(bookmark_save_failed)))!=std::string::npos,"never announced « saved » when the file was not written");
+      Expect(log.find(Utf8(std::wstring(L"BOOKMARKS ")+TR(bookmark_saved)))==std::string::npos&&log.find(Utf8(std::wstring(L"BOOKMARKS ")+TR(bookmark_save_newer)))!=std::string::npos,"never announced « saved » when the file was not written; the cause is said");
+      // QA 16/12 Adresse 5: a file of a newer version is never overwritten, so the toast says why and offers « OK », not « Réessayer ».
+      Expect(bookmarkToast.Message()==TR(bookmark_save_newer)&&bookmarkToast.ActionLabel()==TR(common_ok),"newer file: the toast names the cause, no useless retry");
+      Expect(BookmarkSaveFailedText(ProfileStore::Result::Busy)==TR(bookmark_save_busy)&&BookmarkSaveFailedText(ProfileStore::Result::Failed)==TR(bookmark_save_failed),"one text per cause");
       bookmarkToast.HideNow();smoke=true;dataDir.clear();bookmarksSaveFailed=false;bookmarks.Rename(game,L"Game");BookmarksChanged(); }
 
     // ---- 8. The real editor over the band at 96 and 144 DPI, wide / narrow, long name ---------------
