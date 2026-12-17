@@ -222,7 +222,12 @@ int wmain(int argc, wchar_t** argv) {
                    "F11: its tooltip at once, centred 8 DIP under the button " + Text(tip) + " / " + Text(button)); }
         ToggleBrowserFullscreen(); Pump(); Expect(!fullscreenHint.Watching() && !InFullscreen() && !fullscreenHint.ExitHasFocus(), "F11 off: no longer watched, the button lets the keyboard go");
         a->pageFullscreen = true; SetPageFullscreen(a, true); Pump(); Expect(fullscreenHint.Watching(), "a page's fullscreen: watched too (its « Échap » hint comes back the same way)");
-        a->pageFullscreen = false; SetPageFullscreen(a, false); Pump(); Expect(!fullscreenHint.Watching(), "page fullscreen off: no longer watched"); }
+        a->pageFullscreen = false; SetPageFullscreen(a, false); Pump(); Expect(!fullscreenHint.Watching(), "page fullscreen off: no longer watched");
+        ToggleBrowserFullscreen(); Pump(); a->pageFullscreen = true; SetPageFullscreen(a, true); Pump();
+        Expect(fullscreenHint.CurrentCopy().key != L"F11", "F11 then a site's fullscreen: the site's « Échap » hint");
+        a->pageFullscreen = false; SetPageFullscreen(a, false); Pump();
+        Expect(InFullscreen() && fullscreenHint.Watching() && fullscreenHint.CurrentCopy().key == L"F11", "the site's fullscreen ends while F11 stays: the hint that comes back is F11's");
+        ToggleBrowserFullscreen(); Pump(); Expect(!InFullscreen() && !fullscreenHint.Watching(), "F11 off at the end"); }
 
     std::printf("%s: %d checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);
     // The window and its desktop end with the process at once (no WM_DESTROY path, no static teardown of the browser's

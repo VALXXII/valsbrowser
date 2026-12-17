@@ -282,6 +282,13 @@ public:
         monitor_ = monitorScreen; page_ = page; origin_ = origin; locked_ = page && keyboardLocked; hold_ = 0; copy_ = CopyFor(page, origin, locked_);
         Enter(true, static_cast<int>(Layout::visibleMs));
     }
+    // A site's fullscreen ended while F11 stays: the hint (shown, or coming back at the top) is F11's again, in place.
+    void Retarget(bool page, const std::wstring& origin = L"") {
+        if (!hwnd_) return;
+        page_ = page; origin_ = origin; locked_ = false; hold_ = 0; copy_ = CopyFor(page, origin, false);
+        if (!visible_) return;
+        Measure(); chrome_.Resize(); Place(alpha_, slide_); chrome_.Resize(); Paint(); ValidateRect(hwnd_, nullptr);
+    }
     // The same hint again, silently (the pointer came to the top): it stays as long as Pointer() keeps it.
     void Reveal() { if (!hwnd_ || copy_.key.empty()) return; Enter(false, Layout::foldDelayMs); }
     // While main is full screen (after Show): the pointer is read every 50 ms (Pointer()).
