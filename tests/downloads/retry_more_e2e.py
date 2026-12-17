@@ -219,7 +219,7 @@ def main() -> int:
         after = lines_of(b.model(), 'elsewhere.bin')
         seg = b.log()[mark:]
         check('protected_folder_offers_retry_elsewhere', bool(failed) and deny.returncode == 0 and len(before) == 1 and before[0][5].startswith('@download_error_access_denied'),
-              deny=deny.returncode, row=[r[:1] + r[5:6] for r in before])
+              deny=deny.returncode, row=[r[:1] + r[5:6] for r in before], retry_button=b.uia(uia, 'DownloadRetry', probe=True) if not failed else '')
         check('retry_elsewhere_dialog_opens_on_the_rows_folder', bool(dialog) and on_folder, invoked=invoked,
               dialog=bool(dialog), names=[n for n in names if 'protected' in n.lower() or ':\\' in n][:8])
         check('retry_elsewhere_saves_to_the_chosen_place_same_row', bool(saved) and len(after) == 1 and after[0][0] == 'C' and after[0][3] == str(target)

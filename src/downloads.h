@@ -59,6 +59,11 @@ inline const I18n::Id* GeneratedReason(const std::wstring& storedReason);
 // a row without an address (« Retirer » only); a folder that refused the file, a name too long or a drive too small:
 // « Réessayer ailleurs… » (the save dialog first).
 inline Action RetryFor(const Item& item) {
+    if (item.state == State::Failed) {   // the place refused the file: the engine's own resume would write there again
+        const I18n::Id* id = GeneratedReason(item.reason);
+        if (id && (*id == I18n::Id::download_error_access_denied || *id == I18n::Id::download_error_name_too_long || *id == I18n::Id::download_error_too_large))
+            return RetryableUri(item.uri) ? Action::RetryElsewhere : Action::None;
+    }
     if (item.state == State::Failed && item.canResume) return Action::Retry;
     if (item.state != State::Failed && item.state != State::Cancelled) return Action::None;
     if (!RetryableUri(item.uri)) return Action::None;

@@ -810,6 +810,8 @@ static void RetryChecks() {
     Expect(ActionsFor(row(State::Failed, web, ReasonFor(Engine::FileAccessDenied))).first == Action::RetryElsewhere && ActionsFor(row(State::Failed, web, ReasonFor(Engine::FileNameTooLong))).first == Action::RetryElsewhere
            && ActionsFor(row(State::Failed, web, ReasonFor(Engine::FileTooLarge))).first == Action::RetryElsewhere, "T3: a protected folder, a name too long, a drive too small: « Réessayer ailleurs… »");
     Expect(ActionsFor(row(State::Failed, L"", ReasonFor(Engine::NetworkFailed), true)).first == Action::Retry, "T1: the engine's own resume stays when it can");
+    Expect(ActionsFor(row(State::Failed, web, ReasonFor(Engine::FileAccessDenied), true)).first == Action::RetryElsewhere && ActionsFor(row(State::Failed, L"", ReasonFor(Engine::FileAccessDenied), true)).first == Action::None,
+           "T3: a protected folder never offers the engine's resume into the same place (the engine says it can resume there)");
     Expect(std::wstring(TipFor(Action::RetryElsewhere)) == L"Retry elsewhere\u2026" && std::wstring(IconFor(Action::RetryElsewhere)) == L"retry", "T3: « Retry elsewhere… », the same icon");
     // Review of #206, point 1: a tooltip never promises a Réessayer the row does not offer.
     const std::wstring noAddress = TR(download_tip_no_address);
