@@ -253,7 +253,8 @@ SJ::Value PanelStrings() {
         {"chat_cb_gauge_full", I::chat_cb_gauge_full}, {"chat_cb_gauge_label_detail", I::chat_cb_gauge_label_detail}, {"chat_cb_gauge_label_full", I::chat_cb_gauge_label_full},
         {"chat_cb_gauge_warn", I::chat_cb_gauge_warn},
         // quality pass of 16 Dec, zone Chat (tests/chat-panel/qc_chat.py)
-        {"chat_err_image_heavy", I::chat_err_image_heavy}};
+        {"chat_err_image_heavy", I::chat_err_image_heavy},
+        {"agents_action_update", I::agents_action_update}};
     SJ::Value o = SJ::Value::Obj();
     for (const auto& e : ids) o.Set(e.first, Str(T8(e.second)));
     return o;
@@ -556,6 +557,7 @@ void SendState() {
         const auto& info = agentInfo[def.id]; SJ::Value a = SJ::Value::Obj();
         a.Set("id", Str(std::string(def.id))); a.Set("name", Str(std::string(def.name))); a.Set("icon", Str(std::string(def.icon))); a.Set("status", Str(info.status));
         if (!info.detail.empty()) a.Set("detail", Str(info.detail));
+        if (info.status == "error" && info.detail == TR(chat_agent_too_old)) a.Set("update", SJ::Value::Bool(true));   // QC chat 11: its button says « Mettre à jour »
         // owner decision (24 Nov 2026): never signed in reads « Claude Code n'est pas connecté. »; « Vous n'êtes plus connecté à … » only when it was
         if (info.status == "notConnected") a.Set("notice", Str(info.signedIn ? TRF(chat_agent_signed_out, W(std::string(def.name))) : TRF(chat_agent_never_signed_in, W(std::string(def.name)))));
         if (info.progress >= 0) a.Set("progress", SJ::Value::Num(std::clamp(info.progress, 0.0, 1.0)));

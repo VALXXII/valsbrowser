@@ -1117,7 +1117,7 @@
   function agentAction(a) {
     if (a.status === "notConnected") return { label: "Se connecter", run: () => post("agent.connect", { agentId: a.id, methodId: a.authMethods && a.authMethods[0] ? a.authMethods[0].id : undefined }) };
     if (a.status === "notInstalled") return { label: "Installer", run: () => post("agents.setup.open") };   // « Ton agent »: the screen, where the click is the consent
-    if (a.status === "error") return { label: "Réessayer", run: () => post("agent.prepare", { agentId: a.id }) };
+    if (a.status === "error") return { label: a.update === true ? tr("agents_action_update") : "Réessayer", run: () => post("agent.prepare", { agentId: a.id }) };   // QC chat 11: too old → « Mettre à jour » (the screen it opens says it)
     return null;
   }
   const statusText = (a) => a.detail || ({ ready: "Installé", starting: "Démarrage…", preparing: "Préparation…", notInstalled: "Pas installé", notConnected: "Pas connecté", error: "Erreur" })[a.status] || "";
@@ -1234,7 +1234,7 @@
       if (a.status === "notConnected") out.push({ id: "agent", tone: "danger", text: typeof a.notice === "string" && a.notice && a.notice.length <= 200 ? a.notice : a.name + " n'est pas connecté.", action: { id: "connect", label: "Se connecter" } });
       else if (a.status === "notInstalled") out.push({ id: "agent", tone: "neutral", text: a.name + " n'est pas installé sur cet ordinateur.", action: { id: "prepare", label: "Installer" } });
       else if (a.status === "preparing") out.push({ id: "agent", tone: "neutral", text: (a.detail || "Préparation de " + a.name + "…"), progress: a.progress });
-      else if (a.status === "error") out.push({ id: "agent", tone: "danger", text: a.detail || a.name + " n'a pas pu démarrer.", action: { id: "prepare", label: "Réessayer" } });
+      else if (a.status === "error") out.push({ id: "agent", tone: "danger", text: a.detail || a.name + " n'a pas pu démarrer.", action: { id: "prepare", label: agentAction(a).label } });
     }
     return out;
   }
@@ -3026,6 +3026,7 @@
     chat_cb_gauge_warn: "Mémoire du chat presque pleine : elle se résumera bientôt.",
     // quality pass of 16 Dec, zone Chat (the catalog's French; tests/chat-panel/qc_chat.py checks they match)
     chat_err_image_heavy: "Image trop lourde : 9 Mo au plus. Choisissez une image plus légère.",
+    agents_action_update: "Mettre à jour",
   };
   function tr(id, ...args) {
     const s = (L10N.strings && typeof L10N.strings[id] === "string" && L10N.strings[id]) || CB_FR[id] || "";

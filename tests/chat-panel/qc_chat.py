@@ -119,6 +119,19 @@ try:
         note = cdp.js("(()=>{const n=document.querySelector('.cb-conflict');return n?n.textContent:''})()")
         check("Field.tsx" in note, 6, "a real conflict still names its files (the existing sentence)", note)
 
+    # ------------------------------------------------------------ 11. small words
+    if wanted(11):
+        load("6.7a-vide")
+        send({"type": "thread.reset", "conversationId": "c1", "items": [{"type": "message.user", "id": "u1", "text": "Bonjour", "elements": []}]})
+        send({"type": "state", "agents": [{"id": "claude-code", "name": "Claude Code", "icon": "claude", "status": "error", "detail": "Version trop ancienne", "update": True}], "agentId": "claude-code"}); sleep(.15)
+        btn = cdp.js("(()=>{const b=document.querySelector('.dock .strip .btn-s');return b?b.textContent:''})()")
+        check(btn == "Mettre à jour", 11, "« Version trop ancienne »: the strip's button says « Mettre à jour » (the screen it opens says it)", btn)
+        send({"type": "state", "agents": [{"id": "claude-code", "name": "Claude Code", "icon": "claude", "status": "error", "detail": "Préparation échouée : téléchargement abîmé."}], "agentId": "claude-code"}); sleep(.15)
+        btn = cdp.js("(()=>{const b=document.querySelector('.dock .strip .btn-s');return b?b.textContent:''})()")
+        check(btn == "Réessayer", 11, "any other agent error keeps « Réessayer »", btn)
+    check(_cat["agents_action_retry"][1] == _cat["chat_action_retry"][1] == "Try again", 11, "English: one word for « Réessayer » in the chat and Réglages › Agents (« Try again »)", [_cat["agents_action_retry"], _cat["chat_action_retry"]])
+    check(not any("in in " in en for _, en in _cat.values()), 11, "English: no « signing in in »", [k for k, v in _cat.items() if "in in " in v[1]])
+
 finally:
     try: srv.shutdown()
     except Exception: pass
