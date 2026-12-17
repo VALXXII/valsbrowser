@@ -3325,7 +3325,7 @@
     let x = r.left - ox + r.width / 2 - tw / 2;
     x = Math.max(8, Math.min(x, W - 8 - tw));
     let y = r.bottom - oy + 4;
-    if (y + th > H - 8) y = r.top - oy - 4 - th;
+    if ((el._cbAbove && el._cbAbove() && r.top - oy - 4 - th >= 8) || y + th > H - 8) y = r.top - oy - 4 - th;   // a refused copy's bubble: above its button (Designer, 17 Dec)
     cbTipEl.style.left = Math.round(x) + "px"; cbTipEl.style.top = Math.round(y) + "px";
   }
   function cbTipShow(el, now) {
@@ -4045,10 +4045,14 @@
     shout(title + (BUB() ? ". Autoriser avec Entrée." : shown && shown.__enter ? (esc ? ". Autoriser avec Entrée, refuser avec Échap." : ". Autoriser avec Entrée.") : esc ? ". Refuser avec Échap." : "."));
   }
 
+  // Designer (17 Dec 2026, item 325): a « Copier » with its word (a code block, a file of the changes view) — copied: the
+  // word becomes « Copié » for 1.5 s and the icon the check, as the icon-only one; refused: the same bubble as the icon-only
+  // one. The button keeps the width of the longer of its two words (the other one sits under it, hidden): nothing moves.
   function copyButton(get, label) {
-    const word = BUB() ? "Copier" : tr("chat_cb_copy");
-    const b = h("button", { class: "btn-s", type: "button", "aria-label": label || word }, icon("copy"), h("span", { text: word }));
-    b.addEventListener("click", () => { lastCopy = b; post("copy", { text: get() }); });
+    const word = BUB() ? "Copier" : tr("chat_cb_copy"), done = BUB() ? "Copié" : tr("chat_cb_copied");
+    const w = h("span", { class: "cp-w", text: word, "data-w": done });
+    const b = h("button", { class: "btn-s cp-btn", type: "button", "aria-label": label || word }, h("i", { class: "cp-ic" }, icon("copy"), icon("check")), w);
+    copyWire(b, label || word, get, { el: w, word, done });
     return b;
   }
   let lastCopy = null;
@@ -4057,46 +4061,53 @@
   // nothing turns red, its C5 bubble shows by itself for 4 s (or as long as the pointer or the focus stays on it) with the
   // reason and what to do; the screen reader hears the same sentence, once
   function iconCopy(label, get) {
-    const b = h("button", { class: "icon-btn cp-btn", type: "button", "aria-label": label }, h("span", { class: "cp-ic" }, icon("copy"), icon("check")));
-    const C = b._cp = { label, state: "", timer: 0, until: 0 };
-    cbTipBind(b, () => (C.state === "done" ? tr("chat_cb_copied") : C.state === "fail" ? tr("chat_copy_failed_said") : label));
-    b.addEventListener("click", () => { lastCopy = b; post("copy", { text: get() }); });
-    const over = () => b.matches(":hover") || (document.activeElement === b && b.matches(":focus-visible"));
-    const leave = () => { if (C.state === "fail" && Date.now() >= C.until && !over()) iconCopyReset(b); };
-    b.addEventListener("pointerleave", () => setTimeout(leave, 0)); b.addEventListener("blur", () => setTimeout(leave, 0));
-    C.over = over; b._cbHold = () => C.state === "fail" && Date.now() < C.until;
+    const b = h("button", { class: "icon-btn cp-btn", type: "button", "aria-label": label }, h("i", { class: "cp-ic" }, icon("copy"), icon("check")));
+    copyWire(b, label, get, null);
     return b;
   }
-  function iconCopyReset(b) {
+  // the two share this: `word` (its span and its two words) for a button with a word, null for an icon alone; a second
+  // click in either state starts again from it; a button removed meanwhile is left alone (its timer stops there)
+  function copyWire(b, label, get, word) {
+    const C = b._cp = { label, word, state: "", timer: 0, until: 0 };
+    cbTipBind(b, () => (C.state === "fail" ? tr("chat_copy_failed_said") : word ? "" : C.state === "done" ? tr("chat_cb_copied") : label));
+    b.addEventListener("click", () => { lastCopy = b; post("copy", { text: get() }); });
+    const over = () => b.matches(":hover") || (document.activeElement === b && b.matches(":focus-visible"));
+    const leave = () => { if (C.state === "fail" && Date.now() >= C.until && !over()) copyReset(b); };
+    b.addEventListener("pointerleave", () => setTimeout(leave, 0)); b.addEventListener("blur", () => setTimeout(leave, 0));
+    C.over = over; b._cbHold = () => C.state === "fail" && Date.now() < C.until; b._cbAbove = () => C.state === "fail";
+  }
+  function copyReset(b) {
     const C = b._cp; clearTimeout(C.timer); C.timer = 0;
     const was = C.state; C.state = ""; b.classList.remove("done"); b.setAttribute("aria-label", C.label);
-    if (cbTipFor === b) { if (was === "fail" && !C.over()) cbTipHide(); else cbTipShow(b, true); }
+    if (C.word) { C.word.el.textContent = C.word.word; C.word.el.dataset.w = C.word.done; }
+    if (cbTipFor === b) { if (!b.isConnected || (was === "fail" && !C.over())) cbTipHide(); else cbTipShow(b, true); }
   }
-  function iconCopyDone(b, ok) {
-    const C = b._cp; clearTimeout(C.timer);
+  function copyDone(b, ok) {
+    const C = b._cp; clearTimeout(C.timer); C.timer = 0;
+    if (!b.isConnected) { C.state = ""; return; }   // removed meanwhile (the thread or the view redrawn): nothing to show
     if (ok) {
-      C.state = "done"; b.classList.add("done"); b.setAttribute("aria-label", tr("chat_cb_copied"));
+      C.state = "done"; b.classList.add("done"); b.setAttribute("aria-label", C.word ? C.word.done : tr("chat_cb_copied"));
+      if (C.word) { C.word.el.textContent = C.word.done; C.word.el.dataset.w = C.word.word; }
       if (cbTipFor === b) cbTipShow(b, true);
-      say(tr("chat_cb_copied_said"));
-      C.timer = setTimeout(() => iconCopyReset(b), 1500);
+      say(BUB() ? "Copié." : tr("chat_cb_copied_said"));
+      C.timer = setTimeout(() => copyReset(b), 1500);
       return;
     }
-    C.state = "fail"; b.classList.remove("done"); b.setAttribute("aria-label", C.label); C.until = Date.now() + 4000;
-    if (b.isConnected) cbTipShow(b, true);
+    if (C.state === "done") copyReset(b);
+    C.state = "fail"; C.until = Date.now() + 4000;
+    cbTipShow(b, true);
     say(tr("chat_copy_failed_said"));
-    C.timer = setTimeout(() => { C.timer = 0; if (!C.over()) iconCopyReset(b); }, 4000);   // else: it goes when the pointer or the focus leaves
+    C.timer = setTimeout(() => { C.timer = 0; if (!b.isConnected || !C.over()) copyReset(b); }, 4000);   // else: it goes when the pointer or the focus leaves
   }
   function onCopyDone(m) {
     const b = lastCopy;
     if (!b) return;
-    if (b._cp) { iconCopyDone(b, !!m.ok); return; }
-    const cb = !BUB();
-    // QC chat 15: a copy the clipboard refused is said, with its reason and what to do (never silence); an icon-only button
-    // (« Copier la réponse ») has no word to change: « Copié. » is said only
+    if (b._cp) { copyDone(b, !!m.ok); return; }
+    // QC chat 15: the bubble's own « Copier » (bCopy): a copy the clipboard refused is said, with its reason and what to do
     if (!m.ok) { say(tr("chat_copy_failed_said")); return; }
     const span = b.querySelector("span");
-    if (span) { span.textContent = cb ? tr("chat_cb_copied") : "Copié"; setTimeout(() => { span.textContent = cb ? tr("chat_cb_copy") : "Copier"; }, 1500); }
-    say(cb ? tr("chat_cb_copied_said") : "Copié.");
+    if (span) { span.textContent = "Copié"; setTimeout(() => { span.textContent = "Copier"; }, 1500); }
+    say("Copié.");
   }
 
   // ---------------------------------------------------------------- changes view (checkpoint.viewChanges → changes.diff)

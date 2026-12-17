@@ -1200,12 +1200,17 @@ button.bt-st.run::before { content: ""; position: absolute; inset: -1px 0; }
   font-size: 13px; font-weight: 500; line-height: 16px; white-space: pre; }
 .hl-open > span { flex-shrink: 0; }
 .hl-open > .hl-t { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* Designer 17 Dec 2026: an icon-only « Copier » — copied = a check (same size, same colour) for 1.5 s, 120 ms cross-fade */
-.cp-btn .cp-ic { display: grid; }
-.cp-btn .cp-ic > svg { grid-area: 1 / 1; transition: opacity 120ms ease-out; }
+/* Designer 17 Dec 2026: « Copier » (an icon alone, or with its word) — copied = a check (same size, same colour) for 1.5 s,
+   120 ms cross-fade; the icon-only one keeps its white 60 % on the pair (100 % on hover) */
+.cp-btn .cp-ic { display: grid; font-style: normal; }
+.cp-btn .cp-ic > svg { grid-area: 1 / 1; opacity: 1; transition: opacity 120ms ease-out; }
 .cp-btn .cp-ic > svg + svg { opacity: 0; }
 .cp-btn.done .cp-ic > svg:first-child { opacity: 0; }
-.cp-btn.done .cp-ic > svg + svg { opacity: .6; }
-@media (hover: hover) { .cp-btn.done:hover .cp-ic > svg + svg { opacity: 1; } }
+.cp-btn.done .cp-ic > svg + svg { opacity: 1; }
+.icon-btn.cp-btn .cp-ic { opacity: .6; }
+@media (hover: hover) { .icon-btn.cp-btn:hover .cp-ic { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .cp-btn .cp-ic > svg { transition: none; } }
 :root.reduce-motion .cp-btn .cp-ic > svg { transition: none; }
+/* with its word: the button keeps the width of the longer of « Copier » / « Copié » (the other word under it, hidden) */
+.cp-btn .cp-w { display: inline-grid; }
+.cp-btn .cp-w::after { content: attr(data-w); visibility: hidden; height: 0; overflow: visible; }
