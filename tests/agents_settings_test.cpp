@@ -136,7 +136,7 @@ static void TestMapping() {
         for (R r : {R::Network, R::FileInUse, R::ExecutionPolicy, R::Timeout, R::InstallerFailed, R::NotFoundAfterInstall, R::Disk, R::SignInFailed, R::SignInTimeout}) every = every && !AS::FromStatus(st(S::Error, r)).reason.empty();
         Check(every && AS::FromStatus(st(S::Error, R::Cancelled)).reason.empty() && AS::FromStatus(st(S::NotInstalled)).reason.empty(), "map (QC 5): every failure has a reason; a cancel and the other states none");
         auto withDetail = st(S::Error, R::InstallerFailed); withDetail.detail = "installerFailed exit 1: Invoke-RestMethod failed";
-        auto withPath = st(S::Error, R::InstallerFailed); withPath.detail = "installerFailed exit 1: C:\Users\someone\AppData\Local\Temp\install.ps1 failed";
+        auto withPath = st(S::Error, R::InstallerFailed); withPath.detail = R"(installerFailed exit 1: C:\Users\someone\AppData\Local\Temp\install.ps1 failed)";
         Check(!AS::FromStatus(withDetail).detail.empty() && AS::FromStatus(withPath).detail.find(L"someone") == std::wstring::npos, "map (QC 5): the raw cause goes to the tooltip, never a path of the PC");
     }
     Check(AS::ToAgent(AS::ChatApp::ClaudeCode) == AgentStatus::Agent::Claude && AS::ToAgent(AS::ChatApp::Codex) == AgentStatus::Agent::Codex, "map: rows → agents");
