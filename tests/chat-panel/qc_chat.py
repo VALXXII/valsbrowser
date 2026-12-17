@@ -632,6 +632,10 @@ try:
         check(a and a["btns"] == [["Annuler", "rgb(62, 103, 255)", "500"], ["Revenir", "rgba(255, 255, 255, 0.08)", "400"]] and a["focus"] == "Annuler", 14, "…« Annuler » in the accent with the focus, « Revenir » neutral", a and [a["btns"], a["focus"]])
         tip = cdp.js("(()=>{const b=document.querySelector('.rw-more');b.dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}));return new Promise(r=>setTimeout(()=>{const t=document.getElementById('cb-tip');r(t&&!t.hidden?t.textContent:'')},750))})()")
         check(tip == "src/styles/tokens.css\nsrc/Form.module.css\nsrc/components/Field.tsx\nsrc/checkout/Checkout.tsx\nsrc/Cart.tsx", 14, "…the whole list in the tooltip of « et 2 autres »", tip)
+        # C5: a first Échap with the bubble of « et 2 autres » up hides that bubble only; the next one is « Annuler »
+        cdp.js("document.querySelector('.rw-more').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))"); sleep(.05)
+        e1 = cdp.js("[(t=>!!t&&!t.hidden)(document.getElementById('cb-tip')), !!document.querySelector('.rw-ask:not([inert])')]")
+        check(e1 == [False, True], 14, "a first Échap while the bubble of « et 2 autres » shows hides that bubble only; the question stays", e1)
         cdp.js("document.querySelector('.rw-ask').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))"); sleep(.03)
         esc_ = cdp.js("[!!document.querySelector('.rw-ask:not([inert])'), document.activeElement===" + RW + ", " + RW + ".getAttribute('aria-expanded')]")
         sleep(.3)
