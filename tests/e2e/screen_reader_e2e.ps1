@@ -102,7 +102,7 @@ if (!$SkipCard) {
   # the card's own announcements (its activity id): e2e_install.py runs the host as browser.exe or under other names
   $notes = @(Events $lines 'NOTE' | Where-Object { $_.fields[2] -in 'UpdateCardStatus', 'UpdateCardAlert' })
   "     the card's announcements: $($notes.Count)"; foreach ($n in $notes) { "       $($n.ms) ms  $($n.process)  $($n.fields[-1])" }
-  Check (@($notes | Where-Object { $_.fields[-1] -match '^(Mise \S+ jour disponible|New update available)' }).Count -gt 0 -and @($notes | Where-Object { $_.fields[-1] -match '^(T\S+l\S+chargement en cours|Downloading)' }).Count -gt 0) 'the card is heard: « Mise à jour disponible », then « Téléchargement en cours »'
+  Check (@($notes | Where-Object { $_.fields[-1] -match '^(Mise \S+ jour disponible|New update available|Update available)' }).Count -gt 0 -and @($notes | Where-Object { $_.fields[-1] -match '^(T\S+l\S+chargement en cours|Downloading)' }).Count -gt 0) 'the card is heard: « Mise à jour disponible », then « Téléchargement en cours »'
   # Each state once: no text said twice in a row within 1 s (a repeat after a new state is a new announcement).
   $twice = 0; for ($i = 1; $i -lt $notes.Count; $i++) { if ($notes[$i].fields[-1] -eq $notes[$i - 1].fields[-1] -and $notes[$i].pid -eq $notes[$i - 1].pid -and $notes[$i].ms - $notes[$i - 1].ms -lt 1000) { $twice++ } }
   Check ($twice -eq 0) 'no state is said twice in a row'

@@ -22,13 +22,25 @@ inline Category CategoryOf(const Item& item) {
     }
     return Active;
 }
+// A failure always says it failed: « Échec · <reason> ». A block (« Bloqué · … ») and the removal during the scan read as
+// their row does, and a text that already says « Échec » is never doubled. Decided from the item's reason, not the text.
+inline std::wstring FailureSpoken(const Item& item) {
+    if (const I18n::Id* id = GeneratedReason(item.reason))
+        if (*id == I18n::Id::download_blocked_dangerous || *id == I18n::Id::download_blocked_check_failed || *id == I18n::Id::download_blocked_policy ||
+            *id == I18n::Id::download_removed_during_check)
+            return FailureText(item.reason);
+    const std::wstring shown = FailureText(item.reason);
+    const auto& failed = I18n::EntryOf(I18n::Id::downloads_failed);
+    if (shown.rfind(failed.fr, 0) == 0 || shown.rfind(failed.en, 0) == 0) return shown;
+    return TRF(downloads_announce_failed, shown);
+}
 // What a row says, as it reads on screen: « rapport.pdf, Terminé », « setup.exe, Bloqué · fichier dangereux »,
 // « data.zip, Échec · Disque plein », « outil.exe, À confirmer ».
 inline std::wstring Spoken(const Item& item) {
     const std::wstring name = FileName(item.path);
     switch (CategoryOf(item)) {
     case Completed: return TRF(a11y_status_and_prefix, name, TR(downloads_state_completed));
-    case Failed: return TRF(a11y_status_and_prefix, name, FailureText(item.reason));
+    case Failed: return TRF(a11y_status_and_prefix, name, FailureSpoken(item));
     case Held: return TRF(a11y_status_and_prefix, name, TR(downloads_state_held));
     default: return {};
     }
