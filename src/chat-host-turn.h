@@ -192,7 +192,7 @@ std::shared_ptr<std::atomic<bool>> prepareCancel;
 // QC chat 3: the strip's words for a failed download — the step and its cause, the strip's « Réessayer » is the next step
 std::wstring PrepareFailedText(AgentRuntime::PrepareError e) {
     using PW = ChatAgentStatus::PrepareWhy; const PW why = ChatAgentStatus::WhyPrepareFailed(e);
-    return TRF(chat_agent_prepare_failed, why == PW::Network ? TR(chat_agent_why_network) : why == PW::Disk ? TR(chat_agent_why_disk) : why == PW::Damaged ? TR(chat_agent_why_damaged) : TR(chat_agent_why_other));
+    return TRF(chat_agent_prepare_failed, why == PW::Network ? TR(chat_agent_why_network) : why == PW::Disk ? TR(chat_agent_why_disk) : why == PW::Damaged ? TR(chat_agent_why_damaged) : TR(chat_agent_why_misc));
 }
 void PrepareAgent(const std::string& id, std::function<void(bool)> then) {
     const auto* def = AgentOf(id); if (!def || preparing) { if (then) then(false); return; }

@@ -3089,7 +3089,7 @@
     chat_edit_fail_locked: "Rien n’est revenu : {0} est ouvert dans un autre programme ou protégé contre l’écriture. Fermez-le, puis réessayez. Votre message n’est pas parti.",
     chat_edit_fail_conflict: "Ces fichiers ont changé depuis : {0}. Rien n’est revenu. Coupez l’interrupteur pour renvoyer sans revenir.",
     chat_edit_fail_gone: "Ce point de reprise n’existe plus. Coupez l’interrupteur pour renvoyer sans revenir.",
-    chat_edit_fail_other: "Rien n’est revenu. Réessayez, ou coupez l’interrupteur pour renvoyer sans revenir. Votre message n’est pas parti.",
+    chat_edit_fail_misc: "Rien n’est revenu. Réessayez, ou coupez l’interrupteur pour renvoyer sans revenir. Votre message n’est pas parti.",
     chat_edit_not_sent: "Votre message n’est pas parti.",
     chat_edit_remove_image: "Retirer l’image",
     chat_edit_remove: "Retirer {0}",
@@ -3110,7 +3110,7 @@
     chat_rw_fail_locked: "Rien n’est revenu : {0} est ouvert dans un autre programme ou protégé contre l’écriture. Fermez-le, puis réessayez.",
     chat_rw_fail_conflict: "Ces fichiers ont changé depuis : {0}. Rien n’est revenu.",
     chat_rw_fail_gone: "Ce point de reprise n’existe plus. Rien n’est revenu.",
-    chat_rw_fail_other: "Rien n’est revenu. Réessayez.",
+    chat_rw_fail_misc: "Rien n’est revenu. Réessayez.",
     chat_hist_limit: "Browser garde vos {0} dernières conversations, tous sites confondus. Au-delà, les plus anciennes sont effacées.",
     chat_hist_limit_count: "{0} conversations sur {1}",
     chat_hist_limit_near: "{0}, tous sites confondus. La prochaine effacée sera « {1} » ({2}, {3}). Pour la garder, ouvrez‑la et envoyez‑lui un message : elle redevient récente.",
@@ -4407,7 +4407,7 @@
     else if (m.why === "gone") edFail(E, tr("chat_edit_fail_gone"), { cut: true, detail });
     else if (m.why === "locked" && file) edFail(E, tr("chat_edit_fail_locked", file), { retry: true, bold: file, detail });
     else if (m.why === "partial" && isStr(m.message, 400) && m.message.trim()) edFail(E, m.message.trim() + " " + tr("chat_edit_not_sent"), { retry: true, bold: file, detail });
-    else edFail(E, tr("chat_edit_fail_other"), { retry: true, detail });
+    else edFail(E, tr("chat_edit_fail_misc"), { retry: true, detail });
   }
   function startEdit(id) {
     const u = S.users.get(id);
@@ -4581,7 +4581,7 @@
     else if (m.why === "gone") { text = tr("chat_rw_fail_gone"); retry = false; }
     else if (m.why === "locked" && file) { text = tr("chat_rw_fail_locked", file); bold = file; }
     else if (m.why === "partial" && isStr(m.message, 400) && m.message.trim()) { text = m.message.trim(); bold = file; }
-    else text = tr("chat_rw_fail_other");
+    else text = tr("chat_rw_fail_misc");
     const line = h("div", { class: "ed-fail", role: "alert" });
     if (bold && text.indexOf(bold) >= 0) { const i = text.indexOf(bold); line.append(text.slice(0, i), h("b", { text: bold }), text.slice(i + bold.length)); } else line.textContent = text;
     if (detail) { const did = "rw-d-" + (++edSeq); line.tabIndex = 0; line.setAttribute("aria-describedby", did); line.appendChild(h("span", { class: "sr-only", id: did, text: detail })); cbTipBind(line, () => detail); }

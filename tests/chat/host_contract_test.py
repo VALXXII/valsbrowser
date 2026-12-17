@@ -772,7 +772,7 @@ prep = block_after(turn, 'void PrepareAgent(')
 check('a.prepareError = shared->result.error; a.detail = PrepareFailedText(shared->result.error);' in prep and 'TR(chat_agent_unavailable)' not in turn,
       'QC 3: the strip of a failed download names its cause (never « Indisponible »)')
 pf = case_of(host_h, 'case Acp::ErrorCode::NeedsPrepare:')
-check('WhyPrepareFailed(agentInfo[agent].prepareError)' in pf and all(x in pf for x in ('TR(chat_err_prepare_disk)', 'TR(chat_err_prepare_damaged)', 'TR(chat_err_prepare_other)')),
+check('WhyPrepareFailed(agentInfo[agent].prepareError)' in pf and all(x in pf for x in ('TR(chat_err_prepare_disk)', 'TR(chat_err_prepare_damaged)', 'TR(chat_err_prepare_misc)')),
       'QC 3: the card of a failed download says its cause (disk, damaged, other), « Vérifiez la connexion » for the network only')
 check('{0}' in CAT['chat_agent_unavailable'][0] and 'Indisponible' not in CAT['chat_agent_unavailable'][0], 'QC 3: a session that does not start says « X n\'a pas pu démarrer »', CAT['chat_agent_unavailable'])
 # QC 4: a network failure (ENOTFOUND, fetch failed…) says to check the connection, never « le service est indisponible »
@@ -795,7 +795,7 @@ check(all(k in CAT[i][0] for i, k in (('chat_undo_gone', 'Demandez'), ('chat_err
 pfor = block_after(host_h, 'Problem ProblemFor(')
 check('TR(chat_err_generic_title)' not in pfor and 'TRF(chat_err_start_title, name)' in case_of(pfor, 'case Acp::ErrorCode::Protocol:') and 'TRF(chat_err_agent_title, name)' in pfor,
       'QC 7: a session that does not start and an agent error have their own titles (never the generic one)')
-mr = block_after(turn, 'void ModeRefused(')
+mr = block_after(turn, 'void ModeRefused(const Acp::Event& e) {')
 pmr = block_after(turn, 'bool PromptModeReady()')
 check('turn.problem = ModeProblem();' in mr and 'turn.problem = ModeProblem();' in pmr, 'QC 7: a refused mode ends the turn with « X n\'a pas accepté ce mode · Choisissez-en un autre »')
 check('TR(chat_err_generic_title)' not in turn.replace('title != std::wstring(TR(chat_err_generic_title))', ''), 'QC 7: no turn ends on the generic title (another chat in the folder says so)')
@@ -804,7 +804,7 @@ check('TR(chat_err_generic_title)' not in turn.replace('title != std::wstring(TR
 sc = block_after(host_h, 'void SaveConvo() {')
 check('History().Save(*copy, why.get())' in sc and 'Diag(' in sc and 'Strip("save", "neutral"' in sc and 'ClearStrip("save")' in sc and 'OutputDebugStringW' not in sc,
       'QC 16: a failed save goes to the log and to a strip; the next save that works takes the strip away')
-sh_ = block_after(ui, 'void SelectHistory(')
+sh_ = block_after(ui, 'void SelectHistory(const std::string& id) {')
 check(0 <= sh_.find('if (!*ok) {') < sh_.find('Strip("open", "neutral", TR(chat_strip_not_opened))') and 'if (!*ok || ' not in sh_, 'QC 16: an unreadable conversation says « ne peut plus être ouverte »')
 
 # QC 18: an agent signing in tells the panel (`signingIn`), whose strip offers the block's « Annuler »

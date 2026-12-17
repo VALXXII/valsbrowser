@@ -280,7 +280,7 @@ SJ::Value PanelStrings() {
         {"chat_edit_fail_locked", I::chat_edit_fail_locked},
         {"chat_edit_fail_conflict", I::chat_edit_fail_conflict},
         {"chat_edit_fail_gone", I::chat_edit_fail_gone},
-        {"chat_edit_fail_other", I::chat_edit_fail_other},
+        {"chat_edit_fail_misc", I::chat_edit_fail_misc},
         {"chat_edit_not_sent", I::chat_edit_not_sent},
         {"chat_edit_remove_image", I::chat_edit_remove_image},
         {"chat_edit_remove", I::chat_edit_remove},
@@ -301,7 +301,7 @@ SJ::Value PanelStrings() {
         {"chat_rw_fail_locked", I::chat_rw_fail_locked},
         {"chat_rw_fail_conflict", I::chat_rw_fail_conflict},
         {"chat_rw_fail_gone", I::chat_rw_fail_gone},
-        {"chat_rw_fail_other", I::chat_rw_fail_other},
+        {"chat_rw_fail_misc", I::chat_rw_fail_misc},
         {"chat_hist_limit", I::chat_hist_limit},
         {"chat_hist_limit_count", I::chat_hist_limit_count},
         {"chat_hist_limit_near", I::chat_hist_limit_near},
@@ -754,7 +754,7 @@ Problem ProblemFor(const Acp::Error& e, const std::string& agent) {
     case Acp::ErrorCode::NeedsPrepare: {   // QC chat 3: the download's real cause — a disk or a damaged file never says « Vérifiez la connexion »
         using PW = ChatAgentStatus::PrepareWhy; const PW why = ChatAgentStatus::WhyPrepareFailed(agentInfo[agent].prepareError);
         p.title = TR(chat_err_prepare_title);
-        p.message = why == PW::Disk ? TR(chat_err_prepare_disk) : why == PW::Damaged ? TR(chat_err_prepare_damaged) : why == PW::Other ? TR(chat_err_prepare_other) : TR(chat_err_prepare);
+        p.message = why == PW::Disk ? TR(chat_err_prepare_disk) : why == PW::Damaged ? TR(chat_err_prepare_damaged) : why == PW::Other ? TR(chat_err_prepare_misc) : TR(chat_err_prepare);
         break; }
     case Acp::ErrorCode::AuthRequired: p.title = TRF(chat_err_auth_title, name); p.message = TR(chat_err_auth); p.connect = true; p.retry = false; break;
     case Acp::ErrorCode::ProcessExited: case Acp::ErrorCode::SpawnFailed: p.title = TRF(chat_err_exited_title, name); p.message = TR(chat_err_exited); break;

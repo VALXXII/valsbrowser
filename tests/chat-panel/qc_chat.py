@@ -354,6 +354,7 @@ try:
         check(a and a["body"].endswith("avec le fichier déjà modifié. La suite en file ne sera pas envoyée."), 12, "one file, one follow-up: the singular words", a and a["body"])
         # the history: another conversation asks, under its row; the one open and no turn open at once
         load("6.7b-historique")
+        send({"type": "state", "running": True})   # the scenario's conversation says « En cours »; the turn itself runs
         send({"type": "queue", "items": [{"id": "q1", "text": "Et fais pareil pour le panier"}, {"id": "q2", "text": "Puis le total"}]}); sleep(.1)
         cdp.js("window.__posted.length=0")
         cdp.js("document.querySelector('.hrow[data-hid=c2]').click()"); sleep(.3)
@@ -591,6 +592,7 @@ try:
         check(cdp.js("window.__posted.filter(m=>m.type==='history.openOldest').map(m=>m.id)") == ["c9"], 17, "…of another site: `history.openOldest` (its site in a new tab, the conversation in its chat)")
         load("6.7b-historique")
         LONG = "Une conversation au titre vraiment très long qui ne tient jamais sur une ligne du panneau"
+        send({"type": "state", "running": True})
         send({"type": "history", "items": ROWS, "total": 199, "max": 200, "oldest": dict(OLD, title=LONG, thisSite=True, id="c2")}); sleep(.15)
         fit = cdp.js("(()=>{const b=document.querySelector('.hl-open'),t=b.querySelector('.hl-t'),l=document.querySelector('.hlimit');return [b.getBoundingClientRect().right<=l.getBoundingClientRect().right+0.5,t.scrollWidth>t.clientWidth,getComputedStyle(t).textOverflow,b.offsetHeight]})()")
         tip = cdp.js("(()=>{const b=document.querySelector('.hl-open');b.dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}));return new Promise(r=>setTimeout(()=>{const t=document.getElementById('cb-tip');r(t&&!t.hidden?t.textContent:'')},750))})()")
