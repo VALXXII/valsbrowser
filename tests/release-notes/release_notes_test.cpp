@@ -190,7 +190,7 @@ int wmain(int argc, wchar_t** argv) {
               "content FR: title, « Voir les 20 nouveautés », « Voir la nouveauté » (Paper 26MU-0)");
         I18n::SetForProcess(I18n::Locale::En);
         auto en = RN::Sections(Sample());
-        Check(en.size() == 2 && en[0].items.size() == 2 && en[1].items.size() == 3 && en[0].title == L"Added" && en[1].title == L"Fixed" && TRP(release_notes_show_count, 20) == L"See all 20 updates" && TRP(release_notes_show_count, 1) == L"See the update", "content EN: same structure, « See all 20 updates » / « See the update », English text");
+        Check(en.size() == 2 && en[0].items.size() == 2 && en[1].items.size() == 3 && en[0].title == L"Added" && en[1].title == L"Fixed" && TRP(release_notes_show_count, 20) == L"See all 20 changes" && TRP(release_notes_show_count, 1) == L"See what’s new", "content EN: same structure, « See all 20 changes » / « See what’s new », English text");
         bool differ = true; for (size_t s = 0; s < 2; ++s) for (size_t i = 0; i < en[s].items.size(); ++i) differ = differ && en[s].items[i] != fr[s].items[i];
         Check(differ, "content EN: every item translated");
         const auto spoken = RN::Spoken(en);
@@ -487,7 +487,7 @@ int wmain(int argc, wchar_t** argv) {
 
             // Mini (26MU-0): unchanged but its button; no subtitle there.
             auto mini = NotesSpecOf(big, root, true); mini.notes.subtitle = RN::Subtitle(big);
-            Check(mini.notes.showAll == (fr ? L"Voir les 20 nouveautés" : L"See all 20 updates"), "catch-up Mini: « Voir les 20 nouveautés » (every line of the card)");
+            Check(mini.notes.showAll == (fr ? L"Voir les 20 nouveautés" : L"See all 20 changes"), "catch-up Mini: « Voir les 20 nouveautés » (every line of the card)");
             d.Show(mini, tall, [](const Modal::Result&) {}); d.FinishAnimationsForTest();
             Check(std::fabs(d.HeightForTest() - 218) < .01f && d.NoteSubtitleForTest().bottom == 0, "catch-up Mini: 343 x 218, no subtitle");
             Check(d.RenderForTest(out + L"\\catchup-mini-" + tag + L"-144.png", 144), "catch-up Mini: render");
@@ -503,7 +503,7 @@ int wmain(int argc, wchar_t** argv) {
             d.Abort(); d.FinishAnimationsForTest();
             RN::Content one; one.id = "0.3.950"; one.versions = 1; one.added = {lines[0]};
             auto oneMini = NotesSpecOf(one, root, true);
-            Check(oneMini.notes.showAll == (fr ? L"Voir la nouveauté" : L"See the update"), "one line: « Voir la nouveauté » / « See the update »");
+            Check(oneMini.notes.showAll == (fr ? L"Voir la nouveauté" : L"See what’s new"), "one line: « Voir la nouveauté » / « See what’s new »");
         }
         I18n::SetForProcess(I18n::Locale::Fr);
         SetWindowPos(owner, nullptr, 100, 100, 1000, 700, SWP_NOZORDER | SWP_NOACTIVATE);
