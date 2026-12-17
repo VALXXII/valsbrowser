@@ -96,13 +96,18 @@ private:
     int hover_ = 0, pressed_ = 0, focus_ = 0; Motion::Time phase_{}; float width_ = 0, height_ = 0;
     ULONGLONG remaining_ = 0, resumed_ = 0; Motion::Time deadline_{}; bool timing_ = false;
     // Long error: the reason under the title (wide_), `lines_` lines, `shown_` = the reason as drawn (cut with « … »).
-    bool wide_ = false, cut_ = false; int lines_ = 1; std::wstring shown_;
+    // long_: wider than 360 or wrapped (never closes by itself); titleCut_: the title ends in « … » (its whole text: tooltip).
+    bool wide_ = false, cut_ = false, long_ = false, titleCut_ = false; int lines_ = 1; std::wstring shown_;
     // Fenêtres 12: the content before the change and the frame on screen (frameW_ x frameH_ while morphing_).
-    struct Look { Spec spec; float width = 0, height = 0; bool wide = false, cut = false; int lines = 1; std::wstring shown; };
-    Look old_; bool morphing_ = false, crossfade_ = false; float fromW_ = 0, fromH_ = 0, frameW_ = 0, frameH_ = 0; Motion::Time morphAt_{};
-    Look Copy() const { return {spec_, width_, height_, wide_, cut_, lines_, shown_}; }
-    Look Take() { Look l{std::move(spec_), width_, height_, wide_, cut_, lines_, std::move(shown_)}; return l; }
-    void Put(Look&& l) { spec_ = std::move(l.spec); width_ = l.width; height_ = l.height; wide_ = l.wide; cut_ = l.cut; lines_ = l.lines; shown_ = std::move(l.shown); }
+    // The contents leaving: each fades out from the opacity it had on screen when the change began (`start`), over 100 ms.
+    struct Look { Spec spec; float width = 0, height = 0; bool wide = false, cut = false, longer = false, titleCut = false; int lines = 1; std::wstring shown; };
+    struct Fading { Look look; float start = 1; };
+    std::vector<Fading> fades_; bool morphing_ = false, crossfade_ = false; float fromW_ = 0, fromH_ = 0, frameW_ = 0, frameH_ = 0; Motion::Time morphAt_{};
+    Motion::Time clock_{};   // tests: a fixed clock for the change's start
+    Motion::Time Clock() const { return clock_ == Motion::Time{} ? Motion::Now() : clock_; }
+    Look Copy() const { return {spec_, width_, height_, wide_, cut_, long_, titleCut_, lines_, shown_}; }
+    Look Take() { Look l{std::move(spec_), width_, height_, wide_, cut_, long_, titleCut_, lines_, std::move(shown_)}; return l; }
+    void Put(Look&& l) { spec_ = std::move(l.spec); width_ = l.width; height_ = l.height; wide_ = l.wide; cut_ = l.cut; long_ = l.longer; titleCut_ = l.titleCut; lines_ = l.lines; shown_ = std::move(l.shown); }
     float FrameW() const { return morphing_ ? frameW_ : width_; }
     float FrameH() const { return morphing_ ? frameH_ : height_; }
     float PageWidthDip() const { return page_.right > page_.left ? (page_.right - page_.left) * 96.f / PopupKit::Dpi(owner_) : 1e6f; }
@@ -127,7 +132,7 @@ private:
     float ProfileActionWidth() { return std::max(64.f, std::ceil(PopupKit::Measure(chrome_, spec_.action, 8192, {14, 18, -.14f, true}, false).width) + 24); }
     void Measure() {
         using namespace Layout;
-        wide_ = cut_ = false; lines_ = 1; shown_ = spec_.detail;
+        wide_ = cut_ = long_ = titleCut_ = false; lines_ = 1; shown_ = spec_.detail;
         if (spec_.profileCard) {
             width_ = profileWidth; const float head = 2 + 2 * cardPad + 20;
             if (spec_.inlineAction) { height_ = head + cardGap + cardButton; return; }
@@ -136,17 +141,21 @@ private:
         if (spec_.kind == Kind::Card) { width_ = cardWidth; height_ = 2 + 2 * cardPad + 20 + (spec_.detail.empty() ? 0 : cardGap + BodyHeight()) + (HasAction() ? cardGap + cardButton : 0); return; }
         if (spec_.kind == Kind::Brief) { width_ = std::ceil(2 + padLeft + (spec_.icon != Icon::None ? 16 + gap : 0) + PopupKit::Measure(chrome_, spec_.message, 8192, Title(), false).width + briefRight); height_ = 40; return; }
         width_ = statusWidth; height_ = 2 + 2 * padY + std::max(spec_.detail.empty() ? 20.f : 40.f, HasAction() ? action : 24.f);
-        if (!spec_.error || spec_.detail.empty()) return;                // not an error, or one line: as always
+        const float titleW = PopupKit::Measure(chrome_, spec_.message, 8192, Title(), false).width;
+        auto titleFits = [&] { const auto l = StatusLane(); titleCut_ = titleW > l.right - l.left; };
+        if (!spec_.error || spec_.detail.empty()) { titleFits(); return; }   // not an error, or one line: as always
         const auto one = StatusLane(); const float lane = one.right - one.left;
-        const float need = std::max(PopupKit::Measure(chrome_, spec_.message, 8192, Title(), false).width, PopupKit::Measure(chrome_, spec_.detail, 8192, {14, 20}, false).width);
+        const float need = std::max(titleW, PopupKit::Measure(chrome_, spec_.detail, 8192, {14, 20}, false).width);
         if (need <= lane) return;                                        // fits its line at 360
+        long_ = true;
         const float most = std::max(narrowest, std::floor(std::min(longWidth, PageWidthDip() - 2 * inset)));
-        if (statusWidth + need - lane <= most) { width_ = std::ceil(statusWidth + need - lane); return; }   // one line, wider
+        if (statusWidth + need - lane <= most) { width_ = std::ceil(statusWidth + need - lane); titleFits(); return; }   // one line, wider
         wide_ = true; width_ = most;
         const auto l = StatusLane(); const float w = l.right - l.left;
         const int all = std::max(1, PopupKit::Measure(chrome_, spec_.detail, w, {14, 20}, true).lines);
         lines_ = std::min(all, maxLines); cut_ = all > maxLines; if (cut_) shown_ = Cut(spec_.detail, w);
         height_ = 2 + padY + 20 + 20.f * lines_ + padY + (HasAction() ? padY + action : 0);
+        titleFits();
     }
     D2D1_RECT_F ActionBox() {
         using namespace Layout;
@@ -195,12 +204,15 @@ private:
     }
     // Fenêtres 12: the old content's and the new content's opacity `elapsed` ms into the change.
     float MorphSpring(float elapsed) const { return Downloads::DrawerMotion::foldSpring.At(elapsed / static_cast<float>(Downloads::DrawerMotion::fold.count())); }
-    std::pair<float, float> MorphAlphas(Motion::Time now) const {
-        const float e = Elapsed(now, morphAt_), fade = static_cast<float>(Downloads::Reveal::fade.count());
-        if (crossfade_) { const float u = Motion::Clamp(e / fade); return {1 - u, u}; }
+    float FadeOut(const Fading& f, Motion::Time now) const { return f.start * Motion::Clamp(1 - Elapsed(now, morphAt_) / static_cast<float>(Downloads::Reveal::fade.count())); }
+    float FadeIn(Motion::Time now) const {
+        const float e = Elapsed(now, morphAt_);
+        if (crossfade_) return Motion::Clamp(e / static_cast<float>(Downloads::Reveal::fade.count()));
         const float lead = Downloads::DrawerMotion::morphLead;
-        return {Motion::Clamp(1 - e / fade), Motion::Clamp((MorphSpring(e) - lead) / (1 - lead))};
+        return Motion::Clamp((MorphSpring(e) - lead) / (1 - lead));
     }
+    // The last content leaving and the arriving one.
+    std::pair<float, float> MorphAlphas(Motion::Time now) const { return {fades_.empty() ? 0.f : FadeOut(fades_.back(), now), FadeIn(now)}; }
     void Paint() {
         Chrome& chrome_ = *surface_; // offscreen in RenderForTest
         if (!chrome_.RenderTarget()) chrome_.Resize();
@@ -210,9 +222,8 @@ private:
         t->BeginDraw(); t->Clear(PopupKit::Gray(0x17));
         PopupKit::Fill(chrome_, {0, 0, fw, fh}, Radius(), spec_.kind == Kind::Card ? PopupKit::Gray(0x17) : PopupKit::Gray(0x29));
         if (morphing_) {
-            const auto a = MorphAlphas(now);
-            if (a.first > 0) { Look keep = Take(); Put(std::move(old_)); Content(now, a.first, fw, fh); old_ = Take(); Put(std::move(keep)); }
-            if (a.second > 0) Content(now, a.second, fw, fh);
+            for (auto& f : fades_) { const float a = FadeOut(f, now); if (a <= 0) continue; Look keep = Take(); Put(std::move(f.look)); Content(now, a, fw, fh); f.look = Take(); Put(std::move(keep)); }
+            const float in = FadeIn(now); if (in > 0) Content(now, in, fw, fh);
         } else Content(now, 1, fw, fh);
         PopupKit::Outline(chrome_, fw, fh, Radius(), PopupKit::White(Layout::border));
         if (t->EndDraw() == D2DERR_RECREATE_TARGET) chrome_.RecreateTarget();
@@ -310,7 +321,11 @@ private:
     void Resume() { if (!visible_ || leaving_ || timing_ || !remaining_ || hovered_ || GetFocus() == hwnd_) return; deadline_ = Motion::Now() + Motion::Milliseconds(remaining_); timing_ = true; Wake(); }
     // `help` (or a reason cut with « … ») as the tooltip of the status toast's text lane: the pointer over it (not over a
     // button), or the keyboard focus in the toast.
-    std::wstring TipText() const { return !spec_.help.empty() ? spec_.help : cut_ ? spec_.detail : std::wstring(); }
+    std::wstring TipText() const {
+        if (!spec_.help.empty()) return spec_.help;
+        if (titleCut_) return spec_.message + (spec_.detail.empty() ? L"" : L". " + spec_.detail);
+        return cut_ ? spec_.detail : std::wstring();
+    }
     void HelpTip(bool over) {
         const bool show = over && visible_ && !leaving_ && !TipText().empty() && spec_.kind == Kind::Status;
         if (show == helpTip_ || !onTip) { helpTip_ = show && onTip; return; }
@@ -322,7 +337,7 @@ private:
     const std::wstring& Said() const { return spec_.help.empty() ? spec_.detail : spec_.help; }
     void Finish(bool actioned) {
         HelpTip(false);
-        visible_ = leaving_ = timing_ = morphing_ = false; remaining_ = 0; ShowWindow(hwnd_, SW_HIDE);
+        visible_ = leaving_ = timing_ = morphing_ = false; fades_.clear(); remaining_ = 0; ShowWindow(hwnd_, SW_HIDE);
         auto done = std::move(done_); done_ = nullptr; if (done) done(actioned);
     }
     void Leave(bool actioned) {
@@ -409,7 +424,7 @@ public:
         const bool was = visible_ && !leaving_;
         Look before; if (was) before = Copy();
         spec_ = std::move(spec); done_ = std::move(done); page_ = pageScreen; leaving_ = false; focus_ = 0; hover_ = pressed_ = 0; motion_.ClearInteractions();
-        visible_ = true; phase_ = Motion::Now(); Measure(); if (wide_) spec_.durationMs = 0;
+        visible_ = true; phase_ = Motion::Now(); Measure(); if (long_) spec_.durationMs = 0;
         if (was) Morph(std::move(before)); else morphing_ = false;
         NativeUI::ConfigureShadowlessPopup(hwnd_, Radius()); chrome_.Resize();
         if (was) Place(1, false); else Place(0, true);
@@ -424,33 +439,45 @@ public:
     void Update(Spec spec) {
         if (!visible_ || leaving_) return; const int duration = spec_.durationMs;
         Look before = Copy();
-        spec_ = std::move(spec); Measure(); if (wide_) spec_.durationMs = 0;
+        spec_ = std::move(spec); Measure(); if (long_) spec_.durationMs = 0;
         const bool restart = spec_.durationMs != duration;
-        if (morphing_ || width_ != before.width || height_ != before.height || spec_.message != before.spec.message || spec_.icon != before.spec.icon || spec_.kind != before.spec.kind) Morph(std::move(before));
+        // A new detail alone (progress) replaces the arriving text: the change on its way keeps its time, frame and opacities.
+        if (width_ != before.width || height_ != before.height || spec_.message != before.spec.message || spec_.icon != before.spec.icon || spec_.kind != before.spec.kind) Morph(std::move(before));
         HelpTip(false);
         NativeUI::ConfigureShadowlessPopup(hwnd_, Radius()); Place(1, false); chrome_.Resize(); Paint(); ValidateRect(hwnd_, nullptr);
         if (restart) { timing_ = false; remaining_ = spec_.durationMs > 0 ? static_cast<ULONGLONG>(spec_.durationMs) : 0; Resume(); }
         Wake();
     }
     // Starts (or restarts, from the frame on screen) the change from `before` to the current content.
+    // Interrupted: every content on screen leaves from the opacity it has now (nothing flashes), the frame from its size now.
     void Morph(Look before) {
-        fromW_ = morphing_ ? frameW_ : before.width; fromH_ = morphing_ ? frameH_ : before.height;   // from the frame on screen
-        old_ = std::move(before);
+        const auto now = Clock();
+        if (morphing_) {
+            const float arriving = FadeIn(now);
+            for (auto& f : fades_) f.start = FadeOut(f, now);
+            fades_.erase(std::remove_if(fades_.begin(), fades_.end(), [](const Fading& f) { return f.start <= 0; }), fades_.end());
+            if (arriving > 0) fades_.push_back({std::move(before), arriving});
+        } else { fades_.clear(); fades_.push_back({std::move(before), 1.f}); }
+        fromW_ = morphing_ ? frameW_ : fades_.empty() ? width_ : fades_.back().look.width; fromH_ = morphing_ ? frameH_ : fades_.empty() ? height_ : fades_.back().look.height;   // from the frame on screen
         crossfade_ = reduced_ || (std::abs(fromW_ - width_) < .5f && std::abs(fromH_ - height_) < .5f);
         frameW_ = crossfade_ ? width_ : fromW_; frameH_ = crossfade_ ? height_ : fromH_;
-        morphAt_ = Motion::Now(); morphing_ = true;
+        morphAt_ = now; morphing_ = true;
     }
     void StepMorph(Motion::Time now) {
         const float e = Elapsed(now, morphAt_);
         const float total = crossfade_ ? static_cast<float>(Downloads::Reveal::fade.count()) : static_cast<float>(Downloads::DrawerMotion::fold.count());
-        if (e >= total) { morphing_ = false; old_ = {}; return; }
+        if (e >= total) { morphing_ = false; fades_.clear(); return; }
         if (!crossfade_) { const float k = MorphSpring(e); frameW_ = fromW_ + (width_ - fromW_) * k; frameH_ = fromH_ + (height_ - fromH_) * k; }
     }
     void Hide() { Leave(false); }
     void HideNow() { if (!visible_) return; if (!leaving_) { auto done = std::move(done_); done_ = nullptr; if (done) done(false); } Finish(false); }
     void Reposition(RECT pageScreen) {
         page_ = pageScreen; if (!visible_ || leaving_) return;
-        if (spec_.error && spec_.kind == Kind::Status) { const float w = width_, h = height_; Measure(); if (wide_) spec_.durationMs = 0; if (w != width_ || h != height_) { morphing_ = false; HelpTip(false); } }
+        if (spec_.error && spec_.kind == Kind::Status) {
+            const float w = width_, h = height_; Measure();
+            if (long_ && spec_.durationMs) { spec_.durationMs = 0; timing_ = false; remaining_ = 0; }   // long now: its life timer stops
+            if (w != width_ || h != height_) { morphing_ = false; fades_.clear(); HelpTip(false); }
+        }
         Place(1, false); chrome_.Resize(); Paint(); ValidateRect(hwnd_, nullptr);
     }
     void SetBottomReserve(float dip) { bottomReserve_ = dip; if (visible_ && !leaving_) Place(1, false); }
@@ -499,6 +526,12 @@ public:
     SIZE FrameDipForTest() const { return {static_cast<LONG>(std::lround(FrameW())), static_cast<LONG>(std::lround(FrameH()))}; }
     bool MorphingForTest() const { return morphing_; }
     std::pair<float, float> MorphAlphasForTest(Motion::Time now) const { return morphing_ ? MorphAlphas(now) : std::pair<float, float>{0, 1}; }
+    // Every content's opacity on screen at `now`: the leaving ones (oldest first), then the arriving one.
+    std::vector<float> OpacitiesForTest(Motion::Time now) const { std::vector<float> v; if (!morphing_) return {1.f}; for (auto& f : fades_) v.push_back(FadeOut(f, now)); v.push_back(FadeIn(now)); return v; }
+    bool LongForTest() const { return long_; }
+    void ClockForTest(Motion::Time t) { clock_ = t; }
+    bool TitleCutForTest() const { return titleCut_; }
+    bool TimingForTest() const { return timing_ || remaining_ > 0; }
     Motion::Time MorphStartForTest() const { return morphAt_; }
     void HoverTextForTest(bool over) { hovered_ = over; HelpTip(over); }
     void KeyboardFocusForTest() { keyboard_ = true; SendMessageW(hwnd_, WM_SETFOCUS, 0, 0); }
