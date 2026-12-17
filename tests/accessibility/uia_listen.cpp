@@ -10,6 +10,7 @@
 //   <ms> LIVE|ALERT <pid> <process> <name>
 //   <ms> FOCUS <pid> <process> <control type> <name> | <help> | <full description>
 //   <ms> TREE <class> <depth> <control type> <name> | <help> | <automation id> | <focusable>
+//   <ms> TOUCH LisiereBrowser <n> elements      (the browser's tree read, as a screen reader does)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <ole2.h>
@@ -27,18 +28,19 @@ static FILE* out = nullptr;
 static std::mutex outLock;
 static ULONGLONG start = 0;
 
-static std::string Utf8(const std::wstring& w, bool keepLines = false) {
+static std::string Utf8(const std::wstring& w) {
     if (w.empty()) return {};
     const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
     std::string s(n, '\0'); WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), s.data(), n, nullptr, nullptr);
-    for (auto& c : s) if (c == '\r' || (!keepLines && (c == '\t' || c == '\n'))) c = ' ';
     return s;
 }
+// A text read from an element or an event: on one line, its tabs never mistaken for the log's field separators.
+static std::wstring Clean(std::wstring s) { for (auto& c : s) if (c == L'\t' || c == L'\r' || c == L'\n') c = L' '; return s; }
 static void Line(const std::wstring& text) {
     std::lock_guard<std::mutex> g(outLock);
     std::fprintf(out, "%llu\t%s\n", static_cast<unsigned long long>(GetTickCount64() - start), Utf8(text).c_str()); std::fflush(out);
 }
-static std::wstring Take(BSTR b) { std::wstring s = b ? b : L""; SysFreeString(b); return s; }
+static std::wstring Take(BSTR b) { std::wstring s = b ? b : L""; SysFreeString(b); return Clean(s); }
 static std::wstring Process(int pid) {
     static std::map<int, std::wstring> known; static std::mutex m; std::lock_guard<std::mutex> g(m);
     auto it = known.find(pid); if (it != known.end()) return it->second;
@@ -56,7 +58,7 @@ static std::wstring Id(IUIAutomationElement* e) { BSTR b = nullptr; if (!e || FA
 static std::wstring Full(IUIAutomationElement* e) {
     VARIANT v; VariantInit(&v); std::wstring s;
     if (e && SUCCEEDED(e->GetCurrentPropertyValue(30159 /* UIA_FullDescriptionPropertyId */, &v)) && v.vt == VT_BSTR && v.bstrVal) s = v.bstrVal;
-    VariantClear(&v); return s;
+    VariantClear(&v); return Clean(s);
 }
 static std::wstring Type(IUIAutomationElement* e) {
     CONTROLTYPEID t = 0; if (e) e->get_CurrentControlType(&t);
@@ -79,7 +81,7 @@ template <class I> struct Handler : I {
 };
 struct Notes final : Handler<IUIAutomationNotificationEventHandler> {
     HRESULT STDMETHODCALLTYPE HandleNotificationEvent(IUIAutomationElement* e, NotificationKind k, NotificationProcessing p, BSTR text, BSTR activity) override {
-        Line(L"NOTE\t" + Who(e) + L"\t" + std::to_wstring(static_cast<int>(k)) + L"\t" + std::to_wstring(static_cast<int>(p)) + L"\t" + (activity ? activity : L"") + L"\t" + (text ? text : L""));
+        Line(L"NOTE\t" + Who(e) + L"\t" + std::to_wstring(static_cast<int>(k)) + L"\t" + std::to_wstring(static_cast<int>(p)) + L"\t" + Clean(activity ? activity : L"") + L"\t" + Clean(text ? text : L""));
         return S_OK;
     }
 };
@@ -115,6 +117,24 @@ static BOOL CALLBACK Ours(HWND h, LPARAM l) {
     return TRUE;
 }
 
+// A screen reader reads the browser window's tree; Chromium (the page) turns its accessibility on only when a client asks.
+// So every 2 s: the whole tree of the browser's visible windows, read once (logged when its size changes).
+static BOOL CALLBACK Browsers(HWND h, LPARAM l) {
+    wchar_t cls[64]{}; GetClassNameW(h, cls, 64);
+    if (IsWindowVisible(h) && std::wstring(cls) == L"LisiereBrowser") reinterpret_cast<std::map<std::wstring, HWND>*>(l)->emplace(std::to_wstring(reinterpret_cast<UINT_PTR>(h)), h);
+    return TRUE;
+}
+static void Touch(std::map<std::wstring, int>& sizes) {
+    std::map<std::wstring, HWND> windows; EnumWindows(Browsers, reinterpret_cast<LPARAM>(&windows));
+    IUIAutomationCondition* all = nullptr; uia->CreateTrueCondition(&all); if (!all) return;
+    for (const auto& [key, h] : windows) {
+        IUIAutomationElement* e = nullptr; IUIAutomationElementArray* found = nullptr; int n = 0;
+        if (SUCCEEDED(uia->ElementFromHandle(h, &e)) && e) { if (SUCCEEDED(e->FindAll(TreeScope_Descendants, all, &found)) && found) { found->get_Length(&n); found->Release(); } e->Release(); }
+        if (sizes[key] != n) { sizes[key] = n; Line(L"TOUCH\tLisiereBrowser\t" + std::to_wstring(n) + L" elements"); }
+    }
+    all->Release();
+}
+
 int wmain(int argc, wchar_t** argv) {
     if (argc < 3) { std::fprintf(stderr, "usage: uia_listen <log file> <stop file>\n"); return 2; }
     out = _wfopen(argv[1], L"wb"); if (!out) return 3;
@@ -132,15 +152,16 @@ int wmain(int argc, wchar_t** argv) {
     uia->AddFocusChangedEventHandler(nullptr, &focus);
     Line(L"READY listening");
     IUIAutomationTreeWalker* walker = nullptr; uia->get_ControlViewWalker(&walker);
-    std::map<std::wstring, std::wstring> last;
+    std::map<std::wstring, std::wstring> last; std::map<std::wstring, int> sizes; int tick = 0;
     while (GetFileAttributesW(argv[2]) == INVALID_FILE_ATTRIBUTES && GetTickCount64() - start < 600000) {
         std::map<std::wstring, HWND> windows; EnumWindows(Ours, reinterpret_cast<LPARAM>(&windows));
         for (auto it = last.begin(); it != last.end();) { if (!windows.count(it->first)) { Line(L"GONE\t" + it->first); it = last.erase(it); } else ++it; }
         for (const auto& [key, h] : windows) {
             IUIAutomationElement* e = nullptr; std::wstring text;
             if (walker && SUCCEEDED(uia->ElementFromHandle(h, &e)) && e) { Dump(walker, e, 0, key.substr(0, key.find(L'#')), text); e->Release(); }
-            if (last[key] != text) { last[key] = text; std::lock_guard<std::mutex> g(outLock); std::fprintf(out, "%llu\t%s", static_cast<unsigned long long>(GetTickCount64() - start), Utf8(text, true).c_str()); std::fflush(out); }
+            if (last[key] != text) { last[key] = text; std::lock_guard<std::mutex> g(outLock); std::fprintf(out, "%llu\t%s", static_cast<unsigned long long>(GetTickCount64() - start), Utf8(text).c_str()); std::fflush(out); }
         }
+        if (tick++ % 13 == 0) Touch(sizes);
         Sleep(150);
     }
     Line(L"STOP");

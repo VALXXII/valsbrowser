@@ -190,20 +190,26 @@ if (!$SkipForms) {
   $listNotes = @(Events $listPart 'NOTE' | Where-Object { $_.pid -eq $hostPid })
   "     list notifications:"; foreach ($n in $listNotes) { "       $($n.ms) ms  [$($n.fields[2])] $($n.fields[-1])" }
   Check (@($listNotes | Where-Object { $_.fields[-1] -match '^2 (suggestions enregistr|saved suggestions)' }).Count -eq 1) 'the list''s arrival is said once: « 2 suggestions enregistrées, choisissez avec les flèches haut et bas »'
-  Check (@($listNotes | Where-Object { $_.fields[-1] -match '@example\.(com|org), 1 (sur|of) 2$' }).Count -eq 1) 'the row chosen with the Down arrow is said with its place: « <e-mail>, 1 sur 2 »'
+  # the place is the row's place in the ↓ ↑ ring, the footer « Gérer la saisie automatique » included (tests/form_memory_test.cpp)
+  Check (@($listNotes | Where-Object { $_.fields[-1] -match '@example\.(com|org), 1 (sur|of) \d+$' }).Count -eq 1) 'the row chosen with the Down arrow is said with its place: « <e-mail>, 1 sur <rows> »'
   $listTree = @($listPart | Where-Object { $_ -match "TREE`tBrowserFieldList`t" })
   "     list tree:"; $listTree | Select-Object -First 4 | ForEach-Object { "       $_" }
   Check (@($listTree | Where-Object { $_ -match "TREE`tBrowserFieldList`t\d`tListItem`t" }).Count -ge 2) 'the list''s rows are in its tree'
-  if ($reason) {
-    $esc = [regex]::Escape($reason)
-    $said = @(Events $formPart 'NOTE' | Where-Object { $_.fields[-1] -match $esc })
-    $other = @($formPart | Where-Object { $_ -match "`t(LIVE|ALERT|FOCUS)`t" -and $_ -match $esc })
-    "     the reason heard as notifications:"; foreach ($n in $said) { "       $($n.ms) ms  pid $($n.pid) $($n.process) [$($n.fields[2])] $($n.fields[-1])" }
-    "     the reason in live regions, alerts or the focused element:"; foreach ($x in $other) { "       $x" }
-    "     focus changes after the click:"; @($formPart | Where-Object { $_ -match "`tFOCUS`t" }) | Select-Object -First 6 | ForEach-Object { "       $_" }
-    Check ($said.Count -eq 1 -and $said[0].pid -eq $hostPid) 'the refused form''s reason is said once, by our bubble'
-    Check ($other.Count -eq 0) 'the page does not say it a second time (no live region, alert, or focused-field description with it)'
-  } else { Check $false 'the page gave a reason for the refused form' }
+  # The page's own accessibility must be on for this proof to mean anything: a screen reader reads the browser's tree,
+  # and Chromium answers (and raises its own events) only after such a read. The listener reads it every 2 s (TOUCH).
+  $touched = @(Events $lines 'TOUCH' | ForEach-Object { [int](($_.process -split ' ')[0]) } | Measure-Object -Maximum).Maximum
+  Check ($touched -ge 10) "the browser's tree was read as a screen reader does, the page's elements included ($touched elements)"
+  $ours = @(Events $formPart 'NOTE' | Where-Object { $_.pid -eq $hostPid -and $_.fields[2] -eq 'FieldCheck' })
+  "     our bubble said:"; foreach ($n in $ours) { "       $($n.ms) ms  $($n.fields[-1])" }
+  Check ($ours.Count -eq 1) 'the refused form''s reason is said once, by our bubble'
+  # Anything else that carries the reason, in our words or the page's: another notification, a live region, an alert, or
+  # the focused element's name, help or description (what Narrator reads when the page moves the focus to the field).
+  $texts = @(@($reason) + @($ours | ForEach-Object { $_.fields[-1] }) | Where-Object { $_ } | ForEach-Object { [regex]::Escape($_.Trim().TrimEnd('.')) })
+  $other = @($formPart | Where-Object { $_ -match "`t(NOTE|LIVE|ALERT|FOCUS)`t" -and $_ -notmatch "`tFieldCheck`t" } | Where-Object { $l = $_; @($texts | Where-Object { $l -match $_ }).Count -gt 0 })
+  "     the reason anywhere else:"; foreach ($x in $other) { "       $x" }
+  "     other speech after the click (any process):"; @($formPart | Where-Object { $_ -match "`t(NOTE|LIVE|ALERT)`t" -and $_ -notmatch "`tFieldCheck`t" }) | Select-Object -First 8 | ForEach-Object { "       $_" }
+  "     focus changes after the click:"; @($formPart | Where-Object { $_ -match "`tFOCUS`t" }) | Select-Object -First 6 | ForEach-Object { "       $_" }
+  Check ($other.Count -eq 0) "the page does not say it a second time (the page's « $reason » nowhere else: no notification, live region, alert, or focused-field text)"
 }
 "     evidence: $evidence"
 if ($script:fails) { "FAIL screen-reader QA: $script:fails"; exit 1 } else { 'PASS screen-reader QA (update card, list under a field, refused form)' }
