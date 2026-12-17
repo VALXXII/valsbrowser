@@ -96,17 +96,17 @@ def main() -> int:
     def rows(model, name):
         return [l.split('\t') for l in model.splitlines() if l.split('\t')[3:4] and l.split('\t')[3].endswith('\\' + name)]
 
-    app = out / 'app'; app.mkdir()
-    for f in ('browser.exe', 'WebView2Loader.dll', 'version.json'):
-        if (src / f).exists():
-            shutil.copy2(src / f, app / f)
-    shutil.copytree(src / 'assets', app / 'assets')
     downloads = out / 'downloads'; downloads.mkdir()
     agent_lines = []
 
     def session(scenario):
-        """One browser session per scenario: the engine asks before a tab's second automatic download (its « several
-        files » question), a fresh session never does. The same profile each time, one after the other."""
+        """One browser and one fresh profile per scenario, one after the other: the engine asks before a tab's second
+        automatic download (its « several files » question), and an earlier session's engine can still be closing."""
+        app = out / ('app-' + scenario.__name__); app.mkdir()
+        for f in ('browser.exe', 'WebView2Loader.dll', 'version.json'):
+            if (src / f).exists():
+                shutil.copy2(src / f, app / f)
+        shutil.copytree(src / 'assets', app / 'assets')
         b = hd.Browser(app, base, downloads, desk)
         try:
             op = b.connect(lambda t: t.get('url', '') == base + '/page', 60)
@@ -163,7 +163,7 @@ def main() -> int:
         listed = rows(b.model(), 'expiring.zip')
         check('expired_link_says_refused_saves_nothing', started and stopped and bool(failed) and len(listed) == 1 and listed[0][0] == 'F'
               and listed[0][5].startswith('@download_error_server') and not (downloads / 'expiring.zip').exists(),
-              retry=retry, rows=[r[:1] + r[5:6] for r in listed], files=sorted(p.name for p in downloads.iterdir()),
+              started=started, cancel=cancel, stopped=stopped, retry=retry, rows=[r[:1] + r[5:6] for r in listed], files=sorted(p.name for p in downloads.iterdir()),
               log=[l for l in b.log()[mark:].splitlines() if l.startswith('DOWNLOAD')][-10:])
 
     try:
