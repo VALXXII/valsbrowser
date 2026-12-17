@@ -1125,18 +1125,29 @@ void CompleteTurn(const std::string& stopReason, const CS::TurnSummary* summary,
     const auto outcome = ChatOptions::AnnotationOutcome(stopReason, worked, CurrentModeKind() == "plan");
     const bool resolved = outcome == ChatOptions::AnnotationEnd::Resolved;
     {   // Case 15: the chip of finished annotations — each annotation's last state in the turn, kept with the turn's end
+        // Designer (cas-15-valeurs §7, 17 Dec 2026): the element sent with the message is left out when the agent only answered
+        // (nothing changed, a plan included); a failed answer gives its annotations back with the short reason the chat shows
+        // (its card's title: « Limite d'utilisation atteinte »), cleaned, or none — the panel says « l'agent n'a pas pu terminer »
+        using End = ChatOptions::AnnotationEnd;
+        const bool failedEnd = outcome == End::Failed, answeredOnly = outcome == End::Unchanged || outcome == End::Planned;
+        std::string failWhy;
+        if (failedEnd) {
+            const std::wstring title = !turn.problem.title.empty() ? turn.problem.title : ChatAgentStatus::Rechecked(turn.failure.code) ? std::wstring() : ProblemFor(turn.failure, agentId).title;
+            if (!title.empty() && title != std::wstring(TR(chat_err_generic_title))) failWhy = ChatReason::Clean(U8(title), ThisUserName(), ChatReason::NoteReasonChars);
+        }
         const std::string stopped = U8(std::wstring(TR(chat_ann_turn_stopped)));   // « tour arrêté » (Designer's row)
-        const std::string endWhy = outcome == ChatOptions::AnnotationEnd::Stopped ? stopped : outcome == ChatOptions::AnnotationEnd::Failed ? U8(std::wstring(TR(chat_release_failed))) : std::string();
-        const std::string elementWhy = resolved ? std::string() : outcome == ChatOptions::AnnotationEnd::Stopped ? stopped
-            : U8(outcome == ChatOptions::AnnotationEnd::Planned ? std::wstring(TR(chat_release_planned)) : outcome == ChatOptions::AnnotationEnd::Unchanged ? std::wstring(TR(chat_release_unchanged)) : std::wstring(TR(chat_release_failed)));
+        const std::string endWhy = outcome == End::Stopped ? stopped : failWhy;
+        const std::string elementWhy = resolved ? std::string() : outcome == End::Stopped ? stopped : failWhy;
         std::vector<std::string> elementIds;
         for (const auto& e : turn.elements) if (!e.annId.empty()) {
-            elementIds.push_back(e.annId);
+            if (!answeredOnly) elementIds.push_back(e.annId);
             auto& f = annotationTargets[e.annId]; f.id = e.annId; if (f.name.empty()) f.name = ChatPrompt::OneLine(e.text.empty() ? e.label : e.text, 120); if (f.selector.empty()) f.selector = e.selector;
         }
         SJ::Value notes = SJ::Value::Arr();
         for (const auto& n : turn.notes.Final(endWhy, elementIds, resolved, elementWhy)) {
+            if (answeredOnly && n.byEnd && std::any_of(turn.elements.begin(), turn.elements.end(), [&](const auto& e) { return e.annId == n.id; })) continue;   // §7.1: only answered
             SJ::Value o = SJ::Value::Obj(); o.Set("id", Str(n.id)); o.Set("state", Str(std::string(ChatTools::NoteStateName(n.state))));
+            if (failedEnd && n.byEnd) o.Set("end", Str(std::string("failed")));   // §7.5: « non traitée · l'agent n'a pas pu terminer… »
             if (!n.reason.empty()) o.Set("reason", Str(n.reason));
             if (const auto it = annotationNotes.find(n.id); it != annotationNotes.end() && !it->second.empty()) o.Set("note", Str(ChatPrompt::OneLine(it->second, 200)));
             if (const auto it = annotationTargets.find(n.id); it != annotationTargets.end() && !it->second.name.empty()) o.Set("name", Str(it->second.name));

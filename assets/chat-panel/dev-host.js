@@ -567,9 +567,14 @@
     chat_cb_ann_left_alone_one: "{0} annotation not handled", chat_cb_ann_left_alone_other: "{0} annotations not handled", chat_cb_ann_released: "not handled", chat_cb_ann_released_why: "not handled · {0}",
     chat_cb_ann_needs: "needs details", chat_cb_ann_needs_why: "needs details · {0}", chat_cb_ann_dismissed: "dismissed", chat_cb_ann_dismissed_why: "dismissed · {0}",
     chat_cb_ann_released_tip: "Not handled. It stays pending and comes back in the next batch.", chat_cb_ann_released_tip_why: "Not handled: {0}. It stays pending and comes back in the next batch.",
-    chat_cb_ann_needs_tip: "Needs details. Reopen it from the annotation history to send it again.", chat_cb_ann_needs_tip_why: "Needs details: {0}. Reopen it from the annotation history to send it again.",
-    chat_cb_ann_dismissed_tip: "Dismissed by the agent. Reopen it from the annotation history if needed.", chat_cb_ann_dismissed_tip_why: "Dismissed by the agent: {0}. Reopen it from the annotation history if needed.",
-    chat_cb_ann_no_note: "Annotation without a note" };
+    chat_cb_ann_needs_tip: "Needs details. Reply to the agent in the chat to continue.", chat_cb_ann_needs_tip_why: "Needs details: {0}. Reply to the agent in the chat to continue.",
+    chat_cb_ann_dismissed_tip: "Dismissed by the agent, no reason given. Annotate the element again if needed.", chat_cb_ann_dismissed_tip_why: "Dismissed by the agent: {0}. Annotate the element again if needed.",
+    chat_cb_ann_no_note: "Annotation without a note", chat_cb_ann_failed: "not handled · the agent couldn’t finish", chat_cb_ann_failed_why: "not handled · the agent couldn’t finish: {0}",
+    chat_cb_ann_failed_tip: "The agent couldn’t finish. Send your message again to retry.", chat_cb_ann_failed_tip_why: "The agent couldn’t finish: {0}. Send your message again to retry." };
+  // §7.5 (Designer): a failed answer gives its annotations back with the chat's short reason (or none); « ! » kept; dismissed without a reason
+  const C15_FAIL = () => [ND("l7c3yb5pe2qx4mt6ra2vn5wz3k", "released", { note: "Agrandis le logo", reason: "Limite d'utilisation atteinte", end: "failed" }),
+    ND("t2m6ra4qx7wz3kc5ne2hu6dy4f", "released", { note: "Titre sur une seule ligne", end: "failed" }), ND("d3x5kq2wm7zt4hc6nr2vb5ya4p", "dismissed", { note: "Change la police du site" }),
+    ND("n6q2ra4wx7mz3kc5te2hu6dy4b", "needs_info", { note: "Mets-le en couleur", reason: "Pas dans la charte !" })];
   Object.assign(SC, {
     // cas 1a · files read (name + folder), the annotations apart under a rule
     "cb-cas-1a": doneWith(C_STD().concat([cbAnnList("an", ANN.slice(0, 2))])).concat(openChip("read")),
@@ -605,6 +610,9 @@
     "cb-cas-15-rendues": c15([ND("l7c3yb5pe2qx4mt6ra2vn5wz3k", "released", { note: "Agrandis le logo", reason: "tour arrêté" })]).concat(openChip("ann")),
     // Designer's section 6: done; given back without a reason, no note (the element's name), no note nor name; to precise; dismissed
     "cb-cas-15-etats": c15(C15_STATES()).concat(openChip("ann")),
+    // §7.5: a failed answer — « non traitée · l’agent n’a pas pu terminer : … », or without a reason; counted in « non traitées »
+    "cb-cas-15-erreur": c15(C15_FAIL(), { changes: [] }).concat(openChip("ann")),
+    "cb-cas-15-erreur-en": [() => send({ type: "hello", locale: "en", platform: "windows", strings: C15_EN })].concat(c15(C15_FAIL(), { changes: [] }), openChip("ann")),
     // long words at 320 px: the note cut with « … », the reason wrapped, never cut
     "cb-cas-15-long": c15([ND("p4ya2kq7wm3zt6hc5nr2vd4bx", "resolved", { note: "Aligne le bouton de paiement à droite sur grand écran et en pleine largeur sous 640 px dans le panier" }),
       ND("l7c3yb5pe2qx4mt6ra2vn5wz3k", "released", { note: "Agrandis le logo de l'en-tête sur toutes les pages du site", reason: "Le logo vient d'une image servie par un autre site, je ne peux pas la changer depuis ce projet" })]).concat(openChip("ann")),

@@ -742,6 +742,13 @@ ct = block_after(turn, 'void CompleteTurn(')
 check(0 <= ct.find('turn.notes.Final(') < ct.find('m.Set("notesDone"') < ct.find('Keep("turn.end", m)') < ct.find('Send("turn.end"') and ct.find('Keep("turn.end", m)') < ct.find('CloseAnnotations(turn.elements, resolved'),
       'cas 15: the list (notesDone) goes with the turn\'s end and is kept with the conversation, computed with the same outcome as the elements\' closing')
 check('TR(chat_ann_turn_stopped)' in ct and 'o.Set("reason", Str(n.reason))' in ct and 'Str(t.text' not in ct, 'cas 15: a line given back by « Arrêter » says « tour arrêté »; reasons as recorded (cleaned or ours)')
+# Designer's §7 (cas-15-valeurs.md): the element sent with the message is left out when the agent only answered (a plan
+# included); a failed answer's lines are marked « end: failed » with the chat's short reason (its card's title), cleaned
+check('if (!answeredOnly) elementIds.push_back(e.annId);' in ct and 'if (answeredOnly && n.byEnd &&' in ct and 'outcome == End::Unchanged || outcome == End::Planned' in ct,
+      '§7.1: answered only (nothing changed, or a plan): the element sent with the message is not in the list')
+check('if (failedEnd && n.byEnd) o.Set("end", Str(std::string("failed")));' in ct and 'ChatReason::Clean(U8(title), ThisUserName(), ChatReason::NoteReasonChars)' in ct
+      and 'TR(chat_err_generic_title)' in ct and 'TR(chat_release_failed)' not in ct[ct.find('// Case 15'):ct.find('Keep("turn.end", m)')],
+      '§7.5: a failed answer gives its annotations back marked « failed », with the cleaned short reason the chat shows (never the generic one)')
 sh = block_after(ui, 'if (type == "annotation.show")')
 check('annotationTargets.find(id)' in sh and 'AnnotationHost::PeekArg(selector, true)' in sh and 'SetTimer(post, PeekTimer' in sh and 'Diag(' in sh,
       'cas 15: « annotation.show » brings the element on screen and frames it (the peek), else the log says why')

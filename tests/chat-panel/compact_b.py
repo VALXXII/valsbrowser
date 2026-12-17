@@ -559,13 +559,33 @@ try:
         cdp.js(f"document.querySelectorAll('.cb-list .cb-annleft')[{i}].focus({{focusVisible:true}})"); time.sleep(.25); tips3.append(tipNow()); cdp.js("document.activeElement.blur()")
     check(a3 and a3["label"] == "1 annotation terminée · 4 non traitées" and a3["text"] == "1· 4 non traitées" and l3
           and [(r["note"], r["why"]) for r in l3["rows"]] == [("Aligne le bouton à droite", None), ("Bouton Payer", "non traitée"), ("Annotation sans note", "non traitée"),
-                                                              ("Change la police du site", "écartée · hors de ce projet"), ("Mets-le en couleur", "à préciser · quelle couleur voulez-vous")],
+                                                              ("Change la police du site", "écartée · hors de ce projet"), ("Mets-le en couleur", "à préciser · quelle couleur voulez-vous ?")],
           "cas 15 · §6: « 1 annotation terminée · 4 non traitées »; given back (no note: the element's name, else « Annotation sans note »), then dismissed and to precise", [a3, l3 and [(r["note"], r["why"]) for r in l3["rows"]]])
     check(tips3 == ["Non traitée. Elle reste en attente et reviendra au prochain lot.", "Non traitée. Elle reste en attente et reviendra au prochain lot.",
-                    "Écartée par l'agent : hors de ce projet. Rouvrez-la depuis l'historique des annotations si besoin.",
-                    "À préciser : quelle couleur voulez-vous. Rouvrez-la depuis l'historique des annotations pour la renvoyer."],
-          "cas 15 · §6 bubbles: given back without a reason, dismissed, to precise — Designer's sentences", tips3)
+                    "Écartée par l’agent : hors de ce projet. Annotez à nouveau l’élément si besoin.",
+                    "À préciser : quelle couleur voulez-vous ? Répondez à l’agent dans le chat pour continuer."],
+          "cas 15 · §7.3–7.4 bubbles: given back without a reason, dismissed, to precise — no « historique », the « ? » kept and no period after it", tips3)
     check(l3 and len({r["noteFont"] for r in l3["rows"]}) == 1, "cas 15 · §6: a name or « Annotation sans note » in the notes' own colour", l3 and [r["noteFont"] for r in l3["rows"]])
+    # §7.5 (Designer): a failed answer's annotations — the chat's short reason, or none; they count in « non traitées »; « ! » kept
+    def tipsOf(n):
+        out = []
+        for i in range(n):
+            cdp.js(f"document.querySelectorAll('.cb-list .cb-annleft')[{i}].focus({{focusVisible:true}})"); time.sleep(.25); out.append(tipNow()); cdp.js("document.activeElement.blur()")
+        return out
+    load("cb-cas-15-erreur", h=800)
+    a5 = ann(); l5 = annList(); tips5 = tipsOf(4)
+    check(a5 and a5["label"] == "4 annotations non traitées" and l5
+          and [(r["note"], r["why"]) for r in l5["rows"]] == [("Agrandis le logo", "non traitée · l’agent n’a pas pu terminer : limite d'utilisation atteinte"), ("Titre sur une seule ligne", "non traitée · l’agent n’a pas pu terminer"),
+                                                              ("Change la police du site", "écartée"), ("Mets-le en couleur", "à préciser · pas dans la charte !")],
+          "cas 15 · §7.5: « non traitée · l’agent n’a pas pu terminer : … » (the chat's reason, lowered), without a reason the short line; counted in « non traitées »", [a5, l5 and [(r["note"], r["why"]) for r in l5["rows"]]])
+    check(tips5 == ["L’agent n’a pas pu terminer : limite d'utilisation atteinte. Renvoyez votre message pour réessayer.", "L’agent n’a pas pu terminer. Renvoyez votre message pour réessayer.",
+                    "Écartée par l’agent, sans raison donnée. Annotez à nouveau l’élément si besoin.", "À préciser : pas dans la charte ! Répondez à l’agent dans le chat pour continuer."],
+          "cas 15 · §7.3–7.5 bubbles: failed with and without a reason, dismissed without a reason, « ! » kept with no period after it", tips5)
+    load("cb-cas-15-erreur-en", h=800)
+    l6 = annList(); tips6 = tipsOf(2)
+    check(l6 and [r["why"] for r in l6["rows"]][:2] == ["not handled · the agent couldn’t finish: limite d'utilisation atteinte", "not handled · the agent couldn’t finish"]
+          and tips6 == ["The agent couldn’t finish: limite d'utilisation atteinte. Send your message again to retry.", "The agent couldn’t finish. Send your message again to retry."],
+          "cas 15 · §7.5 English: « not handled · the agent couldn’t finish… » and its bubbles", [l6, tips6])
     # 320 px: the note cut with « … » (its bubble the whole note), the reason wrapped and never cut, the list inside the panel
     load("cb-cas-15-long", w=320, h=800)
     lw = cdp.js("""(()=>{const l=document.querySelector('.cb-list'),a=document.getElementById('app').getBoundingClientRect(),r=l.getBoundingClientRect();const fns=Array.from(l.querySelectorAll('.cb-fn')),why=l.querySelector('.cb-annwhy');
@@ -581,7 +601,7 @@ try:
     load("cb-cas-15-en", h=800)
     a4 = ann(); l4 = annList()
     cdp.js("document.querySelectorAll('.cb-list .cb-annleft')[0].focus({focusVisible:true})"); time.sleep(.25); t4 = tipNow(); cdp.js("document.activeElement.blur()")
-    check(a4 and a4["label"] == "1 annotation done · 4 not handled" and l4 and [r["why"] for r in l4["rows"]] == [None, "not handled", "not handled", "dismissed · hors de ce projet", "needs details · quelle couleur voulez-vous"]
+    check(a4 and a4["label"] == "1 annotation done · 4 not handled" and l4 and [r["why"] for r in l4["rows"]] == [None, "not handled", "not handled", "dismissed · hors de ce projet", "needs details · quelle couleur voulez-vous ?"]
           and l4["rows"][2]["note"] == "Annotation without a note" and t4 == "Not handled. It stays pending and comes back in the next batch.",
           "cas 15 · English: « 1 annotation done · 4 not handled », « not handled », « dismissed · … », « needs details · … », « Annotation without a note », the bubbles", [a4, l4, t4])
     # cas 1b · commands in mono, the state column; the chip « 2 · 1 échec »

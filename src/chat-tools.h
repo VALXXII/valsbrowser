@@ -201,7 +201,7 @@ enum class NoteState { Held, Resolved, NeedsInfo, Dismissed, Released };
 inline const char* NoteStateName(NoteState s) {
     switch (s) { case NoteState::Resolved: return "resolved"; case NoteState::NeedsInfo: return "needs_info"; case NoteState::Dismissed: return "dismissed"; case NoteState::Released: return "released"; default: return "held"; }
 }
-struct NoteEnd { std::string id; NoteState state = NoteState::Held; std::string reason; };
+struct NoteEnd { std::string id; NoteState state = NoteState::Held; std::string reason; bool byEnd = false; };   // byEnd: given back by the turn's end, not by the agent
 class NotesLedger {
 public:
     static constexpr std::size_t Max = 200;   // lines kept for one turn
@@ -222,10 +222,10 @@ public:
             if (e.empty()) continue;
             auto it = std::find_if(out.begin(), out.end(), [&](const NoteEnd& n) { return n.id == e; });
             if (it != out.end() && it->state != NoteState::Held) continue;
-            NoteEnd n; n.id = e; n.state = elementsResolved ? NoteState::Resolved : NoteState::Released; n.reason = elementsResolved ? std::string() : elementReason;
+            NoteEnd n; n.id = e; n.state = elementsResolved ? NoteState::Resolved : NoteState::Released; n.reason = elementsResolved ? std::string() : elementReason; n.byEnd = !elementsResolved;
             if (it != out.end()) *it = n; else if (out.size() < Max) out.push_back(n);
         }
-        for (auto& n : out) if (n.state == NoteState::Held) { n.state = NoteState::Released; n.reason = endReason; }
+        for (auto& n : out) if (n.state == NoteState::Held) { n.state = NoteState::Released; n.reason = endReason; n.byEnd = true; }
         return out;
     }
 private:

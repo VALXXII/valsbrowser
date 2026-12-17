@@ -2705,7 +2705,7 @@
       if (!n || typeof n.id !== "string" || !/^ann_[a-z0-9_]{1,60}$/.test(n.id) || seen.has(n.id) || !NOTE_STATES.includes(n.state)) continue;
       seen.add(n.id);
       const one = (s, max) => (isStr(s, max) ? s.replace(/\s+/g, " ").trim() : "");
-      out.push({ id: n.id, state: n.state, reason: n.state === "resolved" ? "" : one(n.reason, 1200), note: one(n.note, 800), name: one(n.name, 400) });
+      out.push({ id: n.id, state: n.state, reason: n.state === "resolved" ? "" : one(n.reason, 1200), note: one(n.note, 800), name: one(n.name, 400), end: n.state === "released" && n.end === "failed" ? "failed" : "" });   // end: a failed answer gave it back (§7.5)
     }
     return out.length ? out : null;
   }
@@ -2863,11 +2863,15 @@
     chat_cb_ann_dismissed_why: "écartée · {0}",
     chat_cb_ann_released_tip: "Non traitée. Elle reste en attente et reviendra au prochain lot.",
     chat_cb_ann_released_tip_why: "Non traitée : {0}. Elle reste en attente et reviendra au prochain lot.",
-    chat_cb_ann_needs_tip: "À préciser. Rouvrez-la depuis l'historique des annotations pour la renvoyer.",
-    chat_cb_ann_needs_tip_why: "À préciser : {0}. Rouvrez-la depuis l'historique des annotations pour la renvoyer.",
-    chat_cb_ann_dismissed_tip: "Écartée par l'agent. Rouvrez-la depuis l'historique des annotations si besoin.",
-    chat_cb_ann_dismissed_tip_why: "Écartée par l'agent : {0}. Rouvrez-la depuis l'historique des annotations si besoin.",
+    chat_cb_ann_needs_tip: "À préciser. Répondez à l’agent dans le chat pour continuer.",
+    chat_cb_ann_needs_tip_why: "À préciser : {0}. Répondez à l’agent dans le chat pour continuer.",
+    chat_cb_ann_dismissed_tip: "Écartée par l’agent, sans raison donnée. Annotez à nouveau l’élément si besoin.",
+    chat_cb_ann_dismissed_tip_why: "Écartée par l’agent : {0}. Annotez à nouveau l’élément si besoin.",
     chat_cb_ann_no_note: "Annotation sans note",
+    chat_cb_ann_failed: "non traitée · l’agent n’a pas pu terminer",
+    chat_cb_ann_failed_why: "non traitée · l’agent n’a pas pu terminer : {0}",
+    chat_cb_ann_failed_tip: "L’agent n’a pas pu terminer. Renvoyez votre message pour réessayer.",
+    chat_cb_ann_failed_tip_why: "L’agent n’a pas pu terminer : {0}. Renvoyez votre message pour réessayer.",
     chat_cb_added_one: "{0} ligne ajoutée", chat_cb_added_other: "{0} lignes ajoutées",
     chat_cb_removed_one: "{0} retirée", chat_cb_removed_other: "{0} retirées",
     chat_cb_kept_one: "Le fichier déjà modifié est gardé.", chat_cb_kept_other: "Les {0} fichiers déjà modifiés sont gardés.",
@@ -3564,12 +3568,14 @@
   const ANN_KIND = { released: "released", needs_info: "needs", dismissed: "dismissed" };
   function annRow(r, left) {
     const note = r.note || r.name || tr("chat_cb_ann_no_note");
-    const why = r.reason ? cbLowerFirst(r.reason.replace(/[.!?…:;,\s]+$/, "")) : "", k = ANN_KIND[r.state] || "released";
-    const sub = left ? (why ? tr("chat_cb_ann_" + k + "_why", why) : tr("chat_cb_ann_" + k)) : "";
+    // §7.4 (Designer): only a final period goes, « ? » and « ! » stay — and no period after them in a sentence (« quel bouton ? Répondez… »)
+    const why = r.reason ? cbLowerFirst(r.reason.replace(/\s+$/, "").replace(/([^.])\.$/, "$1")) : "", k = r.end === "failed" ? "failed" : ANN_KIND[r.state] || "released";
+    const say = (key) => { const s = tr(key, why); return /[?!]$/.test(why) ? s.split(why + ".").join(why) : s; };
+    const sub = left ? (why ? say("chat_cb_ann_" + k + "_why") : tr("chat_cb_ann_" + k)) : "";
     const nt = h("span", { class: "cb-fn", text: note });
     const b = h("button", Object.assign({ class: "cb-file cb-ann" + (left ? " cb-annleft" : ""), type: "button", onclick: () => post("annotation.show", { id: r.id }) }, left ? { "aria-label": note + ", " + sub } : {}),
       h("span", { class: "cb-annic" }, icon(left ? "arrowUUpLeft" : "check")), left ? h("span", { class: "cb-anntx" }, nt, h("span", { class: "cb-annwhy", text: sub })) : nt);
-    cbTipBind(b, left ? () => (why ? tr("chat_cb_ann_" + k + "_tip_why", why) : tr("chat_cb_ann_" + k + "_tip")) : () => (nt.scrollWidth - nt.clientWidth > 0.5 ? note : ""));
+    cbTipBind(b, left ? () => (why ? say("chat_cb_ann_" + k + "_tip_why") : tr("chat_cb_ann_" + k + "_tip")) : () => (nt.scrollWidth - nt.clientWidth > 0.5 ? note : ""));
     return b;
   }
   function cbChips(t, changes) {

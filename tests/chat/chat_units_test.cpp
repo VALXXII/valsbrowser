@@ -1322,6 +1322,7 @@ static void TestNotesLedger() {
         Check(find(stopped, "ann_el1")->reason == "le mien", "an element the agent gave back itself keeps the agent's state and reason");
         Check(find(stopped, "ann_el2")->state == NoteState::Released && find(stopped, "ann_el2")->reason == "tour arrêté" && find(stopped, "ann_el3")->reason == "tour arrêté", "the other elements: given back with the end's reason");
         Check(stopped.size() == 4, "an element with no annotation is not a line");
+        Check(find(stopped, "ann_held")->byEnd && find(stopped, "ann_el2")->byEnd && !find(stopped, "ann_el1")->byEnd, "§7: the lines given back by the turn's end are marked (byEnd), the agent's own are not");
         const auto ended = l.Final("", {"ann_el3"}, true, "");
         Check(find(ended, "ann_el3")->state == NoteState::Resolved && find(ended, "ann_held")->state == NoteState::Released && find(ended, "ann_held")->reason.empty(),
               "a turn that ended well: the element resolved by the host is done; a claim the agent kept is « non traitée » with no reason");
