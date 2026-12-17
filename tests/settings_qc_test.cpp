@@ -89,7 +89,8 @@ int wmain(int argc, wchar_t** argv) {
     for (const auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {
         I18n::SetForProcess(lang); const std::wstring L = lang == I18n::Locale::Fr ? L"fr" : L"en";
         // 18: the card in a short drawer — the root list's last row under 554 DIP, the footer's above.
-        status = 0; SettingsUI::Drawer dr; Check(dr.Create(hi, owner, root, &st, hooks()), "drawer created"); dr.Show(); dr.SettleForTest();
+        status = 0; st.defaultBrowserLaterAt = 0;   // the other language's « Plus tard » forgotten
+        SettingsUI::Drawer dr; Check(dr.Create(hi, owner, root, &st, hooks()), "drawer created"); dr.Show(); dr.SettleForTest();
         for (const float h : {300.f, 400.f, 553.f, 554.f, 920.f}) {
             dr.HeightOverrideForTest(h); dr.SettleForTest();
             const bool inList = h < 554; const auto slots = dr.SlotsForTest(); const auto* card = OfKind(slots, Kind::Card);
@@ -183,7 +184,10 @@ int wmain(int argc, wchar_t** argv) {
         Check(rows == 3, "3: three addresses left");
         shot(dr, L + L"-03-after-remove", 920);
         st.autofill = false; dr.Changed(); dr.SettleForTest();
-        const auto* off = OfKind(dr.SlotsForTest(), Kind::Note); Check(off && Joined(*off) == TR(settings_emails_off), "3: switch off: the note above the list, the list stays");
+        const auto offSlots = dr.SlotsForTest(); const auto* off = OfKind(offSlots, Kind::Note); int kept = 0; for (const auto& s : offSlots) kept += s.kind == Kind::EmailRow && s.hit ? 1 : 0;
+        if (off) std::printf("     off note: %ls\n", Joined(*off).c_str()); else std::printf("     off note: none (view %d)\n", static_cast<int>(dr.CurrentViewForTest()));
+        const auto* firstRow = Hit(offSlots, SettingsUI::EmailBase);
+        Check(off && firstRow && off->top < firstRow->top && Joined(*off).find(fr ? L"La saisie automatique est éteinte" : L"Autofill is off") == 0 && kept == 3, "3: switch off: the note above the list, the list stays");
         shot(dr, L + L"-03-switch-off", 920);
         st.autofill = true; dr.Changed();
         dr.ActivateForTest(SettingsUI::EmailsResetAll, false); dr.SettleForTest();
