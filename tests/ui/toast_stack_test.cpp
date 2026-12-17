@@ -76,6 +76,35 @@ int wmain(int argc, wchar_t** argv) {
     {   int w = 0; for (const wchar_t* id : {L"W1", L"W2", L"W3"}) s.Show(Failure(id), page, [](bool) {});
         s.Show(Failure(L"W4"), page, [&](bool a) { ++w; Check(!a, "a waiting card's done(false)"); });
         s.Hide(L"W4"); Check(w == 1 && s.WaitingForTest() == 0, "Hide of a waiting card: done once, out of the queue"); }
+    // Fake clock: every card at T, then the stack's frame at T.
+    auto at = [&](Motion::Time t) { for (size_t i = 0; i < s.CountForTest(); ++i) s.CardForTest(i)->ClockForTest(t); s.Frame(t); };
+    auto lifts = [&] { std::vector<float> v; for (size_t i = 0; i < s.CountForTest(); ++i) v.push_back(s.CardForTest(i)->LiftDip()); return v; };
+    auto close = [](const std::vector<float>& a, const std::vector<float>& b, size_t n) { for (size_t i = 0; i < n && i < a.size() && i < b.size(); ++i) if (std::abs(a[i] - b[i]) > .5f) return false; return true; };
+    const auto fold = Downloads::DrawerMotion::fold;
+    {   // Arrival during a glide, leaving during a glide, a change of size during a glide: no card jumps.
+        s.HideNow(); s.Show(Failure(L"G1"), page, [](bool) {}); s.Show(ContextToast::PageSavedSpec(L"page.html"), page, [](bool) {}); settle(s);
+        auto T = Motion::Now() + Motion::Milliseconds(2000); at(T);
+        s.Show(Failure(L"G2"), page, [](bool) {}); at(T);                        // G2 under the passing card: it glides up
+        auto passing = s.CardForTest(2); Check(passing->Current().automationId == L"PageSavedToast", "the passing card on top");
+        at(T + fold / 2); const auto mid = lifts();
+        s.CardForTest(0)->ClockForTest(T + fold / 2); s.CardForTest(0)->KeyForTest(VK_ESCAPE);   // G1 leaves half-way
+        at(T + fold / 2); Check(close(mid, lifts(), 3), "a card leaving during a glide: nothing moves at that instant");
+        at(T + fold / 2 + Motion::Milliseconds(200));                             // G1 gone: the others come down from where they are
+        const auto down = lifts(); at(T + fold / 2 + Motion::Milliseconds(201)); Check(close(down, lifts(), 2), "coming down: continuous");
+        ContextToast::Spec longer = Failure(L"G2"); longer.detail = L"L’imprimante est hors ligne ou ne répond plus. Allumez-la, vérifiez le câble et le papier, puis réessayez dans un instant.";
+        const auto T2 = T + fold / 2 + Motion::Milliseconds(260); at(T2); const auto pre = lifts();
+        s.CardForTest(0)->ClockForTest(T2); s.Update(longer); at(T2);
+        Check(close(pre, lifts(), 2), "a change of size during the glide: no jump at its start");
+        float last = s.CardForTest(1)->LiftDip(); bool smooth = true;
+        for (int ms = 16; ms <= 600; ms += 16) { at(T2 + Motion::Milliseconds(ms)); const float now = s.CardForTest(1)->LiftDip(); if (std::abs(now - last) > 12) smooth = false; last = now; }
+        Check(smooth, "the card above follows without a step bigger than 12 DIP per frame");
+        Check(std::abs(s.CardForTest(1)->LiftDip() - (s.CardForTest(0)->FrameHeightDip() + 8)) < .01f, "settled 8 above the bigger card"); }
+    {   // Reduced motion: places set at once, no glide.
+        s.HideNow(); s.SetReducedMotion(true);
+        s.Show(ContextToast::PageSavedSpec(L"page.html"), page, [](bool) {}); settle(s);
+        s.Show(Failure(L"R1"), page, [](bool) {});
+        Check(std::abs(s.CardForTest(1)->LiftDip() - (s.CardForTest(0)->FrameHeightDip() + 8)) < .01f, "reduced motion: the passing card at its new place at once");
+        s.SetReducedMotion(false); s.HideNow(); }
     s.Dispose(); DestroyWindow(owner);
     std::printf("%s toast stack: %d checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);
     return failures ? 1 : 0;
