@@ -180,7 +180,16 @@ static void ModelChecks() {
     Expect(PeriodOf(noon - 11 * hour, noon, hour) == Period::Today, "same local day");
     Expect(PeriodOf(noon - 13 * hour, noon, hour) == Period::Yesterday, "previous local day");
     Expect(PeriodOf(noon - 7 * day, noon, hour) == Period::LastWeek && PeriodOf(noon - 8 * day, noon, hour) == Period::LastMonth, "week boundary");
-    Expect(PeriodOf(noon - 31 * day, noon, hour) == Period::LastMonth && PeriodOf(noon - 40 * day, noon, hour) == Period::LastYear, "month boundary");
+    Expect(PeriodOf(noon - 30 * day, noon, hour) == Period::LastMonth && PeriodOf(noon - 31 * day, noon, hour) == Period::LastYear && PeriodOf(noon - 40 * day, noon, hour) == Period::LastYear, "30-day boundary: 30 days ago in « 30 derniers jours », 31 in « Plus ancien »");
+    Expect(PeriodOf(noon - 2 * day, noon, hour) == Period::LastWeek, "7-day section starts after yesterday");
+    {   // The labels say the limits (QA 16/12 Téléchargements 15): no « Last year » over rows years old.
+        const auto language = I18n::Current();
+        I18n::SetForProcess(I18n::Locale::Fr);
+        Expect(std::wstring(PeriodLabel(Period::LastWeek)) == L"7 derniers jours" && std::wstring(PeriodLabel(Period::LastMonth)) == L"30 derniers jours" && std::wstring(PeriodLabel(Period::LastYear)) == L"Plus ancien", "section labels (fr): 7 derniers jours, 30 derniers jours, Plus ancien");
+        I18n::SetForProcess(I18n::Locale::En);
+        Expect(std::wstring(PeriodLabel(Period::LastWeek)) == L"Last 7 days" && std::wstring(PeriodLabel(Period::LastMonth)) == L"Last 30 days" && std::wstring(PeriodLabel(Period::LastYear)) == L"Older", "section labels (en): Last 7 days, Last 30 days, Older");
+        I18n::SetForProcess(language);
+    }
     Expect(PeriodOf(0, noon, hour) == Period::LastYear, "unknown start");
     // History v2 keeps the start time; v1 files still load.
     std::vector<Item> dated(1); dated[0].state = State::Completed; dated[0].path = L"C:\\d\\a.zip"; dated[0].total = 9; dated[0].started = 1714564800000LL;

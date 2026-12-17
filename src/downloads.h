@@ -326,8 +326,9 @@ inline std::wstring FailureText(const std::wstring& reason) {
 
 
 // ---- Periods (drawer sections) --------------------------------------------
-// Local calendar days, newest first: today, yesterday, the rest of the last
-// week, of the last month, then everything older ("Last year").
+// Local calendar days ago, newest first: today (0), yesterday (1), the last 7 days (2 to 7), the last 30 days (8 to 30),
+// then everything older (31 and more, no year limit). The labels say these limits (QA 16/12 Téléchargements 15); the
+// History drawer groups by the same function.
 enum class Period { Today, Yesterday, LastWeek, LastMonth, LastYear };
 constexpr int PeriodCount = 5;
 inline const wchar_t* PeriodLabel(Period period) {
@@ -348,7 +349,7 @@ inline Period PeriodOf(std::int64_t started, std::int64_t now, std::int64_t offs
     if (ago <= 0) return Period::Today;
     if (ago == 1) return Period::Yesterday;
     if (ago <= 7) return Period::LastWeek;
-    if (ago <= 31) return Period::LastMonth;
+    if (ago <= 30) return Period::LastMonth;
     return Period::LastYear;
 }
 
