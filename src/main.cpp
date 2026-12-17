@@ -3656,8 +3656,10 @@ HRESULT NewWindowRequested(const std::shared_ptr<Tab>& opener,ICoreWebView2NewWi
         // instead, as Chrome and Edge ask it (PopupHost::ExternalAppWindow). The frame that opened it, when known.
         std::wstring from;{Com<ICoreWebView2NewWindowRequestedEventArgs3> a3;Com<ICoreWebView2FrameInfo> f;LPWSTR s=nullptr;
             if(SUCCEEDED(a->QueryInterface(IID_ICoreWebView2NewWindowRequestedEventArgs3,(void**)&a3.p))&&a3.p&&SUCCEEDED(a3->get_OriginalSourceFrameInfo(&f.p))&&f.p&&SUCCEEDED(f->get_Source(&s))&&s){from=s;CoTaskMemFree(s);}}
-        if(!ExternalAppWindowRequested(opener,uri,from,user!=FALSE))Log(L"POPUP refused: address not admitted");
-        return S_OK;}
+        // QA Fenêtres 17: a document the opener's own site made (blob: of its origin) opens in its tab like any window.
+        const bool ownBlob=opener&&!opener->closed&&!opener->sandbox&&!IsSandboxUri(opener->uri)&&PopupHost::AdmitOwnBlob(uri,opener->uri,from);
+        if(!ownBlob){if(!ExternalAppWindowRequested(opener,uri,from,user!=FALSE))Log(L"POPUP refused: address not admitted");return S_OK;}
+        Log(L"POPUP document made by the opener's own site (blob): admitted");}
     if(!opener||opener->closed||!environment.p)return S_OK;
     // The debug sandbox (an internal page) never gets a linked web window: its previous behaviour, an unlinked tab.
     if(opener->sandbox||IsSandboxUri(opener->uri)){if(uri!=L"about:blank")NewTab(uri);Log(L"POPUP from the debug sandbox: unlinked tab");return S_OK;}
