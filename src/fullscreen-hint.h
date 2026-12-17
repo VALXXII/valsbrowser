@@ -305,10 +305,10 @@ public:
     void Pointer(POINT p, bool held, bool ours, Motion::Time now) {
         if (!hwnd_ || !watching_ || copy_.key.empty()) return;
         const bool on = ours && PtInRect(&monitor_, p) != FALSE; const LONG y = p.y - monitor_.top;
-        const bool near = on && y < Px(Layout::keepBand), band = on && !held && y < Px(Layout::revealBand);
+        const bool inZone = on && y < Px(Layout::keepBand), band = on && !held && y < Px(Layout::revealBand);
         if (!band) dwelling_ = false; else if (!dwelling_) { dwelling_ = true; dwellFrom_ = now; }
-        if (visible_ && !leaving_) { if (near) Keep(now); return; }
-        if (visible_ && leaving_ && near && !held) { Enter(false, Layout::foldDelayMs); Keep(now); return; }
+        if (visible_ && !leaving_) { if (inZone) Keep(now); return; }
+        if (visible_ && leaving_ && inZone && !held) { Enter(false, Layout::foldDelayMs); Keep(now); return; }
         if (dwelling_ && now - dwellFrom_ >= Motion::Milliseconds(Layout::revealDelayMs)) { dwelling_ = false; Enter(false, Layout::foldDelayMs); Keep(now); }
     }
     // Hold-to-exit progress 0..1 (main measures how long Échap is held; 1 = leave).

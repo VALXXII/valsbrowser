@@ -295,21 +295,21 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
         // QA Fenêtres 1: the pointer at the top brings it back (Paper p-V-0 « QC Fenêtres 1 »).
         {   hint.HideNow(); hint.Show(monitor, false); hint.HideNow(); const auto t0 = Motion::Now(); const POINT top{monitor.left + 300, monitor.top + 1};
             const auto at = [&](int ms) { return t0 + Motion::Milliseconds(ms); };
-            const LONG near = static_cast<LONG>(std::lround(60 * scale)), far = static_cast<LONG>(std::lround(200 * scale));
+            const LONG nearY = static_cast<LONG>(std::lround(60 * scale)), farY = static_cast<LONG>(std::lround(200 * scale));
             hint.Pointer(top, false, true, at(0)); hint.Pointer(top, false, true, at(400)); Require(!hint.Visible(), "1: nothing while not watching (not full screen)");
             hint.Watch(true); Require(hint.Watching(), "1: watching");
             hint.Pointer(top, false, true, at(0)); hint.Pointer({top.x + 400, top.y + 2}, false, true, at(250)); Require(!hint.Visible(), "1: not before 300 ms");
             hint.Pointer({top.x + 200, top.y}, false, true, at(320)); Require(hint.Visible() && hint.CurrentCopy().key == L"F11", "1: back after 300 ms in the top band, moving inside it");
-            hint.Pointer({top.x, monitor.top + near}, false, true, at(5000)); hint.Frame(at(5010)); Require(hint.Visible() && hint.AlphaForTest() > .99f, "1: stays while the pointer is within 88 DIP of the top (no 3 s limit)");
-            hint.Pointer({top.x, monitor.top + far}, false, true, at(5100)); hint.Frame(at(5550)); Require(hint.Visible(), "1: still there under 600 ms after the pointer left");
+            hint.Pointer({top.x, monitor.top + nearY}, false, true, at(5000)); hint.Frame(at(5010)); Require(hint.Visible() && hint.AlphaForTest() > .99f, "1: stays while the pointer is within 88 DIP of the top (no 3 s limit)");
+            hint.Pointer({top.x, monitor.top + farY}, false, true, at(5100)); hint.Frame(at(5550)); Require(hint.Visible(), "1: still there under 600 ms after the pointer left");
             hint.Frame(at(5650)); Require(hint.LeavingForTest(), "1: leaves 600 ms after the pointer left");
             hint.Frame(at(5750)); const float a = hint.AlphaForTest(); Require(a > .3f && a < .7f, "1: fading out (200 ms, linear)");
-            hint.Pointer({top.x, monitor.top + near}, false, true, at(5760)); Require(hint.Visible() && std::fabs(hint.AlphaForTest() - a) < .05f, "1: the pointer back while it fades: from its opacity");
+            hint.Pointer({top.x, monitor.top + nearY}, false, true, at(5760)); Require(hint.Visible() && std::fabs(hint.AlphaForTest() - a) < .05f, "1: the pointer back while it fades: from its opacity");
             hint.HideNow(); hint.Pointer(top, false, true, at(6000)); hint.Pointer(top, false, true, at(6400)); Require(hint.Visible(), "1: again");
             hint.HideNow(); hint.Pointer(top, true, true, at(7000)); hint.Pointer(top, true, true, at(7400)); Require(!hint.Visible(), "1: not while a mouse button is held (a click, a drag)");
             hint.Pointer(top, false, false, at(7500)); hint.Pointer(top, false, false, at(7900)); Require(!hint.Visible(), "1: not while another window is in front");
             const POINT beside{monitor.right + 10, monitor.top + 1}; hint.Pointer(beside, false, true, at(8000)); hint.Pointer(beside, false, true, at(8400)); Require(!hint.Visible(), "1: not from another monitor");
-            hint.Pointer(top, false, true, at(8500)); hint.Pointer({top.x, monitor.top + far}, false, true, at(8600)); hint.Pointer(top, false, true, at(8700)); hint.Pointer(top, false, true, at(8900)); Require(!hint.Visible(), "1: a quick pass through the band does nothing");
+            hint.Pointer(top, false, true, at(8500)); hint.Pointer({top.x, monitor.top + farY}, false, true, at(8600)); hint.Pointer(top, false, true, at(8700)); hint.Pointer(top, false, true, at(8900)); Require(!hint.Visible(), "1: a quick pass through the band does nothing");
             hint.Watch(false); hint.Pointer(top, false, true, at(9000)); hint.Pointer(top, false, true, at(9400)); Require(!hint.Visible() && !hint.Watching(), "1: nothing once full screen is left"); }
         // QA Fenêtres 1 (B): « Quitter le plein écran » at the end of the F11 pill (Paper p-V-0 « QC Fenêtres 1 »).
         {   HWND exitWindow = hint.ExitWindowForTest(); int exits = 0, pages = 0; hint.SetActions([&] { ++exits; }, [&] { ++pages; });
