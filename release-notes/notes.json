@@ -1,46 +1,66 @@
 {
   "ajouts": [
     {
-      "fr": "Onglets : « Dupliquer l’onglet » au clic droit ou Ctrl+Maj+K, la copie à droite.",
-      "en": "Tabs: “Duplicate tab” on right-click or Ctrl+Shift+K, the copy on its right."
+      "fr": "Plein écran : la souris en haut ramène la pastille et un bouton pour sortir.",
+      "en": "Full screen: the mouse at the top brings back the hint and an exit button."
     },
     {
-      "fr": "Chat : les étapes de l’agent s’affichent en direct, puis se rangent par type.",
-      "en": "Chat: the agent’s steps show live, then fold into one row of chips by type."
+      "fr": "Téléchargements : « Réessayer » relance un fichier annulé ou en échec.",
+      "en": "Downloads: “Retry” starts a canceled or failed file again."
     },
     {
-      "fr": "Chat : la jauge « Mémoire du chat » montre la place qui reste avant le résumé.",
-      "en": "Chat: the “Chat memory” gauge shows the room left before it summarizes."
+      "fr": "Chat : une pastille sous la réponse liste les annotations traitées.",
+      "en": "Chat: a chip under the reply lists the annotations it handled."
     },
     {
-      "fr": "Chat : ses étapes, ses listes et ses changements s’affichent aussi en anglais.",
-      "en": "Chat: its steps, lists and changes now show in English too."
+      "fr": "Carte de mise à jour : une croix la masque, le téléchargement continue.",
+      "en": "Update card: a close button hides it, the download goes on."
+    },
+    {
+      "fr": "Un document créé par le site (facture, relevé) s’ouvre dans un onglet.",
+      "en": "A document made by the site (invoice, statement) opens in a tab."
     }
   ],
   "corrections": [
     {
-      "fr": "Mode Annotation : les animations ne sautent plus (bandeau, cadre, cartes, aide).",
-      "en": "Annotation mode: animations no longer jump (banner, frame, cards, tutorial)."
+      "fr": "Fermer la fenêtre prévient aussi pour un téléchargement en pause.",
+      "en": "Closing the window now also warns about a paused download."
     },
     {
-      "fr": "Réglages › Agents : une simple coche à la fin d’une installation.",
-      "en": "Settings › Agents: a simple check mark at the end of an install."
+      "fr": "Téléchargements : un échec dit sa raison en bref, le détail au survol.",
+      "en": "Downloads: a failure gives its reason in a few words, details on hover."
     },
     {
-      "fr": "Chat : il reste ouvert quand le navigateur relance un de ses processus internes.",
-      "en": "Chat: it stays open when the browser restarts one of its internal processes."
+      "fr": "Mises à jour : un échec dit sa vraie cause, par exemple « Hors ligne ».",
+      "en": "Updates: a failure shows its real cause, for example “Offline”."
     },
     {
-      "fr": "Clés d’accès : on passe par le bouton du site, la clé sous le champ échouait.",
-      "en": "Passkeys: use the site’s passkey button, the one under the field failed."
+      "fr": "Impression, PDF, effacement : un échec dit pourquoi et quoi faire.",
+      "en": "Printing, PDF, clearing data: a failure says why and what to do."
     },
     {
-      "fr": "Chat : les animations ne sautent plus (fil, bulle, cartes, jauge).",
-      "en": "Chat: animations no longer jump (thread, bubble, cards, gauge)."
+      "fr": "Un menu plus haut que l’écran reste à l’écran et défile.",
+      "en": "A menu taller than the screen stays on screen and scrolls."
     },
     {
-      "fr": "Mode Annotation : la bulle ne passe plus sur son élément en changeant de côté.",
-      "en": "Annotation mode: the bubble no longer crosses its element when it changes side."
+      "fr": "Profils : supprimer Personnel n’oublie plus de réglages derrière lui.",
+      "en": "Profiles: deleting the default profile no longer leaves settings behind."
+    },
+    {
+      "fr": "Animations sans saut : téléchargements, recherche dans la page, favoris.",
+      "en": "Smoother animations: downloads, find in page, bookmarks."
+    },
+    {
+      "fr": "Lecteur d’écran : fin d’un téléchargement et carte de mise à jour annoncées.",
+      "en": "Screen readers: the end of a download and the update card are announced."
+    },
+    {
+      "fr": "Onglets : le clavier ne se perd plus ; un échec d’enregistrement s’affiche.",
+      "en": "Tabs: the keyboard focus is no longer lost, and a failed save now shows."
+    },
+    {
+      "fr": "La croix de la fenêtre pendant une alerte de site n’est plus ignorée.",
+      "en": "The window’s close button is no longer ignored during a site alert."
     }
   ]
 }
