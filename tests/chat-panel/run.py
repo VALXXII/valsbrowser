@@ -110,6 +110,7 @@ JUSTIFIED = {
     ("1B08-0", "padding left"): "Le retrait de 10 px et l'écart de 8 px sont dans le bouton de la barre (.bt-bar-main), pour que toute la barre soit cliquable : icône, nom et +/− aux mêmes positions (mesurées égales)",
     ("1B08-0", "gap"): "Même cause : l'écart de 8 px est entre les enfants du bouton de la barre",
     ("17US-0", "h"): "Hauteur du menu : la planche montre « Autres modèles » ; il n'apparaît que si un fournisseur a plus de 3 modèles (§16) — le scénario comparé en a 4, la hauteur doit donc être égale",
+    ("1B7R-0", "x"): "La 3e étape du fixture est maintenant ce que l'hôte envoie vraiment : notre prise en charge d'annotation dite en mots (« A pris en charge l'annotation … », icône de 12 px comme les autres étapes), et non plus un outil MCP d'un autre serveur (icône de 14 px) : son texte s'aligne sur celui des autres lignes",
     ("*", "x texte"): "Position du premier caractère : Inter Display rendu par Chromium et par Paper diffère de moins de 2 px (§19.7.5)",
 }
 def fidelity_table():
