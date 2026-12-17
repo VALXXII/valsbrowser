@@ -70,14 +70,15 @@ void FocusModeAnnounce(){
 
 // ---- Point 9: what is saved while browsing and fails is said, with « Réessayer » -------------------------------------
 // The session (a profile switch, a profile made cold, an update restart that does not happen) and the sites' volumes
-// were only logged. Now the error toast (as « Impossible d'ouvrir la fenêtre ») gives the reason; « Réessayer » saves
-// again in the same profile. Not at the window's close: the window is gone right after (no hold: not drawn).
+// were only logged. Now an error card (the A7 card of the 128-tab limit: its body wraps, so the reason and what to do
+// are read in full, a one-line status toast cut them) gives the reason; « Réessayer » saves again in the same profile.
+// Not at the window's close: the window is gone right after (no hold: not drawn).
 void TabsRetryIn(const std::wstring& workspace,const std::function<void()>& job){
     if(workspace.empty()){job();return;}
     for(auto* w:LiveWorkspaces())if(w->id==workspace){if(w->cold||!w->started)return;WorkspaceScope scope(w);job();return;}
 }
 void ShowNotSavedToast(const wchar_t* id,const wchar_t* message,bool busy,std::function<void()> retry){
-    NativeChrome::ContextToast::Spec s;s.automationId=id;s.icon=NativeChrome::ContextToast::Icon::Error;s.error=true;s.durationMs=0;
+    NativeChrome::ContextToast::Spec s;s.kind=NativeChrome::ContextToast::Kind::Card;s.automationId=id;s.icon=NativeChrome::ContextToast::Icon::Error;s.error=true;s.durationMs=6000;   // A7's time (paused on hover / focus)
     s.message=message;s.detail=busy?TR(profile_busy_detail):TR(profile_write_failed_detail);s.action=TR(downloads_action_retry);
     const Workspace* w=WorkspaceNow();const std::wstring workspace=w?w->id:L"";
     TabsToast(std::move(s),[workspace,retry](bool acted){if(acted)TabsRetryIn(workspace,retry);});
