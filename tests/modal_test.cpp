@@ -660,6 +660,8 @@ int wmain(int argc, wchar_t** argv) {
                 m.SetReal({{L"compte.exemple.test", L"camille@exemple.test", L"", L"", L"", 41}, {L"autre.exemple.test", L"dominique@exemple.test", L"", L"", L"", 42}}, [](std::uint64_t) { return true; });
                 Check(m.Show({0, 0, 900, 700}), "QC 15: shown"); m.Surface().ArmNowForTest();
                 const Modal::Spec list = m.Surface().CurrentSpec(); for (auto& t : texts(list)) seen.push_back(t);
+                auto shot = [&](const std::wstring& name) { m.Surface().FinishAnimationsForTest(); for (UINT dpi : {96u, 192u}) Check(m.Surface().RenderForTest(root + L"/build/popups/qc-vault-" + name + L"-" + (en ? L"en" : L"fr") + L"-" + std::to_wstring(dpi) + L".png", dpi), "QC 15: rendered"); };
+                shot(L"list");
                 Check(list.title == (en ? L"Passwords" : L"Mots de passe") && list.accountsTitle == (en ? L"Saved · 2" : L"Enregistrés · 2"), "QC 15: list title and « Enregistrés · {0} » in the window's language");
                 m.Surface().ActivateForTest(Modal::Dialog::AccountHit(0)); const Modal::Spec detail = m.Surface().CurrentSpec(); for (auto& t : texts(detail)) seen.push_back(t);
                 Check(detail.fields.size() == 2 && detail.fields[0].label == (en ? L"Username" : L"Identifiant") && detail.fields[1].label == (en ? L"Password" : L"Mot de passe")
@@ -671,9 +673,9 @@ int wmain(int argc, wchar_t** argv) {
                 m.Surface().ActivateForTest(Modal::Dialog::ButtonHit(1));
                 Check(heard == (en ? L"Password deleted: camille@exemple.test on compte.exemple.test" : L"Mot de passe supprimé : camille@exemple.test sur compte.exemple.test"), "QC 15: removal announced as one message");
                 m.Hide(); m.Surface().FinishAnimationsForTest();
-                m.SetReadOnly(true); m.Show({0, 0, 900, 700}); m.Surface().ArmNowForTest(); for (auto& t : texts(m.Surface().CurrentSpec())) seen.push_back(t);
+                m.SetReadOnly(true); m.Show({0, 0, 900, 700}); m.Surface().ArmNowForTest(); for (auto& t : texts(m.Surface().CurrentSpec())) seen.push_back(t); shot(L"private-list");
                 Check(m.Surface().CurrentSpec().subtitle == (en ? L"Read-only in a private window: nothing can be changed here." : L"Lecture seule dans une fenêtre privée : rien ne peut être modifié ici."), "QC 15: private window subtitle");
-                m.Surface().ActivateForTest(Modal::Dialog::AccountHit(0)); for (auto& t : texts(m.Surface().CurrentSpec())) seen.push_back(t);
+                m.Surface().ActivateForTest(Modal::Dialog::AccountHit(0)); for (auto& t : texts(m.Surface().CurrentSpec())) seen.push_back(t); shot(L"private-detail");
                 m.Hide(); m.Surface().FinishAnimationsForTest(); m.SetReadOnly(false);
                 m.SetReal({}, nullptr); m.Show({0, 0, 900, 700}); for (auto& t : texts(m.Surface().CurrentSpec())) seen.push_back(t);
                 Check(m.Surface().CurrentSpec().accountsTitle == (en ? L"No passwords saved by Browser" : L"Aucun mot de passe enregistré par Browser"), "QC 15: empty list title");
