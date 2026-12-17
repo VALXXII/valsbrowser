@@ -1341,12 +1341,19 @@
     const hadFocusInComposer = composer.contains(document.activeElement);
     const ho = dockHandOver(p ? "p:" + p.requestId : "c");
     clear(dock);
+    if (cbTipFor && !cbTipFor.isConnected) cbTipHide();   // QC chat 10: a waiting message's bubble never outlives its row
     dock.className = "dock"; ruleEl.hidden = true;
     if (p) { dock.appendChild(permCard(p, hadFocusInComposer, ho === "swap")); return; }
     for (const q of S.queue) {
+      // QC chat 10: a waiting message cut by « … » shows its whole text in the chat's bubble (C5) — on hover of the text, and
+      // on keyboard focus of « Envoyer maintenant » (what will leave is read before it leaves); only when it is cut
+      const tx = h("span", { class: "tx", text: q.text });
+      const now = h("button", { class: "btn-s", type: "button", onclick: () => post("queue.sendNow", { id: q.id }) }, "Envoyer maintenant");
+      const whole = q.text.length > 800 ? q.text.slice(0, 799) + "…" : q.text;
+      const cutOnly = () => (tx.scrollWidth - tx.clientWidth > 0.5 || /\n/.test(q.text.trim()) ? whole : "");
+      cbTipBind(tx, cutOnly); cbTipBind(now, cutOnly);
       dock.appendChild(h("div", { class: "queue", role: "group", "aria-label": "Suite en file" },
-        h("span", { class: "tag", text: "En file" }), h("span", { class: "tx", text: q.text }),
-        h("button", { class: "btn-s", type: "button", onclick: () => post("queue.sendNow", { id: q.id }) }, "Envoyer maintenant"),
+        h("span", { class: "tag", text: "En file" }), tx, now,
         h("button", { class: "icon-btn", type: "button", "aria-label": "Retirer de la file", onclick: () => post("queue.remove", { id: q.id }) }, icon("close"))));
     }
     const stack = h("div", { class: "stack" });

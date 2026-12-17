@@ -164,6 +164,30 @@ try:
         send({"type": "state", "agents": [{"id": "claude", "name": "Claude Code", "icon": "claude", "status": "preparing", "detail": "Préparation de Claude… 42 %", "progress": .42}], "agentId": "claude"}); sleep(.15)
         check(cdp.js("!document.querySelector('.dock .strip .btn-s')"), 18, "a download in progress keeps its strip without a button")
 
+    # ------------------------------------------------------------ 10. a waiting message cut by « … » can be read whole
+    if wanted(10):
+        LONG = "Ensuite, rapproche le prix du bouton de paiement, mets le total en gras et vérifie que tout tient sur une ligne à 375 px de large."
+        load("6.10-travaille")
+        send({"type": "queue", "items": [{"id": "q1", "text": LONG}, {"id": "q2", "text": "Court"}]}); sleep(.15)
+        cut = cdp.js("(()=>{const t=document.querySelectorAll('.queue .tx');return [t[0].scrollWidth>t[0].clientWidth, t[1].scrollWidth>t[1].clientWidth]})()")
+        check(cut == [True, False], 10, "the long waiting message is cut by « … » in a 380 px panel, the short one is not", cut)
+        def tip_after(js):
+            cdp.js(js); sleep(.75)
+            return cdp.js("(()=>{const t=document.getElementById('cb-tip');return t&&!t.hidden?t.textContent:''})()")
+        hov = tip_after("document.querySelectorAll('.queue .tx')[0].dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}))")
+        check(hov == LONG, 10, "hover on the cut text: the chat's bubble shows the whole message", hov)
+        cdp.js("document.querySelectorAll('.queue .tx')[0].dispatchEvent(new PointerEvent('pointerleave',{pointerType:'mouse'}))")
+        # a key first (the last input is the keyboard: focus() is then :focus-visible, as a Tab is)
+        cdp.call("Input.dispatchKeyEvent", type="keyDown", key="Shift", code="ShiftLeft", windowsVirtualKeyCode=16)
+        cdp.call("Input.dispatchKeyEvent", type="keyUp", key="Shift", code="ShiftLeft", windowsVirtualKeyCode=16)
+        foc = tip_after("document.querySelectorAll('.queue .btn-s')[0].focus()")
+        check(foc == LONG, 10, "keyboard focus on « Envoyer maintenant »: the same bubble at once (what will leave)", [foc, cdp.js("document.querySelectorAll('.queue .btn-s')[0].matches(':focus-visible')")])
+        cdp.js("document.activeElement.blur()")
+        short = tip_after("document.querySelectorAll('.queue .tx')[1].dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}))")
+        check(short == "", 10, "a message that is not cut: no bubble", short)
+        send({"type": "queue", "items": []}); sleep(.1)
+        check(cdp.js("document.getElementById('cb-tip').hidden"), 10, "the row gone: its bubble goes with it")
+
     check(_cat["agents_action_retry"][1] == _cat["chat_action_retry"][1] == "Try again", 11, "English: one word for « Réessayer » in the chat and Réglages › Agents (« Try again »)", [_cat["agents_action_retry"], _cat["chat_action_retry"]])
     check(not any("in in " in en for _, en in _cat.values()), 11, "English: no « signing in in »", [k for k, v in _cat.items() if "in in " in v[1]])
 
