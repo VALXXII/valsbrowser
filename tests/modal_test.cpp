@@ -894,7 +894,20 @@ int wmain(int argc, wchar_t** argv) {
         q.Show(s, {200, 150, 224, 174}, [&](OriginPrompt::Result&) { ++calls; }); q.Surface().FinishAnimationsForTest();
         const RECT r0 = box(); q.Surface().ActivateForTest(Modal::Dialog::ButtonHit(0)); const RECT r1 = box();
         Check(r1.bottom < r0.bottom && r1.top == r0.top, "reduced motion: the height changes at once");
-        q.Surface().KeyForTest(VK_ESCAPE); q.Surface().FinishAnimationsForTest(); q.SetReducedMotion(false); q.Dispose();
+        q.Surface().KeyForTest(VK_ESCAPE); q.Surface().FinishAnimationsForTest(); q.SetReducedMotion(false);
+        {   // Review 5: two addresses clicked quickly: the second change starts from the height on screen, not the first's end.
+            q.Show(s, {200, 150, 224, 174}, [&](OriginPrompt::Result&) {}); q.Surface().FinishAnimationsForTest();
+            const RECT full = box(); q.Surface().ActivateForTest(Modal::Dialog::AddressHit(0));
+            Sleep(30); q.Surface().Frame(Motion::Now()); const RECT mid = box();
+            q.Surface().ActivateForTest(Modal::Dialog::AddressHit(0)); const RECT again = box();
+            std::printf("     interrupted change: %ld, then %ld mid-way, then %ld\n", full.bottom - full.top, mid.bottom - mid.top, again.bottom - again.top);
+            Check(q.Surface().MorphingForTest() && mid.bottom - mid.top < full.bottom - full.top && std::abs((again.bottom - again.top) - (mid.bottom - mid.top)) <= static_cast<int>(2 * k) + 1,
+                  "an address clicked while the list still shortens: the height goes on from where it is (no jump)");
+            Sleep(170); q.Surface().Frame(Motion::Now()); const RECT end = box();
+            Check(!q.Surface().MorphingForTest() && end.top == full.top && end.bottom < mid.bottom && q.Surface().CurrentSpec().addresses.size() == 1, "then it ends two rows shorter, its top where it was");
+            q.Surface().KeyForTest(VK_ESCAPE); q.Surface().FinishAnimationsForTest();
+        }
+        q.Dispose();
     }
     // ---- B05 password demo -----------------------------------------------------------------------
     // ---- Focus-visible contract: real focus always on the safe initial control, ring by input ---------

@@ -2320,18 +2320,23 @@ public:
     }
     // QA Fenêtres 24 / 18: Update for an anchored popover whose content changes after an action in it: the new content
     // cross-fades over the old one and the height follows (see morph_). Without a frame on screen: Update.
+    // A change still on its way (two addresses clicked quickly) is the start of the next one: its height and its mix as
+    // they are on screen at that moment (the snapshot is painted with the change in progress), never its end.
     void Morph(Spec spec) {
         if (!open_) return;
-        ReleaseMorph(); const float before = height_;
+        const float before = morphFrom_ && !reduced_ ? morphHeight_ + (height_ - morphHeight_) * morph_.Value(Motion::Now()) : height_;
+        ID2D1Bitmap* shot = nullptr;
         auto* target = chrome_.RenderTarget(); ID2D1BitmapRenderTarget* layer = nullptr;
         if (Anchored() && target && pc_ == &chrome_ && IsWindowVisible(hwnd_) && SUCCEEDED(target->CreateCompatibleRenderTarget(&layer))) {
             chrome_.Redirect(layer); Paint(); chrome_.Redirect(target);
-            if (FAILED(layer->GetBitmap(&morphFrom_))) morphFrom_ = nullptr;
+            if (FAILED(layer->GetBitmap(&shot))) shot = nullptr;
             layer->Release();
         }
+        ReleaseMorph(); morphFrom_ = shot;
+        if (morphFrom_) { morphHeight_ = before; morph_.Snap(0); }   // Update's Place starts from the height on screen
         Update(std::move(spec));
         if (!morphFrom_) return;
-        morphHeight_ = before; morph_.Snap(0); morph_.Set(1, Motion::Now(), Motion::Milliseconds(morphMs), false, Motion::Curve::EaseOut);
+        morph_.Set(1, Motion::Now(), Motion::Milliseconds(morphMs), false, Motion::Curve::EaseOut);
         Place(false); if (hooks_.wake) hooks_.wake();
     }
     bool MorphingForTest() const { return morphFrom_ != nullptr; }
