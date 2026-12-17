@@ -181,6 +181,55 @@ int wmain(int argc, wchar_t** argv) {
         if (SUCCEEDED(c.InitOffscreen(root, 96, 368, h))) { c.RenderTarget()->BeginDraw(); c.RenderTarget()->Clear(D2D1::ColorF(0x17 / 255.f, 0x17 / 255.f, 0x17 / 255.f)); editor.Paint(c, {0, 0}); c.RenderTarget()->EndDraw(); Expect(SUCCEEDED(c.SavePng((out + L"/profile-editor.png").c_str())), "editor renders off screen"); }
         c.Dispose();
     }
+    // ---- refused input kept with its reason (QC 16/12 Réglages 9; replaces P02's silent return to the last valid name) ----
+    {
+        using NE = Profiles::NameError;
+        PE::Editor ed; ed.SetWidth(368); std::vector<std::wstring> said; int saved = 0; bool failSave = false;
+        Profiles::Profile f; f.id = L"famille"; f.name = L"Famille"; f.icon = L"users-three"; f.hue = 80; f.intensity = .14f;
+        PE::Editor::Hooks h;
+        h.validateName = [](const std::wstring& n) { return n.empty() ? NE::Empty : n == L"Travail" ? NE::Duplicate : NE::None; };
+        h.announce = [&](const std::wstring& s) { said.push_back(s); };
+        h.reduced = [] { return true; };
+        h.changed = [&](const Profiles::Profile&, PE::Stop) { ++saved; if (failSave) ed.SetValue(f); };
+        ed.TestAttach(h, PE::Style::Drawer); ed.SetValue(f);
+        const float h0 = ed.Height();
+        ed.TestSetName(L"Travail"); ed.CommitName(false);
+        Expect(ed.NameText() == L"Travail" && ed.Error() == NE::Duplicate && ed.Value().name == L"Famille" && saved == 0, "drawer: leaving the field with a taken name keeps the text and its reason, nothing saved, the title keeps « Famille »");
+        Expect(PE::NameErrorText(NE::Duplicate) == L"Un profil porte déjà ce nom. Choisissez\u2011en un autre.", "duplicate reason says what to do (non-breaking hyphen)");
+        Expect(said.size() == 1 && said[0] == PE::NameErrorText(NE::Duplicate), "the reason is announced once");
+        ed.CommitName(false); ed.CommitName(true); Expect(said.size() == 1, "leaving again or Entrée: not announced twice");
+        {
+            const auto nodes = ed.Nodes(0, 0, RECT{}); std::wstring help, hexName, value;
+            for (const auto& n : nodes) { if (n.automationId == L"ProfileName") { help = n.help; value = n.value; } if (n.automationId == L"ProfileHex") hexName = n.name; }
+            Expect(help == PE::NameErrorText(NE::Duplicate) && value == L"Travail", "screen reader: the field's help is the error, its value the kept text");
+            Expect(hexName == L"Code couleur", "the colour field is read « Code couleur »");
+        }
+        ed.SetValue(f);   // the drawer closed and opened again (same window)
+        Expect(ed.NameText() == L"Travail" && ed.Error() == NE::Duplicate && said.size() == 1, "draft kept while the window lives, its reason back, not announced again");
+        ed.TestSetName(L""); ed.CommitName(false);
+        Expect(ed.NameText().empty() && ed.Error() == NE::Empty && said.size() == 2 && said[1] == L"Donnez un nom au profil.", "empty name: kept empty with « Donnez un nom au profil. », announced once");
+        ed.RevertName(); Expect(ed.NameText() == L"Famille" && ed.Error() == NE::None, "Échap: back to the saved name on purpose");
+        ed.SetValue(f); Expect(ed.NameText() == L"Famille" && ed.Error() == NE::None, "after Échap the draft is gone");
+        // Colour code
+        ed.TestSetHex(L"#E6AC3"); ed.CommitHex();
+        Expect(ed.HexError() && ed.HexText() == L"#E6AC3" && saved == 0 && ed.Value().hue == 80, "incomplete code: kept in its field, the colour unchanged, nothing saved");
+        Expect(!said.empty() && said.back() == L"Code incomplet. Tapez 6 chiffres ou lettres de A à F, comme #E6AC3D.", "its reason announced");
+        Expect(std::fabs(ed.Height() - (h0 + 44)) < .01f, "the code's error line opens 8 under the preview row, 36 high (reduced motion: at once)");
+        {
+            NativeChrome::Chrome c;
+            if (SUCCEEDED(c.InitOffscreen(root, 96, 368, ed.Height()))) { ed.TestSetName(L"Travail"); ed.CommitName(false); c.RenderTarget()->BeginDraw(); c.RenderTarget()->Clear(D2D1::ColorF(0x17 / 255.f, 0x17 / 255.f, 0x17 / 255.f)); ed.Paint(c, {0, 0}); c.RenderTarget()->EndDraw(); Expect(SUCCEEDED(c.SavePng((out + L"/profile-editor-refused.png").c_str())), "refused name + incomplete code render off screen"); }
+            c.Dispose(); ed.RevertName();
+        }
+        ed.SetValue(f); Expect(ed.HexError() && ed.HexText() == L"#E6AC3", "the code's draft is kept too");
+        ed.TestSetHex(L"#E6AC3D"); ed.CommitHex(); Expect(!ed.HexError() && saved == 1, "a valid code saves and the reason goes");
+        ed.SetValue(f); Expect(!ed.HexError(), "no draft left after a valid code");
+        ed.TestSetName(L"Loisirs"); Expect(ed.CommitName(false) && saved == 2 && ed.Value().name == L"Loisirs", "a valid name is saved on leaving the field");
+        failSave = true; ed.SetValue(f); ed.TestSetName(L"Vacances");
+        Expect(!ed.CommitName(false) && ed.NameText() == L"Famille" && ed.Value().name == L"Famille", "rename not written (QC Réglages 10): the field shows the saved name again, like the list");
+        // The dialog keeps its own rule: leaving the field shows nothing until « Créer ».
+        PE::Editor dlg; PE::Editor::Hooks dh; dh.validateName = h.validateName; dlg.TestAttach(dh, PE::Style::Dialog); dlg.SetValue(f);
+        dlg.TestSetName(L"Travail"); dlg.CommitName(false); Expect(dlg.Error() == NE::None && dlg.NameText() == L"Travail", "dialog: leaving the field is unchanged");
+    }
     // ---- delete dialog (Paper P04 current: default, in progress, failure) ----
     {
         namespace PD = NativeChrome::ProfileDeleteDialog; PD::Dialog d;
