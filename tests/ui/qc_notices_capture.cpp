@@ -63,6 +63,10 @@ int wmain(int argc, wchar_t** argv) {
         const auto z = t.SizeDip(); std::printf("%ls: %ld x %ld DIP, %d line(s)%s%s%ls\n", name.c_str(), z.cx, z.cy, t.LinesForTest(), t.CutForTest() ? ", cut" : "",
             tipText.empty() ? "" : ", tooltip: ", tipText.c_str());
     };
+    // The pointer really over the box (TrackMouseEvent sends WM_MOUSELEAVE at once to a pointer elsewhere), then away.
+    POINT home{}; GetCursorPos(&home);
+    auto hover = [&](const D2D1_RECT_F& b) { RECT w{}; GetWindowRect(t.Window(), &w); SetCursorPos(w.left + static_cast<int>((b.left + b.right) / 2), w.top + static_cast<int>((b.top + b.bottom) / 2)); PostMessageW(t.Window(), WM_MOUSEMOVE, 0, At(b)); };
+    auto away = [&] { SetCursorPos(page.right - 20, page.bottom - 20); };
     auto show = [&](const ContextToast::Spec& s) { tip.HideNow(); tipText.clear(); SetFocus(owner); t.HideNow(); t.Show(s, page, [](bool) {}); Pump(900); };
     auto error = [](const std::wstring& message, const std::wstring& detail, const std::wstring& action, const wchar_t* id) {
         ContextToast::Spec s; s.automationId = id; s.icon = ContextToast::Icon::Error; s.error = true; s.message = message; s.detail = detail; s.action = action; s.durationMs = 0; s.closable = true; return s; };
@@ -76,8 +80,8 @@ int wmain(int argc, wchar_t** argv) {
                                        : L"La liste n’a pas pu être écrite : un autre programme garde le fichier ouvert, le disque ne répond pas ou le dossier est en lecture seule. Fermez les autres fenêtres du navigateur, vérifiez le disque et les droits du dossier, puis réessayez. Si cela continue, redémarrez l’ordinateur.";
         show(error(TR(settings_emails_remove_failed), longer, TR(downloads_action_retry), L"LongErrorToast"));
         capture(lang + L"2-long-error-cut", false);
-        PostMessageW(t.Window(), WM_MOUSEMOVE, 0, At(t.LaneForTest())); Pump(1600); capture(lang + L"3-long-error-cut-tooltip-hover", true);
-        PostMessageW(t.Window(), WM_MOUSELEAVE, 0, 0); Pump(300);
+        hover(t.LaneForTest()); Pump(1600); capture(lang + L"3-long-error-cut-tooltip-hover", true);
+        away(); Pump(300);
         // 2. « Réessayer » (restore failed, the file busy) with the keyboard focus on it.
         show(error(TR(settings_emails_restore_failed), TR(settings_emails_busy_short), TR(downloads_action_retry), L"EmailsRestoreFailedToast"));
         capture(lang + L"4-retry", false);
@@ -85,8 +89,8 @@ int wmain(int argc, wchar_t** argv) {
         // 3. The ✕'s own tooltip (profile undo failed, « Réessayer » parked): pointer over the ✕, then Tab to it.
         auto undo = error(TR(profile_undo_failed), TR(profile_undo_failed_in_use), TR(profile_undo_retry), L"ProfileUndoFailedToast"); undo.closeName = TR(profile_undo_close);
         show(undo);
-        PostMessageW(t.Window(), WM_MOUSEMOVE, 0, At(t.CloseBoxForTest())); Pump(1600); capture(lang + L"6-close-tooltip-hover", true);
-        PostMessageW(t.Window(), WM_MOUSELEAVE, 0, 0); Pump(400);
+        hover(t.CloseBoxForTest()); Pump(1600); capture(lang + L"6-close-tooltip-hover", true);
+        away(); Pump(400);
         t.Focus(); Pump(300); SendMessageW(t.Window(), WM_KEYDOWN, VK_TAB, 0); Pump(600); capture(lang + L"7-close-tooltip-keyboard-focus", true);
         // 4. Autorisations retirées (silent: the drawer says it with Ctrl+Z), then « Annuler »: « Autorisations rétablies ».
         ContextToast::Spec perm; perm.automationId = L"PermissionsRemovedToast"; perm.icon = ContextToast::Icon::Success; perm.message = TR(toast_permissions_removed);
@@ -119,6 +123,7 @@ int wmain(int argc, wchar_t** argv) {
         });
         dialog.Run(spec); Note(saved, file);
     }
+    SetCursorPos(home.x, home.y);
     tip.Dispose(); t.Dispose(); DestroyWindow(owner);
     std::printf("%d captures, %d failures\n", shots, failures);
     return failures ? 1 : 0;
