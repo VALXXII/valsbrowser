@@ -977,7 +977,9 @@ bool CloseWindowAllowed(bool demo,std::function<void(bool)> result){
     // One question at a time (QA Fenêtres 8): with a site's alert or another question open, the close question waits its
     // turn in the queue (it was dropped: the cross did nothing, with no sign) and is asked once, however many clicks.
     if(!demo&&((modalOpen&&modalActive.spec.automationId==L"CloseWindow")||std::any_of(modalQueue.begin(),modalQueue.end(),[](const ModalJob& j){return j.spec.automationId==L"CloseWindow";})))return false;
-    auto spec=running?MD::CloseWindowSpec(std::max(n,1),lost):MD::CloseWindowSpec(std::max(n,2));
+    // « Onglets » 13: the sentence says what really happens (CloseWindowNote, src/tabs-integration.h).
+    const int closeNote=CloseWindowNote();
+    auto spec=running?MD::CloseWindowSpec(std::max(n,1),lost):MD::CloseWindowSpec(std::max(n,2),L"",L"",closeNote);
     if(running&&!demo&&n<=1)spec.title=TR(close_window_question);
     // F4: a private window's tabs cannot be reopened (no history, no Ctrl+Maj+T) and « Ne plus demander »
     // is not offered here (its settings write belongs to the normal windows' transaction).
@@ -2340,15 +2342,18 @@ void ChromeTipDrag(){if(chromeTip.Window()&&(chromeTip.Visible()||chromeTip.Pend
 void ChromeTipLeft(){chromeTipMute.Muted(0,ChromeTipMenuOpen(chromeTipMute.id));if(chromeTip.Window())chromeTip.Hide();sideTip.Leave();}
 // #127 compact column (Val, 24 nov.): the icons carry their names as tooltips, so the keyboard focus shows the focused
 // control's tooltip too (a tab's title, a bookmark's, a tool's); anywhere else it just hides the pointer's.
+// Quality review 16/12, « Onglets » 11: a focused TAB shows its tooltip in every layout (the top bar, the complete
+// column), as the pointer does: there a cut title or an icon-only tab was otherwise unreadable from the keyboard.
 void ChromeTipFocus(int id){
     if(!chromeTip.Window())return;
     ChromeTipMenuSync();if(chromeTipMute.Muted(id,ChromeTipMenuOpen(chromeTipMute.id))){chromeTip.HideNow();return;}   // #143: never over the menu it opened (until the focus leaves it)
-    if(id&&chrome.sidebar&&!chrome.sidebarOverlay&&chrome.side.mode==NativeChrome::Sidebar::Mode::Compact)   // #143: a tab / favourite: Infobulle B at once
+    const bool compact=chrome.sidebar&&!chrome.sidebarOverlay&&chrome.side.mode==NativeChrome::Sidebar::Mode::Compact;
+    if(id&&chrome.sidebar&&!chrome.sidebarOverlay&&(compact||NativeChrome::IsTab(id)))   // #143: a tab / favourite: Infobulle B at once
         for(auto& r:chrome.regions)if(r.id==id&&r.tip&&*r.tip&&SideTipItem(r)){chromeTip.Hide();SideTipHover(r,true);return;}
     sideTip.Leave();
-    if(id&&chrome.sidebar&&!chrome.sidebarOverlay&&chrome.side.mode==NativeChrome::Sidebar::Mode::Compact)
+    if(id&&(compact||(!chrome.sidebar&&NativeChrome::IsTab(id))))
         for(auto& r:chrome.regions){if(r.id!=id||!r.tip||!*r.tip)continue;
-            RECT target{S(r.rect.left),S(r.rect.top),S(r.rect.right),S(r.rect.bottom)};MapWindowPoints(window,nullptr,reinterpret_cast<POINT*>(&target),2);
+            RECT target=compact?RECT{S(r.rect.left),S(r.rect.top),S(r.rect.right),S(r.rect.bottom)}:ChromePx(r.rect) /* the top bar: placed as the pointer's (Mode Focus: the panel's offset) */;MapWindowPoints(window,nullptr,reinterpret_cast<POINT*>(&target),2);
             RECT bounds=NativeChrome::TooltipPlacement::VisibleRect(window);chromeTip.Show(TipContent(r.tip),target,&bounds);return;}
     chromeTip.Hide();
 }

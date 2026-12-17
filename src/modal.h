@@ -2462,12 +2462,16 @@ inline Spec ClearDataSpec(std::vector<std::wstring> details = {}, int period = 1
 // restartable: « Réessayer » will offer it afterwards (an http or https address, not a private window's list).
 struct CloseDownload { std::wstring name, size; bool paused = false, restartable = true; };
 inline Spec CloseWindowSpec(int tabs, const std::vector<CloseDownload>& downloads);
-inline Spec CloseWindowSpec(int tabs, const std::wstring& download = L"", const std::wstring& progress = L"") {
+// Quality review 16/12, « Onglets » 13: the body no longer promises Ctrl+Maj+T (it never reopens a closed window's tabs):
+// `note` 1 (the last window of the profile, « Rouvrir les onglets » on) says they come back at the next start; 2
+// (« Effacer en quittant » on, not reopened) that the history goes too, so they cannot be reopened; 0: their pages stay
+// in the history (src/tabs-integration.h CloseWindowNote).
+inline Spec CloseWindowSpec(int tabs, const std::wstring& download = L"", const std::wstring& progress = L"", int note = 0) {
     Spec s; s.kind = Kind::CloseWindow; s.scope = Scope::Window; s.automationId = L"CloseWindow";
     s.width = 420;   // Paper EY9-0 (comment c-npdt3g): this confirmation only; other dialogs keep 400
     s.title = TRP(close_window_title, tabs);
     if (download.empty()) {
-        s.body = TR(close_window_reopen_with); s.bodyKeys = {L"Ctrl", TR(key_shift), L"T"}; s.checkLabel = TR(common_dont_ask_again); s.checkInActions = true;
+        s.body = note == 1 ? TR(close_window_restore_note) : note == 2 ? TR(close_window_cleared_note) : TR(close_window_history_note); s.checkLabel = TR(common_dont_ask_again); s.checkInActions = true;
         s.buttons = {Make(CancelButton, TR(common_cancel), Role::Secondary, false, true, true, L"DialogCancel"), Make(AcceptButton, TR(chrome_tip_close_window), Role::Primary, true, false, false, L"DialogCloseWindow")};
     } else {
         return CloseWindowSpec(tabs, std::vector<CloseDownload>{{download, progress, false}});

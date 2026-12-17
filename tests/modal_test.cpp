@@ -265,7 +265,22 @@ int wmain(int argc, wchar_t** argv) {
         Check(b.checkLabel.empty() && b.buttons[1].role == Modal::Role::Danger && b.infos.size() == 1, "close window + download: destructive, no check");
         // A6 420 (Paper EY9-0, comment c-npdt3g): width, caps after the body, check on the actions row.
         Check(a.width == 420 && b.width == 420 && Modal::ClearDataSpec().width == 0, "close window: 420 DIP for this confirmation only");
-        Check(a.body == L"Rouvrez-les depuis l'historique ou avec" && a.bodyKeys == std::vector<std::wstring>{L"Ctrl", L"Maj", L"T"} && a.checkInActions, "close window: Ctrl Maj T as key caps");
+        // Quality review 16/12, « Onglets » 13: no Ctrl+Maj+T promise (it never reopens a closed window's tabs): the
+        // history, or the next start for the profile's last window with « Rouvrir les onglets » on.
+        Check(a.body == L"Vous les retrouverez dans l'historique." && a.bodyKeys.empty() && a.checkInActions, "close window: no Ctrl Maj T promise, the history");
+        {   const auto last = Modal::CloseWindowSpec(12, L"", L"", true);
+            Check(last.body == L"Les onglets seront rouverts au prochain démarrage." && last.bodyKeys.empty() && last.checkLabel == a.checkLabel, "close window: last window, reopened at the next start"); }
+        {   const auto cleared = Modal::CloseWindowSpec(12, L"", L"", 2);
+            Check(cleared.body == L"L’historique sera effacé : ces onglets ne pourront pas être rouverts." && cleared.bodyKeys.empty(), "close window: « Effacer en quittant », not reopened: the history goes too");
+            // It fits the 420 question on one line, in French and in English (same height as the other bodies).
+            for (auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {
+                I18n::SetForProcess(lang); const auto spec = Modal::CloseWindowSpec(12, L"", L"", 2);
+                d.Show(spec, Area(), [](const Modal::Result&) {});
+                Check(d.HeightForTest() <= 126 + 0.5f && d.HeightForTest() >= 124 - 0.5f, (std::string("close window, history cleared: one body line in 420 DIP (") + (lang == I18n::Locale::Fr ? "fr" : "en") + ")").c_str());
+                d.RenderForTest(root + L"/build/popups/a6-close-cleared-" + (lang == I18n::Locale::Fr ? L"fr" : L"en") + L".png", 96);
+                d.KeyForTest(VK_ESCAPE); d.FinishAnimationsForTest();
+            }
+            I18n::SetForProcess(I18n::Locale::Fr); }
         {
             int calls = 0; Modal::Result got;
             d.Show(a, Area(), [&](const Modal::Result& r) { ++calls; got = r; });
