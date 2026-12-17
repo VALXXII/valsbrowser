@@ -532,6 +532,15 @@ static int CancelSurfaceChecks(const std::wstring& root) {
                 items[2].missing = false; if (surface == 0) pop.Changed(); else drawer.Changed();
             }
         }
+        // 4d. QA 16/12 Téléchargements N2: a long name (cut, its extension gone) carries its whole name as a tip over the
+        //     visible part of the name; a short one has none; the buttons keep their own tips.
+        {   const auto& tips = host->TipsForTest();
+            const auto* longName = tips.ToolForTest(static_cast<UINT_PTR>(UI::RowHit(1)));
+            expect(longName && longName->text == FileName(items[0].path) && tips.ToolForTest(static_cast<UINT_PTR>(UI::RowHit(2))) == nullptr && tips.ToolForTest(static_cast<UINT_PTR>(UI::RowHit(3))) == nullptr,
+                   surface == 0 ? "popover: a long file name has a tip with the whole name; short names none" : "drawer: a long file name has a tip with the whole name; short names none");
+            const auto* pause = tips.ToolForTest(static_cast<UINT_PTR>(UI::ActionHit(1, 0)));
+            expect(pause && pause->text == TipFor(Action::Pause) && longName && longName->rect.right <= pause->rect.left, "the name's tip stops before the row's buttons (their tips stay theirs)");
+        }
         // 5. UI Automation Invoke reaches the same action.
         fired.clear(); SendMessageW(host->Window(), UI::Host::InvokeMessageForTest(), static_cast<WPARAM>(UI::ActionHit(2, 1)), 0);
         expect(fired.size() == 1 && fired[0].first == 2 && fired[0].second == Action::Cancel, "UIA Invoke: Cancel of the paused download");
@@ -545,6 +554,16 @@ static int CancelSurfaceChecks(const std::wstring& root) {
         expect(!host->RevealShownForTest(1), surface == 0 ? "after cancel: the row's actions hide (no hover)" : "drawer: after cancel the actions hide");
         items[0].state = State::InProgress;
         (void)name; host->Dispose(); DestroyWindow(host->Window());
+    }
+    // N2 on the « À confirmer » card: its long name (the file the user must decide on) has the whole name as a tip.
+    for (const wchar_t* path : {L"C:\\d\\facture-decembre-2026-client-dupont-version-finale-signee.pdf.exe", L"C:\\d\\a.exe"}) {
+        std::vector<Item> held(1); held[0].id = 9; held[0].path = path; held[0].state = State::InProgress; held[0].held = true; held[0].received = held[0].total = 2048;
+        UI::Popover pop; if (!pop.Create(wc.hInstance, owner, root, &held, hooks)) { expect(false, "card tip: popover created"); continue; }
+        pop.ShowForTest(Panel::width, 400);
+        const auto* tip = pop.TipsForTest().ToolForTest(static_cast<UINT_PTR>(UI::RowHit(9)));
+        if (std::wstring(path).size() > 20) expect(tip && tip->text == FileName(path), "held card: a long name has a tip with the whole name");
+        else expect(tip == nullptr, "held card: a short name has no tip");
+        pop.Dispose(); DestroyWindow(pop.Window());
     }
     DestroyWindow(owner);
     return failures;

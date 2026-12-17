@@ -745,12 +745,13 @@ protected:
         const Action action = HitSlot(hit) == 0 ? actions.first : actions.second;
         if (action != Action::None) hooks_.action(HitItem(hit), action);
     }
-    // Icon-only buttons carry tooltips; tools follow the laid-out rows.
+    // Icon-only buttons carry tooltips; tools follow the laid-out rows. A file name partly hidden (cut by « … », or under
+    // the row's buttons when they show) carries its whole name (QA 16/12 Téléchargements N2): its extension stays readable.
     void RefreshTips() {
         if (!tip_) return;
         tip_.Clear();
         const auto origin = Origin(Motion::Now());
-        auto add = [&](UINT_PTR id, Design::Box b, const wchar_t* text) {
+        auto add = [&](UINT_PTR id, Design::Box b, const std::wstring& text) {
             tip_.Add(id, {Px(b.left + origin.x), Px(b.top + origin.y), Px(b.right + origin.x), Px(b.bottom + origin.y)}, text);
         };
         if (!items_) return;
@@ -761,12 +762,22 @@ protected:
                     add(static_cast<UINT_PTR>(SectionHit(static_cast<Period>(slot.index))), DrawerLayout::Caret(slot.top), slot.open > .5f ? TR(common_collapse) : TR(common_expand));
                 continue;
             }
-            if (slot.kind != SlotKind::Row || slot.height > 0 || slot.opacity < .99f || slot.top < scene.viewTop || slot.top + Panel::tile > scene.viewBottom) continue;   // a card's buttons carry their label
+            if (slot.kind == SlotKind::Row && slot.height > 0) {   // a held card: its buttons carry their label; its name (16 medium, as Card draws it) may be cut
+                if (slot.opacity < .99f || slot.top < scene.viewTop || slot.top + slot.height > scene.viewBottom) continue;
+                const auto& item = (*items_)[slot.index]; const auto n = HeldCard::Name(slot.top); const auto full = FileName(item.path);
+                if (chrome_.TextWidth(full, 16, true, false, -.16f) > n.right - n.left) add(static_cast<UINT_PTR>(RowHit(item.id)), n, full);
+                continue;
+            }
+            if (slot.kind != SlotKind::Row || slot.opacity < .99f || slot.top < scene.viewTop || slot.top + Panel::tile > scene.viewBottom) continue;
             const auto& item = (*items_)[slot.index]; const auto actions = ActionsFor(item);
             for (int s = 0; s < 2; ++s) {
                 const Action action = s == 0 ? actions.first : actions.second;
                 if (action != Action::None) add(static_cast<UINT_PTR>(ActionHit(item.id, s)), Panel::ActionBox(slot.top, s), TipFor(action));
             }
+            // The name as Row draws it (line 16, medium); past MaskSolid the buttons' mask hides it. Added after the buttons:
+            // where both overlap, the button's tip wins.
+            const auto n = Panel::Name(slot.top); const auto full = FileName(item.path);
+            if (chrome_.TextWidth(full, Panel::line, true, false, -.16f) > Panel::MaskSolid() - n.left) add(static_cast<UINT_PTR>(RowHit(item.id)), Design::Box{n.left, n.top, Panel::MaskSolid(), n.bottom}, full);
         }
     }
     void Ticker() {
@@ -916,6 +927,7 @@ public:
     static constexpr long long RowKeyBaseForTest() { return RowKeyBase; }
     std::vector<int> FocusOrderForTest() const { return FocusOrder(); }
     int FocusForTest() const { return focus_; }
+    const Tooltip::Tools& TipsForTest() const { return tip_; }
     // UIA Invoke / SetFocus on a node, as the provider calls them (posted, then pumped by the caller).
     void InvokeNodeForTest(long long key) { if (const int hit = HitOfKey(key)) SendMessageW(hwnd_, InvokeMessage, static_cast<WPARAM>(hit), 0); }
     virtual ~Host() { Dispose(); }
