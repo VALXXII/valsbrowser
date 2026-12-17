@@ -3813,7 +3813,7 @@ HRESULT NewWindowRequested(const std::shared_ptr<Tab>& opener,ICoreWebView2NewWi
             if(SUCCEEDED(a->QueryInterface(IID_ICoreWebView2NewWindowRequestedEventArgs3,(void**)&a3.p))&&a3.p&&SUCCEEDED(a3->get_OriginalSourceFrameInfo(&f.p))&&f.p&&SUCCEEDED(f->get_Source(&s))&&s){from=s;CoTaskMemFree(s);}}
         // QA Fenêtres 17: a document the opener's own site made (blob: of its origin) opens in its tab like any window.
         const bool ownBlob=opener&&!opener->closed&&!opener->sandbox&&!IsSandboxUri(opener->uri)&&PopupHost::AdmitOwnBlob(uri,opener->uri,from);
-        if(!ownBlob){if(!ExternalAppWindowRequested(opener,uri,from,user!=FALSE))Log(L"POPUP refused: address not admitted");return S_OK;}
+        if(!ownBlob){if(!ExternalAppWindowRequested(opener,uri,from,user!=FALSE)){Log(L"POPUP refused: address not admitted");if(userKnown&&user)ShowRefusedDocument(opener,uri);}return S_OK;}
         Log(L"POPUP document made by the opener's own site (blob): admitted");}
     if(!opener||opener->closed||!environment.p)return S_OK;
     // The debug sandbox (an internal page) never gets a linked web window: its previous behaviour, an unlinked tab.

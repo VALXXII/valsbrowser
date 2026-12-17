@@ -901,6 +901,14 @@ I18N(chip_tabs_blocked_other, L"{0} onglets bloqués", L"{0} tabs blocked")
 // Designer 17/12: the status popover's choice not saved; a read failure offers « Réessayer » (profile_undo_retry).
 I18N(site_choice_not_saved, L"Choix non enregistré", L"Choice not saved")
 I18N(site_list_read_failed, L"Vos choix pour les sites n’ont pas pu être lus ; rien n’a été modifié.", L"Your site choices couldn’t be read; nothing was changed.")
+// QC Fenêtres 17: a document a site opens in a new tab and Browser refuses (data:, blob: of another site, file:…).
+I18N(refused_document_title, L"Document non ouvert", L"Document not opened")
+I18N(refused_document_body, L"Par sécurité, Browser n’ouvre pas dans un nouvel onglet les documents créés par un site.", L"For your safety, Browser doesn’t open documents made by a site in a new tab.")
+I18N(refused_document_other_site, L"Ce document vient d’un autre site que la page : par sécurité, Browser ne l’ouvre pas dans un nouvel onglet.", L"This document comes from a different site than the page, so Browser won’t open it in a new tab for your safety.")
+I18N(refused_document_look, L"Cherchez sur le site un bouton « Télécharger ».", L"Look for a Download button on the site.")
+I18N(refused_document_save, L"Enregistrer le document", L"Save document")
+I18N(refused_document_address, L"Adresse refusée : {0}", L"Blocked address: {0}")
+I18N(refused_document_address_size, L"Adresse refusée : {0} ({1})", L"Blocked address: {0} ({1})")
 I18N(tab_blocked_announce, L"Onglet bloqué sur {0}", L"Tab blocked on {0}")
 // A count inside a sentence: in words up to nine (Designer's rule), digits above.
 I18N(count_word_1, L"un", L"one")

@@ -88,6 +88,18 @@ struct ExternalArgs : Fake<ICoreWebView2LaunchingExternalUriSchemeEventArgs> {
     HRESULT STDMETHODCALLTYPE put_Cancel(BOOL v) override{cancel=v;return S_OK;}
     HRESULT STDMETHODCALLTYPE GetDeferral(ICoreWebView2Deferral** d) override{*d=&deferral;return S_OK;}
 };
+// QA Fenêtres 17: a window a page asks for (window.open, a link with target=_blank), clicked for or not.
+struct NewWindowArgs : Fake<ICoreWebView2NewWindowRequestedEventArgs> {
+    Deferral deferral; std::wstring uri; BOOL user=TRUE,handled=FALSE; int deferrals=0;
+    HRESULT STDMETHODCALLTYPE get_Uri(LPWSTR* v) override{*v=Dup(uri.c_str());return S_OK;}
+    HRESULT STDMETHODCALLTYPE put_NewWindow(ICoreWebView2*) override{return S_OK;}
+    HRESULT STDMETHODCALLTYPE get_NewWindow(ICoreWebView2** v) override{*v=nullptr;return S_OK;}
+    HRESULT STDMETHODCALLTYPE put_Handled(BOOL v) override{handled=v;return S_OK;}
+    HRESULT STDMETHODCALLTYPE get_Handled(BOOL* v) override{*v=handled;return S_OK;}
+    HRESULT STDMETHODCALLTYPE get_IsUserInitiated(BOOL* v) override{*v=user;return S_OK;}
+    HRESULT STDMETHODCALLTYPE GetDeferral(ICoreWebView2Deferral** d) override{++deferrals;*d=&deferral;return S_OK;}
+    HRESULT STDMETHODCALLTYPE get_WindowFeatures(ICoreWebView2WindowFeatures** v) override{*v=nullptr;return E_NOTIMPL;}
+};
 struct StartingArgs : Fake<ICoreWebView2NavigationStartingEventArgs> {
     BOOL cancel=FALSE;
     HRESULT STDMETHODCALLTYPE get_Uri(LPWSTR* v) override{*v=Dup(L"");return S_OK;}
@@ -442,6 +454,50 @@ int main(){
             originPrompt.Abort();run();originPrompt.Surface().FinishAnimationsForTest();contextToast.Dispose();
             std::tie(dataDir,logFile,smoke,privateWindow)=saved;popupsAllowedCache=PopupsAllowedCache{};siteStates.erase(live->serial);SyncRequestChip();ChipFrame(NativeChrome::Motion::Now()+NativeChrome::Motion::Milliseconds(400));
             std::filesystem::remove_all(dir,ec);
+        }
+        // QA Fenêtres 17, « Document non ouvert »: a document Browser does not open in a new tab, asked for by a click
+        // (NewWindowRequested, IsUserInitiated): the card says the real cause (a data: document, another site's blob, the
+        // rest), the raw address in its tooltip only (never a file: path), « Enregistrer le document » for data: only.
+        // Without a click, toward a web page or an application: no card, as before. It goes on a profile switch.
+        {
+            const std::wstring dir=L"build/elements-integration/refused-document";std::error_code ec;std::filesystem::remove_all(dir,ec);std::filesystem::create_directories(dir,ec);
+            const auto saved=std::make_tuple(logFile,privateWindow);logFile=dir+L"/log.txt";privateWindow=false;
+            auto logText=[&]{std::ifstream in(std::filesystem::path(dir+L"/log.txt"),std::ios::binary);return std::string((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());};
+            auto count=[](const std::string& s,const std::string& what){size_t n=0;for(size_t p=s.find(what);p!=std::string::npos;p=s.find(what,p+1))++n;return n;};
+            Expect(contextToast.Create(instance,window,cwd),"notice surface created");
+            namespace CT=NativeChrome::ContextToast;
+            auto ask=[&](const std::wstring& uri,BOOL user){NewWindowArgs a;a.uri=uri;a.user=user;NewWindowRequested(live,&a);run();return a.handled==TRUE&&a.deferrals==0;};
+            const std::wstring body=L"Par sécurité, Browser n’ouvre pas dans un nouvel onglet les documents créés par un site.",look=L"Cherchez sur le site un bouton « Télécharger ».";
+            const std::wstring pdf=L"data:application/pdf;base64,"+std::wstring(1677722,L'A');
+            Expect(ask(pdf,FALSE)&&!contextToast.Visible(),"a data: document without a click: refused, no card, as before");
+            Expect(ask(pdf,TRUE)&&contextToast.Visible(),"a data: document the person clicked for: refused (no tab), the card");
+            {const auto& c=contextToast.Current();
+             Expect(c.automationId==L"RefusedDocumentToast"&&c.kind==CT::Kind::Card&&c.cardClose&&c.icon==CT::Icon::Info&&!c.error&&c.durationMs==6000
+                    &&c.message==L"Document non ouvert"&&c.detail==body&&c.action==L"Enregistrer le document","data: the board's card: title, body, « Enregistrer le document », a notification (not an alert), 6 s");
+             Expect(c.tip==L"Adresse refusée : "+pdf.substr(0,60)+L"\u2026 (1,2 Mo)"&&c.help.empty()&&c.detail.find(L"data:")==std::wstring::npos,"the raw address (60 signs, « … ») and its size: in the tooltip only, never read nor in the text");}
+            Expect(count(logText(),"POPUP refused document: card (data)")==1&&logText().find("base64")==std::string::npos,"logged once, without the address");
+            contextToast.ActivateForTest(CT::Toast::ActionHit);run();
+            Expect(!contextToast.Visible()&&count(logText(),"POPUP refused document not saved: its page is closed")==1,"« Enregistrer le document »: the card closes; a page without its engine (this test) is not asked, and the log says why");
+            Expect(ask(L"blob:https://pub.autre.test/0b8f",TRUE)&&contextToast.Current().detail==L"Ce document vient d’un autre site que la page : par sécurité, Browser ne l’ouvre pas dans un nouvel onglet. "+look
+                   &&contextToast.Current().action.empty()&&contextToast.Current().tip==L"Adresse refusée : blob:https://pub.autre.test/0b8f","another site's blob: its own cause, then where to look; no button");
+            Expect(ask(L"file:///C:/Dossier/facture.pdf",TRUE)&&contextToast.Visible()&&contextToast.Current().detail==body+L" "+look&&contextToast.Current().action.empty()&&contextToast.Current().tip.empty(),
+                   "file: the board's text and where to look, no button, no tooltip (never a path); it replaced the card on screen");
+            Expect(ask(L"javascript:void(0)",TRUE)&&contextToast.Current().detail==body+L" "+look,"javascript: the same card");
+            contextToast.HideNow();
+            Expect(ask(L"about:blank#x",TRUE)&&!contextToast.Visible(),"the blank document with a fragment: refused as before, no card");
+            {ShowRefusedDocument(live,L"https://exemple.test/x");ShowRefusedDocument(live,L"mailto:a@b.test");ShowRefusedDocument(closed,pdf);
+             Expect(!contextToast.Visible(),"a web page, an application, a closed page: no card");}
+            I18n::SetForProcess(I18n::Locale::En);
+            Expect(ask(pdf,TRUE)&&contextToast.Current().message==L"Document not opened"&&contextToast.Current().detail==L"For your safety, Browser doesn’t open documents made by a site in a new tab."
+                   &&contextToast.Current().action==L"Save document"&&contextToast.Current().tip==L"Blocked address: "+pdf.substr(0,60)+L"\u2026 (1.2MB)","English: the board's texts");
+            Expect(ask(L"blob:https://pub.autre.test/0b8f",TRUE)&&contextToast.Current().detail==L"This document comes from a different site than the page, so Browser won’t open it in a new tab for your safety. Look for a Download button on the site.","English: another site's blob");
+            I18n::SetForProcess(I18n::Locale::Fr);
+            ask(pdf,TRUE);SiteChoiceNoticeLeaves();run();
+            Expect(!contextToast.Visible()&&count(logText(),"POPUP refused document not saved")==1,"a profile switch: the card goes, nothing saved");
+            {const std::wstring script=RefusedDocumentSaveScript(L"data:application/pdf;base64,JVBE\"</script>");
+             Expect(script.find(L"a.download=\"document.pdf\"")!=std::wstring::npos&&script.find(L"</script>")==std::wstring::npos&&script.find(L"JVBE\\\"")!=std::wstring::npos,
+                    "the save link: named after its type, the address escaped (no quote nor </script> out of its string)");}
+            contextToast.Dispose();std::tie(logFile,privateWindow)=saved;std::filesystem::remove_all(dir,ec);
         }
         // B08 client certificates: the engine's real candidates, one deferral, explicit answers.
         {

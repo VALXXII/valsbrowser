@@ -37,6 +37,11 @@ Checks (each recorded with its observed values in <out>/result.json):
                 request … user= ») and whether a page opened. Checked: every legitimate case opens a page; the 10 s case is
                 recorded only. Not covered here: a site notification's click (clients.openWindow: no engine input reaches
                 an OS notification) and a page opened by an extension (Browser loads none that opens pages).
+  refused_document  (QA Fenêtres 17) a click on a button that opens a PDF the page made (window.open of a data: address):
+                no tab, the « Document non ouvert » card (our own toast window shown, « POPUP refused document: card (data) »);
+                the same window.open without a click: no card. « Enregistrer le document » (the toast's own invoke message,
+                as a screen reader's, posted to our own toast window only) downloads it through the engine: « DOWNLOAD
+                started document.pdf », the file in this copy's download folder with the page's exact bytes.
 """
 from __future__ import annotations
 import argparse, ast, base64, ctypes, ctypes.wintypes as W, hashlib, struct, http.server, json, os, shutil, socket, subprocess, sys, threading, time
@@ -69,6 +74,7 @@ padding:8px;width:300px;height:24px}</style><body>
 <button id=later onclick="setTimeout(()=>window.open('/target?n=K6'),10000)">window.open 10 s after the click</button>
 <button id=signin onclick="window.open('/target?n=K7','signin','popup,width=480,height=600')">sign-in pop-up</button>
 <form id=form action=/target target=_blank method=get><input type=hidden name=n value=K8><button id=send>form to a new tab</button></form>
+<button id=datadoc onclick="window.open('data:application/pdf;base64,JVBERi0xLjQKJSVFT0YK')">a document the page made (data:)</button>
 """
 
 
@@ -117,7 +123,9 @@ def main() -> int:
         print('TLS fixture unavailable:', e, flush=True); tls = None
     port = free_port()
     (app / 'session').write_text(f'browser-session-2\n0\n1\n"{base}/opener"\n0\n', encoding='utf-8', newline='\n')
-    (app / 'settings').write_text('browser-settings 1\nrestore-tabs=1\nconfirm-close-tabs=0\nhttps-only=1\n', encoding='utf-8', newline='\n')
+    downloads = out / 'downloads'; downloads.mkdir()   # this copy's own download folder (QA Fenêtres 17), never the account's
+    (app / 'settings').write_text(f'browser-settings 1\nrestore-tabs=1\nconfirm-close-tabs=0\nhttps-only=1\ndownload-folder={downloads}\nask-where-to-save=0\n',
+                                  encoding='utf-8', newline='\n')
     env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f'--remote-debugging-port={port} --remote-debugging-address=127.0.0.1 '
                '"--host-resolver-rules=MAP popup.test 127.0.0.1, MAP later.test 127.0.0.1"')
     http_open = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -396,6 +404,45 @@ def main() -> int:
                   **{k: {'opened': v.get('opened'), 'user': v.get('engine_user_flag')} for k, v in cases.items()})
         except Exception as e:   # recorded, the rest of the result kept
             res['failures'].append(f'user_clicks aborted: {e!r}'); print('FAIL user_clicks aborted', repr(e), flush=True)
+        # ---- QA Fenêtres 17: « Document non ouvert », then « Enregistrer le document » through the engine's download
+        try:
+            def own_toast():
+                found = []
+
+                @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+                def each(hwnd, _):
+                    pid = W.DWORD(); u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                    cls = ctypes.create_unicode_buffer(64); u32.GetClassNameW(hwnd, cls, 64)
+                    if pid.value == proc.pid and cls.value == 'LisiereContextToast' and u32.IsWindowVisible(hwnd):
+                        found.append(hwnd)
+                    return True
+                u32.EnumWindows(each, 0)
+                return found[0] if found else None
+            rd = res['refused_document'] = {}
+            if not cl:
+                raise RuntimeError('clicks page not found')
+            time.sleep(6)   # the last click's activation (5 s in the engine) has expired: this one is without a click
+            log0 = host_log(); known = {t['id'] for t in targets()}
+            r = cl.call('Runtime.evaluate', {'expression': "window.open('data:application/pdf;base64,JVBERi0xLjQKJSVFT0YK')===null", 'returnByValue': True, 'userGesture': False})
+            time.sleep(2)
+            rd['no_click'] = {'returned_null': r.get('result', {}).get('value'), 'card_logged': 'POPUP refused document' in host_log()[len(log0):]}
+            log1 = host_log()
+            rd['clicked'] = click('#datadoc')
+            rd['card_logged'] = bool(wait(lambda: 'POPUP refused document: card (data)' in host_log()[len(log1):], 6))
+            toast = wait(own_toast, 3); rd['card_window_shown'] = bool(toast)
+            rd['new_pages'] = [t.get('url', '')[:32] for t in targets() if t['id'] not in known]
+            log2 = host_log()
+            if toast:
+                u32.PostMessageW(toast, 0x8000 + 1, 1, 0)   # WM_APP + 1, ActionHit: the toast's own invoke (as a screen reader's)
+            rd['download_started'] = bool(wait(lambda: 'DOWNLOAD started document.pdf' in host_log()[len(log2):], 10))
+            file = downloads / 'document.pdf'
+            rd['file_bytes_match'] = bool(wait(lambda: file.exists() and file.read_bytes() == b'%PDF-1.4\n%%EOF\n', 8))
+            rd['save_lines'] = [l for l in host_log()[len(log2):].splitlines() if 'POPUP refused document' in l or 'DOWNLOAD' in l][-6:]
+            print('refused document', json.dumps(rd, ensure_ascii=False), flush=True)
+            check('refused_document', rd['no_click']['returned_null'] is True and not rd['no_click']['card_logged'] and rd['clicked'] and rd['card_logged']
+                  and rd['card_window_shown'] and not rd['new_pages'] and rd['download_started'] and rd['file_bytes_match'], **rd)
+        except Exception as e:   # recorded, the rest of the result kept
+            res['failures'].append(f'refused_document aborted: {e!r}'); print('FAIL refused_document aborted', repr(e), flush=True)
     except Exception as e:   # recorded, never hidden
         res['failures'].append(f'aborted: {e!r}'); print('FAIL aborted', repr(e), flush=True)
     finally:

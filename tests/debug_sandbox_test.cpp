@@ -301,6 +301,46 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
             Require(tips == 0 && t.TipKindForTest() == 0, "no closeName: no tooltip on the ✕");
             t.HoverCloseForTest(false); t.HideNow();
         }
+        // QA Fenêtres 17, « Document non ouvert »: the A7 card with the C8 ✕ (cardClose), 24 x 24, 14 from the card's top and
+        // 12 from its right inside the border, on the title's line; Tab goes from the button to the ✕ (« Fermer (Échap) »
+        // as its tooltip); the raw address (`tip`) over the text or on focus, never over the button or the empty space.
+        // The A7 tab-limit card keeps no ✕.
+        for (int en = 0; en < 2; ++en) {
+            I18n::SetForProcess(en ? I18n::Locale::En : I18n::Locale::Fr);
+            ContextToast::Spec card; card.kind = ContextToast::Kind::Card; card.automationId = L"RefusedDocumentToast"; card.icon = ContextToast::Icon::Info;
+            card.durationMs = 6000; card.cardClose = true; card.message = TR(refused_document_title); card.detail = TR(refused_document_body); card.action = TR(refused_document_save);
+            card.tip = TRF(refused_document_address_size, L"data:application/pdf;base64,JVBERi0xLjcKJeLjz9MKMSAwIG9iago8PC9UeXBlL0Nh…", L"1,2 Mo");
+            int closed = 0, acted = 0;
+            t.Show(ContextToast::TabLimitSpec(128), page, [](bool) {});
+            Require(t.CloseBoxForTest().right == 0, "the tab-limit card: no ✕, as before");
+            t.Show(card, page, [&](bool a) { a ? ++acted : ++closed; }); t.Frame(Motion::Now() + Motion::Milliseconds(500));
+            const auto x = t.CloseBoxForTest(), a = t.ActionBoxForTest(), text = t.CardTextForTest();
+            Require(t.SizeDip().cx == 269 && x.left == 269 - 1 - 12 - 24 && x.top == 15 && x.right == 269 - 1 - 12 && x.bottom == 39, "✕ 24 x 24, 14 from the top and 12 from the right inside the border");
+            Require(std::abs((x.top + x.bottom) / 2 - (1 + 16 + 10)) < .01f, "the ✕ centred on the title's line (16/20 from 16 inside the border)");
+            Require(a.left == 17 && a.right == 269 - 17 && a.bottom - a.top == 32 && std::abs(a.bottom + 17 - t.SizeDip().cy) < .01f, "the A7 button unchanged: full width, 32 high, 16 from the bottom");
+            Require(text.left == 17 && text.top == 17 && text.bottom <= a.top - 16 + .01f, "the text box: title and body, above the button");
+            tips = 0; tip.clear(); t.HoverTextForTest(true);
+            Require(tips == 1 && tip == card.tip && t.TipKindForTest() == 1, "pointer over the text: the raw address as tooltip");
+            Require(tipAt.bottom - tipAt.top >= 20 && tipAt.right > tipAt.left, "the tooltip anchored on the card's text");
+            t.HoverTextForTest(false); Require(tip.empty() && t.TipKindForTest() == 0, "pointer away: the tooltip goes");
+            t.PointerAtForTest((a.left + a.right) / 2, (a.top + a.bottom) / 2); Require(t.TipKindForTest() == 0 && t.HoverForTest() == ContextToast::Toast::ActionHit, "over the button: no address tooltip");
+            t.PointerAtForTest(40, (text.bottom + a.top) / 2); Require(t.TipKindForTest() == 0, "the empty space between the text and the button: no tooltip");
+            t.PointerAtForTest(40, text.top + 10); Require(t.TipKindForTest() == 1 && tip == card.tip, "over the title: the address tooltip");
+            t.HoverCloseForTest(true); Require(t.TipKindForTest() == 2 && tip == TR(common_close_tip), "pointer over the ✕: « Fermer (Échap) »");
+            t.PointerAwayForTest(); t.HoverCloseForTest(false);
+            t.KeyboardFocusForTest(); Require(t.TipKindForTest() == 1 && tip == card.tip, "keyboard focus on the button: the address tooltip at once");
+            t.KeyForTest(VK_TAB); Require(t.TipKindForTest() == 2 && tip == TR(common_close_tip), "Tab: from the button to the ✕");
+            t.KeyForTest(VK_TAB); Require(t.TipKindForTest() == 1, "Tab again: back to the button");
+            t.KeyForTest(VK_ESCAPE); Require(closed == 1 && acted == 0 && !t.Visible(), "Échap: the card closes, nothing saved");
+            t.BlurForTest(); t.Frame(Motion::Now() + Motion::Milliseconds(500));
+            t.Show(card, page, [&](bool a) { a ? ++acted : ++closed; }); t.Frame(Motion::Now() + Motion::Milliseconds(500));
+            for (UINT dpi : {96u, 120u, 144u}) Require(t.RenderForTest(root, (ev + L"/fenetres-17-card-" + (en ? L"en" : L"fr") + L"-" + std::to_wstring(dpi) + L".png").c_str(), dpi), "the card renders (PNG)");
+            t.PressForTest(ContextToast::Toast::CloseHit); t.ReleaseForTest(ContextToast::Toast::CloseHit); Require(closed == 2 && acted == 0, "a click on the ✕ closes it");
+            t.Frame(Motion::Now() + Motion::Milliseconds(500));
+            t.Show(card, page, [&](bool a) { a ? ++acted : ++closed; }); t.Frame(Motion::Now() + Motion::Milliseconds(500));
+            t.PressForTest(ContextToast::Toast::ActionHit); t.ReleaseForTest(ContextToast::Toast::ActionHit); Require(acted == 1, "« Enregistrer le document »: acted");
+            t.PointerAwayForTest(); t.HideNow();
+        }
         I18n::SetForProcess(I18n::Locale::Fr);
         // Fenêtres 12: « Lien copié » becomes « Page enregistrée »: the frame follows from the size on screen on the fold
         // spring, bottom-left fixed; old content 40 % / new 23 % at 60 ms, 0 / 71 % at 120 ms; settled after the spring.
