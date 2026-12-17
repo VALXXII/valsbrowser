@@ -11,7 +11,7 @@ tests/downloads/held_download_e2e.py keep-aside-removed and keep-blocked.
      « Enregistrer sous… » button each (no « Retirer », no « Réessayer »); the not-kept row: its sentence, « Réessayer »
      and « Retirer »;
   2. « Enregistrer sous… »: the save dialog proposes the file's name; the hidden copy moves to the chosen place, the row
-     becomes a finished download there;
+     becomes a finished download there; attachment services check it even though the copy carried its zone mark (review 4);
   3. the row's menu from the keyboard (focus, the Menu key): the popover stays open, the menu says « Enregistrer sous… »,
      « Supprimer la copie… »; « Supprimer la copie… » asks (« Supprimer la copie de … ? », « Annuler » / « Supprimer »);
      « Annuler » keeps everything; « Supprimer »: the hidden copy and the row go;
@@ -109,6 +109,10 @@ def main() -> int:
     contents = {NAME_TAKEN: b'%PDF-1.4 kept aside ' + bytes(range(256)) * 64, REMOVED: b'MZ kept aside ' + bytes(range(256)) * 96}
     for n, p in copies.items():
         p.write_bytes(contents[n])
+    # review 4: the copy already carries its zone mark (as a copy of a downloaded file does): attachment services still check
+    # the saved file (before, a marked copy skipped them)
+    with open(str(copies[NAME_TAKEN]) + ':Zone.Identifier', 'w', encoding='utf-8') as z:
+        z.write('[ZoneTransfer]\nZoneId=3\n')
     (folder / NAME_TAKEN).write_bytes(b'another file with the same name')   # what took the name
     now = int(time.time() * 1000)
     seeded = [
@@ -227,7 +231,8 @@ def main() -> int:
         time.sleep(1.5)
         row = next((r for r in rows(b) if r[3] == str(target)), [])
         check('save_as_moves_the_copy_where_chosen_after_erase_and_restart', bool(saved) and target.read_bytes() == contents[NAME_TAKEN] and row[:1] == ['C'] and len(row) < 8
-              and (folder / NAME_TAKEN).read_bytes() == b'another file with the same name',
+              and (folder / NAME_TAKEN).read_bytes() == b'another file with the same name'
+              and any('kept aside, saved: attachment services check it' in l for l in b.log().splitlines()),
               invoked=invoked, answer=[l for l in answer.splitlines() if not l.startswith('el:')][:6], row=row, copy_left=copies[NAME_TAKEN].exists())
         # ---- 5b. review 2: the hidden copy is gone: no dialog, the row says it (now the first « Enregistrer sous… »)
         dn.ev(op, f"location.href='{base}/small.bin'"); pop = dn.wait(lambda: b.popover(), 20); time.sleep(1.5)

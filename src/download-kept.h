@@ -69,8 +69,8 @@ void KeepNotKept(DL::Item* item,unsigned long error){
     if(!item)return;
     item->held=false;item->checking=false;item->endTime=0;item->state=DL::State::Failed;item->canResume=false;item->reason=DL::NotKeptReason(error);
 }
-// A file saved from its hidden copy without the zone mark: attachment services, as for any download; a removal with a
-// virus verdict says it, another removal shows the file gone.
+// A file saved from its hidden copy: attachment services every time (review 4: for KEEP_REMOVED that very pass removed the
+// original, so the saved copy must face it again); a removal with a virus verdict says it, another removal shows the file gone.
 void CheckSavedKept(int id,std::wstring path,std::shared_ptr<std::atomic<int>> done,std::shared_ptr<std::atomic<long>> result,int tries){
     if(!done->load()){if(tries<600)DeferAfter(100,[=]{CheckSavedKept(id,path,done,result,tries+1);});return;}
     if(done->load()==1||GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES)return;
@@ -79,8 +79,10 @@ void CheckSavedKept(int id,std::wstring path,std::shared_ptr<std::atomic<int>> d
     else{item->missing=true;Log(L"DOWNLOAD kept aside, saved: removed by attachment services");}
     SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);
 }
-// « Enregistrer sous… »: the save dialog on the row's own folder with its name; the hidden copy moves to the chosen place.
+// « Enregistrer sous… »: the save dialog on the row's own folder with its name; the hidden copy moves to the chosen place,
+// then attachment services check it, always (its address as the source; erased with the data: « about:internet »).
 // Closed without a choice: nothing changes. The move failed: the row stays kept aside, its tooltip says where it failed.
+std::wstring SavedKeptSource(const std::wstring& uri){return uri.empty()?L"about:internet":uri;}   // i18n-exempt: URL zone (an unknown source is the internet)
 void SaveKeptAs(int id){
     auto* item=FindDownload(id);if(!item||!DL::KeptAside(*item))return;
     if(!KeptCopyAccepted(item->kept)){std::vector<DL::Item> one{*item};VetKeptCopies(one,L"Save as");*item=one[0];SaveDownloads();DownloadsChanged();return;}
@@ -98,9 +100,9 @@ void SaveKeptAs(int id){
     item->state=DL::State::Completed;item->path=path;item->kept.clear();item->keptSaveFailed.clear();item->reason.clear();item->missing=false;item->canResume=false;
     const auto uri=item->uri;
     SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);   // the list is merged: `item` is not used after this
-    if(!HasZoneMark(path)||KeepTestSaveRemoves()){
-        auto done=std::make_shared<std::atomic<int>>(0);auto result=std::make_shared<std::atomic<long>>(0);
-        QuarantineKeptFile(path,uri,done,result);CheckSavedKept(id,path,done,result,0);
+    {   auto done=std::make_shared<std::atomic<int>>(0);auto result=std::make_shared<std::atomic<long>>(0);
+        QuarantineKeptFile(path,SavedKeptSource(uri),done,result);CheckSavedKept(id,path,done,result,0);
+        Log(L"DOWNLOAD kept aside, saved: attachment services check it");
     }
 }
 // « Supprimer la copie… »: the A6 confirmation (420), « Annuler » focused, « Supprimer » neutral; then the hidden copy and
