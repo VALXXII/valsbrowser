@@ -41,10 +41,13 @@ bool FormsCached() {
     return formEntriesUsable && formEntriesPath == path;
 }
 // A change of the e-mails (sent, picked, removed): applied on a fresh read, then the transaction (merge, fail closed).
+ProfileStore::Result formsLastResult = ProfileStore::Result::Unchanged;   // why the last change failed (Réglages › « Adresses e‑mail »)
 bool FormsChange(const std::function<bool(Forms::Store&)>& change) {
+    formsLastResult = ProfileStore::Result::UnknownFormat;   // unreadable or damaged: never rewritten
     if (!FormsListWanted() || !FormsRead(1000)) return false;
+    formsLastResult = ProfileStore::Result::Unchanged;
     if (!change(formEntries)) return false;
-    const auto r = Forms::Commit(dataDir, FormEntriesFile(), formEntriesBase, formEntries);
+    const auto r = Forms::Commit(dataDir, FormEntriesFile(), formEntriesBase, formEntries); formsLastResult = r;
     const bool ok = r == ProfileStore::Result::Written || r == ProfileStore::Result::Unchanged;
     if (!ok) { formEntries = formEntriesBase; Log(L"FORMS typed info NOT saved (busy, damaged or unknown file)"); }
     formEntriesRead = false;   // the stamp changed: read again next time
@@ -231,6 +234,15 @@ void FormsRemove(int row) {
 // Removed at once; what went stays in memory only (never written, never logged: counts only) while the toast offers
 // « Annuler » 10 s (Ctrl+Z in the drawer). An address used again meanwhile keeps its new date. Normal windows only.
 struct EmailsUndo { bool active = false; unsigned ticket = 0; std::vector<Forms::Entry> entries; } emailsUndo; unsigned emailsUndoTicket = 0;
+// The failure's own reason (the title says what did not happen): the lock held by another window, the disk refusing the
+// write, or a damaged / newer file. `withAction`: a « Réessayer » button follows, the busy reason stops at its cause.
+std::wstring FormsDrawerReason(bool withAction) {
+    switch (formsLastResult) {
+    case ProfileStore::Result::Busy: return withAction ? TR(settings_emails_busy_short) : TR(settings_emails_busy);
+    case ProfileStore::Result::UnknownFormat: return TR(settings_emails_file_unknown);
+    default: return TR(settings_emails_write_failed);
+    }
+}
 bool FormsDrawerList(std::vector<std::wstring>& out) {
     out.clear(); if (!FormsListWanted() || dataDir.empty() || !FormsCached()) return false;
     out = formEntries.Recent(); return true;
@@ -247,9 +259,9 @@ bool FormsDrawerRemove(const std::vector<std::wstring>& values) {
     const bool ok = FormsChange([&](Forms::Store& s) {
         ran = true; removed.clear(); for (const auto& v : values) for (const auto& e : s.Entries()) if (Forms::SameI(e.value, v)) { removed.push_back(e); break; }
         bool any = false; for (const auto& v : values) any = s.Remove(v) || any; matched = any; return any; });
-    if (!ok && (matched || !ran)) {   // the profile busy (another window writing): nothing removed, say why
-        CT::Spec s; s.automationId = L"EmailsRemoveFailedToast"; s.icon = CT::Icon::Error; s.error = true; s.message = TR(settings_emails_remove_failed); s.durationMs = 0;
-        contextToast.Show(s, PageScreenRect(), [](bool) {}); Log(L"FORMS typed info NOT removed from Réglages (profile busy)"); return false;
+    if (!ok && (matched || !ran)) {   // not written (another window, the disk, the file): nothing removed, say why
+        CT::Spec s; s.automationId = L"EmailsRemoveFailedToast"; s.icon = CT::Icon::Error; s.error = true; s.message = TR(settings_emails_remove_failed); s.detail = FormsDrawerReason(false); s.durationMs = 0;
+        contextToast.Show(s, PageScreenRect(), [](bool) {}); Log(L"FORMS typed info NOT removed from Réglages (result " + std::to_wstring(static_cast<int>(formsLastResult)) + L")"); return false;
     }
     if (!ok) return true;   // already gone (another window removed them): the list is simply up to date
     Log(L"FORMS typed info removed from Réglages (" + std::to_wstring(removed.size()) + L")");
@@ -267,13 +279,13 @@ void FormsDrawerUndo() {
     emailsUndo.active = false;   // the toast's own callback (Hide below) finds nothing left to do
     if (contextToast.Visible() && contextToast.Current().automationId == L"EmailsRemovedToast") contextToast.Hide();
     bool busy = false;
-    FormsChange([&](Forms::Store& s) { bool any = false; for (const auto& e : entries) any = s.Restore(e) || any; return any; });
+    if (FormsChange([&](Forms::Store& s) { bool any = false; for (const auto& e : entries) any = s.Restore(e) || any; return any; })) formsLastResult = ProfileStore::Result::Failed;
     if (FormsCached()) for (const auto& e : entries) if (std::none_of(formEntries.Entries().begin(), formEntries.Entries().end(), [&](const Forms::Entry& o) { return Forms::SameI(o.value, e.value); })) { busy = true; break; }
-    if (busy) {   // not written (profile busy): the copy kept, « Réessayer »
+    if (busy) {   // not written (another window, the disk, the file): the copy kept, « Réessayer »
         emailsUndo = EmailsUndo{true, ticket, entries};
-        CT::Spec s; s.automationId = L"EmailsRestoreFailedToast"; s.icon = CT::Icon::Error; s.error = true; s.message = TR(settings_emails_restore_failed); s.action = TR(downloads_action_retry); s.durationMs = 0;
+        CT::Spec s; s.automationId = L"EmailsRestoreFailedToast"; s.icon = CT::Icon::Error; s.error = true; s.message = TR(settings_emails_restore_failed); s.detail = FormsDrawerReason(true); s.action = TR(downloads_action_retry); s.durationMs = 0;
         contextToast.Show(s, PageScreenRect(), [ticket](bool acted) { FormsDrawerUndoEnded(ticket, acted); });
-        Log(L"FORMS typed info NOT restored (profile busy): kept for « Réessayer »"); return;
+        Log(L"FORMS typed info NOT restored (result " + std::to_wstring(static_cast<int>(formsLastResult)) + L"): kept for « Réessayer »"); return;
     }
     emailsUndo = EmailsUndo{};
     Log(L"FORMS typed info restored in Réglages (" + std::to_wstring(entries.size()) + L")");
