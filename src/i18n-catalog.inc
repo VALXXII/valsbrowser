@@ -1915,6 +1915,8 @@ I18N(chat_cb_ann_needs_tip_why, L"À préciser : {0}. Répondez à l’agent dan
 I18N(chat_cb_ann_dismissed_tip, L"Écartée par l’agent, sans raison donnée. Annotez à nouveau l’élément si besoin.", L"Dismissed by the agent, no reason given. Annotate the element again if needed.")
 I18N(chat_cb_ann_dismissed_tip_why, L"Écartée par l’agent : {0}. Annotez à nouveau l’élément si besoin.", L"Dismissed by the agent: {0}. Annotate the element again if needed.")
 I18N(chat_cb_ann_no_note, L"Annotation sans note", L"Annotation without a note")
+I18N(chat_cb_ann_gone, L"Cet élément n’est plus sur la page.", L"This element is no longer on the page.")
+I18N(chat_cb_ann_other_page, L"Cet élément est sur une autre page : {0}", L"This element is on another page: {0}")
 // cas 15, Designer's §7.5: a failed answer's annotations, with the short reason the chat shows
 I18N(chat_cb_ann_failed, L"non traitée · l’agent n’a pas pu terminer", L"not handled · the agent couldn’t finish")
 I18N(chat_cb_ann_failed_why, L"non traitée · l’agent n’a pas pu terminer : {0}", L"not handled · the agent couldn’t finish: {0}")

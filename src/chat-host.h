@@ -306,7 +306,9 @@ SJ::Value PanelStrings() {
         {"chat_hist_limit_count", I::chat_hist_limit_count},
         {"chat_hist_limit_near", I::chat_hist_limit_near},
         {"chat_hist_open", I::chat_hist_open},
-        {"chat_busy_finished", I::chat_busy_finished}};
+        {"chat_busy_finished", I::chat_busy_finished},
+        {"chat_cb_ann_gone", I::chat_cb_ann_gone},
+        {"chat_cb_ann_other_page", I::chat_cb_ann_other_page}};
     SJ::Value o = SJ::Value::Obj();
     for (const auto& e : ids) o.Set(e.first, Str(T8(e.second)));
     return o;

@@ -3116,6 +3116,8 @@
     chat_hist_limit_near: "{0}, tous sites confondus. La prochaine effacée sera « {1} » ({2}, {3}). Pour la garder, ouvrez‑la et envoyez‑lui un message : elle redevient récente.",
     chat_hist_open: "Ouvrir « {0} »",
     chat_busy_finished: "L’agent a terminé.",
+    chat_cb_ann_gone: "Cet élément n’est plus sur la page.",
+    chat_cb_ann_other_page: "Cet élément est sur une autre page : {0}",
   };
   function tr(id, ...args) {
     const s = (L10N.strings && typeof L10N.strings[id] === "string" && L10N.strings[id]) || CB_FR[id] || "";
@@ -3690,10 +3692,46 @@
     const say = (key) => { const s = tr(key, why); return /[?!]$/.test(why) ? s.split(why + ".").join(why) : s; };
     const sub = left ? (why ? say("chat_cb_ann_" + k + "_why") : tr("chat_cb_ann_" + k)) : "";
     const nt = h("span", { class: "cb-fn", text: note });
-    const b = h("button", Object.assign({ class: "cb-file cb-ann" + (left ? " cb-annleft" : ""), type: "button", onclick: () => post("annotation.show", { id: r.id }) }, left ? { "aria-label": note + ", " + sub } : {}),
+    const b = h("button", Object.assign({ class: "cb-file cb-ann" + (left ? " cb-annleft" : ""), type: "button", onclick: (e) => { if (!annOff(r.id)) { annShown = e.currentTarget; post("annotation.show", { id: r.id }); } } }, left ? { "aria-label": note + ", " + sub } : {}),
       h("span", { class: "cb-annic" }, icon(left ? "arrowUUpLeft" : "check")), left ? h("span", { class: "cb-anntx" }, nt, h("span", { class: "cb-annwhy", text: sub })) : nt);
-    cbTipBind(b, left ? () => (why ? say("chat_cb_ann_" + k + "_tip_why") : tr("chat_cb_ann_" + k + "_tip")) : () => (nt.scrollWidth - nt.clientWidth > 0.5 ? note : ""));
+    const tip = left ? () => (why ? say("chat_cb_ann_" + k + "_tip_why") : tr("chat_cb_ann_" + k + "_tip")) : () => (nt.scrollWidth - nt.clientWidth > 0.5 ? note : "");
+    cbTipBind(b, () => (annOff(r.id) ? failTipFit(annWhyTip(annWhere.get(r.id))) : tip()));
+    b._ann = { id: r.id, name: left ? note + ", " + sub : "" };
+    annRows.add(b); annRowSet(b);
     return b;
+  }
+  // Designer (17 Dec 2026): a row whose element is not on the page shown is no longer clickable (normal cursor, no hover
+  // fill); its C5 bubble says why — « Cet élément n’est plus sur la page. », or « … est sur une autre page : {site/path} »
+  // (the page cut in the middle with « … » when long) — and its name says it too, after its own. The host answers
+  // `annotation.where` when the list opens and again when the page changes (navigation, reload); a click whose element
+  // left meanwhile gets the same answer and the row switches.
+  const annWhere = new Map(), annRows = new Set(); let annShown = null;
+  const annOff = (id) => { const w = annWhere.get(id); return !!w && w.at !== "here"; };
+  function annWhyTip(w) {
+    if (w.at !== "other") return { text: tr("chat_cb_ann_gone") };
+    const [before, after] = tr("chat_cb_ann_other_page", "\u0000").split("\u0000");
+    return { before, what: w.page, after: after || "", plain: true };
+  }
+  function annRowSet(b) {
+    const w = annWhere.get(b._ann.id), off = annOff(b._ann.id);
+    b.classList.toggle("cb-annoff", off);
+    if (off) b.setAttribute("aria-disabled", "true"); else b.removeAttribute("aria-disabled");
+    const own = b._ann.name || b.querySelector(".cb-fn").textContent;
+    if (off) b.setAttribute("aria-label", own + ", " + failTipText(annWhyTip(w)));
+    else if (b._ann.name) b.setAttribute("aria-label", b._ann.name); else b.removeAttribute("aria-label");
+  }
+  function onAnnWhere(m) {
+    if (!Array.isArray(m.items)) return;
+    for (const it of m.items.slice(0, 50)) {
+      if (!it || typeof it.id !== "string" || it.id.length > 64 || !["here", "gone", "other"].includes(it.at)) continue;
+      annWhere.set(it.id, { at: it.at, page: typeof it.page === "string" ? it.page.slice(0, 300) : "" });
+    }
+    for (const b of annRows) {
+      if (!b.isConnected) { annRows.delete(b); continue; }
+      annRowSet(b);
+      if (cbTipFor === b || (b === annShown && annOff(b._ann.id))) cbTipShow(b, true);   // its bubble follows; the row just clicked says at once why nothing showed
+    }
+    annShown = null;
   }
   function cbChips(t, changes) {
     const groups = cbGroups(t, changes);
@@ -3837,6 +3875,8 @@
         for (const r of g.rows) L.append(annRow(r, false));
         if (g.rows.length && g.left.length) L.append(h("div", { class: "cb-rule cb-annrule", "aria-hidden": "true" }));
         for (const r of g.left) L.append(annRow(r, true));
+        const ids = g.rows.concat(g.left).map((r) => r.id).filter((id) => typeof id === "string" && id).slice(0, 50);
+        if (ids.length) post("annotation.where", { ids });   // Designer 17 Dec: where each element is, now
       } else if (g.key === "mcp") {   // cas 10: the tool's name, its server in grey
         for (const r of g.rows) { const rw = folderRow(r.name, r.server, r.failed ? failState(r) : null); if (r.failed) rw.classList.add("cb-failed"); cbTipBind(rw, failTipFor(r, cutText(rw, r.name + " · " + r.server))); L.append(rw); }
       }
@@ -5170,7 +5210,7 @@
       else if (BUB() && S.st.running) app.focus({ preventScroll: true });   // no input during a turn (after an error the input is out of sight but takes what is written: H1 monkey #29)
       else cin.focus();
     },
-    "copy.done": onCopyDone, "changes.diff": onChangesDiff,
+    "copy.done": onCopyDone, "annotation.where": onAnnWhere, "changes.diff": onChangesDiff,
     usage(m) { S.usage = m.size > 0 ? { used: Math.min(m.used, m.size), size: m.size } : null; renderGauge(true); },
     // M2 / F4 (review): a real closing decided by the host (click elsewhere, element gone, mode switch, Échap): the surface goes at
     // once (no animation), inert and hidden from screen readers; the draft is put aside and the thread emptied, so the next

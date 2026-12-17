@@ -842,6 +842,16 @@ check('if (type == "history.openOldest") { OpenOldest(' in ui and 'SelectHistory
 pc = block_after(ui, 'void PrepareChat(')
 check('pendingOpen.origin == site.origin' in pc and '60000' in pc, 'QC 17: the tab opened for it opens the conversation (within a minute, never later)')
 
+# Designer 17 Dec: a finished-annotation row whose element is not on the page shown says why; the host answers where each
+# element is when the list opens, again when the page changes (ScriptReady), and for a row whose click finds nothing
+aw = block_after(ui, 'void AnnWhere(const std::vector<std::string>& ids, bool remember) {')
+check('if (type == "annotation.where") { AnnWhere(m.Ids("ids", 50), true)' in ui and 'Send("annotation.where"' in aw and 'Query(t, L"has"' in aw and 'SamePage(f.url, page)' in aw and 'PageLabelOf(f.url)' in aw,
+      'Designer 17 Dec: `annotation.where` says here / gone / other page (site and path) for each row asked')
+check('AnnWhere(annWhereIds, false)' in block_after(comment, 'void ScriptReady() {'), 'Designer 17 Dec: the rows follow the page (a navigation, a reload): asked again, no polling')
+shw = block_after(ui, 'if (type == "annotation.show") {')
+check(shw.find('L"has"') >= 0 and shw.find('L"has"') < shw.find('L"peek"') and 'AnnWhere({id}, false)' in shw, 'Designer 17 Dec: a click whose element left meanwhile switches its row (never nothing)')
+check("if (op === 'has')" in page_js and 'what == L"has"' in page_js, 'Designer 17 Dec: the page script answers which elements are on the page (`has`)')
+
 ok = all(checks)   # every contract above counts (the checks added after the first total were printed but never failed the run)
 print(f'{sum(checks)} / {len(checks)} host contracts')
 sys.exit(0 if ok else 1)

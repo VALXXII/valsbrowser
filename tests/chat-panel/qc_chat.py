@@ -672,6 +672,53 @@ try:
         cdp.js("(()=>{const i=document.querySelector('.history input');i.value='';i.dispatchEvent(new Event('input'))})()"); sleep(.1)
         check(cdp.js("!document.querySelector('.hlimit')"), 17, "hidden when the history is empty")
 
+    # ------------------------------------------------------------ ann. (Designer 17 Dec 2026) a finished-annotation row whose element is not on the page shown
+    if wanted("ann"):
+        N = " "
+        A1, A2, A3 = "ann_p4ya2kq7wm3zt6hc5nr2vd4bx", "ann_t2m6ra4qx7wz3kc5ne2hu6dy4f", "ann_l7c3yb5pe2qx4mt6ra2vn5wz3k"
+        GONE = "Cet élément n’est plus sur la page."
+        PAGE = "localhost:5173/boutique/commande/etape-2-livraison-et-paiement-securise"
+        ROW = """(i=>{const r=document.querySelectorAll('.cb-list .cb-ann')[i];if(!r)return null;const c=getComputedStyle(r);return {off:r.classList.contains('cb-annoff'),dis:r.getAttribute('aria-disabled'),label:r.getAttribute('aria-label'),cursor:c.cursor,bg:c.backgroundColor}})"""
+        TIP = "(()=>{const t=document.getElementById('cb-tip');return t&&!t.hidden?t.textContent:''})()"
+        def mouse(sel_i):
+            r = cdp.js("(()=>{const r=document.querySelectorAll('.cb-list .cb-ann')[" + str(sel_i) + "].getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()")
+            cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=r[0], y=r[1])
+        load("cb-cas-15", h=700)
+        cdp.js("window.__posted.length=0;document.querySelector('.cb-chip[data-cb=ann]').click()"); sleep(.4)
+        asked = cdp.js("window.__posted.filter(m=>m.type==='annotation.where').map(m=>m.ids)")
+        check(asked == [[A1, A2, A3]], "ann", "the list opens: the panel asks where each element is (`annotation.where`)", asked)
+        send({"type": "annotation.where", "items": [{"id": A1, "at": "gone"}, {"id": A2, "at": "other", "page": PAGE}, {"id": A3, "at": "here"}]}); sleep(.1)
+        r1, r2, r3 = (cdp.js(ROW + "(" + str(i) + ")") for i in range(3))
+        check(r1 and r1["off"] and r1["dis"] == "true" and r1["cursor"] == "default" and r1["label"] == "Aligne le bouton à droite, " + GONE, "ann",
+              "gone from the page: not clickable (normal cursor, aria-disabled), its name followed by « Cet élément n’est plus sur la page. »", r1)
+        check(r2 and r2["off"] and r2["label"] == "Titre sur une seule ligne, Cet élément est sur une autre page" + N + ": " + PAGE, "ann", "on another page: its name followed by the page, whole", r2)
+        check(r3 and not r3["off"] and r3["dis"] is None, "ann", "on the page: clickable as before", r3)
+        cdp.js("window.__posted.length=0;document.querySelectorAll('.cb-list .cb-ann')[0].click()"); sleep(.1)
+        check(cdp.js("window.__posted.filter(m=>m.type==='annotation.show').length") == 0, "ann", "…a click on it shows nothing (no `annotation.show`)")
+        mouse(0); sleep(.8)
+        t1 = cdp.js(TIP); bg = cdp.js(ROW + "(0)")["bg"]
+        check(t1 == GONE and bg == "rgba(0, 0, 0, 0)", "ann", "…on hover: no fill, its C5 bubble « Cet élément n’est plus sur la page. »", [t1, bg])
+        mouse(1); sleep(.8)
+        t2 = cdp.js(TIP); fits = cdp.js("(()=>{const t=document.getElementById('cb-tip'),a=document.getElementById('app').getBoundingClientRect(),r=t.getBoundingClientRect();return r.left>=a.left+7.5&&r.right<=a.right-7.5&&r.height<=40})()")
+        check(t2.startswith("Cet élément est sur une autre page" + N + ": localhost") and "…" in t2 and t2.endswith("securise") and fits, "ann",
+              "another page: « Cet élément est sur une autre page : {site/path} », the page cut in the middle with « … » to stay on one line in the panel", [t2, fits])
+        cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=5, y=5); sleep(.1)
+        # the element left between the check and the click: the host answers for that row; it switches and says why at once
+        cdp.js("window.__posted.length=0;document.querySelectorAll('.cb-list .cb-ann')[2].click()"); sleep(.1)
+        shown = cdp.js("window.__posted.filter(m=>m.type==='annotation.show').map(m=>m.id)")
+        send({"type": "annotation.where", "items": [{"id": A3, "at": "gone"}]}); sleep(.1)
+        r3 = cdp.js(ROW + "(2)"); t3 = cdp.js(TIP)
+        check(shown == [A3] and r3["off"] and r3["label"].endswith(", " + GONE) and t3 == GONE, "ann", "the element left meanwhile: the click asks, the row switches and its bubble says why", [shown, r3, t3])
+        # the page changed (navigation, reload): the host answers again — the element is back
+        send({"type": "annotation.where", "items": [{"id": A1, "at": "here"}, {"id": A2, "at": "here"}, {"id": A3, "at": "here"}]}); sleep(.1)
+        r1, r3 = cdp.js(ROW + "(0)"), cdp.js(ROW + "(2)")
+        check(not r1["off"] and r1["dis"] is None and r1["label"] is None and not r3["off"] and r3["label"] and not r3["label"].endswith(GONE), "ann",
+              "the element back on the page: the rows are clickable again, their names as before", [r1, r3])
+        cdp.js("window.__posted.length=0;document.querySelectorAll('.cb-list .cb-ann')[0].click()"); sleep(.1)
+        check(cdp.js("window.__posted.filter(m=>m.type==='annotation.show').map(m=>m.id)") == [A1], "ann", "…and a click shows it again")
+        send({"type": "annotation.where", "items": [{"id": A1, "at": "elsewhere"}, {"id": 7}, "x"]}); sleep(.05)
+        check(not cdp.js(ROW + "(0)")["off"], "ann", "an answer the panel cannot read changes nothing")
+
     # ------------------------------------------------------------ 5 / 9. a failed install says why; « Installer moi-même » says what it copied
     if wanted(5) or wanted(9):
         A, N = "’", " "

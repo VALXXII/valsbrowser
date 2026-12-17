@@ -1077,6 +1077,55 @@ void EditMessage(const std::string& messageId, const std::string& text, const st
     // a restore that fails says why with its own `turn.undone` (the panel shows it in the editor); nothing is sent then
     if (restore && snapshotOfTurn.count(turnId)) { afterUndo = [resend](bool ok) mutable { if (ok) resend(); }; Undo(turnId, ""); } else resend();
 }
+// Designer (17 Dec 2026): the finished-annotations list asks where each element is (`annotation.where`): on the page shown
+// (« here »), gone from it, or on another page (its site and path, no query nor fragment). The host asks again for the
+// last list when the page changes (ScriptReady: a navigation, a reload), and for one row when its click finds nothing.
+// No polling. A page whose script cannot answer leaves its rows clickable (as before).
+std::vector<std::string> annWhereIds;
+std::string PageNoQuery(const std::string& url) { const auto cut = url.find_first_of("?#"); return cut == std::string::npos ? url : url.substr(0, cut); }
+std::string PathOfPage(const std::string& url) {
+    const std::string p = PageNoQuery(url); const auto o = p.find("://"); const auto slash = p.find('/', o == std::string::npos ? 0 : o + 3);
+    return slash == std::string::npos ? std::string("/") : p.substr(slash);
+}
+bool SamePage(const std::string& a, const std::string& b) { const auto o = BA::SiteOrigin(a); return !o.empty() && o == BA::SiteOrigin(b) && PathOfPage(a) == PathOfPage(b); }
+std::string PageLabelOf(const std::string& url) {   // « localhost:5173/checkout »: the site and the path only
+    std::string host = BA::SiteOrigin(url); if (const auto s = host.find("://"); s != std::string::npos) host = host.substr(s + 3);
+    const std::string path = PathOfPage(url);
+    return path == "/" ? host : host + path;
+}
+void AnnWhere(const std::vector<std::string>& ids, bool remember) {
+    if (remember) annWhereIds = ids;
+    auto t = ChatTab(); if (!t || ids.empty()) return;
+    struct Fact { std::string id, selector, url; };
+    auto facts = std::make_shared<std::vector<Fact>>(); for (const auto& id : ids) facts->push_back(Fact{id, "", ""});
+    const std::string page = U8(t->uri);
+    Ann::Run([facts] {
+                std::lock_guard<std::mutex> g(Ann::writeLock);
+                for (auto& f : *facts) { BA::Entry e; if (f.id.rfind("ann_", 0) == 0 && Ann::Store().Find(f.id, e).ok()) { f.selector = e.annotation.target.selector; f.url = e.annotation.source.url; } }
+            }, [facts, page] {
+                auto t = ChatTab(); if (!t || U8(t->uri) != page) return;   // another page meanwhile: its own evaluation answers
+                for (auto& f : *facts) if (f.selector.empty()) if (const auto it = annotationTargets.find(f.id); it != annotationTargets.end()) f.selector = it->second.selector;   // learnt in this session
+                SJ::Value sels = SJ::Value::Arr(); auto asked = std::make_shared<std::vector<std::size_t>>();
+                for (std::size_t i = 0; i < facts->size(); ++i) { const auto& f = (*facts)[i]; if (!f.selector.empty() && (f.url.empty() || SamePage(f.url, page))) { sels.Push(Str(f.selector)); asked->push_back(i); } }
+                auto answer = [facts, page, asked](const std::string& json) {
+                    SJ::Value v; const bool known = !json.empty() && SJ::Parse(json, v) && v.IsArray();
+                    std::vector<char> here(facts->size(), 0);
+                    for (std::size_t k = 0; k < asked->size(); ++k) here[(*asked)[k]] = !known || (k < v.items.size() && v.items[k].IsBool() && v.items[k].boolean);
+                    SJ::Value items = SJ::Value::Arr(); int off = 0;
+                    for (std::size_t i = 0; i < facts->size(); ++i) {
+                        const auto& f = (*facts)[i]; SJ::Value o = SJ::Value::Obj(); o.Set("id", Str(f.id));
+                        if (here[i]) o.Set("at", Str(std::string("here")));
+                        else if (!f.selector.empty() && !f.url.empty() && !SamePage(f.url, page)) { o.Set("at", Str(std::string("other"))); o.Set("page", Str(PageLabelOf(f.url))); ++off; }
+                        else { o.Set("at", Str(std::string("gone"))); ++off; }
+                        items.Push(std::move(o));
+                    }
+                    if (off) Diag(L"annotation.where: " + std::to_wstring(off) + L" of " + std::to_wstring(facts->size()) + L" elements not on the page shown");   // i18n-exempt: log detail
+                    SJ::Value m = SJ::Value::Obj(); m.Set("items", std::move(items)); Send("annotation.where", std::move(m));
+                };
+                if (asked->empty()) { answer("[]"); return; }
+                Query(t, L"has", W(SJ::Serialize(sels)), answer);
+            });
+}
 void SendTonAgent(); bool TonAgentMessage(const std::string& type, const SJ::Value& v);   // « Ton agent »: the first message's block (src/chat-ton-agent.h)
 void OnPanelMessage(const std::string& json) {
     SJ::Limits lim; lim.maxBytes = 13u << 20; lim.maxStringBytes = 13u << 20; lim.maxDepth = 12; lim.maxItems = 4096;
@@ -1124,11 +1173,17 @@ void OnPanelMessage(const std::string& json) {
     // message, a list / get result) or else from the annotation store by its id; gone, or on another page: nothing on screen, the log says why.
     if (type == "annotation.show") {
         const std::string id = m.Text("id", 64);
-        const auto show = [](const std::string& selector) {
+        const auto show = [id](const std::string& selector) {
 #if CHAT_HAS_TRANSITION
-            if (auto t = ChatTab()) { Query(t, L"peek", W(AnnotationHost::PeekArg(selector, true)), nullptr); if (post) SetTimer(post, PeekTimer, 1600, nullptr); }
+            // Designer (17 Dec 2026): its element left since the list asked (or the page changed): the row says why
+            auto t = ChatTab(); if (!t) return;
+            SJ::Value one = SJ::Value::Arr(); one.Push(Str(selector));
+            Query(t, L"has", W(SJ::Serialize(one)), [id, selector](const std::string& r) {
+                if (r == "[false]") { Diag(L"annotation.show: its element is not on the page shown"); AnnWhere({id}, false); return; }   // i18n-exempt: log detail
+                if (auto t2 = ChatTab()) { Query(t2, L"peek", W(AnnotationHost::PeekArg(selector, true)), nullptr); if (post) SetTimer(post, PeekTimer, 1600, nullptr); }
+            });
 #else
-            (void)selector;
+            (void)selector; (void)id;
 #endif
         };
         if (const auto it = annotationTargets.find(id); it != annotationTargets.end() && !it->second.selector.empty()) { show(it->second.selector); return; }
@@ -1140,12 +1195,13 @@ void OnPanelMessage(const std::string& json) {
                 BA::Entry e; std::lock_guard<std::mutex> g(Ann::writeLock);
                 if (Ann::Store().Find(id, e).ok()) { found->id = id; found->selector = e.annotation.target.selector; found->name = e.annotation.target.accessibleName; }
             }, [id, found, show] {
-                if (found->selector.empty()) { Diag(L"annotation.show: annotation not in the store, or without a selector"); return; }   // i18n-exempt: log detail
+                if (found->selector.empty()) { Diag(L"annotation.show: annotation not in the store, or without a selector"); AnnWhere({id}, false); return; }   // i18n-exempt: log detail
                 if (annotationTargets.size() < 2000) annotationTargets[id] = *found;
                 show(found->selector);
             });
         return;
     }
+    if (type == "annotation.where") { AnnWhere(m.Ids("ids", 50), true); return; }   // Designer 17 Dec: the finished-annotations list opened
     if (type == "bubble.size") {   // contract B 1.8, + R3 overflow (§20)
         const auto* w = v.Get("width"); const auto* h = v.Get("height"); if (!w || !h || !w->IsNumber() || !h->IsNumber()) return;
         auto edge = [&](const char* k) { const auto* e = v.Get(k); return e && e->IsNumber() && e->number >= 0 && e->number <= 10000 ? int(e->number) : 0; };

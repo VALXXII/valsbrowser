@@ -354,6 +354,10 @@ svg.i { display: block; flex-shrink: 0; }
 .cb-ann .cb-annic { display: flex; align-items: center; height: 18px; flex-shrink: 0; }
 .cb-ann .cb-annic svg { width: 12px; height: 12px; opacity: .5; color: #FFFFFF; }
 .cb-file.cb-annleft { height: auto; align-items: flex-start; padding: 5px 8px; }
+/* Designer 17 Dec 2026: its element is not on the page shown — not clickable: normal cursor, no hover fill */
+.cb-file.cb-annoff { cursor: default; }
+@media (hover: hover) { button.cb-file.cb-annoff:hover { background: none; } button.cb-file.cb-annoff:hover .cb-fn { color: #FFFFFFCC; } }
+button.cb-file.cb-annoff:active { transform: none; }
 .cb-anntx { display: flex; flex-direction: column; gap: 2px; flex: 1 1 0%; min-width: 0; }
 .cb-anntx > .cb-fn { flex: none; }
 .cb-annwhy { color: #FFFFFF66; font-size: 12px; line-height: 16px; white-space: normal; overflow-wrap: anywhere; }

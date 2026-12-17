@@ -91,6 +91,7 @@ void SendCarriedFollow() {
 void WarmBubble(); void CoolBubble();
 const ChatStore::Header* AnchoredOf(const std::string& id);
 void ScriptReady() {   // at the first injection AND after every reload (annotation-mode.h: both paths call it)
+    if (!annWhereIds.empty()) AnnWhere(annWhereIds, false);   // Designer 17 Dec: the finished-annotations rows follow the page
     const auto r = ChatBubble::OnScriptIn(CommentLayout(), bubble.open);
     if (r.marks && !bubble.open) WarmBubble();   // R18: the bubble ready before the first click
     if (r.marks) SyncMarks();
