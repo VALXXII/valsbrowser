@@ -2879,7 +2879,7 @@ void RemoveSitePermissions(const std::wstring& origin,std::size_t sites){
         for(auto& e:raw)if(origin.empty()||e.origin==origin){
             if(permissionsUndo.active&&permissionsUndo.ticket==ticket)permissionsUndo.engine.push_back(e);
             if(ok)WritePermission(profile.p,e.origin,e.kind,COREWEBVIEW2_PERMISSION_STATE_DEFAULT);}
-        Log(origin.empty()?L"SETTINGS permissions removed for every site (undo 10 s)":L"SETTINGS permissions removed for "+origin+L" (undo 10 s)");
+        Log(origin.empty()?L"SETTINGS permissions removed for every site ("+std::to_wstring(sites)+L", undo 10 s)":L"SETTINGS permissions removed for one site (undo 10 s)");   // never the site itself (QC Réglages 4)
         PermissionWriteDone();});
     ShowPermissionsRemovedToast(ticket,origin,sites);
 }
