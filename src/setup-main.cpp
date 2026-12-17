@@ -20,6 +20,7 @@
 
 #include "build-info.h"
 #include "elevation.h"
+#include "setup-checkbox-a11y.h"
 #include "setup-core.h"
 #include "setup-uninstall-key.h"
 #include "ui-language.h"
@@ -261,7 +262,7 @@ void Primary() {
                 return void(DestroyWindow(g.window));
             }
             if (g.uninstall && g.removeData && !g.unattended &&
-                MessageBoxW(g.window, TR(setup_confirm_data), Title().c_str(), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+                MessageBoxW(g.window, TR(setup_confirm_data), TR(setup_confirm_data_title), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
                 return;
             return StartWork();
         case Page::Failed:
@@ -405,8 +406,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             else if (id == IdLaunch) g.options.launch = !g.options.launch;
             else if (id == IdRemoveData) g.removeData = !g.removeData;
             else if (id == IdPrimary) Primary();
+            else if (id == IDCANCEL && g.page == Page::Done) DestroyWindow(hwnd);  // Échap closes « Terminé »: never « Ouvrir Browser »
             else if (id == IdSecondary || id == IDCANCEL) Secondary();
-            if (id == IdDesktop || id == IdLaunch || id == IdRemoveData) InvalidateRect(GetDlgItem(hwnd, id), nullptr, TRUE);
+            if (id == IdDesktop || id == IdLaunch || id == IdRemoveData) {
+                InvalidateRect(GetDlgItem(hwnd, id), nullptr, TRUE);
+                SetupCheckboxA11y::Toggled(GetDlgItem(hwnd, id));
+            }
             return 0;
         }
         case MsgProgress: {
@@ -436,7 +441,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             DestroyWindow(hwnd);
             return 0;
-        case WM_DESTROY: PostQuitMessage(0); return 0;
+        case WM_DESTROY:
+            for (HWND box : {g.desktop, g.launch, g.removeDataBox}) SetupCheckboxA11y::Clear(box);
+            PostQuitMessage(0);
+            return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
@@ -480,6 +488,10 @@ int RunWindow(HINSTANCE hi) {
     g.removeDataBox = button(IdRemoveData, TR(setup_remove_data));
     g.secondary = button(IdSecondary, TR(setup_btn_cancel));
     g.primary = button(IdPrimary, TR(setup_btn_install));
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // Dynamic Annotation of the three option boxes (check box role + state)
+    SetupCheckboxA11y::Annotate(g.desktop, &g.options.desktop);
+    SetupCheckboxA11y::Annotate(g.launch, &g.options.launch);
+    SetupCheckboxA11y::Annotate(g.removeDataBox, &g.removeData);
     Layout();
     SetPage(Page::Options);
     ShowWindow(g.window, SW_SHOWNORMAL);
@@ -488,7 +500,7 @@ int RunWindow(HINSTANCE hi) {
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
-            SendMessageW(g.window, WM_COMMAND, MAKEWPARAM(IdSecondary, BN_CLICKED), 0);
+            SendMessageW(g.window, WM_COMMAND, MAKEWPARAM(IDCANCEL, BN_CLICKED), 0);
             continue;
         }
         if (IsDialogMessageW(g.window, &msg)) continue;

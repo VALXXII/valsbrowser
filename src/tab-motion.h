@@ -10,8 +10,9 @@
 // opacity and blur, 150 ms ease-out) under its neighbours while its slot collapses
 // and they glide back together.
 // Shared tab width, scroll and visible width spring between layouts only for
-// structural changes (open/close, explicit reflow): window resizing, DPI changes
-// and wheel scrolling snap so direct manipulation never lags.
+// structural changes (open/close, explicit reflow, a new selection scrolled into
+// view: the host passes animateLayout): window resizing, DPI changes and wheel
+// scrolling snap so direct manipulation never lags.
 //
 // Interruptible by construction: every retarget starts from the presented value
 // and velocity (Spring), so rapid opens/closes and reversals never jump.
@@ -60,6 +61,19 @@ struct TabLayoutFrame {
 // Content stays hidden while the surface is still a sliver, then eases in; the same
 // curve runs backwards on close, so both directions travel the same path.
 inline float TabContentOpacity(float presence) noexcept { return Ease((presence-.3f)/.7f); }
+
+// A sleeping tab draws dimmed (favicon 40 %, title 32 %, never the selected tab). Its dimming `dim` (1 asleep at rest,
+// 0 none) follows the selection's fade like the surface (QC Onglets 6): selecting a sleeping tab wakes it at once (the
+// host), so the tabs seen asleep stay in `dozing` until their selection fade ends, and nothing switches mid-fade.
+namespace TabSleep {
+inline constexpr float favicon = .4f, title = .32f;
+inline float Favicon(float dim) noexcept { return 1-(1-favicon)*Clamp(dim); }
+inline float Title(float rest, float dim) noexcept { return rest+(title-rest)*Clamp(dim); }
+inline float Dim(std::set<unsigned>& dozing, unsigned key, bool asleep, bool selected, float emphasis) {
+    if (asleep || (selected && emphasis < 1 && dozing.count(key))) { dozing.insert(key); return 1-Clamp(emphasis); }
+    dozing.erase(key); return 0;
+}
+}
 
 class TabStripMotion {
     struct Entry { unsigned key = 0; Spring presence{.002f}; Tween fade, exit; bool closing = false, fresh = false; Time born{}; };
@@ -152,7 +166,7 @@ public:
                 view_.Set(target.view, now, response);
             } else view_.Snap(target.view);
         } else {
-            // Resize, DPI, wheel, selection scroll: follow immediately.
+            // Resize, DPI, wheel: follow immediately (a selection scroll asks for animateLayout, QC Onglets 19).
             if (tab_.Target() != target.tab) tab_.Snap(target.tab);
             if (scroll_.Target() != target.scroll) scroll_.Snap(target.scroll);
             if (view_.Target() != target.view) view_.Snap(target.view);

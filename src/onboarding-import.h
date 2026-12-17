@@ -101,11 +101,12 @@ inline std::wstring Why(BI::Failure f, const BI::Source& s, const std::wstring& 
 inline UI::ImportOutcome Commit(const Files& files, const BI::Source& s, const std::wstring& name, const BI::Options& options, const BI::ReadResult& read, std::int64_t now,
                                 const std::function<bool(const std::wstring&)>& excluded, const std::function<void(const std::wstring&)>& log) {
     UI::ImportOutcome outcome;
-    auto failed = [&](const std::wstring& reason) { if (outcome.detail.empty()) outcome.detail = reason; };
+    auto failed = [&](const std::wstring& reason, bool lasting = false) { if (outcome.detail.empty()) { outcome.detail = reason; outcome.lasting = lasting; } };
+    auto lasting = [](BI::Failure f) { return f == BI::Failure::Malformed || f == BI::Failure::Unsupported; };   // QC Fenêtres 20: retrying cannot help
     auto say = [&](const std::wstring& line) { if (log) log(line); };
     if (options.bookmarks) {
         const auto& r = read.bookmarks;
-        if (r.failure != BI::Failure::None) { failed(Why(r.failure, s, name)); say(L"ONBOARDING bookmarks read failed " + std::to_wstring(static_cast<int>(r.failure))); }   // i18n-exempt: log line (counts only)
+        if (r.failure != BI::Failure::None) { failed(Why(r.failure, s, name), lasting(r.failure)); say(L"ONBOARDING bookmarks read failed " + std::to_wstring(static_cast<int>(r.failure))); }   // i18n-exempt: log line (counts only)
         else {
             // The profile's file as it is now: the transaction merges with it again under the profile lock.
             Bookmarks::Store mine; { ProfileStore::Lock lock(files.dataDir); std::string bytes; ProfileStore::ReadAll(files.bookmarks, bytes); std::istringstream in(bytes); bool damaged = false; mine = Bookmarks::Store::Read(in, &damaged); }
@@ -123,7 +124,7 @@ inline UI::ImportOutcome Commit(const Files& files, const BI::Source& s, const s
     }
     if (options.history) {
         const auto& r = read.history;
-        if (r.failure != BI::Failure::None) { failed(Why(r.failure, s, name)); say(L"ONBOARDING history read failed " + std::to_wstring(static_cast<int>(r.failure))); }   // i18n-exempt: log line (counts only)
+        if (r.failure != BI::Failure::None) { failed(Why(r.failure, s, name), lasting(r.failure)); say(L"ONBOARDING history read failed " + std::to_wstring(static_cast<int>(r.failure))); }   // i18n-exempt: log line (counts only)
         else {
             AddressBar::History mine; { ProfileStore::Lock lock(files.dataDir); std::string bytes; ProfileStore::ReadAll(files.history, bytes); std::istringstream in(bytes); mine = AddressBar::History::Read(in); }
             AddressBar::History was = mine;

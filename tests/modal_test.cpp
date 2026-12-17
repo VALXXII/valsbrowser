@@ -314,6 +314,26 @@ int wmain(int argc, wchar_t** argv) {
             Check(d.WidthForTest() == 420 && keep.left >= 16 && destroy.right <= 420 - 16 && keep.right <= destroy.left, "close window + long file name: buttons fit, no clipping");
             Check(d.RenderForTest(root + L"/build/popups/a6-close-420-download-long-144.png", 144), "close window + download render sample");
             d.PaintForTest(); d.Abort(); d.FinishAnimationsForTest();
+            {   // QA 16/12 Téléchargements 2: the drawn question with a paused download, then a mix (render samples;
+                // which downloads: tests/elements_integration_test.cpp). Every button fits beside the other in 420, both languages.
+                auto paused = Modal::CloseWindowSpec(1, std::vector<Modal::CloseDownload>{{L"montage-final-4K.mov", L"1,2/3,8 Go", true}}); paused.title = TR(close_window_question);
+                d.Show(paused, Area(), [](const Modal::Result&) {});
+                Check(d.RenderForTest(root + L"/build/popups/a6-close-download-paused-144.png", 144), "close window + paused download render sample");
+                d.PaintForTest(); d.Abort(); d.FinishAnimationsForTest();
+                const std::vector<Modal::CloseDownload> mix = {{L"rapport-annuel-2026.pdf", L"50,4/200,0 Mo", false}, {L"montage-final-4K.mov", L"1,2/3,8 Go", true}, {L"photos.zip", L"3,1/12,0 Mo", false}, {L"a.iso", L"1,0/4,0 Go", false}, {L"b.iso", L"", true}};
+                for (auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {
+                    I18n::SetForProcess(lang);
+                    for (size_t count : {2u, 5u}) {
+                        auto s = Modal::CloseWindowSpec(3, std::vector<Modal::CloseDownload>(mix.begin(), mix.begin() + count));
+                        d.Show(s, Area(), [](const Modal::Result&) {});
+                        const auto keep = d.BoxForTest(D::ButtonHit(0)), destroy = d.BoxForTest(D::ButtonHit(1));
+                        Check(keep.left >= 16 && destroy.right <= 420 - 16 && keep.right <= destroy.left && d.FocusForTest() == D::ButtonHit(0), "close with downloads: « Ne pas fermer » and the danger action fit side by side, focus on « Ne pas fermer »");
+                        Check(d.RenderForTest(root + L"/build/popups/a6-close-downloads-" + std::to_wstring(count) + (lang == I18n::Locale::En ? L"-en" : L"-fr") + L"-144.png", 144), "close with downloads render sample");
+                        d.PaintForTest(); d.Abort(); d.FinishAnimationsForTest();
+                    }
+                }
+                I18n::SetForProcess(I18n::Locale::Fr);
+            }
             Modal::Spec one = Modal::CloseWindowSpec(2); one.checkLabel = L"Ne plus demander pour cette fenêtre ni pour les autres fenêtres de ce profil";
             d.Show(one, Area(), [](const Modal::Result&) {});
             const auto row = d.BoxForTest(D::SimpleCheckHit), btn = d.BoxForTest(D::ButtonHit(0));

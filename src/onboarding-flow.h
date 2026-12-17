@@ -4,7 +4,7 @@
 // src/onboarding.h; the host wiring (profile, import, language, annotation mode) is src/onboarding-integration.h.
 //
 //   1 Welcome ──Commencer──▶ 2 Profile ──Continuer──▶ 3 ImportPick ──Importer──▶ 4 ImportRunning
-//      │                        ◀──Retour──               ◀──Retour / Annuler──        │
+//      │                        ◀──Retour──               ◀──Retour / Annuler──        │   (5.1 ─Retour▶ 3, QC Fenêtres 20)
 //      │ Passer et naviguer                                │ Passer                    ├─ all saved ─▶ 5 ImportDone ──Continuer─┐
 //      ▼                                                   ▼                           └─ a failure ─▶ 5.1 ImportError ─Passer──┤
 //   browser (Skipped)                                 6 Annotation ◀───────────────────────────────────  Réessayer ▶ 4 ───────┘
@@ -96,20 +96,25 @@ public:
 
     // Screen 1 « Commencer ».
     bool Start() { if (screen_ != Screen::Welcome) return false; screen_ = Screen::Profile; return true; }
-    // « Passer et naviguer », Échap, the close button.
+    // « Passer et naviguer », Échap, the close button. (In board 2's name field, a first Échap only cancels the name
+    // being typed: src/onboarding.h, QC Fenêtres 27.)
     bool Skip() {
         if (screen_ == Screen::Closed) return false;
         ending_ = screen_ == Screen::Outro ? Ending::Completed : Ending::Skipped;
         running_ = 0; screen_ = Screen::Closed; return true;
     }
-    // « Retour »: the drafts are kept by the window.
+    // « Retour »: the drafts are kept by the window. From the error state (QC Fenêtres 20): back to board 3 to pick
+    // another browser, its settings as they were.
     bool Back() {
         if (screen_ == Screen::Profile) { screen_ = Screen::Welcome; return true; }
         if (screen_ == Screen::ImportPick) { screen_ = Screen::Profile; return true; }
+        if (screen_ == Screen::ImportError) { retrying_ = false; screen_ = Screen::ImportPick; return true; }
         return false;
     }
     // Screen 2 « Continuer », once the host saved the profile.
     bool ProfileAccepted() { if (screen_ != Screen::Profile) return false; profileApplied_ = true; screen_ = Screen::ImportPick; return true; }
+    // Screen 2 « Continuer sans enregistrer » (QC Fenêtres 21: the host could not write it): on, nothing saved.
+    bool ProfileUnsaved() { if (screen_ != Screen::Profile) return false; screen_ = Screen::ImportPick; return true; }
 
     void SetSourceAvailable(bool available) { source_ = available; }
     void SetCategories(bool bookmarks, bool history) { wantBookmarks_ = bookmarks; wantHistory_ = history; }

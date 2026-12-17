@@ -51,12 +51,12 @@ int main() {
 
     // English, set explicitly (never the OS language nor the user's real preference).
     I18n::SetForProcess(Locale::En);
-    Check(std::wstring(TR(language_label)) == L"Language" && std::wstring(TR(language_pending)) == L"Applies at next start.", "TR in English once set");
+    Check(std::wstring(TR(language_label)) == L"Language" && std::wstring(TR(language_pending)) == L"Close all Browser windows to apply it.", "TR in English once set");
     Check(std::wstring(I18n::Tag()) == L"en-US" && std::string(I18n::HtmlLang()) == "en", "engine tag en-US, html lang en");
     Check(I18n::Decimal(1.5, 1) == L"1.5" && I18n::Percent(100) == L"100%", "English decimal point, « 100% »");
     Check(I18n::U8(I18n::Id::language_label) == "Language", "U8 follows the language");
     I18n::SetForProcess(Locale::Fr);
-    Check(std::string(I18n::U8(I18n::Id::language_pending)) == "Au prochain d\xC3\xA9marrage.", "back to French");
+    Check(std::string(I18n::U8(I18n::Id::language_pending)) == "Fermez toutes les fen\xC3\xAAtres de Browser pour l\xE2\x80\x99" "appliquer.", "back to French");
 
     // Preference file: parse.
     using UiLanguage::Status;
@@ -105,7 +105,7 @@ int main() {
         Check(HV::EmptyText(L" rust ") == L"Aucun résultat pour « rust »", "French history empty state");
         I18n::SetForProcess(Locale::En);
         Check(DL::Bytes(504 * MB / 10, 200 * MB) == L"50.4/200MB" && DL::Bytes(512, 0) == L"512B", "English sizes: the Paper copy « 50.4/200MB »");
-        Check(DL::FolderLabel(L"C:\\Users\\a\\Downloads\\f.zip") == L"In …/Downloads" && DL::FailureText(L"Disk full") == L"Failed · Disk full", "English download labels");
+        Check(DL::FolderLabel(L"C:\\Users\\a\\Downloads\\f.zip") == L"In …/Downloads" && DL::FailureText(L"Disk full") == L"Disk full", "English download labels");
         Check(BS::SleepLabel(120) == L"After 2 h" && BS::ZoomLabel(110) == L"110%", "English settings labels and plurals");
         Check(std::wstring(BS::Info(BS::Tracking::Balanced).label) == L"Balanced" && std::string(BS::Info(BS::Tracking::Balanced).key) == "balanced", "a choice's label follows the language, its stored key never does");
         Check(BS::PermissionValue(BS::Permission::Camera, BS::PermissionState::Allow) == L"Allowed", "English permission value");
@@ -122,13 +122,14 @@ int main() {
         const std::wstring offline = DL::ReasonCode(Id::download_error_offline), blocked = DL::ReasonCode(Id::download_blocked_dangerous);
         Check(offline == L"@download_error_offline", "download reason stored as a code");
         const std::wstring legacyFr = I18n::EntryOf(Id::download_blocked_dangerous).fr, legacyOffline = I18n::EntryOf(Id::download_error_offline).fr;
-        Check(DL::FailureText(blocked).rfind(L"Bloqué", 0) == 0 && DL::FailureText(offline).rfind(L"Échec · ", 0) == 0, "French: codes read in French");
+        Check(DL::FailureText(blocked).rfind(L"Bloqué", 0) == 0 && DL::FailureText(offline) == L"Hors ligne", "French: codes read in French, the short reason alone (QA 16/12 Téléchargements 3)");
+        Check(DL::FailureText(offline + L"#NETWORK_DISCONNECTED") == L"Hors ligne" && DL::EngineCodeOf(offline + L"#NETWORK_DISCONNECTED") == L"NETWORK_DISCONNECTED" && DL::EngineCodeOf(offline).empty(), "a stored reason keeps the engine's code apart");
         I18n::SetForProcess(Locale::En);
         Check(DL::FailureText(blocked) == L"Blocked · dangerous file", "English: blocked code reads « Blocked · dangerous file »");
         Check(DL::FailureText(legacyFr) == L"Blocked · dangerous file", "English: a row saved in French (« Bloqué · fichier dangereux ») reads in English, never « Failed · Bloqué »");
-        Check(DL::FailureText(legacyOffline) == std::wstring(L"Failed · ") + I18n::EntryOf(Id::download_error_offline).en, "English: a legacy French generated reason reads in English");
-        Check(DL::FailureText(DL::ReasonCode(Id::downloads_unavailable)) == L"Failed · Download unavailable", "English: « Download unavailable » from its code");
-        Check(DL::FailureText(L"Disk quota exceeded (0x80070070)") == L"Failed · Disk quota exceeded (0x80070070)", "unknown detail kept as stored");
+        Check(DL::FailureText(legacyOffline) == I18n::EntryOf(Id::download_error_offline).en, "English: a legacy French generated reason reads in English");
+        Check(DL::FailureText(DL::ReasonCode(Id::downloads_unavailable)) == L"Address unknown", "English: « Address unknown » from its code");
+        Check(DL::FailureText(L"Disk quota exceeded (0x80070070)") == L"Disk quota exceeded (0x80070070)", "unknown detail kept as stored");
         Check(DL::FailureText(L"@download_error_from_the_future") == L"Failed", "an unknown code is never shown raw");
         I18n::SetForProcess(Locale::Fr);
     }

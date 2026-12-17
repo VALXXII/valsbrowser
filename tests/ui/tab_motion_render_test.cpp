@@ -105,6 +105,24 @@ int wmain(int argc, wchar_t** argv) {
         chrome.tabKeys = {1, 2}; chrome.Paint(two, 1, L"", false, 0, 0, nullptr, T(300));
         Require(!chrome.tabMotion.NextWake(T(300)).delay && chrome.tabMotion.Entries() == 2, "reduced: closing is immediate");
     }
+    // QC Onglets 19: a selection out of view scrolls the overflowing strip on the reflow spring (as the plate slides);
+    // the wheel (same selection) follows at once.
+    {
+        Chrome chrome; Require(SUCCEEDED(chrome.InitOffscreen(root, 96, 700, 84)), "overflow renderer");
+        Motion::State motion(false); motion.EnablePolish(); chrome.animateSelection = true; chrome.SetMotion(&motion);
+        std::vector<std::wstring> many; chrome.tabKeys.clear(); for (unsigned k = 1; k <= 30; ++k) { many.push_back(L"Onglet " + std::to_wstring(k)); chrome.tabKeys.push_back(k); }
+        motion.SelectTab(1, T(0)); chrome.Paint(many, 0, L"", false, 0, 0, nullptr, T(0)); chrome.TakeTabMotionStarted();
+        Require(chrome.strip.Overflow() && chrome.tabFrame.scroll == 0, "30 tabs overflow, the first selected at the start");
+        motion.SelectTab(30, T(100)); chrome.Build(30, 29, &many, T(100)); const float target = chrome.strip.scroll;
+        Require(target > 0 && chrome.TakeTabMotionStarted() && chrome.tabMotion.NextWake(T(100)).delay, "Ctrl+9: the strip scrolls to the last tab, with frames");
+        chrome.Paint(many, 29, L"", false, 0, 0, nullptr, T(140)); const float mid = chrome.tabFrame.scroll;
+        Require(mid > 0 && mid < target, "the selection scroll glides (not one frame)");
+        chrome.Paint(many, 29, L"", false, 0, 0, nullptr, T(1400));
+        Require(std::fabs(chrome.tabFrame.scroll - target) < 1e-3f && !chrome.tabMotion.NextWake(T(1400)).delay, "settles on the selected tab, no idle frames");
+        motion.SelectTab(16, T(1500)); chrome.Paint(many, 15, L"", false, 0, 0, nullptr, T(1500)); chrome.Paint(many, 15, L"", false, 0, 0, nullptr, T(2900)); chrome.TakeTabMotionStarted();
+        chrome.scroll = chrome.strip.scroll + 40; chrome.Build(30, 15, &many, T(3000));
+        Require(chrome.tabFrame.scroll == chrome.strip.scroll && !chrome.tabMotion.NextWake(T(3000)).delay, "wheel: the scroll follows at once");
+    }
     std::printf("PASS: %d tab motion render checks (96/144 DPI, hit regions, ghost, reduced motion); no WebView2.\n", checks);
     CoUninitialize(); return 0;
 }

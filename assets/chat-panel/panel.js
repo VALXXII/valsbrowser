@@ -313,9 +313,12 @@
     if (at && S.newCount) { S.newCount = 0; newSteps.hidden = true; }
     bFade(); noteLog();
   }, { passive: true });
+  // The end of the thread's own content: never the brief overflow of a row sliding below it (a FLIP transform). Glued to
+  // scrollHeight, the thread followed that overflow one frame after a list opened and came back (11 px, cas 15's list).
+  const logEnd = () => Math.max(0, Math.ceil(scroller.scrollTop + log.getBoundingClientRect().bottom - scroller.getBoundingClientRect().top - scroller.clientTop - scroller.clientHeight));
   // Item heights settle after layout (content-visibility, fonts, code blocks): stay glued to the end.
   if (window.ResizeObserver) {
-    new ResizeObserver(() => { if (S.atBottom) scroller.scrollTop = scroller.scrollHeight; noteLog(); publishSize(); }).observe(log);
+    new ResizeObserver(() => { if (S.atBottom) scroller.scrollTop = logEnd(); noteLog(); publishSize(); }).observe(log);
     // cards #5: in the panel too — a request's card (or the input growing) makes the thread's box shorter: glued to the
     // end, the last lines stay above the dock instead of sliding under it
     new ResizeObserver(() => { pinAfterDock(); if (BUB()) bFade(); }).observe(scroller);
@@ -344,7 +347,7 @@
   function stick() {
     if (scrollQueued) return;
     scrollQueued = true;
-    requestAnimationFrame(() => { scrollQueued = false; if (S.atBottom) scroller.scrollTop = scroller.scrollHeight; });
+    requestAnimationFrame(() => { scrollQueued = false; if (S.atBottom) scroller.scrollTop = logEnd(); });
   }
   function noteNew(n) {
     if (S.replay || S.atBottom) return;
@@ -2691,6 +2694,24 @@
     const ids = a.slice(0, 500).filter((v) => typeof v === "string" && /^ann_[a-z0-9_]{1,60}$/.test(v));
     return ids.length ? Array.from(new Set(ids)) : null;
   }
+  // which of our annotation tools a step is (host « annotationTool »): a failed list / get is a failed read of annotations
+  const ANN_TOOLS = ["list", "get", "claim", "resolve", "release"];
+  const validAnnTool = (v) => (ANN_TOOLS.includes(v) ? v : null);
+  // cas 15 · the annotations the turn finished or gave back (host « notesDone » on the turn's end, each with its last state):
+  // the id, the state, the reason the host cleaned, the note as written, else the element's name; anything else is dropped
+  // (no field: an older conversation — no chip, never a guess)
+  const NOTE_STATES = ["resolved", "needs_info", "dismissed", "released"];
+  function validNotesDone(a) {
+    if (!Array.isArray(a)) return null;
+    const out = [], seen = new Set();
+    for (const n of a.slice(0, 200)) {
+      if (!n || typeof n.id !== "string" || !/^ann_[a-z0-9_]{1,60}$/.test(n.id) || seen.has(n.id) || !NOTE_STATES.includes(n.state)) continue;
+      seen.add(n.id);
+      const one = (s, max) => (isStr(s, max) ? s.replace(/\s+/g, " ").trim() : "");
+      out.push({ id: n.id, state: n.state, reason: n.state === "resolved" ? "" : one(n.reason, 1200), note: one(n.note, 800), name: one(n.name, 400), end: n.state === "released" && n.end === "failed" ? "failed" : "" });   // end: a failed answer gave it back (§7.5)
+    }
+    return out.length ? out : null;
+  }
   function stepPart(x) {
     if (x.summary) return x.summary;
     const files = (x.locations || []).map((l) => l && l.path).filter((p) => typeof p === "string" && p);
@@ -2782,8 +2803,9 @@
     if (seg && seg.kind === "text" && t.running) markFollow(t, seg, true);   // R43
     if (!seg || seg.kind !== "steps") seg = stepsSeg(t);
     else noteNew(1);
-    const x = { id: m.id, title: m.title, kind: m.kind || "other", status: m.status || "pending", locations: m.locations || [], diff: m.diff, summary: validSummary(m.summary), refused: m.refused === true, args: validArgs(m.args), notesRead: validNotesRead(m.notesRead),
+    const x = { id: m.id, title: m.title, kind: m.kind || "other", status: m.status || "pending", locations: m.locations || [], diff: m.diff, summary: validSummary(m.summary), refused: m.refused === true, args: validArgs(m.args), notesRead: validNotesRead(m.notesRead), annotationTool: validAnnTool(m.annotationTool),
                 stopped: m.stopped === true, notStarted: m.notStarted === true };
+    takeWhy(x, m);   // cleaned by the host (src/chat-reason.h): its reason, its kind
     seg.tools.push(x);
     if (t.cbt) t.cbt.add({ kind: "tool", x });
     S.tools.set(m.id, { x, seg, t });
@@ -2798,15 +2820,16 @@
     if (m.args != null) r.x.args = Object.assign({}, r.x.args, validArgs(m.args));
     if (m.summary != null) r.x.summary = validSummary(m.summary);
     if (m.notesRead != null) r.x.notesRead = validNotesRead(m.notesRead);
+    if (m.annotationTool != null) r.x.annotationTool = validAnnTool(m.annotationTool);
     if (m.refused === true || (m.status === "failed" && r.x.dropped)) r.x.refused = true;
-    // why it failed: only a reason the host has cleaned (no path of the PC, no secret, one short line); the host sends none
-    // today (an agent's raw text is not cleaned yet), so the announcement says the agent gave no reason
-    if (isStr(m.reason, 4000)) r.x.reason = cbReason(m.reason);
+    // why it failed: the host sends a reason only once cleaned (src/chat-reason.h: no path of the PC, no secret, one short line;
+    // none when in doubt — the fallback « raison inconnue » then shows); the panel cuts it again and never takes markup
+    takeWhy(r.x, m);
     if (m.stopped === true) r.x.stopped = true;
     if (m.notStarted === true) r.x.notStarted = true;
     queueRender(r.seg);
     refreshFollow(r.t);
-    if (m.status === "failed" && !r.x.refused && !r.x.stopped && !r.x.notStarted) say(r.t.cbt ? (r.x.reason ? tr("chat_cb_step_failed_said_reason", cbReason(r.x.title, true), r.x.reason) : tr("chat_cb_step_failed_said", cbReason(r.x.title, true))) : "Étape en échec : " + r.x.title);
+    if (m.status === "failed" && !r.x.refused && !r.x.stopped && !r.x.notStarted) say(r.t.cbt ? (cbWhy(r.x) ? tr("chat_cb_step_failed_said_reason", cbReason(r.x.title, true), cbLowerFirst(cbWhy(r.x))) : tr("chat_cb_step_failed_said", cbReason(r.x.title, true))) : "Étape en échec : " + r.x.title);
   }
 
   // ---------------------------------------------------------------- compact turn (Paper « 28 · Chat · actions regroupées »,
@@ -2828,6 +2851,30 @@
     chat_cb_failures_one: "{0} échec", chat_cb_failures_other: "{0} échecs",
     chat_cb_annotations_one: "{0} annotation", chat_cb_annotations_other: "{0} annotations",
     chat_cb_annotations_read_one: "{0} annotation lue", chat_cb_annotations_read_other: "{0} annotations lues",
+    // case 15: the chip of finished annotations
+    chat_cb_ann_done_one: "{0} annotation terminée",
+    chat_cb_ann_done_other: "{0} annotations terminées",
+    chat_cb_ann_left_one: "{0} non traitée",
+    chat_cb_ann_left_other: "{0} non traitées",
+    chat_cb_ann_left_alone_one: "{0} annotation non traitée",
+    chat_cb_ann_left_alone_other: "{0} annotations non traitées",
+    chat_cb_ann_released: "non traitée",
+    chat_cb_ann_released_why: "non traitée · {0}",
+    chat_cb_ann_needs: "à préciser",
+    chat_cb_ann_needs_why: "à préciser · {0}",
+    chat_cb_ann_dismissed: "écartée",
+    chat_cb_ann_dismissed_why: "écartée · {0}",
+    chat_cb_ann_released_tip: "Non traitée. Elle reste en attente et reviendra au prochain lot.",
+    chat_cb_ann_released_tip_why: "Non traitée : {0}. Elle reste en attente et reviendra au prochain lot.",
+    chat_cb_ann_needs_tip: "À préciser. Répondez à l’agent dans le chat pour continuer.",
+    chat_cb_ann_needs_tip_why: "À préciser : {0}. Répondez à l’agent dans le chat pour continuer.",
+    chat_cb_ann_dismissed_tip: "Écartée par l’agent, sans raison donnée. Annotez à nouveau l’élément si besoin.",
+    chat_cb_ann_dismissed_tip_why: "Écartée par l’agent : {0}. Annotez à nouveau l’élément si besoin.",
+    chat_cb_ann_no_note: "Annotation sans note",
+    chat_cb_ann_failed: "non traitée · l’agent n’a pas pu terminer",
+    chat_cb_ann_failed_why: "non traitée · l’agent n’a pas pu terminer : {0}",
+    chat_cb_ann_failed_tip: "L’agent n’a pas pu terminer. Renvoyez votre message pour réessayer.",
+    chat_cb_ann_failed_tip_why: "L’agent n’a pas pu terminer : {0}. Renvoyez votre message pour réessayer.",
     chat_cb_added_one: "{0} ligne ajoutée", chat_cb_added_other: "{0} lignes ajoutées",
     chat_cb_removed_one: "{0} retirée", chat_cb_removed_other: "{0} retirées",
     chat_cb_kept_one: "Le fichier déjà modifié est gardé.", chat_cb_kept_other: "Les {0} fichiers déjà modifiés sont gardés.",
@@ -2881,12 +2928,12 @@
     chat_cb_step: "Étape",
     chat_cb_waiting_plain: "Attend votre accord",
     chat_cb_working: "Travaille…",
-    chat_cb_step_failed_said: "Étape en échec : {0}. L'agent n'a pas donné de raison. Pour relancer, renvoie ton message.",
-    chat_cb_step_failed_said_reason: "Étape en échec : {0}. {1}. Pour relancer, renvoie ton message.",
+    chat_cb_step_failed_said: "Étape en échec : {0}. L'agent n'a pas donné de raison. Pour relancer, renvoyez votre message.",
+    chat_cb_step_failed_said_reason: "Étape en échec : {0}. {1}. Pour relancer, renvoyez votre message.",
     chat_cb_undone_said: "Modifications annulées.",
     chat_cb_not_undone_said: "Rien n'a été annulé.",
-    chat_cb_undo_failed: "Impossible d'annuler les changements. Vérifie les fichiers concernés.",
-    chat_cb_undo_failed_reason: "Impossible d'annuler les changements : {0}. Vérifie les fichiers concernés.",
+    chat_cb_undo_failed: "Impossible d'annuler les changements. Vérifiez les fichiers concernés.",
+    chat_cb_undo_failed_reason: "Impossible d'annuler les changements : {0}. Vérifiez les fichiers concernés.",
     chat_cb_preview_label: "Aperçu du changement dans {0}",
     chat_cb_end_stopped: "Arrêté.",
     chat_cb_end_refusal: "L'agent a refusé de continuer cette demande.",
@@ -2925,8 +2972,19 @@
     chat_cb_view_files_label: "Fichiers modifiés",
     chat_cb_view_go_to: "Aller à {0}",
     chat_cb_view_loading: "Aperçu en cours de chargement…",
-    chat_cb_view_no_preview: "Aperçu indisponible pour l'instant. Patiente ou ouvre le fichier.",
-    chat_cb_view_no_preview_type: "Pas d'aperçu pour les fichiers {0}. Ouvre le fichier pour le voir.",
+    chat_cb_view_no_preview: "Aperçu indisponible pour l'instant. Patientez ou affichez le fichier dans son dossier.",
+    chat_cb_why_access: "Accès refusé",
+    chat_cb_why_access_windows: "Accès refusé par Windows",
+    chat_cb_why_not_found: "Introuvable",
+    chat_cb_why_timeout: "Délai dépassé",
+    chat_cb_why_exit: "La commande s'est arrêtée (code {0})",
+    chat_cb_why_none: "Raison non transmise",
+    chat_cb_state_access: "accès refusé",
+    chat_cb_state_not_found: "introuvable",
+    chat_cb_state_timeout: "délai dépassé",
+    chat_cb_state_exit: "code {0}",
+    chat_cb_view_open_file: "Afficher dans le dossier", chat_cb_view_open_file_label: "Afficher dans le dossier : {0}", chat_cb_view_file_deleted: "Fichier supprimé",
+    chat_cb_view_no_preview_type: "Pas d'aperçu pour les fichiers {0}. Affichez ce fichier dans son dossier.",
     chat_cb_view_copy_diff: "Copier le diff de {0}",
     chat_cb_view_diff_label: "Différences dans {0}",
     chat_cb_view_line_added: "ajouté :",
@@ -2957,8 +3015,33 @@
   function cbReason(s, keepCase) {
     let t = String(s || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().replace(/[.!?…:;,\s]+$/, "");
     if (t.length > 120) t = t.slice(0, 119).replace(/\s+\S*$/, "") + "…";
-    return t && !keepCase && /^[A-ZÀ-Ý][a-zà-ÿ'’ ]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t;
+    return keepCase ? t : cbLowerFirst(t);
   }
+  // a failed step's reason as the host sends it: the cleaned message (`reason`, at most 120 characters, its case kept) and its
+  // kind (`reasonKind`: access, notFound, timeout, exit with `reasonCode`) — the kind may come alone (its text held a path)
+  const WHY_KINDS = ["access", "accessWindows", "notFound", "timeout", "exit"];
+  function takeWhy(x, m) {
+    if (isStr(m.reason, 4000)) x.reason = cbReason(m.reason, true);
+    if (WHY_KINDS.includes(m.reasonKind)) { x.reasonKind = m.reasonKind; x.reasonCode = Number.isInteger(m.reasonCode) && m.reasonCode >= 0 && m.reasonCode < 100000 ? m.reasonCode : null; }
+  }
+  // its short reason (Designer): the kind in our words, else the cleaned message as it is, else "" (none)
+  function cbWhy(x) {
+    const k = x.reasonKind;
+    if (k === "accessWindows") return tr("chat_cb_why_access_windows");   // Windows' own words only
+    if (k === "access") return tr("chat_cb_why_access");
+    if (k === "notFound") return tr("chat_cb_why_not_found");
+    if (k === "timeout") return tr("chat_cb_why_timeout");
+    if (k === "exit" && x.reasonCode != null) return tr("chat_cb_why_exit", x.reasonCode);
+    return x.reason || "";
+  }
+  // a list's state column: the kind in a word or two, else « échec »
+  function cbStateWord(r) {
+    const k = r.reasonKind;
+    return k === "access" || k === "accessWindows" ? tr("chat_cb_state_access") : k === "notFound" ? tr("chat_cb_state_not_found") : k === "timeout" ? tr("chat_cb_state_timeout")
+      : k === "exit" && r.reasonCode != null ? tr("chat_cb_state_exit", r.reasonCode) : tr("chat_cb_failed");
+  }
+  // inside a sentence of ours: its first letter lowered when it starts a sentence of its own (« Permission… » → « permission… »)
+  function cbLowerFirst(t) { return t && /^[A-ZÀ-Ý][a-zà-ÿ'’ ]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t; }
   const trn = (id, n) => tr(id + ((L10N.en ? n === 1 : n === 0 || n === 1) ? "_one" : "_other"), n);   // the plain number, as plural() writes it
   // a duration in the catalog's words (« 6 s », « 1 min 12 s »; English « 6s », « 1m 12s »)
   function cbDur(ms) {
@@ -3009,7 +3092,7 @@
     return out;
   }
   // stay glued to the end at once (not at the next frame) so the slides start from the final scroll
-  function pinNow() { if (S.atBottom) scroller.scrollTop = scroller.scrollHeight; }
+  function pinNow() { if (S.atBottom) scroller.scrollTop = logEnd(); }
   // a node leaves: it stays where it was on screen and fades; the rest slides into its place. Its ghost lives in a layer of
   // its own over the thread (`.cb-ghosts`), OUT of the scrolled content: left in it (absolute), it kept the content as tall
   // as before, the scroll could not follow the change, and its removal 150 ms later made the browser clamp the scroll — the
@@ -3214,7 +3297,7 @@
     return cbStepWords(x, false);   // not drawn: another kind keeps its words and « (échec) »
   }
   // cas 13: a failed row's mark in its list — a red cross and « échec », 64 px, at the right (the +/− columns' place)
-  const failState = () => h("span", { class: "cb-state cb-fstate" }, icon("x"), h("span", { text: tr("chat_cb_failed") }));
+  const failState = (r) => h("span", { class: "cb-state cb-fstate" }, icon("x"), h("span", { text: r ? cbStateWord(r) : tr("chat_cb_failed") }));
   // a command cut by « Arrêter »: a still square (the cross's 12 px slot) and « arrêtée », white 50 % (Designer, 15 Dec 2026)
   const stopState = () => h("span", { class: "cb-state cb-fstate cb-sstate" }, h("i", { class: "cb-sq" }), h("span", { text: tr("chat_cb_stopped_word") }));
   const cbDiffOf = (x) => {
@@ -3241,12 +3324,12 @@
     }
     if (wantOf(x)) return Object.assign({ k: "want", w: cbStepWords(x, true) }, cbDiffOf(x));
     if (isRunning(x)) return { k: "run", w: cbStepWords(x, true) };
-    if (x.status === "failed") return { k: "fail", w: cbFailedWords(x) };
+    if (x.status === "failed") return { k: "fail", w: cbFailedWords(x), why: cbWhy(x) || tr("chat_cb_why_none"), whyTip: x.reason || "" };
     return Object.assign({ k: "done", w: cbStepWords(x, false) }, cbDiffOf(x));
   }
   const wordsKey = (w) => [w.text, w.before, w.name, w.after].join("\u0002");
   function cbPaint(it) {
-    const st = cbRowState(it), sig = st.k + "|" + wordsKey(st.w) + "|" + (st.plus || 0) + "|" + (st.minus || 0);
+    const st = cbRowState(it), sig = st.k + "|" + wordsKey(st.w) + "|" + (st.plus || 0) + "|" + (st.minus || 0) + "|" + (st.why || "") + "|" + (st.whyTip || "");
     if (it.node && it.sig === sig) return it.node;
     it.sig = sig;
     const n = it.node || (it.node = h("div", { role: "listitem" }));
@@ -3266,6 +3349,12 @@
     }
     if (st.k === "fail" && !w.said) tx.append(" ", h("span", { class: "fail-tag", text: "(" + tr("chat_cb_failed") + ")" }));
     clear(n).append(mk, tx);
+    if (st.why) {   // Designer: the short reason alone, red, on a line of its own under the words, one line, « … » when cut
+      const why = h("span", { class: "cb-why", text: st.why });
+      // the whole cleaned message on hover, when there is one and the line does not already show it whole (a kind alone: none)
+      cbTipBind(why, () => (st.whyTip && (st.whyTip !== st.why || why.scrollWidth - why.clientWidth > 0.5) ? st.whyTip : ""));
+      n.append(why);
+    }
     n._full = w.name != null ? (w.before || "") + w.name + (w.after || "") : w.text;
     if (!n._tipBound && st.k !== "say") {   // cas 7: the whole words of a cut row in the bubble
       n._tipBound = true;
@@ -3366,7 +3455,7 @@
     let notes = 0;
     for (const x of tools) if (x.kind === "read" && !isRunning(x) && !x.stopped) {   // a read cut by the stop did not happen
       const paths = pathsOf(x), failed = x.status === "failed";
-      for (const p of paths) { const r = read.get(p); if (!r) read.set(p, { path: p, failed }); else if (!failed) r.failed = false; }
+      for (const p of paths) { const r = read.get(p); if (!r) read.set(p, { path: p, failed, reason: x.reason, reasonKind: x.reasonKind, reasonCode: x.reasonCode }); else if (!failed) r.failed = false; else Object.assign(r, { reason: x.reason, reasonKind: x.reasonKind, reasonCode: x.reasonCode }); }
       if (!failed && !paths.length && x.summary && x.summary.count) notes += x.summary.count;
     }
     // cas 1a · annotations read by our list / get (kind « other », ids in « notesRead »): each once, a list then a get
@@ -3374,6 +3463,9 @@
     const noteIds = new Set();
     for (const x of tools) if (x.notesRead && x.status === "completed" && !isRunning(x) && !x.stopped) for (const id of x.notesRead) noteIds.add(id);
     notes += noteIds.size;
+    // cas 14 for annotations: a list / get of ours that failed keeps its place under the rule, marked, never in the number
+    const noteFails = tools.filter((x) => (x.annotationTool === "list" || x.annotationTool === "get") && x.status === "failed" && !isRunning(x) && !x.stopped)
+      .map((x) => ({ words: cbStepTitle(x), failed: true, reason: x.reason, reasonKind: x.reasonKind, reasonCode: x.reasonCode }));
     const readFailures = Array.from(read.values()).filter((r) => r.failed).length;
     // cas 13 · 1: a change that failed — its file is in no change of the turn — keeps its place among the modified files
     const changed = new Set(changes.map((c) => c.path));
@@ -3382,37 +3474,45 @@
       if (!["edit", "delete", "move"].includes(x.kind) || isRunning(x) || x.stopped) return;   // a change cut by the stop: « Arrêté. X n'a pas été modifié. » says it
       const p = pathsOf(x)[0]; if (!p) return;
       if (!order.has(p)) order.set(p, i);
-      if (x.status === "failed" && !changed.has(p) && !failedEdits.some((f) => f.path === p)) failedEdits.push({ path: p, failed: true });
+      if (x.status === "failed" && !changed.has(p) && !failedEdits.some((f) => f.path === p)) failedEdits.push({ path: p, failed: true, reason: x.reason, reasonKind: x.reasonKind, reasonCode: x.reasonCode });
       if (x.status !== "failed") { const k = failedEdits.findIndex((f) => f.path === p); if (k >= 0) failedEdits.splice(k, 1); }
     });
     // cas 1b · commands: as launched, in order; a command run again with success no longer counts as a failure (cas 5 · 5)
     // a command cut while running counts in the number, said « arrêtée » (Designer, 15 Dec 2026), never a failure
-    const runs = tools.filter((x) => x.kind === "execute" && !isRunning(x)).map((x) => ({ cmd: (x.args && x.args.command) || String(x.title || "").replace(/[`"]/g, "").trim(), failed: x.status === "failed" && !x.stopped, stopped: !!x.stopped }));
+    const runs = tools.filter((x) => x.kind === "execute" && !isRunning(x)).map((x) => ({ cmd: (x.args && x.args.command) || String(x.title || "").replace(/[`"]/g, "").trim(), failed: x.status === "failed" && !x.stopped, stopped: !!x.stopped, reason: x.reason, reasonKind: x.reasonKind, reasonCode: x.reasonCode }));
     const lastRun = new Map();
     for (const r of runs) lastRun.set(r.cmd, r.failed);
     const failures = Array.from(lastRun.values()).filter(Boolean).length;
     // cas 1c · searches: the text searched (mono), the folder searched in; the number of results is not told by the agents
     // cas 14: a failed search, page or tool keeps its place in its list (marked), never in the number — only what happened counts
-    const finds = tools.filter((x) => x.kind === "search" && !isRunning(x) && !x.stopped).map((x) => ({ x, pattern: (x.args && x.args.pattern) || "", folder: (x.args && x.args.path) || "", words: cbStepTitle(x), failed: x.status === "failed" }));
+    const finds = tools.filter((x) => x.kind === "search" && !isRunning(x) && !x.stopped).map((x) => ({ x, pattern: (x.args && x.args.pattern) || "", folder: (x.args && x.args.path) || "", words: cbStepTitle(x), failed: x.status === "failed", reason: x.reason, reasonKind: x.reasonKind, reasonCode: x.reasonCode }));
     // cas 10 · web pages (each opens in a tab) and external tools (MCP), by name and server
     const pages = new Map();
     for (const x of tools) if (x.kind === "fetch" && !isRunning(x) && !x.stopped && x.args && /^https?:\/\//i.test(x.args.url || "")) {
       const was = pages.get(x.args.url), failed = x.status === "failed";
-      if (!was) pages.set(x.args.url, { url: x.args.url, failed }); else if (!failed) was.failed = false;
+      if (!was) pages.set(x.args.url, { url: x.args.url, failed, reason: x.reason, reasonKind: x.reasonKind, reasonCode: x.reasonCode }); else if (!failed) was.failed = false; else Object.assign(was, { reason: x.reason, reasonKind: x.reasonKind, reasonCode: x.reasonCode });
     }
     const mcp = [];
     for (const x of tools) {
       const raw = String(x.title || "").replace(/[`"]/g, "").trim();
-      if (!isRunning(x) && !x.stopped && !x.summary && TOOL_RE.test(raw)) { const p = parseTool(raw); mcp.push({ name: toolLabel(p.tool, p.server), server: serverLabel(p.server), failed: x.status === "failed" }); }
+      if (!isRunning(x) && !x.stopped && !x.summary && TOOL_RE.test(raw)) { const p = parseTool(raw); mcp.push({ name: toolLabel(p.tool, p.server), server: serverLabel(p.server), failed: x.status === "failed", reason: x.reason, reasonKind: x.reasonKind, reasonCode: x.reasonCode }); }
     }
     const fails = (rows) => rows.filter((r) => r.failed).length;
     const out = [];
     if (changes.length || failedEdits.length) out.push({ key: "mod", icon: "pencil", rows: changes, failedRows: failedEdits, order, failures: failedEdits.length });
-    if (read.size || notes) out.push({ key: "read", icon: "fileText", rows: Array.from(read.values()), notes, n: (read.size - readFailures) || notes, failures: readFailures });
+    if (read.size || notes || noteFails.length) out.push({ key: "read", icon: "fileText", rows: Array.from(read.values()), notes, noteFails, n: (read.size - readFailures) || notes, failures: readFailures + noteFails.length, fileFailures: readFailures });
     if (runs.length) out.push({ key: "cmd", icon: "terminal", rows: runs, n: runs.length, failures, stopped: runs.filter((r) => r.stopped).length });
     if (finds.length) out.push({ key: "find", icon: "search", rows: finds, n: finds.length - fails(finds), failures: fails(finds) });
     if (pages.size) { const pr = Array.from(pages.values()); out.push({ key: "web", icon: "globe", rows: pr, n: pr.length - fails(pr), failures: fails(pr) }); }
     if (mcp.length) out.push({ key: "mcp", icon: "plugs", rows: mcp, n: mcp.length - fails(mcp), failures: fails(mcp) });
+    // cas 15 (Designer, 17 Dec 2026): last, the annotations the turn finished (the check counts only the real « terminées »);
+    // the ones given back, then « à préciser » and « écartées », under a rule — « · N non traitées »
+    const nd = t.notesDone || [];
+    if (nd.length) {
+      const done = nd.filter((n) => n.state === "resolved");
+      const left = nd.filter((n) => n.state === "released").concat(nd.filter((n) => n.state === "needs_info" || n.state === "dismissed"));
+      out.push({ key: "ann", icon: done.length ? "check" : "arrowUUpLeft", rows: done, left, n: done.length });
+    }
     return out;
   }
   // what a chip says (its accessible name and its hover bubble, cas 2)
@@ -3425,13 +3525,13 @@
   const FAIL_KIND = { mod: "edit", read: "read", cmd: "command", find: "search", web: "page", mcp: "tool" };
   function failTip(g) {
     const k = FAIL_KIND[g.key];
-    const failed = (g.key === "mod" ? g.failedRows || [] : g.rows).filter((r) => r.failed);
+    const failed = (g.key === "mod" ? g.failedRows || [] : g.key === "read" ? g.rows.concat(g.noteFails || []) : g.rows).filter((r) => r.failed);
     if (g.failures > 1 || failed.length !== 1) return { text: trp("chat_cb_failed_n_" + k, g.failures) };
     const r = failed[0];
     const tpl = tr(g.key === "mod" ? "chat_cb_failed_edit_tip" : "chat_cb_failed_tip_" + k, ""), at = tpl.indexOf("");
     if (g.key === "web") return { before: tpl.slice(0, at), what: domainOf(r.url) || shownUrl(r.url), after: tpl.slice(at + 1), plain: true };   // Designer: the domain only (cut in the middle if too long)
-    const what = g.key === "cmd" ? r.cmd : g.key === "find" ? r.pattern || r.words : g.key === "mcp" ? r.name : baseName(r.path);
-    return { before: tpl.slice(0, at), what, after: tpl.slice(at + 1), end: g.key === "cmd" || g.key === "find", plain: g.key === "mcp" };
+    const what = g.key === "cmd" ? r.cmd : g.key === "find" ? r.pattern || r.words : g.key === "mcp" ? r.name : r.path ? baseName(r.path) : r.words;   // an annotation read: its step's words
+    return { before: tpl.slice(0, at), what, after: tpl.slice(at + 1), end: g.key === "cmd" || g.key === "find" || !r.path, plain: g.key === "mcp" };
   }
   const failTipText = (f) => (f.text != null ? f.text : f.before + f.what + f.after);
   function failTipFit(f) {   // what the bubble shows: one line, at most the panel's width less 8 px each side
@@ -3447,7 +3547,8 @@
   function chipWords(g) {
     if (onlyFails(g)) return failTipText(failTip(g));
     const fails = g.failures ? " · " + trp("chat_cb_failures", g.failures) : "";
-    if (g.key === "read") return (g.rows.length ? trp("chat_cb_read", g.rows.length - (g.failures || 0)) + (g.notes ? " · " + trp("chat_cb_annotations", g.notes) : "") : trp("chat_cb_annotations_read", g.notes)) + fails;
+    if (g.key === "ann") return g.n ? trp("chat_cb_ann_done", g.n) + (g.left.length ? " · " + trp("chat_cb_ann_left", g.left.length) : "") : trp("chat_cb_ann_left_alone", g.left.length);   // cas 15
+    if (g.key === "read") return (g.rows.length ? trp("chat_cb_read", g.rows.length - (g.fileFailures || 0)) + (g.notes ? " · " + trp("chat_cb_annotations", g.notes) : "") : trp("chat_cb_annotations_read", g.notes)) + fails;
     if (g.key === "cmd") return trp("chat_cb_commands", g.n) + (g.failures ? " · " + trp("chat_cb_failures", g.failures) : "") + (g.stopped ? " · " + trp("chat_cb_stopped", g.stopped) : "");
     if (g.key === "find") return trp("chat_cb_searches", g.n) + fails;
     if (g.key === "web") return trp("chat_cb_pages", g.n) + fails;
@@ -3461,6 +3562,24 @@
     const names = new Map();
     for (const c of rows) { const b = baseName(c.path); names.set(b, (names.get(b) || 0) + 1); }
     return rows.map((c) => ({ c, dup: names.get(baseName(c.path)) > 1 }));
+  }
+  // a failed row of a list: its bubble adds « Échec · {raison} » (or « … raison inconnue ») under what it said (provisional)
+  const failTipFor = (r, base) => () => { const b = base(); return r.failed && r.reason ? [b, r.reason].filter(Boolean).join("\n") : b; };
+  // cas 15 · one annotation of the chip's list: its note as written (else its element's name, else « Annotation sans note »),
+  // one line cut with « … »; given back / to precise / dismissed: the state and its reason under it, never cut. A click shows
+  // it on the page (« annotation.show », as the message's card). The reason is the host's, cleaned (src/chat-reason.h).
+  const ANN_KIND = { released: "released", needs_info: "needs", dismissed: "dismissed" };
+  function annRow(r, left) {
+    const note = r.note || r.name || tr("chat_cb_ann_no_note");
+    // §7.4 (Designer): only a final period goes, « ? » and « ! » stay — and no period after them in a sentence (« quel bouton ? Répondez… »)
+    const why = r.reason ? cbLowerFirst(r.reason.replace(/\s+$/, "").replace(/([^.])\.$/, "$1")) : "", k = r.end === "failed" ? "failed" : ANN_KIND[r.state] || "released";
+    const say = (key) => { const s = tr(key, why); return /[?!]$/.test(why) ? s.split(why + ".").join(why) : s; };
+    const sub = left ? (why ? say("chat_cb_ann_" + k + "_why") : tr("chat_cb_ann_" + k)) : "";
+    const nt = h("span", { class: "cb-fn", text: note });
+    const b = h("button", Object.assign({ class: "cb-file cb-ann" + (left ? " cb-annleft" : ""), type: "button", onclick: () => post("annotation.show", { id: r.id }) }, left ? { "aria-label": note + ", " + sub } : {}),
+      h("span", { class: "cb-annic" }, icon(left ? "arrowUUpLeft" : "check")), left ? h("span", { class: "cb-anntx" }, nt, h("span", { class: "cb-annwhy", text: sub })) : nt);
+    cbTipBind(b, left ? () => (why ? say("chat_cb_ann_" + k + "_tip_why") : tr("chat_cb_ann_" + k + "_tip")) : () => (nt.scrollWidth - nt.clientWidth > 0.5 ? note : ""));
+    return b;
   }
   function cbChips(t, changes) {
     const groups = cbGroups(t, changes);
@@ -3492,6 +3611,13 @@
             h("span", { class: "cb-p", text: "+" + cbNum(added) }), h("span", { class: "cb-m", text: "−" + cbNum(removed) }));
           if (g.failures) b.append(h("span", { class: "cb-fails" }, h("span", { class: "cb-sep", text: "·  " }), trp("chat_cb_failures", g.failures)));   // cas 13 · 1
         }
+      } else if (g.key === "ann") {   // cas 15: ✓ 2 · 1 non traitée — given back only: ↩ 1 non traitée; the bubble says it in full
+        const words = chipWords(g);
+        b.setAttribute("aria-label", words);
+        b.append(icon(g.icon, "cb-ic"));
+        if (g.n) b.append(h("span", { class: "cb-n", text: cbNum(g.n) }));
+        if (g.left.length) b.append(h("span", { class: "cb-left", text: (g.n ? "· " : "") + trp("chat_cb_ann_left", g.left.length) }));
+        cbTipBind(b, () => (openKey === g.key ? "" : words));
       } else {
         const words = chipWords(g);
         b.setAttribute("aria-label", words);
@@ -3538,8 +3664,8 @@
         // it does not open (there is nothing to show)
         for (const f of g.failedRows || []) {
           const r = h("div", { class: "cb-file cb-failed", role: "listitem", "aria-label": f.path + ", " + tr("chat_cb_failed") },
-            h("span", { class: "cb-fn cb-fitbox" }, nameSpan(baseName(f.path))), failState());
-          cbTipBind(r, () => (r.querySelector(".cb-cut") ? pathLines(f.path) : ""));
+            h("span", { class: "cb-fn cb-fitbox" }, nameSpan(baseName(f.path))), failState(f));
+          cbTipBind(r, failTipFor(f, () => (r.querySelector(".cb-cut") ? pathLines(f.path) : "")));
           r._at = g.order.get(f.path); mrows.push(r);
         }
         const rows = mrows.map((r, i) => [r, i]).sort((a, b) => (a[0]._at === b[0]._at ? a[1] - b[1] : a[0]._at === Infinity ? 1 : b[0]._at === Infinity ? -1 : a[0]._at - b[0]._at)).map((x) => x[0]);
@@ -3553,26 +3679,31 @@
       const L = h("div", { class: "cb-list", id: c.listId, role: "list", "aria-label": chipWords(g) });
       if (g.key === "read") {   // cas 1a: name, folder in grey; the annotations apart, under a rule
         for (const r of g.rows) {
-          const d = dirOf(r.path), rw = folderRow(baseName(r.path), d, r.failed ? failState() : null);
+          const d = dirOf(r.path), rw = folderRow(baseName(r.path), d, r.failed ? failState(r) : null);
           if (r.failed) { rw.classList.add("cb-failed"); rw.setAttribute("aria-label", r.path + ", " + tr("chat_cb_failed")); }   // cas 13 · 2
-          cbTipBind(rw, cutText(rw, r.path)); L.append(rw);
+          cbTipBind(rw, failTipFor(r, cutText(rw, r.path))); L.append(rw);
         }
-        if (g.notes) {   // cas 12: « 2 annotations » alone — the page they were read on does not reach the browser
+        if (g.notes || g.noteFails.length) {   // cas 12: « 2 annotations » alone — the page they were read on does not reach the browser
           if (g.rows.length) L.append(h("div", { class: "cb-rule", "aria-hidden": "true" }));
-          L.append(h("div", { class: "cb-file cb-item cb-notes", role: "listitem" }, h("span", { class: "cb-nt", text: trp("chat_cb_annotations", g.notes) })));
+          if (g.notes) L.append(h("div", { class: "cb-file cb-item cb-notes", role: "listitem" }, h("span", { class: "cb-nt", text: trp("chat_cb_annotations", g.notes) })));
+        }
+        for (const r of g.noteFails) {   // cas 14: a read of annotations that failed, as a file read that failed — its step's words, marked
+          const rw = folderRow(r.words, "", failState(r));
+          rw.classList.add("cb-failed", "cb-notefail"); rw.setAttribute("aria-label", r.words + ", " + tr("chat_cb_failed"));
+          cbTipBind(rw, failTipFor(r, cutText(rw, r.words))); L.append(rw);
         }
       } else if (g.key === "cmd") {   // cas 1b: the command in mono, cut at the end; a check, or « échec » in red
         for (const r of g.rows) {
           // Chief + cas 14: a failed command at 50 %, « × échec » (the cross before the word), a 64 px column for every row
           const rw = h("div", { class: "cb-file cb-item cb-cmdrow" + (r.failed ? " cb-failed" : r.stopped ? " cb-stopped" : ""), role: "listitem" }, h("span", { class: "cb-code cb-cutend", text: r.cmd }),
-            r.failed ? failState() : r.stopped ? stopState() : h("span", { class: "cb-state" }, icon("check")));
-          cbTipBind(rw, cutText(rw, r.cmd)); L.append(rw);
+            r.failed ? failState(r) : r.stopped ? stopState() : h("span", { class: "cb-state" }, icon("check")));
+          cbTipBind(rw, failTipFor(r, cutText(rw, r.cmd))); L.append(rw);
         }
       } else if (g.key === "find") {   // cas 1c: the text searched in mono, « dans » its folder in grey (cut first)
         for (const r of g.rows) {
           const rw = h("div", { class: "cb-file cb-item" + (r.failed ? " cb-failed" : ""), role: "listitem" }, h("span", { class: "cb-code cb-cutend", text: r.pattern || r.words }),
-            r.pattern && r.folder ? h("span", { class: "cb-dir cb-cutend", text: tr("chat_cb_in_folder", r.folder) }) : h("span", { class: "cb-grow" }), r.failed ? failState() : null);   // cas 14
-          cbTipBind(rw, cutText(rw, (r.pattern || r.words) + (r.folder ? "  " + tr("chat_cb_in_folder", r.folder) : ""))); L.append(rw);
+            r.pattern && r.folder ? h("span", { class: "cb-dir cb-cutend", text: tr("chat_cb_in_folder", r.folder) }) : h("span", { class: "cb-grow" }), r.failed ? failState(r) : null);   // cas 14
+          cbTipBind(rw, failTipFor(r, cutText(rw, (r.pattern || r.words) + (r.folder ? "  " + tr("chat_cb_in_folder", r.folder) : "")))); L.append(rw);
         }
       } else if (g.key === "web") {   // cas 10: a page opens in a new tab
         L.setAttribute("role", "group");
@@ -3583,12 +3714,17 @@
           const dom = cut < 0 ? shown : shown.slice(0, cut), path = cut < 0 ? "" : shown.slice(cut);
           const words = h("span", { class: "cb-fn cb-fitbox" }, h("span", { class: "cb-dom", text: dom }), path ? Object.assign(nameSpan(path), { className: "cb-nm cb-path" }) : null);
           // cas 14: a page that could not be opened keeps its place, marked; it opens nothing
-          const rw = r.failed ? h("div", { class: "cb-file cb-page cb-failed", role: "listitem" }, words, failState())
+          const rw = r.failed ? h("div", { class: "cb-file cb-page cb-failed", role: "listitem" }, words, failState(r))
             : h("button", { class: "cb-file cb-page", type: "button", onclick: () => post("link.open", { url: r.url }) }, words, icon("arrowOut", "cb-out"));
-          cbTipBind(rw, cutText(rw, r.url)); L.append(rw);
+          cbTipBind(rw, failTipFor(r, cutText(rw, r.url))); L.append(rw);
         }
+      } else if (g.key === "ann") {   // cas 15: done first (a check), a rule, then given back, to precise, dismissed (the return arrow)
+        L.setAttribute("role", "group");
+        for (const r of g.rows) L.append(annRow(r, false));
+        if (g.rows.length && g.left.length) L.append(h("div", { class: "cb-rule cb-annrule", "aria-hidden": "true" }));
+        for (const r of g.left) L.append(annRow(r, true));
       } else if (g.key === "mcp") {   // cas 10: the tool's name, its server in grey
-        for (const r of g.rows) { const rw = folderRow(r.name, r.server, r.failed ? failState() : null); if (r.failed) rw.classList.add("cb-failed"); cbTipBind(rw, cutText(rw, r.name + " · " + r.server)); L.append(rw); }
+        for (const r of g.rows) { const rw = folderRow(r.name, r.server, r.failed ? failState(r) : null); if (r.failed) rw.classList.add("cb-failed"); cbTipBind(rw, failTipFor(r, cutText(rw, r.name + " · " + r.server))); L.append(rw); }
       }
       return L;
     }
@@ -3871,6 +4007,25 @@
     const name = baseName(path), dot = name.lastIndexOf("."), ext = dot >= 0 ? name.slice(dot + 1) : name.replace(/^\./, "");
     return NO_PREVIEW_TYPES.test(ext) ? tr("chat_cb_view_no_preview_type", ext.toUpperCase()) : tr("chat_cb_view_no_preview");
   }
+  // A path in the changes view: its folder is cut (« … » at its end), its file name stays whole (Chief, 16 Dec 2026)
+  function pathCell(path) {
+    const slash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")), name = path.slice(slash + 1);
+    const pn = h("span", { class: "pn", text: name }); pn.dataset.full = name;   // cut in its middle by cbFit when the folder is gone
+    return h("span", { class: "p pp" }, slash >= 0 ? h("span", { class: "pd", text: path.slice(0, slash + 1) }) : null, pn);
+  }
+  // the whole path on hover (and keyboard focus) when its folder or its name is cut
+  const pathTip = (el, path) => cbTipBind(el, () => { const p = el.querySelector(".p.pp"), d = p && p.querySelector(".pd");
+    return p && (p.querySelector(".cb-cut") || (d && d.scrollWidth - d.clientWidth > 0.5)) ? path : ""; });
+  // A file with no preview (Chief, 16 Dec 2026): « loading » while the detail is awaited; a deleted file says so, no button;
+  // otherwise why, and « Ouvrir le fichier » — the host shows it selected in the Explorer, never runs it, and only for a file
+  // of this turn inside the conversation's folder (checked host-side)
+  function emptyCell(v, c) {
+    if (v.loading) return h("div", { class: "chg-empty", role: "status", text: tr("chat_cb_view_loading") });
+    if (c.status === "deleted") return h("div", { class: "chg-empty", role: "status", text: tr("chat_cb_view_file_deleted") });
+    return h("div", { class: "chg-empty" }, h("span", { role: "status", text: noPreviewText(c.path) }),
+      h("button", { class: "btn-s chg-open", type: "button", "aria-label": tr("chat_cb_view_open_file_label", c.path), onclick: () => post("file.open", { path: c.path, turnId: v.turnId }) },
+        icon("folderOpen"), h("span", { text: tr("chat_cb_view_open_file") })));
+  }
   function renderChanges(first) {
     const v = S.view;
     if (!v) return;
@@ -3888,23 +4043,25 @@
       canUndo ? h("button", { class: "btn-s", type: "button", onclick: () => { post("undo.turn", { turnId: v.turnId }); closeChanges(); } }, icon("undo"), tr("chat_cb_view_undo_all")) : null));
     const ids = new Map(files.map((c, k) => [c.path, "chg-" + k]));
     if (files.length > 1) changesEl.appendChild(h("div", { class: "files chg-nav", role: "group", "aria-label": tr("chat_cb_view_files_label") }, files.map((c) =>
-      h("button", { class: "file", type: "button", "aria-label": tr("chat_cb_view_go_to", c.path),
+      ((b) => (pathTip(b, c.path), b))(h("button", { class: "file", type: "button", "aria-label": tr("chat_cb_view_go_to", c.path),
                     onclick: () => { const n = document.getElementById(ids.get(c.path)); if (n) { n.scrollIntoView({ block: "start", behavior: isReduced() ? "auto" : "smooth" }); n.querySelector(".chg-fh").focus({ preventScroll: true }); } } },
-        h("span", { class: "p", text: c.path }), statusTag(c),
-        h("span", { class: "num plus", text: "+" + (c.added || 0) }), h("span", { class: "num minus", text: "−" + (c.removed || 0) })))));
+        pathCell(c.path), statusTag(c),
+        h("span", { class: "num plus", text: "+" + (c.added || 0) }), h("span", { class: "num minus", text: "−" + (c.removed || 0) }))))));
     files.forEach((c) => {
       const id = ids.get(c.path);
       const d = v.diffs.get(c.path);
       const closed = !!v.folded.get("file:" + c.path);
       const fh = h("button", { class: "chg-fh", type: "button", "aria-expanded": String(!closed), "aria-controls": id + "-b", id: id + "-h" },
-        icon("chevron", "cv"), h("span", { class: "p", text: c.path }), statusTag(c),
+        icon("chevron", "cv"), pathCell(c.path), statusTag(c),
         h("span", { class: "num plus", text: "+" + (c.added || 0), "aria-label": trn("chat_cb_view_file_added", c.added || 0) }), h("span", { class: "num minus", text: "−" + (c.removed || 0), "aria-label": trn("chat_cb_view_file_removed", c.removed || 0) }));
       fh.addEventListener("click", () => { v.folded.set("file:" + c.path, !closed); rerenderChanges(id + "-h"); });
+      pathTip(fh, c.path);
       const body = h("div", { class: "chg-body", id: id + "-b", hidden: closed },
-        d ? unifiedView(d, id) : h("div", { class: "chg-empty", role: "status", text: v.loading ? tr("chat_cb_view_loading") : noPreviewText(c.path) }));
+        d ? unifiedView(d, id) : emptyCell(v, c));
       changesEl.appendChild(h("section", { class: "card4 chg-file", id, "aria-labelledby": id + "-h" },
         h("div", { class: "card4-hd" }, h("h3", { class: "chg-h3" }, fh), d ? copyButton(() => diffText(d), tr("chat_cb_view_copy_diff", c.path)) : null), body));
     });
+    cbFitAll(changesEl);   // the names cut in their middle when the row is too short (and again when its width changes)
     if (chgRO && v.pin) for (const c of changesEl.children) chgRO.observe(c);
     if (first) requestAnimationFrame(() => {
       if (v.path) scrollToFile(v.path);
@@ -3917,6 +4074,7 @@
     const cbFirst = t.cbt && t.running ? flipFirst(flipScope(t)) : null;   // compact B: measured before anything moves
     t.running = false;
     t.stop = typeof m.stopReason === "string" ? m.stopReason : "end_turn";
+    t.notesDone = validNotesDone(m.notesDone);   // cas 15
     if (t.stop === "cancelled") for (const s of t.segs) if (s.kind === "steps") for (const x of s.tools) {   // what the stop cut
       if (x.stopped || x.notStarted || x.refused) continue;
       if (x.status === "in_progress") x.stopped = true; else if (x.status === "pending") x.notStarted = true;
