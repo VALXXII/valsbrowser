@@ -1057,7 +1057,6 @@ public:
     }
     // State 6: the engine made no PDF of this document; it still prints.
     void SetUnavailable() { if (!open_) return; unavailable_ = true; total_ = -1; ClearPages(); Recompute(); field_.SetColor(FieldColor()); Changed(false); }
-    // The destination's paper (portrait, mm): a new sheet shape.
     // QA Fenêtres 19: the host re-read Windows' printers (back from « Ajouter une imprimante… » in Windows' Settings). The
     // same list changes nothing. Otherwise the list (« Aucune imprimante installée » included) is rebuilt; the chosen
     // destination stays the same by its name, or becomes « Enregistrer en PDF » when its printer is gone (a new document,
@@ -1075,6 +1074,7 @@ public:
         if (lost) Changed(true);
         return true;
     }
+    // The destination's paper (portrait, mm): a new sheet shape.
     void SetPaper(float widthMm, float heightMm) { if (!open_ || (widthMm == state_.paperWidth && heightMm == state_.paperHeight)) return; state_.paperWidth = widthMm; state_.paperHeight = heightMm; ClearPages(); Layout(); InvalidateRect(hwnd_, nullptr, FALSE); }
     // One rendered page (0-based, premultiplied BGRA).
     void SetPage(int page, UINT width, UINT height, std::vector<BYTE> pixels) {
