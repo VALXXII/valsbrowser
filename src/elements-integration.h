@@ -2095,7 +2095,7 @@ void CreateElementSurfaces(){
     if(!findBar.Create(instance,window,root,std::move(fh)))Log(L"FIND bar unavailable: engine find kept");
     if(!contextToast.Create(instance,window,root,[]{RequestElementFrame();}))Log(L"TOAST unavailable");
     // Spec::help, or a reason cut with « … » (long error, Designer 17/12): the C5 tooltip; at once under the keyboard focus.
-    contextToast.onTip=[](RECT r,const std::wstring& text){if(!chromeTip.Window())return;if(text.empty()){chromeTip.Hide();return;}RECT bounds=NativeChrome::TooltipPlacement::VisibleRect(window);if(contextToast.HasFocus())chromeTip.Show(TipContent(text.c_str()),r,&bounds);else chromeTip.Hover(TipContent(text.c_str()),r,&bounds);};
+    contextToast.onTip=[](RECT r,const std::wstring& text){if(!chromeTip.Window())return;if(text.empty()){chromeTip.Hide();return;}RECT bounds=NativeChrome::TooltipPlacement::VisibleRect(window);const RECT above=contextToast.TipAbove();const RECT* over=IsRectEmpty(&above)?nullptr:&above;if(contextToast.HasFocus())chromeTip.Show(TipContent(text.c_str()),r,&bounds,over);else chromeTip.Hover(TipContent(text.c_str()),r,&bounds,over);};   // the ✕'s tip above the notice (TipAbove)
     if(!fullscreenHint.Create(instance,window,root,[]{RequestElementFrame();}))Log(L"FULLSCREEN hint unavailable");
     fullscreenHint.SetActions([]{if(fullscreen.browser&&!fullscreen.page)ToggleBrowserFullscreen();},[]{FocusPage();});
     NativeChrome::PasswordDemo::Window::Hooks pd;pd.wake=[]{RequestElementFrame();};pd.announce=[](const std::wstring& s){Log(L"PASSWORDS demo "+s);};

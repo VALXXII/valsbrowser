@@ -368,7 +368,7 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
     // --- QA toasts 17/12: a press while the notice changes size (Fenêtres 12). A press counts once the arriving content is
     // the one on screen (opacity >= 0.5) and its button is inside the frame where it is drawn; before, it is ignored; a press
     // begun on the old content never completes on the new one; a progress update keeps a press; keyboard and screen reader
-    // alike; the hover follows a pointer at rest.
+    // alike; the hover follows a pointer at rest; the ✕'s tooltip asks to go above the notice.
     {
         using T = ContextToast::Toast; T t; Require(t.Create(instance, owner, root), "press toast created");
         int calls = 0, taken = 0; auto counted = [&](bool actioned) { ++calls; if (actioned) ++taken; };
@@ -437,7 +437,14 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
         Require(t.HoverForTest() == 0, "pointer at rest, 10 ms: no hover yet");
         t.ClockForTest({}); t.Frame(m0 + Motion::Milliseconds(600)); Require(!t.MorphingForTest() && t.HoverForTest() == T::ActionHit, "the change ends with the pointer still: « Afficher » lit");
         t.PointerAwayForTest(); t.HideNow();
-        t.Dispose();
+        // The ✕'s tooltip asks for the notice's rect (to go above it); the text lane's does not.
+        RECT above{}; std::wstring said; t.onTip = [&](RECT, const std::wstring& text) { said = text; above = t.TipAbove(); };
+        { ContextToast::Spec s = ContextToast::SaveFailedSpec(L"Disque plein"); s.closeName = L"Fermer : le profil sera supprimé définitivement"; s.help = L"Le disque est plein : libérez de la place puis réessayez."; t.Show(s, page, [](bool) {}); settle();
+          RECT card{}; GetWindowRect(t.Window(), &card);
+          t.HoverCloseForTest(true); Require(said == s.closeName && EqualRect(&above, &card), "✕ tooltip: above the notice (its rect on screen)");
+          t.HoverCloseForTest(false); t.HoverTextForTest(true); Require(said == s.help && IsRectEmpty(&above), "the text lane's tooltip: where it was (no « above »)");
+          t.HoverTextForTest(false); }
+        t.onTip = nullptr; t.Dispose();
     }
     // --- Tooltip (C5): never activates, never takes clicks, delay then neighbour instant.
     {

@@ -270,6 +270,10 @@ class Tip {
     bool Multi() const { return !content_.detail.empty() || wrapped_; }
     bool wrapped_ = false;
     void SetBounds(const RECT* b) { hasBounds_ = b != nullptr; if (b) bounds_ = *b; }
+    // Optional: the tip goes above this rect (screen px) when there is room, centred on the target; else as usual.
+    // Only the notice's ✕ asks for it (its tip would cover the notice's lines); every other caller passes none.
+    RECT above_{}; bool hasAbove_ = false;
+    void SetAbove(const RECT* a) { hasAbove_ = a != nullptr; if (a) above_ = *a; }
     // Separate caps, one per key (« Ctrl » « Maj » « M », like the shortcuts panel; Paper p-I-0 tooltip keycaps):
     // each at least 24 wide, 4 apart. A literal « + » key stays a key.
     static std::vector<std::wstring> Keys(const std::wstring& shortcut) {
@@ -334,7 +338,9 @@ class Tip {
     void Place() {
         const SIZE size{PopupKit::Px(owner_, width_), PopupKit::Px(owner_, height_)};
         const RECT area = TooltipPlacement::Bounds(PopupKit::WorkArea(target_), hasBounds_ ? &bounds_ : nullptr);
-        const POINT p = TooltipPlacement::Place(target_, size, area, PopupKit::Px(owner_, offset_), PopupKit::Px(owner_, TooltipPlacement::marginDip)).at;
+        const int gap = PopupKit::Px(owner_, offset_), margin = PopupKit::Px(owner_, TooltipPlacement::marginDip);
+        TooltipPlacement::Result over;
+        const POINT p = hasAbove_ && TooltipPlacement::PlaceAbove(target_, above_, size, area, gap, margin, over) ? over.at : TooltipPlacement::Place(target_, size, area, gap, margin).at;
         SetWindowPos(hwnd_, HWND_TOP, p.x, p.y, size.cx, size.cy, SWP_NOACTIVATE);
         chrome_.Resize();
     }
@@ -379,9 +385,9 @@ public:
     void Dispose() { pump_.Stop(); uia_.Detach(); chrome_.Dispose(); if (hwnd_ && IsWindow(hwnd_)) DestroyWindow(hwnd_); hwnd_ = nullptr; shown_ = pending_ = false; }
     // Pointer rest on a target: after 600 ms, or at once if a tip showed less than 300 ms ago.
     // `bounds` (optional, screen px) narrows the monitor work area the tip is clamped to.
-    void Hover(const Content& content, RECT targetScreen, const RECT* bounds = nullptr) {
+    void Hover(const Content& content, RECT targetScreen, const RECT* bounds = nullptr, const RECT* above = nullptr) {
         if (!hwnd_ || blocked_ || content.label.empty()) return;
-        SetBounds(bounds);
+        SetBounds(bounds); SetAbove(above);
         const bool same = shown_ && !hiding_ && content == content_ && EqualRect(&target_, &targetScreen);
         content_ = content; target_ = targetScreen; if (same) return;
         const bool neighbour = (shown_ && !hiding_) || (hiddenTick_ && GetTickCount64() - hiddenTick_ < static_cast<ULONGLONG>(Layout::neighbourMs));
@@ -390,7 +396,7 @@ public:
     }
     // Keyboard focus (or an explicit request): shows at once, with the 120 ms fade.
     void Show(const std::wstring& text, const std::wstring& shortcut, RECT targetScreen) { Show(Content{text, shortcut, L""}, targetScreen); }
-    void Show(const Content& content, RECT targetScreen, const RECT* bounds = nullptr) { if (!hwnd_ || blocked_ || content.label.empty()) return; SetBounds(bounds); content_ = content; target_ = targetScreen; Appear(!shown_ || hiding_); }
+    void Show(const Content& content, RECT targetScreen, const RECT* bounds = nullptr, const RECT* above = nullptr) { if (!hwnd_ || blocked_ || content.label.empty()) return; SetBounds(bounds); SetAbove(above); content_ = content; target_ = targetScreen; Appear(!shown_ || hiding_); }
     // A popover hangs from the toolbar (#125 E1b card): the tip showing (or about to) goes at once, no other one shows
     // over it until it is gone — as under the modal menus, which get every pointer move while they are open.
     void Block(bool on) { blocked_ = on; if (on) HideNow(); }

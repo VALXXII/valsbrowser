@@ -96,6 +96,7 @@ private:
     Spec spec_; std::function<void(bool)> done_; RECT page_{}; float bottomReserve_ = 0;
     bool visible_ = false, leaving_ = false, reduced_ = false, hovered_ = false, keyboard_ = false, helpTip_ = false;
     int tipKind_ = 0;                                    // the tooltip up: 0 none, 1 the text lane, 2 the ✕ (closeName)
+    RECT tipAbove_{};                                    // the ✕'s tooltip: the card on screen, to go above it (TipAbove)
     POINT cursorForTest_{}; bool cursorSet_ = false;     // tests: the pointer in the window (client px) instead of the real one
     int hover_ = 0, pressed_ = 0, focus_ = 0; Motion::Time phase_{}; float width_ = 0, height_ = 0;
     ULONGLONG remaining_ = 0, resumed_ = 0; Motion::Time deadline_{}; bool timing_ = false;
@@ -368,10 +369,11 @@ private:
         tipKind_ = kind; helpTip_ = kind == 1;
         if (!kind) { onTip(RECT{}, L""); return; }
         const auto box = kind == 2 ? CloseBox() : StatusLane(); RECT r{Px(box.left), Px(box.top), Px(box.right), Px(box.bottom)}; MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT*>(&r), 2);
+        tipAbove_ = {}; if (kind == 2) GetWindowRect(hwnd_, &tipAbove_);   // the ✕'s tip goes above the card: under the ✕ it covers the lines
         onTip(r, kind == 2 ? spec_.closeName : TipText());
     }
     // Hides whichever tooltip is up (the toast leaves or changes content).
-    void HideTip() { if (tipKind_ && onTip) onTip(RECT{}, L""); tipKind_ = 0; helpTip_ = false; }
+    void HideTip() { if (tipKind_ && onTip) onTip(RECT{}, L""); tipKind_ = 0; helpTip_ = false; tipAbove_ = {}; }
     const std::wstring& Said() const { return spec_.help.empty() ? spec_.detail : spec_.help; }
     void Finish(bool actioned) {
         HideTip();
@@ -427,6 +429,9 @@ private:
 public:
     // Spec::help's tooltip: the owner's tooltip shows `text` at `anchor` (screen px); an empty text hides it.
     std::function<void(RECT anchor, const std::wstring& text)> onTip;
+    // Inside onTip: for the ✕'s tooltip, the card on screen (px), which the tooltip goes above when there is room
+    // (Tooltip::Tip's `above`); an empty rect for the text lane's tooltip, which stays where it is.
+    RECT TipAbove() const { return tipKind_ == 2 ? tipAbove_ : RECT{}; }
     ~Toast() { Dispose(); }
     bool Create(HINSTANCE instance, HWND owner, const std::wstring& root, std::function<void()> wake = nullptr) {
         owner_ = owner; motion_.EnablePolish(); chrome_.SetMotion(&motion_);
