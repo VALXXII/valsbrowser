@@ -175,7 +175,7 @@ try:
             N = " "
             FAILED = "Copie impossible" + N + ": une autre application utilise le presse-papiers. Réessayez."
             WB = "document.querySelector('[data-cp=\"code\"]')"
-            cdp.js("document.querySelector('[aria-label=\"Copier le code\"]').dataset.cp='code'")
+            cdp.js("(b=>{b.dataset.cp='code';b.scrollIntoView({block:'center'})})(document.querySelector('[aria-label=\"Copier le code\"]'))"); sleep(.2)   # room above it for its bubble
             WSTATE = """(()=>{const b=""" + WB + """,s=b.querySelectorAll('.cp-ic svg'),t=document.getElementById('cb-tip'),r=b.getBoundingClientRect(),tr=t&&!t.hidden?t.getBoundingClientRect():null;
               return {label:b.getAttribute('aria-label'),word:b.querySelector('.cp-w').textContent,done:b.classList.contains('done'),w:r.width,h:r.height,
                 op:[...s].map(x=>getComputedStyle(x).opacity),tr:getComputedStyle(s[0]).transitionDuration,tip:t&&!t.hidden?t.textContent:'',above:tr?tr.bottom<=r.top:null,
