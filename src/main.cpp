@@ -334,7 +334,7 @@ NativeChrome::FolderPicker::Popover folderPicker;   // #138 « Personnaliser… 
 constexpr int SidebarToggleCommand=NativeChrome::Chrome::SidebarToggleId;int forcedLayout=-1;BrowserSettings::TabsPosition LayoutInEffect();void LogLayout();std::wstring LayoutLine();int TabLayoutArg(const wchar_t* args);bool SidebarEdgeDown(float x);void SidebarEdgeMove(float x);void SidebarEdgeUp(bool commit);void SidebarEdgeLook(int state);bool SidebarEdgeKey(WPARAM key);void SidebarEdgeReset();bool SidebarEdgeDragging();void ApplyLayout();float DrawerReserveDip();void SyncDrawerReserve();void SetTabsPosition(BrowserSettings::TabsPosition p);void SidebarPopover(bool open);bool AnnotationButtonDimmed();RECT RegionScreen(int id);bool ColumnPopoverAt(int id,float gap,POINT& bottomLeft);void UpdateFont();void SidebarPrepare();void ToggleSidebar();void SidebarHoles();bool SidebarDragMove(POINT point);void SidebarDragEnd(bool commit);
 extern bool keepSettingsAcrossLayout; /* the Réglages drawer stays open across a layout change it made (ApplyLayout) */
 // « Onglets » (quality review 16/12): src/tabs-integration.h, included at the end.
-constexpr UINT_PTR SidebarAutoScrollTimerId=0x5441,LayoutDrawersTimerId=0x5442;void TabsAnnounce(long long key,const std::wstring& text,const wchar_t* activity);void CloseTabByKeys(int index);void MoveTabByKeys(int step);void SidebarAutoScroll(float y);void SidebarAutoScrollTick();void FocusModeAnnounce();void SessionNotSaved(int why);void VolumesNotSaved(int why);int TabsWriteFailure(int error);int TabsReplaceFailure(unsigned long error);void TabsSavedAgain(const wchar_t* id);void ReopenTabLimit();int CloseWindowNote();bool ReopenClosedWindow(int tab,bool onlyIfNewest);std::string ClosedWindowText();void ReopenedWindowArgs(const wchar_t* args);void ReopenedWindowPlace(int& show);void ReopenedWindowAnnounce();bool LayoutWaitsForDrawers(bool keep);void LayoutDrawersTick();
+constexpr UINT_PTR SidebarAutoScrollTimerId=0x5441,LayoutDrawersTimerId=0x5442,LayoutGlideTimerId=0x5443;void SwitchLayoutNow(bool keep);void LayoutGlideApply();void LayoutGlideTick();void TabsAnnounce(long long key,const std::wstring& text,const wchar_t* activity);void CloseTabByKeys(int index);void MoveTabByKeys(int step);void SidebarAutoScroll(float y);void SidebarAutoScrollTick();void FocusModeAnnounce();void SessionNotSaved(int why);void VolumesNotSaved(int why);int TabsWriteFailure(int error);int TabsReplaceFailure(unsigned long error);void TabsSavedAgain(const wchar_t* id);void ReopenTabLimit();int CloseWindowNote();bool ReopenClosedWindow(int tab,bool onlyIfNewest);std::string ClosedWindowText();void ReopenedWindowArgs(const wchar_t* args);void ReopenedWindowPlace(int& show);void ReopenedWindowAnnounce();bool LayoutWaitsForDrawers(bool keep);void LayoutDrawersTick();
 bool SyncBookmarkChrome();void BookmarksChanged();void ToggleBookmarksDrawer(bool keyboard);bool BookmarkedSite(const std::wstring& site);long long AccessibleBandItemKey(int region);
 // Self-update host hooks (no-ops in unstamped builds).
 std::wstring AboutTitle(){
@@ -615,7 +615,7 @@ SV::Box ContentBox(){namespace View=NativeChrome::Design::Viewport;
     // With the annotation mode (Paper 203J-0): under the banner, 4 DIP before the chat card. R25: while the banner slides the
     // page keeps its size and only moves (no relayout per frame), as in the normal chrome.
     if(chrome.floating&&!InFullscreen()){auto f=FM::Content(chrome.ClientWidth(),chrome.height,FM::ChatReserve(ChatInsetDip()),chrome.annotationBand);if(AnnotationBandSliding())f.bottom+=f.top-FM::pageInset;return {f.left,f.top,f.right,f.bottom};}
-    auto c=SV::Content(chrome.width,chrome.height);c.top=chrome.ContentTop();const float inset=NativeChrome::Sidebar::Zone::inset; /* #127 (Val): 4 DIP around the page in both layouts */c.left=chrome.sidebar?chrome.SidebarZoneLeft():inset;c.right=std::max(c.left,chrome.width-inset-ChatInsetDip());   /* #127 panel layouts: ChatInsetDip includes the 4 DIP gap to the chat card */
+    auto c=SV::Content(chrome.width,chrome.height);c.top=chrome.ContentTop();const float inset=NativeChrome::Sidebar::Zone::inset; /* #127 (Val): 4 DIP around the page in both layouts */c.left=chrome.glideLeft>=0?chrome.glideLeft:chrome.sidebar?chrome.SidebarZoneLeft():inset;c.right=std::max(c.left,chrome.width-inset-ChatInsetDip());   /* #127 panel layouts: ChatInsetDip includes the 4 DIP gap to the chat card */
     if(const float drawer=DrawerReserveDip();drawer>0){if(chrome.sidebar)c.left=std::min(c.right,std::max(c.left,chrome.side.drawerDock+drawer+inset));else c.right=std::max(c.left,std::min(c.right,chrome.width-drawer-inset));} /* #127 (Val, B): an open drawer: the page stops 4 DIP before it, its right corners rounded; #143: in the side panel's layouts it docks against the panel, the page starts 4 DIP after it */ /* the chat panel sits at the right of the page area: the page shrinks, it is never covered */c.bottom=chrome.height-inset;if(AnnotationBandSliding())c.bottom+=chrome.annotationBand; /* R25: while the annotation band slides, the page keeps its size and only moves (its bottom goes past the window, unseen): no relayout per frame */if(InFullscreen()){c={0,0,chrome.width,chrome.height};}c.bottom=std::max(c.top,c.bottom);return c;}
 struct SplitView{int group=0,active=-1;float min=SV::minWidthCss;std::vector<std::shared_ptr<Tab>> members;std::vector<float> weights;SV::Arrangement a;};
 SplitView CurrentSplit(){
@@ -3206,7 +3206,7 @@ void SettingChanged(BrowserSettings::Change change){
     case Change::CustomSearch:break;
     case Change::TabPosition:case Change::ConfirmCloseTabs:case Change::CloseWithLastTab:case Change::MuteBackground:ApplyTabSettings();break;
     case Change::Autoplay:ApplyMediaSettings();break;
-    case Change::TabsPosition:{const bool keep=settingsDrawer.Open();forcedLayout=-1;if(!LayoutWaitsForDrawers(keep)){keepSettingsAcrossLayout=keep;ApplyLayout();keepSettingsAcrossLayout=false;if(window&&chrome.sidebar)Layout();if(keep)settingsDrawer.Relaid();}settingsDrawer.Changed();}Log(std::wstring(L"SETTINGS tabs position ")+BrowserSettings::Info(settings.tabsPosition).label);break;
+    case Change::TabsPosition:{const bool keep=settingsDrawer.Open();forcedLayout=-1;if(!LayoutWaitsForDrawers(keep))SwitchLayoutNow(keep); /* « Onglets » 20: the layouts glide (src/tabs-integration.h) */settingsDrawer.Changed();}Log(std::wstring(L"SETTINGS tabs position ")+BrowserSettings::Info(settings.tabsPosition).label);break;
     case Change::GrayscaleText:Log(settings.grayscaleText?L"SETTINGS grayscale text on: applies at next launch":L"SETTINGS grayscale text off: applies at next launch");break;
     // Réglages › « Annotations »: the launch prompt is read by the mode when it next needs it (src/annotation-mode.h, Prefs).
     case Change::AnnotationConnectPrompt:Log(BrowserSettings::ConnectPromptActive(settings)?L"SETTINGS annotation connect prompt on (« Plus tard » count reset)":L"SETTINGS annotation connect prompt off");break;
@@ -5781,7 +5781,8 @@ double SidebarNowMs(){return std::chrono::duration<double,std::milli>(std::chron
 // tab menu (SetTabsPosition) take over again; the fold button, Ctrl+Maj+, and the edge switch it for the run only.
 BrowserSettings::TabsPosition LayoutInEffect(){return forcedLayout>=0?static_cast<BrowserSettings::TabsPosition>(forcedLayout):settings.tabsPosition;}
 SBar::Mode SidebarEdgeTarget();
-SBar::Mode SidebarEffective(){if(SidebarEdgeDragging())return SidebarEdgeTarget();   // the edge drag's mode (SidebarEdgeMove); the fold animates to it (#143)
+bool LayoutGlideSideMode(SBar::Mode& held);   // « Onglets » 20: the leaving column keeps its mode (src/tabs-integration.h)
+SBar::Mode SidebarEffective(){{SBar::Mode held;if(LayoutGlideSideMode(held))return held;}if(SidebarEdgeDragging())return SidebarEdgeTarget();   // the edge drag's mode (SidebarEdgeMove); the fold animates to it (#143)
     const bool compact=LayoutInEffect()==BrowserSettings::TabsPosition::Compact;
     return SBar::Effective(compact?SBar::Mode::Compact:SBar::Mode::Complete,chrome.width);}
 // One log line with the active layout at start and at every change (Fix's tests read it): « layout: top|side|compact »,
@@ -5835,7 +5836,7 @@ void SidebarPrepare(){
     // page's top (4, under the annotation banner when it is there).
     V::DrawerTopValue()=!chrome.sidebar?V::top:chrome.sideHidden?std::max(chrome.annotationBand,SBar::Zone::inset):(SidebarEffective()==SBar::Mode::Compact?SBar::Zone::compactDrawerTop:SBar::Zone::drawerTop);
     if(window){bookmarkToast.pageLeftPx=chrome.sidebar?S(DrawerReserveDip()>0?std::max(chrome.SidebarZoneLeft(),chrome.side.drawerDock+DrawerReserveDip()+SBar::Zone::inset):chrome.SidebarZoneLeft()):0; /* #143: after a drawer docked against the panel */bookmarkToast.pageBottomPx=chrome.sidebar?S(SBar::Zone::inset):0;}
-    if(!chrome.sidebar){chrome.sidebarResizable=false;chrome.sidebarEdge=0;LogLayout();return;}const double now=SidebarNowMs();const auto mode=SidebarEffective();
+    if(!chrome.sidebar){chrome.sidebarResizable=false;chrome.sidebarEdge=0;LayoutGlideApply();LogLayout();return;}const double now=SidebarNowMs();const auto mode=SidebarEffective();
     // The complete width: the profile's « side-width », or the edge being dragged.
     if(!SidebarEdgeDragging()){const auto mnow=NativeChrome::Motion::Now();const float saved=SBar::Resize::Clamp((float)settings.sideWidth);
         if(!sideWidthKnown){sideWidthSpring.Snap(saved);sideWidthKnown=true;}
@@ -5854,7 +5855,7 @@ void SidebarPrepare(){
     // The presented width on whole device pixels: the page's left (ContentBox -> PixelRect) and the column's edge are then
     // the same pixel at every DPI (#143: never a page over the column).
     {float w=sidebarFold.ColumnWidth(now);if(window){const float k=GetDpiForWindow(window)/96.f;if(k>0)w=std::round(w*k)/k;}chrome.sidebarColumn=w;}
-    chrome.sidebarTitles=sidebarFold.Titles(now);chrome.sidebarOverlay=sidebarHover.open;
+    chrome.sidebarTitles=sidebarFold.Titles(now);chrome.sidebarOverlay=sidebarHover.open;LayoutGlideApply();   // « Onglets » 20: the column cut on the glide
     if(chrome.sideHidden){sidebarHover.Close();chrome.sidebarOverlay=false;if(sideReveal.wide){chrome.sidebarMode=SBar::Mode::Complete;chrome.sidebarTitles=1;}}   // Focus: its own way back (SideFocusEvaluate); the address in compact: the complete column
     chrome.sideMorphing=moving||chrome.MorphMoving(NativeChrome::Motion::Now());   // §2: the pieces glide while the column folds
     chrome.annotateDimmed=chrome.annotateShown&&AnnotationButtonDimmed();
@@ -6425,6 +6426,7 @@ case WM_TIMER:
     if(w==AudioSaveTimerId){AudioSaveDue();return 0;}
     if(w==SidebarAutoScrollTimerId){SidebarAutoScrollTick();return 0;}
     if(w==LayoutDrawersTimerId){LayoutDrawersTick();return 0;}
+    if(w==LayoutGlideTimerId){LayoutGlideTick();return 0;}
     if(w==MotionLabTimerId){MotionLabDownloadTick();return 0;}
     if(w==SplitTestTimer){SplitTestStep();return 0;}
     if(w==ExitClearTimerId){Log(L"SETTINGS clear on exit: timed out, closing");FinishExitClear();return 0;}

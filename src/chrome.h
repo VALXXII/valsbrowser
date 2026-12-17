@@ -363,7 +363,7 @@ public:
     IDWriteFontCollection* FontCollection()const{return fonts;}
     IWICImagingFactory* Imaging()const{return wic;}
     ID2D1RenderTarget* SwapTarget(ID2D1RenderTarget* next){auto old=target;target=next;return old;}
-    void RecreateTarget(){DropGhostLayer();DropFade();ClearFaviconBitmaps();Drop(lottieBitmap);DropDownloadIcon();DropAudioIcon();DropRipple();lottieSide=0;for(auto& b:bitmaps)Drop(b.second);bitmaps.clear();Drop(brush);Drop(target);hwndTarget=nullptr;Resize();}
+    void RecreateTarget(){Drop(glidePicture);DropGhostLayer();DropFade();ClearFaviconBitmaps();Drop(lottieBitmap);DropDownloadIcon();DropAudioIcon();DropRipple();lottieSide=0;for(auto& b:bitmaps)Drop(b.second);bitmaps.clear();Drop(brush);Drop(target);hwndTarget=nullptr;Resize();}
     float TextWidth(const std::wstring& value,float size,bool medium=false,bool tabular=false,float tracking=0){if(value.empty())return 0;IDWriteTextLayout* layout=nullptr;TextMeasure m;if(FAILED(CachedTextLayout(value,{0,0,4096,32},size,tabular,medium,tracking,&layout,m)))return 0;DWRITE_TEXT_METRICS metrics{};layout->GetMetrics(&metrics);Drop(layout);return metrics.widthIncludingTrailingWhitespace;}
     // Toolbar button drawn in its hover state while the popover it opened is shown.
     int latched=0;
@@ -890,7 +890,7 @@ public:
     std::wstring AnnotateHelp() const { return Enabled('N')&&!annotateOff ? std::wstring(TR(a11y_annotate_help)) : std::wstring(AnnotateTip()); }
     std::function<void(ID2D1RenderTarget*,ID2D1Factory*,ID2D1SolidColorBrush*,D2D1_RECT_F,Motion::InteractionVisual,bool focus)> paintAnnotate;
     float AnnotateRight()const{return (audioShown?AudioLeft:97.f)+6;}   // from the right edge: 6 DIP left of Audio/History
-    float ContentTop()const{if(sidebar&&!contentOnly)return side.bar+annotationBand;   /* #127: 40 over the complete column, 32 over the compact one */return Design::Vertical::ContentTop(bandShown)+annotationBand;}
+    float ContentTop()const{if(glideTop>=0&&!contentOnly)return glideTop;   /* « Onglets » 20: on the layouts' glide */if(sidebar&&!contentOnly)return side.bar+annotationBand;   /* #127: 40 over the complete column, 32 over the compact one */return Design::Vertical::ContentTop(bandShown)+annotationBand;}
     D2D1_RECT_F BandRect(int i)const{if(sidebar){if(sidebarPopover&&i>=0&&i<(int)sidePop.grid.tiles.size())return R(sidePop.grid.tiles[i]);const auto& L=SideColumn();if(i>=0&&i<SideBookmarkTiles(L))return R(SideBookmarkTile(L,i));return {};}if(i<0||i>=(int)band.left.size())return {};return {band.left[i],BookmarksBar::Layout::top,band.left[i]+band.width[i],BookmarksBar::Layout::bottom};}
     // The title's box inside band item i (DIP): after the 16 DIP icon and its gap, before the folder
     // chevron; the in-place rename editor sits exactly here (design/bookmark-inline-rename-plan.md).
@@ -1218,7 +1218,7 @@ public:
         const D2D1_RECT_F line{0,bar.top,0,bar.bottom};
         if(editing){if(!DrawSiteImage(editFavicon,slot)){if(!editIcon&&address.security==Security::Local)PathGlyph(A::monitorPath,slot,sidebar?addressGlyph:A::localIcon,D2D1::ColorF(1,1,1,addressGlyphOpacity));else Icon(editIcon?editIcon:address.icon(),slot,addressGlyph,addressGlyphOpacity);}return;}
         if(address.security==Security::Empty){Icon(L"search",slot,addressGlyph,addressGlyphOpacity);
-            Text(TR(chrome_address_placeholder),{bar.left+addressTextInset,line.top,right,line.bottom},addressFont,Design::Text::address,false,Design::Type::address.medium,AddressTracking());return;}
+            Text(TR(chrome_address_placeholder),{bar.left+addressTextInset,line.top,right,line.bottom},addressFont,Design::Text::address*layoutTexts,false,Design::Type::address.medium,AddressTracking());return;}
         const bool danger=address.security==Security::CertificateError;
         float x=bar.left+addressTextInset;
         if(address.security==Security::Local){
@@ -1259,7 +1259,7 @@ public:
         bool hostSeen=false;
         for(auto& run:address.runs){if(x>=right)break;if(addressHostOnly){if(run.tone==Tone::Primary)hostSeen=true;else if(hostSeen)break;}
             const float w=TextWidth(run.text,addressFont,Design::Type::address.medium,false,AddressTracking());
-            const float opacity=run.tone==Tone::Primary?A::primary:run.tone==Tone::Danger?1.f:A::secondary;
+            const float opacity=(run.tone==Tone::Primary?A::primary:run.tone==Tone::Danger?1.f:A::secondary)*layoutTexts;
             if(run.tone==Tone::Danger)ink=DangerColor();
             Text(run.text,{x,line.top,x+w+1,line.bottom},addressFont,opacity,false,Design::Type::address.medium,AddressTracking());
             if(run.strike){auto m=MeasureText(L"x",{x,line.top,x+w+1,line.bottom},addressFont);const float y=std::round(m.originY+m.baseline-addressFont*.27f);
@@ -1289,6 +1289,42 @@ public:
     Motion::Time edgeHoverAt{};
     float EdgeAlpha(Motion::Time now)const{if(sidebarEdge==2)return 1;if(sidebarEdge!=1)return 0;const double ms=std::chrono::duration<double,std::milli>(now-edgeHoverAt).count()-150;return (float)std::clamp(ms/120,0.0,1.0);}
     float sidebarTitles=1;                               // titles and labels (fold animation)
+    // Quality review 16/12, « Onglets » 20: « En haut » <-> « Panneau latéral » glides (the host: src/tabs-integration.h).
+    // layoutTexts: the tab titles of the top bar and the address text, faded out then in; glideTop >= 0: the page's top
+    // on the spring; glideLeft >= 0: its left in the top bar's layout; glideButtons >= 0: the window buttons between
+    // their top bar (0) and side panel (1) boxes and glyphs, drawn by Paint over the rest (the layouts skip theirs). The
+    // leaving layout is one picture (CaptureGlidePicture, without the window buttons): pieces of it under the live side
+    // layout (glideUnder: the top bar, cut at the bar's height) or over the live top bar (glideOver: the column, cut at
+    // its presented width); liveAlpha / liveClip: the live top bar fading in under its height.
+    float layoutTexts=1,glideTop=-1,glideLeft=-1,glideButtons=-1,liveAlpha=1,liveClip=-1;
+    struct GlidePiece{D2D1_RECT_F clip;float alpha;};ID2D1Bitmap* glidePicture=nullptr;std::vector<GlidePiece> glideUnder,glideOver,liveSide;   // liveSide: the live side layout's pieces (the column cut at p, its bar fading in)
+    void ReleaseGlidePicture(){Drop(glidePicture);glideUnder.clear();glideOver.clear();liveSide.clear();}
+    template<class F> void InGlidePieces(const std::vector<GlidePiece>& pieces,F paint){
+        for(const auto& g:pieces){if(g.alpha<=.002f||g.clip.right<=g.clip.left||g.clip.bottom<=g.clip.top)continue;ID2D1Layer* l=nullptr;
+            if(g.alpha<1&&SUCCEEDED(target->CreateLayer(nullptr,&l)))target->PushLayer(D2D1::LayerParameters(g.clip,nullptr,D2D1_ANTIALIAS_MODE_ALIASED,D2D1::IdentityMatrix(),g.alpha),l);else target->PushAxisAlignedClip(g.clip,D2D1_ANTIALIAS_MODE_ALIASED);
+            paint();if(l){target->PopLayer();Drop(l);}else target->PopAxisAlignedClip();}}
+    void DrawGlidePieces(const std::vector<GlidePiece>& pieces){
+        if(!glidePicture)return;
+        for(const auto& g:pieces){if(g.alpha<=.002f||g.clip.right<=g.clip.left||g.clip.bottom<=g.clip.top)continue;
+            target->PushAxisAlignedClip(g.clip,D2D1_ANTIALIAS_MODE_ALIASED);target->DrawBitmap(glidePicture,D2D1::RectF(0,0,ClientWidth(),height),std::min(1.f,g.alpha),D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);target->PopAxisAlignedClip();}}
+    // The window buttons on the glide: 32 x 32, glyph 14 in the top bar; 32 x 28, glyph 12 in the panel's bar.
+    void DrawGlideButtons(int hover,int focus,Motion::Time now){
+        if(glideButtons<0)return;namespace Z=Sidebar::Zone;const float q=std::clamp(glideButtons,0.f,1.f),W=ClientWidth();
+        const float sideBar=sidebarMode==Sidebar::Mode::Compact?Z::compactBar:Z::bar,cy=sideBar/2,right=W-Z::buttonRight;
+        const D2D1_RECT_F top[3]={{W-118,4,W-86,36},{W-78,4,W-46,36},{W-38,4,W-6,36}};
+        D2D1_RECT_F panel[3];panel[2]={right-Z::buttonW,cy-Z::buttonH/2,right,cy+Z::buttonH/2};
+        panel[1]={panel[2].left-Z::buttonGap-Z::buttonW,panel[2].top,panel[2].left-Z::buttonGap,panel[2].bottom};panel[0]={panel[1].left-Z::buttonGap-Z::buttonW,panel[2].top,panel[1].left-Z::buttonGap,panel[2].bottom};
+        auto mix=[q](float a,float b){return a+(b-a)*q;};const int ids[3]={'m','M','X'};
+        for(int i=0;i<3;++i)DrawWindowGlyph(ids[i],{mix(top[i].left,panel[i].left),mix(top[i].top,panel[i].top),mix(top[i].right,panel[i].right),mix(top[i].bottom,panel[i].bottom)},hover,focus,now,mix(14,Z::glyph));}
+    // The leaving layout, as it is on screen (its texts already faded), into glidePicture.
+    bool CaptureGlidePicture(const std::vector<std::wstring>& titles,int selected,Motion::Time now,bool withButtons=false){
+        ReleaseGlidePicture();if(!target||!brush||contentOnly||floating)return false;
+        ID2D1BitmapRenderTarget* layer=nullptr;if(FAILED(target->CreateCompatibleRenderTarget(D2D1::SizeF(ClientWidth(),height),&layer))||!layer)return false;
+        const float buttons=glideButtons;glideButtons=withButtons?-1.f:0.f;   // the window buttons glide on their own (in the reduced motion cross-fade, in the picture)
+        ID2D1RenderTarget* keep=SwapTarget(layer);layer->BeginDraw();layer->Clear(D2D1::ColorF(Design::Surface::canvas,Design::Surface::canvas,Design::Surface::canvas));
+        if(sidebar)PaintSidebar(titles,selected,false,0,0,now);else DrawChrome(titles,selected,false,0,0,nullptr,now,true);
+        const HRESULT hr=layer->EndDraw();SwapTarget(keep);glideButtons=buttons;
+        if(SUCCEEDED(hr))layer->GetBitmap(&glidePicture);layer->Release();return glidePicture!=nullptr;}
     float sidebarScroll=0;                               // tab list scroll
     int sidebarDrag=-1;float sidebarDragY=0,sidebarDragTopAtDrop=0;int sidebarInsert=-1;   // tab dragged in the list: its row, pointer top, drop slot
     std::vector<std::wstring> sideDetails;               // host: per tab, the tooltip's second line (domain)
@@ -1402,14 +1438,14 @@ public:
     void SideGlyph(const char* d,D2D1_RECT_F box,float size,float alpha){PathGlyph(d,box,size,D2D1::ColorF(1,1,1,alpha));}
     float Hovered(int id,int hover,Motion::Time now){return motion?motion->Visual(id,now).hover:(hover==id?1.f:0.f);}
     // Window buttons (01 1Q00-0): glyph 12, stroke 1.8 / 24, white 70 %; hover keeps the app's plates (close warms red).
-    void DrawWindowGlyph(int id,D2D1_RECT_F box,int hover,int focus,Motion::Time now){
+    void DrawWindowGlyph(int id,D2D1_RECT_F box,int hover,int focus,Motion::Time now,float glyphSize=Sidebar::Zone::glyph){
         namespace Z=Sidebar::Zone;auto v=motion?motion->Visual(id,now):Motion::InteractionVisual{hover==id?1.f:0.f,0};
         const float h=std::clamp(v.hover,0.f,1.f),p=std::clamp(v.press,0.f,1.f);
         D2D1_COLOR_F ink=D2D1::ColorF(1,1,1,Z::glyphAlpha);
         if(id=='X'){if(h>0||p>0)FillBox(box,Design::Radius::control,D2D1::ColorF(250/255.f,106/255.f,89/255.f,.30f*h+.12f*p));ink=D2D1::ColorF(1,1+(208/255.f-1)*h,1+(200/255.f-1)*h,Z::glyphAlpha+(.95f-Z::glyphAlpha)*h);}
         else if(h>0||p>0)White(box,Design::Radius::control,Sidebar::Look::toolHover*(h+p));
         if(focus==id)FocusRing(box,Design::Radius::control);
-        const float cx=(box.left+box.right)/2,cy=(box.top+box.bottom)/2,s=Z::glyph/24,w=Z::glyphStroke;   // 24-unit glyph scaled to 12
+        const float cx=(box.left+box.right)/2,cy=(box.top+box.bottom)/2,s=glyphSize/24,w=1.8f*glyphSize/24;   // 24-unit glyph scaled to 12 (14 in the top bar: « Onglets » 20)
         brush->SetColor(ink);ID2D1StrokeStyle* round=nullptr;D2D1_STROKE_STYLE_PROPERTIES sp{};sp.startCap=sp.endCap=D2D1_CAP_STYLE_ROUND;factory->CreateStrokeStyle(sp,nullptr,0,&round);
         auto at=[&](float x,float y){return D2D1::Point2F(cx+(x-12)*s,cy+(y-12)*s);};
         if(id=='m')target->DrawLine(at(4,12),at(20,12),brush,w,round);
@@ -1829,7 +1865,7 @@ public:
             PaintSidePopover(hover,focus,now);DrawChatFrame();DrawSplit();return;}   // Mode Focus (src/sidebar.h FocusSide)
         // Window bar: compact navigation + address (02 1Q3F-0), window buttons.
         if(!side.addressInColumn){for(int id:{'B','F','R'}){const auto& b=id=='B'?side.back:id=='F'?side.forward:side.reload;PaintSideButton(id,Morph(id,b,now),sidebarOverlay?0:hover,sidebarOverlay?0:focus,now,1,side.navPlates);}PaintSideAddress(side,editing&&!sidebarOverlay,hover,focus,now,1);}
-        for(int id:{'m','M','X'})DrawWindowGlyph(id,id=='m'?R(side.minimize):id=='M'?R(side.maximize):R(side.close),hover,focus,now);
+        if(glideButtons<0)for(int id:{'m','M','X'})DrawWindowGlyph(id,id=='m'?R(side.minimize):id=='M'?R(side.maximize):R(side.close),hover,focus,now);
         // Under the page windows: the canvas around the page's rounded corners is the window's own. The docked column's paint
         // stops at the page's edge (Sidebar::Complete::minimumLayout): laid out wider than shown (it folds / unfolds) or its
         // pieces gliding, its last 12 DIP fade into the canvas instead of being cut by the page (Val 25 nov., #143).
@@ -1958,7 +1994,7 @@ public:
             // Narrow selected tab: the close glyph cross-fades in over the favicon it replaces.
             const float closeShown=closable?(focus==CloseBase+n?1.f:tabHover):0.f;
             DrawFavicon(n,{favicon.left,favicon.top,favicon.right,favicon.bottom},(strip.SwapsClose(n,selected)?1-closeShown:1)*(asleep?.4f:1)*a);
-            if(strip.Titled()&&title.right-title.left>=Design::Size::icon)Text(titles[n],{title.left,title.top,title.right,title.bottom},Design::Type::label.size,(n==selected?Design::Text::secondary:asleep?.32f:Design::Text::muted)*a,false,Design::Type::label.medium,Design::Type::label.tracking);
+            if(strip.Titled()&&title.right-title.left>=Design::Size::icon)Text(titles[n],{title.left,title.top,title.right,title.bottom},Design::Type::label.size,(n==selected?Design::Text::secondary:asleep?.32f:Design::Text::muted)*a*layoutTexts,false,Design::Type::label.medium,Design::Type::label.tracking);
             // Paper v2: with the close showing, the title dissolves into the tab surface over 20 DIP
             // and the close sits on solid surface; at rest the title keeps the full width and its « … ».
             const float titleVeil=strip.Titled()&&strip.HasClose()&&closable?std::min(1.f,closeShown):0.f;
@@ -1978,7 +2014,10 @@ public:
     std::wstring AssetsReport(){std::wstring s=L"bitmaps="+std::to_wstring(bitmaps.size())+L" fonts="+std::to_wstring(fonts?fonts->GetFontFamilyCount():0)+L" missing=";for(auto& b:bitmaps)if(!b.second)s+=b.first+L";";return s;}
     // `dirty`: client DIP.
     void Paint(const std::vector<std::wstring>& titles,int selected,const std::wstring& uri,bool editing,int hover,int focus,const D2D1_RECT_F* dirty=nullptr,Motion::Time now=Motion::Now()){(void)uri;/* the field reads `address`, set by the host */if(!target||!brush)return;++textPass;Build((int)titles.size(),selected,&titles,now);target->BeginDraw();target->PushAxisAlignedClip(dirty?*dirty:D2D1::RectF(0,0,ClientWidth(),height),D2D1_ANTIALIAS_MODE_ALIASED);target->Clear(D2D1::ColorF(Design::Surface::canvas,Design::Surface::canvas,Design::Surface::canvas));
-        if(!contentOnly){if(floating){DrawSplit();DrawChatFrame();if(panelLive)DrawPanel(titles,selected,editing,hover,focus,dirty,now);}else if(sidebar)PaintSidebar(titles,selected,editing,hover,focus,now);else DrawChrome(titles,selected,editing,hover,focus,dirty,now,true);}
+        if(!contentOnly){if(floating){DrawSplit();DrawChatFrame();if(panelLive)DrawPanel(titles,selected,editing,hover,focus,dirty,now);}
+            else if(sidebar){DrawGlidePieces(glideUnder);if(liveSide.empty())PaintSidebar(titles,selected,editing,hover,focus,now);else InGlidePieces(liveSide,[&]{PaintSidebar(titles,selected,editing,hover,focus,now);});DrawGlidePieces(glideOver);DrawGlideButtons(hover,focus,now);}
+            else{ID2D1Layer* live=nullptr;if((liveAlpha<1||liveClip>=0)&&SUCCEEDED(target->CreateLayer(nullptr,&live)))target->PushLayer(D2D1::LayerParameters(liveClip>=0?D2D1::RectF(0,0,ClientWidth(),liveClip):D2D1::InfiniteRect(),nullptr,D2D1_ANTIALIAS_MODE_ALIASED,D2D1::IdentityMatrix(),std::clamp(liveAlpha,0.f,1.f)),live);
+                DrawChrome(titles,selected,editing,hover,focus,dirty,now,true);if(live){target->PopLayer();Drop(live);}DrawGlidePieces(glideOver);DrawGlideButtons(hover,focus,now);}}
         target->PopAxisAlignedClip();HRESULT hr=target->EndDraw();if(hr==D2DERR_RECREATE_TARGET)RecreateTarget(); /* every target resource, the Lottie bitmap included */
     }
     // The chat card's 1 DIP #262626 ring (Mode Focus, Paper 203J-0: radius 6; the side panel layouts, Paper 1YJQ-0: 8), on
@@ -2085,6 +2124,7 @@ public:
         auto visible=[&](D2D1_RECT_F b){return !dirty||(b.right+4>dirty->left&&b.left-4<dirty->right&&b.bottom+4>dirty->top&&b.top-4<dirty->bottom);};
         DrawTabs(titles,selected,hover,focus,visible,now);
         for(auto& r:regions){int id=r.id;auto box=r.rect;if(IsClose(id)||IsTab(id)||!visible(box))continue;
+            if(glideButtons>=0&&(id=='m'||id=='M'||id=='X'))continue;   // « Onglets » 20: they glide (DrawGlideButtons)
             if(id==PrivateChipId){DrawPrivateChip();continue;}
             if(id==VaultKeyId){DrawVaultKey(box,motion?motion->Visual(id,now).hover:(hover==id?1.f:0.f),focus==VaultKeyId);continue;}
             if(id==900){if(profileButton.shown){DrawProfileButton(hover,focus,now);continue;}auto glyph=Design::Brand::Glyph();Icon(L"brand-flower",{glyph.left,glyph.top,glyph.right,glyph.bottom},Design::Brand::size,Design::Brand::opacity);if(focus==900)FocusRing(box,Design::Radius::control);continue;}if(id=='L'||id=='I'||id=='Q')continue;

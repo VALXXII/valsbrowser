@@ -214,16 +214,19 @@ void ReopenTabLimit(){
 // Son) in the same frame as the switch, without their exit. Now they start their usual exit and the switch waits for
 // them (polled each frame, at most LayoutDrawersWaitMs: then it happens as before). The Réglages drawer that made the
 // change stays (keepSettingsAcrossLayout). Reduced motion: the drawers' own instant exit, so no wait. The whole window's
-// change itself is not animated (no design).
+// change itself then glides (below).
 constexpr double LayoutDrawersWaitMs=600;
 double layoutDrawersSince=0;bool layoutDrawersKeep=false;
 // A drawer on screen, open or leaving (the Son drawer is no longer Visible() during its exit: its window is).
 bool LayoutDrawersOut(bool keepSettings){
     return downloadDrawer.Visible()||historyDrawer.Visible()||bookmarksDrawer.Visible()||(!keepSettings&&settingsDrawer.Visible())||audioPanel.Docked()||
         (audioPanel.Window()&&IsWindowVisible(audioPanel.Window())&&!audioPanel.Visible());}
-// The switch as Change::TabsPosition makes it (src/main.cpp SettingChanged).
-void SwitchLayoutNow(bool keep){
+// The switch at once, as Change::TabsPosition made it (src/main.cpp SettingChanged).
+void LayoutSwitchInstant(bool keep){
     keepSettingsAcrossLayout=keep&&settingsDrawer.Open();ApplyLayout();keepSettingsAcrossLayout=false;if(window&&chrome.sidebar)Layout();if(keep&&settingsDrawer.Open())settingsDrawer.Relaid();}
+bool LayoutGlideStart(bool keep);void LayoutGlideEnd();
+// The switch (Change::TabsPosition, or once the drawers have left): it glides when it can, else at once.
+void SwitchLayoutNow(bool keep){if(LayoutGlideStart(keep))return;LayoutGlideEnd();LayoutSwitchInstant(keep);}
 // True: the drawers are leaving, the switch follows them (LayoutDrawersTick). False: switch now.
 bool LayoutWaitsForDrawers(bool keep){
     if(layoutDrawersSince>0){layoutDrawersKeep=keep;return true;}   // a second change while waiting: the same wait, the newest choice
@@ -238,4 +241,124 @@ void LayoutDrawersTick(){
     if(LayoutDrawersOut(layoutDrawersKeep)&&SidebarNowMs()-layoutDrawersSince<LayoutDrawersWaitMs)return;
     KillTimer(window,LayoutDrawersTimerId);layoutDrawersSince=0;
     SwitchLayoutNow(layoutDrawersKeep);settingsDrawer.Changed();
+}
+
+// ---- Point 20 (lot 2): « En haut » <-> « Panneau latéral » glides -------------------------------------------------------
+// Paper « Proposition — QC Onglets 20 » (valeurs-fenetres-onglets.md, the coordinator's reading of 17/12):
+//  - 0-80 ms: the leaving layout's texts only (tab titles, the address) fade out, linear; plates, icons, buttons stay.
+//  - Then the window switches to the new layout and ONE spring p (the fold's: .35 s, damping 1; 0 top bar, 1 panel)
+//    carries the column's width (0 at the window's edge -> its width, compact or chosen; painted once at its final
+//    width and place and only cut, as in the fold), the bar 81 -> 40, the page's left and top edges, and the window
+//    buttons (32 x 32 glyph 14 -> 32 x 28 glyph 12).
+//  - The leaving layout stays as one picture without its window buttons: towards the panel, the top bar under the
+//    column, cut at the bar's height, fading out over the spring's start (p 0 -> .42, about its first 80 ms); back, the
+//    column over the live top bar, cut at p, while the top bar fades in under its height over the spring's end (same
+//    curve, so a turn mid-way is continuous).
+//  - The incoming texts fade in over 120 ms from 90 % of the way (too long titles keep their 12 DIP fade).
+//  - A new choice mid-way turns back from where it is (the spring keeps its velocity); before the switch, the texts
+//    come back. Reduced motion: the two layouts cross-fade in 100 ms. Said: « Onglets dans le panneau latéral » /
+//    « Onglets en haut »; the keyboard stays on the active tab. The page follows each frame, as in the fold.
+namespace LayoutGlideTiming{constexpr double textsOutMs=80,textsInMs=120,reducedMs=100;constexpr float barFade=.42f,incoming=.9f;}
+struct LayoutGlideState{
+    int phase=0;                      // 0 none, 1 texts out (the leaving layout live), 2 the spring (the new one live), 3 reduced cross-fade
+    bool toSide=false,keep=false;
+    double at=0,inAt=0;               // the phase's start, the incoming texts' start (SidebarNowMs; 0: not yet)
+    float outFrom=1,inFrom=0;         // the texts' value when that fade started
+    float column=0;                   // the panel's width in its picture (the live top bar's side)
+    SBar::Mode sideMode=SBar::Mode::Complete;   // the side layout's mode (complete / compact) while the top bar is live or the column leaves
+    NativeChrome::Motion::Spring p{.0005f};
+} layoutGlide;
+// While the column leaves (its texts fading, the setting already « En haut »), it keeps its mode: no unfold on the way.
+bool LayoutGlideSideMode(SBar::Mode& held){const auto& g=layoutGlide;if(!g.phase||g.phase==3||g.toSide||!chrome.sidebar)return false;held=g.sideMode;return true;}
+float LayoutGlideP(){return std::clamp(layoutGlide.p.Value(NativeChrome::Motion::Now()),0.f,1.f);}
+float LayoutGlideTextsOut(double now){auto& g=layoutGlide;return g.outFrom*(1-(float)std::clamp((now-g.at)/LayoutGlideTiming::textsOutMs,0.0,1.0));}
+float LayoutGlideTextsIn(double now){auto& g=layoutGlide;if(g.inAt<=0)return g.inFrom;return g.inFrom+(1-g.inFrom)*(float)std::clamp((now-g.inAt)/LayoutGlideTiming::textsInMs,0.0,1.0);}
+bool LayoutGlidePossible(){return window&&!halted&&!smoke&&IsWindowVisible(window)&&!IsIconic(window)&&!InFullscreen()&&!chrome.floating&&!chrome.sideHidden&&!chrome.contentOnly;}
+void LayoutGlideCapture(bool withButtons=false){std::vector<std::wstring> titles;for(auto& t:pages)titles.push_back(t?t->title:L"");chrome.CaptureGlidePicture(titles,current,NativeChrome::Motion::Now(),withButtons);}
+// Before every Build (src/main.cpp SidebarPrepare, both layouts): the texts, and on the spring the column's cut, the
+// page's edges, the bar, the drawers' top, the window buttons and the leaving layout's picture.
+void LayoutGlideApply(){
+    auto& g=layoutGlide;if(!g.phase||g.phase==3)return;
+    namespace V=NativeChrome::Design::Vertical;namespace Z=NativeChrome::Sidebar::Zone;const double now=SidebarNowMs();
+    if(g.phase==1){const float t=LayoutGlideTextsOut(now);chrome.layoutTexts=t;if(chrome.sidebar)chrome.sidebarTitles=std::min(chrome.sidebarTitles,t);return;}
+    if(chrome.sidebar!=g.toSide)return;   // switched by something else (a profile's settings): LayoutGlideTick ends it
+    const float p=LayoutGlideP(),texts=LayoutGlideTextsIn(now),W=chrome.ClientWidth(),H=chrome.height;
+    if(chrome.sidebar)g.sideMode=SidebarEffective();const bool compact=g.sideMode==SBar::Mode::Compact;
+    const float band=chrome.annotationBand,topTop=V::ContentTop(chrome.bandShown)+band,sideBar=compact?Z::compactBar:Z::bar,sideTop=sideBar+band;
+    chrome.glideTop=topTop+(sideTop-topTop)*p;chrome.glideButtons=p;chrome.layoutTexts=texts;
+    V::DrawerTopValue()=V::top+((compact?Z::compactDrawerTop:Z::drawerTop)-V::top)*p;
+    const float topBar=std::clamp(1-p/LayoutGlideTiming::barFade,0.f,1.f);   // the top bar's presence
+    if(chrome.sidebar){   // the panel live at its width, cut at p (the page's left on whole device pixels); its bar fades in over the top bar's picture
+        float w=std::max(Z::inset,p*chrome.sidebarColumn);if(window){const float k=GetDpiForWindow(window)/96.f;if(k>0)w=std::round(w*k)/k;}
+        chrome.glideLeft=w;chrome.sidebarTitles=std::min(chrome.sidebarTitles,texts);
+        chrome.liveSide={{{0,0,w,H},1.f},{{w,0,W,chrome.glideTop},1-topBar}};
+        chrome.glideUnder={{{w,0,W,chrome.glideTop},topBar}};chrome.glideOver.clear();chrome.liveAlpha=1;chrome.liveClip=-1;
+    }else{   // the top bar live, fading in under its height; the panel's picture over it, cut at p
+        const float col=p*g.column;
+        chrome.glideLeft=std::max(Z::inset,col);chrome.liveAlpha=topBar;chrome.liveClip=chrome.glideTop;
+        chrome.glideOver={{{0,0,col,H},1.f},{{col,0,W,sideBar+band},1-topBar}};chrome.glideUnder.clear();chrome.liveSide.clear();
+    }
+}
+void LayoutGlideEnd(){
+    auto& g=layoutGlide;const bool was=g.phase!=0;g.phase=0;g.inAt=0;if(window)KillTimer(window,LayoutGlideTimerId);
+    chrome.layoutTexts=1;chrome.glideTop=chrome.glideLeft=chrome.glideButtons=-1;chrome.liveAlpha=1;chrome.liveClip=-1;chrome.ReleaseGlidePicture();
+    if(was&&window){Layout();InvalidateChrome();}
+}
+void LayoutGlideSay(bool side){TabsAnnounce(AccessibleTabKey(current),side?TR(tabs_position_announce_side):TR(tabs_position_announce_top),L"TabsPosition" /* i18n-exempt: UIA activity id */);}
+// The new layout live (ApplyLayout), the keyboard kept on the active tab.
+void LayoutGlideSwitch(bool keep){
+    const bool onTab=window&&GetFocus()==window&&NativeChrome::IsTab(keyboardFocus);
+    LayoutSwitchInstant(keep);
+    if(onTab&&current>=0){keyboardFocus=NativeChrome::TabBase+current;InvalidateChrome();SyncAccessibility();}
+}
+bool LayoutGlideStart(bool keep){
+    auto& g=layoutGlide;const bool want=SidePanelWanted();const double now=SidebarNowMs();const auto mnow=NativeChrome::Motion::Now();
+    if(!g.phase&&want==chrome.sidebar)return false;   // Panneau latéral <-> compact: the fold
+    if(!LayoutGlidePossible())return false;
+    g.keep=keep;
+    if(motion.ReducedMotion()){   // the two layouts cross-fade: the leaving one's picture over the new one, 100 ms
+        if(g.phase)LayoutGlideEnd();if(want==chrome.sidebar)return false;
+        LayoutGlideCapture(true);LayoutGlideSwitch(keep);
+        chrome.glideOver={{{0,0,chrome.ClientWidth(),chrome.height},1.f}};g.phase=3;g.at=now;g.toSide=want;
+        if(!SetTimer(window,LayoutGlideTimerId,15,nullptr)){LayoutGlideEnd();return true;}
+        InvalidateChrome();LayoutGlideSay(want);return true;
+    }
+    if(g.phase==3){LayoutGlideEnd();if(want==chrome.sidebar)return true;}
+    else if(g.phase==1){
+        if(want!=chrome.sidebar){g.toSide=want;return true;}   // still the same way
+        // Back before the switch: the texts come back from where they are.
+        g.inFrom=LayoutGlideTextsOut(now);g.inAt=now;g.toSide=want;g.p.Snap(want?1.f:0.f);g.phase=2;LayoutGlideSay(want);return true;
+    }
+    else if(g.phase==2){
+        if(want==g.toSide){if(want==chrome.sidebar)LayoutSwitchInstant(keep);return true;}   // the same way (Panneau latéral <-> compact on the way: as without the glide, the fold)
+        // Turning back mid-way: the live layout becomes the picture, the other one is live, the spring keeps its velocity.
+        if(chrome.sidebar)g.column=sidebarFold.ColumnWidth(now);
+        chrome.ReleaseGlidePicture();chrome.glideButtons=LayoutGlideP();LayoutGlideCapture();
+        g.toSide=want;g.inAt=0;g.inFrom=0;g.p.Set(want?1.f:0.f,mnow,(float)SBar::Timing::foldResponse);
+        LayoutGlideSwitch(keep);LayoutGlideSay(want);return true;
+    }
+    // A new glide: the leaving layout's texts first.
+    if(chrome.sidebar)g.sideMode=sidebarFold.target;
+    g.toSide=want;g.phase=1;g.at=now;g.outFrom=1;g.inAt=0;g.inFrom=0;g.p.Snap(chrome.sidebar?1.f:0.f);
+    if(!SetTimer(window,LayoutGlideTimerId,15,nullptr)){g.phase=0;return false;}
+    LayoutGlideSay(want);BuildChrome();InvalidateChrome();return true;
+}
+// Every frame (15 ms, as the fold).
+void LayoutGlideTick(){
+    auto& g=layoutGlide;if(!g.phase||!window||halted){LayoutGlideEnd();return;}
+    const double now=SidebarNowMs();const auto mnow=NativeChrome::Motion::Now();
+    if(g.phase==3){const float e=(float)std::clamp((now-g.at)/LayoutGlideTiming::reducedMs,0.0,1.0);for(auto& piece:chrome.glideOver)piece.alpha=1-e;InvalidateChrome();if(e>=1)LayoutGlideEnd();return;}
+    if(g.phase==1){
+        if(now-g.at<LayoutGlideTiming::textsOutMs){BuildChrome();InvalidateChrome();return;}
+        // The switch: the leaving layout, texts gone, becomes the picture; the spring starts.
+        chrome.layoutTexts=0;if(chrome.sidebar){chrome.sidebarTitles=0;g.column=sidebarFold.ColumnWidth(now);}
+        chrome.glideButtons=chrome.sidebar?1.f:0.f;LayoutGlideCapture();
+        g.p.Snap(chrome.sidebar?1.f:0.f);g.p.Set(g.toSide?1.f:0.f,mnow,(float)SBar::Timing::foldResponse);g.phase=2;g.inAt=0;g.inFrom=0;
+        LayoutGlideSwitch(g.keep);return;
+    }
+    if(chrome.sidebar!=g.toSide){LayoutGlideEnd();return;}
+    const float p=LayoutGlideP();
+    if(g.inAt<=0&&(g.toSide?p>=LayoutGlideTiming::incoming:p<=1-LayoutGlideTiming::incoming))g.inAt=now;
+    Layout();InvalidateChrome();   // the page and the drawers follow, as in the fold
+    if(!g.p.Moving(mnow)&&g.inAt>0&&now-g.inAt>=LayoutGlideTiming::textsInMs)LayoutGlideEnd();
 }

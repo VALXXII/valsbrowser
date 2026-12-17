@@ -316,6 +316,8 @@ I18N(tabs_position_short_compact, L"Compact", L"Compact")  // same: the same wor
 I18N(tabs_position_top, L"En haut", L"At the top")
 I18N(tabs_position_side, L"Panneau latéral", L"Side panel")
 I18N(tabs_position_compact, L"Panneau compact", L"Compact panel")
+I18N(tabs_position_announce_side, L"Onglets dans le panneau latéral", L"Tabs in the side panel")
+I18N(tabs_position_announce_top, L"Onglets en haut", L"Tabs at the top")
 // Réglages' root footer (Val's « Atelier » boards « 01 · Réglages — racine »): the layout switch's hover labels and the
 // « BETA » chip before the version.
 I18N(layout_switch_classic, L"Classique", L"Classic")
