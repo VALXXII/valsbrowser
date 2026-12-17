@@ -153,8 +153,12 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
         bar.PaintForTest(); bar.SetResult(2, 7, FindBar::State::Found);
         Require(bar.RenderForTest(root, (root + L"/build/sandbox/render_find_bar.png").c_str(), 192), "find bar renders offscreen (PNG)");
         Require(bar.KeyForTest(VK_ESCAPE) && closed == 1 && !bar.Visible(), "Échap closes once and hides");
+        Require(bar.LeavingForTest() && IsWindowVisible(bar.Window()) && (GetWindowLongPtrW(bar.Window(), GWL_EXSTYLE) & WS_EX_TRANSPARENT), "Adresse 11: hidden for everyone at once, still fading out on screen, click-through");
         bar.Hide(); Require(closed == 1, "Hide() never notifies");
         Require(GetForegroundWindow() == foreground || GetForegroundWindow() == bar.Window() || GetForegroundWindow() == owner, "focus handed back");
+        bar.Show(page, L""); Require(bar.Visible() && !bar.LeavingForTest() && !(GetWindowLongPtrW(bar.Window(), GWL_EXSTYLE) & WS_EX_TRANSPARENT), "reopened during its exit: shown again, takes the pointer");
+        bar.KeyForTest(VK_ESCAPE); bar.Frame(Motion::Now() + Motion::Milliseconds(1000));
+        Require(!bar.LeavingForTest() && !IsWindowVisible(bar.Window()) && !bar.NextWake(Motion::Now()).delay, "the exit ends hidden, no timer left at rest");
         bar.Dispose();
     }
     // --- Context toast (A7 / C8 / C9): callback exactly once on every path.

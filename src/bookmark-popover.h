@@ -15,6 +15,9 @@
 // the close button keep it and drop only the popover's edits; Enter, Terminé and a
 // click elsewhere apply them. Entrance 180 ms fade + 6 DIP slide from the anchor;
 // reduced motion: immediate.
+// The address help folds open and shut on the drawers' section fold (Downloads::DrawerMotion::fold): the window's
+// height, the fields below and the buttons glide; the help fades in under its own clip and tucks up 8 DIP as it
+// folds (as a History section's rows). Interrupted, it turns from where it is; reduced motion: at once.
 #include <windows.h>
 #include <windowsx.h>
 #include <dwmapi.h>
@@ -74,17 +77,22 @@ class Popover {
     bool error_ = false, shownError_ = false, visible_ = false, keyboard_ = false, committing_ = false, entering_ = false;
     int hover_ = 0, pressed_ = 0, focus_ = 0; // focus_: drawn control holding the keyboard (0 = an EDIT)
     POINT final_{}; Motion::Time opened_{};
+    Downloads::Lane help_;   // the address help's fold: 0 folded, 1 open (target follows shownError_)
+    float helpShown_ = 0;    // its value for this frame: the window's height, the layout and the hit tests agree
     static constexpr UINT_PTR FrameTimer = 1;
+    int appliedHeight_ = 0;   // the window height last set (px)
 
     float Dpi() const { return static_cast<float>(GetDpiForWindow(hwnd_ ? hwnd_ : owner_)); }
     int Px(float dip) const { return static_cast<int>(std::lround(dip * Dpi() / 96.f)); }
     bool HasAddress() const { return !request_.folder; }
     bool HasFolder() const { return true; }
-    float Height() const { return Layout::Height(HasAddress(), HasFolder(), shownError_); }
+    float HelpOpen() const { return HasAddress() ? helpShown_ : 0.f; }
+    float HelpBlock() const { return HelpOpen() * (Layout::helpGap + Layout::help); }   // the help's height as shown now
+    float Height() const { return Layout::Height(HasAddress(), HasFolder(), false) + HelpBlock(); }
     // Vertical layout (DIP, client).
     float NameField() const { return Layout::padding + Layout::label + Layout::labelGap; }
     float UrlField() const { return Layout::padding + Layout::FieldBlock(false) + Layout::gap + Layout::label + Layout::labelGap; }
-    float FolderField() const { return HasAddress() ? UrlField() + Layout::field + (shownError_ ? Layout::helpGap + Layout::help : 0) + Layout::gap + Layout::label + Layout::labelGap : NameField() + Layout::field + Layout::gap + Layout::label + Layout::labelGap; }
+    float FolderField() const { return HasAddress() ? UrlField() + Layout::field + HelpBlock() + Layout::gap + Layout::label + Layout::labelGap : NameField() + Layout::field + Layout::gap + Layout::label + Layout::labelGap; }
     float ActionsTop() const { return FolderField() + Layout::field + Layout::gap + Layout::actionsTop; }
     D2D1_RECT_F Field(float top) const { return {Layout::padding, top, Layout::width - Layout::padding, top + Layout::field}; }
     D2D1_RECT_F CloseBox() const { return {Layout::width - Layout::closeInset - Layout::close, Layout::closeInset, Layout::width - Layout::closeInset, Layout::closeInset + Layout::close}; }
@@ -121,17 +129,23 @@ class Popover {
         place(name_, NameField());
         if (url_) { ShowWindow(url_, HasAddress() ? SW_SHOW : SW_HIDE); if (HasAddress()) place(url_, UrlField()); }
     }
-    void Resize() {
+    // `announce`: the content changed (UIA hears it once, not on every frame of the fold).
+    void Resize(bool announce = true) {
         RECT r{}; GetWindowRect(hwnd_, &r);
         const int w = Px(Layout::width), h = Px(Height());
+        appliedHeight_ = h;
         SetWindowPos(hwnd_, nullptr, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         chrome_.Resize(); PlaceEdits(); InvalidateRect(hwnd_, nullptr, FALSE);
-        if (uia_.Listening()) uia_.ChildrenChanged(GroupKey);
+        if (announce && uia_.Listening()) uia_.ChildrenChanged(GroupKey);
     }
     void SetError(bool error) {
         error_ = error;
         const bool show = error && (shownError_ || committing_);
-        if (show != shownError_) { shownError_ = show; Resize(); }
+        if (show != shownError_) {
+            shownError_ = show; const auto now = Motion::Now();
+            help_.Set(show ? 1.f : 0.f, now, Motion::Milliseconds(0), motion_.ReducedMotion() || !visible_ ? Motion::Milliseconds(0) : Downloads::DrawerMotion::fold, Downloads::DrawerMotion::foldSpring);
+            helpShown_ = Motion::Clamp(help_.Value(now)); Resize(); if (help_.Moving(now)) SetTimer(hwnd_, FrameTimer, 10, nullptr);
+        }
         InvalidateRect(url_, nullptr, TRUE); InvalidateRect(hwnd_, nullptr, FALSE); RefreshCaret();
     }
     void Validate() { if (shownError_) SetError(NormalizedUrl().empty()); }
@@ -286,8 +300,10 @@ class Popover {
             SetWindowPos(hwnd_, nullptr, final_.x, final_.y - Px(Layout::enterSlide * (1 - e)), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
             if (u >= 1) entering_ = false;
         }
+        const bool folding = help_.Moving(now); helpShown_ = Motion::Clamp(help_.Value(now));
+        if (Px(Height()) != appliedHeight_) Resize(false);   // the help's fold: one size per frame, its last one exact
         InvalidateRect(hwnd_, nullptr, FALSE);
-        if (!entering_ && !motion_.NextWake(now).delay) KillTimer(hwnd_, FrameTimer);
+        if (!entering_ && !folding && !motion_.NextWake(now).delay) KillTimer(hwnd_, FrameTimer);
     }
     void FieldFrame(D2D1_RECT_F box, HWND edit, bool danger) {
         chrome_.Round(box, Design::Radius::control, Design::Surface::raised);
@@ -307,12 +323,19 @@ class Popover {
         if (HasAddress()) {
             const bool danger = error_ && shownError_;
             Label(TR(bookmark_field_address), UrlField()); FieldFrame(Field(UrlField()), url_, danger);
-            if (danger) {
-                const float y = UrlField() + Layout::field + Layout::helpGap;
+            const float open = HelpOpen();
+            if (open > .002f) {   // the help, shown while open or folding: clipped to its open part, fading, tucked up as it folds
+                const float clipTop = UrlField() + Layout::field, clipBottom = clipTop + HelpBlock();
+                const float y = clipTop + Layout::helpGap - (1 - open) * Downloads::DrawerMotion::foldTravel;
+                const bool clipped = open < 1, layered = open < .998f;
+                if (clipped) t->PushAxisAlignedClip(D2D1::RectF(0, clipTop, Layout::width, clipBottom), D2D1_ANTIALIAS_MODE_ALIASED);
+                if (layered) t->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), open), nullptr);
                 const D2D1_RECT_F icon{Layout::padding, y + 2, Layout::padding + 14, y + 16};
                 chrome_.Icon(L"danger", icon, 14, 1); chrome_.Icon(L"danger", icon, 14, .8f); // 70%
                 chrome_.Text(TR(bookmark_invalid_address), {Layout::padding + 20, y, Layout::width - Layout::padding, y + 18}, 14, .7f);
                 chrome_.Text(TR(bookmark_address_example), {Layout::padding + 20, y + 18, Layout::width - Layout::padding, y + Layout::help}, 14, .7f);
+                if (layered) t->PopLayer();
+                if (clipped) t->PopAxisAlignedClip();
             }
         }
         {   // Dossier: icon, name, caret; a drawn control (focus ring when it holds the keyboard).
@@ -401,6 +424,9 @@ public:
     HWND UrlEdit() const { return url_; }
     bool Visible() const { return visible_; }
     bool ShowsError() const { return error_ && shownError_; }
+    float HeightForTest() const { return Height(); }   // DIP, as shown now (the help's fold included)
+    bool FoldingForTest() const { return help_.Moving(Motion::Now()); }
+    void FrameForTest() { Step(); }   // one frame of the timer, now
     unsigned Editing() const { return visible_ ? request_.id : 0; }
     std::wstring Title() const { return request_.folder ? TR(bookmark_title_rename_folder) : request_.added ? TR(bookmark_title_added) : TR(bookmark_title_edit); }
     // Opens under `anchor` (screen pixels), right edges aligned when `alignRight`
@@ -412,10 +438,10 @@ public:
         for (HWND e : {name_, url_}) SendMessageW(e, WM_SETFONT, reinterpret_cast<WPARAM>(font_), FALSE);
         request_ = request; parent_ = request.parent; parentName_.clear();
         for (const auto& f : (hooks_.folders ? hooks_.folders(request.id) : request.folders)) if (std::get<0>(f) == parent_) parentName_ = std::get<2>(f);
-        error_ = shownError_ = false; focus_ = 0; keyboard_ = keyboard; hover_ = pressed_ = 0; motion_.ClearInteractions(); motion_.SetReducedMotion(reduced);
+        error_ = shownError_ = false; help_.Snap(0); helpShown_ = 0; focus_ = 0; keyboard_ = keyboard; hover_ = pressed_ = 0; motion_.ClearInteractions(); motion_.SetReducedMotion(reduced);
         SetWindowTextW(name_, request.title.c_str()); SetWindowTextW(url_, request.url.c_str());
         SetWindowTextW(hwnd_, Title().c_str());
-        const int w = Px(Layout::width), h = Px(Height()), margin = Px(Design::Space::sm);
+        const int w = Px(Layout::width), h = Px(Height()), margin = Px(Design::Space::sm); appliedHeight_ = h;
         int x = alignRight ? anchor.right - w : anchor.left, y = anchor.bottom + Px(Design::Space::md);
         x = std::max<int>(bounds.left + margin, std::min<int>(x, bounds.right - margin - w));
         if (y + h > bounds.bottom - margin) y = std::max<int>(bounds.top + margin, anchor.top - Px(Design::Space::md) - h);
