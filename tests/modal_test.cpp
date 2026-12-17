@@ -274,10 +274,10 @@ int wmain(int argc, wchar_t** argv) {
                 const std::wstring tag = lang == I18n::Locale::Fr ? L"fr" : L"en";
                 I18n::SetForProcess(lang); d.Show(Modal::CloseWindowSpec(12), Area(), [](const Modal::Result&) {});
                 const float h = d.HeightForTest(); std::printf("     close window, not reopened (%ls): %.1f DIP high\n", tag.c_str(), h);
-                Check(h > 126 + 8 && h <= 126 + 28, std::string("close window, not reopened: two body lines, nothing cut (") + (lang == I18n::Locale::Fr ? "fr" : "en") + ")");
+                Check(h > 126 + 8 && h <= 126 + 28, std::string("close window, not reopened: two body lines, nothing cut (") + (lang == I18n::Locale::Fr ? "fr" : "en") + ")").c_str());
                 d.RenderForTest(root + L"/build/popups/a6-close-not-reopened-" + tag + L".png", 96); d.KeyForTest(VK_ESCAPE); d.FinishAnimationsForTest();
                 d.Show(Modal::CloseWindowSpec(12, L"", L"", 3), Area(), [](const Modal::Result&) {});
-                Check(d.HeightForTest() <= 126 + 0.5f && d.HeightForTest() >= 124 - 0.5f, std::string("close window, another window open: one line, caps inline (") + (lang == I18n::Locale::Fr ? "fr" : "en") + ")");
+                Check(d.HeightForTest() <= 126 + 0.5f && d.HeightForTest() >= 124 - 0.5f, std::string("close window, another window open: one line, caps inline (") + (lang == I18n::Locale::Fr ? "fr" : "en") + ")").c_str());
                 d.RenderForTest(root + L"/build/popups/a6-close-reopen-keys-" + tag + L".png", 96); d.KeyForTest(VK_ESCAPE); d.FinishAnimationsForTest();
             }
             I18n::SetForProcess(I18n::Locale::Fr); }
