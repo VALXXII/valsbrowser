@@ -345,6 +345,7 @@ inline constexpr I18n::Id GeneratedReasons[] = {
     I18n::Id::downloads_unavailable, I18n::Id::download_removed_during_check,
     I18n::Id::download_error_invalid_link, I18n::Id::download_error_stopped_on_close, I18n::Id::download_error_incomplete,
     I18n::Id::download_error_not_sent, I18n::Id::download_kept_name_taken, I18n::Id::download_kept_removed, I18n::Id::download_not_kept,
+    I18n::Id::download_kept_copy_gone,
 };
 // COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON values (static_assert in main.cpp), as the engine names them.
 namespace Engine {
@@ -421,8 +422,8 @@ inline bool KeptCopyPlace(const std::wstring& copy, const std::wstring& keptRoot
     return same(folder, keptRoot) || same(folder, keptRoot + L"\\aside");
 }
 // The hidden copy is gone (removed by an antivirus or by hand) or cannot be accepted: no copy to save any more, an ordinary
-// « Non conservé » failure (KEEP_COPY_GONE), « Réessayer » from its address when it has one, « Retirer ».
-inline void CopyGone(Item& item) { item.state = State::Failed; item.canResume = false; item.kept.clear(); item.keptSaveFailed.clear(); item.reason = ReasonCode(I18n::Id::download_not_kept) + L"#KEEP_COPY_GONE"; }
+// failure « Copie disparue » (KEEP_COPY_GONE, Designer 17/12), « Réessayer » from its address when it has one, « Retirer ».
+inline void CopyGone(Item& item) { item.state = State::Failed; item.canResume = false; item.kept.clear(); item.keptSaveFailed.clear(); item.reason = ReasonCode(I18n::Id::download_kept_copy_gone) + L"#KEEP_COPY_GONE"; }
 inline std::wstring KeptReason(bool removed) { return removed ? ReasonCode(I18n::Id::download_kept_removed) + L"#KEEP_REMOVED" : ReasonCode(I18n::Id::download_kept_name_taken) + L"#KEEP_NAME_TAKEN"; }
 // The copy itself could not be made: an ordinary failure, with the Windows error (« KEEP_COPY_FAILED (112) »).
 inline std::wstring NotKeptReason(unsigned long windowsError) { return ReasonCode(I18n::Id::download_not_kept) + L"#KEEP_COPY_FAILED" + (windowsError ? L" (" + std::to_wstring(windowsError) + L")" : std::wstring()); }
@@ -452,10 +453,11 @@ inline std::wstring FolderOf(const std::wstring& path) {
 inline std::wstring DriveOf(const std::wstring& path) {
     return path.size() >= 2 && path[1] == L':' && std::iswalpha(path[0]) ? std::wstring(1, static_cast<wchar_t>(std::towupper(path[0]))) : std::wstring();
 }
-// N1 review 3: what a refused « Supprimer la copie… » says under its title: a program holds the copy (sharing or lock
-// violation), or Windows refused; never a code.
+// N1 review 3: what a refused « Supprimer la copie… » says under its title (Designer 17/12): a program holds the copy (sharing
+// or lock violation: the notice offers « Réessayer »), or Windows refused; never a code.
+inline bool DeleteCopyHeld(unsigned long windowsError) { return windowsError == 32 || windowsError == 33; }   // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
 inline std::wstring DeleteCopyFailedDetail(unsigned long windowsError) {
-    return windowsError == 32 || windowsError == 33 ? TR(download_delete_copy_in_use) : TR(download_delete_copy_refused);   // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
+    return DeleteCopyHeld(windowsError) ? TR(download_delete_copy_in_use) : TR(download_delete_copy_refused);
 }
 // What a failed « Enregistrer sous… » says aloud: the tooltip's sentence (Designer's values), then its cause when Windows gave
 // a known one (the drive full, the folder refused), with the existing sentences.
@@ -475,7 +477,7 @@ inline bool PromisesRetry(I18n::Id id) {
     case I18n::Id::download_error_offline: case I18n::Id::download_error_network: case I18n::Id::download_error_server:
     case I18n::Id::download_error_disk_full: case I18n::Id::download_error_access_denied: case I18n::Id::download_error_name_too_long:
     case I18n::Id::download_error_too_large: case I18n::Id::download_error_stopped_on_close: case I18n::Id::download_error_interrupted:
-    case I18n::Id::download_error_incomplete: case I18n::Id::download_error_file: case I18n::Id::download_not_kept: return true;
+    case I18n::Id::download_error_incomplete: case I18n::Id::download_error_file: case I18n::Id::download_not_kept: case I18n::Id::download_kept_copy_gone: return true;
     default: return false;
     }
 }
@@ -511,6 +513,7 @@ inline FailureHelp FailureTip(const Item& item) {
         break;
     }
     case I18n::Id::download_not_kept: sentence = TR(download_tip_not_kept); break;
+    case I18n::Id::download_kept_copy_gone: sentence = TR(download_tip_kept_gone); break;
     default: break;
     }
     if (sentence.empty()) return {};

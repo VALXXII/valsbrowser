@@ -7,7 +7,7 @@
 // zone mark goes through attachment services again. A copy that could not even be made is an ordinary failure,
 // « Non conservé · copie ratée » (KEEP_COPY_FAILED, with the Windows code).
 void AskModal(NativeChrome::Modal::Spec spec,const std::shared_ptr<Tab>& tab,std::function<void(const NativeChrome::Modal::Result&)> done);
-void DownloadNotice(const std::wstring& message,const std::wstring& detail,const wchar_t* automationId);   // src/main.cpp, after elements-integration.h
+void DownloadNotice(const std::wstring& message,const std::wstring& detail,const wchar_t* automationId,std::function<void()> retry=nullptr);   // src/main.cpp, after elements-integration.h
 void DownloadAction(int id,DL::Action action);
 
 // The row of a keep: by its id, else (a leftover adopted at the start, ids 900000000+) the list's row for that file.
@@ -160,6 +160,7 @@ NativeChrome::Modal::Spec DeleteKeptCopySpec(const std::wstring& name){
     s.buttons={MD::Make(MD::CancelButton,TR(common_cancel),MD::Role::Secondary,false,true,true,L"DialogCancel"),MD::Make(MD::AcceptButton,TR(common_delete),MD::Role::Secondary,false,false,false,L"DialogDelete")};
     return s;
 }
+void RetryDeleteKeptCopy(int id);
 void DeleteKeptCopy(int id){
     auto* item=FindDownload(id);if(!item||!DL::KeptAside(*item))return;
     if(!KeptCopyAccepted(item->kept)){std::vector<DL::Item> one{*item};VetKeptCopies(one,L"delete");*item=one[0];SaveDownloads();DownloadsChanged();return;}
@@ -167,10 +168,18 @@ void DeleteKeptCopy(int id){
     if(!DeleteFileW(copy.c_str())){const DWORD error=GetLastError();
         if(GetFileAttributesW(copy.c_str())!=INVALID_FILE_ATTRIBUTES){   // review 3: never a silent failure: the notice says why and what to do
             Log(L"DOWNLOAD kept aside: the copy could not be deleted ("+std::to_wstring(error)+L")");
-            DownloadNotice(TR(download_delete_copy_failed),DL::DeleteCopyFailedDetail(error),L"DownloadKeptDeleteFailed");return;}}   // i18n-exempt: UIA id
+            // a program holds it: « Réessayer » deletes again without asking again (the row found by its id, the copy checked again)
+            DownloadNotice(TR(download_delete_copy_failed),DL::DeleteCopyFailedDetail(error),L"DownloadKeptDeleteFailed",DL::DeleteCopyHeld(error)?std::function<void()>([id]{RetryDeleteKeptCopy(id);}):nullptr);return;}}   // i18n-exempt: UIA id
     Log(L"DOWNLOAD kept aside: the copy deleted by the person: "+DL::FileName(item->path));
     DeleteFileW(KeptDownloads::SidecarOf(copy).c_str());
     DownloadAction(id,DL::Action::Remove);
+}
+// The notice's « Réessayer »: the row gone meanwhile, nothing; its copy gone, the row says it; else the delete again.
+void RetryDeleteKeptCopy(int id){
+    auto* item=FindDownload(id);if(!item||!DL::KeptAside(*item))return;
+    Log(L"DOWNLOAD kept aside: delete tried again from the notice");
+    if(!KeptCopyThere(*item)){KeptCopyGoneNow(*item,L"before the delete was tried again");return;}   // i18n-exempt: log text
+    DeleteKeptCopy(id);
 }
 void AskDeleteKeptCopy(int id){
     auto* item=FindDownload(id);if(!item||!DL::KeptAside(*item))return;

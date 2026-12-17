@@ -14,8 +14,8 @@ tests/downloads/held_download_e2e.py keep-aside-removed and keep-blocked.
      becomes a finished download there; attachment services check it even though the copy carried its zone mark (review 4);
   3. the row's menu from the keyboard (focus, the Menu key): the popover stays open, the menu says « Enregistrer sous… »,
      « Supprimer la copie… »; « Supprimer la copie… » asks (« Supprimer la copie de … ? », « Annuler » / « Supprimer »);
-     « Annuler » keeps everything; « Supprimer » while a program holds the copy (review 3): the error notice says why and
-     what to do, everything stays; « Supprimer » then: the hidden copy and the row go;
+     « Annuler » keeps everything; « Supprimer » while a program holds the copy (review 3): the error notice says why,
+     everything stays; its « Réessayer » once the program let go (Designer 17/12): no question again, the copy and the row go;
   4. with --desktop visible (screen lock held by the caller): captures of the rows, the menu and the question to <out>/*.png;
   4b. review 1c: a copy in kept-downloads/aside that no row names (its row lost), with its note: at the start it gets its row
      back, « Gardé à part · retiré » at the place its note gives;
@@ -23,7 +23,7 @@ tests/downloads/held_download_e2e.py keep-aside-removed and keep-blocked.
      through --workspace-test's « qa clear-downloads »): the kept-aside row and its copy stay, without their address, the
      other finished row goes; after a restart the row is still there and « Enregistrer sous… » (step 2) still saves it;
   5b. review 2 (after the restart): a kept-aside row whose hidden copy is gone (an antivirus took it): « Enregistrer sous… »
-     opens no dialog, the row says « Non conservé · copie ratée » (KEEP_COPY_GONE) with « Retirer » (its address was erased);
+     opens no dialog, the row says « Copie disparue » (KEEP_COPY_GONE) with « Retirer » (its address was erased);
   6. no agent found or started (guard), nothing left running.
 
 Isolation as tests/downloads/retry_more_e2e.py (held_download_e2e.py's helpers): a throwaway copy of the app and its profile,
@@ -231,14 +231,17 @@ def main() -> int:
         finally:
             held.close()
         check('delete_refused_says_why_and_keeps_the_copy', done.startswith('invoked') and 'La copie n’a pas pu être supprimée' in notice
-              and ('Un autre programme (souvent l’antivirus) l’utilise encore.' in notice or 'Windows a refusé de la supprimer.' in notice)
-              and copies[REMOVED].exists() and any(r[3].endswith(REMOVED) for r in rows(b)) and any('the copy could not be deleted (' in l for l in b.log().splitlines()),
+              and 'Un autre programme (souvent l’antivirus) l’utilise encore. Elle reste gardée à part.' in notice and 'DownloadKeptDeleteFailedAction|Réessayer' in notice
+              and copies[REMOVED].exists() and any(r[3].endswith(REMOVED) for r in rows(b)) and any('the copy could not be deleted (32)' in l for l in b.log().splitlines()),
               answer=done, notice=notice, log=[l for l in b.log().splitlines() if 'kept aside' in l or 'notice' in l][-6:])
-        dn.ev(op, f"location.href='{base}/small.bin'"); dn.wait(lambda: b.popover(), 20); time.sleep(1.5)
-        focused, items, still, said, done, *_ = menu_delete('supprimer')
+        # Designer 17/12: the program let go, the notice's « Réessayer » deletes without asking again: the copy and the row go
+        retried = ps(scripts['invoke'], f'-Hwnd {toast} -Id DownloadKeptDeleteFailedAction') if toast else 'no notice'
         gone = dn.wait(lambda: not copies[REMOVED].exists() and not any(r[3].endswith(REMOVED) for r in rows(b)), 10)
-        check('delete_copy_removes_the_copy_and_the_row', done.startswith('invoked') and bool(gone), answer=done, focused=focused[:60], menu=items, popover_open=still,
-              copy_left=copies[REMOVED].exists(), rows=[r[:1] + r[3:4] for r in rows(b)], log=[l for l in b.log().splitlines() if 'kept aside' in l or 'MODAL' in l][-12:])
+        asked_again = sum('delete question asked' in l for l in b.log().splitlines())
+        check('delete_copy_removes_the_copy_and_the_row', retried.startswith('invoked') and bool(gone) and asked_again == 2
+              and any('delete tried again from the notice' in l for l in b.log().splitlines()),
+              answer=retried, questions=asked_again, copy_left=copies[REMOVED].exists(), rows=[r[:1] + r[3:4] for r in rows(b)],
+              log=[l for l in b.log().splitlines() if 'kept aside' in l or 'MODAL' in l][-12:])
 
         # ---- 5. erasing data (Val's decision): the kept-aside row and its copy stay, without their address
         def erased(scope):
@@ -281,11 +284,11 @@ def main() -> int:
         gone_before = named(GONE)
         invoked = b.uia(uia, 'DownloadSaveAs')
         no_dialog = not dn.wait(lambda: next(iter(visible_of(b.pid, '#32770')), None), 4)
-        gone_row = dn.wait(lambda: next((r for r in rows(b) if r[3].endswith(GONE) and r[5] == '@download_not_kept#KEEP_COPY_GONE'), None), 10)
+        gone_row = dn.wait(lambda: next((r for r in rows(b) if r[3].endswith(GONE) and r[5] == '@download_kept_copy_gone#KEEP_COPY_GONE'), None), 10)
         pop = b.popover() or pop
         tree = ps(scripts['dump'], f'-Hwnd {pop}') if pop else 'no popover'; lines = tree.splitlines()
         check('copy_gone_save_as_says_it_instead_of_a_failed_save', gone_before.startswith(f'DownloadItem|{GONE}, Gardé à part') and no_dialog and bool(gone_row)
-              and len(gone_row) < 8 and named(GONE).startswith(f'DownloadItem|{GONE}, Échec : Non conservé · copie ratée.') and ids_after(GONE)[:1] == ['DownloadRemove']
+              and len(gone_row) < 8 and named(GONE).startswith(f'DownloadItem|{GONE}, Échec : Copie disparue. ') and ids_after(GONE)[:1] == ['DownloadRemove']
               and any('hidden copy is gone (before Save as)' in l for l in b.log().splitlines()),
               invoked=invoked, before=gone_before, after=named(GONE), after_ids=ids_after(GONE), row=gone_row)
     except Exception as e:   # noqa: BLE001 - reported as a failure
