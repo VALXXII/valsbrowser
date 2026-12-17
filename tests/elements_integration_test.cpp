@@ -434,6 +434,25 @@ int main(){
                 {DL::Item html;html.path=L"C:\\d\\page.HTML";DL::Item zip;zip.path=L"C:\\d\\a.zip";zip.mime=L"application/zip";
                  Expect(HtmlFile(html)&&!HtmlFile(zip)&&HtmlMime(L"text/html")&&!HtmlMime(L"application/pdf"),"T1: an HTML answer is refused only when the file was not HTML");}
                 if(!all)Log(L"T3 wrong rows: "+wrong);
+                // Review of #206, point 3: a retry waiting for the site (its job as StartRetry leaves it, no engine here).
+                {   auto waiting=[](int id){DL::Item w;w.id=id;w.path=L"C:\\fixture\\attente.zip";w.uri=L"https://exemple.test/attente.zip";w.state=DL::State::InProgress;w.retrying=true;w.total=4096;downloads.insert(downloads.begin(),w);
+                        auto job=std::make_shared<RetryJob>();job->id=id;job->owner=WorkspaceNow();job->uri=w.uri;retryJobs.push_back(job);};
+                    waiting(778001);
+                    Expect(Retrying(778001)&&DL::ActionsFor(*FindDownload(778001)).second==DL::Action::Cancel,"review 3: waiting for the site: × only");
+                    DownloadAction(778001,DL::Action::Cancel);
+                    const auto* back=FindDownload(778001);
+                    Expect(!Retrying(778001)&&back&&back->state==DL::State::Cancelled&&!back->retrying,"review 3: × while waiting: back to « Annulé », the retry dropped");
+                    downloads.erase(std::find_if(downloads.begin(),downloads.end(),[](const DL::Item& d){return d.id==778001;}));
+                    waiting(778002);
+                    DropRetries(WorkspaceNow());   // its profile closed (disposed or made cold, in its scope)
+                    const auto* stopped=FindDownload(778002);
+                    Expect(!Retrying(778002)&&stopped&&stopped->state==DL::State::Failed&&DL::FailureText(stopped->reason)==L"Coupé à la fermeture","review 3: the profile closed while waiting: « Coupé à la fermeture »");
+                    downloads.erase(std::find_if(downloads.begin(),downloads.end(),[](const DL::Item& d){return d.id==778002;}));
+                    waiting(778003);
+                    DropRetries(nullptr);StopDownloadsOnClose();   // the window closing
+                    const auto* closed=FindDownload(778003);
+                    Expect(retryJobs.empty()&&closed&&closed->state==DL::State::Failed&&DL::FailureText(closed->reason)==L"Coupé à la fermeture","review 3: the window closed while waiting: « Coupé à la fermeture »");
+                    downloads.erase(std::find_if(downloads.begin(),downloads.end(),[](const DL::Item& d){return d.id==778003;})); }
             }
             // E2: the toast's progress format, no invented total (French interface: decimal comma, « Mo »).
             Expect(BrowserUpdate::ToastModel::FormatSize(52848230,209715200)==L"50,4/200,0 Mo"&&BrowserUpdate::ToastModel::FormatSize(52848230,0)==L"50,4 Mo","E2: one decimal, unknown total = received only (no %)");
