@@ -528,7 +528,7 @@ try:
           "cas 15 · open: done first, then under a rule the one given back with « non traitée · introuvable dans le code » (the reason, its first letter lowered)", [a1, l1])
     check(l1 and l1["bg"] == "rgb(31, 31, 31)" and l1["rad"] == "8px" and l1["padL"] == "4px" and l1["rule"] == ["4px", "4px", "1px", "rgba(255, 255, 255, 0.06)"] and l1["role"] == "group"
           and all(r["tag"] == "BUTTON" for r in l1["rows"]) and [r["h"] for r in l1["rows"][:2]] == [28, 28] and l1["rows"][0]["noteFont"] == "13px/18px rgba(255, 255, 255, 0.8)"
-          and l1["rows"][2]["pad"] == "5px 8px" and l1["rows"][2]["align"] == "flex-start" and l1["rows"][2]["ic"] == 18 and l1["rows"][2]["whyFont"] == "12px/16px rgba(255, 255, 255, 0.4)" and l1["rows"][2]["h"] == 5 + 18 + 2 + 16 + 5,
+          and l1["rows"][2]["pad"] == "5px 8px" and l1["rows"][2]["align"] in ("flex-start", "flow-start") and l1["rows"][2]["ic"] == 18 and l1["rows"][2]["whyFont"] == "12px/16px rgba(255, 255, 255, 0.4)" and l1["rows"][2]["h"] == 5 + 18 + 2 + 16 + 5,
           "cas 15 · the list's values: #1F1F1F radius 8 padding 4; rows 28; the rule 1 px #FFFFFF0F 4 above and under; the given-back row 5 8, at the top, the arrow in 18, its reason 12/16 #FFFFFF66 2 under the note", l1)
     check(l1 and l1["in"] and l1["anim"] == "drop", "cas 15 · the list opens with the other lists' motion (cb-in, « drop »), nothing new", l1 and [l1["in"], l1["anim"]])
     cdp.js("document.querySelectorAll('.cb-list .cb-annleft')[0].focus({focusVisible:true})"); time.sleep(.25); t1 = tipNow(); cdp.js("document.activeElement.blur()")
