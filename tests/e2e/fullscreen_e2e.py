@@ -33,6 +33,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / 'tests' / 'annotations'))
 import sandbox_qa as Q   # noqa: E402  (CDP WebSocket client, PrintWindow)
+sys.path.insert(0, str(ROOT / 'tests' / 'agent-guard'))
+import agent_guard as G   # noqa: E402  the test browser: no agent, never this computer's (tests/agent-guard)
 
 APP = ROOT / 'build' / 'fullscreen-e2e-app'
 OUT = ROOT / 'build' / 'fullscreen-e2e'
@@ -408,7 +410,10 @@ def run(app_src, split=False):
     srv = socketserver.ThreadingTCPServer(('127.0.0.1', WEB), Handler); threading.Thread(target=srv.serve_forever, daemon=True).start()
     env = dict(__import__('os').environ)
     env['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = f'--remote-debugging-port={PORT} --remote-allow-origins=http://127.0.0.1:{PORT}'
+    OUT.mkdir(parents=True, exist_ok=True)
+    env = G.secure_env(env, work=OUT, exe=APP / 'browser.exe', agent=False)   # no agent, sealed folders, the test switch
     proc = subprocess.Popen([str(APP / 'browser.exe')], cwd=str(APP), env=env)
+    guard = G.watch(proc.pid, env, log=APP / 'prototype.log', work=OUT, expect_agent=False)
     try:
         h = wait(lambda: main_window(proc.pid), 20)
         check(bool(h), 'the throwaway copy starts')
@@ -502,6 +507,12 @@ def run(app_src, split=False):
         except Exception:
             subprocess.run(['taskkill', '/F', '/T', '/PID', str(proc.pid)], capture_output=True)
         srv.shutdown()
+        guard.stop()
+        try:
+            guard.check(); G.check_log(APP / 'prototype.log', None, expect_agent=False); G.check_agents_quiet(APP / 'prototype.log')
+            check(True, 'agent guard: no agent started, no « AGENTS … ready » line in the log')
+        except G.AgentGuardError as e:
+            check(False, f'agent guard: {e}')
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / 'report.txt').write_text('\n'.join(lines) + f'\n{failures} failures\n', encoding='utf-8')
     log(f'{failures} failures; report in {OUT}')

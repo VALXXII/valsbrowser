@@ -388,7 +388,6 @@ PENDING = {
     'tests/e2e/bookmark_rename_e2e.ps1': ('51f1c7cefbc4afa0', 'starts the browser with Start-Process, not through agent_guard'),
     'tests/e2e/browser_import_e2e.ps1': ('49c077ee77d9facc', 'starts the browser with Start-Process / the call operator &, not through agent_guard'),
     'tests/e2e/dpi_follow_e2e.ps1': ('7beca493f8850005', 'starts the browser with Start-Process, not through agent_guard'),
-    'tests/e2e/fullscreen_e2e.py': ('44d14638525abdca', 'starts the browser with subprocess.Popen / subprocess.run, not through agent_guard'),
     'tests/e2e/fullscreen_steps.py': ('f0d4936335d55a4c', 'starts the browser with CreateProcessW, not through agent_guard'),
     'tests/e2e/http_status_e2e.ps1': ('8bea05995088f1df', 'starts the browser with Start-Process, not through agent_guard'),
     'tests/e2e/language_e2e.py': ('5a2e25da33ecfbd1', 'starts the browser with subprocess.Popen / subprocess.run, not through agent_guard'),
