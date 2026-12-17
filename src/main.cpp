@@ -3334,7 +3334,16 @@ void CreateSettingsPanel(){
     // only opens Windows' Default apps page on Browser: the default is never changed silently (Windows forbids it anyway).
     hooks.defaultBrowser=[]{extern bool qaDefaultCard;if(qaDefaultCard)return 0;   /* dev builds, --qa-default-card: the card shown for review */
         if(!DefaultBrowser::Registered(HKEY_CURRENT_USER))return -1;return DefaultBrowser::StatusFrom(DefaultBrowser::SystemDefault)==DefaultBrowser::Status::Default?1:0;};
-    hooks.setDefaultBrowser=[]{const std::wstring uri=DefaultBrowser::SettingsUri();Log(L"DEFAULT BROWSER Windows' Default apps page asked for");ShellExecuteW(window,L"open",uri.c_str(),nullptr,nullptr,SW_SHOWNORMAL);};
+    // QC 16/12 Réglages 20: Windows may refuse to open its Settings (policy, Settings disabled): the existing notice says so and
+    // gives the way by hand. BROWSER_TEST_DEFAULT_APPS_FAIL=1 (development builds only) injects that refusal without calling
+    // Windows, so a test never opens Settings nor changes the default browser.
+    hooks.setDefaultBrowser=[]{const std::wstring uri=DefaultBrowser::SettingsUri();Log(L"DEFAULT BROWSER Windows' Default apps page asked for");
+        bool injected=false;
+#ifndef BROWSER_CHANNEL_RELEASE
+        {wchar_t v[4]{};injected=GetEnvironmentVariableW(L"BROWSER_TEST_DEFAULT_APPS_FAIL",v,4)>0&&v[0]==L'1';}
+#endif
+        const INT_PTR r=injected?0:(INT_PTR)ShellExecuteW(window,L"open",uri.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+        if(r<=32){Log(L"DEFAULT BROWSER Windows refused to open its Default apps page (ShellExecute "+std::to_wstring((long long)r)+(injected?L", injected for a test)":L")"));ErrorNotice(TR(settings_default_browser_open_failed),TR(settings_default_browser_open_failed_body),L"DefaultBrowserNotice");}};
     hooks.vaultInfo=[]{return VaultInfo();};
     hooks.clearOnExitNote=[]{return ClearOnExitNote();};   // owner decision B
     hooks.checkUpdates=[](){CheckForUpdates();};

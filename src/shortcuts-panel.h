@@ -33,6 +33,18 @@ inline constexpr unsigned Surface = 0x17;   // --color-browser-canvas (Design::S
 }
 struct Shortcut { const wchar_t* label; std::vector<const wchar_t*> keys; };
 struct Section { const wchar_t* title; std::vector<Shortcut> rows; };
+// « Aide »: the component sandbox (Ctrl+Maj+F12, a developer tool) is listed only in development builds. A
+// development build is any build without BROWSER_CHANNEL_RELEASE, which tools/release/build.py defines only for
+// --channel release (the published channel); the shortcut itself still works everywhere.
+inline std::vector<Shortcut> HelpRows(const wchar_t* shift) {
+    std::vector<Shortcut> rows{{TR(shortcuts_title), {L"Ctrl", L"/"}}};
+#ifndef BROWSER_CHANNEL_RELEASE
+    rows.push_back({TR(shortcut_sandbox), {L"Ctrl", shift, L"F12"}});
+#else
+    (void)shift;
+#endif
+    return rows;
+}
 // The shortcuts main's Key() actually handles (src/main.cpp), in Paper's sections. One list per language,
 // built on first use in that language (labels and key names are catalog text); the panel keeps pointers
 // into it, so each list lives as long as the process (UI thread only).
@@ -43,6 +55,7 @@ inline std::vector<Section> BuildSections() {
             {TR(tab_new), {L"Ctrl", L"T"}}, {TR(cmd_reopen_tab), {L"Ctrl", shift, L"T"}}, {TR(cmd_duplicate_tab), {L"Ctrl", shift, L"K"}}, {TR(cmd_close_tab), {L"Ctrl", L"W"}},
             {TR(shortcut_next_tab), {L"Ctrl", L"Tab"}}, {TR(shortcut_previous_tab), {L"Ctrl", shift, L"Tab"}}, {TR(shortcut_go_to_tab), {L"Ctrl", L"1…9"}},
             {TR(shortcut_move_tab_left), {L"Ctrl", shift, TR(key_page_up)}}, {TR(shortcut_move_tab_right), {L"Ctrl", shift, TR(key_page_down)}},
+            {TR(shortcut_profile_menu), {L"Ctrl", shift, L"M"}}, {TR(a11y_new_private_window), {L"Ctrl", shift, L"N"}},
             {TR(sidebar_shortcut_fold), {L"Ctrl", shift, L","}}}},
         {TR(a11y_toolbar), {
             {TR(shortcut_go_to_address), {L"Ctrl", L"L"}}, {TR(shortcut_go_to_address), {L"Alt", L"D"}}, {TR(shortcut_content_to_chrome), {L"F6"}},
@@ -53,7 +66,7 @@ inline std::vector<Section> BuildSections() {
         {TR(shortcut_section_bookmarks), {
             {TR(a11y_add_bookmark), {L"Ctrl", L"D"}}, {TR(bookmarks_bar_show), {L"Ctrl", shift, L"B"}}, {TR(shortcut_open_bookmarks), {L"Ctrl", shift, L"O"}},
             {TR(shortcut_undo_bookmark), {L"Ctrl", L"Z"}}, {TR(history_title), {L"Ctrl", L"H"}}, {TR(downloads_title), {L"Ctrl", L"J"}}}},
-        {TR(shortcut_section_help), {{TR(shortcuts_title), {L"Ctrl", L"/"}}, {TR(shortcut_sandbox), {L"Ctrl", shift, L"F12"}}}},
+        {TR(shortcut_section_help), HelpRows(shift)},
     };
 }
 // The fold shortcut (#127) is listed only while the side panel is the window's layout (the host sets it).

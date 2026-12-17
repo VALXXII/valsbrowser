@@ -2607,7 +2607,7 @@ private:
     void SyncEditor(Motion::Time now) {
         if (!visible_ || closing_ || Current() != View::Profile || page_.Moving(now) || slide_.Moving(now)) { editor_.Hide(); return; }
         const auto o = EditorOrigin(); const float bottom = ViewBottom(View::Profile);
-        editor_.Place(o, Dpi() / 96.f, o.y >= Layout::viewTop - Layout::groupGap / 2 && o.y + editor_.Height() <= bottom + .5f);
+        editor_.Place(o, Dpi() / 96.f, o.y >= Layout::viewTop - Layout::groupGap / 2 && o.y + editor_.FieldsBottom() <= bottom + .5f);   // a colour code's error line below may be cut
     }
     void AttachEditor() {
         ProfileEditor::Editor::Hooks h;
@@ -2616,9 +2616,12 @@ private:
         h.changed = [this](const Profiles::Profile& p, ProfileEditor::Stop) {
             if (ProfilesReadOnly() || !hooks_.saveProfile) return;
             Profiles::NameError ne = Profiles::NameError::None;
-            if (!hooks_.saveProfile(p, &ne) && ne != Profiles::NameError::None) editor_.ShowNameError(ne);
+            // Not written (the host's notice says why): the field shows what is saved, like the list (QC Réglages 10).
+            if (!hooks_.saveProfile(p, &ne)) { if (ne != Profiles::NameError::None) editor_.ShowNameError(ne); else if (hooks_.profile && !editor_.Dragging()) editor_.SetValue(hooks_.profile(profileId_)); }
             profiles_ = hooks_.profiles ? hooks_.profiles() : profiles_; Invalidate();
         };
+        h.announce = [this](const std::wstring& text) { Announce(text); };   // a refused name / colour code, once
+        h.reduced = [this] { return Reduced(); };
         h.focusChanged = [this](ProfileEditor::Stop s) { if (s != ProfileEditor::None) { focus_ = ProfileEditorHit; Invalidate(); RaiseFocus(); } };
         h.tabOut = [this](int dir) {
             const auto order = FocusOrder(); auto it = std::find(order.begin(), order.end(), static_cast<int>(ProfileEditorHit)); if (it == order.end() || order.empty()) return;
@@ -3390,7 +3393,7 @@ public:
     Motion::Wake NextWakeForTest() const { return NextWake(Motion::Now()); }
     void SetReducedMotion() { SyncReducedMotion(); Invalidate(); }
     bool Moving(Motion::Time now) const {
-        bool moving = slide_.Moving(now) || plate_.Moving(now) || CardLeaving(now) || removedFade_.Moving(now) || ghost_.Moving(now) || SitesEnterMoving(now) || emailsLeaveA_.Moving(now) || emailsLeaveH_.Moving(now) || cardSwap_.Moving(now) || (cardLeaving_ && Reduced() && FooterSettle(now) < 1) || page_.Moving(now) || Spinning(now) || customReveal_.Moving(now) || homeReveal_.Moving(now) || customLines_.Moving(now) || homeLines_.Moving(now) || switchReveal_.Moving(now) || InstallAnimating() || opens_.Moving(now);
+        bool moving = slide_.Moving(now) || plate_.Moving(now) || CardLeaving(now) || removedFade_.Moving(now) || ghost_.Moving(now) || SitesEnterMoving(now) || emailsLeaveA_.Moving(now) || emailsLeaveH_.Moving(now) || cardSwap_.Moving(now) || (cardLeaving_ && Reduced() && FooterSettle(now) < 1) || page_.Moving(now) || Spinning(now) || customReveal_.Moving(now) || homeReveal_.Moving(now) || customLines_.Moving(now) || homeLines_.Moving(now) || switchReveal_.Moving(now) || InstallAnimating() || opens_.Moving(now) || editor_.Moving(now);
         for (auto& lane : scrolls_) moving = moving || lane.Moving(now);
         for (auto& lane : switches_) moving = moving || lane.Moving(now);
         for (auto& lane : knobPress_) moving = moving || lane.Moving(now);

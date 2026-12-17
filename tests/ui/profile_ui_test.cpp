@@ -127,6 +127,28 @@ int wmain(int argc, wchar_t** argv) {
         a.cold = false; a.engine = a.controller = true;   // even if A had come back live, its recent failure keeps it out
         Expect(WF::Target({a, b}, L"B", now + 1000).empty(), "systemic: a recently failed profile is never the fallback within 60 s");
     }
+    // ---- long menus (QC 16/12 Réglages 19): only the profiles scroll, the menu stays in the work area ----
+    {
+        auto many = [&](int n, int current) { PM::Model m; m.tabCount = 2; const wchar_t* names[] = {L"Travail", L"Personnel", L"Famille", L"Études", L"Sport", L"Association", L"Freelance", L"Voyages", L"Jardin", L"Vélo"};
+            for (int i = 0; i < n; ++i) { PM::Profile p; p.id = L"p" + std::to_wstring(i); p.name = names[i % 10]; p.icon = L"house"; p.ink = ink(ProfileColor::Ink(30 * i, .14f)); p.current = i == current; m.profiles.push_back(p); } return m; };
+        const RECT work{0, 0, 1366, 720}, chip{0, 8, 64, 72};   // 683 × 360 DIP at 200 %, the button 32 × 32 at 4 from the top
+        PM::Menu lm;
+        { const auto m = many(10, 0); const auto r = lm.TestFit(m, work, chip, 192);
+          Expect(r.y == 80 && std::fabs(r.height - 312) < .01f && r.mode == 1 && std::fabs(r.zone - 156) < .01f, "10 profiles at 200 % on 683 × 360: 4 under the button, 312 high (8 from the bottom), a 156 profile zone");
+          Expect(std::fabs(lm.TestRowY(15) + 32 + 5 - 312) < .01f && lm.TestRowY(0) == 5, "« Liste des onglets » stays on top, « Gérer les profils… » stays at the bottom");
+          Expect(lm.TestHitRow(47) == 2 && lm.TestHitRow(46 + 156 + 4) == -1 && lm.TestHitRow(46 + 156 + 9 + 16) == 13, "the zone hits its own rows; below it the separator, then « Nouveau profil… »");
+          lm.TestWheel(-120); Expect(std::fabs(lm.TestScrollTarget() - 48) < .01f && lm.TestHitRow(47) == 3, "a wheel notch glides 48 (reduced motion: at once)");
+          lm.TestWheel(-1200); Expect(std::fabs(lm.TestScrollTarget() - lm.TestMaxScroll()) < .01f && std::fabs(lm.TestMaxScroll() - 164) < .01f, "the wheel stops at the last profile");
+          const auto nodes = lm.TestNodesAfterFit(); std::wstring first; for (const auto& n : nodes) if (n.automationId == L"ProfileMenuProfile") { first = n.name; break; }
+          Expect(first == L"Travail, profil 1 sur 10, actuel", "rows read « Travail, profil 1 sur 10, actuel »");
+          lm.TestDone(); }
+        { const auto m = many(10, 9); const auto r = lm.TestFit(m, work, chip, 192); Expect(std::fabs(r.scroll - 164) < .01f, "the zone opens on the current profile (the 10th)"); lm.TestDone(); }
+        { const auto m = many(10, 0); lm.TestFit(m, work, chip, 192); for (int k = 0; k < 11; ++k) lm.TestMove(1);
+          Expect(lm.HoverRow() == 11 && std::fabs(lm.TestScrollTarget() - 164) < .01f, "↓ to the last profile brings it whole into the zone"); lm.TestMove(-1, true); Expect(lm.HoverRow() == 15, "Fin: the last item of the menu"); lm.TestDone(); }
+        { const auto m = many(10, 0); const auto r = lm.TestFit(m, {0, 0, 1366, 440}, chip, 192); Expect(r.mode == 2, "a zone under 64: the whole menu scrolls"); lm.TestDone(); }
+        { const auto m = many(10, 0); const auto r = lm.TestFit(m, work, {0, 640, 64, 704}, 192); Expect(r.y == 16 && std::fabs(r.height - 308) < .01f, "flipped above the button: 8 from the top of the work area"); lm.TestDone(); }
+        for (int n : {1, 3}) for (UINT dpi : {96u, 192u}) { const auto m = many(n, 0); const auto r = lm.TestFit(m, {0, 0, 1920, 1040}, {0, 8, 64, 72}, dpi); Expect(r.mode == 0 && r.y == 72 + static_cast<int>(dpi / 24), "1 and 3 profiles at 100 % and 200 %: unchanged, no scrolling"); lm.TestDone(); }
+    }
     // ---- private window menu: tab list + « Nouvelle fenêtre privée », no profile rows ----
     {
         PM::Model pm; pm.privateWindow = true; pm.tabCount = 2; PM::Menu priv;
@@ -181,6 +203,70 @@ int wmain(int argc, wchar_t** argv) {
         if (SUCCEEDED(c.InitOffscreen(root, 96, 368, h))) { c.RenderTarget()->BeginDraw(); c.RenderTarget()->Clear(D2D1::ColorF(0x17 / 255.f, 0x17 / 255.f, 0x17 / 255.f)); editor.Paint(c, {0, 0}); c.RenderTarget()->EndDraw(); Expect(SUCCEEDED(c.SavePng((out + L"/profile-editor.png").c_str())), "editor renders off screen"); }
         c.Dispose();
     }
+    // ---- refused input kept with its reason (QC 16/12 Réglages 9; replaces P02's silent return to the last valid name) ----
+    {
+        using NE = Profiles::NameError;
+        PE::Editor ed; ed.SetWidth(368); std::vector<std::wstring> said; int saved = 0; bool failSave = false, takenElsewhere = false;
+        Profiles::Profile f; f.id = L"famille"; f.name = L"Famille"; f.icon = L"users-three"; f.hue = 80; f.intensity = .14f;
+        PE::Editor::Hooks h;
+        h.validateName = [&](const std::wstring& n) { return n.empty() ? NE::Empty : n == L"Travail" || (takenElsewhere && n == L"Vacances") ? NE::Duplicate : NE::None; };
+        h.announce = [&](const std::wstring& s) { said.push_back(s); };
+        h.reduced = [] { return true; };
+        h.changed = [&](const Profiles::Profile&, PE::Stop) { ++saved; if (failSave) ed.SetValue(f); if (takenElsewhere) ed.ShowNameError(NE::Duplicate); };   // the host: not written / the name was taken meanwhile
+        ed.TestAttach(h, PE::Style::Drawer); ed.SetValue(f);
+        const float h0 = ed.Height();
+        ed.TestSetName(L"Travail"); ed.CommitName(false);
+        Expect(ed.NameText() == L"Travail" && ed.Error() == NE::Duplicate && ed.Value().name == L"Famille" && saved == 0, "drawer: leaving the field with a taken name keeps the text and its reason, nothing saved, the title keeps « Famille »");
+        Expect(PE::NameErrorText(NE::Duplicate) == L"Un profil porte déjà ce nom. Choisissez\u2011en un autre.", "duplicate reason says what to do (non-breaking hyphen)");
+        Expect(said.size() == 1 && said[0] == PE::NameErrorText(NE::Duplicate), "the reason is announced once");
+        ed.CommitName(false); ed.CommitName(true); Expect(said.size() == 1, "leaving again or Entrée: not announced twice");
+        {
+            const auto nodes = ed.Nodes(0, 0, RECT{}); std::wstring help, hexName, value;
+            for (const auto& n : nodes) { if (n.automationId == L"ProfileName") { help = n.help; value = n.value; } if (n.automationId == L"ProfileHex") hexName = n.name; }
+            Expect(help == PE::NameErrorText(NE::Duplicate) && value == L"Travail", "screen reader: the field's help is the error, its value the kept text");
+            Expect(hexName == L"Code couleur", "the colour field is read « Code couleur »");
+        }
+        ed.SetValue(f);   // the drawer closed and opened again (same window)
+        Expect(ed.NameText() == L"Travail" && ed.Error() == NE::Duplicate && said.size() == 1, "draft kept while the window lives, its reason back, not announced again");
+        ed.TestSetName(L""); ed.CommitName(false);
+        Expect(ed.NameText().empty() && ed.Error() == NE::Empty && said.size() == 2 && said[1] == L"Donnez un nom au profil.", "empty name: kept empty with « Donnez un nom au profil. », announced once");
+        ed.RevertName(); Expect(ed.NameText() == L"Famille" && ed.Error() == NE::None, "Échap: back to the saved name on purpose");
+        ed.SetValue(f); Expect(ed.NameText() == L"Famille" && ed.Error() == NE::None, "after Échap the draft is gone");
+        // Colour code
+        ed.TestSetHex(L"#E6AC3"); ed.CommitHex();
+        Expect(ed.HexError() && ed.HexText() == L"#E6AC3" && saved == 0 && ed.Value().hue == 80, "incomplete code: kept in its field, the colour unchanged, nothing saved");
+        Expect(!said.empty() && said.back() == L"Code incomplet. Tapez 6 chiffres ou lettres de A à F, comme #E6AC3D.", "its reason announced");
+        Expect(std::fabs(ed.Height() - (h0 + 44)) < .01f, "the code's error line opens 8 under the preview row, 36 high (reduced motion: at once)");
+        {
+            NativeChrome::Chrome c;
+            if (SUCCEEDED(c.InitOffscreen(root, 96, 368, ed.Height()))) { ed.TestSetName(L"Travail"); ed.CommitName(false); c.RenderTarget()->BeginDraw(); c.RenderTarget()->Clear(D2D1::ColorF(0x17 / 255.f, 0x17 / 255.f, 0x17 / 255.f)); ed.Paint(c, {0, 0}); c.RenderTarget()->EndDraw(); Expect(SUCCEEDED(c.SavePng((out + L"/profile-editor-refused.png").c_str())), "refused name + incomplete code render off screen"); }
+            c.Dispose(); ed.RevertName();
+        }
+        ed.SetValue(f); Expect(ed.HexError() && ed.HexText() == L"#E6AC3", "the code's draft is kept too");
+        ed.TestSetHex(L"#E6AC3D"); ed.CommitHex(); Expect(!ed.HexError() && saved == 1, "a valid code saves and the reason goes");
+        ed.SetValue(f); Expect(!ed.HexError(), "no draft left after a valid code");
+        ed.TestSetName(L"Loisirs"); Expect(ed.CommitName(false) && saved == 2 && ed.Value().name == L"Loisirs", "a valid name is saved on leaving the field");
+        failSave = true; ed.SetValue(f); ed.TestSetName(L"Vacances");
+        Expect(!ed.CommitName(false) && ed.NameText() == L"Famille" && ed.Value().name == L"Famille", "rename not written (QC Réglages 10): the field shows the saved name again, like the list");
+        // Review 17/12 (4): another window took the name between the field's check and the write. The saved name stays
+        // « Famille » (Échap goes back to it, not to the refused one), the typed text stays as a draft with its reason, said once.
+        failSave = false; ed.SetValue(f); const size_t saidBefore = said.size(); takenElsewhere = true; ed.TestSetName(L"Vacances");
+        Expect(!ed.CommitName(false) && ed.NameText() == L"Vacances" && ed.Error() == NE::Duplicate && ed.Value().name == L"Famille" && said.size() == saidBefore + 1,
+               "name taken meanwhile in another window: the text stays with « Un profil porte déjà ce nom… », the saved name stays « Famille », said once");
+        ed.CommitName(false); Expect(said.size() == saidBefore + 1, "leaving again: not said twice");
+        ed.SetValue(f); Expect(ed.NameText() == L"Vacances" && ed.Error() == NE::Duplicate, "its draft is kept while the window lives");
+        ed.RevertName(); Expect(ed.NameText() == L"Famille" && ed.Value().name == L"Famille" && ed.Error() == NE::None, "Échap goes back to the former saved name « Famille »");
+        takenElsewhere = false;
+        {   // (5) the name field's value is set once: the text in the field
+            ed.TestSetName(L"Brouillon"); std::wstring v; int count = 0;
+            for (const auto& n : ed.Nodes(0, 0, RECT{})) if (n.automationId == L"ProfileName") { v = n.value; ++count; }
+            Expect(count == 1 && v == L"Brouillon", "screen reader: the name field's value is its text");
+            ed.RevertName();
+        }
+        // The dialog keeps its own rule: leaving the field shows nothing until « Créer ».
+        PE::Editor dlg; PE::Editor::Hooks dh; dh.validateName = h.validateName; dlg.TestAttach(dh, PE::Style::Dialog); dlg.SetValue(f);
+        dlg.TestSetName(L"Travail"); dlg.CommitName(false); Expect(dlg.Error() == NE::None && dlg.NameText() == L"Travail", "dialog: leaving the field is unchanged");
+    }
     // ---- delete dialog (Paper P04 current: default, in progress, failure) ----
     {
         namespace PD = NativeChrome::ProfileDeleteDialog; PD::Dialog d;
@@ -192,14 +278,146 @@ int wmain(int argc, wchar_t** argv) {
         spec.note = L"Les téléchargements en cours dans ces fenêtres seront annulés.";
         Expect(d.RenderForTest(root, spec, 0, (out + L"/profile-delete-open-windows.png").c_str()) && (d.HeightForTest() == h0 + 20 + 16 || d.HeightForTest() == h0 + 40 + 16), "delete dialog with open windows: the downloads note adds its wrapped lines + gap, nothing clipped");
     }
+    // ---- QC Réglages 5 (drawn): a creation error grows the « Nouveau profil » window DOWNWARD on the drawers' curve, its
+    //      top where it was; the line fades in (150 ms, 100 ms reduced); never past the work area's bottom.
+    //      QC Réglages 8: the error is « Créer »'s help in the accessible tree. Runs: normal, reduced, owner at the work area's bottom. ----
+    for (int run = 0; run < 3; ++run) {
+        WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"ProfileUiDialogOwner"; RegisterClassW(&wc);
+        RECT work{0, 0, 1280, 1024}; SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+        const int ownerTop = run == 2 ? static_cast<int>(work.bottom) - 260 : 0;
+        HWND owner = CreateWindowExW(0, wc.lpszClassName, L"", WS_POPUP, 0, ownerTop, 800, run == 2 ? 260 : 600, nullptr, nullptr, wc.hInstance, nullptr);
+        struct Seen { float lines = 0, h0 = 0, h1 = 0, hMid = 0, hEnd = 0, in1 = -1, inMid = -1, inEnd = -1, f0 = -1, f50 = -1, f75 = -1, f100 = -1, f150 = -1; RECT r0{}, r1{}, rMid{}, rEnd{}; bool folding = false, foldEnded = false, help = false; };
+        static NativeChrome::ProfileDialog::Dialog* running = nullptr; static Seen seen;
+        seen = Seen{};
+        NativeChrome::ProfileDialog::Dialog dialog; dialog.Init(wc.hInstance, owner, root); running = &dialog;
+        NativeChrome::ProfileDialog::Spec spec; spec.seed.name = L"Essai"; spec.reduced = run == 1;
+        spec.submit = [](const Profiles::Profile&, Profiles::NameError&) { return std::wstring(L"Profil non créé : le disque est plein. Libérez de la place, puis réessayez."); };
+        SetTimer(nullptr, 0, 300, [](HWND, UINT, UINT_PTR id, DWORD) {
+            KillTimer(nullptr, id); seen.h0 = running->HeightForTest(); seen.r0 = running->WindowForTest();
+            running->SubmitForTest(); seen.h1 = running->HeightForTest(); seen.r1 = running->WindowForTest(); seen.folding = running->FoldingForTest(); seen.in1 = running->ErrorInForTest();
+            SetTimer(nullptr, 0, 60, [](HWND, UINT, UINT_PTR id1, DWORD) { KillTimer(nullptr, id1); seen.hMid = running->HeightForTest(); seen.rMid = running->WindowForTest(); seen.inMid = running->ErrorInForTest(); });
+            SetTimer(nullptr, 0, 800, [](HWND, UINT, UINT_PTR id2, DWORD) {
+                KillTimer(nullptr, id2); seen.lines = running->ErrorLinesHeightForTest(); seen.hEnd = running->HeightForTest(); seen.rEnd = running->WindowForTest(); seen.foldEnded = !running->FoldingForTest(); seen.inEnd = running->ErrorInForTest();
+                seen.f0 = running->ErrorFadeForTest(0); seen.f50 = running->ErrorFadeForTest(50); seen.f75 = running->ErrorFadeForTest(75); seen.f100 = running->ErrorFadeForTest(100); seen.f150 = running->ErrorFadeForTest(150);
+                for (const auto& n : running->NodesForTest()) if (n.automationId == L"ProfileDialogAccept" && n.help == L"Profil non créé : le disque est plein. Libérez de la place, puis réessayez.") seen.help = true;
+                running->Cancel(); });
+        });
+        if (owner) dialog.Run(spec);
+        const char* tag = run == 0 ? "" : run == 1 ? " (reduced motion)" : " (owner at the work area's bottom)";
+        std::printf("     run %d: height %.1f -> %.1f / %.1f / %.1f DIP; line %.2f / %.2f / %.2f; window top %ld -> %ld / %ld / %ld, bottom %ld -> %ld (work area bottom %ld)\n", run, seen.h0, seen.h1, seen.hMid, seen.hEnd,
+                    seen.in1, seen.inMid, seen.inEnd, seen.r0.top, seen.r1.top, seen.rMid.top, seen.rEnd.top, seen.r0.bottom, seen.rEnd.bottom, work.bottom);
+        auto said = [&](const char* what) { return std::string(what) + tag; };
+        if (run == 1) {
+            Expect(owner && std::fabs(seen.h1 - (seen.h0 + seen.lines + 16)) < .01f && seen.in1 < 1 && seen.f0 < .01f && seen.f50 > .3f && seen.f50 < .99f && seen.f100 > .999f && seen.inEnd > .999f, said("QC Réglages 5: the size changes at once, the line fades in 100 ms").c_str());
+        } else {
+            Expect(owner && seen.folding && seen.h1 >= seen.h0 && seen.h1 < seen.h0 + seen.lines + 16 - 1 && seen.hMid > seen.h1 && seen.hMid < seen.h0 + seen.lines + 16, said("QC Réglages 5: the window grows gliding, not at once").c_str());
+            Expect(seen.in1 < 1 && seen.f0 < .01f && seen.f75 > .3f && seen.f75 < .99f && seen.f100 < .999f && seen.f150 > .999f && seen.inEnd > .999f, said("the error line fades in over 150 ms").c_str());
+        }
+        Expect(seen.foldEnded && seen.lines >= 20 && seen.lines <= 60 && std::fabs(seen.hEnd - (seen.h0 + seen.lines + 16)) < .01f, said("the window settles on the full height (its measured lines + gap)").c_str());
+        if (run == 2) {
+            Expect(seen.rEnd.bottom <= work.bottom && seen.rMid.bottom <= work.bottom && seen.rEnd.top <= seen.r0.top && seen.rEnd.bottom - seen.rEnd.top > seen.r0.bottom - seen.r0.top,
+                   said("the grown window stays inside the work area (it rises just enough)").c_str());
+        } else {
+            Expect(seen.r1.top == seen.r0.top && seen.rMid.top == seen.r0.top && seen.rEnd.top == seen.r0.top && seen.rEnd.bottom > seen.r0.bottom, said("the top stays where it was, the window grows downward").c_str());
+        }
+        Expect(seen.help, said("QC Réglages 8: the creation error is « Créer le profil »'s help (screen readers)").c_str());
+        if (owner) DestroyWindow(owner);
+    }
+    // ---- Review 17/12: every reason of QC Réglages 6, 10 and 20 fits the notice's 3 lines of ~350 DIP (Designer: 14/20,
+    //      360..420 wide), French and English; titles fit one line. The dialog's errors (create, profiles file) fit its
+    //      3 lines and never reach the buttons; a refused name is said once; the error leaves when the form changes. ----
+    {
+        NativeChrome::Chrome c;
+        if (SUCCEEDED(c.InitOffscreen(root, 96, 420, 200))) {
+            using I18n::Id;
+            const std::vector<Id> bodies{Id::profiles_read_only_body, Id::profiles_file_busy, Id::profiles_file_format, Id::profiles_file_write_failed,
+                Id::profile_create_failed, Id::profile_create_folder_failed, Id::profile_created_window_failed_body, Id::profile_window_failed_body,
+                Id::profile_switch_gone, Id::profile_edit_gone, Id::profile_delete_in_use, Id::profile_delete_open_windows, Id::profile_delete_busy,
+                Id::profile_delete_failed, Id::profile_delete_disk, Id::profile_delete_gone, Id::profile_undo_failed_body, Id::profile_undo_failed_busy,
+                Id::profile_undo_failed_collision, Id::profile_undo_failed_in_use, Id::profile_undo_failed_write, Id::profile_undo_failed_read,
+                Id::settings_default_browser_open_failed_body};
+            const std::vector<Id> titles{Id::profile_created_window_failed, Id::profile_window_failed, Id::profile_switch_failed, Id::profile_edit_failed, Id::profile_undo_failed, Id::profile_not_deleted, Id::settings_default_browser_open_failed};
+            for (auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {
+                I18n::SetForProcess(lang); const char* tag = lang == I18n::Locale::En ? "en" : "fr";
+                int worst = 0; std::string over;
+                for (Id id : bodies) { const int n = NativeChrome::PopupKit::Measure(c, I18n::T(id), 350, NativeChrome::PopupKit::Type{14, 20}, true).lines; worst = std::max(worst, n); if (n > 3) over += " " + std::to_string(static_cast<int>(id)); }
+                // a profile name is 32 characters at most: the widest one goes in the reason, the titles stay short (review 17/12 b, 4)
+                const std::wstring wide(32, L'W');
+                for (const std::wstring& t : {TRF(profile_created_window_failed_body, wide), TRF(profile_window_failed_body, wide)}) { const int n = NativeChrome::PopupKit::Measure(c, t, 350, NativeChrome::PopupKit::Type{14, 20}, true).lines; worst = std::max(worst, n); if (n > 3) over += " named-reason"; }
+                int titleLines = 0; for (Id id : titles) titleLines = std::max(titleLines, NativeChrome::PopupKit::Measure(c, I18n::T(id), 350, NativeChrome::PopupKit::Type{14, 20, 0, true}, true).lines);
+                std::printf("     %s: longest reason %d line(s) at 350 DIP, longest title %d line(s)%s\n", tag, worst, titleLines, over.c_str());
+                Expect(over.empty() && worst <= 3 && titleLines == 1, (std::string("every profile / default-browser reason fits 3 lines of 350 DIP, titles one line (") + tag + ")").c_str());
+                // the dialog's own errors: its text column (368) and 3 lines
+                int dlg = 0; for (Id id : {Id::profile_create_failed, Id::profile_create_folder_failed, Id::profiles_read_only_body, Id::profiles_file_busy, Id::profiles_file_format, Id::profiles_file_write_failed})
+                    dlg = std::max(dlg, NativeChrome::PopupKit::Measure(c, I18n::T(id), 368, NativeChrome::PopupKit::Type{14, 20}, true).lines);
+                Expect(dlg >= 1 && dlg <= 3, (std::string("« Nouveau profil »: each creation error fits its 3 lines (") + tag + ")").c_str());
+            }
+            I18n::SetForProcess(I18n::Locale::Fr);
+        }
+        c.Dispose();
+    }
+    {   // the dialog itself (reduced motion: sizes at once), French then English
+        WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"ProfileUiDialogOwner2"; RegisterClassW(&wc);
+        HWND owner = CreateWindowExW(0, wc.lpszClassName, L"", WS_POPUP, 0, 0, 800, 600, nullptr, nullptr, wc.hInstance, nullptr);
+        struct Got { bool fits = true, cut = false, longCut = false, longTip = false, gone = false; int saidDup = -1, saidAfterServer = -1; float maxLines = 0; std::string bad; };
+        static NativeChrome::ProfileDialog::Dialog* dlg = nullptr; static Got got;
+        for (auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {
+            I18n::SetForProcess(lang); got = Got{};
+            NativeChrome::ProfileDialog::Dialog dialog; dialog.Init(wc.hInstance, owner, root); dlg = &dialog;
+            NativeChrome::ProfileDialog::Spec spec; spec.seed.name = L"Essai"; spec.reduced = true;
+            spec.validateName = [](const std::wstring& n) { return n.empty() ? Profiles::NameError::Empty : n == L"Travail" ? Profiles::NameError::Duplicate : Profiles::NameError::None; };
+            spec.submit = [](const Profiles::Profile&, Profiles::NameError&) { return std::wstring(TR(profile_create_folder_failed)); };
+            SetTimer(nullptr, 0, 300, [](HWND, UINT, UINT_PTR id, DWORD) {
+                KillTimer(nullptr, id);
+                for (I18n::Id e : {I18n::Id::profile_create_failed, I18n::Id::profile_create_folder_failed, I18n::Id::profiles_read_only_body, I18n::Id::profiles_file_busy, I18n::Id::profiles_file_format, I18n::Id::profiles_file_write_failed}) {
+                    dlg->ShowErrorForTest(I18n::T(e));
+                    const auto box = dlg->ErrorBoxForTest(); const RECT cancel = dlg->ButtonRectForTest(false), accept = dlg->ButtonRectForTest(true);
+                    got.maxLines = std::max(got.maxLines, dlg->ErrorLinesHeightForTest() / 20.f);
+                    // the gap between the error and the buttons never changes: 16 + 8 DIP
+                    const bool ok = !dlg->ErrorCutForTest() && dlg->ErrorTextForTest() == I18n::T(e) && std::fabs(cancel.top - (box.bottom + 16 + 8)) < 1.01f && accept.top == cancel.top
+                                    && std::fabs(dlg->HeightForTest() - (accept.bottom + 16)) < 1.01f;
+                    if (!ok) { got.fits = false; got.bad += " " + std::to_string(static_cast<int>(e)); }
+                }
+                // a text of 5 lines (never one of ours): 3 lines, « … », the whole text in the tooltip
+                dlg->ShowErrorForTest(L"Une raison très longue qui ne tient pas sur trois lignes, écrite exprès pour ce test : elle continue encore et encore, puis encore un peu, jusqu’à dépasser la place prévue pour une erreur dans cette fenêtre.");
+                got.longCut = dlg->ErrorCutForTest() && dlg->ErrorLinesHeightForTest() == 60 && dlg->ErrorTextForTest().back() == L'…';
+                // (3) a refused name is said once: Créer twice on « Travail » = one announcement
+                const int a0 = dlg->AnnouncedForTest(); dlg->SetNameForTest(L"Travail"); dlg->SubmitForTest(); dlg->SubmitForTest(); got.saidDup = dlg->AnnouncedForTest() - a0;
+                // the error leaves when the form changes (reduced: at once)
+                dlg->SetNameForTest(L"Essai 2"); got.gone = !dlg->ErrorShownForTest();
+                const int a1 = dlg->AnnouncedForTest(); dlg->SubmitForTest(); got.saidAfterServer = dlg->AnnouncedForTest() - a1;
+                dlg->Cancel();
+            });
+            if (owner) dialog.Run(spec);
+            const std::string tag = lang == I18n::Locale::En ? " (en)" : " (fr)";
+            std::printf("     dialog%s: longest creation error %.0f line(s)%s\n", tag.c_str(), got.maxLines, got.bad.c_str());
+            Expect(owner && got.fits && got.maxLines >= 1 && got.maxLines <= 3, ("« Nouveau profil »: each creation error shows whole, its room follows its lines, the buttons go down with the window" + tag).c_str());
+            Expect(got.longCut, ("a text longer than 3 lines: 3 lines ended by « … » (the tooltip carries the whole text)" + tag).c_str());
+            Expect(got.saidDup == 1, ("(3) a refused name is said once in the dialog (Créer twice)" + tag).c_str());
+            Expect(got.gone && got.saidAfterServer == 1, ("the creation error leaves when the name changes; the next one is said once" + tag).c_str());
+        }
+        I18n::SetForProcess(I18n::Locale::Fr);
+        if (owner) DestroyWindow(owner);
+    }
     // ---- P04 notices (deleted with inline Annuler, restored with Rouvrir) ----
+
     {
         WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"ProfileUiOwner"; RegisterClassW(&wc);
         HWND owner = CreateWindowExW(0, wc.lpszClassName, L"", WS_POPUP, 0, 0, 800, 600, nullptr, nullptr, wc.hInstance, nullptr);
         NativeChrome::ContextToast::Toast toast;
         if (owner && toast.Create(wc.hInstance, owner, root)) {
             const RECT page{0, 0, 800, 600};
-            NativeChrome::ContextToast::Spec d; d.kind = NativeChrome::ContextToast::Kind::Card; d.profileCard = true; d.inlineAction = true; d.durationMs = 0; d.closable = false;
+            {   // Review 17/12 (Designer B): the « Réessayer » notice of a failed undo ends once: a notice that replaces it, or its close, = the cross
+                int ended = 0; bool acted = true;
+                NativeChrome::ContextToast::Spec e; e.automationId = L"ProfileUndoFailedToast"; e.icon = NativeChrome::ContextToast::Icon::Error; e.error = true; e.durationMs = 0;
+                e.message = TR(profile_undo_failed); e.detail = TR(profile_undo_failed_in_use); e.action = TR(profile_undo_retry);
+                toast.Show(e, page, [&](bool a) { ++ended; acted = a; }); toast.PaintForTest();
+                Expect(toast.RenderForTest(root, (out + L"/profile-undo-retry.png").c_str()), "failed undo with « Réessayer » renders");
+                toast.Show(NativeChrome::ContextToast::BriefSpec(L"Autre"), page, [](bool) {});
+                Expect(ended == 1 && !acted, "a notice that replaces « Réessayer » ends it like the cross (the hold is released, nothing erased then)");
+                toast.Show(e, page, [&](bool a) { ++ended; acted = a; }); toast.HideNow();
+                Expect(ended == 2 && !acted, "closing it ends it once, never as « Réessayer »");
+            }            NativeChrome::ContextToast::Spec d; d.kind = NativeChrome::ContextToast::Kind::Card; d.profileCard = true; d.inlineAction = true; d.durationMs = 0; d.closable = false;
             d.message = L"Profil « Travail » supprimé"; d.detail = L"Effacement définitif dans 7 s."; d.action = L"Annuler";
             toast.Show(d, page, [](bool) {}); toast.PaintForTest();
             Expect(toast.SizeDip().cx == 320 && toast.SizeDip().cy == 2 + 32 + 20 + 16 + 32, "deleted notice: 320 wide, header + inline row (Paper Y8Y-0)");
