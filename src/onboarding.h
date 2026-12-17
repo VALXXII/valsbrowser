@@ -1442,7 +1442,7 @@ public:
     void SetLanguageForTest(I18n::Locale l) { SetLanguage(l); }   // what the language menu does with its answer
     bool KeyForTest(WPARAM key) { Arrange(); return Key(key); }
     int FocusForTest() const { return focus_; }
-    void TypeNameForTest(const std::wstring& name) { draft_.name = name; nameError_ = Profiles::NameError::None; if (saveFailure_ != SaveFailure::None) { saveFailure_ = SaveFailure::None; Arrange(); } }
+    void TypeNameForTest(const std::wstring& name) { draft_.name = name; nameError_ = Profiles::NameError::None; if (saveFailure_ != SaveFailure::None) { saveFailure_ = SaveFailure::None; Arrange(); } }   // what typing in the field does (no EDIT off screen)
     SaveFailure SaveFailureForTest() const { return saveFailure_; }
     float SaveFailureLinesForTest(Chrome& chrome) { Chrome* keep = c_; c_ = &chrome; Arrange(); const K::TextFloorScope textFloor(TextFloorNow()); const auto r = SaveFailureBox(); const float lines = LinesOf(SaveFailureText(), r.right - r.left); c_ = keep; return lines; }
     // QC Fenêtres 23: the window as on a small screen (FitFor), its scroll, its footer row, its parts where they are drawn.
@@ -1452,7 +1452,7 @@ public:
     void ScrollForTest(float to) { ScrollTo(to); }
     float FooterRowForTest(Chrome& chrome) { Chrome* keep = c_; c_ = &chrome; Arrange(); c_ = keep; return footerTo_; }
     D2D1_RECT_F OnWindowForTest(Chrome& chrome, int id) { Chrome* keep = c_; c_ = &chrome; Arrange(); c_ = keep; return OnWindow(id, Rect(id)); }
-    int HitForTest(Chrome& chrome, float x, float y) { Chrome* keep = c_; c_ = &chrome; Arrange(); c_ = keep; return Hit(x, y); }   // what typing in the field does (no EDIT off screen)
+    int HitForTest(Chrome& chrome, float x, float y) { Chrome* keep = c_; c_ = &chrome; Arrange(); c_ = keep; return Hit(x, y); }
     const std::wstring& NameForTest() const { return draft_.name; }
     std::vector<Accessibility::Node> UiaNodesForTest() { Arrange(); return UiaHost().nodes(); }   // what a screen reader is given
     void SetProgressForTest(float fraction) { progressForTest_ = fraction; }
