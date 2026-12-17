@@ -523,6 +523,18 @@ int main(){
         exitClear=ExitClear::Waiting;
         Expect(CloseWindowAllowed()&&!modalOpen,"clear on exit under way: close continues, no new question");
         exitClear=ExitClear::Idle;
+        // QA Fenêtres 8: the cross while a site's alert (or another question) is open: the close question waits its turn,
+        // once however many clicks, and comes when the alert is answered (it was dropped: the cross did nothing).
+        {   MD::Spec alert;alert.automationId=L"SiteAlert";alert.title=L"exemple.test";alert.buttons={{MD::AcceptButton,L"OK",MD::Role::Primary}};
+            AskModal(alert,nullptr,nullptr);run();
+            Expect(modalOpen&&modal.CurrentSpec().automationId==L"SiteAlert","QA Fenêtres 8 setup: a site's alert is open");
+            Expect(!CloseWindowAllowed()&&!CloseWindowAllowed()&&modal.CurrentSpec().automationId==L"SiteAlert","QA Fenêtres 8: the cross keeps the window and leaves the alert in front");
+            const auto queued=std::count_if(modalQueue.begin(),modalQueue.end(),[](const ModalJob& j){return j.spec.automationId==L"CloseWindow";});
+            Expect(queued==1,"QA Fenêtres 8: the close question waits its turn, once for two clicks");
+            modal.Finish(MD::AcceptButton);run();
+            Expect(modalOpen&&modal.CurrentSpec().automationId==L"CloseWindow","QA Fenêtres 8: the alert answered, the close question comes");
+            modal.Finish(MD::CancelButton);run();
+            Expect(!modalOpen&&!closeConfirmed&&!closePosted(),"QA Fenêtres 8: « Annuler »: the window stays"); }
         // QA Fenêtres 13: « Agrandir » acts on the release over it, like Windows' caption buttons. A press alone, a press
         // slid off the button (the pointer leaves the non-client area) or released over the caption changes nothing.
         {   const bool zoomed=IsZoomed(window)!=FALSE;

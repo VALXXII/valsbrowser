@@ -970,7 +970,9 @@ bool CloseWindowAllowed(bool demo,std::function<void(bool)> result){
     const int parkedRunning=demo?0:ParkedDownloadsRunning();
     DL::Item parkedItem;if(!running&&parkedRunning){parkedItem.path=TRP(close_window_other_profile_downloads,parkedRunning);running=&parkedItem;}
     if(!demo&&!running&&(n<=1||!settings.confirmCloseTabs))return true;
-    if(modalOpen&&!demo)return false; // one question at a time
+    // One question at a time (QA Fenêtres 8): with a site's alert or another question open, the close question waits its
+    // turn in the queue (it was dropped: the cross did nothing, with no sign) and is asked once, however many clicks.
+    if(!demo&&((modalOpen&&modalActive.spec.automationId==L"CloseWindow")||std::any_of(modalQueue.begin(),modalQueue.end(),[](const ModalJob& j){return j.spec.automationId==L"CloseWindow";})))return false;
     auto spec=running&&!demo?MD::CloseWindowSpec(std::max(n,1),DL::FileName(running->path),BrowserUpdate::ToastModel::FormatSize((std::uint64_t)std::max<std::int64_t>(running->received,0),(std::uint64_t)std::max<std::int64_t>(running->total,0)) /* E2: 1 decimal, total unknown = received only */):MD::CloseWindowSpec(std::max(n,2));
     if(running&&!demo&&n<=1)spec.title=TR(close_window_question);
     // F4: a private window's tabs cannot be reopened (no history, no Ctrl+Maj+T) and « Ne plus demander »
