@@ -21,6 +21,7 @@
 #include "profile-dialog.h"
 #include "profile-delete-dialog.h"
 #include "profile-args.h"
+#include "profile-undo-retry.h"
 
 namespace PM=NativeChrome::ProfileMenu; namespace PE=NativeChrome::ProfileEditor;
 std::wstring profileRoot, profileId=Profiles::DefaultId; Profiles::Registry profileRegistry; bool profilesEnabled=false;
@@ -285,10 +286,12 @@ std::vector<NativeChrome::SettingsUI::ProfileItem> SettingsProfiles(){
 }
 void ShowProfileSettings(){if(!profilesEnabled)return;if(!smoke)profileRegistry=Profiles::Load(profileRoot);settingsDrawer.ShowProfiles();SyncUpdateToastReserve();}
 // ---- delete + undo ------------------------------------------------------------------------------------
-// retry: an undo failed for a passing cause and its « Réessayer » notice shows: the tomb and its hold stay (no process
-// purges it, the countdown is stopped) until the retry succeeds, the cross, the notice is replaced or this window closes.
+// retry: an undo failed for a passing cause and its « Réessayer » notice is offered: the tomb and its hold stay (no process
+// purges it, the countdown is stopped) until the retry succeeds, its cross or this window closes. A notice that takes its
+// place only parks it: it comes back once that notice has gone (profile-undo-retry.h, polled by ProfileUndoTick).
 struct PendingDelete{bool active=false,retry=false;Profiles::Tombstone tomb;ULONGLONG until=0;int windows=0;};
 PendingDelete profileUndo;
+ProfileUndoRetry::Notice undoRetry;
 ProfileTakeOver::Gate takeover;   // a delete this window accepted to take over (see ReserveTakeOver)
 std::wstring pendingDeleteId;ULONGLONG pendingDeleteDeadline=0;bool pendingDeleteKeyboard=false;
 // `regError`: the registry's own reason when `key` is « read-only » (QC Réglages 6: the real cause, the key in the log).
@@ -310,7 +313,7 @@ void FinalizeProfileDelete(){
 // Ends a « Réessayer » wait as a failed undo ended before: the hold goes, the data stays set aside and is erased later
 // (PurgeTrash, its deadline passed). Never erases here.
 void ReleaseUndoRetry(){
-    if(!profileUndo.active||!profileUndo.retry)return;
+    undoRetry.Clear();if(!profileUndo.active||!profileUndo.retry)return;
     Log(L"PROFILES undo retry ended for "+profileUndo.tomb.profile.id+L" (data set aside, erased later)");
     if(profileUndo.tomb.hold)CloseHandle(profileUndo.tomb.hold);profileUndo=PendingDelete{};
 }
@@ -327,7 +330,11 @@ void UndoProfileDelete(){
         // a lasting one says the data stays aside and will be erased later, without a button.
         if(why==L"busy"||why==L"in-use"){
             profileUndo=undo;profileUndo.retry=true;
-            ErrorNotice(TR(profile_undo_failed),why==L"busy"?TR(profile_undo_failed_busy):TR(profile_undo_failed_in_use),L"ProfileUndoFailedToast",TR(profile_undo_retry),[](bool acted){if(acted)UndoProfileDelete();else ReleaseUndoRetry();});
+            NativeChrome::ContextToast::Spec e;e.automationId=L"ProfileUndoFailedToast";e.icon=NativeChrome::ContextToast::Icon::Error;e.error=true;e.durationMs=0;e.closable=true;
+            e.message=TR(profile_undo_failed);e.detail=why==L"busy"?TR(profile_undo_failed_busy):TR(profile_undo_failed_in_use);e.action=TR(profile_undo_retry);
+            undoRetry.toast=&contextToast;undoRetry.page=[]{return PageScreenRect();};undoRetry.retry=[]{UndoProfileDelete();};undoRetry.release=[]{ReleaseUndoRetry();};
+            undoRetry.parked=[]{Log(L"PROFILES undo retry parked behind another notice");SetTimer(window,ProfileUndoTimerId,150,nullptr);};
+            undoRetry.Offer(e);Log(L"NOTICE "+e.message);
             return;
         }
         const wchar_t* body=why==L"collision"?TR(profile_undo_failed_collision)
@@ -356,7 +363,9 @@ void ShowDeletedToast(){
 }
 // The countdown: one update per second; it pauses while the toast has the pointer or the focus.
 void ProfileUndoTick(){
-    if(!profileUndo.active||profileUndo.retry){KillTimer(window,ProfileUndoTimerId);return;}   // « Réessayer » shows: no countdown, never hidden by a tick
+    // « Réessayer » offered: no countdown, never hidden by a tick; parked behind another notice, it comes back once that one has gone.
+    if(profileUndo.retry){if(!undoRetry.Tick())KillTimer(window,ProfileUndoTimerId);return;}
+    if(!profileUndo.active){KillTimer(window,ProfileUndoTimerId);return;}
     const bool held=contextToast.Window()&&(GetFocus()==contextToast.Window()||[]{POINT p;GetCursorPos(&p);RECT r{};GetWindowRect(contextToast.Window(),&r);return PtInRect(&r,p)!=FALSE;}());
     if(held){profileUndo.until+=250;return;}
     if(GetTickCount64()>=profileUndo.until){contextToast.Hide();FinalizeProfileDelete();return;}
