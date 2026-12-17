@@ -60,6 +60,7 @@ struct Hooks {
     std::function<void(bool keyboard)> closed;
     std::function<FolderStyle::Look(unsigned id)> look;  // #138: a folder's icon and colour (the Dossier field and its list)
     std::function<void(const std::wstring&)> announce;
+    std::function<void()> addressKept;   // QA Adresse 9: closed by a click elsewhere with an invalid address, the old one kept
 };
 
 class Popover {
@@ -149,6 +150,16 @@ class Popover {
         const unsigned id = request_.id; const std::wstring title = Text(name_); const unsigned parent = parent_;
         Close(false);
         if (hooks_.commit) hooks_.commit(id, title, url, parent);
+    }
+    // A click elsewhere applies the edits. QA 16/12 Adresse 9: with an invalid address the new name and folder are kept
+    // with the old address (an empty url keeps it), and the host says so; nothing typed is thrown away silently.
+    void ClickedAway() {
+        if (!visible_) return;
+        if (!HasAddress() || !NormalizedUrl().empty()) { Commit(); return; }
+        const unsigned id = request_.id; const std::wstring title = Text(name_); const unsigned parent = parent_;
+        Close(false);
+        if (hooks_.commit) hooks_.commit(id, title, L"", parent);
+        if (hooks_.addressKept) hooks_.addressKept();
     }
     void Close(bool keyboard) {
         if (!visible_) return;
@@ -250,7 +261,7 @@ class Popover {
             // A click elsewhere applies the edits (the menu it opens itself is not "elsewhere").
             if (LOWORD(w) == WA_INACTIVE && visible_ && !choosing_) { HWND to = reinterpret_cast<HWND>(l); if (!to || (GetWindow(to, GW_OWNER) != hwnd_)) PostMessageW(h, WM_APP + 1, 0, 0); }
             return 0;
-        case WM_APP + 1: if (visible_ && GetForegroundWindow() != hwnd_ && !choosing_) { if (HasAddress() && NormalizedUrl().empty()) Close(false); else Commit(); } return 0;
+        case WM_APP + 1: if (visible_ && GetForegroundWindow() != hwnd_ && !choosing_) ClickedAway(); return 0;
         case WM_MOUSEACTIVATE: return MA_ACTIVATE;
         case WM_APP + 2: keyboard_ = true; Activate(static_cast<int>(w), true); return 0;
         case WM_TIMER: if (w == FrameTimer) Step(); return 0;
@@ -422,6 +433,7 @@ public:
     void SetUrlForTest(const std::wstring& text) { SetWindowTextW(url_, text.c_str()); Validate(); }
     void SetNameForTest(const std::wstring& text) { SetWindowTextW(name_, text.c_str()); }
     void CommitForTest() { Commit(); }
+    void ClickedAwayForTest() { ClickedAway(); }
     void KeyForTest(WPARAM key) { Key(key); }
     unsigned ParentForTest() const { return parent_; }
     void PaintForTest() { Paint(); }

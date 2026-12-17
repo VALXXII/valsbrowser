@@ -4763,6 +4763,9 @@ void CommitBookmark(unsigned id,const std::wstring& title,const std::wstring& ur
     if(steps.empty())return;
     PushUndo(std::move(steps),TR(bookmark_undo_edit));SaveBookmarks();BookmarksChanged();AnnounceBookmark(TR(bookmark_saved));
 }
+// QA 16/12 Adresse 9: the edit bubble closed by a click elsewhere with an invalid address: the rest is saved, the old address kept.
+void ShowBookmarkNotice(const std::wstring& text);
+void BookmarkAddressKept(){if(bookmarksSaveFailed)AnnounceBookmark(TR(bookmark_address_kept));else ShowBookmarkNotice(TR(bookmark_address_kept));}   /* a failed save keeps its own toast */
 void PopoverClosed(bool keyboard){
     bookmarksDrawer.holding_=false;
     if(bookmarksDrawer.Visible()){SetForegroundWindow(bookmarksDrawer.Window());SetFocus(bookmarksDrawer.Window());return;}
@@ -5005,7 +5008,7 @@ void CreateBookmarkSurfaces(){
     p.newFolder=[](unsigned parent)->unsigned{return NewFolder(parent);};
     p.folders=[](unsigned id){const auto* n=bookmarks.Find(id);return FolderChoices(n&&n->kind==BM::Kind::Folder?id:0);};
     p.choose=[](const std::vector<CM::Item>& items,RECT anchor,bool keyboard){return contextMenu.Track(items,{anchor.left,anchor.bottom},&anchor,keyboard,motion.ReducedMotion());};
-    p.closed=PopoverClosed;p.announce=AnnounceBookmark;
+    p.closed=PopoverClosed;p.announce=AnnounceBookmark;p.addressKept=BookmarkAddressKept;   // QA Adresse 9
     p.look=[](unsigned id){const auto* n=bookmarks.Find(id);return n&&n->kind==BM::Kind::Folder?FolderStyle::Resolve(n->icon,n->color):FolderStyle::Look{};};   // #138
     if(!bookmarkPopover.Create(instance,window,base,std::move(p)))Log(L"BOOKMARKS popover unavailable");
     if(!bookmarkToast.Create(instance,window,base))Log(L"BOOKMARKS toast unavailable");

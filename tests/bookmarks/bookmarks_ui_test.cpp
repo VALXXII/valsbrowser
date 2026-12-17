@@ -237,6 +237,15 @@ static void Client(){
         OnUi([&]{bookmarkPopover.SetUrlForTest(L"lemonde.fr/international");error=bookmarkPopover.ShowsError();HDC dc=GetDC(url);SendMessageW(pop,WM_CTLCOLOREDIT,(WPARAM)dc,(LPARAM)url);ink=GetTextColor(dc);ReleaseDC(url,dc);});
         Expect(!error&&ink==RGB(255,255,255),"valid again while typing: white text, message gone");
         OnUi([]{bookmarkPopover.KeyForTest(VK_ESCAPE);});}
+    // QA 16/12 Adresse 9: a click elsewhere with an invalid address keeps the new name and the old address, and says so.
+    {const std::wstring oldTitle=bookmarks.Find(lemonde)->title,oldUrl=bookmarks.Find(lemonde)->url;
+        Later([]{EditBookmark(lemonde,RegionScreen('K'),true,true);});
+        Expect(WaitFor([]{bool v=false;OnUi([&]{v=bookmarkPopover.Visible();});return v;}),"popover opens again");
+        OnUi([]{bookmarkPopover.SetNameForTest(L"Le Monde renommé");bookmarkPopover.SetUrlForTest(L"lemonde..fr/x");bookmarkPopover.ClickedAwayForTest();});
+        bool shown=false;std::wstring said;OnUi([&]{shown=bookmarkPopover.Visible();said=bookmarkToast.Visible()?bookmarkToast.Message():L"";});
+        Expect(!shown&&bookmarks.Find(lemonde)->title==L"Le Monde renommé"&&bookmarks.Find(lemonde)->url==oldUrl,"click elsewhere, invalid address: new name kept, old address kept");
+        Expect(said==L"Adresse non valide : l'ancienne est gardée","click elsewhere, invalid address: the toast says the old address was kept");
+        OnUi([&]{bookmarkToast.HideNow();bookmarks.Rename(lemonde,oldTitle);BookmarksChanged();});}
 
     // 6. Drawer: List with levels and expand states.
     OnUi([]{ShowBookmarksDrawer(true);});
