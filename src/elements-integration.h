@@ -1688,6 +1688,7 @@ void ShowVaultManager(bool keyboard){
         const auto r=Vault::Commit(VaultDir(),VaultFile(),vaultBase,vault);
         if(r!=ProfileStore::Result::Written&&r!=ProfileStore::Result::Unchanged){Log(L"VAULT removal NOT written");vault=vaultBase;return r==ProfileStore::Result::UnknownFormat?Removal::Unreadable:Removal::NotWritten;}   // back to what the file holds
         return Removal::Removed;});
+    passwordDemo.SetSavingOffered(settings.passwords);   // QC Réglages 22: the empty list says how it fills (display only)
     passwordDemo.SetReadOnly(privateWindow);   // §6: no removal from a private window (Vault::Commit refuses anyway)
     passwordDemo.SetEngineOffer(!privateWindow&&VaultEngineOfferDue(),[]{AskVaultEngineDelete();});   // option A: Edge's old passwords
     if(vaultEngineJustDeleted){vaultEngineJustDeleted=false;passwordDemo.EngineDeleted();}   // said once, in the list that comes back

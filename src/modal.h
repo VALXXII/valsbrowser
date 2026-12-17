@@ -497,6 +497,7 @@ struct Spec {
     Status status; bool hasStatus = false;
     std::vector<Link> links;                                   // links close with done(link.id)
     std::wstring accountsTitle; std::vector<Account> accounts; std::wstring manageLabel; int manageId = -1; // B03
+    std::wstring accountsHint;   // QC Réglages 22: a line 4 under accountsTitle (14/18 regular, 50 %, same lane, wraps), e.g. B05's empty list
     DangerCard danger;
     SourcePicker sources;
     bool accountsNavigate = false;                             // B05: account rows call onButton(Dialog::AccountHit(i)) and stay open
@@ -968,13 +969,14 @@ private:
         if (!spec_.links.empty()) { const auto r = next(B::Links, 0, 32.f * spec_.links.size()); for (size_t i = 0; i < spec_.links.size(); ++i) boxes_.push_back({LinkHit(i), {left, r.top + 32 * i, right, r.top + 32 * (i + 1)}}); }
         if (spec_.appTile && !spec_.footnote.empty()) next(B::Footnote, 0, DialogKit::Type::body.line);
         if (!spec_.accountsTitle.empty() || !spec_.accounts.empty()) {
-            float h = 6 + DialogKit::Type::detail.line + 4 + 2;
+            const float hint = spec_.accountsHint.empty() ? 0.f : 4 + kit_.Height(spec_.accountsHint, DialogKit::Type::detail, cw - 16);
+            float h = 6 + DialogKit::Type::detail.line + hint + 4 + 2;
             h += spec_.accounts.size() * (48 + 2.f);
             if (spec_.accounts.empty()) h += 0;
             const bool manage = !spec_.manageLabel.empty();
             if (manage) h += 1 + 2 + 32;
             const auto r = next(B::Accounts, 0, h);
-            float ry = r.top + 6 + DialogKit::Type::detail.line + 4 + 2;
+            float ry = r.top + 6 + DialogKit::Type::detail.line + hint + 4 + 2;
             for (size_t i = 0; i < spec_.accounts.size(); ++i) { boxes_.push_back({AccountHit(i), {left, ry, right, ry + 48}}); ry += 50; }
             if (manage) boxes_.push_back({ManageHit, {left, ry + 3, right, ry + 35}});
             actionsLift = false;
@@ -1948,6 +1950,7 @@ private:
             case B::Footnote: kit_.Text(spec_.footnote, DialogKit::Type::body, left + 8, b.r.top, cw - 8, DialogKit::White(P::muted)); break;
             case B::Accounts: {
                 kit_.Text(spec_.accountsTitle, {14, 18, true}, left + 8, b.r.top + 6, cw - 16, DialogKit::White(P::muted));
+                if (!spec_.accountsHint.empty()) kit_.Text(spec_.accountsHint, DialogKit::Type::detail, left + 8, b.r.top + 6 + 18 + 4, cw - 16, DialogKit::White(P::muted), true);
                 for (size_t i = 0; i < spec_.accounts.size(); ++i) {
                     const auto r = Find(AccountHit(i)); const auto v = motion_.Visual(AccountHit(i), now); const bool f = Focused(AccountHit(i));
                     if (v.hover > 0 || v.press > 0 || f) kit_.Fill(r, P::fieldRadius, f && v.hover == 0 ? DialogKit::Gray(Design::Surface::hover) : RowFill(AccountHit(i), now));
@@ -2096,6 +2099,7 @@ private:
         for (size_t i = 0; i < spec_.links.size(); ++i) add(LinkHit(i), spec_.links[i].label, Find(LinkHit(i)), !busy_, spec_.links[i].automationId);
         for (size_t i = 0; i < spec_.accounts.size(); ++i) { const auto at = add(AccountHit(i), spec_.accounts[i].user, Find(AccountHit(i)), !spec_.accounts[i].disabled); nodes[at].selected = spec_.accountsSelect && static_cast<int>(i) == spec_.accountSelected; nodes[at].help = spec_.accounts[i].masked; nodes[at].role = Accessibility::Role::ListItem; nodes[at].position = static_cast<int>(i) + 1; nodes[at].count = static_cast<int>(spec_.accounts.size()); }
         if (!spec_.manageLabel.empty()) add(ManageHit, spec_.manageLabel, Find(ManageHit), true);
+        if (!spec_.accountsHint.empty()) for (const auto& bl : blocks_) if (bl.type == B::Accounts) { Accessibility::Node t; t.key = 7590; t.parent = GroupKey; t.role = Accessibility::Role::Text; t.focusable = false; t.name = spec_.accountsTitle.empty() ? spec_.accountsHint : spec_.accountsTitle + L". " + spec_.accountsHint; t.automationId = L"DialogAccountsHint"; t.bounds = ScreenOf(bl.r); nodes.push_back(t); }   // QC 22: read, never a hit
         if (!spec_.checkLabel.empty()) { const auto at = add(SimpleCheckHit, spec_.checkLabel, Find(SimpleCheckHit), !busy_); nodes[at].toggle = spec_.checkValue ? 2 : 1; }
         if (spec_.danger.shown) { Accessibility::Node c; c.key = DangerKey; c.parent = GroupKey; c.role = Accessibility::Role::Group; c.focusable = false; c.name = spec_.danger.title + (spec_.danger.subtitle.empty() ? L"" : L" — " + spec_.danger.subtitle); c.help = spec_.danger.text; c.automationId = L"DangerousDownloadCard"; for (const auto& bl : blocks_) if (bl.type == B::Danger) c.bounds = ScreenOf(bl.r); nodes.push_back(c); }
         // Notice lines (B05: the engine-passwords offer and its result, B06 lock box, info lines) are read too (UIA text,

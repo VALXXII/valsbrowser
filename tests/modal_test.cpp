@@ -574,6 +574,28 @@ int wmain(int argc, wchar_t** argv) {
             I18n::SetForProcess(I18n::Locale::Fr);
             attempt(D::Removal::Removed, L""); Check(w2.Accounts().empty(), "QC 16: a removal that happened still removes the row");
         }
+        {   // QC Réglages 22: the empty list says how it fills (« Mots de passe » on) or why it does not (off), 4 under its title,
+            // wrapping in the title's lane; the window grows by that line; read by screen readers; private window unchanged.
+            auto hintNode = [&]() { for (auto& n : w2.Surface().NodesForTest()) if (n.automationId == L"DialogAccountsHint") return n.name; return std::wstring(); };
+            w2.SetReal({}, nullptr); w2.SetSavingOffered(true); w2.SetReadOnly(true); w2.Show({0, 0, 900, 700}); w2.Surface().FinishAnimationsForTest();
+            const float bare = w2.Surface().HeightForTest();
+            Check(w2.Surface().CurrentSpec().accountsHint.empty() && hintNode().empty(), "QC 22: private window: unchanged, no line");
+            w2.Hide(); w2.Surface().FinishAnimationsForTest(); w2.SetReadOnly(false);
+            for (auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {
+                I18n::SetForProcess(lang); const bool en = lang == I18n::Locale::En; const std::wstring tag = en ? L"en" : L"fr";
+                for (bool on : {true, false}) {
+                    w2.SetSavingOffered(on); w2.Show({0, 0, 900, 700}); w2.Surface().FinishAnimationsForTest();
+                    const std::wstring want = on ? (en ? L"Sign in to a site: Browser will offer to save its password." : L"Connectez-vous à un site : Browser proposera d’enregistrer son mot de passe.")
+                                                 : (en ? L"Password saving is off. Turn it on in Settings › Privacy › Passwords so Browser can offer it." : L"L’enregistrement des mots de passe est éteint. Allumez-le dans Réglages › Confidentialité › Mots de passe pour que Browser le propose.");
+                    Check(w2.Surface().CurrentSpec().accountsHint == want && w2.Surface().CurrentSpec().accountsTitle == (en ? L"No passwords saved by Browser" : L"Aucun mot de passe enregistré par Browser"), "QC 22: empty list line, in the window's language");
+                    Check(w2.Surface().HeightForTest() >= bare + 4 + 18 - .5f, "QC 22: the window makes room for the line (4 + at least one 18 DIP line)");
+                    Check(hintNode().find(want) != std::wstring::npos, "QC 22: the line is read (UIA text, with the title)");
+                    for (UINT dpi : {96u, 192u}) Check(w2.Surface().RenderForTest(root + L"/build/popups/qc-vault-empty-" + (on ? L"on-" : L"off-") + tag + L"-" + std::to_wstring(dpi) + L".png", dpi), "QC 22: empty list rendered");
+                    w2.Hide(); w2.Surface().FinishAnimationsForTest();
+                }
+            }
+            I18n::SetForProcess(I18n::Locale::Fr); w2.SetSavingOffered(true);
+        }
         w2.SetReal({}, nullptr); Check(w2.Show({0, 0, 900, 700}) && w2.Surface().CurrentSpec().accountsTitle == L"Aucun mot de passe enregistré par Browser", "B05 real: empty state"); w2.Hide(); w2.Surface().FinishAnimationsForTest();
         {   // Owner decision « option A », user review: plain words (« Edge », never « moteur » / WebView2) and the small-popup
             // family (A10 « Récupération WebView2 », PUX-0): the offer is the family's 32 DIP link row (label + chevron) right

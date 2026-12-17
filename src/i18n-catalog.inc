@@ -1301,6 +1301,9 @@ I18N(vault_deleted_demo_said, L"Mot de passe supprimé (démonstration) : {0} su
 // QC Réglages 16 (Designer): a removal that did not happen, in the account sheet's red line. Disk full is not known to the code: no such line.
 I18N(vault_delete_not_written, L"Le mot de passe n’a pas été supprimé : le fichier n’a pas pu être écrit. Fermez les autres fenêtres de Browser, puis réessayez.", L"The password wasn’t deleted: the file couldn’t be written. Close other Browser windows, then try again.")
 // The passwords file cannot be read (cause not told apart by the code): nothing was written (src/profile-store.h CommitWith, ReadVault).
+// QC Réglages 22 (Designer): the empty list says how it fills (switch on), or why it does not (switch off).
+I18N(vault_list_empty_hint, L"Connectez-vous à un site : Browser proposera d’enregistrer son mot de passe.", L"Sign in to a site: Browser will offer to save its password.")
+I18N(vault_list_empty_off_hint, L"L’enregistrement des mots de passe est éteint. Allumez-le dans Réglages › Confidentialité › Mots de passe pour que Browser le propose.", L"Password saving is off. Turn it on in Settings › Privacy › Passwords so Browser can offer it.")
 I18N(vault_file_unreadable, L"Le fichier des mots de passe ne peut pas être lu. Rien n’a été effacé. Fermez les autres fenêtres de Browser, puis réessayez.", L"The password file can’t be read. Nothing was deleted. Close other Browser windows, then try again.")
 I18N(download_blocked_reason_dangerous, L"Ce fichier a été signalé comme dangereux. Le téléchargement a été bloqué.", L"This file was reported as dangerous. The download was blocked.")
 I18N(download_blocked_reason_check, L"Le téléchargement a été bloqué, car sa sécurité n'a pas pu être vérifiée.", L"The download was blocked because its safety couldn’t be checked.")

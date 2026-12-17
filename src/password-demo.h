@@ -51,6 +51,7 @@ private:
     // Owner decision « option A »: the engine's old saved passwords. `engineOffer_`: the deletion is offered (30 days of use,
     // « Mots de passe » on, vault readable; never in a read-only list); `engineDeleted_`: the person deleted them.
     bool engineOffer_ = false, engineDeleted_ = false; std::function<void()> engineAsk_;
+    bool savingOffered_ = true;   // QC Réglages 22: the « Mots de passe » switch (Browser offers to save only while it is on)
     std::function<void()> closed_; View view_ = View::List; size_t current_ = 0;
     Modal::Spec Base() const {
         Modal::Spec s; s.kind = Modal::Kind::Passwords; s.scope = Modal::Scope::Window; s.width = 332; s.demo = !real_; s.closeButton = true;
@@ -70,6 +71,7 @@ private:
         s.accountsTitle = TRF(vault_saved_count, std::to_wstring(accounts_.size())); s.accountsNavigate = true;
         for (auto& a : accounts_) s.accounts.push_back({a.site + L" · " + a.user, std::wstring(12, L'\x2022')});
         if (accounts_.empty()) s.accountsTitle = real_ ? TR(vault_list_empty) : TR(vault_demo_list_empty);
+        if (accounts_.empty() && real_ && !readOnly_) s.accountsHint = savingOffered_ ? TR(vault_list_empty_hint) : TR(vault_list_empty_off_hint);   // QC 22: how it fills; private: unchanged
         return s;
     }
     Modal::Spec DetailSpec(bool confirm) const {
@@ -135,6 +137,7 @@ public:
     const std::vector<Account>& Accounts() const { return accounts_; }
     // Real mode: `accounts` carry no secret (password empty); `remove(i)` removes the i-th from the vault.
     void SetReadOnly(bool readOnly) { readOnly_ = readOnly; }
+    void SetSavingOffered(bool on) { savingOffered_ = on; }   // QC 22: the host's « Mots de passe » switch, read when the list opens
     void SetReal(std::vector<Account> accounts, std::function<RemoveResult(std::uint64_t)> remove) { for (auto& a : accounts_) SecureZeroMemory(a.password.data(), a.password.size() * sizeof(wchar_t)); accounts_ = std::move(accounts); for (auto& a : accounts_) a.password.clear(); remove_ = std::move(remove); real_ = true; }
     bool Real() const { return real_; }
     // Option A: whether the deletion of the engine's old passwords is offered, and what the button asks the host.
