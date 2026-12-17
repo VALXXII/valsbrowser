@@ -67,6 +67,7 @@ public:
     // `count` waiting (0: the pill fades out); its bottom-left at `bottomLeft` (screen px).
     void Set(int count, POINT bottomLeft, bool reduced, Motion::Time now) {
         if (!hwnd_) return;
+        if (count <= 0 && to_ <= 0 && !IsWindowVisible(hwnd_)) return;   // never shown, nothing waiting: nothing to size or paint
         const float target = count > 0 ? 1.f : 0.f;
         if (count > 0) { text_ = TRF(toast_waiting_pill, std::to_wstring(count)); width_ = std::ceil(2 * Layout::pillPad + PopupKit::Measure(chrome_, text_, 8192, {13, 20, 0, true, true}, false).width); }
         if (target != to_) { from_ = Alpha(now); to_ = target; at_ = now; }
@@ -141,8 +142,9 @@ class Stack {
     void Place(ContextToast::Spec spec, std::function<void(bool)> done) {
         auto* t = Free(); if (!t) { if (done) done(false); return; }
         CardOf(t)->gone = false;
-        const auto before = Places(); Insert(t, Waits(spec)); Glide(before);
-        t->SetBottomReserve(reserve_); t->Show(std::move(spec), page_, std::move(done));
+        // The new card measured first (a reused window still has its old height): the others glide against its real size.
+        const auto before = Places(); Insert(t, Waits(spec));
+        t->SetBottomReserve(reserve_); t->Show(std::move(spec), page_, std::move(done)); Glide(before);
     }
     void Pill() {
         float lift = 0; if (!order_.empty()) lift = order_.back()->LiftDip() + order_.back()->FrameHeightDip() + Layout::gap;
@@ -163,7 +165,8 @@ public:
         pill_.Create(instance, owner, root);
         return true;
     }
-    void Dispose() { waiting_.clear(); order_.clear(); for (auto& c : cards_) if (c.toast) c.toast->Dispose(); cards_.clear(); pill_.Dispose(); }
+    void Dispose() { auto w = std::move(waiting_); waiting_.clear(); for (auto& x : w) if (x.done) x.done(false);   // exactly once, queued ones too
+        order_.clear(); for (auto& c : cards_) if (c.toast) c.toast->Dispose(); cards_.clear(); pill_.Dispose(); }
     // The tooltip of each card (Spec::help, a cut text): the owner's C5 tooltip; an empty text hides it.
     void SetTip(std::function<void(RECT, const std::wstring&)> tip) { tip_ = std::move(tip); }
     // Shows `spec` in the stack (see the rules above). Returns false without a window.
@@ -176,6 +179,10 @@ public:
             c->Show(std::move(spec), page_, std::move(done), true);
             if (waits != was) { const auto before = Places(); order_.erase(std::find(order_.begin(), order_.end(), c)); Insert(c, waits); Glide(before); }
             Pill(); return true;
+        }
+        // In the queue too: the same subject replaces in place, a passing card replaces a passing one; the old one done(false) once.
+        for (auto& w : waiting_) if (SameSubject(w.spec, spec) || (!Waits(spec) && !Waits(w.spec))) {
+            auto old = std::move(w.done); w.spec = std::move(spec); w.done = std::move(done); if (old) old(false); return true;
         }
         // A passing card replaces a passing card.
         if (!Waits(spec)) for (auto it = order_.rbegin(); it != order_.rend(); ++it) if ((*it)->Visible() && !Waits((*it)->Current())) { (*it)->Show(std::move(spec), page_, std::move(done)); Pill(); return true; }
