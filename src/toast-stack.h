@@ -209,6 +209,7 @@ public:
     bool Focus() { for (auto* c : order_) if (c->Visible() && c->Focus()) return true; return false; }
     bool HasFocus() const { for (auto* c : order_) if (c->HasFocus()) return true; return false; }
     HWND Window() const { for (auto* c : order_) if (c->Visible()) return c->Window(); return cards_.empty() ? nullptr : cards_.front().toast->Window(); }
+    HWND WindowOf(const std::wstring& automationId) const { for (auto* c : order_) if (c->Visible() && c->Current().automationId == automationId) return c->Window(); return nullptr; }
     bool Owns(HWND h) const { for (auto& c : cards_) if (c.toast && c.toast->Window() == h) return true; return h && h == pill_.Window(); }
     void Reposition(RECT pageScreen) { page_ = pageScreen; for (auto* c : order_) c->Reposition(page_); Pill(); }
     void SetBottomReserve(float dip) { reserve_ = dip; for (auto* c : order_) c->SetBottomReserve(dip); Pill(); }

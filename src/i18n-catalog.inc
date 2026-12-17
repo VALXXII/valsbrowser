@@ -595,7 +595,7 @@ I18N(print_preview_chip, L"Aperçu", L"Preview")
 I18N(print_page_n, L"Page {0}", L"Page {0}")  // same: « page » is the same word in both languages
 I18N(print_printing, L"Impression en cours…", L"Printing…")
 I18N(print_failed, L"Impression impossible", L"Couldn’t print")
-I18N(print_offline, L"L’imprimante est hors ligne", L"The printer is offline")
+I18N(print_offline, L"L’imprimante est hors ligne. Allumez-la, puis réessayez.", L"The printer is offline. Turn it on, then try again.")  // Fenêtres 5 (Designer 17/12): the next step
 I18N(print_retry, L"Réessayer", L"Try again")
 I18N(cmd_reopen_tab, L"Rouvrir l’onglet fermé", L"Reopen closed tab")
 I18N(key_ctrl_shift_t, L"Ctrl+Maj+T", L"Ctrl+Shift+T")

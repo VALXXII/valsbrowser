@@ -288,9 +288,9 @@ void ShowDeletedToast(){
 // The countdown: one update per second; it pauses while the toast has the pointer or the focus.
 void ProfileUndoTick(){
     if(!profileUndo.active){KillTimer(window,ProfileUndoTimerId);return;}
-    const bool held=contextToast.Window()&&(GetFocus()==contextToast.Window()||[]{POINT p;GetCursorPos(&p);RECT r{};GetWindowRect(contextToast.Window(),&r);return PtInRect(&r,p)!=FALSE;}());
+    const HWND card=contextToast.WindowOf(L"ProfileDeletedToast");const bool held=card&&(GetFocus()==card||[card]{POINT p;GetCursorPos(&p);RECT r{};GetWindowRect(card,&r);return PtInRect(&r,p)!=FALSE;}());
     if(held){profileUndo.until+=250;return;}
-    if(GetTickCount64()>=profileUndo.until){contextToast.Hide();FinalizeProfileDelete();return;}
+    if(GetTickCount64()>=profileUndo.until){contextToast.Hide(L"ProfileDeletedToast");FinalizeProfileDelete();return;}
     static int lastShown=-1;const auto spec=DeletedToastSpec();const int left=(int)((profileUndo.until-GetTickCount64()+999)/1000);
     if(left!=lastShown){lastShown=left;if(contextToast.Visible())contextToast.Update(spec);}
 }

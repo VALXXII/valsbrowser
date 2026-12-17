@@ -19,7 +19,7 @@
 #include "find-bar.h"
 #include "error-pages.h"
 #include "crash-page.h"
-#include "context-toast.h"
+#include "toast-stack.h"   // context-toast.h, in a stack (Fenêtres 5)
 #include "tooltip.h"
 #include "side-tip-window.h"   // #143 · Infobulle B of the side column's tabs and favourites
 NativeChrome::SideTip::Window sideTip;   // #143 · Infobulle B (wired with the chrome's tooltip, below)
@@ -82,7 +82,7 @@ RECT OriginAnchorRect(){
 // ---------------------------------------------------------------------------------------
 // Components (created in CreateElementSurfaces, disposed before CoUninitialize).
 MD::Dialog modal; MD::Dialog notesCard; /* « Nouveautés »: its own bottom-right card, outside the modal queue (never holds a question back) */ OP::Prompt originPrompt; NativeChrome::FindBar::Bar findBar;
-NativeChrome::ContextToast::Toast contextToast; NativeChrome::FullscreenHint::Hint fullscreenHint;
+NativeChrome::ToastStack::Stack contextToast; NativeChrome::FullscreenHint::Hint fullscreenHint;
 NativeChrome::PasswordDemo::Window passwordDemo; NativeChrome::ShortcutsPanel::Panel shortcutsPanel; NativeChrome::Tooltip::Tip sandboxTip; NativeChrome::Tooltip::Tip chromeTip;
 void RequestElementFrame(){ScheduleMotion(NativeChrome::Motion::Now());}
 
@@ -1980,7 +1980,7 @@ bool ElementSurfaceKey(UINT key,bool ctrl,bool alt,bool shift,int& cmd){
         return true;
     }
     if(PrintSurfaceFocus(f))return true;   // our print window keeps its keys (#121)
-    return InWindow(shortcutsPanel.Window(),f)||InWindow(modal.Window(),f)||InWindow(notesCard.Window(),f)||InWindow(originPrompt.Window(),f)||InWindow(passwordDemo.Window(),f)||InWindow(contextToast.Window(),f);
+    return InWindow(shortcutsPanel.Window(),f)||InWindow(modal.Window(),f)||InWindow(notesCard.Window(),f)||InWindow(originPrompt.Window(),f)||InWindow(passwordDemo.Window(),f)||contextToast.Owns(f);
 }
 void ElementsTabChanged(){ModalTabChanged();PromptTabChanged();FindTabChanged();FullscreenTabChanged();RefreshRequestChip();PrintTabChanged();}
 void RepositionElementSurfaces(){
@@ -2072,8 +2072,9 @@ void CreateElementSurfaces(){
     fh.close=[]{CloseFindBar(true);};fh.wake=[]{RequestElementFrame();};
     if(!findBar.Create(instance,window,root,std::move(fh)))Log(L"FIND bar unavailable: engine find kept");
     if(!contextToast.Create(instance,window,root,[]{RequestElementFrame();}))Log(L"TOAST unavailable");
+    contextToast.onAnnounce=[](const std::wstring& text){Log(L"TOAST "+text);accessibility.Notify('C',text.c_str(),L"ToastWaiting" /* i18n-exempt: UIA activity id */);};   // Fenêtres 5: a 4th waits
     // Spec::help, or a reason cut with « … » (long error, Designer 17/12): the C5 tooltip; at once under the keyboard focus.
-    contextToast.onTip=[](RECT r,const std::wstring& text){if(!chromeTip.Window())return;if(text.empty()){chromeTip.Hide();return;}RECT bounds=NativeChrome::TooltipPlacement::VisibleRect(window);if(contextToast.HasFocus())chromeTip.Show(TipContent(text.c_str()),r,&bounds);else chromeTip.Hover(TipContent(text.c_str()),r,&bounds);};
+    contextToast.SetTip([](RECT r,const std::wstring& text){if(!chromeTip.Window())return;if(text.empty()){chromeTip.Hide();return;}RECT bounds=NativeChrome::TooltipPlacement::VisibleRect(window);if(contextToast.HasFocus())chromeTip.Show(TipContent(text.c_str()),r,&bounds);else chromeTip.Hover(TipContent(text.c_str()),r,&bounds);});
     if(!fullscreenHint.Create(instance,window,root,[]{RequestElementFrame();}))Log(L"FULLSCREEN hint unavailable");
     NativeChrome::PasswordDemo::Window::Hooks pd;pd.wake=[]{RequestElementFrame();};pd.announce=[](const std::wstring& s){Log(L"PASSWORDS demo "+s);};
     if(!passwordDemo.Create(instance,window,root,std::move(pd)))Log(L"PASSWORDS demo unavailable");

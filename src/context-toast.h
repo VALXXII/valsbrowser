@@ -79,10 +79,10 @@ inline Spec PartialRestoreSpec(int notOpened, int limit) {
     s.detail = TRF(toast_restore_limit_detail, std::to_wstring(limit));
     s.action = TR(toast_open_in_new_window); return s;
 }
-inline Spec PageSavedSpec(const std::wstring& fileName) { Spec s; s.automationId = L"PageSavedToast"; s.icon = Icon::Success; s.message = TR(toast_page_saved); s.detail = fileName; s.action = TR(toast_show); s.durationMs = 6000; return s; }
-inline Spec SaveFailedSpec(const std::wstring& reason) { Spec s; s.automationId = L"PageSaveFailedToast"; s.icon = Icon::Error; s.error = true; s.message = TR(toast_save_failed); s.detail = reason; s.action = TR(downloads_action_retry); s.durationMs = 0; return s; }
+inline Spec PageSavedSpec(const std::wstring& fileName) { Spec s; s.automationId = L"PageSavedToast"; s.subject = L"page-save"; s.icon = Icon::Success; s.message = TR(toast_page_saved); s.detail = fileName; s.action = TR(toast_show); s.durationMs = 6000; return s; }
+inline Spec SaveFailedSpec(const std::wstring& reason) { Spec s; s.automationId = L"PageSaveFailedToast"; s.subject = L"page-save"; s.icon = Icon::Error; s.error = true; s.message = TR(toast_save_failed); s.detail = reason; s.action = TR(downloads_action_retry); s.durationMs = 0; return s; }
 inline Spec SavingSpec(float progress, const std::wstring& what = TR(toast_complete_page)) {
-    Spec s; s.automationId = L"PageSavingToast"; s.icon = Icon::Progress; s.progress = progress; s.message = TR(toast_saving_page);
+    Spec s; s.automationId = L"PageSavingToast"; s.subject = L"page-save"; s.icon = Icon::Progress; s.progress = progress; s.message = TR(toast_saving_page);
     s.detail = what + L" · " + I18n::Percent(static_cast<int>(std::lround(std::clamp(progress, 0.f, 1.f) * 100))); s.action = TR(common_cancel); s.durationMs = 0; s.closable = false; return s;
 }
 inline Spec BriefSpec(const std::wstring& text, Icon icon = Icon::None) { Spec s; s.kind = Kind::Brief; s.automationId = L"BriefToast"; s.message = text; s.icon = icon; s.durationMs = 3000; s.closable = false; return s; }
