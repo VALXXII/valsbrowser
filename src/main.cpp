@@ -2874,7 +2874,7 @@ void RemoveSitePermissions(const std::wstring& origin,std::size_t sites){
     permissionsUndo=std::move(u);const unsigned ticket=permissionsUndo.ticket;
     SetScreenShareBlocked(origin,false);SetExternalAppAllowed(origin,L"",false);
     ++permissionWrites;
-    QueryPermissions([origin,ticket](std::vector<EnginePermission> raw){
+    QueryPermissions([origin,ticket,sites](std::vector<EnginePermission> raw){
         Com<ICoreWebView2Profile4> profile;const bool ok=PermissionProfile(profile);
         for(auto& e:raw)if(origin.empty()||e.origin==origin){
             if(permissionsUndo.active&&permissionsUndo.ticket==ticket)permissionsUndo.engine.push_back(e);
