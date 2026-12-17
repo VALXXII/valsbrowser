@@ -299,12 +299,15 @@ public:
     HRESULT STDMETHODCALLTYPE Scroll(ScrollAmount horizontal,ScrollAmount vertical)override{
         Node n;if(!context->Find(key,n))return NotAvailable;if(n.scrollPercent<0||horizontal!=ScrollAmount_NoAmount)return InvalidOperation;
         const int step=vertical==ScrollAmount_LargeDecrement?-2:vertical==ScrollAmount_SmallDecrement?-1:vertical==ScrollAmount_LargeIncrement?2:vertical==ScrollAmount_SmallIncrement?1:0;
-        if(step&&context->host.scroll)context->host.scroll(key,step);return S_OK;
+        if(step&&context->host.scroll)context->host.scroll(key,step);
+        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE SetScrollPercent(double horizontal,double vertical)override{
         Node n;if(!context->Find(key,n))return NotAvailable;if(n.scrollPercent<0||horizontal!=NoScroll)return InvalidOperation;
-        if(vertical==NoScroll)return S_OK;if(!(vertical>=0&&vertical<=100))return E_INVALIDARG;
-        if(context->host.scrollTo)context->host.scrollTo(key,vertical);return S_OK;
+        if(vertical==NoScroll)return S_OK;
+        if(!(vertical>=0&&vertical<=100))return E_INVALIDARG;
+        if(context->host.scrollTo)context->host.scrollTo(key,vertical);
+        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE get_HorizontalScrollPercent(double* out)override{if(!out)return E_POINTER;*out=NoScroll;return S_OK;}
     HRESULT STDMETHODCALLTYPE get_VerticalScrollPercent(double* out)override{if(!out)return E_POINTER;*out=NoScroll;Node n;if(!context->Find(key,n))return NotAvailable;if(n.scrollPercent>=0)*out=n.scrollPercent;return S_OK;}
