@@ -840,6 +840,7 @@ private:
             notesTarget_ = height_;
             if (notesGrowing_) {   // N4: the bottom stays at its corner, the top rises; the body is revealed from the bottom
                 const auto now = notesClock_ != Motion::Time{} ? notesClock_ : Motion::Now();
+                if (notesExpandAt_ == Motion::Time{}) notesExpandAt_ = now;   // the growth's clock starts with the spring, after the Full layout
                 notesGrow_.Set(height_, now, N::growResponse, reduced_);
                 height_ = std::clamp(notesGrow_.Value(now), 1.f, std::max(notesTarget_, N::miniHeight));
             }
@@ -859,12 +860,12 @@ private:
     }
     void ExpandNotes() {
         if (!NotesOn() || !spec_.notes.collapsed) return;
-        const auto now = Motion::Now();
         float miniTop = 0; for (const auto& b : blocks_) if (b.type == B::NoteText) { miniTop = b.r.top; break; }
         notesMiniButtonTop_ = Find(NotesExpandHit).top - height_;   // from the bottom edge: the button leaves where it was
-        notesGrow_.Snap(height_); notesGrowing_ = true; notesExpandAt_ = now; notesArriveAt_ = {};
+        notesGrow_.Snap(height_); notesGrowing_ = true; notesExpandAt_ = notesArriveAt_ = {};
         spec_.notes.collapsed = false; scroll_ = 0; notesBarShown_ = false; hover_ = pressed_ = 0; motion_.ClearInteractions();
         Place(false);
+        const auto now = notesExpandAt_ != Motion::Time{} ? notesExpandAt_ : Motion::Now();   // set by the first Full layout
         float fullTop = miniTop; for (const auto& b : blocks_) if (b.type == B::NoteText) { fullTop = b.r.top; break; }
         notesShift_.Snap(miniTop - fullTop); notesShift_.Set(0, now, NotesPaper::growResponse, reduced_);
         if (reduced_) ArriveNotes(now);
