@@ -1158,6 +1158,7 @@ button.bt-st.run::before { content: ""; position: absolute; inset: -1px 0; }
 .editor .btn.neutral { background: var(--fill8); font-weight: 400; }
 .editor .ed-go { overflow: hidden; transition: background-color 120ms ease; }
 .editor.wait .row .btn { opacity: .32; }
+.editor .ed-go:disabled { opacity: .32; cursor: default; }   /* nothing to send: no text, no image, no element */
 #app.turn-on .um-tools { opacity: 0; visibility: hidden; transition: opacity 120ms ease, visibility 0s linear 120ms; }
 /* QC chat 14 (Designer, board « « Revenir » demande d'abord »): « Revenir » under the bubble, left of the elements, 6 apart —
    20 high, 6 a side, radius 4, 12/16 500, its icon 12; white 80 % on the message's hover or focus (120 ms, as the pencil),

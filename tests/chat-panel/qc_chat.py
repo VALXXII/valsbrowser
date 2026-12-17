@@ -527,6 +527,31 @@ try:
         grew = cdp.js("(()=>{const e=document.querySelector('.editor');return e?e.getAnimations().filter(a=>a.effect&&a.effect.getTiming().duration===160).length:-1})()")
         check(grew == 0, 13, "reduced motion: no height glide", grew)
 
+        # coordinator 17 Dec (Designer: confirmed): a message with an image and no text — « Renvoyer » sends it, as the input
+        # sends an image alone; with neither text nor image nor element it is disabled
+        load("6.11-fait")
+        send({"type": "thread.reset", "conversationId": "c1", "items": [
+            {"type": "message.user", "id": "ut1", "text": "", "elements": [], "attachments": [{"id": "at_1", "name": "capture.png", "thumb": PNG}]},
+            {"type": "turn.start", "turnId": "t1", "model": "Sonnet 5.5", "effort": "Élevé"},
+            {"type": "message.agentChunk", "turnId": "t1", "messageId": "m1", "text": "C’est la page de paiement."},
+            {"type": "turn.end", "turnId": "t1", "stopReason": "end_turn", "durationMs": 9000}]}); sleep(.2)
+        cdp.js("window.__editFiles=[];window.__posted.length=0;document.querySelector('.um .um-tools .icon-btn').click()"); sleep(.3)
+        e = cdp.js(ED)
+        cdp.js("document.querySelector('.ed-go').click()"); sleep(.1)
+        check(e and e["go"][4] is False and e["go"][3] == "1" and edit_posts() == [{"text": "", "elements": [], "attachments": ["at_1"], "restore": False}], 13,
+              "an image and no text: « Renvoyer » is enabled and sends the image alone", [e, edit_posts()])
+        load("6.11-fait")
+        send({"type": "thread.reset", "conversationId": "c1", "items": [
+            {"type": "message.user", "id": "ut1", "text": "", "elements": [], "attachments": [{"id": "at_1", "name": "capture.png", "thumb": PNG}]},
+            {"type": "turn.start", "turnId": "t1", "model": "Sonnet 5.5", "effort": "Élevé"},
+            {"type": "turn.end", "turnId": "t1", "stopReason": "end_turn", "durationMs": 9000}]}); sleep(.2)
+        cdp.js("window.__posted.length=0;document.querySelector('.um .um-tools .icon-btn').click()"); sleep(.3)
+        cdp.js("document.querySelector('.editor .ed-parts .x').click()"); sleep(.5)
+        e = cdp.js(ED)
+        cdp.js("(()=>{const t=document.querySelector('.editor textarea');t.focus();t.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))})()"); cdp.js("document.querySelector('.ed-go').click()"); sleep(.1)
+        check(e and e["thumbs"] == 0 and e["go"][4] is True and e["go"][3] == "0.32" and edit_posts() == [], 13, "the image removed, no text: « Renvoyer » disabled (white 32 %), Entrée and a click send nothing", [e, edit_posts()])
+        cdp.js("(()=>{const t=document.querySelector('.editor textarea');t.value='Et le panier ?';t.dispatchEvent(new Event('input'))})()"); sleep(.05)
+        check(cdp.js("document.querySelector('.ed-go').disabled") is False, 13, "…a text written enables it again")
     # ------------------------------------------------------------ 14. « Revenir » asks first, then says what went back
     if wanted(14):
         N = " "

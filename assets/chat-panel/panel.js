@@ -4375,6 +4375,7 @@
   function edRemove(E, kind, id, node) {
     if (E.state === "wait") return;
     E[kind] = E[kind].filter((x) => x.id !== id);
+    edCan(E);
     E.ta.focus({ preventScroll: true });
     const done = () => edGrow(E.el, () => { node.remove(); E.parts.hidden = !E.parts.firstChild; });
     if (isReduced() || S.replay || !node.animate) { done(); return; }
@@ -4410,7 +4411,11 @@
     E.el.classList.toggle("wait", on);
     E.ta.readOnly = on;
     for (const b of E.el.querySelectorAll("button")) b.disabled = on;
+    if (!on) edCan(E);
   }
+  // « Renvoyer » sends a text, or an image or an element alone (as the input does); with none of them it is disabled
+  const edHas = (E) => !!E.ta.value.trim() || E.els.length > 0 || E.atts.length > 0;
+  function edCan(E) { if (E.state !== "wait") E.go.disabled = !edHas(E); }
   // a failure: the red line (why and what to do; a file's name in 500), its raw cause in the tooltip; a restore that can
   // never pass (the files changed since, the restore point gone) turns the switch off and the button back to « Renvoyer »
   function edFail(E, text, opts) {
@@ -4459,16 +4464,16 @@
     E.go = h("button", { class: "btn primary ed-go", type: "button", onclick: () => submit() }, h("span", { class: "ed-go-t" }));
     E.row = h("div", { class: "row" }, E.cancel, E.go);
     E.el = h("div", { class: "editor" + (S.replay ? "" : " pop-in") }, E.parts, ta, E.filesEl, E.failEl, E.row);
-    edParts(E); edGoUpdate(E);
+    edParts(E); edGoUpdate(E); edCan(E);
     const fit = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 120) + "px"; };
-    ta.addEventListener("input", fit);
+    ta.addEventListener("input", fit); ta.addEventListener("input", () => edCan(E));
     ta.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); endEdit(); }
     });
     function submit() {
       const text = ta.value.trim();
-      if (!text || E.state === "wait" || S.st.running) return;
+      if (!edHas(E) || E.state === "wait" || S.st.running) return;   // an image alone goes, as from the input
       const restore = E.files.length > 0 && E.restore;
       edWait(E, true);
       S.undoWait = restore ? { turnId: id.slice(1), fn: (m) => { if (u.editor === E) edUndoFailed(E, m); } } : null;
