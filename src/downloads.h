@@ -565,11 +565,13 @@ inline void StopOnClose(Item& item) { item.state = State::Failed; item.canResume
 // What the list file keeps of a row: a retry still waiting for the site is « Coupé à la fermeture » (what a close or a
 // crash would leave), never its temporary in-progress look.
 inline Item Saved(const Item& item) { Item out = item; if (item.retrying) StopOnClose(out); return out; }
+// N1 review: a kept-aside row is the only way to its hidden copy: the 50-row limit never drops it (written, merged, read).
+inline bool Limited(const Item& row, size_t& counted) { if (KeptAside(row)) return false; return counted++ >= HistoryLimit; }
 inline void WriteHistory(std::ostream& out, const std::vector<Item>& items) {
     out << "browser-downloads 2\n";
     size_t written = 0;
     for (const auto& row : items) {
-        if (!Persistent(row) || row.path.empty() || written >= HistoryLimit) continue;
+        if (!Persistent(row) || row.path.empty() || Limited(row, written)) continue;
         const Item item = Saved(row);
         const char state = item.state == State::Completed ? 'C' : item.state == State::Failed ? 'F' : 'X';
         // The MIME type is a trailing field (2026-11-26): still version 2, older builds read the five before it.
@@ -577,7 +579,6 @@ inline void WriteHistory(std::ostream& out, const std::vector<Item>& items) {
         if (!item.mime.empty() || !item.kept.empty()) out << '\t' << ToUtf8(CleanMime(item.mime));
         if (!item.kept.empty()) out << '\t' << ToUtf8(item.kept);   // N1: a kept-aside row's hidden copy (trailing, 2026-12-17)
         out << '\n';
-        ++written;
     }
 }
 // Interprocess three-way merge of the finished-downloads list (decision 2). A row is the same row
@@ -607,8 +608,8 @@ inline std::vector<Item> MergeHistory(const std::vector<Item>& base, const std::
     }
     for (const auto& [k, i] : m) if (!taken.count(k) && !b.count(k)) done.push_back(*i);   // new here
     std::stable_sort(done.begin(), done.end(), [](const Item& x, const Item& y) { return x.started > y.started; });
-    if (done.size() > HistoryLimit) done.resize(HistoryLimit);
-    live.insert(live.end(), done.begin(), done.end());
+    size_t counted = 0;
+    for (auto& row : done) if (!Limited(row, counted)) live.push_back(std::move(row));
     return live;
 }
 // Unknown versions or malformed lines are skipped, never fatal. Version 1
@@ -619,7 +620,8 @@ inline std::vector<Item> ReadHistory(std::istream& in, int& nextId) {
     if (!line.empty() && line.back() == '\r') line.pop_back();
     const int version = line == "browser-downloads 2" ? 2 : line == "browser-downloads 1" ? 1 : 0;
     if (!version) return items;
-    while (items.size() < HistoryLimit && std::getline(in, line)) {
+    size_t counted = 0;
+    while (std::getline(in, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         std::vector<std::string> fields; size_t start = 0;
         for (;;) { auto tab = line.find('\t', start); fields.push_back(line.substr(start, tab == std::string::npos ? std::string::npos : tab - start)); if (tab == std::string::npos) break; start = tab + 1; }
@@ -639,6 +641,7 @@ inline std::vector<Item> ReadHistory(std::istream& in, int& nextId) {
         if (fields.size() > 4 && !FromUtf8(fields[4], item.reason)) continue;
         if (version == 2 && fields.size() > 5) { std::wstring mime; if (FromUtf8(fields[5], mime) && !mime.empty()) item.mime = CleanMime(mime); }
         if (version == 2 && fields.size() > 6) { std::wstring kept; if (FromUtf8(fields[6], kept)) item.kept = kept; }
+        if (Limited(item, counted)) continue;
         item.received = item.total = bytes; item.started = started; item.id = nextId++;
         items.push_back(std::move(item));
     }

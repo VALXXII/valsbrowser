@@ -682,6 +682,17 @@ static int KeptAsideChecks(const std::wstring& root) {
         expect(back.size() == 3 && back[0].kept == items[0].kept && back[1].kept == items[1].kept && back[1].mime.empty() && back[2].kept.empty() && KeptAside(back[0]) && KeptAside(back[1]), "N1: the hidden copy is kept in the list file (a trailing field)");
         Item moved = items[0]; moved.started = 10; moved.kept = L"C:\\other"; expect(!SameRow(rows[0], moved), "N1: another hidden copy is another row state (merged as a change)"); }
     { Item f = items[0]; f.keptSaveFailed = L"Desktop"; std::stringstream io; WriteHistory(io, {f}); expect(io.str().find("Desktop") == std::string::npos, "N1: a failed Save as is not written"); }
+    {   // review 1a: 60 newer finished rows, the kept-aside row the oldest: the 50-row limit drops the others, never it
+        std::vector<Item> many; for (int i = 0; i < 60; ++i) { Item c; c.id = 100 + i; c.state = State::Completed; c.path = L"C:\\d\\f" + std::to_wstring(i) + L".bin"; c.started = 1000 - i; many.push_back(c); }
+        Item k = items[0]; k.id = 99; k.started = 1; many.push_back(k);
+        auto hasKept = [](const std::vector<Item>& rows) { for (const auto& r : rows) if (KeptAside(r)) return true; return false; };
+        std::stringstream io; WriteHistory(io, many); int next = 1; const auto back = ReadHistory(io, next);
+        expect(back.size() == 51 && hasKept(back), "N1 review 1a: written and read back: 50 rows plus the kept-aside one");
+        std::stringstream big; big << "browser-downloads 2\n"; for (int i = 0; i < 60; ++i) big << "C\t1\t" << (1000 - i) << "\tC:\\d\\g" << i << ".bin\t\t\n";
+        big << "F\t4096\t1\tC:\\d\\report.pdf\thttps://example.test/r\t@download_kept_name_taken#KEEP_NAME_TAKEN\t\tC:\\p\\kept-downloads\\aside\\1-1-report.pdf\n";
+        next = 1; const auto read = ReadHistory(big, next); expect(read.size() == 51 && hasKept(read), "N1 review 1a: a file of 61 rows: read, the kept-aside row past the limit too");
+        int id = 500; const auto merged = MergeHistory({}, many, {}, id); expect(merged.size() == 51 && hasKept(merged), "N1 review 1a: merged: the limit never drops the kept-aside row");
+    }
     expect(Panel::KeptTextRight() == 214 && Panel::KeptTextRight() - Panel::textLeft == 158, "N1: the kept-aside row's text zone is 158 DIP, left of its one button");
     WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"DownloadKeptAsideOwner"; RegisterClassW(&wc);
     HWND owner = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"", WS_POPUP, -12000, -12000, 10, 10, nullptr, nullptr, wc.hInstance, nullptr);
