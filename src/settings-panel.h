@@ -287,6 +287,8 @@ struct Slot {
 inline constexpr int ShortcutsNoteKey = -2;
 // Réglages › Annotations · B: the note under « Pour un nouveau site », « Ce qui est envoyé »'s lines and its closing note.
 inline constexpr int NewSiteNoteKey = -3, SentNoteKey = -4;
+// « Langue »: why its last save failed, wrapped under the label (QC Réglages 6: the cause and what to do take two lines).
+inline constexpr int LanguageFailedKey = -5;
 inline constexpr int SentLineKey(int k) { return -10 - k; }
 // One profile as the drawer lists it (Paper P02 « Profils · liste »).
 struct ProfileItem { std::wstring id, name; const char* glyph = nullptr; D2D1_COLOR_F ink{1, 1, 1, 1}; bool current = false; };
@@ -373,7 +375,7 @@ inline std::vector<Slot> ContentSlots(View view, const LayoutInput& in, float sc
         // process's language (applied at the next start), or why it could not be saved (danger ink).
         if (in.language) {
             std::vector<std::wstring> lines;
-            if (in.languageFailed) lines.push_back(TR(language_save_failed));
+            if (in.languageFailed) { lines = described(LanguageFailedKey); if (lines.empty()) lines.push_back(TR(language_save_failed)); }
             else if (in.languageSaved != I18n::Current()) lines.push_back(TR(language_pending));
             auto* s = add(Kind::Value, LanguageHit, lines.empty() ? row : TwoLine(lines.size()), TR(language_label), UiLanguage::Autonym(in.languageSaved));
             s->path = TranslateGlyph; s->lines = std::move(lines); s->error = in.languageFailed;
@@ -1004,6 +1006,7 @@ private:
         sitesNoteLines_ = Wrap(SitesNote(), Layout::rowRight - Layout::textLeft - 4);
         profileNoteLines_ = Wrap(TR(settings_profile_delete_note), Layout::rowRight - Layout::textLeft - 4);
         lastProfileNoteLines_ = Wrap(TR(settings_last_profile_note), Layout::rowRight - Layout::textLeft - 4);
+        lines_[LanguageFailedKey] = Wrap(TR(language_save_failed), Layout::rowRight - 8 - Layout::nameLeft);   // under « Langue »'s label (x 44 .. 312)
         // Réglages › Annotations · B: its notes and descriptions break like Paper's text (greedy, untracked 14/18).
         lines_[ShortcutsNoteKey] = Greedy(AnnotationSettings::ShortcutsNote(), Layout::bWidth, 14, false, false);
         lines_[NewSiteNoteKey] = Greedy(TR(annotations_new_site_note), Layout::bWidth, 14, false, false);

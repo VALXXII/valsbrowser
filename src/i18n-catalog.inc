@@ -7,7 +7,7 @@
 // ---- Language setting (Réglages › Langue) --------------------------------------
 I18N(language_label, L"Langue", L"Language")
 I18N(language_pending, L"Au prochain démarrage.", L"Applies at next start.")
-I18N(language_save_failed, L"Impossible d'enregistrer la langue.", L"Couldn't save the language.")
+I18N(language_save_failed, L"La langue n’a pas été enregistrée : le fichier n’a pas pu être écrit sur le disque. Vérifiez qu’il reste de la place, puis réessayez.", L"The language wasn’t saved: the file couldn’t be written to the disk. Check there is free space, then try again.")
 I18N(language_keywords, L"langue language anglais english francais français interface", L"language langue english anglais french francais français interface")
 
 // ---- Settings model (src/settings.h) -------------------------------------------------
@@ -166,7 +166,7 @@ I18N(settings_custom_search_invalid, L"Cette adresse n’est pas valide : retire
 I18N(settings_custom_search_name, L"Adresse du moteur personnalisé", L"Custom search engine address")
 I18N(settings_homepage_placeholder, L"exemple.fr", L"example.com")
 I18N(settings_homepage_hint, L"S'ouvre dans chaque nouvel onglet.", L"Opens in every new tab.")
-I18N(settings_homepage_error, L"Cette adresse n'est pas valide.", L"This address isn’t valid.")
+I18N(settings_homepage_error, L"Cette adresse n’est pas valide. Tapez une adresse comme exemple.fr.", L"This address isn’t valid. Type an address like example.com.")
 I18N(settings_homepage_name, L"Adresse de la page d'accueil", L"Homepage address")
 I18N(settings_profiles_name, L"Profils, {0}", L"Profiles, {0}")
 I18N(settings_profiles_help, L"Gérer les profils de ce navigateur", L"Manage this browser’s profiles")
