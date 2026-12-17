@@ -422,7 +422,7 @@ int wmain(int argc, wchar_t** argv) {
         for (int i = 0; i < 8 && f.window.FocusForTest() != W::CheckBookmarks; ++i) f.window.KeyForTest(VK_TAB);
         const auto shown = f.window.OnWindowForTest(probe, W::CheckBookmarks);
         std::printf("     Tab: focus %d, bookmarks %.1f-%.1f (was %.1f-%.1f), scroll %.1f\n", f.window.FocusForTest(), shown.top, shown.bottom, hidden.top, hidden.bottom, f.window.ScrollForTest());
-        Expect(hidden.bottom > a.height - 66 && f.window.FocusForTest() == W::CheckBookmarks && shown.top >= 48 + 8 - .01f && shown.bottom <= a.height - 66 + .01f - 8, "23: Tab scrolls to the control that takes the focus");
+        Expect(hidden.bottom > a.height - 66 && f.window.FocusForTest() == W::CheckBookmarks && shown.top >= 48 + 8 - .01f && shown.bottom <= a.height - 66 + .01f && f.window.ScrollForTest() < over, "23: Tab scrolls to the control that takes the focus (whole in view; at the middle's bottom the fields sit 1 above the footer)");
         Fixture e; e.root = root; e.out = out; e.Setup(); e.window.SetFitForTest(b); e.window.ActivateForTest(W::Primary); e.window.ActivateForTest(W::Primary);
         Expect(Near(e.window.OverflowForTest(), 60, .01f), "23: 1024 × 600 at 100 %: the middle scrolls by 60");
         { const std::wstring path = out + L"\\23-3-1024x600@96.png"; Expect(e.window.RenderForTest(96, path.c_str()), "render: board 3, 1024 × 600 at 100 %"); }
