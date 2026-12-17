@@ -283,7 +283,25 @@ SJ::Value PanelStrings() {
         {"chat_edit_fail_other", I::chat_edit_fail_other},
         {"chat_edit_not_sent", I::chat_edit_not_sent},
         {"chat_edit_remove_image", I::chat_edit_remove_image},
-        {"chat_edit_remove", I::chat_edit_remove}};
+        {"chat_edit_remove", I::chat_edit_remove},
+        {"chat_rw_go", I::chat_rw_go},
+        {"chat_rw_label", I::chat_rw_label},
+        {"chat_rw_title", I::chat_rw_title},
+        {"chat_rw_files_one", I::chat_rw_files_one},
+        {"chat_rw_files_other", I::chat_rw_files_other},
+        {"chat_rw_more_one", I::chat_rw_more_one},
+        {"chat_rw_more_other", I::chat_rw_more_other},
+        {"chat_rw_turns_one", I::chat_rw_turns_one},
+        {"chat_rw_turns_other", I::chat_rw_turns_other},
+        {"chat_rw_nothing", I::chat_rw_nothing},
+        {"chat_rw_done_one", I::chat_rw_done_one},
+        {"chat_rw_done_other", I::chat_rw_done_other},
+        {"chat_rw_done_none", I::chat_rw_done_none},
+        {"chat_rw_undone", I::chat_rw_undone},
+        {"chat_rw_fail_locked", I::chat_rw_fail_locked},
+        {"chat_rw_fail_conflict", I::chat_rw_fail_conflict},
+        {"chat_rw_fail_gone", I::chat_rw_fail_gone},
+        {"chat_rw_fail_other", I::chat_rw_fail_other}};
     SJ::Value o = SJ::Value::Obj();
     for (const auto& e : ids) o.Set(e.first, Str(T8(e.second)));
     return o;

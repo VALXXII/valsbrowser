@@ -3093,6 +3093,24 @@
     chat_edit_not_sent: "Votre message n’est pas parti.",
     chat_edit_remove_image: "Retirer l’image",
     chat_edit_remove: "Retirer {0}",
+    chat_rw_go: "Revenir",
+    chat_rw_label: "Revenir avant ce message",
+    chat_rw_title: "Revenir avant ce message ?",
+    chat_rw_files_one: "{0} fichier reviendra comme avant : {1}.",
+    chat_rw_files_other: "{0} fichiers reviendront comme avant : {1}.",
+    chat_rw_more_one: "et {0} autre",
+    chat_rw_more_other: "et {0} autres",
+    chat_rw_turns_one: "Les changements du tour suivant seront perdus, sans retour possible.",
+    chat_rw_turns_other: "Les changements des {0} tours suivants seront perdus, sans retour possible.",
+    chat_rw_nothing: "Aucun fichier n’a changé depuis ce message.",
+    chat_rw_done_one: "{0} fichier revenu comme avant ce message",
+    chat_rw_done_other: "{0} fichiers revenus comme avant ce message",
+    chat_rw_done_none: "Revenu avant ce message",
+    chat_rw_undone: "Revenu en arrière",
+    chat_rw_fail_locked: "Rien n’est revenu : {0} est ouvert dans un autre programme ou protégé contre l’écriture. Fermez-le, puis réessayez.",
+    chat_rw_fail_conflict: "Ces fichiers ont changé depuis : {0}. Rien n’est revenu.",
+    chat_rw_fail_gone: "Ce point de reprise n’existe plus. Rien n’est revenu.",
+    chat_rw_fail_other: "Rien n’est revenu. Réessayez.",
   };
   function tr(id, ...args) {
     const s = (L10N.strings && typeof L10N.strings[id] === "string" && L10N.strings[id]) || CB_FR[id] || "";
@@ -3849,7 +3867,9 @@
         if (openKey === "mod") toggle("mod");
         undoneState = state;
         c.b.classList.add("undone"); c.b.setAttribute("aria-disabled", "true"); c.b.removeAttribute("aria-expanded"); c.b.removeAttribute("aria-label");
-        clear(c.b).append(icon("undo", "cb-ic"), h("span", { class: "cb-lb", text: tr("chat_cb_undone") }));
+        const w0 = state.back && !S.replay && c.b.animate ? c.b.getBoundingClientRect().width : 0;
+        clear(c.b).append(icon("undo", "cb-ic"), h("span", { class: "cb-lb", text: tr(state.back ? "chat_rw_undone" : "chat_cb_undone") }));   // QC chat 14: « Revenir »'s own word
+        if (w0) { c.b.lastChild.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: "ease-out" }); const w1 = c.b.getBoundingClientRect().width; if (!isReduced() && Math.abs(w1 - w0) >= 1) c.b.animate([{ width: w0 + "px" }, { width: w1 + "px" }], { duration: 120, easing: EASE_UI }); }
         return;
       }
       const nc = state.conflicts ? state.conflicts.length : 0;   // one sentence per number (« a » / « ont »), never glued from pieces
@@ -4203,11 +4223,7 @@
     else if (m.stopReason !== "error") t.el.appendChild(h("div", { class: "actions" },
       h("button", { class: "icon-btn", type: "button", "aria-label": "Copier la réponse", onclick: (e) => { lastCopy = e.currentTarget; post("copy", { text: copyText }); } }, icon("copy")),   // QC chat 15: its answer is said too
       h("button", { class: "icon-btn", type: "button", "aria-label": "Relancer", onclick: () => post("retry", { turnId: t.id }) }, icon("history"))));
-    if (!t.b && m.checkpointId && ID.test(m.checkpointId)) {
-      const u = S.users.get(t.userId);
-      if (u && !u.bubble.querySelector(".rewind")) u.bubble.appendChild(h("button", { class: "rewind", type: "button",
-        "aria-label": "Revenir à avant ce message", onclick: () => post("checkpoint.restore", { checkpointId: m.checkpointId }) }, icon("undo"), "Revenir"));
-    }
+    if (!t.b && m.checkpointId && ID.test(m.checkpointId)) rwButton(t, m.checkpointId);   // QC chat 14: it asks first
     t.el.classList.remove("live");
     if (t.cbt) holdLive(t);
     refreshWaiting();
@@ -4219,12 +4235,14 @@
   }
   function onUndone(m) {
     if (!m.ok && S.undoWait && S.undoWait.turnId === m.turnId) { const f = S.undoWait.fn; S.undoWait = null; f(m); return; }   // QC chat 13: an edit's restore failed: said in its editor
+    const back = m.ok && rwBack.has(m.turnId);   // QC chat 14: « Revenir » done — its own line says it (no « Modifications annulées. » per turn)
+    if (back) rwDone(m.turnId);
     const t = S.turns.get(m.turnId);
     if (!t || !t.changesEl) return;
     // QC chat 6: a host that says why (`why`) sends the whole sentence, its cause and what to do — shown as it is
     const said = isStr(m.why, 40) && isStr(m.message, 400) && m.message.trim() ? m.message : "";
-    t.changesEl._render(m.ok ? { undone: true } : { conflicts: m.conflicts && m.conflicts.length ? m.conflicts : null, message: m.conflicts && m.conflicts.length ? null : said ? said : t.cbt ? (cbReason(m.message) ? tr("chat_cb_undo_failed_reason", cbReason(m.message)) : tr("chat_cb_undo_failed")) : m.message || "L'annulation n'a pas abouti." });
-    say(t.cbt ? tr(m.ok ? "chat_cb_undone_said" : "chat_cb_not_undone_said") : m.ok ? "Modifications annulées." : "Rien n'a été annulé.");
+    t.changesEl._render(m.ok ? { undone: true, back } : { conflicts: m.conflicts && m.conflicts.length ? m.conflicts : null, message: m.conflicts && m.conflicts.length ? null : said ? said : t.cbt ? (cbReason(m.message) ? tr("chat_cb_undo_failed_reason", cbReason(m.message)) : tr("chat_cb_undo_failed")) : m.message || "L'annulation n'a pas abouti." });
+    if (!back) say(t.cbt ? tr(m.ok ? "chat_cb_undone_said" : "chat_cb_not_undone_said") : m.ok ? "Modifications annulées." : "Rien n'a été annulé.");
   }
 
   function onError(m) {
@@ -4444,7 +4462,135 @@
     if (conv !== draftsConv) { edDrafts.clear(); draftsConv = conv; }
     const u = S.editing && S.users.get(S.editing);
     if (u && u.editor) { if (u.editor.state === "wait") edDrafts.delete(S.editing); else edKeep(S.editing, u.editor); }
-    S.undoWait = null;
+    S.undoWait = null; rwAsk = null; rwBack.clear();   // QC chat 14: its question goes with the thread
+  }
+  // QC chat 14 (Designer, board « « Revenir » demande d'abord »): « Revenir » sits under the bubble, left of the elements
+  // (shown on the message's hover or focus, never while the agent works); its click asks first, in the thread under the
+  // message: how many files go back (3 names at most, the rest in the tooltip) and how many turns' changes are lost, « sans
+  // retour possible ». « Annuler » is the safe choice (the accent, the focus); « Revenir » (neutral) answers only after
+  // 600 ms, as the permission card. Done: the question leaves, « 5 fichiers revenus comme avant ce message » (a status), the
+  // lost turns' chips say « Revenu en arrière », « Revenir » leaves this message. Failed: nothing moved, the question stays
+  // with a red line (why, what to do, the raw cause in the tooltip) and « Réessayer » when trying again may pass.
+  let rwAsk = null; const rwBack = new Set();
+  function rwButton(t, cp) {
+    const u = S.users.get(t.userId);
+    if (!u || u.el.querySelector(".rewind")) return;
+    let under = u.el.querySelector(".um-attach");
+    if (!under) { under = h("div", { class: "um-attach" }); u.el.appendChild(under); }
+    const btn = h("button", { class: "rewind", type: "button", "aria-label": tr("chat_rw_label"), "aria-haspopup": "dialog", onclick: () => rwOpen(u, t, cp, btn) }, icon("undo"), h("span", { text: tr("chat_rw_go") }));
+    under.insertBefore(btn, under.firstChild);
+  }
+  // a button's label changes: a cross-fade (120 ms), its width glides (120 ms, --ease-ui)
+  function btnSwap(btn, label, primary) {
+    const t = btn.firstChild;
+    if (t.textContent === label && btn.classList.contains("primary") === primary) return;
+    const anim = !S.replay && btn.isConnected && !!btn.animate && t.textContent !== "";
+    const w0 = anim ? btn.getBoundingClientRect().width : 0;
+    t.textContent = label; btn.classList.toggle("primary", primary); btn.classList.toggle("neutral", !primary);
+    if (!anim) return;
+    t.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: "ease-out" });
+    const w1 = btn.getBoundingClientRect().width;
+    if (!isReduced() && Math.abs(w1 - w0) >= 1) btn.animate([{ width: w0 + "px" }, { width: w1 + "px" }], { duration: 120, easing: EASE_UI });
+  }
+  function rwOpen(u, t, cp, btn) {
+    if (S.st.running || (rwAsk && rwAsk.state === "wait")) return;
+    if (rwAsk) { const same = rwAsk.btn === btn; rwClose(false); if (same) { btn.focus(); return; } }   // one question at a time
+    const all = Array.from(S.turns.values()), from = all.indexOf(t);
+    const turns = all.slice(Math.max(0, from)).filter((x) => x.changes && x.changes.length && !(x.changesEl && x.changesEl.querySelector(".undone")));
+    const files = []; for (const x of turns) for (const c of x.changes) if (!files.includes(c.path)) files.push(c.path);
+    const n = files.length, k = turns.length, q = ++edSeq;
+    const body = h("div", { class: "rw-b", id: "rw-b-" + q });
+    if (n) {
+      const [before, after] = tr("chat_rw_files" + edForm(n), cbNum(n), "\u0000").split("\u0000");
+      body.append(before);
+      files.slice(0, 3).map(edBase).forEach((f, j) => { if (j) body.append(", "); body.append(h("b", { text: f })); });
+      if (n > 3) { const more = h("span", { class: "rw-more", text: " " + tr("chat_rw_more" + edForm(n - 3), cbNum(n - 3)) }); cbTipBind(more, () => files.join("\n")); body.append(more); }
+      body.append(after || "");
+    }
+    if (k) body.append((n ? " " : "") + tr("chat_rw_turns" + edForm(k), cbNum(k)));
+    if (!n && !k) body.append(tr("chat_rw_nothing"));
+    const cancel = h("button", { class: "btn primary rw-cancel", type: "button", onclick: () => rwClose(true) }, h("span", { text: tr("chat_edit_cancel") }));
+    const go = h("button", { class: "btn neutral rw-go", type: "button", onclick: () => rwGo() }, h("span", { text: tr("chat_rw_go") }));
+    const el = h("div", { class: "rw-ask" + (S.replay ? "" : " pop-in"), role: "alertdialog", "aria-labelledby": "rw-t-" + q, "aria-describedby": "rw-b-" + q, "aria-description": files.join(", ") || null },
+      h("div", { class: "rw-tx" }, h("div", { class: "rw-t", id: "rw-t-" + q, text: tr("chat_rw_title") }), body),
+      h("div", { class: "row" }, cancel, go));
+    el.__shownAt = performance.now();
+    el.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); rwClose(true); } });
+    rwAsk = { el, u, t, cp, btn, cancel, go, n, turns, state: "idle", failEl: null };
+    btn.classList.add("rw-on"); btn.setAttribute("aria-expanded", "true");
+    u.el.after(el);
+    cancel.focus({ preventScroll: true });
+    stick();
+  }
+  function rwWait(on) {
+    const a = rwAsk; if (!a) return;
+    a.state = on ? "wait" : "idle";
+    a.el.classList.toggle("wait", on);
+    for (const x of a.el.querySelectorAll("button")) x.disabled = on;
+  }
+  function rwGo() {
+    const a = rwAsk;
+    if (!a || a.state === "wait" || performance.now() - (a.el.__shownAt || 0) < 600) return;   // a click that came with the question does not take files back
+    rwWait(true);
+    rwBack.clear(); for (const x of a.turns) rwBack.add(x.id); rwBack.add(a.t.id);
+    S.undoWait = { turnId: a.t.id, fn: (m) => { if (rwAsk === a) rwFail(m); } };
+    post("checkpoint.restore", { checkpointId: a.cp });
+  }
+  // « Annuler », Échap (the focus back on « Revenir »), or done: it fades (120 ms) while the thread closes up (160 ms)
+  function rwClose(back) {
+    const a = rwAsk; if (!a || (a.state === "wait" && back)) return;
+    rwAsk = null; S.undoWait = null;
+    a.btn.classList.remove("rw-on"); a.btn.removeAttribute("aria-expanded");
+    const el = a.el; el.inert = true; el.removeAttribute("role");
+    if (S.replay || !el.animate || !el.isConnected) el.remove();
+    else {
+      el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, easing: "ease-out", fill: "forwards" });
+      const hgt = el.getBoundingClientRect().height;
+      const done = () => { el.remove(); stick(); };
+      if (isReduced()) setTimeout(done, 120);
+      else { el.style.overflow = "hidden"; el.animate([{ height: hgt + "px", marginBottom: "0px" }, { height: "0px", marginBottom: -(parseFloat(getComputedStyle(log).rowGap) || 0) + "px" }], { duration: 160, easing: CB_EASE, fill: "forwards" }).onfinish = done; }
+    }
+    if (back && a.btn.isConnected) a.btn.focus({ preventScroll: true });
+  }
+  // done (the first `turn.undone` ok of its turns): the line under the bubble, « Revenir » leaves this message
+  function rwDone(turnId) {
+    const a = rwAsk;
+    if (!a || a.state !== "wait" || !rwBack.has(turnId)) return;
+    a.state = "done";
+    rwClose(false);
+    const line = h("div", { class: "rw-done", role: "status" }, icon("undo"), h("span", { text: a.n ? tr("chat_rw_done" + edForm(a.n), cbNum(a.n)) : tr("chat_rw_done_none") }));
+    a.u.el.appendChild(line); edFadeIn(line);
+    const b = a.btn;
+    if (S.replay || !b.animate) b.remove(); else { b.inert = true; b.animate([{ opacity: getComputedStyle(b).opacity }, { opacity: 0 }], { duration: 120, easing: "ease-out", fill: "forwards" }).onfinish = () => b.remove(); }
+    if (document.activeElement === document.body || !document.activeElement || a.el.contains(document.activeElement)) cin.focus({ preventScroll: true });
+    stick();
+  }
+  function rwFail(m) {
+    const a = rwAsk; if (!a) return;
+    rwWait(false);
+    a.state = "failed";
+    const detail = isStr(m.detail, 300) ? m.detail : "", file = isStr(m.file, 260) ? m.file : "";
+    const names = (Array.isArray(m.conflicts) ? m.conflicts : []).filter((c) => isStr(c, 1000)).map(edBase);
+    const listed = names.slice(0, 3).join(", ") + (names.length > 3 ? ", …" : "");
+    let text, bold = "", retry = true;
+    if (m.why === "conflict") { text = tr("chat_rw_fail_conflict", listed || file); bold = listed || file; retry = false; }
+    else if (m.why === "gone") { text = tr("chat_rw_fail_gone"); retry = false; }
+    else if (m.why === "locked" && file) { text = tr("chat_rw_fail_locked", file); bold = file; }
+    else if (m.why === "partial" && isStr(m.message, 400) && m.message.trim()) { text = m.message.trim(); bold = file; }
+    else text = tr("chat_rw_fail_other");
+    const line = h("div", { class: "ed-fail", role: "alert" });
+    if (bold && text.indexOf(bold) >= 0) { const i = text.indexOf(bold); line.append(text.slice(0, i), h("b", { text: bold }), text.slice(i + bold.length)); } else line.textContent = text;
+    if (detail) { const did = "rw-d-" + (++edSeq); line.tabIndex = 0; line.setAttribute("aria-describedby", did); line.appendChild(h("span", { class: "sr-only", id: did, text: detail })); cbTipBind(line, () => detail); }
+    edGrow(a.el, () => { if (a.failEl) a.failEl.replaceWith(line); else a.el.querySelector(".row").before(line); a.failEl = line; });
+    edFadeIn(line);
+    if (retry) {
+      btnSwap(a.go, tr("chat_edit_retry"), true); a.cancel.classList.replace("primary", "ghost");
+      a.go.focus({ preventScroll: true });
+    } else {
+      a.go.remove(); a.cancel.classList.replace("ghost", "primary");
+      a.cancel.focus({ preventScroll: true });
+    }
+    stick();
   }
   function onEditFiles(m) {
     const u = S.users.get(m.messageId);
@@ -4820,6 +4966,7 @@
       if ("folder" in m && m.folder && m.folder.path !== (S.st.folder && S.st.folder.path)) for (const k of Array.from(S.strips.keys())) if (S.strips.get(k).errorId) S.strips.delete(k);   // QC chat 1: a folder chosen
       for (const k of keys) if (k in m) S.st[k] = m[k];
       app.classList.toggle("turn-on", !!S.st.running);   // QC chat 13: no pencil while the agent works
+      if (S.st.running && rwAsk && rwAsk.state !== "wait") rwClose(false);   // QC chat 14: nor a « Revenir » question
       S.st.agents = (S.st.agents || []).filter((a) => a && ID.test(a.id) && isStr(a.name, 100));
       if (!S.st.agentId && S.st.agents[0]) S.st.agentId = S.st.agents[0].id;
       renderHeader(); renderComposerBar(); updateView(); renderDock(); refreshWaiting();

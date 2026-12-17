@@ -488,6 +488,84 @@ try:
         grew = cdp.js("(()=>{const e=document.querySelector('.editor');return e?e.getAnimations().filter(a=>a.effect&&a.effect.getTiming().duration===160).length:-1})()")
         check(grew == 0, 13, "reduced motion: no height glide", grew)
 
+    # ------------------------------------------------------------ 14. « Revenir » asks first, then says what went back
+    if wanted(14):
+        N = " "
+        EL1 = {"id": "el-form", "label": "form.checkout", "kind": "block", "selector": "form.checkout"}
+        ch = lambda *ps: [{"path": x, "status": "modified", "added": 3, "removed": 1} for x in ps]
+        def thread14():
+            send({"type": "thread.reset", "conversationId": "c1", "items": [
+                {"type": "message.user", "id": "ut1", "text": "Passe ce formulaire en une colonne sur mobile", "elements": [EL1]},
+                {"type": "turn.start", "turnId": "t1", "model": "Sonnet 5.5", "effort": "Élevé"},
+                {"type": "message.agentChunk", "turnId": "t1", "messageId": "m1", "text": "Les espacements sont écrits en dur."},
+                {"type": "turn.end", "turnId": "t1", "stopReason": "end_turn", "durationMs": 38000, "changes": ch("src/styles/tokens.css", "src/Form.module.css", "src/components/Field.tsx"), "checkpointId": "cp1", "undoable": True},
+                {"type": "message.user", "id": "ut2", "text": "Et aligne le bouton Payer à droite", "elements": []},
+                {"type": "turn.start", "turnId": "t2", "model": "Sonnet 5.5", "effort": "Élevé"},
+                {"type": "message.agentChunk", "turnId": "t2", "messageId": "m2", "text": "C'est fait."},
+                {"type": "turn.end", "turnId": "t2", "stopReason": "end_turn", "durationMs": 12000, "changes": ch("src/checkout/Checkout.tsx", "src/Cart.tsx", "src/Form.module.css"), "checkpointId": "cp2", "undoable": True}]}); sleep(.3)
+        RW = "document.querySelector('.um[data-id=ut1] .rewind')"
+        ASK = """(()=>{const a=document.querySelector('.rw-ask:not([inert])');if(!a)return null;const L=id=>{const e=document.getElementById(a.getAttribute(id));return e?e.textContent:null};
+          const f=a.querySelector('.ed-fail');return {role:a.getAttribute('role'),title:L('aria-labelledby'),body:L('aria-describedby'),after:a.previousElementSibling&&a.previousElementSibling.dataset.id,
+            bold:[...a.querySelectorAll('.rw-b b')].map(x=>x.textContent),btns:[...a.querySelectorAll('.row .btn')].map(x=>[x.textContent,getComputedStyle(x).backgroundColor,getComputedStyle(x).fontWeight]),
+            focus:document.activeElement?document.activeElement.textContent:'',wait:a.classList.contains('wait'),
+            fail:f?[f.textContent.replace(f.querySelector('.sr-only')?f.querySelector('.sr-only').textContent:'',''),f.getAttribute('role')]:null,
+            box:[getComputedStyle(a).backgroundColor,getComputedStyle(a).borderRadius,getComputedStyle(a).padding]}})()"""
+        restores = lambda: cdp.js("window.__posted.filter(m=>m.type==='checkpoint.restore').map(m=>m.checkpointId)")
+        load("6.11-fait")
+        thread14()
+        r = cdp.js("(()=>{const b=" + RW + ";if(!b)return null;const cs=getComputedStyle(b);return {first:b===b.parentNode.firstElementChild,row:b.parentNode.className,next:b.nextElementSibling&&b.nextElementSibling.dataset.label,inBubble:!!b.closest('.bubble'),h:b.offsetHeight,radius:cs.borderRadius,font:[cs.fontSize,cs.fontWeight],op:cs.opacity,text:b.textContent,label:b.getAttribute('aria-label')}})()")
+        check(r and r["first"] and r["row"] == "um-attach" and r["next"] == "form.checkout" and not r["inBubble"] and r["h"] == 20 and r["radius"] == "4px" and r["font"] == ["12px", "500"] and r["op"] == "0", 14,
+              "« Revenir » left the bubble: under it, left of the elements, 20 high, radius 4, 12/16 500, shown on hover / focus only", r)
+        send({"type": "state", "running": True}); sleep(.3)
+        check(cdp.js("getComputedStyle(" + RW + ").visibility") == "hidden", 14, "…not while the agent works")
+        send({"type": "state", "running": False}); sleep(.3)
+        cdp.js("window.__posted.length=0;" + RW + ".click()"); sleep(.3)
+        a = cdp.js(ASK)
+        BODY = ("5" + N + "fichiers reviendront comme avant" + N + ": tokens.css, Form.module.css, Field.tsx et 2" + N + "autres. Les changements des 2" + N + "tours suivants seront perdus, sans retour possible.")
+        check(a and restores() == [] and a["role"] == "alertdialog" and a["title"] == "Revenir avant ce message" + N + "?" and a["body"] == BODY and a["after"] == "ut1", 14,
+              "its click asks first, in the thread under the message: 5 files (3 named, « et 2 autres »), 2 turns lost « sans retour possible »; nothing restored yet", a)
+        check(a and a["bold"] == ["tokens.css", "Form.module.css", "Field.tsx"] and a["box"] == ["rgb(31, 31, 31)", "16px", "12px"], 14, "…the names in 500; the input's surface (#1F1F1F, radius 16, 12 inside)", a)
+        check(a and a["btns"] == [["Annuler", "rgb(62, 103, 255)", "500"], ["Revenir", "rgba(255, 255, 255, 0.08)", "400"]] and a["focus"] == "Annuler", 14, "…« Annuler » in the accent with the focus, « Revenir » neutral", a and [a["btns"], a["focus"]])
+        tip = cdp.js("(()=>{const b=document.querySelector('.rw-more');b.dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}));return new Promise(r=>setTimeout(()=>{const t=document.getElementById('cb-tip');r(t&&!t.hidden?t.textContent:'')},750))})()")
+        check(tip == "src/styles/tokens.css\nsrc/Form.module.css\nsrc/components/Field.tsx\nsrc/checkout/Checkout.tsx\nsrc/Cart.tsx", 14, "…the whole list in the tooltip of « et 2 autres »", tip)
+        cdp.js("document.querySelector('.rw-ask .rw-go').click()"); sleep(.05)
+        check(restores() == [], 14, "« Revenir » does nothing in its first 600 ms (a click that came with the question)")
+        cdp.js("document.querySelector('.rw-ask').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))"); sleep(.03)
+        esc_ = cdp.js("[!!document.querySelector('.rw-ask:not([inert])'), document.activeElement===" + RW + ", " + RW + ".getAttribute('aria-expanded')]")
+        sleep(.3)
+        check(esc_ == [False, True, None] and cdp.js("!document.querySelector('.rw-ask')") and restores() == [], 14, "Échap = « Annuler »: it leaves (fade, the thread closes up), the focus back on « Revenir », nothing restored", esc_)
+        cdp.js(RW + ".click()"); sleep(.3)
+        cdp.js("document.querySelector('.rw-ask').__shownAt=-1e6;document.querySelector('.rw-ask .rw-go').click()"); sleep(.05)
+        a = cdp.js(ASK)
+        check(restores() == ["cp1"] and a and a["wait"], 14, "« Revenir » after 600 ms: `checkpoint.restore` goes; the question waits", [restores(), a])
+        send({"type": "turn.undone", "turnId": "t1", "ok": False, "why": "locked", "file": "Checkout.tsx", "message": "x", "detail": "ERROR_SHARING_VIOLATION (32) · src/checkout/Checkout.tsx"}); sleep(.3)
+        a = cdp.js(ASK)
+        FAIL = "Rien n’est revenu" + N + ": Checkout.tsx est ouvert dans un autre programme ou protégé contre l’écriture. Fermez-le, puis réessayez."
+        check(a and a["fail"] == [FAIL, "alert"] and a["btns"][1][:2] == ["Réessayer", "rgb(62, 103, 255)"] and a["btns"][0][1] == "rgba(0, 0, 0, 0)" and a["focus"] == "Réessayer" and not a["wait"], 14,
+              "failed: the question stays with a red line (why, what to do), « Réessayer » in the accent with the focus, « Annuler » ghost", a)
+        check(cdp.js("!document.querySelector('.cb-conflict')"), 14, "…said in the question only")
+        cdp.js("window.__posted.length=0;document.querySelector('.rw-ask .rw-go').click()"); sleep(.05)
+        check(restores() == ["cp1"], 14, "« Réessayer » does the same again", restores())
+        send({"type": "turn.undone", "turnId": "t1", "ok": True}); send({"type": "turn.undone", "turnId": "t2", "ok": True}); sleep(.4)
+        done = cdp.js("(()=>{const l=document.querySelector('.um[data-id=ut1] .rw-done');return {ask:!!document.querySelector('.rw-ask'),line:l?[l.textContent,l.getAttribute('role'),getComputedStyle(l).color]:null,rw:!!" + RW + ",chips:[...document.querySelectorAll('.cb-chip.undone .cb-lb')].map(x=>x.textContent)}})()")
+        check(done == {"ask": False, "line": ["5" + N + "fichiers revenus comme avant ce message", "status", "rgba(255, 255, 255, 0.5)"], "rw": False, "chips": ["Revenu en arrière", "Revenu en arrière"]}, 14,
+              "done: the question leaves, « 5 fichiers revenus comme avant ce message » (a status), the lost turns say « Revenu en arrière », « Revenir » leaves this message", done)
+        # a conflict: no « Réessayer »
+        load("6.11-fait")
+        thread14()
+        cdp.js(RW + ".click()"); sleep(.3)
+        cdp.js("document.querySelector('.rw-ask').__shownAt=-1e6;document.querySelector('.rw-ask .rw-go').click()"); sleep(.05)
+        send({"type": "turn.undone", "turnId": "t1", "ok": False, "why": "conflict", "conflicts": ["src/checkout/Checkout.tsx"], "message": "x"}); sleep(.3)
+        a = cdp.js(ASK)
+        check(a and a["fail"] and a["fail"][0] == "Ces fichiers ont changé depuis" + N + ": Checkout.tsx. Rien n’est revenu." and [x[0] for x in a["btns"]] == ["Annuler"] and a["focus"] == "Annuler", 14,
+              "the files changed since: no « Réessayer », « Annuler » keeps the focus", a)
+        # the second message: one turn after it
+        cdp.js("document.querySelector('.rw-ask').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))"); sleep(.3)
+        cdp.js("document.querySelector('.um[data-id=ut2] .rewind').click()"); sleep(.3)
+        a = cdp.js(ASK)
+        check(a and a["body"] == "3" + N + "fichiers reviendront comme avant" + N + ": src/checkout/Checkout.tsx, src/Cart.tsx, src/Form.module.css. Les changements du tour suivant seront perdus, sans retour possible.".replace("src/checkout/", "").replace("src/", ""), 14,
+              "one turn after the message: « Les changements du tour suivant… »", a and a["body"])
+
     # ------------------------------------------------------------ 5 / 9. a failed install says why; « Installer moi-même » says what it copied
     if wanted(5) or wanted(9):
         A, N = "’", " "

@@ -1159,3 +1159,28 @@ button.bt-st.run::before { content: ""; position: absolute; inset: -1px 0; }
 .editor .ed-go { overflow: hidden; transition: background-color 120ms ease; }
 .editor.wait .row .btn { opacity: .32; }
 #app.turn-on .um-tools { opacity: 0; visibility: hidden; transition: opacity 120ms ease, visibility 0s linear 120ms; }
+/* QC chat 14 (Designer, board « « Revenir » demande d'abord »): « Revenir » under the bubble, left of the elements, 6 apart —
+   20 high, 6 a side, radius 4, 12/16 500, its icon 12; white 80 % on the message's hover or focus (120 ms, as the pencil),
+   #FFFFFF14 and white when hovered or pressed; not while the agent works. The question in the thread under the message:
+   the input's surface (#1F1F1F, 1 px #FFFFFF1A, radius 16, 12 inside, 10 between), title 13/18 500 white, body 13/18 white
+   80 % with the names white 500; « Annuler » the accent, « Revenir » #FFFFFF14 400. Done: a line 13/18 white 50 % with
+   the icon at 60 %. */
+.um-attach { align-items: center; }
+.um-attach .rewind { position: static; height: 20px; padding: 0 6px; gap: 4px; border-radius: 4px; background: none; color: var(--w80); font-size: 12px; font-weight: 500; line-height: 16px;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease; }
+.um:focus-within .rewind, .rewind.rw-on { opacity: 1; }
+@media (hover: hover) { .um-attach .rewind:hover { background: var(--fill8); color: #FFFFFF; } }
+.um-attach .rewind:active, .um-attach .rewind.rw-on { background: var(--fill8); color: #FFFFFF; }
+#app.turn-on .rewind { opacity: 0; visibility: hidden; transition: opacity 120ms ease, visibility 0s linear 120ms; }
+.rw-ask { background: var(--composer); border: 1px solid #FFFFFF1A; border-radius: 16px; padding: 12px; display: flex; flex-direction: column; gap: 10px; align-self: stretch; flex-shrink: 0; }
+.rw-ask .rw-tx { display: flex; flex-direction: column; gap: 4px; }
+.rw-ask .rw-t { color: #FFFFFF; font-size: 13px; font-weight: 500; line-height: 18px; }
+.rw-ask .rw-b { color: var(--w80); font-size: 13px; line-height: 18px; }
+.rw-ask .rw-b b { color: #FFFFFF; font-weight: 500; }
+.rw-ask .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.rw-ask .btn.primary { background: var(--ta-accent, var(--accent)); }
+.rw-ask .btn.neutral { background: var(--fill8); font-weight: 400; }
+.rw-ask .btn { overflow: hidden; transition: background-color 120ms ease; }
+.rw-ask.wait .row .btn { opacity: .32; }
+.rw-done { display: flex; align-items: center; gap: 4px; color: var(--w50); font-size: 13px; line-height: 18px; }
+.rw-done svg { width: 12px; height: 12px; opacity: .6; flex-shrink: 0; }
