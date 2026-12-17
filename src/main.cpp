@@ -6173,7 +6173,7 @@ bool SidebarDragMove(POINT point){
     {const double t=SidebarNowMs();rowTrail.push_back({chrome.sidebarDragY,t});while(rowTrail.size()>2&&t-rowTrail.front().ms>80)rowTrail.erase(rowTrail.begin());}
     chrome.sidebarDrag=from;
     chrome.sidebarInsert=SBar::BlockMove(L.split,from,SBar::DropSlot(L,y)).insert;   // a split view block moves whole, never lands inside another
-    if(y<L.tabsView.top+16&&L.scroll>0)chrome.sidebarScroll=std::max(0.f,L.scroll-8);else if(y>L.tabsView.bottom-16&&L.scroll<L.maxScroll)chrome.sidebarScroll=std::min(L.maxScroll,L.scroll+8);
+    SidebarAutoScroll(y);   // at the list's ends: it scrolls on its own while the pointer stays there (src/tabs-integration.h)
     InvalidateChrome();return true;
 }
 // Split view from the column (answer 9, Paper « Vue partagée dans la colonne » 3): a row dragged past the column's right
@@ -6420,6 +6420,7 @@ case WM_TIMER:
     if(w==FocusSlideTimerId){KillTimer(h,FocusSlideTimerId);if(focusLive)FocusSlideHide();return 0;}   // Mode Focus: the live panel is on screen, its picture goes
     if(w==AudioTimerId){KillTimer(h,AudioTimerId);RefreshAudio();return 0;}
     if(w==AudioSaveTimerId){AudioSaveDue();return 0;}
+    if(w==SidebarAutoScrollTimerId){SidebarAutoScrollTick();return 0;}
     if(w==MotionLabTimerId){MotionLabDownloadTick();return 0;}
     if(w==SplitTestTimer){SplitTestStep();return 0;}
     if(w==ExitClearTimerId){Log(L"SETTINGS clear on exit: timed out, closing");FinishExitClear();return 0;}

@@ -32,3 +32,34 @@ void MoveTabByKeys(int step){
     if(keyed)TabKeysLand(current);
 }
 
+// ---- Point 7: a row held at the column list's end scrolls the list on its own ----------------------------------------
+// Before: the list moved 8 DIP per pointer move inside the 16 DIP bands at its ends: a still pointer, nothing. Now it
+// scrolls at a steady speed while the dragged row's pointer stays in a band, timed by the clock (the old step at 60
+// moves a second), and the drop line follows the list under the still pointer. It stops at the list's end, out of the
+// band, or when the drag ends (Échap, a drop, the row lifted onto the page).
+constexpr float SidebarAutoScrollBand=16,SidebarAutoScrollSpeed=480;   // DIP, DIP per second
+double sidebarAutoScrollAt=0;                                          // last step (SidebarNowMs), 0 = idle
+inline int SidebarAutoScrollDirection(float y,float top,float bottom,float scroll,float maxScroll){
+    return y<top+SidebarAutoScrollBand&&scroll>0?-1:y>bottom-SidebarAutoScrollBand&&scroll<maxScroll?1:0;}
+inline float SidebarAutoScrolled(float y,float top,float bottom,float scroll,float maxScroll,double ms){
+    const float step=(float)(SidebarAutoScrollSpeed*std::clamp(ms,0.0,50.0)/1000.0);   // a stalled thread never jumps the list
+    const int dir=SidebarAutoScrollDirection(y,top,bottom,scroll,maxScroll);
+    return dir<0?std::max(0.f,scroll-step):dir>0?std::min(maxScroll,scroll+step):scroll;}
+void SidebarAutoScrollStop(){if(sidebarAutoScrollAt>0&&window)KillTimer(window,SidebarAutoScrollTimerId);sidebarAutoScrollAt=0;}
+// SidebarDragMove: the pointer's y (DIP) in the column's list.
+void SidebarAutoScroll(float y){
+    const auto& L=chrome.SideColumn();
+    if(!SidebarAutoScrollDirection(y,L.tabsView.top,L.tabsView.bottom,L.scroll,L.maxScroll)){SidebarAutoScrollStop();return;}
+    if(sidebarAutoScrollAt>0||!window)return;   // already running
+    sidebarAutoScrollAt=SidebarNowMs();
+    if(!SetTimer(window,SidebarAutoScrollTimerId,16,nullptr)){sidebarAutoScrollAt=0;chrome.sidebarScroll=SidebarAutoScrolled(y,L.tabsView.top,L.tabsView.bottom,L.scroll,L.maxScroll,1000.0*8/SidebarAutoScrollSpeed);}   // no timer: the old step
+}
+void SidebarAutoScrollTick(){
+    if(!window||halted||!tabDrag.tab||!tabDrag.active||tabDrag.lifted||tabDrag.favorite||!chrome.sidebar||chrome.sidebarDrag<0){SidebarAutoScrollStop();return;}
+    const double now=SidebarNowMs(),ms=now-sidebarAutoScrollAt;sidebarAutoScrollAt=now;
+    const float y=tabDrag.at.y*96.f/GetDpiForWindow(window);const auto& L=chrome.SideColumn();
+    const float next=SidebarAutoScrolled(y,L.tabsView.top,L.tabsView.bottom,L.scroll,L.maxScroll,ms);
+    if(next==L.scroll){SidebarAutoScrollStop();return;}
+    chrome.sidebarScroll=next;BuildChrome();SidebarDragMove(tabDrag.at);   // the drop line: the slot now under the pointer
+}
+

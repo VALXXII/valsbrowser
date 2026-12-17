@@ -53,6 +53,19 @@ int wmain(int argc, wchar_t** argv) {
         QaExpect(pages[1] == b && keyboardFocus == 0, "2: a move made while the keyboard is not in the strip does not pull it there");
     }
 
+    // 7. The rule: 480 DIP a second in the 16 DIP bands, never past the ends, a stalled frame capped at 50 ms.
+    {   const float top = 100, bottom = 500, max = 1000;
+        QaExpect(SidebarAutoScrollDirection(490, top, bottom, 200, max) == 1 && SidebarAutoScrollDirection(110, top, bottom, 200, max) == -1, "7: the bands at both ends");
+        QaExpect(SidebarAutoScrollDirection(300, top, bottom, 200, max) == 0 && SidebarAutoScrollDirection(110, top, bottom, 0, max) == 0 && SidebarAutoScrollDirection(490, top, bottom, max, max) == 0,
+                 "7: nothing in the middle nor past an end");
+        QaExpect(std::fabs(SidebarAutoScrolled(490, top, bottom, 200, max, 1000.0 / 60) - 208) < .01f, "7: one 60 Hz frame = the former 8 DIP step");
+        float s = 200; for (int i = 0; i < 60; ++i) s = SidebarAutoScrolled(490, top, bottom, s, max, 1000.0 / 60);
+        QaExpect(std::fabs(s - 680) < .1f, "7: a still pointer for one second: 480 DIP (before: 0)");
+        QaExpect(SidebarAutoScrolled(110, top, bottom, 10, max, 1000) == 0 && SidebarAutoScrolled(490, top, bottom, 990, max, 1000) == max, "7: stops at the list's ends");
+        QaExpect(std::fabs(SidebarAutoScrolled(490, top, bottom, 200, max, 5000) - 224) < .01f, "7: a stalled thread never jumps the list (50 ms at most)");
+        SidebarAutoScrollTick(); QaExpect(sidebarAutoScrollAt == 0, "7: no drag: the timer stops itself");
+    }
+
     pages.clear(); current = -1; DestroyWindow(window); window = nullptr;
     std::printf("%s: %d checks, %d failures\n", qaFailures ? "FAIL" : "PASS", qaChecks, qaFailures);
     std::fflush(stdout); TerminateProcess(GetCurrentProcess(), qaFailures ? 1 : 0); return qaFailures ? 1 : 0;
