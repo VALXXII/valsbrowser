@@ -334,7 +334,7 @@ NativeChrome::FolderPicker::Popover folderPicker;   // #138 « Personnaliser… 
 constexpr int SidebarToggleCommand=NativeChrome::Chrome::SidebarToggleId;int forcedLayout=-1;BrowserSettings::TabsPosition LayoutInEffect();void LogLayout();std::wstring LayoutLine();int TabLayoutArg(const wchar_t* args);bool SidebarEdgeDown(float x);void SidebarEdgeMove(float x);void SidebarEdgeUp(bool commit);void SidebarEdgeLook(int state);bool SidebarEdgeKey(WPARAM key);void SidebarEdgeReset();bool SidebarEdgeDragging();void ApplyLayout();float DrawerReserveDip();void SyncDrawerReserve();void SetTabsPosition(BrowserSettings::TabsPosition p);void SidebarPopover(bool open);bool AnnotationButtonDimmed();RECT RegionScreen(int id);bool ColumnPopoverAt(int id,float gap,POINT& bottomLeft);void UpdateFont();void SidebarPrepare();void ToggleSidebar();void SidebarHoles();bool SidebarDragMove(POINT point);void SidebarDragEnd(bool commit);
 extern bool keepSettingsAcrossLayout; /* the Réglages drawer stays open across a layout change it made (ApplyLayout) */
 // « Onglets » (quality review 16/12): src/tabs-integration.h, included at the end.
-constexpr UINT_PTR SidebarAutoScrollTimerId=0x5441,LayoutDrawersTimerId=0x5442,LayoutGlideTimerId=0x5443;void SwitchLayoutNow(bool keep);void LayoutGlideApply();void LayoutGlideTick();void TabsAnnounce(long long key,const std::wstring& text,const wchar_t* activity);void CloseTabByKeys(int index);void MoveTabByKeys(int step);void SidebarAutoScroll(float y);void SidebarAutoScrollTick();void FocusModeAnnounce();void SessionNotSaved(int why);void VolumesNotSaved(int why);int TabsWriteFailure(int error);int TabsReplaceFailure(unsigned long error);void TabsSavedAgain(const wchar_t* id);void ReopenTabLimit();int CloseWindowNote();bool ReopenClosedWindow(int tab,bool onlyIfNewest);std::string ClosedWindowText();void ReopenedWindowArgs(const wchar_t* args);void ReopenedWindowPlace(int& show);void ReopenedWindowAnnounce();bool LayoutWaitsForDrawers(bool keep);void LayoutDrawersTick();
+constexpr UINT_PTR SidebarAutoScrollTimerId=0x5441,LayoutDrawersTimerId=0x5442,LayoutGlideTimerId=0x5443,SessionCheckTimerId=0x5444,SessionSaveTimerId=0x5445;constexpr UINT SessionWrittenMessage=WM_APP+0x5E0;void SessionWatch();void SessionCheckTick();void SessionSaveTick();void SessionWriteCollect();void SessionWriterWait();void SessionWrittenNow(const std::wstring& file,const std::string& text);void SwitchLayoutNow(bool keep);void LayoutGlideApply();void LayoutGlideTick();void TabsAnnounce(long long key,const std::wstring& text,const wchar_t* activity);void CloseTabByKeys(int index);void MoveTabByKeys(int step);void SidebarAutoScroll(float y);void SidebarAutoScrollTick();void FocusModeAnnounce();void SessionNotSaved(int why);void VolumesNotSaved(int why);int TabsWriteFailure(int error);int TabsReplaceFailure(unsigned long error);void TabsSavedAgain(const wchar_t* id);void ReopenTabLimit();int CloseWindowNote();bool ReopenClosedWindow(int tab,bool onlyIfNewest);std::string ClosedWindowText();void ReopenedWindowArgs(const wchar_t* args);void ReopenedWindowPlace(int& show);void ReopenedWindowAnnounce();bool LayoutWaitsForDrawers(bool keep);void LayoutDrawersTick();
 bool SyncBookmarkChrome();void BookmarksChanged();void ToggleBookmarksDrawer(bool keyboard);bool BookmarkedSite(const std::wstring& site);long long AccessibleBandItemKey(int region);
 // Self-update host hooks (no-ops in unstamped builds).
 std::wstring AboutTitle(){
@@ -472,7 +472,7 @@ void SyncAddressDisplay(){auto t=Active();chrome.address=t&&!t->home?AddressBar:
 void SyncTabKeys(){chrome.tabKeys.clear();for(auto& t:pages)chrome.tabKeys.push_back(t->serial);}
 void SyncVaultKey(); void FormsSync(); void FormsHideAll();
 void SyncDrawerSide();void DrawerOpening();void CloseDockedDrawers();   // #143: the drawers on the tab panel's side (below, after the side Focus)
-void BuildChrome(){if(WorkspaceParked())return; /* a hidden profile's event: the window shows another profile */FormsSync(); /* #121: the list and the bubble belong to one tab, document and place (P8) */chrome.privateChip=false; /* user polish: the incognito control in the profile slot replaces the « Privée » chip (privacy stays in its name, tooltip and title) */SyncVaultKey(); /* decision 7: the chip is the private indication; P stays a normal command */SyncAddressDisplay();SyncBookmarkChrome();SyncTabKeys();auto titles=Titles();auto now=NativeChrome::Motion::Now();chrome.contentOnly=InFullscreen(); /* fullscreen: the page alone */SidebarPrepare();chrome.Build((int)pages.size(),current,&titles,now);SyncSplitDecor();SyncDrawerSide();if(chrome.TakeTabMotionStarted()){InvalidateChrome();ScheduleMotion(now);}}
+void BuildChrome(){if(WorkspaceParked())return; /* a hidden profile's event: the window shows another profile */SessionWatch(); /* lot 3: the tab list may have changed: saved soon (src/tabs-integration.h) */FormsSync(); /* #121: the list and the bubble belong to one tab, document and place (P8) */chrome.privateChip=false; /* user polish: the incognito control in the profile slot replaces the « Privée » chip (privacy stays in its name, tooltip and title) */SyncVaultKey(); /* decision 7: the chip is the private indication; P stays a normal command */SyncAddressDisplay();SyncBookmarkChrome();SyncTabKeys();auto titles=Titles();auto now=NativeChrome::Motion::Now();chrome.contentOnly=InFullscreen(); /* fullscreen: the page alone */SidebarPrepare();chrome.Build((int)pages.size(),current,&titles,now);SyncSplitDecor();SyncDrawerSide();if(chrome.TakeTabMotionStarted()){InvalidateChrome();ScheduleMotion(now);}}
 // After a pointer close the strip keeps its tab width until the pointer leaves
 // it, so repeated clicks keep landing on close buttons.
 void LockTabWidth(){chrome.lockedTab=chrome.strip.tab;}
@@ -1586,13 +1586,14 @@ void OpenWindowWith(const std::vector<std::wstring>& urls){
 }
 void RetryWindowLaunch(const std::wstring& id){if(id.empty()||WindowSessions::Live(dataDir,id))return;if(!LaunchWindow(id))ShowWindowLaunchFailed(id);}
 void SaveSession(){
+    SessionWriterWait();SessionWriteCollect();   // lot 3: an automatic save under way ends first; this one is the last written
     if(smoke||privateWindow||!sessionReady||pages.empty()||halted)return; // a stopped engine's tabs are not a session to replay
     BrowserSession::State state;state.active=current;
     for(auto& tab:pages)state.urls.push_back(tab->home?"":Utf8(tab->uri));
     state.groups=SessionGroups();
     const auto path=std::filesystem::path(sessionFile),temp=std::filesystem::path(sessionFile+L".tmp");
     errno=0;{std::ofstream out(temp,std::ios::binary|std::ios::trunc);BrowserSession::Write(out,state);out.close();if(!out){const int why=TabsWriteFailure(errno);Log(L"SESSION save failed");SessionNotSaved(why);return;}}
-    if(!MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){const int why=TabsReplaceFailure(GetLastError());Log(L"SESSION replace failed");SessionNotSaved(why);}else TabsSavedAgain(L"TabsNotSavedToast");
+    if(!MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){const int why=TabsReplaceFailure(GetLastError());Log(L"SESSION replace failed");SessionNotSaved(why);}else{TabsSavedAgain(L"TabsNotSavedToast");std::ostringstream text;BrowserSession::Write(text,state);SessionWrittenNow(sessionFile,text.str());}
     PublishProfileWindow(); // the other windows' profile menus read this window's tabs
 }
 // Visited sites for the address suggestions, beside `session` (UTF-8, atomic replace).
@@ -6399,6 +6400,7 @@ case Shortcut:keyboardModality=true;Command((int)w);return 0;
 case AccessibleMessage:AccessibleAction((int)w,(long long)l);return 0;
 case DownloadAskMessage:AskPendingDownloads();return 0;
 case PageMenuMessage:ShowPageMenu();return 0;
+case SessionWrittenMessage:SessionWriteCollect();return 0;   // lot 3: an automatic session save finished (src/tabs-integration.h)
 case AudioArtMessage:AudioArtArrived(l);return 0;
 case WM_APP+2:SmokeCheck();return 0;
 case WM_APP+3:SmokeAdvance();return 0;
@@ -6427,6 +6429,8 @@ case WM_TIMER:
     if(w==SidebarAutoScrollTimerId){SidebarAutoScrollTick();return 0;}
     if(w==LayoutDrawersTimerId){LayoutDrawersTick();return 0;}
     if(w==LayoutGlideTimerId){LayoutGlideTick();return 0;}
+    if(w==SessionCheckTimerId){SessionCheckTick();return 0;}
+    if(w==SessionSaveTimerId){SessionSaveTick();return 0;}
     if(w==MotionLabTimerId){MotionLabDownloadTick();return 0;}
     if(w==SplitTestTimer){SplitTestStep();return 0;}
     if(w==ExitClearTimerId){Log(L"SETTINGS clear on exit: timed out, closing");FinishExitClear();return 0;}

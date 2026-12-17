@@ -362,3 +362,87 @@ void LayoutGlideTick(){
     Layout();InvalidateChrome();   // the page and the drawers follow, as in the fold
     if(!g.p.Moving(mnow)&&g.inAt>0&&now-g.inAt>=LayoutGlideTiming::textsInMs)LayoutGlideEnd();
 }
+
+// ---- Lot 3, first point: a crash must not lose the open tabs ---------------------------------------------------------
+// The session was written only at the window's close, a profile switch and before an update restart: a crash, a power
+// cut or a killed process lost every tab opened since. Now, while browsing, the tab list (the tabs, their addresses, the
+// active tab, the split groups) is saved shortly after it really changes: one write about 2 s after the last change, at
+// most 15 s after the first one, never when the text equals the last one written. Changes are noticed where the chrome
+// is rebuilt (BuildChrome: every tab, address, order, group and activation change goes through it), checked at most
+// 4 times a second. Never in a private window or a smoke run, never during or after the close (WM_CLOSE writes the
+// last one, then WindowSessions::Release may remove the file); a profile parked in this window keeps its file (its own
+// save when it is parked, as before). The write (temporary file, then a write-through replace) runs on a worker thread,
+// one at a time; SaveSession (the close, a profile switch) waits for it and stays the last one. A failure shows point 9's
+// toast once, until a save works again. « Rouvrir les onglets » off: nothing changes at start (the file is read as
+// before, the setting decides).
+namespace SessionAutoTiming{constexpr UINT checkMs=250;constexpr double quietMs=2000,maxMs=15000;}
+struct SessionAutoState{
+    bool checkArmed=false,failShown=false;
+    double first=0,last=0;                          // the first and the last change not saved yet (SidebarNowMs; 0: none)
+    std::wstring seenFile;std::string seen;         // the text at the last check, and its file (a profile switch changes it)
+    std::map<std::wstring,std::string> written;     // per session file, the text last written (or read at the first check)
+} sessionAuto;
+struct SessionWriteResult{std::wstring file;std::string text;int why=-1;double ms=0;};
+struct SessionWriterState{std::mutex m;std::vector<SessionWriteResult> done;std::atomic<bool> busy{false};double lastMs=0;} sessionWriter;
+std::function<void(const SessionWriteResult&)> sessionWrittenForTest;   // host tests: each automatic write, as collected
+// The text SaveSession would write now; empty when nothing may be saved.
+std::string SessionStateText(){
+    if(smoke||privateWindow||!sessionReady||pages.empty()||halted)return {};
+    BrowserSession::State state;state.active=current;
+    for(auto& tab:pages)state.urls.push_back(tab->home?"":Utf8(tab->uri));
+    state.groups=SessionGroups();
+    std::ostringstream out;BrowserSession::Write(out,state);return out.str();
+}
+// The write itself (any thread): -1 when it worked, else point 9's reason.
+int SessionWriteFile(const std::wstring& file,const std::string& text){
+    const auto path=std::filesystem::path(file),temp=std::filesystem::path(file+L".tmp");
+    errno=0;{std::ofstream out(temp,std::ios::binary|std::ios::trunc);out<<text;out.close();if(!out)return TabsWriteFailure(errno);}
+    if(!MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))return TabsReplaceFailure(GetLastError());
+    return -1;
+}
+bool SessionAutoPossible(){return window&&!smoke&&!privateWindow&&sessionReady&&!halted&&!windowClosing&&!pages.empty()&&!sessionFile.empty()&&!WorkspaceParked();}
+// A write that worked; a change seen while it ran stays pending.
+void SessionWrittenNow(const std::wstring& file,const std::string& text){sessionAuto.written[file]=text;sessionAuto.failShown=false;if(file==sessionFile&&file==sessionAuto.seenFile&&text==sessionAuto.seen){sessionAuto.first=sessionAuto.last=0;if(window)KillTimer(window,SessionSaveTimerId);}}
+// The tab list may have changed (BuildChrome): looked at within 250 ms.
+void SessionWatch(){if(sessionAuto.checkArmed||!SessionAutoPossible())return;if(SetTimer(window,SessionCheckTimerId,SessionAutoTiming::checkMs,nullptr))sessionAuto.checkArmed=true;}
+void SessionArmSave(double now){
+    const double at=std::min(sessionAuto.last+SessionAutoTiming::quietMs,sessionAuto.first+SessionAutoTiming::maxMs);
+    SetTimer(window,SessionSaveTimerId,(UINT)std::max(1.0,std::ceil(at-now)),nullptr);
+}
+void SessionCheckTick(){
+    if(window)KillTimer(window,SessionCheckTimerId);sessionAuto.checkArmed=false;
+    if(!SessionAutoPossible())return;
+    std::string text=SessionStateText();if(text.empty())return;
+    if(sessionFile==sessionAuto.seenFile&&text==sessionAuto.seen)return;   // nothing new since the last look
+    const bool known=sessionAuto.written.count(sessionFile)>0;
+    if(!known){std::ifstream in(std::filesystem::path(sessionFile),std::ios::binary);sessionAuto.written[sessionFile]=in?std::string((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>()):std::string();}   // as restored: not written again
+    sessionAuto.seenFile=sessionFile;sessionAuto.seen=std::move(text);
+    if(sessionAuto.seen==sessionAuto.written[sessionFile]){sessionAuto.first=sessionAuto.last=0;KillTimer(window,SessionSaveTimerId);return;}   // back to what is on disk
+    const double now=SidebarNowMs();if(sessionAuto.first<=0)sessionAuto.first=now;sessionAuto.last=now;SessionArmSave(now);
+}
+// Waits for the write under way (the close, a profile switch, a test): 5 s at most.
+void SessionWriterWait(){for(int i=0;sessionWriter.busy.load()&&i<5000;++i)Sleep(1);}
+void SessionWriteCollect(){
+    std::vector<SessionWriteResult> done;{std::lock_guard<std::mutex> lock(sessionWriter.m);done.swap(sessionWriter.done);}
+    for(auto& r:done){
+        sessionWriter.lastMs=r.ms;if(sessionWrittenForTest)sessionWrittenForTest(r);
+        if(r.why<0){SessionWrittenNow(r.file,r.text);TabsSavedAgain(L"TabsNotSavedToast");if(!windowClosing)PublishProfileWindow();continue;}
+        Log(L"SESSION automatic save failed");
+        if(!sessionAuto.failShown&&!windowClosing){sessionAuto.failShown=true;SessionNotSaved(r.why);}   // once, until a save works again
+    }
+}
+void SessionSaveTick(){
+    if(window)KillTimer(window,SessionSaveTimerId);
+    if(!SessionAutoPossible()){sessionAuto.first=sessionAuto.last=0;return;}
+    if(sessionWriter.busy.load()){SetTimer(window,SessionSaveTimerId,200,nullptr);return;}   // one write at a time
+    std::string text=SessionStateText();sessionAuto.first=sessionAuto.last=0;
+    if(text.empty()||text==sessionAuto.written[sessionFile])return;
+    const std::wstring file=sessionFile;HWND to=window;sessionWriter.busy=true;
+    auto job=[file,text,to]{
+        const auto t0=std::chrono::steady_clock::now();const int why=SessionWriteFile(file,text);
+        SessionWriteResult r{file,text,why,std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t0).count()};
+        {std::lock_guard<std::mutex> lock(sessionWriter.m);sessionWriter.done.push_back(std::move(r));}
+        sessionWriter.busy=false;PostMessageW(to,SessionWrittenMessage,0,0);
+    };
+    try{std::thread(job).detach();}catch(...){job();}   // no thread to be had: written here
+}
