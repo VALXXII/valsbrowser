@@ -832,6 +832,16 @@ rs = em[em.find('auto resend = '):]
 check(0 <= rs.find('if (turn.active || !Usable())') < rs.find('convo.data.items.erase('), 'QC 13: nothing is erased when the resend cannot start (busy, no folder): it says why instead')
 check(all(x in em for x in ('EditFailed(messageId, "busy"', 'EditFailed(messageId, "parts"', 'EditFailed(messageId, "gone"')) and 'Send("edit.confirm"' not in ui, 'QC 13: every refusal answers the editor (never a silent return)')
 check('if (type == "message.editOpen") { EditOpen(' in ui and 'Send("edit.files"' in block_after(ui, 'void EditOpen('), 'QC 13: the editor\'s opening gets the files that would go back')
+# review of 17 Dec: an edit's restore and a « Revenir » get one answer, to the turn that asked (a partial restore names the
+# turns it undid); a « Revenir » whose checkpoint the host no longer maps still answers its turn; asked to restore with no
+# snapshot left, the edit says so (never a resend that silently puts nothing back); the copy's log has the refusal's own code
+check('if (!ok && once) turns.assign(1, panelTurn);' in und and und.find('if (!ok && once)') < und.find('for (const auto& t : turns)'), 'review 17 Dec: a failed edit restore or « Revenir » is answered once, to its own turn')
+check('Undo(turnId, "", true)' in em and 'Undo(t, cp, true)' in ui and 'if (t.empty()) t = m.Id("turnId");' in ui, 'review 17 Dec: the edit and « Revenir » ask for that single answer; « Revenir » names its turn')
+check(0 <= em.find('if (restore && !snapshotOfTurn.count(turnId)) { EditFailed(messageId, "restoreGone", TR(chat_edit_fail_gone)); return; }') < em.find('if (restore) { afterUndo'), 'review 17 Dec: no snapshot left for the edit\'s restore: « edit.failed » with the « gone » sentence, nothing resent')
+mc = (SRC / 'main.cpp').read_text(encoding='utf-8');   # read as it is (its raw strings are not for code())
+cb = block_after(mc, 'bool CopyToClipboard(const std::wstring& text,DWORD& why){')
+check('if(!OpenClipboard(window)){why=GetLastError();return false;}' in cb and 'if(!done)why=GetLastError();' in cb and 'bool CopyToClipboard(const std::wstring& text){DWORD why=0;return CopyToClipboard(text,why);}' in mc
+      and '::CopyToClipboard(W(m.Text("text", 400000)), why)' in ui and 'GetLastError()' not in ui[ui.find('if (type == "copy")'):ui.find('if (type == "link.open")')], 'review 17 Dec: the copy refusal\'s code is read where it happened (never after CloseClipboard)')
 
 # QC 17: the history says the 200 conversations kept (all sites); from 190 on it names the next one deleted and opens it
 sh = block_after(ui, 'void SendHistory(const std::string& query) {')

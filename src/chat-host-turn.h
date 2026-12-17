@@ -1270,7 +1270,9 @@ void SendUndoFailed(const std::string& panelTurn, const UndoWhy& w, const CS::Re
     if (!w.detail.empty()) m.Set("detail", Str(w.detail));
     Send("turn.undone", std::move(m));
 }
-void Undo(const std::string& panelTurn, const std::string& checkpoint) {
+// `once` (an edit's restore, a « Revenir »): a failure is answered once, to the turn that asked — a partial restore names
+// the turns it did undo, which may not hold that turn, and the panel shows the failure in its editor or its question
+void Undo(const std::string& panelTurn, const std::string& checkpoint, bool once = false) {
     auto fail = [&](const char* kind) { UndoWhy w; w.kind = kind; Diag(L"undo refused: " + W(std::string(kind))); SendUndoFailed(panelTurn, w, nullptr); if (auto next = std::move(afterUndo)) { afterUndo = nullptr; next(false); } };   // i18n-exempt: log detail
     if (turn.active) { fail("busy"); return; }
     if (folder.empty()) { fail("gone"); return; }
@@ -1280,13 +1282,14 @@ void Undo(const std::string& panelTurn, const std::string& checkpoint) {
             *out = store->Open(dir); if (out->status != CS::Status::Ok && out->status != CS::Status::Conflict) return;
             *out = checkpoint.empty() ? store->UndoTurn(snapshotTurn) : store->Restore(checkpoint);
         },
-        [out, panelTurn, checkpoint] {
+        [out, panelTurn, checkpoint, once] {
             Diag(std::wstring(checkpoint.empty() ? L"undo turn: " : L"restore checkpoint: ") + W(CS::StatusName(out->status)) + L", " + std::to_wstring(out->restored.size()) + L" file(s) put back" + (out->detail.empty() ? L"" : L" — " + W(out->detail)));
             // every panel turn whose snapshot turn was undone
             std::vector<std::string> turns; for (const auto& id : out->undoneTurns) for (const auto& p : snapshotOfTurn) if (p.second == id) turns.push_back(p.first);
             if (turns.empty() && !panelTurn.empty()) turns.push_back(panelTurn);
             const bool ok = out->ok();
             const UndoWhy why = ok ? UndoWhy{} : UndoWhyOf(*out);
+            if (!ok && once) turns.assign(1, panelTurn);
             for (const auto& t : turns) {
                 if (!ok) { SendUndoFailed(t, why, out.get()); continue; }   // QC chat 6: its cause and what to do
                 SJ::Value m = SJ::Value::Obj(); m.Set("turnId", Str(t)); m.Set("ok", SJ::Value::Bool(ok));

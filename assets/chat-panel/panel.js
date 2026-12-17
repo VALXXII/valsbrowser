@@ -4330,7 +4330,9 @@
     if (!S.replay) say(t.cbt ? (changes.length ? trp("chat_cb_done_files_said", changes.length) : notes[m.stopReason] || tr("chat_cb_done_said")) : changes.length ? "Terminé. " + plural(changes.length, "fichier modifié", "fichiers modifiés") + "." : notes[m.stopReason] || "Terminé.");
   }
   function onUndone(m) {
-    if (!m.ok && S.undoWait && S.undoWait.turnId === m.turnId) { const f = S.undoWait.fn; S.undoWait = null; f(m); return; }   // QC chat 13: an edit's restore failed: said in its editor
+    // QC chat 13 / 14: an edit's restore or a « Revenir » failed: said in its editor or its question, once — from any turn
+    // of what it took back (a partial restore is answered for the turns it did undo, not always the one asked)
+    if (!m.ok && S.undoWait && S.undoWait.turns.has(m.turnId)) { const f = S.undoWait.fn; S.undoWait = null; f(m); return; }
     const back = m.ok && rwBack.has(m.turnId);   // QC chat 14: « Revenir » done — its own line says it (no « Modifications annulées. » per turn)
     if (back) rwDone(m.turnId);
     const t = S.turns.get(m.turnId);
@@ -4503,7 +4505,9 @@
     if (m.why === "conflict") edFail(E, tr("chat_edit_fail_conflict", listed || file), { cut: true, bold: listed || file, detail });
     else if (m.why === "gone") edFail(E, tr("chat_edit_fail_gone"), { cut: true, detail });
     else if (m.why === "locked" && file) edFail(E, tr("chat_edit_fail_locked", file), { retry: true, bold: file, detail });
-    else if (m.why === "partial" && isStr(m.message, 400) && m.message.trim()) edFail(E, m.message.trim() + " " + tr("chat_edit_not_sent"), { retry: true, bold: file, detail });
+    // a partial restore undid the turns: trying again could only answer « this restore point no longer exists » — the
+    // switch goes off, the button resends (the sentence says what to do)
+    else if (m.why === "partial" && isStr(m.message, 400) && m.message.trim()) edFail(E, m.message.trim() + " " + tr("chat_edit_not_sent"), { cut: true, bold: file, detail });
     else edFail(E, tr("chat_edit_fail_misc"), { retry: true, detail });
   }
   function startEdit(id) {
@@ -4532,7 +4536,7 @@
       if (!edHas(E) || E.state === "wait" || S.st.running) return;   // an image alone goes, as from the input
       const restore = E.files.length > 0 && E.restore;
       edWait(E, true);
-      S.undoWait = restore ? { turnId: id.slice(1), fn: (m) => { if (u.editor === E) edUndoFailed(E, m); } } : null;
+      S.undoWait = restore ? { turns: new Set([id.slice(1)]), fn: (m) => { if (u.editor === E) edUndoFailed(E, m); } } : null;
       post("message.edit", { messageId: id, text, elements: E.els.map((x) => x.id), attachments: E.atts.map((x) => x.id), restore });
     }
     E.submit = submit;
@@ -4634,13 +4638,14 @@
     if (!a || a.state === "wait" || performance.now() - (a.el.__shownAt || 0) < 600) return;   // a click that came with the question does not take files back
     rwWait(true);
     rwBack.clear(); for (const x of a.turns) rwBack.add(x.id); rwBack.add(a.t.id);
-    S.undoWait = { turnId: a.t.id, fn: (m) => { if (rwAsk === a) rwFail(m); } };
-    post("checkpoint.restore", { checkpointId: a.cp });
+    S.undoWait = { turns: new Set(rwBack), fn: (m) => { if (rwAsk === a) rwFail(m); } };
+    post("checkpoint.restore", { checkpointId: a.cp, turnId: a.t.id });   // its turn: the host answers a failure to it even when it does not know the checkpoint
   }
   // « Annuler », Échap (the focus back on « Revenir »), or done: it fades (120 ms) while the thread closes up (160 ms)
   function rwClose(back) {
     const a = rwAsk; if (!a || (a.state === "wait" && back)) return;
     rwAsk = null; S.undoWait = null;
+    if (a.state !== "done") rwBack.clear();   // cancelled or failed: a later « Tout annuler » of these turns says its own result
     a.btn.classList.remove("rw-on"); a.btn.removeAttribute("aria-expanded");
     const el = a.el; el.inert = true; el.removeAttribute("role");
     if (S.replay || !el.animate || !el.isConnected) el.remove();
@@ -4669,7 +4674,7 @@
   function rwFail(m) {
     const a = rwAsk; if (!a) return;
     rwWait(false);
-    a.state = "failed";
+    a.state = "failed"; rwBack.clear();   // nothing of it is « Revenu en arrière »: a later « Tout annuler » says its own result
     const detail = isStr(m.detail, 300) ? m.detail : "", file = isStr(m.file, 260) ? m.file : "";
     const names = (Array.isArray(m.conflicts) ? m.conflicts : []).filter((c) => isStr(c, 1000)).map(edBase);
     const listed = names.slice(0, 3).join(", ") + (names.length > 3 ? ", …" : "");
@@ -4677,7 +4682,7 @@
     if (m.why === "conflict") { text = tr("chat_rw_fail_conflict", listed || file); bold = listed || file; retry = false; }
     else if (m.why === "gone") { text = tr("chat_rw_fail_gone"); retry = false; }
     else if (m.why === "locked" && file) { text = tr("chat_rw_fail_locked", file); bold = file; }
-    else if (m.why === "partial" && isStr(m.message, 400) && m.message.trim()) { text = m.message.trim(); bold = file; }
+    else if (m.why === "partial" && isStr(m.message, 400) && m.message.trim()) { text = m.message.trim(); bold = file; retry = false; }   // the turns are undone: a retry could only fail
     else text = tr("chat_rw_fail_misc");
     const line = h("div", { class: "ed-fail", role: "alert" });
     if (bold && text.indexOf(bold) >= 0) { const i = text.indexOf(bold); line.append(text.slice(0, i), h("b", { text: bold }), text.slice(i + bold.length)); } else line.textContent = text;
@@ -4703,7 +4708,7 @@
     const u = S.users.get(m.messageId);
     if (!u || !u.editor) return;
     S.undoWait = null;
-    edFail(u.editor, isStr(m.message, 400) && m.message ? m.message : tr("chat_edit_not_sent"), { retry: m.why === "busy" || m.why === "unusable" });
+    edFail(u.editor, isStr(m.message, 400) && m.message ? m.message : tr("chat_edit_not_sent"), { retry: m.why === "busy" || m.why === "unusable", cut: m.why === "restoreGone" });   // no snapshot any more: the switch goes off
   }
 
   // ---------------------------------------------------------------- first run (6.2) and empty chat (6.7 A)

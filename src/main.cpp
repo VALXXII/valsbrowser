@@ -4163,11 +4163,15 @@ std::vector<CM::Item> TabMenuItems(){
 void TabMenu(int anchor){
     const int cmd=ShowMenu(TabMenuItems(),anchor);if(cmd>=1000&&cmd-1000<(int)pages.size())Select(cmd-1000);
 }
-bool CopyToClipboard(const std::wstring& text){
-    if(text.empty()||!OpenClipboard(window))return false;bool done=false;const auto bytes=(text.size()+1)*sizeof(wchar_t);
-    if(HGLOBAL mem=GlobalAlloc(GMEM_MOVEABLE,bytes)){if(void* data=GlobalLock(mem)){memcpy(data,text.c_str(),bytes);GlobalUnlock(mem);EmptyClipboard();done=SetClipboardData(CF_UNICODETEXT,mem)!=nullptr;}if(!done)GlobalFree(mem);}
+// `why`: the refusal's own code, read where it happened (CloseClipboard may replace the last error); 0 when it worked or
+// when there was nothing to copy (QC chat 15: the chat's log line)
+bool CopyToClipboard(const std::wstring& text,DWORD& why){
+    why=0;if(text.empty())return false;
+    if(!OpenClipboard(window)){why=GetLastError();return false;}bool done=false;const auto bytes=(text.size()+1)*sizeof(wchar_t);
+    if(HGLOBAL mem=GlobalAlloc(GMEM_MOVEABLE,bytes)){if(void* data=GlobalLock(mem)){memcpy(data,text.c_str(),bytes);GlobalUnlock(mem);EmptyClipboard();done=SetClipboardData(CF_UNICODETEXT,mem)!=nullptr;if(!done)why=GetLastError();}else why=GetLastError();if(!done)GlobalFree(mem);}else why=GetLastError();
     CloseClipboard();return done;
 }
+bool CopyToClipboard(const std::wstring& text){DWORD why=0;return CopyToClipboard(text,why);}
 // ---- Print / PDF -------------------------------------------------------------
 // Print: our print window (src/print-integration.h, #121), the engine's preview only as a fallback.
 void PrintPage(std::shared_ptr<Tab> tab);

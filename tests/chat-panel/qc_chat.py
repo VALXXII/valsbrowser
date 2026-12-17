@@ -789,6 +789,77 @@ try:
                 check(f and f["label"] == word and not f["cut"] and f["inside"] and not f["overlap"] and f["aria"] == "Mode : " + word, "mode",
                       f"panel {w} px: the field button reads « {word} », whole, inside the bar, nothing overlaps", f)
 
+    # ------------------------------------------------------------ review. the coordinator's review of 17 Dec (QC 13 / 14)
+    # 1. a partial restore undid the turns: no « Réessayer » (it could only fail); 2. the failure may come for another turn
+    # of what it took back: shown in the question once; 3. a failed or cancelled « Revenir » leaves no turn marked « Revenu en
+    # arrière » for a later « Tout annuler »; 4. the edit's restore with no snapshot left (`edit.failed` restoreGone)
+    if wanted("review"):
+        N = " "
+        PARTIAL = "Les autres fichiers sont revenus, sauf Cart.tsx" + N + ": Windows a refusé de le remplacer. Fermez-le s'il est ouvert, puis demandez à l'agent de le remettre comme avant."
+        GONE = "Ce point de reprise n’existe plus. Coupez l’interrupteur pour renvoyer sans revenir."
+        LOCKED = "Rien n’est revenu" + N + ": Checkout.tsx est ouvert dans un autre programme ou protégé contre l’écriture. Fermez-le, puis réessayez."
+        ch = lambda *ps: [{"path": x, "status": "modified", "added": 3, "removed": 1} for x in ps]
+        def thread_r():
+            send({"type": "thread.reset", "conversationId": "c1", "items": [
+                {"type": "message.user", "id": "ut1", "text": "Passe ce formulaire en une colonne sur mobile", "elements": []},
+                {"type": "turn.start", "turnId": "t1", "model": "Sonnet 5.5", "effort": "Élevé"},
+                {"type": "message.agentChunk", "turnId": "t1", "messageId": "m1", "text": "Les espacements sont écrits en dur."},
+                {"type": "turn.end", "turnId": "t1", "stopReason": "end_turn", "durationMs": 38000, "changes": ch("src/styles/tokens.css", "src/Form.module.css"), "checkpointId": "cp1", "undoable": True},
+                {"type": "message.user", "id": "ut2", "text": "Et aligne le bouton Payer à droite", "elements": []},
+                {"type": "turn.start", "turnId": "t2", "model": "Sonnet 5.5", "effort": "Élevé"},
+                {"type": "message.agentChunk", "turnId": "t2", "messageId": "m2", "text": "C'est fait."},
+                {"type": "turn.end", "turnId": "t2", "stopReason": "end_turn", "durationMs": 12000, "changes": ch("src/checkout/Checkout.tsx", "src/Cart.tsx"), "checkpointId": "cp2", "undoable": True}]}); sleep(.3)
+            cdp.js("window.__said=[];new MutationObserver(()=>{for(const n of document.querySelectorAll('.sr-only'))if(n.textContent)window.__said.push(n.textContent)}).observe(document.body,{subtree:true,childList:true,characterData:true})")
+        RW = "document.querySelector('.um[data-id=ut1] .rewind')"
+        QA = """(()=>{const a=document.querySelector('.rw-ask:not([inert])');if(!a)return null;const f=a.querySelector('.ed-fail');
+          return {wait:a.classList.contains('wait'),fail:f?f.textContent.replace(f.querySelector('.sr-only')?f.querySelector('.sr-only').textContent:'',''):null,
+            btns:[...a.querySelectorAll('.row .btn')].map(x=>x.textContent),focus:document.activeElement?document.activeElement.textContent:''}})()"""
+        restores = lambda: cdp.js("window.__posted.filter(m=>m.type==='checkpoint.restore').map(m=>[m.checkpointId,m.turnId])")
+        load("6.11-fait"); thread_r()
+        cdp.js("window.__posted.length=0;" + RW + ".click()"); sleep(.3)
+        cdp.js("document.querySelector('.rw-ask').__shownAt=-1e6;document.querySelector('.rw-ask .rw-go').click()"); sleep(.05)
+        check(restores() == [["cp1", "t1"]], "review", "« Revenir » sends its turn with the checkpoint (the host answers it even for a checkpoint it no longer maps)", restores())
+        # 2. the failure comes for t2 (a turn of what it takes back), not for t1
+        send({"type": "turn.undone", "turnId": "t2", "ok": False, "why": "locked", "file": "Checkout.tsx", "message": "x"}); sleep(.3)
+        a = cdp.js(QA)
+        check(a and not a["wait"] and a["fail"] == LOCKED and a["btns"] == ["Annuler", "Réessayer"], "review", "2. a failure answered for another turn of the « Revenir » reaches its question (it never waits for ever)", a)
+        check(cdp.js("!document.querySelector('.cb-conflict')") and not any("Rien n'a été annulé" in x for x in cdp.js("window.__said")), "review", "…shown in the question only, not also on that turn", cdp.js("window.__said"))
+        # 1. « Réessayer », then a partial restore: the turns are undone, no « Réessayer » any more
+        cdp.js("window.__posted.length=0;document.querySelector('.rw-ask .rw-go').click()"); sleep(.05)
+        send({"type": "turn.undone", "turnId": "t2", "ok": False, "why": "partial", "file": "Cart.tsx", "message": PARTIAL}); sleep(.3)
+        a = cdp.js(QA)
+        check(a and a["fail"] == PARTIAL and a["btns"] == ["Annuler"] and a["focus"] == "Annuler", "review", "1. a partial restore in « Revenir »: its sentence (ask the agent), no « Réessayer », « Annuler » keeps the focus", a)
+        # 3. the question cancelled, then « Tout annuler » of t2 answers ok: its own result, never « Revenu en arrière »
+        cdp.js("document.querySelectorAll('.sr-only').forEach(n=>{n.textContent=''});window.__said=[];document.querySelector('.rw-ask .rw-cancel').click()"); sleep(.4)
+        send({"type": "turn.undone", "turnId": "t2", "ok": True}); sleep(.4)
+        r3 = cdp.js("({labels:[...document.querySelectorAll('.cb-chip.undone .cb-lb')].map(x=>x.textContent),said:window.__said,line:!!document.querySelector('.rw-done')})")
+        check(r3["labels"] and "Revenu en arrière" not in r3["labels"] and not r3["line"] and any("Modifications annulées" in x for x in r3["said"]), "review",
+              "3. « Tout annuler » after a failed « Revenir »: its own result, said (never « Revenu en arrière » in silence)", r3)
+        # same after a « Revenir » simply cancelled (Annuler before any answer)
+        load("6.11-fait"); thread_r()
+        cdp.js(RW + ".click()"); sleep(.3)
+        cdp.js("document.querySelector('.rw-ask .rw-cancel').click()"); sleep(.4)
+        cdp.js("document.querySelectorAll('.sr-only').forEach(n=>{n.textContent=''});window.__said=[]")
+        send({"type": "turn.undone", "turnId": "t2", "ok": True}); sleep(.4)
+        r3b = cdp.js("({labels:[...document.querySelectorAll('.cb-chip.undone .cb-lb')].map(x=>x.textContent),said:window.__said})")
+        check(r3b["labels"] and "Revenu en arrière" not in r3b["labels"] and any("Modifications annulées" in x for x in r3b["said"]), "review", "…and after a « Revenir » cancelled", r3b)
+        # the editor: 1. partial = the switch off, « Renvoyer » (no retry); 4. no snapshot left = the same, with the « gone » sentence
+        ED = """(()=>{const e=document.querySelector('.editor');if(!e)return null;const g=e.querySelector('.ed-go'),s=e.querySelector('.ed-sw'),f=e.querySelector('.ed-fail:not([hidden])');
+          return {go:g.textContent,sw:s?s.getAttribute('aria-checked'):null,fail:f?f.textContent.replace(f.querySelector('.sr-only')?f.querySelector('.sr-only').textContent:'',''):null,wait:e.classList.contains('wait')}})()"""
+        edit_posts = lambda: cdp.js("window.__posted.filter(m=>m.type==='message.edit').map(m=>m.restore)")
+        for case, answer, want in (("partial", {"type": "turn.undone", "turnId": "t1", "ok": False, "why": "partial", "file": "Cart.tsx", "message": PARTIAL}, PARTIAL + " Votre message n’est pas parti."),
+                                   ("restoreGone", {"type": "edit.failed", "messageId": "ut1", "why": "restoreGone", "message": GONE}, GONE)):
+            load("6.11-fait"); thread_r()
+            cdp.js("window.__editFiles=['src/styles/tokens.css','src/Form.module.css'];document.querySelector('.um[data-id=ut1] .um-tools .icon-btn').click()"); sleep(.4)
+            cdp.js("window.__posted.length=0;document.querySelector('.ed-go').click()"); sleep(.2)
+            sent = edit_posts()
+            send(answer); sleep(.4)
+            e = cdp.js(ED)
+            check(sent == [True] and e and not e["wait"] and e["fail"] == want and e["sw"] == "false" and e["go"] == "Renvoyer", "review",
+                  ("1. a partial restore in the editor" if case == "partial" else "4. no snapshot left for the edit's restore") + ": its sentence, the switch off, « Renvoyer » (no « Réessayer »)", [sent, e])
+            cdp.js("window.__posted.length=0;document.querySelector('.ed-go').click()"); sleep(.2)
+            check(edit_posts() == [False], "review", "…« Renvoyer » resends without going back", edit_posts())
+
     # ------------------------------------------------------------ 5 / 9. a failed install says why; « Installer moi-même » says what it copied
     if wanted(5) or wanted(9):
         A, N = "’", " "
