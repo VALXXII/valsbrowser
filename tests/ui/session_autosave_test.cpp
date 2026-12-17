@@ -4,7 +4,11 @@
 // WebView2 controller; every file goes to <out>.
 //  - grouped: one write about 2 s after the last change, at most 15 s after the first one;
 //  - nothing written when the text equals the last one written (no change, a change undone, the session as restored);
-//  - the close during a write: SaveSession waits for it and is the last one written; nothing after the close;
+//  - the close during a write: SaveSession supersedes it and is the last one written; nothing after the close;
+//  - a stuck disk: a write still under way at the close gives up before its replace (never over the closing save,
+//    never a file the close removed brought back), its temporary file is no window session and is removed;
+//  - a file held an instant (an antivirus): replaced after a silent retry; held longer: the toast once, then tried
+//    again by itself with no new change;
 //  - a private window and a smoke run never write; another profile's / window's file is never touched;
 //  - a failure shows the toast once, until a save works again;
 //  - the write's time on 128 tabs (on the UI thread it would be; here it runs on a worker thread).
@@ -15,6 +19,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <thread>
 
 static int saveFailures = 0, saveChecks = 0;
 static void SaveExpect(bool ok, const std::string& what) { ++saveChecks; std::printf("%s %s\n", ok ? "ok  " : "FAIL", what.c_str()); if (!ok) ++saveFailures; }
@@ -89,13 +94,50 @@ int wmain(int argc, wchar_t** argv) {
     {   saveWrites.clear(); SaveChange(0, L"https://alpha.test/before-close"); SessionCheckTick(); SessionSaveTick();   // a write under way
         const bool started = sessionWriter.busy.load() || !saveWrites.empty();
         SaveChange(0, L"https://alpha.test/at-close"); const std::string last = SessionStateText();
-        windowClosing = true; SaveSession();
-        SaveExpect(started && !sessionWriter.busy.load() && SaveRead(fileA) == last, "the close during an automatic write: it waits for it, then writes the last state");
+        windowClosing = true; SaveSession(); SessionWriterWait(); SessionWriteCollect();
+        SaveExpect(started && !sessionWriter.busy.load() && SaveRead(fileA) == last && !std::filesystem::exists(SessionAutoTemp(fileA)), "the close during an automatic write: the last state is the one on disk, no temporary file left");
         SaveChange(0, L"https://alpha.test/after-close"); SavePump(3000);
         SaveExpect(SaveRead(fileA) == last && !sessionAuto.checkArmed, "after the close: nothing written, nothing watched");
         std::filesystem::remove(fileA); SessionSaveTick(); SessionCheckTick(); SavePump(300);
         SaveExpect(!std::filesystem::exists(fileA), "a session file the close removed is never written again");
         windowClosing = false; }
+    // ---- A stuck disk: the write under way at the close gives up; the file the close removed stays removed -----------
+    {   std::filesystem::create_directories(WindowSessions::Dir(dataDir)); const std::wstring fileW = WindowSessions::File(dataDir, L"wstuck1");
+        sessionFile = fileW; SaveChange(0, L"https://alpha.test/stuck-start"); SavePump(3000);
+        std::atomic<bool> hold{true}, held{false};
+        sessionWriterPauseForTest = [&] { held = true; while (hold.load()) Sleep(5); };
+        saveWrites.clear(); SaveChange(0, L"https://alpha.test/stuck-auto"); SessionCheckTick(); SessionSaveTick();
+        for (int i = 0; i < 400 && !held.load(); ++i) Sleep(5);
+        std::vector<std::wstring> listed; for (const auto& e : WindowSessions::List(dataDir)) listed.push_back(e.id);
+        SaveExpect(held.load() && std::filesystem::exists(SessionAutoTemp(fileW)) && listed == std::vector<std::wstring>{L"wstuck1"},
+                   "a write stuck before its replace: its temporary file is there, and no window session (List: " + std::to_string(listed.size()) + ")");
+        SaveChange(0, L"https://alpha.test/stuck-close"); const std::string closing = SessionStateText();
+        windowClosing = true; const auto a = std::chrono::steady_clock::now(); SaveSession();
+        const double closeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count();
+        SaveExpect(SaveRead(fileW) == closing && closeMs < 1000, "the close does not wait for the stuck write: its own save written (" + std::to_string((int)closeMs) + " ms)");
+        DeleteFileW(fileW.c_str());   // as WindowSessions::Release does when another window stays open
+        hold = false; SessionWriterWait(); SessionWriteCollect(); sessionWriterPauseForTest = nullptr;
+        SaveExpect(!std::filesystem::exists(fileW) && !std::filesystem::exists(SessionAutoTemp(fileW)) && saveWrites.size() == 1 && saveWrites[0].why == SessionWriteSuperseded,
+                   "the late write gave up: the removed session stays removed (no ghost window), its temporary file is gone, no toast");
+        SaveExpect(tabsToastShown.id != L"TabsNotSavedToast", "  … and no « Onglets non enregistrés » for it");
+        windowClosing = false; sessionFile = fileA; SaveChange(0, L"https://alpha.test/back"); SavePump(3000); }
+    // ---- A file held an instant (an antivirus): replaced after a silent retry -----------------------------------------
+    {   const std::string text = SessionStateText() + "\n";
+        HANDLE h = CreateFileW(fileA.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        std::thread release([h] { Sleep(120); CloseHandle(h); });
+        const auto a = std::chrono::steady_clock::now(); const int why = SessionWriteFile(fileA, text); release.join();
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count();
+        SaveExpect(h != INVALID_HANDLE_VALUE && why < 0 && SaveRead(fileA) == text && ms >= 100, "a file held 120 ms: replaced after a silent retry (" + std::to_string((int)ms) + " ms), no failure");
+        SaveChange(0, L"https://alpha.test/held"); SavePump(3000); }
+    // ---- Held longer: the toast once, then tried again by itself with no new change -----------------------------------
+    {   saveWrites.clear(); tabsToastShown = {}; tabsToastCleared.clear();
+        HANDLE h = CreateFileW(fileA.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        SaveChange(0, L"https://alpha.test/held-long"); const std::string wanted = SessionStateText(); SavePump(3000);
+        const bool failed = saveWrites.size() == 1 && saveWrites[0].why >= 0 && tabsToastShown.id == L"TabsNotSavedToast";
+        CloseHandle(h); const double freed = SaveNow(); SavePump(6500);
+        SaveExpect(failed, "a file held for seconds: the write fails, the toast shows once");
+        SaveExpect(saveWrites.size() == 2 && saveWrites[1].why < 0 && SaveRead(fileA) == wanted && tabsToastCleared == L"TabsNotSavedToast",
+                   "  … tried again by itself about 5 s later with no new change: written, the toast taken away (" + (saveWrites.size() > 1 ? std::to_string((int)(saveWrites[1].at - freed)) + " ms after the file was freed" : std::string("no retry")) + ")"); }
     // ---- A private window, a smoke run: never -----------------------------------------------------------------------
     {   sessionFile = fileA; SaveChange(1, L"https://beta.test/again"); SavePump(3000); const std::string before = SaveRead(fileA);
         saveWrites.clear(); privateWindow = true; SaveChange(1, L"https://beta.test/private"); SavePump(3000); privateWindow = false;
