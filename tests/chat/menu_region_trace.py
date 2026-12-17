@@ -3,7 +3,7 @@
 run N rounds in a row, each switch traced on one clock — what the page drew at each of its images against the window
 region the host had set at that moment.
 
-    CHAT_QA_BUILD=<dir under build/> python -X utf8 -I tests/chat/menu_region_trace.py [--rounds 20] [--out <dir>] [--load-note <text>]
+    CHAT_QA_BUILD=<dir under build/> python -X utf8 -I tests/chat/menu_region_trace.py [--rounds 20] [--out <dir>] [--load-note <text>] [--keep-frames N] [--no-probe]
 
 Per switch (model -> mode, mode -> model, model -> Effort):
   clickMs     the page's own `click` event, after the check's clock started (t_click): the DevTools click's delivery
@@ -39,6 +39,8 @@ opt = lambda n, d=None: args[args.index(n) + 1] if n in args else d
 ROUNDS = int(opt('--rounds', '20'))
 OUT = pathlib.Path(opt('--out', str(C.QA / 'menu-region-trace'))).resolve()
 NOTE = opt('--load-note', '')
+NOPROBE = '--no-probe' in args   # the check alone, exactly as in chat_qa_comment_v5 (no page probe, no clock round trips)
+KEEP = int(opt('--keep-frames', '0'))   # the check's images of the first N switches are written even when green (captures)
 V5.OUT = OUT
 
 # the check's region sampler, kept to read its samples afterwards (the check itself is not changed)
@@ -155,7 +157,7 @@ def analyse(label, t_click, off, rt, regions, wr, k, new_box):
 
 def run():
     OUT.mkdir(parents=True, exist_ok=True)
-    summary = {'build': os.environ.get('CHAT_QA_BUILD', ''), 'note': NOTE, 'rounds': [], 'started': time.strftime('%Y-%m-%d %H:%M:%S')}
+    summary = {'build': os.environ.get('CHAT_QA_BUILD', ''), 'note': NOTE, 'probe': not NOPROBE, 'rounds': [], 'started': time.strftime('%Y-%m-%d %H:%M:%S')}
     before = C.fingerprints()
     flog = C.WORK / 'fake-agent.log'
     try:
@@ -190,31 +192,32 @@ def run():
             for label, first, then in switches:
                 _samplers.clear(); _pending.clear()
                 bw = V.bubble_hwnd(); h = bw[0][0] if bw else 0
-                off = clock_offset()
+                off = None if NOPROBE else clock_offset()
                 hold = {}
                 def first_traced(first=first):
-                    first(); hold['wrapped'] = C.panel(PROBE)   # the probe before the check's clock starts (no round trip added after it)
+                    first()
+                    if not NOPROBE: hold['wrapped'] = C.panel(PROBE)   # the probe before the check's clock starts (no round trip added after it)
                 def then_traced(then=then):
                     hold['t'] = time.perf_counter(); then()   # = the check's t_click (taken just before it calls this)
                 n0 = len(V5.report['steps'])
                 ok = V5.morph(label, first_traced, then_traced)
                 m = V5.report['measures'].get('r41-' + label, {})
-                rt = C.panel('window.__rt') if h else None
+                rt = C.panel('window.__rt') if h and not NOPROBE else None
                 wr = V3.win_rect(h) if h else (0, 0, 0, 0); k = C.panel('devicePixelRatio') or 1
                 regions = _samplers[0].samples if _samplers else []
                 t_click = hold.get('t')
-                a = analyse(label, t_click, off, rt, regions, wr, k, tuple(m.get('new', (0, 0, 0, 0)))) if t_click else {'error': 'no click'}
+                a = {} if NOPROBE else analyse(label, t_click, off, rt, regions, wr, k, tuple(m.get('new', (0, 0, 0, 0)))) if t_click else {'error': 'no click'}
                 a.update({'check': ok, 'regionShort': m.get('regionShort'), 'regionSamplesAfterClick': m.get('regionSamplesAfterClick'),
                           'emptyImages': m.get('emptyImages'), 'blackImages': m.get('blackImages'), 'probe': hold.get('wrapped')})
                 row['switches'][label] = a
-                if not ok and written < 6:
+                if (not ok and written < 6) or (rnd * len(switches) + [x[0] for x in switches].index(label)) < KEEP:
                     for fr, name in _pending:
                         from PIL import Image
                         wv_, hv_, raw = fr
                         Image.frombuffer('RGBA', (wv_, hv_), raw, 'raw', 'BGRA', 0, 1).convert('RGB').save(OUT / f'r{rnd + 1:02d}-{name}')
                     written += 1
                 _pending.clear()
-                print(f"round {rnd + 1} {label}: check {'PASS' if ok else 'FAIL'} click {a.get('clickMs')} post {a.get('postMs')} confirm {a.get('confirmMs')} "
+                print(f"round {rnd + 1} {label}: check {'PASS' if ok else 'FAIL'} short {a.get('regionShort')} empty {a.get('emptyImages')} black {a.get('blackImages')} click {a.get('clickMs')} post {a.get('postMs')} confirm {a.get('confirmMs')} "
                       f"region {a.get('regionMs')} out {a.get('outImagesAtTheirTime')}/{a.get('outImages17msLater')} of {a.get('pageImagesAfterClick')} worst {a.get('worstOverPx')} px", flush=True)
             V5.close_menus()
             summary['rounds'].append(row)

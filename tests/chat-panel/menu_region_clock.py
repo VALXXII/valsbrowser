@@ -38,6 +38,8 @@ args = sys.argv[1:]
 opt = lambda n, d=None: args[args.index(n) + 1] if n in args else d
 ASSETS = os.path.abspath(opt("--assets", os.path.join(H.ROOT, "assets")))
 OUT = os.path.abspath(opt("--out", os.path.join(H.ROOT, "build", "chat-qa", "menu-region-clock")))
+ONLY = opt("--only")   # run only the scenarios whose name holds this text (a look at one of them)
+REF = opt("--reference")   # the --out folder of a run on older panel files: the movement compared image by image
 os.makedirs(OUT, exist_ok=True)
 
 failures, count, table = [], [0], []
@@ -112,6 +114,12 @@ CLOCK = r"""
                             height: window.__surface ? window.__surface.height : undefined });
       return true;
     }
+    if (a === "models+") {   // older models of the same lines: the model menu gets its « Plus de modèles » row
+      window.devHost.send({ type: "state", agents: [{ id: "claude-code", name: "Claude Code", icon: "claude", status: "ready", detail: "Installé",
+        models: [{ id: "opus", label: "Opus 5.5" }, { id: "sonnet", label: "Sonnet 5.5", isDefault: true }, { id: "haiku", label: "Haiku 5.5" }, { id: "opus-41", label: "Opus 4.1" }, { id: "sonnet-45", label: "Sonnet 4.5" }] }],
+        agentId: "claude-code", model: "sonnet" });
+      return true;
+    }
     const n = target(a); if (!n) return false;
     n.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); n.click(); return true;
   };
@@ -120,7 +128,8 @@ CLOCK = r"""
     const fc = window.__fc, F = spec.frame || 1000 / 60;
     window.__hostLagMs = spec.lag || 0; window.__answerLagMs = 0;
     const stalls = spec.stalls || [];
-    const eff = (x) => { for (const [s, d] of stalls) if (x >= s && x < s + d) return s + d; return x; };   // held up: runs at the stall's end
+    const eff = (x) => { for (const [s, d] of stalls) if (x >= fc0 + s && x < fc0 + s + d) return fc0 + s + d; return x; };   // held up: runs at the stall's end
+    const fc0 = fc.now;
     const acts = (spec.acts || []).map(([at, name]) => ({ at, name, done: false }));
     const frames = [], log = [], t0 = fc.now; let k = 1, missing = [];
     const end = t0 + spec.dur;
@@ -145,15 +154,18 @@ CLOCK = r"""
     }
     const a = document.getElementById("app").getBoundingClientRect();
     const sizes = (window.__posted || []).filter((m) => m.type === "bubble.size").slice(sizes0).map((m) => [m.overflowTop || 0, m.overflowRight || 0, m.overflowBottom || 0, m.overflowLeft || 0, m.seq || 0]);
-    const last = document.querySelectorAll(".menu"), lm = last.length === 1 ? last[0] : null;
-    let expect = null;
-    if (lm) {
+    const last = document.querySelectorAll(".menu");
+    let expect = last.length ? [a.left, a.top, a.right, a.bottom] : null;   // the surface and every menu left open, with its shadow
+    for (const lm of last) {
       const r = lm.getBoundingClientRect(), p = lm.classList.contains("models") ? SH.none : SH.menu;
-      expect = [Math.min(a.left, r.left - p[0]), Math.min(a.top, r.top - p[1]), Math.max(a.right, r.right + p[2]), Math.max(a.bottom, r.bottom + p[3])];
+      expect = [Math.min(expect[0], r.left - p[0]), Math.min(expect[1], r.top - p[1]), Math.max(expect[2], r.right + p[2]), Math.max(expect[3], r.bottom + p[3])];
     }
     return { frames, log, missing, hist: fc.hist.map(([t, r]) => [Math.round((t - t0) * 100) / 100, r]), sizes,
              menus: last.length, expect, app: [a.left, a.top, a.right, a.bottom], panelLog: (window.__posted || []).filter((m) => m.type === "panel.log").map((m) => m.message),
-             ghost: document.querySelectorAll(".menu-ghost").length, waiting: document.querySelectorAll(".menu.await-region").length };
+             ghost: document.querySelectorAll(".menu-ghost").length, waiting: document.querySelectorAll(".menu.await-region").length,
+             // what is left open, row by row (a menu not at its own size is read here)
+             left: Array.from(last).map((lm) => ({ c: lm.className, style: lm.getAttribute("style"), h: lm.getBoundingClientRect().height,
+                     rows: Array.from(lm.children).map((c) => [c.className, Math.round(c.getBoundingClientRect().height * 10) / 10, (c.textContent || "").slice(0, 24)]) })) };
   };
 })();
 """
@@ -188,11 +200,13 @@ try:
             else: break
         return cur
 
-    def run(name, acts, lag=0, stalls=(), dur=700, reduced=False, closes=(), switch=True, timing=None):
+    def run(name, acts, lag=0, stalls=(), dur=700, reduced=False, closes=(), switch=True, timing=None, menus_left=1):
+        if ONLY and ONLY not in name: return None
+        dur += 2 * lag + sum(d for _, d in stalls)   # a late host and a held-up page end later: the end is checked once all is said
         if not load(reduced):
             check(False, name, "the scenario opens the model menu in the bubble"); return None
         res = cdp.js("(()=>{window.__install();return window.__runClock(" + json.dumps({"acts": acts, "lag": lag, "stalls": [list(s) for s in stalls], "dur": dur}) + ")})()")
-        json.dump(res, open(os.path.join(OUT, name + ".json"), "w", encoding="utf-8"), ensure_ascii=False)
+        json.dump(res, open(os.path.join(OUT, name.replace("/", "_") + ".json"), "w", encoding="utf-8"), ensure_ascii=False)
         if res["missing"]:
             check(False, name, "every action found its control", res["missing"]); return res
         hist, frames = res["hist"], res["frames"]
@@ -208,7 +222,7 @@ try:
         check(not bad, name, f"the region holds every drawn menu at each image and 17 ms later (host {lag} ms late, page held up {list(stalls) or 'never'})",
               {"images out": len(bad), "first": bad[:3]})
         if switch:
-            t_first = next((t for t, a in res["log"] if a.startswith("act ")), 0)
+            t_first = max([t for t, a in res["log"] if a.startswith("act ")] or [0])   # the switch: the last action (the first ones set it up)
             gaps = [f["t"] for f in frames if f["t"] >= t_first and not any(m["surf"] and m["op"] >= 0.5 for m in f["ms"])]
             check(not gaps, name, "a menu surface on screen at every image of the switch (no empty image)", {"empty at": gaps[:8]})
         ends_closed = bool(close_at) and close_at[-1] >= max([t for t, a in res["log"]] or [0])
@@ -218,9 +232,9 @@ try:
         else:
             exp = res["expect"]
             fin = hist[-1][1]
-            okend = res["menus"] == 1 and res["waiting"] == 0 and res["ghost"] == 0 and exp is not None and fin is not None and \
+            okend = res["menus"] == menus_left and res["waiting"] == 0 and res["ghost"] == 0 and exp is not None and fin is not None and \
                     abs(fin[0] - exp[0]) <= 1 and abs(fin[1] - exp[1]) <= 1 and abs(fin[2] - exp[2]) <= 1 and abs(fin[3] - exp[3]) <= 1
-            check(okend, name, "the end: one menu at its place, the region back to that menu's box with its shadow (not left too large)",
+            check(okend, name, f"the end: {menus_left} menu(s) at their place, the region back to their boxes with their shadows (not left too large)",
                   {"menus": res["menus"], "waiting": res["waiting"], "ghost": res["ghost"], "region": fin, "expected": exp})
         if res["panelLog"]:
             check(False, name, "no panel.log line (a region never confirmed, a page error)", res["panelLog"][:3])
@@ -232,6 +246,12 @@ try:
     LAGS = (0, 50, 100, 250)
     STALLS = [(), ((1, 50),), ((1, 100),), ((1, 250),), ((60, 50),), ((60, 100),), ((60, 250),)]
     def stall_name(s): return "none" if not s else f"{'click' if s[0][0] < 10 else 'mid'}{s[0][1]}"
+
+    def at_place(res):   # the first image where the arriving menu is at its own box (within 0.01 px)
+        frames = res["frames"]
+        morph = lambda f: next((m for m in f["ms"] if "morph" in m["c"] and m["surf"]), None)
+        final = morph(frames[-1])["box"] if frames and morph(frames[-1]) else None
+        return next((f["t"] for f in frames if morph(f) and final and all(abs(morph(f)["box"][i] - final[i]) <= 0.01 for i in range(4))), None)
 
     def timing_mode(res):   # host on time, no stall: the same movement as before, the region given back no later than before
         R = "modele-vers-mode/lag0/timing"
@@ -248,19 +268,49 @@ try:
         ps = [(nb[i] - ghost["box"][i]) / (final[i] - ghost["box"][i]) for i in range(4) if ghost and final and abs(final[i] - ghost["box"][i]) > 4] if ghost and final else []
         check(bool(ps) and all(-0.02 <= p <= 0.6 for p in ps) and max(ps) - min(ps) <= 0.05, R, "it starts on the old menu's box and moves toward its own (one curve for every edge)",
               {"progress at the first image": [round(p, 3) for p in ps], "new": nb, "old": ghost and ghost["box"], "final": final})
-        done = next((f["t"] for f in frames if morph(f) and final and all(abs(morph(f)["box"][i] - final[i]) <= 0.25 for i in range(4))), None)
-        check(done is not None and 200 - 0.5 <= done <= 200 + 16.7, R, "its move lasts 200 ms (as before)", {"at its place at": done})
+        done = at_place(res)
+        # var(--ease-out) over 200 ms: within 0.01 px of its place an image or two before the end (183 ms on main as well)
+        check(done is not None and 150 <= done <= 200 + 16.7 and (ref_done is None or abs(done - ref_done) <= 0.5), R,
+              "its move lasts as long as before (200 ms transition: at its place at the same image as before the fix)", {"at its place at": done, "before the fix": ref_done})
         shrink = next((t for t, r in hist if t > 100 and r is not None and r == hist[-1][1]), None)
         check(shrink is not None and shrink <= 240 + 17, R, "the region is back to the new menu no later than before the fix (click + 240 ms + an image)", {"at": shrink})
 
+    def moves(res):   # the arriving menu's box at each image from its first one off the old box (what the movement looks like)
+        seq = [next((m["box"] for m in f["ms"] if "morph" in m["c"] and m["surf"]), None) for f in res["frames"]]
+        first = next((i for i, b in enumerate(seq) if b), None)
+        seq = [] if first is None else [b for b in seq[first:] if b]
+        # its transition started just before an image (a host answering between two images): that image shows it on the old
+        # box (progress 0), then the same images as before — one more image of the old box, not another movement
+        while len(seq) > 1 and max(abs(a - b) for a, b in zip(seq[0], seq[1])) > 0.5 and \
+                any(all(abs(seq[0][i] - g["box"][i]) <= 0.5 for i in range(4)) for f in res["frames"] for g in f["ms"] if "menu-ghost" in g["c"]):
+            seq = seq[1:]
+        return seq
+    ref_moves = ref_done = None
+    if REF:
+        try:
+            ref = json.load(open(os.path.join(REF, "modele-vers-mode_lag0_none.json"), encoding="utf-8"))
+            ref_moves, ref_done = moves(ref), at_place(ref)
+        except OSError: ref_moves = None
+    def same_moves(lag):
+        def f(res):
+            R = f"modele-vers-mode/lag{lag}/movement"
+            if ref_moves is None:
+                print(f"     ({R}: no --reference run to compare with)"); return
+            mine = moves(res); n = min(len(mine), len(ref_moves))
+            dev = max((abs(a - b) for x, y in zip(mine[:n], ref_moves[:n]) for a, b in zip(x, y)), default=None)
+            check(n >= 13 and dev is not None and dev <= 0.5, R, "the same movement as before the fix, image by image from its first image (boxes within 0.5 px)",
+                  {"images compared": n, "largest difference px": dev})
+        return f
     for lag in LAGS:
         for st in STALLS:
-            run(f"modele-vers-mode/lag{lag}/{stall_name(st)}", [[0, "mode"]], lag=lag, stalls=st, timing=timing_mode if (lag == 0 and not st) else None)
+            tm = (lambda res, lag=lag: (timing_mode(res), same_moves(lag)(res))) if (lag == 0 and not st) else (same_moves(lag) if not st else None)
+            run(f"modele-vers-mode/lag{lag}/{stall_name(st)}", [[0, "mode"]], lag=lag, stalls=st, timing=tm)
     for lag in (0, 100, 250):
         for st in ((), ((60, 100),)):
             run(f"mode-vers-modele/lag{lag}/{stall_name(st)}", [[0, "mode"], [400, "model"]], lag=lag, stalls=tuple((a + 400, d) for a, d in st), dur=1100)
-            run(f"modele-vers-effort/lag{lag}/{stall_name(st)}", [[0, "effort"]], lag=lag, stalls=st)
-            run(f"effort-vers-plus/lag{lag}/{stall_name(st)}", [[0, "effort"], [400, "more"]], lag=lag, stalls=tuple((a + 400, d) for a, d in st), dur=1100)
+            run(f"modele-vers-effort/lag{lag}/{stall_name(st)}", [[0, "effort"]], lag=lag, stalls=st, menus_left=2)
+            run(f"effort-vers-plus/lag{lag}/{stall_name(st)}", [[0, "esc"], [10, "models+"], [300, "model"], [700, "effort"], [1100, "more"]], lag=lag,
+                stalls=tuple((a + 1100, d) for a, d in st), dur=1800, menus_left=2)
             run(f"ouverture/lag{lag}/{stall_name(st)}", [[0, "esc"], [300, "model"]], lag=lag, stalls=tuple((a + 300, d) for a, d in st), dur=1000, switch=False)
 
     # ------------------------------------------------------------------ interrupted halfway
