@@ -238,7 +238,11 @@ def main() -> int:
         invoked = b.uia(uia, 'DownloadRetryElsewhere')
         dialog = dn.wait(lambda: next(iter(desk.run(lambda: [h for h in hd.windows_of(b.pid, '#32770') if u32.IsWindowVisible(h)]) or []), None), 15)
         target = chosen / 'elsewhere.bin'
+        time.sleep(2.5)   # the dialog builds its name box after it shows
         answer = ps(scripts['dialog'], f'-Hwnd {dialog} -Path "{target}"') if dialog else 'no dialog'
+        time.sleep(2)
+        still_open = bool(dialog) and bool(desk.run(lambda: u32.IsWindow(dialog) and u32.IsWindowVisible(dialog)))
+        others = desk.run(lambda: [h for h in hd.windows_of(b.pid, '#32770') if u32.IsWindowVisible(h) and h != dialog]) or []
         elements = [l[3:] for l in answer.splitlines() if l.startswith('el:')]
         names = [e.split('|', 2)[2] for e in elements if e.count('|') >= 2]
         # the breadcrumb (or the address) names the folder the dialog opened on
@@ -254,7 +258,7 @@ def main() -> int:
               edits=[e for e in elements if '|Edit|' in e or '|ComboBox|' in e][:10])
         check('retry_elsewhere_saves_to_the_chosen_place_same_row', bool(saved) and len(after) == 1 and after[0][0] == 'C' and after[0][3] == str(target)
               and not any(lines_of(b.model(), n) for n in ('elsewhere (1).bin',)),
-              answer=[l for l in answer.splitlines() if not l.startswith('el:')], rows=[r[:1] + r[3:4] for r in after],
+              answer=[l for l in answer.splitlines() if not l.startswith('el:')], dialog_still_open=still_open, other_dialogs=len(others), rows=[r[:1] + r[3:4] for r in after],
               log=[l for l in seg.splitlines() if l.startswith('DOWNLOAD')][-8:])
     finally:
         finish(b)
