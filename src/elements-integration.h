@@ -1682,11 +1682,12 @@ void ShowVaultManager(bool keyboard){
     if(!LoadVault(TR(vault_unavailable)))return;   // F11: fresh read, read-only in private
     keyboardModality=keyboard;std::vector<NativeChrome::PasswordDemo::Account> rows;std::vector<std::uint64_t> ids;
     for(const auto& e:vault.Entries()){std::wstring host=e.origin.substr(e.origin.find(L"://")+3);NativeChrome::PasswordDemo::Account a{host,e.user,L"",L"",VaultModified(e.updated)};a.id=e.id;rows.push_back(a);ids.push_back(e.id);}
-    passwordDemo.SetReal(std::move(rows),[](std::uint64_t id)->bool{   // review F1: the row's own vault id, never a shifting index
-        if(!vault.Remove(id))return false;
+    using Removal=NativeChrome::PasswordDemo::Demo::Removal;   // QC Réglages 16: the results below, passed up as they are (display only)
+    passwordDemo.SetReal(std::move(rows),[](std::uint64_t id)->NativeChrome::PasswordDemo::Demo::RemoveResult{   // review F1: the row's own vault id, never a shifting index
+        if(!vault.Remove(id))return Removal::Gone;   // no longer in this window's copy: deleted meanwhile in another window
         const auto r=Vault::Commit(VaultDir(),VaultFile(),vaultBase,vault);
-        if(r!=ProfileStore::Result::Written&&r!=ProfileStore::Result::Unchanged){Log(L"VAULT removal NOT written");vault=vaultBase;return false;}   // back to what the file holds
-        return true;});
+        if(r!=ProfileStore::Result::Written&&r!=ProfileStore::Result::Unchanged){Log(L"VAULT removal NOT written");vault=vaultBase;return r==ProfileStore::Result::UnknownFormat?Removal::Unreadable:Removal::NotWritten;}   // back to what the file holds
+        return Removal::Removed;});
     passwordDemo.SetReadOnly(privateWindow);   // §6: no removal from a private window (Vault::Commit refuses anyway)
     passwordDemo.SetEngineOffer(!privateWindow&&VaultEngineOfferDue(),[]{AskVaultEngineDelete();});   // option A: Edge's old passwords
     if(vaultEngineJustDeleted){vaultEngineJustDeleted=false;passwordDemo.EngineDeleted();}   // said once, in the list that comes back

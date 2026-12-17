@@ -551,8 +551,29 @@ int wmain(int argc, wchar_t** argv) {
         bool reveal = false; std::wstring shown; for (auto& f : w2.Surface().CurrentSpec().fields) if (f.password) { reveal = f.reveal; shown = f.value; }
         Check(!reveal && shown.find(L"NE-DOIT") == std::wstring::npos, "B05 real: detail never shows or reveals a secret");
         w2.Surface().ActivateForTest(Modal::Dialog::ButtonHit(0)); w2.Surface().ActivateForTest(Modal::Dialog::ButtonHit(1));
-        Check(removeCalls == 1 && w2.Accounts().size() == 1 && said.find(L"n'a pas pu être supprimé") != std::wstring::npos, "B05 real: a removal the vault did not write is said, the row stays");
+        // QC Réglages 16: said in the sheet's red line (announced once, by the window), with its cause and what to do; no second announcement.
+        Check(removeCalls == 1 && w2.Accounts().size() == 1 && said.empty() && w2.CurrentView() == NativeChrome::PasswordDemo::Demo::View::Detail
+              && w2.Surface().ErrorForTest() == L"Le mot de passe n’a pas été supprimé : le fichier n’a pas pu être écrit. Fermez les autres fenêtres de Browser, puis réessayez.", "B05 real: a removal the vault did not write is said, the row stays");
         w2.Hide(); w2.Surface().FinishAnimationsForTest();
+        {   // QC Réglages 16: each result the host's removal already returns gets its own reason, French and English; the row stays.
+            using D = NativeChrome::PasswordDemo::Demo; D::Removal next = D::Removal::NotWritten; said.clear();
+            w2.SetReal({{L"compte.exemple.test", L"camille@exemple.test", L"", L"", L"", 9}}, [&](std::uint64_t) -> D::RemoveResult { return next; });
+            auto attempt = [&](D::Removal why, const std::wstring& shot) {
+                next = why; w2.Show({0, 0, 900, 700}); w2.Surface().ArmNowForTest(); w2.Surface().FinishAnimationsForTest();
+                w2.Surface().ActivateForTest(Modal::Dialog::AccountHit(0)); w2.Surface().ActivateForTest(Modal::Dialog::ButtonHit(0)); w2.Surface().ActivateForTest(Modal::Dialog::ButtonHit(1));
+                w2.Surface().FinishAnimationsForTest(); const std::wstring e = w2.CurrentView() == D::View::Detail && w2.Accounts().size() == 1 ? w2.Surface().ErrorForTest() : L"(row gone or view changed)";
+                if (!shot.empty()) for (UINT dpi : {96u, 192u}) Check(w2.Surface().RenderForTest(root + L"/build/popups/qc-vault-" + shot + L"-" + std::to_wstring(dpi) + L".png", dpi), "QC 16: failed removal rendered");
+                w2.Hide(); w2.Surface().FinishAnimationsForTest(); return e; };
+            for (auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {
+                I18n::SetForProcess(lang); const bool en = lang == I18n::Locale::En; const std::wstring tag = en ? L"en" : L"fr";
+                Check(attempt(D::Removal::NotWritten, L"delete-failed-" + tag) == (en ? L"The password wasn’t deleted: the file couldn’t be written. Close other Browser windows, then try again." : L"Le mot de passe n’a pas été supprimé : le fichier n’a pas pu être écrit. Fermez les autres fenêtres de Browser, puis réessayez."), "QC 16: not written (busy, read or write error)");
+                Check(attempt(D::Removal::Gone, L"") == (en ? L"This account is no longer saved (it was deleted, maybe in another window)." : L"Ce compte n'est plus enregistré (il a été supprimé, peut-être dans une autre fenêtre)."), "QC 16: deleted meanwhile in another window");
+                Check(attempt(D::Removal::Unreadable, L"") == (en ? L"The password file can’t be read. Nothing was deleted. Close other Browser windows, then try again." : L"Le fichier des mots de passe ne peut pas être lu. Rien n’a été effacé. Fermez les autres fenêtres de Browser, puis réessayez."), "QC 16: file from another version or not ours");
+                Check(said.empty(), "QC 16: no second announcement through the host");
+            }
+            I18n::SetForProcess(I18n::Locale::Fr);
+            attempt(D::Removal::Removed, L""); Check(w2.Accounts().empty(), "QC 16: a removal that happened still removes the row");
+        }
         w2.SetReal({}, nullptr); Check(w2.Show({0, 0, 900, 700}) && w2.Surface().CurrentSpec().accountsTitle == L"Aucun mot de passe enregistré par Browser", "B05 real: empty state"); w2.Hide(); w2.Surface().FinishAnimationsForTest();
         {   // Owner decision « option A », user review: plain words (« Edge », never « moteur » / WebView2) and the small-popup
             // family (A10 « Récupération WebView2 », PUX-0): the offer is the family's 32 DIP link row (label + chevron) right

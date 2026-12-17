@@ -13,6 +13,7 @@
 //     bool Show(RECT area, std::function<void()> closed = {}) // list view; false if already open
 //     void Hide()                                              // closes (closed() runs once)
 //     bool Visible() const; HWND Window() const; const std::vector<Account>& Accounts() const;
+//     void SetReal(accounts, remove)   // remove(id) -> RemoveResult (a bool converts: true = removed)
 //     Motion::Wake NextWake(Motion::Time) const; void Frame(Motion::Time); void SetReducedMotion(bool)
 // Keyboard: Tab cycles, Entrée/Espace open a row or press a button, Échap closes the surface
 // (from a detail or confirmation it closes too: one surface, one Échap). Focus returns to
@@ -37,12 +38,16 @@ class Demo {
 public:
     struct Hooks { std::function<void()> wake; std::function<void(const std::wstring&)> announce; };
     enum class View { List, Detail, Confirm };
+    // QC Réglages 16: why a removal did not happen, as the host's removal already reports it (read here, never re-decided).
+    enum class Removal { Removed, NotWritten, Gone, Unreadable };
+    struct RemoveResult { Removal why = Removal::NotWritten; RemoveResult(bool removed) : why(removed ? Removal::Removed : Removal::NotWritten) {} RemoveResult(Removal w) : why(w) {} };
+    static std::wstring RemovalText(Removal why) { return why == Removal::Gone ? TR(vault_account_gone) : why == Removal::Unreadable ? TR(vault_file_unreadable) : TR(vault_delete_not_written); }
 private:
     enum : int { BackButton = 20, DeleteButton = 21, ConfirmButton = 22, KeepButton = 23, EngineLink = 24 };
     Modal::Dialog dialog_; Hooks hooks_; std::vector<Account> accounts_ = SampleAccounts();
     // B05 REAL mode (E8, vault): the vault's accounts WITHOUT any decrypted secret (no reveal), removal
     // through `remove_` (the vault transaction; false = not removed, said so). No « Démonstration » badge.
-    bool real_ = false, readOnly_ = false; std::function<bool(std::uint64_t)> remove_;
+    bool real_ = false, readOnly_ = false; std::function<RemoveResult(std::uint64_t)> remove_;
     // Owner decision « option A »: the engine's old saved passwords. `engineOffer_`: the deletion is offered (30 days of use,
     // « Mots de passe » on, vault readable; never in a read-only list); `engineDeleted_`: the person deleted them.
     bool engineOffer_ = false, engineDeleted_ = false; std::function<void()> engineAsk_;
@@ -97,7 +102,9 @@ private:
         case ConfirmButton: {
             if (current_ < accounts_.size()) {
                 const std::wstring user = accounts_[current_].user, site = accounts_[current_].site;   // « {0} sur {1} »: one message, two values
-                if (real_ && !(remove_ && remove_(accounts_[current_].id))) { if (hooks_.announce) hooks_.announce(TRF(vault_delete_failed_said, user, site)); Go(View::Detail); break; }
+                // QC Réglages 16: a removal that did not happen keeps the row and says why in the sheet's red line (Modal SetError,
+                // announced once by the window itself), with what to do next.
+                if (real_) { const RemoveResult r = remove_ ? remove_(accounts_[current_].id) : RemoveResult(false); if (r.why != Removal::Removed) { Go(View::Detail); dialog_.SetError(RemovalText(r.why)); break; } }
                 SecureZeroMemory(accounts_[current_].password.data(), accounts_[current_].password.size() * sizeof(wchar_t));
                 accounts_.erase(accounts_.begin() + static_cast<std::ptrdiff_t>(current_));
                 if (hooks_.announce) hooks_.announce(real_ ? TRF(vault_deleted_said, user, site) : TRF(vault_deleted_demo_said, user, site));
@@ -128,7 +135,7 @@ public:
     const std::vector<Account>& Accounts() const { return accounts_; }
     // Real mode: `accounts` carry no secret (password empty); `remove(i)` removes the i-th from the vault.
     void SetReadOnly(bool readOnly) { readOnly_ = readOnly; }
-    void SetReal(std::vector<Account> accounts, std::function<bool(std::uint64_t)> remove) { for (auto& a : accounts_) SecureZeroMemory(a.password.data(), a.password.size() * sizeof(wchar_t)); accounts_ = std::move(accounts); for (auto& a : accounts_) a.password.clear(); remove_ = std::move(remove); real_ = true; }
+    void SetReal(std::vector<Account> accounts, std::function<RemoveResult(std::uint64_t)> remove) { for (auto& a : accounts_) SecureZeroMemory(a.password.data(), a.password.size() * sizeof(wchar_t)); accounts_ = std::move(accounts); for (auto& a : accounts_) a.password.clear(); remove_ = std::move(remove); real_ = true; }
     bool Real() const { return real_; }
     // Option A: whether the deletion of the engine's old passwords is offered, and what the button asks the host.
     void SetEngineOffer(bool offered, std::function<void()> ask) { engineOffer_ = offered; engineAsk_ = std::move(ask); engineDeleted_ = false; }
