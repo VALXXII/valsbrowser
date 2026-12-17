@@ -48,23 +48,39 @@ DIALOG = r'''param([int]$Hwnd, [string]$Path, [string]$Out)
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $A = [System.Windows.Automation.AutomationElement]; $r = @()
 try {
-  $root = $A::FromHandle([IntPtr]$Hwnd); $edit = $null; $fallback = $null
+  $root = $A::FromHandle([IntPtr]$Hwnd); $edit = $null
   foreach ($e in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
     $c = $e.Current; $type = $c.ControlType.ProgrammaticName -replace 'ControlType\.', ''
     $r += 'el:' + $c.AutomationId + '|' + $type + '|' + $c.Name
     if ($type -eq 'Edit') {
       $parent = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($e)
       if ($c.AutomationId -eq '1001' -or ($parent -and $parent.Current.AutomationId -eq 'FileNameControlHost')) { if (-not $edit) { $edit = $e } }
-      elseif (-not $fallback -and $c.AutomationId -ne 'SearchEditBox' -and $c.Name -match 'nom|name') { $fallback = $e }
     }
   }
-  if (-not $edit) { $edit = $fallback }
   $p = $null
-  if ($edit -and $edit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p)) { $r += 'value-before:' + $p.Current.Value; $p.SetValue($Path); $r += 'typed' } else { $r += 'no name field' }
+  if ($edit -and $edit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p)) { $r += 'value-before:' + $p.Current.Value; $p.SetValue($Path); $r += 'typed (UIA)' }
+  else {   # the common Save dialog's name box, the Win32 way: its ComboBoxEx32 (control 1148) holds the Edit
+    Add-Type -Namespace QaDlg -Name W -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string cls, string title);
+[DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr dlg, int id);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageW(IntPtr h, int msg, IntPtr w, string l);
+[DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr h, int msg, IntPtr w, IntPtr l);
+[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, int msg, IntPtr w, IntPtr l);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr h, System.Text.StringBuilder b, int n);
+'@
+    $W = [QaDlg.W]; $h = [IntPtr]$Hwnd
+    $combo = $W::GetDlgItem($h, 1148)
+    if ($combo -eq [IntPtr]::Zero) { $host1 = $W::FindWindowExW($h, [IntPtr]::Zero, 'DUIViewWndClassName', $null); $direct = $W::FindWindowExW($host1, [IntPtr]::Zero, 'DirectUIHWND', $null)
+      $sink = $W::FindWindowExW($direct, [IntPtr]::Zero, 'FloatNotifySink', $null)
+      while ($sink -ne [IntPtr]::Zero -and $combo -eq [IntPtr]::Zero) { $combo = $W::FindWindowExW($sink, [IntPtr]::Zero, 'ComboBox', $null); $sink = $W::FindWindowExW($direct, $sink, 'FloatNotifySink', $null) } }
+    $box = if ($combo -ne [IntPtr]::Zero) { $W::FindWindowExW($combo, [IntPtr]::Zero, 'ComboBox', $null) } else { [IntPtr]::Zero }
+    $ed = if ($box -ne [IntPtr]::Zero) { $W::FindWindowExW($box, [IntPtr]::Zero, 'Edit', $null) } elseif ($combo -ne [IntPtr]::Zero) { $W::FindWindowExW($combo, [IntPtr]::Zero, 'Edit', $null) } else { [IntPtr]::Zero }
+    if ($ed -ne [IntPtr]::Zero) { $sb = New-Object System.Text.StringBuilder 512; [void]$W::GetWindowTextW($ed, $sb, 512); $r += 'value-before:' + $sb; [void]$W::SendMessageW($ed, 0x000C, [IntPtr]::Zero, $Path); $r += 'typed (Win32)' } else { $r += 'no name field' }
+  }
   Start-Sleep -Milliseconds 300
-  $save = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($A::AutomationIdProperty, '1')))
-  $q = $null
-  if ($save -and $save.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$q)) { $q.Invoke(); $r += 'saved' } else { $r += 'no save button' }
+  Add-Type -Namespace QaDlg2 -Name W -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr dlg, int id); [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, int msg, IntPtr w, IntPtr l);'
+  $ok = [QaDlg2.W]::GetDlgItem([IntPtr]$Hwnd, 1)
+  if ($ok -ne [IntPtr]::Zero) { [void][QaDlg2.W]::PostMessageW($ok, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero); $r += 'saved (BM_CLICK)' } else { $r += 'no save button' }
 } catch { $r += 'error: ' + $_.Exception.Message }
 [System.IO.File]::WriteAllText($Out, ($r -join "`n"))
 '''
