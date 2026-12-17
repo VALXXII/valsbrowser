@@ -110,7 +110,7 @@ class PrivateBrowser(hd.Browser):
         (app / 'settings').write_text('browser-settings 1\nrestore-tabs=1\nconfirm-close-tabs=0\n'
                                       f'download-folder={downloads}\nask-where-to-save=0\n', encoding='utf-8', newline='\n')
         self.job = hd.Job(); self.sockets = []
-        self.env = hd.sealed_env(app, '', self.port, None)
+        self.env = dn.guarded_env(hd.sealed_env(app, '', self.port, None), app)   # SAFETY before the launch (sealed_env guards too)
         exe = str(app / 'browser.exe')
         self.pi = desk.start(exe, f'"{exe}" --private', str(app), dn.launch_guard(self.env), self.job, resume=False)
         self.pid = self.pi.dwProcessId
