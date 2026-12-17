@@ -467,3 +467,99 @@ bool GridPopoverEscape(){
 }
 // A press elsewhere than in the popover or on its row closes it (the row's own click toggles it).
 void GridPopoverClickAway(float x,float y){if(!chrome.sidebarPopover||!chrome.side.toggleOpens||chrome.PopoverOnScreen().Contains(x,y))return;if(chrome.Hit(x,y)==NativeChrome::Chrome::SidebarGridToggleId)return;SidebarPopover(false);gridPopoverFromRow=false;}
+
+// ---- « Onglets » 3 (lot 3): a reopened tab gets its Back / Forward and its split view back ---------------------------
+// Board « Proposition — QC Onglets 3 · Onglet rouvert, historique et vue partagée » (valeurs-onglets-panneau.md) and the
+// coordinator's precisions: the app's own list of each tab's pages (src/tab-journal.h), in memory only (nothing written,
+// nothing in a private window, no address in the log), kept with a closed tab and given back when it is reopened. Back /
+// Forward (buttons, Alt+← / Alt+→, the mouse's side buttons): the engine's own pages first, then the list, by an
+// address-only navigation (a form is never sent again). Clearing the history empties the lists; a page deleted from the
+// history leaves them. The split view comes back with the neighbour still open in this window, on the same side with the
+// same shares, when its group has room (4 sites at most) and the window is wide enough; else alone, and the pair forms
+// again when the neighbour is reopened afterwards. Nothing on screen when it stays alone; the screen reader hears why.
+namespace TJ=TabJournal;
+bool JournalKept(){return !privateWindow&&!smoke;}
+int journalXButton=0;ULONGLONG journalXButtonAt=0;
+void ClosedTabKeep(ClosedTab& c,const std::shared_ptr<Tab>& t){
+    if(!t)return;c.serial=t->serial;if(JournalKept())c.journal=t->journal;
+    if(t->group&&splitGroups.count(t->group)){auto m=Members(t->group);auto it=std::find(m.begin(),m.end(),t);
+        if(it!=m.end()&&m.size()>=2){const bool next=it+1!=m.end();const auto& n=next?*(it+1):*(it-1);
+            c.wish={n->serial,TabLabel(n),next,t->weight,n->weight,(int)splitGroups[t->group]};return;}}
+    c.wish=t->wish;   // reopened alone earlier: still waiting for its neighbour
+}
+std::shared_ptr<Tab> TabOfSerial(unsigned serial,const std::shared_ptr<Tab>& besides){
+    if(!serial)return nullptr;for(auto& o:pages)if(o&&o!=besides&&!o->closed&&(o->serial==serial||o->reopenedFrom==serial))return o;return nullptr;
+}
+// The pair again (as a split view made from the menu: its frame, line and page zone move as usual): false without room.
+bool PairAgain(const std::shared_ptr<Tab>& t,const std::shared_ptr<Tab>& n,const TJ::SplitWish& w){
+    if(!t||!n)return false;
+    if(n->group&&splitGroups.count(n->group)){auto m=Members(n->group);const auto o=splitGroups[n->group];
+        if(m.size()>=4||!SV::Fits(SV::Extent(ContentBox(),o),SV::MinExtent(o,PageZoom()),(int)m.size()+1))return false;
+        LeaveGroup(t);t->group=n->group;t->weight=w.weight;PlaceNextTo(t,n,!w.before);}
+    else{const auto o=static_cast<SV::Orientation>(w.orientation);
+        if(!SV::Fits(SV::Extent(ContentBox(),o),SV::MinExtent(o,PageZoom()),2))return false;
+        LeaveGroup(t);const int g=nextSplitGroup++;splitGroups[g]=o;t->group=n->group=g;t->weight=w.weight;n->weight=w.neighbourWeight;n->usedAt=++useClock;PlaceNextTo(t,n,!w.before);}
+    t->wish={};t->usedAt=++useClock;ApplyPages();Update();return true;
+}
+void ReopenedTabSettle(const ClosedTab& c){
+    auto t=Active();if(!t||t->home||t->uri!=c.uri)return;
+    t->reopenedFrom=c.serial;
+    if(JournalKept()&&!c.journal.Empty()){t->journal=c.journal;TJ::NewEngine(t->journal);Update();}
+    std::wstring said=TRF(split_announce_reopened,TabLabel(t));
+    if(c.wish.neighbour){
+        if(auto n=TabOfSerial(c.wish.neighbour,t))said=PairAgain(t,n,c.wish)?TRF(split_announce_reopened_pair,TabLabel(t),TabLabel(n)):TRF(split_announce_reopened_no_room,TabLabel(t));
+        else{t->wish=c.wish;said=TRF(split_announce_reopened_closed,TabLabel(t),c.wish.title);}
+    }
+    else for(auto& o:pages){   // a tab reopened alone earlier, waiting for this one
+        if(!o||o==t||o->wish.neighbour!=c.serial)continue;TJ::SplitWish w=o->wish;
+        if(PairAgain(o,t,w))said=TRF(split_announce_reopened_pair,TabLabel(t),TabLabel(o));
+        break;
+    }
+    AnnounceSplit(said);Log(L"TABS reopened: its pages and split view given back");
+}
+void JournalButtons(const std::shared_ptr<Tab>& t,BOOL& back,BOOL& forward){
+    if(!t||!JournalKept()||t->journal.Empty()||CrashPageOn(t))return;
+    if(t->journal.CanBack())back=TRUE;if(t->journal.CanForward())forward=TRUE;
+}
+// Back (-1) / Forward (+1) by the tab's list; false: the engine's way as before (no list, our crash page).
+bool JournalStep(const std::shared_ptr<Tab>& t,int d){
+    if(!t||!t->view.p||!JournalKept()||t->journal.Empty()||CrashPageOn(t))return false;
+    auto& j=t->journal;const auto m=d<0?TJ::Back(j):TJ::Forward(j);
+    if(m.kind==TJ::Move::None)return false;
+    if(m.kind==TJ::Move::Engine){BOOL can=FALSE;if(d<0)t->view->get_CanGoBack(&can);else t->view->get_CanGoForward(&can);
+        if(can&&SUCCEEDED(d<0?t->view->GoBack():t->view->GoForward()))return true;
+        TJ::Cancel(j);j.want=m.index;}   // the engine has no such step after all: the list's page, by its address
+    const auto uri=j.pages[m.index].uri;if(!j.pages[m.index].title.empty())t->title=j.pages[m.index].title;
+    Navigate(t,uri);return true;
+}
+void JournalXButton(UINT button){
+    journalXButton=button;journalXButtonAt=GetTickCount64();
+    // Over the page, the engine takes its own side buttons; where it has no step left, the list goes on.
+    auto t=Active();if(!t||!t->view.p||!JournalKept()||t->journal.Empty())return;
+    BOOL can=FALSE;if(button==XBUTTON1)t->view->get_CanGoBack(&can);else t->view->get_CanGoForward(&can);
+    if(!can&&(button==XBUTTON1?t->journal.CanBack():t->journal.CanForward()))PostMessageW(window,Shortcut,button==XBUTTON1?'B':'F',0);
+}
+// The engine starts a Back / Forward of its own where its entries are not the list's: cancelled, the list moves instead.
+bool JournalStarting(const std::shared_ptr<Tab>& t,ICoreWebView2NavigationStartingEventArgs* a){
+    if(!t||!a||!JournalKept())return false;
+    COREWEBVIEW2_NAVIGATION_KIND kind=COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT;
+    {Com<ICoreWebView2NavigationStartingEventArgs3> a3;if(SUCCEEDED(a->QueryInterface(IID_ICoreWebView2NavigationStartingEventArgs3,(void**)&a3.p))&&a3.p)a3->get_NavigationKind(&kind);}
+    BOOL redirected=FALSE;a->get_IsRedirected(&redirected);if(!redirected)t->journalKind=kind;
+    if(kind!=COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD||!TJ::StrayEngineStep(t->journal)||t!=Active())return false;
+    a->put_Cancel(TRUE);const bool forward=journalXButton==XBUTTON2&&GetTickCount64()-journalXButtonAt<1000;
+    PostMessageW(window,Shortcut,forward?'F':'B',0);Log(L"TABS list: the engine's own step past the list, taken by the list");return true;
+}
+void JournalSourceChanged(const std::shared_ptr<Tab>& t,ICoreWebView2SourceChangedEventArgs* a){
+    if(!t||!JournalKept()||t->home||t->uri.empty()||IsSandboxUri(t->uri))return;
+    BOOL fresh=TRUE;if(a)a->get_IsNewDocument(&fresh);
+    const auto kind=t->journalKind==COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD?TJ::Kind::BackForward:t->journalKind==COREWEBVIEW2_NAVIGATION_KIND_RELOAD?TJ::Kind::Reload:TJ::Kind::New;
+    TJ::Commit(t->journal,t->uri,fresh?kind:TJ::Kind::New,!fresh);
+    if(fresh)t->journalKind=COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT;
+}
+void JournalTitle(const std::shared_ptr<Tab>& t){if(t&&JournalKept())TJ::Title(t->journal,t->uri,t->title);}
+void JournalClearAll(){for(auto& t:pages)if(t)TJ::Clear(t->journal);for(auto& c:closedTabs)c.journal={};if(auto t=Active())Update();}
+void JournalForgetUrl(const std::wstring& url,bool host){
+    for(auto& t:pages){if(!t)continue;if(host)TJ::ForgetIf(t->journal,[&](const std::wstring& u){return BareDomain(u)==url;});else TJ::Forget(t->journal,url);}
+    for(auto& c:closedTabs){if(host)TJ::ForgetIf(c.journal,[&](const std::wstring& u){return BareDomain(u)==url;});else TJ::Forget(c.journal,url);}
+    if(Active())Update();
+}

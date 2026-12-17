@@ -1598,6 +1598,9 @@ I18N(suggestion_position, L"{0}, {1} sur {2}", L"{0}, {1} of {2}")
 I18N(history_pages_count_one, L"{0} page", L"{0} page")  // same: « page » is the same word in both languages
 I18N(history_pages_count_other, L"{0} pages", L"{0} pages")  // same: « pages » is the same word in both languages
 I18N(split_announce_reopened, L"{0} rouvert", L"{0} reopened")
+I18N(split_announce_reopened_pair, L"{0} rouvert, en vue partagée avec {1}", L"{0} reopened, in split view with {1}")
+I18N(split_announce_reopened_closed, L"{0} rouvert, seul : {1} est fermé", L"{0} reopened on its own: {1} is closed")
+I18N(split_announce_reopened_no_room, L"{0} rouvert, seul : pas de place pour deux sites", L"{0} reopened on its own: no room for two sites")
 I18N(script_alert_origin_says, L"{0} indique", L"{0} says")
 
 // ---- Default browser (the Réglages root's card, Paper « 01 · Réglages — racine », src/default-browser.h) -----------
