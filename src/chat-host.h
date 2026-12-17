@@ -682,7 +682,8 @@ Problem ProblemFor(const Acp::Error& e, const std::string& agent) {
     case Acp::ErrorCode::Timeout: p.title = TRF(chat_err_timeout_title, name); p.message = TR(chat_err_timeout); break;
     case Acp::ErrorCode::ContextTooLong: p.title = TR(chat_err_context_title); p.message = TR(chat_err_context); p.newChat = true; p.retry = false; break;
     case Acp::ErrorCode::UsageLimit: p.title = TR(chat_err_usage_title); p.message = TRF(chat_err_usage, name); break;
-    case Acp::ErrorCode::Overloaded: case Acp::ErrorCode::RateLimited: case Acp::ErrorCode::ServerError: case Acp::ErrorCode::Network: p.title = TRF(chat_err_service_title, name); p.message = TR(chat_err_service); break;
+    case Acp::ErrorCode::Overloaded: case Acp::ErrorCode::RateLimited: case Acp::ErrorCode::ServerError: p.title = TRF(chat_err_service_title, name); p.message = TR(chat_err_service); break;
+    case Acp::ErrorCode::Network: p.title = TRF(chat_err_network_title, name); p.message = TR(chat_err_network); break;   // QC chat 4: the connection, not the agent's service
     default: p.title = TR(chat_err_generic_title); p.message = TR(chat_err_generic); break;
     }
     return p;

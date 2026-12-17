@@ -775,6 +775,10 @@ pf = case_of(host_h, 'case Acp::ErrorCode::NeedsPrepare:')
 check('WhyPrepareFailed(agentInfo[agent].prepareError)' in pf and all(x in pf for x in ('TR(chat_err_prepare_disk)', 'TR(chat_err_prepare_damaged)', 'TR(chat_err_prepare_other)')),
       'QC 3: the card of a failed download says its cause (disk, damaged, other), « Vérifiez la connexion » for the network only')
 check('{0}' in CAT['chat_agent_unavailable'][0] and 'Indisponible' not in CAT['chat_agent_unavailable'][0], 'QC 3: a session that does not start says « X n\'a pas pu démarrer »', CAT['chat_agent_unavailable'])
+# QC 4: a network failure (ENOTFOUND, fetch failed…) says to check the connection, never « le service est indisponible »
+pnet = case_of(host_h, 'case Acp::ErrorCode::Network:')
+check('TRF(chat_err_network_title, name)' in pnet and 'TR(chat_err_network)' in pnet and 'case Acp::ErrorCode::Network' not in case_of(host_h, 'case Acp::ErrorCode::Overloaded:'),
+      'QC 4: a network failure has its own card (check the connection), apart from an overloaded service')
 
 ok = all(checks)   # every contract above counts (the checks added after the first total were printed but never failed the run)
 print(f'{sum(checks)} / {len(checks)} host contracts')

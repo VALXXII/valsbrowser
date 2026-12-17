@@ -1776,6 +1776,8 @@ I18N(chat_err_usage_title, L"Limite d'utilisation atteinte", L"Usage limit reach
 I18N(chat_err_usage, L"Votre forfait {0} a atteint sa limite. Réessayez plus tard.", L"Your {0} plan reached its limit. Try again later.")
 I18N(chat_err_service_title, L"Le service de {0} est indisponible", L"{0}'s service is unavailable")
 I18N(chat_err_service, L"Réessayez dans un instant.", L"Try again in a moment.")
+I18N(chat_err_network_title, L"Impossible de joindre le service de {0}", L"Couldn't reach {0}'s service")
+I18N(chat_err_network, L"Pas d'accès à Internet ou réseau bloqué. Vérifiez votre connexion, puis réessayez.", L"No internet access, or the network is blocked. Check your connection, then try again.")
 I18N(chat_err_generic_title, L"Quelque chose n'a pas fonctionné", L"Something went wrong")
 I18N(chat_err_generic, L"L'agent a renvoyé une erreur. Votre demande est gardée.", L"The agent returned an error. Your request is kept.")
 I18N(chat_err_folder_title, L"Dossier inutilisable", L"Folder cannot be used")
