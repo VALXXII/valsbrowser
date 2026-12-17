@@ -817,6 +817,13 @@ I18N(site_status_page_toggle, L"Pour cette page. Désactiver la retire et rechar
 I18N(site_status_revoked, L"Retirée", L"Removed")
 I18N(site_status_revoked_note, L"Le site devra la redemander.", L"The site will have to ask again.")
 I18N(site_status_manage, L"Autorisations du site", L"Site permissions")
+// QA Fenêtres 24 (Paper « Partage d'écran bloqué, puce »): a site in « Toujours bloquer ce site » for screen sharing
+I18N(site_status_always_blocked, L"Vous avez choisi « Toujours bloquer ce site ».", L"You chose ‘Always block this site’.")
+I18N(site_status_unblock, L"Ne plus bloquer", L"Unblock")
+I18N(site_status_unblocked, L"Débloqué", L"Unblocked")
+I18N(site_status_unblocked_note, L"Relancez le partage depuis le site : il vous redemandera l'autorisation.", L"Start sharing again from the site: it will ask you for permission again.")
+I18N(chip_screen_blocked_tip, L"Partage d'écran bloqué pour ce site", L"Screen sharing blocked for this site")
+I18N(screen_share_blocked_announce, L"Partage d'écran bloqué pour {0}", L"Screen sharing blocked for {0}")
 I18N(password_update_title, L"Mettre à jour le mot de passe ?", L"Update password?")
 I18N(password_save_title, L"Enregistrer le mot de passe ?", L"Save password?")
 I18N(password_keep_title, L"Garder ce mot de passe dans Browser ?", L"Keep this password in Browser?")

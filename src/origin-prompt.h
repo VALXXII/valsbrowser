@@ -43,6 +43,7 @@ inline constexpr const char *body = "M0 0Z", *sand = "M19.125 7.091V3.75a1.875 1
 namespace Permission {
 inline constexpr int Unknown = 0, Microphone = 1, Camera = 2, Geolocation = 3, Notifications = 4, OtherSensors = 5, ClipboardRead = 6,
     MultipleDownloads = 7, FileReadWrite = 8, Autoplay = 9, LocalFonts = 10, Midi = 11, WindowManagement = 12, PersistentStorage = 13;
+inline constexpr int ScreenCapture = 1001;   // QA Fenêtres 24: Browser's own screen-share block list (SiteRequest::Kind::ScreenCapture)
 }
 struct DemoAccount { std::wstring user, hint; bool disabled = false; };
 struct Spec {
@@ -74,6 +75,7 @@ struct Spec {
     // SiteStatus (B02 « Clic sur la puce », EAC-0): what this page may use. `active` only from a
     // verified in-use source (the sandbox demonstration), `revoked` turned off from this popover.
     std::vector<int> granted, active, blocked, revoked, remembered;
+    std::vector<int> unblocked;          // QA Fenêtres 24: kinds taken out of « Toujours bloquer ce site » from this popover
     // Origin prompts come from pages (or the address-bar chip): pointer unless the host knows better.
     Modal::Spec::Modality modality = Modal::Spec::Modality::Pointer;
 };
@@ -86,7 +88,8 @@ inline std::wstring Noun(int p) {
     case Permission::Notifications: return TR(perm_noun_notifications); case Permission::ClipboardRead: return TR(perm_noun_clipboard); case Permission::Midi: return TR(perm_noun_midi);
     case Permission::MultipleDownloads: return TR(perm_noun_downloads); case Permission::OtherSensors: return TR(perm_noun_sensors);
     case Permission::FileReadWrite: return TR(perm_noun_files); case Permission::Autoplay: return TR(perm_noun_autoplay); case Permission::LocalFonts: return TR(perm_noun_fonts);
-    case Permission::WindowManagement: return TR(perm_noun_windows); case Permission::PersistentStorage: return TR(perm_noun_storage); default: return TR(perm_noun_generic);
+    case Permission::WindowManagement: return TR(perm_noun_windows); case Permission::PersistentStorage: return TR(perm_noun_storage);
+    case Permission::ScreenCapture: return TR(permission_screen_share); default: return TR(perm_noun_generic);
     }
 }
 // Single-permission titles. Paper exports: position, notifications, clipboard (B02); the others
@@ -133,7 +136,7 @@ inline const char* Glyph(int p) {
     case Permission::Camera: return DialogKit::Glyph::camera; case Permission::Microphone: return DialogKit::Glyph::microphone;
     case Permission::Geolocation: return DialogKit::Glyph::position; case Permission::Notifications: return DialogKit::Glyph::bell;
     case Permission::ClipboardRead: return DialogKit::Glyph::clipboard; case Permission::MultipleDownloads: return DialogKit::Glyph::download;
-    case Permission::FileReadWrite: return DialogKit::Glyph::file; case Permission::WindowManagement: return DialogKit::Glyph::screen;
+    case Permission::FileReadWrite: return DialogKit::Glyph::file; case Permission::WindowManagement: case Permission::ScreenCapture: return DialogKit::Glyph::screen;
     case Permission::PersistentStorage: return DialogKit::Glyph::storage;
     default: return DialogKit::Glyph::info;
     }
@@ -141,7 +144,7 @@ inline const char* Glyph(int p) {
 }
 
 // Button ids inside the dialog (Modal::Dialog ids; mapped back to Action).
-namespace Id { inline constexpr int Cancel = Modal::CancelButton, Accept = Modal::AcceptButton, Never = 10, Later = 11, More = 12, Manage = 13, CopyLink = 14; }
+namespace Id { inline constexpr int Cancel = Modal::CancelButton, Accept = Modal::AcceptButton, Never = 10, Later = 11, More = 12, Manage = 13, CopyLink = 14, Unblock = 15; }
 
 // The Modal::Spec for an origin prompt (pure: unit-testable without a window).
 inline Modal::Spec Build(const Spec& s, bool anchored) {
@@ -287,8 +290,10 @@ inline Modal::Spec Build(const Spec& s, bool anchored) {
     case Kind::SiteStatus: {   // B02 EAC-0 / EBA-0: opened from the address-bar chip, never asks anything
         m.automationId = L"SitePermissions"; m.scope = Scope::Anchor; m.width = 340; m.demo = s.demo;
         const bool inUse = !s.active.empty();
-        m.title = inUse ? TRF(site_status_uses, s.origin) : !s.granted.empty() ? TRF(site_status_may_use, s.origin) : TRF(site_status_refused, s.origin);
-        m.subtitle = s.demo ? std::wstring(inUse ? TR(site_status_demo_in_use) : TR(site_status_demo)) : std::wstring(TR(site_status_engine_note));
+        m.title = inUse ? TRF(site_status_uses, s.origin) : !s.granted.empty() ? TRF(site_status_may_use, s.origin) : !s.blocked.empty() ? TRF(site_status_refused, s.origin) : s.origin;
+        // QA Fenêtres 24 (Paper « Partage d'écran bloqué, puce »): Browser's own screen-share block alone has no engine note.
+        const bool screenOnly = s.granted.empty() && s.active.empty() && s.revoked.empty() && std::all_of(s.blocked.begin(), s.blocked.end(), [](int k) { return k == Permission::ScreenCapture; });
+        m.subtitle = s.demo ? std::wstring(inUse ? TR(site_status_demo_in_use) : TR(site_status_demo)) : screenOnly ? std::wstring() : std::wstring(TR(site_status_engine_note));
         for (int k : s.granted) {
             Row r{Text::Glyph(k), Text::Noun(k), std::find(s.active.begin(), s.active.end(), k) != s.active.end() ? TR(demo_in_progress) : L"", 1};
             const bool kept = std::find(s.remembered.begin(), s.remembered.end(), k) != s.remembered.end();
@@ -296,7 +301,12 @@ inline Modal::Spec Build(const Spec& s, bool anchored) {
             m.rows.push_back(r);
         }
         for (int k : s.revoked) { Row r{Text::Glyph(k), Text::Noun(k), TR(site_status_revoked), 0}; r.detail = TR(site_status_revoked_note); m.rows.push_back(r); }
-        for (int k : s.blocked) m.rows.push_back(Row{Text::Glyph(k), Text::Noun(k), TR(permission_blocked), -1});
+        for (int k : s.blocked) { Row r{Text::Glyph(k), Text::Noun(k), TR(permission_blocked), -1}; if (k == Permission::ScreenCapture) r.detail = TR(site_status_always_blocked); m.rows.push_back(r); }
+        for (int k : s.unblocked) { Row r{Text::Glyph(k), Text::Noun(k), TR(site_status_unblocked), -1}; r.detail = TR(site_status_unblocked_note); m.rows.push_back(r); }
+        if (std::find(s.blocked.begin(), s.blocked.end(), Permission::ScreenCapture) != s.blocked.end()) {   // « Ne plus bloquer », under its row
+            auto b = button(Id::Unblock, TR(site_status_unblock), Role::Secondary, false, false, false, L"SiteUnblock"); b.closes = false;
+            m.buttons = {b}; m.actionsUnderRows = true;
+        }
         m.links = {{Id::Manage, TR(site_status_manage)}};
         break;
     }
@@ -405,6 +415,9 @@ public:
         std::function<bool()> keyboard;   // Modality::Host prompts (the address-bar chip)
         // SiteStatus: a toggle switched off (revoke this kind for this page / site).
         std::function<void(int kind, const Spec&)> revoke;
+        // SiteStatus (QA Fenêtres 24): « Ne plus bloquer »: take the site out of Browser's own block list; false: not done
+        // (the popover stays as it was).
+        std::function<bool(int kind, const Spec&)> unblock;
     };
 private:
     Modal::Dialog dialog_; Hooks hooks_; Spec spec_; std::function<void(Result&)> done_;
@@ -419,6 +432,15 @@ private:
         return m;
     }
     void OnButton(int id) {
+        // QA Fenêtres 24: « Ne plus bloquer »: the row says « Débloqué » and how to share again, the button leaves and the
+        // popover shortens (Dialog::Morph, 120 ms); the focus goes to « Autorisations du site ».
+        if (spec_.kind == Kind::SiteStatus && id == Id::Unblock) {
+            const int k = Permission::ScreenCapture; const Spec before = spec_;
+            if (std::find(spec_.blocked.begin(), spec_.blocked.end(), k) == spec_.blocked.end() || !hooks_.unblock || !hooks_.unblock(k, before)) return;
+            spec_.blocked.erase(std::remove(spec_.blocked.begin(), spec_.blocked.end(), k), spec_.blocked.end()); spec_.unblocked.push_back(k);
+            if (dialog_.Visible()) { dialog_.Morph(Content(spec_)); dialog_.FocusControl(Modal::Dialog::LinkHit(0)); }
+            return;
+        }
         if (spec_.kind == Kind::SiteStatus && Modal::Dialog::IsRow(id)) {
             const size_t i = static_cast<size_t>(id - 9000); if (i >= spec_.granted.size()) return;   // rows: granted first
             const int k = spec_.granted[i]; const Spec before = spec_;

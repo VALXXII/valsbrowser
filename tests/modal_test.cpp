@@ -757,6 +757,41 @@ int wmain(int argc, wchar_t** argv) {
         Check(calls == 1 && revoked.size() == 1, "status: Échap closes, nothing else revoked");
         q.Surface().FinishAnimationsForTest(); q.Dispose();
     }
+    {   // QA Fenêtres 24 (Paper « Partage d'écran bloqué, puce »): Browser's own screen-share block in the status popover.
+        namespace Pm = OriginPrompt::Permission;
+        OriginPrompt::Spec s; s.kind = OriginPrompt::Kind::SiteStatus; s.origin = L"meet.google.com"; s.blocked = {Pm::ScreenCapture};
+        auto m = OriginPrompt::Build(s, true);
+        Check(m.title == L"meet.google.com : acc\u00e8s refus\u00e9" && m.subtitle.empty() && m.rows.size() == 1 && m.rows[0].label == L"Partage d'\u00e9cran" && m.rows[0].trailing == L"Bloqu\u00e9"
+              && m.rows[0].detail == L"Vous avez choisi \u00ab Toujours bloquer ce site \u00bb." && m.rows[0].glyph == DialogKit::Glyph::screen, "screen-share block: title, the row and its reason, no engine note");
+        Check(m.buttons.size() == 1 && m.buttons[0].id == OriginPrompt::Id::Unblock && m.buttons[0].label == L"Ne plus bloquer" && !m.buttons[0].closes && m.actionsUnderRows && m.links.size() == 1,
+              "screen-share block: \u00ab Ne plus bloquer \u00bb under the row (the popover stays), then \u00ab Autorisations du site \u00bb");
+        OriginPrompt::Prompt q; int asked = 0; bool allow = false; OriginPrompt::Prompt::Hooks h; h.unblock = [&](int k, const OriginPrompt::Spec&) { ++asked; return allow && k == Pm::ScreenCapture; };
+        Check(q.Create(hi, owner, root, std::move(h)), "screen-share block: prompt");
+        auto box = [&] { RECT r{}; GetWindowRect(q.Surface().Window(), &r); return r; };
+        int calls = 0; q.Show(s, {200, 150, 224, 174}, [&](OriginPrompt::Result&) { ++calls; }); q.Surface().FinishAnimationsForTest();
+        q.Surface().RenderForTest(root + L"/build/qa-alignment/screen-share-blocked-96.png", 96); q.Surface().RenderForTest(root + L"/build/qa-alignment/screen-share-blocked-144.png", 144);
+        const RECT before = box(); const float k = GetDpiForWindow(q.Surface().Window()) / 96.f;
+        q.Surface().ActivateForTest(Modal::Dialog::ButtonHit(0));
+        Check(asked == 1 && calls == 0 && q.Visible() && q.Surface().CurrentSpec().buttons.size() == 1 && !q.Surface().MorphingForTest(), "Ne plus bloquer, the list not changed: the popover stays as it was");
+        allow = true; q.Surface().ActivateForTest(Modal::Dialog::ButtonHit(0));
+        const auto& after = q.Surface().CurrentSpec();
+        Check(asked == 2 && calls == 0 && q.Visible() && after.buttons.empty() && after.title == L"meet.google.com" && after.rows.size() == 1 && after.rows[0].trailing == L"D\u00e9bloqu\u00e9"
+              && after.rows[0].detail == L"Relancez le partage depuis le site : il vous redemandera l'autorisation.", "Ne plus bloquer: \u00ab D\u00e9bloqu\u00e9 \u00bb and how to share again, the button gone, still open");
+        const RECT first = box();
+        Check(q.Surface().MorphingForTest() && std::abs((first.bottom - first.top) - (before.bottom - before.top)) <= static_cast<int>(4 * k) + 1, "the change starts from the popover as it was (no jump)");
+        Check(q.Surface().FocusForTest() == Modal::Dialog::LinkHit(0), "focus on \u00ab Autorisations du site \u00bb");
+        Sleep(170); q.Surface().Frame(Motion::Now()); const RECT end = box();
+        Check(!q.Surface().MorphingForTest() && end.top == before.top && end.bottom < before.bottom, "after 120 ms: shorter (the button gone), its top where it was");
+        q.Surface().RenderForTest(root + L"/build/qa-alignment/screen-share-unblocked-96.png", 96); q.Surface().RenderForTest(root + L"/build/qa-alignment/screen-share-unblocked-144.png", 144);
+        q.Surface().KeyForTest(VK_ESCAPE); q.Surface().FinishAnimationsForTest();
+        Check(calls == 1, "Échap closes it");
+        // Reduced motion: opacity only, the height at once.
+        q.SetReducedMotion(true); allow = true; calls = 0;
+        q.Show(s, {200, 150, 224, 174}, [&](OriginPrompt::Result&) { ++calls; }); q.Surface().FinishAnimationsForTest();
+        const RECT r0 = box(); q.Surface().ActivateForTest(Modal::Dialog::ButtonHit(0)); const RECT r1 = box();
+        Check(r1.bottom < r0.bottom && r1.top == r0.top, "reduced motion: the height changes at once");
+        q.Surface().KeyForTest(VK_ESCAPE); q.Surface().FinishAnimationsForTest(); q.SetReducedMotion(false); q.Dispose();
+    }
     // ---- B05 password demo -----------------------------------------------------------------------
     // ---- Focus-visible contract: real focus always on the safe initial control, ring by input ---------
     {

@@ -504,6 +504,7 @@ struct Spec {
     // (« Envoyer ») stays disabled until a valid row is selected and alone transmits the choice.
     bool accountsSelect = false; int accountSelected = -1;
     std::vector<Button> buttons; bool stretchButtons = false, softButtons = false;
+    bool actionsUnderRows = false;                             // QA Fenêtres 24 / 18 (« état du site »): the buttons right under the rows, left-aligned, before the links
     bool demo = false;                                         // badge « Démonstration »
     // Review F3/V5: no button acts before the dialog has been shown, still and in a foreground window, for
     // `armMs` (credential prompts: 500). A page cannot make a click or Entrée land on it by surprise.
@@ -598,6 +599,14 @@ private:
     int hover_ = 0, pressed_ = 0, focus_ = 0;
     float thumbScale_ = 1; int sourceColumns_ = 2;   // B08 grid: shrinks thumbnails before overflowing
     Motion::Tween fade_; Motion::Time spinStart_{};
+    // QA Fenêtres 24 / 18 (Paper « état du site » after « Ne plus bloquer » / « Toujours autoriser »): Morph() keeps the
+    // frame before the change and its height; the new content fades in over it and the height follows, both 120 ms
+    // ease-out (the popovers' state change), the top fixed. Reduced motion: opacity only, the height at once.
+    ID2D1Bitmap* morphFrom_ = nullptr; float morphHeight_ = 0; Motion::Tween morph_;
+    static constexpr int morphMs = 120;
+    float MorphMix(Motion::Time now) const { return morphFrom_ ? morph_.Value(now) : 1.f; }
+    int MorphHeight(int to) const { if (!morphFrom_ || reduced_) return to; const float k = morph_.Value(Motion::Now()); return static_cast<int>(std::lround(Px(morphHeight_) + (to - Px(morphHeight_)) * k)); }
+    void ReleaseMorph() { if (morphFrom_) { morphFrom_->Release(); morphFrom_ = nullptr; } }
     // « Nouveautés »: measured lines (parallel to the B::NoteText blocks) and the logo player, loaded on
     // the first paint of an open notes dialog and released when it closes (no clock while closed).
     struct NoteLine { size_t section = 0; int item = -1; float width = 0; };   // item -1: the heading
@@ -921,6 +930,10 @@ private:
             const auto r = next(B::Rows, 0, h);
             for (size_t i = 0; i < spec_.rows.size(); ++i) if (spec_.rows[i].toggle >= 0) boxes_.push_back({RowHit(i), {left, r.top + tops[i], right, r.top + tops[i] + 32}});
         }
+        if (spec_.actionsUnderRows && !spec_.buttons.empty()) {
+            const auto r = next(B::Actions, 0, P::button); float x = left;
+            for (size_t i = 0; i < spec_.buttons.size(); ++i) { const float w = ButtonWidth(spec_.buttons[i]); boxes_.push_back({ButtonHit(i), {x, r.top, x + w, r.top + P::button}}); x += w + P::buttonGap; }
+        }
         if (spec_.hasSelect) { const auto r = next(B::Select, 0, P::field); boxes_.push_back({SelectHit, {right - 184, r.top, right, r.bottom}}); }
         if (spec_.sources.shown) {
             // Paper FX2-0: #FFFFFF0D track, padding 2, gap 2, segments 28 high.
@@ -1004,7 +1017,7 @@ private:
             const float h = 12 + 40 + 12 + text + (spec_.buttons.empty() ? 0 : 12 + P::button) + 12;
             const auto r = next(B::Danger, 0, h, 12);
             if (!spec_.buttons.empty()) LayoutActions(r.bottom - 12 - P::button, r.left + 12, r.right - 12);
-        } else if (!spec_.buttons.empty()) {
+        } else if (!spec_.buttons.empty() && !spec_.actionsUnderRows) {
             const bool lift = actionsLift && !spec_.appTile && !Anchored() && !spec_.stretchButtons && !spec_.softButtons;
             const auto r = next(B::Actions, 0, (lift && !checkOnActions ? P::actionsTop : 0) + P::button);
             LayoutActions(r.bottom - P::button, left, right);
@@ -1042,7 +1055,7 @@ private:
             if (GetMonitorInfoW(MonitorFromRect(&spec_.anchor, MONITOR_DEFAULTTONEAREST), &mi)) work = mi.rcWork; else work = OwnerClient();
             width_ = spec_.width > 0 ? spec_.width : P::width;
             Fit(std::max(120.f, Dip(work.bottom - spec_.anchor.bottom) - 32));
-            const int w = Px(width_), h = Px(height_);
+            const int w = Px(width_), h = MorphHeight(Px(height_));
             int x = spec_.anchorRight ? spec_.anchor.right - w : spec_.anchor.left - Px(Design::Address::slotInset);
             int y = spec_.anchor.bottom + Px(16) - Px(rise);
             x = std::max<int>(work.left + Px(6), std::min<int>(x, work.right - Px(6) - w));
@@ -1240,7 +1253,7 @@ private:
     }
     void ReleaseLogo() { DropLogoBitmap(); ReleaseAbout(); logo_.Clear(); logoTried_ = logoOk_ = false; logoPixels_.clear(); logoPixels_.shrink_to_fit(); }
     void FinishClosing() {
-        closing_ = false; fade_.Snap(0); ReleaseLogo();
+        closing_ = false; fade_.Snap(0); ReleaseLogo(); ReleaseMorph();
         if (hwnd_) ShowWindow(hwnd_, SW_HIDE);
         if (scrim_) ShowWindow(scrim_, SW_HIDE);
         if (hwnd_) EnableWindow(hwnd_, TRUE);
@@ -1765,6 +1778,12 @@ private:
             if (t->EndDraw() == D2DERR_RECREATE_TARGET && pc_ == &chrome_) { kit_.Release(); DropLogoBitmap(); chrome_.RecreateTarget(); }
             return;
         }
+        const bool morphing = morphFrom_ && pc_ == &chrome_;
+        if (morphing) {   // QA Fenêtres 24 / 18: the content before, whole; the new one fades in over it (same pixels stay put)
+            t->DrawBitmap(morphFrom_, D2D1::RectF(0, 0, morphFrom_->GetSize().width, morphFrom_->GetSize().height));
+            t->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), MorphMix(now)), nullptr);
+            const float c2 = Design::Surface::canvas; t->FillRectangle(D2D1::RectF(0, 0, width_, std::max(height_, morphHeight_)), (pc_->SolidBrush()->SetColor(D2D1::ColorF(c2, c2, c2, 1)), pc_->SolidBrush()));
+        }
         for (const auto& b : blocks_) {
             const float left = b.r.left, right = b.r.right, cw = right - left;
             switch (b.type) {
@@ -2015,8 +2034,9 @@ private:
             }
         }
         PaintActions(now);
-        kit_.Ring({0, 0, width_, height_}, P::radius, DialogKit::White(P::border));
-        if (t->EndDraw() == D2DERR_RECREATE_TARGET && pc_ == &chrome_) { kit_.Release(); DropLogoBitmap(); chrome_.RecreateTarget(); }
+        if (morphing) t->PopLayer();
+        kit_.Ring({0, 0, width_, Dip(MorphHeight(Px(height_)))}, P::radius, DialogKit::White(P::border));
+        if (t->EndDraw() == D2DERR_RECREATE_TARGET && pc_ == &chrome_) { kit_.Release(); DropLogoBitmap(); ReleaseMorph(); chrome_.RecreateTarget(); }
     }
     // ---- UI Automation --------------------------------------------------------------------------
     // B07 card for UIA (R1): file, real reason title and full text, from the spec (not the drawn, possibly
@@ -2195,6 +2215,23 @@ public:
         SetWindowTextW(hwnd_, AccessibleName().c_str()); CreateEdits(); Place(false); FocusStop(InitialStop());
         if (uia_.Listening()) uia_.ChildrenChanged(GroupKey);
     }
+    // QA Fenêtres 24 / 18: Update for an anchored popover whose content changes after an action in it: the new content
+    // cross-fades over the old one and the height follows (see morph_). Without a frame on screen: Update.
+    void Morph(Spec spec) {
+        if (!open_) return;
+        ReleaseMorph(); const float before = height_;
+        auto* target = chrome_.RenderTarget(); ID2D1BitmapRenderTarget* layer = nullptr;
+        if (Anchored() && target && pc_ == &chrome_ && IsWindowVisible(hwnd_) && SUCCEEDED(target->CreateCompatibleRenderTarget(&layer))) {
+            chrome_.Redirect(layer); Paint(); chrome_.Redirect(target);
+            if (FAILED(layer->GetBitmap(&morphFrom_))) morphFrom_ = nullptr;
+            layer->Release();
+        }
+        Update(std::move(spec));
+        if (!morphFrom_) return;
+        morphHeight_ = before; morph_.Snap(0); morph_.Set(1, Motion::Now(), Motion::Milliseconds(morphMs), false, Motion::Curve::EaseOut);
+        Place(false); if (hooks_.wake) hooks_.wake();
+    }
+    bool MorphingForTest() const { return morphFrom_ != nullptr; }
     void Abort() { if (open_) Close(Result{}); }
     // Current answers (fields, checks, select, single check) with button = -1, dialog untouched.
     Result Snapshot() const { return Collect(-1); }
@@ -2247,6 +2284,7 @@ public:
         if (!open_ && !closing_) return {};
         Motion::Wake w = motion_.NextWake(now);
         if (fade_.Moving(now) || closing_) w = Motion::Earlier(w, Motion::Frame());
+        if (morphFrom_) w = Motion::Earlier(w, Motion::Frame());
         if (open_ && !reduced_ && (busy_ || (spec_.hasStatus && spec_.status.icon == StatusIcon::Busy))) w = Motion::Earlier(w, Motion::Frame());
         if (LogoAnimating()) w = Motion::Earlier(w, Motion::Frame());   // the « Nouveautés » logo loops only while shown
         if (open_ && NotesBarAlpha(now) > 0) {   // the notes' scroll bar: a deadline for its hold, frames for its fade
@@ -2259,6 +2297,7 @@ public:
         if (!hwnd_) return;
         if (closing_ && !fade_.Moving(now)) { FinishClosing(); return; }
         if ((open_ || closing_) && fade_.Moving(now)) Place(true);   // exit retraces the 4 DIP entrance, shorter
+        if (morphFrom_) { const bool done = !morph_.Moving(now); if (done) ReleaseMorph(); if (open_ && Anchored()) Place(false); }
         ApplyAlpha();
         if (open_ || closing_) InvalidateRect(hwnd_, nullptr, FALSE);
     }
@@ -2302,7 +2341,7 @@ public:
     std::wstring ErrorForTest() const { return error_; }
     bool ClosingForTest() const { return closing_; }
     std::wstring FieldErrorForTest() const { return fieldError_; }
-    void FinishAnimationsForTest() { fade_.Settle(); if (closing_) FinishClosing(); else if (open_) { Place(false); ApplyAlpha(); } }
+    void FinishAnimationsForTest() { fade_.Settle(); ReleaseMorph(); if (closing_) FinishClosing(); else if (open_) { Place(false); ApplyAlpha(); } }
     // Paint the current content into a PNG (offscreen Direct2D, works on a locked desktop).
     bool RenderForTest(const std::wstring& png, UINT dpi = 0) {
         if (!open_) return false;

@@ -239,6 +239,7 @@ ChipTarget ChipFor(){
         c.glyphs=SiteRequest::Glyphs(shown.kinds);c.state=shown.state;
         const std::wstring site=st->demo?std::wstring(L"meet.exemple.test"):OriginLabel(st->requester+L"/");
         c.tip=st->demo?TRF(chip_state_tip_demo,site,Nouns(shown.kinds),SiteRequest::StateLabel(shown.state)):TRF(chip_state_tip,site,Nouns(shown.kinds),SiteRequest::StateLabel(shown.state));
+        if(!st->demo&&shown.state==SiteRequest::State::Blocked&&shown.kinds==std::vector<int>{SiteRequest::Kind::ScreenCapture})c.tip=TR(chip_screen_blocked_tip);   // QA Fenêtres 24
     }
     return c;
 }
@@ -387,6 +388,7 @@ void ShowSiteStatus(const std::shared_ptr<Tab>& t){
     auto* st=SiteStateOf(t);if(!st)return;
     OP::Spec s;s.kind=OP::Kind::SiteStatus;s.demo=st->demo;s.modality=MD::Spec::Modality::Host;s.origin=st->demo?std::wstring(L"meet.exemple.test"):OriginLabel(st->requester+L"/");
     s.granted=st->g.granted;s.active=st->g.active;s.blocked=st->g.blocked;s.remembered=st->remembered;
+    if(!st->demo&&SiteRequest::Has(s.blocked,SiteRequest::Kind::ScreenCapture)&&!ScreenShareIsBlocked(st->requester)){SiteRequest::Remove(s.blocked,SiteRequest::Kind::ScreenCapture);SiteRequest::Remove(st->g.blocked,SiteRequest::Kind::ScreenCapture);}   // unblocked meanwhile (Réglages)
     Log(L"PERMISSION status popover");
     AskPrompt(std::move(s),t,[](OP::Result& r){if(r.action==OP::Action::Manage)Defer([]{settingsDrawer.ShowSites();});});
 }
@@ -472,6 +474,23 @@ bool ScreenCaptureWaiting(const std::shared_ptr<Tab>& t){
     for(auto& q:promptQueue)if(q.spec.kind==OP::Kind::ScreenCapture&&q.tab.lock()==t)return true;
     return promptOpen&&promptActive.spec.kind==OP::Kind::ScreenCapture&&promptActive.tab.lock()==t;
 }
+// QA Fenêtres 24 (Paper « Partage d'écran bloqué, puce »): a request refused by « Toujours bloquer ce site » shows the
+// chip (screen, struck through) while the tab stays on the site, and is announced (politely) the first time.
+void ScreenShareRefused(const std::shared_ptr<Tab>& t,const std::wstring& key){
+    if(!t||t->closed||halted)return;
+    auto* before=SiteStateOf(t);const bool shown=before&&SiteRequest::Has(before->g.blocked,SiteRequest::Kind::ScreenCapture);
+    RecordSiteAnswer(t,key,{SiteRequest::Kind::ScreenCapture},false,false,false);
+    if(t!=Active())return;
+    SyncRequestChip();RefreshRequestChip();
+    if(!shown&&accessibility.Listening()){const std::wstring text=TRF(screen_share_blocked_announce,OriginLabel(key+L"/"));accessibility.Notify('I',text.c_str(),L"ScreenShareBlocked" /* i18n-exempt: UIA activity id */);}
+}
+// « Ne plus bloquer » in the status popover: out of the list (checked), the chip leaves.
+bool ScreenShareUnblock(){
+    auto t=promptActive.tab.lock();auto* st=SiteStateOf(t);if(!st||st->demo)return false;
+    SetScreenShareBlocked(st->requester,false);
+    if(ScreenShareIsBlocked(st->requester)){Log(L"SCREEN CAPTURE unblock not saved: the site stays blocked");return false;}
+    SiteRequest::Remove(st->g.blocked,SiteRequest::Kind::ScreenCapture);SyncRequestChip();RefreshRequestChip();return true;
+}
 HRESULT ScreenCaptureStarting(const std::shared_ptr<Tab>& t,ICoreWebView2ScreenCaptureStartingEventArgs* a){
     if(!a)return S_OK;
     a->put_Cancel(TRUE);   // refused unless « Choisir… » says otherwise, whatever ends this request
@@ -479,7 +498,7 @@ HRESULT ScreenCaptureStarting(const std::shared_ptr<Tab>& t,ICoreWebView2ScreenC
     std::wstring source;{Com<ICoreWebView2FrameInfo> f;LPWSTR s=nullptr;if(SUCCEEDED(a->get_OriginalSourceFrameInfo(&f.p))&&f.p&&SUCCEEDED(f->get_Source(&s))&&s){source=s;CoTaskMemFree(s);}}
     if(source.empty())source=t->uri;
     const std::wstring key=OriginOf(source);
-    if(ScreenShareIsBlocked(key)){Log(L"SCREEN CAPTURE refused: always blocked for "+key);return S_OK;}
+    if(ScreenShareIsBlocked(key)){Log(L"SCREEN CAPTURE refused: always blocked for "+key);ScreenShareRefused(t,key);return S_OK;}
     if(ScreenCaptureWaiting(t)){Log(L"SCREEN CAPTURE refused: a request of this tab is already waiting "+key);return S_OK;}
     ICoreWebView2Deferral* raw=nullptr;if(FAILED(a->GetDeferral(&raw))||!raw){Log(L"SCREEN CAPTURE refused: no deferral");return S_OK;}
     auto deferral=std::make_shared<DeferralGuard>(raw);ComRef<ICoreWebView2ScreenCaptureStartingEventArgs> args(a);
@@ -2079,6 +2098,7 @@ void CreateElementSurfaces(){
     ph.menu=[](const std::vector<NativeChrome::ContextMenu::Item>& items,RECT anchor,bool keyboard){return contextMenu.Track(items,{anchor.right,anchor.bottom},&anchor,keyboard,motion.ReducedMotion(),true);};
     ph.download=[](OP::Prompt::Command c,const OP::Spec& s){PromptDownloadCommand(c,s);};
     ph.revoke=[](int kind,const OP::Spec& s){RevokeSitePermission(kind,s);};
+    ph.unblock=[](int,const OP::Spec&){return ScreenShareUnblock();};
     if(!originPrompt.Create(instance,window,root,std::move(ph)))Log(L"PROMPT unavailable");
     NativeChrome::FindBar::Hooks fh;
     fh.query=[](const std::wstring& s,const NativeChrome::FindBar::Options& o){FindQuery(s,o);};

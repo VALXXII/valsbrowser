@@ -32,13 +32,16 @@ inline constexpr const char* download = "M228,144v64a12,12,0,0,1-12,12H40a12,12,
 }
 // COREWEBVIEW2_PERMISSION_KIND values (no WebView2 header needed).
 namespace Kind { inline constexpr int Microphone = 1, Camera = 2, Geolocation = 3, Notifications = 4, ClipboardRead = 6, MultipleDownloads = 7, FileReadWrite = 8, WindowManagement = 12, PersistentStorage = 13; }
+// QA Fenêtres 24: screen sharing refused by Browser's own « Toujours bloquer ce site » list (src/screen-share-blocks.h).
+// Not a WebView2 permission kind (getDisplayMedia goes through ScreenCaptureStarting): a value no engine kind uses.
+namespace Kind { inline constexpr int ScreenCapture = 1001; }
 // Same mapping as OriginPrompt::Text::Glyph (the popover's row / header glyph).
 inline const char* GlyphOf(int kind) {
     switch (kind) {
     case Kind::Camera: return Path::camera; case Kind::Microphone: return Path::microphone;
     case Kind::Geolocation: return Path::position; case Kind::Notifications: return Path::bell;
     case Kind::ClipboardRead: return Path::clipboard; case Kind::MultipleDownloads: return Path::download;
-    case Kind::FileReadWrite: return Path::file; case Kind::WindowManagement: return Path::screen;
+    case Kind::FileReadWrite: return Path::file; case Kind::WindowManagement: case Kind::ScreenCapture: return Path::screen;
     case Kind::PersistentStorage: return Path::storage;
     default: return Path::info;
     }
