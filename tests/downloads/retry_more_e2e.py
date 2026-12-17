@@ -80,7 +80,10 @@ public static string Text(IntPtr h) { var b = new System.Text.StringBuilder(1024
 '@
     $ed = [IntPtr]::Zero
     foreach ($e in [QaDlg3.E]::Edits($h)) { $t = [QaDlg3.E]::Text($e); $r += 'edit:' + $t; if ($ed -eq [IntPtr]::Zero -and ($t -eq $Name -or $t -eq [IO.Path]::GetFileNameWithoutExtension($Name))) { $ed = $e } }   # the name box holds the proposed name (extension hidden)
-    if ($ed -ne [IntPtr]::Zero) { [void]$W::SendMessageW($ed, 0x000C, [IntPtr]::Zero, $Path); $r += 'typed (Win32): ' + [QaDlg3.E]::Text($ed) } else { $r += 'no name field' }
+    if ($ed -ne [IntPtr]::Zero) {   # typed as keys (WM_CHAR): the dialog follows the box's own change notifications
+      [void]$W::SendMessageW($ed, 0x00B1, [IntPtr]::Zero, [IntPtr](-1)); [void]$W::SendMessageW($ed, 0x0102, [IntPtr]8, [IntPtr]::Zero)   # select all, Backspace
+      foreach ($ch in $Path.ToCharArray()) { [void]$W::SendMessageW($ed, 0x0102, [IntPtr][int]$ch, [IntPtr]::Zero) }
+      $r += 'typed (Win32): ' + [QaDlg3.E]::Text($ed) } else { $r += 'no name field' }
   }
   Start-Sleep -Milliseconds 300
   Add-Type -Namespace QaDlg2 -Name W -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr dlg, int id); [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, int msg, IntPtr w, IntPtr l);'
