@@ -1679,7 +1679,9 @@ std::wstring VaultModified(std::int64_t ms){if(ms<=0)return L"";FILETIME ft;ULAR
 std::pair<bool,std::size_t> VaultInfo(){if(!Vault::Active())return {false,0};const auto c=VaultCached();return {true,c.first?c.second:SIZE_MAX};}   // drawn often: never blocks
 void ShowVaultManager(bool keyboard){
     if(!Vault::Active()||passwordDemo.Visible())return;   // review N8: never re-populated while shown
-    if(!LoadVault(TR(vault_unavailable)))return;   // F11: fresh read, read-only in private
+    // F11: fresh read, read-only in private (the same read as LoadVault). QC Réglages « Illisible »: the reason this row's
+    // toast gives is told by ReadVault's own result (busy, or unreadable: rien n'est écrit en lisant); saving and filling keep theirs.
+    if(const auto load=ReadVault(1000);load!=VaultLoad::Ok){VaultNotice(TR(vault_unavailable),load==VaultLoad::Busy?TR(vault_file_busy):TR(vault_file_unreadable));return;}
     keyboardModality=keyboard;std::vector<NativeChrome::PasswordDemo::Account> rows;std::vector<std::uint64_t> ids;
     for(const auto& e:vault.Entries()){std::wstring host=e.origin.substr(e.origin.find(L"://")+3);NativeChrome::PasswordDemo::Account a{host,e.user,L"",L"",VaultModified(e.updated)};a.id=e.id;rows.push_back(a);ids.push_back(e.id);}
     using Removal=NativeChrome::PasswordDemo::Demo::Removal;   // QC Réglages 16: the results below, passed up as they are (display only)

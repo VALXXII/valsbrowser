@@ -111,7 +111,7 @@ I18N(settings_group_forms, L"Formulaires", L"Forms")
 I18N(settings_passwords, L"Mots de passe", L"Passwords")
 I18N(settings_passwords_note, L"Propose de les enregistrer, puis les remplit.", L"Offers to save them, then fills them in.")
 I18N(settings_manage_passwords, L"Gérer les mots de passe", L"Manage passwords")
-I18N(settings_vault_unreadable, L"Illisible", L"Unreadable")
+I18N(settings_vault_unreadable, L"Illisible", L"Can’t be read")
 I18N(settings_autofill, L"Saisie automatique", L"Autofill")
 I18N(settings_autofill_note, L"Propose les adresses e-mail que vous avez déjà tapées.", L"Suggests the email addresses you have typed before.")
 I18N(settings_group_data, L"Données", L"Data")
@@ -1304,6 +1304,8 @@ I18N(vault_delete_not_written, L"Le mot de passe n’a pas été supprimé : le 
 // QC Réglages 22 (Designer): the empty list says how it fills (switch on), or why it does not (switch off).
 I18N(vault_list_empty_hint, L"Connectez-vous à un site : Browser proposera d’enregistrer son mot de passe.", L"Sign in to a site: Browser will offer to save its password.")
 I18N(vault_list_empty_off_hint, L"L’enregistrement des mots de passe est éteint. Allumez-le dans Réglages › Confidentialité › Mots de passe pour que Browser le propose.", L"Password saving is off. Turn it on in Settings › Privacy › Passwords so Browser can offer it.")
+// QC Réglages « Illisible » (Designer): the manager row's toast when the profile lock is held by another window (ReadVault Busy).
+I18N(vault_file_busy, L"Le fichier des mots de passe est utilisé par une autre fenêtre de Browser. Fermez-la, puis réessayez.", L"The password file is in use by another Browser window. Close it, then try again.")
 I18N(vault_file_unreadable, L"Le fichier des mots de passe ne peut pas être lu. Rien n’a été effacé. Fermez les autres fenêtres de Browser, puis réessayez.", L"The password file can’t be read. Nothing was deleted. Close other Browser windows, then try again.")
 I18N(download_blocked_reason_dangerous, L"Ce fichier a été signalé comme dangereux. Le téléchargement a été bloqué.", L"This file was reported as dangerous. The download was blocked.")
 I18N(download_blocked_reason_check, L"Le téléchargement a été bloqué, car sa sécurité n'a pas pu être vérifiée.", L"The download was blocked because its safety couldn’t be checked.")
