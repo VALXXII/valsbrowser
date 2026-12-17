@@ -687,6 +687,24 @@ static void SnapshotTests(Painter& painter) {
         if (dpi == 96 || dpi == 144) { wchar_t name[96]; std::swprintf(name, 96, L"%ls-%d.png", s.name, (int)dpi); CHECK(k.Save(name)); }
         layer.Drop(); painter.Unbind();
     }
+    // Every failure text of the update engine keeps the drawn body (one or two lines), French and English (QA 16/12
+    // Téléchargements 9: the texts now give the cause and the next step; the card is not made to grow for them).
+    {
+        const auto keep = I18n::Current();
+        for (auto locale : {I18n::Locale::Fr, I18n::Locale::En}) {
+            I18n::SetForProcess(locale);
+            const std::wstring texts[] = {TR(update_error_offline), TR(update_error_unreachable), TR(update_error_check_failed),
+                TR(update_error_download_failed), TR(update_error_prepare_folder), TR(update_error_write), TR(update_error_disk),
+                TR(update_error_package_digest), TR(update_error_package_invalid), TR(update_error_locked), TR(update_error_prepare),
+                TR(update_error_prepared_invalid), TR(update_error_launch_install), TRF(update_error_install_failed_kept, L"0.3.1261")};
+            for (const auto& text : texts) {
+                const auto g = painter.Measure(Describe(V(Phase::Error, 0, 0, -1, text)), 269);
+                CHECK(g.bodyLines >= 1 && g.bodyLines <= 2);
+                if (g.bodyLines > 2) std::fwprintf(stderr, L"  too long for the card (%d lines): %ls\n", g.bodyLines, text.c_str());
+            }
+        }
+        I18n::SetForProcess(keep);
+    }
     // Transition strips (real presenter frames, the real icon frames), 144 DPI: 8 frames each.
     auto strip = [&](const wchar_t* name, bool reduced, const View& from, const View& to, const double* times, double settleFrom, const View* after = nullptr, double afterAt = 0) {
         Canvas k; const float W = 14 + 8 * 283.f, H = 209.6f + 44;
