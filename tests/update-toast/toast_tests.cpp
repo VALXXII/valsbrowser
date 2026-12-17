@@ -94,6 +94,28 @@ static void LaterTests() {
     CHECK(CardView(V(Phase::Available, 0, 0, -1, L"", L"0.3.2"), L"").phase == Phase::Available);      // forgotten (manual check, new start)
     CHECK(CardView(V(Phase::Downloading, 1, 2, -1, L"", L"0.3.2"), L"0.3.2").phase == Phase::Downloading);
     CHECK(CardView(V(Phase::Ready, 0, 0, -1, L"", L"0.3.2"), L"0.3.2").phase == Phase::Ready);
+    // The card's cross (QA 16/12 Téléchargements 10): « En cours » and « Prête » hidden for the session, by version and phase.
+    CHECK(Hideable(Kind::Downloading) && Hideable(Kind::Ready) && !Hideable(Kind::Available) && !Hideable(Kind::Error) && !Hideable(Kind::Installing) && !Hideable(Kind::Installed));
+    CHECK(CanPutOff(Phase::Available) && CanPutOff(Phase::Downloading) && CanPutOff(Phase::Ready) && !CanPutOff(Phase::Error) && !CanPutOff(Phase::Installing));
+    Later hidden{L"0.3.2", Phase::Downloading};
+    CHECK(CardView(V(Phase::Downloading, 5, 10, 3, L"", L"0.3.2"), hidden).phase == Phase::Hidden);   // every progress step stays hidden
+    ForgetLater(hidden, V(Phase::Downloading, 6, 10, 2, L"", L"0.3.2"));
+    CHECK(hidden.version == L"0.3.2");
+    ForgetLater(hidden, V(Phase::Ready, 0, 0, -1, L"", L"0.3.2"));                                  // « Prête »: the card comes back
+    CHECK(hidden.version.empty() && CardView(V(Phase::Ready, 0, 0, -1, L"", L"0.3.2"), hidden).phase == Phase::Ready);
+    hidden = {L"0.3.2", Phase::Downloading};
+    ForgetLater(hidden, V(Phase::Error, 0, 0, -1, L"x", L"0.3.2"));                                  // a failure: back
+    CHECK(hidden.version.empty());
+    hidden = {L"0.3.2", Phase::Ready};
+    CHECK(CardView(V(Phase::Ready, 0, 0, -1, L"", L"0.3.2"), hidden).phase == Phase::Hidden);
+    ForgetLater(hidden, V(Phase::Ready, 0, 0, -1, L"", L"0.3.2"));                                    // re-published: still hidden
+    ForgetLater(hidden, V(Phase::Checking));
+    CHECK(hidden.version == L"0.3.2" && CardView(V(Phase::Ready, 0, 0, -1, L"", L"0.3.2"), hidden).phase == Phase::Hidden);
+    ForgetLater(hidden, V(Phase::Installing, 0, 0, -1, L"", L"0.3.2"));                               // installing: shown
+    CHECK(hidden.version.empty());
+    Later offer{L"0.3.2", Phase::Available};                                                          // « Plus tard » as before
+    ForgetLater(offer, V(Phase::Checking)); ForgetLater(offer, V(Phase::Available, 0, 0, -1, L"", L"0.3.2"));
+    CHECK(offer.version == L"0.3.2" && CardView(V(Phase::Available, 0, 0, -1, L"", L"0.3.2"), offer).phase == Phase::Hidden);
 }
 
 // The background follows the profile (Val, 2026-11-26): violet exactly Val's, grey neutral, the rest kept in sRGB
@@ -133,6 +155,24 @@ static void Show(Presenter& p, const View& v, M::Time at, float secondary = 85.6
 static Frame Step(Presenter& p, M::Time at) { p.Settle(at); return p.Sample(at); }
 
 static void MotionTests() {
+    // The cross (QA 16/12 Téléchargements 10): on En cours and Prête, there at once with the card, unchanged (no fade) from
+    // En cours to Prête, a 120 ms fade when it comes (Disponible -> En cours) or goes (-> Échec).
+    {
+        Presenter p = Fresh();
+        Show(p, V(Phase::Available), T0());
+        CHECK(Step(p, At(400)).close == 0);
+        Show(p, V(Phase::Downloading, 1, 100, 5), At(400));
+        CHECK(Step(p, At(460)).close > 0 && Step(p, At(460)).close < 1 && Near(Step(p, At(530)).close, 1));
+        bool kept = true;
+        Show(p, V(Phase::Ready), At(600));
+        for (int t = 600; t <= 4600; t += 16) kept = kept && Step(p, At(t)).close == 1;
+        CHECK(kept);
+        Show(p, V(Phase::Error), At(4700));
+        CHECK(Near(Step(p, At(4830)).close, 0));
+        Presenter q = Fresh(true);   // reduced motion: there with the card as well
+        Show(q, V(Phase::Ready), T0());
+        CHECK(Step(q, At(1)).close == 1);
+    }
     // Entrance: rises 8 DIP and fades in on the 1.0 / 0.3 s spring, no overshoot.
     {
         Presenter p = Fresh();
@@ -530,6 +570,16 @@ static void ClickAndDwellTests() {
     c.Down(1, 3);
     CHECK(c.Up(1, 3, a) == Action::Later);
     CHECK(c.Activate(0, 2, d) == Action::Cancel);
+    // The cross: « Later » on En cours and Prête only, the same arbitration as the buttons (QA 16/12 Téléchargements 10).
+    auto r = Describe(V(Phase::Ready)), e = Describe(V(Phase::Error));
+    c.Down(CloseSlot, 4);
+    CHECK(c.Up(CloseSlot, 4, d) == Action::Later);
+    CHECK(c.Activate(CloseSlot, 5, r) == Action::Later && c.Activate(CloseSlot, 5, r) == std::nullopt);   // once per content
+    CHECK(c.Activate(CloseSlot, 6, a) == std::nullopt && c.Activate(CloseSlot, 6, e) == std::nullopt);    // no cross there
+    c.Down(CloseSlot, 7);
+    CHECK(c.Up(0, 7, d) == std::nullopt);                                                                    // released on Annuler
+    const Rect x = CloseRect(269);
+    CHECK(Near(x.left, 269 - 11.4 - 24) && Near(x.top, 11.8) && Near(x.Width(), 24) && Near(x.Height(), 24));
     Dwell w; w.Start(T0());
     CHECK(!w.Expired(At(5999)) && w.Expired(At(6000)));
     w.Hold(true, At(5000));
@@ -1060,8 +1110,8 @@ static void AccessibilityWindowTests() {
     CHECK(owner != nullptr);
     struct OwnerGuard { HWND h; ~OwnerGuard() { if (h && IsWindow(h)) DestroyWindow(h); } } ownerGuard{owner};
     ShowWindow(owner, SW_SHOWNORMAL); Pump(100);
-    Toast toast; ToastOptions opt; opt.forceReducedMotion = 1;
-    CHECK(toast.Init(owner, repo + L"\\assets", [](Action) {}, opt));
+    Toast toast; ToastOptions opt; opt.forceReducedMotion = 1; std::vector<Action> acts;
+    CHECK(toast.Init(owner, repo + L"\\assets", [&](Action a) { acts.push_back(a); }, opt));
     HWND popup = toast.Window();
     auto* impl = reinterpret_cast<Toast::Impl*>(GetWindowLongPtrW(popup, GWLP_USERDATA));
     ForceCpuRaster(impl);
@@ -1095,10 +1145,39 @@ static void AccessibilityWindowTests() {
     CHECK(impl->announcements == 2);
     nodes = impl->AccessibleNodes();
     CHECK(!nodes.empty() && nodes[0].name == TR(update_toast_downloading) && nodes[0].status == FormatSize(1048576ull * 100, PaperTotal));
-    CHECK(nodes.size() == 2 && nodes[1].name == TR(common_cancel));
+    CHECK(nodes.size() == 3 && nodes[1].name == TR(common_cancel));
+    // The cross (QA 16/12 Téléchargements 10): the last control, « Hide », its tip as help, top-right inside the card.
+    CHECK(nodes[2].key == Toast::Impl::ButtonKey + CloseSlot && nodes[2].parent == Toast::Impl::CardKey && nodes[2].name == TR(update_toast_hide));
+    CHECK(nodes[2].help == TR(update_toast_hide_downloading_tip) && nodes[2].automationId == L"UpdateCardHide");
+    GetWindowRect(popup, &card);
+    CHECK(nodes[2].bounds.right <= card.right && nodes[2].bounds.top >= card.top && nodes[2].bounds.bottom < nodes[1].bounds.top);
+    CHECK(PumpUntil([&] { return impl->tips.CountForTest() == 1; }) && impl->tips.ToolForTest(CloseSlot + 1)->text == TR(update_toast_hide_downloading_tip));
+    // A click on the cross: « Later » for the host (the engine is never told: nothing is cancelled).
+    {
+        const float s = GetDpiForWindow(popup) / 96.f; const Rect x = CloseRect(impl->width);
+        const int cx = (int)std::lround((x.left + x.right) / 2 * s), cy = (int)std::lround((x.top + x.bottom) / 2 * s);
+        acts.clear();
+        SendMessageW(popup, WM_MOUSEMOVE, 0, MAKELPARAM(cx, cy)); CHECK(impl->hover == CloseSlot);
+        SendMessageW(popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(cx, cy)); SendMessageW(popup, WM_LBUTTONUP, 0, MAKELPARAM(cx, cy));
+        CHECK(PumpUntil([&] { return acts.size() == 1; }) && acts[0] == Action::Later);
+        SendMessageW(popup, WM_MOUSELEAVE, 0, 0);
+    }
     // Ready, then an error, then a new reason on the error card: each said once.
     toast.SetView(V(Phase::Ready));
     CHECK(PumpUntil([&] { return impl->announcements == 3; }));
+    nodes = impl->AccessibleNodes();
+    CHECK(nodes.size() == 3 && nodes[2].name == TR(update_toast_hide) && nodes[2].help == TR(update_toast_hide_ready_tip));
+    // Keyboard on « Prête »: « Redémarrer et installer », then the cross (the last Tab stop), Entrée hides.
+    toast.Focus(); Pump(50);
+    if (GetFocus() == popup) {
+        CHECK(impl->focus == 0);
+        SendMessageW(popup, WM_KEYDOWN, VK_TAB, 0); CHECK(impl->focus == CloseSlot);
+        SendMessageW(popup, WM_KEYDOWN, VK_TAB, 0); CHECK(impl->focus == 0);
+        SendMessageW(popup, WM_KEYDOWN, VK_TAB, 0); CHECK(impl->focus == CloseSlot);
+        acts.clear(); SendMessageW(popup, WM_KEYDOWN, VK_RETURN, 0);
+        CHECK(PumpUntil([&] { return acts.size() == 1; }) && acts[0] == Action::Later);
+        SendMessageW(popup, WM_KEYDOWN, VK_ESCAPE, 0); Pump(30);
+    } else std::printf("note: the card could not take the focus on this desktop: keyboard order checked by the model only\n");
     toast.SetView(V(Phase::Error, 0, 0, -1, L"first reason"));
     CHECK(PumpUntil([&] { return impl->announcements == 4; }));
     toast.SetView(V(Phase::Error, 0, 0, -1, L"second reason"));

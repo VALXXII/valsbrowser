@@ -5370,8 +5370,8 @@ void RefreshAboutStatus();
 bool installedToastReplaced=false;
 // « Plus tard » (Val, 2026-11-26, choice B): the card hides for this session only. The engine keeps its offer and saves
 // nothing (src/update-core.cpp), so it comes back at the next start; a newer version or the manual check shows it at once.
-std::wstring updateLaterVersion;
-void ShowUpdateView(){if(updatesStarted){auto v=updates.View();if(installedToastReplaced&&v.phase==BrowserUpdate::Phase::Installed)v=BrowserUpdate::View{};updateToast.SetView(BrowserUpdate::CardView(v,updateLaterVersion));}settingsDrawer.Changed();RefreshAboutStatus();}
+BrowserUpdate::Later updateLater;   // « Plus tard » / the card's cross: the version and phase hidden for this session
+void ShowUpdateView(){if(updatesStarted){auto v=updates.View();if(installedToastReplaced&&v.phase==BrowserUpdate::Phase::Installed)v=BrowserUpdate::View{};BrowserUpdate::ForgetLater(updateLater,v);updateToast.SetView(BrowserUpdate::CardView(v,updateLater));}settingsDrawer.Changed();RefreshAboutStatus();}
 // Periodic checks for a long-running browser: ONE one-shot timer, due-aware and re-armed after every
 // engine notification and every firing. Delay = time to the persisted next-check (6 h TTL / back-off),
 // never below 15 min nor above 6 h, so an idle browser wakes at most a few times per hour and usually
@@ -5384,7 +5384,7 @@ void ArmUpdateTimer(){
 void UpdateTimerFired(){KillTimer(window,UpdateTimerId);updateTimerDelayMs=0;if(updatesStarted&&!closingForInstall)updates.AutoCheck();ArmUpdateTimer();}
 void UpdateAction(BrowserUpdate::Action action){
     if(!updatesStarted||closingForInstall)return;
-    if(action==BrowserUpdate::Action::Later){const auto v=updates.View();if(v.phase==BrowserUpdate::Phase::Available)updateLaterVersion=v.version;Log(L"UPDATE later: card hidden for this session");ShowUpdateView();return;}
+    if(action==BrowserUpdate::Action::Later){const auto v=updates.View();if(BrowserUpdate::CanPutOff(v.phase))updateLater={v.version,v.phase};Log(L"UPDATE later: card hidden for this session (nothing cancelled)");ShowUpdateView();return;}
     // The session is saved before the helper exists and again by WM_CLOSE.
     if(action==BrowserUpdate::Action::RestartInstall)SaveSession();
     const auto result=updates.Perform(action);
@@ -5462,7 +5462,7 @@ void AboutUpdateAction(int button){
     if(button==MD::AboutDownloadButton){UpdateAction(BrowserUpdate::Action::Download);return;}
     if(button==MD::AboutRestartButton)UpdateAction(BrowserUpdate::Action::RestartInstall); // #60 handoff: closeWithoutPrompt, normal close
 }
-void CheckForUpdates(){if(UpdateCheckAvailable()){updateLaterVersion.clear();updates.CheckNow();ShowUpdateView();}}
+void CheckForUpdates(){if(UpdateCheckAvailable()){updateLater={};updates.CheckNow();ShowUpdateView();}}
 // Settings footer: "browser <v> · <statut>", kept within ~200 DIP at 14 px (hence the terse wording).
 // A manual check from the drawer goes through the engine like the menu command, so the toast
 // surfaces Available/Ready/Error by itself; "À jour" only lives here (the toast stays hidden).

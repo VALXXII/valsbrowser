@@ -47,6 +47,12 @@ struct Fade { float left, top; };
 inline constexpr Fade fadeOffer{-1, -73}, fadeDownload{-2, -100};
 inline constexpr float edgeLeft = 14, edgeBottom = 14.447f;
 inline constexpr float available = 209.59375f, downloading = 187.59375f, ready = 209.59375f;
+// The cross that hides « En cours » / « Prête » for the session (QA 16/12 Téléchargements 10, Designer 17/12): the
+// « Nouveautés » card's own (src/modal.h NotesPaper): a 24 box 10.8 / 10.4 inside the border (11.8 / 11.4 from the card's
+// edge), radius 3 (Design::Radius::inset), Phosphor bold close 16, ink #FFFFFF82 rising by (1 − #B3) on hover (modal.h
+// closeInk + (1 − P::body) × hover), the hovered / pressed fill of the Nouveautés close (Surface::hover / pressed).
+inline constexpr float closeTop = 11.8f, closeRight = 11.4f, closeBox = 24, closeGlyph = 16, closeRadius = 3;
+inline constexpr float closeInk = 0x82 / 255.f, closeHoverGain = 1 - 0xB3 / 255.f, closeHover = 51 / 255.f, closePressed = 62 / 255.f;
 }
 // Solid card, as before: no acrylic, blur or page transparency.
 inline constexpr float MaterialOpacity = 1.f;
@@ -60,6 +66,11 @@ enum class Kind { None, Available, Downloading, Ready, Installing, Installed, Er
 // Drawer: the Downloads drawer's animated icon (En cours).
 enum class Glyph { Tray, Check, Info, Drawer };
 struct Button { std::wstring label; Action action; };
+// The cards the cross can hide for the session (« Plus tard » keeps the offer's own button): never one that waits for
+// nothing (Installing, Installed) nor the failure (it asks for a gesture).
+inline bool Hideable(Kind k) { return k == Kind::Downloading || k == Kind::Ready; }
+// The cross's slot for clicks, focus and hover (after the one or two buttons: the last Tab stop).
+inline constexpr int CloseSlot = 2;
 struct Content {
     Kind kind = Kind::None;
     Glyph icon = Glyph::Tray;
@@ -159,6 +170,8 @@ inline Geometry Layout(const Content& c, float width, int bodyLines, float secon
     g.height = y + Paper::border - Paper::textTrim;
     return g;
 }
+// The cross's box, card-local DIP from the top-right corner (it never moves with the card's height or the buttons).
+inline Rect CloseRect(float width) { return {width - Paper::closeRight - Paper::closeBox, Paper::closeTop, width - Paper::closeRight, Paper::closeTop + Paper::closeBox}; }
 // Card width for an owner client (DIP); 0 = does not fit (card hidden, state kept).
 inline float FitWidth(float clientWidth, float edgeLeft, float reservedRight) {
     const float room = clientWidth - 2 * edgeLeft - reservedRight;
@@ -382,6 +395,7 @@ struct Frame {
     float secondary = 0;          // the secondary button's share of its slot (« Plus tard » folds 1 -> 0)
     float secondaryWidth = 0;     // its own width (label + 32)
     float actions = 0;            // the button row's presence (0 for Installing / Installed)
+    float close = 0;              // the cross's presence: 1 on En cours and Prête (kept, no fade, from one to the other)
     std::array<LayerFrame, 2> layers{};   // [0] outgoing (may be empty), [1] current: texts and button labels
     IconFrame icon, ghost;        // ghost: the outgoing icon during a cross-fade
     float ripple = -1;            // 0..1: the drawer's end ripple
@@ -398,7 +412,7 @@ inline Glyph StaticGlyph(Kind k) {
 class Presenter {
     std::array<Layer, 2> layers_{}; // [1] = current target content, [0] = outgoing
     bool hasOut_ = false, shown_ = false, exiting_ = false, reduced_ = false;
-    Channel opacity_, offset_, height_, fadeLeft_, fadeTop_, secondary_, actions_, check_, ghost_, main_;
+    Channel opacity_, offset_, height_, fadeLeft_, fadeTop_, secondary_, actions_, check_, ghost_, main_, close_;
     float secondaryWidth_ = 0;
     unsigned nextId_ = 1;
     // The drawer's icon while downloading, and its end.
@@ -437,6 +451,9 @@ class Presenter {
         if (c.buttons.size() > 1 && g.buttons.size() > 1) secondaryWidth_ = g.buttons[1].Width();
         Move(secondary_, c.buttons.size() > 1 ? 1.f : 0.f, now);
         Move(actions_, c.buttons.empty() ? 0.f : 1.f, now);
+        // The cross fades with the texts (120 ms) when it comes or goes; En cours -> Prête keeps it as it is.
+        const float close = Hideable(c.kind) ? 1.f : 0.f;
+        if (close != close_.Target()) close_.Tween(close, now, Timing::crossfade);
     }
     // Text layers: the outgoing fades in 120 ms, the incoming fades in 120 ms (both drawn squared: never two legible).
     void Swap(const Content& c, const Geometry& g, Time now) {
@@ -491,6 +508,7 @@ public:
             fadeLeft_.Snap(fade.left); fadeTop_.Snap(fade.top);
             if (c.buttons.size() > 1 && g.buttons.size() > 1) secondaryWidth_ = g.buttons[1].Width();
             secondary_.Snap(c.buttons.size() > 1 ? 1.f : 0.f); actions_.Snap(c.buttons.empty() ? 0.f : 1.f);
+            close_.Snap(Hideable(c.kind) ? 1.f : 0.f);   // it enters with the card
             if (reduced_) { offset_.Snap(0); opacity_.Tween(1, now, Timing::crossfade); }
             else { offset_.Snap(Timing::enterOffset); offset_.Spring(0, now, Timing::response); opacity_.Spring(1, now, Timing::response); }
             icon_ = DI::Model{}; drawer_ = c.kind == Kind::Downloading; glyph_ = StaticGlyph(c.kind);
@@ -570,6 +588,7 @@ public:
         f.fadeLeft = fadeLeft_.Value(now); f.fadeTop = fadeTop_.Value(now);
         f.secondary = NativeChrome::Motion::Clamp(secondary_.Value(now)); f.secondaryWidth = secondaryWidth_;
         f.actions = NativeChrome::Motion::Clamp(actions_.Value(now));
+        f.close = NativeChrome::Motion::Clamp(close_.Value(now));
         auto frame = [&](const Layer& l) {
             const float v = NativeChrome::Motion::Clamp(l.opacity.Value(now));
             return LayerFrame{&l.content, &l.geometry, v * v};
@@ -591,7 +610,7 @@ public:
     }
     bool Moving(Time now) const {
         if (!shown_) return false;
-        for (const Channel* c : {&opacity_, &offset_, &height_, &fadeLeft_, &fadeTop_, &secondary_, &actions_, &check_, &ghost_, &main_})
+        for (const Channel* c : {&opacity_, &offset_, &height_, &fadeLeft_, &fadeTop_, &secondary_, &actions_, &check_, &ghost_, &main_, &close_})
             if (c->Moving(now)) return true;
         return layers_[1].opacity.Moving(now) || (hasOut_ && layers_[0].opacity.Moving(now)) || IconMoving(now) || pending_;
     }
@@ -599,7 +618,7 @@ public:
     void Settle(Time now) {
         Advance(now);
         if (shown_ && exiting_ && !opacity_.Moving(now)) { shown_ = exiting_ = hasOut_ = pending_ = false; icon_ = DI::Model{}; drawer_ = false; return; }
-        for (Channel* c : {&opacity_, &offset_, &height_, &fadeLeft_, &fadeTop_, &secondary_, &actions_, &check_, &ghost_, &main_}) c->Settle(now);
+        for (Channel* c : {&opacity_, &offset_, &height_, &fadeLeft_, &fadeTop_, &secondary_, &actions_, &check_, &ghost_, &main_, &close_}) c->Settle(now);
         layers_[1].opacity.Settle(now);
         if (hasOut_ && !layers_[0].opacity.Moving(now)) hasOut_ = false;
         icon_.Settle(now);
@@ -620,13 +639,15 @@ public:
     void Cancel() { down_ = -1; }
     std::optional<Action> Up(int button, unsigned generation, const Content& c) {
         const int down = down_; const unsigned gen = downGen_; down_ = -1;
-        if (button < 0 || button != down || gen != generation || button >= (int)c.buttons.size()) return std::nullopt;
+        if (button < 0 || button != down || gen != generation) return std::nullopt;
         return Activate(button, generation, c);
     }
     // Keyboard and pointer share the repeat guard: one activation per action per generation.
     std::optional<Action> Activate(int button, unsigned generation, const Content& c) {
-        if (button < 0 || button >= (int)c.buttons.size()) return std::nullopt;
-        const Action a = c.buttons[button].action;
+        // The cross: « Later », the host hides the card for this session (it never cancels a download).
+        const bool cross = button == CloseSlot && Hideable(c.kind);
+        if (!cross && (button < 0 || button >= (int)c.buttons.size())) return std::nullopt;
+        const Action a = cross ? Action::Later : c.buttons[button].action;
         if (firedGen_ == generation && fired_ && *fired_ == a) return std::nullopt;
         firedGen_ = generation; fired_ = a;
         return a;

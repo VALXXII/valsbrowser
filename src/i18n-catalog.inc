@@ -1050,6 +1050,9 @@ I18N(update_toast_installed_body, L"La nouvelle mise à jour a bien été instal
 I18N(update_toast_failed, L"Échec de la mise à jour", L"Update failed")
 I18N(update_toast_failed_body, L"La mise à jour n'a pas pu aboutir.", L"The update could not be completed.")
 I18N(update_toast_dismiss, L"Ignorer", L"Dismiss")
+I18N(update_toast_hide, L"Masquer", L"Hide")
+I18N(update_toast_hide_ready_tip, L"Masquer jusqu’au prochain démarrage", L"Hide until the next start")
+I18N(update_toast_hide_downloading_tip, L"Masquer (le téléchargement continue)", L"Hide (the download keeps going)")
 I18N(agent_generic, L"Agent", L"Agent")  // same: same word in both languages
 
 // ---- Network and TLS error pages (src/error-pages.h) ---------------------------------

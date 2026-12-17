@@ -610,6 +610,9 @@ void TestEngineDownload() {
     g_views.clear();
     int notifiesBefore = g_notifies;
     CHECK(e.Perform(Action::Download) == UpdateCore::ActionResult::Handled);
+    // The card's cross while downloading (QA 16/12 Téléchargements 10) sends « Later »: it never cancels the download.
+    CHECK(PumpUntil([&] { return PhaseOf(e) == Phase::Downloading; }, 5000));
+    CHECK(e.Perform(Action::Later) == UpdateCore::ActionResult::Ignored && PhaseOf(e) == Phase::Downloading);
     CHECK(PumpUntil([&] { return PhaseOf(e) == Phase::Ready; }, 20000));
     int notifies = g_notifies - notifiesBefore;
     CHECK(notifies >= 3 && notifies <= 60);  // bounded (<= 10 Hz) yet live
@@ -628,7 +631,8 @@ void TestEngineDownload() {
     CHECK(UP::VerifyStagedTree(f.root + L"\\updates\\staging\\0.3.2", "0.3.2", error));
     CHECK(!UP::PathExists(f.root + L"\\updates\\downloads\\browser-0.3.2-win-x64.lsrupd.partial"));
     e.Shutdown();
-    // Restart: staged payload => Ready once, not repeated after that.
+    // Restart: staged payload => Ready at EVERY start until installed (QA 16/12 Téléchargements 10: the card's cross hides
+    // it for the session only), and on a manual check.
     {
         UpdateCore::Engine e2;
         g_engine = &e2;
@@ -638,11 +642,17 @@ void TestEngineDownload() {
         UpdateCore::Engine e3;
         g_engine = &e3;
         e3.Start(f.Config());
-        Pump(300);
-        CHECK(PhaseOf(e3) == Phase::Hidden);
+        CHECK(PumpUntil([&] { return PhaseOf(e3) == Phase::Ready; }, 3000));
+        CHECK(e3.Perform(Action::Later) == UpdateCore::ActionResult::Ignored);   // hiding is the host's: nothing changes here
+        CHECK(PhaseOf(e3) == Phase::Ready);
         e3.CheckNow();
         CHECK(PhaseOf(e3) == Phase::Ready);
         e3.Shutdown();
+        UpdateCore::Engine e5;   // a third start: still offered
+        g_engine = &e5;
+        e5.Start(f.Config());
+        CHECK(PumpUntil([&] { return PhaseOf(e5) == Phase::Ready; }, 3000));
+        e5.Shutdown();
     }
     // A tampered staged payload is not offered.
     WriteText(f.root + L"\\updates\\staging\\0.3.2\\browser.exe", "tampered");

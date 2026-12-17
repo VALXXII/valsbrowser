@@ -746,11 +746,11 @@ void Engine::RunCheck(std::uint64_t gen, bool manual, bool startup, bool thenDow
             if (gen != generation_) return;
             stagedVersion_ = staged;
         }
-        if (manual || state.notified != "ready:" + staged) {
-            if (Publish(gen, Make(Phase::Ready, staged)) && !manual) {
-                state.notified = "ready:" + staged;
-                SaveState(state);
-            }
+        // « Prête » at every start until it is installed (QA 16/12 Téléchargements 10): its cross hides it for the session
+        // only (the host), so the next start shows it again. « notified » is still written (older builds read it).
+        if (Publish(gen, Make(Phase::Ready, staged)) && !manual && state.notified != "ready:" + staged) {
+            state.notified = "ready:" + staged;
+            SaveState(state);
         }
         return;
     }
