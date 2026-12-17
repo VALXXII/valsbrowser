@@ -207,6 +207,8 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
         ContextToast::Toast t; Require(t.Create(instance, owner, root), "long error toast created");
         RECT tipAt{}; std::wstring tip; int tips = 0; t.onTip = [&](RECT r, const std::wstring& text) { tipAt = r; tip = text; ++tips; };
         const std::wstring ev = root + L"/build/sandbox/toast-lines"; CreateDirectoryW((root + L"/build").c_str(), nullptr); CreateDirectoryW((root + L"/build/sandbox").c_str(), nullptr); CreateDirectoryW(ev.c_str(), nullptr);
+        Require(ContextToast::Ellipsis(L"dans un instant.") == L"dans un instant\u2026" && ContextToast::Ellipsis(L"vérifiez le câble, ") == L"vérifiez le câble\u2026"
+                && ContextToast::Ellipsis(L"Attention\u00A0:") == L"Attention\u2026", "B1: the punctuation before « … » goes (« instant… », not « instant.… »)");
         auto spec = [](const std::wstring& detail, bool button) { ContextToast::Spec s; s.automationId = L"LongErrorToast"; s.icon = ContextToast::Icon::Error; s.error = true; s.durationMs = 6000;
             s.message = TR(toast_save_failed); s.detail = detail; if (button) s.action = TR(downloads_action_retry); return s; };
         const std::wstring words[2] = {L"L’imprimante est hors ligne ou ne répond plus. Allumez-la, vérifiez le câble et le papier, puis réessayez dans un instant",
@@ -243,6 +245,7 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
                         reached = std::min(lines, 4);
                         if (lines > 3) {
                             Require(t.CutForTest() && t.ShownForTest().size() > 1 && t.ShownForTest().back() == L'…' && t.ShownForTest().size() <= d.size() + 1, "past 3 lines: cut with « … »");
+                            Require(std::wstring_view(L" .,;:!?").find(t.ShownForTest()[t.ShownForTest().size() - 2]) == std::wstring_view::npos, "no space or punctuation before « … »");
                             Require(t.TipForTest() == d, "the whole reason as tooltip");
                             tips = 0; t.HoverTextForTest(true); Require(tips == 1 && tip == d && tipAt.right > tipAt.left, "pointer over the text: the whole reason in the tooltip");
                             t.HoverTextForTest(false); Require(tips == 2 && tip.empty(), "pointer away: the tooltip goes");

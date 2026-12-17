@@ -38,6 +38,7 @@
 #include <windowsx.h>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "tooltip.h"
 
@@ -87,6 +88,8 @@ inline Spec SavingSpec(float progress, const std::wstring& what = TR(toast_compl
 }
 inline Spec BriefSpec(const std::wstring& text, Icon icon = Icon::None) { Spec s; s.kind = Kind::Brief; s.automationId = L"BriefToast"; s.message = text; s.icon = icon; s.durationMs = 3000; s.closable = false; return s; }
 
+// Before « … »: no space and no punctuation (« instant.… » reads « instant… »).
+inline std::wstring Ellipsis(std::wstring t) { while (!t.empty() && std::wstring_view(L" \u00A0\u202F.,;:!?").find(t.back()) != std::wstring_view::npos) t.pop_back(); return t + L"\u2026"; }
 class Toast {
 public:
     enum Hit { None = 0, ActionHit = 1, CloseHit = 2 };
@@ -124,7 +127,7 @@ private:
     // The longest start of `text` that, with « … », keeps to maxLines lines of `width` (never between a surrogate pair).
     std::wstring Cut(const std::wstring& text, float width) {
         size_t lo = 0, hi = text.size();
-        auto at = [&](size_t n) { while (n > 0 && n < text.size() && IS_LOW_SURROGATE(text[n])) --n; std::wstring t = text.substr(0, n); while (!t.empty() && t.back() == L' ') t.pop_back(); return t + L"\u2026"; };
+        auto at = [&](size_t n) { while (n > 0 && n < text.size() && IS_LOW_SURROGATE(text[n])) --n; return Ellipsis(text.substr(0, n)); };
         while (lo < hi) { const size_t mid = (lo + hi + 1) / 2; if (PopupKit::Measure(chrome_, at(mid), width, {14, 20}, true).lines <= Layout::maxLines) lo = mid; else hi = mid - 1; }
         return at(lo);
     }
