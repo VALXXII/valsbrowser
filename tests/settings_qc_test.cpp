@@ -102,6 +102,18 @@ int wmain(int argc, wchar_t** argv) {
             }
             shot(dr, L + L"-18-card-" + std::to_wstring(static_cast<int>(h)), h);
         }
+        {   // « DuckDuckGo » next to « Moteur de recherche »: right-aligned at the same edge as its neighbours' values.
+            dr.HeightOverrideForTest(920); dr.SettleForTest(); const auto slots = dr.SlotsForTest();
+            const auto* engine = Hit(slots, SettingsUI::CatEngine); const auto* home = Hit(slots, SettingsUI::HomePageHit); const auto* tabs = Hit(slots, SettingsUI::CatTabs);
+            if (engine && home && tabs) {
+                const auto e = dr.TrailingForTest(*engine), h = dr.TrailingForTest(*home), t = dr.TrailingForTest(*tabs);
+                const float labelEnd = e.labelLeft + dr.TextWidthForTest(engine->text, 16), valueW = dr.TextWidthForTest(engine->value, 14);
+                std::printf("     engine row: label %.1f..%.1f, value %.1f..%.1f (natural %.1f), neighbours' value right %.1f / %.1f\n", e.labelLeft, labelEnd, e.valueLeft, e.valueRight, valueW, h.valueRight, t.valueRight);
+                Check(std::abs(e.valueRight - h.valueRight) < .01f && std::abs(e.valueRight - t.valueRight) < .01f, "DuckDuckGo: its value ends where its neighbours' do (right-aligned)");
+                Check(e.valueLeft - labelEnd >= 8 - .01f, "DuckDuckGo: at least 8 DIP between the label and the value");
+            } else Check(false, "engine, home page and tabs rows found");
+            shot(dr, L + L"-engine-row", 920);
+        }
         // 5: « Plus tard » — the card goes, nothing left in the list.
         dr.HeightOverrideForTest(400); dr.ActivateForTest(SettingsUI::DefaultLater, true); dr.SettleForTest();
         Check(!dr.CardShownForTest() && !OfKind(dr.SlotsForTest(), Kind::Card), "5: « Plus tard »: the card has gone (list mode too)");
