@@ -334,7 +334,7 @@ NativeChrome::FolderPicker::Popover folderPicker;   // #138 « Personnaliser… 
 constexpr int SidebarToggleCommand=NativeChrome::Chrome::SidebarToggleId;int forcedLayout=-1;BrowserSettings::TabsPosition LayoutInEffect();void LogLayout();std::wstring LayoutLine();int TabLayoutArg(const wchar_t* args);bool SidebarEdgeDown(float x);void SidebarEdgeMove(float x);void SidebarEdgeUp(bool commit);void SidebarEdgeLook(int state);bool SidebarEdgeKey(WPARAM key);void SidebarEdgeReset();bool SidebarEdgeDragging();void ApplyLayout();float DrawerReserveDip();void SyncDrawerReserve();void SetTabsPosition(BrowserSettings::TabsPosition p);void SidebarPopover(bool open);bool AnnotationButtonDimmed();RECT RegionScreen(int id);bool ColumnPopoverAt(int id,float gap,POINT& bottomLeft);void UpdateFont();void SidebarPrepare();void ToggleSidebar();void SidebarHoles();bool SidebarDragMove(POINT point);void SidebarDragEnd(bool commit);
 extern bool keepSettingsAcrossLayout; /* the Réglages drawer stays open across a layout change it made (ApplyLayout) */
 // « Onglets » (quality review 16/12): src/tabs-integration.h, included at the end.
-constexpr UINT_PTR SidebarAutoScrollTimerId=0x5441,LayoutDrawersTimerId=0x5442;void TabsAnnounce(long long key,const std::wstring& text,const wchar_t* activity);void CloseTabByKeys(int index);void MoveTabByKeys(int step);void SidebarAutoScroll(float y);void SidebarAutoScrollTick();void FocusModeAnnounce();void SessionNotSaved();void VolumesNotSaved(bool busy);void ReopenTabLimit();bool LayoutWaitsForDrawers(bool keep);void LayoutDrawersTick();
+constexpr UINT_PTR SidebarAutoScrollTimerId=0x5441,LayoutDrawersTimerId=0x5442;void TabsAnnounce(long long key,const std::wstring& text,const wchar_t* activity);void CloseTabByKeys(int index);void MoveTabByKeys(int step);void SidebarAutoScroll(float y);void SidebarAutoScrollTick();void FocusModeAnnounce();void SessionNotSaved(int why);void VolumesNotSaved(int why);int TabsWriteFailure(int error);int TabsReplaceFailure(unsigned long error);void TabsSavedAgain(const wchar_t* id);void ReopenTabLimit();bool LayoutWaitsForDrawers(bool keep);void LayoutDrawersTick();
 bool SyncBookmarkChrome();void BookmarksChanged();void ToggleBookmarksDrawer(bool keyboard);bool BookmarkedSite(const std::wstring& site);long long AccessibleBandItemKey(int region);
 // Self-update host hooks (no-ops in unstamped builds).
 std::wstring AboutTitle(){
@@ -1591,8 +1591,8 @@ void SaveSession(){
     for(auto& tab:pages)state.urls.push_back(tab->home?"":Utf8(tab->uri));
     state.groups=SessionGroups();
     const auto path=std::filesystem::path(sessionFile),temp=std::filesystem::path(sessionFile+L".tmp");
-    {std::ofstream out(temp,std::ios::binary|std::ios::trunc);BrowserSession::Write(out,state);out.close();if(!out){Log(L"SESSION save failed");SessionNotSaved();return;}}
-    if(!MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){Log(L"SESSION replace failed");SessionNotSaved();}
+    errno=0;{std::ofstream out(temp,std::ios::binary|std::ios::trunc);BrowserSession::Write(out,state);out.close();if(!out){const int why=TabsWriteFailure(errno);Log(L"SESSION save failed");SessionNotSaved(why);return;}}
+    if(!MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){const int why=TabsReplaceFailure(GetLastError());Log(L"SESSION replace failed");SessionNotSaved(why);}else TabsSavedAgain(L"TabsNotSavedToast");
     PublishProfileWindow(); // the other windows' profile menus read this window's tabs
 }
 // Visited sites for the address suggestions, beside `session` (UTF-8, atomic replace).

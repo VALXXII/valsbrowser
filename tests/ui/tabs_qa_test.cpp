@@ -83,16 +83,24 @@ int wmain(int argc, wchar_t** argv) {
         std::filesystem::create_directories(good); std::filesystem::remove_all(out + L"\\missing");
         sessionFile = bad + L"\\session"; tabsToastShown = {}; SaveSession();
         QaExpect(tabsToastShown.id == L"TabsNotSavedToast" && tabsToastShown.done, "9: session not written: the error toast");
-        sessionFile = good + L"\\session"; std::filesystem::remove(sessionFile); if (tabsToastShown.done) tabsToastShown.done(true);
+        QaExpect(tabsToastShown.detail == TR(not_saved_busy) && tabsToastShown.help == TR(not_saved_busy_help),
+                 "9: a folder that is not there: « Fichier occupé ou inaccessible » on the line, the whole sentence for the tooltip and screen readers");
+        sessionFile = good + L"\\session"; std::filesystem::remove(sessionFile); tabsToastCleared.clear(); if (tabsToastShown.done) tabsToastShown.done(true);
+        QaExpect(tabsToastCleared == L"TabsNotSavedToast", "9: the save that worked takes the toast away");
         {   std::string bytes; ProfileStore::ReadAll(sessionFile, bytes); std::istringstream in(bytes); const auto back = BrowserSession::Read(in);
             QaExpect(back.urls.size() == 2 && back.active == 1, "9: « Réessayer » writes the session"); }
         dataDir = bad; tabsToastShown = {}; SaveAudioVolumes();
-        QaExpect(tabsToastShown.id == L"VolumesNotSavedToast" && tabsToastShown.done, "9: volumes not written: the error toast");
+        QaExpect(tabsToastShown.id == L"VolumesNotSavedToast" && tabsToastShown.done && !tabsToastShown.detail.empty() && !tabsToastShown.help.empty(), "9: volumes not written: the error toast, a reason and its sentence");
         dataDir = good; std::filesystem::remove(AudioFile()); if (tabsToastShown.done) tabsToastShown.done(true);
         QaExpect(std::filesystem::exists(AudioFile()), "9: « Réessayer » writes the volumes");
         dataDir = bad; windowClosing = true; tabsToastShown = {}; SaveAudioVolumes(); sessionFile = bad + L"\\session"; SaveSession(); windowClosing = false;
         QaExpect(tabsToastShown.id.empty(), "9: nothing while the window closes (it is gone right after)");
-        QaExpect(std::wstring(TR(profile_write_failed_detail)).find(L'.') != std::wstring::npos && std::wstring(TR(profile_busy_detail)).size() > 20, "9: the reasons are sentences");
+        QaExpect(TabsWriteFailure(ENOSPC) == 1 && TabsWriteFailure(EACCES) == 2 && TabsWriteFailure(EROFS) == 2 && TabsWriteFailure(ENOENT) == 0 &&
+                 TabsReplaceFailure(ERROR_DISK_FULL) == 1 && TabsReplaceFailure(ERROR_HANDLE_DISK_FULL) == 1 && TabsReplaceFailure(ERROR_WRITE_PROTECT) == 2 &&
+                 TabsReplaceFailure(ERROR_ACCESS_DENIED) == 0 && TabsReplaceFailure(ERROR_SHARING_VIOLATION) == 0,
+                 "9: the reason comes from the error: disk full, write-protected, else busy or unreachable (a held file: access denied at the replace)");
+        for (auto help : {TR(not_saved_disk_full_help), TR(not_saved_write_protected_help), TR(not_saved_busy_help), TR(profile_busy_detail)})
+            QaExpect(std::wstring(help).find(L". ") != std::wstring::npos && std::wstring(help).find(L":\\") == std::wstring::npos, "9: the tooltip says the reason, then what to do, no path");
         sessionReady = false; dataDir = good;
     }
 
