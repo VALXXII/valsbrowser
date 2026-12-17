@@ -17,6 +17,7 @@
 #include "../../src/profile-dialog.h"
 #include "../../src/profile-delete-dialog.h"
 #include "../../src/context-toast.h"
+#include "../../src/profile-undo-retry.h"
 #include "../../src/profile-args.h"
 #include "../../src/workspace-failover.h"
 #include "../../src/modal.h"
@@ -407,17 +408,59 @@ int wmain(int argc, wchar_t** argv) {
         NativeChrome::ContextToast::Toast toast;
         if (owner && toast.Create(wc.hInstance, owner, root)) {
             const RECT page{0, 0, 800, 600};
-            {   // Review 17/12 (Designer B): the « Réessayer » notice of a failed undo ends once: a notice that replaces it, or its close, = the cross
-                int ended = 0; bool acted = true;
+            {   // The toast's own callback ends once: replaced (Replacing() true) or closed (Replacing() false), never as acted
+                int ended = 0; bool acted = true, replacing = false;
                 NativeChrome::ContextToast::Spec e; e.automationId = L"ProfileUndoFailedToast"; e.icon = NativeChrome::ContextToast::Icon::Error; e.error = true; e.durationMs = 0;
                 e.message = TR(profile_undo_failed); e.detail = TR(profile_undo_failed_in_use); e.action = TR(profile_undo_retry);
-                toast.Show(e, page, [&](bool a) { ++ended; acted = a; }); toast.PaintForTest();
+                toast.Show(e, page, [&](bool a) { ++ended; acted = a; replacing = toast.Replacing(); }); toast.PaintForTest();
                 Expect(toast.RenderForTest(root, (out + L"/profile-undo-retry.png").c_str()), "failed undo with « Réessayer » renders");
                 toast.Show(NativeChrome::ContextToast::BriefSpec(L"Autre"), page, [](bool) {});
-                Expect(ended == 1 && !acted, "a notice that replaces « Réessayer » ends it like the cross (the hold is released, nothing erased then)");
-                toast.Show(e, page, [&](bool a) { ++ended; acted = a; }); toast.HideNow();
-                Expect(ended == 2 && !acted, "closing it ends it once, never as « Réessayer »");
-            }            NativeChrome::ContextToast::Spec d; d.kind = NativeChrome::ContextToast::Kind::Card; d.profileCard = true; d.inlineAction = true; d.durationMs = 0; d.closable = false;
+                Expect(ended == 1 && !acted && replacing, "a notice that takes its place: done(false) once, Replacing() true");
+                toast.Show(e, page, [&](bool a) { ++ended; acted = a; replacing = toast.Replacing(); }); toast.ActivateForTest(NativeChrome::ContextToast::Toast::CloseHit);
+                Expect(ended == 2 && !acted && !replacing, "its ✕: done(false) once, Replacing() false");
+            }
+            {   // Designer 17/12: « Réessayer » parked by a notice that takes its place, back once the screen is free; only ✕ gives up
+                namespace CT = NativeChrome::ContextToast;
+                CT::Spec e; e.automationId = L"ProfileUndoFailedToast"; e.icon = CT::Icon::Error; e.error = true; e.durationMs = 0;
+                e.message = TR(profile_undo_failed); e.detail = TR(profile_undo_failed_busy); e.action = TR(profile_undo_retry);
+                CT::Spec other; other.automationId = L"ErrorNotice"; other.icon = CT::Icon::Error; other.error = true; other.durationMs = 0; other.message = L"Autre"; other.detail = L"Une autre raison.";
+                int retried = 0, released = 0, parkedSaid = 0;
+                ProfileUndoRetry::Notice n; n.toast = &toast; n.page = [&] { return page; };
+                n.retry = [&] { ++retried; }; n.release = [&] { ++released; }; n.parked = [&] { ++parkedSaid; };
+                auto ours = [&] { return toast.Visible() && toast.Current().automationId == L"ProfileUndoFailedToast"; };
+                auto gone = [&] { toast.HideNow(); };   // the other notice has gone (its exit over)
+                // replaced once
+                n.Offer(e);
+                Expect(ours() && !toast.Current().silent && toast.Current().closeName == TR(profile_undo_close), "« Réessayer » offered: announced, its ✕ named « Fermer : le profil sera supprimé définitivement »");
+                toast.Show(other, page, [](bool) {});
+                Expect(n.Parked() && released == 0 && parkedSaid == 1, "replaced once: parked, the retry kept (nothing released)");
+                Expect(n.Tick() && toast.Current().automationId == L"ErrorNotice", "while the other notice shows: it waits, never over it");
+                Expect(toast.Current().closeName.empty(), "every other notice keeps « Fermer » for its ✕");
+                gone(); Expect(!n.Tick() && ours() && toast.Current().silent && n.Returns() == 1, "replaced once: back once the other has gone, not announced again");
+                // replaced twice in a row: back after the last
+                toast.Show(other, page, [](bool) {}); CT::Spec third = other; third.message = L"Troisième";
+                toast.Show(third, page, [](bool) {});
+                Expect(n.Parked() && n.Tick() && toast.Current().message == L"Troisième" && released == 0, "replaced twice: still parked behind the last");
+                gone(); Expect(!n.Tick() && ours() && toast.Current().silent && n.Returns() == 2 && released == 0, "replaced twice: back after the last, quietly");
+                // « Réessayer » after a return
+                toast.ActivateForTest(CT::Toast::ActionHit);
+                Expect(retried == 1 && released == 0 && !n.Active(), "« Réessayer » after a return: the retry runs");
+                // success after a return: the retry restores; a later notice never brings it back
+                n.Offer(e); toast.Show(other, page, [](bool) {}); gone(); n.Tick();
+                toast.ActivateForTest(CT::Toast::ActionHit);
+                CT::Spec restored; restored.kind = CT::Kind::Card; restored.message = L"Profil « Travail » rétabli"; restored.durationMs = 0;
+                toast.Show(restored, page, [](bool) {}); toast.Show(other, page, [](bool) {}); gone();
+                Expect(retried == 2 && !n.Tick() && !toast.Visible() && released == 0, "success after a return: the notice is over, never back");
+                // ✕: the only give-up (and Échap, its key)
+                n.Offer(e); toast.ActivateForTest(CT::Toast::CloseHit);
+                Expect(released == 1 && !n.Active() && !n.Tick(), "✕: given up once (the hold released, the data erased later)");
+                n.Offer(e); toast.Show(other, page, [](bool) {}); gone(); n.Tick(); toast.KeyForTest(VK_ESCAPE);
+                Expect(released == 2 && !n.Active(), "Échap on it after a return: given up like ✕");
+                // the window going while parked: its owner ends it (ProfilesClosing → ReleaseUndoRetry → Clear)
+                n.Offer(e); toast.Show(other, page, [](bool) {}); n.Clear(); gone();
+                Expect(!n.Tick() && !toast.Visible() && released == 2, "cleared by its owner while parked: never back, no second release");
+            }
+            NativeChrome::ContextToast::Spec d; d.kind = NativeChrome::ContextToast::Kind::Card; d.profileCard = true; d.inlineAction = true; d.durationMs = 0; d.closable = false;
             d.message = L"Profil « Travail » supprimé"; d.detail = L"Effacement définitif dans 7 s."; d.action = L"Annuler";
             toast.Show(d, page, [](bool) {}); toast.PaintForTest();
             Expect(toast.SizeDip().cx == 320 && toast.SizeDip().cy == 2 + 32 + 20 + 16 + 32, "deleted notice: 320 wide, header + inline row (Paper Y8Y-0)");

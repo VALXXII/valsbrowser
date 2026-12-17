@@ -1048,6 +1048,7 @@ I18N(profile_undo_failed_in_use, L"Un de ses fichiers est utilisé par un autre 
 I18N(profile_undo_failed_write, L"Le fichier des profils n’a pas pu être écrit. Ses données restent de côté ; elles seront effacées plus tard.", L"The profiles file couldn’t be written. Its data stays set aside; it will be erased later.")
 I18N(profile_undo_failed_read, L"Le fichier des profils n’a pas pu être lu. Ses données restent de côté ; elles seront effacées plus tard.", L"The profiles file couldn’t be read. Its data stays set aside; it will be erased later.")
 I18N(profile_undo_retry, L"Réessayer", L"Try again")
+I18N(profile_undo_close, L"Fermer : le profil sera supprimé définitivement", L"Close: the profile will be deleted for good")
 I18N(profile_restored, L"Profil « {0} » rétabli", L"Profile “{0}” restored")
 I18N(profile_restored_windows_one, L"Ses données et les onglets de sa fenêtre sont intacts ; elle ne se rouvre pas seule.", L"Its data and the tabs of its window are intact; the window doesn’t reopen on its own.")
 I18N(profile_restored_windows_other, L"Ses données et les onglets de ses {0} fenêtres sont intacts ; elles ne se rouvrent pas seules.", L"Its data and the tabs of its {0} windows are intact; they don’t reopen on their own.")
