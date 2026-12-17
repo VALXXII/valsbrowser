@@ -237,8 +237,11 @@ public:
         return true;
     }
     // Writes the conversation and its row of the index; the oldest conversations beyond MaxConversations are removed.
-    bool Save(const Conversation& c) const {
-        if (!ValidId(c.head.id)) return false;
+    // QC chat 16: `why` says why it was not written (too large, its file, the index) — the chat says it, the log too.
+    enum class SaveError { None, TooLarge, File, Index };
+    bool Save(const Conversation& c, SaveError* why = nullptr) const {
+        SaveError ignored; SaveError& err = why ? *why : ignored; err = SaveError::None;
+        if (!ValidId(c.head.id)) { err = SaveError::File; return false; }
         // M12 (review R): saves run on the thread pool, several at once — one at a time (the index is read, changed, written,
         // through one temporary file), and a copy older than the last one written for this conversation is not written
         static std::mutex lock; static std::map<std::wstring, std::int64_t> written;
@@ -252,13 +255,15 @@ public:
         for (std::size_t i = from; i < c.items.size(); ++i) items.Push(c.items[i]);
         v.Set("items", std::move(items));
         const std::string text = SJ::Serialize(v) + "\n";
-        if (text.size() > MaxFileBytes || !WriteFileAtomic(FileOf(c.head.id), text)) return false;
+        if (text.size() > MaxFileBytes) { err = SaveError::TooLarge; return false; }
+        if (!WriteFileAtomic(FileOf(c.head.id), text)) { err = SaveError::File; return false; }
         auto rows = List(); rows.erase(std::remove_if(rows.begin(), rows.end(), [&](const Header& h) { return h.id == c.head.id; }), rows.end());
         rows.insert(rows.begin(), c.head);
         std::stable_sort(rows.begin(), rows.end(), [](const Header& a, const Header& b) { return a.updatedAt > b.updatedAt; });
         while (rows.size() > MaxConversations) { DeleteFileW(FileOf(rows.back().id).c_str()); rows.pop_back(); }
         SJ::Value idx = SJ::Value::Obj(); idx.Set("v", SJ::Value::Int(1)); SJ::Value arr = SJ::Value::Arr(); for (const auto& h : rows) arr.Push(h.ToJson()); idx.Set("conversations", std::move(arr));
-        return WriteFileAtomic(IndexFile(), SJ::Serialize(idx) + "\n");
+        if (!WriteFileAtomic(IndexFile(), SJ::Serialize(idx) + "\n")) { err = SaveError::Index; return false; }
+        return true;
     }
     bool Remove(const std::string& id) const {
         if (!ValidId(id)) return false;

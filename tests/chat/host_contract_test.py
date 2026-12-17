@@ -799,6 +799,13 @@ mr = block_after(turn, 'void ModeRefused(')
 pmr = block_after(turn, 'bool PromptModeReady()')
 check('turn.problem = ModeProblem();' in mr and 'turn.problem = ModeProblem();' in pmr, 'QC 7: a refused mode ends the turn with « X n\'a pas accepté ce mode · Choisissez-en un autre »')
 check('TR(chat_err_generic_title)' not in turn.replace('title != std::wstring(TR(chat_err_generic_title))', ''), 'QC 7: no turn ends on the generic title (another chat in the folder says so)')
+# QC 16: a failed save is written in the log with its cause and said on a neutral strip (this conversation only, gone at the
+# next save that works); a conversation that cannot be read says so instead of closing the history in silence
+sc = block_after(host_h, 'void SaveConvo() {')
+check('History().Save(*copy, why.get())' in sc and 'Diag(' in sc and 'Strip("save", "neutral"' in sc and 'ClearStrip("save")' in sc and 'OutputDebugStringW' not in sc,
+      'QC 16: a failed save goes to the log and to a strip; the next save that works takes the strip away')
+sh_ = block_after(ui, 'void SelectHistory(')
+check(0 <= sh_.find('if (!*ok) {') < sh_.find('Strip("open", "neutral", TR(chat_strip_not_opened))') and 'if (!*ok || ' not in sh_, 'QC 16: an unreadable conversation says « ne peut plus être ouverte »')
 
 ok = all(checks)   # every contract above counts (the checks added after the first total were printed but never failed the run)
 print(f'{sum(checks)} / {len(checks)} host contracts')

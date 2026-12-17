@@ -450,7 +450,7 @@ void NewConversation() {
     DisposeSession(L"new conversation");   // i18n-exempt: log reason
     convo = Convo{}; auto& h = convo.data.head; h.id = NewId("c_"); h.origin = site.origin; h.siteLabel = site.label; h.agentId = agentId; h.folder = folder; h.createdAt = h.updatedAt = BA::SystemNow();
     queue.clear(); RebuildTurnMaps(); doneMarkSelector.clear();   // the composer (text, chips, images) is the user's draft: it stays
-    ClearStrip("auth"); ClearStrip("undo"); waitingPermissions.clear();
+    ClearStrip("auth"); ClearStrip("undo"); ClearStrip("save"); ClearStrip("open"); waitingPermissions.clear();
     SendState(); SendThread(); SendQueue();
 }
 void SendHistory(const std::string& query) {
@@ -477,8 +477,11 @@ void SelectHistory(const std::string& id) {
     if (id == convo.data.head.id) { SendState(); SendThread(); return; }
     auto out = std::make_shared<ChatStore::Conversation>(); auto ok = std::make_shared<bool>(false);
     Ann::Run([out, ok, id] { *ok = History().Load(id, *out); },
-             [out, ok] {
-                 if (!*ok || out->head.origin != site.origin || turn.active) return;
+             [out, ok, id] {
+                 // QC chat 16: a conversation whose file can no longer be read says so (never a silent closed history)
+                 if (!*ok) { Diag(L"conversation " + W(id) + L" could not be read: its file is missing or damaged"); Strip("open", "neutral", TR(chat_strip_not_opened)); return; }   // i18n-exempt: log detail
+                 if (out->head.origin != site.origin || turn.active) return;
+                 ClearStrip("open"); ClearStrip("save");
                  DisposeSession(L"another conversation"); convo = Convo{}; convo.data = std::move(*out); convo.preambleSent = convo.data.head.promptVersion == ChatPrompt::Version;   // i18n-exempt: log reason
                  ForgetKept(convo.data.head.id);   // a copy kept in memory (opening time) would be an older one from now on
                  if (AgentOf(convo.data.head.agentId)) agentId = convo.data.head.agentId;

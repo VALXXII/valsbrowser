@@ -666,7 +666,16 @@ void SaveConvo() {
     auto copy = std::make_shared<ChatStore::Conversation>(convo.data);
     bool SentConvo(const Convo& c); convo.data.head.sent = SentConvo(convo); copy->head.sent = convo.data.head.sent;   // R32: kept with it
     void NoteAnchored(const ChatStore::Header& h); NoteAnchored(convo.data.head);   // Mode Commentaire: its element's frame + icon
-    Ann::Run([copy] { if (!History().Save(*copy)) OutputDebugStringW(L"chat: conversation not saved\n"); }, nullptr);
+    // QC chat 16: a save that fails is said — in the log with its cause, and on a neutral strip while it is this
+    // conversation (gone at the next save that works, or at another conversation)
+    using SE = ChatStore::History::SaveError; auto why = std::make_shared<SE>(SE::None);
+    Ann::Run([copy, why] { History().Save(*copy, why.get()); },
+             [why, id = copy->head.id] {
+                 if (*why == SE::None) { if (activeStrips.count("save") && convo.data.head.id == id) ClearStrip("save"); return; }
+                 Diag(L"conversation " + W(id) + L" not saved: " + (*why == SE::TooLarge ? L"over 24 MB" : *why == SE::Index ? L"the history index could not be written" : L"its file could not be written"));   // i18n-exempt: log detail
+                 if (convo.data.head.id != id) return;
+                 Strip("save", "neutral", *why == SE::TooLarge ? TR(chat_strip_not_saved_large) : TR(chat_strip_not_saved_disk));
+             });
 }
 
 // ---------------------------------------------------------------- errors (codes -> catalog text)
