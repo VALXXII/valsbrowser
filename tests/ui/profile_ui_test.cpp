@@ -416,7 +416,7 @@ int wmain(int argc, wchar_t** argv) {
                 Expect(toast.RenderForTest(root, (out + L"/profile-undo-retry.png").c_str()), "failed undo with « Réessayer » renders");
                 toast.Show(NativeChrome::ContextToast::BriefSpec(L"Autre"), page, [](bool) {});
                 Expect(ended == 1 && !acted && replacing, "a notice that takes its place: done(false) once, Replacing() true");
-                toast.Show(e, page, [&](bool a) { ++ended; acted = a; replacing = toast.Replacing(); }); toast.ActivateForTest(NativeChrome::ContextToast::Toast::CloseHit);
+                toast.Show(e, page, [&](bool a) { ++ended; acted = a; replacing = toast.Replacing(); }); toast.Frame(NativeChrome::Motion::Now() + NativeChrome::Motion::Milliseconds(600)); /* its content change over (clicks wait for it) */ toast.ActivateForTest(NativeChrome::ContextToast::Toast::CloseHit);
                 Expect(ended == 2 && !acted && !replacing, "its ✕: done(false) once, Replacing() false");
             }
             {   // Designer 17/12: « Réessayer » parked by a notice that takes its place, back once the screen is free; only ✕ gives up
@@ -467,7 +467,7 @@ int wmain(int argc, wchar_t** argv) {
             Expect(toast.RenderForTest(root, (out + L"/profile-toast-deleted.png").c_str()), "deleted notice renders");
             NativeChrome::ContextToast::Spec r = d; r.inlineAction = false; r.message = L"Profil « Travail » rétabli";
             r.detail = L"Ses données et les onglets de ses 2 fenêtres sont intacts ; elles ne se rouvrent pas seules."; r.action = L"Rouvrir ses fenêtres";
-            toast.Update(r); toast.PaintForTest();
+            toast.Update(r); toast.Frame(NativeChrome::Motion::Now() + NativeChrome::Motion::Milliseconds(600)); toast.PaintForTest();
             Expect(toast.SizeDip().cx == 320, "restored notice: 320 wide (Paper Y9A-0)");
             Expect(toast.RenderForTest(root, (out + L"/profile-toast-restored.png").c_str()), "restored notice renders");
             // Success check of a status toast: the window's profile INK (was the fixed legacy #7D98FF).
@@ -483,7 +483,7 @@ int wmain(int argc, wchar_t** argv) {
                 if (cv) cv->Release(); if (fr) fr->Release(); if (d) d->Release(); f->Release();
             };
             NativeChrome::Design::Accent::SetInk(0x6FD087);
-            toast.Update(NativeChrome::ContextToast::PageSavedSpec(L"page.html")); toast.PaintForTest();
+            toast.Update(NativeChrome::ContextToast::PageSavedSpec(L"page.html")); toast.Frame(NativeChrome::Motion::Now() + NativeChrome::Motion::Milliseconds(600)); toast.PaintForTest();   // the change drawn to its end (qa-toasts: Fenêtres 12)
             const std::wstring saved = out + L"/toast-success-green.png"; toast.RenderForTest(root, saved.c_str());
             int green = 0, blue = 0; tally(saved, green, blue);
             Expect(green > 10 && blue == 0, "success toast: the check is the profile ink (green), no legacy blue pixel");
