@@ -790,6 +790,15 @@ check('SendUndoFailed(t, why, out.get())' in und and 'chat_err_undo' not in und 
 us = block_after(turn, 'std::wstring UndoSentence(')
 check(all(x in us for x in ('TRF(chat_undo_locked, f)', 'TR(chat_undo_damaged)', 'TRF(chat_undo_partial, f)', 'TR(chat_undo_store_busy)')), 'QC 6: one sentence per cause')
 check(all(k in CAT[i][0] for i, k in (('chat_undo_gone', 'Demandez'), ('chat_err_undo', 'Réessayez'), ('chat_undo_locked', 'Fermez-le'))), 'QC 6: each sentence says what to do next')
+# QC 7: no card is « Quelque chose n'a pas fonctionné » any more: a session that does not start, the agent's own error, a
+# mode it refused and a folder used by another chat each have their own title and next step
+pfor = block_after(host_h, 'Problem ProblemFor(')
+check('TR(chat_err_generic_title)' not in pfor and 'TRF(chat_err_start_title, name)' in case_of(pfor, 'case Acp::ErrorCode::Protocol:') and 'TRF(chat_err_agent_title, name)' in pfor,
+      'QC 7: a session that does not start and an agent error have their own titles (never the generic one)')
+mr = block_after(turn, 'void ModeRefused(')
+pmr = block_after(turn, 'bool PromptModeReady()')
+check('turn.problem = ModeProblem();' in mr and 'turn.problem = ModeProblem();' in pmr, 'QC 7: a refused mode ends the turn with « X n\'a pas accepté ce mode · Choisissez-en un autre »')
+check('TR(chat_err_generic_title)' not in turn.replace('title != std::wstring(TR(chat_err_generic_title))', ''), 'QC 7: no turn ends on the generic title (another chat in the folder says so)')
 
 ok = all(checks)   # every contract above counts (the checks added after the first total were printed but never failed the run)
 print(f'{sum(checks)} / {len(checks)} host contracts')

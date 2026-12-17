@@ -684,10 +684,14 @@ Problem ProblemFor(const Acp::Error& e, const std::string& agent) {
     case Acp::ErrorCode::UsageLimit: p.title = TR(chat_err_usage_title); p.message = TRF(chat_err_usage, name); break;
     case Acp::ErrorCode::Overloaded: case Acp::ErrorCode::RateLimited: case Acp::ErrorCode::ServerError: p.title = TRF(chat_err_service_title, name); p.message = TR(chat_err_service); break;
     case Acp::ErrorCode::Network: p.title = TRF(chat_err_network_title, name); p.message = TR(chat_err_network); break;   // QC chat 4: the connection, not the agent's service
-    default: p.title = TR(chat_err_generic_title); p.message = TR(chat_err_generic); break;
+    // QC chat 7: never « Quelque chose n'a pas fonctionné » — a session that could not start, else the agent's own refusal
+    case Acp::ErrorCode::Protocol: case Acp::ErrorCode::NotReady: p.title = TRF(chat_err_start_title, name); p.message = TR(chat_err_start); break;
+    default: p.title = TRF(chat_err_agent_title, name); p.message = TR(chat_err_generic); break;
     }
     return p;
 }
+// QC chat 7: the agent refused the mode the browser asked (SEC-13): its own card, with what to do
+Problem ModeProblem() { Problem p; p.title = TRF(chat_err_mode_title, W(Agent().name)); p.message = TR(chat_err_mode); return p; }
 // `turnId`: the turn the card belongs to when it is sent after that turn ended (« Ton agent »: a failure re-checked first).
 void SendError(const Problem& p, const std::string& detail, const char* scope = "thread", bool keep = true, const std::string& turnId = "") {
     SJ::Value m = SJ::Value::Obj(); m.Set("id", Str(NewId("err_"))); m.Set("scope", Str(std::string(scope))); m.Set("title", Str(p.title)); m.Set("message", Str(p.message));

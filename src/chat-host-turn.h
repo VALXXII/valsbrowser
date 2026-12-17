@@ -974,7 +974,7 @@ bool PromptModeReady() {
     const std::string want = WantedMode(mv);
     if (turn.modeFixed || want.empty()) {
         Diag(L"prompt refused: the session stays in « " + W(mv.current) + L" » (" + (modeRefused ? L"mode change refused" : L"a mode that asks for nothing") + L")");   // i18n-exempt: log detail
-        turn.modeWait = false; Acp::Error e; e.code = Acp::ErrorCode::Protocol; e.detail = "session/set_mode"; turn.failure = e; FinishTurn("error"); return false;
+        turn.modeWait = false; Acp::Error e; e.code = Acp::ErrorCode::Protocol; e.detail = "session/set_mode"; turn.failure = e; turn.problem = ModeProblem(); FinishTurn("error"); return false;
     }
     turn.modeFixed = turn.modeWait = true; SetAgentMode(want); return false;
 }
@@ -992,7 +992,7 @@ void ModeRefused(const Acp::Event& e) {
     const auto mv = ModesOf(agentId, agentInfo[agentId]);
     if (modeAwaited.empty() || (e.request == "set_config_option" && !mv.viaOption && mv.map.planOption.empty())) return;   // a model or an effort, not the mode
     modeAwaited.clear(); modeRefused = true;
-    if (turn.active && turn.modeWait && !turn.promptSent) { turn.modeWait = false; Diag(L"prompt refused: the mode was not applied"); turn.failure = e.error; if (turn.failure.Ok()) turn.failure.code = Acp::ErrorCode::Protocol; FinishTurn("error"); }   // i18n-exempt: log detail
+    if (turn.active && turn.modeWait && !turn.promptSent) { turn.modeWait = false; Diag(L"prompt refused: the mode was not applied"); turn.failure = e.error; if (turn.failure.Ok()) turn.failure.code = Acp::ErrorCode::Protocol; turn.problem = ModeProblem(); FinishTurn("error"); }   // i18n-exempt: log detail
 }
 void SendPrompt() {
     if (!turn.active || !session || !sessionReady) return;
@@ -1029,7 +1029,7 @@ void BeginSnapshotThenPrompt() {
                  if (!turn.active || turn.id != turnId) { if (out->r.ok()) { auto s = Snapshots(); Ann::Run([s] { const std::vector<std::string> none; s->EndTurn(nullptr, nullptr, &none); }, nullptr); } return; }
                  Diag(L"snapshot before the turn: " + W(CS::StatusName(out->r.status)) + L", " + std::to_wstring(out->stats.files) + L" files, " + Ann::Ms(out->stats.milliseconds) + L" ms" + (out->r.detail.empty() ? L"" : L" — " + W(out->r.detail)));
                  turn.snapshot = out->r.ok(); turn.snapshotTurn = out->id;
-                 if (out->r.status == CS::Status::TurnOpen) { Problem p; p.title = TR(chat_err_generic_title); p.message = TR(chat_strip_other_window); turn.problem = p; FinishTurn("error"); return; }
+                 if (out->r.status == CS::Status::TurnOpen) { Problem p; p.title = TR(chat_err_folder_busy_title); p.message = TR(chat_strip_other_window); turn.problem = p; FinishTurn("error"); return; }
                  if (!turn.snapshot) Strip("undo", "neutral", TR(chat_strip_no_undo)); else ClearStrip("undo");
                  if (turn.cancelled) { FinishTurn("cancelled"); return; }
                  SendPrompt();
