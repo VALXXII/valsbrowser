@@ -234,6 +234,60 @@ try:
             if panel in (352, 380): check(not two and g["allow"][2] == g["w"] - 12, 20, f"panel {panel} px: one line, as before", g)
         print("     QC 20 geometry by panel width:", json.dumps(seen))
 
+    # ------------------------------------------------------------ 8. menus and the history leave in 120 ms (Designer's board)
+    if wanted(8):
+        def esc():
+            cdp.call("Input.dispatchKeyEvent", type="rawKeyDown", key="Escape", code="Escape", windowsVirtualKeyCode=27)
+            cdp.call("Input.dispatchKeyEvent", type="keyUp", key="Escape", code="Escape", windowsVirtualKeyCode=27)
+        load("6.7a-vide")
+        cdp.js("document.querySelector('.tb.mode').click()"); sleep(.3)
+        modes = cdp.js("""(()=>{const m=document.querySelector('.menu.modes');if(!m)return null;const R=m.getBoundingClientRect();
+          return [...m.querySelectorAll('.mi .ds')].map(d=>{const r=d.getBoundingClientRect();return [Math.round((R.right-r.right)*10)/10,getComputedStyle(d).whiteSpace,Math.round(r.height)]})})()""")
+        check(modes and all(x[0] >= 15.5 and x[1] == "normal" for x in modes), 8, "menu Mode: descriptions wrap and keep 16 px on the right (menu 6 + row 10) — already so on this branch", modes)
+        esc()
+        out = cdp.js("""(()=>{const live=document.querySelector('.menu:not(.menu-out)'),g=document.querySelector('.menu.menu-out'),b=document.querySelector('.tb.mode');
+          if(!g)return {live:!!live,ghost:false};const cs=getComputedStyle(g);
+          return {live:!!live,ghost:true,hidden:g.getAttribute('aria-hidden'),inert:g.inert,role:g.getAttribute('role'),pe:cs.pointerEvents,anim:[cs.animationName,cs.animationDuration,cs.animationTimingFunction],
+                  expanded:b.getAttribute('aria-expanded'),focus:document.activeElement===b}})()""")
+        check(out["ghost"] and not out["live"] and out["hidden"] == "true" and out["inert"] and out["role"] is None and out["pe"] == "none", 8,
+              "Échap on the Mode menu: at once no live menu; the copy that leaves is aria-hidden, inert, lets the pointer through", out)
+        check(out.get("anim") == ["menu-out", "0.12s", "ease-out"] and out.get("expanded") == "false" and out.get("focus"), 8,
+              "…it fades out in 120 ms CSS ease-out (menu-out); aria-expanded false and the focus back on its button at once", out)
+        sleep(.25)
+        check(cdp.js("!document.querySelector('.menu')"), 8, "…and is gone after its 120 ms")
+        cdp.js("document.querySelector('.tb.mode').click()"); sleep(.3); esc(); sleep(.03)
+        cdp.js("document.querySelector('.tb.mode').click()"); sleep(.02)
+        again = cdp.js("[document.querySelectorAll('.menu').length, document.querySelectorAll('.menu.menu-out').length, document.querySelector('.tb.mode').getAttribute('aria-expanded')]")
+        check(again == [1, 0, "true"], 8, "opened again while it leaves: the leaving copy goes at once, one menu", again)
+        load("6.7a-vide", reduced=True)
+        cdp.js("document.querySelector('.tb.mode').click()"); sleep(.2); esc()
+        check(cdp.js("!document.querySelector('.menu')"), 8, "reduced motion: the menu is removed at once")
+        # the history
+        load("6.7b-historique")
+        esc()
+        hist = cdp.js("""(()=>{const e=document.getElementById('history'),b=document.querySelector('[aria-label=Historique]'),cs=getComputedStyle(e);
+          return {hidden:e.hidden,out:e.classList.contains('h-out'),inert:e.inert,pe:cs.pointerEvents,anim:[cs.animationName,cs.animationDuration,cs.animationTimingFunction],
+                  expanded:b.getAttribute('aria-expanded'),focus:document.activeElement===b}})()""")
+        check(not hist["hidden"] and hist["out"] and hist["inert"] and hist["pe"] == "none" and hist["anim"] == ["h-out", "0.12s", "ease-out"] and hist["expanded"] == "false" and hist["focus"], 8,
+              "Échap on the history: it leaves in 120 ms CSS ease-out (inert, pointer through), aria-expanded false and the focus on « Historique » at once", hist)
+        sleep(.25)
+        check(cdp.js("document.getElementById('history').hidden"), 8, "…hidden at the end")
+        cdp.js("document.querySelector('[aria-label=Historique]').click()"); sleep(.3); esc(); sleep(.06)
+        mid = cdp.js("parseFloat(getComputedStyle(document.getElementById('history')).opacity)")
+        cdp.js("document.querySelector('[aria-label=Historique]').click()"); sleep(.02)
+        start = cdp.js("parseFloat(getComputedStyle(document.getElementById('history')).opacity)")
+        sleep(.3)
+        endv = cdp.js("[document.getElementById('history').hidden, document.getElementById('history').classList.contains('h-out'), parseFloat(getComputedStyle(document.getElementById('history')).opacity)]")
+        check(0 < mid < 1 and start >= mid - .15 and endv == [False, False, 1], 8, "opened again while it leaves: the entrance starts from the opacity it had (not from 0), and ends whole", [mid, start, endv])
+        load("6.7b-historique", reduced=True); esc()
+        check(cdp.js("document.getElementById('history').hidden"), 8, "reduced motion: the history is hidden at once")
+        # the permission card's exit (commit 3a620a02) is kept: the answered card fades in its own layer
+        load("6.10-travaille")
+        send({"type": "toolCall", "turnId": "t1", "id": "e1", "title": "Edit style.css", "kind": "edit", "status": "pending", "locations": [{"path": "C:\\site\\style.css"}]}); sleep(.15)
+        cdp.js("window.devHost.send({type:'permission.request',requestId:'p1',turnId:'t1',toolCallId:'e1',title:'Claude veut modifier style.css',kind:'edit',options:[{optionId:'allow',name:'Autoriser',kind:'allow_once'},{optionId:'reject',name:'Refuser',kind:'reject_once'}]})"); sleep(.3)
+        cdp.js("document.querySelector('.perm').__shownAt=-1e6;document.querySelector('.perm .btn.primary').click()"); sleep(.03)
+        check(cdp.js("document.querySelector('.dock-ghosts').children.length") >= 1, 8, "the answered permission card leaves in its own layer (the existing hand-over, kept)")
+
     check(_cat["agents_action_retry"][1] == _cat["chat_action_retry"][1] == "Try again", 11, "English: one word for « Réessayer » in the chat and Réglages › Agents (« Try again »)", [_cat["agents_action_retry"], _cat["chat_action_retry"]])
     check(not any("in in " in en for _, en in _cat.values()), 11, "English: no « signing in in »", [k for k, v in _cat.items() if "in in " in v[1]])
 

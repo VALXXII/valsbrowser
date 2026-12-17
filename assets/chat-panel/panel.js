@@ -696,15 +696,28 @@
   if (window.ResizeObserver) new ResizeObserver(() => fitFoot()).observe(composer);
 
   // ---------------------------------------------------------------- menus
+  // QC chat 8 (Designer, board « Sorties des menus, historique, autorisation »): a button's menu (Modèle, Mode, « + ») no
+  // longer leaves in one image — it fades out in 120 ms CSS ease-out, scale(0.97) translateY(4px) toward its --origin (its
+  // entrance played backwards). From the first image it is gone for everything else: S.menu = null, aria-expanded false,
+  // the focus back on its button; the copy that leaves is inert, aria-hidden and lets the pointer through. Another menu
+  // opened meanwhile removes it at once. In the bubble the region asked of the host keeps its box until the end
+  // (floatDrop then). Reduced motion: removed at once.
+  const leavingMenus = new Set();
+  function dropLeaving(el) { if (!leavingMenus.delete(el)) return; clearTimeout(el._leaveTimer); el.remove(); floatDrop(el); }
+  function menuLeave(el) {
+    el.classList.add("menu-out"); el.setAttribute("aria-hidden", "true"); el.removeAttribute("role"); el.inert = true;
+    leavingMenus.add(el);
+    el._leaveTimer = setTimeout(() => dropLeaving(el), 140);   // 120 ms + one image (animationend is not waited for: a hidden page never sends it)
+  }
   function closeMenu(restore) {
     if (!S.menu) return;
     const m = S.menu;
     closeSub();
     S.menu = null;
-    m.el.remove();
+    if (!m.combo && !isReduced() && m.el.isConnected && !S.replay) menuLeave(m.el);
+    else { m.el.remove(); floatDrop(m.el); }
     if (m.anchor) m.anchor.setAttribute("aria-expanded", "false");
     if (m.combo) { cin.removeAttribute("aria-activedescendant"); cin.removeAttribute("aria-controls"); }
-    floatDrop(m.el);
     releaseModelLists();   // the lists that came while the model menu was open (holdModelLists)
     if (restore && m.anchor) m.anchor.focus();
   }
@@ -757,6 +770,7 @@
     // cv5 R41: another menu already open (not a combo) — it does not leave; the new one grows out of it (morph)
     const prev = S.menu && !S.menu.combo && S.menu.anchor !== anchor && !isReduced() ? S.menu : null;
     let from = null;
+    for (const g of Array.from(leavingMenus)) dropLeaving(g);   // QC chat 8: a menu still leaving goes at once
     if (prev) { from = ghostMenu(prev.el); closeSub(); S.menu = null; if (prev.anchor) prev.anchor.setAttribute("aria-expanded", "false"); }
     else closeMenu();
     releaseModelLists();   // the model menu left for another one (morph): what it held applies now
@@ -4328,14 +4342,34 @@
   }
 
   // ---------------------------------------------------------------- history (6.7 B)
-  let histTimer = 0;
+  let histTimer = 0, histLeave = 0;
+  // QC chat 8: the history leaves as it came, backwards — opacity 1 → 0, translateY(0 → −6px), 120 ms CSS ease-out; hidden
+  // only at the end. Meanwhile it is inert and lets the pointer through, aria-expanded is false and the focus is back on its
+  // button at once. Opened again meanwhile: the entrance starts from the opacity it had. Reduced motion: hidden at once.
   function toggleHistory(force) {
     const open = force != null ? force : !S.historyOpen;
+    const was = S.historyOpen;
     S.historyOpen = open;
     histBtn.setAttribute("aria-expanded", String(open));
-    historyEl.hidden = !open;
-    if (open) { closeMenu(); post("history.open"); renderHistory(); const i = historyEl.querySelector("input"); if (i) i.focus(); }
-    else histBtn.focus();
+    clearTimeout(histLeave);
+    if (open) {
+      const leaving = historyEl.classList.contains("h-out");
+      const from = leaving ? parseFloat(getComputedStyle(historyEl).opacity) : null;
+      historyEl.classList.remove("h-out"); historyEl.inert = false; historyEl.hidden = false;
+      if (leaving && !isReduced() && historyEl.animate) {
+        historyEl.style.animation = "none";   // the CSS entrance would start from 0 again
+        historyEl.animate([{ opacity: from, transform: "translateY(" + (-6 * (1 - from)) + "px)" }, { opacity: 1, transform: "none" }], { duration: 180, easing: "cubic-bezier(0.23, 1, 0.32, 1)" });
+      }
+      closeMenu(); post("history.open"); renderHistory(); const i = historyEl.querySelector("input"); if (i) i.focus();
+      return;
+    }
+    const end = () => { historyEl.hidden = true; historyEl.classList.remove("h-out"); historyEl.inert = false; historyEl.style.animation = ""; };
+    if (was && !historyEl.hidden && !isReduced() && !S.replay) {
+      if (historyEl.getAnimations) for (const a of historyEl.getAnimations()) if (!(window.CSSAnimation && a instanceof CSSAnimation)) a.cancel();   // a re-entry still running
+      historyEl.style.animation = ""; historyEl.classList.add("h-out"); historyEl.inert = true;
+      histLeave = setTimeout(end, 140);
+    } else end();
+    histBtn.focus();
   }
   function relTime(iso) {
     const t = Date.parse(iso); if (!t) return "";

@@ -1062,6 +1062,12 @@ button.bt-st.run::before { content: ""; position: absolute; inset: -1px 0; }
 .menu.morph-in, :root:not(.reduce-motion) .menu.morph-in,
 .menu.morphed, :root:not(.reduce-motion) .menu.morphed { animation: none; opacity: 1; }
 .menu.morph-in > * { animation: fade 200ms var(--ease-out) both; }
+/* QC chat 8 (Designer, board « Sorties des menus, historique, autorisation »): exits in 120 ms CSS ease-out (0, 0, 0.58, 1) —
+   at 60 ms 68 % of the way: the menu's entrance and the history's, backwards. The page adds them only with motion on. */
+.menu.menu-out, :root:not(.reduce-motion) .menu.menu-out { animation: menu-out 120ms ease-out both; pointer-events: none; }
+@keyframes menu-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: scale(0.97) translateY(4px); } }
+.history.h-out, :root:not(.reduce-motion) .history.h-out { animation: h-out 120ms ease-out both; pointer-events: none; }
+@keyframes h-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-6px); } }
 @keyframes fade-out { from { opacity: 1; } to { opacity: 0; } }
 /* cv5 R40: the resize handle of the diff « en grand » */
 .b-grip { display: none; }

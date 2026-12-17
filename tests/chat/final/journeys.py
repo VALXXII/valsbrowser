@@ -548,7 +548,7 @@ def j_details(j):
         F.real_click_chat(sel); time.sleep(0.6)
         s1 = F.bubble_surface(); sc1 = (F.chat_state('bubble').get('scroller') or {}).get('st'); g1 = V4.fast_grab(top) if top else None
         # the menu opens above its button and covers the top of the thread on purpose (P): its box and shadow are left out
-        mb = F.chat("(function(){var m=document.querySelector('.menu:not(.menu-ghost)');if(!m)return null;var r=m.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom,devicePixelRatio]})()")
+        mb = F.chat("(function(){var m=document.querySelector('.menu:not(.menu-ghost):not(.menu-out)');if(!m)return null;var r=m.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom,devicePixelRatio]})()")
         wr = F.V3.win_rect(F.bubble_hwnd())
         mask = (int(wr[0] + (mb[0] - 48) * mb[4]), int(wr[1] + (mb[1] - 48) * mb[4]), int(wr[0] + (mb[2] + 48) * mb[4]), int(wr[1] + (mb[3] + 48) * mb[4])) if mb else None
         diff = 0
