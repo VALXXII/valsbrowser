@@ -1110,6 +1110,8 @@ bool Toast::Focus() {
     impl_->keyboard = true;
     SetActiveWindow(impl_->hwnd);
     SetFocus(impl_->hwnd);
+    // Still the focus window after a release the owner could not take (no WM_SETFOCUS then): take the first stop again.
+    if (GetFocus() == impl_->hwnd && !impl_->focused) SendMessageW(impl_->hwnd, WM_SETFOCUS, 0, 0);
     return GetFocus() == impl_->hwnd;
 }
 void Toast::SetFocusReleaseHandler(std::function<void()> handler) { if (impl_) impl_->onRelease = std::move(handler); }
