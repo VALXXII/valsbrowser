@@ -85,6 +85,14 @@ try {
 [System.IO.File]::WriteAllText($Out, ($r -join "`n"))
 '''
 
+DUMP = r'''param([int]$Hwnd, [string]$Out)
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$r = @()
+try { $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$Hwnd); $r += 'root:' + $root.Current.Name
+  foreach ($e in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) { if ($e.Current.Name) { $r += $e.Current.AutomationId + '|' + $e.Current.Name } } } catch { $r += 'error: ' + $_.Exception.Message }
+[System.IO.File]::WriteAllText($Out, ($r -join "`n"))
+'''
+
 SHOT = r'''param([string]$Out)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -148,7 +156,7 @@ def main() -> int:
     work = out / 'work'; work.mkdir()
     uia = work / 'uia.ps1'; uia.write_text(hd.UIA, encoding='utf-8')
     scripts = {}
-    for name, text in (('focus', FOCUS), ('dialog', DIALOG), ('shot', SHOT)):
+    for name, text in (('focus', FOCUS), ('dialog', DIALOG), ('dump', DUMP), ('shot', SHOT)):
         scripts[name] = work / f'{name}.ps1'; scripts[name].write_text(text, encoding='utf-8')
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Fixture); srv.daemon_threads = True; base = f'http://127.0.0.1:{srv.server_port}'
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -243,6 +251,7 @@ def main() -> int:
         time.sleep(2)
         still_open = bool(dialog) and bool(desk.run(lambda: u32.IsWindow(dialog) and u32.IsWindowVisible(dialog)))
         others = desk.run(lambda: [h for h in hd.windows_of(b.pid, '#32770') if u32.IsWindowVisible(h) and h != dialog]) or []
+        other_says = [ps(scripts['dump'], f'-Hwnd {h}')[:600] for h in others[:2]]   # a message the dialog raised
         elements = [l[3:] for l in answer.splitlines() if l.startswith('el:')]
         names = [e.split('|', 2)[2] for e in elements if e.count('|') >= 2]
         # the breadcrumb (or the address) names the folder the dialog opened on
@@ -258,7 +267,7 @@ def main() -> int:
               edits=[e for e in elements if '|Edit|' in e or '|ComboBox|' in e][:10])
         check('retry_elsewhere_saves_to_the_chosen_place_same_row', bool(saved) and len(after) == 1 and after[0][0] == 'C' and after[0][3] == str(target)
               and not any(lines_of(b.model(), n) for n in ('elsewhere (1).bin',)),
-              answer=[l for l in answer.splitlines() if not l.startswith('el:')], dialog_still_open=still_open, other_dialogs=len(others), rows=[r[:1] + r[3:4] for r in after],
+              answer=[l for l in answer.splitlines() if not l.startswith('el:')], dialog_still_open=still_open, other_dialogs=other_says, rows=[r[:1] + r[3:4] for r in after],
               log=[l for l in seg.splitlines() if l.startswith('DOWNLOAD')][-8:])
     finally:
         finish(b)
