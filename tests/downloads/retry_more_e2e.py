@@ -79,7 +79,7 @@ public static System.Collections.Generic.List<IntPtr> Edits(IntPtr parent) { var
 public static string Text(IntPtr h) { var b = new System.Text.StringBuilder(1024); SendMessageW(h, 0x000D, (IntPtr)1024, b); return b.ToString(); }
 '@
     $ed = [IntPtr]::Zero
-    foreach ($e in [QaDlg3.E]::Edits($h)) { $t = [QaDlg3.E]::Text($e); $r += 'edit:' + $t; if ($ed -eq [IntPtr]::Zero -and $t -eq $Name) { $ed = $e } }   # the name box holds the proposed name
+    foreach ($e in [QaDlg3.E]::Edits($h)) { $t = [QaDlg3.E]::Text($e); $r += 'edit:' + $t; if ($ed -eq [IntPtr]::Zero -and ($t -eq $Name -or $t -eq [IO.Path]::GetFileNameWithoutExtension($Name))) { $ed = $e } }   # the name box holds the proposed name (extension hidden)
     if ($ed -ne [IntPtr]::Zero) { [void]$W::SendMessageW($ed, 0x000C, [IntPtr]::Zero, $Path); $r += 'typed (Win32): ' + [QaDlg3.E]::Text($ed) } else { $r += 'no name field' }
   }
   Start-Sleep -Milliseconds 300
