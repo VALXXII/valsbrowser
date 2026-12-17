@@ -27,6 +27,7 @@
 #include "native-ui.h"
 #include "frame-clock.h"
 #include "download-panel.h"
+#include "download-announce.h"   // screen readers: a download finished, failed or waiting for a decision, said once
 #include "kept-downloads.h"   // « Conserver »: our own names for kept bytes, and what a killed browser left of them
 #include "history-panel.h"
 #include "settings.h"
@@ -335,6 +336,8 @@ NativeChrome::FolderPicker::Popover folderPicker;   // #138 « Personnaliser… 
 // Panneau latéral (#127): section « Panneau latéral » below (src/sidebar.h, Chrome::BuildSidebar / PaintSidebar).
 constexpr int SidebarToggleCommand=NativeChrome::Chrome::SidebarToggleId;int forcedLayout=-1;BrowserSettings::TabsPosition LayoutInEffect();void LogLayout();std::wstring LayoutLine();int TabLayoutArg(const wchar_t* args);bool SidebarEdgeDown(float x);void SidebarEdgeMove(float x);void SidebarEdgeUp(bool commit);void SidebarEdgeLook(int state);bool SidebarEdgeKey(WPARAM key);void SidebarEdgeReset();bool SidebarEdgeDragging();void ApplyLayout();float DrawerReserveDip();void SyncDrawerReserve();void SetTabsPosition(BrowserSettings::TabsPosition p);void SidebarPopover(bool open);bool AnnotationButtonDimmed();RECT RegionScreen(int id);bool ColumnPopoverAt(int id,float gap,POINT& bottomLeft);void UpdateFont();void SidebarPrepare();void ToggleSidebar();void SidebarHoles();bool SidebarDragMove(POINT point);void SidebarDragEnd(bool commit);
 extern bool keepSettingsAcrossLayout; /* the Réglages drawer stays open across a layout change it made (ApplyLayout) */
+// « Onglets » (quality review 16/12): src/tabs-integration.h, included at the end.
+constexpr UINT_PTR SidebarAutoScrollTimerId=0x5441,LayoutDrawersTimerId=0x5442;void TabsAnnounce(long long key,const std::wstring& text,const wchar_t* activity);void CloseTabByKeys(int index);void MoveTabByKeys(int step);void SidebarAutoScroll(float y);void SidebarAutoScrollTick();void FocusModeAnnounce();void SessionNotSaved(int why);void VolumesNotSaved(int why);int TabsWriteFailure(int error);int TabsReplaceFailure(unsigned long error);void TabsSavedAgain(const wchar_t* id);void ReopenTabLimit();int CloseWindowNote();bool LayoutWaitsForDrawers(bool keep);void LayoutDrawersTick();
 bool SyncBookmarkChrome();void BookmarksChanged();void ToggleBookmarksDrawer(bool keyboard);bool BookmarkedSite(const std::wstring& site);long long AccessibleBandItemKey(int region);
 // Self-update host hooks (no-ops in unstamped builds).
 std::wstring AboutTitle(){
@@ -456,7 +459,7 @@ void Log(const std::wstring& s){if(logFile.empty()||privateWindow)return;std::lo
     const std::wstring& line=s;
 #endif
     {std::ofstream f(std::filesystem::path(logFile),std::ios::app);f<<Utf8(line)<<"\n";}if(smoke&&!splitTest&&s.rfind(L"NAVIGATION OK" /* i18n-exempt: log marker */,0)==0)PostMessageW(window,WM_APP+2,0,0);}
-void Fail(const std::wstring& where,HRESULT hr){if(halted)return;halted=true;popups.CancelAll(); /* pending window.open requests settled before any modal loop */for(auto& tab:pages)tab->loading.Clear();ClearChromeMotion();KillTimer(window,MotionTimerId);motionDeadline.reset();frameClock.Cancel();wchar_t code[32];swprintf(code,32,L"0x%08lX",(unsigned long)hr);auto msg=TRF(wv2_halt_body,where,code);Log(L"WEBVIEW2 ERROR "+msg);if(splitTest){PostMessageW(window,WM_CLOSE,0,0);return;}if(workspaceTest&&qaExpectTerminal){Log(L"WSQA terminal failure captured (normal recovery reached once, dialog suppressed by --workspace-test)");return;}MessageBoxW(window,msg.c_str(),TR(wv2_halt_title),MB_OK|MB_ICONERROR);}
+void Fail(const std::wstring& where,HRESULT hr){if(halted)return;halted=true;popups.CancelAll(); /* pending window.open requests settled before any modal loop */for(auto& tab:pages)tab->loading.Clear();ClearChromeMotion();KillTimer(window,MotionTimerId);motionDeadline.reset();frameClock.Cancel();wchar_t code[32];swprintf(code,32,L"0x%08lX",(unsigned long)hr);Log(L"WEBVIEW2 ERROR "+where+L": "+code); /* the operation and its code stay in the log: the box says what happened and what to do */if(splitTest){PostMessageW(window,WM_CLOSE,0,0);return;}if(workspaceTest&&qaExpectTerminal){Log(L"WSQA terminal failure captured (normal recovery reached once, dialog suppressed by --workspace-test)");return;}MessageBoxW(window,TR(wv2_halt_body),TR(wv2_halt_title),MB_OK|MB_ICONERROR);}
 bool Check(HRESULT hr,const wchar_t* op){if(FAILED(hr)){Fail(op,hr);return false;}return !halted;}
 // A refused per-tab operation (find, reload, favicon, interstitial): logged, never the loss of the engine.
 bool CheckTab(HRESULT hr,const wchar_t* op){if(FAILED(hr)){wchar_t code[32];swprintf(code,32,L"0x%08lX",(unsigned long)hr);Log(std::wstring(L"WEBVIEW2 refused ")+op+L" "+code);return false;}return !halted;}
@@ -1040,11 +1043,12 @@ bool SplitDragMove(POINT point){
     return true;
 }
 // Release while lifted. A refused or empty target cancels (the tab flies home).
+bool splitCancelSaid=false;   // the refusal's reason was just said: no « Glisser annulé » over it (same UIA activity: it would replace it)
 void CommitSplitDrag(){
     auto tab=tabDrag.tab;auto target=tabDrag.target;auto v=CurrentSplit();auto partner=v.group?nullptr:SplitPartner(tab);
     if(!tab||target.kind==SV::Kind::None||target.kind==SV::Kind::Refuse||(target.kind==SV::Kind::Split&&!partner)){
-        if(target.kind==SV::Kind::Refuse)AnnounceSplit(TRF(split_announce_drag_canceled_reason,RefusalTitle(target.needed)));
-        EndSplitDrag(true);return;
+        if(target.kind==SV::Kind::Refuse){AnnounceSplit(TRF(split_announce_drag_canceled_reason,RefusalTitle(target.needed)));splitCancelSaid=true;}
+        EndSplitDrag(true);splitCancelSaid=false;return;
     }
     tabDrag.lifted=false;chrome.liftedIndex=-1;
     ApplySplitTarget(tab,target,partner,v);
@@ -1079,7 +1083,7 @@ void EndSplitDrag(bool restore){
             if(chrome.sidebar&&i<(int)chrome.SideColumn().tabs.size()){const auto& r=chrome.SideColumn().tabs[i];splitAnim.card.Set({r.left,r.top,r.right,r.bottom});}   /* #127: back to its row in the column */
             splitAnim.fade=.30f;splitAnim.plateOpacity.Set(0);splitAnim.cardScale.Set(100);splitAnim.frame.pill.shown=false;splitAnim.returning=true;
             splitAnim.last=NativeChrome::Motion::Now();ScheduleMotion(splitAnim.last);
-            if(restore)AnnounceSplit(TR(split_announce_drag_canceled));
+            if(restore&&!splitCancelSaid)AnnounceSplit(TR(split_announce_drag_canceled));
         }else FinishSplitAnimation();
     }
     SyncSplitDecor();InvalidateRect(window,nullptr,FALSE);
@@ -1255,7 +1259,7 @@ std::wstring LaunchUrl(const std::wstring& target){const std::wstring d=Destinat
 void NewTab(std::wstring uri=L"",int index=-1,std::wstring title=TR(tab_new));
 // SETTINGS(tabs): where a user-created tab ("+", Ctrl+T, menu) opens; -1 = at the end.
 int UserTabIndex(){return !smoke&&settings.tabPosition==BrowserSettings::TabPosition::NextToActive&&current>=0&&current<(int)pages.size()?current+1:-1;}
-void ReopenTab(){if(closedTabs.empty()||pages.size()>=128)return;auto tab=closedTabs.back();NewTab(tab.uri,tab.index,tab.title);if(!halted)closedTabs.pop_back();}
+void ReopenTab(){if(closedTabs.empty())return;if(pages.size()>=128){ReopenTabLimit();return;}auto tab=closedTabs.back();NewTab(tab.uri,tab.index,tab.title);if(!halted)closedTabs.pop_back();}
 // ---- « Dupliquer l'onglet » (tab menu under « Actualiser », Ctrl+Maj+K; Paper « 27 · Dupliquer l'onglet » A) --------
 // A new tab with the original's address and title, just right of it, active, opened like every new tab (CreateTab: the
 // tab-opening transition). Zoom, session and private window are the window's own. Not copied (WebView2 exposes neither):
@@ -1468,7 +1472,7 @@ void SplitFramesInit(HINSTANCE hi){
 }
 bool HoldTab(const std::wstring& uri,const std::wstring& title); // a new tab asked before the engine is ready (CreateTab, below)
 void Command(int cmd){if(cmd==MotionLabCommand){if(motionLabMode)motionLab.Toggle();return;}if(halted||!chrome.Enabled(cmd))return;SideFocusCommand(cmd);
-    if(tabDrag.tab){CancelTabDrag();if(GetCapture()==window)ReleaseCapture();UpdateInteraction(hover,0);}auto t=Active();if(cmd>=SelectTabBase&&cmd<SelectTabBase+9){const auto before=Active();const int group=VisibleGroup();Select(cmd==SelectTabBase+8?(int)pages.size()-1:cmd-SelectTabBase);SplitFramesFlashIfMoved(before,group);return;}switch(cmd){case FocusChrome:ToggleChromeFocus();break;case FocusChromeBack:ToggleChromeFocus(true);break;case FindPage:OpenFindBar();break;case '{':MoveTab(current,current-1);break;case '}':MoveTab(current,current+1);break;case 'L':FocusAddress();break;case ']':if(!pages.empty()){const int group=VisibleGroup();Select((current+1)%(int)pages.size());SplitFramesFlashIfMoved(t,group);}break;case '[':if(!pages.empty()){const int group=VisibleGroup();Select((current+(int)pages.size()-1)%(int)pages.size());SplitFramesFlashIfMoved(t,group);}break;case 'T':if(HoldTab(NewTabTarget(),TR(tab_new)))break; /* the engine is still starting: opened once it is ready */NewTab(NewTabTarget(),UserTabIndex());FocusAddress();break;case 'W':Close();break;case 'U':ReopenTab();break;case DuplicateTabCommand:DuplicateTab(t);break;case 'R':if(t&&t->view.p&&t->loading.IsLoading()){Check(t->view->Stop(),L"Stop");break;}if(t&&t->view.p&&CheckTab(t->view->Reload(),L"Reload")){t->refreshing=true;auto now=NativeChrome::Motion::Now();chrome.lottie.RefreshBegin(now);SyncStopMorph(now);InvalidateChrome();ScheduleMotion(now);}break;case 'H':Navigate(t,L"");break;case 'B':if(t&&t->view.p){BOOL yes=FALSE;t->view->get_CanGoBack(&yes);if(yes&&Check(t->view->GoBack(),L"GoBack")){auto now=NativeChrome::Motion::Now();chrome.nav.back.Kick(-1,now,motion.ReducedMotion(),TravelParams(true));InvalidateChrome();ScheduleMotion(now);}}break;case 'F':if(t&&t->view.p){BOOL yes=FALSE;t->view->get_CanGoForward(&yes);if(yes&&Check(t->view->GoForward(),L"GoForward")){auto now=NativeChrome::Motion::Now();chrome.nav.forward.Kick(1,now,motion.ReducedMotion(),TravelParams(false));InvalidateChrome();ScheduleMotion(now);}}break;default:ExtraCommand(cmd);break;}}
+    if(tabDrag.tab){CancelTabDrag();if(GetCapture()==window)ReleaseCapture();UpdateInteraction(hover,0);}auto t=Active();if(cmd>=SelectTabBase&&cmd<SelectTabBase+9){const auto before=Active();const int group=VisibleGroup();Select(cmd==SelectTabBase+8?(int)pages.size()-1:cmd-SelectTabBase);SplitFramesFlashIfMoved(before,group);return;}switch(cmd){case FocusChrome:ToggleChromeFocus();break;case FocusChromeBack:ToggleChromeFocus(true);break;case FindPage:OpenFindBar();break;case '{':MoveTabByKeys(-1);break;case '}':MoveTabByKeys(1);break;case 'L':FocusAddress();break;case ']':if(!pages.empty()){const int group=VisibleGroup();Select((current+1)%(int)pages.size());SplitFramesFlashIfMoved(t,group);}break;case '[':if(!pages.empty()){const int group=VisibleGroup();Select((current+(int)pages.size()-1)%(int)pages.size());SplitFramesFlashIfMoved(t,group);}break;case 'T':if(HoldTab(NewTabTarget(),TR(tab_new)))break; /* the engine is still starting: opened once it is ready */NewTab(NewTabTarget(),UserTabIndex());FocusAddress();break;case 'W':Close();break;case 'U':ReopenTab();break;case DuplicateTabCommand:DuplicateTab(t);break;case 'R':if(t&&t->view.p&&t->loading.IsLoading()){Check(t->view->Stop(),L"Stop");break;}if(t&&t->view.p&&CheckTab(t->view->Reload(),L"Reload")){t->refreshing=true;auto now=NativeChrome::Motion::Now();chrome.lottie.RefreshBegin(now);SyncStopMorph(now);InvalidateChrome();ScheduleMotion(now);}break;case 'H':Navigate(t,L"");break;case 'B':if(t&&t->view.p){BOOL yes=FALSE;t->view->get_CanGoBack(&yes);if(yes&&Check(t->view->GoBack(),L"GoBack")){auto now=NativeChrome::Motion::Now();chrome.nav.back.Kick(-1,now,motion.ReducedMotion(),TravelParams(true));InvalidateChrome();ScheduleMotion(now);}}break;case 'F':if(t&&t->view.p){BOOL yes=FALSE;t->view->get_CanGoForward(&yes);if(yes&&Check(t->view->GoForward(),L"GoForward")){auto now=NativeChrome::Motion::Now();chrome.nav.forward.Kick(1,now,motion.ReducedMotion(),TravelParams(false));InvalidateChrome();ScheduleMotion(now);}}break;default:ExtraCommand(cmd);break;}}
 bool BookmarkPopoverFocus();bool SmokeBookmarks();bool FolderRenameFocus();
 bool EscapeOwnedBySurface(HWND focus); // below, after the surfaces: a drawer or a toolbar popover with the keyboard closes on its own Échap
 bool EscapeLeavesAnnotation(bool modeActive,HWND focus); // below: Key()'s decision for Échap in the annotation mode (tests/shortcuts_test.cpp)
@@ -1592,8 +1596,8 @@ void SaveSession(){
     for(auto& tab:pages)state.urls.push_back(tab->home?"":Utf8(tab->uri));
     state.groups=SessionGroups();
     const auto path=std::filesystem::path(sessionFile),temp=std::filesystem::path(sessionFile+L".tmp");
-    {std::ofstream out(temp,std::ios::binary|std::ios::trunc);BrowserSession::Write(out,state);out.close();if(!out){Log(L"SESSION save failed");return;}}
-    if(!MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))Log(L"SESSION replace failed");
+    errno=0;{std::ofstream out(temp,std::ios::binary|std::ios::trunc);BrowserSession::Write(out,state);out.close();if(!out){const int why=TabsWriteFailure(errno);Log(L"SESSION save failed");SessionNotSaved(why);return;}}
+    if(!MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){const int why=TabsReplaceFailure(GetLastError());Log(L"SESSION replace failed");SessionNotSaved(why);}else TabsSavedAgain(L"TabsNotSavedToast");
     PublishProfileWindow(); // the other windows' profile menus read this window's tabs
 }
 // Visited sites for the address suggestions, beside `session` (UTF-8, atomic replace).
@@ -1773,7 +1777,8 @@ std::map<int,std::shared_ptr<DownloadOperation>> downloadOps;
 bool KeepWaitingForEngine(int id);   // « Conserver » waiting for the engine's own pass: its operation is kept, row or not
 void PruneDownloadOps(Workspace* owner=WorkspaceNow()){for(auto it=downloadOps.begin();it!=downloadOps.end();)it=it->second->owner==owner&&!FindDownload(it->first)&&!KeepWaitingForEngine(it->first)?downloadOps.erase(it):std::next(it);}
 // Drops every operation of a workspace leaving this window (its engine is closed with it).
-void DropDownloadOps(Workspace* owner){for(auto it=downloadOps.begin();it!=downloadOps.end();)it=it->second->owner==owner?downloadOps.erase(it):std::next(it);}
+void DropRetries(Workspace* owner);
+void DropDownloadOps(Workspace* owner){DropRetries(owner);for(auto it=downloadOps.begin();it!=downloadOps.end();)it=it->second->owner==owner?downloadOps.erase(it):std::next(it);}
 bool downloadDismissClick=false;
 DL::Item* FindDownload(int id){for(auto& item:downloads)if(item.id==id)return &item;return nullptr;}
 // Interprocess transaction (src/profile-store.h + DL::MergeHistory): another window's finished
@@ -1812,26 +1817,10 @@ void LoadDownloads(){
     }
     if(migrated){Log(L"DOWNLOADS history dated from file times");SaveDownloads();}
 }
-// Stored as a stable code (« @download_error_offline »), rendered in the interface language by DL::FailureText:
-// a row saved in one language reads in the other after a switch.
-std::wstring InterruptText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON r){
-    switch(r){
-    case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE:return DL::ReasonCode(I18n::Id::download_error_disk_full);
-    case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_ACCESS_DENIED:return DL::ReasonCode(I18n::Id::download_error_access_denied);
-    case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NAME_TOO_LONG:return DL::ReasonCode(I18n::Id::download_error_name_too_long);
-    case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TOO_LARGE:return DL::ReasonCode(I18n::Id::download_error_too_large);
-    // E6: three distinct French reasons (the row shows them alone, see DL::FailureText).
-    case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_MALICIOUS:return DL::ReasonCode(I18n::Id::download_blocked_dangerous);
-    case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_SECURITY_CHECK_FAILED:return DL::ReasonCode(I18n::Id::download_blocked_check_failed);
-    case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_BLOCKED_BY_POLICY:return DL::ReasonCode(I18n::Id::download_blocked_policy);
-    case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED:return DL::ReasonCode(I18n::Id::download_error_offline);
-    case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED:case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_TIMEOUT:case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_SERVER_DOWN:case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_INVALID_REQUEST:return DL::ReasonCode(I18n::Id::download_error_network);
-    case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_SHUTDOWN:case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_DOWNLOAD_PROCESS_CRASHED:return DL::ReasonCode(I18n::Id::download_error_interrupted);
-    default:break;
-    }
-    if(r>=COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FAILED&&r<=COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CROSS_ORIGIN_REDIRECT)return DL::ReasonCode(I18n::Id::download_error_server);
-    return DL::ReasonCode(I18n::Id::download_error_file);
-}
+// Stored as a stable code with the engine's own (« @download_error_offline#NETWORK_DISCONNECTED »), rendered in the
+// interface language by DL::FailureText: a row saved in one language reads in the other after a switch. The table: DL::ReasonFor.
+static_assert(DL::Engine::FileFailed==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_FAILED&&DL::Engine::FileAccessDenied==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_ACCESS_DENIED&&DL::Engine::FileNoSpace==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE&&DL::Engine::FileNameTooLong==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NAME_TOO_LONG&&DL::Engine::FileTooLarge==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TOO_LARGE&&DL::Engine::FileTooShort==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TOO_SHORT&&DL::Engine::FileHashMismatch==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_HASH_MISMATCH&&DL::Engine::NetworkFailed==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED&&DL::Engine::NetworkTimeout==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_TIMEOUT&&DL::Engine::NetworkDisconnected==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED&&DL::Engine::NetworkServerDown==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_SERVER_DOWN&&DL::Engine::NetworkInvalidRequest==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_INVALID_REQUEST&&DL::Engine::ServerFailed==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FAILED&&DL::Engine::ServerCrossOriginRedirect==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CROSS_ORIGIN_REDIRECT&&DL::Engine::ProcessCrashed==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_DOWNLOAD_PROCESS_CRASHED&&DL::Engine::ReasonFileMalicious==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_MALICIOUS&&DL::Engine::ReasonFileBlockedByPolicy==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_BLOCKED_BY_POLICY&&DL::Engine::ReasonFileSecurityCheckFailed==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_SECURITY_CHECK_FAILED&&DL::Engine::CodeCount==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_DOWNLOAD_PROCESS_CRASHED+1,"engine interrupt reasons (DL::Engine::Codes)");
+std::wstring InterruptText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON r){return DL::ReasonFor(static_cast<int>(r));}
 void ShowDownloadDrawer();void SyncLatch();
 void DeferAfter(UINT ms,std::function<void()> job);void ShowDownloads();bool KeepWaitingForEngine(int id);
 // Toolbar icon: a run lasts while any download is active; its progress counts
@@ -1885,7 +1874,8 @@ std::wstring MotionLabReplay(NativeChrome::Tuning::Group group){
     return std::wstring(L"Rejoué : ")+T::GroupName(group)+done;
 }
 // i18n-exempt-end
-void DownloadsChanged(){if(WorkspaceParked())return; /* a hidden profile's event: the window shows another profile */downloadPanel.Changed();downloadDrawer.Changed();}
+void AnnounceDownloads();
+void DownloadsChanged(){if(WorkspaceParked())return; /* a hidden profile's event: the window shows another profile */downloadPanel.Changed();downloadDrawer.Changed();AnnounceDownloads();}
 bool HasZoneMark(const std::wstring& path);
 // Can a zone mark exist where the file is? A volume with named streams (not FAT32 / exFAT) and zone information kept by
 // policy (Attachments\SaveZoneInformation is not 1). Test hook BROWSER_TEST_HELD_UNMARKABLE=1 (never in a release build).
@@ -2346,6 +2336,10 @@ void SweepKeptDownloads(){
     }
 }
 void RefreshMissing(){for(auto& item:downloads)if(item.state==DL::State::Completed)item.missing=GetFileAttributesW(item.path.c_str())==INVALID_FILE_ATTRIBUTES;}
+// QA 16/12 Téléchargements 4: a file moved or deleted while the list is open: the row says so at once (« Fichier supprimé »,
+// « Retirer » only) and the surface stays open, instead of closing on nothing. True when the file is gone.
+bool FileGoneNow(DL::Item* item){if(!item||item->state!=DL::State::Completed||GetFileAttributesW(item->path.c_str())!=INVALID_FILE_ATTRIBUTES)return false;
+    item->missing=true;Log(L"DOWNLOAD file gone since the list was shown: "+DL::FileName(item->path));DownloadsChanged();return true;}
 void ShowDownloads(){if(WorkspaceParked())return; /* a hidden profile's event: the window shows another profile */
     if(!downloadPanel.Window())return;
     FocusAnchor(L"downloads"); // Mode Focus: the panel at rest, the popover hangs from its button
@@ -2384,8 +2378,9 @@ std::wstring UniqueDownloadPath(const std::wstring& folder,const std::wstring& s
     return target.wstring();
 }
 // Save dialog for one download: false = the user cancelled. A dialog that cannot
-// open keeps the engine's path rather than losing the download.
-bool AskDownloadPath(std::wstring& path){
+// open keeps the engine's path rather than losing the download. start: the folder it opens on (default: the downloads').
+bool AskDownloadPath(std::wstring& path,const std::wstring& start=L"");
+bool AskDownloadPath(std::wstring& path,const std::wstring& start){
     namespace fs=std::filesystem;const auto file=fs::path(path).filename().wstring(),ext=fs::path(path).extension().wstring();
     IFileSaveDialog* dialog=nullptr;if(FAILED(CoCreateInstance(CLSID_FileSaveDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&dialog)))||!dialog){Log(L"DOWNLOADS save dialog unavailable");return true;}
     FILEOPENDIALOGOPTIONS options=0;dialog->GetOptions(&options);dialog->SetOptions(options|FOS_FORCEFILESYSTEM|FOS_OVERWRITEPROMPT|FOS_PATHMUSTEXIST|FOS_NOREADONLYRETURN);
@@ -2394,14 +2389,14 @@ bool AskDownloadPath(std::wstring& path){
     const COMDLG_FILTERSPEC types[2]={{label.c_str(),spec.c_str()},{TR(save_dialog_all_files),L"*.*"}};
     if(kind.empty())dialog->SetFileTypes(1,types+1);else{dialog->SetFileTypes(2,types);dialog->SetDefaultExtension(ext.c_str()+1);}
     dialog->SetTitle(TR(save_dialog_title));dialog->SetFileName(file.c_str());
-    IShellItem* folder=nullptr;if(SUCCEEDED(SHCreateItemFromParsingName(EffectiveDownloadFolder().c_str(),nullptr,IID_PPV_ARGS(&folder)))&&folder){dialog->SetFolder(folder);folder->Release();}
+    IShellItem* folder=nullptr;if(SUCCEEDED(SHCreateItemFromParsingName((start.empty()?EffectiveDownloadFolder():start).c_str(),nullptr,IID_PPV_ARGS(&folder)))&&folder){dialog->SetFolder(folder);folder->Release();}
     bool keep=true;const HRESULT hr=dialog->Show(window);
     if(hr==HRESULT_FROM_WIN32(ERROR_CANCELLED))keep=false;
     else if(FAILED(hr))Log(L"DOWNLOADS save dialog failed hr="+std::to_wstring((unsigned long)hr));
     else{IShellItem* item=nullptr;PWSTR chosen=nullptr;if(SUCCEEDED(dialog->GetResult(&item))&&item&&SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH,&chosen))&&chosen)path=chosen;else Log(L"DOWNLOADS save dialog result unavailable");CoTaskMemFree(chosen);if(item)item->Release();}
     dialog->Release();return keep;
 }
-void TrackDownload(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab=0,std::shared_ptr<Com<ICoreWebView2Controller>> view=nullptr);
+void TrackDownload(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab=0,std::shared_ptr<Com<ICoreWebView2Controller>> view=nullptr,int retryOf=0);
 // "Demander où enregistrer": the engine waits on a deferral while the save dialog
 // runs from the message loop, never re-entrantly inside its event handler.
 constexpr UINT DownloadAskMessage=WM_APP+21;
@@ -2445,16 +2440,18 @@ bool KeepControllerForDownloads(const std::shared_ptr<Tab>& t){
     t->controller->put_IsVisible(FALSE);Log(L"DOWNLOAD tab closed during its download: its page stays hidden until the download ends");return true;
 }
 // History row + popover for a download whose path is settled.
-void TrackDownload(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab,std::shared_ptr<Com<ICoreWebView2Controller>> view){
+void TrackDownload(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab,std::shared_ptr<Com<ICoreWebView2Controller>> view,int retryOf){
     ICoreWebView2DownloadOperation* raw=nullptr;if(FAILED(args->get_DownloadOperation(&raw))||!raw){Log(L"DOWNLOAD operation unavailable");return;}
     auto entry=std::make_shared<DownloadOperation>();entry->op.p=raw;entry->owner=WorkspaceNow();entry->tab=tab;entry->view=std::move(view);   // the profile that started it (scope of DownloadStarting)
-    DL::Item item;item.id=nextDownloadId++;item.started=NativeChrome::DownloadsUI::UnixNowMs();const int id=item.id;
+    auto* again=retryOf?FindDownload(retryOf):nullptr;   // QA 16/12 Téléchargements 1: a retry from the address keeps its row in place
+    DL::Item item;item.id=again?again->id:nextDownloadId++;item.started=again?again->started:NativeChrome::DownloadsUI::UnixNowMs();const int id=item.id;NativeChrome::Downloads::Announce::Started(item);   // its first end is said, even an instant one or a retry from its address
     LPWSTR text=nullptr;if(SUCCEEDED(args->get_ResultFilePath(&text))&&text){item.path=text;CoTaskMemFree(text);}
     text=nullptr;if(SUCCEEDED(raw->get_Uri(&text))&&text){item.uri=text;CoTaskMemFree(text);}
     text=nullptr;if(SUCCEEDED(raw->get_MimeType(&text))&&text){item.mime=DL::CleanMime(text);CoTaskMemFree(text);}   // the row's icon (DL::KindOf)
     if(item.path.empty())item.path=L"download";
     entry->insecure=DL::Keep::InsecureSource(item.uri);
-    downloads.insert(downloads.begin(),item);downloadOps[id]=entry;
+    if(again)*again=item;else downloads.insert(downloads.begin(),item);
+    downloadOps[id]=entry;
     EventRegistrationToken token{};
     auto bytes=Callback<ICoreWebView2BytesReceivedChangedEventHandler,ICoreWebView2DownloadOperation*,IUnknown*>([id](ICoreWebView2DownloadOperation*,IUnknown*)->HRESULT{if(!halted)SyncDownload(id);return S_OK;});
     raw->add_BytesReceivedChanged(bytes,&token);bytes->Release();
@@ -2462,18 +2459,22 @@ void TrackDownload(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab,std
     raw->add_EstimatedEndTimeChanged(end,&token);end->Release();
     auto state=Callback<ICoreWebView2StateChangedEventHandler,ICoreWebView2DownloadOperation*,IUnknown*>([id](ICoreWebView2DownloadOperation*,IUnknown*)->HRESULT{if(!halted)SyncDownload(id);return S_OK;});
     raw->add_StateChanged(state,&token);state->Release();
-    Log(L"DOWNLOAD started "+DL::FileName(downloads.front().path));
+    Log(L"DOWNLOAD started "+DL::FileName(item.path));
     // Open (or refresh) the history first so even an instant completion is shown.
     if(downloadPanel.Visible()||(downloadDrawer.Visible()&&!downloadDrawer.Closing()))DownloadsChanged();else ShowDownloads();
     SyncDownload(id);
 }
+#include "download-retry.h"
 void DownloadAction(int id,DL::Action action){
     auto* item=FindDownload(id);if(!item)return;
     auto found=downloadOps.find(id);auto entry=found==downloadOps.end()?nullptr:found->second;auto* op=entry?entry->op.p:nullptr;
     switch(action){
     // Pause / Resume / Cancel need the row's live operation. Without it (never expected), the row is not left offering
     // a dead action: it becomes a non-resumable failure (« Remove »), logged.
+    case DL::Action::RetryElsewhere:Defer([id]{RetryElsewhere(id);});break;   // the save dialog from the message loop, never inside the click
     case DL::Action::Pause:case DL::Action::Resume:case DL::Action::Retry:case DL::Action::Cancel:
+        if(action==DL::Action::Retry&&!(op&&item->canResume)){StartRetry(id,L"");break;}   // QA 16/12 Téléchargements 1: from its address
+        if(action==DL::Action::Cancel&&item->retrying){CancelRetry(id);break;}   // the site has not answered yet: back to « Annulé »
         if(!op){Log(L"DOWNLOAD action without its operation: "+DL::FileName(item->path));if(item->state==DL::State::InProgress||item->state==DL::State::Paused||item->state==DL::State::Failed){item->state=DL::State::Failed;item->canResume=false;item->reason=DL::ReasonCode(I18n::Id::downloads_unavailable);SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);}break;}
         if(action==DL::Action::Pause){if(SUCCEEDED(op->Pause()))entry->userPaused=true;}
         else if(action==DL::Action::Cancel){const HRESULT hr=op->Cancel();Log(L"DOWNLOAD cancel "+DL::FileName(item->path)+(SUCCEEDED(hr)?L"":L" failed"));}
@@ -2484,11 +2485,12 @@ void DownloadAction(int id,DL::Action action){
     case DL::Action::Discard:{if(!item->held)break;const auto path=item->path;
         Log(L"DOWNLOAD held file discarded by the user: "+DL::FileName(path));DownloadAction(id,DL::Action::Remove);
         DeferAfter(1500,[path]{if(GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES&&!DeleteFileW(path.c_str()))Log(L"DOWNLOAD discarded file could not be removed");});break;}
-    case DL::Action::Remove:{if(!KeepWaitingForEngine(id)){if(op&&(item->state==DL::State::InProgress||item->state==DL::State::Paused))op->Cancel();downloadOps.erase(id);}   /* a keep goes on without its row */downloads.erase(std::find_if(downloads.begin(),downloads.end(),[id](const DL::Item& d){return d.id==id;}));SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);break;}
-    case DL::Action::ShowInFolder:{const auto path=item->path;CloseDownloadSurfaces();
+    case DL::Action::Remove:{CancelRetry(id);item=FindDownload(id);if(!item)break;   /* its save rebuilt the list */
+        if(!KeepWaitingForEngine(id)){if(op&&(item->state==DL::State::InProgress||item->state==DL::State::Paused))op->Cancel();downloadOps.erase(id);}   /* a keep goes on without its row */downloads.erase(std::find_if(downloads.begin(),downloads.end(),[id](const DL::Item& d){return d.id==id;}));SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);break;}
+    case DL::Action::ShowInFolder:{if(FileGoneNow(item))break;const auto path=item->path;CloseDownloadSurfaces();
         PIDLIST_ABSOLUTE pidl=ILCreateFromPathW(path.c_str());HRESULT hr=pidl?SHOpenFolderAndSelectItems(pidl,0,nullptr,0):E_FAIL;if(pidl)ILFree(pidl);
         if(FAILED(hr))Log(L"DOWNLOAD show in folder failed "+path);break;}
-    case DL::Action::Open:{const auto path=item->path;CloseDownloadSurfaces();
+    case DL::Action::Open:{if(FileGoneNow(item))break;const auto path=item->path;CloseDownloadSurfaces();
         if((INT_PTR)ShellExecuteW(window,nullptr,path.c_str(),nullptr,nullptr,SW_SHOWNORMAL)<=32)Log(L"DOWNLOAD open failed "+path);break;}
     default:break;
     }
@@ -2847,9 +2849,23 @@ void LoadSitePermissions(std::function<void(std::vector<BrowserSettings::Site>)>
         NativeChrome::ScreenShareBlocks::MergeInto(sites,PopupsAllowed(),SitePermission{Permission::Tabs,PermissionState::Allow});
         done(std::move(sites));});
 }
+// QC Réglages 1: « Tout retirer » / « Retirer les autorisations » remove at once (no camera left to a site 10 more seconds;
+// closing the window keeps the removal) and keep what they removed here, in memory only (never written, never logged),
+// while the toast offers « Annuler » (10 s) or Ctrl+Z in the drawer. A permission set again meanwhile (the drawer, a page's
+// question) wins over the copy.
+struct PermissionsUndo{bool active=false,undone=false;unsigned ticket=0;std::wstring origin;std::vector<EnginePermission> engine;
+    std::vector<std::wstring> screenShare;std::vector<NativeChrome::ExternalAppGrants::Grant> apps;
+    std::vector<std::pair<std::wstring,int>> touched;};   // (origin, BrowserSettings::Permission) set from the drawer meanwhile
+PermissionsUndo permissionsUndo;unsigned permissionsUndoTicket=0;
+bool PermissionTouched(const PermissionsUndo& u,const std::wstring& origin,BrowserSettings::Permission kind){
+    const std::wstring o=NativeChrome::ScreenShareBlocks::Normalize(origin);
+    for(auto& t:u.touched)if(t.second==(int)kind&&(t.first==origin||(!o.empty()&&NativeChrome::ScreenShareBlocks::Normalize(t.first)==o)))return true;
+    return false;
+}
 void SetSitePermission(const std::wstring& origin,BrowserSettings::Permission kind,BrowserSettings::PermissionState state){
     using namespace BrowserSettings;
     if(origin.empty()||halted)return;
+    if(permissionsUndo.active)permissionsUndo.touched.push_back({origin,(int)kind});   // QC Réglages 1: « Annuler » leaves it as set now
     if(kind==Permission::ScreenShare){SetScreenShareBlocked(origin,state==PermissionState::Block);return;}   // #121: Browser's own list, Block or nothing
     if(kind==Permission::ExternalApp){if(state!=PermissionState::Allow)SetExternalAppAllowed(origin,L"",false);return;}   // Browser's own list, Allow or nothing
     if(kind==Permission::Tabs){SetPopupsAllowed(origin,state==PermissionState::Allow);return;}   // QA Fenêtres 18: Browser's own list, Allow or nothing
@@ -2877,6 +2893,45 @@ void ResetSitePermissions(const std::wstring& origin){
         Com<ICoreWebView2Profile4> profile;
         if(PermissionProfile(profile))for(auto& e:raw)if(origin.empty()||e.origin==origin)WritePermission(profile.p,e.origin,e.kind,COREWEBVIEW2_PERMISSION_STATE_DEFAULT);
         Log(origin.empty()?L"SETTINGS permissions reset for every site":L"SETTINGS permissions reset for "+origin);
+        PermissionWriteDone();});
+}
+void ShowPermissionsRemovedToast(unsigned ticket,const std::wstring& origin,std::size_t sites);
+// QC Réglages 1: ResetSitePermissions with a copy kept for « Annuler ». `sites`: how many the drawer showed (the toast's detail).
+void RemoveSitePermissions(const std::wstring& origin,std::size_t sites){
+    if(halted)return;
+    const std::wstring o=NativeChrome::ScreenShareBlocks::Normalize(origin);
+    PermissionsUndo u;u.active=true;u.ticket=++permissionsUndoTicket;u.origin=origin;
+    for(auto& b:ScreenShareBlocked())if(origin.empty()||b==o)u.screenShare.push_back(b);
+    for(auto& g:ExternalAppsAllowed())if(origin.empty()||g.origin==o)u.apps.push_back(g);
+    permissionsUndo=std::move(u);const unsigned ticket=permissionsUndo.ticket;
+    SetScreenShareBlocked(origin,false);SetExternalAppAllowed(origin,L"",false);
+    ++permissionWrites;
+    QueryPermissions([origin,ticket,sites](std::vector<EnginePermission> raw){
+        Com<ICoreWebView2Profile4> profile;const bool ok=PermissionProfile(profile);
+        for(auto& e:raw)if(origin.empty()||e.origin==origin){
+            if(permissionsUndo.active&&permissionsUndo.ticket==ticket)permissionsUndo.engine.push_back(e);
+            if(ok)WritePermission(profile.p,e.origin,e.kind,COREWEBVIEW2_PERMISSION_STATE_DEFAULT);}
+        Log(origin.empty()?L"SETTINGS permissions removed for every site ("+std::to_wstring(sites)+L", undo 10 s)":L"SETTINGS permissions removed for one site (undo 10 s)");   // never the site itself (QC Réglages 4)
+        PermissionWriteDone();});
+    ShowPermissionsRemovedToast(ticket,origin,sites);
+}
+// Puts the copy back, after any write still in flight (the removal's own query first). Only what is at its default now
+// and was not set from the drawer meanwhile; the copy leaves memory here.
+void RestoreSitePermissions(unsigned ticket){
+    if(!permissionsUndo.active||permissionsUndo.ticket!=ticket||halted)return;
+    if(permissionWrites>0){permissionLoadsWaiting.push_back([ticket]{RestoreSitePermissions(ticket);});return;}
+    using BrowserSettings::Permission;
+    auto u=std::make_shared<PermissionsUndo>(std::move(permissionsUndo));permissionsUndo=PermissionsUndo{};
+    for(auto& b:u->screenShare)if(!PermissionTouched(*u,b,Permission::ScreenShare))SetScreenShareBlocked(b,true);
+    for(auto& g:u->apps)if(!PermissionTouched(*u,g.origin,Permission::ExternalApp))SetExternalAppAllowed(g.origin,g.scheme,true);
+    ++permissionWrites;
+    QueryPermissions([u](std::vector<EnginePermission> now){
+        Com<ICoreWebView2Profile4> profile;std::size_t n=0;
+        if(PermissionProfile(profile))for(auto& e:u->engine){
+            if(PermissionTouched(*u,e.origin,PermissionFromEngine(e.kind)))continue;
+            if(std::any_of(now.begin(),now.end(),[&](const EnginePermission& c){return c.origin==e.origin&&c.kind==e.kind;}))continue;   // set again meanwhile
+            WritePermission(profile.p,e.origin,e.kind,e.state);++n;}
+        Log(L"SETTINGS permissions restored ("+std::to_wstring(n)+L" engine settings)");
         PermissionWriteDone();});
 }
 // SETTINGS(tabs): background tabs sleep after settings.sleepMinutes out of sight.
@@ -3232,7 +3287,7 @@ void SettingChanged(BrowserSettings::Change change){
     case Change::CustomSearch:break;
     case Change::TabPosition:case Change::ConfirmCloseTabs:case Change::CloseWithLastTab:case Change::MuteBackground:ApplyTabSettings();break;
     case Change::Autoplay:ApplyMediaSettings();break;
-    case Change::TabsPosition:{const bool keep=settingsDrawer.Open();forcedLayout=-1;keepSettingsAcrossLayout=keep;ApplyLayout();keepSettingsAcrossLayout=false;if(window&&chrome.sidebar)Layout();if(keep)settingsDrawer.Relaid();settingsDrawer.Changed();}Log(std::wstring(L"SETTINGS tabs position ")+BrowserSettings::Info(settings.tabsPosition).label);break;
+    case Change::TabsPosition:{const bool keep=settingsDrawer.Open();forcedLayout=-1;if(!LayoutWaitsForDrawers(keep)){keepSettingsAcrossLayout=keep;ApplyLayout();keepSettingsAcrossLayout=false;if(window&&chrome.sidebar)Layout();if(keep)settingsDrawer.Relaid();}settingsDrawer.Changed();}Log(std::wstring(L"SETTINGS tabs position ")+BrowserSettings::Info(settings.tabsPosition).label);break;
     case Change::GrayscaleText:Log(settings.grayscaleText?L"SETTINGS grayscale text on: applies at next launch":L"SETTINGS grayscale text off: applies at next launch");break;
     // Réglages › « Annotations »: the launch prompt is read by the mode when it next needs it (src/annotation-mode.h, Prefs).
     case Change::AnnotationConnectPrompt:Log(BrowserSettings::ConnectPromptActive(settings)?L"SETTINGS annotation connect prompt on (« Plus tard » count reset)":L"SETTINGS annotation connect prompt off");break;
@@ -3264,6 +3319,31 @@ void ShowSettingsAt(NativeChrome::SettingsUI::View v){
     CloseAudioDrawer();CloseDownloadSurfaces();historyDrawer.Hide(false,true);bookmarksDrawer.Hide(false,true);chrome.latched='S';InvalidateChrome();
     settingsDrawer.Show(v);SyncUpdateToastReserve();
 }
+// QC Réglages 3: « Gérer la saisie automatique » under a field: Réglages › Confidentialité › Adresses e‑mail.
+void ShowSettingsEmails(){
+    if(!settingsDrawer.Window())return;
+    DrawerOpening();
+    CloseAudioDrawer();CloseDownloadSurfaces();historyDrawer.Hide(false,true);bookmarksDrawer.Hide(false,true);chrome.latched='S';InvalidateChrome();
+    settingsDrawer.ShowEmails();SyncUpdateToastReserve();
+}
+// QC Réglages 1: « Annuler » (the toast) and Ctrl+Z (the drawer) — the copy goes back, the rows come back, « Autorisations
+// rétablies » 3 s. Time-out, ✕ or another toast: the removal stays and the copy is dropped.
+void UndoSitePermissions(){
+    if(!permissionsUndo.active||permissionsUndo.undone)return;
+    permissionsUndo.undone=true;RestoreSitePermissions(permissionsUndo.ticket);
+    settingsDrawer.PermissionsUndoEnded(true);
+    contextToast.Show(NativeChrome::ContextToast::BriefSpec(TR(toast_permissions_restored),NativeChrome::ContextToast::Icon::Success),PageScreenRect(),[](bool){});
+}
+void ShowPermissionsRemovedToast(unsigned ticket,const std::wstring& origin,std::size_t sites){
+    namespace CT=NativeChrome::ContextToast;
+    CT::Spec s;s.automationId=L"PermissionsRemovedToast";s.icon=CT::Icon::Success;s.message=TR(toast_permissions_removed);
+    s.detail=origin.empty()?TRP(settings_sites_count,sites):NativeChrome::SettingsUI::Host(origin);s.action=TR(common_undo);s.durationMs=10000;
+    s.silent=true;   // the drawer says it once, with « Ctrl+Z pour annuler. »
+    contextToast.Show(s,PageScreenRect(),[ticket](bool acted){
+        if(!permissionsUndo.active||permissionsUndo.ticket!=ticket||permissionsUndo.undone)return;
+        if(acted){UndoSitePermissions();return;}
+        permissionsUndo=PermissionsUndo{};settingsDrawer.PermissionsUndoEnded(false);});
+}
 void CreateSettingsPanel(){
     NativeChrome::SettingsUI::Drawer::Hooks hooks;
     hooks.schedule=[](NativeChrome::Motion::Time now){ScheduleMotion(now);};
@@ -3286,7 +3366,16 @@ void CreateSettingsPanel(){
     // only opens Windows' Default apps page on Browser: the default is never changed silently (Windows forbids it anyway).
     hooks.defaultBrowser=[]{extern bool qaDefaultCard;if(qaDefaultCard)return 0;   /* dev builds, --qa-default-card: the card shown for review */
         if(!DefaultBrowser::Registered(HKEY_CURRENT_USER))return -1;return DefaultBrowser::StatusFrom(DefaultBrowser::SystemDefault)==DefaultBrowser::Status::Default?1:0;};
-    hooks.setDefaultBrowser=[]{const std::wstring uri=DefaultBrowser::SettingsUri();Log(L"DEFAULT BROWSER Windows' Default apps page asked for");ShellExecuteW(window,L"open",uri.c_str(),nullptr,nullptr,SW_SHOWNORMAL);};
+    // QC 16/12 Réglages 20: Windows may refuse to open its Settings (policy, Settings disabled): the existing notice says so and
+    // gives the way by hand. BROWSER_TEST_DEFAULT_APPS_FAIL=1 (development builds only) injects that refusal without calling
+    // Windows, so a test never opens Settings nor changes the default browser.
+    hooks.setDefaultBrowser=[]{const std::wstring uri=DefaultBrowser::SettingsUri();Log(L"DEFAULT BROWSER Windows' Default apps page asked for");
+        bool injected=false;
+#ifndef BROWSER_CHANNEL_RELEASE
+        {wchar_t v[4]{};injected=GetEnvironmentVariableW(L"BROWSER_TEST_DEFAULT_APPS_FAIL",v,4)>0&&v[0]==L'1';}
+#endif
+        const INT_PTR r=injected?0:(INT_PTR)ShellExecuteW(window,L"open",uri.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+        if(r<=32){Log(L"DEFAULT BROWSER Windows refused to open its Default apps page (ShellExecute "+std::to_wstring((long long)r)+(injected?L", injected for a test)":L")"));ErrorNotice(TR(settings_default_browser_open_failed),TR(settings_default_browser_open_failed_body),L"DefaultBrowserNotice");}};
     hooks.vaultInfo=[]{return VaultInfo();};
     hooks.clearOnExitNote=[]{return ClearOnExitNote();};   // owner decision B
     hooks.checkUpdates=[](){CheckForUpdates();};
@@ -3299,10 +3388,23 @@ void CreateSettingsPanel(){
     hooks.loadSites=LoadSitePermissions;
     hooks.setPermission=SetSitePermission;
     hooks.resetSites=ResetSitePermissions;
+    hooks.removePermissions=RemoveSitePermissions;hooks.undoPermissions=UndoSitePermissions;   // QC Réglages 1
+    hooks.focusToast=[]{   // F6 from the drawer: only to a notice the drawer raised (permissions, e-mails), never to another one
+        if(!contextToast.Visible())return false;const std::wstring& id=contextToast.Current().automationId;
+        const bool ours=(id==L"PermissionsRemovedToast"&&permissionsUndo.active&&!permissionsUndo.undone)||id==L"EmailsRemovedToast"||id==L"EmailsRestoreFailedToast"||id==L"EmailsRemoveFailedToast"||id==L"EmailsStartEmptyFailedToast";
+        return ours&&contextToast.Focus();};
+    hooks.keepOpenFor=[](HWND h){return h&&h==contextToast.Window();};
+    if(!privateWindow){   // QC Réglages 3: a private window keeps no e-mail, and shows none
+        hooks.emails=[](std::vector<std::wstring>& out){return FormsDrawerList(out);};
+        hooks.removeEmails=[](const std::vector<std::wstring>& values){return FormsDrawerRemove(values);};
+        hooks.undoEmails=[]{FormsDrawerUndo();};
+        hooks.emailsTrouble=[](std::wstring& tip){return FormsDrawerTrouble(tip);};
+        hooks.emailsStartEmpty=[]{FormsDrawerStartEmpty();};
+    }
     // Réglages › Langue: one preference for the whole browser (the global data root, every profile and window).
     // Saving never switches this process: the next start of a window reads it (src/ui-language.h).
     hooks.savedLanguage=[]{return UiLanguage::Load(profileRoot.empty()?dataDir:profileRoot).locale;};
-    hooks.saveLanguage=[](I18n::Locale l){const bool ok=UiLanguage::Save(profileRoot.empty()?dataDir:profileRoot,l);Log(std::wstring(L"UI LANGUAGE save ")+(l==I18n::Locale::En?L"en":L"fr")+(ok?L" ok":L" FAILED"));return ok;};
+    hooks.saveLanguage=[](I18n::Locale l){const bool ok=UiLanguage::Save(profileRoot.empty()?dataDir:profileRoot,l);const DWORD err=ok?0:GetLastError();Log(std::wstring(L"UI LANGUAGE save ")+(l==I18n::Locale::En?L"en":L"fr")+(ok?L" ok":L" FAILED (Windows error "+std::to_wstring(err)+L")"));return ok;};   // the code goes to the log only (QC Réglages 6)
     // Value rows open the native menu as their list of choices.
     hooks.choose=[](const std::vector<NativeChrome::ContextMenu::Item>& items,RECT anchor,bool keyboard){return contextMenu.Track(items,{anchor.left,anchor.bottom},&anchor,keyboard,motion.ReducedMotion(),true);};
     // « Annotations » (design/annotations-settings.md): dev / preview builds with the mode, never in a
@@ -4230,10 +4332,10 @@ void SavePageAsPdf(std::shared_ptr<Tab> tab){
     auto done=Callback<ICoreWebView2PrintToPdfCompletedHandler,HRESULT,BOOL>([path,uri,started,folder,weak=std::weak_ptr<Tab>(tab)](HRESULT hr,BOOL ok)->HRESULT{
         if(FAILED(hr)||!ok){Log(L"PDF failed hr="+std::to_wstring((unsigned long)hr)+L" "+path);PdfMenuSaveFailed(folder,weak);return S_OK;}
         if(halted)return S_OK;
-        DL::Item item;item.id=nextDownloadId++;item.path=path;item.uri=uri;item.started=started;item.state=DL::State::Completed;
+        DL::Item item;item.id=nextDownloadId++;item.path=path;item.uri=uri;item.started=started;item.state=DL::State::Completed;NativeChrome::Downloads::Announce::Started(item);   // said once: « <name>.pdf, Terminé »
         WIN32_FILE_ATTRIBUTE_DATA file{};if(GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&file))item.total=item.received=((std::int64_t)file.nFileSizeHigh<<32)|file.nFileSizeLow;
         downloads.insert(downloads.begin(),item);SaveDownloads();Log(L"PDF saved "+DL::FileName(path));
-        if(downloadPanel.Visible()||(downloadDrawer.Visible()&&!downloadDrawer.Closing()))DownloadsChanged();else ShowDownloads();
+        if(downloadPanel.Visible()||(downloadDrawer.Visible()&&!downloadDrawer.Closing()))DownloadsChanged();else{ShowDownloads();AnnounceDownloads();}   // opening the popover says nothing by itself
         return S_OK;});
     const HRESULT hr=view7->PrintToPdf(path.c_str(),nullptr,done);done->Release();
     if(FAILED(hr)){Log(L"PDF PrintToPdf failed hr="+std::to_wstring((unsigned long)hr));PdfMenuSaveFailed(folder,tab);}
@@ -4359,7 +4461,7 @@ CM::Item TabsPositionMenu(int base){std::vector<CM::Segment> seg;
 // and the address, which keep their own menus) opens the short menu: « Nouvel onglet », « Rouvrir l'onglet fermé »,
 // then the 3-view picker of the tab menu (same component, items, strings and commands).
 enum EmptyAreaItem{EmptyNewTab=1,EmptyReopen=2,EmptyPosition=40};
-std::vector<CM::Item> EmptyAreaMenuItems(){return {CM::Command(EmptyNewTab,TR(tab_new),L"Ctrl+T"),CM::Command(EmptyReopen,TR(cmd_reopen_tab),TR(key_ctrl_shift_t),!closedTabs.empty()&&pages.size()<128),CM::Separator(),TabsPositionMenu(EmptyPosition)};}
+std::vector<CM::Item> EmptyAreaMenuItems(){return {CM::Command(EmptyNewTab,TR(tab_new),L"Ctrl+T"),CM::Command(EmptyReopen,TR(cmd_reopen_tab),TR(key_ctrl_shift_t),!closedTabs.empty()),CM::Separator(),TabsPositionMenu(EmptyPosition)};}
 // Where the short menu answers (client DIP; `id` the region under the pointer): the top bar's tab row, the column
 // (docked or over the page) — never a tab or its close, a bookmark tile, « » », the address or the grid's blank.
 bool EmptyAreaMenuAt(int id,float x,float y){
@@ -4397,7 +4499,7 @@ void TabContextMenu(int tabIndex,int anchor){
     lastSplitMenu=block.items;
     const std::vector<CM::Item> rest{
         CM::Command(PrintItem,TR(cmd_print),L"Ctrl+P",page),CM::Command(PdfItem,TR(cmd_save_pdf),L"",page),CM::Separator(),
-        CM::Command(ReopenItem,TR(cmd_reopen_tab),TR(key_ctrl_shift_t),!closedTabs.empty()&&pages.size()<128),CM::Separator(),
+        CM::Command(ReopenItem,TR(cmd_reopen_tab),TR(key_ctrl_shift_t),!closedTabs.empty()) /* at 128 tabs: the limit toast says why (ReopenTabLimit) */,CM::Separator(),
         CM::Command(CloseItem,TR(cmd_close_tab),L"Ctrl+W"),CM::Command(CloseOthersItem,TR(cmd_close_other_tabs),L"",pages.size()>1)};
     items.insert(items.end(),rest.begin(),rest.end());
     items.push_back(CM::Separator());items.push_back(TabsPositionMenu(TabsPositionItem));
@@ -5412,8 +5514,8 @@ void RefreshAboutStatus();
 bool installedToastReplaced=false;
 // « Plus tard » (Val, 2026-11-26, choice B): the card hides for this session only. The engine keeps its offer and saves
 // nothing (src/update-core.cpp), so it comes back at the next start; a newer version or the manual check shows it at once.
-std::wstring updateLaterVersion;
-void ShowUpdateView(){if(updatesStarted){auto v=updates.View();if(installedToastReplaced&&v.phase==BrowserUpdate::Phase::Installed)v=BrowserUpdate::View{};updateToast.SetView(BrowserUpdate::CardView(v,updateLaterVersion));}settingsDrawer.Changed();RefreshAboutStatus();}
+BrowserUpdate::Later updateLater;   // « Plus tard » / the card's cross: the version and phase hidden for this session
+void ShowUpdateView(){if(updatesStarted){auto v=updates.View();if(installedToastReplaced&&v.phase==BrowserUpdate::Phase::Installed)v=BrowserUpdate::View{};BrowserUpdate::ForgetLater(updateLater,v);updateToast.SetView(BrowserUpdate::CardView(v,updateLater));}settingsDrawer.Changed();RefreshAboutStatus();}
 // Periodic checks for a long-running browser: ONE one-shot timer, due-aware and re-armed after every
 // engine notification and every firing. Delay = time to the persisted next-check (6 h TTL / back-off),
 // never below 15 min nor above 6 h, so an idle browser wakes at most a few times per hour and usually
@@ -5426,7 +5528,7 @@ void ArmUpdateTimer(){
 void UpdateTimerFired(){KillTimer(window,UpdateTimerId);updateTimerDelayMs=0;if(updatesStarted&&!closingForInstall)updates.AutoCheck();ArmUpdateTimer();}
 void UpdateAction(BrowserUpdate::Action action){
     if(!updatesStarted||closingForInstall)return;
-    if(action==BrowserUpdate::Action::Later){const auto v=updates.View();if(v.phase==BrowserUpdate::Phase::Available)updateLaterVersion=v.version;Log(L"UPDATE later: card hidden for this session");ShowUpdateView();return;}
+    if(action==BrowserUpdate::Action::Later){const auto v=updates.View();if(BrowserUpdate::CanPutOff(v.phase))updateLater={v.version,v.phase};Log(L"UPDATE later: card hidden for this session (nothing cancelled)");ShowUpdateView();return;}
     // The session is saved before the helper exists and again by WM_CLOSE.
     if(action==BrowserUpdate::Action::RestartInstall)SaveSession();
     const auto result=updates.Perform(action);
@@ -5458,6 +5560,10 @@ void StartUpdates(UpdateCore::Config config=UpdateConfig()){
     ShowUpdateView();ArmUpdateTimer();
 }
 bool UpdateCheckAvailable(){return updatesStarted&&!closingForInstall;}
+// A failed check's detail, from its real cause (QA 16/12 Fenêtres 10): empty = no Internet (the drawn « Aucune connexion
+// internet »), else the server that can't be reached, the server's bad answer, or the generic text when the cause is unknown.
+std::wstring UpdateCheckFailedDetail(){using C=UpdateCore::Engine::Cause;const auto c=updates.LastCause();return c==C::Offline?std::wstring():c==C::Unreachable?std::wstring(TR(update_error_unreachable)):c==C::Server?std::wstring(TR(update_error_check_failed)):std::wstring(TR(updates_check_failed));}
+bool UpdateOffline(){return updates.LastCause()==UpdateCore::Engine::Cause::Offline;} // Windows said « not on the Internet » after a request got no answer
 // A8 « À propos »: the engine's real state (same source as the toast and the Réglages footer).
 NativeChrome::Modal::Status AboutStatusNow(){
     namespace MD=NativeChrome::Modal;using P=BrowserUpdate::Phase;using L=UpdateCore::Engine::LastCheck;
@@ -5475,7 +5581,7 @@ NativeChrome::Modal::Status AboutStatusNow(){
     case P::Installing:case P::Installed:{auto st=MD::AboutStatus(MD::AboutChecking);st.title=TR(updates_installing);st.hasButton=false;return st;} // no Annuler after the #60 handoff
     case P::Error:{ // E4: the failed step is named; the action is the engine's real retry
         using F=UpdateCore::Engine::Failure;const F f=updates.LastFailure();
-        auto st=MD::AboutStatus(MD::AboutOffline,TR(updates_check_failed)); // check: cause unknown, never « Aucune connexion » by guess
+        auto st=MD::AboutStatus(MD::AboutOffline,UpdateCheckFailedDetail()); // check: « Aucune connexion internet » only when Windows says so
         // Download / install failures (contract KS4-0 / KT4-0): « Rechercher à nouveau » = a real Check.
         // F1: after a download failure the engine's Retry downloads again (manifest kept): « Réessayer ».
         if(f==F::Download){st.title=TR(updates_download_failed_title);st.detail=!v.error.empty()&&v.error!=TR(update_error_download_failed)?v.error:v.version.empty()?std::wstring(TR(updates_download_failed)):TRF(updates_download_failed_version,v.version);st.button.label=TR(downloads_action_retry);}
@@ -5484,7 +5590,7 @@ NativeChrome::Modal::Status AboutStatusNow(){
         else if(f==F::Install){st.title=TR(updates_install_failed_title);st.detail=v.error.empty()?std::wstring(TR(updates_install_failed)):v.error;st.button.label=TR(updates_check_again);}
         return st;}
     default:{const auto last=updates.LastCheckResult();
-        if(last==L::Failed)return MD::AboutStatus(MD::AboutOffline,TR(updates_check_failed));
+        if(last==L::Failed)return MD::AboutStatus(MD::AboutOffline,UpdateCheckFailedDetail());
         if(last==L::UpToDate)return MD::AboutStatus(MD::AboutUpToDate,TR(updates_last_check_ok)); // a real UpToDate result for this version
         // No positive result yet: never « browser est à jour ».
         auto st=MD::AboutStatus(MD::AboutUpToDate,TR(updates_check_prompt));st.icon=MD::StatusIcon::None;st.title=TR(updates_title);return st;}
@@ -5500,7 +5606,7 @@ void AboutUpdateAction(int button){
     if(button==MD::AboutDownloadButton){UpdateAction(BrowserUpdate::Action::Download);return;}
     if(button==MD::AboutRestartButton)UpdateAction(BrowserUpdate::Action::RestartInstall); // #60 handoff: closeWithoutPrompt, normal close
 }
-void CheckForUpdates(){if(UpdateCheckAvailable()){updateLaterVersion.clear();updates.CheckNow();ShowUpdateView();}}
+void CheckForUpdates(){if(UpdateCheckAvailable()){updateLater={};updates.CheckNow();ShowUpdateView();}}
 // Settings footer: "browser <v> · <statut>", kept within ~200 DIP at 14 px (hence the terse wording).
 // A manual check from the drawer goes through the engine like the menu command, so the toast
 // surfaces Available/Ready/Error by itself; "À jour" only lives here (the toast stays hidden).
@@ -5509,14 +5615,14 @@ NativeChrome::SettingsUI::Drawer::Version SettingsVersion(){
     if(!updatesStarted||!updates.Enabled())return {AboutTitle(),false,false};
     const auto v=updates.View();std::wstring status;
     switch(v.phase){
-    case P::Hidden:{const auto last=updates.LastCheckResult();status=last==L::UpToDate?TR(updates_status_up_to_date):last==L::Available?TR(updates_status_available):last==L::Failed?TR(updates_status_check_failed):L"";break;} // F5: the cause is not known: never « Hors ligne »
+    case P::Hidden:{const auto last=updates.LastCheckResult();status=last==L::UpToDate?TR(updates_status_up_to_date):last==L::Available?TR(updates_status_available):last==L::Failed?(UpdateOffline()?TR(download_error_offline):TR(updates_status_check_failed)):L"";break;} // F5: « Hors ligne » only when it is the real cause
     case P::Checking:status=TR(updates_status_checking);break;
     case P::Available:status=TR(updates_status_available);break;
     case P::Downloading:status=v.total?TRF(updates_status_downloading_percent,I18n::Percent((long long)std::min<std::uint64_t>(100,v.received*100/v.total))):std::wstring(TR(updates_status_downloading));break;
     case P::Ready:status=TR(updates_status_ready);break;
     case P::Installing:status=TR(updates_installing);break;
     case P::Installed:status=TR(updates_status_installed);break;
-    case P::Error:status=v.version.empty()?TR(updates_status_check_failed):TR(downloads_failed);break; // empty version = the check itself failed (cause unknown)
+    case P::Error:status=UpdateOffline()?TR(download_error_offline):v.version.empty()?TR(updates_status_check_failed):TR(downloads_failed);break; // empty version = the check itself failed
     }
     const bool busy=v.phase==P::Checking||v.phase==P::Downloading||v.phase==P::Installing;
     return {status.empty()?AboutTitle():AboutTitle()+L" · "+status,v.phase==P::Checking,UpdateCheckAvailable()&&!busy};
@@ -5776,13 +5882,26 @@ void SyncAccessibility(){
     const long long focus=AccessibleFocus();
     if(focus!=accessibleState.focus){accessibleState.focus=focus;accessibility.Raise(focus,UIA_AutomationFocusChangedEventId);}
 }
-void AnnounceSplit(const std::wstring& text){accessibility.Notify(AccessibleTabKey(current),text.c_str(),L"SplitView");}
+void AnnounceSplit(const std::wstring& text){TabsAnnounce(AccessibleTabKey(current),text,L"SplitView");}
 void AnnounceCopied(){accessibility.Notify('C',TR(link_copied),L"CopyLink");}
 void AnnounceDuplicated(const std::wstring& label){accessibility.Notify(AccessibleTabKey(current),TRF(tab_duplicated,label).c_str(),L"DuplicateTab");}
 // Raised on the Réglages button: it always exists, unlike drawer rows.
 void AnnounceDataCleared(){accessibility.Notify('S',TR(a11y_data_cleared),L"ClearData");}
 // Raised on the History button that opened the drawer (the drawer is painted, it has no UIA tree of its own).
 void AnnounceHistory(const std::wstring& text){accessibility.Notify('Y',text.c_str(),L"History");}   // i18n-exempt: UIA activity id
+// QA 16/12 Téléchargements 6 (src/download-announce.h): the rows that just finished, failed or wait for a decision, said
+// once, politely, on the Downloads button; changes within 600 ms of the first are said as one message (no flood).
+std::vector<std::wstring> downloadNews;ULONGLONG downloadNewsArmed=0;
+void AnnounceDownloads(){
+    if(!downloadNews.empty()&&GetTickCount64()-downloadNewsArmed>2000)downloadNews.clear();   // its timer went with its profile: dropped, never blocking
+    const bool idle=downloadNews.empty();
+    for(auto& item:downloads){auto said=NativeChrome::Downloads::Announce::Observe(item);if(!said.empty())downloadNews.push_back(std::move(said));}
+    if(!idle||downloadNews.empty())return;
+    downloadNewsArmed=GetTickCount64();
+    DeferAfter(600,[]{const auto text=NativeChrome::Downloads::Announce::Batch(downloadNews);const size_t n=downloadNews.size();downloadNews.clear();
+        if(text.empty())return;Log(L"DOWNLOADS announced to screen readers: "+std::to_wstring(n)+L" change(s)");accessibility.NotifyPolite('D',text.c_str(),L"Downloads" /* i18n-exempt: UIA activity id */);});
+}
+void AnnounceDownloadRestarted(const std::wstring& file){accessibility.Notify('D',TRF(downloads_restarted,file).c_str(),L"DownloadRestarted");}   // i18n-exempt: UIA activity id
 LRESULT CALLBACK AddressProc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
     if(msg==WM_IME_STARTCOMPOSITION)addressKeys.SetComposing(true);
     if(msg==WM_IME_ENDCOMPOSITION)addressKeys.SetComposing(false);
@@ -6215,7 +6334,7 @@ bool SidebarDragMove(POINT point){
     {const double t=SidebarNowMs();rowTrail.push_back({chrome.sidebarDragY,t});while(rowTrail.size()>2&&t-rowTrail.front().ms>80)rowTrail.erase(rowTrail.begin());}
     chrome.sidebarDrag=from;
     chrome.sidebarInsert=SBar::BlockMove(L.split,from,SBar::DropSlot(L,y)).insert;   // a split view block moves whole, never lands inside another
-    if(y<L.tabsView.top+16&&L.scroll>0)chrome.sidebarScroll=std::max(0.f,L.scroll-8);else if(y>L.tabsView.bottom-16&&L.scroll<L.maxScroll)chrome.sidebarScroll=std::min(L.maxScroll,L.scroll+8);
+    SidebarAutoScroll(y);   // at the list's ends: it scrolls on its own while the pointer stays there (src/tabs-integration.h)
     InvalidateChrome();return true;
 }
 // Split view from the column (answer 9, Paper « Vue partagée dans la colonne » 3): a row dragged past the column's right
@@ -6414,7 +6533,7 @@ case WM_MOUSEWHEEL:{POINT p{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(h,&p
 case WM_KEYDOWN:if(w==VK_ESCAPE&&chrome.sidebarPopover){SidebarPopover(false);return 0;}if(w==VK_ESCAPE&&SideFocusEscape())return 0;if(w==VK_ESCAPE&&chrome.sidebar&&sidebarHover.open&&!tabDrag.tab){sidebarHover.Close();Layout();return 0;} /* #127: Échap closes the column opened over the page */if(w==VK_ESCAPE&&sepDrag.active){CancelSeparator();return 0;}if(splitResize>=0&&SplitResizeKey(w))return 0;if(w==VK_ESCAPE&&tabDrag.tab){CancelTabDrag(true);if(GetCapture()==h)ReleaseCapture();UpdateInteraction(hover,0);return 0;}
     if(w==VK_ESCAPE&&outerDrag.active){OuterDragEnd(true);return 0;}
     if(w==VK_ESCAPE&&bandDrag.index>=0){BandDragEnd(true);if(GetCapture()==h)ReleaseCapture();UpdateInteraction(hover,0);return 0;}
-    if(GetFocus()==h&&BandKey(w)){SyncAccessibility();return 0;}if(w==VK_TAB||((w==VK_RETURN||w==VK_SPACE)&&keyboardFocus)||((w==VK_LEFT||w==VK_RIGHT||(chrome.sidebar&&(w==VK_UP||w==VK_DOWN)))&&NativeChrome::IsTab(keyboardFocus)))keyboardModality=true;if(w==VK_TAB){auto order=chrome.FocusOrder();if(order.empty())return 0;auto it=std::find(order.begin(),order.end(),keyboardFocus);int index=it==order.end()?-1:(int)(it-order.begin());index=it==order.end()?(GetKeyState(VK_SHIFT)<0?(int)order.size()-1:0):(index+(GetKeyState(VK_SHIFT)<0?-1:1)+(int)order.size())%(int)order.size();keyboardFocus=order[index];InvalidateRect(h,nullptr,FALSE);ChromeTipFocus(keyboardFocus);return 0;}if((w==VK_RETURN||w==VK_SPACE)&&keyboardFocus){if(NativeChrome::IsClose(keyboardFocus))CloseAt(NativeChrome::TabIndex(keyboardFocus));else if(NativeChrome::IsTab(keyboardFocus)){Select(NativeChrome::TabIndex(keyboardFocus));SetFocus(h);}else Command(keyboardFocus);return 0;}
+    if(GetFocus()==h&&BandKey(w)){SyncAccessibility();return 0;}if(w==VK_TAB||((w==VK_RETURN||w==VK_SPACE)&&keyboardFocus)||((w==VK_LEFT||w==VK_RIGHT||(chrome.sidebar&&(w==VK_UP||w==VK_DOWN)))&&NativeChrome::IsTab(keyboardFocus)))keyboardModality=true;if(w==VK_TAB){auto order=chrome.FocusOrder();if(order.empty())return 0;auto it=std::find(order.begin(),order.end(),keyboardFocus);int index=it==order.end()?-1:(int)(it-order.begin());index=it==order.end()?(GetKeyState(VK_SHIFT)<0?(int)order.size()-1:0):(index+(GetKeyState(VK_SHIFT)<0?-1:1)+(int)order.size())%(int)order.size();keyboardFocus=order[index];InvalidateRect(h,nullptr,FALSE);ChromeTipFocus(keyboardFocus);return 0;}if((w==VK_RETURN||w==VK_SPACE)&&keyboardFocus){if(NativeChrome::IsClose(keyboardFocus))CloseTabByKeys(NativeChrome::TabIndex(keyboardFocus));else if(NativeChrome::IsTab(keyboardFocus)){Select(NativeChrome::TabIndex(keyboardFocus));SetFocus(h);}else Command(keyboardFocus);return 0;}
     if(keyboardFocus==NativeChrome::Chrome::SidebarEdgeId&&SidebarEdgeKey(w))return 0;
     if(chrome.sidebar&&(w==VK_UP||w==VK_DOWN)&&NativeChrome::IsTab(keyboardFocus))w=w==VK_UP?VK_LEFT:VK_RIGHT; /* #127: the column's list is vertical */
     if((w==VK_LEFT||w==VK_RIGHT)&&NativeChrome::IsTab(keyboardFocus)&&!pages.empty()){int next=(NativeChrome::TabIndex(keyboardFocus)+(w==VK_LEFT?-1:1)+(int)pages.size())%(int)pages.size();keyboardFocus=NativeChrome::TabBase+next;Select(next);SetFocus(h);ChromeTipFocus(keyboardFocus);return 0;}break;
@@ -6463,6 +6582,8 @@ case WM_TIMER:
     if(w==FocusSlideTimerId){KillTimer(h,FocusSlideTimerId);if(focusLive)FocusSlideHide();return 0;}   // Mode Focus: the live panel is on screen, its picture goes
     if(w==AudioTimerId){KillTimer(h,AudioTimerId);RefreshAudio();return 0;}
     if(w==AudioSaveTimerId){AudioSaveDue();return 0;}
+    if(w==SidebarAutoScrollTimerId){SidebarAutoScrollTick();return 0;}
+    if(w==LayoutDrawersTimerId){LayoutDrawersTick();return 0;}
     if(w==MotionLabTimerId){MotionLabDownloadTick();return 0;}
     if(w==SplitTestTimer){SplitTestStep();return 0;}
     if(w==ExitClearTimerId){Log(L"SETTINGS clear on exit: timed out, closing");FinishExitClear();return 0;}
@@ -6474,7 +6595,7 @@ case ImportIconsMessage:ImportIconsArrived();return 0;
 // A window that never became ready (WebView2 recovery) never removes its session: it keeps it for the
 // relaunch or the next start. Release also gives up this window's open marker inside the profile lock.
 case WM_ACTIVATEAPP:if(!w)contentTransition.Cancel();AnnotationWindowState();break; /* another application came to the foreground; V3-B: the annotation band's wave stops in the background */
-case WM_CLOSE:OuterDragEnd(true);BandDragEnd(true);if(!CloseWindowAllowed())return 0;windowClosing=true;popups.CancelAll(); /* pending window.open requests: settled before the profiles close */contentTransition.Cancel();SaveSession();ProfilesClosing();if(!smoke&&!privateWindow&&!windowId.empty()&&WindowSessions::Release(dataDir,windowId,closeWithoutPrompt||!sessionReady,windowLive))Log(L"WINDOW closed among others: session removed");SaveDownloads();if(!bookmarksSaveFailed)SaveBookmarks();if(!ClearOnExitAndClose())DestroyWindow(h);return 0;
+case WM_CLOSE:OuterDragEnd(true);BandDragEnd(true);if(!CloseWindowAllowed())return 0;windowClosing=true;StopDownloadsOnClose();popups.CancelAll(); /* pending window.open requests: settled before the profiles close */contentTransition.Cancel();SaveSession();ProfilesClosing();if(!smoke&&!privateWindow&&!windowId.empty()&&WindowSessions::Release(dataDir,windowId,closeWithoutPrompt||!sessionReady,windowLive))Log(L"WINDOW closed among others: session removed");SaveDownloads();if(!bookmarksSaveFailed)SaveBookmarks();if(!ClearOnExitAndClose())DestroyWindow(h);return 0;
 case WM_DESTROY:ChatShutdown();ChatAgentsShutdown(); /* the agent's process tree and the panel's WebView go first, then the agents' hub (a running install, a sign-in console) */AnnotationShutdown(); /* #125: a private window's annotations go with it */contentTransition.Destroy();StopEngineStart();accessibility.Detach();DisposeElementSurfaces();
 #ifdef BROWSER_UPDATES
     StopUpdates(); // bounded: cancels transfers; an already launched install helper is a separate process
@@ -7002,7 +7123,7 @@ bool EscapeOwnedBySurface(HWND focus){
 }
 bool EscapeLeavesAnnotation(bool modeActive,HWND focus){if(focus==window&&chrome.sidebar&&((chrome.sideHidden&&sideReveal.open)||chrome.sidebarPopover||sidebarHover.open))return false;   /* #127: the column / popover over the page first (top-most layer first) */return modeActive&&focus!=address&&!EscapeOwnedBySurface(focus);}
 void ToggleFocusMode(){
-    settings.focusMode=!settings.focusMode;SettingChanged(BrowserSettings::Change::FocusMode);
+    settings.focusMode=!settings.focusMode;SettingChanged(BrowserSettings::Change::FocusMode);FocusModeAnnounce();
     if(settingsDrawer.Visible())settingsDrawer.Changed();   // the switch follows the shortcut
 }
 
@@ -7411,6 +7532,7 @@ void CancelContentTransitionIfMoved(){if(contentTransition.Active())contentTrans
 #include "browser-import-integration.h"
 #include "workspace-failover.h"
 #include "profile-workspace.h"
+#include "tabs-integration.h"   // « Onglets » (quality review 16/12): src/tabs-integration.h
 #include "onboarding-integration.h"
 // The window carries the identity and relaunches through the stable launcher; our Start Menu and desktop
 // shortcuts to that launcher get the same identity once (setups before 0.3.379 wrote them without it).

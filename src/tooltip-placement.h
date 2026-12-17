@@ -50,6 +50,18 @@ inline Result Beside(RECT anchor, SIZE size, RECT bounds, int gap, int margin, i
     r.at = {x, y}; r.arrowX = 0; return r;
 }
 
+// Above `over` (the card the anchor sits in), centred on `anchor` and kept inside `bounds` as Place does, `gap` over the
+// card's top. False when there is no room above: the caller then places the tip as usual (Place).
+inline bool PlaceAbove(RECT anchor, RECT over, SIZE size, RECT bounds, int gap, int margin, Result& r) {
+    const LONG y = over.top - gap - size.cy;
+    if (y < bounds.top + margin) return false;
+    const LONG lo = bounds.left + margin, hi = bounds.right - margin - size.cx;
+    LONG x = FloorHalf(anchor.left + anchor.right - size.cx); x = std::min(x, hi); x = std::max(x, lo);
+    r.at = {x, y}; r.above = true;
+    r.arrowX = std::clamp<LONG>(FloorHalf(anchor.left + anchor.right) - x, 0, std::max<LONG>(0, size.cx));
+    return true;
+}
+
 // Area a tip may use: the anchor's monitor work area, narrowed to `within` when given and when
 // they overlap (an anchor on a second screen keeps that screen's area).
 inline RECT Bounds(RECT work, const RECT* within) {

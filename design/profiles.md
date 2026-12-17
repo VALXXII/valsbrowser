@@ -39,7 +39,7 @@ Detail sub-view (title = profile name, back + close 24): content pad-inline 8, g
 - Colour block (see below).
 - Footer (border-top 1 #FFFFFF0A, pt 12): note « Supprime son historique, ses cookies, ses mots de passe et ses favoris de cet appareil. » 14/18 #FFFFFF80; « Supprimer le profil… » 16/20 danger, h32.
 - Last profile footer: note « Il faut au moins un profil. Pour repartir de zéro : » + row « Effacer les données… » (chevron).
-Rules: name trimmed, unique case/accent-insensitive, ≤32 (input blocked beyond). Entrée on invalid: error under field, focus kept; blur: revert to last valid silently. Announce « Nom enregistré ».
+Rules: name trimmed, unique case/accent-insensitive, ≤32 (input blocked beyond). Entrée on invalid: error under field, focus kept; blur (drawer): the refused text stays with its reason, nothing saved, draft kept while the window lives, Échap goes back to the saved name (QC 16/12 Réglages 9, replaces the silent revert). Announce « Nom enregistré ».
 
 ## Colour block (shared by modal + detail)
 Two rows h24 gap 8: track (flex) + value 36 (13/16 Medium tnum, #FFFFFF80, centred).

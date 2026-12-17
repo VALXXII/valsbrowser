@@ -246,6 +246,10 @@ def existing_fixtures() -> None:
     # test-lottie.py: loading, frame clock, lottie, clipboard gate, design system, hover, ui
     script('test-lottie.py (native lottie/ui fixtures)', ROOT / 'test-lottie.py')
     fixture('session_test', [*STRICT, 'tests/session_test.cpp'])
+    # Profiles backend (src/profiles.h, test-profiles.ps1): registry, delete / undo / crash recovery, window routing, and
+    # DefaultEntries covering every dataDir store in src (a default-profile delete leaves none behind). Inside
+    # build\profiles-sandbox only, real child processes, no window.
+    fixture('profiles_test', ['-O1', *STRICT, '-municode', 'tests/profiles_test.cpp'])
     # Mode Focus (src/focus-mode.h, design/focus-mode-plan.md): panel geometry, hit box, slide timing, easing, hole spans.
     fixture('focus_mode_test', [*STRICT, 'tests/focus_mode_test.cpp'])
     # Its entry / exit motion (src/focus-motion.h, design/focus-motion-report.md): spring 1.0 / 0.3 s, interruption, fades, glued layout.
@@ -299,6 +303,12 @@ def existing_fixtures() -> None:
     default_browser_evidence.mkdir(parents=True, exist_ok=True)
     fixture('default_browser_settings_test', [*LOOSE, '-Werror', '-municode', *TVG, WV2, 'tests/default_browser_settings_test.cpp', 'src/native-lottie.cpp', THORVG,
             *UI_LIBS, '-loleaut32', '-lshell32', '-lmsimg32', '-lbcrypt'], [ROOT, default_browser_evidence])
+    # QC 16/12 « Réglages » (search 2, errors 6 / 7, texts 13 / 14, the card 5 / 18 at 300…920 DIP, « Tout retirer » with
+    # « Annuler » 1, « Adresses e‑mail » 3): the real drawer, fake hooks, captures FR / EN at 96 and 192 dpi.
+    settings_qc_evidence = ROOT / 'build/settings-qc/captures'
+    settings_qc_evidence.mkdir(parents=True, exist_ok=True)
+    fixture('settings_qc_test', [*LOOSE, '-Werror', '-municode', *TVG, WV2, 'tests/settings_qc_test.cpp', 'src/native-lottie.cpp', THORVG,
+            *UI_LIBS, '-loleaut32', '-lshell32', '-lmsimg32', '-lbcrypt'], [ROOT, settings_qc_evidence])
     # Réglages › the version line opens « À propos de Browser » (Paper « À propos : point d'entrée » A). Windowless: the
     # drawer is never shown. Its real-window twin (night run only): tests/e2e/about_entry_e2e.py.
     about_evidence = ROOT / 'build/settings-about/captures'
@@ -405,6 +415,11 @@ def existing_fixtures() -> None:
     # « Dupliquer l'onglet »: right of the original and active, edge cases, scroll guard, split view with / without room,
     # the 128-tab limit, the menu row under « Actualiser » (the annotation case: tests/annotation-banner)
     hosted('duplicate_tab_test')
+    # Quality review 16/12, zone « Onglets » (src/tabs-integration.h): the keyboard after a close / move, the column's
+    # drag scroll rule, Mode Focus said, saves that fail (toast + Réessayer), reopen at 128 tabs, a refused split said.
+    tabs_qa_out = ROOT / 'build/tabs-qa'
+    tabs_qa_out.mkdir(parents=True, exist_ok=True)
+    hosted('tabs_qa_test', [tabs_qa_out])
     # Split view hover frames (Val's « Atelier » boards « Fenêtre »): the pure state machine and geometry, then the host
     # (réduire / fermer through the real split view, the layered windows under a never-shown window, renders).
     fixture('split_frames_test', [*STRICT, 'tests/split-view/split_frames_test.cpp'])
@@ -447,6 +462,8 @@ def existing_fixtures() -> None:
     fixture('download_file_kinds_test', [*STRICT, '-municode', *TVG, 'tests/downloads/download_file_kinds_test.cpp', 'src/native-lottie.cpp', THORVG,
             '-ld2d1', '-ldwrite', '-lwindowscodecs', '-lole32', '-luuid', '-lcomctl32', '-lgdi32', '-ldwmapi', '-lshell32'],
             [ROOT, downloads_evidence])
+    # Screen readers: a download finished, failed, blocked or held is said once, several together as one message (no window)
+    fixture('download_announce_test', [*STRICT, 'tests/downloads/download_announce_test.cpp'])
     # Browsing history drawer opened by the toolbar button (same line as test-history.ps1)
     history_evidence = ROOT / 'build/history-qa'
     history_evidence.mkdir(parents=True, exist_ok=True)

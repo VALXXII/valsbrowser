@@ -25,6 +25,15 @@ int main(){
                          "browser-session-2\n0\n2\n\"a\"\n\"b\"\n1\n0 1 0 1\n",       // a group of one
                          "browser-session-2\n0\n2\n\"a\"\n\"b\"\n1\n0 2 0 -1 1 1\n"}){ // negative weight
         std::istringstream input(bad);auto partial=Read(input);assert(partial.urls.size()==2&&partial.groups.empty());}
+    // Quality review 16/12, « Onglets » 14: one address over 1 MB (a big `data:` image) never costs the other tabs. Written:
+    // a new tab in its place; an older file holding one: read as a new tab, the rest kept (before: an empty session).
+    {const std::string huge="data:image/png;base64,"+std::string(MaxUrlBytes,'A');
+     State saved{{"https://a.test/",huge,"https://c.test/"},2,{{0,{0,2},{1,1}}}};std::stringstream file;Write(file,saved);
+     assert(file.str().size()<4096);auto back=Read(file);
+     assert(back.urls==std::vector<std::string>({"https://a.test/","","https://c.test/"})&&back.active==2&&back.groups.size()==1);
+     std::stringstream old;old<<"browser-session-2\n1\n3\n"<<std::quoted(std::string("https://a.test/"))<<'\n'<<std::quoted(huge)<<'\n'<<std::quoted(std::string("https://c.test/"))<<"\n0\n";
+     auto kept=Read(old);assert(kept.urls==std::vector<std::string>({"https://a.test/","","https://c.test/"})&&kept.active==1);
+     const std::string edge(MaxUrlBytes,'b');State exact{{edge},0,{}};std::stringstream e;Write(e,exact);assert(Read(e).urls==exact.urls);}   // exactly 1 MB: kept
     // SEC-21: a saved address the engine refuses is restored as a new tab (RestoreSession's filter), not replayed into
     // Navigate at every start; the other tabs and the tab count (so the split groups) are kept.
     {State saved{{"http://","https://ok.test/","https://a b/","https://1.2.3.4.5/",""},1,{}};std::stringstream file;Write(file,saved);auto back=Read(file);

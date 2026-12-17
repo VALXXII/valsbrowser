@@ -135,6 +135,17 @@ inline std::size_t RecordLines(const std::string& bytes) {
 }
 inline std::string FirstLine(const std::string& bytes) { std::string l = bytes.substr(0, bytes.find('\n')); if (!l.empty() && l.back() == '\r') l.pop_back(); return l; }
 
+// A damaged file's exact copy « <path>.damaged-<stamp> », read back and compared, plus « .damaged-last » (one backup per
+// distinct damaged content: a retry does not pile up copies, review low). The caller holds the profile lock. False: no
+// exact copy, so the caller must replace nothing.
+inline bool BackupDamaged(const std::wstring& path, const std::string& bytes) {
+    std::wstring stamp = DamagedStampForTest();
+    if (stamp.empty()) { SYSTEMTIME t; GetLocalTime(&t); wchar_t b[32]; swprintf(b, 32, L"%04u%02u%02u-%02u%02u%02u", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond); stamp = b; }
+    const std::wstring aside = path + L".damaged-" + stamp; std::string check;
+    std::string previous; const std::wstring last = path + L".damaged-last";
+    const bool already = ReadAll(last, previous) && previous == bytes;
+    return already || (WriteAtomic(aside, bytes) && ReadAll(aside, check) && check == bytes && WriteAtomic(last, bytes));
+}
 // `known`: the header lines this build reads (e.g. Bookmarks::Headers()). Empty = no check.
 // A known format that is damaged (bad line, truncation) is copied aside BYTE FOR BYTE, the copy is
 // read back and compared BEFORE anything is written; if that fails, nothing is written. What could
@@ -160,13 +171,7 @@ Result CommitWith(const std::wstring& dataDir, const std::wstring& path, M& base
     std::istringstream in(bytes); bool damaged = false;
     const M theirs = read(in, &damaged);
     if (damaged && !bytes.empty()) {
-        std::wstring stamp = DamagedStampForTest();
-        if (stamp.empty()) { SYSTEMTIME t; GetLocalTime(&t); wchar_t b[32]; swprintf(b, 32, L"%04u%02u%02u-%02u%02u%02u", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond); stamp = b; }
-        const std::wstring aside = path + L".damaged-" + stamp; std::string check;
-        // One backup per distinct damaged content (a retry does not pile up copies, review low).
-        std::string previous; const std::wstring last = path + L".damaged-last";
-        const bool already = ReadAll(last, previous) && previous == bytes;
-        if (!already && (!WriteAtomic(aside, bytes) || !ReadAll(aside, check) || check != bytes || !WriteAtomic(last, bytes))) return Result::Failed;   // no exact backup: no write
+        if (!BackupDamaged(path, bytes)) return Result::Failed;   // no exact backup: no write
         if (!writeOverDamaged) return Result::Failed;   // e.g. the vault: backed up, never rewritten without an explicit recovery
     }
     M merged = damaged ? merge(theirs, mine, theirs) : merge(base, mine, theirs);

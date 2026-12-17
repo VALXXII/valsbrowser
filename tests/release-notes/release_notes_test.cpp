@@ -190,7 +190,7 @@ int wmain(int argc, wchar_t** argv) {
               "content FR: title, « Voir les 20 nouveautés », « Voir la nouveauté » (Paper 26MU-0)");
         I18n::SetForProcess(I18n::Locale::En);
         auto en = RN::Sections(Sample());
-        Check(en.size() == 2 && en[0].items.size() == 2 && en[1].items.size() == 3 && en[0].title == L"Added" && en[1].title == L"Fixed" && TRP(release_notes_show_count, 20) == L"See all 20 updates" && TRP(release_notes_show_count, 1) == L"See the update", "content EN: same structure, « See all 20 updates » / « See the update », English text");
+        Check(en.size() == 2 && en[0].items.size() == 2 && en[1].items.size() == 3 && en[0].title == L"Added" && en[1].title == L"Fixed" && TRP(release_notes_show_count, 20) == L"See all 20 changes" && TRP(release_notes_show_count, 1) == L"See what’s new", "content EN: same structure, « See all 20 changes » / « See what’s new », English text");
         bool differ = true; for (size_t s = 0; s < 2; ++s) for (size_t i = 0; i < en[s].items.size(); ++i) differ = differ && en[s].items[i] != fr[s].items[i];
         Check(differ, "content EN: every item translated");
         const auto spoken = RN::Spoken(en);
@@ -317,6 +317,17 @@ int wmain(int argc, wchar_t** argv) {
         d.KeyForTest(VK_TAB); Check(d.FocusForTest() == D::NotesExpandHit, "keyboard: Tab wraps to Voir tout");
         d.KeyForTest(VK_RETURN);
         Check(calls == 0 && d.Visible() && !d.NotesCollapsedForTest(), "Voir tout: same dialog, Full view, nothing answered");
+        {   // N4: no jump. The card starts at the Mini's 218 and grows with the update card's spring (0.3 s, no bounce).
+            const auto t0 = d.NotesExpandedAtForTest(); const float target = d.NotesTargetForTest();
+            const float h0 = d.NotesHeightAtForTest(t0), h120 = d.NotesHeightAtForTest(t0 + Motion::Milliseconds(120)), h441 = d.NotesHeightAtForTest(t0 + Motion::Milliseconds(441));
+            const float k = (h120 - 218) / std::max(1.f, target - 218);
+            char what[220]; std::snprintf(what, sizeof what, "N4: Voir tout grows from 218 (%.1f now, card %.1f), %.0f %% at 120 ms (Paper 71 %%), %.1f of %.1f at 441 ms, never past it", h0, d.HeightForTest(), k * 100, h441, target);
+            Check(d.NotesGrowingForTest() && std::fabs(h0 - 218) < .5f && d.HeightForTest() < 219 && k > .66f && k < .76f && std::fabs(h441 - target) < 1 && d.NotesHeightAtForTest(t0 + Motion::Milliseconds(250)) <= target + .01f, what);
+            Check(d.NextWake(Motion::Now()).frames, "N4: frames while the card grows");
+            Check(d.BoxForTest(D::NotesExpandHit).bottom == 0, "N4: the leaving button takes no click");
+            d.FinishAnimationsForTest();
+            Check(!d.NotesGrowingForTest() && std::fabs(d.HeightForTest() - target) < .01f, "N4: the growth ends exactly on the Full height");
+        }
         Check(d.FocusForTest() == D::CloseHit, "Voir tout: focus moves to Fermer (the button is gone)");
         const float full = d.HeightForTest();
         { char what[160]; std::snprintf(what, sizeof what, "full: height to content %.0f DIP = 210 (Paper 144O-0 chrome) + items %.0f", full, expectFull - 210); Check(full > 300 && std::fabs(full - expectFull) < .5f && d.ScrollMaxForTest() == 0, what); }
@@ -359,6 +370,10 @@ int wmain(int argc, wchar_t** argv) {
         SetFocus(ownerEdit); Pump(60);
         Check(d.Visible(), "card: not dismissed when the owner is used");
         d.ActivateForTest(D::NotesExpandHit); Check(!d.NotesCollapsedForTest() && d.Visible(), "card: Voir tout (click) expands in place");
+        { RECT now{}; GetWindowRect(d.Window(), &now); Check(now.bottom == card.bottom && now.top == card.top, "N4: at the click the card has not jumped yet"); }
+        d.Frame(d.NotesExpandedAtForTest() + Motion::Milliseconds(120));
+        { RECT mid{}; GetWindowRect(d.Window(), &mid); Check(mid.bottom == card.bottom && mid.right == card.right && mid.top < card.top, "N4: half-way the card is taller, its bottom-right corner fixed"); }
+        d.FinishAnimationsForTest();
         RECT full{}; GetWindowRect(d.Window(), &full);
         Check(full.bottom == card.bottom && full.right == card.right && full.top < card.top, "card: the Full view grows upwards, same corner");
         d.ActivateForTest(D::CloseHit);
@@ -374,6 +389,8 @@ int wmain(int argc, wchar_t** argv) {
             const auto ink = InkIn(Load(png), dpi / 96.f, {17, 17, 37, 37});
             Check(d.LogoLoadedForTest() && ink.count > static_cast<int>(dpi * dpi / 96.f / 96.f * 400 / 12), "reduced motion: poster (frame 0) visible in the slot");
         }
+        d.ActivateForTest(D::NotesExpandHit);
+        Check(!d.NotesGrowingForTest() && d.HeightForTest() > 300 && d.NextWake(Motion::Now()).frames, "N4 reduced motion: the Full height at once, the 120 ms fades kept");
         d.Abort(); d.FinishAnimationsForTest(); d.SetReducedMotion(false);
         Check(calls == 1, "Abort answers once");
     }
@@ -487,11 +504,18 @@ int wmain(int argc, wchar_t** argv) {
 
             // Mini (26MU-0): unchanged but its button; no subtitle there.
             auto mini = NotesSpecOf(big, root, true); mini.notes.subtitle = RN::Subtitle(big);
-            Check(mini.notes.showAll == (fr ? L"Voir les 20 nouveautés" : L"See all 20 updates"), "catch-up Mini: « Voir les 20 nouveautés » (every line of the card)");
+            Check(mini.notes.showAll == (fr ? L"Voir les 20 nouveautés" : L"See all 20 changes"), "catch-up Mini: « Voir les 20 nouveautés » (every line of the card)");
             d.Show(mini, tall, [](const Modal::Result&) {}); d.FinishAnimationsForTest();
             Check(std::fabs(d.HeightForTest() - 218) < .01f && d.NoteSubtitleForTest().bottom == 0, "catch-up Mini: 343 x 218, no subtitle");
             Check(d.RenderForTest(out + L"\\catchup-mini-" + tag + L"-144.png", 144), "catch-up Mini: render");
             d.ActivateForTest(D::NotesExpandHit);
+            {   // N4: the body starts where the Mini drew it and descends under the subtitle with the same spring.
+                const auto t0 = d.NotesExpandedAtForTest(); const float s0 = d.NotesShiftAtForTest(t0), s120 = d.NotesShiftAtForTest(t0 + Motion::Milliseconds(120));
+                std::snprintf(what, sizeof what, "catch-up N4: the body starts %.1f DIP up (the subtitle's room), %.1f at 120 ms, 0 at the end", s0, s120);
+                Check(s0 < -20 && s120 > s0 && s120 < 0 && std::fabs(d.NotesShiftAtForTest(t0 + Motion::Milliseconds(600))) < .1f, what);
+                Check(d.RenderForTest(out + L"\\catchup-growing-" + tag + L"-144.png", 144), "catch-up N4: render while growing");
+            }
+            d.FinishAnimationsForTest();
             Check(!d.NotesCollapsedForTest() && std::fabs(d.HeightForTest() - 480) < .01f && std::fabs(d.NoteSubtitleForTest().top - 41) < .01f, "catch-up: Voir les 20 nouveautés expands in place to the 480 card with its subtitle");
             d.Abort(); d.FinishAnimationsForTest();
 
@@ -503,7 +527,7 @@ int wmain(int argc, wchar_t** argv) {
             d.Abort(); d.FinishAnimationsForTest();
             RN::Content one; one.id = "0.3.950"; one.versions = 1; one.added = {lines[0]};
             auto oneMini = NotesSpecOf(one, root, true);
-            Check(oneMini.notes.showAll == (fr ? L"Voir la nouveauté" : L"See the update"), "one line: « Voir la nouveauté » / « See the update »");
+            Check(oneMini.notes.showAll == (fr ? L"Voir la nouveauté" : L"See what’s new"), "one line: « Voir la nouveauté » / « See what’s new »");
         }
         I18n::SetForProcess(I18n::Locale::Fr);
         SetWindowPos(owner, nullptr, 100, 100, 1000, 700, SWP_NOZORDER | SWP_NOACTIVATE);

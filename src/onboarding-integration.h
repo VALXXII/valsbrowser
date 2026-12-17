@@ -107,13 +107,20 @@ void RunOnboarding(Onboarding::Reason reason) {
     // An untouched default profile takes the boards' sample look; a profile the person already shaped keeps its own.
     const bool untouched = current.id == Profiles::DefaultId && current.neutral && current.icon == Profiles::DefaultIcon;
     o.seed = untouched ? OB::PaperSeed(current.id, current.name) : current;
+    static OB::SaveFailure saveFailure = OB::SaveFailure::None;
     o.hooks.saveProfile = [](const Profiles::Profile& draft) {
-        Profiles::Profile next = draft; next.id = profileId; Profiles::NameError error = Profiles::NameError::None;
+        Profiles::Profile next = draft; next.id = profileId; Profiles::NameError error = Profiles::NameError::None; saveFailure = OB::SaveFailure::None;
         if (Profiles::Update(profileRoot, profileRegistry, next, &error)) { Log(L"ONBOARDING profile saved"); BroadcastProfilesChanged(); return Profiles::NameError::None; }
         if (error != Profiles::NameError::None) return error;
-        Log(L"ONBOARDING profile not saved (registry " + (profileRegistry.readOnly ? profileRegistry.error : std::wstring(L"busy")) + L")");   // the flow goes on: the person can redo it in Réglages
+        // QC Fenêtres 21: the window says it and offers to retry or go on without it. Another window holding the
+        // registry's lock is the passing cause; anything else (read-only registry, refused write) the lasting one.
+        bool busy = profileRegistry.readOnly && profileRegistry.error == L"busy";
+        if (!profileRegistry.readOnly) { ProfileStore::Lock probe(profileRoot, 0); busy = !probe.Held(); }
+        saveFailure = busy ? OB::SaveFailure::Busy : OB::SaveFailure::Denied;
+        Log(L"ONBOARDING profile not saved (registry " + (profileRegistry.readOnly ? profileRegistry.error : std::wstring(busy ? L"busy" : L"write-failed")) + L")");
         return Profiles::NameError::None;
     };
+    o.hooks.saveFailure = [] { return saveFailure; };
     o.hooks.sources = [] { return OnboardingSources(); };
     o.hooks.startImport = [](unsigned token, const OB::ImportPick& pick, bool bookmarks, bool history) { return OnboardingStartImport(token, pick, bookmarks, history); };
     o.hooks.message = [](WPARAM token, LPARAM) { OnboardingImportRead(token); };

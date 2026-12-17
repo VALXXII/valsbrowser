@@ -489,6 +489,17 @@ public:
             if(message){api().freeString(message);}if(id)api().freeString(id);
         });
     }
+    // Polite news (a download finished): queued after what the reader is saying, never cutting it. Raised on `key`, or on
+    // the window's first control when that one is not in the tree (another layout hides the button).
+    void NotifyPolite(long long key,const wchar_t* text,const wchar_t* activity){
+        if(!api().raiseNotification||!Listening()||!root)return;
+        Node n;if(!context->Find(key,n)){const auto nodes=context->Nodes();if(nodes.empty())return;key=nodes.front().key;}
+        WithElement(key,[&](Element* e){
+            BSTR message=api().allocString(text),id=api().allocString(activity);
+            if(message&&id)api().raiseNotification(static_cast<IRawElementProviderSimple*>(e),NotificationKind_ActionCompleted,NotificationProcessing_All,message,id);
+            if(message){api().freeString(message);}if(id)api().freeString(id);
+        });
+    }
     // Window destroyed: every outstanding element answers ELEMENTNOTAVAILABLE.
     void Detach(){
         if(!root)return;

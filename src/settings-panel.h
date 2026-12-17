@@ -79,6 +79,10 @@ enum Hit : int {
     // are « Ton agent »'s CatAgents and ManualBase (+ 2 agents); 58, 59, 67 stay free (lot R removed those rows).
     TabsLayoutBase = 96,
     SiteBase = 100, PermissionBase = 400, ResultBase = 600,
+    // QC Réglages 3: Confidentialité › « Adresses e‑mail » (its row 58, its « Tout retirer » 59), one hit per e-mail and one
+    // per ✕ (Forms::Store::Limit = 500 each).
+    EmailsHit = 58, EmailsResetAll = 59, EmailBase = 1000, EmailRemoveBase = 1600,
+    EmailsStartEmpty = 67, EmailsTroubleTip = 69,   // QC Réglages 3 (Designer 17/12): the unusable file's button, its sentence's tooltip
     // The root footer's layout switch (Val's « Atelier », « 01 · Réglages — racine »): Classique, Panneau latéral,
     // Compact, 500..502 (the same setting as « Position des onglets » above, one source of truth).
     LayoutSwitchBase = 500,
@@ -97,6 +101,8 @@ inline bool IsResult(int hit) { return hit >= ResultBase && hit < ResultBase + 3
 inline int EngineHit(int index) { return EngineBase + index; }
 inline bool IsEngine(int hit) { return hit >= EngineBase && hit < EngineBase + BrowserSettings::EngineCount; }
 inline bool IsSite(int hit) { return hit >= SiteBase && hit < PermissionBase; }
+inline bool IsEmail(int hit) { return hit >= EmailBase && hit < EmailBase + 500; }
+inline bool IsEmailRemove(int hit) { return hit >= EmailRemoveBase && hit < EmailRemoveBase + 500; }
 inline bool IsPermission(int hit) { return hit >= PermissionBase && hit < PermissionBase + 100; }
 inline bool IsProfileRow(int hit) { return hit >= ProfileRowBase && hit < ProfileRowBase + 64; }
 inline constexpr bool IsLayoutSwitch(int hit) { return hit >= LayoutSwitchBase && hit < LayoutSwitchBase + BrowserSettings::TabsPositionCount; }
@@ -121,6 +127,8 @@ inline constexpr float padTop = 16, headerHeight = 24, padBottom = 16, groupGap 
 inline constexpr float viewTop = padTop + headerHeight + groupGap;                                 // 72: content scrolls under the header
 inline constexpr float label = 24, rowGap = 6, row = 32, pitch = row + rowGap;                    // label: 20 + 4 below
 inline constexpr float folderRow = 54, twoLinePad = 8, descriptionLine = 18, siteRow = 54;
+inline constexpr float emailRow = 36, emailRemove = 24, emailRemoveGlyph = 12;   // QC Réglages 3: « Adresses e‑mail » rows, their ✕
+inline constexpr Box EmailRemoveBox(float y) { return {rowRight - 6 - emailRemove, y + (emailRow - emailRemove) / 2, rowRight - 6, y + (emailRow + emailRemove) / 2}; }
 // Address field: a 32 DIP field, 6 DIP, one 18 DIP hint line.
 inline constexpr float field = 32, fieldHint = 6, fieldRow = field + fieldHint + descriptionLine;
 inline constexpr float TwoLine(size_t lines) { return 2 * twoLinePad + 20 + 2 + lines * descriptionLine; }
@@ -172,6 +180,10 @@ inline constexpr float CardButtons(size_t lines) { return cardText + lines * car
 inline constexpr float CardHeight(size_t lines) { return CardButtons(lines) + cardButton + 12 + 1; }
 inline constexpr float CardBlock(size_t lines) { return CardHeight(lines) + 12; }                       // the card and the gap under it
 static_assert(CardHeight(2) == 203, "Paper 1DQM-0: 203 high with the two French lines");
+// QC Réglages 18 (Paper « Carte par défaut, petite fenêtre »): the card stays in the footer while the list keeps the search
+// and 3 rows (32 + 24 + 3 x 38 = 170 under the 72 DIP header) next to the 312 DIP footer: a drawer of 554 DIP or more.
+// Shorter, the footer keeps the switch and the version (97) and the card is the list's last row, 32 under the last rubric.
+inline constexpr float cardFooterMin = 554, cardListGap = 32;
 // Search results: a card 6 DIP under the field; rows of title + path (8 / 10 / 12 padding).
 inline constexpr float resultGap = 6, resultRow = 8 + 20 + 2 + 18 + 8, resultPadLeft = 10, resultPadRight = 12, maxResults = 7;
 inline constexpr float searchDim = .32f;                                                           // the root behind results (--opacity-browser-disabled)
@@ -241,7 +253,7 @@ inline constexpr Motion::Milliseconds opens{120};   // « S'ouvre en »: the bor
 inline constexpr Motion::Milliseconds select = Settle(.26f), toggle = Settle(.2f), press{120}, spin{900}, page = Settle(.34f);
 }
 
-enum class View { Main, Engine, Tabs, Privacy, Downloads, Display, Sites, Site, Profiles, Profile, Annotations, Agents, Sent };
+enum class View { Main, Engine, Tabs, Privacy, Downloads, Display, Sites, Site, Profiles, Profile, Annotations, Agents, Sent, Emails };
 inline const wchar_t* Title(View v) {
     switch (v) {
     case View::Engine: return TR(settings_engine); case View::Tabs: return TR(settings_tabs); case View::Privacy: return TR(settings_privacy);
@@ -250,6 +262,7 @@ inline const wchar_t* Title(View v) {
     case View::Annotations: return TR(settings_annotations);
     case View::Agents: return TR(agents_settings_title);
     case View::Sent: return TR(annotations_sent_title);
+    case View::Emails: return TR(settings_emails);
     default: return TR(settings_title);
     }
 }
@@ -258,11 +271,11 @@ inline int Opener(View v) {
     switch (v) {
     case View::Engine: return CatEngine; case View::Tabs: return CatTabs; case View::Privacy: return CatPrivacy;
     case View::Downloads: return CatDownloads; case View::Display: return CatDisplay; case View::Sites: return Permissions; case View::Profiles: return CatProfiles;
-    case View::Annotations: return CatAnnotations; case View::Agents: return CatAgents; case View::Sent: return SentHit; default: return None;
+    case View::Annotations: return CatAnnotations; case View::Agents: return CatAgents; case View::Sent: return SentHit; case View::Emails: return EmailsHit; default: return None;
     }
 }
 // One laid-out element of a view's scrolling list (content coordinates).
-enum class Kind { Label, Engine, Switch, Folder, Value, Nav, SiteRow, Note, Field, Search, Danger, ProfileRow, Editor, Agent, Segmented, Cards };
+enum class Kind { Label, Engine, Switch, Folder, Value, Nav, SiteRow, Note, Field, Search, Danger, ProfileRow, Editor, Agent, Segmented, Cards, Card, EmailRow, Button };   // Button: neutral (#FFFFFF14), as the card's « Plus tard »
 struct Slot {
     Kind kind = Kind::Label; int hit = 0, index = -1;
     float top = 0, height = Layout::row, opacity = 1;
@@ -282,19 +295,31 @@ struct Slot {
     // Réglages › Annotations · B's template (Layout::b…): Value rows wrap their title (`lines`) before a 14/18 value and a 12
     // DIP caret-down; Nav rows have a 14 DIP caret-right and 14/18 descriptions; Notes are 14/18 lines at `alpha` from `padTop`.
     bool tall = false; float alpha = .5f, padTop = 0;
+    // A note folding in or out under the row (QC Réglages 5): `lines` from `noteAt` on are drawn at `noteAlpha`, `noteShift`
+    // DIP from their place (they arrive from 8 DIP above as the row opens).
+    size_t noteAt = SIZE_MAX; float noteAlpha = 1, noteShift = 0;
 };
 // Key in LayoutInput::lines of the section's shortcut reminder (no hit: it is read, not focused).
 inline constexpr int ShortcutsNoteKey = -2;
 // Réglages › Annotations · B: the note under « Pour un nouveau site », « Ce qui est envoyé »'s lines and its closing note.
 inline constexpr int NewSiteNoteKey = -3, SentNoteKey = -4;
+// « Langue »: why its last save failed, wrapped under the label (QC Réglages 6: the cause and what to do take two lines).
+inline constexpr int LanguageFailedKey = -5;
+// « Fermez toutes les fenêtres de Browser pour l’appliquer. » (QC Réglages 13), wrapped where it shows: under a switch's
+// description, under a value row's label (« Lecture automatique »), under « Langue »'s label (after its glyph).
+inline constexpr int PendingSwitchKey = -6, PendingValueKey = -7, PendingLeadKey = -8;
 inline constexpr int SentLineKey(int k) { return -10 - k; }
 // One profile as the drawer lists it (Paper P02 « Profils · liste »).
 struct ProfileItem { std::wstring id, name; const char* glyph = nullptr; D2D1_COLOR_F ink{1, 1, 1, 1}; bool current = false; };
+inline constexpr float DrawerNoteTravel = 8;   // QC Réglages 5 (Paper): the note glides 8 DIP down as its row opens
+// A row's note as drawn (QC Réglages 5): its lines (kept while it leaves), the row's share of their height, their opacity.
+struct NoteFold { std::vector<std::wstring> lines; float h = 0, a = 0; };
 // Per-frame inputs of the pure layout.
 struct LayoutInput {
     const std::map<int, std::vector<std::wstring>>* lines = nullptr; // wrapped descriptions by hit
     std::vector<std::wstring> noSitesLines;                     // "Autorisations des sites" with nothing to manage
     float customReveal = 0, homeReveal = 0;                     // address fields unfolding (0..1)
+    float customLines = 1, homeLines = 1;                       // lines under each address field (hint or error; animated)
     std::wstring folderName;                                     // the downloads folder's own name (root summary)
     bool autoplayPending = false, cookiesPending = false, grayscalePending = false; // differ from what the engine started with
     const BrowserSettings::State* state = nullptr;
@@ -319,9 +344,25 @@ struct LayoutInput {
     float editorHeight = 0;                                    // Profils › <profil>: the editor block
     // « Langue » (shown when the host can save the preference): the saved language, and whether the last save failed.
     bool language = false; I18n::Locale languageSaved = I18n::Locale::Fr; bool languageFailed = false;
+    // QC Réglages 18: the « navigateur par défaut » card as the root's last row (a short drawer): its lines, fold, opacity.
+    bool card = false; size_t cardLines = 2; float cardFold = 1, cardOpacity = 1;
+    // QC Réglages 1: « Autorisations retirées pour … » while « Annuler » stands (wrapped; its fade), the rows « Tout retirer »
+    // took leaving (`ghost`, fading), the rows an undo brought back entering (ms since they landed; -1: none).
+    std::vector<std::wstring> removedLines; float removedAlpha = 1;
+    const std::vector<BrowserSettings::Site>* ghost = nullptr; float ghostAlpha = 0, sitesEnterMs = -1; bool reduced = false;
+    // QC Réglages 3: « Adresses e‑mail » (shown: the host can read them, normal windows), most recently used first; its notes
+    // wrapped; the ones « Retirer » / « Tout retirer » took, leaving where they stood (index in the list before; fade, fold).
+    bool emailsShown = false, autofillOff = false; const std::vector<std::wstring>* emails = nullptr;
+    int emailsTrouble = 0; std::vector<std::wstring> emailsTroubleTitle, emailsTroubleNote; bool emailsCanCheck = false;   // 1 damaged, 2 newer
+    std::vector<std::wstring> emailsOffLines, emailsEmptyLines; std::vector<std::pair<int, std::wstring>> emailsLeaving; float emailsLeaveA = 0, emailsLeaveH = 0;
+    // The notes of « Langue », « Lecture automatique », « Bloquer les cookies tiers », « Affichage lissé » as they fold (by
+    // hit). No entry: the note as it stands, fully open.
+    std::map<int, NoteFold> noteFold;
 };
 // Phosphor Bold « translate » (official @phosphor-icons/core path, Paper p-K-0), drawn like the Profils glyph.
 inline constexpr const char* TranslateGlyph = "M250.73,210.63l-56-112a12,12,0,0,0-21.46,0l-20.52,41A84.2,84.2,0,0,1,114,126.22,107.48,107.48,0,0,0,139.33,68H160a12,12,0,0,0,0-24H108V32a12,12,0,0,0-24,0V44H32a12,12,0,0,0,0,24h83.13A83.69,83.69,0,0,1,96,110.35,84,84,0,0,1,83.6,91a12,12,0,1,0-21.81,10A107.55,107.55,0,0,0,78,126.24,83.54,83.54,0,0,1,32,140a12,12,0,0,0,0,24,107.47,107.47,0,0,0,64-21.07,108.4,108.4,0,0,0,45.39,19.44l-24.13,48.26a12,12,0,1,0,21.46,10.73L151.41,196h65.17l12.68,25.36a12,12,0,1,0,21.47-10.73ZM163.41,172,184,130.83,204.58,172Z";
+// Phosphor regular « envelope » (the list under a field's, src/field-list.h): « Adresses e‑mail » rows (QC Réglages 3).
+inline constexpr const char* EnvelopeGlyph = "M224,48H32a8,8,0,0,0-8,8V192a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A8,8,0,0,0,224,48Zm-20.57,16L128,133.15,52.57,64ZM216,192H40V74.19l82.59,75.71a8,8,0,0,0,10.82,0L216,74.19V192Z";
 // Phosphor Bold « robot » (official @phosphor-icons/core 2.1.1 path): the root « Agents » row, drawn like the Profils
 // glyph. Not on the board (« Réglages › Agents » shows the view only): the Designer may swap it.
 inline constexpr const char* AgentsGlyph = "M72,104a16,16,0,1,1,16,16A16,16,0,0,1,72,104Zm96,16a16,16,0,1,0-16-16A16,16,0,0,0,168,120Zm68-40V192a36,36,0,0,1-36,36H56a36,36,0,0,1-36-36V80A36,36,0,0,1,56,44h60V16a12,12,0,0,1,24,0V44h60A36,36,0,0,1,236,80Zm-24,0a12,12,0,0,0-12-12H56A12,12,0,0,0,44,80V192a12,12,0,0,0,12,12H200a12,12,0,0,0,12-12Zm-12,82a30,30,0,0,1-30,30H86a30,30,0,0,1,0-60h84A30,30,0,0,1,200,162Zm-80-6v12h16V156ZM86,168H96V156H86a6,6,0,0,0,0,12Zm90-6a6,6,0,0,0-6-6H160v12h10A6,6,0,0,0,176,162Z";
@@ -348,12 +389,25 @@ inline std::vector<Slot> ContentSlots(View view, const LayoutInput& in, float sc
     // An address field unfolding under its choice: clipped to its share of the reveal.
     auto fieldAt = [&](int hit, float reveal, float clipTop = -1e6f, float clipBottom = 1e6f, float opacity = 1) {
         const float r = Motion::Clamp(reveal); if (r <= .001f) return;
-        Slot s; s.kind = Kind::Field; s.hit = hit; s.top = y - (1 - r) * 8; s.height = fieldRow; s.opacity = r * opacity;
-        s.clipTop = std::max(clipTop, y); s.clipBottom = std::min(clipBottom, y + r * fieldRow);
-        slots.push_back(s); y += r * (fieldRow + rowGap);
+        // Its hint or error may take a second line (QC Réglages 7): the row grows with it, on the fold (as it unfolds).
+        const float rowH = field + fieldHint + std::max(1.f, hit == CustomSearchField ? in.customLines : in.homeLines) * descriptionLine;
+        Slot s; s.kind = Kind::Field; s.hit = hit; s.top = y - (1 - r) * 8; s.height = rowH; s.opacity = r * opacity;
+        s.clipTop = std::max(clipTop, y); s.clipBottom = std::min(clipBottom, y + r * rowH);
+        slots.push_back(s); y += r * (rowH + rowGap);
     };
     auto lead = [&](Kind kind, int hit, const wchar_t* icon, const wchar_t* text, std::wstring value) { auto* s = add(kind, hit, row, text, std::move(value)); s->icon = icon; return s; };
-    auto pending = [&](int hit, bool note) { auto lines = described(hit); if (note) lines.push_back(TR(language_pending)); return lines; };
+    auto pendingNote = [&](int key) { auto lines = described(key); if (lines.empty()) lines.push_back(TR(language_pending)); return lines; };
+    auto noteOf = [&](int hit, std::vector<std::wstring> current) { NoteFold f; const auto it = in.noteFold.find(hit); if (it != in.noteFold.end()) f = it->second; else { f.lines = std::move(current); f.h = f.a = f.lines.empty() ? 0.f : 1.f; } return f; };
+    auto withNote = [](Slot* s, const NoteFold& f) { s->noteAt = s->lines.size(); s->lines.insert(s->lines.end(), f.lines.begin(), f.lines.end()); s->noteAlpha = f.a; s->noteShift = -(1 - f.h) * DrawerNoteTravel; };
+    // A switch whose note folds under its description; a value row whose note folds under its label.
+    auto switchNoted = [&](int hit, const wchar_t* label, bool on) {
+        auto desc = described(hit); const auto f = noteOf(hit, on ? pendingNote(PendingSwitchKey) : std::vector<std::wstring>{});
+        auto* s = add(Kind::Switch, hit, TwoLine(desc.size()) + f.h * f.lines.size() * descriptionLine, label); s->lines = std::move(desc); withNote(s, f); return s;
+    };
+    auto valueNoted = [&](int hit, const wchar_t* label, std::wstring value, std::vector<std::wstring> current) {
+        const auto f = noteOf(hit, std::move(current));
+        auto* s = add(Kind::Value, hit, f.lines.empty() ? row : row + f.h * (TwoLine(f.lines.size()) - row), label, std::move(value)); withNote(s, f); return s;
+    };
     if (view == View::Main) {
         add(Kind::Search, SearchField, field);
         endGroup();
@@ -370,10 +424,10 @@ inline std::vector<Slot> ContentSlots(View view, const LayoutInput& in, float sc
         // process's language (applied at the next start), or why it could not be saved (danger ink).
         if (in.language) {
             std::vector<std::wstring> lines;
-            if (in.languageFailed) lines.push_back(TR(language_save_failed));
-            else if (in.languageSaved != I18n::Current()) lines.push_back(TR(language_pending));
-            auto* s = add(Kind::Value, LanguageHit, lines.empty() ? row : TwoLine(lines.size()), TR(language_label), UiLanguage::Autonym(in.languageSaved));
-            s->path = TranslateGlyph; s->lines = std::move(lines); s->error = in.languageFailed;
+            if (in.languageFailed) { lines = described(LanguageFailedKey); if (lines.empty()) lines.push_back(TR(language_save_failed)); }
+            else if (in.languageSaved != I18n::Current()) lines = pendingNote(PendingLeadKey);
+            auto* s = valueNoted(LanguageHit, TR(language_label), UiLanguage::Autonym(in.languageSaved), std::move(lines));
+            s->path = TranslateGlyph; s->error = in.languageFailed;
         }
         endGroup();
         lead(Kind::Nav, CatTabs, L"tabs-mask", TR(settings_tabs), st ? (st->restoreTabs ? TR(settings_tabs_restored) : TR(settings_tabs_not_restored)) : L"");
@@ -382,6 +436,11 @@ inline std::vector<Slot> ContentSlots(View view, const LayoutInput& in, float sc
         lead(Kind::Nav, CatDisplay, L"eye-mask", TR(settings_display), st ? BrowserSettings::ZoomLabel(st->zoomPercent) : L"");
         if (in.annotations) { auto* s = lead(Kind::Nav, CatAnnotations, nullptr, TR(settings_annotations), L""); s->glyph = &AnnotationSettings::Mark; }
         if (in.chat) { auto* s = lead(Kind::Nav, CatAgents, nullptr, TR(agents_settings_title), in.chatAgents ? AnnotationSettings::ChatSummary(*in.chatAgents) : L""); s->path = AgentsGlyph; }
+        if (in.card) {   // QC Réglages 18: 32 under the last rubric, its 203 DIP kept, no hairline under it; it folds away with « Plus tard »
+            y += cardListGap * in.cardFold - rowGap;
+            Slot s; s.kind = Kind::Card; s.top = y; s.height = CardHeight(in.cardLines) * in.cardFold; s.opacity = in.cardOpacity; s.clipTop = y; s.clipBottom = y + s.height;
+            slots.push_back(s); y += s.height + rowGap;
+        }
         y -= rowGap;
     } else if (view == View::Engine) {
         for (int i = 0; i < BrowserSettings::EngineCount; ++i) { auto* s = add(Kind::Engine, EngineHit(i), row); s->index = i; }
@@ -411,13 +470,15 @@ inline std::vector<Slot> ContentSlots(View view, const LayoutInput& in, float sc
         add(Kind::Value, Tracking, row, TR(settings_tracking), st ? BrowserSettings::Info(st->tracking).label : L"");
         twoLine(AdBlock, TR(settings_ad_blocker));
         twoLine(HttpsOnly, TR(settings_https_only));
-        { auto lines = pending(ThirdPartyCookies, in.cookiesPending); auto* s = add(Kind::Switch, ThirdPartyCookies, TwoLine(lines.size()), TR(settings_third_party_cookies)); s->lines = std::move(lines); }
+        switchNoted(ThirdPartyCookies, TR(settings_third_party_cookies), in.cookiesPending);
         endGroup();
         labelAt(TR(settings_group_forms));
         twoLine(Passwords, TR(settings_passwords));
         // E8: the vault's manager, a separate entry from the switch (shown only while the vault is active).
         if (in.vaultManager) add(Kind::Nav, ManagePasswords, row, TR(settings_manage_passwords), in.vaultCount == SIZE_MAX ? std::wstring(TR(settings_vault_unreadable)) : std::to_wstring(in.vaultCount));
         twoLine(Autofill, TR(settings_autofill));
+        // QC Réglages 3: always there, even with the switch off (to empty the list); no fill at rest, like « Autorisations ».
+        if (in.emailsShown) add(Kind::Nav, EmailsHit, row, TR(settings_emails), in.emailsTrouble ? std::wstring(TR(settings_emails_unreadable)) : std::to_wstring(in.emails ? in.emails->size() : 0));
         endGroup();
         labelAt(TR(settings_group_data));
         if (in.sitesLoaded && in.sites && in.sites->empty()) {
@@ -438,13 +499,10 @@ inline std::vector<Slot> ContentSlots(View view, const LayoutInput& in, float sc
         add(Kind::Value, BookmarksBarHit, row, TR(settings_bookmarks_bar), st ? BrowserSettings::ShortLabel(st->bookmarksBar) : L"");
         twoLine(ReduceMotion, TR(settings_reduce_motion));
         twoLine(FocusModeHit, TR(settings_focus_mode));
-        { auto lines = pending(GrayscaleText, in.grayscalePending); auto* s = add(Kind::Switch, GrayscaleText, TwoLine(lines.size()), TR(settings_grayscale_text)); s->lines = std::move(lines); }
+        switchNoted(GrayscaleText, TR(settings_grayscale_text), in.grayscalePending);
         endGroup();
         labelAt(TR(settings_group_sound));
-        {
-            auto* s = add(Kind::Value, AutoplayHit, in.autoplayPending ? TwoLine(1) : row, TR(settings_autoplay), st ? BrowserSettings::Info(st->autoplay).label : L"");
-            if (in.autoplayPending) s->lines = {TR(language_pending)};
-        }
+        valueNoted(AutoplayHit, TR(settings_autoplay), st ? BrowserSettings::Info(st->autoplay).label : L"", in.autoplayPending ? pendingNote(PendingValueKey) : std::vector<std::wstring>{});
         twoLine(MuteBackground, TR(settings_mute_background));
         y -= rowGap;
     } else if (view == View::Annotations) {
@@ -518,15 +576,66 @@ inline std::vector<Slot> ContentSlots(View view, const LayoutInput& in, float sc
         {   auto lines = in.externalLines; if (lines.empty()) lines.push_back(TR(agents_settings_external_note));
             auto* s = add(Kind::Nav, ExternalAgents, TwoLine(lines.size()), TR(agents_settings_external)); s->lines = std::move(lines); }
         y -= rowGap;
+    } else if (view == View::Emails) {
+        // QC Réglages 3 (Paper « Adresses e-mail retenues »): the switch-off note (14/18, 50 %, 12 above the count), « N
+        // adresses », 36 DIP rows (envelope 16, the address, ✕ 24 on hover / focus); empty: « Aucune adresse retenue » and how
+        // it fills. A removed row fades out (Reveal exit 140 ms), then the rows under it rise on DrawerMotion::fold.
+        const size_t n = in.emails ? in.emails->size() : 0, leaving = in.emailsLeaving.size();
+        if (in.autofillOff) { auto* s = add(Kind::Note, None, in.emailsOffLines.size() * bLine, TR(settings_emails_off)); s->lines = in.emailsOffLines; s->tall = true; y += 12 - rowGap; }
+        if (in.emailsTrouble) {   // Designer 17/12: in place of the list, the empty state's styles; damaged: « Repartir d'une liste vide »
+            auto* t = add(Kind::EmailRow, None, 20 + (std::max<size_t>(1, in.emailsTroubleTitle.size()) - 1) * 22.f, in.emailsTrouble == 1 ? TR(settings_emails_damaged_title) : TR(settings_emails_newer_title));
+            t->tall = true; t->index = -1; t->lines = in.emailsTroubleTitle;
+            y += 4 - rowGap;
+            auto* s = add(Kind::Note, None, in.emailsTroubleNote.size() * bLine, in.emailsTrouble == 1 ? TR(settings_emails_damaged_note) : TR(settings_emails_newer_note)); s->lines = in.emailsTroubleNote; s->tall = true; s->index = EmailsTroubleTip;
+            y += 12 - rowGap;
+            if (in.emailsTrouble == 1) add(Kind::Button, EmailsStartEmpty, cardButton, TR(settings_emails_start_empty));
+            else if (in.emailsCanCheck) add(Kind::Button, CheckUpdates, cardButton, TR(settings_check_updates));   // the existing action, its own words
+            else y -= 12 - rowGap;
+        } else if (n || leaving) {
+            labelAt(TRP(settings_emails_count, n ? n : leaving)); if (!n) slots.back().opacity = in.emailsLeaveA;
+            size_t kept = 0, gone = 0;
+            for (size_t k = 0; k < n + leaving; ++k) {
+                if (gone < leaving && in.emailsLeaving[gone].first == static_cast<int>(k)) {
+                    const float h = emailRow * in.emailsLeaveH;
+                    Slot s; s.kind = Kind::EmailRow; s.top = y; s.height = emailRow; s.text = in.emailsLeaving[gone].second; s.opacity = in.emailsLeaveA;
+                    s.clipTop = y; s.clipBottom = y + h; slots.push_back(s); y += (emailRow + rowGap) * in.emailsLeaveH; ++gone; continue;
+                }
+                if (kept >= n) break;
+                auto* s = add(Kind::EmailRow, EmailBase + static_cast<int>(kept), emailRow, (*in.emails)[kept]); s->index = static_cast<int>(kept); ++kept;
+            }
+        } else {
+            auto* t = add(Kind::EmailRow, None, 20, TR(settings_emails_empty)); t->tall = true; t->index = -1;
+            y += 4 - rowGap;
+            auto* s = add(Kind::Note, None, in.emailsEmptyLines.size() * bLine, TR(settings_emails_empty_note)); s->lines = in.emailsEmptyLines; s->tall = true;
+        }
+        y -= rowGap;
     } else if (view == View::Sites) {
         const size_t n = in.sites ? in.sites->size() : 0;
-        if (!in.sitesLoaded) { if (!in.sitesQuiet) add(Kind::Note, None, row, TR(settings_loading)); }
-        else if (!n) { add(Kind::Note, None, 2 * descriptionLine, TR(settings_no_sites)); }
+        namespace RV = Downloads::Reveal;
+        // QC Réglages 1 (Paper « Tout retirer, Annuler »): the removed rows leave where they were (fade, 24 DIP up, 140 ms; reduced
+        // motion: a 100 ms fade), then the sentence fades in (100 ms) in their place; an undo brings the rows back (240 ms, 35 ms
+        // apart, rising 24 DIP).
+        if (in.ghost && in.ghostAlpha > .002f) {
+            const float y0 = y; y -= (1 - in.ghostAlpha) * (in.reduced ? 0.f : RV::maskTravel);
+            labelAt(TRP(settings_sites_count, in.ghost->size())); slots.back().opacity = in.ghostAlpha;
+            for (const auto& site : *in.ghost) { auto* s = add(Kind::SiteRow, None, siteRow, Host(site.origin), BrowserSettings::SiteSummary(site)); s->opacity = in.ghostAlpha; }
+            y = y0;
+        }
+        if (!in.removedLines.empty()) {
+            std::wstring text; for (const auto& l : in.removedLines) text += (text.empty() ? L"" : L" ") + l;
+            auto* s = add(Kind::Note, None, in.removedLines.size() * 20.f, text); s->lines = in.removedLines; s->alpha = .7f; s->opacity = in.removedAlpha;   // 14/20 #FFFFFFB3
+            if (n) y += 20 - rowGap;   // the list that stays, 20 under it
+        }
+        auto entering = [&](size_t i) { if (in.sitesEnterMs < 0) return 1.f; if (in.reduced) return Motion::Clamp(in.sitesEnterMs / static_cast<float>(RV::fade.count()));
+            return Downloads::Curves::emphasized.At(Motion::Clamp((in.sitesEnterMs - i * static_cast<float>(RV::stagger.count())) / static_cast<float>(RV::enter.count()))); };
+        if (!in.sitesLoaded) { if (!in.sitesQuiet && in.removedLines.empty()) add(Kind::Note, None, row, TR(settings_loading)); }
+        else if (!n) { if (in.removedLines.empty()) add(Kind::Note, None, 2 * descriptionLine, TR(settings_no_sites)); }
         else {
-            labelAt(TRP(settings_sites_count, n));
+            labelAt(TRP(settings_sites_count, n)); slots.back().opacity = entering(0);
             for (size_t i = 0; i < n; ++i) {
                 auto* s = add(Kind::SiteRow, SiteBase + static_cast<int>(i), siteRow, Host((*in.sites)[i].origin), BrowserSettings::SiteSummary((*in.sites)[i]));
                 s->index = static_cast<int>(i);
+                const float v = entering(i); s->opacity = v; s->top += (1 - v) * (in.reduced ? 0.f : RV::maskTravel);
             }
         }
         y -= rowGap;
@@ -565,6 +674,9 @@ inline std::wstring FolderText(const std::wstring& path) {
     if (slash <= 2) return p; // "C:\Users" stays readable
     return L"…\\" + p.substr(slash + 1);   // i18n-exempt: path elision mark
 }
+// Quality review 16/12, « Onglets » 8: « Mode Focus »'s note names where the pointer brings the bars back: the window's
+// top (tabs at the top) or its left edge (the side panel and the compact one: the column comes back from there).
+inline const wchar_t* FocusModeNote(BrowserSettings::TabsPosition p) { return BrowserSettings::SidePanel(p) ? TR(settings_focus_mode_note_side) : TR(settings_focus_mode_note); }
 // Second lines of the two-line switches.
 inline const std::pair<int, I18n::Text> Descriptions[] = {
     {Suggestions, {I18n::Id::settings_suggestions_note}},
@@ -593,6 +705,8 @@ inline const Searchable SearchIndex[] = {
     {Suggestions, {I::settings_suggestions}, {I::settings_engine}, View::Engine, {I::search_kw_suggestions}},
     {HomePageHit, {I::settings_homepage}, {I::settings_title}, View::Main, {I::search_kw_homepage}},
     {LanguageHit, {I::language_label}, {I::settings_title}, View::Main, {I::language_keywords}},
+    // Quality review 16/12, Réglages 2: « Profils » (found only where the row is: not in a private window).
+    {CatProfiles, {I::settings_profiles}, {I::settings_title}, View::Main, {I::search_kw_profiles}},
     {RestoreTabs, {I::settings_restore_tabs}, {I::settings_path_tabs_opening}, View::Tabs, {I::search_kw_restore_tabs}},
     {TabPositionHit, {I::settings_new_tabs}, {I::settings_path_tabs_opening}, View::Tabs, {I::search_kw_new_tabs}},
     {TabsLayoutBase, {I::settings_tabs_position}, {I::settings_path_tabs_layout}, View::Tabs, {I::search_kw_tabs_position}},
@@ -605,7 +719,10 @@ inline const Searchable SearchIndex[] = {
     {HttpsOnly, {I::settings_https_only}, {I::settings_path_privacy_protection}, View::Privacy, {I::search_kw_https_only}},
     {ThirdPartyCookies, {I::settings_third_party_cookies}, {I::settings_path_privacy_protection}, View::Privacy, {I::search_kw_third_party_cookies}},
     {Passwords, {I::settings_passwords}, {I::settings_path_privacy_forms}, View::Privacy, {I::search_kw_passwords}},
+    // « Gérer les mots de passe » (found only while the vault is active, as its row).
+    {ManagePasswords, {I::settings_manage_passwords}, {I::settings_path_privacy_forms}, View::Privacy, {I::search_kw_manage_passwords}},
     {Autofill, {I::settings_autofill}, {I::settings_path_privacy_forms}, View::Privacy, {I::search_kw_autofill}},
+    {EmailsHit, {I::settings_emails}, {I::settings_path_privacy_forms}, View::Privacy, {I::search_kw_emails}},   // QC Réglages 3: only where the row is shown
     {Permissions, {I::settings_site_permissions}, {I::settings_path_privacy_data}, View::Privacy, {I::search_kw_site_permissions}},
     {ClearOnExit, {I::settings_clear_on_exit}, {I::settings_path_privacy_data}, View::Privacy, {I::search_kw_clear_on_exit}},
     {ImportData, {I::settings_import_data}, {I::settings_path_privacy_data}, View::Privacy, {I::search_kw_import_data}},
@@ -647,7 +764,7 @@ inline std::wstring Folded(const std::wstring& text) {
         switch (c) {
         case L'à': case L'â': case L'ä': c = L'a'; break; case L'é': case L'è': case L'ê': case L'ë': c = L'e'; break;
         case L'î': case L'ï': c = L'i'; break; case L'ô': case L'ö': c = L'o'; break; case L'ù': case L'û': case L'ü': c = L'u'; break;
-        case L'ç': c = L'c'; break; case L'’': c = L'\''; break; default: break;
+        case L'ç': c = L'c'; break; case L'’': c = L'\''; break; case L'\u2010': case L'\u2011': c = L'-'; break; default: break;   // « e‑mail » typed with a normal or a no-break hyphen
         }
         out += c;
     }
@@ -655,13 +772,15 @@ inline std::wstring Folded(const std::wstring& text) {
 }
 // Results: title matches first (with the matched span), then keyword matches.
 struct SearchResult { const Searchable* entry; size_t at = std::wstring::npos, length = 0; };
-inline std::vector<SearchResult> SearchSettings(const std::wstring& query, bool annotations = false, bool importData = true, bool chat = false) {
+// `profiles`: the root lists « Profils »; `vault`: « Gérer les mots de passe » is shown (the vault is active).
+inline std::vector<SearchResult> SearchSettings(const std::wstring& query, bool annotations = false, bool importData = true, bool chat = false, bool profiles = true, bool vault = false, bool emails = false) {
     std::vector<SearchResult> titled, keyed; const std::wstring q = Folded(BrowserSettings::TrimText(query));
     if (q.empty()) return {};
     for (const auto& e : SearchIndex) {
         if (!annotations && IsAnnotationEntry(e)) continue;
         if (!chat && (IsAgentsEntry(e) || IsChatAnnotationEntry(e))) continue;
         if (!importData && e.hit == ImportData) continue;   // a private window has no import row
+        if ((!profiles && e.hit == CatProfiles) || (!vault && e.hit == ManagePasswords) || (!emails && e.hit == EmailsHit)) continue;   // no row, no result
         const size_t at = Folded(I18n::T(e.title.id)).find(q);
         if (at != std::wstring::npos) titled.push_back({&e, at, q.size()});
         else if (Folded(I18n::T(e.keywords.id)).find(q) != std::wstring::npos) keyed.push_back({&e});
@@ -672,6 +791,9 @@ inline std::vector<SearchResult> SearchSettings(const std::wstring& query, bool 
 }
 // Address fields: placeholder, hint, error.
 struct FieldText { const wchar_t* placeholder; const wchar_t* hint; const wchar_t* error; };
+// The custom search address refused (QC Réglages 7): « %s » missing, or the address itself not usable (spaces, another
+// scheme, no site name) — two different fixes, two messages.
+inline const wchar_t* CustomSearchError(const std::wstring& typed) { return typed.find(L"%s") == std::wstring::npos ? TR(settings_custom_search_error) : TR(settings_custom_search_invalid); }
 inline FieldText FieldTexts(int hit) {
     if (hit == SearchField) return {TR(settings_search_placeholder), L"", L""};
     if (hit == CustomSearchField) return {TR(settings_custom_search_placeholder), TR(settings_custom_search_hint), TR(settings_custom_search_error)};
@@ -710,6 +832,22 @@ public:
         std::function<void(std::function<void(std::vector<BrowserSettings::Site>)>)> loadSites; // async, UI thread
         std::function<void(const std::wstring&, BrowserSettings::Permission, BrowserSettings::PermissionState)> setPermission;
         std::function<void(const std::wstring&)> resetSites;                                       // empty origin: all
+        // QC Réglages 1: remove at once and offer « Annuler » 10 s (the host keeps a copy in memory, shows the toast and calls
+        // PermissionsUndoEnded); `sites`: how many the list showed. Replaces resetSites when given. undoPermissions: Ctrl+Z.
+        std::function<void(const std::wstring& origin, std::size_t sites)> removePermissions;
+        std::function<void()> undoPermissions;
+        // F6 while « Annuler » stands: focus the toast's button (true when it took it); the drawer stays open while the window
+        // that took the activation is `keepOpenFor`'s (the toast), and F6 there brings the focus back.
+        std::function<bool()> focusToast; std::function<bool(HWND)> keepOpenFor;
+        // QC Réglages 3: the e-mails Browser keeps for the list under a field, most recently used first (false: none to show —
+        // a private window, an unreadable file: no row). removeEmails: gone at once, « Annuler » 10 s in the host's toast (false:
+        // nothing removed, the host said why); undoEmails: Ctrl+Z. The host calls EmailsUndoEnded.
+        std::function<bool(std::vector<std::wstring>&)> emails;
+        // Designer 17/12: why the file cannot be used when `emails` said no (1 damaged, 2 newer, 0 neither: the row hides) and
+        // its raw detail for the tooltip; « Repartir d'une liste vide » (the drawer reads the file again after it).
+        std::function<int(std::wstring& tip)> emailsTrouble; std::function<void()> emailsStartEmpty;
+        std::function<bool(const std::vector<std::wstring>&)> removeEmails;
+        std::function<void()> undoEmails;
         std::function<int(const std::vector<ContextMenu::Item>&, RECT, bool)> choose;            // modal native menu, 0 = dismissed
         // Réglages › Profils (Paper p-I-0 P02). Empty `profiles` hides the row (private window).
         std::function<std::vector<ProfileItem>()> profiles;
@@ -766,6 +904,21 @@ private:
     // Search: the query typed in the root's field and what it finds.
     std::wstring query_; std::vector<SearchResult> results_; NativeUI::AccentCaret caret_;
     std::vector<BrowserSettings::Site> sites_; bool sitesLoaded_ = false; int site_ = -1; unsigned loadTicket_ = 0;
+    // QC Réglages 1: the site whose permissions were just removed, kept for its own page while that page slides away
+    // (the list underneath has already lost it). Dropped once the page is still, or when another page is pushed.
+    std::vector<BrowserSettings::Site> leavingSite_;
+    // QC Réglages 1: a removal waiting for its « Annuler » (its sentence, wrapped), the rows leaving, the rows coming back.
+    bool removalPending_ = false; std::vector<std::wstring> removedLines_; Lane removedFade_, ghost_; std::vector<BrowserSettings::Site> ghostSites_;
+    bool sitesEnterPending_ = false, sitesEntering_ = false; Motion::Time sitesEnterAt_{};
+    float SitesEnterMs(Motion::Time now) const { return sitesEntering_ ? std::chrono::duration<float, std::milli>(now - sitesEnterAt_).count() : -1.f; }
+    bool SitesEnterMoving(Motion::Time now) const { const float ms = SitesEnterMs(now); return ms >= 0 && ms < (Reduced() ? Downloads::Reveal::fade.count() : Downloads::Reveal::enter.count() + Downloads::Reveal::stagger.count() * static_cast<float>(sites_.size())); }
+    void StartRemoval(const std::wstring& text) {
+        const auto now = Motion::Now(); removalPending_ = true; sitesEnterPending_ = sitesEntering_ = false;
+        if (!pc_->RenderTarget()) pc_->Resize();
+        removedLines_ = Wrap(text, Layout::rowRight - Layout::textLeft);
+        removedFade_.Snap(0); removedFade_.Set(1, now, Reduced() ? Motion::Milliseconds(0) : Downloads::Reveal::exit, Downloads::Reveal::fade);
+        Announce(TRF(settings_permissions_undo_hint, text));   // polite, once
+    }
     // « Annotations »: what the host last said, read when the section (or the root) is shown.
     unsigned countTicket_ = 0;
     std::size_t annotationCount_ = SIZE_MAX;
@@ -791,8 +944,65 @@ private:
     static constexpr int loadGraceMs = 250; Motion::Time loadStart_{};
     bool LoadQuiet(Motion::Time now) const { return !sitesLoaded_ && now < loadStart_ + Motion::Milliseconds(loadGraceMs); }
     std::map<int, std::vector<std::wstring>> lines_; std::vector<std::wstring> noSitesLines_, sitesNoteLines_;
+    // QC Réglages 3: the e-mails (most recently used first), whether the host can show them, their notes, the rows leaving.
+    std::vector<std::wstring> emails_, emailsNoteLines_, emailsOffLines_, emailsEmptyLines_; bool emailsShown_ = false, emailsUndoPending_ = false;
+    std::wstring announced_;   // the last sentence said to screen readers (tests)
+    int emailsTrouble_ = 0; std::wstring emailsTroubleTip_; std::vector<std::wstring> emailsDamagedLines_[2], emailsNewerLines_[2];   // [0] title, [1] note
+    std::vector<std::pair<int, std::wstring>> emailsLeaving_; Lane emailsLeaveA_, emailsLeaveH_;
+    void LoadEmails() {
+        emails_.clear(); emailsTrouble_ = 0; emailsTroubleTip_.clear();
+        emailsShown_ = hooks_.emails && hooks_.emails(emails_);
+        if (!emailsShown_) { emails_.clear(); if (hooks_.emailsTrouble) { emailsTrouble_ = hooks_.emailsTrouble(emailsTroubleTip_); emailsShown_ = emailsTrouble_ != 0; } }   // Designer 17/12: the row stays, « Illisible »
+    }
+    // « Retirer » (one) or « Tout retirer » (all): gone from the store at once (the host keeps a copy for « Annuler »), the
+    // rows fade out where they stood (140 ms; reduced: 100 ms) and fold (DrawerMotion::fold; reduced: at once after).
+    void RemoveEmails(std::vector<int> which, Motion::Time now) {
+        if (!hooks_.removeEmails || which.empty()) return;
+        std::vector<std::wstring> values; for (const int i : which) if (i >= 0 && i < static_cast<int>(emails_.size())) values.push_back(emails_[static_cast<size_t>(i)]);
+        if (values.empty() || !hooks_.removeEmails(values)) return;   // not removed: the host says why (its toast), the list stays
+        emailsLeaving_.clear(); for (const int i : which) emailsLeaving_.push_back({i, emails_[static_cast<size_t>(i)]});
+        std::sort(emailsLeaving_.begin(), emailsLeaving_.end());
+        for (auto it = emailsLeaving_.rbegin(); it != emailsLeaving_.rend(); ++it) emails_.erase(emails_.begin() + it->first);
+        emailsUndoPending_ = true;
+        Announce(TRF(settings_permissions_undo_hint, std::wstring(values.size() == 1 ? TR(toast_email_removed) : TR(toast_emails_removed)) + L"."));   // said once, here: the notice stays silent
+        emailsLeaveA_.Snap(1); emailsLeaveH_.Snap(1);
+        if (Reduced()) { emailsLeaveA_.Set(0, now, Motion::Milliseconds(0), Downloads::Reveal::fade); emailsLeaveH_.Set(0, now, Downloads::Reveal::fade, Motion::Milliseconds(1)); }
+        else { emailsLeaveA_.Set(0, now, Motion::Milliseconds(0), Downloads::Reveal::exit); emailsLeaveH_.Set(0, now, Downloads::Reveal::exit, Downloads::DrawerMotion::fold, Downloads::DrawerMotion::foldSpring); }
+        if (focus_ && (IsEmail(focus_) || IsEmailRemove(focus_))) focus_ = emails_.empty() ? Back : EmailBase + std::min(which.front(), static_cast<int>(emails_.size()) - 1);
+        if (uia_.Listening()) uia_.ChildrenChanged(DrawerKey);
+        Repoint(); RefreshTips(); Invalidate(); Schedule(now);
+    }
+
     // Address fields: reveal lanes, a choice waiting for its address, the edit in progress.
     Lane customReveal_, homeReveal_; bool customPending_ = false, homePending_ = false;
+    Lane customLines_, homeLines_; mutable float customLinesValue_ = 1, homeLinesValue_ = 1;   // lines under each field (hint or error)
+    // QC Réglages 5: the notes that come and go under four rows (« Fermez toutes les fenêtres… », or why the language was not
+    // saved) fold their row open on DrawerMotion::fold and fade in gliding 8 DIP down; reduced motion: the height at once, a
+    // 100 ms fade (leaving: the fade first, then the height).
+    struct NoteLane { Lane h, a; std::vector<std::wstring> lines; bool on = false; };
+    static constexpr int NoteHits[] = {LanguageHit, AutoplayHit, ThirdPartyCookies, GrayscaleText};
+    std::map<int, NoteLane> noteLanes_; mutable Motion::Time revealNow_{}; mutable bool revealTarget_ = false;
+    std::vector<std::wstring> Measured(int key, const wchar_t* text) const { const auto it = lines_.find(key); return it != lines_.end() && !it->second.empty() ? it->second : std::vector<std::wstring>{text}; }
+    std::vector<std::wstring> NoteNow(int hit) const {
+        if (!state_) return {};
+        if (hit == LanguageHit) { if (!hooks_.saveLanguage) return {}; if (languageFailed_) return Measured(LanguageFailedKey, TR(language_save_failed)); return languageSaved_ != I18n::Current() ? Measured(PendingLeadKey, TR(language_pending)) : std::vector<std::wstring>{}; }
+        const bool pending = hit == AutoplayHit ? state_->autoplay != launchAutoplay_ : hit == ThirdPartyCookies ? state_->blockThirdPartyCookies != launchCookies_ : state_->grayscaleText != launchGrayscale_;
+        if (!pending) return {};
+        return hit == AutoplayHit ? Measured(PendingValueKey, TR(language_pending)) : Measured(PendingSwitchKey, TR(language_pending));
+    }
+    void SyncNotes(Motion::Time now, bool snap = false) {
+        for (const int hit : NoteHits) {
+            auto& n = noteLanes_[hit]; auto current = NoteNow(hit); const bool on = !current.empty(); if (on) n.lines = std::move(current);
+            const float v = on ? 1.f : 0.f;
+            if (snap) { n.on = on; n.h.Snap(v); n.a.Snap(v); continue; }
+            if (on == n.on) continue;
+            n.on = on;
+            if (!Reduced()) { n.h.Set(v, now, Motion::Milliseconds(0), Downloads::DrawerMotion::fold, Downloads::DrawerMotion::foldSpring); n.a.Set(v, now, Motion::Milliseconds(0), Downloads::DrawerMotion::fold, Downloads::DrawerMotion::foldSpring); }
+            else if (on) { n.h.Snap(1); n.a.Set(1, now, Motion::Milliseconds(0), Downloads::Reveal::fade); }
+            else { n.a.Set(0, now, Motion::Milliseconds(0), Downloads::Reveal::fade); n.h.Set(0, now, Downloads::Reveal::fade, Motion::Milliseconds(1)); }
+        }
+        Invalidate(); Schedule(now);
+    }
     // Root footer's layout switch: 1 while a hover / keyboard label shows (the hairline sits 10 DIP higher).
     Lane switchReveal_;
     HWND edit_ = nullptr; int editing_ = 0; RECT editRect_{}; bool editShown_ = false; bool cancelEdit_ = false; HFONT editFont_ = nullptr; UINT editDpi_ = 0;
@@ -804,6 +1014,31 @@ private:
     // The card shows while Browser is registered but not the default, unless « Plus tard » was answered < 30 days ago.
     bool CardDue() const { return defaultBrowser_ == 0 && state_ && BrowserSettings::DefaultBrowserCardDue(*state_, NowSeconds()); }
     bool CardIn(View v) const { return v == View::Main && CardDue(); }
+    // « Plus tard » (QC Réglages 5, Paper « Carte par défaut, sortie animée »): the card fades out where it is (150 ms,
+    // emphasized) and its buttons stop answering at the click; from 100 ms its block folds away on DrawerMotion::fold
+    // (≈ 380 ms), the switch and the version staying at the bottom. Reduced motion: a 100 ms fade, then the size at once
+    // and the switch and the version fade in 100 ms at their place. CardShown: drawn (due, or leaving).
+    Lane cardFade_, cardFold_; bool cardLeaving_ = false; Motion::Time cardLaterAt_{};
+    bool CardLeaving(Motion::Time now) const { return cardLeaving_ && (cardFold_.Moving(now) || cardFold_.Value(now) > .0005f || cardFade_.Moving(now)); }
+    bool CardShown(View v) const { return v == View::Main && (CardIn(v) || CardLeaving(Motion::Now())); }
+    float CardFold() const { return cardLeaving_ && !CardIn(View::Main) ? Motion::Clamp(cardFold_.Value(Motion::Now())) : 1.f; }
+    float CardOpacity() const { return cardLeaving_ && !CardIn(View::Main) ? Motion::Clamp(cardFade_.Value(Motion::Now())) : 1.f; }
+    // QC Réglages 18: a drawer under 554 DIP lists the card last; a change of mode (resize, zoom) cross-fades it in 120 ms.
+    bool CardInList() const { return Height() < Layout::cardFooterMin; }
+    Lane cardSwap_; int cardMode_ = -1;
+    float CardSwap() const { return Motion::Clamp(cardSwap_.Value(Motion::Now())); }
+    void SyncCardMode(Motion::Time now, bool snap = false) {
+        const int mode = CardInList() ? 1 : 0;
+        if (!snap && cardMode_ >= 0 && mode != cardMode_ && CardShown(View::Main)) { cardSwap_.Snap(0); cardSwap_.Set(1, now, Motion::Milliseconds(0), Reduced() ? Motion::Milliseconds(0) : Motion::Milliseconds(120), Downloads::Curves::emphasized); }
+        else if (snap) cardSwap_.Snap(1);
+        cardMode_ = mode;
+    }
+    // Reduced motion: the switch and the version fade back in at their new place once the size changed.
+    float FooterSettle(Motion::Time now) const {
+        if (!cardLeaving_ || !Reduced()) return 1;
+        const float ms = std::chrono::duration<float, std::milli>(now - cardLaterAt_).count(), fade = static_cast<float>(Downloads::Reveal::fade.count());
+        return ms < fade ? 1.f : Motion::Clamp((ms - fade) / fade);
+    }
     // Its halftone: the onboarding's renderer and shader (src/onboarding-shaders.h), one layer, the onboarding's loop.
     std::wstring root_; Onboarding::Shaders::Renderer gpu_; bool gpuTried_ = false; Onboarding::Shaders::Layer cardLayer_;
     Motion::Time cardClock_{}; double cardSecondsForTest_ = -1; bool forceSoftwareForTest_ = false;
@@ -875,14 +1110,15 @@ private:
     // The footer's version line (every view but Sites / Site / Profile): top of its 24 DIP slot; an entry to
     // « À propos de Browser » when the host gives the hook and there is a version to show.
     float VersionTop() const { return Height() - Layout::padBottom - Layout::slot; }
-    bool VersionIn(View view) const { return view != View::Profile && view != View::Sites && view != View::Site; }
+    bool VersionIn(View view) const { return view != View::Profile && view != View::Sites && view != View::Site && view != View::Emails; }
     bool AboutOn() const { return hooks_.about && hooks_.version && !hooks_.version().text.empty(); }
     int DepthOf(View v) const { for (int d = depth_; d >= 0; --d) if (views_[d] == v) return d; return -1; }
     bool Searching() const { return !BrowserSettings::TrimText(query_).empty(); }
     // Footer height per view (DIP): main = clear + version; sites = note + "Tout retirer"; site = one danger row.
     float FooterHeight(View v) const {
         if (v == View::Profile) { const auto& note = LastProfile() ? lastProfileNoteLines_ : profileNoteLines_; return 1 + 12 + note.size() * Layout::descriptionLine + 8 + Layout::row + Layout::padBottom; }
-        return v == View::Sites ? 1 + 12 + 40 + 8 + Layout::row + Layout::padBottom : v == View::Site ? 1 + 12 + Layout::row + Layout::padBottom : Layout::footer + (CardIn(v) ? Layout::CardBlock(CardLines().size()) : 0) + SwitchHeight(v);
+        if (v == View::Emails) return 1 + 12 + emailsNoteLines_.size() * 20 + 8 + Layout::row + Layout::padBottom;   // QC Réglages 3: note + « Tout retirer »
+        return v == View::Sites ? 1 + 12 + 40 + 8 + Layout::row + Layout::padBottom : v == View::Site ? 1 + 12 + Layout::row + Layout::padBottom : Layout::footer + (CardShown(v) && !CardInList() ? Layout::CardBlock(CardLines().size()) * CardFold() : 0) + SwitchHeight(v);
     }
     // Root footer's layout switch (Val's « Atelier » boards): the root view only, under the « navigateur par défaut »
     // card when it shows, above the version line. Selected segment = the « Position des onglets » setting.
@@ -909,7 +1145,8 @@ private:
     LayoutInput Input() const {
         LayoutInput in; in.lines = &lines_;
         if (state_) { std::wstring f = FolderText(hooks_.downloadFolder ? hooks_.downloadFolder() : state_->downloadFolder); if (f.rfind(L"…\\", 0) == 0) f = f.substr(2); in.folderName = f; } in.noSitesLines = noSitesLines_;   // i18n-exempt: path elision mark
-        in.customReveal = customRevealValue_; in.homeReveal = homeRevealValue_;
+        in.customReveal = customRevealValue_; in.homeReveal = homeRevealValue_; in.customLines = customLinesValue_; in.homeLines = homeLinesValue_;
+        for (const auto& [hit, n] : noteLanes_) { NoteFold f; f.lines = n.lines; f.h = revealTarget_ ? n.h.Target() : n.h.Value(revealNow_); f.a = revealTarget_ ? n.a.Target() : n.a.Value(revealNow_); if (f.h <= 0 && f.a <= 0 && !n.on) f.lines.clear(); in.noteFold[hit] = std::move(f); }
         in.language = static_cast<bool>(hooks_.saveLanguage); in.languageSaved = languageSaved_; in.languageFailed = languageFailed_;
         in.autoplayPending = state_ && state_->autoplay != launchAutoplay_;
         in.cookiesPending = state_ && state_->blockThirdPartyCookies != launchCookies_;
@@ -921,20 +1158,30 @@ private:
         in.annotationCount = annotationCount_;
         in.layout = layout_; in.tutorial = static_cast<bool>(hooks_.openTutorial); in.newSite = NewSiteOn(); in.bValues = bValues_; in.bTitles = bTitles_;
         in.importData = static_cast<bool>(hooks_.importData);
+        in.emailsShown = emailsShown_; in.emails = &emails_; in.emailsTrouble = emailsTrouble_; { const auto* t = emailsTrouble_ == 1 ? emailsDamagedLines_ : emailsNewerLines_; in.emailsTroubleTitle = t[0]; in.emailsTroubleNote = t[1]; } in.emailsCanCheck = hooks_.version && hooks_.checkUpdates && hooks_.version().canCheck; in.autofillOff = state_ && !state_->autofill; in.emailsOffLines = emailsOffLines_; in.emailsEmptyLines = emailsEmptyLines_;
+        if (!emailsLeaving_.empty()) { in.emailsLeaveA = revealTarget_ ? emailsLeaveA_.Target() : emailsLeaveA_.Value(revealNow_); in.emailsLeaveH = revealTarget_ ? emailsLeaveH_.Target() : emailsLeaveH_.Value(revealNow_); if (in.emailsLeaveH > .001f || in.emailsLeaveA > .002f) in.emailsLeaving = emailsLeaving_; }
+        if (removalPending_) { in.removedLines = removedLines_; in.removedAlpha = revealTarget_ ? 1.f : removedFade_.Value(revealNow_); }
+        if (!ghostSites_.empty()) { const float g = revealTarget_ ? ghost_.Target() : ghost_.Value(revealNow_); if (g > .002f) { in.ghost = &ghostSites_; in.ghostAlpha = g; } }
+        in.sitesEnterMs = revealTarget_ ? -1.f : SitesEnterMs(revealNow_); in.reduced = Reduced();
+        in.card = CardShown(View::Main) && CardInList(); if (in.card) { in.cardLines = CardLines().size(); in.cardFold = CardFold(); in.cardOpacity = CardOpacity() * CardSwap(); }
         if (hooks_.vaultInfo) { const auto v = hooks_.vaultInfo(); in.vaultManager = v.first; in.vaultCount = v.second; } return in;
     }
     mutable float customRevealValue_ = 0, homeRevealValue_ = 0;
     void Reveals(Motion::Time now, bool target) const {
+        revealNow_ = now; revealTarget_ = target;
         customRevealValue_ = target ? customReveal_.Target() : customReveal_.Value(now);
         homeRevealValue_ = target ? homeReveal_.Target() : homeReveal_.Value(now);
+        customLinesValue_ = target ? customLines_.Target() : customLines_.Value(now); homeLinesValue_ = target ? homeLines_.Target() : homeLines_.Value(now);
         for (size_t i = 0; i < agentH_.size(); ++i) agentHValue_[i] = target ? agentH_[i].Target() : agentH_[i].Value(now);
     }
+    LayoutInput InputFor(View v) const { LayoutInput in = Input(); if (v == View::Site && !leavingSite_.empty()) { in.sites = &leavingSite_; in.site = 0; } return in; }
+    std::wstring SiteTitle() const { return !leavingSite_.empty() ? Host(leavingSite_.front().origin) : site_ >= 0 && site_ < static_cast<int>(sites_.size()) ? Host(sites_[site_].origin) : L""; }
     std::vector<Slot> Slots(View v, Motion::Time now, bool target = false) const {
         const int d = std::max(0, DepthOf(v)); Reveals(now, target);
-        return ContentSlots(v, Input(), target ? scrolls_[d].Target() : scrolls_[d].Value(now));
+        return ContentSlots(v, InputFor(v), target ? scrolls_[d].Target() : scrolls_[d].Value(now));
     }
     float MaxScroll(View v, Motion::Time now, bool target) const {
-        float bottom = 0; Reveals(now, target); ContentSlots(v, Input(), 0, &bottom);
+        float bottom = 0; Reveals(now, target); ContentSlots(v, InputFor(v), 0, &bottom);
         return std::max(0.f, bottom + Layout::groupGap - ViewBottom(v));
     }
     int SelectedIndex() const { return state_ ? static_cast<int>(state_->engine) : 0; }
@@ -985,11 +1232,20 @@ private:
         if (!pc_->RenderTarget()) pc_->Resize();
         lines_.clear();
         for (const auto& [hit, text] : Descriptions) lines_[hit] = Wrap(I18n::T(text.id), Layout::descriptionWidth);
+        if (state_) lines_[FocusModeHit] = Wrap(FocusModeNote(state_->tabsPosition), Layout::descriptionWidth);
         noSitesLines_ = Wrap(NoSitesDescription(), Layout::rowRight - 8 - Layout::textLeft);
         if (hooks_.clearOnExitNote) lines_[ClearOnExit] = Wrap(hooks_.clearOnExitNote(), Layout::descriptionWidth);
         sitesNoteLines_ = Wrap(SitesNote(), Layout::rowRight - Layout::textLeft - 4);
+        emailsNoteLines_ = Wrap(TR(settings_emails_note), Layout::rowRight - Layout::textLeft - 4);   // QC Réglages 3
+        emailsOffLines_ = Wrap(TR(settings_emails_off), Layout::slotRight + 1 - Layout::textLeft); emailsEmptyLines_ = Wrap(TR(settings_emails_empty_note), Layout::slotRight + 1 - Layout::textLeft);
+        emailsDamagedLines_[0] = Wrap(TR(settings_emails_damaged_title), Layout::rowRight - Layout::textLeft, 16); emailsDamagedLines_[1] = Wrap(TR(settings_emails_damaged_note), Layout::slotRight + 1 - Layout::textLeft);
+        emailsNewerLines_[0] = Wrap(TR(settings_emails_newer_title), Layout::rowRight - Layout::textLeft, 16); emailsNewerLines_[1] = Wrap(TR(settings_emails_newer_note), Layout::slotRight + 1 - Layout::textLeft);
         profileNoteLines_ = Wrap(TR(settings_profile_delete_note), Layout::rowRight - Layout::textLeft - 4);
         lastProfileNoteLines_ = Wrap(TR(settings_last_profile_note), Layout::rowRight - Layout::textLeft - 4);
+        lines_[LanguageFailedKey] = Wrap(TR(language_save_failed), Layout::rowRight - 8 - Layout::nameLeft);   // under « Langue »'s label (x 44 .. 312)
+        lines_[PendingLeadKey] = Wrap(TR(language_pending), Layout::rowRight - 8 - Layout::nameLeft);
+        lines_[PendingValueKey] = Wrap(TR(language_pending), Layout::rowRight - 8 - Layout::textLeft);
+        lines_[PendingSwitchKey] = Wrap(TR(language_pending), Layout::descriptionWidth);
         // Réglages › Annotations · B: its notes and descriptions break like Paper's text (greedy, untracked 14/18).
         lines_[ShortcutsNoteKey] = Greedy(AnnotationSettings::ShortcutsNote(), Layout::bWidth, 14, false, false);
         lines_[NewSiteNoteKey] = Greedy(TR(annotations_new_site_note), Layout::bWidth, 14, false, false);
@@ -1177,7 +1433,10 @@ private:
         else {
             // Two-line row (Paper): label 16 DIP, description 14 DIP at 50%, 2 DIP apart, 8 DIP padding.
             Label16(s.text, Layout::textLeft, s.top + Layout::twoLinePad, track.left - 16, .7f + .3f * on);
-            for (size_t k = 0; k < s.lines.size(); ++k) Label14(s.lines[k], Layout::textLeft, s.top + Layout::twoLinePad + 22 + k * Layout::descriptionLine, track.left - 8, .5f);
+            for (size_t k = 0; k < s.lines.size(); ++k) {
+                const bool note = k >= s.noteAt; const float a = note ? s.noteAlpha : 1.f; if (a <= .002f) continue;
+                Label14(s.lines[k], Layout::textLeft, s.top + Layout::twoLinePad + 22 + k * Layout::descriptionLine + (note ? s.noteShift : 0.f), track.left - 8, .5f * a);
+            }
         }
         // Track: 10% white off, 70% on. Knob: 70% white off, the canvas on.
         const auto v = Interaction(s.hit, now);
@@ -1240,7 +1499,10 @@ private:
         // (x 44 when the row has a glyph, Paper p-K-0), danger ink for an error.
         const float noteLeft = (s.icon || s.path || s.glyph) ? Layout::nameLeft : Layout::textLeft;
         if (s.error) pc_->ink = D2D1::ColorF(Design::Danger::r, Design::Danger::g, Design::Danger::b, 1);
-        for (size_t k = 0; k < s.lines.size(); ++k) Label14(s.lines[k], noteLeft, s.top + 6 + 22 + k * Layout::descriptionLine, Layout::rowRight - 8, s.error ? 1.f : .5f);
+        for (size_t k = 0; k < s.lines.size(); ++k) {
+            const bool note = k >= s.noteAt; const float a = note ? s.noteAlpha : 1.f; if (a <= .002f) continue;
+            Label14(s.lines[k], noteLeft, s.top + 6 + 22 + k * Layout::descriptionLine + (note ? s.noteShift : 0.f), Layout::rowRight - 8, (s.error ? 1.f : .5f) * a);
+        }
         pc_->ink = D2D1::ColorF(1, 1, 1, 1);
     }
     // ---- Réglages › Annotations · B (Paper 27IH-0) -------------------------------------------------------------
@@ -1357,9 +1619,10 @@ private:
             if (value.empty()) Label14(texts.placeholder, Layout::textLeft, s.top + 7, Layout::rowRight - 8, .35f);
             else pc_->Text(value, {Layout::textLeft, s.top + 7, Layout::rowRight - 8, s.top + 25}, 14, .9f, false, false, -.14f);
         }
-        const float hint = s.top + Layout::field + Layout::fieldHint;
-        if (error) { pc_->ink = D2D1::ColorF(1, .482f, .431f, 1); Label14(texts.error, Layout::textLeft, hint, Layout::rowRight, 1); pc_->ink = D2D1::ColorF(1, 1, 1, 1); }
-        else Label14(texts.hint, Layout::textLeft, hint, Layout::rowRight, .5f);
+        const float hint = s.top + Layout::field + Layout::fieldHint; const auto lines = FieldLines(s.hit);
+        if (error) pc_->ink = D2D1::ColorF(1, .482f, .431f, 1);
+        for (size_t k = 0; k < lines.size(); ++k) Label14(lines[k], Layout::textLeft, hint + k * Layout::descriptionLine, Layout::rowRight, error ? 1.f : .5f);
+        pc_->ink = D2D1::ColorF(1, 1, 1, 1);
     }
     static float FieldFill(float hover, bool editing) { return editing ? .02f : .03f + .02f * hover; }
     // Root search (Paper "Rechercher un réglage"): a 4% well; focused, a 10% hairline;
@@ -1469,6 +1732,24 @@ private:
         const float h = Motion::Clamp(v.hover);
         pc_->FolderGlyph(R(box), 14 * Motion::PressScale(v.press, Reduced()), .7f + .3f * h, h, Reduced());
     }
+    // QC Réglages 3: envelope 16 (#FFFFFF99, 90 % hovered), the address 16; the ✕ (24, plate #FFFFFF14, radius 6) on hover
+    // or focus, « Retirer » as its tip. Empty state: « Aucune adresse retenue » (16, 90 %).
+    void EmailRow(const Slot& s, Motion::Time now) {
+        if (s.tall) { if (s.lines.empty()) Label16(s.text, Layout::textLeft, s.top, Layout::rowRight, .9f); else for (size_t k = 0; k < s.lines.size(); ++k) Label16(s.lines[k], Layout::textLeft, s.top + k * 22, Layout::rowRight, .9f); return; }
+        const auto row = Layout::Row(s.top, s.height); const int x = s.hit ? EmailRemoveBase + s.index : None;
+        const auto v = Interaction(s.hit, now); const auto xv = x ? Interaction(x, now) : Motion::InteractionVisual{};
+        if (xv.hover > .0005f) pc_->Round(R(row), Design::Radius::control, Tint(hoverTint * xv.hover));   // the row stays lit under its ✕
+        RowFocus(row, s.hit);
+        const float lit = std::max({v.hover, xv.hover, focus_ == s.hit || focus_ == x ? 1.f : 0.f});
+        pc_->PathGlyph(EnvelopeGlyph, R(Layout::Icon(s.top + 8, 20)), 16, D2D1::ColorF(1, 1, 1, .6f + .3f * lit));
+        const auto box = Layout::EmailRemoveBox(s.top);
+        Label16(s.text, Layout::nameLeft, s.top + 8, (lit > .001f ? box.left : Layout::rowRight) - 8, .8f + .2f * lit);
+        if (x && lit > .001f) {
+            pc_->Round(R(box), Design::Radius::button, Tint(.08f * lit + .04f * xv.hover));
+            if (focus_ == x) pc_->FocusRing(R(box), Design::Radius::button);
+            pc_->PathGlyph(DialogKit::Glyph::close, R(Design::Box{box.left + 6, box.top + 6, box.right - 6, box.bottom - 6}), Layout::emailRemoveGlyph, D2D1::ColorF(1, 1, 1, (.7f + .3f * xv.hover) * lit));
+        }
+    }
     void SiteRow(const Slot& s, Motion::Time now) {
         RowFocus(Layout::Row(s.top, s.height), s.hit);
         auto* t = pc_->RenderTarget(); const auto v = Interaction(s.hit, now); const auto chevron = Layout::Chevron(s.top, s.height);
@@ -1512,11 +1793,12 @@ private:
         Label16(text, Layout::textLeft, top + 6, Layout::rowRight, enabled ? 1.f : Design::Text::disabled);
         pc_->ink = D2D1::ColorF(1, 1, 1, 1);
     }
+    Design::Box ButtonBox(const Slot& s) const { return {Layout::textLeft, s.top, Layout::textLeft + CardButtonWidth(s.text.c_str()), s.top + Layout::cardButton}; }
     void DangerContent(const Slot& s, Motion::Time now) { DangerRow(s.text.c_str(), s.top, s.hit, now, !s.disabled); }
     // ---- « Navigateur par défaut » card -------------------------------------------------
     // Shader frames only while someone can see them move: open (not leaving), on the root, the card shown, motion
     // allowed, a hardware device (WARP draws one still frame). Hidden, the drawer asks the host for no frame at all.
-    bool CardLoops() const { return visible_ && !closing_ && CardIn(Current()) && Onboarding::ShaderLoops(Reduced(), gpu_.Animated(), true, false) && !page_.Moving(Motion::Now()); }
+    bool CardLoops() const { return visible_ && !closing_ && (CardIn(Current()) || (CardShown(Current()) && CardOpacity() > .001f)) && Onboarding::ShaderLoops(Reduced(), gpu_.Animated(), true, false) && !page_.Moving(Motion::Now()); }
     // A new halftone picture is due (30 a second, as the onboarding's lattice).
     bool CardFrameDue(Motion::Time now) const { return CardLoops() && (cardLayer_.shaded == Motion::Time{} || std::chrono::duration<float, std::milli>(now - cardLayer_.shaded).count() >= 1000.f / 30 - 3); }
     double CardSeconds(Motion::Time now) const {
@@ -1626,7 +1908,7 @@ private:
         const float w = pc_->TextWidth(label, 14, true, false, 0), x = (box.left + box.right - w) / 2, y = (box.top + box.bottom - 20) / 2;
         pc_->Text(label, {x, y, x + w + 1, y + 20}, 14, primary ? 1.f : 0xBF / 255.f + (1 - 0xBF / 255.f) * std::max(v.hover, v.press), false, true, 0);   // #FFFFFF / #FFFFFFBF
     }
-    void Card(float top, Motion::Time now) {
+    void Card(float top, Motion::Time now, bool hairline = true) {
         auto* t = pc_->RenderTarget(); auto* brush = pc_->SolidBrush(); if (!t || !brush) return;
         const auto c = CardBoxes(top);
         CardArt(c.art, now);
@@ -1638,7 +1920,7 @@ private:
         CardButton(c.later, TR(settings_default_browser_later), DefaultLater, false, now);
         CardButton(c.make, TR(settings_default_browser_make), DefaultMake, true, now);
         const float px = t->GetSize().width / std::max(1.f, static_cast<float>(t->GetPixelSize().width));
-        brush->SetColor(D2D1::ColorF(1, 1, 1, .04f)); t->FillRectangle(D2D1::RectF(c.card.left, c.card.bottom - px, c.card.right, c.card.bottom), brush);   // border-bottom: the footer's white 4 % hairline (designer, 2026-11-23; Paper had #FFFFFF14)
+        if (hairline) { brush->SetColor(D2D1::ColorF(1, 1, 1, .04f)); t->FillRectangle(D2D1::RectF(c.card.left, c.card.bottom - px, c.card.right, c.card.bottom), brush); }   // border-bottom: the footer's white 4 % hairline (designer, 2026-11-23; Paper had #FFFFFF14)
     }
     // « BETA » before the version (Paper 2716-0): the chip centred on the version's 24 DIP slot at `y`, from the text's
     // left edge; returns where the version starts (6 DIP after the chip).
@@ -1699,8 +1981,12 @@ private:
                 t->SetTransform(D2D1::Matrix3x2F::Rotation(-90, {(chevron.left + chevron.right) / 2, (chevron.top + chevron.bottom) / 2}) * base);
                 pc_->Icon(L"caret", R(chevron), 14, .5f + .3f * v.hover); t->SetTransform(base);
             } else DangerRow(TR(settings_delete_profile), y, ProfileDelete, now, !ProfilesReadOnly());
+        } else if (view == View::Emails) {
+            for (size_t k = 0; k < emailsNoteLines_.size(); ++k) Label14(emailsNoteLines_[k], Layout::textLeft, top + 13 + k * 20, Layout::rowRight, .5f, 20);
+            DangerRow(TR(settings_remove_all), top + 13 + emailsNoteLines_.size() * 20 + 8, EmailsResetAll, now, !emails_.empty() && hooks_.removeEmails);
         } else if (view != View::Sites && view != View::Site) {
-            if (CardIn(view)) Card(top + 13, now);
+            if (CardShown(view) && !CardInList()) { const float o = CardOpacity() * CardSwap(); if (o > .002f) { const bool layered = o < .998f; if (layered) PushOpacity(o); Card(top + 13, now); if (layered) t->PopLayer(); } }
+            const float settle = FooterSettle(now); const bool settling = settle < .998f; if (settling) PushOpacity(settle);
             if (SwitchIn(view)) LayoutSwitch(now);
             // Version + check for updates. The glyph spins while a check runs.
             const auto version = hooks_.version ? hooks_.version() : Version{};
@@ -1722,6 +2008,7 @@ private:
             float turn = 0;
             if (Spinning(now)) turn = -SpinDegrees(now); // counter-clockwise, the way the glyph's arrow points
             IconButton(L"reload", Layout::Trailing(y, Layout::slot), CheckUpdates, now, turn, version.canCheck && !version.checking);
+            if (settling) t->PopLayer();
         } else if (view == View::Sites) {
             const auto& lines = sitesNoteLines_;
             for (size_t k = 0; k < lines.size() && k < 2; ++k) Label14(lines[k], Layout::textLeft, top + 13 + k * 20, Layout::rowRight, .5f, 20);
@@ -1744,7 +2031,7 @@ private:
         if (view == View::Main) pc_->Text(TR(settings_title), R(Layout::Title(false)), 16, .9f, false, true, -.16f);
         else {
             IconButton(L"back", Layout::BackButton(), Back, now);
-            const std::wstring title = view == View::Site ? (site_ >= 0 && site_ < static_cast<int>(sites_.size()) ? Host(sites_[site_].origin) : L"") : view == View::Profile ? editor_.Value().name : Title(view);
+            const std::wstring title = view == View::Site ? SiteTitle() : view == View::Profile ? editor_.Value().name : Title(view);
             pc_->Text(title, R(Layout::Title(true)), 16, .9f, false, true, -.16f);
         }
         IconButton(L"close", Layout::CloseButton(), Close, now);
@@ -1758,7 +2045,7 @@ private:
         const auto slots = Slots(view, now);
         // Three passes: row fills, then the selection plate over them, then row contents.
         auto pass = [&](bool surfaces) { for (const auto& s : slots) {
-            if (s.top + s.height < viewTop || s.top > viewBottom || s.opacity <= .002f || (surfaces && (s.kind == Kind::Label || s.kind == Kind::Note || s.kind == Kind::Field || s.kind == Kind::Search || s.kind == Kind::Danger || s.kind == Kind::ProfileRow || s.kind == Kind::Editor || s.kind == Kind::Agent || s.kind == Kind::Cards))) continue;
+            if (s.top + s.height < viewTop || s.top > viewBottom || s.opacity <= .002f || (surfaces && (s.kind == Kind::Label || s.kind == Kind::Note || s.kind == Kind::Field || s.kind == Kind::Search || s.kind == Kind::Danger || s.kind == Kind::ProfileRow || s.kind == Kind::Editor || s.kind == Kind::Agent || s.kind == Kind::Cards || s.kind == Kind::Card))) continue;
             if (s.kind == Kind::Search) searchTop = s.top;
             const float opacity = s.opacity * (dim && s.kind != Kind::Search ? Layout::searchDim : 1.f); // results own the root while a query stands
             const bool clipped = s.clipTop > -1e5f, fading = opacity < .998f;
@@ -1770,7 +2057,7 @@ private:
             case Kind::Note:
                 if (s.fine) { for (size_t k = 0; k < s.lines.size(); ++k) { const float y = s.top + Layout::agentNoteTop + k * Layout::agentNoteLine; pc_->Text(s.lines[k], {Layout::textLeft, y, Layout::agentRight, y + Layout::agentNoteLine}, 13, AnnotationSettings::ChatInk::noteAlpha); } break; }
                 if (s.tall) { for (size_t k = 0; k < s.lines.size(); ++k) { const float y = s.top + s.padTop + k * Layout::bLine; pc_->Text(s.lines[k], {Layout::textLeft, y, Layout::slotRight + 1, y + Layout::bLine}, 14, s.alpha, false, false, 0); } break; }   // Réglages › Annotations · B: 14/18, untracked
-                { const auto lines = s.lines.empty() ? Wrap(s.text, Layout::rowRight - Layout::textLeft) : s.lines; for (size_t k = 0; k < lines.size(); ++k) Label14(lines[k], Layout::textLeft, s.top + k * 20, Layout::rowRight, .5f, 20); break; }
+                { const auto lines = s.lines.empty() ? Wrap(s.text, Layout::rowRight - Layout::textLeft) : s.lines; for (size_t k = 0; k < lines.size(); ++k) Label14(lines[k], Layout::textLeft, s.top + k * 20, Layout::rowRight, s.alpha, 20); break; }
             case Kind::Engine: EngineRow(s, now); break;
             case Kind::Search: SearchRow(s, now); break;
             case Kind::Danger: DangerContent(s, now); break;
@@ -1781,10 +2068,13 @@ private:
             case Kind::Nav: if (s.tall) NavRowB(s, now); else NavRow(s, now); break;
             case Kind::Cards: OpensCards(s, now); break;
             case Kind::SiteRow: SiteRow(s, now); break;
+            case Kind::EmailRow: EmailRow(s, now); break;
+            case Kind::Button: CardButton(ButtonBox(s), s.text.c_str(), s.hit, false, now); break;
             case Kind::Field: FieldRow(s, now); break;
             case Kind::ProfileRow: ProfileRow(s, now); break;
             case Kind::Editor: editor_.Paint(*pc_, {Layout::textLeft, s.top}); break;
             case Kind::Agent: AgentRow(s, now); break;
+            case Kind::Card: Card(s.top, now, false); break;   // QC Réglages 18: the list's last row
             }
             if (fading) target->PopLayer();
             if (clipped) target->PopAxisAlignedClip();
@@ -1854,11 +2144,12 @@ private:
         if (view == View::Profile) {
             const float y = footerTop + 13 + (LastProfile() ? lastProfileNoteLines_ : profileNoteLines_).size() * Layout::descriptionLine + 8;
             if (in(Layout::Row(y))) return LastProfile() ? ProfileClearData : ProfilesReadOnly() ? None : ProfileDelete;
-        } else if (view != View::Sites && view != View::Site) {
+        } else if (view == View::Emails) { if (!emails_.empty() && hooks_.removeEmails && in(Layout::Row(footerTop + 13 + emailsNoteLines_.size() * 20 + 8))) return EmailsResetAll; }
+        else if (view != View::Sites && view != View::Site) {
             if (in(Layout::Trailing(h - Layout::padBottom - Layout::slot, Layout::slot))) return CheckUpdates;
             if (AboutOn() && in(Layout::About(h - Layout::padBottom - Layout::slot))) return AboutVersion;
             if (SwitchIn(view)) { const int k = SwitchAt(x, y); if (k >= 0) return LayoutSwitchBase + k; }
-            if (CardIn(view)) { const auto c = CardBoxes(footerTop + 13); if (in(c.later)) return DefaultLater; if (in(c.make)) return DefaultMake; }
+            if (CardIn(view) && !CardInList()) { const auto c = CardBoxes(footerTop + 13); if (in(c.later)) return DefaultLater; if (in(c.make)) return DefaultMake; }
         } else if (view == View::Sites) { if (!sites_.empty() && in(Layout::Row(footerTop + 13 + 40 + 8))) return ResetAll; }
         else if (in(Layout::Row(footerTop + 13))) return ResetSite;
         if (y < Layout::viewTop - Layout::groupGap / 2 || y >= footerTop) return None;
@@ -1873,8 +2164,11 @@ private:
         }
         for (const auto& s : Slots(view, Motion::Now())) {
             if (s.kind == Kind::Agent && s.manual && s.opacity >= .5f && in(ManualLink(s))) return ManualHit(AnnotationSettings::ChatAppAt(s.index));   // the link, whatever its button does
+            if (s.kind == Kind::Card) { if (CardIn(view) && s.opacity >= .5f && y >= s.clipTop && y < s.clipBottom) { const auto c = CardBoxes(s.top); if (in(c.later)) return DefaultLater; if (in(c.make)) return DefaultMake; } continue; }
             if (!s.hit || s.opacity < .5f || s.disabled) continue;
+            if (s.kind == Kind::EmailRow && in(Layout::EmailRemoveBox(s.top)) && y >= s.clipTop && y < s.clipBottom) return EmailRemoveBase + s.index;   // its ✕
             if (s.kind == Kind::Agent) { if (in(AgentAction(s))) return s.hit; continue; }   // only the button answers
+            if (s.kind == Kind::Button) { if (in(ButtonBox(s)) && y >= s.clipTop && y < s.clipBottom) return s.hit; continue; }
             if (s.kind == Kind::Segmented) { for (int k = 0; k < BrowserSettings::TabsPositionCount; ++k) { const auto b = SegmentBox(s, k); if (x >= b.left && x < b.right && y >= b.top && y < b.bottom && y >= s.clipTop && y < s.clipBottom) return TabsLayoutBase + k; } continue; }
             if (s.kind == Kind::Cards) { for (int k = 0; k < 2; ++k) if (in(Layout::OpensCard(s.top, k))) return OpensBase + k; continue; }   // a whole card (preview and caption)
             if (in(Layout::Row(s.top, s.height)) && y >= s.clipTop && y < s.clipBottom) return s.hit;
@@ -1887,14 +2181,16 @@ private:
         order.push_back(Close);
         if (view == View::Main && Searching()) { order.push_back(SearchField); for (size_t i = 0; i < results_.size(); ++i) order.push_back(ResultBase + static_cast<int>(i)); return order; }
         for (const auto& s : Slots(view, Motion::Now())) {
+            if (s.kind == Kind::Card) { if (CardIn(view)) { order.push_back(DefaultLater); order.push_back(DefaultMake); } continue; }   // after the last rubric
             if (s.kind == Kind::Segmented) { for (int k = 0; k < BrowserSettings::TabsPositionCount; ++k) order.push_back(TabsLayoutBase + k); continue; }   // #127: each segment
             if (s.kind == Kind::Cards) { if (s.index >= 0) order.push_back(OpensBase + s.index); continue; }   // a radio group: Tab reaches the chosen card, ← → the other
             if (s.hit && s.opacity > .5f && (!s.disabled || s.kind == Kind::Agent)) order.push_back(s.hit);   // a busy agent button keeps the focus
             if (s.kind == Kind::Agent && s.manual && s.opacity > .5f) order.push_back(ManualHit(AnnotationSettings::ChatAppAt(s.index)));   // then its link
         }
         if (view == View::Profile) { if (LastProfile()) order.push_back(ProfileClearData); else if (!ProfilesReadOnly()) order.push_back(ProfileDelete); }
+        else if (view == View::Emails) { if (!emails_.empty() && hooks_.removeEmails) order.push_back(EmailsResetAll); }
         else if (view != View::Sites && view != View::Site) {
-            if (CardIn(view)) { order.push_back(DefaultLater); order.push_back(DefaultMake); }
+            if (CardIn(view) && !CardInList()) { order.push_back(DefaultLater); order.push_back(DefaultMake); }
             if (SwitchIn(view)) for (int k = 0; k < BrowserSettings::TabsPositionCount; ++k) order.push_back(LayoutSwitchBase + k);   // the layout switch, left to right
             if (AboutOn()) order.push_back(AboutVersion);   // the version line, then its update button (left to right)
             if (hooks_.version && hooks_.version().canCheck) order.push_back(CheckUpdates);
@@ -1924,7 +2220,7 @@ private:
     void Reveal(int hit) {
         const auto now = Motion::Now(); const float scroll = scrolls_[depth_].Target();
         for (const auto& s : Slots(Current(), now, true)) {
-            if (s.hit != hit && !(s.kind == Kind::Cards && IsOpens(hit))) continue;   // « S'ouvre en »: either card is in its slot
+            if (s.hit != hit && !(s.kind == Kind::Cards && IsOpens(hit)) && !(s.kind == Kind::Card && (hit == DefaultLater || hit == DefaultMake))) continue;   // « S'ouvre en »: either card is in its slot
             // Clear of the edge fades, so a focused row never sits half dissolved.
             const float top = Layout::viewTop + (scroll > 0 ? Layout::topFade / 2 : 0), bottom = ViewBottom(Current()) - Layout::bottomFade;
             if (s.top < top) ScrollTo(scroll - (top - s.top), now);
@@ -1960,17 +2256,19 @@ private:
     }
     void Push(View v, Motion::Time now) {
         if (depth_ + 1 >= MaxDepth) return;
-        views_[depth_ + 1] = v;
+        views_[depth_ + 1] = v; leavingSite_.clear();   // a new page: never the removed site's copy
         if (v == View::Engine) plate_.Snap(EngineTop(SelectedIndex()));
         if (v == View::Agents) LoadChat(true);   // from its row or a search result: detected again as it opens
         Navigate(depth_ + 1, now);
     }
     // Search ---------------------------------------------------------------------------
     void SetQuery(std::wstring q) {
-        query_ = std::move(q); results_ = SearchSettings(query_, AnnotationsOn(), static_cast<bool>(hooks_.importData), ChatOn());
+        query_ = std::move(q); results_ = Find();
         motion_.ClearInteractions(); if (IsResult(focus_)) focus_ = 0;
         Invalidate(); Schedule(Motion::Now());
     }
+    // The rows a query can reach here: those this drawer shows (Profils in a normal window, the vault's list while active).
+    std::vector<SearchResult> Find() const { return SearchSettings(query_, AnnotationsOn(), static_cast<bool>(hooks_.importData), ChatOn(), !profiles_.empty(), hooks_.vaultInfo && hooks_.vaultInfo().first, emailsShown_); }
     void ClearSearch() { if (edit_ && editing_ == SearchField) SetWindowTextW(edit_, L""); SetQuery(L""); }
     // A result: a switch toggles where it is; anything else opens its view on the row.
     void OpenResult(int index, bool keyboard) {
@@ -1989,6 +2287,7 @@ private:
         hooks_.loadSites([this, ticket](std::vector<BrowserSettings::Site> sites) {
             if (ticket != loadTicket_ || !hwnd_) return; // a newer load superseded this one
             sites_ = std::move(sites); sitesLoaded_ = true;
+            if (sitesEnterPending_) { sitesEnterPending_ = false; sitesEntering_ = !sites_.empty(); sitesEnterAt_ = Motion::Now(); }   // « Annuler »: the rows come back
             if (Current() == View::Site && (site_ < 0 || site_ >= static_cast<int>(sites_.size()))) Navigate(depth_ - 1, Motion::Now());
             if (visible_) { auto order = FocusOrder(); if (focus_ && std::find(order.begin(), order.end(), focus_) == order.end()) focus_ = 0; RefreshTips(); Invalidate(); Schedule(Motion::Now()); }
         });
@@ -2007,7 +2306,7 @@ private:
         auto order = FocusOrder(); if (focus_ && std::find(order.begin(), order.end(), focus_) == order.end()) focus_ = 0;
         RefreshTips(); Invalidate(); Schedule(Motion::Now());
     }
-    void Announce(const std::wstring& text) { if (uia_.Listening()) uia_.Notify(HitBase + Close, text.c_str(), L"Reglages"); }   // i18n-exempt: UIA activity id
+    void Announce(const std::wstring& text) { announced_ = text; if (uia_.Listening()) uia_.Notify(HitBase + Close, text.c_str(), L"Reglages"); }   // i18n-exempt: UIA activity id
     // ---- « Agents » ------------------------------------------------------------
     // Reads the chat agents' status (cheap: the host keeps it); `detect`: also asks for a new detection (the view opens),
     // whose answer comes back through ChatAgentsChanged().
@@ -2186,7 +2485,7 @@ private:
             case Kind::Label: n = &add(textKey++, Role::Text, s.text, box); n->focusable = false; break;
             case Kind::Note: n = &add(textKey++, Role::Text, s.text, box); n->focusable = false; break;
             case Kind::Search: n = &add(s.hit, Role::Edit, TR(settings_search_placeholder), box); n->value = query_; break;
-            case Kind::Field: n = &add(s.hit, Role::Edit, s.hit == CustomSearchField ? TR(settings_custom_search_name) : TR(settings_homepage_name), box); n->value = FieldValue(s.hit); n->help = FieldTexts(s.hit).hint; break;
+            case Kind::Field: n = &add(s.hit, Role::Edit, s.hit == CustomSearchField ? TR(settings_custom_search_name) : TR(settings_homepage_name), box); n->value = FieldValue(s.hit); n->help = FieldMessage(s.hit); break;   // a displayed error is what is read (QC Réglages 8)
             case Kind::Engine: n = &add(s.hit, Role::Button, BrowserSettings::Info(static_cast<Engine>(s.index)).name, box); n->selected = s.index == SelectedIndex(); break;
             case Kind::Switch: n = &add(s.hit, Role::Button, s.text, box); n->toggle = SwitchValue(s.hit) ? 2 : 1; n->help = join(s.lines); break;
             case Kind::Segmented: for (int k = 0; k < BrowserSettings::TabsPositionCount; ++k) { const auto b = SegmentBox(s, k); auto* seg = &add(TabsLayoutBase + k, Role::Button, BrowserSettings::Info(static_cast<BrowserSettings::TabsPosition>(k)).label, Layout::Box{b.left, b.top, b.right, b.bottom}); seg->selected = k == s.index; seg->help = s.text; } break;
@@ -2208,10 +2507,22 @@ private:
                        if (s.hit == ImportData) n->automationId = L"SettingsImportData"; else if (s.hit == ExternalAgents) n->automationId = L"SettingsExternalAgents"; else if (s.hit == CatAgents) n->automationId = L"SettingsAgents"; } break;
             case Kind::Folder: n = &add(s.hit, Role::Button, s.text.empty() ? std::wstring(TR(settings_save_in)) : s.text, box);
                 n->help = hooks_.downloadFolder ? hooks_.downloadFolder() : L""; break;
-            case Kind::SiteRow: n = &add(s.hit, Role::Button, s.text, box); n->help = s.value; break;
+            case Kind::SiteRow: if (!s.hit) break; n = &add(s.hit, Role::Button, s.text, box); n->help = s.value; break;
+            case Kind::EmailRow:   // « adresse, 1 sur 4, Suppr pour retirer » (the value read as the name); the ✕ as its button
+                if (s.tall) { n = &add(textKey++, Role::Text, s.text, box); n->focusable = false; break; }
+                if (!s.hit) break;
+                n = &add(s.hit, Role::Button, s.text, box); n->help = TRF(settings_email_a11y, std::to_wstring(s.index + 1), std::to_wstring(emails_.size()));
+                n->offscreen = offscreen; n = &add(EmailRemoveBase + s.index, Role::Button, TR(settings_email_remove), Layout::EmailRemoveBox(s.top)); n->help = s.text; n->focusable = false; break;   // a removed row leaving is not read
             case Kind::Danger: n = &add(s.hit, Role::Button, s.text, box); n->enabled = !s.disabled; n->focusable = !s.disabled;
                 if (s.hit == AnnotationClear && annotationCount_ != SIZE_MAX) n->help = annotationCount_ == 0 ? std::wstring(TR(settings_no_annotation)) : AnnotationSettings::ClearAction(annotationCount_); break;
             case Kind::ProfileRow: case Kind::Editor: break;   // Profils views: described by UiaNodes
+            case Kind::Button: n = &add(s.hit, Role::Button, s.text, ButtonBox(s)); break;
+            case Kind::Card: if (CardIn(view)) {   // QC Réglages 18: the card as the list's last row, read in its place
+                const auto c = CardBoxes(s.top);
+                add(textKey++, Role::Text, TR(settings_default_browser_question), c.text).focusable = false; out.back().offscreen = offscreen;
+                auto& later = add(DefaultLater, Role::Button, TR(settings_default_browser_later), c.later); later.automationId = L"SettingsDefaultBrowserLater"; later.help = TR(settings_default_browser_later_help); later.offscreen = offscreen;
+                auto& make = add(DefaultMake, Role::Button, TR(settings_default_browser_make), c.make); make.automationId = L"SettingsDefaultBrowser"; make.help = TR(settings_default_browser_help); make.offscreen = offscreen;
+            } break;
             case Kind::Agent: {
                 // The row reads as one sentence (« Claude Code : Version 2.1, Prêt »); its button names the agent it acts on.
                 n = &add(textKey++, Role::Text, s.text + L" : " + join(s.lines) + (s.notes.empty() ? L"" : L". " + join(s.notes)), box); n->focusable = false; n->offscreen = offscreen;
@@ -2231,8 +2542,11 @@ private:
             if (n) n->offscreen = offscreen;
         }
         const float h = Height(), footerTop = h - FooterHeight(view);
-        if (view != View::Sites && view != View::Site) {
-            if (CardIn(view)) {
+        if (view == View::Emails) {
+            add(textKey++, Role::Text, TR(settings_emails_note), {Layout::textLeft, footerTop + 13, Layout::rowRight, footerTop + 13 + emailsNoteLines_.size() * 20}).focusable = false;
+            auto& n = add(EmailsResetAll, Role::Button, TR(settings_remove_all), Layout::Row(footerTop + 13 + emailsNoteLines_.size() * 20 + 8)); n.enabled = n.focusable = !emails_.empty() && hooks_.removeEmails;
+        } else if (view != View::Sites && view != View::Site) {
+            if (CardIn(view) && !CardInList()) {
                 const auto c = CardBoxes(footerTop + 13);
                 add(textKey++, Role::Text, TR(settings_default_browser_question), c.text).focusable = false;
                 auto& later = add(DefaultLater, Role::Button, TR(settings_default_browser_later), c.later); later.automationId = L"SettingsDefaultBrowserLater"; later.help = TR(settings_default_browser_later_help);
@@ -2300,7 +2614,7 @@ private:
     void SyncEditor(Motion::Time now) {
         if (!visible_ || closing_ || Current() != View::Profile || page_.Moving(now) || slide_.Moving(now)) { editor_.Hide(); return; }
         const auto o = EditorOrigin(); const float bottom = ViewBottom(View::Profile);
-        editor_.Place(o, Dpi() / 96.f, o.y >= Layout::viewTop - Layout::groupGap / 2 && o.y + editor_.Height() <= bottom + .5f);
+        editor_.Place(o, Dpi() / 96.f, o.y >= Layout::viewTop - Layout::groupGap / 2 && o.y + editor_.FieldsBottom() <= bottom + .5f);   // a colour code's error line below may be cut
     }
     void AttachEditor() {
         ProfileEditor::Editor::Hooks h;
@@ -2309,9 +2623,12 @@ private:
         h.changed = [this](const Profiles::Profile& p, ProfileEditor::Stop) {
             if (ProfilesReadOnly() || !hooks_.saveProfile) return;
             Profiles::NameError ne = Profiles::NameError::None;
-            if (!hooks_.saveProfile(p, &ne) && ne != Profiles::NameError::None) editor_.ShowNameError(ne);
+            // Not written (the host's notice says why): the field shows what is saved, like the list (QC Réglages 10).
+            if (!hooks_.saveProfile(p, &ne)) { if (ne != Profiles::NameError::None) editor_.ShowNameError(ne); else if (hooks_.profile && !editor_.Dragging()) editor_.SetValue(hooks_.profile(profileId_)); }
             profiles_ = hooks_.profiles ? hooks_.profiles() : profiles_; Invalidate();
         };
+        h.announce = [this](const std::wstring& text) { Announce(text); };   // a refused name / colour code, once
+        h.reduced = [this] { return Reduced(); };
         h.focusChanged = [this](ProfileEditor::Stop s) { if (s != ProfileEditor::None) { focus_ = ProfileEditorHit; Invalidate(); RaiseFocus(); } };
         h.tabOut = [this](int dir) {
             const auto order = FocusOrder(); auto it = std::find(order.begin(), order.end(), static_cast<int>(ProfileEditorHit)); if (it == order.end() || order.empty()) return;
@@ -2388,7 +2705,7 @@ private:
             if (chosen > 0) {
                 const auto want = static_cast<I18n::Locale>(chosen - 1);
                 if (hooks_.saveLanguage(want)) { changed |= languageSaved_ != want || languageFailed_; languageSaved_ = want; languageFailed_ = false; }
-                else { languageSaved_ = onDisk(); languageFailed_ = true; changed = true; }   // never « saved » on failure: the value stays what is on disk
+                else { languageSaved_ = onDisk(); languageFailed_ = true; changed = true; Announce(TR(language_save_failed)); }   // never « saved » on failure: the value stays what is on disk; heard once (QC Réglages 8)
             }
             if (changed) { if (uia_.Listening()) uia_.ChildrenChanged(DrawerKey); Invalidate(); }
         } else if (hit == AutoplayHit) {
@@ -2398,7 +2715,7 @@ private:
             if (chosen > 0 && static_cast<BrowserSettings::Autoplay>(chosen - 1) != state_->autoplay) { state_->autoplay = static_cast<BrowserSettings::Autoplay>(chosen - 1); if (hooks_.changed) hooks_.changed(Change::Autoplay); }
         } else if (IsField(hit)) { if (editing_ != hit) StartEdit(hit); return; }
         else if (hit == SearchDismiss) { if (editing_) EndEdit(); ClearSearch(); }
-        else if (IsResult(hit)) { OpenResult(hit - ResultBase, keyboard); if (Searching()) results_ = SearchSettings(query_, AnnotationsOn(), static_cast<bool>(hooks_.importData), ChatOn()); }
+        else if (IsResult(hit)) { OpenResult(hit - ResultBase, keyboard); if (Searching()) results_ = Find(); }
         else if (hit == CatEngine) Push(View::Engine, now);
         else if (hit == CatTabs) Push(View::Tabs, now);
         else if (hit == CatPrivacy) { LoadSites(); Push(View::Privacy, now); }
@@ -2436,6 +2753,9 @@ private:
             const int chosen = Choose(items, hit, keyboard);
             if (chosen > 0 && static_cast<BrowserSettings::BookmarksBar>(chosen - 1) != state_->bookmarksBar) { state_->bookmarksBar = static_cast<BrowserSettings::BookmarksBar>(chosen - 1); if (hooks_.changed) hooks_.changed(Change::BookmarksBar); }
         } else if (hit == Permissions) { LoadSites(); Push(View::Sites, now); }
+        else if (hit == EmailsHit) { LoadEmails(); Push(View::Emails, now); }   // QC Réglages 3
+        else if (IsEmailRemove(hit)) RemoveEmails({hit - EmailRemoveBase}, now);
+        else if (hit == EmailsResetAll && !emails_.empty()) { std::vector<int> all; for (int i = 0; i < static_cast<int>(emails_.size()); ++i) all.push_back(i); RemoveEmails(all, now); }
         else if (IsSite(hit)) { site_ = hit - SiteBase; Push(View::Site, now); }
         else if (IsPermission(hit) && site_ >= 0 && site_ < static_cast<int>(sites_.size())) {
             auto& site = sites_[site_]; const int index = hit - PermissionBase;
@@ -2453,9 +2773,22 @@ private:
                 LoadSites();
             }
         } else if (hit == ResetSite && site_ >= 0 && site_ < static_cast<int>(sites_.size())) {
-            if (hooks_.resetSites) hooks_.resetSites(sites_[site_].origin);
+            // QC Réglages 1: removed at once (never a camera left 10 more seconds), « Annuler » in the toast for 10 s.
+            const std::wstring origin = sites_[site_].origin;
+            if (hooks_.removePermissions) { StartRemoval(TRF(settings_permissions_removed_site, Host(origin))); hooks_.removePermissions(origin, 1); }
+            else if (hooks_.resetSites) hooks_.resetSites(origin);
+            leavingSite_.assign(1, sites_[site_]);   // its page still reads it while it slides away
+            sites_.erase(sites_.begin() + site_);   // the list the view pops back to has lost it already (no jump when the reload lands)
             Navigate(depth_ - 1, now); LoadSites();
-        } else if (hit == ResetAll && !sites_.empty()) { if (hooks_.resetSites) hooks_.resetSites(L""); sites_.clear(); LoadSites(); }
+        } else if (hit == ResetAll && !sites_.empty()) {
+            const std::size_t n = sites_.size();
+            if (hooks_.removePermissions) {
+                StartRemoval(TRP(settings_permissions_removed_count, n)); ghostSites_ = sites_;
+                ghost_.Snap(1); ghost_.Set(0, now, Motion::Milliseconds(0), Reduced() ? Downloads::Reveal::fade : Downloads::Reveal::exit);
+                hooks_.removePermissions(L"", n);
+            } else if (hooks_.resetSites) hooks_.resetSites(L"");
+            sites_.clear(); LoadSites();
+        }
         else if (hit == CatProfiles) { RefreshProfiles(); Push(View::Profiles, now); }
         else if (IsProfileRow(hit)) { OpenProfile(hit - ProfileRowBase); if (profileIndex_ >= 0) Push(View::Profile, now); }
         else if (hit == ProfileDelete) { if (hooks_.deleteProfile && !profileId_.empty() && !LastProfile() && !ProfilesReadOnly()) { const std::wstring id = profileId_; Modal([&] { hooks_.deleteProfile(id, keyboard); }); } }
@@ -2468,13 +2801,18 @@ private:
         else if (hit == DefaultMake) { if (hooks_.setDefaultBrowser) hooks_.setDefaultBrowser(); }
         else if (hit == DefaultLater) {   // away for 30 days; the focus goes on to the next stop: the version line, else its button
             state_->defaultBrowserLaterAt = NowSeconds(); if (hooks_.changed) hooks_.changed(Change::DefaultBrowserLater);
+            cardLeaving_ = true; cardLaterAt_ = now; cardFade_.Snap(1); cardFold_.Snap(1);
+            if (Reduced()) { cardFade_.Set(0, now, Motion::Milliseconds(0), Downloads::Reveal::fade); cardFold_.Set(0, now, Downloads::Reveal::fade, Motion::Milliseconds(1)); }
+            else { cardFade_.Set(0, now, Motion::Milliseconds(0), Motion::Milliseconds(150), Downloads::Curves::emphasized); cardFold_.Set(0, now, Motion::Milliseconds(100), Downloads::DrawerMotion::fold, Downloads::DrawerMotion::foldSpring); }
             if (focus_ == DefaultLater || focus_ == DefaultMake) focus_ = !keyboard ? 0 : AboutOn() ? AboutVersion : hooks_.version && hooks_.version().canCheck ? CheckUpdates : 0;
             hover_ = pressed_ = 0; motion_.ClearInteractions();
         }
+        else if (hit == EmailsStartEmpty) { if (hooks_.emailsStartEmpty) hooks_.emailsStartEmpty(); LoadEmails(); if (uia_.Listening()) uia_.ChildrenChanged(DrawerKey); RefreshTips(); Changed(); }
         else if (hit == CheckUpdates) { if (hooks_.version && hooks_.version().canCheck && hooks_.checkUpdates) hooks_.checkUpdates(); Changed(); }
         // « À propos de Browser »: the host closes the drawer and opens the A8 window (not Modal(): the drawer must not
         // take the keyboard back from it). `keyboard`: Entrée / Espace / UIA, for the window's focus ring.
         else if (hit == AboutVersion) { if (AboutOn()) { hooks_.about(keyboard); return; } }
+        SyncNotes(Motion::Now());   // a choice that brings or takes away a note folds its row
         Repoint(); RefreshTips(); Invalidate(); Schedule(Motion::Now());
     }
     // ---- Address fields -----------------------------------------------------------
@@ -2483,6 +2821,21 @@ private:
         const auto d = drafts_.find(hit); if (d != drafts_.end()) return d->second;
         if (!state_) return L"";
         return hit == CustomSearchField ? state_->customSearch : state_->homepage;
+    }
+    // What is read under a field: its error while one stands (the custom search's depends on what was typed), else its hint.
+    std::wstring FieldMessage(int hit) const {
+        const auto e = errors_.find(hit); const auto texts = FieldTexts(hit);
+        if (e == errors_.end() || !e->second) return texts.hint;
+        return hit == CustomSearchField ? CustomSearchError(FieldValue(hit)) : texts.error;
+    }
+    std::vector<std::wstring> FieldLines(int hit) const { return Wrap(FieldMessage(hit), Layout::rowRight - Layout::textLeft); }
+    // The field's row follows its message's line count on the fold (reduced motion: at once).
+    void SyncFieldLines(Motion::Time now, bool snap = false) {
+        if (!pc_->RenderTarget()) pc_->Resize();
+        const float c = static_cast<float>(std::max<size_t>(1, FieldLines(CustomSearchField).size())), h = static_cast<float>(std::max<size_t>(1, FieldLines(HomepageField).size()));
+        if (snap || Reduced()) { customLines_.Snap(c); homeLines_.Snap(h); }
+        else { customLines_.Set(c, now, Motion::Milliseconds(0), Downloads::DrawerMotion::fold, Downloads::DrawerMotion::foldSpring); homeLines_.Set(h, now, Motion::Milliseconds(0), Downloads::DrawerMotion::fold, Downloads::DrawerMotion::foldSpring); }
+        Invalidate(); Schedule(now);
     }
     bool CustomVisible() const { return state_ && (state_->engine == Engine::Custom || customPending_); }
     bool HomeVisible() const { return state_ && (state_->newTabPage == BrowserSettings::NewTabPage::Custom || homePending_); }
@@ -2521,7 +2874,7 @@ private:
                 const int n = GetWindowTextLengthW(h); std::wstring text(static_cast<size_t>(n) + 1, L'\0'); GetWindowTextW(h, text.data(), n + 1); text.resize(static_cast<size_t>(n));
                 self->SetQuery(std::move(text));
             }
-            if (self->errors_[self->editing_]) { self->errors_[self->editing_] = false; self->Invalidate(); }
+            if (self->errors_[self->editing_]) { self->errors_[self->editing_] = false; self->SyncFieldLines(Motion::Now()); self->Invalidate(); }
             return r;   // the field itself is recomposed by its EditBuffer (placeholder included): no repaint per keystroke
         }
         case WM_NCDESTROY: RemoveWindowSubclass(h, EditProc, 0); break;
@@ -2595,11 +2948,14 @@ private:
         if (TrimText(text).empty()) { // emptied: drop a pending choice, keep the saved one
             drafts_.erase(hit); errors_[hit] = false;
             if (hit == CustomSearchField) customPending_ = false; else homePending_ = false;
-            EndEdit(); SyncReveals(now); return;
+            EndEdit(); SyncReveals(now); SyncFieldLines(now); return;
         }
         const std::wstring clean = hit == CustomSearchField ? SearchTemplate(text) : HomepageUrl(text);
-        if (clean.empty()) { drafts_[hit] = text; errors_[hit] = true; if (!stay) EndEdit(); else ApplyCaret(); Invalidate(); Schedule(now); return; }
-        drafts_.erase(hit); errors_[hit] = false;
+        if (clean.empty()) {
+            drafts_[hit] = text; errors_[hit] = true; SyncFieldLines(now);
+            if (visible_ && !closing_) { Announce(FieldMessage(hit)); if (uia_.Listening()) uia_.ChildrenChanged(DrawerKey); }   // QC Réglages 8: heard once, then read as the field's help
+            if (!stay) EndEdit(); else ApplyCaret(); Invalidate(); Schedule(now); return; }
+        drafts_.erase(hit); errors_[hit] = false; SyncFieldLines(now);
         if (hit == CustomSearchField) {
             const bool changedText = clean != state_->customSearch; state_->customSearch = clean; customPending_ = false;
             if (changedText && hooks_.changed) hooks_.changed(Change::CustomSearch);
@@ -2614,7 +2970,7 @@ private:
     void EndEdit() {
         if (!editing_) return;
         const int hit = editing_; editing_ = 0;
-        if (cancelEdit_ && hit != SearchField) { drafts_.erase(hit); errors_[hit] = false; if (hit == CustomSearchField) customPending_ = false; else homePending_ = false; SyncReveals(Motion::Now()); }
+        if (cancelEdit_ && hit != SearchField) { drafts_.erase(hit); errors_[hit] = false; if (hit == CustomSearchField) customPending_ = false; else homePending_ = false; SyncReveals(Motion::Now()); SyncFieldLines(Motion::Now()); }
         cancelEdit_ = false;
         if (edit_) { ShowWindow(edit_, SW_HIDE); editShown_ = false; if (GetFocus() == edit_ && hwnd_) SetFocus(hwnd_); }
         focus_ = keyboard_ ? hit : 0; Invalidate(); Schedule(Motion::Now());
@@ -2626,6 +2982,11 @@ private:
         add(Close, Layout::CloseButton(), TR(settings_close_tip));
         const View view = Current();
         if (view != View::Main) add(Back, Layout::BackButton(), TR(common_back));
+        if (view == View::Emails) {   // « Retirer » on each ✕ in sight
+            for (const auto& s : Slots(view, Motion::Now())) if (s.kind == Kind::Note && s.index == EmailsTroubleTip && !emailsTroubleTip_.empty()) add(EmailsTroubleTip, Layout::Row(s.top, s.height), emailsTroubleTip_);   // the raw detail, never in the text
+            for (const auto& s : Slots(view, Motion::Now())) if (s.kind == Kind::EmailRow && s.hit && s.top >= Layout::viewTop - 1 && s.top + s.height <= ViewBottom(view)) add(EmailRemoveBase + s.index, Layout::EmailRemoveBox(s.top), TR(settings_email_remove));
+            return;
+        }
         if (view == View::Sites || view == View::Site) return;
         add(CheckUpdates, Layout::Trailing(Height() - Layout::padBottom - Layout::slot, Layout::slot), TR(settings_check_updates));
         if (AboutOn() && VersionIn(view)) add(AboutVersion, Layout::About(VersionTop()), TR(settings_about));   // Paper 1V0O-0 « À propos de Browser »
@@ -2661,6 +3022,7 @@ private:
         if (force || resized || entered != appliedEntered_) { SetWindowRgn(hwnd_, NativeUI::DrawerRegion(entered, column, height, OwnerPx(20), IsZoomed(owner_) || !NativeUI::DrawerOnWindowCorner(left, dock, inset, DL::Side::roundAgainstPanel), left), FALSE); appliedEntered_ = entered; }   // Mode Focus / against the panel: off the window's corner, square
         if (lead_ > 0) corners_.HideLeading();   // Mode Focus: it moves with the content: back at rest
         if (restyled && !force) InvalidateRect(hwnd_, nullptr, FALSE);   // the corners keyed out (or no longer) by the next paint
+        if (resized) SyncCardMode(now);   // QC Réglages 18: footer or list, cross-faded
         if (resized) { for (int d = 0; d <= depth_; ++d) scrolls_[d].Snap(std::clamp(scrolls_[d].Target(), 0.f, MaxScroll(views_[d], now, true))); RefreshTips(); Invalidate(); }
         if (force || !slid || shown == 0 || !IsWindowVisible(hwnd_)) { SyncCorners(); return false; }
         PaintNow(); ValidateRect(hwnd_, nullptr); SyncCorners();
@@ -2706,7 +3068,7 @@ private:
         case WM_SIZE: pc_->Resize(); Invalidate(); return 0;
         case WM_DPICHANGED: ApplyGeometry(Motion::Now(), true); return 0;
         case WM_MOUSEACTIVATE: return MA_ACTIVATE;
-        case WM_ACTIVATE: if (LOWORD(w) == WA_INACTIVE && !modal_) Hide(false, true); return 0;
+        case WM_ACTIVATE: if (LOWORD(w) == WA_INACTIVE && !modal_ && !(hooks_.keepOpenFor && hooks_.keepOpenFor(reinterpret_cast<HWND>(l)))) Hide(false, true); return 0;
         case WM_MOUSEMOVE: {
             if (!tracking_) { TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, h, 0}; TrackMouseEvent(&track); tracking_ = true; }
             if (Current() == View::Profile) { const auto o = EditorOrigin(); if (editor_.Dragging()) { editor_.PointerMove(GET_X_LPARAM(l) * scale - o.x, GET_Y_LPARAM(l) * scale - o.y); return 0; } editor_.PointerMove(GET_X_LPARAM(l) * scale - o.x, GET_Y_LPARAM(l) * scale - o.y); }
@@ -2734,6 +3096,10 @@ private:
         case WM_MOUSEWHEEL: { const auto now = Motion::Now(); ScrollTo(scrolls_[depth_].Target() - GET_WHEEL_DELTA_WPARAM(w) / 120.f * Layout::pitch * 1.5f, now); Repoint(); Schedule(now); return 0; }
         case WM_KEYDOWN: {
             if (focus_ == ProfileEditorHit && Current() == View::Profile && w != VK_ESCAPE && w != VK_BACK && editor_.Key(w)) { keyboard_ = true; Invalidate(); return 0; }
+            if (w == VK_DELETE && IsEmail(focus_) && Current() == View::Emails) { keyboard_ = true; RemoveEmails({focus_ - EmailBase}, Motion::Now()); return 0; }   // QC Réglages 3: Suppr = Retirer
+            if (w == 'Z' && GetKeyState(VK_CONTROL) < 0 && emailsUndoPending_ && Current() == View::Emails && hooks_.undoEmails) { keyboard_ = true; hooks_.undoEmails(); return 0; }
+            if (w == 'Z' && GetKeyState(VK_CONTROL) < 0 && removalPending_ && hooks_.undoPermissions) { keyboard_ = true; hooks_.undoPermissions(); return 0; }   // QC Réglages 1: = « Annuler »
+            if (w == VK_F6 && GetKeyState(VK_CONTROL) >= 0 && (removalPending_ || Current() == View::Emails) && hooks_.focusToast && hooks_.focusToast()) return 0;   // to the toast's « Annuler » / « Réessayer » (the host says whether one of ours is up)
             // Escape and Backspace step back out of a sub-view; Escape on the main view closes.
             if (w == VK_ESCAPE && depth_ == 0 && Searching()) { keyboard_ = true; ClearSearch(); Interact(hover_, pressed_); return 0; }
             if ((w == VK_ESCAPE || w == VK_BACK || (w == VK_LEFT && GetKeyState(VK_MENU) < 0)) && depth_ > 0) { keyboard_ = true; Navigate(depth_ - 1, Motion::Now()); Interact(hover_, pressed_); RefreshTips(); return 0; }
@@ -2764,7 +3130,7 @@ private:
 public:
     // Recently closed by deactivation: the click that caused it must not reopen it.
     ULONGLONG hiddenAt = 0;
-    Drawer() { slide_.Snap(0); page_.Snap(0); customReveal_.Snap(0); homeReveal_.Snap(0); }
+    Drawer() { slide_.Snap(0); page_.Snap(0); customReveal_.Snap(0); homeReveal_.Snap(0); customLines_.Snap(1); homeLines_.Snap(1); cardFade_.Snap(1); cardFold_.Snap(1); cardSwap_.Snap(1); }
     // Tests: the navigation stack and page position (to prove which view each frame paints).
     View CurrentViewForTest() const { return Current(); }
     void ActivateForTest(int hit, bool keyboard) { Activate(hit, keyboard); }   // as a click (false) or Entrée / Espace / UIA (true)
@@ -2772,6 +3138,8 @@ public:
     float PageForTest(Motion::Time now) const { return page_.Value(now); }
     float SlideForTest(Motion::Time now) const { return slide_.Value(now); }
     bool PageMovingForTest(Motion::Time now) const { return page_.Moving(now); }
+    std::wstring SitePageTitleForTest() const { return SiteTitle(); }
+    std::vector<Slot> SitePageSlotsForTest() const { return Slots(View::Site, Motion::Now()); }
     // The views a frame at `now` paints (same rule as Paint): one, or two during a push / pop.
     std::vector<View> PaintedViewsForTest(Motion::Time now) const {
         const float pos = page_.Value(now); const int lo = std::clamp(static_cast<int>(std::floor(pos)), 0, MaxDepth - 1), hi = std::min(MaxDepth - 1, lo + 1);
@@ -2792,7 +3160,7 @@ public:
     Design::Box AgentActionForTest(const Slot& s) const { return AgentAction(s); }
     TrailingSpan TrailingForTest(const Slot& s) const { return Trailing(s); }
     float TextWidthForTest(const std::wstring& text, float size) const { return pc_->TextWidth(text, size, false, false, size >= 16 ? -.16f : -.14f); }
-    void SettleForTest() { for (auto& h : agentH_) h.Snap(h.Target()); installEnd_ = {}; opens_.Snap(opens_.Target()); slide_.Snap(slide_.Target()); page_.Snap(page_.Target()); for (auto& l : scrolls_) l.Snap(l.Target()); for (int i = 0; i < SwitchCount; ++i) { switches_[i].Snap(switches_[i].Target()); knobPress_[i].Snap(0); } }
+    void SettleForTest() { for (auto& h : agentH_) h.Snap(h.Target()); installEnd_ = {}; opens_.Snap(opens_.Target()); slide_.Snap(slide_.Target()); page_.Snap(page_.Target()); for (auto& l : scrolls_) l.Snap(l.Target()); for (int i = 0; i < SwitchCount; ++i) { switches_[i].Snap(switches_[i].Target()); knobPress_[i].Snap(0); } customLines_.Snap(customLines_.Target()); homeLines_.Snap(homeLines_.Target()); for (auto& [hit, n] : noteLanes_) { n.h.Snap(n.h.Target()); n.a.Snap(n.a.Target()); } cardFade_.Snap(cardFade_.Target()); cardFold_.Snap(cardFold_.Target()); cardLeaving_ = false; cardSwap_.Snap(cardSwap_.Target()); removedFade_.Snap(removedFade_.Target()); ghost_.Snap(ghost_.Target()); ghostSites_.clear(); sitesEntering_ = false; emailsLeaveA_.Snap(0); emailsLeaveH_.Snap(0); emailsLeaving_.clear(); if (Current() != View::Site) leavingSite_.clear(); }
     void ScrollForTest(float y) { scrolls_[depth_].Snap(std::clamp(y, 0.f, MaxScroll(Current(), Motion::Now(), true))); }
     void HoverForTest(int hit) { Interact(hit, 0); }
     // The root footer's layout switch and « BETA » chip (tests/settings_layout_switch_test.cpp).
@@ -2807,6 +3175,7 @@ public:
     Design::Box AboutForTest() const { return Layout::About(VersionTop()); }
     Design::Box AboutChevronForTest() const { return Layout::AboutChevron(VersionTop()); }
     float HeightForTest() const { return Height(); }
+    void HeightOverrideForTest(float h) { heightOverride_ = h; SyncCardMode(Motion::Now(), true); }   // QC Réglages 18: the drawer at 300…920 DIP
     void OpenWithoutWindowForTest() { visible_ = true; closing_ = false; }   // the UIA tree as when open; the window stays hidden (windowless tests)
     std::pair<RECT, std::wstring> TipForTest(int hit) { RefreshTips(); const auto* t = tip_.ToolForTest(static_cast<UINT_PTR>(hit)); return t ? std::make_pair(t->rect, t->text) : std::make_pair(RECT{}, std::wstring()); }
     // Paints the drawer as it stands into a PNG (offscreen Direct2D: works on a locked desktop).
@@ -2879,18 +3248,26 @@ public:
         }
         if (!visible_) {
             slide_.Snap(0); for (auto& lane : scrolls_) lane.Snap(0); focus_ = 0; keyboard_ = false; hover_ = pressed_ = 0; motion_.ClearInteractions();
-            depth_ = 0; views_.fill(View::Main); page_.Snap(0); site_ = -1; query_.clear(); results_.clear();
-            customPending_ = homePending_ = false; drafts_.clear(); errors_.clear(); SyncReveals(now, true);
-            MeasureDescriptions();
+            depth_ = 0; views_.fill(View::Main); page_.Snap(0); site_ = -1; leavingSite_.clear(); query_.clear(); results_.clear();
+            // An address being typed (and its error) survives the drawer closing while the window lives (QC Réglages 12): a
+            // field waiting for its address stays unfolded with its draft; one with nothing typed is dropped as before.
+            if (!drafts_.count(CustomSearchField)) customPending_ = false;
+            if (!drafts_.count(HomepageField)) homePending_ = false;
+            SyncReveals(now, true);
+            MeasureDescriptions(); SyncFieldLines(now, true);
             for (int i = 0; i < SwitchCount; ++i) { switches_[i].Snap(SwitchValue(SwitchHits[i]) ? 1.f : 0.f); knobPress_[i].Snap(0); }
             LoadSites(); // the Autorisations row shows how many sites
+            LoadEmails(); // « Adresses e‑mail » and its count (QC Réglages 3)
             LoadAnnotations(); // the « Annotations » section's count
             ReadChatSettings(false); // « Annotations » · B: the chat's layout and new-site choices
             LoadChat(target == View::Agents); // the « Agents » row shows the ready agents (detected again when it opens on « Agents »)
             RefreshProfiles(); // the « Profils » row (and its current profile) is there from the first frame
             if (hooks_.savedLanguage) { languageSaved_ = hooks_.savedLanguage(); languageFailed_ = false; }   // « Langue »: the preference as stored now
+            SyncNotes(now, true);   // the notes as they stand, open from the first frame
             defaultBrowser_ = hooks_.defaultBrowser ? hooks_.defaultBrowser() : -1;   // the card: Windows' answer now
             cardClock_ = now; cardLayer_.shaded = {};                               // its halftone loop starts on Paper's frame
+            cardLeaving_ = false; cardFade_.Snap(1); cardFold_.Snap(1);            // a card that returns 30 days later is already there
+            cardMode_ = -1; cardSwap_.Snap(1);                                      // its place (footer or list) set by the first geometry, no fade
             if (target != View::Main) { views_[1] = target; depth_ = 1; page_.Snap(1); scrolls_[1].Snap(0); }
         }
         { const auto version = hooks_.version ? hooks_.version() : Version{}; SetChecking(version.checking, now); }
@@ -2930,6 +3307,38 @@ public:
     void ShowAgents() { if (ChatOn()) Show(View::Agents); else Show(); }
     // « Ton agent »: an agent's status changed (the host's AgentStatus listener): the rows follow, announced while shown.
     void ChatAgentsChanged() { if (hwnd_ && ChatOn()) ApplyChat(hooks_.chatAgents(), true); }
+    // QC Réglages 1: the host's « Annuler » window ended — restored (« Annuler », Ctrl+Z: the rows come back) or for good (time-out,
+    // ✕, another toast: « Aucun site n’a demandé d’accès. » or the list as it is).
+    void PermissionsUndoEnded(bool restored) {
+        if (!removalPending_) return;
+        removalPending_ = false; removedLines_.clear(); ghostSites_.clear(); ghost_.Snap(0); sitesEnterPending_ = restored;
+        if (!hwnd_) return;
+        LoadSites();
+        if (visible_) { if (uia_.Listening()) uia_.ChildrenChanged(DrawerKey); RefreshTips(); Invalidate(); Schedule(Motion::Now()); }
+    }
+    bool RemovalPendingForTest() const { return removalPending_; }
+    // QC Réglages 3: « Gérer la saisie automatique » under a field opens « Adresses e‑mail » (Retour: Confidentialité).
+    void ShowEmails() {
+        if (!hwnd_ || !state_) return;
+        if (!hooks_.emails) { Show(View::Privacy); return; }
+        const bool cold = !visible_ || closing_;
+        if (!cold && Current() == View::Emails) { LoadEmails(); Invalidate(); return; }
+        Show(View::Privacy); LoadEmails();
+        if (!visible_ || depth_ != 1 || depth_ + 1 >= MaxDepth) return;
+        const auto now = Motion::Now();
+        if (cold) { views_[2] = View::Emails; depth_ = 2; page_.Snap(2); scrolls_[2].Snap(0); }
+        else Push(View::Emails, now);
+        Repoint(); RefreshTips(); Invalidate(); Schedule(now);
+    }
+    // The host's « Annuler » window for the e-mails ended: restored (the list read again) or for good.
+    void EmailsUndoEnded(bool restored) {
+        emailsUndoPending_ = false; if (!hwnd_) return;
+        if (restored) { emailsLeaving_.clear(); emailsLeaveA_.Snap(0); emailsLeaveH_.Snap(0); }
+        LoadEmails();
+        if (visible_) { if (uia_.Listening()) uia_.ChildrenChanged(DrawerKey); RefreshTips(); Invalidate(); Schedule(Motion::Now()); }
+    }
+    const std::vector<std::wstring>& EmailsForTest() const { return emails_; }
+    const std::wstring& AnnouncedForTest() const { return announced_; }
     // Leaves along the path it came in on; `animate` false hides at once.
     void Hide(bool keyboard, bool animate) {
         if (!visible_ || closing_) { if (visible_ && !animate) Finish(); return; }
@@ -2960,12 +3369,13 @@ public:
     void Changed() {
         if (!hwnd_ || !visible_ || !state_) return;
         RefreshProfiles(); MeasureB();
+        if (pc_->RenderTarget()) lines_[FocusModeHit] = Wrap(FocusModeNote(state_->tabsPosition), Layout::descriptionWidth);   // the tabs moved: « Mode Focus »'s note follows
         const auto now = Motion::Now(); const bool reduced = Reduced();
         for (int i = 0; i < SwitchCount; ++i) switches_[i].Set(SwitchValue(SwitchHits[i]) ? 1.f : 0.f, now, Motion::Milliseconds(0), reduced ? Motion::Milliseconds(0) : Timing::toggle, Timing::switchSpring);
-        SyncReveals(now);
+        SyncReveals(now); SyncNotes(now);
         plate_.Set(EngineTop(SelectedIndex()), now, Motion::Milliseconds(0), reduced ? Motion::Milliseconds(0) : Timing::select, Timing::selectSpring);
         SetChecking(hooks_.version && hooks_.version().checking, now);
-        if (Searching()) results_ = SearchSettings(query_, AnnotationsOn(), static_cast<bool>(hooks_.importData), ChatOn());
+        if (Searching()) results_ = Find();
         auto order = FocusOrder(); if (focus_ && std::find(order.begin(), order.end(), focus_) == order.end()) focus_ = 0;
         RefreshTips(); Invalidate(); Schedule(now);
     }
@@ -2980,7 +3390,11 @@ public:
     int DefaultBrowserForTest() const { return defaultBrowser_; }
     // The card: whether it shows, its boxes (DIP, drawer-local), whether its halftone loops, the loop's clock for captures.
     bool CardShownForTest() const { return visible_ && CardIn(Current()); }
-    CardBox CardForTest() const { return CardBoxes(Height() - FooterHeight(View::Main) + 13); }
+    CardBox CardForTest() const {
+        if (CardInList()) for (const auto& s : Slots(View::Main, Motion::Now(), true)) if (s.kind == Kind::Card) return CardBoxes(s.top);   // QC Réglages 18: in the list
+        return CardBoxes(Height() - FooterHeight(View::Main) + 13);
+    }
+    bool CardInListForTest() const { return CardInList(); }
     bool CardLoopsForTest() const { return CardLoops(); }
     bool CardShaderReadyForTest() const { return gpu_.Ready(); }
     void CardSecondsForTest(double seconds) { cardSecondsForTest_ = seconds; }
@@ -2988,10 +3402,11 @@ public:
     Motion::Wake NextWakeForTest() const { return NextWake(Motion::Now()); }
     void SetReducedMotion() { SyncReducedMotion(); Invalidate(); }
     bool Moving(Motion::Time now) const {
-        bool moving = slide_.Moving(now) || plate_.Moving(now) || page_.Moving(now) || Spinning(now) || customReveal_.Moving(now) || homeReveal_.Moving(now) || switchReveal_.Moving(now) || InstallAnimating() || opens_.Moving(now);
+        bool moving = slide_.Moving(now) || plate_.Moving(now) || CardLeaving(now) || removedFade_.Moving(now) || ghost_.Moving(now) || SitesEnterMoving(now) || emailsLeaveA_.Moving(now) || emailsLeaveH_.Moving(now) || cardSwap_.Moving(now) || (cardLeaving_ && Reduced() && FooterSettle(now) < 1) || page_.Moving(now) || Spinning(now) || customReveal_.Moving(now) || homeReveal_.Moving(now) || customLines_.Moving(now) || homeLines_.Moving(now) || switchReveal_.Moving(now) || InstallAnimating() || opens_.Moving(now) || editor_.Moving(now);
         for (auto& lane : scrolls_) moving = moving || lane.Moving(now);
         for (auto& lane : switches_) moving = moving || lane.Moving(now);
         for (auto& lane : knobPress_) moving = moving || lane.Moving(now);
+        for (const auto& [hit, n] : noteLanes_) moving = moving || n.h.Moving(now) || n.a.Moving(now);
         return moving;
     }
     Motion::Wake NextWake(Motion::Time now) const {
@@ -3005,6 +3420,11 @@ public:
         if (!visible_) return;
         const bool painted = ApplyGeometry(now);
         if (closing_ && !slide_.Moving(now)) { Finish(); return; }
+        if (cardLeaving_ && !CardLeaving(now) && FooterSettle(now) >= 1) cardLeaving_ = false;   // « Plus tard »: the card has gone
+        if (sitesEntering_ && !SitesEnterMoving(now)) sitesEntering_ = false;
+        if (!emailsLeaving_.empty() && !emailsLeaveH_.Moving(now) && emailsLeaveH_.Value(now) <= 0) emailsLeaving_.clear();
+        if (!ghostSites_.empty() && !ghost_.Moving(now) && ghost_.Value(now) <= 0) ghostSites_.clear();
+        if (!leavingSite_.empty() && !page_.Moving(now) && Current() != View::Site) leavingSite_.clear();
         PlaceEdit(now); SyncEditor(now);
         // A slide step is painted by ApplyGeometry (with its region); other motion repaints here.
         const bool content = (Moving(now) && !(closing_ && !page_.Moving(now))) || motion_.NextWake(now).delay.has_value();

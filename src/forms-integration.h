@@ -18,6 +18,7 @@
 NativeChrome::FieldList::List fieldList; NativeChrome::ValidationBubble::Bubble validationBubble;
 // The e-mails the person sent (P12), read again only when the file changed (path and stamp of the last read).
 Forms::Store formEntries, formEntriesBase; bool formEntriesUsable = false, formEntriesRead = false; std::wstring formEntriesPath; Vault::FileStamp formEntriesStamp;
+Forms::FileTrouble formsTrouble = Forms::FileTrouble::None; int formsNewerVersion = 0;   // QC Réglages 3: why the file was last unusable
 std::wstring FormEntriesFile() { return dataDir + L"\\form-entries"; }
 // P11: no list under the field (and nothing stored) in a private window; never while halted or in the smoke test.
 bool FormsListWanted() { return !privateWindow && !smoke && !halted; }
@@ -29,9 +30,12 @@ bool FormsRead(DWORD lockMs) {
     std::string bytes; bool read = false, exists = false; Vault::FileStamp stamp;
     { ProfileStore::Lock lock(dataDir, lockMs); if (!lock.Held()) return formEntriesUsable && formEntriesPath == FormEntriesFile();
       stamp = Vault::StampOf(FormEntriesFile()); exists = stamp.exists;
-      read = stamp.size <= Forms::Store::MaxFileBytes && ProfileStore::ReadAll(FormEntriesFile(), bytes); }
+      read = stamp.size <= Forms::Store::MaxFileBytes && ProfileStore::ReadAll(FormEntriesFile(), bytes);
+      if (!read && exists && stamp.size <= Forms::Store::MaxFileBytes) return formEntriesUsable && formEntriesPath == FormEntriesFile(); }   // held by another program: neither damaged nor newer, the last list kept
     formEntriesRead = read; formEntriesPath = FormEntriesFile(); formEntriesStamp = stamp;
     bool damaged = false; std::istringstream in(bytes); Forms::Store s = Forms::Store::Read(in, &damaged);
+    formsTrouble = stamp.size > Forms::Store::MaxFileBytes ? Forms::FileTrouble::Damaged : Forms::TroubleOf(bytes, exists);
+    formsNewerVersion = formsTrouble == Forms::FileTrouble::Newer ? std::atoi(ProfileStore::FirstLine(bytes).substr(21).c_str()) : 0;
     if (!read || damaged || (exists && bytes.empty())) { static bool said = false; if (!said) { said = true; Log(L"FORMS typed-info file unreadable or damaged: not used, never rewritten"); } formEntries = formEntriesBase = Forms::Store{}; formEntriesUsable = false; return false; }
     formEntries = s; formEntriesBase = std::move(s); formEntriesUsable = true; return true;
 }
@@ -41,10 +45,13 @@ bool FormsCached() {
     return formEntriesUsable && formEntriesPath == path;
 }
 // A change of the e-mails (sent, picked, removed): applied on a fresh read, then the transaction (merge, fail closed).
+ProfileStore::Result formsLastResult = ProfileStore::Result::Unchanged;   // why the last change failed (Réglages › « Adresses e‑mail »)
 bool FormsChange(const std::function<bool(Forms::Store&)>& change) {
+    formsLastResult = ProfileStore::Result::UnknownFormat;   // unreadable or damaged: never rewritten
     if (!FormsListWanted() || !FormsRead(1000)) return false;
+    formsLastResult = ProfileStore::Result::Unchanged;
     if (!change(formEntries)) return false;
-    const auto r = Forms::Commit(dataDir, FormEntriesFile(), formEntriesBase, formEntries);
+    const auto r = Forms::Commit(dataDir, FormEntriesFile(), formEntriesBase, formEntries); formsLastResult = r;
     const bool ok = r == ProfileStore::Result::Written || r == ProfileStore::Result::Unchanged;
     if (!ok) { formEntries = formEntriesBase; Log(L"FORMS typed info NOT saved (busy, damaged or unknown file)"); }
     formEntriesRead = false;   // the stamp changed: read again next time
@@ -182,11 +189,12 @@ void FormsTyped(const std::shared_ptr<Tab>& t, const Forms::Report& r, long long
     if (!FormsPlaceList(t, Forms::FieldScreen(r, TabScreenRect(t)))) return refuse(L"no room inside the page");   // i18n-exempt: log line only
 }
 void ShowSettingsAt(NativeChrome::SettingsUI::View v);
+void ShowSettingsEmails();
 // The footer: « Gérer la saisie automatique » / « … et la saisie » → Réglages › Confidentialité; accounts only → B05.
 void FormsManage(bool keyboard) {
     const bool accountsOnly = !fieldState.rows.accounts.empty() && fieldState.rows.infos.empty();
     FormsHideList(true);
-    if (accountsOnly) ShowVaultManager(keyboard); else ShowSettingsAt(NativeChrome::SettingsUI::View::Privacy);
+    if (accountsOnly) ShowVaultManager(keyboard); else ShowSettingsEmails();   // QC Réglages 3: straight on « Adresses e‑mail »
 }
 // P9: the value goes to the SAME element of the SAME document (the world checks it), or nothing happens.
 void FormsFillValue(const std::shared_ptr<Tab>& t, const std::wstring& value, bool info) {
@@ -225,6 +233,105 @@ void FormsRemove(int row) {
     auto t = Active(); if (!t) return;
     auto& infos = fieldState.rows.infos; infos.erase(std::remove(infos.begin(), infos.end(), value), infos.end());
     if (fieldState.rows.Empty() || t->serial != fieldState.serial || !FormsPlaceList(t, fieldState.field)) FormsHideList(true);   // same field, the list re-placed (and re-armed)
+}
+// ---- QC Réglages 3: Réglages › « Adresses e‑mail » ------------------------------------------------------------------
+// Removed at once; what went stays in memory only (never written, never logged: counts only) while the toast offers
+// « Annuler » 10 s (Ctrl+Z in the drawer). An address used again meanwhile keeps its new date. Normal windows only.
+struct EmailsUndo { bool active = false; unsigned ticket = 0; std::vector<Forms::Entry> entries; } emailsUndo; unsigned emailsUndoTicket = 0;
+// The failure's own reason (the title says what did not happen), told apart by what the write said and, for an unusable
+// file, by its header: the lock held by another window, the disk refusing the write, a damaged file, a newer one.
+enum class FormsWhy { Busy, Disk, Damaged, Newer };
+Forms::FileTrouble FormsTroubleNow() {   // read only, without the lock (writes are atomic renames)
+    const std::wstring path = FormEntriesFile(); const bool exists = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; std::string bytes;
+    if (exists && !ProfileStore::ReadAll(path, bytes)) return Forms::FileTrouble::None;
+    return Forms::TroubleOf(bytes, exists);
+}
+FormsWhy FormsDrawerWhy() {
+    if (formsLastResult == ProfileStore::Result::Busy) return FormsWhy::Busy;
+    const auto trouble = FormsTroubleNow();
+    if (trouble == Forms::FileTrouble::Damaged) return FormsWhy::Damaged;
+    if (trouble == Forms::FileTrouble::Newer) return FormsWhy::Newer;
+    return formsLastResult == ProfileStore::Result::UnknownFormat ? FormsWhy::Busy : FormsWhy::Disk;   // unreadable for a moment: held, not lost
+}
+bool FormsRetryable(FormsWhy why) { return why == FormsWhy::Busy || why == FormsWhy::Disk; }   // « Réessayer » only where it can pass
+// `withAction`: a « Réessayer » button follows, the busy reason stops at its cause.
+std::wstring FormsDrawerReason(FormsWhy why, bool withAction) {
+    switch (why) {
+    case FormsWhy::Busy: return withAction ? TR(settings_emails_busy_short) : TR(settings_emails_busy);
+    case FormsWhy::Damaged: return TR(settings_emails_file_damaged);
+    case FormsWhy::Newer: return TR(settings_emails_file_newer);
+    default: return TR(settings_emails_write_failed);
+    }
+}
+// QC Réglages 3 (Designer 17/12): the file unusable — 1 damaged, 2 newer (0: usable, absent, or a private window). `tip`:
+// the raw detail for the sentence's tooltip (the file's name, never its path or content, and the code).
+int FormsDrawerTrouble(std::wstring& tip) {
+    tip.clear(); if (!FormsListWanted() || dataDir.empty() || FormsCached()) return 0;
+    if (formsTrouble == Forms::FileTrouble::Damaged) { tip = L"form-entries \u00B7 code 1 (damaged)"; return 1; }   // i18n-exempt: the raw technical detail (file name and code), tooltip only
+    if (formsTrouble == Forms::FileTrouble::Newer) { tip = L"form-entries \u00B7 code 2 (version " + std::to_wstring(formsNewerVersion) + L")"; return 2; }   // i18n-exempt: the raw technical detail (file name and code), tooltip only
+    return 0;
+}
+// « Repartir d'une liste vide »: the damaged file copied aside first, then an empty list (Forms::StartEmptyList).
+void FormsDrawerStartEmpty() {
+    namespace CT = NativeChrome::ContextToast;
+    if (!FormsListWanted() || dataDir.empty()) return;
+    const auto r = Forms::StartEmptyList(dataDir, FormEntriesFile(), formEntriesBase, formEntries); formEntriesRead = false;
+    Log(L"FORMS typed-info file: start with an empty list (result " + std::to_wstring(static_cast<int>(r)) + L")");
+    if (r == Forms::StartEmpty::Done || r == Forms::StartEmpty::Readable || r == Forms::StartEmpty::Newer) return;   // the drawer reads the file again
+    CT::Spec s; s.automationId = L"EmailsStartEmptyFailedToast"; s.icon = CT::Icon::Error; s.error = true; s.message = TR(settings_emails_start_empty_failed); s.durationMs = 0;
+    s.detail = r == Forms::StartEmpty::Busy ? TR(settings_emails_busy) : r == Forms::StartEmpty::BackupFailed ? TR(settings_emails_backup_failed) : TR(settings_emails_write_failed);
+    contextToast.Show(s, PageScreenRect(), [](bool) {});
+}
+bool FormsDrawerList(std::vector<std::wstring>& out) {
+    out.clear(); if (!FormsListWanted() || dataDir.empty() || !FormsCached()) return false;
+    out = formEntries.Recent(); return true;
+}
+void FormsDrawerUndo();
+void FormsDrawerUndoEnded(unsigned ticket, bool acted) {
+    if (!emailsUndo.active || emailsUndo.ticket != ticket) return;
+    if (acted) { FormsDrawerUndo(); return; }
+    emailsUndo = EmailsUndo{}; settingsDrawer.EmailsUndoEnded(false);   // the copy leaves memory
+}
+bool FormsDrawerRemove(const std::vector<std::wstring>& values) {
+    namespace CT = NativeChrome::ContextToast;
+    std::vector<Forms::Entry> removed; bool matched = false, ran = false;
+    const bool ok = FormsChange([&](Forms::Store& s) {
+        ran = true; removed.clear(); for (const auto& v : values) for (const auto& e : s.Entries()) if (Forms::SameI(e.value, v)) { removed.push_back(e); break; }
+        bool any = false; for (const auto& v : values) any = s.Remove(v) || any; matched = any; return any; });
+    if (!ok && (matched || !ran)) {   // not written (another window, the disk, the file): nothing removed, say why
+        CT::Spec s; s.automationId = L"EmailsRemoveFailedToast"; s.icon = CT::Icon::Error; s.error = true; s.message = TR(settings_emails_remove_failed); s.detail = FormsDrawerReason(FormsDrawerWhy(), false); s.durationMs = 0;
+        contextToast.Show(s, PageScreenRect(), [](bool) {}); Log(L"FORMS typed info NOT removed from Réglages (result " + std::to_wstring(static_cast<int>(formsLastResult)) + L")"); return false;
+    }
+    if (!ok) return true;   // already gone (another window removed them): the list is simply up to date
+    Log(L"FORMS typed info removed from Réglages (" + std::to_wstring(removed.size()) + L")");
+    emailsUndo = EmailsUndo{true, ++emailsUndoTicket, std::move(removed)}; const unsigned ticket = emailsUndo.ticket;
+    CT::Spec s; s.automationId = L"EmailsRemovedToast"; s.icon = CT::Icon::Success; s.action = TR(common_undo); s.durationMs = 10000; s.silent = true;   // the drawer says it once, with Ctrl+Z
+    s.message = values.size() == 1 ? TR(toast_email_removed) : TR(toast_emails_removed);
+    s.detail = values.size() == 1 ? values.front() : TRP(settings_emails_count, values.size());
+    contextToast.Show(s, PageScreenRect(), [ticket](bool acted) { FormsDrawerUndoEnded(ticket, acted); });
+    return true;
+}
+void FormsDrawerUndo() {
+    namespace CT = NativeChrome::ContextToast;
+    if (!emailsUndo.active) return;
+    const unsigned ticket = emailsUndo.ticket; const auto entries = emailsUndo.entries;
+    emailsUndo.active = false;   // the toast's own callback (Hide below) finds nothing left to do
+    if (contextToast.Visible() && contextToast.Current().automationId == L"EmailsRemovedToast") contextToast.Hide();
+    bool busy = false;
+    if (FormsChange([&](Forms::Store& s) { bool any = false; for (const auto& e : entries) any = s.Restore(e) || any; return any; })) formsLastResult = ProfileStore::Result::Failed;
+    if (FormsCached()) for (const auto& e : entries) if (std::none_of(formEntries.Entries().begin(), formEntries.Entries().end(), [&](const Forms::Entry& o) { return Forms::SameI(o.value, e.value); })) { busy = true; break; }
+    if (busy) {   // not written (another window, the disk, the file): the copy kept, « Réessayer »
+        emailsUndo = EmailsUndo{true, ticket, entries};
+        const FormsWhy why = FormsDrawerWhy(); const bool retry = FormsRetryable(why);   // damaged or newer: no button that cannot pass
+        CT::Spec s; s.automationId = L"EmailsRestoreFailedToast"; s.icon = CT::Icon::Error; s.error = true; s.message = TR(settings_emails_restore_failed); s.detail = FormsDrawerReason(why, retry); if (retry) s.action = TR(downloads_action_retry); s.durationMs = 0;
+        contextToast.Show(s, PageScreenRect(), [ticket](bool acted) { FormsDrawerUndoEnded(ticket, acted); });
+        Log(L"FORMS typed info NOT restored (result " + std::to_wstring(static_cast<int>(formsLastResult)) + L"): kept for « Réessayer »"); return;
+    }
+    emailsUndo = EmailsUndo{};
+    Log(L"FORMS typed info restored in Réglages (" + std::to_wstring(entries.size()) + L")");
+    settingsDrawer.EmailsUndoEnded(true);
+    // Designer 17/12: the same brief notice as Réglages 1 (3 s), only once the write really succeeded; said once (the toast).
+    contextToast.Show(CT::BriefSpec(entries.size() == 1 ? TR(toast_email_restored) : TR(toast_emails_restored), CT::Icon::Success), PageScreenRect(), [](bool) {});
 }
 // P12: what the person typed and sent; normal windows, « Saisie automatique » on, the tab's own https document.
 void FormsSaved(const std::shared_ptr<Tab>& t, const Forms::Report& r) {
