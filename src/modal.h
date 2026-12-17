@@ -2400,7 +2400,8 @@ inline Spec ClearDataSpec(std::vector<std::wstring> details = {}, int period = 1
 // A6 « Fermer la fenêtre » (from 2 tabs). With a download in progress the check disappears and
 // the action turns destructive.
 // QA 16/12 Téléchargements 2: the downloads the close cancels, running or paused (paused: « En pause · 1,2/3,8 Go »).
-struct CloseDownload { std::wstring name, size; bool paused = false; };
+// restartable: « Réessayer » will offer it afterwards (an http or https address, not a private window's list).
+struct CloseDownload { std::wstring name, size; bool paused = false, restartable = true; };
 inline Spec CloseWindowSpec(int tabs, const std::vector<CloseDownload>& downloads);
 inline Spec CloseWindowSpec(int tabs, const std::wstring& download = L"", const std::wstring& progress = L"") {
     Spec s; s.kind = Kind::CloseWindow; s.scope = Scope::Window; s.automationId = L"CloseWindow";
@@ -2423,8 +2424,11 @@ inline Spec CloseWindowSpec(int tabs, const std::vector<CloseDownload>& download
     s.width = 420; s.title = TRP(close_window_title, tabs);
     const int count = static_cast<int>(downloads.size()), paused = static_cast<int>(std::count_if(downloads.begin(), downloads.end(), [](const CloseDownload& d) { return d.paused; }));
     const std::wstring n = std::to_wstring(count);
-    if (count == 1) s.body = paused ? TR(close_window_download_paused) : TR(close_window_download_running);
-    else s.body = paused > 0 && paused < count ? TRF(close_window_downloads_mixed, n, std::to_wstring(paused)) : TRF(close_window_downloads_many, n);
+    // « Vous pourrez les relancer » only when each of them can be: else the first sentence alone.
+    const bool restartable = std::all_of(downloads.begin(), downloads.end(), [](const CloseDownload& d) { return d.restartable; });
+    if (count == 1) s.body = !paused ? TR(close_window_download_running) : restartable ? TR(close_window_download_paused) : TR(close_window_download_paused_lost);
+    else if (paused > 0 && paused < count) s.body = restartable ? TRF(close_window_downloads_mixed, n, std::to_wstring(paused)) : TRF(close_window_downloads_mixed_lost, n, std::to_wstring(paused));
+    else s.body = restartable ? TRF(close_window_downloads_many, n) : TRF(close_window_downloads_many_lost, n);
     for (int i = 0; i < count && i < 3; ++i) {
         const auto& d = downloads[i];
         s.infos.push_back({d.name, d.paused ? (d.size.empty() ? std::wstring(TR(downloads_state_paused)) : TRF(close_window_paused_size, d.size)) : d.size, d.paused ? DialogKit::Glyph::pause : nullptr});

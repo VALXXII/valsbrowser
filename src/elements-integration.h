@@ -960,7 +960,7 @@ bool CloseWindowAllowed(bool demo,std::function<void(bool)> result){
     // A paused one is cancelled the same way: asked too, each file listed (QA 16/12 Téléchargements 2), with those of
     // the profiles cached in this window.
     std::vector<MD::CloseDownload> lost;
-    if(!demo)for(const auto& d:DownloadsLostOnClose())lost.push_back({DL::FileName(d.path),BrowserUpdate::ToastModel::FormatSize((std::uint64_t)std::max<std::int64_t>(d.received,0),(std::uint64_t)std::max<std::int64_t>(d.total,0)) /* E2: 1 decimal, total unknown = received only */,d.state==DL::State::Paused});
+    if(!demo)for(const auto& d:DownloadsLostOnClose())lost.push_back({DL::FileName(d.path),BrowserUpdate::ToastModel::FormatSize((std::uint64_t)std::max<std::int64_t>(d.received,0),(std::uint64_t)std::max<std::int64_t>(d.total,0)) /* E2: 1 decimal, total unknown = received only */,d.state==DL::State::Paused,!privateWindow&&DL::RetryableUri(d.uri)});   // a private window's list goes with it
     const bool running=!lost.empty();
     if(!demo&&!running&&(n<=1||!settings.confirmCloseTabs))return true;
     if(modalOpen&&!demo)return false; // one question at a time

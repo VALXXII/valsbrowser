@@ -472,7 +472,7 @@ int main(){
             finish(MD::CancelButton);live->refreshing=false;
             Expect(reload.deferral.completed==1&&reload.accepted==0,"« Rester sur la page »: unload refused, completed once");
             // Closing with a download running (one tab): always asked, destructive wording.
-            NativeChrome::Downloads::Item d;d.id=777001;d.path=L"C:\\fixture\\rapport.pdf";d.state=NativeChrome::Downloads::State::InProgress;d.received=52848230;d.total=209715200;downloads.insert(downloads.begin(),d);
+            NativeChrome::Downloads::Item d;d.id=777001;d.path=L"C:\\fixture\\rapport.pdf";d.uri=L"https://exemple.test/rapport.pdf";d.state=NativeChrome::Downloads::State::InProgress;d.received=52848230;d.total=209715200;downloads.insert(downloads.begin(),d);
             const bool allowed=CloseWindowAllowed(false,nullptr);run();
             Expect(!allowed&&modalOpen&&modalActive.spec.kind==MD::Kind::CloseWindow&&!modalActive.spec.infos.empty()&&modalActive.spec.infos[0].text==L"rapport.pdf"&&modalActive.spec.infos[0].trailing==L"50,4/200,0 Mo","close with a running download: A6 download variant with the real file");
             Expect(modalActive.spec.buttons[1].label==L"Fermer et annuler le téléchargement"&&modalActive.spec.buttons[0].label==L"Ne pas fermer","close with a download: destructive action named, « Ne pas fermer » (QA 16/12 Téléchargements 2)");
@@ -488,11 +488,28 @@ int main(){
                     &&modalActive.spec.infos[0].trailing==L"En pause · 50,4/200,0 Mo"&&modalActive.spec.infos[0].glyph==NativeChrome::DialogKit::Glyph::pause,"close with a paused download: drawn sentence, « En pause · size » with the pause glyph");
                 finish(MD::CancelButton);
                 // Five downloads, two paused: the mixed sentence, three lines then « + 2 autres », « Fermer et annuler les 5 ».
-                for(int i=0;i<4;++i){NativeChrome::Downloads::Item more;more.id=777100+i;more.path=L"C:\\fixture\\f"+std::to_wstring(i)+L".zip";more.state=i==0?NativeChrome::Downloads::State::Paused:NativeChrome::Downloads::State::InProgress;more.received=1024;more.total=2048;downloads.insert(downloads.begin(),more);}
+                for(int i=0;i<4;++i){NativeChrome::Downloads::Item more;more.id=777100+i;more.path=L"C:\\fixture\\f"+std::to_wstring(i)+L".zip";more.uri=L"https://exemple.test/f.zip";more.state=i==0?NativeChrome::Downloads::State::Paused:NativeChrome::Downloads::State::InProgress;more.received=1024;more.total=2048;downloads.insert(downloads.begin(),more);}
                 CloseWindowAllowed(false,nullptr);run();
                 Expect(modalOpen&&modalActive.spec.body==L"5 téléchargements, dont 2 en pause, seront annulés. Vous pourrez les relancer depuis Téléchargements ; ils repartiront du début."
                     &&modalActive.spec.infos.size()==3&&modalActive.spec.infosMore==L"+ 2 autres"&&modalActive.spec.buttons[1].label==L"Fermer et annuler les 5","close with five downloads (two paused): mixed sentence, 3 lines + « + 2 autres », the count on the action");
                 finish(MD::CancelButton);
+                // Review of #206, point 2: « Vous pourrez les relancer » only when each one can be: a blob: address, a private window.
+                downloads.front().uri=L"blob:https://exemple.test/1";
+                CloseWindowAllowed(false,nullptr);run();
+                Expect(modalOpen&&modalActive.spec.body==L"5 téléchargements, dont 2 en pause, seront annulés.","review 2: one file without an http/https address: the first sentence alone");
+                finish(MD::CancelButton);
+                downloads.front().uri=L"https://exemple.test/f3.zip";privateWindow=true;
+                CloseWindowAllowed(false,nullptr);run();
+                Expect(modalOpen&&modalActive.spec.body==L"5 téléchargements, dont 2 en pause, seront annulés.","review 2: a private window (its list goes with it): the first sentence alone");
+                finish(MD::CancelButton);
+                {   std::vector<NativeChrome::Downloads::Item> five(downloads.begin(),downloads.begin()+5);downloads.erase(downloads.begin(),downloads.begin()+4);   // the paused rapport.pdf alone
+                    CloseWindowAllowed(false,nullptr);run();
+                    Expect(modalOpen&&modalActive.spec.body==L"Un téléchargement en pause sera annulé.","review 2: one paused in a private window: the first sentence alone");
+                    finish(MD::CancelButton);
+                    downloads.erase(downloads.begin());downloads.insert(downloads.begin(),five.begin(),five.end()); }
+                privateWindow=false;
+                {   auto all=MD::CloseWindowSpec(1,std::vector<MD::CloseDownload>{{L"a.zip",L"1",false,false},{L"b.zip",L"1",false,true}});
+                    Expect(all.body==L"2 téléchargements seront annulés.","review 2: several running, one not restartable: the first sentence alone"); }
                 // « Fermer » confirmed: each row stays as « Coupé à la fermeture » (a failure with Réessayer later), none in progress.
                 StopDownloadsOnClose();
                 bool stopped=true;for(const auto& d:downloads)if(d.id==777001||d.id>=777100&&d.id<777104)stopped=stopped&&d.state==NativeChrome::Downloads::State::Failed&&NativeChrome::Downloads::FailureText(d.reason)==L"Coupé à la fermeture";
