@@ -24,6 +24,14 @@
 // Exit: focus goes back at once, the bar leaves the way it came in 150 ms (the bookmark toast's exit time), fading
 // and rising its 8 DIP back, click-through; reopened meanwhile it comes back from where it is on screen (no snap).
 // Reduced motion: in and out at once.
+// QA Adresse 15 (Designer 17/12): a narrow page or a split view. The bar sits on the page it searches, its width
+// min(420, page - 16), 277 at least. The text area keeps 80 DIP: below, in this order, Aa and ab go into one 32 x 32
+// « Options » button (settings glyph 16 @70 %, a 6 DIP accent dot when an option is on; it opens the app's context
+// menu 6 DIP under the bar, right-aligned, options checked), the counter shortens (« 2/7 »), the search glyph goes;
+// they come back in the reverse order with an 8 DIP margin. The leaving element fades in 100 ms, the arriving one
+// appears in 100 ms (Reveal::fade), the field's width follows DrawerMotion::foldSpring; dragging the separator: the bar
+// follows frame by frame. Moving to another page (Ctrl+F there): the 150 ms exit, then the entry. Reduced motion:
+// 100 ms fades only, widths without spring.
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
@@ -45,21 +53,30 @@ inline constexpr unsigned surface = 0x292929, hover = 0x333333, pressed = 0x3E3E
 inline constexpr float border = 0x0F / 255.f, field = 0x0A / 255.f, danger = 0x14 / 255.f, text = 0xE6 / 255.f, counter = 0x99 / 255.f;
 inline constexpr float placeholder = 0x66 / 255.f, off = 0x80 / 255.f, separator = 0x1F / 255.f, glyph = .7f, disabled = .32f;
 inline constexpr float tooltipMargin = 16; // C1 DQF-0: tooltip 16 DIP inside the page's right edge
+inline constexpr float minWidth = 277, minText = 80, unfoldMargin = 8, menuGap = 6, dot = 6, foldFadeMs = 100;   // QA Adresse 15
+// From the bar's right edge (the right block keeps its place): close, next, previous, separator, ab / Options, Aa, field end.
+inline constexpr float fromRightClose = 37, fromRightNext = 69, fromRightPrev = 101, fromRightSeparator = 106, fromRightWord = 142, fromRightCase = 174;
+inline constexpr float fromRightField = 178, fromRightFieldFolded = 146;
 static_assert(fieldLeft + (fieldRight - fieldLeft) + 4 + 64 + 4 + 1 + 4 + 96 + 4 + 1 == width, "Paper bar: field 237 + options 64 + nav 101");
+static_assert(width - fromRightClose == closeLeft && width - fromRightNext == nextLeft && width - fromRightPrev == prevLeft && width - fromRightSeparator == separatorX
+              && width - fromRightWord == wordLeft && width - fromRightCase == caseLeft && width - fromRightField == fieldRight, "QA Adresse 15: at 420, the right-anchored places are the Paper ones");
 }
 struct Options { bool matchCase = false, wholeWord = false; bool operator==(const Options& o) const { return matchCase == o.matchCase && wholeWord == o.wholeWord; } };
 enum class State { Idle, Searching, Found, NoMatch, Unavailable };
 struct Hooks {
     std::function<void(const std::wstring&, const Options&)> query; // every edit / option change, "" = stop
     std::function<void()> next, previous, close, wake;              // close: Échap / ✕ (bar already hidden)
+    // QA Adresse 15: « Options » opens the app's context menu (`anchor`: the button, `top`: 6 under the bar, screen px);
+    // returns 1 (Respecter la casse), 2 (Mot entier) or 0.
+    std::function<int(const Options&, RECT anchor, int top, bool keyboard)> options;
 };
 // Counter copy (Paper C2): empty while idle or searching.
-inline std::wstring CounterText(int active, int count, State state) {
+inline std::wstring CounterText(int active, int count, State state, bool shortForm = false) {
     switch (state) {
     case State::NoMatch: return TR(find_no_result);
     case State::Unavailable: return TR(find_unavailable);
     case State::Found: { if (count <= 0) return TR(find_no_result); const std::wstring total = count > 999 ? L"999+" : std::to_wstring(count);
-        return TRF(find_counter, std::to_wstring(active < 1 ? 1 : active), total); }
+        return shortForm ? TRF(find_counter_short, std::to_wstring(active < 1 ? 1 : active), total) : TRF(find_counter, std::to_wstring(active < 1 ? 1 : active), total); }   // short: QA Adresse 15
     default: return L"";
     }
 }
@@ -68,7 +85,7 @@ inline std::wstring Announcement(int active, int count, State state) { auto t = 
 
 class Bar {
 public:
-    enum Hit { None = 0, CaseHit = 1, WordHit = 2, PrevHit = 3, NextHit = 4, CloseHit = 5, FieldHit = 6 };
+    enum Hit { None = 0, CaseHit = 1, WordHit = 2, PrevHit = 3, NextHit = 4, CloseHit = 5, FieldHit = 6, OptionsHit = 7 };
 private:
     HWND hwnd_ = nullptr, owner_ = nullptr, edit_ = nullptr, restore_ = nullptr; HINSTANCE instance_ = nullptr;
     Chrome chrome_; Chrome* surface_ = &chrome_; Motion::State motion_; PopupKit::Pump pump_; PopupKit::GlyphCache glyphs_; Accessibility::Bridge uia_;
@@ -77,19 +94,58 @@ private:
     bool leaving_ = false;   // hidden for everyone (Visible() false, no node, no input), still fading out on screen
     int hover_ = 0, pressed_ = 0, focus_ = 0; Motion::Tween enter_; HFONT font_ = nullptr; HBRUSH fieldBrush_ = nullptr; COLORREF fieldColor_ = 0;
     NativeUI::AccentCaret caret_; std::wstring announced_;
+    // QA Adresse 15: the bar's width; fold_ 0 all shown, 1 Aa / ab in « Options », 2 the short counter too, 3 no search glyph.
+    float width_ = Layout::width; int fold_ = 0;
+    Motion::Tween optionsIn_, foldedIn_, longIn_, shortIn_, loupeIn_;   // each element's opacity (100 ms fades)
+    float fieldFrom_ = 0; Motion::Time fieldAt_{}; bool fieldMoving_ = false;   // the field's end: spring from where it was
+    bool moving_ = false; RECT next_{};   // to another page: the exit, then the entry there
+    float Spring(float elapsed) const { return Downloads::DrawerMotion::foldSpring.At(elapsed / static_cast<float>(Downloads::DrawerMotion::fold.count())); }
+    static float Ms(Motion::Time now, Motion::Time since) { return static_cast<float>(std::chrono::duration<double, std::milli>(now - since).count()); }
+    float FieldRightFor(int fold) const { return width_ - (fold >= 1 ? Layout::fromRightFieldFolded : Layout::fromRightField); }
+    float FieldRightNow(Motion::Time now) const {
+        const float target = FieldRightFor(fold_);
+        if (!fieldMoving_) return target;
+        const float e = Ms(now, fieldAt_); return e >= static_cast<float>(Downloads::DrawerMotion::fold.count()) ? target : target + fieldFrom_ * (1 - Spring(e));
+    }
+    float CounterWidthFor(bool shortForm) { const auto c = CounterText(active_, count_, state_, shortForm); return c.empty() ? 0 : std::ceil(PopupKit::Measure(chrome_, c, 8192, {Layout::textSize, Layout::textLine, 0, false, true}, false).width); }
+    // The text area (the EDIT) at `fold`, the field ending at its place for that fold.
+    float TextArea(int fold) {
+        const float left = Layout::fieldLeft + Layout::fieldPad + (fold >= 3 ? 0 : Layout::icon + Layout::fieldGap), cw = CounterWidthFor(fold >= 2);
+        return FieldRightFor(fold) - Layout::fieldPad - (cw ? cw + Layout::fieldGap : 0) - left;
+    }
+    static float WidthFor(float pageDip) { return std::max(Layout::minWidth, std::min(Layout::width, pageDip - 2 * Layout::inset)); }
+    void Fade(Motion::Tween& t, bool on, Motion::Time now, bool snap) { if (snap) t.Snap(on ? 1.f : 0.f); else t.Set(on ? 1.f : 0.f, now, Motion::Milliseconds(static_cast<int>(Layout::foldFadeMs)), false, Motion::Curve::EaseOut); }
+    void SetFold(int fold, Motion::Time now, bool snap) {
+        const float before = FieldRightNow(now); fold_ = fold;
+        fieldFrom_ = before - FieldRightFor(fold); fieldAt_ = now; fieldMoving_ = !snap && !reduced_ && fieldFrom_ != 0;
+        Fade(optionsIn_, fold < 1, now, snap); Fade(foldedIn_, fold >= 1, now, snap); Fade(longIn_, fold < 2, now, snap); Fade(shortIn_, fold >= 2, now, snap); Fade(loupeIn_, fold < 3, now, snap);
+        if ((focus_ == CaseHit || focus_ == WordHit) && fold >= 1) focus_ = OptionsHit; else if (focus_ == OptionsHit && fold < 1) focus_ = CaseHit;
+        if (uia_.Listening()) uia_.ChildrenChanged(100);
+    }
+    // Folds while the text area would go under 80; unfolds when the step back keeps 80 + 8 (no flicker on the separator).
+    void Fit(Motion::Time now, bool snap = false) {
+        int f = fold_;
+        while (f < 3 && TextArea(f) < Layout::minText) ++f;
+        while (f > 0 && TextArea(f - 1) >= Layout::minText + Layout::unfoldMargin) --f;
+        if (f != fold_ || snap) SetFold(f, now, snap);
+    }
+    bool Folding(Motion::Time now) const { return fieldMoving_ && Ms(now, fieldAt_) < static_cast<float>(Downloads::DrawerMotion::fold.count()); }
+    bool Fading(Motion::Time now) const { return optionsIn_.Moving(now) || foldedIn_.Moving(now) || longIn_.Moving(now) || shortIn_.Moving(now) || loupeIn_.Moving(now); }
 
     int Px(float dip) const { return PopupKit::Px(owner_, dip); }
     float Dip(int px) const { return px * 96.f / PopupKit::Dpi(owner_); }
     static D2D1_RECT_F Box(float left) { return {left, Layout::fieldTop, left + Layout::button, Layout::fieldBottom}; }
+    bool Shown(int hit) const { return hit == CaseHit || hit == WordHit ? fold_ < 1 : hit == OptionsHit ? fold_ >= 1 : hit != None; }
     D2D1_RECT_F HitBox(int hit) const {
-        switch (hit) { case CaseHit: return Box(Layout::caseLeft); case WordHit: return Box(Layout::wordLeft); case PrevHit: return Box(Layout::prevLeft);
-        case NextHit: return Box(Layout::nextLeft); case CloseHit: return Box(Layout::closeLeft); case FieldHit: return {Layout::fieldLeft, Layout::fieldTop, Layout::fieldRight, Layout::fieldBottom}; }
+        using namespace Layout;
+        switch (hit) { case CaseHit: return Box(width_ - fromRightCase); case WordHit: case OptionsHit: return Box(width_ - fromRightWord); case PrevHit: return Box(width_ - fromRightPrev);
+        case NextHit: return Box(width_ - fromRightNext); case CloseHit: return Box(width_ - fromRightClose); case FieldHit: return {fieldLeft, fieldTop, FieldRightNow(Motion::Now()), fieldBottom}; }
         return {};
     }
     bool Enabled(int hit) const { return (hit != PrevHit && hit != NextHit) || (state_ == State::Found && count_ > 0); }
-    int HitAt(float x, float y) const { for (int h : {CaseHit, WordHit, PrevHit, NextHit, CloseHit, FieldHit}) if (PopupKit::Contains(HitBox(h), x, y)) return h; return None; }
+    int HitAt(float x, float y) const { for (int h : {CaseHit, WordHit, OptionsHit, PrevHit, NextHit, CloseHit, FieldHit}) if (Shown(h) && PopupKit::Contains(HitBox(h), x, y)) return h; return None; }
     static const wchar_t* Name(int hit) {
-        switch (hit) { case CaseHit: return TR(find_match_case); case WordHit: return TR(find_whole_word); case PrevHit: return TR(find_previous); case NextHit: return TR(find_next); case CloseHit: return TR(common_close); }
+        switch (hit) { case CaseHit: return TR(find_match_case); case WordHit: return TR(find_whole_word); case PrevHit: return TR(find_previous); case NextHit: return TR(find_next); case CloseHit: return TR(common_close); case OptionsHit: return TR(find_options); }
         return L"";
     }
     static const wchar_t* Keys(int hit) {
@@ -97,7 +153,6 @@ private:
         return L"";
     }
     std::wstring Counter() const { return CounterText(active_, count_, state_); }
-    float CounterWidth() { const auto c = Counter(); return c.empty() ? 0 : std::ceil(PopupKit::Measure(chrome_, c, 8192, {Layout::textSize, Layout::textLine, 0, false, true}, false).width); }
     COLORREF FieldColor() const {
         auto mix = [](int base, int over, float a) { return static_cast<int>(std::lround(base + (over - base) * a)); };
         if (state_ == State::NoMatch) return RGB(mix(0x29, 0xFF, Layout::danger), mix(0x29, 0x7B, Layout::danger), mix(0x29, 0x6E, Layout::danger));
@@ -116,8 +171,11 @@ private:
     }
     void PlaceEdit() {
         if (!edit_) return;
-        const float left = Layout::fieldLeft + Layout::fieldPad + Layout::icon + Layout::fieldGap, cw = CounterWidth();
-        const float right = Layout::fieldRight - Layout::fieldPad - (cw ? cw + Layout::fieldGap : 0);
+        const auto now = Motion::Now(); if (visible_) Fit(now);
+        // The EDIT follows the folds as they fade: the glyph's room and the counter's width, blended by their opacities.
+        const float left = Layout::fieldLeft + Layout::fieldPad + (Layout::icon + Layout::fieldGap) * loupeIn_.Value(now);
+        const float cw = CounterWidthFor(false) * longIn_.Value(now) + CounterWidthFor(true) * shortIn_.Value(now);
+        const float right = FieldRightNow(now) - Layout::fieldPad - (cw > 0 ? cw + Layout::fieldGap : 0);
         const int top = Px(20 - Layout::textLine / 2), h = Px(Layout::textLine);
         SetWindowPos(edit_, nullptr, Px(left), top, std::max(1, Px(right) - Px(left)), h, SWP_NOZORDER | SWP_NOACTIVATE);
     }
@@ -128,25 +186,29 @@ private:
         auto* t = chrome_.RenderTarget(); if (!t || !chrome_.SolidBrush()) return;
         const auto now = Motion::Now(); chrome_.keyboardModality = keyboard_;
         t->BeginDraw(); t->Clear(PopupKit::Gray(0x17));
-        PopupKit::Fill(chrome_, {0, 0, Layout::width, Layout::height}, radius, PopupKit::Hex(surface));
+        PopupKit::Fill(chrome_, {0, 0, width_, Layout::height}, radius, PopupKit::Hex(surface));
         // Field.
         const auto f = HitBox(FieldHit);
         PopupKit::Fill(chrome_, f, fieldRadius, state_ == State::NoMatch ? PopupKit::Danger(danger) : PopupKit::White(field));
-        glyphs_.Draw(chrome_, PopupKit::Glyphs::search, {f.left + fieldPad, f.top, f.left + fieldPad + icon, f.bottom}, icon, PopupKit::White(.5f));
-        const auto c = Counter();
-        if (!c.empty()) { const float cw = CounterWidth(); PopupKit::DrawText(chrome_, c, {f.right - fieldPad - cw, 20 - textLine / 2, f.right - fieldPad + 1, 20 + textLine / 2}, {textSize, textLine, 0, false, true},
-            state_ == State::NoMatch ? PopupKit::Danger() : PopupKit::White(counter)); }
+        if (const float a = loupeIn_.Value(now); a > 0) glyphs_.Draw(chrome_, PopupKit::Glyphs::search, {f.left + fieldPad, f.top, f.left + fieldPad + icon, f.bottom}, icon, PopupKit::White(.5f * a));
+        for (const bool shortForm : {false, true}) {   // the long « 2 sur 7 » and the short « 2/7 », each at its opacity
+            const float a = (shortForm ? shortIn_ : longIn_).Value(now); const auto c = CounterText(active_, count_, state_, shortForm);
+            if (a <= 0 || c.empty()) continue;
+            const float cw = CounterWidthFor(shortForm);
+            PopupKit::DrawText(chrome_, c, {f.right - fieldPad - cw, 20 - textLine / 2, f.right - fieldPad + 1, 20 + textLine / 2}, {textSize, textLine, 0, false, true},
+                state_ == State::NoMatch ? PopupKit::Danger(a) : PopupKit::White(counter * a));
+        }
         // Options.
-        for (int h : {CaseHit, WordHit}) {
+        if (const float a = optionsIn_.Value(now); a > 0) for (int h : {CaseHit, WordHit}) {
             const auto b = HitBox(h); const auto v = motion_.Visual(h, now); const bool on = h == CaseHit ? options_.matchCase : options_.wholeWord;
             const float plate = on ? 1.f : std::max(v.hover, v.press);
-            if (plate > 0) PopupKit::Fill(chrome_, b, buttonRadius, PopupKit::Hex(on || v.press > v.hover ? pressed : hover, on ? 1.f : plate));
-            const bool focused = focus_ == h && GetFocus() == hwnd_;
+            if (plate > 0) PopupKit::Fill(chrome_, b, buttonRadius, PopupKit::Hex(on || v.press > v.hover ? pressed : hover, (on ? 1.f : plate) * a));
+            const bool focused = focus_ == h && GetFocus() == hwnd_ && fold_ < 1;
             if (h == CaseHit) {
                 const PopupKit::Type type{14, 16, -.28f, true}; const float w = PopupKit::Measure(chrome_, L"Aa", 8192, type, false).width;
-                PopupKit::DrawText(chrome_, L"Aa", {(b.left + b.right - w) / 2, 12, (b.left + b.right + w) / 2 + 1, 28}, type, PopupKit::White(on ? 1.f : focused ? text : off));
+                PopupKit::DrawText(chrome_, L"Aa", {(b.left + b.right - w) / 2, 12, (b.left + b.right + w) / 2 + 1, 28}, type, PopupKit::White((on ? 1.f : focused ? text : off) * a));
             } else {
-                const float o = on ? 1.f : .5f, cx = (b.left + b.right) / 2; const PopupKit::Type type{13, 12, -.26f, true};
+                const float o = (on ? 1.f : .5f) * a, cx = (b.left + b.right) / 2; const PopupKit::Type type{13, 12, -.26f, true};
                 const float w = PopupKit::Measure(chrome_, L"ab", 8192, type, false).width, top = 20 - 17 / 2.f;
                 PopupKit::DrawText(chrome_, L"ab", {cx - w / 2, top, cx + w / 2 + 1, top + 12}, type, PopupKit::White(o));
                 const float y = top + 13; const auto col = PopupKit::White(o);
@@ -154,7 +216,16 @@ private:
             }
             if (focused) PopupKit::InsetRing(chrome_, b, buttonRadius);
         }
-        PopupKit::Fill(chrome_, {separatorX, 12, separatorX + 1, 28}, 0, PopupKit::White(separator));
+        // « Options » (QA Adresse 15): 32 x 32, radius 3, the settings glyph 16 @70 %, a 6 DIP accent dot when an option is on.
+        if (const float a = foldedIn_.Value(now); a > 0) {
+            const auto b = HitBox(OptionsHit); const auto v = motion_.Visual(OptionsHit, now); const float plate = std::max(v.hover, v.press);
+            if (plate > 0) PopupKit::Fill(chrome_, b, buttonRadius, PopupKit::Hex(v.press > v.hover ? pressed : hover, plate * a));
+            SlidersGlyph(chrome_, b, PopupKit::White(glyph * a));
+            if (options_.matchCase || options_.wholeWord) { const auto k = Design::Accent::Get(); PopupKit::Fill(chrome_, {b.right - 4 - dot, b.top + 4, b.right - 4, b.top + 4 + dot}, dot / 2, D2D1::ColorF(k.r, k.g, k.b, a)); }
+            if (focus_ == OptionsHit && GetFocus() == hwnd_ && fold_ >= 1) PopupKit::InsetRing(chrome_, b, buttonRadius);
+        }
+        const float sx = width_ - fromRightSeparator;
+        PopupKit::Fill(chrome_, {sx, 12, sx + 1, 28}, 0, PopupKit::White(separator));
         for (int h : {PrevHit, NextHit, CloseHit}) {
             const auto b = HitBox(h); const bool enabled = Enabled(h); const auto v = enabled ? motion_.Visual(h, now) : Motion::InteractionVisual{};
             const float plate = std::max(v.hover, v.press);
@@ -164,13 +235,22 @@ private:
             glyphs_.Draw(chrome_, path, b, size, PopupKit::White(glyph * (enabled ? 1.f : disabled)));
             if (focus_ == h && GetFocus() == hwnd_) PopupKit::InsetRing(chrome_, b, buttonRadius);
         }
-        PopupKit::Outline(chrome_, Layout::width, Layout::height, radius, PopupKit::White(border));
+        PopupKit::Outline(chrome_, width_, Layout::height, radius, PopupKit::White(border));
         if (t->EndDraw() == D2DERR_RECREATE_TARGET) chrome_.RecreateTarget();
     }
-    POINT Rest() const { return {page_.right - Px(Layout::inset) - Px(Layout::width), page_.top + Px(Layout::inset)}; }
+    // The settings glyph (two sliders, 16 DIP, Phosphor's spirit; drawn until the SlidersHorizontal icon is in the app).
+    void SlidersGlyph(Chrome& c, D2D1_RECT_F b, D2D1_COLOR_F color) {
+        auto* t = c.RenderTarget(); auto* brush = c.SolidBrush(); if (!t || !brush) return;
+        const float x = (b.left + b.right) / 2 - 8, y = (b.top + b.bottom) / 2 - 8; brush->SetColor(color);
+        ID2D1StrokeStyle* round = nullptr; c.Factory()->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND), nullptr, 0, &round);
+        auto line = [&](float x1, float y1, float x2, float y2) { t->DrawLine({x + x1, y + y1}, {x + x2, y + y2}, brush, 1.5f, round); };
+        line(2.5f, 5, 13.5f, 5); line(10, 2.5f, 10, 7.5f); line(2.5f, 11, 13.5f, 11); line(6, 8.5f, 6, 13.5f);
+        if (round) round->Release();
+    }
+    POINT Rest() const { return {page_.right - Px(Layout::inset) - Px(width_), page_.top + Px(Layout::inset)}; }
     void Place(float progress) {
         const POINT p = Rest(); const float slide = reduced_ ? 0 : Layout::slide * (1 - progress);
-        SetWindowPos(hwnd_, HWND_TOP, p.x, p.y - Px(slide), Px(Layout::width), Px(Layout::height), SWP_NOACTIVATE);
+        SetWindowPos(hwnd_, HWND_TOP, p.x, p.y - Px(slide), Px(width_), Px(Layout::height), SWP_NOACTIVATE);
         PopupKit::SetAlpha(hwnd_, progress);
     }
     // While it fades out the bar lets the pointer through to the page (layered + transparent).
@@ -198,12 +278,21 @@ private:
         case NextHit: if (hooks_.next) hooks_.next(); break;
         case CloseHit: Close(); break;
         case FieldHit: FocusField(); break;
+        case OptionsHit: OpenOptions(); break;
         }
+    }
+    // « Options »: the app's context menu, 6 DIP under the bar, right-aligned on the button; Alt+C / Alt+W work as ever.
+    void OpenOptions() {
+        if (!hooks_.options || fold_ < 1) return;
+        RECT bar{}; GetWindowRect(hwnd_, &bar); tip_.HideNow();
+        const int chosen = hooks_.options(options_, ScreenBox(OptionsHit), bar.bottom + Px(Layout::menuGap), keyboard_);
+        if (chosen == CaseHit || chosen == WordHit) Toggle(chosen);
+        if (IsWindow(hwnd_) && visible_ && keyboard_) { focus_ = OptionsHit; SetFocus(hwnd_); Repaint(); }
     }
     void Step(bool back) { if (state_ != State::Found || count_ <= 0) return; if (back) { if (hooks_.previous) hooks_.previous(); } else if (hooks_.next) hooks_.next(); }
     void Close() { Hide(); if (hooks_.close) hooks_.close(); }
     void FocusField() { focus_ = 0; tip_.Hide(); if (edit_) { SetFocus(edit_); SendMessageW(edit_, EM_SETSEL, 0, -1); } Repaint(); }
-    std::vector<int> Order() const { std::vector<int> o{0, CaseHit, WordHit}; if (Enabled(PrevHit)) { o.push_back(PrevHit); o.push_back(NextHit); } o.push_back(CloseHit); return o; }
+    std::vector<int> Order() const { std::vector<int> o{0}; if (fold_ >= 1) o.push_back(OptionsHit); else { o.push_back(CaseHit); o.push_back(WordHit); } if (Enabled(PrevHit)) { o.push_back(PrevHit); o.push_back(NextHit); } o.push_back(CloseHit); return o; }
     void Cycle(bool back) {
         keyboard_ = true; const auto o = Order(); const int at = GetFocus() == edit_ ? 0 : focus_;
         int i = 0; for (size_t k = 0; k < o.size(); ++k) if (o[k] == at) i = static_cast<int>(k);
@@ -265,7 +354,7 @@ private:
         case WM_KEYDOWN: if (Key(w, false)) return 0; break;
         case WM_SYSKEYDOWN: if (Key(w, true)) return 0; break;
         case WM_SYSCHAR: if (w == L'c' || w == L'C' || w == L'w' || w == L'W') return 0; break;
-        case WM_SETFOCUS: if (!focus_) focus_ = CaseHit; Repaint(); return 0;
+        case WM_SETFOCUS: if (!focus_) focus_ = fold_ >= 1 ? OptionsHit : CaseHit; Repaint(); return 0;
         case WM_KILLFOCUS: tip_.Hide(); Repaint(); return 0;
         case WM_APP + 1: keyboard_ = true; Activate(static_cast<int>(w)); return 0;
         case WM_DPICHANGED: if (visible_) Reposition(page_); return 0;
@@ -276,9 +365,10 @@ private:
     std::vector<Accessibility::Node> Nodes() {
         std::vector<Accessibility::Node> nodes; if (!visible_) return nodes;
         Accessibility::Node g; g.key = 100; g.role = Accessibility::Role::Group; g.name = TR(find_title); g.automationId = L"FindBar"; g.focusable = false; g.status = Counter(); GetWindowRect(hwnd_, &g.bounds); nodes.push_back(g);
-        for (int hit : {CaseHit, WordHit, PrevHit, NextHit, CloseHit}) {
+        for (int hit : {CaseHit, WordHit, OptionsHit, PrevHit, NextHit, CloseHit}) {
+            if (!Shown(hit)) continue;   // folded: Aa and ab are in the « Options » menu, with their names and keys
             Accessibility::Node n; n.key = hit; n.parent = 100; n.name = Name(hit); n.accelerator = Keys(hit); n.bounds = ScreenBox(hit); n.enabled = Enabled(hit);
-            static const wchar_t* ids[] = {L"", L"FindMatchCase", L"FindWholeWord", L"FindPrevious", L"FindNext", L"FindClose"}; n.automationId = ids[hit];
+            static const wchar_t* ids[] = {L"", L"FindMatchCase", L"FindWholeWord", L"FindPrevious", L"FindNext", L"FindClose", L"", L"FindOptions"}; n.automationId = ids[hit];
             if (hit == CaseHit) n.toggle = options_.matchCase ? 2 : 1; if (hit == WordHit) n.toggle = options_.wholeWord ? 2 : 1;
             nodes.push_back(n);
         }
@@ -325,13 +415,14 @@ public:
     // (selection or the tab's last search) replaces the text, selected; empty keeps it.
     void Show(RECT pageScreen, const std::wstring& seed) {
         if (!hwnd_) return;
-        page_ = pageScreen; const bool was = visible_;
+        page_ = pageScreen; const bool was = visible_; width_ = WidthFor(Dip(page_.right - page_.left));
         if (!was) { HWND f = GetFocus(); restore_ = f && f != edit_ && f != hwnd_ ? f : nullptr; }
         if (font_) DeleteObject(font_);
         font_ = CreateFontW(-Px(Layout::textSize), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Inter Display");
         SendMessageW(edit_, WM_SETFONT, reinterpret_cast<WPARAM>(font_), FALSE);
         visible_ = true; chrome_.Resize();
-        if (!was) {
+        if (!was) { moving_ = false; Fit(Motion::Now(), true);   // opened: its folds at once
+
             // Reopened while it fades out: back in from where it is on screen (the same path, no snap).
             const bool resumed = leaving_; leaving_ = false; PassThrough(false);
             if (!resumed) enter_.Snap(reduced_ ? 1.f : 0.f);
@@ -350,7 +441,7 @@ public:
     void Hide() {
         if (!hwnd_ || !visible_) return;
         const bool had = GetFocus() == edit_ || GetFocus() == hwnd_;
-        visible_ = false; tip_.HideNow(); hover_ = pressed_ = focus_ = 0; motion_.ClearInteractions();
+        visible_ = false; moving_ = false; tip_.HideNow(); hover_ = pressed_ = focus_ = 0; motion_.ClearInteractions();
         if (GetCapture() == hwnd_) ReleaseCapture();
         const auto now = Motion::Now(); const float shown = enter_.Value(now);
         if (reduced_ || shown <= 0) { enter_.Snap(0); FinishExit(); }
@@ -371,7 +462,26 @@ public:
         if (spoken != announced_ && !spoken.empty() && uia_.Listening()) uia_.Notify(100, spoken.c_str(), L"FindResult");
         announced_ = spoken;
     }
-    void Reposition(RECT pageScreen) { page_ = pageScreen; if (visible_) { Place(enter_.Value(Motion::Now())); chrome_.Resize(); PlaceEdit(); Repaint(); } }
+    void Reposition(RECT pageScreen) {
+        if (moving_) { next_ = pageScreen; return; }   // leaving for another page: it enters where that page is then
+        page_ = pageScreen; if (visible_) { width_ = WidthFor(Dip(page_.right - page_.left)); Place(enter_.Value(Motion::Now())); chrome_.Resize(); PlaceEdit(); Repaint(); }   // the separator: frame by frame
+    }
+    // QA Adresse 15: Ctrl+F in the other page of a split view: the bar leaves this page (150 ms) and enters that one, its text kept.
+    void Move(RECT pageScreen) {
+        if (!visible_) return;
+        const auto now = Motion::Now(); const float shown = enter_.Value(now);
+        if (reduced_ || shown <= 0) { Reposition(pageScreen); enter_.Snap(reduced_ ? 1.f : 0.f); if (!reduced_) enter_.Set(1, now, Motion::Milliseconds(static_cast<int>(Layout::enterMs)), false, Motion::Curve::EaseOut); Wake(); return; }
+        next_ = pageScreen; moving_ = true; tip_.HideNow(); PassThrough(true);
+        enter_.Snap(shown); enter_.Set(0, now, Motion::Milliseconds(static_cast<int>(Layout::exitMs)), false, Motion::Curve::EaseOut); Wake();
+    }
+    bool MovingForTest() const { return moving_; }
+    int FoldForTest() const { return fold_; }
+    float WidthForTest() const { return width_; }
+    float TextAreaForTest() { return TextArea(fold_); }
+    float FieldRightForTest(Motion::Time now) const { return FieldRightNow(now); }
+    D2D1_RECT_F HitBoxForTest(int hit) const { return HitBox(hit); }
+    bool ShownForTest(int hit) const { return Shown(hit); }
+    float FoldOpacityForTest(int which, Motion::Time now) const { const Motion::Tween* t[] = {&optionsIn_, &foldedIn_, &longIn_, &shortIn_, &loupeIn_}; return which >= 0 && which < 5 ? t[which]->Value(now) : 0; }
     std::wstring Text() const { if (!edit_) return L""; std::wstring s(static_cast<size_t>(GetWindowTextLengthW(edit_)) + 1, L'\0'); s.resize(static_cast<size_t>(GetWindowTextW(edit_, s.data(), static_cast<int>(s.size())))); return s; }
     // Replaces the text without a query (restoring a tab's bar state).
     void SetText(const std::wstring& text) { silent_ = true; if (edit_) SetWindowTextW(edit_, text.c_str()); silent_ = false; PlaceEdit(); Repaint(); }
@@ -388,20 +498,28 @@ public:
     void SetReducedMotion(bool reduced) { reduced_ = reduced; motion_.SetReducedMotion(reduced); tip_.SetReducedMotion(reduced); if (reduced) { enter_.Settle(); if (leaving_) FinishExit(); } }
     Motion::Wake NextWake(Motion::Time now) const {
         auto w = Motion::Earlier(motion_.NextWake(now), tip_.NextWake(now));
-        if (leaving_ || (visible_ && enter_.Moving(now))) w = Motion::Earlier(w, Motion::Frame());   // leaving_ ends in Frame: no timer at rest
+        if (leaving_ || moving_ || (visible_ && (enter_.Moving(now) || Folding(now) || Fading(now)))) w = Motion::Earlier(w, Motion::Frame());   // leaving_ ends in Frame: no timer at rest
         return w;
     }
     void Frame(Motion::Time now) {
         tip_.Frame(now);
         if (leaving_) { if (enter_.Moving(now)) Place(enter_.Value(now)); else FinishExit(); return; }
         if (!visible_) return;
-        Place(enter_.Value(now)); Paint(); ValidateRect(hwnd_, nullptr);
+        if (moving_) {
+            if (enter_.Moving(now)) { Place(enter_.Value(now)); return; }
+            // Gone from the first page: enters on the other one, the 8 DIP slide and the 160 ms fade.
+            moving_ = false; page_ = next_; width_ = WidthFor(Dip(page_.right - page_.left)); PassThrough(false);
+            enter_.Snap(0); enter_.Set(1, now, Motion::Milliseconds(static_cast<int>(Layout::enterMs)), reduced_, Motion::Curve::EaseOut);
+            chrome_.Resize(); Fit(now, true);
+        }
+        if (fieldMoving_ && !Folding(now)) fieldMoving_ = false;
+        Place(enter_.Value(now)); PlaceEdit(); Paint(); ValidateRect(hwnd_, nullptr); NativeUI::EditBuffer::Flush(edit_);
     }
     // Tests drive the keyboard paths directly (no input injection).
     bool KeyForTest(WPARAM key, bool alt = false) { return Key(key, alt); }
     void ActivateForTest(int hit) { Activate(hit); }
     void PaintForTest() { Paint(); }
-    bool RenderForTest(const std::wstring& root, const wchar_t* png, UINT dpi = 96) { return PopupKit::RenderPng(root, Layout::width, Layout::height, dpi, png, surface_, [this] { Paint(); }); }
+    bool RenderForTest(const std::wstring& root, const wchar_t* png, UINT dpi = 96) { return PopupKit::RenderPng(root, width_, Layout::height, dpi, png, surface_, [this] { Paint(); }); }
 };
 } // namespace FindBar
 } // namespace NativeChrome

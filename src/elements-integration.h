@@ -73,7 +73,6 @@ RECT PageScreenRect(){
 RECT WindowScreenRect(){RECT r{};if(window)GetWindowRect(window,&r);return r;}
 // The find bar hangs 8 DIP inside the page's top-right corner; in Mode Focus it keeps clear of the floating panel while
 // the panel is on screen (it follows the slide: FocusApply), so it never covers the toolbar.
-RECT FindBarArea(){RECT r=PageScreenRect();const RECT p=FocusPanelPixels();if(!IsRectEmpty(&p)&&window){POINT b{0,p.bottom};ClientToScreen(window,&b);r.top=std::min(r.bottom,std::max(r.top,b.y));}return r;}
 RECT OriginAnchorRect(){
     FocusAnchor(L"permission prompt"); // i18n-exempt: log tag. Mode Focus: the permission prompt hangs from the address field: the panel at rest
     auto i=chrome.indicator;if(i.right<=i.left||i.bottom<=i.top)i=chrome.AddressSlot();
@@ -663,6 +662,23 @@ void FindPublish(){
     findBar.SetResult(count>0?std::max(1,(int)active):0,count,count>0?FS::Found:FS::NoMatch);
     {static std::wstring last;std::wstring line=L"FIND "+std::to_wstring(active)+L"/"+std::to_wstring(count);if(line!=last){last=line;Log(line);}}
 }
+// QA Adresse 15 (Designer 17/12): the bar sits on the page it searches, the one that got Ctrl+F, not across a split view.
+// `s` still shown beside the active page (same split group, not a rail).
+bool FindShownBeside(const std::shared_ptr<Tab>& s){
+    if(!s||s->closed)return false;if(s==Active())return true;
+    const auto v=CurrentSplit();if(!v.group||s->group!=v.group)return false;
+    const int m=(int)(std::find(v.members.begin(),v.members.end(),s)-v.members.begin());const int k=v.a.SlotOf(m);return k>=0&&!v.a.slots[k].rail;
+}
+std::shared_ptr<Tab> FindTarget(){const auto s=findSession.tab.lock();return findBar.Visible()&&s&&FindShownBeside(s)?s:Active();}
+RECT FindPageArea(const std::shared_ptr<Tab>& t){
+    RECT r=PageScreenRect();
+    const auto v=CurrentSplit();
+    if(t&&v.group&&t->group==v.group){const int m=(int)(std::find(v.members.begin(),v.members.end(),t)-v.members.begin());const int k=v.a.SlotOf(m);
+        if(k>=0&&!v.a.slots[k].rail){r=PixelRect(v.a.slots[k].box);if(window)MapWindowPoints(window,nullptr,reinterpret_cast<POINT*>(&r),2);}}
+    const RECT p=FocusPanelPixels();if(!IsRectEmpty(&p)&&window){POINT b{0,p.bottom};ClientToScreen(window,&b);r.top=std::min(r.bottom,std::max(r.top,b.y));}
+    return r;
+}
+RECT FindBarArea(){return FindPageArea(FindTarget());}
 void FindDetach(){
     if(findSession.find.p&&findSession.events){findSession.find->remove_ActiveMatchIndexChanged(findSession.activeToken);findSession.find->remove_MatchCountChanged(findSession.countToken);}
     findSession=FindSession{};
@@ -684,7 +700,7 @@ bool FindAttach(const std::shared_ptr<Tab>& t){
 }
 void FindQuery(const std::wstring& term,const NativeChrome::FindBar::Options& options){
     using FS=NativeChrome::FindBar::State;
-    auto t=Active();if(!FindAttach(t)){findBar.SetResult(0,0,FS::Unavailable);return;}
+    auto t=FindTarget();if(!FindAttach(t)){findBar.SetResult(0,0,FS::Unavailable);return;}
     findSession.term=term;findSession.options=options;
     if(term.empty()){FindStop();findBar.SetResult(0,0,FS::Idle);return;}
     Com<ICoreWebView2Environment15> env;Com<ICoreWebView2FindOptions> o;
@@ -702,7 +718,14 @@ void FindQuery(const std::wstring& term,const NativeChrome::FindBar::Options& op
 void OpenFindBar(){
     auto t=Active();if(!t||!t->view.p||!PageShown(*t)||halted)return;
     if(!findBar.Window()){FindInPage();return;} // component unavailable: engine find
-    findBar.Show(FindBarArea(),findSession.tab.lock()==t?findSession.term:L"");findBar.Focus();
+    // QA Adresse 15: Ctrl+F in the other page of a split view: the bar leaves its page and enters this one, the text kept.
+    if(const auto s=findSession.tab.lock();findBar.Visible()&&s&&s!=t&&FindShownBeside(s)){
+        const std::wstring term=findBar.Text();FindAttach(t);findBar.Move(FindPageArea(t));findBar.Focus();
+        if(!term.empty())FindQuery(term,findBar.CurrentOptions());return;
+    }
+    const bool same=findSession.tab.lock()==t;const std::wstring seed=same?findSession.term:L"";
+    FindAttach(t);   // the bar belongs to this page from now on (a click in the other page of a split leaves it here)
+    findBar.Show(FindPageArea(t),seed);findBar.Focus();
     if(findSession.tab.lock()==t&&!findSession.term.empty())FindQuery(findSession.term,findSession.options);
 }
 void CloseFindBar(bool focusPage){
@@ -710,10 +733,15 @@ void CloseFindBar(bool focusPage){
     if(focusPage)FocusPage();
 }
 void FindStep(bool next){
-    if(!findBar.Visible()||findSession.tab.lock()!=Active()){OpenFindBar();return;}
+    if(!findBar.Visible()||findSession.tab.lock()!=FindTarget()){OpenFindBar();return;}
     if(findSession.find.p&&!findSession.term.empty()){if(next)findSession.find->FindNext();else findSession.find->FindPrevious();}
 }
-void FindTabChanged(){if(findBar.Visible()&&findSession.tab.lock()!=Active())CloseFindBar(false);}
+void FindTabChanged(){
+    if(!findBar.Visible())return;
+    // QA Adresse 15: a click in the other page of the split view leaves the bar, its search and highlights on their page.
+    const auto s=findSession.tab.lock();if(s&&s!=Active()&&FindShownBeside(s)){findBar.Reposition(FindBarArea());return;}
+    if(s!=Active())CloseFindBar(false);
+}
 
 // ---------------------------------------------------------------------------------------
 // Network error pages (C3/C4): our document replaces the engine's error page, the
@@ -2074,6 +2102,10 @@ void CreateElementSurfaces(){
     fh.next=[]{if(findSession.find.p&&!findSession.term.empty())findSession.find->FindNext();};
     fh.previous=[]{if(findSession.find.p&&!findSession.term.empty())findSession.find->FindPrevious();};
     fh.close=[]{CloseFindBar(true);};fh.wake=[]{RequestElementFrame();};
+    // QA Adresse 15: « Options » (Aa and ab folded) opens the app's context menu, 6 DIP under the bar, right-aligned, options checked.
+    fh.options=[](const NativeChrome::FindBar::Options& o,RECT anchor,int top,bool keyboard){
+        std::vector<CM::Item> items{CM::Command(1,TR(find_match_case),L"Alt+C",true,o.matchCase),CM::Command(2,TR(find_whole_word),L"Alt+W",true,o.wholeWord)};
+        return contextMenu.Track(items,{anchor.right,top},&anchor,keyboard,motion.ReducedMotion(),true);};
     if(!findBar.Create(instance,window,root,std::move(fh)))Log(L"FIND bar unavailable: engine find kept");
     if(!contextToast.Create(instance,window,root,[]{RequestElementFrame();}))Log(L"TOAST unavailable");
     contextToast.onAnnounce=[](const std::wstring& text){Log(L"TOAST "+text);accessibility.Notify('C',text.c_str(),L"ToastWaiting" /* i18n-exempt: UIA activity id */);};   // Fenêtres 5: a 4th waits

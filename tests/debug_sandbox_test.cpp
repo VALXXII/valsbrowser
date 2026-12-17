@@ -161,6 +161,53 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
         Require(!bar.LeavingForTest() && !IsWindowVisible(bar.Window()) && !bar.NextWake(Motion::Now()).delay, "the exit ends hidden, no timer left at rest");
         bar.Dispose();
     }
+    // --- QA Adresse 15: the find bar in a narrow page / split view (Designer 17/12).
+    {
+        FindBar::Options last; int menus = 0; int answer = FindBar::Bar::CaseHit; RECT menuAnchor{}; int menuTop = 0;
+        FindBar::Hooks hooks; hooks.query = [&](const std::wstring&, const FindBar::Options& o) { last = o; };
+        hooks.options = [&](const FindBar::Options&, RECT anchor, int top, bool) { ++menus; menuAnchor = anchor; menuTop = top; return answer; };
+        FindBar::Bar bar; Require(bar.Create(instance, owner, root, hooks), "narrow find bar created");
+        auto pageOf = [&](float dip) { RECT r = page; r.right = r.left + static_cast<LONG>(std::lround(dip * scale)); return r; };
+        auto settle = [&] { bar.Frame(Motion::Now() + Motion::Milliseconds(1000)); };
+        bar.Show(pageOf(436), L"oxyde"); bar.SetResult(2, 7, FindBar::State::Found); settle();
+        Require(bar.WidthForTest() == 420 && bar.FoldForTest() == 0 && bar.FieldRightForTest(Motion::Now()) == 242, "Adresse 15: wide page: 420, all shown, field to 242 (Paper)");
+        Require(bar.ShownForTest(FindBar::Bar::CaseHit) && bar.ShownForTest(FindBar::Bar::WordHit) && !bar.ShownForTest(FindBar::Bar::OptionsHit), "Adresse 15: Aa and ab, no Options");
+        bar.Reposition(pageOf(360)); const auto t0 = Motion::Now();
+        Require(bar.WidthForTest() == 344 && bar.FoldForTest() == 1, "Adresse 15: page 360: bar 344, Aa and ab fold into Options");
+        Require(bar.TextAreaForTest() >= 80, "Adresse 15: the text keeps 80 DIP");
+        Require(!bar.ShownForTest(FindBar::Bar::CaseHit) && bar.ShownForTest(FindBar::Bar::OptionsHit), "Adresse 15: Options in ab's place");
+        const auto ob = bar.HitBoxForTest(FindBar::Bar::OptionsHit); Require(ob.left == 344 - 142 && ob.right - ob.left == 32, "Adresse 15: Options 32 x 32, ab's place from the right");
+        const float mid = bar.FieldRightForTest(t0 + Motion::Milliseconds(40)); Require(mid != 198, "Adresse 15: the field's width follows the spring (no jump)");
+        const float fade = bar.FoldOpacityForTest(1, t0 + Motion::Milliseconds(50)); Require(fade > 0 && fade < 1, "Adresse 15: Options appears over 100 ms");
+        Require(bar.FoldOpacityForTest(0, t0 + Motion::Milliseconds(100)) == 0 && bar.FoldOpacityForTest(1, t0 + Motion::Milliseconds(100)) == 1, "Adresse 15: fades done at 100 ms");
+        settle(); Require(bar.FieldRightForTest(Motion::Now()) == 198, "Adresse 15: field to 198 once folded");
+        Require(FindBar::CounterText(2, 7, FindBar::State::Found, true) == L"2/7" && FindBar::CounterText(2, 7, FindBar::State::Found) == L"2 sur 7", "Adresse 15: short counter « 2/7 »");
+        bar.Reposition(pageOf(300)); settle();
+        Require(bar.WidthForTest() == 284 && bar.FoldForTest() == 3 && bar.TextAreaForTest() >= 80, "Adresse 15: page 300: short counter, no search glyph, text 80+");
+        Require(bar.FoldOpacityForTest(3, Motion::Now()) == 1 && bar.FoldOpacityForTest(2, Motion::Now()) == 0 && bar.FoldOpacityForTest(4, Motion::Now()) == 0, "Adresse 15: « 2/7 » shown, long counter and glyph gone");
+        bar.Reposition(pageOf(200)); Require(bar.WidthForTest() == 277, "Adresse 15: 277 at least");
+        bar.Reposition(pageOf(436)); settle(); Require(bar.FoldForTest() == 0 && bar.WidthForTest() == 420, "Adresse 15: back in the reverse order");
+        // Hysteresis: one step back only when it keeps 80 + 8; a 1 DIP wiggle on the separator never flips.
+        int wiggleFold = -1, flips = 0; for (float w = 340; w <= 380; w += 1) { bar.Reposition(pageOf(w)); if (wiggleFold >= 0 && bar.FoldForTest() != wiggleFold) ++flips; wiggleFold = bar.FoldForTest(); bar.Reposition(pageOf(w - 1)); if (bar.FoldForTest() != wiggleFold) ++flips; bar.Reposition(pageOf(w)); wiggleFold = bar.FoldForTest(); }
+        Require(flips <= 1, "Adresse 15: no flicker while dragging the separator");
+        // « Options »: the app's menu, 6 DIP under the bar, right on the button; the choice toggles the option.
+        bar.Reposition(pageOf(360)); settle(); RECT br{}; GetWindowRect(bar.Window(), &br);
+        bar.ActivateForTest(FindBar::Bar::OptionsHit);
+        Require(menus == 1 && menuTop == br.bottom + static_cast<LONG>(std::lround(6 * scale)) && menuAnchor.right > menuAnchor.left, "Adresse 15: Options opens the menu 6 DIP under the bar");
+        Require(last.matchCase && !last.wholeWord, "Adresse 15: the chosen option toggles and re-queries");
+        bar.PaintForTest(); Require(bar.RenderForTest(root, (root + L"/build/sandbox/render_find_bar_narrow.png").c_str(), 192), "Adresse 15: narrow bar renders (PNG)");
+        answer = 0; bar.ActivateForTest(FindBar::Bar::OptionsHit); Require(menus == 2 && last.matchCase, "Adresse 15: menu dismissed: nothing changes");
+        // Ctrl+F in the other page of a split view: the 150 ms exit (click-through), then the entry there.
+        RECT other = pageOf(360); OffsetRect(&other, static_cast<LONG>(std::lround(400 * scale)), 0);
+        bar.Move(other); Require(bar.MovingForTest() && bar.Visible() && (GetWindowLongPtrW(bar.Window(), GWL_EXSTYLE) & WS_EX_TRANSPARENT), "Adresse 15: leaving its page, click-through");
+        bar.Frame(Motion::Now() + Motion::Milliseconds(200)); bar.Frame(Motion::Now() + Motion::Milliseconds(1000));
+        RECT mr{}; GetWindowRect(bar.Window(), &mr);
+        Require(!bar.MovingForTest() && mr.right == other.right - static_cast<LONG>(std::lround(8 * scale)) && !(GetWindowLongPtrW(bar.Window(), GWL_EXSTYLE) & WS_EX_TRANSPARENT), "Adresse 15: enters the other page, takes the pointer again");
+        // Reduced motion: no spring, 100 ms fades only.
+        bar.SetReducedMotion(true); bar.Reposition(pageOf(436)); settle(); bar.Reposition(pageOf(360));
+        Require(bar.FieldRightForTest(Motion::Now()) == 198, "Adresse 15: reduced motion: the field's width at once");
+        bar.Dispose();
+    }
     // --- Context toast (A7 / C8 / C9): callback exactly once on every path.
     {
         ContextToast::Toast toast; Require(toast.Create(instance, owner, root), "toast created");
