@@ -56,7 +56,7 @@ int main() {
     Check(I18n::Decimal(1.5, 1) == L"1.5" && I18n::Percent(100) == L"100%", "English decimal point, « 100% »");
     Check(I18n::U8(I18n::Id::language_label) == "Language", "U8 follows the language");
     I18n::SetForProcess(Locale::Fr);
-    Check(std::string(I18n::U8(I18n::Id::language_pending)) == "Fermez toutes les fen\xC3\xAAtres de Browser pour l\xE2\x80\x99appliquer.", "back to French");
+    Check(std::string(I18n::U8(I18n::Id::language_pending)) == "Fermez toutes les fen\xC3\xAAtres de Browser pour l\xE2\x80\x99" "appliquer.", "back to French");
 
     // Preference file: parse.
     using UiLanguage::Status;
