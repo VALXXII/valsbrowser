@@ -752,6 +752,15 @@ static int KeptAsideChecks(const std::wstring& root) {
                "N1 review 2/5 (Designer 17/12): a copy gone or refused: « Copy gone », its sentence and code, « Retry », « Remove »");
         { Item n = g; n.uri.clear(); expect(FailureTip(n).sentence == TR(download_tip_no_address) && ActionsFor(n).first == Action::None, "N1: copy gone without an address: never « Download the file again »"); }
     }
+    {   // review (target): row ids are per profile; a later answer acts only in the same profile and on the same copy
+        std::vector<Item> listA{items[0]}, listB{items[0]};
+        listB[0].kept = L"C:\\q\\kept-downloads\\aside\\9-1-other.pdf";   // profile B: the same id, another copy
+        const KeptTarget t{items[0].id, L"C:\\p", items[0].kept};
+        expect(FindKeptTarget(listA, L"c:\\P", t) == &listA[0], "N1 review: the target found in its own profile (case ignored)");
+        expect(!FindKeptTarget(listB, L"C:\\q", t) && !FindKeptTarget(listB, L"C:\\p", t), "N1 review: « Try again » in another profile, or the same id with another copy: nothing");
+        Item done = listA[0]; done.state = State::Completed; done.kept.clear(); std::vector<Item> saved{done};
+        expect(!FindKeptTarget(saved, L"C:\\p", t) && !FindKeptTarget(listA, L"C:\\p", KeptTarget{}), "N1 review: a row no longer kept aside, or no target: nothing");
+    }
     {   // review 3: a refused delete says why and what to do; a failed Save as says it aloud, with its cause when known
         expect(DeleteCopyFailedDetail(32) == L"Another program (often your antivirus) is still using it. It stays kept aside." && DeleteCopyFailedDetail(33) == DeleteCopyFailedDetail(32)
                && DeleteCopyFailedDetail(5) == L"Windows refused to delete it. It stays kept aside. Try again, or move it with Save as\u2026", "N1 review 3 (Designer 17/12): the refused delete's detail: a program holds it, or Windows refused (no code)");

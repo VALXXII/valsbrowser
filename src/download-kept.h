@@ -9,6 +9,13 @@
 void AskModal(NativeChrome::Modal::Spec spec,const std::shared_ptr<Tab>& tab,std::function<void(const NativeChrome::Modal::Result&)> done);
 void DownloadNotice(const std::wstring& message,const std::wstring& detail,const wchar_t* automationId,std::function<void()> retry=nullptr);   // src/main.cpp, after elements-integration.h
 void DownloadAction(int id,DL::Action action);
+// The row a later answer acts on (review: per profile, the same copy): its target now, then the row only if it still is.
+DL::KeptTarget KeptTargetOf(const DL::Item& item){return {item.id,dataDir,item.kept};}
+DL::Item* KeptTargetRow(const DL::KeptTarget& t,const wchar_t* when){
+    auto* row=DL::FindKeptTarget(downloads,dataDir,t);
+    if(!row)Log(std::wstring(L"DOWNLOAD kept aside: ")+when+L": another profile or another copy now, nothing done");   // i18n-exempt: log text
+    return row;
+}
 
 // The row of a keep: by its id, else (a leftover adopted at the start, ids 900000000+) the list's row for that file.
 DL::Item* KeptRow(int id,const std::wstring& path){
@@ -114,9 +121,10 @@ void KeepNotKept(DL::Item* item,unsigned long error){
 }
 // A file saved from its hidden copy: attachment services every time (review 4: for KEEP_REMOVED that very pass removed the
 // original, so the saved copy must face it again); a removal with a virus verdict says it, another removal shows the file gone.
-void CheckSavedKept(int id,std::wstring path,std::shared_ptr<std::atomic<int>> done,std::shared_ptr<std::atomic<long>> result,int tries){
-    if(!done->load()){if(tries<600)DeferAfter(100,[=]{CheckSavedKept(id,path,done,result,tries+1);});return;}
+void CheckSavedKept(int id,std::wstring path,std::wstring profile,std::shared_ptr<std::atomic<int>> done,std::shared_ptr<std::atomic<long>> result,int tries){
+    if(!done->load()){if(tries<600)DeferAfter(100,[=]{CheckSavedKept(id,path,profile,done,result,tries+1);});return;}
     if(done->load()==1||GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES)return;
+    if(!DL::SamePathNoCase(dataDir,profile)){Log(L"DOWNLOAD kept aside, saved: the answer came in another profile, its row is marked at its next look");return;}   // RefreshMissing shows it gone
     auto* item=FindDownload(id);if(!item||item->path!=path||item->state!=DL::State::Completed)return;
     if(VirusVerdict(result->load())){item->state=DL::State::Failed;item->reason=DL::ReasonCode(I18n::Id::download_blocked_dangerous);Log(L"DOWNLOAD kept aside, saved: removed with a virus verdict");}
     else{item->missing=true;Log(L"DOWNLOAD kept aside, saved: removed by attachment services");}
@@ -130,9 +138,9 @@ void SaveKeptAs(int id){
     auto* item=FindDownload(id);if(!item||!DL::KeptAside(*item))return;
     if(!KeptCopyAccepted(item->kept)){std::vector<DL::Item> one{*item};VetKeptCopies(one,L"Save as");*item=one[0];SaveDownloads();DownloadsChanged();return;}   // i18n-exempt: log text
     if(!KeptCopyThere(*item)){KeptCopyGoneNow(*item,L"before Save as");return;}   // review 2: checked before the dialog opens (i18n-exempt: log text)
-    std::wstring path=item->path;bool chosen=false;
+    std::wstring path=item->path;bool chosen=false;const auto target=KeptTargetOf(*item);
     if(!AskDownloadPath(path,std::filesystem::path(item->path).parent_path().wstring(),&chosen)||!chosen)return;
-    item=FindDownload(id);if(!item||!DL::KeptAside(*item)||!KeptCopyAccepted(item->kept))return;   // the dialog pumps messages: the row may have changed
+    item=KeptTargetRow(target,L"Save as");if(!item||!KeptCopyAccepted(item->kept))return;   // i18n-exempt: log text   // the dialog pumps messages: the profile or the row may have changed
     if(!KeptCopyThere(*item)){KeptCopyGoneNow(*item,L"while the save dialog was open");return;}   // i18n-exempt: log text
     const auto copy=item->kept;
     if(!MoveFileExW(copy.c_str(),path.c_str(),MOVEFILE_COPY_ALLOWED|MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){   // the dialog asked before replacing
@@ -147,7 +155,7 @@ void SaveKeptAs(int id){
     const auto uri=item->uri;
     SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);   // the list is merged: `item` is not used after this
     {   auto done=std::make_shared<std::atomic<int>>(0);auto result=std::make_shared<std::atomic<long>>(0);
-        QuarantineKeptFile(path,SavedKeptSource(uri),done,result);CheckSavedKept(id,path,done,result,0);
+        QuarantineKeptFile(path,SavedKeptSource(uri),done,result);CheckSavedKept(id,path,dataDir,done,result,0);
         Log(L"DOWNLOAD kept aside, saved: attachment services check it");
     }
 }
@@ -160,32 +168,32 @@ NativeChrome::Modal::Spec DeleteKeptCopySpec(const std::wstring& name){
     s.buttons={MD::Make(MD::CancelButton,TR(common_cancel),MD::Role::Secondary,false,true,true,L"DialogCancel"),MD::Make(MD::AcceptButton,TR(common_delete),MD::Role::Secondary,false,false,false,L"DialogDelete")};
     return s;
 }
-void RetryDeleteKeptCopy(int id);
-void DeleteKeptCopy(int id){
-    auto* item=FindDownload(id);if(!item||!DL::KeptAside(*item))return;
+void RetryDeleteKeptCopy(const DL::KeptTarget& target);
+void DeleteKeptCopy(const DL::KeptTarget& target){
+    auto* item=KeptTargetRow(target,L"delete");if(!item)return;const int id=item->id;   // i18n-exempt: log text
     if(!KeptCopyAccepted(item->kept)){std::vector<DL::Item> one{*item};VetKeptCopies(one,L"delete");*item=one[0];SaveDownloads();DownloadsChanged();return;}
     const auto copy=item->kept;
     if(!DeleteFileW(copy.c_str())){const DWORD error=GetLastError();
         if(GetFileAttributesW(copy.c_str())!=INVALID_FILE_ATTRIBUTES){   // review 3: never a silent failure: the notice says why and what to do
             Log(L"DOWNLOAD kept aside: the copy could not be deleted ("+std::to_wstring(error)+L")");
-            // a program holds it: « Réessayer » deletes again without asking again (the row found by its id, the copy checked again)
-            DownloadNotice(TR(download_delete_copy_failed),DL::DeleteCopyFailedDetail(error),L"DownloadKeptDeleteFailed",DL::DeleteCopyHeld(error)?std::function<void()>([id]{RetryDeleteKeptCopy(id);}):nullptr);return;}}   // i18n-exempt: UIA id
+            // a program holds it: « Réessayer » deletes again without asking again (the row of this profile with this very copy, checked again)
+            DownloadNotice(TR(download_delete_copy_failed),DL::DeleteCopyFailedDetail(error),L"DownloadKeptDeleteFailed",DL::DeleteCopyHeld(error)?std::function<void()>([target]{RetryDeleteKeptCopy(target);}):nullptr);return;}}   // i18n-exempt: UIA id
     Log(L"DOWNLOAD kept aside: the copy deleted by the person: "+DL::FileName(item->path));
     DeleteFileW(KeptDownloads::SidecarOf(copy).c_str());
     DownloadAction(id,DL::Action::Remove);
 }
 // The notice's « Réessayer »: the row gone meanwhile, nothing; its copy gone, the row says it; else the delete again.
-void RetryDeleteKeptCopy(int id){
-    auto* item=FindDownload(id);if(!item||!DL::KeptAside(*item))return;
+void RetryDeleteKeptCopy(const DL::KeptTarget& target){
+    auto* item=KeptTargetRow(target,L"delete tried again");if(!item)return;   // i18n-exempt: log text
     Log(L"DOWNLOAD kept aside: delete tried again from the notice");
     if(!KeptCopyThere(*item)){KeptCopyGoneNow(*item,L"before the delete was tried again");return;}   // i18n-exempt: log text
-    DeleteKeptCopy(id);
+    DeleteKeptCopy(target);
 }
 void AskDeleteKeptCopy(int id){
     auto* item=FindDownload(id);if(!item||!DL::KeptAside(*item))return;
     if(!KeptCopyThere(*item)){KeptCopyGoneNow(*item,L"before the delete question");return;}   // nothing to delete: the row says it, « Retirer » takes it away (i18n-exempt: log text)
     Log(L"DOWNLOAD kept aside: delete question asked");
-    AskModal(DeleteKeptCopySpec(DL::FileName(item->path)),nullptr,[id](const NativeChrome::Modal::Result& r){Log(std::wstring(L"DOWNLOAD kept aside: delete question answered ")+(r.button==NativeChrome::Modal::AcceptButton?L"Delete":L"Cancel"));if(r.button==NativeChrome::Modal::AcceptButton)DeleteKeptCopy(id);});
+    AskModal(DeleteKeptCopySpec(DL::FileName(item->path)),nullptr,[target=KeptTargetOf(*item)](const NativeChrome::Modal::Result& r){Log(std::wstring(L"DOWNLOAD kept aside: delete question answered ")+(r.button==NativeChrome::Modal::AcceptButton?L"Delete":L"Cancel"));if(r.button==NativeChrome::Modal::AcceptButton)DeleteKeptCopy(target);});
 }
 // The row's menu (right click, Shift+F10, the Menu key): « Enregistrer sous… », a separator, « Supprimer la copie… ».
 DL::Action DownloadRowMenu(int,POINT at,const RECT* anchor,bool keyboard,NativeChrome::DownloadsUI::RowMenuEnd& end){

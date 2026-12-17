@@ -421,6 +421,20 @@ inline bool KeptCopyPlace(const std::wstring& copy, const std::wstring& keptRoot
     for (wchar_t c : name) if (c < 32) return false;
     return same(folder, keptRoot) || same(folder, keptRoot + L"\\aside");
 }
+// N1 review: a kept-aside row acted on after a wait (the delete question, the save dialog, the notice's « Réessayer », the
+// attachment services' answer) is the row it was asked for only in the same profile (row ids are per profile: a switch in
+// the same window reads another list) and with the same hidden copy; otherwise nothing is done.
+struct KeptTarget { int id = 0; std::wstring dataDir, copy; };
+inline bool SamePathNoCase(const std::wstring& a, const std::wstring& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) if (std::towlower(a[i]) != std::towlower(b[i])) return false;
+    return true;
+}
+inline Item* FindKeptTarget(std::vector<Item>& rows, const std::wstring& dataDir, const KeptTarget& t) {
+    if (t.dataDir.empty() || !SamePathNoCase(dataDir, t.dataDir)) return nullptr;
+    for (auto& row : rows) if (row.id == t.id) return KeptAside(row) && SamePathNoCase(row.kept, t.copy) ? &row : nullptr;
+    return nullptr;
+}
 // The hidden copy is gone (removed by an antivirus or by hand) or cannot be accepted: no copy to save any more, an ordinary
 // failure « Copie disparue » (KEEP_COPY_GONE, Designer 17/12), « Réessayer » from its address when it has one, « Retirer ».
 inline void CopyGone(Item& item) { item.state = State::Failed; item.canResume = false; item.kept.clear(); item.keptSaveFailed.clear(); item.reason = ReasonCode(I18n::Id::download_kept_copy_gone) + L"#KEEP_COPY_GONE"; }
