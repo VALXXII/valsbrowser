@@ -70,10 +70,10 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             return self.stream('application/octet-stream', 'attachment; filename="report.bin"')
         if path == '/invoice.pdf':   # shown inline by the server: only the download attribute saves it
             return self.stream('application/pdf')
-        if path == '/hold.zip':
+        if path in ('/hold.zip', '/hold2.zip'):
             if HOLD['value']:
                 time.sleep(15)
-            return self.stream('application/zip', 'attachment; filename="hold.zip"')
+            return self.stream('application/zip', f'attachment; filename="{path[1:]}"')
         if path == '/expiring.zip':
             if EXPIRED['value']:
                 return self.body('text/html; charset=utf-8', b'<!doctype html><title>Sign in</title><form>sign in</form>')
@@ -207,11 +207,12 @@ def main() -> int:
               saved=[r[:1] + r[5:6] for r in saved])
         time.sleep(16)   # the site answers after all: nothing starts
         seg = b.log()[mark:]
-        check('cancel_while_waiting_back_to_cancelled', len(listed) == 1 and listed[0][0] == 'X' and 'DOWNLOAD started hold.zip' not in seg and not (downloads / 'hold.zip').exists(),
+        check('cancel_while_waiting_back_to_cancelled', len(listed) == 1 and listed[0][0] == 'X' and 'DOWNLOAD started hold.zip' not in seg and not (downloads / 'hold.zip').exists()
+              and not (b.app / 'home' / 'Downloads' / 'hold.zip').exists(),   # nor saved by the engine on its own
               rows=[r[:1] + r[5:6] for r in rows(b.model(), 'hold.zip')], log=[l for l in seg.splitlines() if l.startswith('DOWNLOAD')][-8:])
 
     def close_while_waiting(b, op):   # 5. the window closed while the site has not answered: « Coupé à la fermeture »
-        started, cancel, stopped = cancelled(b, op, f"location.href='{base}/hold.zip'", 'hold.zip')
+        started, cancel, stopped = cancelled(b, op, f"location.href='{base}/hold2.zip'", 'hold2.zip')
         HOLD['value'] = True; SLOW['value'] = False; mark = len(b.log())
         retry = b.uia(uia, 'DownloadRetry'); time.sleep(1.5)
         for h in desk.run(lambda: hd.windows_of(b.pid, 'LisiereBrowser')) or []:
@@ -221,10 +222,10 @@ def main() -> int:
         exited = k32.WaitForSingleObject(b.pi.hProcess, 30000) == 0
         seg = b.log()[mark:]
         b.finish(); b.closed_by_test = True
-        listed = rows(b.model(), 'hold.zip')
+        listed = rows(b.model(), 'hold2.zip')
         time.sleep(16)
         check('close_while_waiting_leaves_stopped_on_close', bool(started and stopped) and exited and len(listed) == 1 and listed[0][0] == 'F'
-              and listed[0][5].startswith('@download_error_stopped_on_close') and not (downloads / 'hold.zip').exists(),
+              and listed[0][5].startswith('@download_error_stopped_on_close') and not (downloads / 'hold2.zip').exists(),
               retry=retry, confirm=confirm, exited=exited, rows=[r[:1] + r[5:6] for r in listed], log=[l for l in seg.splitlines() if l.startswith('DOWNLOAD')][-8:])
 
     try:

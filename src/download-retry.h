@@ -28,6 +28,9 @@ void EndRetry(const std::shared_ptr<RetryJob>& job, bool keep = false, bool now 
     if (!job) return;
     job->done = true; retryJobs.erase(std::remove(retryJobs.begin(), retryJobs.end(), job), retryJobs.end());
     if (!keep && job->view && job->view->p) {
+        // Its request stopped first: an answer arriving after × or the 30 s would otherwise still be saved by the engine
+        // (a download with no view raises no event here: no row, no check of ours).
+        if (job->web.p) job->web->Stop();
         if (now) job->view->p->Close();
         else Defer([view = job->view] { if (view->p) view->p->Close(); });
     }
