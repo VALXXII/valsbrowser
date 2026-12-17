@@ -78,9 +78,14 @@ int main() {
     auto restored = ErrorPages::Html(Kind::Offline, L"https://lemonde.fr", token, true, back);
     Require(Has(restored, L"Connexion rétablie") && Has(restored, L"Rechargement…") && Has(restored, L"aria-disabled=\"true\""), "reprise state");
     // #121 « Reprise » (1M20-0): wifi-checkmark in the accent, the shorter text; the live page turns to it on « online ».
-    Require(Has(restored, L"<body class=\"back\">") && Has(restored, L"id=\"wc\"") && Has(restored, L"#7A95FF") && Has(restored, L"#1C2452") && Has(restored, L"Vérifiez le Wi-Fi ou le câble.</p>"), "reprise: accent icon and shorter text shown");
-    Require(Has(offline, L"<body><main") && Has(offline, L".back .off,body:not(.back) .on{display:none}") && Has(offline, L"classList.add(\"back\")") && Has(offline, L"const BACK=\"Connexion rétablie\""), "offline: the page turns to the reprise state when the network returns");
-    Require(Has(offline, L"id=\"wo\"") && Has(offline, L"#4A1E1A") && Has(offline, L"<div class=\"icon off\">"), "offline: wifi-off glass icon, dark glass part");
+    Require(Has(restored, L"<body class=\"back\">") && Has(restored, L"id=\"wc\"") && Has(restored, L"#7A95FF") && Has(restored, L"#1C2452") && Has(restored, L"<p class=\"on\">Rechargement de <b>lemonde.fr</b>…</p>"), "reprise: accent icon and shorter text shown");
+    // QA 16/12 Adresse 13 (Designer's texts for 1M20-0): « De nouveau en ligne », « Rechargement de lemonde.fr… » on one line, cross-faded
+    // in the same grid cell as the offline texts (no height jump), the faded one hidden from screen readers, none with reduced motion.
+    Require(Has(restored, L"<title>De nouveau en ligne</title>") && Has(restored, L"<h1 class=\"x\"><span class=\"off\">Vous êtes hors ligne</span><span class=\"on\">De nouveau en ligne</span></h1>") && !Has(restored, L"aucun réseau. Vérifiez le Wi-Fi ou le câble.</p>"), "reprise: the approved title and text, never « aucun réseau » once back");
+    Require(Has(restored, L".x>*{grid-area:1/1;") && Has(restored, L"transition:opacity 160ms ease-out,visibility 0s 160ms") && Has(restored, L".x>p.on{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"), "reprise: cross-fade in place, one line");
+    { ErrorPages::Extras still; still.reducedMotion = true; Require(Has(ErrorPages::Html(Kind::Offline, L"https://lemonde.fr", token, false, still), L".x>*{transition:none!important}"), "reprise: no cross-fade with reduced motion"); }
+    Require(Has(offline, L"<body><main") && Has(offline, L".back .x>.off,body:not(.back) .x>.on{opacity:0;visibility:hidden;") && Has(offline, L"classList.add(\"back\");document.title=BACK_TITLE") && Has(offline, L"const BACK=\"Connexion rétablie\""), "offline: the page turns to the reprise state when the network returns");
+    Require(Has(offline, L"id=\"wo\"") && Has(offline, L"#4A1E1A") && Has(offline, L"<div class=\"icon x\"><span class=\"off\">"), "offline: wifi-off glass icon, dark glass part");
     auto dns = ErrorPages::Html(Kind::NameNotResolved, L"https://lemond.fr/", token, false);
     Require(Has(dns, L"Ce site est introuvable") && Has(dns, L"Rechercher « lemond.fr »") && Has(dns, L"data-action=\"search\"") && !Has(dns, L"Nouvel essai"), "DNS: search, never auto retry");
     ErrorPages::Extras ex; ex.code = L"ERR_CONNECTION_REFUSED"; ex.address = ErrorPages::AddressOf(L"http://localhost:3000"); ex.tries = ErrorPages::TriesText(2, L"14:32");

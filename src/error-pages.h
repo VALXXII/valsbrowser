@@ -454,29 +454,34 @@ inline std::wstring Html(Kind kind, const std::wstring& url, const std::wstring&
     const bool offline = kind == Kind::Offline, details = c.secondaryAction == Action::Details, certificate = kind == Kind::Certificate;
     const bool sheet = details || certificate, restored = offline && extras.restored;
     const int delay = retrying ? 0 : AutoRetryDelay(kind, extras.attempt);
-    std::wstring h = Head(c.title, extras, sheet);
+    std::wstring h = Head(restored ? std::wstring(TR(error_online_title)) : c.title, extras, sheet);
     h += LR"CSS(button:focus-visible{outline:none;box-shadow:inset 0 0 0 1px #FFFFFF80}
 .status{display:flex;align-items:center;gap:8px;padding-top:24px;font-size:14px;line-height:20px;color:#FFFFFF80}
 .status i{width:6px;height:6px;border-radius:3px;background:#FFFFFF66;flex:none}
 .back .status{color:#FFFFFFB3}.back .status i{background:#3E67FF}
-.back .off,body:not(.back) .on{display:none}
+/* QA 16/12 Adresse 13 (Designer, 1M20-0 texts): « De nouveau en ligne » cross-fades over « Vous êtes hors ligne » in the same
+   place (both kept in one grid cell: no height jump), the hidden one out of the accessibility tree once faded. */
+.x{display:grid;justify-items:center;align-items:start}.x>*{grid-area:1/1;max-width:100%;min-width:0;transition:opacity 160ms ease-out,visibility 0s}
+.back .x>.off,body:not(.back) .x>.on{opacity:0;visibility:hidden;transition:opacity 160ms ease-out,visibility 0s 160ms}
+.x>p.on{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (prefers-reduced-motion:reduce){.x>*{transition:none!important}}
 .retry{display:flex;flex-direction:column;align-items:center;gap:8px;padding-top:24px;font-size:14px;line-height:20px;color:#FFFFFF80;font-feature-settings:"tnum"}
 .sheet:not([hidden])~.retry{display:none}
 .track{width:120px;height:2px;border-radius:1px;background:#FFFFFF14;overflow:hidden}.fill{height:2px;border-radius:1px;background:#FFFFFF80;width:0}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 )CSS";
     if (sheet) h += SheetCss();
-    h += extras.reducedMotion ? L"" : L"main{animation:in 160ms ease-out}@keyframes in{from{opacity:0;transform:translateY(8px)}}@media (prefers-reduced-motion:reduce){main{animation:none}}";
+    h += extras.reducedMotion ? L".x>*{transition:none!important}" : L"main{animation:in 160ms ease-out}@keyframes in{from{opacity:0;transform:translateY(8px)}}@media (prefers-reduced-motion:reduce){main{animation:none}}";
     // The sentence is escaped first, then the escaped host (in bold) and cause go into it: page text never becomes markup.
     const std::wstring named = kind == Kind::Generic ? HostPathOf(url) : host;   // the generic page names the page (1SZ1-0)
     auto sentence = [&](const wchar_t* text) { return I18n::FormatText(WebText::Html(text).c_str(), {L"<b>" + WebText::Html(named) + L"</b>", WebText::Html(certificate ? CertificateCause(extras.certStatus) : std::wstring())}); };
     h += std::wstring(L"</style><body") + (restored ? L" class=\"back\"" : L"") + L"><main role=\"main\">";
     // Offline also carries the « Reprise » state (1M20-0: wifi-checkmark, shorter text), shown when the network returns.
-    if (offline) h += std::wstring(L"<div class=\"icon off\">") + IconWifiOff() + L"</div><div class=\"icon on\">" + IconWifiCheck() + L"</div>";   // i18n-exempt: CSS classes
+    if (offline) h += std::wstring(L"<div class=\"icon x\"><span class=\"off\">") + IconWifiOff() + L"</span><span class=\"on\">" + IconWifiCheck() + L"</span></div>";   // i18n-exempt: CSS classes
     else if (const wchar_t* icon = IconFor(kind)) h += std::wstring(L"<div class=\"icon\">") + icon + L"</div>";
-    h += L"<div class=\"text\"><h1>" + WebText::Html(c.title) + L"</h1>";
-    if (offline) h += L"<p class=\"off\">" + sentence(c.body.c_str()) + L"</p><p class=\"on\">" + sentence(TR(error_offline_body_restored)) + L"</p>";
-    else h += L"<p>" + sentence(c.body.c_str()) + L"</p>";
+    if (offline) h += L"<div class=\"text\"><h1 class=\"x\"><span class=\"off\">" + WebText::Html(c.title) + L"</span><span class=\"on\">" + WebText::Html(TR(error_online_title)) + L"</span></h1>"
+        L"<div class=\"x\"><p class=\"off\">" + sentence(c.body.c_str()) + L"</p><p class=\"on\">" + sentence(TR(error_offline_body_restored)) + L"</p></div>";
+    else h += L"<div class=\"text\"><h1>" + WebText::Html(c.title) + L"</h1><p>" + sentence(c.body.c_str()) + L"</p>";
     h += L"</div>";
     const std::wstring primaryLabel = retrying ? std::wstring(TR(error_reloading)) : c.primary;
     // One row for every variant, in DOM order so Tab follows what is seen (PrimaryLast). Labels never wrap
@@ -502,7 +507,7 @@ inline std::wstring Html(Kind kind, const std::wstring& url, const std::wstring&
     // Texts the script writes itself, from the catalog (escaped for a JS string), only where the page uses them.
     h += L"const RELOADING=\"" + WebText::Js(TR(error_reloading)) + L"\";";
     if (delay) h += L"const RETRY_IN=\"" + WebText::Js(TR(error_retry_in)) + L"\",ESSAI=\"" + WebText::Js(essayPrefix.empty() ? std::wstring() : essayPrefix + TR(error_retry_in_inline)) + L"\";";
-    if (offline) h += L"const BACK=\"" + WebText::Js(TR(error_connection_back)) + L"\";";
+    if (offline) h += L"const BACK=\"" + WebText::Js(TR(error_connection_back)) + L"\",BACK_TITLE=\"" + WebText::Js(TR(error_online_title)) + L"\";";
     h += LR"JS(const send=a=>{try{window.chrome.webview.postMessage(JSON.stringify({token:T,action:a}))}catch(e){}};
 const P=document.getElementById("primary"),S=document.getElementById("secondary"),D=document.getElementById("details");
 const reload=a=>{if(busy)return;busy=true;if(P.dataset.action==="retry"){P.textContent=RELOADING;P.setAttribute("aria-disabled","true")}send(a)};
@@ -517,7 +522,7 @@ try{window.chrome.webview.addEventListener("message",e=>{if(e.data!=="copied")re
 addEventListener("keydown",e=>{if(e.key==="Escape")for(const t of document.querySelectorAll(".tip"))t.classList.add("hid")});
 addEventListener("keydown",e=>{if(e.key==="F5"||((e.ctrlKey||e.metaKey)&&(e.key==="r"||e.key==="R"))){e.preventDefault();reload("retry")}});
 )JS";
-    if (offline) h += LR"JS(addEventListener("online",()=>{document.body.classList.add("back");document.getElementById("st").textContent=BACK;reload("retry")});)JS";
+    if (offline) h += LR"JS(addEventListener("online",()=>{document.body.classList.add("back");document.title=BACK_TITLE;document.getElementById("st").textContent=BACK;reload("retry")});)JS";
     if (delay) {
         // The bar glides over the whole wait (one linear transition from where it is); the seconds come from the clock,
         // not from a chain of timers. Reduced motion: no glide, the bar steps with the seconds.
