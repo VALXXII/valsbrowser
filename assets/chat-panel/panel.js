@@ -3027,6 +3027,7 @@
     // quality pass of 16 Dec, zone Chat (the catalog's French; tests/chat-panel/qc_chat.py checks they match)
     chat_err_image_heavy: "Image trop lourde : 9 Mo au plus. Choisissez une image plus légère.",
     agents_action_update: "Mettre à jour",
+    chat_copy_failed_said: "Copie impossible : Windows a refusé l'accès au presse-papiers. Réessayez.",
   };
   function tr(id, ...args) {
     const s = (L10N.strings && typeof L10N.strings[id] === "string" && L10N.strings[id]) || CB_FR[id] || "";
@@ -3918,9 +3919,12 @@
   let lastCopy = null;
   function onCopyDone(m) {
     const b = lastCopy;
-    if (!b || !m.ok) return;
-    const span = b.querySelector("span");
+    if (!b) return;
     const cb = !BUB();
+    // QC chat 15: a copy the clipboard refused is said, with its reason and what to do (never silence); an icon-only button
+    // (« Copier la réponse ») has no word to change: « Copié. » is said only
+    if (!m.ok) { say(tr("chat_copy_failed_said")); return; }
+    const span = b.querySelector("span");
     if (span) { span.textContent = cb ? tr("chat_cb_copied") : "Copié"; setTimeout(() => { span.textContent = cb ? tr("chat_cb_copy") : "Copier"; }, 1500); }
     say(cb ? tr("chat_cb_copied_said") : "Copié.");
   }
@@ -4132,7 +4136,7 @@
     closeFollows(t);
     if (t.b) bStatus(t);   // « S'est arrêté », or « Historique » (Paper 1AE7-0, 1AWI-0): no hover actions, no « Revenir » in the bubble
     else if (m.stopReason !== "error") t.el.appendChild(h("div", { class: "actions" },
-      h("button", { class: "icon-btn", type: "button", "aria-label": "Copier la réponse", onclick: (e) => { lastCopy = null; post("copy", { text: copyText }); } }, icon("copy")),
+      h("button", { class: "icon-btn", type: "button", "aria-label": "Copier la réponse", onclick: (e) => { lastCopy = e.currentTarget; post("copy", { text: copyText }); } }, icon("copy")),   // QC chat 15: its answer is said too
       h("button", { class: "icon-btn", type: "button", "aria-label": "Relancer", onclick: () => post("retry", { turnId: t.id }) }, icon("history"))));
     if (!t.b && m.checkpointId && ID.test(m.checkpointId)) {
       const u = S.users.get(t.userId);

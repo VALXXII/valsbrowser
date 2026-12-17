@@ -129,6 +129,27 @@ try:
         send({"type": "state", "agents": [{"id": "claude-code", "name": "Claude Code", "icon": "claude", "status": "error", "detail": "Préparation échouée : téléchargement abîmé."}], "agentId": "claude-code"}); sleep(.15)
         btn = cdp.js("(()=>{const b=document.querySelector('.dock .strip .btn-s');return b?b.textContent:''})()")
         check(btn == "Réessayer", 11, "any other agent error keeps « Réessayer »", btn)
+    # ------------------------------------------------------------ 15. « Copier la réponse » says it; a refused copy is said
+    if wanted(15):
+        load("cb-replie")
+        cdp.js("window.__said=[];new MutationObserver(()=>{for(const n of document.querySelectorAll('.sr-only'))if(n.textContent)window.__said.push(n.textContent)}).observe(document.body,{subtree:true,childList:true,characterData:true})")
+        has = cdp.js("!!document.querySelector('[aria-label=\"Copier la réponse\"]')")
+        check(has, 15, "the turn has its « Copier la réponse » button")
+        if has:
+            cdp.js("document.querySelector('[aria-label=\"Copier la réponse\"]').click()"); send({"type": "copy.done", "ok": True}); sleep(.6)
+            said = cdp.js("window.__said")
+            check(any("Copié" in s for s in said), 15, "« Copier la réponse »: « Copié. » is said (the host's answer is no longer ignored)", said)
+            cdp.js("window.__said=[];document.querySelector('[aria-label=\"Copier la réponse\"]').click()"); send({"type": "copy.done", "ok": False}); sleep(.6)
+            said = cdp.js("window.__said")
+            check(any("Copie impossible" in s and "Réessayez" in s for s in said) and not any("Copié" in s for s in said), 15, "a refused copy: « Copie impossible : … Réessayez. » is said, never « Copié »", said)
+        load("markdown")
+        cdp.js("window.__said=[];new MutationObserver(()=>{for(const n of document.querySelectorAll('.sr-only'))if(n.textContent)window.__said.push(n.textContent)}).observe(document.body,{subtree:true,childList:true,characterData:true})")
+        code_btn = cdp.js("!!document.querySelector('[aria-label=\"Copier le code\"]')")
+        if code_btn:
+            cdp.js("document.querySelector('[aria-label=\"Copier le code\"]').click()"); send({"type": "copy.done", "ok": False}); sleep(.6)
+            word = cdp.js("document.querySelector('[aria-label=\"Copier le code\"] span').textContent")
+            check(any("Copie impossible" in s for s in cdp.js("window.__said")) and word != "Copié", 15, "« Copier le code » refused: said, and the button never reads « Copié »", word)
+
     check(_cat["agents_action_retry"][1] == _cat["chat_action_retry"][1] == "Try again", 11, "English: one word for « Réessayer » in the chat and Réglages › Agents (« Try again »)", [_cat["agents_action_retry"], _cat["chat_action_retry"]])
     check(not any("in in " in en for _, en in _cat.values()), 11, "English: no « signing in in »", [k for k, v in _cat.items() if "in in " in v[1]])
 
