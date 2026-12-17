@@ -59,7 +59,7 @@ int wmain(int argc, wchar_t** argv) {
                {L"https://news.example.com", {{Permission::Notifications, PermissionState::Block}}}}; }
     std::vector<std::pair<std::wstring, std::size_t>> removedPermissions; int loads = 0;
     std::vector<std::wstring> emails = {L"val@atelier-lumen.fr", L"valentin.m@example.com", L"contact@atelier-lumen.fr", L"v.martin@studio-nord.fr"};
-    std::vector<std::vector<std::wstring>> removedEmails;
+    std::vector<std::vector<std::wstring>> removedEmails; int toastFocus = 0;
     auto hooks = [&] {
         SettingsUI::Drawer::Hooks h;
         h.savedLanguage = [] { return I18n::Current(); };
@@ -77,6 +77,7 @@ int wmain(int argc, wchar_t** argv) {
         h.emails = [&](std::vector<std::wstring>& out) { out = emails; return true; };
         h.removeEmails = [&](const std::vector<std::wstring>& v) { removedEmails.push_back(v); for (const auto& e : v) emails.erase(std::remove(emails.begin(), emails.end(), e), emails.end()); return true; };
         h.undoEmails = [] {};
+        h.focusToast = [&] { ++toastFocus; return true; };
         return h;
     };
     auto shot = [&](SettingsUI::Drawer& dr, const std::wstring& name, float height = 731) {
@@ -202,6 +203,7 @@ int wmain(int argc, wchar_t** argv) {
         dr.FocusForTest(SettingsUI::EmailBase, true); dr.KeyForTest(VK_DELETE);
         Check(removedEmails.size() == 1 && removedEmails[0] == std::vector<std::wstring>{L"val@atelier-lumen.fr"}, "3: Suppr removes that address at once (the host keeps the copy)");
         Check(dr.FocusForTest() == SettingsUI::EmailBase, "3: the focus moves to the next address");
+        { const int f = toastFocus; dr.KeyForTest(VK_F6); Check(toastFocus == f + 1, "3: F6 goes to the e-mail notice (« Annuler »), as for the permissions"); }
         dr.SettleForTest(); rows = 0; for (const auto& s : dr.SlotsForTest()) rows += s.kind == Kind::EmailRow && s.hit ? 1 : 0;
         Check(rows == 3, "3: three addresses left");
         shot(dr, L + L"-03-after-remove", 920);

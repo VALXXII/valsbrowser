@@ -3348,7 +3348,10 @@ void CreateSettingsPanel(){
     hooks.setPermission=SetSitePermission;
     hooks.resetSites=ResetSitePermissions;
     hooks.removePermissions=RemoveSitePermissions;hooks.undoPermissions=UndoSitePermissions;   // QC Réglages 1
-    hooks.focusToast=[]{return permissionsUndo.active&&!permissionsUndo.undone&&contextToast.Focus();};
+    hooks.focusToast=[]{   // F6 from the drawer: only to a notice the drawer raised (permissions, e-mails), never to another one
+        if(!contextToast.Visible())return false;const std::wstring& id=contextToast.Current().automationId;
+        const bool ours=(id==L"PermissionsRemovedToast"&&permissionsUndo.active&&!permissionsUndo.undone)||id==L"EmailsRemovedToast"||id==L"EmailsRestoreFailedToast"||id==L"EmailsRemoveFailedToast"||id==L"EmailsStartEmptyFailedToast";
+        return ours&&contextToast.Focus();};
     hooks.keepOpenFor=[](HWND h){return h&&h==contextToast.Window();};
     if(!privateWindow){   // QC Réglages 3: a private window keeps no e-mail, and shows none
         hooks.emails=[](std::vector<std::wstring>& out){return FormsDrawerList(out);};

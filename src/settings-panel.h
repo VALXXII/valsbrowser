@@ -3062,7 +3062,7 @@ private:
             if (w == VK_DELETE && IsEmail(focus_) && Current() == View::Emails) { keyboard_ = true; RemoveEmails({focus_ - EmailBase}, Motion::Now()); return 0; }   // QC Réglages 3: Suppr = Retirer
             if (w == 'Z' && GetKeyState(VK_CONTROL) < 0 && emailsUndoPending_ && Current() == View::Emails && hooks_.undoEmails) { keyboard_ = true; hooks_.undoEmails(); return 0; }
             if (w == 'Z' && GetKeyState(VK_CONTROL) < 0 && removalPending_ && hooks_.undoPermissions) { keyboard_ = true; hooks_.undoPermissions(); return 0; }   // QC Réglages 1: = « Annuler »
-            if (w == VK_F6 && GetKeyState(VK_CONTROL) >= 0 && removalPending_ && hooks_.focusToast && hooks_.focusToast()) return 0;   // to the toast's « Annuler »
+            if (w == VK_F6 && GetKeyState(VK_CONTROL) >= 0 && (removalPending_ || Current() == View::Emails) && hooks_.focusToast && hooks_.focusToast()) return 0;   // to the toast's « Annuler » / « Réessayer » (the host says whether one of ours is up)
             // Escape and Backspace step back out of a sub-view; Escape on the main view closes.
             if (w == VK_ESCAPE && depth_ == 0 && Searching()) { keyboard_ = true; ClearSearch(); Interact(hover_, pressed_); return 0; }
             if ((w == VK_ESCAPE || w == VK_BACK || (w == VK_LEFT && GetKeyState(VK_MENU) < 0)) && depth_ > 0) { keyboard_ = true; Navigate(depth_ - 1, Motion::Now()); Interact(hover_, pressed_); RefreshTips(); return 0; }
