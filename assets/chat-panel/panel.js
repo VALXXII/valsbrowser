@@ -4794,7 +4794,8 @@
     const el = a.el;
     el.classList.add("ask-out"); el.inert = true; el.removeAttribute("role"); el.setAttribute("aria-hidden", "true");
     setTimeout(() => el.remove(), 140);   // 120 ms + one image (a hidden page never sends animationend)
-    if (back && a.anchor.isConnected) a.anchor.focus({ preventScroll: true });
+    const at = a.sel && !a.anchor.isConnected ? historyEl.querySelector(a.sel) : a.anchor;   // its row drawn again meanwhile
+    if (back && at && at.isConnected) at.focus({ preventScroll: true });
   }
   function askWhileWorking(anchor, title, go, same) {
     if (same && S.st.running) { toggleHistory(false); return; }   // the conversation already open: back to it (the host would stop the turn to open it again)
@@ -5080,13 +5081,14 @@
       for (const k of keys) if (k in m) S.st[k] = m[k];
       app.classList.toggle("turn-on", !!S.st.running);   // QC chat 13: no pencil while the agent works
       if (S.st.running && rwAsk && rwAsk.state !== "wait") rwClose(false);   // QC chat 14: nor a « Revenir » question
-      // Designer (17 Dec 2026): the agent finished while « … travaille encore » was asked: it closes with its drawn exit, what
-      // was asked does not start, nothing on screen; « L’agent a terminé. » politely, the focus back on its button
-      if (!S.st.running && busyAsk) { busyClose(true); say(tr("chat_busy_finished")); }
       S.st.agents = (S.st.agents || []).filter((a) => a && ID.test(a.id) && isStr(a.name, 100));
       if (!S.st.agentId && S.st.agents[0]) S.st.agentId = S.st.agents[0].id;
       renderHeader(); renderComposerBar(); updateView(); renderDock(); refreshWaiting();
       if (S.historyOpen) renderHistoryList();
+      // Designer (17 Dec 2026): the agent finished while « … travaille encore » was asked: it closes with its drawn exit, what
+      // was asked does not start, nothing on screen; « L’agent a terminé. » politely, the focus back on its button (after the
+      // history is drawn again: its row is a new one)
+      if (!S.st.running && busyAsk) { busyClose(true); say(tr("chat_busy_finished")); }
       refreshModelMenu();   // #128 v2: an open model menu follows what is not held (a provider's state), never a new list
     },
     // B 1.8: the page's layout — the panel on the right (default) or the comment-mode bubble. Sent at each opening and switch.
