@@ -356,6 +356,7 @@ public:
     // Text fit: the status lane's width and the natural width of the message (its own type).
     float StatusLaneWidthForTest() { const auto l = StatusLane(); return l.right - l.left; }
     float MessageWidthForTest() { return PopupKit::Measure(chrome_, spec_.message, 8192, Title(), false).width; }
+    float DetailWidthForTest() { return PopupKit::Measure(chrome_, spec_.detail, 8192, {14, 20}, false).width; }   // the status detail's one line
     void ExpireForTest() { if (visible_ && !leaving_) Leave(false); }
 };
 } // namespace ContextToast

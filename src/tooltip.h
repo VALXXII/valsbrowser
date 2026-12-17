@@ -266,7 +266,7 @@ class Tip {
     HWND hwnd_ = nullptr, owner_ = nullptr; Chrome chrome_; Chrome* surface_ = &chrome_; PopupKit::Pump pump_; Accessibility::Bridge uia_;
     Content content_; RECT target_{}, bounds_{}; bool hasBounds_ = false; bool shown_ = false, hiding_ = false, pending_ = false, reduced_ = false, blocked_ = false;
     Motion::Tween alpha_; Motion::Time showAt_{}; ULONGLONG hiddenTick_ = 0;
-    float width_ = 0, height_ = 0;
+    float width_ = 0, height_ = 0, offset_ = Layout::offset;
     bool Multi() const { return !content_.detail.empty() || wrapped_; }
     bool wrapped_ = false;
     void SetBounds(const RECT* b) { hasBounds_ = b != nullptr; if (b) bounds_ = *b; }
@@ -334,7 +334,7 @@ class Tip {
     void Place() {
         const SIZE size{PopupKit::Px(owner_, width_), PopupKit::Px(owner_, height_)};
         const RECT area = TooltipPlacement::Bounds(PopupKit::WorkArea(target_), hasBounds_ ? &bounds_ : nullptr);
-        const POINT p = TooltipPlacement::Place(target_, size, area, PopupKit::Px(owner_, Layout::offset), PopupKit::Px(owner_, TooltipPlacement::marginDip)).at;
+        const POINT p = TooltipPlacement::Place(target_, size, area, PopupKit::Px(owner_, offset_), PopupKit::Px(owner_, TooltipPlacement::marginDip)).at;
         SetWindowPos(hwnd_, HWND_TOP, p.x, p.y, size.cx, size.cy, SWP_NOACTIVATE);
         chrome_.Resize();
     }
@@ -409,6 +409,7 @@ public:
     SIZE SizeDip() const { return {static_cast<LONG>(width_), static_cast<LONG>(height_)}; }
     // Fades stay opacity only; reduced motion keeps the same 120 ms opacity fade (no movement exists).
     void SetReducedMotion(bool reduced) { reduced_ = reduced; }
+    void SetOffset(float dip) { offset_ = dip; }   // DIP under the target (6 for the toolbar; the full-screen exit button: 8)
     Motion::Wake NextWake(Motion::Time now) const {
         Motion::Wake w; if (pending_) w = Motion::Deadline(now, showAt_); if (pending_ && !w.delay) w = Motion::Frame();
         if (alpha_.Moving(now)) w = Motion::Earlier(w, Motion::Frame());

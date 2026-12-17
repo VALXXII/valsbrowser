@@ -20,6 +20,11 @@ Checks (each recorded with its observed values in <out>/result.json):
   child_close   window.close() in the child removes only its tab; the opener sees .closed === true
   refused       file:, data:, javascript: and the debug sandbox origin are refused (null, no new page);
                 about:blank then navigated to the debug sandbox is cancelled
+  blob_own      (QA Fenêtres 17) a document the page made itself, window.open(URL.createObjectURL(blob)), opens in a tab
+                of its own (it was refused: nothing happened)
+  blob_other_site  a frame of another site (localhost beside 127.0.0.1) opening a blob of its own is still refused
+  observed_open_without_click  (QA Fenêtres 18, recorded only) window.open from a page that never had a click: does the
+                engine block it, or does the host get the request (« POPUP request web user=0 »)?
   https_only    HTTPS-only (on in this copy) still runs in the popup's first load: an http:// popup to a non-exempt host
                 (popup.test, mapped to 127.0.0.1 by --host-resolver-rules: no DNS leaves the machine) shows the host's
                 « not secure » interstitial
@@ -30,6 +35,9 @@ from __future__ import annotations
 import argparse, ast, base64, ctypes, ctypes.wintypes as W, hashlib, struct, http.server, json, os, shutil, socket, subprocess, sys, threading, time
 import ssl, urllib.parse, urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tests' / 'agent-guard'))
+import agent_guard as G   # noqa: E402  the test browser: no agent, never this computer's (tests/agent-guard)
 
 ROOT = Path(__file__).resolve().parents[2]
 tree = ast.parse((ROOT / 'tests/annotations/sandbox_qa.py').read_text(encoding='utf-8'))   # its stdlib CDP transport only
@@ -90,7 +98,9 @@ def main() -> int:
     env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f'--remote-debugging-port={port} --remote-debugging-address=127.0.0.1 '
                '"--host-resolver-rules=MAP popup.test 127.0.0.1, MAP later.test 127.0.0.1"')
     http_open = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    env = G.secure_env(env, work=out, exe=app / 'browser.exe', agent=False)
     proc = subprocess.Popen([str(app / 'browser.exe')], cwd=app, env=env)
+    guard = G.watch(proc.pid, env, log=app / 'prototype.log', work=out, expect_agent=False)
     u32 = ctypes.windll.user32; u32.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
     res = {'label': a.label, 'binary_sha256': hashlib.sha256((app / 'browser.exe').read_bytes()).hexdigest(),
            'version': json.loads((app / 'version.json').read_text(encoding='utf-8')), 'fixture': base, 'checks': {}, 'failures': []}
@@ -214,6 +224,51 @@ def main() -> int:
         extra = len(targets()) - before
         check('refused', all(refused.values()) and not debug_pages and not pages_with('javascript:') and pages_with('file:') == [],
               null_returned=refused, debug_pages=debug_pages, new_pages=extra, javascript_open=res['observed_javascript_open'])
+        # ---- QA Fenêtres 17: a document the page made itself (blob: of its own origin) opens in a tab of its own
+        def host_log():
+            return (app / 'prototype.log').read_text(encoding='utf-8', errors='replace') if (app / 'prototype.log').exists() else ''
+        known = {t['id'] for t in targets()}
+        ref = ev(op, "(()=>{const u=URL.createObjectURL(new Blob(['<title>BLOB OWN</title><p>made by the page</p>'],{type:'text/html'}));"
+                     "window.rblob=window.open(u,'_blank');return !!rblob})()")
+        own = wait(lambda: [t for t in targets() if t['id'] not in known and t.get('url', '').startswith('blob:' + base)], 6)
+        own_title = wait(lambda: own and next((t.get('title') for t in targets() if t['id'] == own[0]['id']), None) == 'BLOB OWN', 4) if own else False
+        check('blob_own', ref is True and bool(own) and own_title and 'POPUP document made by the opener' in host_log(),
+              reference=ref, pages=[t.get('url', '')[:48] for t in own] if own else [], title_seen=bool(own_title))
+        # a frame of another site (localhost is another site than 127.0.0.1: its own process, its own CDP target)
+        ev(op, f"(()=>{{const f=document.createElement('iframe');f.src='http://localhost:{srv.server_port}/frame';document.body.appendChild(f);return true}})()")
+        frame = None
+        end = time.monotonic() + 8
+        while time.monotonic() < end and frame is None:
+            try:
+                t = next((t for t in json.loads(http_open.open(f'http://127.0.0.1:{port}/json', timeout=3).read())
+                          if t.get('type') == 'iframe' and '/frame' in t.get('url', '')), None)
+                if t:
+                    frame = WS(t['webSocketDebuggerUrl']); sockets.append(frame)
+            except OSError:
+                pass
+            if frame is None:
+                time.sleep(.2)
+        known = {t['id'] for t in targets()}; refused0 = host_log().count('POPUP refused: address not admitted')
+        other = ev(frame, "(()=>{const u=URL.createObjectURL(new Blob(['<title>BLOB OTHER</title>'],{type:'text/html'}));"
+                          "return window.open(u,'_blank')===null})()") if frame else None
+        time.sleep(1.5)
+        extra = [t.get('url', '')[:48] for t in targets() if t['id'] not in known]
+        refused_logged = host_log().count('POPUP refused: address not admitted') > refused0
+        check('blob_other_site', frame is not None and other is True and not extra and refused_logged,
+              frame_found=frame is not None, null_returned=other, new_pages=extra, refused_logged=refused_logged)
+        # ---- QA Fenêtres 18 (recorded only): window.open from a page that never had a click
+        fresh = connect(lambda t: '/target?n=F' in t.get('url', ''))
+        if fresh:
+            known = {t['id'] for t in targets()}; log0 = host_log()
+            r = fresh.call('Runtime.evaluate', {'expression': "(()=>{const w=window.open(location.origin+'/target?n=N','_blank');return w===null?'null':'window'})()",
+                                                'returnByValue': True, 'awaitPromise': True, 'userGesture': False})
+            time.sleep(2.5)
+            later = host_log()[len(log0):]
+            res['observed_open_without_click'] = {'returned': r.get('result', {}).get('value', r), 'new_pages': [t.get('url', '')[:48] for t in targets() if t['id'] not in known],
+                                                  'host_got_request': 'POPUP request web user=0' in later, 'host_lines': [l for l in later.splitlines() if 'POPUP' in l][-6:]}
+        else:
+            res['observed_open_without_click'] = {'error': 'page n=F not found'}
+        print('observed open without click', json.dumps(res['observed_open_without_click'], ensure_ascii=False), flush=True)
         # ---- HTTPS-only in the popup's first load (http:// to a non-exempt host)
         ref = ev(op, f"(()=>{{window.rh=window.open('http://popup.test:{srv.server_port}/target?n=T','https');return !!rh}})()")
         time.sleep(3)
@@ -305,6 +360,12 @@ def main() -> int:
         if tls:
             tls.shutdown(); tls.server_close()
         log = app / 'prototype.log'
+        guard.stop()
+        try:
+            guard.check(); G.check_log(log, None, expect_agent=False); G.check_agents_quiet(log)
+            res['agent_guard'] = 'no agent started, no « AGENTS … ready » line in the log'
+        except G.AgentGuardError as e:
+            res['failures'].append(f'agent guard: {e}')
         res['log_tail'] = [l for l in (log.read_text(encoding='utf-8', errors='replace').splitlines() if log.exists() else [])
                            if 'POPUP' in l or 'ERROR' in l][-40:]
         (out / 'result.json').write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding='utf-8')

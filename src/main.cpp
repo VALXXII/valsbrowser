@@ -42,6 +42,7 @@
 #include "bookmark-toast.h"
 #include "bookmarks-panel.h"
 #include "bookmark-drag.h"
+#include "caption-press.h"   // « Agrandir » acts on the release over it (QA Fenêtres 13)
 #include "tab-favorite-drop.h"
 #include "bookmark-promote.h"
 #include "bookmark-move.h"
@@ -410,6 +411,7 @@ POINT pressAt{};   // client pixels of the last left press on the chrome
 bool PressKeepsNewTab(int pressedId,int releasedOn,POINT up){
     return pressedId=='T'&&releasedOn!='T'&&std::abs(up.x-pressAt.x)<=GetSystemMetrics(SM_CXDRAG)&&std::abs(up.y-pressAt.y)<=GetSystemMetrics(SM_CYDRAG);
 }
+CaptionPress::Press maximizePress;   // the « Agrandir » press, released over the button or not (src/caption-press.h)
 void UpdateInteraction(int newHover,int newPressed){hover=newHover;pressed=newPressed;auto now=NativeChrome::Motion::Now();int group=NativeChrome::IsClose(hover)?NativeChrome::TabBase+NativeChrome::TabIndex(hover):hover;motion.SetInteraction(group,pressed==hover?pressed:0,now);InvalidateChrome();ScheduleMotion(now);}
 
 constexpr UINT Shortcut=WM_APP+1;
@@ -480,10 +482,11 @@ void FocusPage(){
     auto t=Active();if(t&&t->controller.p&&PageShown(*t)&&!halted)Check(t->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC),L"MoveFocus page");
     InvalidateChrome();
 }
-std::vector<int> ShownPanels();bool FocusContextToast();
+std::vector<int> ShownPanels();bool FocusContextToast();bool FullscreenExitFocus();
 void ToggleChromeFocus(bool back=false){
     // F6 cycle: page -> toolbar -> update toast (when one is shown) -> page. In a split
     // view the pages come first, in panel order (Shift+F6 walks back).
+    if(InFullscreen()&&!UpdateToastHasFocus()&&FullscreenExitFocus())return;   // F11: the hint's « Quitter le plein écran » (QA Fenêtres 1)
     if(UpdateToastHasFocus()||InFullscreen()){FocusPage();return;}   // fullscreen: no chrome to cycle through
     auto panels=ShownPanels();
     if(GetFocus()==window||GetFocus()==address){editing=false;if(!back&&FocusUpdateToast()){keyboardFocus=0;InvalidateChrome();return;}if(!back&&FocusContextToast()){keyboardFocus=0;InvalidateChrome();return;}if(panels.size()>1){Select(back?panels.back():panels.front());}FocusPage();if(panels.size()>1)SplitFramesFlash(); /* split view: the frames show on the pane the keyboard lands on */return;}
@@ -1570,7 +1573,7 @@ void ClaimWindowSession(){
     if(claimingInWindow){for(HANDLE r:a.reservations)if(r)CloseHandle(r);windowReservations.clear();if(!a.relaunch.empty())Log(L"WINDOW in-window start: "+std::to_wstring(a.relaunch.size())+L" other session(s) left for the next start");return;}
     for(const auto& id:a.relaunch)LaunchWindow(id); // a failed relaunch stays an orphan: restored next time
 }
-void ShowWindowLaunchFailed(const std::wstring& id);
+void ShowWindowLaunchFailed(const std::wstring& id);void ShowWindowHandoverFailed(const std::vector<std::wstring>& urls,bool busy);
 // A7 / partial restore « Nouvelle fenêtre »: the URLs are written as the new window's session BEFORE
 // the launch; the new process adopts that file (its durable acknowledgement is the claim of the
 // window mutex). A failure keeps the file (orphan → restored at the next start) and offers Réessayer;
@@ -1578,7 +1581,7 @@ void ShowWindowLaunchFailed(const std::wstring& id);
 void OpenWindowWith(const std::vector<std::wstring>& urls){
     if(privateWindow){Log(L"WINDOW handover from a private window not offered");return;}
     const std::wstring id=WindowSessions::NewId();
-    if(!WindowSessions::WriteHandover(dataDir,id,SessionText(urls))){ShowWindowLaunchFailed(L"");return;}
+    bool busy=false;if(!WindowSessions::WriteHandover(dataDir,id,SessionText(urls),&busy)){ShowWindowHandoverFailed(urls,busy);return;}   // the tabs stay in the toast: « Réessayer » (QA Fenêtres 9)
     if(!LaunchWindow(id))ShowWindowLaunchFailed(id);
 }
 void RetryWindowLaunch(const std::wstring& id){if(id.empty()||WindowSessions::Live(dataDir,id))return;if(!LaunchWindow(id))ShowWindowLaunchFailed(id);}
@@ -3651,8 +3654,10 @@ HRESULT NewWindowRequested(const std::shared_ptr<Tab>& opener,ICoreWebView2NewWi
         // instead, as Chrome and Edge ask it (PopupHost::ExternalAppWindow). The frame that opened it, when known.
         std::wstring from;{Com<ICoreWebView2NewWindowRequestedEventArgs3> a3;Com<ICoreWebView2FrameInfo> f;LPWSTR s=nullptr;
             if(SUCCEEDED(a->QueryInterface(IID_ICoreWebView2NewWindowRequestedEventArgs3,(void**)&a3.p))&&a3.p&&SUCCEEDED(a3->get_OriginalSourceFrameInfo(&f.p))&&f.p&&SUCCEEDED(f->get_Source(&s))&&s){from=s;CoTaskMemFree(s);}}
-        if(!ExternalAppWindowRequested(opener,uri,from,user!=FALSE))Log(L"POPUP refused: address not admitted");
-        return S_OK;}
+        // QA Fenêtres 17: a document the opener's own site made (blob: of its origin) opens in its tab like any window.
+        const bool ownBlob=opener&&!opener->closed&&!opener->sandbox&&!IsSandboxUri(opener->uri)&&PopupHost::AdmitOwnBlob(uri,opener->uri,from);
+        if(!ownBlob){if(!ExternalAppWindowRequested(opener,uri,from,user!=FALSE))Log(L"POPUP refused: address not admitted");return S_OK;}
+        Log(L"POPUP document made by the opener's own site (blob): admitted");}
     if(!opener||opener->closed||!environment.p)return S_OK;
     // The debug sandbox (an internal page) never gets a linked web window: its previous behaviour, an unlinked tab.
     if(opener->sandbox||IsSandboxUri(opener->uri)){if(uri!=L"about:blank")NewTab(uri);Log(L"POPUP from the debug sandbox: unlinked tab");return S_OK;}
@@ -4168,6 +4173,7 @@ bool CopyToClipboard(const std::wstring& text){
 // ---- Print / PDF -------------------------------------------------------------
 // Print: our print window (src/print-integration.h, #121), the engine's preview only as a fallback.
 void PrintPage(std::shared_ptr<Tab> tab);
+void PdfMenuSaveFailed(const std::wstring& folder,const std::weak_ptr<Tab>& tab);   // the C8 error toast with the reason (src/print-integration.h, QA Fenêtres 16)
 // PDF name: page title, else host; characters Windows refuses become spaces.
 std::wstring PdfFileName(const Tab& tab){
     std::wstring name=tab.home?L"":tab.title;if(name.empty())name=AddressBar::SiteOf(tab.uri);
@@ -4184,12 +4190,12 @@ std::wstring PdfFileName(const Tab& tab){
 // download history like a finished download (no engine operation behind it).
 void SavePageAsPdf(std::shared_ptr<Tab> tab){
     if(halted||!tab||tab->closed||!tab->view.p)return;
-    Com<ICoreWebView2_7> view7;if(FAILED(tab->view->QueryInterface(IID_ICoreWebView2_7,(void**)&view7.p))||!view7.p){Log(L"PDF ICoreWebView2_7 unavailable");return;}
-    const auto folder=EffectiveDownloadFolder();if(folder.empty()){Log(L"PDF no download folder");return;}
+    Com<ICoreWebView2_7> view7;if(FAILED(tab->view->QueryInterface(IID_ICoreWebView2_7,(void**)&view7.p))||!view7.p){Log(L"PDF ICoreWebView2_7 unavailable");PdfMenuSaveFailed(EffectiveDownloadFolder(),tab);return;}
+    const auto folder=EffectiveDownloadFolder();if(folder.empty()){Log(L"PDF no download folder");PdfMenuSaveFailed(folder,tab);return;}
     std::error_code ignored;std::filesystem::create_directories(folder,ignored);
     const auto path=UniqueDownloadPath(folder,PdfFileName(*tab));const auto uri=tab->home?std::wstring():tab->uri;const auto started=NativeChrome::DownloadsUI::UnixNowMs();
-    auto done=Callback<ICoreWebView2PrintToPdfCompletedHandler,HRESULT,BOOL>([path,uri,started](HRESULT hr,BOOL ok)->HRESULT{
-        if(FAILED(hr)||!ok){Log(L"PDF failed hr="+std::to_wstring((unsigned long)hr)+L" "+path);return S_OK;}
+    auto done=Callback<ICoreWebView2PrintToPdfCompletedHandler,HRESULT,BOOL>([path,uri,started,folder,weak=std::weak_ptr<Tab>(tab)](HRESULT hr,BOOL ok)->HRESULT{
+        if(FAILED(hr)||!ok){Log(L"PDF failed hr="+std::to_wstring((unsigned long)hr)+L" "+path);PdfMenuSaveFailed(folder,weak);return S_OK;}
         if(halted)return S_OK;
         DL::Item item;item.id=nextDownloadId++;item.path=path;item.uri=uri;item.started=started;item.state=DL::State::Completed;
         WIN32_FILE_ATTRIBUTE_DATA file{};if(GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&file))item.total=item.received=((std::int64_t)file.nFileSizeHigh<<32)|file.nFileSizeLow;
@@ -4197,7 +4203,7 @@ void SavePageAsPdf(std::shared_ptr<Tab> tab){
         if(downloadPanel.Visible()||(downloadDrawer.Visible()&&!downloadDrawer.Closing()))DownloadsChanged();else ShowDownloads();
         return S_OK;});
     const HRESULT hr=view7->PrintToPdf(path.c_str(),nullptr,done);done->Release();
-    if(FAILED(hr))Log(L"PDF PrintToPdf failed hr="+std::to_wstring((unsigned long)hr));
+    if(FAILED(hr)){Log(L"PDF PrintToPdf failed hr="+std::to_wstring((unsigned long)hr));PdfMenuSaveFailed(folder,tab);}
 }
 #include "print-integration.h"
 // ---- Split block of the tab menu (Paper p-7-0, "V2 · Bloc à plat, site nommé en en-tête") ----
@@ -4408,6 +4414,10 @@ struct PendingPageMenu{Com<ICoreWebView2ContextMenuRequestedEventArgs> args;Com<
 std::shared_ptr<PendingPageMenu> pendingPageMenu;
 // Our own page-menu entries: ids far above the engine command indices (1..commands.size()).
 constexpr int PagePrintItem=0x10000,PagePdfItem=0x10001;
+// Our print group in a page menu without the engine's print item (a link, a selection): « Imprimer… » shows Ctrl+P as in the tab menu (QA Fenêtres 25).
+std::vector<CM::Item> PagePrintGroup(){return {CM::Separator(),CM::Command(PagePrintItem,TR(cmd_print),L"Ctrl+P"),CM::Command(PagePdfItem,TR(cmd_save_pdf))};}
+// The engine writes « Imprimer... », « Enregistrer sous... »: the menus' own ellipsis is the single character « … ».
+std::wstring PageMenuLabel(std::wstring label){for(size_t at;(at=label.find(L"..."))!=std::wstring::npos;)label.replace(at,3,L"\u2026");return label;}
 void ReadPageMenu(ICoreWebView2ContextMenuItemCollection* list,std::vector<CM::Item>& out,std::vector<INT32>& commands){
     UINT32 count=0;if(!list||FAILED(list->get_Count(&count)))return;
     for(UINT32 i=0;i<count;++i){
@@ -4415,14 +4425,14 @@ void ReadPageMenu(ICoreWebView2ContextMenuItemCollection* list,std::vector<CM::I
         COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND kind=COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND;item->get_Kind(&kind);
         if(kind==COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR){if(!out.empty()&&!out.back().separator)out.push_back(CM::Separator());continue;}
         CM::Item m;LPWSTR text=nullptr;
-        if(SUCCEEDED(item->get_Label(&text))&&text){m.label=text;CoTaskMemFree(text);}
+        if(SUCCEEDED(item->get_Label(&text))&&text){m.label=PageMenuLabel(text);CoTaskMemFree(text);}
         text=nullptr;if(SUCCEEDED(item->get_ShortcutKeyDescription(&text))&&text){m.shortcut=text;CoTaskMemFree(text);}
         BOOL flag=TRUE;item->get_IsEnabled(&flag);m.enabled=flag!=FALSE;
         flag=FALSE;item->get_IsChecked(&flag);m.checked=flag&&(kind==COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_CHECK_BOX||kind==COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_RADIO);
         if(kind==COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU){Com<ICoreWebView2ContextMenuItemCollection> children;if(SUCCEEDED(item->get_Children(&children.p))&&children.p)ReadPageMenu(children.p,m.children,commands);if(m.children.empty())continue;}
         else{INT32 command=0;item->get_CommandId(&command);commands.push_back(command);m.id=(int)commands.size();}
         text=nullptr;std::wstring name;if(SUCCEEDED(item->get_Name(&text))&&text){name=text;CoTaskMemFree(text);}
-        if(name==L"print"&&kind!=COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU&&!commands.empty()){commands.pop_back();m.id=PagePrintItem;} // our print window, not the engine's preview (#121)
+        if(name==L"print"&&kind!=COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU&&!commands.empty()){commands.pop_back();m.id=PagePrintItem;m.label=TR(cmd_print);m.shortcut=L"Ctrl+P";} // our print window, not the engine's preview (#121); our words, as in the tab menu
         out.push_back(std::move(m));
         if(name==L"print")out.push_back(CM::Command(PagePdfItem,TR(cmd_save_pdf))); // beside the engine's own print
     }
@@ -4438,7 +4448,7 @@ HRESULT PageContextMenu(const std::shared_ptr<Tab>& tab,ICoreWebView2ContextMenu
     auto& items=pending->items;std::function<bool(const std::vector<CM::Item>&)> has=[&](const std::vector<CM::Item>& v){for(auto& m:v)if(m.id==PagePdfItem||has(m.children))return true;return false;};
     if(!tab->home&&!has(items)){
         auto last=std::find_if(items.rbegin(),items.rend(),[](const CM::Item& m){return m.separator;});auto at=last==items.rend()?items.end():std::prev(last.base());
-        items.insert(at,{CM::Separator(),CM::Command(PagePrintItem,TR(cmd_print)),CM::Command(PagePdfItem,TR(cmd_save_pdf))});
+        const auto group=PagePrintGroup();items.insert(at,group.begin(),group.end());
     }
     AnnotationMenuItems(tab,args,items); // « Annoter l'élément » / « Annoter la sélection »
     if(FAILED(args->GetDeferral(&pending->deferral.p))||!pending->deferral.p)return S_OK;
@@ -6279,12 +6289,13 @@ case WM_SYSCOMMAND:if((w&0xFFF0)==SC_KEYMENU&&l==0)return 0;
     if(InFullscreen()&&!IsIconic(h)){const WPARAM c=w&0xFFF0;if(c==SC_MAXIMIZE||c==SC_RESTORE||c==SC_MOVE||c==SC_SIZE)return 0;}break;
 case WM_NCHITTEST:{if(InFullscreen())return HTCLIENT;POINT p{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(h,&p);RECT r;GetClientRect(h,&r);int edge=S(4);if(!IsZoomed(h)){bool left=p.x<edge,right=p.x>=r.right-edge,top=p.y<S(3),bottom=p.y>=r.bottom-edge;if(top&&left)return HTTOPLEFT;if(top&&right)return HTTOPRIGHT;if(bottom&&left)return HTBOTTOMLEFT;if(bottom&&right)return HTBOTTOMRIGHT;if(left)return HTLEFT;if(right)return HTRIGHT;if(top)return HTTOP;if(bottom)return HTBOTTOM;}float x=p.x*96.f/GetDpiForWindow(h),y=p.y*96.f/GetDpiForWindow(h);int id=chrome.Hit(x,y);if(id=='M')return HTMAXBUTTON;if(chrome.sidebar){if(!id&&SidebarCaption(x,y))return HTCAPTION;return HTCLIENT;}
     if(chrome.Local(x,y)&&y<44&&!id)return HTCAPTION; /* the tab row's empty space (Mode Focus: only while the floating panel shows it) */return HTCLIENT;}
-case WM_NCLBUTTONDOWN:if(w==HTMAXBUTTON){Command('M');return 0;}break;
+case WM_NCLBUTTONDOWN:if(w==HTMAXBUTTON){maximizePress.Down();UpdateInteraction('M','M');return 0;}break;   // acts on the release over it (QA Fenêtres 13, src/caption-press.h)
+case WM_NCLBUTTONUP:if(maximizePress.held){const bool go=maximizePress.Up(w==HTMAXBUTTON);UpdateInteraction(w==HTMAXBUTTON?'M':0,0);if(go)Command('M');return 0;}break;
 // A click on the B01 request chip must not take activation from its popover (light dismiss
 // would answer « fermé »): the chip's click then hands focus back to that same popover.
 case WM_MOUSEACTIVATE:{if(!RequestChipOpen())break;POINT p;GetCursorPos(&p);ScreenToClient(h,&p);const float d=GetDpiForWindow(h)/96.f;if(chrome.Hit(p.x/d,p.y/d)=='Q')return MA_NOACTIVATE;break;}
-case WM_NCMOUSEMOVE:if(w==HTMAXBUTTON){UpdateInteraction('M',0);TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE|TME_NONCLIENT,h,0};TrackMouseEvent(&track);return 0;}break;
-case WM_NCMOUSELEAVE:UpdateInteraction(0,0);return 0;
+case WM_NCMOUSEMOVE:if(w==HTMAXBUTTON){UpdateInteraction('M',maximizePress.held?'M':0);TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE|TME_NONCLIENT,h,0};TrackMouseEvent(&track);return 0;}if(maximizePress.held&&hover=='M')UpdateInteraction(0,'M');break;   // held off the button: no longer shown pressed
+case WM_NCMOUSELEAVE:maximizePress.Cancel();UpdateInteraction(0,0);return 0;
 case WM_NCLBUTTONDBLCLK:if(w==HTCAPTION){Command('M');return 0;}break;
 // Maximized in fullscreen (ApplyFullscreen keeps the show state): the maximized place is the whole monitor, so a restore
 // from the taskbar or a work-area change brings it back over the taskbar too.

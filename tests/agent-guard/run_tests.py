@@ -413,7 +413,6 @@ PENDING = {
     'tests/focus/edge_zone_slot.py': ('e0caa8da649f01d6', 'starts the browser with subprocess.Popen, not through agent_guard'),
     'tests/onboarding/offline_prepare.py': ('bee48f96810043c2', 'starts the browser with subprocess.run / CreateProcessW, not through agent_guard'),
     'tests/popup/popup_lifecycle_e2e.py': ('451c61022a3e4842', 'starts the browser with subprocess.Popen, not through agent_guard'),
-    'tests/popup/popup_target_e2e.py': ('391a62ddeee75d76', 'starts the browser with subprocess.Popen / subprocess.run, not through agent_guard'),
     'tests/print/print_qa.py': ('1beac2d0d47a90fe', 'starts the browser with subprocess.Popen / subprocess.run, not through agent_guard'),
     'tests/restore-first-load/run.py': ('4a2cfea60b0579d3', 'starts the browser with CreateProcessW, not through agent_guard'),
     'tests/tooltips/qa.ps1': ('b0372af026b874bd', 'starts the browser with Start-Process, not through agent_guard'),
