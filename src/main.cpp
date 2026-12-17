@@ -4419,6 +4419,8 @@ std::shared_ptr<PendingPageMenu> pendingPageMenu;
 constexpr int PagePrintItem=0x10000,PagePdfItem=0x10001;
 // Our print group in a page menu without the engine's print item (a link, a selection): « Imprimer… » shows Ctrl+P as in the tab menu (QA Fenêtres 25).
 std::vector<CM::Item> PagePrintGroup(){return {CM::Separator(),CM::Command(PagePrintItem,TR(cmd_print),L"Ctrl+P"),CM::Command(PagePdfItem,TR(cmd_save_pdf))};}
+// The engine writes « Imprimer... », « Enregistrer sous... »: the menus' own ellipsis is the single character « … ».
+std::wstring PageMenuLabel(std::wstring label){for(size_t at;(at=label.find(L"..."))!=std::wstring::npos;)label.replace(at,3,L"\u2026");return label;}
 void ReadPageMenu(ICoreWebView2ContextMenuItemCollection* list,std::vector<CM::Item>& out,std::vector<INT32>& commands){
     UINT32 count=0;if(!list||FAILED(list->get_Count(&count)))return;
     for(UINT32 i=0;i<count;++i){
@@ -4426,14 +4428,14 @@ void ReadPageMenu(ICoreWebView2ContextMenuItemCollection* list,std::vector<CM::I
         COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND kind=COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND;item->get_Kind(&kind);
         if(kind==COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR){if(!out.empty()&&!out.back().separator)out.push_back(CM::Separator());continue;}
         CM::Item m;LPWSTR text=nullptr;
-        if(SUCCEEDED(item->get_Label(&text))&&text){m.label=text;CoTaskMemFree(text);}
+        if(SUCCEEDED(item->get_Label(&text))&&text){m.label=PageMenuLabel(text);CoTaskMemFree(text);}
         text=nullptr;if(SUCCEEDED(item->get_ShortcutKeyDescription(&text))&&text){m.shortcut=text;CoTaskMemFree(text);}
         BOOL flag=TRUE;item->get_IsEnabled(&flag);m.enabled=flag!=FALSE;
         flag=FALSE;item->get_IsChecked(&flag);m.checked=flag&&(kind==COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_CHECK_BOX||kind==COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_RADIO);
         if(kind==COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU){Com<ICoreWebView2ContextMenuItemCollection> children;if(SUCCEEDED(item->get_Children(&children.p))&&children.p)ReadPageMenu(children.p,m.children,commands);if(m.children.empty())continue;}
         else{INT32 command=0;item->get_CommandId(&command);commands.push_back(command);m.id=(int)commands.size();}
         text=nullptr;std::wstring name;if(SUCCEEDED(item->get_Name(&text))&&text){name=text;CoTaskMemFree(text);}
-        if(name==L"print"&&kind!=COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU&&!commands.empty()){commands.pop_back();m.id=PagePrintItem;} // our print window, not the engine's preview (#121)
+        if(name==L"print"&&kind!=COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU&&!commands.empty()){commands.pop_back();m.id=PagePrintItem;m.label=TR(cmd_print);m.shortcut=L"Ctrl+P";} // our print window, not the engine's preview (#121); our words, as in the tab menu
         out.push_back(std::move(m));
         if(name==L"print")out.push_back(CM::Command(PagePdfItem,TR(cmd_save_pdf))); // beside the engine's own print
     }

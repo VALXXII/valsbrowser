@@ -751,6 +751,8 @@ int main(){
     Expect(AboutStatusNow().title==L"Mises à jour indisponibles"&&!AboutStatusNow().hasButton,"about: build without the update engine says so, no fake check");
     // QA Fenêtres 25: our « Imprimer… » in a page menu (link, selection) shows Ctrl+P, as in the tab menu.
     { const auto g=PagePrintGroup();Expect(g.size()==3&&g[0].separator&&g[1].id==PagePrintItem&&g[1].shortcut==L"Ctrl+P"&&g[2].id==PagePdfItem,"QA Fenêtres 25: « Imprimer… » in a page menu shows Ctrl+P"); }
+    Expect(PageMenuLabel(L"Imprimer...")==L"Imprimer\u2026"&&PageMenuLabel(L"Save as...")==L"Save as\u2026"&&PageMenuLabel(L"Copier")==L"Copier"&&
+           std::wstring(TR(cmd_print)).find(L"...")==std::wstring::npos,"QA Fenêtres 25: the engine's « Imprimer... » / « Save as... » read with the single « … »");
     // QA Fenêtres 6: « Impression impossible » always says why; « Réessayer » only where trying again can work.
     {   const auto off=PrintErrorSpec(PrintFailureOf(COREWEBVIEW2_PRINT_STATUS_PRINTER_UNAVAILABLE,false)),win=PrintErrorSpec(PrintFailureOf(COREWEBVIEW2_PRINT_STATUS_OTHER_ERROR,false));
         const auto gone=PrintErrorSpec(PrintFailureOf(COREWEBVIEW2_PRINT_STATUS_OTHER_ERROR,true));
