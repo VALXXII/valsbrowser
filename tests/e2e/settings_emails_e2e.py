@@ -165,12 +165,20 @@ def fixture(name, language, reduced):
     if language == 'en':
         open(os.path.join(root, 'data', 'ui-language'), 'w', newline='\n').write('browser-ui-language 1\nlanguage=en\n')
     p, hwnd = start(fix, root); time.sleep(3); stop(p, hwnd)
-    data = next((d for d, _, files in os.walk(os.path.join(root, 'data')) if 'settings' in files), None)
+    # The profile's folder: the one holding its engine folder « profile » (or its session / settings files).
+    found = [d for d, dirs, files in os.walk(os.path.join(root, 'data')) if 'profile' in dirs or 'session' in files or 'settings' in files]
+    data = max(found, key=len) if found else None
+    if not data:
+        for d, dirs, files in list(os.walk(os.path.join(root, 'data')))[:12]:
+            print('     data:', os.path.relpath(d, root), dirs[:6], files[:8], flush=True)
     if data:
         open(os.path.join(data, 'form-entries'), 'wb').write(store_bytes(EMAILS))
-        s = open(os.path.join(data, 'settings'), encoding='utf-8').read()
-        s = s.replace('reduce-motion=0', 'reduce-motion=1') if reduced else s
-        open(os.path.join(data, 'settings'), 'w', encoding='utf-8', newline='\n').write(s)
+        path = os.path.join(data, 'settings')
+        s = open(path, encoding='utf-8').read() if os.path.exists(path) else 'browser-settings 1\n'
+        if reduced:
+            s = s.replace('reduce-motion=0', 'reduce-motion=1') if 'reduce-motion=' in s else s + 'reduce-motion=1\n'
+        open(path, 'w', encoding='utf-8', newline='\n').write(s)
+        print('     profile folder:', os.path.relpath(data, root), flush=True)
     return fix, root, data
 
 
