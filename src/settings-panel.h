@@ -2918,7 +2918,11 @@ public:
         if (!visible_) {
             slide_.Snap(0); for (auto& lane : scrolls_) lane.Snap(0); focus_ = 0; keyboard_ = false; hover_ = pressed_ = 0; motion_.ClearInteractions();
             depth_ = 0; views_.fill(View::Main); page_.Snap(0); site_ = -1; query_.clear(); results_.clear();
-            customPending_ = homePending_ = false; drafts_.clear(); errors_.clear(); SyncReveals(now, true);
+            // An address being typed (and its error) survives the drawer closing while the window lives (QC Réglages 12): a
+            // field waiting for its address stays unfolded with its draft; one with nothing typed is dropped as before.
+            if (!drafts_.count(CustomSearchField)) customPending_ = false;
+            if (!drafts_.count(HomepageField)) homePending_ = false;
+            SyncReveals(now, true);
             MeasureDescriptions(); SyncFieldLines(now, true);
             for (int i = 0; i < SwitchCount; ++i) { switches_[i].Snap(SwitchValue(SwitchHits[i]) ? 1.f : 0.f); knobPress_[i].Snap(0); }
             LoadSites(); // the Autorisations row shows how many sites
