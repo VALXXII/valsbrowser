@@ -1370,13 +1370,15 @@ void OpenSuggestion(int index){
 }
 // QA Adresse 3 (Designer 17/12): a page or a whole site taken out of history (the suggestions' ×, Maj+Suppr, the History
 // panel) comes with « Annuler » for 6 s, a card of the page's stack: undo puts back the pages, visits, dates and the icon.
-// The file is written, and the icon forgotten, when the card goes (or the window closes).
+// The file is written at once (a crash, or a card paused or queued, never brings a removed page back; undo saves again);
+// only forgetting the icon waits for the card to go (or the window to close, or the profile to leave).
 struct HistoryUndo{std::vector<AddressBar::Visit> pages;std::wstring site,profile;unsigned gen=0;bool active=false;} historyUndo;
 void RefreshSuggestionsFromTyped(int active,bool announce);
+void DropHistoryUndo();   // after the page's toasts (elements-integration.h)
 void FinishHistoryRemoval(){
     if(!historyUndo.active)return;historyUndo.active=false;const auto site=historyUndo.site;historyUndo.pages.clear();
-    if(historyUndo.profile!=dataDir)return;   // another profile now: its history was saved when it left
-    SaveHistory();if(!site.empty()&&!history.HasSite(site)&&!BookmarkedSite(site))ForgetSiteIcon(site);
+    if(historyUndo.profile!=dataDir)return;   // another profile now: it forgot the icon when it left
+    if(!site.empty()&&!history.HasSite(site)&&!BookmarkedSite(site))ForgetSiteIcon(site);
 }
 void UndoHistoryRemoval(unsigned gen){
     if(!historyUndo.active||historyUndo.gen!=gen||historyUndo.profile!=dataDir)return;
@@ -2648,6 +2650,7 @@ bool WipeLocalTraceFiles(){
 }
 void FormsWipe();   // src/forms-integration.h: the e-mails typed and sent (#121 P13), erased with the engine's form data
 void ClearLocalTraces(){
+    DropHistoryUndo();   // review 11: « Annuler » never brings back pages erased since
     FormsWipe();closedTabs.clear();history.Clear();ClearSiteIcons();if(!WorkspaceParked())historyDrawer.Changed();
     downloads.erase(std::remove_if(downloads.begin(),downloads.end(),[](const DL::Item& d){return d.state!=DL::State::InProgress&&d.state!=DL::State::Paused;}),downloads.end());
     PruneDownloadOps();   // this profile's operations only
@@ -3374,6 +3377,7 @@ void TookFromHistory(std::vector<AddressBar::Visit> pages,const std::wstring& ho
     FinishHistoryRemoval();   // the one before is final now
     const std::wstring site=AddressBar::SiteOf(pages.front().url);const size_t n=pages.size();
     historyUndo.pages=std::move(pages);historyUndo.site=site;historyUndo.profile=dataDir;historyUndo.active=true;const unsigned gen=++historyUndo.gen;
+    SaveHistory();   // review 10: on disk at once
     Log(L"HISTORY removed "+(host.empty()?historyUndo.pages.front().url:host)+L" ("+std::to_wstring(n)+L")");   // i18n-exempt: log
     namespace CT=NativeChrome::ContextToast;CT::Spec s;s.automationId=L"HistoryUndoToast";s.subject=L"history";s.icon=CT::Icon::Trash;s.line=true;s.durationMs=6000;
     s.message=host.empty()?std::wstring(TR(history_page_removed)):TRP(history_site_removed,n,host);s.action=TR(common_undo);
@@ -3381,6 +3385,9 @@ void TookFromHistory(std::vector<AddressBar::Visit> pages,const std::wstring& ho
     contextToast.Show(std::move(s),PageScreenRect(),[gen](bool acted){if(acted)UndoHistoryRemoval(gen);else if(historyUndo.gen==gen)FinishHistoryRemoval();});
     accessibility.Notify('C',(host.empty()?std::wstring(TR(history_page_removed_said)):TRP(history_site_removed_said,n,host)).c_str(),L"History" /* i18n-exempt: UIA activity id */);
 }
+// Review 11 / 12: the browsing data cleared, or the profile leaving this window: « Annuler » can no longer bring anything
+// back; its card goes (the icon was forgotten before, by FinishHistoryRemoval, in the profile it belongs to).
+void DropHistoryUndo(){historyUndo.active=false;historyUndo.pages.clear();++historyUndo.gen;contextToast.Hide(L"HistoryUndoToast");}
 void RemoveFromHistory(const std::wstring& url){
     auto pages=history.TakePage(url);if(pages.empty())return;
     TookFromHistory(std::move(pages),L"");   // QA Adresse 3: the same « Annuler » as the suggestions'
