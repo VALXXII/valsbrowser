@@ -2691,6 +2691,9 @@
     const ids = a.slice(0, 500).filter((v) => typeof v === "string" && /^ann_[a-z0-9_]{1,60}$/.test(v));
     return ids.length ? Array.from(new Set(ids)) : null;
   }
+  // which of our annotation tools a step is (host « annotationTool »): a failed list / get is a failed read of annotations
+  const ANN_TOOLS = ["list", "get", "claim", "resolve", "release"];
+  const validAnnTool = (v) => (ANN_TOOLS.includes(v) ? v : null);
   // cas 15 · the annotations the turn finished or gave back (host « notesDone » on the turn's end, each with its last state):
   // the id, the state, the reason the host cleaned, the note as written, else the element's name; anything else is dropped
   // (no field: an older conversation — no chip, never a guess)
@@ -2797,7 +2800,7 @@
     if (seg && seg.kind === "text" && t.running) markFollow(t, seg, true);   // R43
     if (!seg || seg.kind !== "steps") seg = stepsSeg(t);
     else noteNew(1);
-    const x = { id: m.id, title: m.title, kind: m.kind || "other", status: m.status || "pending", locations: m.locations || [], diff: m.diff, summary: validSummary(m.summary), refused: m.refused === true, args: validArgs(m.args), notesRead: validNotesRead(m.notesRead),
+    const x = { id: m.id, title: m.title, kind: m.kind || "other", status: m.status || "pending", locations: m.locations || [], diff: m.diff, summary: validSummary(m.summary), refused: m.refused === true, args: validArgs(m.args), notesRead: validNotesRead(m.notesRead), annotationTool: validAnnTool(m.annotationTool),
                 stopped: m.stopped === true, notStarted: m.notStarted === true };
     takeWhy(x, m);   // cleaned by the host (src/chat-reason.h): its reason, its kind
     seg.tools.push(x);
@@ -2814,6 +2817,7 @@
     if (m.args != null) r.x.args = Object.assign({}, r.x.args, validArgs(m.args));
     if (m.summary != null) r.x.summary = validSummary(m.summary);
     if (m.notesRead != null) r.x.notesRead = validNotesRead(m.notesRead);
+    if (m.annotationTool != null) r.x.annotationTool = validAnnTool(m.annotationTool);
     if (m.refused === true || (m.status === "failed" && r.x.dropped)) r.x.refused = true;
     // why it failed: the host sends a reason only once cleaned (src/chat-reason.h: no path of the PC, no secret, one short line;
     // none when in doubt — the fallback « raison inconnue » then shows); the panel cuts it again and never takes markup
@@ -3452,6 +3456,9 @@
     const noteIds = new Set();
     for (const x of tools) if (x.notesRead && x.status === "completed" && !isRunning(x) && !x.stopped) for (const id of x.notesRead) noteIds.add(id);
     notes += noteIds.size;
+    // cas 14 for annotations: a list / get of ours that failed keeps its place under the rule, marked, never in the number
+    const noteFails = tools.filter((x) => (x.annotationTool === "list" || x.annotationTool === "get") && x.status === "failed" && !isRunning(x) && !x.stopped)
+      .map((x) => ({ words: cbStepTitle(x), failed: true, reason: x.reason, reasonKind: x.reasonKind, reasonCode: x.reasonCode }));
     const readFailures = Array.from(read.values()).filter((r) => r.failed).length;
     // cas 13 · 1: a change that failed — its file is in no change of the turn — keeps its place among the modified files
     const changed = new Set(changes.map((c) => c.path));
@@ -3486,7 +3493,7 @@
     const fails = (rows) => rows.filter((r) => r.failed).length;
     const out = [];
     if (changes.length || failedEdits.length) out.push({ key: "mod", icon: "pencil", rows: changes, failedRows: failedEdits, order, failures: failedEdits.length });
-    if (read.size || notes) out.push({ key: "read", icon: "fileText", rows: Array.from(read.values()), notes, n: (read.size - readFailures) || notes, failures: readFailures });
+    if (read.size || notes || noteFails.length) out.push({ key: "read", icon: "fileText", rows: Array.from(read.values()), notes, noteFails, n: (read.size - readFailures) || notes, failures: readFailures + noteFails.length, fileFailures: readFailures });
     if (runs.length) out.push({ key: "cmd", icon: "terminal", rows: runs, n: runs.length, failures, stopped: runs.filter((r) => r.stopped).length });
     if (finds.length) out.push({ key: "find", icon: "search", rows: finds, n: finds.length - fails(finds), failures: fails(finds) });
     if (pages.size) { const pr = Array.from(pages.values()); out.push({ key: "web", icon: "globe", rows: pr, n: pr.length - fails(pr), failures: fails(pr) }); }
@@ -3511,13 +3518,13 @@
   const FAIL_KIND = { mod: "edit", read: "read", cmd: "command", find: "search", web: "page", mcp: "tool" };
   function failTip(g) {
     const k = FAIL_KIND[g.key];
-    const failed = (g.key === "mod" ? g.failedRows || [] : g.rows).filter((r) => r.failed);
+    const failed = (g.key === "mod" ? g.failedRows || [] : g.key === "read" ? g.rows.concat(g.noteFails || []) : g.rows).filter((r) => r.failed);
     if (g.failures > 1 || failed.length !== 1) return { text: trp("chat_cb_failed_n_" + k, g.failures) };
     const r = failed[0];
     const tpl = tr(g.key === "mod" ? "chat_cb_failed_edit_tip" : "chat_cb_failed_tip_" + k, ""), at = tpl.indexOf("");
     if (g.key === "web") return { before: tpl.slice(0, at), what: domainOf(r.url) || shownUrl(r.url), after: tpl.slice(at + 1), plain: true };   // Designer: the domain only (cut in the middle if too long)
-    const what = g.key === "cmd" ? r.cmd : g.key === "find" ? r.pattern || r.words : g.key === "mcp" ? r.name : baseName(r.path);
-    return { before: tpl.slice(0, at), what, after: tpl.slice(at + 1), end: g.key === "cmd" || g.key === "find", plain: g.key === "mcp" };
+    const what = g.key === "cmd" ? r.cmd : g.key === "find" ? r.pattern || r.words : g.key === "mcp" ? r.name : r.path ? baseName(r.path) : r.words;   // an annotation read: its step's words
+    return { before: tpl.slice(0, at), what, after: tpl.slice(at + 1), end: g.key === "cmd" || g.key === "find" || !r.path, plain: g.key === "mcp" };
   }
   const failTipText = (f) => (f.text != null ? f.text : f.before + f.what + f.after);
   function failTipFit(f) {   // what the bubble shows: one line, at most the panel's width less 8 px each side
@@ -3534,7 +3541,7 @@
     if (onlyFails(g)) return failTipText(failTip(g));
     const fails = g.failures ? " · " + trp("chat_cb_failures", g.failures) : "";
     if (g.key === "ann") return g.n ? trp("chat_cb_ann_done", g.n) + (g.left.length ? " · " + trp("chat_cb_ann_left", g.left.length) : "") : trp("chat_cb_ann_left_alone", g.left.length);   // cas 15
-    if (g.key === "read") return (g.rows.length ? trp("chat_cb_read", g.rows.length - (g.failures || 0)) + (g.notes ? " · " + trp("chat_cb_annotations", g.notes) : "") : trp("chat_cb_annotations_read", g.notes)) + fails;
+    if (g.key === "read") return (g.rows.length ? trp("chat_cb_read", g.rows.length - (g.fileFailures || 0)) + (g.notes ? " · " + trp("chat_cb_annotations", g.notes) : "") : trp("chat_cb_annotations_read", g.notes)) + fails;
     if (g.key === "cmd") return trp("chat_cb_commands", g.n) + (g.failures ? " · " + trp("chat_cb_failures", g.failures) : "") + (g.stopped ? " · " + trp("chat_cb_stopped", g.stopped) : "");
     if (g.key === "find") return trp("chat_cb_searches", g.n) + fails;
     if (g.key === "web") return trp("chat_cb_pages", g.n) + fails;
@@ -3667,9 +3674,14 @@
           if (r.failed) { rw.classList.add("cb-failed"); rw.setAttribute("aria-label", r.path + ", " + tr("chat_cb_failed")); }   // cas 13 · 2
           cbTipBind(rw, failTipFor(r, cutText(rw, r.path))); L.append(rw);
         }
-        if (g.notes) {   // cas 12: « 2 annotations » alone — the page they were read on does not reach the browser
+        if (g.notes || g.noteFails.length) {   // cas 12: « 2 annotations » alone — the page they were read on does not reach the browser
           if (g.rows.length) L.append(h("div", { class: "cb-rule", "aria-hidden": "true" }));
-          L.append(h("div", { class: "cb-file cb-item cb-notes", role: "listitem" }, h("span", { class: "cb-nt", text: trp("chat_cb_annotations", g.notes) })));
+          if (g.notes) L.append(h("div", { class: "cb-file cb-item cb-notes", role: "listitem" }, h("span", { class: "cb-nt", text: trp("chat_cb_annotations", g.notes) })));
+        }
+        for (const r of g.noteFails) {   // cas 14: a read of annotations that failed, as a file read that failed — its step's words, marked
+          const rw = folderRow(r.words, "", failState(r));
+          rw.classList.add("cb-failed", "cb-notefail"); rw.setAttribute("aria-label", r.words + ", " + tr("chat_cb_failed"));
+          cbTipBind(rw, failTipFor(r, cutText(rw, r.words))); L.append(rw);
         }
       } else if (g.key === "cmd") {   // cas 1b: the command in mono, cut at the end; a check, or « échec » in red
         for (const r of g.rows) {

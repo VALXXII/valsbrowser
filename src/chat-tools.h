@@ -136,6 +136,11 @@ inline int ListCount(std::string_view resultText) {
     StrictJson::Value v; if (!detail::ParseObjectIn(resultText, v)) return -1;
     const auto* list = v.Get("annotations"); return list && list->IsArray() ? int(list->items.size()) : -1;
 }
+// The name of a tool of ours, as the panel gets it on the step (« annotationTool »): a failed list / get is a failed read of
+// annotations in the « lus » chip (case 14), as a failed file read is.
+inline const char* OursName(Ours tool) {
+    switch (tool) { case Ours::List: return "list"; case Ours::Get: return "get"; case Ours::Claim: return "claim"; case Ours::Resolve: return "resolve"; case Ours::Release: return "release"; default: return ""; }
+}
 // What the chip of finished annotations (compact B, case 15) shows of an annotation besides its note: the element it aims at
 // (its accessible name, else its text) when it has no note, and its selector for « annotation.show ». Read from a list / get
 // result, tolerantly, for display only.

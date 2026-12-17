@@ -1333,7 +1333,8 @@ static void TestNotesLedger() {
     {   const auto t = ChatTools::TargetsIn(R"({"annotations":[{"id":"ann_k3","note":"","target":{"selector":"button.pay","accessibleName":"Payer","text":"Payer 12 €"}},)"
                                             R"({"id":"ann_k4","target":{"selector":"h1","text":"Titre"}},{"id":"nope","target":{"selector":"x"}},{"id":"ann_k5"}]})");
         Check(t.size() == 2 && t[0].id == "ann_k3" && t[0].name == "Payer" && t[0].selector == "button.pay" && t[1].name == "Titre" && t[1].selector == "h1",
-              "TargetsIn: accessible name first, else the text; a bad id or no target is skipped"); }
+              "TargetsIn: accessible name first, else the text; a bad id or no target is skipped");
+        Check(std::string(ChatTools::OursName(ChatTools::Ours::Get)) == "get" && std::string(ChatTools::OursName(ChatTools::Ours::None)).empty(), "OursName: the step's « annotationTool »"); }
 }
 // Case 15's reasons: the same cleaning as a failed step's, up to 280 characters (the bridge's limit for « reason »)
 static void TestNoteReason() {

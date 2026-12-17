@@ -467,7 +467,7 @@ try:
     # cas 1a with the host's real messages (our list / get are kind « other », the ids read in « notesRead »): the « lus » chip
     # counts each annotation once, after the end of the turn. Before the fix the host's message gave no annotation at all.
     chipOf = lambda: cdp.js("(()=>{const b=document.querySelector('.cb-chip[data-cb=read]');return b?[b.getAttribute('aria-label'),b.innerText]:null})()")
-    listOf = lambda: cdp.js("(()=>{const l=document.querySelector('.cb-list');if(!l)return null;return {files:l.querySelectorAll('.cb-item:not(.cb-notes)').length,notes:Array.from(l.querySelectorAll('.cb-notes .cb-nt')).map(n=>n.textContent)}})()")
+    listOf = lambda: cdp.js("(()=>{const l=document.querySelector('.cb-list');if(!l)return null;return {files:l.querySelectorAll('.cb-item:not(.cb-notes):not(.cb-notefail)').length,notes:Array.from(l.querySelectorAll('.cb-notes .cb-nt')).map(n=>n.textContent)}})()")
     load("cb-notes-direct", h=700); time.sleep(.4)
     dchip = chipOf(); hover(".cb-chip[data-cb=read]", .9); dtip = tipNow(); unhover()
     cdp.js("(document.querySelector('.cb-chip[data-cb=read]')||{click(){}}).click()"); time.sleep(.3); dlist = listOf()
@@ -475,8 +475,8 @@ try:
           "cas 1a (host's real messages, live then turn end): a list of 2 then a get of one of them — chip « 2 annotations lues », bubble the same, its list the one row « 2 annotations »", [dchip, dtip, dlist])
     load("cb-notes-liste-get", h=700)
     lg = [chipOf(), listOf()]
-    check(lg[0] and lg[0][0] == "1 fichier lu · 2 annotations" and lg[1] == {"files": 1, "notes": ["2 annotations"]},
-          "cas 1a: list + get of the same annotation counts once; failed, refused, stopped, unfinished reads and « aucune annotation » count nothing", lg)
+    check(lg[0] and lg[0][0] == "1 fichier lu · 2 annotations · 1 échec" and lg[1] == {"files": 1, "notes": ["2 annotations"]},
+          "cas 1a: list + get of the same annotation counts once; refused, stopped, unfinished reads and « aucune annotation » count nothing; the failed get is « 1 échec » (cas 14), never in the number", lg)
     load("cb-notes-seules", h=700)
     so = [chipOf(), listOf()]
     check(so[0] and so[0][0] == "2 annotations lues" and so[0][1].strip() == "2" and so[1] == {"files": 0, "notes": ["2 annotations"]},
@@ -490,6 +490,19 @@ try:
     load("cb-notes-ancienne", h=700)
     an = chipOf()
     check(an and an[0] == "1 fichier lu", "cas 1a: a conversation saved before « notesRead » opens with the file chip only, never a false number of annotations", an)
+    # cas 14 for annotations (Chief, 17 Dec 2026): a list / get of ours that failed shows as a failed file read does — counted in
+    # « échec », its row marked under the annotations (its step's words), its bubble « Lecture en échec · … »; before: in no chip
+    nfail = lambda: cdp.js("(()=>{const l=document.querySelector('.cb-list');return l?Array.from(l.querySelectorAll('.cb-notefail')).map(r=>[r.querySelector('.cb-nm').dataset.full,r.getAttribute('aria-label'),r.classList.contains('cb-failed'),(r.querySelector('.cb-state')||{}).textContent||'']):null})()")
+    load("cb-notes-echec", h=700)
+    ne = [chipOf(), listOf(), nfail()]
+    check(ne[0] and ne[0][0] == "1 fichier lu · 2 annotations · 2 échecs" and ne[1] == {"files": 1, "notes": ["2 annotations"]} and ne[2] and [r[0] for r in ne[2]] == ["Lire les annotations en attente de ce site", "Ouvrir l'annotation « Titre »"]
+          and all(r[2] and r[1].endswith(", échec") for r in ne[2]),
+          "cas 14 · annotations: a failed list and a failed get — « 2 échecs » in the chip, two marked rows under « 2 annotations », in the step's words", ne)
+    load("cb-notes-echec-seul", h=700)
+    es = chipOf(); cdp.js("document.querySelector('.cb-chip[data-cb=read]').focus({focusVisible:true})"); time.sleep(.25); estip = tipNow(); cdp.js("document.activeElement.blur()")
+    check(es and es[0] == "Lecture en échec · Lire les annotations en attente de ce site" and es[1].strip() == "1 échec" and estip and estip.startswith("Lecture en échec · Lire les annotations") and (estip == es[0] or estip.endswith("…")),
+          "cas 14 · annotations: a failed list alone — « 1 échec » in red, its bubble « Lecture en échec · Lire les annotations… » (cut at its end when too long, as a command)", [es, estip])
+
     # ================================================================== cas 15 · the chip of finished annotations (Designer, 17 Dec 2026)
     ann = lambda: cdp.js("""(()=>{const b=document.querySelector('.cb-chip[data-cb=ann]');if(!b)return null;const c=getComputedStyle(b),ic=b.querySelector('svg'),n=b.querySelector('.cb-n'),lf=b.querySelector('.cb-left');
       const f=(e)=>{if(!e)return null;const k=getComputedStyle(e);return [e.textContent,k.fontSize+'/'+k.lineHeight,k.fontWeight,k.color]};

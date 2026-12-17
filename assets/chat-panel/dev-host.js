@@ -118,7 +118,7 @@
   const cSteps = (running) => [
     { type: "toolCall", turnId: "t1", id: "r1", title: "A lu index.html", kind: "read", status: "completed", locations: [{ path: "index.html" }] },
     { type: "toolCall", turnId: "t1", id: "r2", title: "A lu Checkout.tsx", kind: "read", status: "completed", locations: [{ path: "src/pages/Checkout.tsx" }] },
-    { type: "toolCall", turnId: "t1", id: "r3", title: "A pris en charge l'annotation « Bouton de paiement »", kind: "other", status: "completed", summary: { verb: "a pris en charge", object: "l'annotation « Bouton de paiement »" } },
+    { type: "toolCall", turnId: "t1", id: "r3", title: "A pris en charge l'annotation « Bouton de paiement »", kind: "other", status: "completed", annotationTool: "claim", summary: { verb: "a pris en charge", object: "l'annotation « Bouton de paiement »" } },
     { type: "toolCall", turnId: "t1", id: "r4", title: running ? "Lit checkout.css…" : "A lu checkout.css", kind: "read", status: running ? "in_progress" : "completed", locations: [{ path: "src/styles/checkout.css" }] }];
   // R43: the agent's words after its steps — the latest text of a turn in progress is its answer so far (a card, as on 1B30-0)
   const cRunning = () => [cUser(), cStart()].concat(cSteps(true), [{ type: "message.agentChunk", turnId: "t1", messageId: "m1", text: CTEXT }]);
@@ -137,7 +137,7 @@
       message: "La réponse s'est arrêtée au bout de 18 s, avant toute modification : aucun fichier n'a été changé. « Réessayer » relance la même demande.", actions: [{ id: "retry", label: "Réessayer" }] }] }];
   const RAW_STEPS = () => [
     { type: "toolCall", turnId: "t1", id: "b1", title: "Read index.html", kind: "read", status: "completed", locations: [{ path: "C:\\site\\index.html" }] },
-    { type: "toolCall", turnId: "t1", id: "b2", title: "A pris en charge l'annotation « Bouton de paiement »", kind: "other", status: "completed", summary: { verb: "a pris en charge", object: "l'annotation « Bouton de paiement »" } },
+    { type: "toolCall", turnId: "t1", id: "b2", title: "A pris en charge l'annotation « Bouton de paiement »", kind: "other", status: "completed", annotationTool: "claim", summary: { verb: "a pris en charge", object: "l'annotation « Bouton de paiement »" } },
     { type: "toolCall", turnId: "t1", id: "b3", title: "`npm run build`", kind: "execute", status: "completed" },
     { type: "toolCall", turnId: "t1", id: "b4", title: "Edit styles\\landing.css", kind: "edit", status: "in_progress" }];
   const C_SCENARIOS = {
@@ -546,9 +546,12 @@
   const ANN = ["ann_k3m7q2xw5tz4ha6pd2rn7vbe5c", "ann_f6t2ya4mq7wz3kc5ne2hr6ud4x", "ann_b5w3zk7pe2qy4mt6ra2vn5cx3h"];
   const annWords = (n) => n + (n > 1 ? " annotations" : " annotation");
   const annSum = (n) => ({ verb: "a lu", object: annWords(n), count: n, one: "annotation", many: "annotations" });
-  const cbAnnList = (k, ids, extra) => CBS(k, { title: "A lu " + annWords(ids.length), kind: "other", status: "completed", summary: annSum(ids.length), notesRead: ids }, extra || {});
-  const cbAnnGet = (k, id, note, extra) => CBS(k, { title: "A ouvert l'annotation « " + note + " »", kind: "other", status: "completed", summary: { verb: "a ouvert", object: "l'annotation « " + note + " »" }, notesRead: [id] }, extra || {});
-  const cbAnnNone = (k) => CBS(k, { title: "N'a trouvé aucune annotation en attente", kind: "other", status: "completed", summary: { verb: "n'a trouvé", object: "aucune annotation en attente" } });
+  const cbAnnList = (k, ids, extra) => CBS(k, { title: "A lu " + annWords(ids.length), kind: "other", status: "completed", annotationTool: "list", summary: annSum(ids.length), notesRead: ids }, extra || {});
+  const cbAnnGet = (k, id, note, extra) => CBS(k, { title: "A ouvert l'annotation « " + note + " »", kind: "other", status: "completed", annotationTool: "get", summary: { verb: "a ouvert", object: "l'annotation « " + note + " »" }, notesRead: [id] }, extra || {});
+  const cbAnnNone = (k) => CBS(k, { title: "N'a trouvé aucune annotation en attente", kind: "other", status: "completed", annotationTool: "list", summary: { verb: "n'a trouvé", object: "aucune annotation en attente" } });
+  // a list / get of ours not done: the host words it in the infinitive (OurToolTitle, not done), no summary, no ids; failed, its
+  // reason cleaned by the host when it has one (cas 14 for annotations: a failed read, as a file read that failed)
+  const cbAnnNotDone = (k, tool, note, extra) => CBS(k, { title: tool === "get" ? "Ouvrir l'annotation « " + note + " »" : "Lire les annotations en attente de ce site", kind: "other", status: "failed", annotationTool: tool }, extra || {});
   // cas 15 · the annotations the turn finished or gave back, as the host sends them with the turn's end (« notesDone »: each
   // annotation once with its LAST state, the reason cleaned host-side, the note as written, else the element's name)
   const ND = (id, state, extra) => Object.assign({ id: "ann_" + id, state }, extra || {});
@@ -573,8 +576,13 @@
     // cas 1a · the annotations read, counted once each: a list of two, then one of them opened; a failed, refused, stopped or
     // unfinished read does not count, nor a list that found none
     "cb-notes-liste-get": doneWith([cbRead("r0", "src/styles/landing.css"), cbAnnList("an", ANN.slice(0, 2)), cbAnnGet("ag", ANN[1], "Bouton de paiement"), cbAnnNone("a0"),
-      cbAnnGet("af", ANN[2], "Titre", { status: "failed" }), cbAnnGet("aq", ANN[2], "Titre", { status: "failed", refused: true }), cbAnnGet("as", ANN[2], "Titre", { status: "failed", stopped: true }),
-      cbAnnList("ar", [ANN[2]], { status: "in_progress" })], { changes: C_CHG7.slice(0, 1) }).concat(openChip("read")),
+      cbAnnNotDone("af", "get", "Titre"), cbAnnNotDone("aq", "get", "Titre", { refused: true }), cbAnnNotDone("as", "get", "Titre", { stopped: true }),
+      cbAnnNotDone("ar", "list", "", { status: "in_progress" })], { changes: C_CHG7.slice(0, 1) }).concat(openChip("read")),
+    // cas 14 for annotations: a list that failed (its reason cleaned by the host) and a get that failed, after a list that worked —
+    // « 1 fichier lu · 2 annotations · 2 échecs », the two rows marked under « 2 annotations »; alone: « 1 échec », its bubble
+    "cb-notes-echec": doneWith([cbRead("r0", "src/styles/landing.css"), cbAnnList("an", ANN.slice(0, 2)), cbAnnNotDone("af", "list", "", { reason: "Le magasin d'annotations ne répond pas" }),
+      cbAnnNotDone("ag", "get", "Titre")], { changes: C_CHG7.slice(0, 1) }).concat(openChip("read")),
+    "cb-notes-echec-seul": doneWith([cbAnnNotDone("af", "list", "")], { changes: [] }),
     // annotations only: the chip says « 2 », its list has only that row; with no modified file, the words of cas 8
     "cb-notes-seules": doneWith([cbAnnList("an", ANN.slice(0, 2))]).concat(openChip("read")),
     "cb-notes-seules-sans-modif": doneWith([cbAnnList("an", ANN.slice(0, 2))], { changes: [] }).concat(openChip("read")),
@@ -585,10 +593,10 @@
       CBS("ag", { title: "A ouvert l'annotation « Titre »", kind: "other", status: "completed", summary: { verb: "a ouvert", object: "l'annotation « Titre »" } })], { changes: [] }),
     // the host's own messages, live: each step starts, then is finished by an update with its ids; then the turn ends
     "cb-notes-direct": runWith(4, []).concat([
-      CBS("an", { title: "Lit les annotations en attente", kind: "other", status: "in_progress" }), wait(40),
-      { type: "toolCallUpdate", id: "an", title: "A lu 2 annotations", kind: "other", status: "completed", summary: annSum(2), notesRead: ANN.slice(0, 2) }, wait(40),
-      CBS("ag", { title: "Ouvre l'annotation « Bouton de paiement »", kind: "other", status: "in_progress" }), wait(40),
-      { type: "toolCallUpdate", id: "ag", title: "A ouvert l'annotation « Bouton de paiement »", kind: "other", status: "completed", summary: { verb: "a ouvert", object: "l'annotation « Bouton de paiement »" }, notesRead: [ANN[0]] }, wait(40),
+      CBS("an", { title: "Lire les annotations en attente de ce site", kind: "other", status: "in_progress", annotationTool: "list" }), wait(40),
+      { type: "toolCallUpdate", id: "an", title: "A lu 2 annotations", kind: "other", status: "completed", annotationTool: "list", summary: annSum(2), notesRead: ANN.slice(0, 2) }, wait(40),
+      CBS("ag", { title: "Ouvrir l'annotation « Bouton de paiement »", kind: "other", status: "in_progress", annotationTool: "get" }), wait(40),
+      { type: "toolCallUpdate", id: "ag", title: "A ouvert l'annotation « Bouton de paiement »", kind: "other", status: "completed", annotationTool: "get", summary: { verb: "a ouvert", object: "l'annotation « Bouton de paiement »" }, notesRead: [ANN[0]] }, wait(40),
       cbSay("ma", C_ANS), cbEnd2(9000, C_CHG7.slice(0, 1))]),
     // cas 15 (Paper « Validé — Chat compact · B · cas 15 · annotations terminées »): the board's turn, the chip closed / open
     "cb-cas-15": c15(C15()),

@@ -718,6 +718,7 @@ void WordOurCall(Turn::OurCall& call, const Acp::ToolCall& t, SJ::Value& message
     // « other », never « read »: the panel folds finished steps into a count by kind, and « read » is counted as files
     // (« A lu 1 fichier »). An annotation is not a file: the folded line says « 1 étape », the step itself says the rest.
     message.Set("kind", Str(std::string("other")));
+    message.Set("annotationTool", Str(std::string(ChatTools::OursName(call.tool))));   // a failed list / get: a failed read of annotations (case 14)
     if (call.done) message.Set("summary", OurToolSummary(call.tool, call.annotation, call.count));
     // Case 15: a claim, resolve or release that worked, once — its annotation's last state in the turn (a refused or failed call:
     // nothing). The agent's words (the release's « reason », the summary of « to precise » / « dismissed ») only once cleaned.
