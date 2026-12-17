@@ -419,6 +419,11 @@ def existing_fixtures() -> None:
     menu_scroll_evidence.mkdir(parents=True, exist_ok=True)
     fixture('context_menu_scroll_test', [*LOOSE, '-municode', *TVG, 'tests/ui/context_menu_scroll_test.cpp', 'src/native-lottie.cpp', THORVG, *UI_LIBS, '-lshell32', '-loleaut32'],
             [ROOT, menu_scroll_evidence])
+    # QA Fenêtres 14: a favourite's name cut in a menu, whole in the C5 tip beside it.
+    menu_tip_evidence = ROOT / 'build/menu-name-tip-qa'
+    menu_tip_evidence.mkdir(parents=True, exist_ok=True)
+    fixture('menu_name_tip_test', [*LOOSE, '-municode', *TVG, 'tests/ui/menu_name_tip_test.cpp', 'src/native-lottie.cpp', THORVG, *UI_LIBS, '-lshell32', '-loleaut32'],
+            [ROOT, menu_tip_evidence])
     # Suggestions popup and Favoris drawer redraw at the DPI of the monitor they land on (SKIP with a single DPI, as on CI).
     fixture('address_popup_dpi_test', [*LOOSE, '-Werror', '-municode', *TVG, WV2, 'tests/ui/address_popup_dpi_test.cpp', 'src/native-lottie.cpp', THORVG, *UI_LIBS, '-lshell32', '-loleaut32', '-lmsimg32', '-lshcore'], [ROOT])
     fixture('select_all_test', [*STRICT, 'tests/ui/select_all_test.cpp', '-luser32', '-lcomctl32', '-ldwmapi', '-lgdi32'])

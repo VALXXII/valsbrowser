@@ -4802,20 +4802,24 @@ std::vector<CM::Item> BookmarkFolderItems(BM::Id folder,int depth=0){
     for(BM::Id id:f->children){const auto* n=bookmarks.Find(id);if(!n)continue;
         if(n->kind==BM::Kind::Folder){CM::Item sub;sub.id=MenuId(MenuOpen,id);sub.label=NativeUI::EscapeMenuText(n->title.empty()?std::wstring(TR(bookmarks_unnamed_folder)):n->title);sub.icon=L"folder-closed";sub.look=FolderStyle::Resolve(n->icon,n->color);sub.folderName=true;sub.help=FolderSummary(id);
             if(depth<(int)BM::Store::MaxDepth)sub.children=BookmarkFolderItems(id,depth+1);if(sub.children.empty())sub.children.push_back(CM::Command(0,TR(bookmarks_menu_empty),L"",false));items.push_back(sub);}
-        else{auto item=CM::Command(MenuId(MenuOpen,id),NativeUI::EscapeMenuText(BM::DisplayTitle(*n)));item.image=SiteIcon(AddressBar::SiteOf(n->url));item.icon=L"favicon";item.help=ReadableUrl(n->url);items.push_back(item);}}
+        else{auto item=CM::Command(MenuId(MenuOpen,id),NativeUI::EscapeMenuText(BM::DisplayTitle(*n)));item.image=SiteIcon(AddressBar::SiteOf(n->url));item.icon=L"favicon";item.help=ReadableUrl(n->url);item.nameTip=true;items.push_back(item);}}
     if(f->children.empty()){items.push_back(CM::Command(0,TR(bookmarks_menu_empty),L"",false));}
     auto t=Active();if(f->children.empty()&&t&&!t->home&&BM::Admissible(t->uri)){auto add=CM::Command(MenuId(MenuAddHere,folder),TR(bookmark_add_here));add.icon=L"star";items.push_back(add);}
     return items;
 }
 void BookmarkContextMenu(BM::Id id,POINT at,const RECT* anchor,bool keyboard);
+// QA Fenêtres 14: a favourite's name cut in a bookmark menu, whole in the C5 tip beside the menu (its address under it).
+void MenuNameTip(RECT row,const std::wstring& name,const std::wstring& detail,bool keyboard){
+    if(name.empty()){if(chromeTip.Window())chromeTip.Hide();return;}
+    NativeChrome::Tooltip::Content c{name,L"",detail};c.menuName=true;if(keyboard)chromeTip.Show(c,row);else chromeTip.Hover(c,row);}
 // Runs a bookmark menu (folder, overflow) under `region`; handles the gesture it returns.
 void RunBookmarkMenu(const std::vector<CM::Item>& items,int region,bool keyboard){
     RECT anchor=RegionScreen(region);chrome.bandOpen=region;InvalidateChrome();UpdateWindow(window);
     if(accessibility.Listening())accessibility.Raise(AccessibleBandItemKey(region),UIA_ExpandCollapseExpandCollapseStatePropertyId);
-    POINT p{anchor.left,anchor.bottom};
+    POINT p{anchor.left,anchor.bottom};contextMenu.onNameTip=MenuNameTip;
     const auto choice=contextMenu.TrackChoice(items,p,&anchor,keyboard,motion.ReducedMotion(),false,[](int v){if(MenuKindOf(v)==MenuOpen){auto* n=bookmarks.Find(MenuBookmark(v));if(n&&n->kind==BM::Kind::Link)OpenBookmarkUrl(n->url,1);}},
         [](int v){return MenuKindOf(v)==MenuOpen&&!BM::Store::IsRoot(MenuBookmark(v))&&bookmarks.Find(MenuBookmark(v))!=nullptr;});   // opt-in drag: bookmark rows only
-    chrome.bandOpen=0;InvalidateChrome();
+    contextMenu.onNameTip=nullptr;ChromeTipHide();chrome.bandOpen=0;InvalidateChrome();
     if(choice.drag){StartOuterDrag(MenuBookmark(choice.drag),1);return;}
     if(keyboard&&region){SetFocus(window);keyboardFocus=region;keyboardModality=true;InvalidateChrome();}
     if(!choice.id)return;
@@ -4833,7 +4837,7 @@ void OverflowMenu(bool keyboard){
     std::vector<CM::Item> items;const auto& bar=bookmarks.Root(BM::BarRoot).children;
     for(size_t i=(size_t)chrome.band.visible;i<bar.size();++i){const auto* n=bookmarks.Find(bar[i]);if(!n)continue;
         if(n->kind==BM::Kind::Folder){CM::Item sub;sub.id=MenuId(MenuOpen,n->id);sub.label=NativeUI::EscapeMenuText(n->title.empty()?std::wstring(TR(bookmarks_unnamed_folder)):n->title);sub.icon=L"folder-closed";sub.look=FolderStyle::Resolve(n->icon,n->color);sub.folderName=true;sub.help=FolderSummary(n->id);sub.children=BookmarkFolderItems(n->id,1);items.push_back(sub);}
-        else{auto item=CM::Command(MenuId(MenuOpen,n->id),NativeUI::EscapeMenuText(BM::DisplayTitle(*n)));item.image=SiteIcon(AddressBar::SiteOf(n->url));item.icon=L"favicon";item.help=ReadableUrl(n->url);items.push_back(item);}}
+        else{auto item=CM::Command(MenuId(MenuOpen,n->id),NativeUI::EscapeMenuText(BM::DisplayTitle(*n)));item.image=SiteIcon(AddressBar::SiteOf(n->url));item.icon=L"favicon";item.help=ReadableUrl(n->url);item.nameTip=true;items.push_back(item);}}
     if(!bookmarks.Root(BM::OtherRoot).children.empty()){if(!items.empty())items.push_back(CM::Separator());CM::Item other;other.id=MenuId(MenuOpen,BM::OtherRoot);other.label=TR(bookmarks_other_root);other.icon=L"folder-closed";other.children=BookmarkFolderItems(BM::OtherRoot,1);items.push_back(other);}
     if(!items.empty())items.push_back(CM::Separator());
     auto manage=CM::Command(MenuId(MenuManage,0),TR(bookmarks_manage),TR(key_ctrl_shift_o));manage.icon=L"star";items.push_back(manage);
@@ -4878,7 +4882,7 @@ void ShiftBookmark(BM::Id id,int delta){
 std::vector<CM::Item> MoveToItems(BM::Id id){
     std::vector<CM::Item> items;const auto* n=bookmarks.Find(id);
     for(auto& [folder,depth,name]:FolderChoices(n&&n->kind==BM::Kind::Folder?id:0)){auto item=CM::Command(MenuId(MenuMoveTo,folder),std::wstring((size_t)depth*2,L' ')+NativeUI::EscapeMenuText(name),L"",n&&folder!=n->parent,n&&folder==n->parent);item.icon=L"folder-closed";
-        if(const auto* f=bookmarks.Find(folder))item.look=FolderStyle::Resolve(f->icon,f->color);item.folderName=true;items.push_back(item);}   // #138 board 2469-0
+        if(const auto* f=bookmarks.Find(folder))item.look=FolderStyle::Resolve(f->icon,f->color);item.folderName=true;item.nameTip=true;items.push_back(item);}   // #138 board 2469-0
     return items;
 }
 // #138 A folder's look from a picker (the drawer's or the popover): applied and saved at once, undone by Ctrl+Z like a
@@ -4952,7 +4956,7 @@ void BookmarkContextMenu(BM::Id id,POINT at,const RECT* anchor,bool keyboard){
     const int region=[&]{for(int i=0;i<chrome.band.visible&&i<(int)chrome.bandItems.size();++i)if(chrome.bandItems[i].id==id)return NativeChrome::BookmarkBase+i;return 0;}();
     if(region){chrome.bandOpen=region;InvalidateChrome();UpdateWindow(window);}
     bookmarksDrawer.holding_=bookmarksDrawer.Visible();
-    const int cmd=contextMenu.Track(items,at,anchor,keyboard,motion.ReducedMotion());
+    contextMenu.onNameTip=MenuNameTip;const int cmd=contextMenu.Track(items,at,anchor,keyboard,motion.ReducedMotion());contextMenu.onNameTip=nullptr;ChromeTipHide();
     bookmarksDrawer.holding_=false;chrome.bandOpen=0;InvalidateChrome();
     if(!bookmarks.Find(id))return;
     const RECT edit=region?RegionScreen(region):anchor?*anchor:RECT{at.x,at.y,at.x,at.y};
