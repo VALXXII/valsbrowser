@@ -295,6 +295,7 @@ struct LayoutInput {
     const std::map<int, std::vector<std::wstring>>* lines = nullptr; // wrapped descriptions by hit
     std::vector<std::wstring> noSitesLines;                     // "Autorisations des sites" with nothing to manage
     float customReveal = 0, homeReveal = 0;                     // address fields unfolding (0..1)
+    float customLines = 1, homeLines = 1;                       // lines under each address field (hint or error; animated)
     std::wstring folderName;                                     // the downloads folder's own name (root summary)
     bool autoplayPending = false, cookiesPending = false, grayscalePending = false; // differ from what the engine started with
     const BrowserSettings::State* state = nullptr;
@@ -348,9 +349,11 @@ inline std::vector<Slot> ContentSlots(View view, const LayoutInput& in, float sc
     // An address field unfolding under its choice: clipped to its share of the reveal.
     auto fieldAt = [&](int hit, float reveal, float clipTop = -1e6f, float clipBottom = 1e6f, float opacity = 1) {
         const float r = Motion::Clamp(reveal); if (r <= .001f) return;
-        Slot s; s.kind = Kind::Field; s.hit = hit; s.top = y - (1 - r) * 8; s.height = fieldRow; s.opacity = r * opacity;
-        s.clipTop = std::max(clipTop, y); s.clipBottom = std::min(clipBottom, y + r * fieldRow);
-        slots.push_back(s); y += r * (fieldRow + rowGap);
+        // Its hint or error may take a second line (QC Réglages 7): the row grows with it, on the fold (as it unfolds).
+        const float rowH = field + fieldHint + std::max(1.f, hit == CustomSearchField ? in.customLines : in.homeLines) * descriptionLine;
+        Slot s; s.kind = Kind::Field; s.hit = hit; s.top = y - (1 - r) * 8; s.height = rowH; s.opacity = r * opacity;
+        s.clipTop = std::max(clipTop, y); s.clipBottom = std::min(clipBottom, y + r * rowH);
+        slots.push_back(s); y += r * (rowH + rowGap);
     };
     auto lead = [&](Kind kind, int hit, const wchar_t* icon, const wchar_t* text, std::wstring value) { auto* s = add(kind, hit, row, text, std::move(value)); s->icon = icon; return s; };
     auto pending = [&](int hit, bool note) { auto lines = described(hit); if (note) lines.push_back(TR(language_pending)); return lines; };
@@ -678,6 +681,9 @@ inline std::vector<SearchResult> SearchSettings(const std::wstring& query, bool 
 }
 // Address fields: placeholder, hint, error.
 struct FieldText { const wchar_t* placeholder; const wchar_t* hint; const wchar_t* error; };
+// The custom search address refused (QC Réglages 7): « %s » missing, or the address itself not usable (spaces, another
+// scheme, no site name) — two different fixes, two messages.
+inline const wchar_t* CustomSearchError(const std::wstring& typed) { return typed.find(L"%s") == std::wstring::npos ? TR(settings_custom_search_error) : TR(settings_custom_search_invalid); }
 inline FieldText FieldTexts(int hit) {
     if (hit == SearchField) return {TR(settings_search_placeholder), L"", L""};
     if (hit == CustomSearchField) return {TR(settings_custom_search_placeholder), TR(settings_custom_search_hint), TR(settings_custom_search_error)};
@@ -799,6 +805,7 @@ private:
     std::map<int, std::vector<std::wstring>> lines_; std::vector<std::wstring> noSitesLines_, sitesNoteLines_;
     // Address fields: reveal lanes, a choice waiting for its address, the edit in progress.
     Lane customReveal_, homeReveal_; bool customPending_ = false, homePending_ = false;
+    Lane customLines_, homeLines_; mutable float customLinesValue_ = 1, homeLinesValue_ = 1;   // lines under each field (hint or error)
     // Root footer's layout switch: 1 while a hover / keyboard label shows (the hairline sits 10 DIP higher).
     Lane switchReveal_;
     HWND edit_ = nullptr; int editing_ = 0; RECT editRect_{}; bool editShown_ = false; bool cancelEdit_ = false; HFONT editFont_ = nullptr; UINT editDpi_ = 0;
@@ -915,7 +922,7 @@ private:
     LayoutInput Input() const {
         LayoutInput in; in.lines = &lines_;
         if (state_) { std::wstring f = FolderText(hooks_.downloadFolder ? hooks_.downloadFolder() : state_->downloadFolder); if (f.rfind(L"…\\", 0) == 0) f = f.substr(2); in.folderName = f; } in.noSitesLines = noSitesLines_;   // i18n-exempt: path elision mark
-        in.customReveal = customRevealValue_; in.homeReveal = homeRevealValue_;
+        in.customReveal = customRevealValue_; in.homeReveal = homeRevealValue_; in.customLines = customLinesValue_; in.homeLines = homeLinesValue_;
         in.language = static_cast<bool>(hooks_.saveLanguage); in.languageSaved = languageSaved_; in.languageFailed = languageFailed_;
         in.autoplayPending = state_ && state_->autoplay != launchAutoplay_;
         in.cookiesPending = state_ && state_->blockThirdPartyCookies != launchCookies_;
@@ -933,6 +940,7 @@ private:
     void Reveals(Motion::Time now, bool target) const {
         customRevealValue_ = target ? customReveal_.Target() : customReveal_.Value(now);
         homeRevealValue_ = target ? homeReveal_.Target() : homeReveal_.Value(now);
+        customLinesValue_ = target ? customLines_.Target() : customLines_.Value(now); homeLinesValue_ = target ? homeLines_.Target() : homeLines_.Value(now);
         for (size_t i = 0; i < agentH_.size(); ++i) agentHValue_[i] = target ? agentH_[i].Target() : agentH_[i].Value(now);
     }
     std::vector<Slot> Slots(View v, Motion::Time now, bool target = false) const {
@@ -1363,9 +1371,10 @@ private:
             if (value.empty()) Label14(texts.placeholder, Layout::textLeft, s.top + 7, Layout::rowRight - 8, .35f);
             else pc_->Text(value, {Layout::textLeft, s.top + 7, Layout::rowRight - 8, s.top + 25}, 14, .9f, false, false, -.14f);
         }
-        const float hint = s.top + Layout::field + Layout::fieldHint;
-        if (error) { pc_->ink = D2D1::ColorF(1, .482f, .431f, 1); Label14(texts.error, Layout::textLeft, hint, Layout::rowRight, 1); pc_->ink = D2D1::ColorF(1, 1, 1, 1); }
-        else Label14(texts.hint, Layout::textLeft, hint, Layout::rowRight, .5f);
+        const float hint = s.top + Layout::field + Layout::fieldHint; const auto lines = FieldLines(s.hit);
+        if (error) pc_->ink = D2D1::ColorF(1, .482f, .431f, 1);
+        for (size_t k = 0; k < lines.size(); ++k) Label14(lines[k], Layout::textLeft, hint + k * Layout::descriptionLine, Layout::rowRight, error ? 1.f : .5f);
+        pc_->ink = D2D1::ColorF(1, 1, 1, 1);
     }
     static float FieldFill(float hover, bool editing) { return editing ? .02f : .03f + .02f * hover; }
     // Root search (Paper "Rechercher un réglage"): a 4% well; focused, a 10% hairline;
@@ -2492,6 +2501,21 @@ private:
         if (!state_) return L"";
         return hit == CustomSearchField ? state_->customSearch : state_->homepage;
     }
+    // What is read under a field: its error while one stands (the custom search's depends on what was typed), else its hint.
+    std::wstring FieldMessage(int hit) const {
+        const auto e = errors_.find(hit); const auto texts = FieldTexts(hit);
+        if (e == errors_.end() || !e->second) return texts.hint;
+        return hit == CustomSearchField ? CustomSearchError(FieldValue(hit)) : texts.error;
+    }
+    std::vector<std::wstring> FieldLines(int hit) const { return Wrap(FieldMessage(hit), Layout::rowRight - Layout::textLeft); }
+    // The field's row follows its message's line count on the fold (reduced motion: at once).
+    void SyncFieldLines(Motion::Time now, bool snap = false) {
+        if (!pc_->RenderTarget()) pc_->Resize();
+        const float c = static_cast<float>(std::max<size_t>(1, FieldLines(CustomSearchField).size())), h = static_cast<float>(std::max<size_t>(1, FieldLines(HomepageField).size()));
+        if (snap || Reduced()) { customLines_.Snap(c); homeLines_.Snap(h); }
+        else { customLines_.Set(c, now, Motion::Milliseconds(0), Downloads::DrawerMotion::fold, Downloads::DrawerMotion::foldSpring); homeLines_.Set(h, now, Motion::Milliseconds(0), Downloads::DrawerMotion::fold, Downloads::DrawerMotion::foldSpring); }
+        Invalidate(); Schedule(now);
+    }
     bool CustomVisible() const { return state_ && (state_->engine == Engine::Custom || customPending_); }
     bool HomeVisible() const { return state_ && (state_->newTabPage == BrowserSettings::NewTabPage::Custom || homePending_); }
     void SyncReveals(Motion::Time now, bool snap = false) {
@@ -2529,7 +2553,7 @@ private:
                 const int n = GetWindowTextLengthW(h); std::wstring text(static_cast<size_t>(n) + 1, L'\0'); GetWindowTextW(h, text.data(), n + 1); text.resize(static_cast<size_t>(n));
                 self->SetQuery(std::move(text));
             }
-            if (self->errors_[self->editing_]) { self->errors_[self->editing_] = false; self->Invalidate(); }
+            if (self->errors_[self->editing_]) { self->errors_[self->editing_] = false; self->SyncFieldLines(Motion::Now()); self->Invalidate(); }
             return r;   // the field itself is recomposed by its EditBuffer (placeholder included): no repaint per keystroke
         }
         case WM_NCDESTROY: RemoveWindowSubclass(h, EditProc, 0); break;
@@ -2603,11 +2627,11 @@ private:
         if (TrimText(text).empty()) { // emptied: drop a pending choice, keep the saved one
             drafts_.erase(hit); errors_[hit] = false;
             if (hit == CustomSearchField) customPending_ = false; else homePending_ = false;
-            EndEdit(); SyncReveals(now); return;
+            EndEdit(); SyncReveals(now); SyncFieldLines(now); return;
         }
         const std::wstring clean = hit == CustomSearchField ? SearchTemplate(text) : HomepageUrl(text);
-        if (clean.empty()) { drafts_[hit] = text; errors_[hit] = true; if (!stay) EndEdit(); else ApplyCaret(); Invalidate(); Schedule(now); return; }
-        drafts_.erase(hit); errors_[hit] = false;
+        if (clean.empty()) { drafts_[hit] = text; errors_[hit] = true; SyncFieldLines(now); if (!stay) EndEdit(); else ApplyCaret(); Invalidate(); Schedule(now); return; }
+        drafts_.erase(hit); errors_[hit] = false; SyncFieldLines(now);
         if (hit == CustomSearchField) {
             const bool changedText = clean != state_->customSearch; state_->customSearch = clean; customPending_ = false;
             if (changedText && hooks_.changed) hooks_.changed(Change::CustomSearch);
@@ -2622,7 +2646,7 @@ private:
     void EndEdit() {
         if (!editing_) return;
         const int hit = editing_; editing_ = 0;
-        if (cancelEdit_ && hit != SearchField) { drafts_.erase(hit); errors_[hit] = false; if (hit == CustomSearchField) customPending_ = false; else homePending_ = false; SyncReveals(Motion::Now()); }
+        if (cancelEdit_ && hit != SearchField) { drafts_.erase(hit); errors_[hit] = false; if (hit == CustomSearchField) customPending_ = false; else homePending_ = false; SyncReveals(Motion::Now()); SyncFieldLines(Motion::Now()); }
         cancelEdit_ = false;
         if (edit_) { ShowWindow(edit_, SW_HIDE); editShown_ = false; if (GetFocus() == edit_ && hwnd_) SetFocus(hwnd_); }
         focus_ = keyboard_ ? hit : 0; Invalidate(); Schedule(Motion::Now());
@@ -2772,7 +2796,7 @@ private:
 public:
     // Recently closed by deactivation: the click that caused it must not reopen it.
     ULONGLONG hiddenAt = 0;
-    Drawer() { slide_.Snap(0); page_.Snap(0); customReveal_.Snap(0); homeReveal_.Snap(0); }
+    Drawer() { slide_.Snap(0); page_.Snap(0); customReveal_.Snap(0); homeReveal_.Snap(0); customLines_.Snap(1); homeLines_.Snap(1); }
     // Tests: the navigation stack and page position (to prove which view each frame paints).
     View CurrentViewForTest() const { return Current(); }
     void ActivateForTest(int hit, bool keyboard) { Activate(hit, keyboard); }   // as a click (false) or Entrée / Espace / UIA (true)
@@ -2800,7 +2824,7 @@ public:
     Design::Box AgentActionForTest(const Slot& s) const { return AgentAction(s); }
     TrailingSpan TrailingForTest(const Slot& s) const { return Trailing(s); }
     float TextWidthForTest(const std::wstring& text, float size) const { return pc_->TextWidth(text, size, false, false, size >= 16 ? -.16f : -.14f); }
-    void SettleForTest() { for (auto& h : agentH_) h.Snap(h.Target()); installEnd_ = {}; opens_.Snap(opens_.Target()); slide_.Snap(slide_.Target()); page_.Snap(page_.Target()); for (auto& l : scrolls_) l.Snap(l.Target()); for (int i = 0; i < SwitchCount; ++i) { switches_[i].Snap(switches_[i].Target()); knobPress_[i].Snap(0); } }
+    void SettleForTest() { for (auto& h : agentH_) h.Snap(h.Target()); installEnd_ = {}; opens_.Snap(opens_.Target()); slide_.Snap(slide_.Target()); page_.Snap(page_.Target()); for (auto& l : scrolls_) l.Snap(l.Target()); for (int i = 0; i < SwitchCount; ++i) { switches_[i].Snap(switches_[i].Target()); knobPress_[i].Snap(0); } customLines_.Snap(customLines_.Target()); homeLines_.Snap(homeLines_.Target()); }
     void ScrollForTest(float y) { scrolls_[depth_].Snap(std::clamp(y, 0.f, MaxScroll(Current(), Motion::Now(), true))); }
     void HoverForTest(int hit) { Interact(hit, 0); }
     // The root footer's layout switch and « BETA » chip (tests/settings_layout_switch_test.cpp).
@@ -2889,7 +2913,7 @@ public:
             slide_.Snap(0); for (auto& lane : scrolls_) lane.Snap(0); focus_ = 0; keyboard_ = false; hover_ = pressed_ = 0; motion_.ClearInteractions();
             depth_ = 0; views_.fill(View::Main); page_.Snap(0); site_ = -1; query_.clear(); results_.clear();
             customPending_ = homePending_ = false; drafts_.clear(); errors_.clear(); SyncReveals(now, true);
-            MeasureDescriptions();
+            MeasureDescriptions(); SyncFieldLines(now, true);
             for (int i = 0; i < SwitchCount; ++i) { switches_[i].Snap(SwitchValue(SwitchHits[i]) ? 1.f : 0.f); knobPress_[i].Snap(0); }
             LoadSites(); // the Autorisations row shows how many sites
             LoadAnnotations(); // the « Annotations » section's count
@@ -2996,7 +3020,7 @@ public:
     Motion::Wake NextWakeForTest() const { return NextWake(Motion::Now()); }
     void SetReducedMotion() { SyncReducedMotion(); Invalidate(); }
     bool Moving(Motion::Time now) const {
-        bool moving = slide_.Moving(now) || plate_.Moving(now) || page_.Moving(now) || Spinning(now) || customReveal_.Moving(now) || homeReveal_.Moving(now) || switchReveal_.Moving(now) || InstallAnimating() || opens_.Moving(now);
+        bool moving = slide_.Moving(now) || plate_.Moving(now) || page_.Moving(now) || Spinning(now) || customReveal_.Moving(now) || homeReveal_.Moving(now) || customLines_.Moving(now) || homeLines_.Moving(now) || switchReveal_.Moving(now) || InstallAnimating() || opens_.Moving(now);
         for (auto& lane : scrolls_) moving = moving || lane.Moving(now);
         for (auto& lane : switches_) moving = moving || lane.Moving(now);
         for (auto& lane : knobPress_) moving = moving || lane.Moving(now);
