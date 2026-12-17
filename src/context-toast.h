@@ -41,6 +41,7 @@ struct Spec {
     int durationMs = 4000;                               // 0 = stays until acted on
     Kind kind = Kind::Status; bool closable = true;      // ✕ (Status only)
     float progress = -1;                                 // Icon::Progress: 0..1
+    std::wstring closeName;                              // the ✕'s name when closing means more than « Fermer » (empty: « Fermer »)
     // Profiles (Paper p-I-0 P04 Y8Y-0 / Y9A-0): 320 wide, radius 16; header check-circle at 50 % + title;
     // `inlineAction`: the detail and the action share one row (« Effacement définitif dans 7 s. » | Annuler),
     // else the body wraps and the action sits right-aligned under it at its own width.
@@ -289,7 +290,7 @@ public:
             Accessibility::Node g; g.key = 10; g.role = Accessibility::Role::Group; g.name = spec_.message; g.help = spec_.detail; g.status = spec_.error ? TR(common_error) : L"";
             g.automationId = spec_.automationId; g.focusable = false; GetWindowRect(hwnd_, &g.bounds); nodes.push_back(g);
             if (HasAction()) { Accessibility::Node a; a.key = ActionHit; a.parent = 10; a.name = spec_.action; a.automationId = spec_.automationId + L"Action"; a.bounds = screen(ActionBox()); nodes.push_back(a); }
-            if (HasClose()) { Accessibility::Node c; c.key = CloseHit; c.parent = 10; c.name = TR(common_close); c.accelerator = TR(key_escape); c.automationId = spec_.automationId + L"Close"; c.bounds = screen(CloseBox()); nodes.push_back(c); }
+            if (HasClose()) { Accessibility::Node c; c.key = CloseHit; c.parent = 10; c.name = spec_.closeName.empty() ? std::wstring(TR(common_close)) : spec_.closeName; c.accelerator = TR(key_escape); c.automationId = spec_.automationId + L"Close"; c.bounds = screen(CloseBox()); nodes.push_back(c); }
             return nodes; };
         host.focused = [this]() -> long long { return GetFocus() == hwnd_ ? focus_ : 0; };
         host.invoke = [this](long long key) { PostMessageW(hwnd_, WM_APP + 1, static_cast<WPARAM>(key), 0); };
@@ -337,6 +338,9 @@ public:
     bool HasFocus() const { return hwnd_ && GetFocus() == hwnd_; }
     bool Visible() const { return visible_ && !leaving_; }
     HWND Window() const { return hwnd_; }
+    // Inside a done(false) callback: true when a new Show() takes its place (it is still on screen), false when it
+    // ends by itself: ✕ / Échap, its timer, Hide(), its window going (HideNow() reads as replaced).
+    bool Replacing() const { return visible_ && !leaving_; }
     const Spec& Current() const { return spec_; }
     SIZE SizeDip() const { return {static_cast<LONG>(width_), static_cast<LONG>(height_)}; }
     void SetReducedMotion(bool reduced) { reduced_ = reduced; motion_.SetReducedMotion(reduced); }
