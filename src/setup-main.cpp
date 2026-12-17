@@ -262,7 +262,7 @@ void Primary() {
                 return void(DestroyWindow(g.window));
             }
             if (g.uninstall && g.removeData && !g.unattended &&
-                MessageBoxW(g.window, TR(setup_confirm_data), Title().c_str(), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+                MessageBoxW(g.window, TR(setup_confirm_data), TR(setup_confirm_data_title), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
                 return;
             return StartWork();
         case Page::Failed:
