@@ -757,6 +757,17 @@ check(0 <= sh.find('annotationTargets.find(id)') < sh.find('Ann::Run(') and 'Ann
       'review 3: an annotation this session does not know (conversation opened again) is read from the store by its id, off the UI thread, then shown')
 check('if (w == PeekTimer) { KillTimer(h, PeekTimer);' in ui and 'PeekArg("", false)' in ui[ui.find('if (w == PeekTimer)'):ui.find('if (w == PeekTimer)') + 220], 'cas 15: the frame goes after a moment (PeekTimer), the timer killed')
 
+# ------------------------------------------------------------------ quality pass of 16 Dec 2026, zone Chat
+CAT = {m.group(1): (m.group(2), m.group(3)) for m in re.finditer(r'^I18N\((\w+), L"((?:[^"\\]|\\.)*)", L"((?:[^"\\]|\\.)*)"\)', (SRC / 'i18n-catalog.inc').read_text(encoding='utf-8'), re.M)}
+host_h = code('chat-host.h')
+# QC 2: one limit (9 Mo, what is read), the 11th image says « 10 images au plus », a file over 9 Mo picked says it is too heavy
+add_att = block_after(ui, 'void AddAttachment(')
+check('12 Mo' not in CAT['chat_err_image'][0] and '9 Mo' in CAT['chat_err_image'][0] and '9 MB' in CAT['chat_err_image'][1], 'QC 2: the image refusal names the real limit, 9 Mo (12 Mo of base64)', CAT['chat_err_image'])
+check(0 <= add_att.find('composerAttachments.size() >= 10') < add_att.find('TR(chat_err_image_count)') < add_att.find('refuse();') and '10' in CAT['chat_err_image_count'][0],
+      'QC 2: the 11th image is refused with its own reason (10 images at most), never the size and kinds')
+pick = block_after(ui, 'void PickImage(')
+check('TR(chat_err_image_heavy)' in pick and '(9u << 20)' in pick, 'QC 2: a picked file over 9 Mo says « trop lourde »')
+
 ok = all(checks)   # every contract above counts (the checks added after the first total were printed but never failed the run)
 print(f'{sum(checks)} / {len(checks)} host contracts')
 sys.exit(0 if ok else 1)

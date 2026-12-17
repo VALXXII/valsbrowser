@@ -941,7 +941,9 @@ void AddAttachment(const std::string& name, const std::string& mime, std::string
     static const char* allowed[] = {"image/png", "image/jpeg", "image/webp", "image/gif"}; bool ok = false; for (auto* m : allowed) ok = ok || mime == m;
     auto bytes = std::make_shared<std::string>(); auto thumb = std::make_shared<std::string>(); auto data = std::make_shared<std::string>(std::move(base64));
     auto refuse = [] { Problem p; p.title = TR(chat_err_image_title); p.message = TR(chat_err_image); p.retry = false; SendError(p, "", "composer", false); };
-    if (!ok || data->empty() || data->size() > (12u << 20) || composerAttachments.size() >= 10) { refuse(); return; }
+    // QC chat 2: the 11th image says its own reason (10 at most), not the size and kinds of an image
+    if (composerAttachments.size() >= 10) { Problem p; p.title = TR(chat_err_image_title); p.message = TR(chat_err_image_count); p.retry = false; SendError(p, "", "composer", false); return; }
+    if (!ok || data->empty() || data->size() > (12u << 20)) { refuse(); return; }   // 12 MiB of base64 = the 9 MiB of a file
     Ann::Run([bytes, thumb, data] { if (AH::Base64Decode(*data, *bytes)) *thumb = ThumbDataUrl(*bytes, 160, 160); },
              [thumb, data, name, mime, refuse] {
                  if (thumb->empty()) { refuse(); return; }
@@ -957,7 +959,9 @@ void PickImage() {
     DWORD opts = 0; dlg->GetOptions(&opts); dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_NOCHANGEDIR);
     if (SUCCEEDED(dlg->Show(window))) { IShellItem* item = nullptr; if (SUCCEEDED(dlg->GetResult(&item)) && item) { PWSTR p = nullptr; if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p)) && p) { path = p; CoTaskMemFree(p); } item->Release(); } }
     dlg->Release(); if (path.empty()) return;
-    std::string bytes; if (!ChatStore::ReadFile(path, bytes, 9u << 20)) { Problem p; p.title = TR(chat_err_image_title); p.message = TR(chat_err_image); p.retry = false; SendError(p, "", "composer", false); return; }
+    std::string bytes; if (!ChatStore::ReadFile(path, bytes, 9u << 20)) {
+        WIN32_FILE_ATTRIBUTE_DATA fa{}; const bool heavy = GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa) && ((std::uint64_t(fa.nFileSizeHigh) << 32) | fa.nFileSizeLow) > (9u << 20);
+        Problem p; p.title = TR(chat_err_image_title); p.message = heavy ? TR(chat_err_image_heavy) : TR(chat_err_image); p.retry = false; SendError(p, "", "composer", false); return; }   // QC chat 2: too heavy says so
     std::wstring ext = path.substr(path.find_last_of(L'.') + 1); for (auto& c : ext) c = towlower(c);
     AddAttachment(U8(ChatFolder::Name(path)), ext == L"png" ? "image/png" : ext == L"gif" ? "image/gif" : ext == L"webp" ? "image/webp" : "image/jpeg", Base64(bytes));
 }

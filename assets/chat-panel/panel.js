@@ -583,7 +583,7 @@
     const dt = e.clipboardData;
     const file = dt && Array.from(dt.files || []).find((f) => /^image\/(png|jpeg|webp|gif)$/.test(f.type));
     if (file) {
-      if (file.size > 9 * 1024 * 1024) { shout("Image trop lourde : 9 Mo au plus."); return; }
+      if (file.size > 9 * 1024 * 1024) { composerRefusal(tr("chat_err_image_heavy")); return; }   // QC chat 2: shown like the host's refusals, not only said
       const fr = new FileReader();
       fr.onload = () => { const s = String(fr.result); post("attachImage", { source: "paste", name: file.name || "image", mime: file.type, data: s.slice(s.indexOf(",") + 1) }); };
       fr.readAsDataURL(file);
@@ -1258,6 +1258,13 @@
     for (const k of Array.from(S.strips.keys())) if (S.strips.get(k).errorId) { S.strips.delete(k); gone = true; }
     if (gone) renderDock(true);
     return gone;
+  }
+  // QC chat 2: a refusal the page makes itself (a pasted image over 9 Mo) shows as the host's do — the last one only
+  function composerRefusal(text, id, action) {
+    for (const k of Array.from(S.strips.keys())) if (S.strips.get(k).errorId) S.strips.delete(k);
+    const errorId = id || "page";
+    S.strips.set("err:" + errorId, { id: "err:" + errorId, errorId, tone: "danger", text, action });
+    renderDock(true);
   }
   function stripAction(s) {
     if (s.id === "folder") { post("folder.choose"); return; }
@@ -3017,6 +3024,8 @@
     chat_cb_gauge_name: "Mémoire du chat · {0} %", chat_cb_gauge_detail: "{0} / {1} · se résume à 100 %", chat_cb_gauge_full: "{0} / {1} · résumé en cours",
     chat_cb_gauge_label_detail: "Mémoire du chat : {0} %, {1} tokens sur {2}. Se résume à 100 %.", chat_cb_gauge_label_full: "Mémoire du chat : {0} %, {1} tokens sur {2}. Résumé en cours.",
     chat_cb_gauge_warn: "Mémoire du chat presque pleine : elle se résumera bientôt.",
+    // quality pass of 16 Dec, zone Chat (the catalog's French; tests/chat-panel/qc_chat.py checks they match)
+    chat_err_image_heavy: "Image trop lourde : 9 Mo au plus. Choisissez une image plus légère.",
   };
   function tr(id, ...args) {
     const s = (L10N.strings && typeof L10N.strings[id] === "string" && L10N.strings[id]) || CB_FR[id] || "";

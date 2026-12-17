@@ -251,7 +251,9 @@ SJ::Value PanelStrings() {
         {"chat_cb_tag_deleted", I::chat_cb_tag_deleted},
         {"chat_cb_gauge_name", I::chat_cb_gauge_name}, {"chat_cb_gauge_detail", I::chat_cb_gauge_detail},
         {"chat_cb_gauge_full", I::chat_cb_gauge_full}, {"chat_cb_gauge_label_detail", I::chat_cb_gauge_label_detail}, {"chat_cb_gauge_label_full", I::chat_cb_gauge_label_full},
-        {"chat_cb_gauge_warn", I::chat_cb_gauge_warn}};
+        {"chat_cb_gauge_warn", I::chat_cb_gauge_warn},
+        // quality pass of 16 Dec, zone Chat (tests/chat-panel/qc_chat.py)
+        {"chat_err_image_heavy", I::chat_err_image_heavy}};
     SJ::Value o = SJ::Value::Obj();
     for (const auto& e : ids) o.Set(e.first, Str(T8(e.second)));
     return o;

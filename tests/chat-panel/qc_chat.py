@@ -30,6 +30,19 @@ def check(ok, item, name, detail=""):
     if not ok: failures.append(f"[{item}] {name}")
 def wanted(item): return not ONLY or str(item) in ONLY
 
+# the words: every id the host sends for this pass (PanelStrings, after its « quality pass of 16 Dec » line) is in the catalog,
+# and the panel's French fallback (CB_FR) says exactly the catalog's French
+import re
+_unq = lambda s: s.replace('\\"', '"').replace("\\\\", "\\")
+_cat = {m[1]: (_unq(m[2]), _unq(m[3])) for m in re.finditer(r'^I18N\((\w+), L"((?:[^"\\]|\\.)*)", L"((?:[^"\\]|\\.)*)"\)', open(os.path.join(H.ROOT, "src", "i18n-catalog.inc"), encoding="utf-8").read(), re.M)}
+_host = open(os.path.join(H.ROOT, "src", "chat-host.h"), encoding="utf-8").read()
+_qc = _host[_host.index("// quality pass of 16 Dec, zone Chat"):]; _qc = _qc[:_qc.index("return o;")]
+QC_IDS = re.findall(r'\{"(\w+)", I::(\w+)\}', _qc)
+_js = open(os.path.join(ASSETS, "chat-panel", "panel.js"), encoding="utf-8").read()
+_fr = {m[1]: _unq(m[2]) for m in re.finditer(r'^\s+(\w+): "((?:[^"\\]|\\.)*)",', _js[_js.index("// quality pass of 16 Dec, zone Chat (the catalog"):], re.M)} if "// quality pass of 16 Dec, zone Chat (the catalog" in _js else {}
+check(QC_IDS and all(a == b and a in _cat for a, b in QC_IDS), "-", "words: every id sent for this pass is in the catalog, under its own name", [a for a, b in QC_IDS if a != b or a not in _cat])
+check(all(_fr.get(a) == _cat[a][0] for a, _ in QC_IDS if a in _cat), "-", "words: the panel's French fallback is the catalog's French", [a for a, _ in QC_IDS if a in _cat and _fr.get(a) != _cat[a][0]])
+
 srv, BASE = H.serve(ASSETS)
 br = None
 try:
@@ -81,6 +94,18 @@ try:
         # an agent that is not connected still blocks sending (the real danger strips are unchanged)
         send({"type": "state", "agents": [{"id": "claude", "name": "Claude Code", "icon": "claude", "status": "notConnected", "authMethods": [{"id": "claude-ai-login", "label": "Claude"}]}], "agentId": "claude"}); sleep(.1)
         check(not send_ready(), 1, "an agent not connected still keeps Envoyer off")
+
+    # ------------------------------------------------------------ 2. a pasted image over 9 Mo is refused on screen, not only said
+    if wanted(2):
+        load("6.7a-vide")
+        cdp.js("""(()=>{const c=document.querySelector('.cin');c.focus();const dt=new DataTransfer();
+          dt.items.add(new File([new Uint8Array(9*1024*1024+1)],'grande.png',{type:'image/png'}));
+          c.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}))})()"""); sleep(.15)
+        shown = strip_text()
+        check("9 Mo" in shown and "trop lourde" in shown, 2, "a pasted image over 9 Mo: the refusal shows above the input (not only in the hidden live region)", shown)
+        check("attachImage" not in posted(), 2, "…and nothing is sent to the host")
+        type_in("x")
+        check(strip_text() == "", 2, "…and it goes at the next word typed (point 1)", strip_text())
 
 finally:
     try: srv.shutdown()
