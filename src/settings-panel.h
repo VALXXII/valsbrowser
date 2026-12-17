@@ -593,6 +593,8 @@ inline const Searchable SearchIndex[] = {
     {Suggestions, {I::settings_suggestions}, {I::settings_engine}, View::Engine, {I::search_kw_suggestions}},
     {HomePageHit, {I::settings_homepage}, {I::settings_title}, View::Main, {I::search_kw_homepage}},
     {LanguageHit, {I::language_label}, {I::settings_title}, View::Main, {I::language_keywords}},
+    // Quality review 16/12, Réglages 2: « Profils » (found only where the row is: not in a private window).
+    {CatProfiles, {I::settings_profiles}, {I::settings_title}, View::Main, {I::search_kw_profiles}},
     {RestoreTabs, {I::settings_restore_tabs}, {I::settings_path_tabs_opening}, View::Tabs, {I::search_kw_restore_tabs}},
     {TabPositionHit, {I::settings_new_tabs}, {I::settings_path_tabs_opening}, View::Tabs, {I::search_kw_new_tabs}},
     {TabsLayoutBase, {I::settings_tabs_position}, {I::settings_path_tabs_layout}, View::Tabs, {I::search_kw_tabs_position}},
@@ -605,6 +607,8 @@ inline const Searchable SearchIndex[] = {
     {HttpsOnly, {I::settings_https_only}, {I::settings_path_privacy_protection}, View::Privacy, {I::search_kw_https_only}},
     {ThirdPartyCookies, {I::settings_third_party_cookies}, {I::settings_path_privacy_protection}, View::Privacy, {I::search_kw_third_party_cookies}},
     {Passwords, {I::settings_passwords}, {I::settings_path_privacy_forms}, View::Privacy, {I::search_kw_passwords}},
+    // « Gérer les mots de passe » (found only while the vault is active, as its row).
+    {ManagePasswords, {I::settings_manage_passwords}, {I::settings_path_privacy_forms}, View::Privacy, {I::search_kw_manage_passwords}},
     {Autofill, {I::settings_autofill}, {I::settings_path_privacy_forms}, View::Privacy, {I::search_kw_autofill}},
     {Permissions, {I::settings_site_permissions}, {I::settings_path_privacy_data}, View::Privacy, {I::search_kw_site_permissions}},
     {ClearOnExit, {I::settings_clear_on_exit}, {I::settings_path_privacy_data}, View::Privacy, {I::search_kw_clear_on_exit}},
@@ -655,13 +659,15 @@ inline std::wstring Folded(const std::wstring& text) {
 }
 // Results: title matches first (with the matched span), then keyword matches.
 struct SearchResult { const Searchable* entry; size_t at = std::wstring::npos, length = 0; };
-inline std::vector<SearchResult> SearchSettings(const std::wstring& query, bool annotations = false, bool importData = true, bool chat = false) {
+// `profiles`: the root lists « Profils »; `vault`: « Gérer les mots de passe » is shown (the vault is active).
+inline std::vector<SearchResult> SearchSettings(const std::wstring& query, bool annotations = false, bool importData = true, bool chat = false, bool profiles = true, bool vault = false) {
     std::vector<SearchResult> titled, keyed; const std::wstring q = Folded(BrowserSettings::TrimText(query));
     if (q.empty()) return {};
     for (const auto& e : SearchIndex) {
         if (!annotations && IsAnnotationEntry(e)) continue;
         if (!chat && (IsAgentsEntry(e) || IsChatAnnotationEntry(e))) continue;
         if (!importData && e.hit == ImportData) continue;   // a private window has no import row
+        if ((!profiles && e.hit == CatProfiles) || (!vault && e.hit == ManagePasswords)) continue;   // no row, no result
         const size_t at = Folded(I18n::T(e.title.id)).find(q);
         if (at != std::wstring::npos) titled.push_back({&e, at, q.size()});
         else if (Folded(I18n::T(e.keywords.id)).find(q) != std::wstring::npos) keyed.push_back({&e});
@@ -1967,10 +1973,12 @@ private:
     }
     // Search ---------------------------------------------------------------------------
     void SetQuery(std::wstring q) {
-        query_ = std::move(q); results_ = SearchSettings(query_, AnnotationsOn(), static_cast<bool>(hooks_.importData), ChatOn());
+        query_ = std::move(q); results_ = Find();
         motion_.ClearInteractions(); if (IsResult(focus_)) focus_ = 0;
         Invalidate(); Schedule(Motion::Now());
     }
+    // The rows a query can reach here: those this drawer shows (Profils in a normal window, the vault's list while active).
+    std::vector<SearchResult> Find() const { return SearchSettings(query_, AnnotationsOn(), static_cast<bool>(hooks_.importData), ChatOn(), !profiles_.empty(), hooks_.vaultInfo && hooks_.vaultInfo().first); }
     void ClearSearch() { if (edit_ && editing_ == SearchField) SetWindowTextW(edit_, L""); SetQuery(L""); }
     // A result: a switch toggles where it is; anything else opens its view on the row.
     void OpenResult(int index, bool keyboard) {
@@ -2398,7 +2406,7 @@ private:
             if (chosen > 0 && static_cast<BrowserSettings::Autoplay>(chosen - 1) != state_->autoplay) { state_->autoplay = static_cast<BrowserSettings::Autoplay>(chosen - 1); if (hooks_.changed) hooks_.changed(Change::Autoplay); }
         } else if (IsField(hit)) { if (editing_ != hit) StartEdit(hit); return; }
         else if (hit == SearchDismiss) { if (editing_) EndEdit(); ClearSearch(); }
-        else if (IsResult(hit)) { OpenResult(hit - ResultBase, keyboard); if (Searching()) results_ = SearchSettings(query_, AnnotationsOn(), static_cast<bool>(hooks_.importData), ChatOn()); }
+        else if (IsResult(hit)) { OpenResult(hit - ResultBase, keyboard); if (Searching()) results_ = Find(); }
         else if (hit == CatEngine) Push(View::Engine, now);
         else if (hit == CatTabs) Push(View::Tabs, now);
         else if (hit == CatPrivacy) { LoadSites(); Push(View::Privacy, now); }
@@ -2965,7 +2973,7 @@ public:
         SyncReveals(now);
         plate_.Set(EngineTop(SelectedIndex()), now, Motion::Milliseconds(0), reduced ? Motion::Milliseconds(0) : Timing::select, Timing::selectSpring);
         SetChecking(hooks_.version && hooks_.version().checking, now);
-        if (Searching()) results_ = SearchSettings(query_, AnnotationsOn(), static_cast<bool>(hooks_.importData), ChatOn());
+        if (Searching()) results_ = Find();
         auto order = FocusOrder(); if (focus_ && std::find(order.begin(), order.end(), focus_) == order.end()) focus_ = 0;
         RefreshTips(); Invalidate(); Schedule(now);
     }
