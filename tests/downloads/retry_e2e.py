@@ -171,6 +171,8 @@ def main() -> int:
             session(scenario)
     finally:
         srv.shutdown()
+    left = sorted(p.name for p in downloads.iterdir() if p.suffix.lower() in ('.tmp', '.crdownload', '.partial'))
+    check('nothing_left_behind_after_close', not left, left=left, files=sorted(p.name for p in downloads.iterdir()))
     check('no_agent_found_or_started', not agent_lines, lines=agent_lines[:5])
     res['observed']['server_hits'] = HITS
     (out / 'result.json').write_text(json.dumps(res, indent=1, ensure_ascii=False), encoding='utf-8')
