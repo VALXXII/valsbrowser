@@ -3265,7 +3265,7 @@ void CreateSettingsPanel(){
         {wchar_t v[4]{};injected=GetEnvironmentVariableW(L"BROWSER_TEST_DEFAULT_APPS_FAIL",v,4)>0&&v[0]==L'1';}
 #endif
         const INT_PTR r=injected?0:(INT_PTR)ShellExecuteW(window,L"open",uri.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
-        if(r<=32){Log(L"DEFAULT BROWSER Windows refused to open its Default apps page (ShellExecute "+std::to_wstring((long long)r)+(injected?L", injected for a test)":L")"));VaultNotice(TR(settings_default_browser_open_failed),TR(settings_default_browser_open_failed_body));}};
+        if(r<=32){Log(L"DEFAULT BROWSER Windows refused to open its Default apps page (ShellExecute "+std::to_wstring((long long)r)+(injected?L", injected for a test)":L")"));ErrorNotice(TR(settings_default_browser_open_failed),TR(settings_default_browser_open_failed_body),L"DefaultBrowserNotice");}};
     hooks.vaultInfo=[]{return VaultInfo();};
     hooks.clearOnExitNote=[]{return ClearOnExitNote();};   // owner decision B
     hooks.checkUpdates=[](){CheckForUpdates();};
