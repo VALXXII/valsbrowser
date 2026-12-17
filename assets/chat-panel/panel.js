@@ -3115,6 +3115,7 @@
     chat_hist_limit_count: "{0} conversations sur {1}",
     chat_hist_limit_near: "{0}, tous sites confondus. La prochaine effacée sera « {1} » ({2}, {3}). Pour la garder, ouvrez‑la et envoyez‑lui un message : elle redevient récente.",
     chat_hist_open: "Ouvrir « {0} »",
+    chat_busy_finished: "L’agent a terminé.",
   };
   function tr(id, ...args) {
     const s = (L10N.strings && typeof L10N.strings[id] === "string" && L10N.strings[id]) || CB_FR[id] || "";
@@ -5034,6 +5035,9 @@
       for (const k of keys) if (k in m) S.st[k] = m[k];
       app.classList.toggle("turn-on", !!S.st.running);   // QC chat 13: no pencil while the agent works
       if (S.st.running && rwAsk && rwAsk.state !== "wait") rwClose(false);   // QC chat 14: nor a « Revenir » question
+      // Designer (17 Dec 2026): the agent finished while « … travaille encore » was asked: it closes with its drawn exit, what
+      // was asked does not start, nothing on screen; « L’agent a terminé. » politely, the focus back on its button
+      if (!S.st.running && busyAsk) { busyClose(true); say(tr("chat_busy_finished")); }
       S.st.agents = (S.st.agents || []).filter((a) => a && ID.test(a.id) && isStr(a.name, 100));
       if (!S.st.agentId && S.st.agents[0]) S.st.agentId = S.st.agents[0].id;
       renderHeader(); renderComposerBar(); updateView(); renderDock(); refreshWaiting();

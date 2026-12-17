@@ -376,6 +376,21 @@ try:
         a = cdp.js(ASK)
         check(a and a["body"].endswith("avec le fichier déjà modifié. La suite en file ne sera pas envoyée."), 12, "one file, one follow-up: the singular words", a and a["body"])
         # the history: another conversation asks, under its row; the one open and no turn open at once
+        # Designer (17 Dec 2026): the agent finishes while the question is shown — it closes with its exit, nothing starts,
+        # « L’agent a terminé. » politely, the focus back on the button that opened it
+        for opener, what in ((PLUS, "newChat"), ("document.querySelector('.hrow[data-hid=c2]')", "history.select")):
+            if what == "newChat": load("6.10-travaille")
+            else: load("6.7b-historique"); send({"type": "state", "running": True})
+            cdp.js("window.__said=[];new MutationObserver(()=>{for(const n of document.querySelectorAll('.sr-only'))if(n.textContent)window.__said.push(n.textContent)}).observe(document.body,{subtree:true,childList:true,characterData:true})")
+            cdp.js("window.__posted.length=0;" + opener + ".click()"); sleep(.3)
+            shown = cdp.js("!!document.querySelector('.ask:not(.ask-out)')")
+            send({"type": "state", "running": False}); sleep(.05)
+            out = cdp.js("(()=>{const a=document.querySelector('.ask');return a?[a.classList.contains('ask-out'),getComputedStyle(a).animationName,a.inert]:null})()")
+            sleep(.3)
+            fin = cdp.js("(()=>{const o=" + opener + ";return {gone:!document.querySelector('.ask'),focus:document.activeElement===o,pressed:o.classList.contains('ask-on'),said:window.__said,posted:window.__posted.map(m=>m.type)}})()")
+            check(shown and out and out[0] and out[1] == "fade-out" and out[2] and fin["gone"] and fin["focus"] and not fin["pressed"] and what not in fin["posted"]
+                  and any(s.endswith("L’agent a terminé.") or "L’agent a terminé." in s for s in fin["said"]), 12,
+                  "the agent finishes while « … travaille encore » is shown (" + what + "): it leaves by its exit, nothing starts, « L’agent a terminé. » said, focus back on its button", [shown, out, fin])
         load("6.7b-historique")
         send({"type": "state", "running": True})   # the scenario's conversation says « En cours »; the turn itself runs
         send({"type": "queue", "items": [{"id": "q1", "text": "Et fais pareil pour le panier"}, {"id": "q2", "text": "Puis le total"}]}); sleep(.1)

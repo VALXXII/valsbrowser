@@ -2045,6 +2045,7 @@ I18N(chat_busy_queue_one, L"La suite en file ne sera pas envoyée.", L"The queue
 I18N(chat_busy_queue_other, L"Les {0} suites en file ne seront pas envoyées.", L"The {0} queued follow-ups won’t be sent.")
 I18N(chat_busy_keep, L"Continuer ici", L"Keep working")
 I18N(chat_busy_stop, L"Arrêter et ouvrir", L"Stop and open")
+I18N(chat_busy_finished, L"L’agent a terminé.", L"The agent finished.")
 // QC chat 13 (Designer): « Modifier » keeps the images and elements, says what goes back, stays open until the answer
 I18N(chat_edit_switch_one, L"Renvoyer fait aussi revenir {0} comme avant ce message. Les changements faits après seront perdus, sans retour possible.", L"Resending also takes {0} back to how it was before this message. Changes made after it will be lost, with no way back.")
 I18N(chat_edit_switch_other, L"Renvoyer fait aussi revenir {0} comme avant ce message. Les changements faits après seront perdus, sans retour possible.", L"Resending also takes {0} back to how they were before this message. Changes made after it will be lost, with no way back.")
