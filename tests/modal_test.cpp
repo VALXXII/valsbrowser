@@ -276,7 +276,7 @@ int wmain(int argc, wchar_t** argv) {
             for (auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {
                 I18n::SetForProcess(lang); const auto spec = Modal::CloseWindowSpec(12, L"", L"", 2);
                 d.Show(spec, Area(), [](const Modal::Result&) {});
-                Check(d.HeightForTest() <= 126 + 0.5f && d.HeightForTest() >= 124 - 0.5f, std::string("close window, history cleared: one body line in 420 DIP (") + (lang == I18n::Locale::Fr ? "fr" : "en") + ")");
+                Check(d.HeightForTest() <= 126 + 0.5f && d.HeightForTest() >= 124 - 0.5f, std::string("close window, history cleared: one body line in 420 DIP (") + (lang == I18n::Locale::Fr ? "fr" : "en") + ")").c_str());
                 d.RenderForTest(root + L"/build/popups/a6-close-cleared-" + (lang == I18n::Locale::Fr ? L"fr" : L"en") + L".png", 96);
                 d.KeyForTest(VK_ESCAPE); d.FinishAnimationsForTest();
             }
