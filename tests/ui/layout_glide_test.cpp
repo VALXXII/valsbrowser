@@ -97,7 +97,7 @@ static bool GlideFrame(const std::string& name, double t) {
 static std::vector<double> glideCosts;
 static void GlideStep() { const auto a = SteadyClock::now(); LayoutGlideTick(); RedrawWindow(window, nullptr, nullptr, RDW_UPDATENOW); glideCosts.push_back(GlideSince(a)); }
 
-struct GlideProbe { double t; D2D1_RECT_F page; int phase; bool side; };
+struct GlideProbe { double t; decltype(ContentBox()) page; int phase; bool side; };
 // Drives one glide frame by frame (15 ms, as the timer; the marks exactly), frames at the marks. `turnAt` >= 0: a new
 // choice (`back`) at that time. Returns every frame's page box.
 static std::vector<GlideProbe> GlideDrive(const std::string& tag, BrowserSettings::TabsPosition to, double turnAt = -1, BrowserSettings::TabsPosition back = BrowserSettings::TabsPosition::Top,
@@ -123,7 +123,7 @@ static std::vector<GlideProbe> GlideDrive(const std::string& tag, BrowserSetting
     for (; next < marks.size(); ++next) { char n[16]; std::snprintf(n, sizeof n, "-%03d", (int)std::lround(marks[next])); GlideWait(t0, marks[next]); GlideFrame(tag + n, GlideSince(t0)); }
     if (!glideCosts.empty()) {
         auto sorted = glideCosts; std::sort(sorted.begin(), sorted.end()); double sum = 0; for (double c : glideCosts) sum += c;
-        std::printf("     %s: %zu frames, time per frame (tick + paint) mean %.2f ms, median %.2f, 95th %.2f, worst %.2f\n", tag.c_str(), glideCosts.size(), sum / glideCosts.size(), sorted[sorted.size() / 2], sorted[sorted.size() * 95 / 100], sorted.back());
+        std::printf("     %s: %d frames, time per frame (tick + paint) mean %.2f ms, median %.2f, 95th %.2f, worst %.2f\n", tag.c_str(), (int)glideCosts.size(), sum / glideCosts.size(), sorted[sorted.size() / 2], sorted[sorted.size() * 95 / 100], sorted.back());
         Expect(sorted[sorted.size() * 95 / 100] < 16, tag + ": 95 % of the frames take less than 16 ms here");
     }
     return probes;
@@ -135,7 +135,7 @@ static void GlideNoJump(const std::string& tag, const std::vector<GlideProbe>& p
     for (size_t i = 1; i < probes.size(); ++i) {
         const double dt = std::max(1.0, probes[i].t - probes[i - 1].t); const float limit = (float)(1.9 * dt + 1);
         const float dl = std::fabs(probes[i].page.left - probes[i - 1].page.left), dtp = std::fabs(probes[i].page.top - probes[i - 1].page.top);
-        if ((dl > limit || dtp > limit) && ++bad <= 4) std::printf("     %s: frame %zu (%.1f ms): left moved %.1f, top %.1f in %.1f ms\n", tag.c_str(), i, probes[i].t, dl, dtp, dt);
+        if ((dl > limit || dtp > limit) && ++bad <= 4) std::printf("     %s: frame %d (%.1f ms): left moved %.1f, top %.1f in %.1f ms\n", tag.c_str(), (int)i, probes[i].t, dl, dtp, dt);
     }
     Expect(!bad, tag + ": no jump of the page between two frames (" + std::to_string(probes.size()) + " frames)");
 }
@@ -178,7 +178,7 @@ int wmain(int argc, wchar_t** argv) {
     // ---- Top bar -> side panel ---------------------------------------------------------------------------------------
     {   std::vector<GlideProbe> p = GlideDrive("to-side", TabsPosition::Side);
         Expect(tabsSaid.text == TR(tabs_position_announce_side) && tabsSaid.activity == L"TabsPosition", "to the side: « Onglets dans le panneau latéral » said");
-        bool still = true, monotonic = true, switchedAt80 = false; double switchT = -1; D2D1_RECT_F beforeSwitch{}, atSwitch{};
+        bool still = true, monotonic = true, switchedAt80 = false; double switchT = -1; decltype(ContentBox()) beforeSwitch{}, atSwitch{};
         for (size_t i = 1; i < p.size(); ++i) {
             if (p[i].phase == 1 && (!Near(p[i].page.left, topBox.left, .01f) || !Near(p[i].page.top, topBox.top, .01f))) still = false;
             if (p[i].side && !p[i - 1].side && switchT < 0) { switchT = p[i].t; beforeSwitch = p[i - 1].page; atSwitch = p[i].page; switchedAt80 = p[i].t >= 79 && p[i].t <= 100; }
