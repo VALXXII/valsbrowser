@@ -1377,7 +1377,7 @@ I18N(update_error_locked, L"Une ancienne copie de la mise à jour est verrouill�
 I18N(update_error_prepare, L"Impossible de préparer la mise à jour.", L"Couldn’t prepare the update.")
 I18N(update_error_prepared_invalid, L"La mise à jour préparée est invalide.", L"The prepared update is invalid.")
 I18N(update_error_launch_install, L"Impossible de lancer l’installation.", L"Couldn’t start the installation.")
-I18N(launcher_install_broken, L"Installation introuvable ou endommagée.", L"Installation not found or damaged.")
+I18N(launcher_install_broken, L"L'installation de Browser est introuvable ou endommagée. Téléchargez à nouveau l'installateur sur valsbrowser.com et lancez-le : vos données sont conservées.", L"Browser’s installation can’t be found or is damaged. Download the installer again from valsbrowser.com and run it: your data is kept.")
 
 // ---- Annotations: element summary (src/annotation-host.h) -----------------------------
 I18N(note_style_summary, L"Taille, couleurs et marges", L"Size, colors and spacing")
