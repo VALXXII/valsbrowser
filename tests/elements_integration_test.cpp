@@ -341,6 +341,21 @@ int main(){
             Expect(PopupsAreAllowed(L"https://exemple.test"),"Réglages « Autorisés »: allowed");
             SetPopupsAllowed(L"https://autre.exemple.test",true);ResetSitePermissions(L"https://exemple.test");
             Expect(!PopupsAreAllowed(L"https://exemple.test")&&PopupsAreAllowed(L"https://autre.exemple.test"),"« Retirer les autorisations » of a site: its tabs allowance goes too, another site's stays");
+            // The drawer's « Retirer les autorisations » keeps a copy for « Annuler » (QC Réglages 1): the tabs allowance is in it.
+            Expect(contextToast.Create(instance,window,cwd),"notice surface created (it holds « Annuler »)");
+            SetPopupsAllowed(L"https://exemple.test",true);RemoveSitePermissions(L"https://exemple.test",1);run();
+            Expect(!PopupsAreAllowed(L"https://exemple.test")&&PopupsAreAllowed(L"https://autre.exemple.test")&&permissionsUndo.active
+                   &&permissionsUndo.popups==std::vector<std::wstring>{L"https://exemple.test"},"removed with « Annuler » offered: the tabs allowance goes, kept in the copy");
+            UndoSitePermissions();run();
+            Expect(PopupsAreAllowed(L"https://exemple.test")&&PopupsAreAllowed(L"https://autre.exemple.test")&&!permissionsUndo.active,"« Annuler »: the site may open tabs without a click again");
+            RemoveSitePermissions(L"https://exemple.test",1);run();
+            SetSitePermission(L"https://exemple.test",BrowserSettings::Permission::Tabs,BrowserSettings::PermissionState::Block);UndoSitePermissions();run();
+            Expect(!PopupsAreAllowed(L"https://exemple.test"),"« Annuler » after « Bloqués » set meanwhile: the drawer's choice stays");
+            SetPopupsAllowed(L"https://exemple.test",true);RemoveSitePermissions(L"",2);run();
+            Expect(PopupsAllowed().empty()&&permissionsUndo.popups.size()==2,"« Tout retirer »: every tabs allowance goes, all in the copy");
+            UndoSitePermissions();run();
+            Expect(PopupsAreAllowed(L"https://exemple.test")&&PopupsAreAllowed(L"https://autre.exemple.test"),"« Annuler » after « Tout retirer »: both sites back");
+            contextToast.Dispose();
             SetPopupsAllowed(L"",false);privateWindow=wasPrivate;siteStates.erase(live->serial);SyncRequestChip();ChipFrame(NativeChrome::Motion::Now()+NativeChrome::Motion::Milliseconds(400));
         }
         // B08 client certificates: the engine's real candidates, one deferral, explicit answers.

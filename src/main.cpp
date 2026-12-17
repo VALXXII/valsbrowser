@@ -2855,6 +2855,7 @@ void LoadSitePermissions(std::function<void(std::vector<BrowserSettings::Site>)>
 // question) wins over the copy.
 struct PermissionsUndo{bool active=false,undone=false;unsigned ticket=0;std::wstring origin;std::vector<EnginePermission> engine;
     std::vector<std::wstring> screenShare;std::vector<NativeChrome::ExternalAppGrants::Grant> apps;
+    std::vector<std::wstring> popups;   // QA Fenêtres 18: sites allowed to open tabs without a click
     std::vector<std::pair<std::wstring,int>> touched;};   // (origin, BrowserSettings::Permission) set from the drawer meanwhile
 PermissionsUndo permissionsUndo;unsigned permissionsUndoTicket=0;
 bool PermissionTouched(const PermissionsUndo& u,const std::wstring& origin,BrowserSettings::Permission kind){
@@ -2903,8 +2904,9 @@ void RemoveSitePermissions(const std::wstring& origin,std::size_t sites){
     PermissionsUndo u;u.active=true;u.ticket=++permissionsUndoTicket;u.origin=origin;
     for(auto& b:ScreenShareBlocked())if(origin.empty()||b==o)u.screenShare.push_back(b);
     for(auto& g:ExternalAppsAllowed())if(origin.empty()||g.origin==o)u.apps.push_back(g);
+    for(auto& p:PopupsAllowed())if(origin.empty()||p==o)u.popups.push_back(p);
     permissionsUndo=std::move(u);const unsigned ticket=permissionsUndo.ticket;
-    SetScreenShareBlocked(origin,false);SetExternalAppAllowed(origin,L"",false);
+    SetScreenShareBlocked(origin,false);SetExternalAppAllowed(origin,L"",false);SetPopupsAllowed(origin,false);
     ++permissionWrites;
     QueryPermissions([origin,ticket,sites](std::vector<EnginePermission> raw){
         Com<ICoreWebView2Profile4> profile;const bool ok=PermissionProfile(profile);
@@ -2924,6 +2926,7 @@ void RestoreSitePermissions(unsigned ticket){
     auto u=std::make_shared<PermissionsUndo>(std::move(permissionsUndo));permissionsUndo=PermissionsUndo{};
     for(auto& b:u->screenShare)if(!PermissionTouched(*u,b,Permission::ScreenShare))SetScreenShareBlocked(b,true);
     for(auto& g:u->apps)if(!PermissionTouched(*u,g.origin,Permission::ExternalApp))SetExternalAppAllowed(g.origin,g.scheme,true);
+    for(auto& p:u->popups)if(!PermissionTouched(*u,p,Permission::Tabs))SetPopupsAllowed(p,true);
     ++permissionWrites;
     QueryPermissions([u](std::vector<EnginePermission> now){
         Com<ICoreWebView2Profile4> profile;std::size_t n=0;
