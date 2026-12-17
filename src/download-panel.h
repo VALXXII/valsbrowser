@@ -620,6 +620,7 @@ protected:
     Hooks hooks_;
     std::vector<Item>* items_ = nullptr;
     int hoverItem_ = -1, hover_ = 0, pressed_ = 0, focus_ = 0; // hoverItem_: item id
+    Action focusAction_ = Action::None;   // what the focused target did when it was focused (KeepFocusInRow)
     bool keyboard_ = false, visible_ = false, animatingPainted_ = false, tracking_ = false;
     static constexpr UINT_PTR TickTimer = 1;
     float Dpi() const { return static_cast<float>(GetDpiForWindow(hwnd_ ? hwnd_ : owner_)); }
@@ -726,6 +727,37 @@ protected:
         return order;
     }
     int IndexOf(int id) const { if (!items_) return -1; for (size_t i = 0; i < items_->size(); ++i) if ((*items_)[i].id == id) return static_cast<int>(i); return -1; }
+    // What a focused target does now (None: the row itself, which opens, or a section / « Tout afficher »).
+    Action ActionAt(int hit) const {
+        if (!IsAction(hit) || IsRow(hit)) return Action::None;
+        const int index = IndexOf(HitItem(hit)); if (index < 0) return Action::None;
+        const auto a = ActionsFor((*items_)[index]); return HitSlot(hit) == 0 ? a.first : a.second;
+    }
+    static bool Destructive(Action a) { return a == Action::Remove || a == Action::Cancel || a == Action::Discard; }
+    // The focused row changed under the focus (QA 16/12 Téléchargements 4: « Ouvrir » on a file found gone; « Conserver »
+    // that fails; « Annuler » done). A second Entrée (or Entrée held down) must never remove the row or cancel a download
+    // the person did not aim at: when the focused target left, or now does something destructive it did not do when it was
+    // focused, the focus goes to that row's own target, then its first, then its second button, never to « Retirer »,
+    // « Annuler » or « Supprimer »; with only such a button left, to the next row's first safe target (else the one before);
+    // none when nothing safe is left or the row itself left.
+    void KeepFocusInRow(const std::vector<int>& order) {
+        if (!focus_) return;
+        auto in = [&](int hit) { return std::find(order.begin(), order.end(), hit) != order.end(); };
+        const Action now = in(focus_) ? ActionAt(focus_) : Action::None;
+        if (in(focus_) && (now == focusAction_ || !Destructive(now))) { focusAction_ = now; return; }
+        const int previous = focus_; focus_ = 0; focusAction_ = Action::None;
+        if (!IsAction(previous)) return;
+        const int item = HitItem(previous);
+        auto safe = [&](int hit) { return in(hit) && !Destructive(ActionAt(hit)); };
+        auto move = [&](int hit) { focus_ = hit; focusAction_ = ActionAt(hit); Reveal(focus_); if (uia_.Listening()) uia_.Raise(UiaKey(focus_), UIA_AutomationFocusChangedEventId); };
+        for (const int hit : {RowHit(item), ActionHit(item, 0), ActionHit(item, 1)}) if (safe(hit)) { move(hit); return; }
+        const auto at = std::find_if(order.begin(), order.end(), [&](int hit) { return IsAction(hit) && HitItem(hit) == item; });
+        if (at == order.end()) return;   // the row itself left
+        auto other = [&](int hit) { return IsAction(hit) && HitItem(hit) != item && safe(hit); };
+        const auto next = std::find_if(at, order.end(), other);
+        if (next != order.end()) { move(*next); return; }
+        for (auto it = at; it != order.begin();) { --it; if (other(*it)) { move(*it); return; } }
+    }
     void Activate(int hit, bool keyboard) {
         if (ActivateOther(hit, keyboard)) return;
         if (!IsAction(hit) || !hooks_.action) return;
@@ -735,12 +767,13 @@ protected:
         const Action action = HitSlot(hit) == 0 ? actions.first : actions.second;
         if (action != Action::None) hooks_.action(HitItem(hit), action);
     }
-    // Icon-only buttons carry tooltips; tools follow the laid-out rows.
+    // Icon-only buttons carry tooltips; tools follow the laid-out rows. A file name partly hidden (cut by « … », or under
+    // the row's buttons when they show) carries its whole name (QA 16/12 Téléchargements N2): its extension stays readable.
     void RefreshTips() {
         if (!tip_) return;
         tip_.Clear();
         const auto origin = Origin(Motion::Now());
-        auto add = [&](UINT_PTR id, Design::Box b, const wchar_t* text) {
+        auto add = [&](UINT_PTR id, Design::Box b, const std::wstring& text) {
             tip_.Add(id, {Px(b.left + origin.x), Px(b.top + origin.y), Px(b.right + origin.x), Px(b.bottom + origin.y)}, text);
         };
         if (!items_) return;
@@ -751,12 +784,22 @@ protected:
                     add(static_cast<UINT_PTR>(SectionHit(static_cast<Period>(slot.index))), DrawerLayout::Caret(slot.top), slot.open > .5f ? TR(common_collapse) : TR(common_expand));
                 continue;
             }
-            if (slot.kind != SlotKind::Row || slot.height > 0 || slot.opacity < .99f || slot.top < scene.viewTop || slot.top + Panel::tile > scene.viewBottom) continue;   // a card's buttons carry their label
+            if (slot.kind == SlotKind::Row && slot.height > 0) {   // a held card: its buttons carry their label; its name (16 medium, as Card draws it) may be cut
+                if (slot.opacity < .99f || slot.top < scene.viewTop || slot.top + slot.height > scene.viewBottom) continue;
+                const auto& item = (*items_)[slot.index]; const auto n = HeldCard::Name(slot.top); const auto full = FileName(item.path);
+                if (chrome_.TextWidth(full, 16, true, false, -.16f) > n.right - n.left) add(static_cast<UINT_PTR>(RowHit(item.id)), n, full);
+                continue;
+            }
+            if (slot.kind != SlotKind::Row || slot.opacity < .99f || slot.top < scene.viewTop || slot.top + Panel::tile > scene.viewBottom) continue;
             const auto& item = (*items_)[slot.index]; const auto actions = ActionsFor(item);
             for (int s = 0; s < 2; ++s) {
                 const Action action = s == 0 ? actions.first : actions.second;
                 if (action != Action::None) add(static_cast<UINT_PTR>(ActionHit(item.id, s)), Panel::ActionBox(slot.top, s), TipFor(action));
             }
+            // The name as Row draws it (line 16, medium); past MaskSolid the buttons' mask hides it. Added after the buttons:
+            // where both overlap, the button's tip wins.
+            const auto n = Panel::Name(slot.top); const auto full = FileName(item.path);
+            if (chrome_.TextWidth(full, Panel::line, true, false, -.16f) > Panel::MaskSolid() - n.left) add(static_cast<UINT_PTR>(RowHit(item.id)), Design::Box{n.left, n.top, Panel::MaskSolid(), n.bottom}, full);
         }
     }
     void Ticker() {
@@ -859,7 +902,7 @@ protected:
                 auto it = std::find(order.begin(), order.end(), focus_);
                 int index = it == order.end() ? (back ? static_cast<int>(order.size()) - 1 : 0) : static_cast<int>(it - order.begin()) + (back ? -1 : 1);
                 index = (index + static_cast<int>(order.size())) % static_cast<int>(order.size());
-                focus_ = order[index]; Reveal(focus_); Interact(hover_, pressed_); if (uia_.Listening()) uia_.Raise(UiaKey(focus_), UIA_AutomationFocusChangedEventId); return 0;
+                focus_ = order[index]; focusAction_ = ActionAt(focus_); Reveal(focus_); Interact(hover_, pressed_); if (uia_.Listening()) uia_.Raise(UiaKey(focus_), UIA_AutomationFocusChangedEventId); return 0;
             }
             if ((w == VK_RETURN || w == VK_SPACE) && focus_) { keyboard_ = true; Activate(focus_, true); return 0; }
             return 0;
@@ -869,7 +912,7 @@ protected:
         case InvokeMessage: {   // UIA Invoke (lParam 0) or SetFocus (1): the same paths as Entrée / Tab
             const int hit = static_cast<int>(w); auto order = FocusOrder();
             if (std::find(order.begin(), order.end(), hit) == order.end()) return 0;
-            keyboard_ = true; focus_ = hit; Reveal(focus_); Interact(hover_, pressed_);
+            keyboard_ = true; focus_ = hit; focusAction_ = ActionAt(focus_); Reveal(focus_); Interact(hover_, pressed_);
             if (l == 0) Activate(hit, true);
             return 0;
         }
@@ -906,6 +949,7 @@ public:
     static constexpr long long RowKeyBaseForTest() { return RowKeyBase; }
     std::vector<int> FocusOrderForTest() const { return FocusOrder(); }
     int FocusForTest() const { return focus_; }
+    const Tooltip::Tools& TipsForTest() const { return tip_; }
     // UIA Invoke / SetFocus on a node, as the provider calls them (posted, then pumped by the caller).
     void InvokeNodeForTest(long long key) { if (const int hit = HitOfKey(key)) SendMessageW(hwnd_, InvokeMessage, static_cast<WPARAM>(hit), 0); }
     virtual ~Host() { Dispose(); }
@@ -1001,7 +1045,7 @@ public:
     // The model changed (progress, state, list): resize to fit and repaint.
     void Changed() {
         if (!hwnd_ || !visible_) return;
-        auto order = FocusOrder(); if (focus_ && std::find(order.begin(), order.end(), focus_) == order.end()) focus_ = 0;
+        KeepFocusInRow(FocusOrder());
         RECT r; GetWindowRect(hwnd_, &r);
         if (r.bottom - r.top != Px(Height())) Place(); else RefreshTips();
         Repoint(); Ticker(); // the row under the pointer may have changed
@@ -1378,7 +1422,7 @@ public:
     void Changed() {
         if (!hwnd_ || !visible_) return;
         auto now = Motion::Now();
-        auto order = FocusOrder(); if (focus_ && std::find(order.begin(), order.end(), focus_) == order.end()) focus_ = 0;
+        KeepFocusInRow(FocusOrder());
         scroll_.Snap(std::clamp(scroll_.Value(now), 0.f, MaxScroll(now, true)));
         RefreshTips(); Repoint(); Ticker();
     }

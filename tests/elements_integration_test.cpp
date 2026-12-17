@@ -452,7 +452,26 @@ int main(){
             Expect(!allowed&&modalOpen&&modalActive.spec.kind==MD::Kind::CloseWindow&&!modalActive.spec.infos.empty()&&modalActive.spec.infos[0].text==L"rapport.pdf"&&modalActive.spec.infos[0].trailing==L"50,4/200,0 Mo","close with a running download: A6 download variant with the real file");
             Expect(modalActive.spec.buttons[1].label==L"Fermer et annuler le téléchargement","close with a download: destructive action named");
             finish(MD::CancelButton);
+            // QA 16/12 Téléchargements 2: a paused download is cancelled by the close too: asked, even with one tab and
+            // « Ne plus demander », with the existing sentence (the drawn texts of a paused download come in a later lot).
+            downloads.front().state=NativeChrome::Downloads::State::Paused;
+            {
+                auto keep=pages;const bool confirm=settings.confirmCloseTabs;pages={live};settings.confirmCloseTabs=false;
+                const bool pausedAllowed=CloseWindowAllowed(false,nullptr);run();
+                Expect(!pausedAllowed&&modalOpen&&modalActive.spec.kind==MD::Kind::CloseWindow&&!modalActive.spec.infos.empty()&&modalActive.spec.infos[0].text==L"rapport.pdf","close with a paused download (one tab, « Ne plus demander »): asked, the paused file named");
+                Expect(modalActive.spec.body==L"Un téléchargement est en cours et sera annulé."&&modalActive.spec.buttons[1].label==L"Fermer et annuler le téléchargement","close with a paused download: existing sentence, destructive action named");
+                finish(MD::CancelButton);pages=keep;settings.confirmCloseTabs=confirm;
+            }
             downloads.erase(downloads.begin());
+            // QA 16/12 Téléchargements 4: « Afficher dans le dossier » on a file moved away while the list is open: the row
+            // becomes « Fichier supprimé » (only « Retirer ») at once, instead of the surface closing on nothing.
+            {
+                NativeChrome::Downloads::Item gone;gone.id=777002;gone.path=L"C:\\fixture-qa4-absent\\facture.pdf";gone.state=NativeChrome::Downloads::State::Completed;gone.total=gone.received=2048;downloads.insert(downloads.begin(),gone);
+                DownloadAction(777002,NativeChrome::Downloads::Action::ShowInFolder);run();
+                const auto* row=FindDownload(777002);
+                Expect(row&&row->missing&&NativeChrome::Downloads::ActionsFor(*row).first==NativeChrome::Downloads::Action::None&&NativeChrome::Downloads::ActionsFor(*row).second==NativeChrome::Downloads::Action::Remove,"file gone while the list is open: « Fichier supprimé » with « Retirer » only");
+                downloads.erase(downloads.begin());
+            }
             {auto keep=pages;pages={live};Expect(CloseWindowAllowed(false,nullptr),"one tab, no download: closes without asking");pages=keep;}
             // F4: a private window's close question promises no reopening and offers no « Ne plus demander ».
             {

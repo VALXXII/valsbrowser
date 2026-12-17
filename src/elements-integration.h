@@ -957,7 +957,9 @@ bool CloseWindowAllowed(bool demo,std::function<void(bool)> result){
     const int n=(int)std::count_if(pages.begin(),pages.end(),[](const std::shared_ptr<Tab>& t){return t&&!t->closed;});
     // A6 variant: a download still running is cancelled by closing: always asked (independent of
     // « Ne plus demander », which is about tabs).
+    // A paused one is cancelled the same way: asked too (a running one is named first).
     const DL::Item* running=nullptr;for(const auto& d:downloads)if(d.state==DL::State::InProgress){running=&d;break;}
+    if(!running)for(const auto& d:downloads)if(DL::LostOnClose(d)){running=&d;break;}
     // Same-window profiles: a download running in a profile cached in this window is cancelled too.
     const int parkedRunning=demo?0:ParkedDownloadsRunning();
     DL::Item parkedItem;if(!running&&parkedRunning){parkedItem.path=TRP(close_window_other_profile_downloads,parkedRunning);running=&parkedItem;}

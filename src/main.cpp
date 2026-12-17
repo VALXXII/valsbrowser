@@ -2342,6 +2342,10 @@ void SweepKeptDownloads(){
     }
 }
 void RefreshMissing(){for(auto& item:downloads)if(item.state==DL::State::Completed)item.missing=GetFileAttributesW(item.path.c_str())==INVALID_FILE_ATTRIBUTES;}
+// QA 16/12 Téléchargements 4: a file moved or deleted while the list is open: the row says so at once (« Fichier supprimé »,
+// « Retirer » only) and the surface stays open, instead of closing on nothing. True when the file is gone.
+bool FileGoneNow(DL::Item* item){if(!item||item->state!=DL::State::Completed||GetFileAttributesW(item->path.c_str())!=INVALID_FILE_ATTRIBUTES)return false;
+    item->missing=true;Log(L"DOWNLOAD file gone since the list was shown: "+DL::FileName(item->path));DownloadsChanged();return true;}
 void ShowDownloads(){if(WorkspaceParked())return; /* a hidden profile's event: the window shows another profile */
     if(!downloadPanel.Window())return;
     FocusAnchor(L"downloads"); // Mode Focus: the panel at rest, the popover hangs from its button
@@ -2481,10 +2485,10 @@ void DownloadAction(int id,DL::Action action){
         Log(L"DOWNLOAD held file discarded by the user: "+DL::FileName(path));DownloadAction(id,DL::Action::Remove);
         DeferAfter(1500,[path]{if(GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES&&!DeleteFileW(path.c_str()))Log(L"DOWNLOAD discarded file could not be removed");});break;}
     case DL::Action::Remove:{if(!KeepWaitingForEngine(id)){if(op&&(item->state==DL::State::InProgress||item->state==DL::State::Paused))op->Cancel();downloadOps.erase(id);}   /* a keep goes on without its row */downloads.erase(std::find_if(downloads.begin(),downloads.end(),[id](const DL::Item& d){return d.id==id;}));SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);break;}
-    case DL::Action::ShowInFolder:{const auto path=item->path;CloseDownloadSurfaces();
+    case DL::Action::ShowInFolder:{if(FileGoneNow(item))break;const auto path=item->path;CloseDownloadSurfaces();
         PIDLIST_ABSOLUTE pidl=ILCreateFromPathW(path.c_str());HRESULT hr=pidl?SHOpenFolderAndSelectItems(pidl,0,nullptr,0):E_FAIL;if(pidl)ILFree(pidl);
         if(FAILED(hr))Log(L"DOWNLOAD show in folder failed "+path);break;}
-    case DL::Action::Open:{const auto path=item->path;CloseDownloadSurfaces();
+    case DL::Action::Open:{if(FileGoneNow(item))break;const auto path=item->path;CloseDownloadSurfaces();
         if((INT_PTR)ShellExecuteW(window,nullptr,path.c_str(),nullptr,nullptr,SW_SHOWNORMAL)<=32)Log(L"DOWNLOAD open failed "+path);break;}
     default:break;
     }

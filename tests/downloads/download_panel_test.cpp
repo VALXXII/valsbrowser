@@ -36,6 +36,13 @@ static void HeldChecks() {
     Expect(ActionsFor(held).first == Action::Discard && ActionsFor(held).second == Action::Keep, "held actions: Supprimer, Conserver");
     // The Designer's states (2026-11-26): each hold kind has its sentence; checking: « Vérification… », Cancel without Pause.
     Expect(HeldBodyId(HeldBy::Mark) == I18n::Id::downloads_held_body && HeldBodyId(HeldBy::None) == I18n::Id::downloads_held_body, "SmartScreen's hold (the zone mark) keeps its sentence");
+    {   // QA 16/12 Téléchargements 15: the sentence names the button (« Conserver » / « Keep »).
+        const auto language = I18n::Current();
+        I18n::SetForProcess(I18n::Locale::Fr); const std::wstring fr = TR(downloads_held_body);
+        I18n::SetForProcess(I18n::Locale::En); const std::wstring en = TR(downloads_held_body);
+        I18n::SetForProcess(language);
+        Expect(fr.find(L"Conservez-le seulement si vous faites confiance au site.") != std::wstring::npos && fr.find(L"Gardez") == std::wstring::npos && en.find(L"Keep it only if you trust the site.") != std::wstring::npos, "held card: « Conservez-le » / « Keep it », as its « Conserver » / « Keep » button");
+    }
     Expect(HeldBodyId(HeldBy::Insecure) == I18n::Id::downloads_held_body_insecure && HeldBodyId(HeldBy::Fallback) == I18n::Id::downloads_held_body_unchecked, "an insecure hold and the fallback hold have their own sentences");
     Item insecure = held; insecure.heldBy = HeldBy::Insecure; insecure.total = insecure.received = 2048; Item unchecked = insecure; unchecked.heldBy = HeldBy::Fallback;
     Expect(DownloadsUI::AccessibleStatus(insecure) == TRF(downloads_held_status, Bytes(2048, 0)) + L". " + TR(downloads_held_body_insecure), "accessible status of an insecure hold: « status. its sentence »");
@@ -180,7 +187,16 @@ static void ModelChecks() {
     Expect(PeriodOf(noon - 11 * hour, noon, hour) == Period::Today, "same local day");
     Expect(PeriodOf(noon - 13 * hour, noon, hour) == Period::Yesterday, "previous local day");
     Expect(PeriodOf(noon - 7 * day, noon, hour) == Period::LastWeek && PeriodOf(noon - 8 * day, noon, hour) == Period::LastMonth, "week boundary");
-    Expect(PeriodOf(noon - 31 * day, noon, hour) == Period::LastMonth && PeriodOf(noon - 40 * day, noon, hour) == Period::LastYear, "month boundary");
+    Expect(PeriodOf(noon - 30 * day, noon, hour) == Period::LastMonth && PeriodOf(noon - 31 * day, noon, hour) == Period::LastYear && PeriodOf(noon - 40 * day, noon, hour) == Period::LastYear, "30-day boundary: 30 days ago in « 30 derniers jours », 31 in « Plus ancien »");
+    Expect(PeriodOf(noon - 2 * day, noon, hour) == Period::LastWeek, "7-day section starts after yesterday");
+    {   // The labels say the limits (QA 16/12 Téléchargements 15): no « Last year » over rows years old.
+        const auto language = I18n::Current();
+        I18n::SetForProcess(I18n::Locale::Fr);
+        Expect(std::wstring(PeriodLabel(Period::LastWeek)) == L"7 derniers jours" && std::wstring(PeriodLabel(Period::LastMonth)) == L"30 derniers jours" && std::wstring(PeriodLabel(Period::LastYear)) == L"Plus ancien", "section labels (fr): 7 derniers jours, 30 derniers jours, Plus ancien");
+        I18n::SetForProcess(I18n::Locale::En);
+        Expect(std::wstring(PeriodLabel(Period::LastWeek)) == L"Last 7 days" && std::wstring(PeriodLabel(Period::LastMonth)) == L"Last 30 days" && std::wstring(PeriodLabel(Period::LastYear)) == L"Older", "section labels (en): Last 7 days, Last 30 days, Older");
+        I18n::SetForProcess(language);
+    }
     Expect(PeriodOf(0, noon, hour) == Period::LastYear, "unknown start");
     // History v2 keeps the start time; v1 files still load.
     std::vector<Item> dated(1); dated[0].state = State::Completed; dated[0].path = L"C:\\d\\a.zip"; dated[0].total = 9; dated[0].started = 1714564800000LL;
@@ -523,7 +539,45 @@ static int CancelSurfaceChecks(const std::wstring& root) {
                 expect(fired.empty(), "UIA Invoke on a cancelled or active row does nothing");
                 items[2].missing = true; host->ModelChangedForTest(); fired.clear(); click(Panel::textLeft + 20, midY(done));
                 expect(fired.empty(), "pointer: a finished row whose file is gone does nothing"); items[2].missing = false; host->ModelChangedForTest();
+                // QA 16/12 Téléchargements 4 (review of #204): a second Entrée after the row changed under the focus never
+                // removes a row or cancels a download. The fake hook changes nothing: the test changes the model as the host does.
+                auto changed = [&] { if (surface == 0) pop.Changed(); else drawer.Changed(); };
+                auto destructive = [&] { for (auto& f : fired) if (f.second == Action::Remove || f.second == Action::Cancel || f.second == Action::Discard) return true; return false; };
+                auto focusedSafe = [&] { const int f = host->FocusForTest(); if (!f) return false; if (UI::IsRow(f)) return true;
+                    for (const auto& it : items) if (it.id == UI::HitItem(f)) { const auto a = ActionsFor(it); const Action x = UI::HitSlot(f) == 0 ? a.first : a.second; return x != Action::Remove && x != Action::Cancel && x != Action::Discard && x != Action::None; }
+                    return false; };
+                // « Ouvrir » pressed twice on a file found gone (the row turns « Fichier supprimé », only « Retirer » left).
+                SendMessageW(host->Window(), UI::Host::InvokeMessageForTest(), static_cast<WPARAM>(UI::ActionHit(3, 1)), 1);
+                fired.clear(); SendMessageW(host->Window(), WM_KEYDOWN, VK_RETURN, 0);
+                const bool opened = fired.size() == 1 && fired[0].second == Action::Open;
+                items[2].missing = true; changed();
+                fired.clear(); SendMessageW(host->Window(), WM_KEYDOWN, VK_RETURN, 0);
+                expect(opened && focusedSafe() && UI::HitItem(host->FocusForTest()) != 3 && !destructive(), "keyboard: « Ouvrir » twice on a file found gone: the focus leaves for a safe target, the second Entrée removes nothing");
+                items[2].missing = false; changed();
+                // « Conserver » pressed twice: the keep fails (« Erreur de fichier », only « Retirer » in the same place) or
+                // succeeds (« Ouvrir » there): never « Retirer ».
+                const Item keepRow = items[3];
+                for (bool fails : {true, false}) {
+                    items[3] = keepRow; items[3].state = State::InProgress; items[3].held = true; items[3].received = items[3].total = 2048; changed();
+                    SendMessageW(host->Window(), UI::Host::InvokeMessageForTest(), static_cast<WPARAM>(UI::ActionHit(4, 1)), 1);
+                    fired.clear(); SendMessageW(host->Window(), WM_KEYDOWN, VK_RETURN, 0);
+                    const bool kept = fired.size() == 1 && fired[0].first == 4 && fired[0].second == Action::Keep;
+                    items[3].held = false; items[3].state = fails ? State::Failed : State::Completed; items[3].canResume = false; changed();
+                    fired.clear(); SendMessageW(host->Window(), WM_KEYDOWN, VK_RETURN, 0);
+                    expect(kept && focusedSafe() && !destructive(), fails ? "keyboard: « Conserver » twice, the keep fails: the second Entrée never lands on « Retirer »"
+                                                                        : "keyboard: « Conserver » twice, the keep succeeds: the second Entrée is no removal");
+                }
+                items[3] = keepRow; changed();
             }
+        }
+        // 4d. QA 16/12 Téléchargements N2: a long name (cut, its extension gone) carries its whole name as a tip over the
+        //     visible part of the name; a short one has none; the buttons keep their own tips.
+        {   const auto& tips = host->TipsForTest();
+            const auto* longName = tips.ToolForTest(static_cast<UINT_PTR>(UI::RowHit(1)));
+            expect(longName && longName->text == FileName(items[0].path) && tips.ToolForTest(static_cast<UINT_PTR>(UI::RowHit(2))) == nullptr && tips.ToolForTest(static_cast<UINT_PTR>(UI::RowHit(3))) == nullptr,
+                   surface == 0 ? "popover: a long file name has a tip with the whole name; short names none" : "drawer: a long file name has a tip with the whole name; short names none");
+            const auto* pause = tips.ToolForTest(static_cast<UINT_PTR>(UI::ActionHit(1, 0)));
+            expect(pause && pause->text == TipFor(Action::Pause) && longName && longName->rect.right <= pause->rect.left, "the name's tip stops before the row's buttons (their tips stay theirs)");
         }
         // 5. UI Automation Invoke reaches the same action.
         fired.clear(); SendMessageW(host->Window(), UI::Host::InvokeMessageForTest(), static_cast<WPARAM>(UI::ActionHit(2, 1)), 0);
@@ -538,6 +592,16 @@ static int CancelSurfaceChecks(const std::wstring& root) {
         expect(!host->RevealShownForTest(1), surface == 0 ? "after cancel: the row's actions hide (no hover)" : "drawer: after cancel the actions hide");
         items[0].state = State::InProgress;
         (void)name; host->Dispose(); DestroyWindow(host->Window());
+    }
+    // N2 on the « À confirmer » card: its long name (the file the user must decide on) has the whole name as a tip.
+    for (const wchar_t* path : {L"C:\\d\\facture-decembre-2026-client-dupont-version-finale-signee.pdf.exe", L"C:\\d\\a.exe"}) {
+        std::vector<Item> held(1); held[0].id = 9; held[0].path = path; held[0].state = State::InProgress; held[0].held = true; held[0].received = held[0].total = 2048;
+        UI::Popover pop; if (!pop.Create(wc.hInstance, owner, root, &held, hooks)) { expect(false, "card tip: popover created"); continue; }
+        pop.ShowForTest(Panel::width, 400);
+        const auto* tip = pop.TipsForTest().ToolForTest(static_cast<UINT_PTR>(UI::RowHit(9)));
+        if (std::wstring(path).size() > 20) expect(tip && tip->text == FileName(path), "held card: a long name has a tip with the whole name");
+        else expect(tip == nullptr, "held card: a short name has no tip");
+        pop.Dispose(); DestroyWindow(pop.Window());
     }
     DestroyWindow(owner);
     return failures;
