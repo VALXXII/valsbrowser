@@ -146,6 +146,16 @@ int wmain(int argc, wchar_t** argv) {
     settingsDrawer.Hide(false, false); Pump(300); ShowHistory(false); Pump(700);
     SetTabsPosition(TabsPosition::Side); Pump(500);
     Expect(chrome.sidebar && !historyDrawer.Open(), "Historique open, the layout changed: it closes as before");
+    // Quality review 16/12, « Onglets » 20: with motion, the drawer leaves the usual way first (its exit, not removed in
+    // the switch's frame), then the tabs change position. Reduced motion (above): at once, as before.
+    motion.SetReducedMotion(false); historyDrawer.SetReducedMotion(false); Pump(300);
+    ShowHistory(false); Pump(900);
+    Expect(chrome.sidebar && historyDrawer.Open(), "motion on: Historique open in the side panel");
+    SetTabsPosition(TabsPosition::Top);
+    Expect(chrome.sidebar && historyDrawer.Visible() && historyDrawer.Closing(), "motion on, « En haut » chosen: the drawer starts its exit, the tabs still in the column");
+    Pump(900);
+    Expect(!chrome.sidebar && !historyDrawer.Visible() && settings.tabsPosition == TabsPosition::Top, "motion on: once the drawer is gone, the tabs are at the top");
+    motion.SetReducedMotion(true); historyDrawer.SetReducedMotion(true);
     std::printf("%s: %d checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);
     std::fflush(stdout); TerminateProcess(GetCurrentProcess(), failures ? 1 : 0); return failures ? 1 : 0;
 }

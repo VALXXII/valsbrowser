@@ -104,3 +104,33 @@ void ReopenTabLimit(){
     Log(L"TABS reopen at the limit: limit toast");
 }
 
+// ---- Point 20: the drawers leave the usual way before the tabs change position -----------------------------------------
+// Before: « Position des onglets » (tab menu, Réglages) closed the open drawers (Téléchargements, Historique, Favoris,
+// Son) in the same frame as the switch, without their exit. Now they start their usual exit and the switch waits for
+// them (polled each frame, at most LayoutDrawersWaitMs: then it happens as before). The Réglages drawer that made the
+// change stays (keepSettingsAcrossLayout). Reduced motion: the drawers' own instant exit, so no wait. The whole window's
+// change itself is not animated (no design).
+constexpr double LayoutDrawersWaitMs=600;
+double layoutDrawersSince=0;bool layoutDrawersKeep=false;
+// A drawer on screen, open or leaving (the Son drawer is no longer Visible() during its exit: its window is).
+bool LayoutDrawersOut(bool keepSettings){
+    return downloadDrawer.Visible()||historyDrawer.Visible()||bookmarksDrawer.Visible()||(!keepSettings&&settingsDrawer.Visible())||audioPanel.Docked()||
+        (audioPanel.Window()&&IsWindowVisible(audioPanel.Window())&&!audioPanel.Visible());}
+// The switch as Change::TabsPosition makes it (src/main.cpp SettingChanged).
+void SwitchLayoutNow(bool keep){
+    keepSettingsAcrossLayout=keep&&settingsDrawer.Open();ApplyLayout();keepSettingsAcrossLayout=false;if(window&&chrome.sidebar)Layout();if(keep&&settingsDrawer.Open())settingsDrawer.Relaid();}
+// True: the drawers are leaving, the switch follows them (LayoutDrawersTick). False: switch now.
+bool LayoutWaitsForDrawers(bool keep){
+    if(layoutDrawersSince>0){layoutDrawersKeep=keep;return true;}   // a second change while waiting: the same wait, the newest choice
+    if(!window||halted||motion.ReducedMotion()||SidePanelWanted()==chrome.sidebar||!LayoutDrawersOut(keep))return false;
+    downloadPanel.Hide(false);downloadDrawer.Hide(false,true);historyDrawer.Hide(false,true);bookmarksDrawer.Hide(false,true);if(!keep)settingsDrawer.Hide(false,true);if(audioPanel.Docked())audioPanel.Close(false);
+    if(!LayoutDrawersOut(keep))return false;
+    if(!SetTimer(window,LayoutDrawersTimerId,16,nullptr))return false;
+    layoutDrawersSince=SidebarNowMs();layoutDrawersKeep=keep;return true;
+}
+void LayoutDrawersTick(){
+    if(layoutDrawersSince<=0||!window){if(window)KillTimer(window,LayoutDrawersTimerId);layoutDrawersSince=0;return;}
+    if(LayoutDrawersOut(layoutDrawersKeep)&&SidebarNowMs()-layoutDrawersSince<LayoutDrawersWaitMs)return;
+    KillTimer(window,LayoutDrawersTimerId);layoutDrawersSince=0;
+    SwitchLayoutNow(layoutDrawersKeep);settingsDrawer.Changed();
+}
