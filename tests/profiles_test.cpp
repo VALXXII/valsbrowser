@@ -3,6 +3,7 @@
 // and erased by this test only (the sandbox root is checked before any recursive deletion). Real
 // child processes (this exe relaunched) cover concurrent writers, open windows and crashes.
 #include "../src/profiles.h"
+#include "../src/kept-downloads.h"
 #include <cstdio>
 #include <fstream>
 #include <regex>
@@ -326,6 +327,50 @@ int wmain(int argc, wchar_t** argv) {
         HANDLE f = CreateFileW((root + L"\\settings").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
         Tombstone t2; const bool ok = Delete(root, reg, DefaultId, t2, error); CloseHandle(f);
         Check(!ok && error == L"in-use" && ReadFile(root + L"\\history") == "h" && fs::exists(root + L"\\profile\\Default\\Cookies") && reg.Find(DefaultId), "multi-entry set-aside interrupted by a locked file: every moved entry rolled back");
+    }
+    { // Deleting the default profile takes ALL its stores: kept-downloads, screen-share-blocked and external-apps-allowed
+      // too (they stayed at the root before), and Undo brings them back byte for byte. A kept download (« Conserver »,
+      // src/kept-downloads.h: our name, a hard link of the user's file, and its note) never makes the delete fail and is
+      // never erased: the final erase gives the file back where it is missing, as the profile's next start would.
+        const auto root = Case(L"default-delete-stores");
+        const std::wstring dl = root + L"\\dl", kept = root + L"\\kept-downloads", name = kept + L"\\123-7-report.pdf";
+        WriteFile(root + L"\\history", "h"); WriteFile(root + L"\\screen-share-blocked", "https://a.example\n"); WriteFile(root + L"\\external-apps-allowed", "https://b.example mailto\n");
+        WriteFile(dl + L"\\report.pdf", "report bytes"); fs::create_directories(kept);
+        Check(CreateHardLinkW(name.c_str(), (dl + L"\\report.pdf").c_str(), nullptr) && KeptDownloads::WriteSidecar(name, dl + L"\\report.pdf"), "fixture: a kept download waiting in kept-downloads (our name and its note)");
+        auto reg = Load(root); const auto work = Create(root, reg, Seed(L"Travail")), fam = Create(root, reg, Seed(L"Famille", L"users-three", 40)), sport = Create(root, reg, Seed(L"Sport", L"bicycle", 260));
+        auto Mine = [](std::map<std::wstring, std::string> m) {
+            for (auto it = m.begin(); it != m.end();) it = it->first == L"profiles.txt" || it->first == L"profiles" || it->first.rfind(L"profiles\\", 0) == 0 ? m.erase(it) : std::next(it);
+            return m; };
+        const auto before = Mine(Snapshot(root));
+        auto Gone = [&] { return !fs::exists(root + L"\\screen-share-blocked") && !fs::exists(root + L"\\external-apps-allowed") && !fs::exists(root + L"\\history"); };
+        Tombstone t; std::wstring error;
+        Check(Delete(root, reg, DefaultId, t, error) && Gone() && !fs::exists(kept), "default delete: kept-downloads, screen-share-blocked and external-apps-allowed move with the rest");
+        Check(ReadFile(dl + L"\\report.pdf") == "report bytes", "default delete: the downloaded file itself is untouched");
+        Check(Undo(root, reg, t) && Mine(Snapshot(root)) == before, "default delete undone: the three stores (and the kept file) back byte for byte");
+        // A program holds the kept file (an antivirus scanning it): the folder cannot move, the delete still succeeds.
+        HANDLE held = CreateFileW(name.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        Tombstone th; const bool heldOk = Delete(root, reg, DefaultId, th, error); const std::wstring heldError = error;
+        Check(held != INVALID_HANDLE_VALUE && heldOk && Gone() && ReadFile(name) == "report bytes" && ReadFile(dl + L"\\report.pdf") == "report bytes", "a kept file held by another program: the delete succeeds, kept-downloads stays in place with it");
+        if (held != INVALID_HANDLE_VALUE) CloseHandle(held);
+        Check(heldOk && Undo(root, reg, th) && Mine(Snapshot(root)) == before, "and its undo brings every other store back (nothing refused by the folder left in place)");
+        if (!heldOk) std::printf("     delete refused: %ls\n", heldError.c_str());
+        // The final erase: the engine removed the user's file meanwhile, our name is the only copy: given back, never erased.
+        Tombstone tf; Check(Delete(root, reg, DefaultId, tf, error) && !fs::exists(kept), "default deleted again (kept-downloads moved)");
+        DeleteFileW((dl + L"\\report.pdf").c_str());
+        Check(Finalize(root, tf) && !fs::exists(tf.trashDir) && ReadFile(dl + L"\\report.pdf") == "report bytes", "the final erase gives a kept file back where it was missing, then the tomb goes");
+        Check(Gone() && !fs::exists(kept) && !fs::exists(root + L"\\profile"), "after the final erase no store of the default profile is left at the root");
+        // Another profile goes as a whole folder: its kept files are given back the same way (a missing place, a taken one).
+        const std::wstring wk = ResolvePaths(root, work.id).dataDir + L"\\kept-downloads";
+        WriteFile(wk + L"\\456-8-notes.txt", "notes"); KeptDownloads::WriteSidecar(wk + L"\\456-8-notes.txt", dl + L"\\notes.txt");
+        WriteFile(wk + L"\\456-9-taken.txt", "ours"); KeptDownloads::WriteSidecar(wk + L"\\456-9-taken.txt", dl + L"\\taken.txt"); WriteFile(dl + L"\\taken.txt", "other");
+        Tombstone tw; Check(Delete(root, reg, work.id, tw, error) && Finalize(root, tw) && !fs::exists(tw.trashDir), "another profile deleted for good (its whole folder)");
+        Check(ReadFile(dl + L"\\notes.txt") == "notes" && ReadFile(dl + L"\\taken.txt") == "other" && ReadFile(dl + L"\\taken (1).txt") == "ours", "its kept files given back: at their place, or beside another file under a free name");
+        // A kept file without its note: nowhere known to give it back, so the tomb is never erased (nor by PurgeTrash).
+        const std::wstring fk = ResolvePaths(root, fam.id).dataDir + L"\\kept-downloads";
+        WriteFile(fk + L"\\789-1-photo.jpg", "photo");
+        Tombstone tn; Check(Delete(root, reg, fam.id, tn, error) && !Finalize(root, tn) && ReadFile(tn.trashDir + L"\\data\\" + fam.id + L"\\kept-downloads\\789-1-photo.jpg") == "photo", "a kept file without its note: the final erase is refused, the file kept");
+        PurgeTrash(root);
+        Check(ReadFile(tn.trashDir + L"\\data\\" + fam.id + L"\\kept-downloads\\789-1-photo.jpg") == "photo" && Load(root).Find(sport.id), "PurgeTrash keeps that tomb too (never a downloaded file erased)");
     }
     { // Crash recovery.
         const auto root = Case(L"crash");

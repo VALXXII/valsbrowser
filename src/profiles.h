@@ -36,6 +36,7 @@
 #include "session.h"
 #include "profile-color.h"
 #include "profile-cache.h"
+#include "kept-downloads.h"
 
 namespace Profiles {
 
@@ -225,7 +226,8 @@ inline Paths ResolvePaths(const std::wstring& root, const std::wstring& id) {
 // is never touched by a delete of the default profile. Keep in sync with every dataDir+L"\\…"
 // in src (checked by tests/profiles_test.cpp).
 inline const std::vector<std::wstring>& DefaultEntries() {
-    static const std::vector<std::wstring> e{L"profile", L"session", L"sessions", L"history", L"bookmarks", L"settings", L"downloads", L"passwords", L"vault-engine-migration", L"site-volumes", L"adblock", L"favicons", L"engine-args"};
+    static const std::vector<std::wstring> e{L"profile", L"session", L"sessions", L"history", L"bookmarks", L"settings", L"downloads", L"passwords", L"vault-engine-migration", L"site-volumes", L"adblock", L"favicons", L"engine-args",
+                                             L"kept-downloads", L"screen-share-blocked", L"external-apps-allowed"};
     return e;
 }
 // Application-wide entries at the data root, shared by EVERY profile (annotations are global: one store, see
@@ -979,6 +981,47 @@ inline std::vector<std::wstring> OrderWithGhosts(const std::wstring& root, const
     for (const auto& g : pending) if (std::find(ids.begin(), ids.end(), g.second.profile.id) == ids.end()) ids.insert(ids.begin() + PlaceFor(ids, g.second.profile.id, g.second.order, g.second.index), g.second.profile.id);
     return ids;
 }
+// A plain folder (not a junction or a link): the only kind a tomb's kept-downloads is ever looked into.
+inline bool PlainFolder(const std::wstring& p) {
+    const DWORD a = GetFileAttributesW(p.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) && !(a & FILE_ATTRIBUTE_REPARSE_POINT);
+}
+// « Conserver » (src/kept-downloads.h) can leave our name for a downloaded file in a profile's kept-downloads (a window
+// closed while the engine might still remove the file, a browser killed mid-keep), and that name may be the only copy:
+// the profile's next start gives it back. A deleted profile has no next start, so its erase gives them back first, as
+// that start would (KeptDownloads::Sweep): the file back at its recorded place when it is missing there, beside it under
+// a free name when another file took the place; then our name goes. False while one is not safe (no note of where it
+// belongs, a give-back refused, our name still held): the tomb is then kept, never a downloaded file erased, and the next
+// PurgeTrash tries again. The default profile's folder is <tomb>\data\kept-downloads, another profile's
+// <tomb>\data\<id>\kept-downloads (its whole folder moved).
+inline bool GiveBackKept(const std::wstring& tomb) {
+    std::vector<std::wstring> folders; std::error_code ec;
+    for (const auto& e : FsSafe::Entries(tomb + L"\\data", ec)) {
+        const std::wstring p = e.path().wstring(); if (!PlainFolder(p)) continue;
+        folders.push_back(Lower(e.path().filename().wstring()) == L"kept-downloads" ? p : p + L"\\kept-downloads");
+    }
+    if (ec) return false;
+    bool safe = true;
+    for (const auto& folder : folders) {
+        if (!Exists(folder)) continue;
+        if (!PlainFolder(folder)) { safe = false; continue; }
+        std::vector<std::wstring> names; WIN32_FIND_DATAW f{}; HANDLE h = FindFirstFileW((folder + L"\\*").c_str(), &f);
+        if (h == INVALID_HANDLE_VALUE) { safe = false; continue; }
+        do { if (!(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) names.push_back(f.cFileName); } while (FindNextFileW(h, &f));
+        FindClose(h);
+        bool noted = true;   // a leftover without a readable note: nowhere known to give it back, never erased
+        for (const auto& n : names) { unsigned long pid = 0; std::wstring file, to; if (KeptDownloads::ParseName(n, pid, file) && !KeptDownloads::ReadSidecar(folder + L"\\" + n, to)) noted = false; }
+        if (!noted) { safe = false; continue; }
+        // No process of a deleted profile is live: every leftover is claimed (pid 0: no name of a process matches).
+        for (const auto& r : KeptDownloads::Sweep(folder, folder, [](unsigned long) { return false; }, [](const std::wstring&) {}, 0)) {
+            if (r.outcome == KeptDownloads::Outcome::Untouched) continue;   // never ours (ParseName refused it)
+            const bool placed = r.outcome == KeptDownloads::Outcome::Adopted || r.outcome == KeptDownloads::Outcome::Restored;
+            if (placed) { if (!KeptDownloads::Drop(r.claimed)) safe = false; }   // the file at its place: our name goes
+            else if (r.outcome != KeptDownloads::Outcome::RestoredElsewhere && r.outcome != KeptDownloads::Outcome::Duplicate) safe = false;
+        }
+    }
+    return safe;
+}
 } // namespace Detail
 
 // Deletes `id` (Paper P04): refuses the last profile, a read-only registry and a profile whose
@@ -1020,8 +1063,13 @@ inline bool Delete(const std::wstring& root, Registry& reg, const std::wstring& 
     if (!Detail::WriteJournal(root, tomb, j)) { error = L"journal"; Detail::DeleteTree(tomb); return false; }
     // Owner marker created BEFORE the moves: a concurrent PurgeTrash never touches this tomb.
     HANDLE hold = CreateMutexW(nullptr, TRUE, j.holdName.c_str());
+    // The default profile's kept-downloads held by another program (an antivirus scanning a kept file): it stays where it
+    // is rather than failing the delete. It holds no setting of the profile, only names for files a keep may still give
+    // back; the whole folder moves in every other case (and comes back with Undo).
+    std::vector<std::wstring> stayed;
     for (std::size_t i = 0; i < j.moves.size(); ++i) {
         if (!Detail::MoveEntry(j.moves[i].from, j.moves[i].to)) {
+            if (id == DefaultId && Detail::Lower(std::filesystem::path(j.moves[i].from).filename().wstring()) == L"kept-downloads" && !Detail::Exists(j.moves[i].to)) { stayed.push_back(j.moves[i].from); continue; }
             const std::vector<Detail::Move> done(j.moves.begin(), j.moves.begin() + static_cast<std::ptrdiff_t>(i));
             if (Detail::RollBack(done)) Detail::DeleteTree(tomb);   // journal kept if something could not go back
             if (hold) CloseHandle(hold);
@@ -1029,6 +1077,7 @@ inline bool Delete(const std::wstring& root, Registry& reg, const std::wstring& 
         }
     }
     j.state = "aside";
+    for (const auto& s : stayed) j.moves.erase(std::remove_if(j.moves.begin(), j.moves.end(), [&](const Detail::Move& m) { return m.from == s; }), j.moves.end());
     Registry next = reg; next.items.erase(std::remove_if(next.items.begin(), next.items.end(), [&](const Profile& p) { return p.id == id; }), next.items.end());
     if (next.last == id) next.last = next.items.empty() ? std::wstring() : next.items.front().id;
     if (!Detail::WriteJournal(root, tomb, j) || !Save(root, next)) {
@@ -1068,7 +1117,7 @@ inline bool Finalize(const std::wstring& root, Tombstone& t) {
     if (!Detail::SafeTrashPath(root, t.trashDir)) return false;
     ProfileStore::Lock rootLock(root, 10000); if (!rootLock.Held()) return false;
     Detail::Journal j; if (Detail::ReadJournal(root, t.trashDir, j) && j.state != "aside") return false;
-    const bool ok = Detail::DeleteTree(t.trashDir);
+    const bool ok = Detail::GiveBackKept(t.trashDir) && Detail::DeleteTree(t.trashDir);
     if (t.hold) { CloseHandle(t.hold); t.hold = nullptr; }
     return ok;
 }
@@ -1112,7 +1161,7 @@ inline void PurgeTrash(const std::wstring& root) {
         if (ProfileStore::ReadAll(Detail::RegistryFile(root), bytes) && ProfileStore::FirstLine(bytes) == Header) { std::istringstream in(bytes); for (const auto& p : Detail::Read(in, nullptr).items) listed = listed || p.id == j.profile.id; }
         else if (!bytes.empty()) continue;   // unknown registry: touch nothing
         if (listed) { if (Detail::RollBack(j.moves)) Detail::DeleteTree(tomb); continue; }
-        Detail::DeleteTree(tomb);
+        if (Detail::GiveBackKept(tomb)) Detail::DeleteTree(tomb);   // a kept file not given back: the tomb waits for the next try
     }
 }
 
