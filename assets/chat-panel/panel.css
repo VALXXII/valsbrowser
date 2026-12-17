@@ -212,6 +212,7 @@ svg.i { display: block; flex-shrink: 0; }
 .md-h1 { font-size: 16px; line-height: 22px; letter-spacing: -0.01em; }
 .md-list { padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
 .md-list li::marker { color: var(--w50); }
+.md-sub { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }   /* QC chat 19: a sub-list keeps the list's 4 px rhythm */
 .md-quote { border-left: 2px solid var(--line2); padding-left: 10px; color: var(--w70); }
 .md-code { font-family: var(--mono); font-size: 12.5px; background: var(--fill8); border-radius: 4px; padding: 1px 4px; }
 .md-link { color: var(--accent-ink); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent-ink) 40%, transparent); text-underline-offset: 2px; cursor: pointer; }

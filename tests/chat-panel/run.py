@@ -1883,6 +1883,22 @@ try:
                       "window.ChatMarkdown.inline(d,t,{});const a=[...d.querySelectorAll('a.md-link')].map(x=>x.textContent);return {ok:true,links:a,text:d.textContent}}catch(e){return {ok:false,err:String(e)}}})()")
         check(bare["ok"] and "http://127.0.0.1:5183/checkout" in bare["links"] and "http://a.test/x" in bare["links"] and "file:///C:/site/index.html" in bare["text"],
               "markdown: a bare address (http://, file:///) and a link whose label is an address render once, no endless recursion", json.dumps(bare))
+        # QC chat 19: sub-lists (2+ spaces), « \| » in a cell, a row longer than the header, and deep nesting that stops at 6 levels
+        md19 = cdp.js("(()=>{try{const d=document.createElement('div');new window.ChatMarkdown.Doc(d,{}).set("
+                      "'- un\\n  - sous un\\n  - sous deux\\n- deux\\n\\t1. a\\n\\t2. b\\n\\nfin\\n\\n| a | b |\\n|---|---|\\n| `x\\\\|y` | z | en plus |');"
+                      "const top=d.querySelector('ul.md-list');const lis=[...top.children];"
+                      "const deep=document.createElement('div');let s='';for(let k=0;k<40;k++)s+=' '.repeat(2*k)+'- n'+k+'\\n';new window.ChatMarkdown.Doc(deep,{}).set(s);"
+                      "return {ok:true,top:lis.length,sub:lis[0]&&lis[0].querySelectorAll(':scope > .md-sub > ul > li').length,"
+                      "ol:lis[1]&&lis[1].querySelectorAll(':scope > .md-sub > ol > li').length,raw:top.textContent.includes('- sous')||top.textContent.includes('1. a'),"
+                      "head:d.querySelectorAll('.md-table th').length,cells:[...d.querySelectorAll('.md-table td')].map(x=>x.textContent),"
+                      "code:(d.querySelector('.md-table td code')||{}).textContent,deepLists:deep.querySelectorAll('ul').length,deepText:deep.textContent.includes('n39')}"
+                      "}catch(e){return {ok:false,err:String(e)}}})()")
+        check(md19["ok"] and md19["top"] == 2 and md19["sub"] == 2 and md19["ol"] == 2 and not md19["raw"],
+              "markdown (QC 19): points indented 2 spaces or a tab are a sub-list, no « - » or « 1. » left as text", json.dumps(md19))
+        check(md19["ok"] and md19["cells"] == ["x|y", "z", "en plus"] and md19["code"] == "x|y" and md19["head"] == 3,
+              "markdown (QC 19): « \\| » in a cell stays one cell, a row longer than the header keeps its last cell", json.dumps(md19))
+        check(md19["ok"] and md19["deepLists"] == 7 and md19["deepText"],
+              "markdown (QC 19): 40 nested levels stop nesting at 7 lists and keep every point's text", json.dumps(md19))
         cdp.js("document.querySelector('.md-link').click()")
         check(any(p.startswith("link.open") for p in posted()) and cdp.js("location.pathname").endswith("dev.html"), "markdown: a link asks the host and never navigates")
 
