@@ -49,8 +49,12 @@ static_assert(DrawerTop(false) == 92 && DrawerTop(true) == 132, "drawers open 4 
 inline constexpr float bannerInset = pageInset;                       // 205D-0: x 4, width W - 8
 inline constexpr float chatInset = 4, chatGap = 4, chatRadius = 6, chatBorder = 1;
 inline constexpr unsigned chatBorderRgb = 0x262626;
-// Where the page starts: under the banner, or the 4 DIP inset.
-inline constexpr float PageTop(float banner) { return banner > pageInset ? banner : pageInset; }
+// Where the page starts: under the banner, or the 4 DIP inset. While the banner slides in or out (its visible height
+// 0 .. 32, src/annotation-mode.h BandIn / BandOut) the page moves from the first frame to the last: its top goes from the
+// inset to the banner's bottom in proportion, the 4 DIP gap above it closing as the banner comes (jump audit 16: it used
+// to stay at the inset until the banner reached 4 DIP, then follow it: a late start and an early stop).
+inline constexpr float bannerHeight = 32;                             // src/annotation-banner.h BannerSpec::height
+inline constexpr float PageTop(float banner) { return banner <= 0 ? pageInset : banner >= bannerHeight ? banner : pageInset + banner * (bannerHeight - pageInset) / bannerHeight; }
 // What a chat card `chatWidth` wide takes from the page's right (the card, its 4 DIP gap; the inset is the page's own).
 inline constexpr float ChatReserve(float chatWidth) { return chatWidth > 0 ? chatWidth + chatGap + chatInset - pageInset : 0; }
 // The panel's surroundings: the banner above it and the strip kept on its right (ChatReserve), 0 / 0 without them.

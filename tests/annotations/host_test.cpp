@@ -171,6 +171,11 @@ static void V3Capture() {
     bad = mark; bad.replace(bad.find("\"w\":120"), 7, "\"w\":\"1\"");
     CHECK(AH::CheckMessage(Message(n, 7, "select", Select(GoodTarget) + bad), n, 7).env.op == AH::Op::Invalid);
     auto shown = AH::CheckMessage(Message(n, 7, "shown", ",\"serial\":42"), n, 7); CHECK(shown.env.op == AH::Op::Shown && shown.env.serial == 42);
+    auto moved = AH::CheckMessage(Message(n, 7, "moved", ",\"serial\":43"), n, 7); CHECK(moved.env.op == AH::Op::Moved && moved.env.serial == 43);   // anim J3b
+    {   auto hp = AH::CheckMessage(Message(n, 7, "hidden", ",\"serial\":44,\"x\":10.5,\"y\":-20,\"w\":300,\"h\":40,\"vw\":1200,\"vh\":700"), n, 7);   // anim J3b bound: the place now
+        CHECK(hp.env.op == AH::Op::Hidden && hp.env.serial == 44 && hp.env.x == 10.5 && hp.env.y == -20 && hp.env.w == 300 && hp.env.h == 40 && hp.env.vw == 1200 && hp.env.vh == 700);
+        auto hb = AH::CheckMessage(Message(n, 7, "hidden", ",\"serial\":45,\"x\":\"a\",\"w\":300"), n, 7);   // malformed place: the « hidden » stands, no place
+        CHECK(hb.env.op == AH::Op::Hidden && hb.env.serial == 45 && hb.env.w == 0); }
     // Plan: the clip's viewport origin is kept for the fill mapping.
     BA::Rect r; r.x = 411.5; r.y = 688.25; r.width = 120; r.height = 40; BA::Viewport vp; vp.width = 1000; vp.height = 800; vp.scrollY = 420; vp.devicePixelRatio = 1.5;
     const auto plan = AH::PlanClip(r, vp); CHECK(plan.ok && plan.viewX == 387 && plan.viewY == 664 && plan.y == 664 + 420);
@@ -215,6 +220,9 @@ static void V3B() {
     std::string target = GoodTarget;
     target.replace(target.find("\"sourceAttributes\":{}"), 21, "\"sourceAttributes\":{},\"spacing\":{\"padding\":[18,20,18,20],\"gap\":{\"row\":14,\"column\":0},\"layout\":\"flex\"}");
     auto c = AH::CheckMessage(Message(n, 7, "select", Select(target) + sp), n, 7);
+    {   auto r = AH::CheckMessage(Message(n, 7, "select", Select(target) + sp + ",\"retake\":true"), n, 7);   // anim J3b: the retake of a spoilt shot
+        CHECK(r.env.op == AH::Op::Select && r.selection.retake && r.selection.seq == 4 && r.selection.mark.present);
+        CHECK(AH::CheckMessage(Message(n, 7, "select", Select(target) + sp + ",\"retake\":1"), n, 7).env.op == AH::Op::Invalid); }
     CHECK(c.env.op == AH::Op::Select && c.selection.mark.present && c.selection.mark.hasPad && c.selection.mark.bands.size() == 2 && c.selection.mark.labels.size() == 2);
     CHECK(c.selection.mark.pad[2] == 338 && c.selection.mark.pad[7] == 137 && c.selection.mark.bands[1].y == 171 && c.selection.mark.labels[1].text == "14" && c.selection.mark.radius == 9 && c.selection.mark.vw == 1180);
     const auto& g = c.selection.target.spacing;
@@ -226,6 +234,13 @@ static void V3B() {
     CHECK(b.env.op == AH::Op::Select && b.selection.mark.present && !b.selection.mark.HasSpace() && b.selection.mark.labels.empty());
     bad = sp; bad.replace(bad.find("[141,97,338,177,161,117,298,137]"), 32, "[141,97,338]");
     CHECK(!AH::CheckMessage(Message(n, 7, "select", Select(target) + bad), n, 7).selection.mark.HasSpace());
+    // anim J3: the optional « keep » rectangles (margin bands and their labels) reach the mark; a malformed one drops the inspector
+    {   std::string k = sp; k.replace(k.find("\"vw\":1180"), 9, "\"keep\":[[161,131,298,6],[300,128,16,14]],\"vw\":1180");
+        auto e = AH::CheckMessage(Message(n, 7, "select", Select(target) + k), n, 7);
+        CHECK(e.selection.mark.hasPad && e.selection.mark.keep.size() == 2 && e.selection.mark.keep[0].y == 131 && e.selection.mark.keep[1].w == 16);
+        CHECK(c.selection.mark.keep.empty());   // an older page: nothing more kept
+        k = sp; k.replace(k.find("\"vw\":1180"), 9, "\"keep\":[[161,131,\"x\",6]],\"vw\":1180");
+        CHECK(!AH::CheckMessage(Message(n, 7, "select", Select(target) + k), n, 7).selection.mark.HasSpace()); }
     std::string t2 = GoodTarget; t2.replace(t2.find("\"sourceAttributes\":{}"), 21, "\"sourceAttributes\":{},\"spacing\":{\"padding\":[1,2,3],\"layout\":\"flex\"}");
     auto d = AH::CheckMessage(Message(n, 7, "select", Select(t2)), n, 7);
     CHECK(d.env.op == AH::Op::Select && !d.selection.target.spacing.present);

@@ -119,6 +119,18 @@ def stored_titles():
     return out
 
 
+# Chat compact B: the panel's live thread goes when its turn ends (the answer and the chips stay). What it showed is
+# recorded while it changes (each row's words, once, in order) by a MutationObserver on the conversation.
+THREAD_REC = ("(function(){window.__cbSeen=[];var rec=function(){document.querySelectorAll('.cb-thread .cb-row .cb-tx').forEach(function(n){"
+              "var t=n.textContent.trim();if(t&&window.__cbSeen.indexOf(t)<0)window.__cbSeen.push(t)})};rec();"
+              "if(window.__cbSeenMo)window.__cbSeenMo.disconnect();window.__cbSeenMo=new MutationObserver(rec);"
+              "window.__cbSeenMo.observe(document.getElementById('log')||document.body,{childList:true,subtree:true,characterData:true});return 1})()")
+
+
+def thread_seen():
+    return C.panel("(window.__cbSeen||[]).slice()") or []
+
+
 def circuit(j, bubble):
     sel = '.bperm' if bubble else '.perm'
     # ---- one request, asked once; the thread before the answer
@@ -137,10 +149,11 @@ def circuit(j, bubble):
            want in t0 and 'A modifié' not in t0 and 'a modifié' not in t0 and 'Modifie landing' not in t0, t0[-400:].replace('\n', ' | '))
     R.measures[f'{j}-thread-waiting'] = t0[-400:]
     if not bubble:
-        w = C.panel("(function(){var f=document.querySelector('.log .steps > .fold');if(!f)return null;f.click();var n=document.querySelector('.log .step.want');"
-                    "var o=n?{text:n.textContent,color:getComputedStyle(n).color,spin:!!n.querySelector('.spin'),icon:n.querySelector('svg').getAttribute('viewBox')}:null;f.click();return o})()")
-        R.step(f'{j} · in the opened list the waiting step reads « Attend votre accord » with a still clock, #A6A6A6 (no ring)',
-               w and w['text'] == 'Attend votre accord' and w['color'] == 'rgb(166, 166, 166)' and not w['spin'] and w['icon'] == '0 0 256 256', w)
+        w = C.panel("(function(){var n=document.querySelector('.log .cb-row.cb-want');"
+                    "return n?{text:n.querySelector('.cb-tx').textContent,color:getComputedStyle(n).color,spin:!!n.querySelector('.spin'),icon:n.querySelector('svg').getAttribute('viewBox')}:null})()")
+        R.step(f'{j} · in the live thread (chat compact B) the waiting step reads « Veut modifier landing.css » (+/− of the card after it, cas 5) with a still clock, #A6A6A6 (no ring)',
+               w and w['text'].startswith('Veut modifier landing.css') and w['color'] == 'rgb(166, 166, 166)' and not w['spin'] and w['icon'] == '0 0 256 256', w)
+        C.panel(THREAD_REC)   # from here on, what the live thread shows is recorded (it goes with the turn)
     # ---- points 2 and 4: a click on the card outside its buttons, then the switch: the card keeps its shape
     g0 = C.panel(GEO)
     C.click_panel(sel + (' .t' if bubble else ' .perm-t')) if not bubble else C.click_panel('.bperm-in .ic')
@@ -161,7 +174,13 @@ def circuit(j, bubble):
     R.step(f'{j} · the turn ends', turn_over(m))
     t1 = text(); done0 = len(re.findall(r'[Aa] modifié', t1))
     if not bubble:
-        R.step(f'{j} · point 3 · once done the thread reads « A modifié landing.css »', 'A modifié landing.css' in t1 and 'Veut modifier' not in t1, t1[-300:].replace('\n', ' | '))
+        # chat compact B: the live thread said the edit was done (« A modifié landing.css ») before it went with the turn.
+        # The chips tell only the files really changed on disk (the host's `changes`): this agent writes nothing here (no
+        # --edit), so no « modifiés » chip — one would announce a change « Voir les changements » could not show.
+        rows = thread_seen(); seen = [r for r in rows if 'landing.css' in r]   # its rows in order: waiting, then done
+        mod = C.panel("(function(){var t=Array.from(document.querySelectorAll('.log .turn')).pop();return t?t.querySelectorAll('.cb-chip.cb-mod').length:-1})()")
+        R.step(f'{j} · point 3 · once allowed the live thread reads « A modifié landing.css » (chat compact B), once done nothing reads « Veut modifier », no « modifiés » chip for a file the agent did not write',
+               bool(seen) and seen[-1].startswith('A modifié landing.css') and 'Veut modifier' not in t1 and mod == 0, {'thread': rows[-6:], 'modChips': mod, 'end': t1[-200:].replace('\n', ' | ')})
     # ---- refused: nothing is said of the edit, and the host keeps it as refused
     n1 = len(outcomes()); m, c = ask('vrai-autorisation encore')
     R.step(f'{j} · a second request shows its card (asked once)', c and asked(m) == 1)
@@ -190,7 +209,9 @@ def circuit(j, bubble):
     else:
         R.step(f'{j} · two messages in a row: the first request shows its card', False, D.log_since(m)[-300:])
     # ---- Codex asks to leave its sandbox (the fake agent sends the title codex-acp sends): said in the browser's language
-    time.sleep(0.6); m, c = ask('mcptool Additional sandbox permissions|{}')
+    time.sleep(0.6)
+    if not bubble: C.panel(THREAD_REC)
+    m, c = ask('mcptool Additional sandbox permissions|{}')
     R.step(f"{j} · « Additional sandbox permissions » is asked as « … demande plus d'accès à cet ordinateur »",
            c and c['title'].endswith("demande plus d'accès à cet ordinateur") and 'Additional' not in c['title'], c and c['title'])
     if c:
@@ -202,9 +223,9 @@ def circuit(j, bubble):
         R.measures[f'{j}-codex-step'] = kept
         R.step(f"{j} · the step is kept by the host as « … demande plus d'accès à cet ordinateur » (kind « other »), not as « Additional sandbox permissions »",
                any(fr and not en for fr, en in kept), kept)
-        if not bubble:
-            lines = C.panel("Array.from(document.querySelectorAll('.log .step, .log .steps > .fold')).map(function(n){return n.textContent.trim()})") or []
-            R.step(f"{j} · …and the thread shows that sentence as the step's line", any("demande plus d'accès à cet ordinateur" in l for l in lines) and not any('Additional' in l for l in lines), lines[-4:])
+        if not bubble:   # chat compact B: the live thread (recorded: it goes with the turn) showed that sentence as the step's row
+            lines = thread_seen()
+            R.step(f"{j} · …and the live thread shows that sentence as the step's line (chat compact B), never the English title", any("demande plus d'accès à cet ordinateur" in l for l in lines) and not any('Additional' in l for l in lines), lines[-4:])
 
 
 def bulle():

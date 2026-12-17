@@ -108,6 +108,62 @@ struct Fixture {
     D2D1_RECT_F Item(int id, NativeChrome::Chrome& c) { for (const auto& i : window.ItemsForTest(c)) if (i.first == id) return i.second; return {}; }
 };
 
+// Animation audit (#17 – #22, #29): what the tutorial, the live-site card and the cross-fades draw frame by frame (every
+// 8 ms, the clock the window would give) — no value jumps between two frames, interrupted changes go on from what is drawn,
+// reduced motion ends in the same state.
+static float MaxStep(const std::vector<float>& v) { float m = 0; for (size_t i = 1; i < v.size(); ++i) m = std::max(m, std::fabs(v[i] - v[i - 1])); return m; }
+static void MotionTests() {
+    const auto make = [](Step s, bool animate) { AO::Transition t; t.leftPick = 150; t.leftWrite = 110; t.Reset(s, animate, animate ? 220 : 120); return t; };
+    {   // #20: A3 → A4 — the button keeps 160 until A4 shows, then grows to 260; never more than an ease-out step per frame
+        auto t = make(Step::Write, true); t.Go(Step::Result, 1000);
+        std::vector<float> pay, left; float atSwap = 0, before = 0;
+        for (double ms = 1000; ms <= 1700; ms += 8) { pay.push_back(t.Pay(ms)); left.push_back(t.SiteLeft(ms)); if (ms <= 1000 + .4 * 220 - 1) before = t.Pay(ms); if (ms < 1000 + .4 * 220 + 8 && ms >= 1000 + .4 * 220) atSwap = t.Pay(ms); }
+        Expect(Near(before, 160, .01f), "#20 A3 → A4: « Payer » is still 160 until A4 shows (it grew unseen and appeared 63 px wider)");
+        Expect(atSwap < 170, "#20 A3 → A4: at the swap the button has only begun to grow");
+        Expect(Near(pay.back(), 260, .01f) && MaxStep(pay) < 14, "#20 A3 → A4: 160 → 260 with no step over 14 px per 8 ms frame, ends at 260");
+        Expect(Near(left.front(), 110, .01f) && Near(left.back(), 150, .01f) && MaxStep(left) < 8, "#19 A3 → A4: the page glides 110 → 150 with no jump");
+        Expect(Near(t.Done(1000 + 88 + 400 - 1), 0, .01f) && Near(t.Done(1700), 1, .01f), "#20 A4: « Fait » and the measure after the growth");
+    }
+    {   // #21: A4 « Recommencer » → A2 — the button shrinks back along the change; the measure fades with A4
+        auto t = make(Step::Result, true); t.Go(Step::Pick, 2000);
+        std::vector<float> pay; for (double ms = 2000; ms <= 2300; ms += 8) pay.push_back(t.Pay(ms));
+        Expect(Near(pay.front(), 260, .01f) && Near(pay.back(), 160, .01f) && MaxStep(pay) < 30, "#21 A4 → A2: « Payer » 260 → 160 over the change (it jumped 260 → 160 at the swap)");
+        Expect(Near(t.Done(2001), 1, .01f) && t.Content(2001) == Step::Result, "#21 A4 → A2: the measure leaves with A4 (its step's opacity), never cut");
+    }
+    {   // #19: two quick changes — the drawn step goes on from its opacity, the page from its place
+        auto t = make(Step::Pick, true); t.Go(Step::Write, 0);
+        const double at = 120; const Step shown = t.Content(at); const float a = t.Alpha(at), left = t.SiteLeft(at);
+        t.Go(Step::Pick, at);
+        Expect(t.Content(at) == shown && Near(t.Alpha(at), a, .01f), "#19 « Retour » during A2 → A3: the step drawn keeps its opacity (it jumped back to 100 %)");
+        Expect(Near(t.SiteLeft(at), left, .01f), "#19 « Retour » during A2 → A3: the page goes on from where it is");
+        std::vector<float> l; for (double ms = at; ms <= at + 260; ms += 8) l.push_back(t.SiteLeft(ms));
+        Expect(Near(l.back(), 150, .01f) && MaxStep(l) < 8 && t.Content(at + 260) == Step::Pick && Near(t.Alpha(at + 260), 1, .01f), "#19 then A2 again, at its place, fully shown");
+        auto u = make(Step::Pick, true); u.Go(Step::Write, 0);
+        const float b = u.Alpha(30); u.Go(Step::Pick, 30);   // back before the swap: A2 is still drawn — it comes back up from b
+        Expect(u.Content(30) == Step::Pick && Near(u.Alpha(30), b, .01f) && u.Alpha(60) > b, "#19 back before the swap: the step drawn comes back up from its opacity");
+    }
+    {   // #22: reduced motion — no glide, the page fades with its step at its own place, the A4 button never changes width
+        auto t = make(Step::Write, false); t.Go(Step::Result, 0);
+        Expect(!t.glide && Near(t.SiteLeft(10), 110, .01f) && Near(t.SiteLeft(200), 150, .01f), "#22 reduced: the page does not glide (it fades with its step)");
+        Expect(t.Content(10) == Step::Write && t.Content(60) == Step::Result && Near(t.Alpha(48), 0, .02f), "#22 reduced: the steps cross at opacity 0 (nothing is seen changing place or size)");
+    }
+    {   // #17: the live-site card closed during its entrance leaves from what it shows
+        NativeChrome::AnnotationLocalCard::Card c;
+        const float shown = c.AlphaForTest(60), first = c.AlphaForTest(0, 60, 0), mid = c.AlphaForTest(0, 60, 60), end = c.AlphaForTest(0, 60, 120);
+        Expect(Near(shown, .4f, .01f) && Near(first, shown, .01f) && Near(mid, .2f, .01f) && Near(end, 0, .001f), "#17 live-site card: closed at 40 % it leaves from 40 % (it jumped to 100 % first)");
+    }
+    {   // #29: a cross-fade interrupted twice — every layer keeps its opacity at each change, then fades
+        const auto t0 = NativeChrome::Motion::Now(); auto at = [&](double ms) { return t0 + std::chrono::duration_cast<NativeChrome::Motion::Clock::duration>(std::chrono::duration<double, std::milli>(ms)); };
+        A::Crossfade x; x.Reset(0); x.Go(1, at(0));
+        const float in1 = x.Incoming(at(60)), out1 = x.Outgoing(at(60));
+        x.Go(2, at(60));
+        Expect(Near(x.Outgoing(at(60)), in1, 1e-4f) && x.Older() == 1 && Near(x.OlderAlpha(0, at(60)), out1, 1e-4f), "#29 second change: the first view keeps its opacity as an older layer (it vanished)");
+        const float o2 = x.Outgoing(at(90)), old2 = x.OlderAlpha(0, at(90)); x.Go(3, at(90));
+        Expect(x.Older() == 2 && Near(x.OlderAlpha(0, at(90)), o2, 1e-4f) && Near(x.OlderAlpha(1, at(90)), old2, 1e-4f), "#29 third change: both views still fading keep their opacity");
+        Expect(x.OlderAlpha(0, at(2000)) < .01f && x.Incoming(at(2000)) > .99f, "#29 then only the last view remains");
+    }
+}
+
 // A2 – A4 in one colour, as the boards draw them: the pointer on « Payer » (A2), the note written (A3), the result (A4).
 static void Trial(Fixture& f, const std::wstring& suffix, const Profiles::Profile* tint, unsigned accent) {
     const A::AppStatus connected{A::ConnectState::Connected, L""};
@@ -130,6 +186,7 @@ int wmain(int argc, wchar_t** argv) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     I18n::SetForProcess(I18n::Locale::Fr);
     FlowTests();
+    MotionTests();
 
     NativeChrome::Chrome measure; HWND scratch = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, -32000, -32000, 10, 10, nullptr, nullptr, nullptr, nullptr);
     const bool measured = scratch && SUCCEEDED(measure.Init(scratch, argv[1]));
@@ -192,6 +249,18 @@ int wmain(int argc, wchar_t** argv) {
     if (measured) {
         const auto claude = f.Item(UI::Window::ClaudeRow, measure), codex = f.Item(UI::Window::CodexRow, measure);
         Expect(Near(claude.left, 172) && Near(claude.top, 152) && Near(claude.right, 355) && Near(claude.bottom, 288) && Near(codex.left, 365) && Near(codex.right, 548), "A6 geometry: the tiles 183 × 136 at (172, 152) and x 365 (card at 140)");
+    }
+    {   // Claude Code's install just ended well (design decision of 15 Dec 2026): the check without the Downloads ring, in the
+        // place of « ✓ Prêt »'s « ✓ », then « ✓ Prêt » itself — renders A6-install-end-*.png for the side-by-side audit
+        const int before = f.window.PlainMorphsForTest();
+        f.window.EndForTest(AgentStatus::Agent::Claude, AgentStatus::State::Ready, 200);
+        Expect(f.Shot(L"A6-install-end-200ms") && f.window.PlainMorphsForTest() > before, "A6 install ended (200 ms): the arrow morphs into the check WITHOUT the ring (never the circled check)");
+        const int mid = f.window.PlainMorphsForTest();
+        f.window.EndForTest(AgentStatus::Agent::Claude, AgentStatus::State::Ready, 360);
+        Expect(f.Shot(L"A6-install-end-360ms") && f.window.PlainMorphsForTest() > mid, "A6 install ended (360 ms): the drawn check hands over to « ✓ » (both, crossing)");
+        const int late = f.window.PlainMorphsForTest();
+        f.window.EndForTest(AgentStatus::Agent::Claude, AgentStatus::State::Ready, 1000);
+        Expect(f.Shot(L"A6-install-end-done") && f.window.PlainMorphsForTest() == late, "A6 install ended (1 s): « ✓ Prêt » only, the simple check of the boards");
     }
     f.window.SetStatus(A::AgentKind::Codex, {A::ConnectState::Connected, L""});   // the MCP status: no longer shown
     Expect(f.connects == 0 && f.window.SecondaryForTest() == L"Plus tard" && f.window.PrimaryForTest() == L"Continuer" && f.window.PrimaryEnabledForTest(), "A6: Claude Code ready → « Plus tard », « Continuer » (no MCP row)");

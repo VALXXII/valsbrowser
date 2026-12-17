@@ -52,6 +52,9 @@ input, textarea { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; border-radius: 6px; }
 .perm:focus-visible, .bperm:focus-visible { outline: none; }   /* SEC-23: the card holds the focus for Échap / Tab, drawn as before */
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+/* compact B: the whole name of a cut one, for screen readers only (panel.js cbSrCut) — inline, no width nor height (font-size and line-height 0) */
+.cb-sr { font-size: 0; line-height: 0; letter-spacing: 0; word-spacing: 0; }
+.cb-sr::before { content: attr(data-sr); }
 svg.i { display: block; flex-shrink: 0; }
 [hidden] { display: none !important; }
 
@@ -72,19 +75,29 @@ svg.i { display: block; flex-shrink: 0; }
 .hd-rename { min-width: 0; flex: 1; height: 24px; margin-left: -4px; padding: 0 4px; border: 0; border-radius: 6px; background: var(--fill8);
   box-shadow: inset 0 0 0 1px #8FA9FF99; color: #FFFFFF; font-size: 14px; font-weight: 600; line-height: 18px; outline: none; }
 .hd-row { display: flex; align-items: center; gap: 0; min-width: 0; }
-/* context gauge (B 1.2 usage) */
-.gauge { position: relative; flex-shrink: 0; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; border-radius: 6px; }
-.gauge svg { width: 12px; height: 12px; transform: rotate(-90deg); }
-.gauge .track { stroke: #FFFFFF26; }
-.gauge .arc { stroke: #FFFFFF; stroke-linecap: round; transition: stroke-dasharray 300ms var(--ease-out), stroke 150ms ease; }
-.gauge.high .arc { stroke: #E6AC3D; }
-/* bubble: Paper 17Y8-0 (canvas, radius 8, padding 6/8, 12/16 #FFFFFF99); a hairline and a shadow lift it off the same-coloured thread */
-.gauge .tip { position: absolute; top: calc(100% + 4px); left: 50%; z-index: 20; width: max-content; padding: 6px 8px; border-radius: 8px;
+/* context gauge (B 1.2 usage), track A — Paper « 28 · Chat · actions regroupées », board « … jauge « Mémoire du chat » · A / B »,
+   row A (Designer's values, 15 Dec 2026): a 24 × 24 zone (radius 6), the 14 px drawing (viewBox 16): ring r 7.25 / 1.5
+   #FFFFFF66, level #FFFFFFCC; amber #E6AC3D for both strictly above 80 %. The zone is always laid out (`off`: invisible). */
+.gauge { position: relative; flex-shrink: 0; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; border-radius: 6px;
+  --g-ring: #FFFFFF66; --g-lvl: #FFFFFFCC; }
+.gauge.off { visibility: hidden; }
+.gauge svg { width: 14px; height: 14px; display: block; overflow: visible; }
+.gauge .ring { stroke: var(--g-ring); transition: stroke 200ms var(--ease-out); }
+.gauge .lvl { fill: var(--g-lvl); transition: transform 200ms var(--ease-out), fill 200ms var(--ease-out); }
+.gauge.down .lvl { transition: transform 400ms var(--ease-out), fill 200ms var(--ease-out); }
+.gauge.high { --g-ring: #E6AC3D; --g-lvl: #E6AC3D; }
+.gauge.snap .ring, .gauge.snap .lvl { transition: none; }
+/* bubble (Paper, row A): under the zone, 4 px gap, its left edge 8 px left of the zone; #171717, 1 px #FFFFFF1A, radius 8,
+   padding 6/8, shadow 0 8 24 #00000080; two lines 12/16 with 2 px between them: #FFFFFFCC then #FFFFFF99, never wrapped */
+.gauge .tip { position: absolute; top: calc(100% + 4px); left: -8px; z-index: 20; display: flex; flex-direction: column; gap: 2px; width: max-content; padding: 6px 8px; border-radius: 8px;
   background: var(--canvas); border: 1px solid #FFFFFF1A; box-shadow: #00000080 0 8px 24px; color: #FFFFFF99; font-size: 12px; font-weight: 400; line-height: 16px; white-space: pre;
-  font-variant-numeric: tabular-nums; opacity: 0; transform: translate(-50%, -2px); pointer-events: none; transition: opacity 125ms ease-out, transform 125ms ease-out; transition-delay: 0ms; }
+  font-variant-numeric: tabular-nums; opacity: 0; transform: translateY(-2px); pointer-events: none; transition: opacity 125ms ease-out, transform 125ms ease-out; transition-delay: 0ms; }
+.gauge .tip .t1 { color: #FFFFFFCC; }
+.gauge .tip .t2 { color: #FFFFFF99; }
 /* B 1.5: shown by the pointer (class set by panel.js after 300 ms, removed at the leave, at the window's blur or at the host's
    pointer.leave), never by :hover — a :hover state the WebView never leaves kept the bubble on screen; keyboard: focus-visible */
-.gauge.tip-on .tip, .gauge:focus-visible .tip { opacity: 1; transform: translate(-50%, 0); }
+.gauge.tip-on .tip, .gauge:focus-visible .tip { opacity: 1; transform: none; }
+.gauge.tip-esc .tip { opacity: 0; transform: translateY(-2px); }   /* Échap: hidden until the focus leaves or the pointer enters again */
 .gauge.tip-on { background: var(--fill6); }
 /* send button bubble (B 1.6): above the button, right-aligned, two rows « action — keys »; 125 ms, from its button */
 .sendw { position: relative; display: flex; flex-shrink: 0; }
@@ -96,7 +109,9 @@ svg.i { display: block; flex-shrink: 0; }
 .sendw.tip-on:not(.no-tip) .tip, .sendw:not(.no-tip):has(.send:focus-visible) .tip { opacity: 1; transform: none; }
 @media (prefers-reduced-motion: reduce) { .sendw .tip { transform: none; } }
 :root.reduce-motion .sendw .tip { transform: none; }
-@media (prefers-reduced-motion: reduce) { .gauge .tip, .gauge:focus-visible .tip { transform: translate(-50%, 0); } .gauge .arc { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .gauge .tip, .gauge:focus-visible .tip { transform: none; } .gauge .ring, .gauge .lvl { transition: none !important; } }
+:root.reduce-motion .gauge .tip { transform: none; }
+:root.reduce-motion .gauge .ring, :root.reduce-motion .gauge .lvl { transition: none !important; }
 .hd-btn { width: 28px; height: 28px; border-radius: 6px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .hd-btn svg { opacity: .7; width: 15px; height: 15px; }
 .hd-btn:last-child svg { width: 16px; height: 16px; }
@@ -214,9 +229,6 @@ svg.i { display: block; flex-shrink: 0; }
 .ok-ico { width: 12px; height: 12px; color: var(--ok); }
 .num { font-family: var(--mono); font-size: 12px; line-height: 16px; white-space: pre; flex-shrink: 0; }
 .num.plus { color: var(--plus); } .num.minus { color: var(--minus); }
-.toggle-chev { width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; border-radius: 4px; flex-shrink: 0; }
-.toggle-chev svg { width: 11px; height: 11px; opacity: .45; transition: transform 150ms var(--ease-out); }
-.toggle-chev[aria-expanded="true"] svg { transform: rotate(180deg); }
 .btn-s { display: flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; border-radius: 6px; background: var(--raised); color: #FFFFFF;
   font-size: 12px; font-weight: 500; line-height: 16px; white-space: pre; flex-shrink: 0; }
 .btn-s svg { width: 12px; height: 12px; }
@@ -230,6 +242,118 @@ svg.i { display: block; flex-shrink: 0; }
 @media (hover: hover) { .file:hover { background: var(--fill6); } }
 .undone { color: var(--w50); font-size: 13px; font-weight: 500; }
 .conflict { color: var(--danger); font-size: 12px; line-height: 16px; padding: 0 12px 10px; }
+
+/* ---------- compact turn B (Paper « 28 · Chat · actions regroupées », « Proposition — Chat compact · B » and its cas 1a to
+   11; values: design/chat-compact-b-paper-values.md). Panel only. Every class starts with « cb- ». */
+/* what leaves fades in this layer over the thread, out of the scrolled content (so the scroll never jumps); clipped to the thread */
+.cb-ghosts { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 2; }
+/* live thread « Fil des étapes — en direct »: rows 6 px apart, a 1 px rail #FFFFFF1F from the first marker's centre to the last's */
+.cb-thread { position: relative; display: flex; flex-direction: column; gap: 6px; }
+.cb-rail { position: absolute; left: 5px; top: 9px; bottom: 9px; width: 1px; background: #FFFFFF1F; }
+.cb-row { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; line-height: 18px; color: #FFFFFF80; text-align: left; }
+.cb-row.cb-say { align-items: start; color: #FFFFFFB3; }
+.cb-row.cb-run { color: #FFFFFFCC; }
+.cb-row.cb-want { color: #A6A6A6; }                 /* cas 5 · 2: a still clock and the words #A6A6A6 */
+.cb-row.cb-refused { color: #FFFFFF66; }            /* cas 5 · 4: « interdit » at 40 %, the words #FFFFFF66 */
+.cb-mk { display: flex; align-items: center; justify-content: center; width: 12px; height: 18px; flex-shrink: 0; background: var(--canvas); color: #FFFFFF; }
+.cb-mk svg { width: 12px; height: 12px; }
+.cb-done .cb-mk svg { opacity: .5; }
+.cb-refused .cb-mk svg { opacity: .4; }
+.cb-want .cb-mk { color: #A6A6A6; }
+.cb-fail .cb-mk { color: var(--danger); }           /* cas 5 · 3: the panel's red #FF7B6E, the words stay #FFFFFF80 */
+/* a step cut by « Arrêter » (Designer, 15 Dec 2026): never red — a still square, white 50 %, in the 12 px slot of the cross
+   (12 x 12 box, the square 8 x 8, radius 1, centred: the same box and baseline as the ×) */
+.cb-sq { display: block; width: 8px; height: 8px; border-radius: 1px; background: #FFFFFF80; flex-shrink: 0; margin: 2px; }
+.cb-mk .cb-sq { margin: 0; }
+.cb-state.cb-fstate.cb-sstate { color: #FFFFFF80; }
+.cb-chip .cb-stopw { color: #FFFFFF80; }
+.cb-dot { display: block; width: 5px; height: 5px; border-radius: 3px; background: #FFFFFF4D; flex-shrink: 0; }
+.cb-tx { white-space: pre; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* cas 7: an announcement stops at 3 lines in the thread (the answer, after, is whole) */
+.cb-say .cb-tx { white-space: pre-wrap; flex: 1 1 0%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.cb-p { color: var(--plus); } .cb-m { color: var(--minus); }
+.cb-tx .fail-tag { color: var(--danger); }
+/* « 8 étapes plus tôt »: #FFFFFF66, the chevron 11 px at 45 % turned 180° (folded), 0° (unfolded, cas 3) */
+.cb-earlier { align-self: flex-start; color: #FFFFFF66; border-radius: 4px; transition: color 120ms ease; }
+.cb-earlier .cb-chev { width: 11px; height: 11px; opacity: .45; flex-shrink: 0; transform: rotate(180deg); transition: transform 150ms var(--ease-out), opacity 120ms ease; }
+.cb-earlier.cb-open .cb-chev { transform: rotate(0deg); }
+@media (hover: hover) { .cb-earlier:hover { color: #FFFFFFCC; transition-duration: 80ms; } .cb-earlier:hover .cb-chev { opacity: .8; } }   /* cas 4 */
+@media (prefers-reduced-motion: no-preference) { :root:not(.reduce-motion) .cb-fade { animation: fade 150ms ease-out both; } }   /* cas 3: no slide */
+/* cas 5 · 2: « Attend votre accord… » in the place of « Travaille… », still */
+.cb-wait { color: #A6A6A6; font-size: 14px; font-weight: 500; line-height: 16px; }
+/* the chips « Pastilles par type »: 12 px under the answer (the thread's 12 px gap), 4 px apart (rows too); a list 4 px under them */
+.cb-acts { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; }
+.cb-chips { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.cb-chip { position: relative; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: 6px; flex-shrink: 0;
+  background: var(--composer); font-size: 12px; line-height: 16px; white-space: pre; transition: background-color 120ms ease, transform 150ms var(--ease-out); }
+.cb-chip.cb-on { background: var(--hover); }
+/* cas 4: one step up the grey scale — #1F1F1F → #292929, open #333333 → #3E3E3E; 80 ms in, 120 ms out */
+@media (hover: hover) { .cb-chip:not(.undone):hover { background: var(--raised); transition-duration: 80ms; } .cb-chip.cb-on:not(.undone):hover { background: var(--pressed); } }
+/* cas 2: the keyboard focus is Browser's buttons' inner ring, 1 px white 50 % */
+.cb-chip:focus-visible { outline: none; box-shadow: inset 0 0 0 1px #FFFFFF80; }
+.cb-chip .cb-ic { width: 12px; height: 12px; opacity: .5; color: #FFFFFF; flex-shrink: 0; }
+.cb-chip .cb-lb { color: #FFFFFF; font-weight: 500; }
+.cb-chip .cb-n { color: #FFFFFFCC; font-weight: 500; }
+.cb-chip .cb-sep { color: #FFFFFF66; font-weight: 400; }   /* cas 1b: « 2 · 1 échec » */
+.cb-chip.undone .cb-lb { color: #FFFFFF80; }               /* cas 9: greyed, no list */
+/* cas 2: the bubble — Browser's tooltip C5 « Libellé seul », its border #FFFFFF14 (it sits on the chat's own colour) */
+/* 28 px for one line (1 + 3 + 20 + 3 + 1); a long text (a whole path) wraps inside the panel, 8 px from its sides */
+.cb-tipf { position: absolute; z-index: 30; display: block; min-height: 28px; padding: 3px 8px; border-radius: 6px; background: var(--canvas);
+  border: 1px solid #FFFFFF14; color: #FFFFFFE6; font-size: 14px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; width: max-content; max-width: calc(100% - 16px);
+  pointer-events: none; opacity: 0; transition: opacity 120ms ease-out; }
+.cb-tipf.on { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .cb-tipf { transition: none; } }
+:root.reduce-motion .cb-tipf { transition: none; }
+/* the lists: #1F1F1F, radius 8, 4 px; rows 28 px, padding 8, gap 8 */
+.cb-list { display: flex; flex-direction: column; padding: 4px; border-radius: 8px; background: var(--composer); }
+.cb-file { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 8px; flex-shrink: 0; border-radius: 4px; text-align: left; font-size: 13px; line-height: 18px; min-width: 0; }
+/* cas 4: what opens takes a 6 % veil, radius 4, its name in white (rows of files read, commands and searches open nothing: no hover) */
+@media (hover: hover) { button.cb-file:hover, .cb-view:hover { background: var(--fill6); } button.cb-file:hover .cb-fn { color: #FFFFFF; } }
+.cb-fn { flex: 1 1 0%; min-width: 0; color: #FFFFFFCC; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.cb-fn.cb-shrink { flex: 0 1 auto; }
+.cb-sub { color: #FFFFFF66; }                              /* cas 7 « index.tsx  forms/ », cas 10 « address/ → forms/ » */
+.cb-grow { flex: 1 1 0%; min-width: 0; }
+.cb-num { width: 28px; flex-shrink: 0; text-align: right; font-size: 12px; line-height: 16px; white-space: pre; }
+/* cas 1a: the name #FFFFFFCC, its folder 12/16 #FFFFFF66, cut at the end */
+.cb-item > .cb-nm { flex-shrink: 0; max-width: 100%; color: #FFFFFFCC; white-space: pre; overflow: hidden; }
+.cb-dir { flex: 1 1 0%; min-width: 0; color: #FFFFFF66; font-size: 12px; line-height: 16px; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.cb-notes { height: 32px; }
+.cb-nt { flex-shrink: 0; color: #FFFFFF99; white-space: pre; }
+/* cas 1b / 1c: commands and texts searched in JetBrains Mono 11/16 #FFFFFFCC; a 40 px state column (check at 50 % or « échec ») */
+.cb-code { flex: 0 1 auto; min-width: 0; color: #FFFFFFCC; font-family: var(--mono); font-size: 11px; line-height: 16px; font-variant-ligatures: none; font-feature-settings: "calt" 0, "liga" 0; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.cb-cmdrow .cb-code { flex: 1 1 0%; }
+.cb-state { display: flex; align-items: center; justify-content: flex-end; width: 40px; flex-shrink: 0; font-size: 12px; line-height: 16px; white-space: pre; }
+.cb-state svg { width: 12px; height: 12px; opacity: .5; color: #FFFFFF; }
+/* cas 13 (and Chief: the commands too): a failed row — its name #FFFFFF80, its folder #FFFFFF4D, a red cross (#FF7B6E) and
+   « échec » (#FF8A80, 12/16) 4 px apart, right-aligned in 64 px (the +/− columns' place); it opens nothing */
+.cb-state.cb-fstate { width: 64px; gap: 4px; color: #FF8A80; }
+.cb-state.cb-fstate svg { opacity: 1; color: var(--danger); }
+.cb-failed .cb-fn, .cb-failed > .cb-nm { color: #FFFFFF80; }
+.cb-failed .cb-dir { color: #FFFFFF4D; }
+.cb-failed .cb-code, .cb-page.cb-failed .cb-dom { color: #FFFFFF80; }   /* cas 14: a failed command, search, page or tool at 50 % */
+.cb-cmdrow .cb-state { width: 64px; }                                   /* cas 14: one 64 px state column in the commands list */
+/* cas 13 · 1: « 3 fichiers modifiés +21 −18 ·  1 échec » — the dot #FFFFFF66 400, « 1 échec » #FF8A80 500 */
+.cb-chip .cb-fails { flex-shrink: 0; color: #FF8A80; font-weight: 500; white-space: pre; }
+/* cas 12: a page's address — its domain in clear (500), its path in grey, cut in the middle of the path */
+.cb-page .cb-dom { font-weight: 500; }
+.cb-page .cb-path { color: #FFFFFF66; }
+/* cas 10: a page (opens in a tab) */
+.cb-page .cb-out { width: 11px; height: 11px; opacity: .45; flex-shrink: 0; color: #FFFFFF; }
+.cb-rule { height: 1px; flex-shrink: 0; background: #FFFFFF0F; }
+.cb-view { display: flex; align-items: center; gap: 6px; width: 100%; height: 32px; padding: 0 8px; flex-shrink: 0; border-radius: 4px; text-align: left; }
+.cb-view > span { flex: 1 1 0%; min-width: 0; color: #BFBFBF; font-size: 13px; font-weight: 500; line-height: 16px; transition: color 120ms ease; }
+.cb-view .cb-chev { width: 11px; height: 11px; opacity: .45; flex-shrink: 0; transform: rotate(270deg); transition: opacity 120ms ease; }
+@media (hover: hover) { .cb-view:hover > span { color: #FFFFFF; transition-duration: 80ms; } .cb-view:hover .cb-chev { opacity: .8; } }   /* cas 4 */
+/* cas 8: one file's preview, 2 px above and 4 px under, #0E0E0E radius 4, JetBrains Mono 12/18; scrolls beyond 186 px */
+.cb-prevw { padding: 2px 0 4px; }
+.cb-prev { display: flex; flex-direction: column; padding: 6px 0; border-radius: 4px; background: #0E0E0E; max-height: 186px; overflow: auto; scrollbar-width: thin; }
+.cb-pl { padding: 0 10px; font-family: var(--mono); font-size: 12px; line-height: 18px; white-space: pre; color: #FFFFFF99; flex-shrink: 0; }
+.cb-pl.cb-ph { color: #FFFFFF66; }
+.cb-pl.cb-pd { background: #FF7B6E1A; color: #FFB3AB; }
+.cb-pl.cb-pa { background: #6FD0871A; color: #A6E3B8; }
+/* cas 9: the app's red line, 12/16 #FF7B6E, no background, 4 px under the chips */
+.cb-conflict { color: var(--danger); font-size: 12px; line-height: 16px; white-space: pre-wrap; }
+@media (prefers-reduced-motion: no-preference) { :root:not(.reduce-motion) .cb-list.cb-in { animation: drop 180ms var(--ease-out) both; } }
 
 .turn { position: relative; }
 .actions { position: absolute; top: -5px; right: -4px; display: flex; gap: 2px; opacity: 0; transition: opacity 120ms ease; }
@@ -253,7 +377,13 @@ svg.i { display: block; flex-shrink: 0; }
 .btn.ghost { background: transparent; color: var(--w80); padding: 0 10px; }
 /* the key on « Autoriser » (Paper, « carte d'autorisation · la carte a le clavier »): 16 high, radius 3, white 16 % on the accent (#3F995F on #1A8641), 11 / 14 white */
 .btn .kbd { display: flex; align-items: center; flex-shrink: 0; height: 16px; padding: 0 4px; border-radius: 3px; background: rgb(255 255 255 / 16%); color: #FFFFFF; font-size: 11px; line-height: 14px; font-weight: 400; }
-.perm:not(.kbd-on) .btn.primary .kbd { display: none; }   /* « ↵ » only while Entrée really allows (the keyboard is in the card) */
+/* « ↵ » only while Entrée really allows (the keyboard is in the card). Cards #4 (Designer's decision, 15 Dec 2026): its place
+   is kept — « Autoriser » keeps the width it has with « ↵ » (Paper's board 9 draws no reserved gap: the width of board 8)
+   and « Refuser » never moves; only the glyph fades, 120 ms. */
+.perm .btn.primary .kbd { transition: opacity 120ms ease-out; }
+.perm:not(.kbd-on) .btn.primary .kbd { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .perm .btn.primary .kbd { transition: none; } }
+:root.reduce-motion .perm .btn.primary .kbd { transition: none; }
 @media (hover: hover) { .btn:hover { background: var(--hover); } .btn.primary:hover { background: #5579FF; } .btn.ghost:hover { background: var(--fill6); color: #FFFFFF; } }
 
 /* error card (6.7 D) */
@@ -325,7 +455,7 @@ svg.i { display: block; flex-shrink: 0; }
 .tas-logo .tas-l { width: 16px; height: 16px; color: #FFFFFF; }
 .tas-tx { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; flex: 1; min-width: 0; }
 .tas-nm { font-size: 14px; font-weight: 500; line-height: 18px; color: #FFFFFF; }
-.tas-st { display: flex; align-items: center; gap: 4px; font-size: 12px; line-height: 16px; color: #A6A6A6; }
+.tas-st { position: relative; display: flex; align-items: center; gap: 4px; font-size: 12px; line-height: 16px; color: #A6A6A6; }   /* relative: an ending morph fades over the still icon (cards #11) */
 .tas-st.accent { color: #2FD1D9; }
 .tas-st.danger { color: var(--danger); }
 .tas-st .tas-i { width: 14px; height: 14px; }
@@ -451,6 +581,15 @@ svg.i { display: block; flex-shrink: 0; }
 .cmd { margin: 0; background: #0E0E0E; border-radius: 4px; padding: 6px 10px; font-family: var(--mono); font-size: 12px; line-height: 18px; color: var(--w90); white-space: pre-wrap; max-height: 120px; overflow: auto; }
 .pop-in { animation: none; }
 @media (prefers-reduced-motion: no-preference) { :root:not(.reduce-motion) .pop-in { animation: rise 200ms var(--ease-out) both; } }
+/* cards #7: reduced motion — the card fades in as the thread's items do (no rise); the switch's knob does not slide */
+@media (prefers-reduced-motion: reduce) { .pop-in { animation: fade 160ms ease both; } .sw i { transition: none; } }
+:root.reduce-motion .pop-in { animation: fade 160ms ease both; }
+:root.reduce-motion .sw i { transition: none; }
+/* cards #2 / #3: the dock's hand-over — what left fades in its own layer over what arrives (the page's dockHandOver); the
+   input comes back with a fade; the next request keeps the card and fades its words in. Opacity only (reduced motion too). */
+.dock-ghosts { position: absolute; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
+.dock-in { animation: fade 120ms ease-out both; }
+.perm.perm-swap > :not(.perm-ft), .bperm.perm-swap > .bperm-rows { animation: fade 120ms ease-out both; }
 
 /* ---------- menus (6.4, 6.5) ---------- */
 .menu { position: absolute; z-index: 10; background: var(--menu); border: 1px solid #FFFFFF1A; border-radius: 12px; box-shadow: #00000080 0 16px 48px;
@@ -649,6 +788,8 @@ svg.i { display: block; flex-shrink: 0; }
 @media (prefers-reduced-motion: reduce) { :root.bub #app.b-in { animation: fade 120ms ease both; } }
 :root.bub.reduce-motion #app.b-in { animation: fade 120ms ease both; }
 :root.bub #app.b-out { opacity: 0; transition: opacity 120ms ease-out, transform 120ms ease-out; pointer-events: none; }
+/* saut #2: the entrance held at its first image until the host shows the surface (`bubble.shown`) */
+:root.bub #app.b-in.b-wait { animation-play-state: paused; }
 /* R18: a short slide from the element's side (faster than the Settings drawer), with a fade; nothing scales */
 @keyframes b-in { from { opacity: 0; transform: translate(var(--b-dx, -12px), var(--b-dy, 0)); } to { opacity: 1; transform: none; } }
 /* the thread scrolls once the bubble is at its maximum: its top fades (1AS0-0) */
@@ -756,6 +897,7 @@ button.bt-st[aria-describedby="b-tip"] { background: #FFFFFF1A; border-radius: 4
 .bqs[hidden], .bq-list[hidden] { display: none; }
 .bq-more:disabled { cursor: default; }
 .bq-more:disabled .cv { display: none; }
+@media (prefers-reduced-motion: no-preference) { :root:not(.reduce-motion) .bq.bq-in { animation: fade 150ms ease-out both; } }   /* saut #11 */
 .bqs.open .bq-list.scrolled, .bqs.tight .bq-list.scrolled { -webkit-mask-image: linear-gradient(transparent, #000 20px); mask-image: linear-gradient(transparent, #000 20px); }
 .bq-tx { display: block; max-height: 40px; overflow: hidden; }
 .bq-tx.cut { -webkit-mask-image: linear-gradient(#000 calc(100% - 18px), transparent); mask-image: linear-gradient(#000 calc(100% - 18px), transparent); }
@@ -907,8 +1049,7 @@ button.bt-st.run::before { content: ""; position: absolute; inset: -1px 0; }
 .bub .turn.bt > .bt-text.bt-follow { display: flex; flex-direction: row; align-items: flex-start; gap: 8px; background: none; border-radius: 0; padding: 0 8px; }
 .bub .turn.bt > :not(.bt-follow) + .bt-text.bt-follow { margin-top: 4px; }
 .bub .turn.bt > .bt-text.bt-follow:has(+ :not(.bt-follow)) { margin-bottom: 6px; }
-.follow { display: flex; align-items: flex-start; gap: 8px; }
-.bt-follow .text, .follow .text { color: var(--w50); font-size: 13px; line-height: 20px; flex: 1; min-width: 0; }
+.bt-follow .text { color: var(--w50); font-size: 13px; line-height: 20px; flex: 1; min-width: 0; }
 .fl-ic { display: flex; align-items: center; justify-content: center; width: 14px; height: 20px; flex-shrink: 0; }
 .fl-ic svg { width: 12px; height: 12px; }
 .fl-ic.done svg { color: #FFFFFF66; }

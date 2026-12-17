@@ -44,14 +44,15 @@ public:
         Animator::Get().Request(this);
         return true;
     }
-    void Move(RECT page) { if (running_ && !IsRectEmpty(&page)) rect_ = page; }
+    // Jump audit 18: a new place is painted at once (not one frame later, over the page that already moved).
+    void Move(RECT page) { if (!running_ || IsRectEmpty(&page) || EqualRect(&page, &rect_)) return; rect_ = page; Render(Motion::Now()); }
     // The mode ended during the entry: out from the presented value.
     void Interrupt(Motion::Time now = Motion::Now()) { if (running_) { timeline_.Interrupt(Ms(now)); Animator::Get().Request(this); } }
     bool Frame(Motion::Time now) override {
         if (!running_) return false;
         const double ms = Ms(now);
         if (timeline_.Done(ms)) { endedAfter_ = ms; Destroy(); return false; }
-        Render(now);
+        if (std::abs(ms - lastMs_) >= 4 || frames_ == 0) Render(now);   // painted by Move in this frame already: once is enough
         return true;
     }
     void Destroy() {

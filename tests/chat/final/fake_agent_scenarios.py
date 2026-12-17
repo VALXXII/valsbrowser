@@ -212,6 +212,34 @@ def main():
     check('--new-delay 1200: session/new answered after about 1.2 s', new and 1.1 <= time.time() - t0 <= 3.0, time.time() - t0)
     a.close()
 
+    # --- « compact » (chat compact B): a long turn in a throw-away copy of the sandbox site (its edits are real)
+    import shutil, tempfile
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix='fake-compact-'))
+    try:
+        site = tmp / 'site'
+        shutil.copytree(ROOT / 'sandbox' / 'chat' / 'site', site)
+        before = {f: (site / f).read_bytes() for f in ('styles/checkout.css', 'styles/landing.css', 'src/CartButton.jsx', 'src/CartSummary.jsx')}
+        a = Agent(exe, '--claude-like')
+        a.call('initialize', {'protocolVersion': 1, 'clientCapabilities': {}})
+        new, _ = a.call('session/new', {'cwd': str(site), 'mcpServers': []})
+        asks = []
+        r, seen = prompt(a, new['result']['sessionId'], 'compact', lambda m: asks.append(m) or {'outcome': {'outcome': 'selected', 'optionId': 'reject'}}, timeout=60.0)
+        calls = [m['params']['update'] for m in seen if m.get('method') == 'session/update' and m['params']['update'].get('sessionUpdate') == 'tool_call']
+        by = {k: sum(1 for c in calls if c.get('kind') == k) for k in ('read', 'search', 'edit', 'execute', 'fetch', 'move', 'other')}
+        diffs = [m['params']['update'] for m in seen if m.get('method') == 'session/update' and m['params']['update'].get('sessionUpdate') == 'tool_call_update'
+                 and any(c.get('type') == 'diff' for c in m['params']['update'].get('content') or [])]
+        changed = sorted(f for f, b0 in before.items() if (site / f).exists() and (site / f).read_bytes() != b0)
+        fails = [m['params']['update'].get('toolCallId') for m in seen if m.get('method') == 'session/update' and m['params']['update'].get('status') == 'failed']
+        check('compact (cas 1 to 10): 6 files read, 2 searches, a page, 4 edits (one asked and refused here), a move, a tool, 3 commands (build failed then passed, a test failed), the answer',
+              r and r['result']['stopReason'] == 'end_turn' and by == {'read': 6, 'search': 2, 'edit': 4, 'execute': 3, 'fetch': 1, 'move': 1, 'other': 1} and len(asks) == 1
+              and len(diffs) == 3 and len(fails) == 3 and text_of(seen).startswith("Je regarde d'abord") and "C'est fait" in text_of(seen), (by, len(asks), len(diffs), fails, text_of(seen)[:80]))
+        check('compact: the refused file is untouched; 2 files changed, a long-named file created, CartSummary.jsx moved to src/cart/ (all inside the copy)',
+              changed == ['styles/checkout.css', 'styles/landing.css'] and (site / 'styles/CheckoutShippingAddressFormValidation.module.css').exists()
+              and not (site / 'src/CartSummary.jsx').exists() and (site / 'src/cart/CartSummary.jsx').exists(), changed)
+        a.close()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
     failed = [n for n, ok in results if not ok]
     print(f'{len(results) - len(failed)} / {len(results)} checks passed')
     return 1 if failed else 0
