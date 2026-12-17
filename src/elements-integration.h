@@ -789,6 +789,8 @@ bool ShowErrorPage(const std::shared_ptr<Tab>& t,COREWEBVIEW2_WEB_ERROR_STATUS e
     if(FAILED(t->view->NavigateToString(html.c_str()))){e=ErrorPageState{};return false;}
     return true;
 }
+// The error page's « Rechercher « hôte » »: the chosen engine on exactly the host the button shows.
+std::wstring ErrorPageSearchUrl(const std::wstring& target){return BrowserSettings::SearchUrl(settings.engine,AddressBar::PercentEncode(NativeChrome::ErrorPages::HostOf(target)),settings.customSearch);}
 bool ErrorPageMessage(const std::shared_ptr<Tab>& t,const std::wstring& source,const std::wstring& message){
     auto& e=t->errorPage;if(e.shown.empty()||e.pending||t->uri!=e.shown)return false;
     if(source!=L"about:blank"&&source.rfind(L"data:",0)!=0)return false;
@@ -804,6 +806,12 @@ bool ErrorPageMessage(const std::shared_ptr<Tab>& t,const std::wstring& source,c
     // The sheet's copy button: the code this page shows (kept by the host, never taken from the page).
     // « Copié » on the button (1.5 s) only once the clipboard holds the code: the page is told « copied ».
     case NativeChrome::ErrorPages::Action::Copy:if(!e.code.empty()&&CopyToClipboard(e.code)){Log(L"ERROR PAGE code copied");accessibility.Notify('C',TR(error_code_copied),L"ErrorCodeCopied");if(t->view.p)t->view->PostWebMessageAsString(L"copied");}break;
+    // « Rechercher « lemonde.frr » » (introuvable) and « Paramètres réseau » (hors ligne) were never wired (QA 16/12, Adresse 1):
+    // the search runs the chosen engine on the host the button names; the network page is Windows' own (never in a test run).
+    case NativeChrome::ErrorPages::Action::Search:if(e.kind!=(int)NativeChrome::ErrorPages::Kind::NameNotResolved)break;
+        {const std::wstring url=ErrorPageSearchUrl(target);Log(L"ERROR PAGE search");Defer([weak,url]{auto tab=weak.lock();if(tab&&!tab->closed)Navigate(tab,url);});}break;
+    case NativeChrome::ErrorPages::Action::NetworkSettings:if(e.kind!=(int)NativeChrome::ErrorPages::Kind::Offline)break;
+        Log(L"ERROR PAGE network settings asked for");Defer([]{if(smoke||workspaceTest)return; /* QA: never opens Windows Settings */if((INT_PTR)ShellExecuteW(window,L"open",L"ms-settings:network",nullptr,nullptr,SW_SHOWNORMAL)<=32)Log(L"ERROR PAGE network settings could not open");});break;
     default:break;
     }
     return true;
