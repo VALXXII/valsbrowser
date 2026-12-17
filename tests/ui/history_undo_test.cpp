@@ -1,7 +1,8 @@
 // QA Adresse 3, review 10 / 11 / 12: a page taken out of history with « Annuler » (TookFromHistory).
 //  10. the history file is written at once (a crash, or a card paused or queued, never brings the page back); undo
 //      restores and writes again;
-//  11. clearing the browsing data drops the pending undo and its card: « Annuler » never brings back erased pages;
+//  11. clearing the browsing data (all, or the history for a period from the Settings) drops the pending undo and its
+//      card: « Annuler » never brings back erased pages;
 //  12. the profile leaving the window (what SwitchWorkspace does before the swap: FinishHistoryRemoval then
 //      DropHistoryUndo): the card goes, the site's icon is forgotten in that profile, « Annuler » does nothing after.
 // The real src/main.cpp, an off-screen owner window that is never activated, a throwaway data folder (never a profile).
@@ -44,6 +45,13 @@ int wmain(int argc,wchar_t** argv){setvbuf(stdout,nullptr,_IONBF,0);
     Expect(!historyUndo.active&&!contextToast.Visible(L"HistoryUndoToast"),"review 11: clearing the data closes the « Annuler » card");
     UndoHistoryRemoval(cleared);
     Expect(!Has(L"https://exemple.fr/a")&&!OnDisk("exemple.fr/a"),"review 11: « Annuler » afterwards brings nothing back");
+    contextToast.HideNow();
+    // 11, from the Settings: the history erased for a period (ClearLocalTracesSelected): the same, the icon forgotten too.
+    fs::create_directories(dataDir);history.Record(L"https://exemple.fr/a",L"A",now);SaveHistory();siteIconsMissing.clear();
+    RemoveFromHistory(L"https://exemple.fr/a");const unsigned period=historyUndo.gen;
+    ClearLocalTracesSelected({true,false,false,false,false},now-3600000);
+    Expect(!historyUndo.active&&!contextToast.Visible(L"HistoryUndoToast")&&siteIconsMissing.count(AddressBar::SiteOf(L"https://exemple.fr/a")),"review 11: the history erased for a period: the card goes, the icon forgotten");
+    UndoHistoryRemoval(period);Expect(!Has(L"https://exemple.fr/a"),"review 11: « Annuler » afterwards brings nothing back (period erase)");
     contextToast.HideNow();
     // 12. The profile leaves the window: the card goes, the icon is forgotten in that profile, « Annuler » does nothing.
     fs::create_directories(dataDir);history.Record(L"https://exemple.fr/a",L"A",now);SaveHistory();siteIconsMissing.clear();

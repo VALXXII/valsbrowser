@@ -381,7 +381,17 @@ static void Interactions(){
         ShowDeletedToast();Expect(contextToast.WaitingForTest()==1,"Review 6: « Profil supprimé » queued");
         const ULONGLONG until=profileUndo.until;Sleep(300);ProfileUndoTick();
         Expect(profileUndo.active&&profileUndo.until>until,"Review 6: while queued, the countdown holds (its end moves on)");
-        KillTimer(window,ProfileUndoTimerId);profileUndo=savedUndo;contextToast.HideNow();
+        contextToast.HideNow();
+        // Its card closed with Échap: the countdown runs on, the profile is finalised at the deadline, a new deletion is accepted.
+        const std::wstring savedRoot=profileRoot;profileRoot=out+L"\\profiles-root";std::filesystem::create_directories(profileRoot);   // a throwaway root
+        profileUndo.active=true;profileUndo.until=GetTickCount64()+10000;ShowDeletedToast();
+        if(auto* c=contextToast.Showing(L"ProfileDeletedToast"))c->KeyForTest(VK_ESCAPE);
+        Expect(!contextToast.Visible(L"ProfileDeletedToast")&&!contextToast.Queued(L"ProfileDeletedToast"),"Review 6: Échap closes « Profil supprimé »");
+        ProfileUndoTick();Expect(profileUndo.active,"Review 6: no card: the countdown runs on (not held)");
+        profileUndo.until=GetTickCount64()-1;ProfileUndoTick();
+        Expect(!profileUndo.active,"Review 6: the deadline passes: the profile is finalised");
+        {std::wstring error,key;RunProfileDelete(L"absent",error,&key);Expect(key!=L"pending","Review 6: a later deletion is no longer refused as « an undo is pending »");}
+        KillTimer(window,ProfileUndoTimerId);profileRoot=savedRoot;profileUndo=savedUndo;contextToast.HideNow();
         // 7. A failed save, then the success that follows: two cards, the failure stays.
         ShowBookmarkSaveFailed(ProfileStore::Result::Failed,nullptr);ShowBookmarkToast(TR(bookmark_deleted));
         Expect(contextToast.Showing(BookmarkSaveToastId)&&contextToast.Showing(BookmarkUndoToastId),"Review 7: « Favori supprimé » never replaces « Favoris non enregistrés »");

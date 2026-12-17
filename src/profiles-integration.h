@@ -288,8 +288,9 @@ void ShowDeletedToast(){
 // The countdown: one update per second; it pauses while the toast has the pointer or the focus.
 void ProfileUndoTick(){
     if(!profileUndo.active){KillTimer(window,ProfileUndoTimerId);return;}
-    // Review 6: the countdown runs only while its card is on screen (queued behind 3 cards: nobody can see « Annuler »).
-    const HWND card=contextToast.WindowOf(L"ProfileDeletedToast");const bool held=!card||(GetFocus()==card||[card]{POINT p;GetCursorPos(&p);RECT r{};GetWindowRect(card,&r);return PtInRect(&r,p)!=FALSE;}());
+    // Review 6: the countdown holds while its card waits in the queue (behind 3 cards: nobody can see « Annuler »). With no
+    // card at all (closed with Échap, or never shown) it runs on and finalises, as before.
+    const HWND card=contextToast.WindowOf(L"ProfileDeletedToast");const bool held=contextToast.Queued(L"ProfileDeletedToast")||(card&&(GetFocus()==card||[card]{POINT p;GetCursorPos(&p);RECT r{};GetWindowRect(card,&r);return PtInRect(&r,p)!=FALSE;}()));
     if(held){profileUndo.until+=250;return;}
     if(GetTickCount64()>=profileUndo.until){contextToast.Hide(L"ProfileDeletedToast");FinalizeProfileDelete();return;}
     static int lastShown=-1;const auto spec=DeletedToastSpec();const int left=(int)((profileUndo.until-GetTickCount64()+999)/1000);

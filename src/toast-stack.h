@@ -229,6 +229,7 @@ public:
     HWND Window() const { for (auto* c : order_) if (c->Visible()) return c->Window(); return cards_.empty() ? nullptr : cards_.front().toast->Window(); }
     std::wstring Fit(const std::function<std::wstring(const std::wstring&)>& sentence, const std::wstring& name) { return cards_.empty() ? sentence(name) : cards_.front().toast->Fit(sentence, name); }
     ContextToast::Toast* Showing(const std::wstring& automationId) const { for (auto* c : order_) if (c->Visible() && c->Current().automationId == automationId) return c; return nullptr; }
+    bool Queued(const std::wstring& automationId) const { for (auto& w : waiting_) if (w.spec.automationId == automationId) return true; return false; }
     HWND WindowOf(const std::wstring& automationId) const { for (auto* c : order_) if (c->Visible() && c->Current().automationId == automationId) return c->Window(); return nullptr; }
     bool Owns(HWND h) const { for (auto& c : cards_) if (c.toast && c.toast->Window() == h) return true; return h && h == pill_.Window(); }
     void Reposition(RECT pageScreen) { page_ = pageScreen; for (auto* c : order_) c->Reposition(page_); Pill(); }
