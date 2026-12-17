@@ -141,6 +141,16 @@ void ReloadProfiles(){if(!profilesEnabled||smoke)return;profileRegistry=Profiles
 // Answer: 1 accepted, 2 refused (a delete take-over while the receiver has its own undo pending), 0 none.
 DWORD_PTR SendProfileCommand(HWND target,const std::wstring& text){COPYDATASTRUCT cd{ProfileCopyData,(DWORD)((text.size()+1)*sizeof(wchar_t)),(PVOID)text.c_str()};DWORD_PTR result=0;if(!SendMessageTimeoutW(target,WM_COPYDATA,(WPARAM)window,(LPARAM)&cd,SMTO_ABORTIFHUNG,2000,&result))return 0;return result;}
 
+// QC 16/12 Réglages 6 and 10: why the profiles file could not be read or written, and what to do (the key goes to the
+// log). `key`: Registry::error, or a « why » of Profiles::Save / Create / Update / Undo.
+std::wstring ProfilesFileWhy(const std::wstring& key){
+    if(key==L"busy")return TR(profiles_file_busy);
+    if(key==L"unknown-format")return TR(profiles_file_format);
+    if(key==L"write-failed")return TR(profiles_file_write_failed);
+    return TR(profiles_read_only_body);   // unreadable, empty, read-only
+}
+std::wstring ProfileName(const std::wstring& id){const auto* p=profileRegistry.Find(id);return p?p->name:std::wstring();}
+
 // ---- the menu ------------------------------------------------------------------------------------
 std::wstring SiteHost(const std::wstring& url){std::wstring h=url;const auto s=h.find(L"://");if(s!=std::wstring::npos)h=h.substr(s+3);const auto e=h.find_first_of(L"/?#:");if(e!=std::wstring::npos)h=h.substr(0,e);return h;}
 PM::Model ProfileMenuModel(){
@@ -173,10 +183,18 @@ void OpenTabIn(const std::wstring& id,const std::wstring& session,int tab){
 // stays cached in this window. Another window is the explicit « Ouvrir dans une nouvelle fenêtre ».
 void SwitchProfile(const std::wstring& id){
     if(id==profileId){SetForegroundWindow(window);return;}
-    if(!SwitchWorkspace(id))Log(L"PROFILES switch failed "+id);
+    if(SwitchWorkspace(id))return;
+    // A window that has failed shows its own failure page (halted): nothing more to say. Otherwise the only refusal left
+    // is a profile no longer in the list (deleted in another window since the menu opened).
+    const bool gone=!profileRegistry.Find(id);Log(L"PROFILES switch failed "+id+(gone?L": not in the registry":halted?L": window halted":L""));
+    if(gone&&!halted)VaultNotice(TR(profile_switch_failed),TR(profile_switch_gone));
 }
 // The row's context menu: one explicit action, distinct from the click.
-void OpenProfileInNewWindow(const std::wstring& id){if(Profiles::Launch(ProfileExe(),id))Log(L"PROFILES new window "+id);else Log(L"PROFILES new window failed "+id);}
+void OpenProfileInNewWindow(const std::wstring& id){
+    if(Profiles::Launch(ProfileExe(),id)){Log(L"PROFILES new window "+id);return;}
+    Log(L"PROFILES new window failed "+id+L" (error "+std::to_wstring(GetLastError())+L")");
+    VaultNotice(TRF(profile_window_failed,ProfileName(id)),TR(profile_window_failed_body));
+}
 void ProfileRowMenu(const std::wstring& id,POINT at,bool keyboard){
     std::vector<CM::Item> items{CM::Command(1,TR(toast_open_in_new_window))};
     const int chosen=contextMenu.Track(items,at,nullptr,keyboard,ReducedMotionPreferred());
@@ -209,28 +227,47 @@ void ProfileMenuOpen(bool keyboard){
 void OpenProfileDialog(bool keyboard){
     if(!profilesEnabled||profileDialog.Open())return;
     if(!smoke)profileRegistry=Profiles::Load(profileRoot);
-    if(profileRegistry.readOnly){VaultNotice(TR(profiles_read_only),TR(profiles_read_only_body));return;}
+    if(profileRegistry.readOnly){Log(L"PROFILES read-only: "+profileRegistry.error);VaultNotice(TR(profiles_read_only),ProfilesFileWhy(profileRegistry.error));return;}
     NativeChrome::ProfileDialog::Spec spec;spec.keyboard=keyboard;spec.reduced=ReducedMotionPreferred();
     Profiles::Profile seed;seed.name=Profiles::UniqueDefaultName(profileRegistry);seed.icon=Profiles::FirstUnusedIcon(profileRegistry);seed.hue=Profiles::FurthestHue(profileRegistry);seed.intensity=.14f;seed.neutral=false;
     spec.seed=seed;{const auto a=NativeChrome::Design::Accent::Get();spec.accent=D2D1::ColorF(a.r,a.g,a.b,1);}
     spec.validateName=[](const std::wstring& n){return Profiles::ValidateName(profileRegistry,n,L"");};
     spec.submit=[](const Profiles::Profile& p,Profiles::NameError& ne)->std::wstring{
         if(smoke)return L"";
-        Profiles::Registry reg=Profiles::Load(profileRoot);
-        const auto made=Profiles::Create(profileRoot,reg,p,&ne);
-        if(made.id.empty())return ne!=Profiles::NameError::None?std::wstring():std::wstring(TR(profile_create_failed));
+        Profiles::Registry reg=Profiles::Load(profileRoot);std::wstring why;
+        const auto made=Profiles::Create(profileRoot,reg,p,&ne,&why);
+        if(made.id.empty()){
+            if(ne!=Profiles::NameError::None)return std::wstring();
+            if(why==L"read-only")why=reg.error;
+            Log(L"PROFILES create failed: "+why);
+            return why==L"folder"?std::wstring(TR(profile_create_folder_failed)):why.empty()?std::wstring(TR(profile_create_failed)):ProfilesFileWhy(why);
+        }
         profileRegistry=reg;BroadcastProfilesChanged();if(settingsDrawer.Visible())settingsDrawer.Changed();
-        if(!Profiles::Launch(ProfileExe(),made.id))Log(L"PROFILES created but its window did not start "+made.id);
-        Log(L"PROFILES created "+made.id);return L"";
+        Log(L"PROFILES created "+made.id);
+        if(!Profiles::Launch(ProfileExe(),made.id)){
+            // QC Réglages 10: said once the dialog has closed (it closes on success).
+            Log(L"PROFILES created but its window did not start "+made.id+L" (error "+std::to_wstring(GetLastError())+L")");
+            const std::wstring name=made.name;Defer([name]{VaultNotice(TRF(profile_created_window_failed,name),TR(profile_created_window_failed_body));});
+        }
+        return L"";
     };
     profileDialog.Run(std::move(spec));
 }
 
 // ---- edit (Réglages › Profils › <profil>) -----------------------------------------------------------
+// QC Réglages 10: an edit that is not written (other than a refused name, which the field says) gets the notice with
+// its cause; the drawer then shows the saved profile again. A gesture failing at every step says it once (2 s).
 bool SaveProfileEdit(const Profiles::Profile& p,Profiles::NameError* ne){
     if(smoke)return true;
-    Profiles::Registry reg=Profiles::Load(profileRoot);
-    if(!Profiles::Update(profileRoot,reg,p,ne))return false;
+    Profiles::Registry reg=Profiles::Load(profileRoot);std::wstring why;
+    if(!Profiles::Update(profileRoot,reg,p,ne,&why)){
+        if(ne&&*ne!=Profiles::NameError::None)return false;
+        if(why==L"read-only")why=reg.error;
+        static ULONGLONG lastNotice=0;const ULONGLONG now=GetTickCount64();
+        Log(L"PROFILES edit not written "+p.id+L": "+why);
+        if(now-lastNotice>2000||!lastNotice){lastNotice=now;VaultNotice(TR(profile_edit_failed),why==L"unknown"?std::wstring(TR(profile_edit_gone)):ProfilesFileWhy(why));}
+        return false;
+    }
     profileRegistry=reg;if(p.id==profileId)ApplyProfileChrome(true);BroadcastProfilesChanged();return true;
 }
 
@@ -246,12 +283,15 @@ struct PendingDelete{bool active=false;Profiles::Tombstone tomb;ULONGLONG until=
 PendingDelete profileUndo;
 ProfileTakeOver::Gate takeover;   // a delete this window accepted to take over (see ReserveTakeOver)
 std::wstring pendingDeleteId;ULONGLONG pendingDeleteDeadline=0;bool pendingDeleteKeyboard=false;
-std::wstring DeleteErrorText(const std::wstring& key){
+// `regError`: the registry's own reason when `key` is « read-only » (QC Réglages 6: the real cause, the key in the log).
+std::wstring DeleteErrorText(const std::wstring& key,const std::wstring& regError=L""){
     if(key==L"in-use")return TR(profile_delete_in_use);
     if(key==L"open-windows")return TR(profile_delete_open_windows);
     if(key==L"last")return TR(profile_delete_last);
     if(key==L"busy")return TR(profile_delete_busy);
-    if(key==L"read-only")return TR(profiles_read_only_body);
+    if(key==L"read-only")return ProfilesFileWhy(regError);
+    if(key==L"trash"||key==L"journal")return TR(profile_delete_disk);
+    if(key==L"unknown")return TR(profile_delete_gone);
     return TR(profile_delete_failed);
 }
 void FinalizeProfileDelete(){
@@ -264,7 +304,14 @@ void UndoProfileDelete(){
     if(!profileUndo.active)return;KillTimer(window,ProfileUndoTimerId);
     Profiles::Registry reg=Profiles::Load(profileRoot);
     auto undo=profileUndo;profileUndo=PendingDelete{};
-    if(!Profiles::Undo(profileRoot,reg,undo.tomb)){VaultNotice(TR(profile_undo_failed),TR(profile_undo_failed_body));if(undo.tomb.hold)CloseHandle(undo.tomb.hold);return;}
+    std::wstring why;
+    if(!Profiles::Undo(profileRoot,reg,undo.tomb,&why)){
+        if(why==L"read-only")why=reg.error;
+        Log(L"PROFILES undo failed "+undo.tomb.profile.id+L": "+why);
+        const wchar_t* body=why==L"busy"?TR(profile_undo_failed_busy):why==L"collision"?TR(profile_undo_failed_collision):why==L"in-use"?TR(profile_undo_failed_in_use)
+            :why==L"write-failed"||why==L"unknown-format"?TR(profile_undo_failed_write):why==L"unreadable"||why==L"empty"?TR(profile_undo_failed_read):TR(profile_undo_failed_body);
+        VaultNotice(TR(profile_undo_failed),body);if(undo.tomb.hold)CloseHandle(undo.tomb.hold);return;
+    }
     profileRegistry=reg;BroadcastProfilesChanged();if(settingsDrawer.Visible())settingsDrawer.Changed();
     NativeChrome::ContextToast::Spec s;s.kind=NativeChrome::ContextToast::Kind::Card;s.profileCard=true;s.automationId=L"ProfileRestoredToast";s.icon=NativeChrome::ContextToast::Icon::Success;s.durationMs=undo.tomb.closedSessions.empty()?5000:0;
     s.message=TRF(profile_restored,undo.tomb.profile.name);
@@ -299,7 +346,7 @@ bool RunProfileDelete(const std::wstring& id,std::wstring& error,std::wstring* k
     // One undo at a time, never finalised behind the user's back (re-review R1): refuse while one is pending.
     if(profileUndo.active){error=TR(profile_delete_undo_pending);if(keyOut)*keyOut=L"pending";Log(L"PROFILES delete refused "+id+L": an undo is pending");return false;}
     Profiles::Registry reg=Profiles::Load(profileRoot);Profiles::Tombstone tomb;std::wstring key;
-    if(!Profiles::Delete(profileRoot,reg,id,tomb,key)){error=DeleteErrorText(key);if(keyOut)*keyOut=key;Log(L"PROFILES delete refused "+id+L": "+key);return false;}
+    if(!Profiles::Delete(profileRoot,reg,id,tomb,key)){error=DeleteErrorText(key,reg.error);if(keyOut)*keyOut=key;Log(L"PROFILES delete refused "+id+L": "+key);return false;}
     profileRegistry=reg;profileUndo.active=true;profileUndo.tomb=tomb;profileUndo.until=GetTickCount64()+Profiles::UndoMilliseconds;profileUndo.windows=(int)tomb.closedSessions.size();
     BroadcastProfilesChanged();if(settingsDrawer.Visible())settingsDrawer.Changed();
     ShowDeletedToast();Log(L"PROFILES deleted "+id+L" (undo 10 s)");return true;
@@ -345,7 +392,7 @@ void AskDeleteProfile(const std::wstring& id,bool keyboard){
     if(!profilesEnabled||smoke||profileDeleteDialog.Open())return;
     profileRegistry=Profiles::Load(profileRoot);const Profiles::Profile* p=profileRegistry.Find(id);if(!p)return;
     if(profileRegistry.items.size()<2){VaultNotice(TR(profile_minimum_required),TR(profile_minimum_required_body));return;}
-    if(profileRegistry.readOnly){VaultNotice(TR(profiles_read_only),DeleteErrorText(L"read-only"));return;}
+    if(profileRegistry.readOnly){Log(L"PROFILES read-only: "+profileRegistry.error);VaultNotice(TR(profiles_read_only),DeleteErrorText(L"read-only",profileRegistry.error));return;}
     // One undo at a time, never finalised behind the user's back: a second delete waits (review L4).
     // The pending notice is never replaced: it takes the focus (its countdown pauses) so « Annuler » is right there.
     if(profileUndo.active){Log(L"PROFILES delete refused while an undo is pending");if(contextToast.Visible())contextToast.Focus();return;}
