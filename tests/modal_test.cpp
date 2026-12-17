@@ -814,12 +814,12 @@ int wmain(int argc, wchar_t** argv) {
             q.Show(a, {}, [](OriginPrompt::Result&) {}); q.Surface().FinishAnimationsForTest();
             { auto& d = q.Surface(); const auto open = d.BoxForTest(Modal::Dialog::ButtonHit(1)), cancel = d.BoxForTest(Modal::Dialog::ButtonHit(0));
               Check(open.right - open.left < 240 && d.CutButtonTipsForTest() == 0, "Ouvrir Microsoft Teams: whole, no tooltip");
-              Check(cancel.right + 8 <= open.left + .01f, "Ouvrir Microsoft Teams: « Annuler » and its 8 gap kept on the row"); }
+              Check(cancel.right + 8 <= open.left + .01f, "Ouvrir Microsoft Teams: « Annuler » and its 8 gap kept on the row"); Check(d.RenderForTest(root + L"/build/popups/b06-app-teams-144.png", 144), "B06 Teams render"); }
             q.Abort(); q.Surface().FinishAnimationsForTest();
             a.app = L"Application de visioconférence et de réunions d'équipe pour entreprises"; q.Show(a, {}, [](OriginPrompt::Result&) {}); q.Surface().FinishAnimationsForTest();
             { auto& d = q.Surface(); const auto open = d.BoxForTest(Modal::Dialog::ButtonHit(1)), cancel = d.BoxForTest(Modal::Dialog::ButtonHit(0));
               Check(open.right - open.left <= 240.01f && cancel.right + 8 <= open.left + .01f && open.right <= d.WidthForTest() - 16 + .01f, "long name: the button stops at 240, inside the card, « Annuler » untouched");
-              Check(d.CutButtonTipsForTest() == 1 && d.CutButtonTipForTest(1) == L"Ouvrir " + a.app, "long name: « … » on the button, the whole label in its tooltip"); }
+              Check(d.CutButtonTipsForTest() == 1 && d.CutButtonTipForTest(1) == L"Ouvrir " + a.app, "long name: « … » on the button, the whole label in its tooltip"); Check(d.RenderForTest(root + L"/build/popups/b06-app-long-144.png", 144), "B06 long name render"); }
             q.Abort(); q.Surface().FinishAnimationsForTest();
         }
         q.SetPageArea({100, 100, 1100, 800});
