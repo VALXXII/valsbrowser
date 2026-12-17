@@ -444,7 +444,9 @@ int main(){
                     Expect(!Retrying(778001)&&back&&back->state==DL::State::Cancelled&&!back->retrying,"review 3: × while waiting: back to « Annulé », the retry dropped");
                     downloads.erase(std::find_if(downloads.begin(),downloads.end(),[](const DL::Item& d){return d.id==778001;}));
                     waiting(778002);
-                    DropRetries(WorkspaceNow());   // its profile closed (disposed or made cold, in its scope)
+                    static int profileTag=0;Workspace* profile=reinterpret_cast<Workspace*>(&profileTag);   // a stand-in profile (none in this test): only compared
+                    retryJobs.back()->owner=profile;
+                    DropRetries(profile);   // its profile closed (disposed or made cold, in its scope)
                     const auto* stopped=FindDownload(778002);
                     Expect(!Retrying(778002)&&stopped&&stopped->state==DL::State::Failed&&DL::FailureText(stopped->reason)==L"Coupé à la fermeture","review 3: the profile closed while waiting: « Coupé à la fermeture »");
                     downloads.erase(std::find_if(downloads.begin(),downloads.end(),[](const DL::Item& d){return d.id==778002;}));
