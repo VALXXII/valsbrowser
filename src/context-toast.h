@@ -534,7 +534,7 @@ public:
     // longer than the line's 420 shortens the name with « … », never the end of the sentence (what happened, how many).
     std::wstring Fit(const std::function<std::wstring(const std::wstring&)>& sentence, const std::wstring& name) {
         auto fits = [&](const std::wstring& s) { return std::ceil(PopupKit::Measure(chrome_, s, 8192, {14, 20, 0, true}, false).width) <= Layout::lineText; };
-        auto cut = [&](size_t k) { if (k >= name.size()) return name; if (k > 0 && IS_HIGH_SURROGATE(name[k - 1])) --k; std::wstring r = name.substr(0, k); while (!r.empty() && r.back() == L' ') r.pop_back(); return r + L"\u2026"; };
+        auto cut = [&](size_t k) { if (k >= name.size()) return name; if (k > 0 && IS_HIGH_SURROGATE(name[k - 1])) --k; return Ellipsis(name.substr(0, k)); };
         const std::wstring whole = sentence(name); if (!hwnd_ || name.empty() || fits(whole)) return whole;
         size_t lo = 0, hi = name.size() - 1;   // the longest cut name whose sentence fits
         while (lo < hi) { const size_t mid = (lo + hi + 1) / 2; if (fits(sentence(cut(mid)))) lo = mid; else hi = mid - 1; }
