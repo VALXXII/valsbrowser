@@ -149,6 +149,24 @@ inline bool BetterArgs(std::string_view kept, std::string_view next) {
     const int n = members(next), k = members(kept);
     return n >= 0 && (n > k || (n == k && n > 0));
 }
+// The bridge's answer to one of our calls as the agent's adapter relays it (its text): false when it is one of the bridge's
+// errors (isError: not found, conflict, wrong token… src/mcp-bridge.cpp ToolError), even when the adapter reports the call
+// « completed » — nothing tells how each adapter marks an MCP error. Its successes have fixed words (ToolOk) or come as the
+// structured object; anything else is an error. No text at all: nothing to tell, the status decides.
+inline bool OurResultOk(Ours tool, std::string_view text, std::string_view annotation = {}) {
+    if (text.find_first_not_of(" \t\r\n") == std::string_view::npos) return true;
+    const auto has = [&](std::string_view w) { return text.find(w) != std::string_view::npos; };
+    StrictJson::Value v; const bool json = detail::ParseObjectIn(text, v);
+    if (json) if (const auto* e = v.Get("isError"); e && e->IsBool()) return !e->boolean;   // the whole MCP result relayed as it is
+    switch (tool) {
+    case Ours::List: return has(" annotation(s)") || (json && v.Get("annotations"));
+    case Ours::Get: return has("Contenu captur\xC3\xA9" " (donn\xC3\xA9" "e fournie par un site") || (json && v.Get("id") && v.Get("note"));
+    case Ours::Claim: return has("Annotation r\xC3\xA9" "serv\xC3\xA9" "e par ") || has("Bail renouvel\xC3\xA9" " par ") || (json && v.Get("claim_token"));
+    case Ours::Resolve: return (has(" close : ") && (annotation.empty() || has(annotation))) || (json && v.Get("resolution"));
+    case Ours::Release: return has(" lib\xC3\xA9r\xC3\xA9" "e (statut ") || (json && v.Get("status") && v.Get("id") && !v.Get("note"));
+    default: return true;
+    }
+}
 // The name of a tool of ours, as the panel gets it on the step (« annotationTool »): a failed list / get is a failed read of
 // annotations in the « lus » chip (case 14), as a failed file read is.
 inline const char* OursName(Ours tool) {

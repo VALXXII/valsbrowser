@@ -732,9 +732,12 @@ check('!turn.refusedTools.count(t.id)' in woc[woc.find('if (call.done && !call.c
 check('ChatReason::Clean(ChatTools::TextArg(call.input, key, 8 * 1024), ThisUserName(), ChatReason::NoteReasonChars)' in rec and 'Str(call.input' not in turn,
       'cas 15: a release\'s reason and a resolve\'s summary reach the panel only cleaned (ChatReason::Clean, 280), never as the agent wrote them')
 check('message.Set("annotationTool", Str(std::string(ChatTools::OursName(call.tool))));' in woc, 'case 14 for annotations: each step of ours says which tool it is (a failed list / get is a failed read)')
-# Review of 6045b453: the arguments announced "{}" and sent whole later (Claude's adapter) are kept, the richest, on both paths
+# Review of 6045b453: the arguments announced "{}" and sent whole later (Claude's adapter) are kept, the richest, on both paths;
+# one of the bridge's errors reported « completed » counts for nothing (before the ledger and the read ids)
 check('ChatTools::BetterArgs(call.input, t.rawInput)' in woc and 'call.input.empty() &&' not in woc and 'ChatTools::BetterArgs(call.input, p.toolCall.rawInput)' in turn,
       'review 1: the richest arguments of a call are kept across its updates, a later "{}" never erases them (both paths)')
+check(0 <= woc.find('ChatTools::OurResultOk(call.tool, call.result, call.annotation)') < woc.find('if (call.done && !call.counted') and woc.find('ChatTools::OurResultOk(') < woc.find('if (call.done && reads)'),
+      'review 2: a bridge error reported « completed » makes the call failed before anything is counted')
 ct = block_after(turn, 'void CompleteTurn(')
 check(0 <= ct.find('turn.notes.Final(') < ct.find('m.Set("notesDone"') < ct.find('Keep("turn.end", m)') < ct.find('Send("turn.end"') and ct.find('Keep("turn.end", m)') < ct.find('CloseAnnotations(turn.elements, resolved'),
       'cas 15: the list (notesDone) goes with the turn\'s end and is kept with the conversation, computed with the same outcome as the elements\' closing')
