@@ -125,6 +125,20 @@ static void TestMapping() {
 #endif
     Check(!AS::FromStatus(st(S::NeedsSignIn)).cancellable, "map: only a running sign-in can be cancelled");
     Check(AS::FromStatus(st(S::Ready, R::None, "2.1.325")).version == L"2.1.325", "map: the version is carried");
+    // QC chat 5: the reason of a failure, one per cause (the same sentence as the chat), PowerShell blocked → the manual first
+    {
+        const auto policy = AS::FromStatus(st(S::Error, R::ExecutionPolicy)), net = AS::FromStatus(st(S::Error, R::Network)), late = AS::FromStatus(st(S::Error, R::SignInTimeout));
+        Check(policy.reason.rfind(L"PowerShell est bloqué par une règle", 0) == 0 && policy.reason.find(L"Installez Claude Code vous-même") != std::wstring::npos && policy.manualFirst,
+              "map (QC 5): PowerShell blocked — its sentence, « Installer moi-même ↗ » first");
+        Check(net.reason.rfind(L"Pas d’accès à Internet", 0) == 0 && !net.manualFirst && late.reason.rfind(L"Connexion au compte non terminée en 15 minutes", 0) == 0,
+              "map (QC 5): network and sign-in timeout — their own sentences, « Réessayer » first");
+        bool every = true;
+        for (R r : {R::Network, R::FileInUse, R::ExecutionPolicy, R::Timeout, R::InstallerFailed, R::NotFoundAfterInstall, R::Disk, R::SignInFailed, R::SignInTimeout}) every = every && !AS::FromStatus(st(S::Error, r)).reason.empty();
+        Check(every && AS::FromStatus(st(S::Error, R::Cancelled)).reason.empty() && AS::FromStatus(st(S::NotInstalled)).reason.empty(), "map (QC 5): every failure has a reason; a cancel and the other states none");
+        auto withDetail = st(S::Error, R::InstallerFailed); withDetail.detail = "installerFailed exit 1: Invoke-RestMethod failed";
+        auto withPath = st(S::Error, R::InstallerFailed); withPath.detail = "installerFailed exit 1: C:\Users\someone\AppData\Local\Temp\install.ps1 failed";
+        Check(!AS::FromStatus(withDetail).detail.empty() && AS::FromStatus(withPath).detail.find(L"someone") == std::wstring::npos, "map (QC 5): the raw cause goes to the tooltip, never a path of the PC");
+    }
     Check(AS::ToAgent(AS::ChatApp::ClaudeCode) == AgentStatus::Agent::Claude && AS::ToAgent(AS::ChatApp::Codex) == AgentStatus::Agent::Codex, "map: rows → agents");
     const auto both = AS::FromStatuses(st(S::Ready, R::None, "2.1.325"), st(S::NeedsSignIn));
     Check(both.claude.state == ChatState::Ready && both.codex.state == ChatState::NeedsSignIn, "map: both agents in their rows");
@@ -278,6 +292,31 @@ int wmain(int argc, wchar_t** argv) {
         acted.clear(); dr.ActivateForTest(SettingsUI::ManualHit(AS::ChatApp::Codex), false); Check(acted.empty(), "no link, no action (sign-in failure)");
     }
     shot(L"agents-errors");
+    // QC chat 5 (Designer, board « Raison d'un échec d'installation »): the reason under the state, the actions under it
+    {
+        auto c = A(ChatState::InstallFailed); c.reason = L"PowerShell est bloqué par une règle de l’administrateur. Installez Claude Code vous-même, ou demandez au service informatique.";
+        c.detail = L"executionPolicy powershell 1"; c.manualFirst = true;
+        auto x = A(ChatState::SignInFailed, L"0.166.0"); x.reason = L"Connexion au compte non terminée en 15 minutes. Réessayez, puis terminez-la dans la page qui s’ouvre.";
+        set(c, x);
+        const auto claude = row(L"Claude Code"); const auto codex = row(L"Codex");
+        Check(claude.under && claude.manualFirst && Join(claude.notes) == c.reason && claude.notes.size() >= 2 && Join(claude.lines) == L"Échec de l'installation", "reason (QC 5): under the state, the whole column wide");
+        Check(claude.height == SettingsUI::Layout::AgentRowUnder(claude.lines.size(), claude.notes.size()) && codex.under && !codex.manual && Join(codex.notes) == x.reason,
+              "reason (QC 5): the row grows by the reason and its actions line (6 + 28)");
+        const int link = SettingsUI::ManualHit(AS::ChatApp::ClaudeCode), retry = SettingsUI::AgentHit(AS::ChatApp::ClaudeCode);
+        const auto order = dr.FocusOrderForTest(); const auto at = std::find(order.begin(), order.end(), link);
+        Check(at != order.end() && at + 1 != order.end() && *(at + 1) == retry, "reason (QC 5): PowerShell blocked — Tab reaches « Installer moi-même ↗ » first, then « Réessayer »");
+        const auto nodes = dr.AccessibleNodesForTest(); const auto* nm = Node(nodes, link); const auto* nr = Node(nodes, retry); const auto* nx = Node(nodes, SettingsUI::AgentHit(AS::ChatApp::Codex));
+        Check(nm && nr && nm->bounds.top == nr->bounds.top && nr->bounds.left > nm->bounds.right && nm->bounds.bottom - nm->bounds.top == nr->bounds.bottom - nr->bounds.top,
+              "reason (QC 5): the two buttons on one line, « Installer moi-même ↗ » then « Réessayer »");
+        const auto* text = NodeNamed(nodes, L"Claude Code : Échec de l'installation. " + c.reason);
+        Check(text && nr && nr->bounds.top > text->bounds.top && text->help == c.detail, "reason (QC 5): the row reads its reason, its raw cause as help; the buttons under it");
+        Check(nx && nm && nx->bounds.left == nm->bounds.left, "reason (QC 5): Codex « Réessayer » alone, at the start of the text column");
+        const auto tip = dr.TipForTest(SettingsUI::ReasonTipBase + 0);
+        Check(tip.second == c.detail && tip.first.bottom > tip.first.top, "reason (QC 5): the reason's tooltip is its raw cause");
+        acted.clear(); dr.ActivateForTest(link, false); dr.ActivateForTest(retry, false);
+        Check(acted.size() == 2 && acted[0].second == AS::ChatAction::ManualInstall && acted[1].second == AS::ChatAction::Retry, "reason (QC 5): the buttons do what they did");
+    }
+    shot(L"agents-errors-reasons");
     set(A(ChatState::TooOld, L"1.9.4"), A(ChatState::SigningIn, L"0.166.0", false, true));
     {
         const auto claude = row(L"Claude Code"); const auto codex = row(L"Codex");

@@ -80,6 +80,7 @@
 #include <shellapi.h>
 #include "agent-status.h"                  // « Ton agent »: the agents' one status (design/ton-agent-interface.md)
 #include "annotation-onboarding-agent.h"   // what A6 shows for it
+#include "agent-reason-text.h"             // QC chat 5: why it failed — the same sentence as the chat and Réglages › Agents
 #include "download-icon.h"                 // « Installation… »: the Downloads button's morph
 #include "native-lottie.h"
 
@@ -351,8 +352,9 @@ private:
     }
     std::wstring TroubleText() const {
         switch (TonAgent::TroubleOf(TargetStatus())) {
-        case TonAgent::Trouble::Install: return TR(ton_agent_install_failed);
-        case TonAgent::Trouble::SignIn: return Target() == Agent::Claude ? TR(ton_agent_signin_failed_claude) : TR(ton_agent_signin_failed_codex);
+        // QC chat 5 (Designer): the general sentence gives way to the cause's own (what happened, then what to do)
+        case TonAgent::Trouble::Install: { const auto why = AgentReasonText::Text(TargetStatus()); return why.empty() ? std::wstring(TR(ton_agent_install_failed)) : why; }
+        case TonAgent::Trouble::SignIn: { const auto why = AgentReasonText::Text(TargetStatus()); return !why.empty() ? why : Target() == Agent::Claude ? std::wstring(TR(ton_agent_signin_failed_claude)) : std::wstring(TR(ton_agent_signin_failed_codex)); }
         case TonAgent::Trouble::SigningIn: return PageNow().inTab ? TR(ton_agent_signing_in_note) : TR(ton_agent_signing_in_browser_note);
         default: return L"";
         }
@@ -429,7 +431,14 @@ private:
     // A6's card at `top`: the tiles, the two lines under them (a failure, 3b) and their link.
     struct TonCard { D2D1_RECT_F card, tile[2], trouble, link; TonAgent::Trouble kind; };
     static TonAgent::Mark MarkNow(Agent a) { return TonAgent::MarkOf(St(a)); }
-    float TonHeight() const { return TonAgent::Card::Height(MarkNow(Agent::Claude), MarkNow(Agent::Codex), TonAgent::TroubleOf(TargetStatus()), LinkId() != None); }
+    // QC chat 5: a cause's sentence may need a third line in the card (376 DIP, 12/16): the card grows by it
+    float TroubleExtra() const {
+        const auto t = TonAgent::TroubleOf(TargetStatus());
+        if ((t != TonAgent::Trouble::Install && t != TonAgent::Trouble::SignIn) || !c_) return 0.f;
+        namespace C = TonAgent::Card;
+        return std::max(0.f, K::WrappedHeight(*c_, TroubleText(), C::width - 2 * C::pad, {12, 16, 400, 0}) - 2 * C::troubleLine);
+    }
+    float TonHeight() const { return TonAgent::Card::Height(MarkNow(Agent::Claude), MarkNow(Agent::Codex), TonAgent::TroubleOf(TargetStatus()), LinkId() != None) + TroubleExtra(); }
     float TonTop() const { return TonAgent::Card::Top(TargetStatus(), TonHeight()); }
     float CardTopAt(Motion::Time now) const {
         if (cardTo_ < 0) return TonTop();
@@ -468,9 +477,10 @@ private:
         float bottom = top + C::pad + tileH + C::pad;
         if (k.kind != TonAgent::Trouble::None) {
             const float y = top + C::pad + tileH + C::troubleGap; const bool link = LinkId() != None;
-            k.trouble = Box(C::left + C::pad, y, C::width - 2 * C::pad, 2 * C::troubleLine);
-            if (link) { const float w = K::Width(*c_, LinkText(), {12, 16, 500, 0}); k.link = Box(std::round(Layout::width / 2 - w / 2), y + 2 * C::troubleLine + C::troubleLinkGap, w, C::troubleLine); }
-            bottom = top + C::Height(MarkNow(Agent::Claude), MarkNow(Agent::Codex), k.kind, link);
+            const float extra = TroubleExtra();   // QC chat 5
+            k.trouble = Box(C::left + C::pad, y, C::width - 2 * C::pad, 2 * C::troubleLine + extra);
+            if (link) { const float w = K::Width(*c_, LinkText(), {12, 16, 500, 0}); k.link = Box(std::round(Layout::width / 2 - w / 2), y + 2 * C::troubleLine + extra + C::troubleLinkGap, w, C::troubleLine); }
+            bottom = top + C::Height(MarkNow(Agent::Claude), MarkNow(Agent::Codex), k.kind, link) + extra;
         }
         if (drawn) bottom = top + CardHAt(now);
         k.card = {C::left, top, C::left + C::width, bottom};
@@ -722,12 +732,13 @@ private:
     // and the official page opens once it is gone (in a tab of the browser: the modal would hide it).
     void InstallMyself() {
         const auto m = AgentStatus::ManualInstall(Target()); ++manualForTest_; page_ = m.url;
+        bool copied = offscreen_;   // the tests' offscreen window copies nothing and says what a real copy says
         if (hwnd_ && !offscreen_ && OpenClipboard(hwnd_)) {
             EmptyClipboard(); const std::wstring text = m.command; const SIZE_T bytes = (text.size() + 1) * sizeof(wchar_t);
-            if (HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, bytes)) { if (void* p = GlobalLock(g)) { memcpy(p, text.c_str(), bytes); GlobalUnlock(g); if (!SetClipboardData(CF_UNICODETEXT, g)) GlobalFree(g); } else GlobalFree(g); }
+            if (HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, bytes)) { if (void* p = GlobalLock(g)) { memcpy(p, text.c_str(), bytes); GlobalUnlock(g); if (SetClipboardData(CF_UNICODETEXT, g)) copied = true; else GlobalFree(g); } else GlobalFree(g); }
             CloseClipboard();
         }
-        Announce(TR(ton_agent_manual_done));
+        Announce(copied ? TR(ton_agent_manual_done) : TR(ton_agent_manual_failed));   // QC chat 9: « copiée » only when it was
         flow_.Skip();
     }
     // The agents' status changed (a listener, UI thread): the tiles, the text, the button and the card's place follow;

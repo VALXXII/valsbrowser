@@ -809,6 +809,18 @@ check(0 <= sh_.find('if (!*ok) {') < sh_.find('Strip("open", "neutral", TR(chat_
 
 # QC 18: an agent signing in tells the panel (`signingIn`), whose strip offers the block's « Annuler »
 check('AgentStatus::Get(def.rt).state == AgentStatus::State::SigningIn) a.Set("signingIn"' in state, 'QC 18: « Connexion… » is marked so the strip can cancel it')
+# QC 5: a failed install or sign-in row carries its cleaned reason (never the raw detail as the sentence), the PowerShell rule
+# puts « Installer moi-même » first; QC 9: « copiée » is said and shown only when the clipboard took the command
+tas_c = code('chat-ton-agent.h'); terr = case_of(tas_c, 'case S::Error: {')
+check('r.Set("reason", Str(why))' in terr and 'AgentReasonText::Text(s)' in terr and 'AgentReasonText::Detail(s)' in terr and 's.detail' not in terr,
+      'QC 5: the row says why from AgentReasonText (cleaned detail in the tooltip only)')
+check('manual && AgentReasonText::ManualFirst(s)' in terr and 'r.Set("copy"' in terr and 'manual && c.state' in terr, 'QC 5/9: manual first for a policy; the copy line only for « Installer moi-même »')
+im = block_after(tas_c, 'void InstallMyself(')
+check(0 <= im.find('const bool copied = ::CopyToClipboard(') < im.find('Ann::Announce(copied ? TR(ton_agent_manual_done) : TR(ton_agent_manual_failed))') < im.find('SendTonAgent();'),
+      'QC 9: « commande copiée » is announced only when it was; a refusal says to copy it from the page')
+check('if (s.state != AgentStatus::State::Error) tonCopy[' in tas_c, 'QC 9: the copy line leaves when the row leaves its failure')
+rt = code('agent-reason-text.h')
+check('ChatReason::Clean(' in rt and 'UserName()' in rt, 'QC 5: the raw cause is cleaned (user name, paths, secrets) before any tooltip')
 
 ok = all(checks)   # every contract above counts (the checks added after the first total were printed but never failed the run)
 print(f'{sum(checks)} / {len(checks)} host contracts')

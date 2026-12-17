@@ -4743,8 +4743,10 @@
     for (const r of m.rows) {
       if (!r || !["claude", "codex"].includes(r.id) || !isStr(r.name, 60) || !TA_INKS.includes(r.ink) || !isStr(r.status, 200)) return null;
       const a = r.action && TA_ACTS.includes(r.action.id) && isStr(r.action.label, 60) ? { id: r.action.id, label: r.action.label, strong: !!r.action.strong } : null;
+      const cp = r.copy && typeof r.copy.ok === "boolean" && isStr(r.copy.text, 200) ? { ok: r.copy.ok, text: r.copy.text, detail: isStr(r.copy.detail, 300) ? r.copy.detail : "" } : null;   // QC chat 9
       rows.push({ id: r.id, name: r.name, icon: TA_ICONS.includes(r.icon) ? r.icon : "", ink: r.ink, status: r.status, animate: r.animate === true,
-                  note: isStr(r.note, 300) ? r.note : "", manual: isStr(r.manual, 80) ? r.manual : "", action: a });
+                  note: isStr(r.note, 300) ? r.note : "", manual: isStr(r.manual, 80) ? r.manual : "", action: a,
+                  reason: isStr(r.reason, 400) ? r.reason : "", detail: isStr(r.detail, 300) ? r.detail : "", manualFirst: r.manualFirst === true, copy: cp });   // QC chat 5
     }
     return { show: m.show, title: m.title, body: m.body, note: m.note, accent: /^#[0-9A-Fa-f]{6}$/.test(m.accent || "") ? m.accent : "", hint: isStr(m.hint, 200) ? m.hint : "", rows };
   }
@@ -4778,7 +4780,52 @@
   // Its rows are now updated in place: the morph never leaves the page while it plays.
   // Cards #11: an install that ends cut from the morph to the still icon in one image; the morph now fades out over the
   // still icon (150 ms, its own colour kept), as the tutorial's ending fades into the error icon.
+  // QC chat 5 / 9 (Designer, boards « Raison d'un échec d'installation » and « Installer moi-même, copie visible »): a failed
+  // row (its « Réessayer ») says why under its state — the note's 13/17 #8C8C8C, the whole column wide — then its actions on
+  // a line of their own (padding-top 6): « Réessayer » (neutral) and the « Installer moi-même ↗ » link 12 apart, or, when
+  // trying again cannot help (PowerShell blocked), « Installer moi-même ↗ » as the strong button and « Réessayer » 8 apart;
+  // then, once « Installer moi-même » was clicked, the copy line (✓ #2FD1D9 / ✕ #FF7B6E, 14 px, and its words). The row is
+  // aligned at the top. The reason's raw cause is in the C5 tooltip (600 ms hover, at once on keyboard focus); none
+  // without a cause. The block enters and leaves with its height and opacity, 150 ms (0.23, 1, 0.32, 1).
+  const tasFailed = (r) => !!(r.action && r.action.id === "retry");
+  function tasFail(r) {
+    const kids = [];
+    if (r.reason) {
+      const rn = h("span", { class: "tas-rn tas-why", text: r.reason });
+      if (r.detail) {
+        const d = h("span", { class: "sr-only", id: "tas-d-" + r.id, text: r.detail });
+        rn.tabIndex = 0; rn.setAttribute("aria-describedby", d.id); cbTipBind(rn, () => r.detail);
+        kids.push(rn, d);
+      } else kids.push(rn);
+    }
+    const retry = h("button", { class: "tas-btn", type: "button", "data-tas": r.id, "aria-label": r.action.label + " " + r.name,
+                                onclick: () => post("agents.setup.act", { agentId: r.id, action: r.action.id }) }, r.action.label);
+    const mine = () => post("agents.setup.manual", { agentId: r.id });
+    const acts = !r.manual ? [retry]
+      : r.manualFirst ? [h("button", { class: "tas-btn strong", type: "button", "data-tas": "manual-" + r.id, onclick: mine }, r.manual), retry]
+      : [retry, h("button", { class: "tas-link", type: "button", "data-tas": "manual-" + r.id, onclick: mine }, r.manual)];
+    kids.push(h("div", { class: "tas-acts" + (r.manual && r.manualFirst ? " two" : "") }, acts));
+    if (r.copy) kids.push(tasCopyLine(r.copy));
+    return h("div", { class: "tas-fail" }, kids);
+  }
+  function tasCopyLine(c) {
+    const tx = h("span", { class: "tas-cp-t", text: c.text });
+    const line = h("div", { class: "tas-copy " + (c.ok ? "ok" : "bad"), "data-ok": String(c.ok) }, icon(c.ok ? "check" : "x", "tas-cp-i"), tx);
+    if (!c.ok && c.detail) { tx.tabIndex = 0; cbTipBind(tx, () => c.detail); }
+    return line;
+  }
+  // height 0 ↔ its content, opacity 0 ↔ 1, the 2 px gap above it too (as the chat's detailsBlock); reduced motion: at once
+  function tasGrow(el, opening, done) {
+    if (S.replay || isReduced() || !el.animate || !el.isConnected) { if (done) done(); return; }
+    const hgt = el.getBoundingClientRect().height;
+    el.style.overflow = "hidden";
+    const a = el.animate([{ height: "0px", opacity: 0, marginTop: "-2px" }, { height: hgt + "px", opacity: 1, marginTop: "0px" }],
+                         { duration: 150, easing: CB_EASE, fill: opening ? "none" : "forwards", direction: opening ? "normal" : "reverse" });
+    a.onfinish = () => { el.style.overflow = ""; if (done) done(); };
+  }
   function tasRowKids(r, ic) {
+    if (tasFailed(r)) return [h("span", { class: "tas-logo" }, icon(r.id, "tas-l")),
+      h("span", { class: "tas-tx" }, h("span", { class: "tas-nm", text: r.name }), h("span", { class: "tas-st " + r.ink }, ic, h("span", { text: r.status })), tasFail(r)), null];
     return [h("span", { class: "tas-logo" }, icon(r.id, "tas-l")),
       h("span", { class: "tas-tx" }, h("span", { class: "tas-nm", text: r.name }),
         h("span", { class: "tas-st " + r.ink }, ic, h("span", { text: r.status })),
@@ -4804,7 +4851,7 @@
     const same = !!card && Array.from(card.children).map((n) => n.dataset.row).join() === t.rows.map((r) => r.id).join();
     if (!same) {
       clear(tasEl);
-      const rows = t.rows.map((r) => h("div", { class: "tas-row", role: "listitem", "data-row": r.id, "data-st": r.icon + "|" + r.animate + "|" + r.ink }, tasRowKids(r, stateIcon(r))));
+      const rows = t.rows.map((r) => h("div", { class: "tas-row" + (tasFailed(r) ? " fail" : ""), role: "listitem", "data-row": r.id, "data-st": r.icon + "|" + r.animate + "|" + r.ink }, tasRowKids(r, stateIcon(r))));
       tasEl.append(h("h2", { class: "tas-h", id: "tas-h", text: t.title }), h("p", { class: "tas-sub", text: t.body }), h("div", { class: "tas-card", role: "list" }, rows));
       tasEl.setAttribute("aria-labelledby", "tas-h");   // only once its title is there (the audit: no label pointing at nothing)
       tasEl.append(h("p", { class: "tas-note", text: t.note }));
@@ -4826,7 +4873,26 @@
           row.dataset.st = key;
         }
         for (const cls of ["tas-rn", "tas-link"]) { const n = tx.querySelector(":scope > ." + cls); if (n) n.remove(); }
-        for (const n of Array.from(fresh[1].children).slice(2)) tx.appendChild(n);
+        // QC chat 5 / 9: the failure's block — kept in place while the row stays failed (only the copy line comes, or its
+        // words change with a 150 ms fade); it grows in when the row fails, out when it no longer does
+        const oldFail = tx.querySelector(":scope > .tas-fail:not(.gone)"), newFail = fresh[1].querySelector(":scope > .tas-fail");
+        row.classList.toggle("fail", !!newFail);
+        if (oldFail && newFail) {
+          const oldCopy = oldFail.querySelector(":scope > .tas-copy"), newCopy = newFail.querySelector(":scope > .tas-copy");
+          if (oldCopy && !newCopy) oldCopy.remove();
+          for (const n of Array.from(oldFail.children)) if (!n.classList.contains("tas-copy")) n.remove();
+          const keepCopy = oldFail.querySelector(":scope > .tas-copy");
+          for (const n of Array.from(newFail.children)) { if (n.classList.contains("tas-copy")) continue; keepCopy ? oldFail.insertBefore(n, keepCopy) : oldFail.appendChild(n); }
+          if (newCopy && !oldCopy) { oldFail.appendChild(newCopy); tasGrow(newCopy, true); }
+          else if (newCopy && oldCopy && (oldCopy.dataset.ok !== newCopy.dataset.ok || oldCopy.textContent !== newCopy.textContent)) {
+            oldCopy.replaceWith(newCopy);
+            if (!S.replay && !isReduced() && newCopy.animate) newCopy.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: "ease-out" });
+          }
+        } else {
+          if (oldFail) { oldFail.classList.add("gone"); oldFail.setAttribute("aria-hidden", "true"); oldFail.inert = true; tasGrow(oldFail, false, () => oldFail.remove()); }
+          for (const n of Array.from(fresh[1].children).slice(2)) tx.appendChild(n);
+          if (newFail && !oldFail) tasGrow(newFail, true);
+        }
         const btn = row.querySelector(":scope > .tas-btn"); if (btn) btn.remove();
         if (fresh[2]) row.appendChild(fresh[2]);
       });

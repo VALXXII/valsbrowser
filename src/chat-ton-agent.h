@@ -44,6 +44,10 @@ std::string TonAgentAccent() {
 //   signing in     📶 « Connexion… » accent · neutral « Annuler » (AgentStatus::CancelSignIn: closes the sign-in console)
 //   failed         ☹ « Échec de l'installation » / « Échec de la connexion » danger · neutral « Réessayer » (+ « Installer moi-même ↗ »)
 //   ready          ✓ « Prêt · version 2.1 » accent (the block is gone by then: kept for completeness)
+// QC chat 9: what « Installer moi-même ↗ » really did — the line under the row's actions says it (copied / refused, with
+// Windows' raw words in its tooltip); forgotten once the row leaves its failure (« Réessayer », the agent ready).
+struct TonCopy { int state = 0; std::wstring detail; };   // 0 nothing, 1 copied, 2 refused
+TonCopy tonCopy[2];
 SJ::Value TonAgentRow(AgentStatus::Agent a) {
     using S = AgentStatus::State; using R = AgentStatus::Reason; const auto& s = AgentStatus::Get(a);
     SJ::Value r = SJ::Value::Obj(); r.Set("id", Str(std::string(TonAgentId(a)))); r.Set("name", Str(std::string(a == AgentStatus::Agent::Codex ? "Codex" : "Claude Code")));
@@ -61,7 +65,18 @@ SJ::Value TonAgentRow(AgentStatus::Agent a) {
     case S::Error: {
         const bool signIn = TonAgent::SignInReason(s.reason);
         icon = "error"; ink = "danger"; status = signIn ? TR(ton_agent_row_signin_error) : TR(ton_agent_row_install_error);
-        act = "retry"; label = T8(I18n::Id::ton_agent_button_retry); strong = false; manual = !signIn; break;
+        act = "retry"; label = T8(I18n::Id::ton_agent_button_retry); strong = false; manual = !signIn;
+        // QC chat 5: why, under the state (the same sentence as Réglages › Agents and the tutorial), its raw cause in the
+        // tooltip (cleaned); PowerShell blocked by a rule: « Installer moi-même ↗ » first, as the strong button
+        if (const auto why = AgentReasonText::Text(s); !why.empty()) r.Set("reason", Str(why));
+        if (const auto raw = AgentReasonText::Detail(s); !raw.empty()) r.Set("detail", Str(raw));
+        if (manual && AgentReasonText::ManualFirst(s)) r.Set("manualFirst", SJ::Value::Bool(true));
+        if (const auto& c = tonCopy[TonAgent::Index(a)]; manual && c.state) {   // QC chat 9
+            SJ::Value cp = SJ::Value::Obj(); cp.Set("ok", SJ::Value::Bool(c.state == 1)); cp.Set("text", Str(std::wstring(c.state == 1 ? TR(ton_agent_copy_done) : TR(ton_agent_copy_failed))));
+            if (c.state == 2 && !c.detail.empty()) cp.Set("detail", Str(c.detail));
+            r.Set("copy", std::move(cp));
+        }
+        break;
     }
     default: status = TR(ton_agent_row_checking); break;   // the first detection: no icon, no button
     }
@@ -80,7 +95,7 @@ bool TonAgentShows() {
 void SendTonAgent();
 void ListenTonAgent() {
     if (tonAgentListener) return;
-    tonAgentListener = AgentStatus::Subscribe([](const AgentStatus::Status&) { SendTonAgent(); });
+    tonAgentListener = AgentStatus::Subscribe([](const AgentStatus::Status& s) { if (s.state != AgentStatus::State::Error) tonCopy[TonAgent::Index(s.agent)] = TonCopy{}; SendTonAgent(); });   // QC chat 9: the copy line goes with the failure
 }
 // host → page: the whole block (the page shows it on an empty chat while `show`).
 void SendTonAgent() {
@@ -135,11 +150,29 @@ void ReopenSignInPage(AgentStatus::Agent a) {
 
 // « Installer moi-même ↗ »: the official command to the clipboard, the official page in a new tab.
 void OpenOfficialPage(const std::wstring& url) { if (url.rfind(L"https://", 0) == 0) { ::NewTab(url); Diag(L"Ton agent: the official install page opened in a new tab"); } }
+// QC chat 9: Windows' own words for a refused clipboard (the line's tooltip), in English when Windows has them: « Access is
+// denied. (5) ». "" when Windows said nothing.
+std::wstring ClipboardRefusal(DWORD code) {
+    if (!code) return std::wstring();
+    wchar_t* text = nullptr;
+    DWORD n = FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, code, MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), reinterpret_cast<wchar_t*>(&text), 0, nullptr);
+    if (!n) n = FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, code, 0, reinterpret_cast<wchar_t*>(&text), 0, nullptr);
+    std::wstring words = n && text ? std::wstring(text, n) : std::wstring();
+    if (text) LocalFree(text);
+    while (!words.empty() && (words.back() == L'\r' || words.back() == L'\n' || words.back() == L' ')) words.pop_back();
+    return L"Clipboard refused: " + (words.empty() ? std::wstring() : words + L" ") + L"(" + std::to_wstring(code) + L")";   // i18n-exempt: raw technical detail (tooltip)
+}
 void InstallMyself(AgentStatus::Agent a) {
     const auto m = AgentStatus::ManualInstall(a);
     const bool copied = ::CopyToClipboard(m.command);   // main.cpp
-    Ann::Announce(TR(ton_agent_manual_done)); Diag(std::wstring(L"Ton agent: « Installer moi-même » for ") + (a == AgentStatus::Agent::Codex ? L"Codex" : L"Claude Code") + (copied ? L" (command copied)" : L" (clipboard refused)"));
+    const DWORD code = copied ? 0 : GetLastError();
+    // QC chat 9: « copiée » is said only when it was (a person who cannot see the screen would paste something else); the
+    // row shows the same under its actions
+    tonCopy[TonAgent::Index(a)] = TonCopy{copied ? 1 : 2, copied ? std::wstring() : ClipboardRefusal(code)};
+    Ann::Announce(copied ? TR(ton_agent_manual_done) : TR(ton_agent_manual_failed));
+    Diag(std::wstring(L"Ton agent: « Installer moi-même » for ") + (a == AgentStatus::Agent::Codex ? L"Codex" : L"Claude Code") + (copied ? L" (command copied)" : L" (clipboard refused, error " + std::to_wstring(code) + L")"));
     OpenOfficialPage(m.url);
+    SendTonAgent();
 }
 // « Ouvrir le chat » (the screen, an agent ready): that agent, in the chat — opened, or focused when it already is.
 void OpenChatFor(AgentStatus::Agent a) {

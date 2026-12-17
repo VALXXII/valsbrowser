@@ -288,6 +288,84 @@ try:
         cdp.js("document.querySelector('.perm').__shownAt=-1e6;document.querySelector('.perm .btn.primary').click()"); sleep(.03)
         check(cdp.js("document.querySelector('.dock-ghosts').children.length") >= 1, 8, "the answered permission card leaves in its own layer (the existing hand-over, kept)")
 
+    # ------------------------------------------------------------ 5 / 9. a failed install says why; « Installer moi-même » says what it copied
+    if wanted(5) or wanted(9):
+        A, N = "’", " "
+        NET = "Pas d" + A + "accès à Internet (ou proxy bloquant). Vérifiez votre réseau, puis réessayez."
+        RAW = "Invoke-RestMethod: The remote name could not be resolved: 'claude.ai'"
+        def ta_msg(claude):
+            base = {"type": "agents.setup", "show": True, "title": "Choisissez votre agent", "body": "Le chat utilise Claude Code ou Codex, installés sur cet ordinateur.",
+                    "note": "Claude Code demande un compte Claude payant (Pro, Max, Team ou Enterprise).", "accent": "#0099A0", "hint": "Connectez un agent pour envoyer",
+                    "rows": [dict({"id": "claude", "name": "Claude Code"}, **claude), {"id": "codex", "name": "Codex", "icon": "wifi", "ink": "grey", "status": "Pas connecté", "action": {"id": "signIn", "label": "Se connecter", "strong": True}}]}
+            return base
+        INSTALLING = {"icon": "download", "ink": "accent", "animate": True, "status": "Installation…"}
+        FAILED = {"icon": "error", "ink": "danger", "status": "Échec de l'installation", "manual": "Installer moi-même ↗", "action": {"id": "retry", "label": "Réessayer", "strong": False}, "reason": NET, "detail": RAW}
+        row_js = """(()=>{const r=document.querySelector('[data-row=%s]');if(!r)return null;const g=(s)=>r.querySelector(s);const cs=(n)=>n?getComputedStyle(n):null;
+          const why=g('.tas-why'),acts=g('.tas-acts');return {fail:r.classList.contains('fail'),align:cs(r).alignItems,why:why?why.textContent:'',whyFont:why?[cs(why).fontSize,cs(why).lineHeight,cs(why).color]:null,
+          tab:why?why.tabIndex:null,acts:acts?[...acts.children].map(b=>[b.className,b.textContent]):[],gap:acts?cs(acts).columnGap:null,pad:acts?cs(acts).paddingTop:null,
+          right:!!r.querySelector(':scope > .tas-btn'),strongBg:g('.tas-acts .tas-btn.strong')?cs(g('.tas-acts .tas-btn.strong')).backgroundColor:null}})()"""
+    if wanted(5):
+        load("ta-raison")
+        c = cdp.js(row_js % "claude"); x = cdp.js(row_js % "codex")
+        check(c and c["fail"] and c["align"] == "flex-start" and c["why"] == NET and c["whyFont"] == ["13px", "17px", "rgb(140, 140, 140)"] and not c["right"], 5,
+              "a failed install: the reason under the state (the note's 13/17 #8C8C8C), the row aligned at the top, no button on the right", c)
+        check(c and c["acts"] == [["tas-btn", "Réessayer"], ["tas-link", "Installer moi-même ↗"]] and c["gap"] == "12px" and c["pad"] == "6px", 5,
+              "…then its actions on their own line (padding-top 6): « Réessayer » (neutral), the link 12 apart", c)
+        check(x and x["fail"] and x["why"].startswith("Connexion au compte non terminée en 15 minutes") and x["acts"] == [["tas-btn", "Réessayer"]] and x["tab"] == -1, 5,
+              "a failed sign-in: its reason and « Réessayer » alone; no raw cause, so not a stop of the keyboard", x)
+        cdp.js("document.querySelector('[data-row=claude] .tas-why').dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}))"); sleep(.3)
+        early = cdp.js("document.getElementById('cb-tip').hidden"); sleep(.45)
+        tip = cdp.js("(()=>{const t=document.getElementById('cb-tip');return t&&!t.hidden?t.textContent:''})()")
+        check(early and tip == RAW and c["tab"] == 0, 5, "hover on the reason: after 600 ms the C5 tooltip shows the raw cause (none before); the reason is a stop of the keyboard", [early, tip, c["tab"]])
+        cdp.js("document.querySelector('[data-row=claude] .tas-why').dispatchEvent(new PointerEvent('pointerleave',{pointerType:'mouse'}))")
+        desc = cdp.js("(()=>{const w=document.querySelector('[data-row=claude] .tas-why');const d=document.getElementById(w.getAttribute('aria-describedby')||'-');return d?d.textContent:''})()")
+        check(desc == RAW, 5, "…and describes the reason for a screen reader (aria-describedby)", desc)
+        cdp.js("document.querySelector('[data-row=claude] .tas-acts .tas-btn').click();document.querySelector('[data-row=claude] .tas-link').click()")
+        got = cdp.js("window.__posted.filter(m=>m.type.startsWith('agents.setup.')).map(m=>m.type+':'+m.agentId+':'+(m.action||''))")
+        check(got == ["agents.setup.act:claude:retry", "agents.setup.manual:claude:"], 5, "« Réessayer » and « Installer moi-même ↗ » ask the host what they asked before", got)
+        load("ta-raison-regle")
+        p = cdp.js(row_js % "claude")
+        check(p and p["acts"] == [["tas-btn strong", "Installer moi-même ↗"], ["tas-btn", "Réessayer"]] and p["gap"] == "8px" and p["strongBg"] == "rgb(0, 153, 160)", 5,
+              "PowerShell blocked by a rule: « Installer moi-même ↗ » first as the strong button (the profile's accent), « Réessayer » neutral 8 apart", p)
+        # the block enters when the row fails, leaves when « Réessayer » starts again (150 ms, height and opacity)
+        load("ta-installation")
+        send(ta_msg(FAILED)); sleep(.02)
+        a_in = cdp.js("(()=>{const f=document.querySelector('[data-row=claude] .tas-fail');return f?f.getAnimations().map(a=>[a.effect.getTiming().duration,a.effect.getTiming().easing,Object.keys(a.effect.getKeyframes()[0]).filter(k=>['height','opacity'].includes(k)).sort().join()]):null})()")
+        check(a_in == [[150, "cubic-bezier(0.23, 1, 0.32, 1)", "height,opacity"]], 5, "Installation… → Échec: the reason and the actions grow in (height and opacity, 150 ms, (0.23, 1, 0.32, 1))", a_in)
+        sleep(.3)
+        send(ta_msg(INSTALLING)); sleep(.02)
+        a_out = cdp.js("(()=>{const f=document.querySelector('[data-row=claude] .tas-fail.gone');return f?[f.inert,f.getAnimations().length]:null})()")
+        sleep(.3)
+        check(a_out and a_out[0] and a_out[1] == 1 and cdp.js("!document.querySelector('[data-row=claude] .tas-fail')"), 5, "« Réessayer » → Installation…: they shrink out the same way, then go", a_out)
+        load("ta-installation", reduced=True)
+        send(ta_msg(FAILED)); sleep(.02)
+        check(cdp.js("document.querySelector('[data-row=claude] .tas-fail').getAnimations().length") == 0, 5, "reduced motion: at once")
+    if wanted(9):
+        cp_js = """(()=>{const l=document.querySelector('[data-row=claude] .tas-copy');if(!l)return null;const i=l.querySelector('.tas-cp-i'),cs=getComputedStyle(l);
+          return {text:l.textContent,ok:l.dataset.ok,color:getComputedStyle(i).color,icon:[getComputedStyle(i).width,getComputedStyle(i).marginTop],font:[cs.fontSize,cs.lineHeight,cs.color,cs.paddingTop,cs.columnGap],
+                  h:Math.round(l.getBoundingClientRect().height),after:l.previousElementSibling&&l.previousElementSibling.className}})()"""
+        load("ta-copie")
+        g = cdp.js(cp_js)
+        check(g and g["text"] == "Commande copiée" + N + ": collez-la dans PowerShell." and g["color"] == "rgb(47, 209, 217)" and g["icon"] == ["14px", "1.5px"]
+              and g["font"] == ["13px", "17px", "rgb(140, 140, 140)", "6px", "4px"] and g["after"] == "tas-acts", 9,
+              "copied: under the actions, ✓ #2FD1D9 14 px and « Commande copiée : collez-la dans PowerShell. » (13/17 #8C8C8C, padding-top 6, gap 4)", g)
+        check(g and g["h"] == 23, 9, "…one line: 6 + 17 = 23 px in a 380 px panel", g)
+        load("ta-copie-refusee")
+        g = cdp.js(cp_js)
+        check(g and g["text"].startswith("Copie impossible. Copiez la commande depuis la page officielle avec Ctrl+C.") and g["color"] == "rgb(255, 123, 110)" and g["h"] == 40, 9,
+              "refused: ✕ #FF7B6E and « Copie impossible. Copiez la commande depuis la page officielle avec Ctrl+C. », two lines (6 + 34 = 40 px)", g)
+        cdp.js("document.querySelector('[data-row=claude] .tas-cp-t').dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}))"); sleep(.75)
+        tip = cdp.js("(()=>{const t=document.getElementById('cb-tip');return t&&!t.hidden?t.textContent:''})()")
+        check(tip == "Clipboard refused: Access is denied. (5)", 9, "hover on the refused line: Windows' raw words in the C5 tooltip", tip)
+        load("ta-raison")
+        send(ta_msg(dict(FAILED, copy={"ok": True, "text": "Commande copiée" + N + ": collez-la dans PowerShell."}))); sleep(.02)
+        a = cdp.js("(()=>{const l=document.querySelector('[data-row=claude] .tas-copy');return l?l.getAnimations().map(x=>x.effect.getTiming().duration):null})()")
+        check(a == [150], 9, "the line comes with its height (150 ms), the rest of the row stays", a)
+        sleep(.3)
+        send(ta_msg(dict(FAILED, copy={"ok": False, "text": "Copie impossible. Copiez la commande depuis la page officielle avec Ctrl+C."}))); sleep(.02)
+        a = cdp.js("(()=>{const l=document.querySelector('[data-row=claude] .tas-copy');return l?[l.dataset.ok,l.getAnimations().map(x=>[x.effect.getTiming().duration,Object.keys(x.effect.getKeyframes()[0]).includes('opacity')])]:null})()")
+        check(a == ["false", [[150, True]]], 9, "a new click: the line changes in place, its words fading in (150 ms), no new opening", a)
+
     check(_cat["agents_action_retry"][1] == _cat["chat_action_retry"][1] == "Try again", 11, "English: one word for « Réessayer » in the chat and Réglages › Agents (« Try again »)", [_cat["agents_action_retry"], _cat["chat_action_retry"]])
     check(not any("in in " in en for _, en in _cat.values()), 11, "English: no « signing in in »", [k for k, v in _cat.items() if "in in " in v[1]])
 

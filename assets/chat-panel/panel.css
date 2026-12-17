@@ -483,6 +483,20 @@ svg.i { display: block; flex-shrink: 0; }
 @media (hover: hover) { .tas-btn:not(.strong):hover { background: var(--hover); } .tas-btn.strong:hover { filter: brightness(1.08); } }
 .tas-link { color: #E6E6E6; font-size: 13px; font-weight: 500; line-height: 17px; text-decoration: underline 1px; text-underline-position: from-font; border-radius: 4px; }
 @media (hover: hover) { .tas-link:hover { color: #FFFFFF; } }
+/* QC chat 5 / 9 (Designer, boards « Raison d'un échec d'installation » and « Installer moi-même, copie visible »): a failed
+   row is aligned at the top; under its state the reason (.tas-rn), the actions on their own line (padding-top 6: the
+   button then the link 12 apart, or two buttons 8 apart), then the copy line (padding-top 6, gap 4, its 14 px icon 1.5 px
+   down on the first line, the note's 13/17 #8C8C8C) */
+.tas-row.fail { align-items: flex-start; }
+.tas-fail { display: flex; flex-direction: column; align-items: stretch; gap: 2px; align-self: stretch; }
+.tas-why { border-radius: 4px; }
+.tas-acts { display: flex; align-items: center; gap: 12px; padding-top: 6px; }
+.tas-acts.two { gap: 8px; }
+.tas-copy { display: flex; align-items: flex-start; gap: 4px; padding-top: 6px; font-size: 13px; line-height: 17px; color: #8C8C8C; }
+.tas-copy .tas-cp-i { width: 14px; height: 14px; flex-shrink: 0; margin-top: 1.5px; }
+.tas-copy.ok .tas-cp-i { color: #2FD1D9; }
+.tas-copy.bad .tas-cp-i { color: #FF7B6E; }
+.tas-cp-t { border-radius: 4px; }
 .bub .tas { min-height: 0; padding: 0; flex: 0 0 auto; }
 
 /* new steps pill */

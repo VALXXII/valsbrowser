@@ -2219,7 +2219,22 @@ I18N(ton_agent_install_failed, L"L'installation n'a pas abouti.\nUn antivirus, u
 I18N(ton_agent_signin_failed_codex, L"La connexion n'a pas abouti.\nVérifiez votre compte ChatGPT, puis réessayez.", L"Signing in didn't finish.\nCheck your ChatGPT account, then try again.")
 I18N(ton_agent_signin_failed_claude, L"La connexion n'a pas abouti.\nVérifiez votre compte Claude payant, puis réessayez.", L"Signing in didn't finish.\nCheck your paid Claude account, then try again.")
 I18N(ton_agent_manual, L"Installer moi-même ↗", L"Install it myself ↗")
-I18N(ton_agent_manual_done, L"Commande d'installation copiée : collez-la dans PowerShell. La page officielle s'ouvre.", L"Install command copied: paste it in PowerShell. The official page opens.")
+I18N(ton_agent_manual_done, L"Commande d’installation copiée : collez-la dans PowerShell. La page officielle s’ouvre.", L"Install command copied: paste it in PowerShell. The official page opens.")
+// QC chat 5 (Designer, board « Raison d’un échec d’installation »): why an install or a sign-in failed, one text per cause; {0} = Claude Code or Codex
+I18N(ton_agent_reason_network, L"Pas d’accès à Internet (ou proxy bloquant). Vérifiez votre réseau, puis réessayez.", L"No internet access (or a blocking proxy). Check your network, then try again.")
+I18N(ton_agent_reason_file_in_use, L"Un fichier est bloqué, souvent par l’antivirus. Fermez {0} s’il est ouvert, puis réessayez.", L"A file is locked, often by an antivirus. Close {0} if it’s open, then try again.")
+I18N(ton_agent_reason_policy, L"PowerShell est bloqué par une règle de l’administrateur. Installez {0} vous-même, ou demandez au service informatique.", L"PowerShell is blocked by an administrator rule. Install {0} yourself, or ask your IT team.")
+I18N(ton_agent_reason_timeout, L"L’installation a pris plus de 15 minutes. Vérifiez votre accès à Internet, puis réessayez.", L"The installation took more than 15 minutes. Check your internet access, then try again.")
+I18N(ton_agent_reason_disk, L"Impossible d’écrire dans le dossier temporaire. Libérez de la place sur le disque, puis réessayez.", L"Couldn’t write to the temporary folder. Free up disk space, then try again.")
+I18N(ton_agent_reason_not_found, L"L’installateur a fini, mais {0} reste introuvable. Réessayez ; sinon, installez-le vous-même.", L"The installer finished, but {0} still can’t be found. Try again; if that fails, install it yourself.")
+I18N(ton_agent_reason_installer, L"L’installateur officiel s’est arrêté sur une erreur. Réessayez ; sinon, installez-le vous-même.", L"The official installer stopped with an error. Try again; if that fails, install it yourself.")
+I18N(ton_agent_reason_signin_claude, L"Connexion au compte non terminée. Vérifiez votre compte Claude payant, puis réessayez.", L"Account sign-in didn’t finish. Check your paid Claude account, then try again.")
+I18N(ton_agent_reason_signin_codex, L"Connexion au compte non terminée. Vérifiez votre compte ChatGPT, puis réessayez.", L"Account sign-in didn’t finish. Check your ChatGPT account, then try again.")
+I18N(ton_agent_reason_signin_timeout, L"Connexion au compte non terminée en 15 minutes. Réessayez, puis terminez-la dans la page qui s’ouvre.", L"Account sign-in didn’t finish within 15 minutes. Try again, then finish it in the page that opens.")
+// QC chat 9 (Designer, board « Installer moi-même, copie visible »): the line under the actions, and what is said when the copy failed
+I18N(ton_agent_copy_done, L"Commande copiée : collez-la dans PowerShell.", L"Command copied: paste it in PowerShell.")
+I18N(ton_agent_copy_failed, L"Copie impossible. Copiez la commande depuis la page officielle avec Ctrl+C.", L"Couldn’t copy. Copy the command from the official page with Ctrl+C.")
+I18N(ton_agent_manual_failed, L"Copie impossible. Copiez la commande depuis la page officielle, qui s’ouvre.", L"Couldn’t copy. Copy the command from the official page, which opens.")
 I18N(ton_agent_none_ready, L"Aucun agent prêt", L"No agent ready")
 // The chat's first message when no agent is ready (Paper 22N3-0 « Chat — premier message, rien n'est prêt »), panel and bubble;
 // its rows' states as the Designer set them for Réglages › Agents (an icon and the words, no coloured dot).

@@ -46,6 +46,7 @@
 #include "acp-client.h"
 #include "agent-runtime.h"
 #include "agent-status.h"   // « Ton agent »: the agents' one status (design/ton-agent-interface.md)
+#include "agent-reason-text.h"   // QC chat 5: why an agent's install or sign-in failed (one sentence per cause)
 #include "chat-agent-status.h"
 #include "ton-agent-entry.h"   // OpenTonAgent: the chat's « Installer » / « Mettre à jour » of a missing agent open the screen
 #include "change-snapshots.h"
