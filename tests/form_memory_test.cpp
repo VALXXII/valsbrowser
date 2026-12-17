@@ -144,6 +144,25 @@ static NativeChrome::FieldList::Content MergedList() {
     NativeChrome::FieldList::Content b; b.accounts = {L"val@atelier-lumen.fr"}; b.infos = {L"valentin.m@example.com"}; b.typed = 2; b.footer = L"Gérer les mots de passe et la saisie"; return b;
 }
 
+// Screen readers (Réglages 4): what the list says on arrival and for the row chosen with ↓ ↑, in both languages; the
+// vault's account rows are neither read nor counted (left to the vault), the footer is read as a row.
+static void Spoken() {
+    using namespace NativeChrome::FieldList;
+    for (auto locale : {I18n::Locale::Fr, I18n::Locale::En}) {
+        I18n::SetForProcess(locale);
+        const Content a = InfosList(), b = MergedList();
+        Check(ArrivalSpoken(a) == TRP(forms_list_shown, 2) && ArrivalSpoken(b) == TRP(forms_list_shown, 1), "arrival: the number of saved e-mails, accounts not counted");
+        Content accountsOnly; accountsOnly.accounts = {L"val@atelier-lumen.fr"}; accountsOnly.footer = L"Gérer les mots de passe";
+        Check(ArrivalSpoken(accountsOnly).empty() && RowSpoken(accountsOnly, 0).empty(), "accounts only: nothing said for the vault's rows");
+        Check(RowSpoken(a, 0) == TRF(suggestion_position, L"val@atelier-lumen.fr", L"1", L"3") && RowSpoken(a, 1) == TRF(suggestion_position, L"valentin.m@example.com", L"2", L"3"), "an e-mail row: « address, 1 of 3 »");
+        Check(RowSpoken(a, 2) == TRF(suggestion_position, a.footer, L"3", L"3"), "the footer is read as the last row");
+        Check(RowSpoken(b, 0).empty() && RowSpoken(b, 1) == TRF(suggestion_position, L"valentin.m@example.com", L"2", L"3"), "merged list: the account row is not read, the e-mail keeps its place in the ↓ ↑ ring");
+        Check(RowSpoken(a, -1).empty() && RowSpoken(a, 3).empty(), "no row, or past the footer: nothing");
+    }
+    I18n::SetForProcess(I18n::Locale::Fr);
+    Check(TRP(forms_list_shown, 2).find(L"2") != std::wstring::npos, "the arrival text carries the count");
+}
+
 static void Placement() {
     using namespace Forms; RECT out{};
     const RECT page{0, 81, 1180, 815}, field{453, 250, 727, 282};
@@ -292,7 +311,7 @@ int wmain(int argc, wchar_t** argv) {
     const std::wstring out = argc > 2 ? argv[2] : Root + L"\\build\\form-memory";
     std::filesystem::create_directories(out);
     for (auto* name : NativeChrome::FontFiles) AddFontResourceExW((Root + L"\\assets\\fonts\\" + name).c_str(), FR_PRIVATE, nullptr);
-    Values(); StoreTests(out + L"\\store"); EngineImport(out); Reports(); RowsTests(); Placement(); Words(); ScriptTests(out); Surfaces(out); KeyPill(out);
+    Values(); StoreTests(out + L"\\store"); EngineImport(out); Reports(); RowsTests(); Spoken(); Placement(); Words(); ScriptTests(out); Surfaces(out); KeyPill(out);
     std::printf("%s form memory / list under the field / validation bubble: %d checks, %d failed\n", failures ? "FAIL" : "PASS", checks, failures);
     CoUninitialize();
     return failures ? 1 : 0;

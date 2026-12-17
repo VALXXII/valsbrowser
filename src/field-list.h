@@ -31,6 +31,7 @@
 #include <string>
 #include <vector>
 #include "tooltip.h"
+#include "accessibility.h"
 
 namespace NativeChrome::FieldList {
 namespace Glyph {   // Paper path data (Phosphor regular / fill, 256 view box)
@@ -76,6 +77,19 @@ inline float Height(const Content& c) { const auto items = Items(c); return item
 inline D2D1_RECT_F RowRect(const Item& it) { using namespace Layout; return {border + pad, it.top, width - border - pad, it.top + it.height}; }
 inline D2D1_RECT_F RemoveRect(const Item& it) { using namespace Layout; const auto r = RowRect(it); const float cy = (r.top + r.bottom) / 2; return {r.right - infoRight - remove, cy - remove / 2, r.right - infoRight, cy + remove / 2}; }
 
+// Screen readers (#121, Réglages 4): the page keeps the focus and says nothing of this list (our world takes ↓ ↑ before
+// the page), so the list says itself: its arrival with the number of saved suggestions, then the row chosen with the
+// arrows (« val@atelier-lumen.fr, 1 sur 3 », the address bar's suggestion_position). The vault's account rows are
+// neither read nor counted here: their words belong to the vault (left as they are).
+inline std::wstring ArrivalSpoken(const Content& c) { return c.infos.empty() ? std::wstring() : TRP(forms_list_shown, c.infos.size()); }
+inline std::wstring RowSpoken(const Content& c, int row) {
+    const int accounts = static_cast<int>(c.accounts.size()), infos = static_cast<int>(c.infos.size());
+    if (row < accounts || row > accounts + infos) return {};   // none, or a vault account
+    const std::wstring& name = row < accounts + infos ? c.infos[static_cast<std::size_t>(row - accounts)] : c.footer;
+    if (name.empty()) return {};
+    return TRF(suggestion_position, name, std::to_wstring(row + 1), std::to_wstring(c.Count()));
+}
+
 struct Hooks {
     std::function<bool()> armed;           // P7: the host's arming (visible, still, foreground ≥ 500 ms)
     std::function<void(int)> pick;          // a selectable row (accounts, infos, footer), chosen with the pointer
@@ -87,6 +101,14 @@ class List {
     Content content_; bool visible_ = false, tracking_ = false;
     int hover_ = -1, selected_ = -1, pressed_ = -1; bool hoverRemove_ = false, pressRemove_ = false, pressArmed_ = false;
     UINT dpi_ = 96;
+    Accessibility::Bridge uia_;
+    static constexpr long long ListKey = 1, RowKeyBase = 100;
+    void AttachAccessibility() {
+        Accessibility::Host host; host.window = hwnd_;
+        host.nodes = [this] { return AccessibleNodes(); };
+        host.focused = [] { return 0LL; };   // the page keeps the keyboard focus (P6): nothing here takes it
+        uia_.Attach(std::move(host));
+    }
     void HitTest(float x, float y, int& row, bool& onRemove) const {
         row = -1; onRemove = false;
         for (const auto& it : Items(content_)) {
@@ -206,6 +228,7 @@ class List {
             }
             return 0; }
         case WM_CAPTURECHANGED: pressed_ = -1; pressRemove_ = pressArmed_ = false; return 0;
+        case WM_GETOBJECT: { LRESULT r; if (uia_.OnGetObject(h, w, l, r)) return r; break; }
         }
         return DefWindowProcW(h, msg, w, l);
     }
@@ -215,25 +238,46 @@ public:
         hooks_ = std::move(hooks);
         if (!PopupKit::Register(instance, L"BrowserFieldList", Proc)) return false;
         if (!PopupKit::CreatePopup(instance, owner, L"BrowserFieldList", TR(forms_window_name), WS_EX_NOACTIVATE, this, Layout::radius)) return false;
-        chrome_.textCacheLimit = 64;
+        chrome_.textCacheLimit = 64; AttachAccessibility();
         return SUCCEEDED(chrome_.Init(hwnd_, root));
     }
-    void Dispose() { glyphs_.Clear(); chrome_.Dispose(); if (hwnd_ && IsWindow(hwnd_)) DestroyWindow(hwnd_); hwnd_ = nullptr; visible_ = false; }
+    void Dispose() { uia_.Detach(); glyphs_.Clear(); chrome_.Dispose(); if (hwnd_ && IsWindow(hwnd_)) DestroyWindow(hwnd_); hwnd_ = nullptr; visible_ = false; }
     HWND Window() const { return hwnd_; }
     bool Visible() const { return visible_; }
     const Content& Current() const { return content_; }
     RECT Bounds() const { RECT r{}; if (hwnd_) GetWindowRect(hwnd_, &r); return r; }
     int Selected() const { return selected_; }
+    // The tree as it reads (screen pixels): the list, then its e-mail rows and its footer with their place in the rows
+    // ↓ ↑ go through (accounts included in the count). Read-only: choosing stays with the page's keys and the pointer
+    // (P7, P9). Public: tests read it.
+    std::vector<Accessibility::Node> AccessibleNodes() const {
+        std::vector<Accessibility::Node> out; if (!hwnd_ || !visible_) return out;
+        RECT w{}; GetWindowRect(hwnd_, &w); const float k = dpi_ / 96.f;
+        Accessibility::Node list; list.key = ListKey; list.role = Accessibility::Role::List; list.name = TR(forms_window_name); list.automationId = L"FieldList"; list.focusable = false; list.bounds = w; out.push_back(list);
+        const int count = static_cast<int>(content_.Count());
+        for (const auto& it : Items(content_)) {
+            if (it.row < 0 || it.kind == Item::Kind::Account) continue;   // the vault's rows: not read here
+            const auto r = RowRect(it);
+            Accessibility::Node n; n.key = RowKeyBase + it.row; n.parent = ListKey; n.role = Accessibility::Role::ListItem;
+            n.name = it.kind == Item::Kind::Info ? content_.infos[it.index] : content_.footer; n.automationId = it.kind == Item::Kind::Info ? L"FieldListInfo" : L"FieldListManage";
+            n.position = it.row + 1; n.count = count; n.selected = it.row == selected_; n.focusable = false;
+            n.bounds = {w.left + std::lround(r.left * k), w.top + std::lround(r.top * k), w.left + std::lround(r.right * k), w.top + std::lround(r.bottom * k)};
+            out.push_back(n);
+        }
+        return out;
+    }
     // Screen pixels at `dpi` of the list for `c` (the host places it, Forms::Place).
     static SIZE SizeFor(const Content& c, UINT dpi) { return {static_cast<LONG>(std::lround(Layout::width * dpi / 96.f)), static_cast<LONG>(std::lround(Height(c) * dpi / 96.f))}; }
     void Show(Content c, const RECT& at, UINT dpi) {
         if (!hwnd_) return;
         const bool same = visible_ && c.Count() == content_.Count();
+        const bool arrival = !visible_ || c.infos.size() != content_.infos.size();   // shown, or fewer / more e-mails: said again
         content_ = std::move(c); dpi_ = dpi ? dpi : 96;
         if (!same) { hover_ = selected_ = -1; hoverRemove_ = false; }
         SetWindowPos(hwnd_, HWND_TOP, at.left, at.top, at.right - at.left, at.bottom - at.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         PopupKit::SetAlpha(hwnd_, 1); chrome_.Resize();
         visible_ = true; InvalidateRect(hwnd_, nullptr, FALSE); UpdateWindow(hwnd_);
+        if (arrival && uia_.Listening()) { uia_.ChildrenChanged(ListKey); const auto said = ArrivalSpoken(content_); if (!said.empty()) uia_.Notify(ListKey, said.c_str(), L"FieldList"); }
     }
     void Hide() {
         if (!hwnd_ || !visible_) return;
@@ -241,7 +285,11 @@ public:
         if (GetCapture() == hwnd_) ReleaseCapture();
         ShowWindow(hwnd_, SW_HIDE);
     }
-    void SetSelected(int row) { if (row == selected_) return; selected_ = row; if (visible_) { InvalidateRect(hwnd_, nullptr, FALSE); UpdateWindow(hwnd_); } }
+    void SetSelected(int row) {
+        if (row == selected_) return; selected_ = row; if (!visible_) return;
+        InvalidateRect(hwnd_, nullptr, FALSE); UpdateWindow(hwnd_);
+        if (uia_.Listening()) { const auto said = RowSpoken(content_, row); if (!said.empty()) uia_.Notify(RowKeyBase + row, said.c_str(), L"FieldListRow"); }
+    }
     // Tests: the same Paint() into an offscreen PNG (software Direct2D), `hover` = the row under the pointer.
     bool RenderForTest(const std::wstring& root, const Content& c, int hover, UINT dpi, const wchar_t* path) {
         content_ = c; hover_ = hover; selected_ = -1;

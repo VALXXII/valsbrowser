@@ -17,6 +17,7 @@
 #include <cmath>
 #include <string>
 #include "tooltip.h"
+#include "accessibility.h"
 
 namespace NativeChrome::ValidationBubble {
 namespace Glyph {
@@ -33,6 +34,9 @@ class Bubble {
     HWND hwnd_ = nullptr; Chrome chrome_; Chrome* surface_ = &chrome_; PopupKit::GlyphCache glyphs_;
     std::wstring text_; float width_ = 0, height_ = 0; bool visible_ = false;
     static constexpr UINT_PTR HideTimer = 0x121;
+    // Screen readers (Réglages 4): our bubble replaces the engine's (the world cancels its « invalid » event), so its
+    // words are spoken here, once per bubble; the tree holds its one text.
+    Accessibility::Bridge uia_; static constexpr long long TextKey = 1;
     void Measure(Chrome& c) {
         using namespace Layout; const PopupKit::Type type{textSize, line};
         const float inner = maxWidth - 2 * border - 2 * padX - iconSlot - gap;
@@ -64,6 +68,7 @@ class Bubble {
         case WM_NCHITTEST: return HTTRANSPARENT;   // click-through: it holds no action
         case WM_SIZE: self->chrome_.Resize(); return 0;
         case WM_TIMER: if (w == HideTimer) { KillTimer(h, w); self->Hide(); } return 0;
+        case WM_GETOBJECT: { LRESULT r; if (self->uia_.OnGetObject(h, w, l, r)) return r; break; }
         }
         return DefWindowProcW(h, msg, w, l);
     }
@@ -72,12 +77,22 @@ public:
     bool Create(HINSTANCE instance, HWND owner, const std::wstring& root) {
         if (!PopupKit::Register(instance, L"BrowserValidationBubble", Proc)) return false;
         if (!PopupKit::CreatePopup(instance, owner, L"BrowserValidationBubble", TR(forms_bubble_window_name), WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, this, Layout::radius)) return false;
+        Accessibility::Host host; host.window = hwnd_;
+        host.nodes = [this] { return AccessibleNodes(); };
+        host.focused = [] { return 0LL; };   // never focused: the page keeps the focus on its field
+        uia_.Attach(std::move(host));
         return SUCCEEDED(chrome_.Init(hwnd_, root));
     }
-    void Dispose() { glyphs_.Clear(); chrome_.Dispose(); if (hwnd_ && IsWindow(hwnd_)) DestroyWindow(hwnd_); hwnd_ = nullptr; visible_ = false; }
+    void Dispose() { uia_.Detach(); glyphs_.Clear(); chrome_.Dispose(); if (hwnd_ && IsWindow(hwnd_)) DestroyWindow(hwnd_); hwnd_ = nullptr; visible_ = false; }
     HWND Window() const { return hwnd_; }
     bool Visible() const { return visible_; }
     const std::wstring& Text() const { return text_; }
+    // The tree (screen pixels): the bubble's text, while it shows. Public: tests read it.
+    std::vector<Accessibility::Node> AccessibleNodes() const {
+        std::vector<Accessibility::Node> out; if (!hwnd_ || !visible_ || text_.empty()) return out;
+        Accessibility::Node t; t.key = TextKey; t.role = Accessibility::Role::Text; t.name = text_; t.automationId = L"FieldCheck"; t.focusable = false;
+        GetWindowRect(hwnd_, &t.bounds); out.push_back(t); return out;
+    }
     // Screen pixels of the bubble for `text` at `dpi`.
     SIZE SizeFor(const std::wstring& text, UINT dpi) {
         text_ = text; Measure(chrome_);
@@ -90,6 +105,7 @@ public:
         PopupKit::SetAlpha(hwnd_, 1); chrome_.Resize();
         visible_ = true; InvalidateRect(hwnd_, nullptr, FALSE); UpdateWindow(hwnd_);
         SetTimer(hwnd_, HideTimer, Layout::hideMs, nullptr);
+        if (uia_.Listening()) uia_.Notify(TextKey, text_.c_str(), L"FieldCheck");   // why the form was not sent
     }
     void Hide() {
         if (!hwnd_ || !visible_) return;
