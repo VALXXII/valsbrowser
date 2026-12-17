@@ -18,6 +18,7 @@
 #include "native-ui.h"
 #include "native-lottie.h"
 #include "shader-layer.h"
+#include "accessibility.h"
 #include <d2d1_1.h>
 #include <d2d1effects.h>
 #include <dwrite_1.h>
@@ -560,7 +561,9 @@ namespace BrowserUpdate {
 using namespace ToastDetail;
 
 struct Toast::Impl {
-    static constexpr UINT FrameMessage = WM_APP + 0x51, ActionMessage = WM_APP + 0x52;
+    static constexpr UINT FrameMessage = WM_APP + 0x51, ActionMessage = WM_APP + 0x52, FocusMessage = WM_APP + 0x53;
+    // UI Automation keys (as the Downloads panel and the context toast): the card, then its buttons in order.
+    static constexpr long long CardKey = 1, ButtonKey = 2;
     static constexpr UINT_PTR DwellTimer = 1, FallbackTimer = 2, GrainTimer = 3;
     static constexpr UINT GrainIntervalMs = 33;   // the background's 30 frames a second (as the Réglages card's shader)
     HWND owner = nullptr, hwnd = nullptr;
@@ -594,6 +597,9 @@ struct Toast::Impl {
     IWICImagingFactory* wic = nullptr;
     // The background's colours: from the window's profile ink, re-rendered when they change.
     std::array<ProfileColor::Rgb8, 3> grainColors{}; bool grainColored = false;
+    // Screen readers: the card and its named buttons; `said` waits for the card to be on screen, then is spoken once
+    // (its arrival and each change of state, never a progress tick).
+    Accessibility::Bridge uia; std::wstring said; unsigned announcements = 0;
     ProfileColor::Rgb8 Ink() const {
         const auto ink = NativeChrome::Design::Accent::Ink();
         auto byte = [](float v) { return static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.f, 1.f) * 255)); };
@@ -604,6 +610,7 @@ struct Toast::Impl {
     bool Reduced() const { return options.forceReducedMotion >= 0 ? options.forceReducedMotion != 0 : Motion::PreferredReducedMotion(); }
     void Destroy() {
         clock.Stop(); clockReady = false;
+        uia.Detach();
         if (hwnd) { HWND h = hwnd; hwnd = nullptr; SetWindowLongPtrW(h, GWLP_USERDATA, 0); if (IsWindow(h)) DestroyWindow(h); }
         ReleaseGrain(); painter.Unbind(); Drop(surface); Drop(wic);
         windowShown = false;
@@ -628,8 +635,53 @@ struct Toast::Impl {
         }
         hwnd = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"BrowserUpdateToast", L"",
                                WS_POPUP, 0, 0, 1, 1, owner, nullptr, instance, this);
-        if (hwnd) ConfigureWindow();
+        if (hwnd) { ConfigureWindow(); AttachAccessibility(); }
         return hwnd != nullptr;
+    }
+    // ---- screen readers ---------------------------------------------------------
+    // The tree of the card as it reads (screen px): a group named by its title, its text as help, the progress line
+    // as status (read on demand, never announced), and its one or two buttons. Public through Impl: tests read it.
+    std::vector<Accessibility::Node> AccessibleNodes() const {
+        std::vector<Accessibility::Node> out;
+        if (!hwnd || !windowShown || !presenter.Interactive()) return out;
+        const Content& c = presenter.Current();
+        if (c.kind == Kind::None) return out;
+        Accessibility::Node g; g.key = CardKey; g.role = Accessibility::Role::Group; g.name = c.title; g.help = c.body;
+        g.status = c.stats ? c.size : std::wstring(); g.automationId = L"UpdateCard"; g.focusable = false; g.bounds = card; out.push_back(g);
+        const Geometry& geo = presenter.CurrentGeometry();
+        const float dy = cardHeight - geo.height;   // the button row is anchored to the card's bottom edge (ButtonAt)
+        for (size_t i = 0; i < c.buttons.size() && i < geo.buttons.size(); ++i) {
+            const Rect& r = geo.buttons[i];
+            Accessibility::Node b; b.key = ButtonKey + static_cast<long long>(i); b.parent = CardKey; b.role = Accessibility::Role::Button;
+            b.name = c.buttons[i].label; b.help = c.title; b.automationId = i == 0 ? L"UpdateCardPrimary" : L"UpdateCardSecondary";
+            b.bounds = {card.left + std::lround(r.left * scale), card.top + std::lround((r.top + dy) * scale), card.left + std::lround(r.right * scale), card.top + std::lround((r.bottom + dy) * scale)};
+            out.push_back(b);
+        }
+        return out;
+    }
+    void AttachAccessibility() {
+        Accessibility::Host host; host.window = hwnd;
+        host.nodes = [this] { return AccessibleNodes(); };
+        host.focused = [this]() -> long long { return focused && GetFocus() == hwnd && focus >= 0 && focus < Buttons() ? ButtonKey + focus : 0; };
+        // Invoke: the same path as Entrée (one activation per action and content, posted); SetFocus: as Tab.
+        host.invoke = [this](long long key) { if (key >= ButtonKey && presenter.Interactive()) Fire(clicks.Activate(static_cast<int>(key - ButtonKey), presenter.Generation(), presenter.Current())); };
+        host.focus = [this](long long key) { if (key >= ButtonKey && hwnd) PostMessageW(hwnd, FocusMessage, static_cast<WPARAM>(key - ButtonKey), 0); };
+        uia.Attach(std::move(host));
+    }
+    void RaiseFocus() { if (focused && focus >= 0 && uia.Listening()) uia.Raise(ButtonKey + focus, UIA_AutomationFocusChangedEventId); }
+    // What the card says when it arrives or changes state: its title, then its text (the context toast's join).
+    static std::wstring Said(const Content& c) {
+        if (c.kind == Kind::None) return {};
+        if (c.body.empty()) return c.title;
+        const bool ends = !c.title.empty() && (c.title.back() == L'…' || c.title.back() == L'.');
+        return c.title + (ends ? L" " : L". ") + c.body;
+    }
+    void Announce() {
+        if (said.empty() || !windowShown || !presenter.Interactive()) return;
+        const std::wstring text = std::move(said); said.clear(); ++announcements;
+        if (!uia.Listening()) return;
+        uia.ChildrenChanged(CardKey);
+        uia.Notify(CardKey, text.c_str(), presenter.Current().kind == Kind::Error ? L"UpdateCardAlert" : L"UpdateCardStatus");
     }
     void ConfigureWindow() {
         NativeUI::ConfigureShadowlessPopup(hwnd, Paper::radius); // region-rounded: DWM rounding always casts a shadow
@@ -792,6 +844,7 @@ struct Toast::Impl {
             SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             windowShown = true;
         }
+        if (!said.empty()) Announce();   // once the card can be seen: a card that does not fit says nothing until it shows
     }
     // ---- input ----------------------------------------------------------------
     // Card-local DIP of a screen point, or false when outside the visible rounded card.
@@ -866,7 +919,7 @@ struct Toast::Impl {
             SetInteraction(now); Fire(action); return true;
         }
         case WM_CAPTURECHANGED: clicks.Cancel(); SetInteraction(now); return true;
-        case WM_SETFOCUS: focused = true; if (focus < 0 && Buttons() > 0) focus = 0; SetInteraction(now); return true;
+        case WM_SETFOCUS: focused = true; if (focus < 0 && Buttons() > 0) focus = 0; SetInteraction(now); RaiseFocus(); return true;
         case WM_KILLFOCUS: focused = false; spaceDown = false; SetInteraction(now); return true;
         case WM_KEYDOWN: {
             const int n = Buttons();
@@ -876,7 +929,7 @@ struct Toast::Impl {
                     const bool back = w == VK_LEFT || w == VK_UP || (w == VK_TAB && (GetKeyState(VK_SHIFT) & 0x8000));
                     focus = focus < 0 ? (back ? n - 1 : 0) : (focus + (back ? n - 1 : 1)) % n;
                 }
-                SetInteraction(now); return true;
+                SetInteraction(now); if (n > 1) RaiseFocus(); return true;
             }
             if (w == VK_RETURN) { Fire(clicks.Activate(focus, presenter.Generation(), presenter.Current())); return true; }
             if (w == VK_SPACE) { spaceDown = focus >= 0; SetInteraction(now); return true; }
@@ -902,7 +955,9 @@ struct Toast::Impl {
             if (w == SPI_SETCLIENTAREAANIMATION || w == 0) { presenter.SetReduced(Reduced(), now); Request(); }
             return false;
         case WM_DPICHANGED: Refit(now); Request(); result = 0; return true; // owner DPI governs; ignore suggestion
+        case WM_GETOBJECT: return uia.OnGetObject(h, w, l, result);
         case WM_NCDESTROY:
+            uia.Detach();
             clock.Stop(); clockReady = false;
             if (hwnd == h) hwnd = nullptr;
             windowShown = false; return false;
@@ -911,6 +966,15 @@ struct Toast::Impl {
                 clock.Acknowledge();
                 if (l == NativeChrome::FrameClock::ClockLost) { clockReady = false; Request(); return true; }
                 Tick(); return true;
+            }
+            if (m == FocusMessage) {   // UI Automation SetFocus on a button: as Tab reaching it
+                const int i = static_cast<int>(w);
+                if (presenter.Interactive() && i >= 0 && i < Buttons()) {
+                    keyboard = true; focus = i;
+                    if (GetFocus() != h) { SetActiveWindow(h); SetFocus(h); }   // WM_SETFOCUS raises the focus event
+                    else { SetInteraction(now); RaiseFocus(); }
+                }
+                return true;
             }
             if (m == ActionMessage) {
                 const Action a = (Action)w;
@@ -931,12 +995,15 @@ struct Toast::Impl {
         if (hasView && v.phase == view.phase && v.received == view.received && v.total == view.total &&
             v.secondsRemaining == view.secondsRemaining && v.version == view.version && v.error == view.error) return;
         const bool phaseChanged = !hasView || v.phase != view.phase;
+        // Spoken: the card's arrival and each new state (and a new reason on an error card); never a progress tick.
+        const bool newState = phaseChanged || (v.phase == Phase::Error && v.error != view.error);
         view = v; hasView = true;
         if (phaseChanged) dismissedInstalled = false;
         Content next = Describe(v);
         if (next.kind == Kind::Installed && dismissedInstalled) next = {};
         presenter.SetReduced(Reduced(), now);
         content = next;
+        if (newState) said = Said(next);   // spoken by Present once the card is on screen; an empty card cancels it
         Refit(now);
         presenter.Set(next, next.kind == Kind::None ? Geometry{} : painter.Measure(next, width), now);
         if (phaseChanged) {

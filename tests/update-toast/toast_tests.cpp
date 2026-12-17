@@ -1030,6 +1030,88 @@ static void SoftwareWindowTests() {
     toast.Close();
 }
 
+// Screen readers (Téléchargements 5): the card answers UI Automation with a group named by its title and its named
+// buttons, says itself once when it shows and once per new state, never on a progress tick, and nothing while hidden.
+static void AccessibilityWindowTests() {
+    WNDCLASSW wc{}; wc.lpfnWndProc = OwnerProc; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"ToastTestOwnerUia";
+    RegisterClassW(&wc);
+    HWND owner = OwnerWindow(wc.lpszClassName, L"toast test owner (screen reader)", 900, 640);
+    CHECK(owner != nullptr);
+    struct OwnerGuard { HWND h; ~OwnerGuard() { if (h && IsWindow(h)) DestroyWindow(h); } } ownerGuard{owner};
+    ShowWindow(owner, SW_SHOWNORMAL); Pump(100);
+    Toast toast; ToastOptions opt; opt.forceReducedMotion = 1;
+    CHECK(toast.Init(owner, repo + L"\\assets", [](Action) {}, opt));
+    HWND popup = toast.Window();
+    auto* impl = reinterpret_cast<Toast::Impl*>(GetWindowLongPtrW(popup, GWLP_USERDATA));
+    ForceCpuRaster(impl);
+    CHECK(impl->uia.Attached());
+    CHECK(SendMessageW(popup, WM_GETOBJECT, 0, static_cast<LPARAM>(UiaRootObjectId)) != 0);   // a provider, not the default
+    CHECK(impl->AccessibleNodes().empty() && impl->announcements == 0);                        // hidden: no tree, nothing said
+    // The offer: announced once, after it shows; its tree is the card and « Télécharger », « Plus tard ».
+    toast.SetView(V(Phase::Available));
+    CHECK(PumpUntil([&] { return toast.Shown() && !impl->presenter.Moving(M::Now()); }));
+    CHECK(impl->announcements == 1 && impl->said.empty());
+    auto nodes = impl->AccessibleNodes();
+    CHECK(nodes.size() == 3);
+    CHECK(nodes[0].key == Toast::Impl::CardKey && nodes[0].role == Accessibility::Role::Group && nodes[0].name == TR(update_toast_available));
+    CHECK(nodes[0].help == TR(update_toast_available_body) && nodes[0].automationId == L"UpdateCard" && !nodes[0].focusable);
+    CHECK(nodes[1].parent == Toast::Impl::CardKey && nodes[1].role == Accessibility::Role::Button && nodes[1].name == TR(updates_download));
+    CHECK(nodes[2].parent == Toast::Impl::CardKey && nodes[2].name == TR(common_later));
+    RECT card{}; GetWindowRect(popup, &card);
+    for (size_t i = 1; i < nodes.size(); ++i) {
+        const RECT& b = nodes[i].bounds;
+        CHECK(b.left >= card.left && b.right <= card.right && b.top >= card.top && b.bottom <= card.bottom && b.right > b.left && b.bottom > b.top);
+    }
+    CHECK(nodes[1].bounds.right <= nodes[2].bounds.left || nodes[2].bounds.right <= nodes[1].bounds.left);   // side by side
+    // Same view again: nothing new to say.
+    toast.SetView(V(Phase::Available)); Pump(100);
+    CHECK(impl->announcements == 1);
+    // Downloading: said once; the progress line is its status, read on demand, never announced at each tick.
+    toast.SetView(V(Phase::Downloading, 1048576, PaperTotal, 30));
+    CHECK(PumpUntil([&] { return impl->announcements == 2; }));
+    for (int i = 2; i <= 10; ++i) { toast.SetView(V(Phase::Downloading, 1048576ull * i * 10, PaperTotal, 30 - i)); Pump(30); }
+    Pump(100);
+    CHECK(impl->announcements == 2);
+    nodes = impl->AccessibleNodes();
+    CHECK(!nodes.empty() && nodes[0].name == TR(update_toast_downloading) && nodes[0].status == FormatSize(1048576ull * 100, PaperTotal));
+    CHECK(nodes.size() == 2 && nodes[1].name == TR(common_cancel));
+    // Ready, then an error, then a new reason on the error card: each said once.
+    toast.SetView(V(Phase::Ready));
+    CHECK(PumpUntil([&] { return impl->announcements == 3; }));
+    toast.SetView(V(Phase::Error, 0, 0, -1, L"first reason"));
+    CHECK(PumpUntil([&] { return impl->announcements == 4; }));
+    toast.SetView(V(Phase::Error, 0, 0, -1, L"second reason"));
+    CHECK(PumpUntil([&] { return impl->announcements == 5; }));
+    // Keyboard focus is the focused button's node (Tab moves it; UI Automation reads the same index).
+    toast.Focus(); Pump(50);
+    if (GetFocus() == popup) {
+        CHECK(impl->uia.Attached() && impl->focus == 0);
+        SendMessageW(popup, WM_KEYDOWN, VK_TAB, 0);
+        CHECK(impl->focus == 1);
+        PostMessageW(popup, Toast::Impl::FocusMessage, 0, 0); Pump(50);   // UI Automation SetFocus on the first button
+        CHECK(impl->focus == 0);
+    }
+    // What is said: the title, then the text; a title that ends in « … » is not followed by a full stop.
+    I18n::SetForProcess(I18n::Locale::Fr);
+    CHECK(Toast::Impl::Said(Describe(V(Phase::Installing))) == std::wstring(TR(update_toast_installing)) + L" " + TR(update_toast_installing_body));
+    CHECK(Toast::Impl::Said(Describe(V(Phase::Ready))) == std::wstring(TR(update_toast_ready)) + L". " + TR(update_toast_ready_body));
+    CHECK(Toast::Impl::Said(Describe(V(Phase::Downloading, 1, 2, 1))) == TR(update_toast_downloading));
+    CHECK(Toast::Impl::Said(Describe(V(Phase::Hidden))).empty());
+    I18n::SetForProcess(I18n::Locale::En);
+    // Hidden: no tree, and a state set while hidden is said only once the card shows.
+    toast.SetView(V(Phase::Hidden));
+    CHECK(PumpUntil([&] { return !IsWindowVisible(popup); }));
+    CHECK(impl->AccessibleNodes().empty() && impl->said.empty());
+    const unsigned before = impl->announcements;
+    toast.SetOwnerVisible(false);
+    toast.SetView(V(Phase::Available)); Pump(100);
+    CHECK(impl->announcements == before && !impl->said.empty());
+    toast.SetOwnerVisible(true);
+    CHECK(PumpUntil([&] { return impl->announcements == before + 1; }));
+    toast.Close();
+    CHECK(!IsWindow(popup));
+}
+
 int wmain(int argc, wchar_t** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);   // every line reaches the log, even if the run is killed
     // Watchdog: a run that hangs anyway ends itself in 4 minutes with a clear line (the suite takes about one).
@@ -1078,7 +1160,7 @@ int wmain(int argc, wchar_t** argv) {
             PainterTests(painter);
         }
         gpu.Dispose();
-        if (windows) { WindowTests(); SoftwareWindowTests(); }
+        if (windows) { WindowTests(); SoftwareWindowTests(); AccessibilityWindowTests(); }
         Drop(wic);
         CoUninitialize();
     } catch (const CheckFailed&) {
