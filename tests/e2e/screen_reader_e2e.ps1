@@ -94,7 +94,9 @@ function Events($lines, [string]$kind) {
 if (!$SkipCard) {
   "---- A. update card (production host, mock transport)"
   $l = Start-Listen 'card'
-  try { & python -I tests/update-integration/e2e_install.py @(if ($Prebuilt) { '--prebuilt' }) *> (Join-Path $evidence 'e2e_install.log'); $code = $LASTEXITCODE } finally { $lines = Stop-Listen $l }
+  # as run_all.py runs it (no -I: it imports compile_plan from its own folder); its stderr goes to the log, never stops this script
+  $ErrorActionPreference = 'Continue'
+  try { & python tests/update-integration/e2e_install.py @(if ($Prebuilt) { '--prebuilt' }) *> (Join-Path $evidence 'e2e_install.log'); $code = $LASTEXITCODE } finally { $lines = Stop-Listen $l; $ErrorActionPreference = 'Stop' }
   Check ($code -eq 0) "e2e_install.py (mock transport) passed (exit $code; evidence\e2e_install.log)"
   Check (@($lines | Where-Object { $_ -match "`tREADY notifications" }).Count -eq 1) 'the listener hears notifications (IUIAutomation5)'
   $notes = @(Events $lines 'NOTE' | Where-Object { $_.process -ieq 'host_e2e.exe' })
