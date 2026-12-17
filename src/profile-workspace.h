@@ -287,7 +287,7 @@ bool SwitchWorkspace(const std::wstring& id) {
         const auto paths = Profiles::ResolvePaths(profileRoot, id);
         dataDir = paths.dataDir; profileDir = paths.profileDir; sessionFile = paths.sessionFile; downloadsFile = paths.downloadsFile; settingsFile = paths.settingsFile; profileId = id;
         std::error_code ec; std::filesystem::create_directories(std::filesystem::path(dataDir), ec);
-        LoadSettings(); LoadAudioVolumes(); LoadDownloads(); LoadHistory(); LoadBookmarks();
+        LoadSettings(); LoadAudioVolumes(); LoadDownloads(); AdoptKeptOrphans(); LoadHistory(); LoadBookmarks();   // N1 review 1c
         if (!target->slotSession.empty()) {   // a cached slot of this window set (restart): its claimed session
             windowId = target->slotSession; windowLive = target->slotLive; windowForced = true; sessionFile = WindowSessions::File(dataDir, windowId); target->slotLive = nullptr;
         } else { windowRequested.clear(); claimingInWindow = true; ClaimWindowSession(); claimingInWindow = false; }

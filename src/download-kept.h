@@ -21,7 +21,9 @@ DL::Item* KeptRow(int id,const std::wstring& path){
 void KeepAside(int id,const std::wstring& path,const std::wstring& backup,bool removed){
     const auto aside=dataDir+L"\\kept-downloads\\aside";CreateDirectoryW(aside.c_str(),nullptr);
     std::wstring copy=backup;const auto to=aside+L"\\"+KeptDownloads::NameOf(backup);
-    if(MoveFileExW(backup.c_str(),to.c_str(),0)){DeleteFileW(KeptDownloads::SidecarOf(backup).c_str());copy=to;}
+    if(MoveFileExW(backup.c_str(),to.c_str(),0)){   // its note goes with it (where it belongs: AdoptKeptOrphans), or goes
+        if(!MoveFileExW(KeptDownloads::SidecarOf(backup).c_str(),KeptDownloads::SidecarOf(to).c_str(),MOVEFILE_REPLACE_EXISTING))DeleteFileW(KeptDownloads::SidecarOf(backup).c_str());
+        copy=to;}
     else Log(L"DOWNLOAD kept aside: the hidden copy could not be set apart ("+std::to_wstring(GetLastError())+L"), it stays with its note");
     auto* item=KeptRow(id,path);
     Log(std::wstring(L"DOWNLOAD kept aside (")+(removed?L"KEEP_REMOVED":L"KEEP_NAME_TAKEN")+L"): "+DL::FileName(path)+(item?L"":L", no row for it"));
@@ -65,6 +67,46 @@ void KeepOthersKeptAside(std::vector<DL::Item>& keep){
         row.id=nextDownloadId++;row.uri.clear();keep.push_back(std::move(row));
     }
 }
+// Review 1c: at the start, a copy in kept-downloads\aside that no row of this profile names gets its row back (« Gardé à
+// part »): no copy stays hidden for ever. Its note (moved with it) says where it belongs; without one, the download folder
+// under its own name; « nom pris » when a file holds that name now, else « retiré ». A copy whose process still runs is
+// that window's (it is writing its row). A list file that cannot be read, or is damaged: nothing is touched. Two windows
+// starting together build the same row (same file, start time from the copy, no address): the merge keeps one.
+bool KeptOwnerLive(unsigned long pid){
+    if(pid==GetCurrentProcessId())return false;   // ours from an earlier process with the same id: not running
+    wchar_t own[MAX_PATH]{};GetModuleFileNameW(nullptr,own,MAX_PATH);
+    HANDLE h=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);if(!h)return GetLastError()==ERROR_ACCESS_DENIED;   // a process we cannot look at: left alone
+    wchar_t image[MAX_PATH]{};DWORD n=MAX_PATH;const bool ok=QueryFullProcessImageNameW(h,0,image,&n)!=FALSE;DWORD code=0;GetExitCodeProcess(h,&code);CloseHandle(h);
+    return ok&&code==STILL_ACTIVE&&_wcsicmp(image,own)==0;
+}
+void AdoptKeptOrphans(){
+    static std::set<std::wstring> done;
+    if(smoke||privateWindow||!done.insert(dataDir).second)return;   // once per process and data folder
+    const auto aside=dataDir+L"\\kept-downloads\\aside";
+    std::vector<std::wstring> names;
+    {WIN32_FIND_DATAW f{};HANDLE h=FindFirstFileW((aside+L"\\*").c_str(),&f);if(h==INVALID_HANDLE_VALUE)return;
+     do{if(!(f.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))names.push_back(f.cFileName);}while(FindNextFileW(h,&f));FindClose(h);}
+    std::vector<DL::Item> found;
+    {   ProfileStore::Lock lock(dataDir);if(!lock.Held()){Log(L"DOWNLOAD kept aside: profile busy, copies without a row are looked at the next start");return;}
+        std::string bytes;if(!ProfileStore::ReadAll(downloadsFile,bytes)){Log(L"DOWNLOAD kept aside: the list could not be read, copies left as they are");return;}
+        {const auto head=ProfileStore::FirstLine(bytes);if(!bytes.empty()&&head!="browser-downloads 2"&&head!="browser-downloads 1"){Log(L"DOWNLOAD kept aside: unknown list format, copies left as they are");return;}}
+        int ignored=0;std::istringstream in(bytes);const auto theirs=DL::ReadHistory(in,ignored);
+        if(!bytes.empty()&&ProfileStore::RecordLines(bytes)!=theirs.size()){Log(L"DOWNLOAD kept aside: the list is damaged, copies left as they are");return;}
+        auto named=[&](const std::wstring& copy){for(const auto& d:theirs)if(_wcsicmp(d.kept.c_str(),copy.c_str())==0)return true;for(const auto& d:downloads)if(_wcsicmp(d.kept.c_str(),copy.c_str())==0)return true;return false;};
+        for(const auto& n:names){
+            const std::wstring copy=aside+L"\\"+n;unsigned long pid=0;std::wstring file;
+            if(!KeptDownloads::ParseName(n,pid,file)||!KeptCopyAccepted(copy)||named(copy)||KeptOwnerLive(pid))continue;   // a note, not ours, named, or its window runs
+            std::wstring path;if(!KeptDownloads::ReadSidecar(copy,path))path=EffectiveDownloadFolder()+L"\\"+file;
+            WIN32_FILE_ATTRIBUTE_DATA a{};if(!GetFileAttributesExW(copy.c_str(),GetFileExInfoStandard,&a))continue;
+            DL::Item item;item.state=DL::State::Failed;item.path=path;item.kept=copy;item.reason=DL::KeptReason(!KeptDownloads::Exists(path));
+            item.total=item.received=((long long)a.nFileSizeHigh<<32)|a.nFileSizeLow;item.started=FileTimeUnixMs(a.ftCreationTime);
+            found.push_back(std::move(item));
+        }
+    }
+    if(found.empty())return;
+    for(auto& item:found){item.id=nextDownloadId++;Log(L"DOWNLOAD kept aside: a copy without a row got its row back: "+DL::FileName(item.path));downloads.push_back(std::move(item));}
+    SaveDownloads();
+}
 // The copy could not be made: « Non conservé · copie ratée », « Réessayer » from its address when it has one.
 void KeepNotKept(DL::Item* item,unsigned long error){
     if(!item)return;
@@ -100,6 +142,7 @@ void SaveKeptAs(int id){
         return;
     }
     Log(L"DOWNLOAD kept aside, saved by the person: "+DL::FileName(path));
+    DeleteFileW(KeptDownloads::SidecarOf(copy).c_str());   // its note, beside it in « aside »
     item->state=DL::State::Completed;item->path=path;item->kept.clear();item->keptSaveFailed.clear();item->reason.clear();item->missing=false;item->canResume=false;
     const auto uri=item->uri;
     SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);   // the list is merged: `item` is not used after this

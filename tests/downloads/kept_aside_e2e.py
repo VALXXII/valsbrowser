@@ -17,6 +17,8 @@ tests/downloads/held_download_e2e.py keep-aside-removed and keep-blocked.
      « Annuler » keeps everything; « Supprimer » while a program holds the copy (review 3): the error notice says why and
      what to do, everything stays; « Supprimer » then: the hidden copy and the row go;
   4. with --desktop visible (screen lock held by the caller): captures of the rows, the menu and the question to <out>/*.png;
+  4b. review 1c: a copy in kept-downloads/aside that no row names (its row lost), with its note: at the start it gets its row
+     back, « Gardé à part · retiré » at the place its note gives;
   5. erasing data (review 1b, Val): « the last hour » then « all » (the real ClearLocalTracesSelected / ClearLocalTraces,
      through --workspace-test's « qa clear-downloads »): the kept-aside row and its copy stay, without their address, the
      other finished row goes; after a restart the row is still there and « Enregistrer sous… » (step 2) still saves it;
@@ -40,6 +42,7 @@ hd, dn, k32, u32 = rm.hd, rm.dn, rm.k32, rm.u32
 WM_KEYDOWN, VK_APPS, VK_DOWN, VK_RETURN = 0x0100, 0x5D, 0x28, 0x0D
 QA_COPYDATA = 0x464F5250   # « PROF »: the window protocol's « qa ... » commands, --workspace-test only
 NAME_TAKEN, REMOVED, NOT_KEPT, SAVED_AS = 'rapport-annuel.pdf', 'outil-installation.exe', 'archive-photos.zip', 'rapport-final.pdf'
+ORPHAN = 'facture-mars.pdf'   # a copy aside whose row was lost: brought back at the start (the oldest: out of the popover)
 GONE = 'notes-reunion.docx'   # kept aside, its hidden copy gone before the start (the oldest row: out of the popover's four until step 5b)
 
 INVOKE = r'''param([int]$Hwnd, [string]$Id, [string]$Out)
@@ -50,6 +53,20 @@ try { $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]
   if ($e) { $p = $null; if ($e.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke(); $r = 'invoked:' + $e.Current.Name } else { $r = 'no-invoke' } } } catch { $r = 'error: ' + $_.Exception.Message }
 [System.IO.File]::WriteAllText($Out, $r)
 '''
+
+
+def set_created(p, unix_ms):
+    """The file's creation time (the start time a row brought back takes)."""
+    c, W = hd.ctypes, hd.W
+    k = c.WinDLL('kernel32', use_last_error=True)
+    k.CreateFileW.restype = c.c_void_p
+    k.CreateFileW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, c.c_void_p, W.DWORD, W.DWORD, c.c_void_p]
+    k.SetFileTime.argtypes = [c.c_void_p, c.POINTER(W.FILETIME), c.c_void_p, c.c_void_p]
+    k.CloseHandle.argtypes = [c.c_void_p]
+    h = k.CreateFileW(str(p), 0x100, 7, None, 3, 0, None)   # FILE_WRITE_ATTRIBUTES, OPEN_EXISTING
+    t = (unix_ms + 11644473600000) * 10000
+    ft = W.FILETIME(t & 0xFFFFFFFF, t >> 32)
+    k.SetFileTime(h, c.byref(ft), None, None); k.CloseHandle(h)
 
 
 def main() -> int:
@@ -122,6 +139,9 @@ def main() -> int:
         ['F', str(len(contents[REMOVED])), str(now - 60000), str(folder / REMOVED), 'https://exemple.test/outil-installation.exe', '@download_kept_removed#KEEP_REMOVED', '', str(copies[REMOVED])],
         ['F', '3000000', str(now - 180000), str(folder / NOT_KEPT), 'https://exemple.test/archive-photos.zip', '@download_not_kept#KEEP_COPY_FAILED (112)', 'application/zip'],
     ]
+    orphan = aside / f'4243-12-{ORPHAN}'; orphan.write_bytes(b'%PDF-1.4 orphan ' + bytes(range(256)) * 8)
+    (aside / f'4243-12-{ORPHAN}.path').write_bytes(str(folder / ORPHAN).encode('utf-8'))
+    set_created(orphan, now - 300000)
     (app / 'downloads').write_text('browser-downloads 2\n' + ''.join('\t'.join(r) + '\n' for r in seeded), encoding='utf-8', newline='\n')
     guard = dn.guarded_env(hd.sealed_env(app, '', dn.free_port(), None), app)   # SAFETY proven before the launch (hd.Browser guards its own too)
     if guard.get('BROWSER_ANNOTATIONS_TEST') != '1':
@@ -153,6 +173,11 @@ def main() -> int:
         named = lambda n: next((l for l in lines if l.startswith('DownloadItem|' + n)), '')
         ids_after = lambda n: [l.split('|')[0] for l in lines[lines.index(named(n)) + 1:][:2]] if named(n) else []
         shot('rangees-gardees-a-part')
+        # ---- 4b. review 1c: the copy without a row got its row back at the start
+        back = next((r for r in rows(b) if r[3].endswith(ORPHAN)), [])
+        check('copy_without_a_row_gets_its_row_back_at_the_start', back[:1] == ['F'] and back[3:4] == [str(folder / ORPHAN)] and back[4:5] == ['']
+              and back[5:6] == ['@download_kept_removed#KEEP_REMOVED'] and back[7:8] == [str(orphan)] and orphan.exists()
+              and any('a copy without a row got its row back: ' + ORPHAN in l for l in b.log().splitlines()), row=back)
         # ---- 1. the rows
         taken, removed, notkept = named(NAME_TAKEN), named(REMOVED), named(NOT_KEPT)
         check('kept_aside_rows_say_their_cause_and_folder',
@@ -227,7 +252,7 @@ def main() -> int:
               and not any(r[3].endswith(NOT_KEPT) for r in on_disk), answered=answered, rows=[r[:1] + r[3:6] for r in on_disk])
         answered, kept, on_disk = erased('all')
         check('erase_all_keeps_the_kept_aside_row_and_its_copy', answered == 1 and kept[5:6] == ['@download_kept_name_taken#KEEP_NAME_TAKEN']
-              and kept[7:8] == [str(copies[NAME_TAKEN])] and copies[NAME_TAKEN].exists() and len(on_disk) == 2
+              and kept[7:8] == [str(copies[NAME_TAKEN])] and copies[NAME_TAKEN].exists() and len(on_disk) == 3 and orphan.exists()
               and all(r[5].startswith('@download_kept_') and r[4] == '' for r in on_disk), answered=answered, rows=[r[:1] + r[3:6] for r in on_disk])
         agent_lines.extend(l for l in b.log().splitlines() if dn.AGENT_ACTIVE.search(l))
         b.close()
