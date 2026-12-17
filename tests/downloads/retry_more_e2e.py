@@ -44,7 +44,7 @@ try {
 [System.IO.File]::WriteAllText($Out, $r)
 '''
 
-DIALOG = r'''param([int]$Hwnd, [string]$Path, [string]$Out)
+DIALOG = r'''param([int]$Hwnd, [string]$Path, [string]$Name, [string]$Out)
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $A = [System.Windows.Automation.AutomationElement]; $r = @()
 try {
@@ -69,13 +69,18 @@ try {
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr h, System.Text.StringBuilder b, int n);
 '@
     $W = [QaDlg.W]; $h = [IntPtr]$Hwnd
-    $combo = $W::GetDlgItem($h, 1148)
-    if ($combo -eq [IntPtr]::Zero) { $host1 = $W::FindWindowExW($h, [IntPtr]::Zero, 'DUIViewWndClassName', $null); $direct = $W::FindWindowExW($host1, [IntPtr]::Zero, 'DirectUIHWND', $null)
-      $sink = $W::FindWindowExW($direct, [IntPtr]::Zero, 'FloatNotifySink', $null)
-      while ($sink -ne [IntPtr]::Zero -and $combo -eq [IntPtr]::Zero) { $combo = $W::FindWindowExW($sink, [IntPtr]::Zero, 'ComboBox', $null); $sink = $W::FindWindowExW($direct, $sink, 'FloatNotifySink', $null) } }
-    $box = if ($combo -ne [IntPtr]::Zero) { $W::FindWindowExW($combo, [IntPtr]::Zero, 'ComboBox', $null) } else { [IntPtr]::Zero }
-    $ed = if ($box -ne [IntPtr]::Zero) { $W::FindWindowExW($box, [IntPtr]::Zero, 'Edit', $null) } elseif ($combo -ne [IntPtr]::Zero) { $W::FindWindowExW($combo, [IntPtr]::Zero, 'Edit', $null) } else { [IntPtr]::Zero }
-    if ($ed -ne [IntPtr]::Zero) { $sb = New-Object System.Text.StringBuilder 512; [void]$W::GetWindowTextW($ed, $sb, 512); $r += 'value-before:' + $sb; [void]$W::SendMessageW($ed, 0x000C, [IntPtr]::Zero, $Path); $r += 'typed (Win32)' } else { $r += 'no name field' }
+    Add-Type -Namespace QaDlg3 -Name E -MemberDefinition @'
+public delegate bool Proc(IntPtr h, IntPtr l);
+[DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, Proc cb, IntPtr l);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassNameW(IntPtr h, System.Text.StringBuilder b, int n);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageW(IntPtr h, int msg, IntPtr w, System.Text.StringBuilder l);
+public static System.Collections.Generic.List<IntPtr> Edits(IntPtr parent) { var found = new System.Collections.Generic.List<IntPtr>();
+  EnumChildWindows(parent, (h, l) => { var c = new System.Text.StringBuilder(64); GetClassNameW(h, c, 64); if (c.ToString() == "Edit") found.Add(h); return true; }, IntPtr.Zero); return found; }
+public static string Text(IntPtr h) { var b = new System.Text.StringBuilder(1024); SendMessageW(h, 0x000D, (IntPtr)1024, b); return b.ToString(); }
+'@
+    $ed = [IntPtr]::Zero
+    foreach ($e in [QaDlg3.E]::Edits($h)) { $t = [QaDlg3.E]::Text($e); $r += 'edit:' + $t; if ($ed -eq [IntPtr]::Zero -and $t -eq $Name) { $ed = $e } }   # the name box holds the proposed name
+    if ($ed -ne [IntPtr]::Zero) { [void]$W::SendMessageW($ed, 0x000C, [IntPtr]::Zero, $Path); $r += 'typed (Win32): ' + [QaDlg3.E]::Text($ed) } else { $r += 'no name field' }
   }
   Start-Sleep -Milliseconds 300
   Add-Type -Namespace QaDlg2 -Name W -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr dlg, int id); [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, int msg, IntPtr w, IntPtr l);'
@@ -247,7 +252,7 @@ def main() -> int:
         dialog = dn.wait(lambda: next(iter(desk.run(lambda: [h for h in hd.windows_of(b.pid, '#32770') if u32.IsWindowVisible(h)]) or []), None), 15)
         target = chosen / 'elsewhere.bin'
         time.sleep(2.5)   # the dialog builds its name box after it shows
-        answer = ps(scripts['dialog'], f'-Hwnd {dialog} -Path "{target}"') if dialog else 'no dialog'
+        answer = ps(scripts['dialog'], f'-Hwnd {dialog} -Path "{target}" -Name elsewhere.bin') if dialog else 'no dialog'
         time.sleep(2)
         still_open = bool(dialog) and bool(desk.run(lambda: u32.IsWindow(dialog) and u32.IsWindowVisible(dialog)))
         others = desk.run(lambda: [h for h in hd.windows_of(b.pid, '#32770') if u32.IsWindowVisible(h) and h != dialog]) or []
