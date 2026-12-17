@@ -231,7 +231,8 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
                     const std::wstring d = all.substr(0, i);
                     t.Show(spec(d, button), pg, [](bool) {}); const auto sz = t.SizeDip();
                     if (!t.WideForTest()) {
-                        if (sz.cx > 360) { wider = true; Require(sz.cx <= most && sz.cy == 58, "a reason a bit longer: the toast widens (420 at most), one line, the button on the right"); }
+                        if (sz.cx > 360) { wider = true; Require(sz.cx <= most && sz.cy == 58, "a reason a bit longer: the toast widens (420 at most), one line, the button on the right");
+                            Require(t.LongForTest() && t.Current().durationMs == 0 && !t.TimingForTest(), "widened on one line: never closes by itself either"); }
                         continue;
                     }
                     const int lines = t.LinesForTest(), shown = std::min(lines, 3);
@@ -305,6 +306,33 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
         t.Show(spec(words[0] + L" " + words[0], true), page, [](bool) {});
         Require(t.FrameDipForTest().cx == now1.cx && t.FrameDipForTest().cy == now1.cy, "interrupted: from the size on screen, no jump");
         t.Frame(t.MorphStartForTest() + Motion::Milliseconds(500)); Require(t.FrameDipForTest().cy == t.SizeDip().cy, "then settles at the long error's size");
+        // An update every 50 ms during a change (progress): the change keeps its start and ends at its normal time.
+        t.Show(ContextToast::BriefSpec(L"Lien copié", ContextToast::Icon::Link), page, [](bool) {}); t.Frame(t.MorphStartForTest() + Motion::Milliseconds(500));
+        t.Show(ContextToast::SavingSpec(.1f), page, [](bool) {}); const auto p0 = t.MorphStartForTest();
+        for (int ms = 50; ms < 350; ms += 50) {
+            t.Frame(p0 + Motion::Milliseconds(ms)); const auto before = t.OpacitiesForTest(p0 + Motion::Milliseconds(ms));
+            t.ClockForTest(p0 + Motion::Milliseconds(ms)); t.Update(ContextToast::SavingSpec(ms / 400.f));
+            Require(t.MorphingForTest() && t.MorphStartForTest() == p0 && t.OpacitiesForTest(p0 + Motion::Milliseconds(ms)) == before, "progress during a change: same start, same opacities");
+        }
+        t.ClockForTest({}); t.Frame(p0 + Downloads::DrawerMotion::fold + Motion::Milliseconds(1)); Require(!t.MorphingForTest() && t.FrameDipForTest().cy == 58, "the change ends at its normal time");
+        // A real interruption at 25, 50 and 75 % of the change: every content keeps the opacity it had on screen.
+        for (float at : {.25f, .5f, .75f}) {
+            t.Show(ContextToast::BriefSpec(L"Lien copié", ContextToast::Icon::Link), page, [](bool) {}); t.Frame(t.MorphStartForTest() + Motion::Milliseconds(500));
+            t.Show(ContextToast::PageSavedSpec(L"page.html"), page, [](bool) {}); const auto q0 = t.MorphStartForTest();
+            const auto when = q0 + Motion::Milliseconds(static_cast<int>(at * Downloads::DrawerMotion::fold.count()));
+            t.Frame(when); const SIZE shown = t.FrameDipForTest(); auto before = t.OpacitiesForTest(when);
+            t.ClockForTest(when); t.Show(spec(words[0] + L" " + words[0], true), page, [](bool) {}); t.ClockForTest({});
+            auto after = t.OpacitiesForTest(when);
+            std::vector<float> left(before), kept(after.begin(), after.end() - 1); left.erase(std::remove(left.begin(), left.end(), 0.f), left.end());
+            bool same = left.size() == kept.size(); for (size_t i = 0; same && i < kept.size(); ++i) same = std::abs(left[i] - kept[i]) < .001f;
+            std::printf("interrupted at %.0f %%: before", at * 100); for (float v : before) std::printf(" %.3f", v); std::printf(" / after"); for (float v : after) std::printf(" %.3f", v); std::printf("\n");
+            Require(same && after.back() == 0, "interrupted: each content continues from its opacity on screen, the new one from 0");
+            Require(t.FrameDipForTest().cx == shown.cx && t.FrameDipForTest().cy == shown.cy, "interrupted: the frame from its size on screen");
+            t.Frame(t.MorphStartForTest() + Motion::Milliseconds(500));
+        }
+        // A title cut with « … »: its whole text in the tooltip.
+        {   ContextToast::Spec s = spec(L"Disque plein", true); s.message = L"Impossible d’enregistrer la page « Cuivre — Wikipédia, l’encyclopédie libre » dans le dossier Téléchargements";
+            t.Show(s, page, [](bool) {}); Require(t.TitleCutForTest() && t.TipForTest() == s.message + L". " + s.detail, "a title cut with « … »: the whole text as tooltip"); }
         // Same size: « en cours » → réussite, a 100 ms cross-fade, the frame does not move.
         t.Show(ContextToast::SavingSpec(.5f), page, [](bool) {}); t.Frame(t.MorphStartForTest() + Motion::Milliseconds(500));
         t.Update(ContextToast::PageSavedSpec(L"page.html"));
