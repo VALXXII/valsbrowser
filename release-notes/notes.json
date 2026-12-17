@@ -19,6 +19,14 @@
     {
       "fr": "Un document créé par le site (facture, relevé) s’ouvre dans un onglet.",
       "en": "A document made by the site (invoice, statement) opens in a tab."
+    },
+    {
+      "fr": "Réglages : « Adresses e-mail » liste les adresses gardées et les retire.",
+      "en": "Settings: “Email addresses” lists the saved addresses and removes them."
+    },
+    {
+      "fr": "Réglages : « Annuler » ou Ctrl+Z remet une autorisation ou un e-mail retiré.",
+      "en": "Settings: “Undo” or Ctrl+Z brings back a removed permission or email address."
     }
   ],
   "corrections": [
@@ -31,12 +39,8 @@
       "en": "Downloads: a failure gives its reason in a few words, details on hover."
     },
     {
-      "fr": "Mises à jour : un échec dit sa vraie cause, par exemple « Hors ligne ».",
-      "en": "Updates: a failure shows its real cause, for example “Offline”."
-    },
-    {
-      "fr": "Impression, PDF, effacement : un échec dit pourquoi et quoi faire.",
-      "en": "Printing, PDF, clearing data: a failure says why and what to do."
+      "fr": "Un échec dit pourquoi : mise à jour, impression, PDF, effacement, réglages.",
+      "en": "Failures say why: updates, printing, PDF, clearing data, settings."
     },
     {
       "fr": "Un menu plus haut que l’écran reste à l’écran et défile.",
@@ -61,6 +65,10 @@
     {
       "fr": "La croix de la fenêtre pendant une alerte de site n’est plus ignorée.",
       "en": "The window’s close button is no longer ignored during a site alert."
+    },
+    {
+      "fr": "Notices : une erreur longue passe sur plusieurs lignes et reste affichée.",
+      "en": "Notices: a long error wraps over several lines and stays on screen."
     }
   ]
 }
