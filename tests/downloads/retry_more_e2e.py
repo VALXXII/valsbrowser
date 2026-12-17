@@ -14,7 +14,7 @@ engine, local server only.
 Isolation as tests/downloads/held_download_e2e.py (whose helpers it uses): a throwaway copy of the app and its profile per
 case, a sealed environment with the agent guard (BROWSER_ANNOTATIONS_TEST=1, no agent reachable, AgentQuietWatch), every
 process in a job object and stopped through it only, files only under <out>. The protected folder is a folder of <out>
-with a deny-write entry for Everyone, removed at the end.
+with a deny entry for Everyone on creating files and folders (it can still be listed, as a real protected folder), removed at the end.
 """
 import argparse, http.server, importlib.util, json, shutil, subprocess, sys, threading, time
 from pathlib import Path
@@ -232,7 +232,7 @@ def main() -> int:
 
     # ---- 2. « Réessayer ailleurs… »: the folder refuses the file
     locked = out / 'protected'; locked.mkdir(); chosen = out / 'chosen'; chosen.mkdir()
-    deny = subprocess.run(['icacls', str(locked), '/deny', '*S-1-1-0:(OI)(CI)(W)'], capture_output=True, text=True)
+    deny = subprocess.run(['icacls', str(locked), '/deny', '*S-1-1-0:(OI)(CI)(WD,AD)'], capture_output=True, text=True)
     app = fresh_app('elsewhere'); b = hd.Browser(app, base, locked, desk)
     try:
         op = b.connect(lambda t: t.get('url', '') == base + '/page', 60)
