@@ -56,6 +56,7 @@
 #include "motion-lab.h"
 #include "webview2-runtime.h"
 #include "elevation.h"
+#include "passkey-autofill.h"   // no passkey suggested under a user-name field (WebView2Feedback #5740)
 #include "webview2-install.h"
 #include <wrl/client.h>
 #include "viewport-scrollbar.h"
@@ -3723,6 +3724,8 @@ void CreateTab(std::wstring uri,int index,std::wstring title,const PopupHost::Re
         // metrics; PageMessage hands them to ScrollbarMessageFrom.
         {auto* barrier=PopupScriptBarrier(popup,L"scrollbar");HRESULT added=t->view->AddScriptToExecuteOnDocumentCreated(ScrollbarScript,barrier);if(barrier){if(FAILED(added))popups.Finish(popup,false);barrier->Release();}Check(added,L"AddScriptToExecuteOnDocumentCreated scrollbar");}
         RegisterPrintScript(t,popup);   // window.print() opens our print window (#121)
+        // Passkeys: no passkey offered under a user-name field; sites show their own passkey button (src/passkey-autofill.h)
+        {auto* barrier=PopupScriptBarrier(popup,L"passkey");HRESULT added=t->view->AddScriptToExecuteOnDocumentCreated(NativeChrome::Passkey::NoAutofillScript,barrier);if(barrier){if(FAILED(added))popups.Finish(popup,false);barrier->Release();}if(FAILED(added))Log(L"PASSKEY no-autofill script not added: the engine's passkey suggestion stays");}
         IID faviconInterface;CLSIDFromString(L"{517B2D1D-7DAE-4A66-A4F4-10352FFB9518}",&faviconInterface);
         if(!Check(t->view->QueryInterface(faviconInterface,(void**)&t->faviconView.p),L"QueryInterface favicon"))return S_OK;
         auto faviconChanged=Callback<ICoreWebView2FaviconChangedEventHandler,ICoreWebView2*,IUnknown*>([weak](ICoreWebView2*,IUnknown*)->HRESULT{auto tab=weak.lock();if(tab&&!tab->closed&&!halted)RequestFavicon(tab);return S_OK;});

@@ -420,6 +420,44 @@ try:
           {"seq": seq, "first retake": first, "last scroll at ms": last_scroll_t, "samples": s[::5]})
     cdp.js(f"{H}.cmd('resume')")
 
+    # measured on the test server (16 Dec): the scroll usually starts BEFORE the handoff reaches the page — told at once
+    # (« moved », early), and that selection's handoff answered « moved » (never concealed), not « hidden »
+    load()
+    x, y = BX, BY; mouse(x, y); wait(350)
+    cdp.call("Input.dispatchMouseEvent", type="mousePressed", x=x, y=y, button="left", clickCount=1); cdp.call("Input.dispatchMouseEvent", type="mouseReleased", x=x, y=y, button="left", clickCount=1)
+    frames(2)
+    seq = cdp.js("window.__msgs.filter(m=>m.op==='select').pop().seq")
+    cdp.js("window.__msgs.length=0")
+    s = cdp.js(f"""__frames(8,k=>{{if(k===0)scrollBy(0,30);if(k===4){H}.cmd('handoff',{seq})}},k=>{{const l=__R().querySelector('.l');
+        return [getComputedStyle(l).visibility,window.__msgs.filter(m=>m.op==='moved').map(m=>[m.serial,!!m.early]),window.__msgs.filter(m=>m.op==='hidden').length]}})""")
+    early = next((i for i, v in enumerate(s) if v[1]), None)
+    check(early is not None and early <= 2 and s[early][1][0] == [seq, True] and all(v[0] == 'visible' and v[2] == 0 for v in s) and len(s[-1][1]) == 2,
+          "J3b early: a scroll after the click but before the handoff: « moved » (early) at once; the handoff then answered « moved », never concealed, no « hidden »", s)
+    cdp.js(f"{H}.cmd('resume')")
+    # the bound (forced shot without the copy): « hide » is answered « hidden » with the element's place NOW (after a scroll)
+    load()
+    x, y = BX, BY; mouse(x, y); wait(350)
+    cdp.call("Input.dispatchMouseEvent", type="mousePressed", x=x, y=y, button="left", clickCount=1); cdp.call("Input.dispatchMouseEvent", type="mouseReleased", x=x, y=y, button="left", clickCount=1)
+    frames(2); cdp.js("scrollBy(0,40)"); frames(3); cdp.js("window.__msgs.length=0")
+    cdp.js(f"{H}.cmd('hide',99)"); frames(4)
+    hp = cdp.js("(()=>{const h=window.__msgs.filter(m=>m.op==='hidden').pop(),r=document.querySelector('.b').getBoundingClientRect();return h?[h.serial,h.x,h.y,h.w,h.h,r.left,r.top,r.width,r.height,h.vw===innerWidth]:null})()")
+    check(hp and hp[0] == 99 and abs(hp[1] - hp[5]) < .02 and abs(hp[2] - hp[6]) < .02 and abs(hp[3] - hp[7]) < .02 and hp[9],
+          "J3b bound: « hide » answered « hidden » with the element's place now (after a scroll), for the forced shot's crop", hp)
+    cdp.js(f"{H}.cmd('show')"); cdp.js(f"{H}.cmd('resume')")
+
+    # choice B: « still » 120 ms after the selection when the page did not move (the host's copy waits for it), never after a move
+    for moving in (False, True):
+        load()
+        x, y = BX, BY; mouse(x, y); wait(350)
+        cdp.js("window.__msgs.length=0")
+        cdp.call("Input.dispatchMouseEvent", type="mousePressed", x=x, y=y, button="left", clickCount=1); cdp.call("Input.dispatchMouseEvent", type="mouseReleased", x=x, y=y, button="left", clickCount=1)
+        if moving: cdp.js("scrollBy(0,30)")
+        wait(400)
+        st = cdp.js("(()=>{const s=window.__msgs.filter(m=>m.op==='select')[0];return [s&&s.seq,window.__msgs.filter(m=>m.op==='still').map(m=>m.serial),window.__msgs.filter(m=>m.op==='moved'&&m.early).length]})()")
+        check((st[1] == [] and st[2] >= 1) if moving else (st[1] == [st[0]] and st[2] == 0),
+              f"J3b choice B: « still » {'never after a move' if moving else 'once, 120 ms after a selection with no move'}", st)
+        cdp.js(f"{H}.cmd('resume')")
+
     load()
     mouse(BX, BY); wait(350)
     cdp.js("window.__msgs.length=0")

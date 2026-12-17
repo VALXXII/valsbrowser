@@ -2684,6 +2684,13 @@
     if (Number.isInteger(s.count) && s.count > 0 && s.count < 1e6 && isStr(s.one, 40) && isStr(s.many, 40) && s.one && s.many) Object.assign(out, { count: s.count, one: s.one, many: s.many });
     return out;
   }
+  // the annotations a finished list / get of ours read (host « notesRead », the step's kind stays « other »): their ids,
+  // each once, at most 500; anything else is dropped (no field: an older conversation, nothing counted, never a guess)
+  function validNotesRead(a) {
+    if (!Array.isArray(a)) return null;
+    const ids = a.slice(0, 500).filter((v) => typeof v === "string" && /^ann_[a-z0-9_]{1,60}$/.test(v));
+    return ids.length ? Array.from(new Set(ids)) : null;
+  }
   function stepPart(x) {
     if (x.summary) return x.summary;
     const files = (x.locations || []).map((l) => l && l.path).filter((p) => typeof p === "string" && p);
@@ -2775,7 +2782,7 @@
     if (seg && seg.kind === "text" && t.running) markFollow(t, seg, true);   // R43
     if (!seg || seg.kind !== "steps") seg = stepsSeg(t);
     else noteNew(1);
-    const x = { id: m.id, title: m.title, kind: m.kind || "other", status: m.status || "pending", locations: m.locations || [], diff: m.diff, summary: validSummary(m.summary), refused: m.refused === true, args: validArgs(m.args),
+    const x = { id: m.id, title: m.title, kind: m.kind || "other", status: m.status || "pending", locations: m.locations || [], diff: m.diff, summary: validSummary(m.summary), refused: m.refused === true, args: validArgs(m.args), notesRead: validNotesRead(m.notesRead),
                 stopped: m.stopped === true, notStarted: m.notStarted === true };
     takeWhy(x, m);   // cleaned by the host (src/chat-reason.h): its reason, its kind
     seg.tools.push(x);
@@ -2791,6 +2798,7 @@
     for (const k of ["title", "status", "locations", "diff"]) if (m[k] != null) r.x[k] = m[k];
     if (m.args != null) r.x.args = Object.assign({}, r.x.args, validArgs(m.args));
     if (m.summary != null) r.x.summary = validSummary(m.summary);
+    if (m.notesRead != null) r.x.notesRead = validNotesRead(m.notesRead);
     if (m.refused === true || (m.status === "failed" && r.x.dropped)) r.x.refused = true;
     // why it failed: the host sends a reason only once cleaned (src/chat-reason.h: no path of the PC, no secret, one short line;
     // none when in doubt — the fallback « raison inconnue » then shows); the panel cuts it again and never takes markup
@@ -3404,6 +3412,11 @@
       for (const p of paths) { const r = read.get(p); if (!r) read.set(p, { path: p, failed, reason: x.reason, reasonKind: x.reasonKind, reasonCode: x.reasonCode }); else if (!failed) r.failed = false; else Object.assign(r, { reason: x.reason, reasonKind: x.reasonKind, reasonCode: x.reasonCode }); }
       if (!failed && !paths.length && x.summary && x.summary.count) notes += x.summary.count;
     }
+    // cas 1a · annotations read by our list / get (kind « other », ids in « notesRead »): each once, a list then a get
+    // of the same annotation is one; only a finished step counts (failed, stopped, refused, still running: none)
+    const noteIds = new Set();
+    for (const x of tools) if (x.notesRead && x.status === "completed" && !isRunning(x) && !x.stopped) for (const id of x.notesRead) noteIds.add(id);
+    notes += noteIds.size;
     const readFailures = Array.from(read.values()).filter((r) => r.failed).length;
     // cas 13 · 1: a change that failed — its file is in no change of the turn — keeps its place among the modified files
     const changed = new Set(changes.map((c) => c.path));

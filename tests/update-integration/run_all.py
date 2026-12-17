@@ -487,6 +487,9 @@ def integration() -> None:
     # The chat's model menu never changes while it is open (a new list waits for its closing): the panel's page alone in a
     # headless Chromium with a throw-away profile and the fake host (dev-host.js); no browser.exe, no agent, no network.
     run('chat panel: the open model menu holds a new list (headless, fake host)', [sys.executable, '-I', ROOT / 'tests/chat-panel/model_menu_hold.py'])
+    # Passkeys: no passkey offered under a user-name field, modal requests untouched (src/passkey-autofill.h): a bare WebView2
+    # host, window never shown, local pages, DevTools' virtual authenticator only (the Windows passkey API is never used).
+    run('passkeys: nothing offered under the field, page and frames (off-screen host)', [sys.executable, '-I', ROOT / 'tests/passkey-autofill/run.py'])
     # v0.3.239's own package validator (from git history) accepts the assets/bin bridge, refuses a root one
     run('old client validator accepts the release bridge payload', [sys.executable, HERE / 'old_validator.py'])
     script('host integration + mocked end-to-end install', HERE / 'e2e_install.py')

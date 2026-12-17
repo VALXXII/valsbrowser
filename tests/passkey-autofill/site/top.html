@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Passkey autofill test</title>
+<script src="checks.js"></script>
+</head>
+<body>
+<!-- Served as http://localhost:<port>/top.html (a secure context; « localhost » is a valid relying party id). Frames:
+     the same page's origin (frame.html) and another site, 127.0.0.1 (its own renderer). Nothing here can reach Windows:
+     the host turned DevTools' virtual authenticator on before this page loaded. -->
+<label>Identifiant <input id="user" name="username" autocomplete="username webauthn"></label>
+<script>
+window.results = {};
+(async () => {
+  const frame = (src, key) => new Promise(resolve => {
+    addEventListener('message', function on(e) { if (e.data && e.data.passkey && e.data.passkey.where === key) { removeEventListener('message', on); resolve(e.data.passkey); } });
+    const f = document.createElement('iframe');
+    f.allow = 'publickey-credentials-get *; publickey-credentials-create *';
+    f.src = src + '?where=' + key;
+    document.body.appendChild(f);
+  });
+  try {
+    results.top = await passkeyChecks('top', { create: true, modal: true });
+    results.sameFrame = await frame('/frame.html', 'sameFrame');
+    results.crossFrame = await frame('http://127.0.0.1:' + location.port + '/frame.html', 'crossFrame');
+  } catch (e) { results.error = String(e && e.stack || e); }
+  results.done = true;
+})();
+</script>
+</body>
+</html>

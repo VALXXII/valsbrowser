@@ -333,7 +333,7 @@ struct Turn {
     std::size_t startItem = std::size_t(-1);       // D6: its `turn.start` in convo.items (model + effort filled in once known)
     std::string markSelector; std::string planPermission, planId; std::vector<Acp::PlanEntry> lastPlan; std::vector<Acp::PermissionOption> planOptions;
     Acp::Error failure; Problem problem;   // why it failed (an agent error code, or our own sentence)
-    struct OurCall { ChatTools::Ours tool = ChatTools::Ours::None; std::string annotation; int count = -1; bool done = false; };
+    struct OurCall { ChatTools::Ours tool = ChatTools::Ours::None; std::string annotation; int count = -1; bool done = false; std::set<std::string> read; };   // read: ids of the annotations a list / get read
     std::map<std::string, OurCall> ourCalls;   // tool call id -> one of our annotation tools (its step line is ours to word)
     std::map<std::string, std::string> toolKinds;   // tool call id -> its ACP kind (an update may not repeat it)
     std::set<std::string> refusedTools, droppedTools;   // tool call id -> its request was refused by the user / withdrawn unanswered (stop): the step never happened

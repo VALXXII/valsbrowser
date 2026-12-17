@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Passkey autofill test frame</title>
+<script src="checks.js"></script>
+</head>
+<body>
+<label>Identifiant <input name="username" autocomplete="username webauthn"></label>
+<script>
+(async () => {
+  const where = new URLSearchParams(location.search).get('where');
+  let r;
+  // The same-site frame also makes a modal request (the passkey the top page created); the other site only checks
+  // what it is told and that its conditional request stays quiet (127.0.0.1 is not a valid relying party id).
+  try { r = await passkeyChecks(where, { modal: location.hostname === 'localhost' }); } catch (e) { r = { where, error: String(e && e.stack || e) }; }
+  parent.postMessage({ passkey: r }, '*');
+})();
+</script>
+</body>
+</html>

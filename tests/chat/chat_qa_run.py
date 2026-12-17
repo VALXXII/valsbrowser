@@ -366,9 +366,12 @@ def run_main():
         server = 'browser-annotations-preview'
         notes = '{"annotations":[{"id":"ann_qa1","note":"Aligne le bouton à droite"},{"id":"ann_qa2","note":"Titre trop pâle"}],"nextCursor":null}'
         raw_list = f'mcp__{server}__browser_annotations_list'
+        opened = '{"id":"ann_qa1","note":"Aligne le bouton à droite"}'
+        # the fake agent's call is over in about 80 ms and the live thread goes with the turn: « wait 800 » keeps the turn
+        # open with the finished row on screen, so record_steps() sees it (only this message waits, not mcptool's other users)
         mA = mark()
         record_steps()
-        send(f'mcptool {raw_list}|{{}}|{notes}')
+        send(f'mcptool {raw_list}|{{}}|{notes};;mcp__{server}__browser_annotation_get|{{"id":"ann_qa1"}}|{opened};;wait 800')
         allowedA = logged(r'CHAT annotation tool allowed without a card: browser_annotations_list', mA, 15)
         endedA = logged(r'CHAT turn t\d+ ended: end_turn', mA, 15)
         step('our annotation tool (Claude Code\'s name) is allowed without a card, in « Demander »', allowedA is not None and endedA is not None and 'permission asked' not in C.log_text()[mA:])
@@ -376,13 +379,25 @@ def run_main():
         txt = steps_text()
         step('…and leaves a step line « A lu 2 annotations » (never counted as a file)', 'A lu 2 annotations' in txt and 'A lu 1 fichier' not in txt)
         step('…the raw tool name appears nowhere but in the message typed for the fake agent', txt.count(raw_list) == 1, txt.count(raw_list))
+
+        def last_turn_chip(key):
+            """The accessible name of a chip of the last turn ('' when that turn has none)."""
+            return C.panel("(function(){var t=Array.from(document.querySelectorAll('.turn')).pop();var b=t&&t.querySelector('.cb-chip[data-cb=" + key + "]');"
+                           "return b?b.getAttribute('aria-label'):''})()") or ''
+        chipA = C.wait_for(lambda: last_turn_chip('read') or None, 3) or ''
+        listA = C.panel("(function(){var t=Array.from(document.querySelectorAll('.turn')).pop();var b=t&&t.querySelector('.cb-chip[data-cb=read]');if(!b)return null;b.click();"
+                        "var l=t.querySelector('.cb-list');var r=l?{files:l.querySelectorAll('.cb-item:not(.cb-notes)').length,notes:Array.from(l.querySelectorAll('.cb-notes .cb-nt')).map(function(n){return n.textContent})}:null;"
+                        "b.click();return r})()")
+        step('…after the turn, the « lus » chip counts the annotations read once each (a list of 2, then one of them opened): « 2 annotations lues »',
+             chipA == '2 annotations lues' and listA == {'files': 0, 'notes': ['2 annotations']}, json.dumps([chipA, listA], ensure_ascii=False))
         mB = mark()
-        send(f'mcptool mcp.{server}.browser_annotation_resolve|{{"id":"ann_qa1","summary":"fait"}}|{{"ok":true}}')
+        send(f'mcptool mcp.{server}.browser_annotation_resolve|{{"id":"ann_qa1","summary":"fait"}}|{{"ok":true}};;wait 800')
         allowedB = logged(r'CHAT annotation tool allowed without a card: browser_annotation_resolve', mB, 15)
         endedB = logged(r'CHAT turn t\d+ ended: end_turn', mB, 15)
         step('our annotation tool (Codex\'s name) too', allowedB is not None and endedB is not None and 'permission asked' not in C.log_text()[mB:])
         time.sleep(0.6)
         step('…its step line names the annotation by its note', 'A marqué l\'annotation « Aligne le bouton à droite » comme terminée' in steps_text())
+        step('…marking an annotation as done adds no « lus » chip (not drawn there)', last_turn_chip('read') == '', last_turn_chip('read'))
         C.panel("(function(){var l=document.querySelector('[role=log]');if(l)l.scrollTop=l.scrollHeight;return 1})()"); time.sleep(0.3)
         capture('6.14-outils-annotations-sans-carte')
 

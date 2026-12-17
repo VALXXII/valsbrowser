@@ -250,13 +250,25 @@ public:
         grab(m.rx, m.ry, m.rw, m.rh, m.rightPx);
     }
     // Draws the mark and returns once the compositor has shown it (or false: no window, nothing visible).
-    bool Show(const FrameMark& shown) {
-        FrameMark m = shown;
+    // Anim J3b, measured on the test server: putting the copy up blocked the UI thread 70-130 ms; a scroll that began meanwhile
+    // was heard only after it, so the copy came up at the old place over a page that had already moved (20-28 ms on screen).
+    // Now in two steps: Prepare() takes the screen's pixels at once; PresentPrepared() puts the copy up on the next turn of the
+    // message loop, after a « moved » already queued — a spoilt shot never shows its copy (DropPrepared).
+    FrameMark prepared_; bool hasPrepared_ = false;
+    bool Prepare(const FrameMark& shown) {
+        prepared_ = shown; FrameMark& m = prepared_;
         // R45 / final pass 1 / anim J3: the mark's opaque pieces as the page shows them now (before the handoff hides its edges,
         // labels, inspector): those very pixels — no second rendering of text or edges — and nothing of the page under it.
         // The labels alone, else the drawing.
         if (!m.whole.Ok()) { GrabScreen(parent_, Bounds(m), m.whole, 8192, 8192); KeepMask(m); }   // anim J3: the mark's own pixels only
         if (!m.whole.Ok() && !m.leftPx.Ok() && !m.rightPx.Ok()) GrabLabels(parent_, m);
+        hasPrepared_ = true; return true;
+    }
+    void DropPrepared() { hasPrepared_ = false; prepared_ = FrameMark{}; }
+    bool Show(const FrameMark& shown) { return Prepare(shown) && PresentPrepared(); }
+    bool PresentPrepared() {
+        if (!hasPrepared_) return false;
+        hasPrepared_ = false; const FrameMark m = std::move(prepared_); prepared_ = FrameMark{};
         if (!Ink::Shared(root_)) return false;
         if (!layer_.Window()) {
             Layer::Options o; o.child = true; o.clickThrough = true; o.title = L"";

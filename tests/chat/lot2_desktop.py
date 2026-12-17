@@ -34,6 +34,8 @@ import time
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(ROOT / 'tests' / 'agent-guard'))
+import agent_guard as G         # noqa: E402  (the fake agent or none: never this computer's own Claude Code / Codex)
 import chat_qa as C            # noqa: E402  (DevTools helpers, log, tutorial guard)
 from chat_qa import Q          # noqa: E402
 import chat_qa_comment as CC   # noqa: E402
@@ -127,6 +129,7 @@ class Browser:
         self.base = f'http://127.0.0.1:{page_port}/'
         self.url = self.base + 'landing.html'
         self.pid = 0; self.hproc = None; self.job = None; self.session_job = new_job(); self.server = None
+        self.guard = None   # the agent guard's watch of the browser this launch started (tests/agent-guard, layer 3)
         self.hdesk = None; self.desk_name = None; self._q = None
         # the helpers of tests/chat read these module values at call time (as tests/chat/chat_qa_uia_offscreen.py does)
         C.SRC, C.TOOLS, C.APP, C.WORK, C.SITE, C.AGENTS, C.LOG = self.src, self.tools, self.app, self.work, self.site, self.work / 'agent-configs', self.app / 'prototype.log'
@@ -203,6 +206,14 @@ class Browser:
         else the profile of the previous launch is kept (a second launch of the same user). `prepare()` runs once the
         copy and the empty home exist, before the browser starts: what this journey's user already has on the computer."""
         assert not self.pid, 'already running'
+        # The agent guard first (tests/agent-guard/agent_guard.py, layer 2): the environment is checked BEFORE anything is
+        # copied or started — the fake agent named is this build's own (or none: the browser then refuses every agent), the
+        # test switch on, keys and agent credentials stripped, the « user's » folders and PATH under this work folder, the
+        # browser.exe a copy under build/. AgentGuardError otherwise, and nothing has started.
+        full = self.base_env(); full.update(env or {})
+        named = bool(full.get('BROWSER_CHAT_FAKE_AGENT'))
+        full = G.secure_env(full, work=self.work, exe=self.app / 'browser.exe', fake=self.tools / G.FAKE_NAME if named else None, agent=named)
+        G.check_marker(self.work)   # a previous launch of this suite was stopped by the guard: stop here
         if fresh:
             shutil.rmtree(self.app, ignore_errors=True)
             shutil.copytree(self.src, self.app)
@@ -225,12 +236,14 @@ class Browser:
             h = k32.OpenProcess(0x0101, False, self.server.pid)
             if h:
                 k32.AssignProcessToJobObject(self.session_job, h); k32.CloseHandle(h)
-        full = self.base_env(); full.update(env or {})
         assert full.get('BROWSER_ANNOTATIONS_TEST') == '1' and pathlib.Path(full['BROWSER_ANNOTATIONS_CONNECT_ROOT']).resolve().is_relative_to(ROOT / 'build'), 'unsafe environment'
         assert pathlib.Path(full['USERPROFILE']).resolve().is_relative_to(ROOT / 'build'), 'the test browser must not see the real user folders'
         self.job = new_job()
         self.pid, self.hproc = self.spawn([self.app / 'browser.exe'], self.app, full)
         (self.app / 'qa.pid').write_text(str(self.pid))
+        # layer 3: watched until it ends — an agent that is not the fake one (a process under it, a launch line in its log)
+        # ends THIS browser's process tree (by process id) and stops the run
+        self.guard = G.watch(self.pid, full, log=self.app / 'prototype.log', work=self.work)
         # Ready = the browser itself says the landing page is loaded (« NAVIGATION OK ») and its log has gone quiet (the
         # content blocker of a new profile is installed). The page is the browser's own restore of the session: it is
         # WAITED for, never asked again. A Page.navigate sent here after 10 s (first version of this harness) replaced the
@@ -278,6 +291,9 @@ class Browser:
         k32.TerminateJobObject(self.job, 1); time.sleep(0.4)
         k32.CloseHandle(self.job); k32.CloseHandle(self.hproc)
         self.pid, self.hproc, self.job = 0, None, None
+        guard, self.guard = self.guard, None
+        if guard:   # the guard's verdict on this launch: AgentGuardError if it caught an agent that is not the fake one
+            guard.stop(); guard.check()
         return clean
 
     def close(self):

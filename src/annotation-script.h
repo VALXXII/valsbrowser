@@ -449,7 +449,9 @@ function sendSelect(info, selText, ev) {
   // V3: nothing changes on screen at the click; the host takes the edges and label over (« handoff »).
   m.seq = mine; settle(); m.mark = geometry(info);   // V3: what the screen shows (nothing changed since the click)
   m.at = at;   // when the user acted (event time on the system clock): the host measures click -> image ready
+  pending = mine; movedEarly = false;   // anim J3b: until its shot is over, a move is told
   post(m);
+  armStill(mine);   // choice B: the copy goes up once the page is still
 }
 function fullSelect(info, selText) {
   var m = describe(info, selText);
@@ -464,11 +466,36 @@ var lastSelText = null;
 // taken: it could contain the live frame). Before: the copy's edges and labels stayed at the old place for ~200 ms.
 var handed = null;   // the « handoff » serial while the copy stands in for the frame
 var retakeSerial = null, retakeTimer = 0;   // the lead's follow-up: the shot is retaken once the page has settled
-function copyMoved() {
+// Anim J3b, measured on the test server (16 Dec): the wheel scroll that follows a click usually starts BEFORE the host's
+// « handoff » reaches the page (the host shows its copy first: 65-134 ms on the UI thread, then the page's main thread may
+// be busy). Such a scroll was not « during the handoff »: nothing was said, and the copy, put up at the old place, stayed
+// for the whole shot (183-535 ms). Now a move between the selection and its handoff is told at once (« moved », early),
+// and the handoff of that selection is answered « moved » instead of « hidden » (the frame is never concealed): the host
+// drops its copy and takes the shot again once the page has settled. `pending`: the selection whose shot is not over.
+var EARLY = P.earlyMoved !== false;   // QA only (BROWSER_ANNOTATIONS_QA_J3B_LATE): the behaviour before, to measure it
+var pending = null, movedEarly = false, firstMoveT = 0;
+// Choice B (measured: putting the copy up blocks the host 70-160 ms, a scroll begun meanwhile is heard only after it): the
+// host puts its copy up only once the page has been still for 120 ms after the selection (« still »). A move in that time
+// is said at once (« moved », early) and the shot is taken after the settle (the retake): no copy over a moving page.
+var stillTimer = 0;
+function armStill(serial) {
+  if (stillTimer) clearTimeout(stillTimer);
+  if (!EARLY) { post({ op: 'still', serial: serial }); return; }   // QA: the behaviour before (no wait)
+  stillTimer = setTimeout(function () { stillTimer = 0; if (alive && pending === serial && !movedEarly) post({ op: 'still', serial: serial }); }, 120);
+}
+function utcNow() { return performance.timeOrigin ? performance.timeOrigin + performance.now() : Date.now(); }
+function copyMoved(ev) {
   if (retakeSerial !== null) armRetake();   // still moving: the settle starts again
-  if (handed === null) return;
-  var serial = handed; handed = null; conceal(false);
-  requestAnimationFrame(function () { requestAnimationFrame(function () { if (alive) post({ op: 'moved', serial: serial }); }); });
+  var t = ev && ev.timeStamp > 0 && performance.timeOrigin ? performance.timeOrigin + ev.timeStamp : utcNow();
+  if (handed === null) {
+    if (!EARLY || pending === null || movedEarly) return;
+    movedEarly = true; firstMoveT = t; if (stillTimer) { clearTimeout(stillTimer); stillTimer = 0; }
+    post({ op: 'moved', serial: pending, t: t, tp: utcNow(), early: true });   // the frame was never concealed: nothing to paint first
+    retakeSerial = pending; armRetake();
+    return;
+  }
+  var serial = handed; handed = null; conceal(false); firstMoveT = t;
+  requestAnimationFrame(function () { requestAnimationFrame(function () { if (alive) post({ op: 'moved', serial: serial, t: t, tp: utcNow() }); }); });
   retakeSerial = serial; armRetake();
 }
 // The settle: 150 ms without a scroll or a reflow (the bubble's rule, SettleBubble). Then the same « select » again, flagged
@@ -481,6 +508,7 @@ function armRetake() {
     if (!alive || serial === null || !cur || !frozen) return;
     var m = fullSelect(cur, lastSelText); if (!m) return;
     m.seq = serial; m.retake = true; settle(); m.mark = geometry(cur); m.at = Date.now();
+    pending = serial; movedEarly = false;   // its handoff comes next
     post(m);
   }, 150);
 }
@@ -986,7 +1014,7 @@ function onFocus(e) {
   down = []; keyboard = true; place(cur);
 }
 function onScroll() { if (follow) followPost();   // R39: the bubble moves with this very scroll, before any drawing
-  copyMoved();   // anim J3b: the native copy stands in for the frame: the live frame back, the copy dropped
+  copyMoved(arguments[0]);   // anim J3b: the native copy stands in for the frame (or is about to): the live frame back, the copy dropped
   if (xo) { xoHold = true; xoSync(null, true); }   // iframes case 2: the frame moved under a still pointer: its card goes (back at the next move)
   if (peek || tracking()) { schedule(); return; } if (follow || cmAny()) schedule(); if (off && !mark) return; if (!cur && !mark) return; if (cur && !frozen && px >= 0) haveMove = true; schedule(); }
 function onLeave(e) { if (!e.relatedTarget) inside = false; if (!idle() && !peek && !e.relatedTarget && !frozen) { haveMove = false; cur = null; place(null); xoSync(null); } }   // iframes case 2: out of the page (onto the card, too)
@@ -1558,6 +1586,7 @@ function teardown(fadeMs) {
   listeners = []; cur = null; down = [];
   if (insTimer) { clearTimeout(insTimer); insTimer = 0; }
   if (retakeTimer) { clearTimeout(retakeTimer); retakeTimer = 0; }
+  if (stillTimer) { clearTimeout(stillTimer); stillTimer = 0; }
   for (var a = 0; a < adopted.length; a++) { try { var rn = adopted[a]; rn.adoptedStyleSheets = rn.adoptedStyleSheets.filter(function (x) { return x !== sheet; }); } catch (e) {} }
   adopted = [];
   var ms = Math.max(0, Math.min(1000, +fadeMs || 0));
@@ -1574,16 +1603,25 @@ function cmd(op, arg) {
   if (op === 'exit') { teardown(arg); return; }   // anim J16: arg = the band's slide-out (ms), 0 under reduced motion
   if (op === 'hide') {
     conceal(true);
-    requestAnimationFrame(function () { requestAnimationFrame(function () { if (alive) post({ op: 'hidden', serial: arg }); }); });
+    requestAnimationFrame(function () { requestAnimationFrame(function () {
+      if (!alive) return;
+      // anim J3b bound: the host's forced shot (the page never settled) crops where the element is NOW, not at the click
+      var h = { op: 'hidden', serial: arg };
+      try { if (cur && cur.el && cur.el.isConnected) { var r = rectOf(cur); h.x = r2(r.x); h.y = r2(r.y); h.w = r2(r.w); h.h = r2(r.h); h.vw = innerWidth; h.vh = innerHeight; } } catch (e) {}
+      post(h);
+    }); });
     return;
   }
-  if (op === 'handoff') { conceal(true, true); handed = arg; post({ op: 'hidden', serial: arg }); return; }
+  if (op === 'handoff') {
+    if (EARLY && movedEarly && arg === pending) { post({ op: 'moved', serial: arg, t: firstMoveT, tp: utcNow(), early: true }); return; }   // anim J3b: moved already: never concealed
+    conceal(true, true); handed = arg; post({ op: 'hidden', serial: arg }); return;
+  }
   if (op === 'show') {
-    handed = null; conceal(false); syncShields();
+    handed = null; pending = null; movedEarly = false; retakeSerial = null; if (retakeTimer) { clearTimeout(retakeTimer); retakeTimer = 0; } conceal(false); syncShields();
     if (arg !== null && arg !== undefined) requestAnimationFrame(function () { requestAnimationFrame(function () { if (alive) post({ op: 'shown', serial: arg }); }); });
     return;
   }
-  if (op === 'resume') { conceal(false); frozen = false; ++seq; haveMove = px >= 0; schedule(); if (!haveMove) place(null); return; }
+  if (op === 'resume') { pending = null; movedEarly = false; retakeSerial = null; if (retakeTimer) { clearTimeout(retakeTimer); retakeTimer = 0; } conceal(false); frozen = false; ++seq; haveMove = px >= 0; schedule(); if (!haveMove) place(null); return; }
   if (op === 'point') { if (!off) selectAtPoint(arg.x, arg.y); return; }
   if (op === 'accent') {   // { accent: 'r,g,b', svg: cursor } — colours only: no move, no transition, no new selection
     var a = rgbList(arg && arg.accent); if (!a) return;

@@ -1,6 +1,14 @@
 {
   "ajouts": [
     {
+      "fr": "Onglets : « Dupliquer l’onglet » au clic droit ou Ctrl+Maj+K, la copie à droite.",
+      "en": "Tabs: “Duplicate tab” on right-click or Ctrl+Shift+K, the copy on its right."
+    },
+    {
+      "fr": "Chat : les étapes de l’agent s’affichent en direct, puis se rangent par type.",
+      "en": "Chat: the agent’s steps show live, then fold into one row of chips by type."
+    },
+    {
       "fr": "Chat : la jauge « Mémoire du chat » montre la place qui reste avant le résumé.",
       "en": "Chat: the “Chat memory” gauge shows the room left before it summarizes."
     },
@@ -10,6 +18,22 @@
     }
   ],
   "corrections": [
+    {
+      "fr": "Mode Annotation : les animations ne sautent plus (bandeau, cadre, cartes, aide).",
+      "en": "Annotation mode: animations no longer jump (banner, frame, cards, tutorial)."
+    },
+    {
+      "fr": "Réglages › Agents : une simple coche à la fin d’une installation.",
+      "en": "Settings › Agents: a simple check mark at the end of an install."
+    },
+    {
+      "fr": "Chat : il reste ouvert quand le navigateur relance un de ses processus internes.",
+      "en": "Chat: it stays open when the browser restarts one of its internal processes."
+    },
+    {
+      "fr": "Clés d’accès : on passe par le bouton du site, la clé sous le champ échouait.",
+      "en": "Passkeys: use the site’s passkey button, the one under the field failed."
+    },
     {
       "fr": "Chat : les animations ne sautent plus (fil, bulle, cartes, jauge).",
       "en": "Chat: animations no longer jump (thread, bubble, cards, gauge)."

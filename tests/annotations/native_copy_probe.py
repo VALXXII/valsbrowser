@@ -18,6 +18,11 @@ Scenarios (layout « panel »; a first click opens the panel, then each scenario
       stay as it was (a rectangle not glued to the page)?
 Each grab records the copy layer's visibility and rectangle (its HWND: class BrowserAnnotationLayer, click-through, no
 title). Report: report.json (verdict per scenario: reproduced / not reproduced / inconclusive, with the numbers).
+--scenario j3b (layout « panel »): the click + wheel scroll of J3b, `--repeat` times, each with its timeline on ONE clock (ms
+since 1970): the wheel dispatched, the page's first scroll event and first scrolled frame, the host's « select », copy up +
+handoff, « hidden », « moved » received and the copy hidden (its log, UTC), and in the screen grabs the first moved frame and
+the frame where the copy is really gone. Pass: gone within 60 ms of the first moved frame, and no grab without any frame
+outline in between (no flash). `--late`: the same build without the early « moved » (to measure the cause).
 --scenario growth (layout « comment »; the chat team's item, Fix's bubble audit #3): the bubble open on an element, lines
 added to its composer one by one; every grab compares the bubble's bottom corners with its rounded rest state — a square
 corner (the surface's bottom cut by the window region) in any grab while it grows = reproduced.
@@ -35,7 +40,9 @@ import chat_qa as C   # noqa: E402  (the tutorial marked as seen)
 
 ap = argparse.ArgumentParser()
 ap.add_argument('app'); ap.add_argument('label'); ap.add_argument('--ports', default='5197,9361')
-ap.add_argument('--scenario', default='copy', choices=('copy', 'growth'))
+ap.add_argument('--scenario', default='copy', choices=('copy', 'growth', 'j3b', 'restless'))
+ap.add_argument('--repeat', type=int, default=10)   # j3b: runs
+ap.add_argument('--late', action='store_true')      # j3b: BROWSER_ANNOTATIONS_QA_J3B_LATE (the behaviour before the early « moved »)
 args = ap.parse_args()
 SRC = pathlib.Path(args.app).resolve()
 PAGE_PORT, CDP_PORT = (int(x) for x in args.ports.split(','))
@@ -58,9 +65,11 @@ FIXTURE = """<!doctype html><html><head><meta charset="utf-8"><title>native copy
 .anim{margin:50px 0 0 60px;width:240px;height:70px;background:#eee;overflow:hidden}
 .anim>i{display:block;width:60px;height:70px;background:#c33;animation:sl .6s linear infinite alternate}
 @keyframes sl{to{transform:translateX(180px)}}
+.live{margin:50px 0 0 60px;width:300px;height:60px;background:#cde}
 .text{margin:50px 0 0 60px;width:420px;height:90px;background:repeating-linear-gradient(0deg,#cfd6e0 0 6px,#f4f4f3 6px 12px)}
 .spacer{height:3000px}</style></head><body>
-<div class="first"></div><div class="pad"><div></div><div></div><div></div></div><div class="anim"><i></i></div><div class="text"></div><div class="spacer"></div></body></html>"""
+<div class="first"></div><div class="pad"><div></div><div></div><div></div></div><div class="anim"><i></i></div><div class="text"></div><div class="live"></div><div class="spacer"></div>
+<script>function startLive(){var e=document.querySelector('.live'),k=0;(function f(){k++;e.style.height=(60+(k%2))+'px';requestAnimationFrame(f)})()}</script></body></html>"""
 
 
 def copy_app():
@@ -95,6 +104,7 @@ def launch():
         if k.upper().startswith(('BROWSER_CHAT_', 'BROWSER_ANNOTATIONS_', 'WEBVIEW2_')): env.pop(k)
     env['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = f'--remote-debugging-port={CDP_PORT} --remote-allow-origins=http://127.0.0.1:{CDP_PORT}'
     env['BROWSER_ANNOTATIONS_TEST'] = '1'
+    if args.late: env['BROWSER_ANNOTATIONS_QA_J3B_LATE'] = '1'
     home = BASE / 'home'
     for sub in ('AppData/Roaming', 'AppData/Local', '.local/bin'): (home / sub).mkdir(parents=True, exist_ok=True)
     env['USERPROFILE'] = str(home); env['HOMEDRIVE'] = str(home)[:2]; env['HOMEPATH'] = str(home)[2:]
@@ -309,8 +319,145 @@ def growth():
              'closed': bool(wait_log(r'bubble (closed|hidden)', 2))})
 
 
+UTC0 = time.time() * 1000 - time.perf_counter() * 1000   # perf_counter -> ms since 1970
+def utc(perf): return UTC0 + perf * 1000
+def accent_px(g, raw, r):   # pixels of the frame's accent (#3E67FF-ish) in r
+    x0, y0 = max(r[0], g.x0), max(r[1], g.y0); x1, y1 = min(r[2], g.x0 + g.w), min(r[3], g.y0 + g.h); n = 0; row = g.w * 4
+    for y in range(y0 - g.y0, y1 - g.y0):
+        b = raw[y * row + (x0 - g.x0) * 4: y * row + (x1 - g.x0) * 4]
+        for i in range(0, len(b), 4):
+            if b[i] > 200 and b[i + 2] < 110 and 70 < b[i + 1] < 140: n += 1
+    return n
+
+
+def restless_runs(n=3):
+    # the lead's review of 683e2623: an element that never stops moving (its height changes every frame: a reflow each frame)
+    # never lets the page settle — the shot must still come (forced, WITHOUT the native copy, after the 1 s bound), and the
+    # resume owed to the page must be sent (the page not left frozen)
+    rows = []
+    ev('window.scrollTo(0,0)'); time.sleep(0.4); ev('startLive()'); time.sleep(0.3)
+    for run in range(n):
+        s, r, k, pa = el_screen('.live'); box = (int(s[0]) - 40, int(s[1]) - 40, int(s[2]) + 40, int(s[3]) + 40)
+        x, y = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
+        mouse('mouseMoved', x, y); time.sleep(0.4)
+        before = len(LOG.read_text(encoding='utf-8', errors='replace').splitlines()) if LOG.exists() else 0
+        t0 = [0]
+        def act(): t0[0] = time.time() * 1000; click(x, y)
+        g, fr = record(box, act, 2.4)
+        time.sleep(0.6)
+        lines = LOG.read_text(encoding='utf-8', errors='replace').splitlines()[before:] if LOG.exists() else []
+        def first(pat):
+            for l in lines:
+                m = re.search(pat, l)
+                if m: return int(m.group(1))
+            return None
+        forced = first(r'j3b forced shot.*utc=(\d+)'); cap = next((l for l in lines if l.startswith('ANNOTATE capture ') and 'unavailable' not in l), None)
+        cap_t = first(r'ANNOTATE capture \d+x\d+.* utc-ms=(\d+)'); resumed = first(r'j3b resume sent \(owed\) utc=(\d+)')
+        up = [i for i, f in enumerate(fr) if f[1]]
+        row = {'run': run + 1, 'forced_ms': (forced - round(t0[0])) if forced else None, 'picture_ms': (cap_t - round(t0[0])) if cap_t else None, 'picture': bool(cap),
+               'copy_up_grabs': len(up), 'resume_sent_ms': (resumed - round(t0[0])) if resumed else None, 'failed': [l[:120] for l in lines if 'capture unavailable' in l]}
+        rows.append(row); say(f'restless run {run + 1}: {json.dumps(row)}')
+        pump_log(); time.sleep(0.5)
+    ok = [r for r in rows if r['picture'] and r['forced_ms'] is not None and r['copy_up_grabs'] == 0 and r['resume_sent_ms'] is not None]
+    verdict('J3b-restless', len(ok) != len(rows), {'runs': len(rows), 'pass': len(ok), 'rows': rows})
+
+
+def j3b_runs():
+    rows = []
+    for run in range(args.repeat):
+        ev('window.scrollTo(0,0)'); time.sleep(0.6); pump_log()
+        s, r, k, pa = el_screen('.text'); box = (int(s[0]) - 60, int(s[1]) - 160, int(s[2]) + 60, int(s[3]) + 60)
+        x, y = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
+        mouse('mouseMoved', x, y); time.sleep(0.4)
+        ev("(function(){window.__sc=[];window.__ff=0;var y0=scrollY;addEventListener('scroll',function(e){window.__sc.push(performance.timeOrigin+e.timeStamp)},{capture:true,passive:true});"
+           "function f(){if(!window.__ff&&scrollY!==y0)window.__ff=performance.timeOrigin+performance.now();if(!window.__ff)requestAnimationFrame(f)}requestAnimationFrame(f)})()")
+        logs_before = len(LOG.read_text(encoding='utf-8', errors='replace').splitlines()) if LOG.exists() else 0
+        tw = [0]
+        def act():
+            click(x, y); time.sleep(0.01); tw[0] = time.time() * 1000; mouse('mouseWheel', x, y, deltaX=0, deltaY=100)
+        g, fr = record(box, act, 1.4)
+        time.sleep(1.2)   # the retake (settle 150 ms) and the resume
+        sc = ev('window.__sc') or []; ff = ev('window.__ff') or 0
+        lines = LOG.read_text(encoding='utf-8', errors='replace').splitlines()[logs_before:] if LOG.exists() else []
+        def num(pat):
+            for l in lines:
+                m = re.search(pat, l)
+                if m: return int(m.group(1))
+            return None
+        host = {'select': num(r'j3b select seq=\d+ host-got=(\d+)'), 'copy_start': num(r'j3b copy seq=\d+ start=(\d+)'), 'copy_up_handoff': num(r'j3b copy seq=\d+ start=\d+ up\+handoff-sent=(\d+)'),
+                'hidden': num(r'j3b hidden seq=\d+ host-got=(\d+)'), 'moved_page_move': num(r'j3b moved.*page-move=(\d+)'), 'moved_page_post': num(r'j3b moved.*page-post=(\d+)'),
+                'moved_host_got': num(r'j3b moved.*host-got=(\d+)'), 'moved_copy_hidden': num(r'j3b moved.*copy-hidden=(\d+)'), 'early': any('j3b moved early' in l for l in lines),
+                'copy_hidden_after_shot': num(r'j3b copy-hidden \(after the shot\) utc=(\d+)'), 'retaken': any('shot retaken' in l for l in lines),
+                'captures': [l[:120] for l in lines if l.startswith('ANNOTATE capture')]}
+        up = [i for i, f in enumerate(fr) if f[1]]
+        strip = [box[0] + 2, box[1] + 2, box[2] - 2, box[1] + 40]   # page above the element: moves with the page only
+        hst = [region_hash(g, f[3], strip) for f in fr]
+        moved = next((i for i in range(1, len(fr)) if hst[i] != hst[0]), None)
+        # the original copy = the first contiguous block of grabs with the layer up; a later block is the retake's copy (put up
+        # after the page settled, at the new place): judged apart — the page must not move under it
+        first_end = None
+        if up:
+            first_end = up[0]
+            while first_end + 1 < len(fr) and fr[first_end + 1][1]: first_end += 1
+        last_up = first_end
+        gone = (first_end + 1 if first_end + 1 < len(fr) else None) if first_end is not None else None
+        later = [i for i in up if first_end is not None and i > first_end + 1]
+        retake_moving = [i for i in later if i > 0 and hst[i] != hst[i - 1]]
+        acc = [accent_px(g, f[3], box) for f in fr]
+        base = sorted(acc[: max(1, (up[0] if up else 5))])[-1] if acc else 0
+        flash = [i for i in range((up[0] if up else 0), min(len(fr), (gone or 0) + 8)) if base and acc[i] < base * 0.3]
+        t_moved = utc(fr[moved][0]) if moved is not None else None
+        t_gone = utc(fr[gone][0]) if gone is not None else None
+        outlived = (round(t_gone - t_moved) if (t_moved and t_gone and t_gone > t_moved) else (0 if (t_moved and t_gone) else None)) if up else 0   # no copy put up: nothing outlived
+        row = {'run': run + 1, 'wheel': round(tw[0]), 'page_first_scroll_event': round(sc[0]) if sc else None, 'page_first_scrolled_frame': round(ff) if ff else None,
+               'screen_first_moved_grab': round(t_moved) if t_moved else None, 'screen_copy_gone_grab': round(t_gone) if t_gone else None,
+               'copy_up_grabs': len(up), 'copy_outlived_first_move_ms': outlived, 'flash_grabs': len(flash), 'retake_copy_grabs': len(later),
+               'page_moved_under_retake_copy': len(retake_moving), 'host': host}
+        # the measure that matters (choice B): did the page scroll while a copy was up? For each copy (its « up » in the host's
+        # log), the page's scroll events between that and its hiding (host log, then the screen grab where the layer is gone)
+        ups = [int(m.group(1)) for l in lines for m in [re.search(r'j3b copy seq=\d+ start=\d+ up\+handoff-sent=(\d+)', l)] if m]
+        hides = sorted([int(m.group(1)) for l in lines for m in [re.search(r'copy-hidden=(\d+)', l) or re.search(r'copy-hidden \(after the shot\) utc=(\d+)', l)] if m])
+        stale = 0
+        for u in ups:
+            h = next((v for v in hides if v >= u), None)
+            during = [v for v in sc if u < v < (h or u + 2000)]
+            if during:
+                gone_t = next((utc(f[0]) for f in fr if not f[1] and utc(f[0]) > (h or u)), None)
+                stale = max(stale, round((gone_t or (h or u + 2000)) - during[0]))
+        row['copy_up_while_page_scrolled_ms'] = stale; row['copies'] = len(ups)
+        rows.append(row)
+        rel = lambda v: (round(v - tw[0]) if v else None)
+        say(f"j3b run {run + 1}: rel. to the wheel (ms): page scroll {rel(row['page_first_scroll_event'])}, page frame {rel(row['page_first_scrolled_frame'])}, "
+            f"screen moved {rel(row['screen_first_moved_grab'])}; host select {rel(host['select'])}, copy start {rel(host['copy_start'])}, copy up+handoff {rel(host['copy_up_handoff'])}, "
+            f"hidden {rel(host['hidden'])}, moved: page-move {rel(host['moved_page_move'])} page-post {rel(host['moved_page_post'])} host-got {rel(host['moved_host_got'])} "
+            f"copy-hidden {rel(host['moved_copy_hidden'])}{' (early)' if host['early'] else ''}, after-shot hide {rel(host['copy_hidden_after_shot'])}; screen gone {rel(row['screen_copy_gone_grab'])}; "
+            f"outlived {outlived} ms, flash grabs {len(flash)}, retaken {host['retaken']} (its copy {len(later)} grabs, page moving under it {len(retake_moving)}), "
+            f"not put up: {any('copy not put up' in l for l in lines)}, still: {rel(num(r'j3b still seq=\d+ host-got=(\d+)'))}")
+        try: ev("document.activeElement&&document.activeElement.blur&&document.activeElement.blur()")
+        except Exception: pass
+        pump_log()
+    # every run must end with its picture (a shot, retaken if spoilt): a capture line in the log
+    ok = [r for r in rows if r['copy_up_while_page_scrolled_ms'] <= 60 and r['flash_grabs'] == 0 and r['copies'] >= 1 and r['host']['captures']]
+    verdict('J3b-runs', len(ok) != len(rows), {'mode': 'late (before)' if args.late else 'early (fix)', 'runs': len(rows), 'pass': len(ok),
+            'copy_up_while_page_scrolled_ms': [r['copy_up_while_page_scrolled_ms'] for r in rows], 'copies': [r['copies'] for r in rows],
+            'outlived_first_move_ms (screen strip, labels included)': [r['copy_outlived_first_move_ms'] for r in rows], 'flash_grabs': [r['flash_grabs'] for r in rows]})
+    report['j3b_runs'] = rows
+
+
 try:
     copy_app(); launch(); time.sleep(2); pump_log()
+    if args.scenario == 'restless':
+        command(3060); assert wait_log(r'ANNOTATE mode on', 20), 'mode never on'
+        time.sleep(2)
+        s0, r0, k0, pa0 = el_screen('.first'); mouse('mouseMoved', (r0[0] + r0[2]) / 2, (r0[1] + r0[3]) / 2); time.sleep(0.3); click((r0[0] + r0[2]) / 2, (r0[1] + r0[3]) / 2)
+        wait_log(r'ANNOTATE capture', 10); time.sleep(3); pump_log()   # the panel opens at the first selection
+        restless_runs(); raise SystemExit(0)
+    if args.scenario == 'j3b':
+        command(3060); assert wait_log(r'ANNOTATE mode on', 20), 'mode never on'
+        time.sleep(2)
+        s0, r0, k0, pa0 = el_screen('.first'); mouse('mouseMoved', (r0[0] + r0[2]) / 2, (r0[1] + r0[3]) / 2); time.sleep(0.3); click((r0[0] + r0[2]) / 2, (r0[1] + r0[3]) / 2)
+        wait_log(r'ANNOTATE capture', 10); time.sleep(3); pump_log()   # the panel opens at the first selection
+        j3b_runs(); raise SystemExit(0)
     if args.scenario == 'growth':
         command(3060); assert wait_log(r'ANNOTATE mode on', 20), 'mode never on'
         time.sleep(2); growth(); raise SystemExit(0)
