@@ -303,7 +303,7 @@ std::wstring DeleteErrorText(const std::wstring& key,const std::wstring& regErro
     return TR(profile_delete_failed);
 }
 void FinalizeProfileDelete(){
-    if(!profileUndo.active||profileUndo.retry)return;   // never while « Réessayer » is offeredKillTimer(window,ProfileUndoTimerId);
+    if(!profileUndo.active||profileUndo.retry)return;KillTimer(window,ProfileUndoTimerId);   // never while « Réessayer » is offered
     if(!Profiles::Finalize(profileRoot,profileUndo.tomb))Log(L"PROFILES finalize deferred (purged at next start)");
     profileUndo=PendingDelete{};
 }
@@ -356,7 +356,7 @@ void ShowDeletedToast(){
 }
 // The countdown: one update per second; it pauses while the toast has the pointer or the focus.
 void ProfileUndoTick(){
-    if(!profileUndo.active){KillTimer(window,ProfileUndoTimerId);return;}
+    if(!profileUndo.active||profileUndo.retry){KillTimer(window,ProfileUndoTimerId);return;}   // « Réessayer » shows: no countdown, never hidden by a tick
     const bool held=contextToast.Window()&&(GetFocus()==contextToast.Window()||[]{POINT p;GetCursorPos(&p);RECT r{};GetWindowRect(contextToast.Window(),&r);return PtInRect(&r,p)!=FALSE;}());
     if(held){profileUndo.until+=250;return;}
     if(GetTickCount64()>=profileUndo.until){contextToast.Hide();FinalizeProfileDelete();return;}
@@ -412,12 +412,12 @@ NativeChrome::ProfileDeleteDialog::Dialog profileDeleteDialog;
 void AskDeleteProfile(const std::wstring& id,bool keyboard){
     Log(L"PROFILES delete asked "+id);
     if(!profilesEnabled||smoke||profileDeleteDialog.Open())return;
+    // One undo at a time, never finalised behind the user's back: a second delete waits (review L4).
+    // The pending notice is never replaced: it takes the focus (its countdown pauses) so « Annuler » is right there (« Réessayer » too: checked before any other notice).
+    if(profileUndo.active){Log(L"PROFILES delete refused while an undo is pending");if(contextToast.Visible())contextToast.Focus();return;}
     profileRegistry=Profiles::Load(profileRoot);const Profiles::Profile* p=profileRegistry.Find(id);if(!p)return;
     if(profileRegistry.items.size()<2){ErrorNotice(TR(profile_minimum_required),TR(profile_minimum_required_body));return;}
     if(profileRegistry.readOnly){Log(L"PROFILES read-only: "+profileRegistry.error);ErrorNotice(TR(profiles_read_only),DeleteErrorText(L"read-only",profileRegistry.error));return;}
-    // One undo at a time, never finalised behind the user's back: a second delete waits (review L4).
-    // The pending notice is never replaced: it takes the focus (its countdown pauses) so « Annuler » is right there.
-    if(profileUndo.active){Log(L"PROFILES delete refused while an undo is pending");if(contextToast.Visible())contextToast.Focus();return;}
     if(takeover.Busy()){Log(L"PROFILES delete refused while a take-over is in progress");ErrorNotice(TR(profile_delete_in_progress),TR(profile_delete_in_progress_body));return;}
     // Private windows share the default profile's engine folder: « Personnel » waits until they are closed (review M2).
     if(id==Profiles::DefaultId&&PrivateWindowsOpen()){ErrorNotice(TR(profile_close_private_first),TRF(profile_close_private_first_body,p->name));return;}
