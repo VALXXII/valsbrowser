@@ -1586,6 +1586,8 @@ I18N(settings_default_browser_later, L"Plus tard", L"Later")
 I18N(settings_default_browser_later_help, L"Ne plus proposer pendant 30 jours", L"Don't ask again for 30 days")
 I18N(settings_default_browser_make, L"Browser par défaut", L"Make default")
 I18N(settings_default_browser_help, L"Ouvre les Paramètres Windows, où vous choisissez Browser comme navigateur par défaut", L"Opens Windows Settings, where you choose Browser as your default browser")
+I18N(settings_default_browser_open_failed, L"Windows n’a pas pu ouvrir ses Paramètres.", L"Windows couldn’t open its Settings.")
+I18N(settings_default_browser_open_failed_body, L"Ouvrez Paramètres › Applications › Applications par défaut et choisissez Browser.", L"Open Settings › Apps › Default apps and choose Browser.")
 // Written into the Windows registration (Applications par défaut, type of a file in Explorer).
 I18N(default_browser_description, L"Navigateur web pour Windows.", L"Web browser for Windows.")
 I18N(default_browser_html_type, L"Document HTML Browser", L"Browser HTML Document")
