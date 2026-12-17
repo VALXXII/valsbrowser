@@ -96,8 +96,15 @@ inline float Baseline(Font f) {
     const float ascent = std::round(.96875f * f.size), descent = std::round(.2412f * f.size);
     return std::floor(ascent + (f.line - ascent - descent) / 2 + .5f);
 }
+// QC Fenêtres 23: the first-run window drawn smaller than its boards (a small screen) keeps its text at 12 DIP at
+// least: the smallest size, in the boards' units, that any text takes (0: none). A text under it grows to it, its line
+// box and tracking with it. Set by src/onboarding.h for its own drawing only (TextFloorScope).
+inline float& TextFloor() { static float floor = 0; return floor; }
+struct TextFloorScope { float was; explicit TextFloorScope(float f) : was(TextFloor()) { TextFloor() = f; } ~TextFloorScope() { TextFloor() = was; } };
+inline Font Floored(Font f) { const float floor = TextFloor(); if (floor > 0 && f.size > 0 && f.size < floor) { const float g = floor / f.size; f.size = floor; f.line *= g; f.tracking *= g; } return f; }
 inline IDWriteTextLayout* MakeLayout(Chrome& c, const std::wstring& text, float width, Font f, bool wrap, DWRITE_TEXT_ALIGNMENT align, bool trim) {
     auto* write = c.WriteFactory(); if (!write || text.empty()) return nullptr;
+    f = Floored(f);
     IDWriteTextFormat* format = nullptr;
     if (FAILED(write->CreateTextFormat(L"Inter Display", c.FontCollection(), static_cast<DWRITE_FONT_WEIGHT>(f.weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, f.size, L"fr-FR", &format))) return nullptr;
     format->SetWordWrapping(wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
@@ -146,7 +153,7 @@ inline void Spans(Chrome& c, const std::vector<Span>& runs, D2D1_RECT_F box, Fon
 // Height of `text` wrapped in `width` (whole line boxes).
 inline float WrappedHeight(Chrome& c, const std::wstring& text, float width, Font f) {
     auto* layout = MakeLayout(c, text, width, f, true, DWRITE_TEXT_ALIGNMENT_LEADING, false); if (!layout) return f.line;
-    DWRITE_TEXT_METRICS m{}; layout->GetMetrics(&m); layout->Release(); return std::max(f.line, static_cast<float>(m.lineCount) * f.line);
+    DWRITE_TEXT_METRICS m{}; layout->GetMetrics(&m); layout->Release(); f = Floored(f); return std::max(f.line, static_cast<float>(m.lineCount) * f.line);
 }
 
 // ---- Shapes ---------------------------------------------------------------------------------------------

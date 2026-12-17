@@ -22,6 +22,10 @@
 // travels between its two framings (ease-out), the new content fades in; reduced motion: 120 ms, opacity only,
 // shaders still. Hover 120 ms. Frames come from the display's clock (src/frame-clock.h), only while something
 // moves and the window is visible.
+// Small screen (QC Fenêtres 23, Paper « Proposition — QC Fenêtres 23 · Accueil sur petit écran »): the window is drawn
+// smaller to keep 16 DIP of margin in the work area, never with a text under 12 DIP; if it still does not fit it gets
+// shorter: the header (language, title, close) and the footer (buttons) stay, the middle scrolls (wheel, its bar, Tab).
+// The footer's text (a reason, board 5.1's help) sits between the buttons on 2 lines at most, else above them.
 // Keyboard: Tab / Maj+Tab through the controls then the buttons, Entrée = the focused control, else the main
 // button; Espace toggles; ← → on the icon strip and the sliders (Maj 10, Page 30, Début / Fin); Échap leaves (in the
 // name field, a first Échap puts back the name it had when the field took the focus, the next one leaves).
@@ -127,6 +131,17 @@ public:
     static constexpr UINT FrameMessage = WM_APP + 0x4F0, HostMessage = WM_APP + 0x4F1, ReplayDoneMessage = WM_APP + 0x4F2, SourcesMessage = WM_APP + 0x4F3;
     static constexpr float TextGamma = OnboardingParts::TextGamma, TextContrast = OnboardingParts::TextContrast;
     static constexpr float WelcomeRaise = 35.5f / 721;   // (579 - 508) / 2 over the picture box
+    // QC Fenêtres 23: the window on a work area of workW × workH DIP: k the scale (down to 85.7 % from 125 %, never under
+    // 100 % of the pixels: the texts stay at 12 DIP at least), height the window's height in the boards' units.
+    // 1366 × 768 at 150 % (911 × 464 DIP): k 0.857, 617 × 432. 1024 × 600 at 100 % (552 DIP): k 1, 720 × 520.
+    struct Fit { float k = 1, height = Layout::height; };
+    static Fit FitFor(UINT dpi, float workW, float workH) {
+        const float kFit = std::min({1.f, (workH - 32) / Layout::height, (workW - 32) / Layout::width});
+        const float lowest = std::max(96.f / static_cast<float>(dpi ? dpi : 96), 12.f / 14);
+        Fit f; f.k = std::min(1.f, std::max(kFit, lowest));
+        f.height = std::clamp(std::floor((workH - 32) / f.k), MinHeight, Layout::height);
+        return f;
+    }
 private:
     struct Item { int id; D2D1_RECT_F r; };
     using Layer = Onboarding::Shaders::Layer;   // src/shader-layer.h (shared with the Réglages card)
@@ -142,6 +157,12 @@ private:
     bool errorLasting_ = false;   // board 5.1: the cause stays (QC Fenêtres 20): no Retour, the main button picks another browser
     std::vector<Item> items_; Screen arranged_ = Screen::Welcome;   // whose boxes items_ holds
     UINT dpi_ = 96; bool done_ = false, keyboard_ = false, offscreen_ = false, syncingEdit_ = false, menuOpen_ = false;
+    // QC Fenêtres 23: k_ the window's scale (1: the boards' size), height_ its height in the boards' units (580: whole),
+    // scroll_ how far the middle is scrolled up from its bottom (0: the fields in view), the footer's extra row (its text
+    // above the buttons) easing from footerFrom_ to footerTo_. pass_: the band being drawn when the window is cut in three.
+    float k_ = 1, height_ = Layout::height, scroll_ = 0, footerFrom_ = 0, footerTo_ = 0, editK_ = 0, dragFrom_ = 0, dragScroll_ = 0;
+    Motion::Time footerAt_{}; bool scrollDragging_ = false;
+    enum class Pass { All, Header, Middle, Footer }; Pass pass_ = Pass::All;
     int focus_ = None, hover_ = None, pressed_ = None, dragging_ = None;
     std::map<int, float> glow_; float iconScroll_ = 0, iconScrollTarget_ = 0;
     Motion::Time opened_{}, lastStep_{}, changed_{}, left_{}, outroStart_{}, importStarted_{}, importAnsweredAt_{};
@@ -160,7 +181,40 @@ private:
     bool replaying_ = false, exitReplay_ = false; Motion::Time replayUntil_{}; OnboardingHandoff::Stage previewStage_;
 
     // ---- small helpers ----
-    float Scale() const { return dpi_ / 96.f; }
+    float Scale() const { return dpi_ / 96.f * k_; }   // DIP of the boards' units on this screen, in device pixels per 96
+    // ---- QC Fenêtres 23: header 0 – 48, footer 66 (+ its text row), the middle in between scrolls ----
+    static constexpr float HeaderH = 48, FooterH = 66, FooterGap = 10, FadeH = 24, MinHeight = 240;
+    float TextFloorNow() const { return k_ < 1 ? 12 / k_ : 0; }   // texts never under 12 DIP: 14 → 12, the 12s stay 12
+    bool FooterMoving(Motion::Time now) const { return footerFrom_ != footerTo_ && !offscreen_ && !options_.reduced && Ms(footerAt_, now) < 220; }
+    float FooterExtra() const { const auto now = Motion::Now(); return FooterMoving(now) ? footerFrom_ + (footerTo_ - footerFrom_) * EaseOut(Ms(footerAt_, now) / 220.f) : footerTo_; }
+    float MiddleBottom() const { return height_ - FooterH - FooterExtra(); }
+    float Overflow() const { return std::max(0.f, Layout::height - height_ + FooterExtra()); }   // what the middle cannot show
+    bool Banded() const { return Overflow() > .01f; }
+    float MiddleShift() const { return MiddleBottom() - (Layout::height - FooterH) + scroll_; }   // a board's y to the window's, in the middle
+    float FooterShift() const { return height_ - Layout::height; }   // the footer keeps the window's bottom
+    enum class Band { Header, Middle, Footer };
+    static Band BandOf(int id) { return id == Lang || id == Close ? Band::Header : id >= Primary && id <= Unsaved ? Band::Footer : Band::Middle; }
+    float ShiftOf(int id) const { if (!Banded()) return 0; const Band b = BandOf(id); return b == Band::Header ? 0 : b == Band::Footer ? FooterShift() : MiddleShift(); }
+    D2D1_RECT_F OnWindow(int id, D2D1_RECT_F r) const { const float d = ShiftOf(id); return {r.left, r.top + d, r.right, r.bottom + d}; }
+    void SetFooter(float extra) {
+        if (std::fabs(extra - footerTo_) < .01f) return;
+        footerFrom_ = FooterExtra(); footerTo_ = extra; footerAt_ = Motion::Now(); RequestFrame();
+    }
+    void ScrollTo(float to) {
+        const float s = std::clamp(to, 0.f, Overflow()); if (std::fabs(s - scroll_) < .01f) return;
+        scroll_ = s; if (edit_ && IsWindowVisible(edit_)) PlaceEdit(); Invalidate();
+    }
+    // Tab (or a click) on a control of the middle brings it into view, 8 clear of the band's edges.
+    void Reveal(int id) {
+        if (!Banded() || BandOf(id) != Band::Middle) return;
+        const auto r = id == Icons ? Strip() : Rect(id); if (r.bottom <= r.top) return;
+        const float top = r.top + MiddleShift(), bottom = r.bottom + MiddleShift(); float to = scroll_;
+        if (top < HeaderH + 8) to += HeaderH + 8 - top; else if (bottom > MiddleBottom() - 8) to -= bottom - (MiddleBottom() - 8);
+        ScrollTo(to);
+    }
+    struct Knob { float top, length; };
+    Knob ScrollThumb() const { const float band = MiddleBottom() - HeaderH, over = Overflow(), len = std::max(24.f, band * band / (band + over)); return {HeaderH + (band - len) * (over > 0 ? 1 - scroll_ / over : 1), len}; }
+    bool OnScrollbar(float x, float y) const { return Banded() && x >= Layout::width - 12 && y >= HeaderH && y < MiddleBottom(); }
     int Px(float dip) const { return static_cast<int>(std::lround(dip * Scale())); }
     static float Ms(Motion::Time from, Motion::Time to) { return static_cast<float>(std::chrono::duration<double, std::milli>(to - from).count()); }
     static float EaseOut(float u) { u = Motion::Clamp(u); const float v = 1 - u; return 1 - v * v * v * v; }   // ≈ cubic-bezier(.23, 1, .32, 1)
@@ -278,6 +332,7 @@ private:
     }
     void Arrange() { Arrange(flow_.screen()); }
     void Arrange(Screen s) {
+        const K::TextFloorScope textFloor(TextFloorNow());
         items_.clear(); arranged_ = s;
         if (s == Screen::Closed || s == Screen::Outro) return;
         if (s == Screen::Profile) {
@@ -292,6 +347,44 @@ private:
         }
         for (const auto& b : ButtonBoxes(s)) items_.push_back(b);
         items_.push_back({Lang, LangBox(s)}); items_.push_back({Close, CloseBox(s)});
+        if (s == flow_.screen()) SetFooter(FooterRowFor(s));
+    }
+    // QC Fenêtres 23, the footer's text (a refused name, a profile not saved, board 5.1's help): between the buttons on
+    // 2 lines at most, else above them on the whole width (a second row, 10 above the buttons, the middle shorter).
+    struct FooterText { std::wstring text; D2D1_RECT_F between{}; bool chip = false; };
+    static K::Font FooterFont() { return {12, 16, 400, 0}; }
+    bool FooterTextOf(Screen s, FooterText& out) const {
+        if (s == Screen::Profile && nameError_ != Profiles::NameError::None) { const auto b = Rect(Back); out.text = NameErrorText(); out.between = {b.right + 12, b.top, Rect(Primary).left - 12, b.bottom}; return Placed(b); }
+        if (s == Screen::Profile && saveFailure_ != SaveFailure::None) { out.text = SaveFailureText(); out.between = SaveFailureBox(); return Placed(Rect(Back)); }
+        if (s == Screen::ImportError) { const auto skip = Rect(SkipStep); out.text = TR(onboarding_import_later); out.between = {skip.right + 4, skip.top, Rect(Primary).left - 12, skip.bottom}; out.chip = true; return Placed(skip); }
+        return false;
+    }
+    static float TextRoom(const FooterText& f, float width) { return f.chip ? width - (8 + 14 + 4) - 8 : width; }   // the chip: info glyph on the left, 8 on the right
+    float LinesOf(const std::wstring& text, float width) { const K::Font f = FooterFont(); return K::WrappedHeight(*c_, text, width, f) / K::Floored(f).line; }
+    bool FooterAbove(const FooterText& f) { return LinesOf(f.text, TextRoom(f, f.between.right - f.between.left)) > 2.01f; }
+    float FooterRowFor(Screen s) {
+        FooterText f; if (!FooterTextOf(s, f) || !FooterAbove(f)) return 0;
+        return K::WrappedHeight(*c_, f.text, TextRoom(f, Layout::barRight - Layout::barLeft), FooterFont()) + FooterGap;
+    }
+    void DrawFooterText(Screen s, float alpha) {
+        if (pass_ == Pass::Header || pass_ == Pass::Middle) return;
+        FooterText f; if (!FooterTextOf(s, f)) return;
+        const K::Font font = FooterFont(); const float line = K::Floored(font).line;
+        const bool above = FooterAbove(f);
+        const float room = TextRoom(f, above ? Layout::barRight - Layout::barLeft : f.between.right - f.between.left), h = K::WrappedHeight(*c_, f.text, room, font);
+        if (!f.chip) {   // a reason, in danger: centred on the button row, or above the buttons
+            const D2D1_RECT_F box = above ? D2D1_RECT_F{Layout::barLeft, f.between.top - FooterGap - h, Layout::barRight, f.between.top - FooterGap}
+                                          : D2D1_RECT_F{f.between.left, (f.between.top + f.between.bottom - h) / 2, f.between.right, (f.between.top + f.between.bottom + h) / 2};
+            K::Text(*c_, f.text, box, font, K::Col(K::Token::danger, alpha), DWRITE_TEXT_ALIGNMENT_LEADING, true);
+            return;
+        }
+        // 1CES-0: canvas chip, radius 8, padding 6 / 8, gap 4, 4 after « Passer »; on two lines it grows from the row's centre.
+        const float textW = std::min(K::Width(*c_, f.text, font), room), chipH = h + 12;
+        const D2D1_RECT_F chip = above ? Box(Layout::barLeft - 8, f.between.top - FooterGap - h - 6, 8 + 14 + 4 + textW + 8, chipH)
+                                       : Box(f.between.left, (f.between.top + f.between.bottom) / 2 - chipH / 2, 8 + 14 + 4 + textW + 8, chipH);
+        K::Fill(*c_, chip, 8, K::Col(K::Token::canvas, alpha));
+        glyphs_.Fill(*c_, K::Path::info, Box(chip.left + 8, chip.top + 7 + (line - 16) / 2, 14, 14), 112, PopupKit::White(.6f * alpha));
+        K::Text(*c_, f.text, {chip.left + 26, chip.top + 6, chip.left + 26 + textW + 1, chip.bottom}, font, PopupKit::White(.6f * alpha), DWRITE_TEXT_ALIGNMENT_LEADING, true);
     }
     D2D1_RECT_F Rect(int id) const { for (const auto& i : items_) if (i.id == id) return i.r; return {}; }
     bool Enabled(int id) const {
@@ -307,9 +400,11 @@ private:
     }
     int Hit(float x, float y) const {
         if (replaying_) return None;
+        const bool banded = Banded();
         for (auto it = items_.rbegin(); it != items_.rend(); ++it) {
-            if (!In(it->r, x, y)) continue;
-            if (it->id >= IconBase && !In(Strip(), x, y)) continue;
+            if (!In(OnWindow(it->id, it->r), x, y)) continue;
+            if (banded && BandOf(it->id) == Band::Middle && (y < HeaderH || y >= MiddleBottom())) continue;   // under the header or the footer
+            if (it->id >= IconBase && !In(OnWindow(Icons, Strip()), x, y)) continue;
             return Enabled(it->id) ? it->id : None;
         }
         return None;
@@ -355,7 +450,7 @@ private:
     }
     // Something other than a shader loop is in motion (every tick is a new picture).
     bool Animating() const {
-        if (changing_ || entering_ || leaving_ || replaying_ || exitRunning_) return true;
+        if (changing_ || entering_ || leaving_ || replaying_ || exitRunning_ || FooterMoving(Motion::Now())) return true;
         if (std::fabs(iconScroll_ - iconScrollTarget_) > .01f) return true;
         if (flow_.screen() == Screen::ImportRunning || BarArriving()) return true;
         for (const auto& g : glow_) { const float want = g.first == hover_ ? 1.f : 0.f; if (std::fabs(g.second - want) > .001f) return true; }
@@ -390,7 +485,7 @@ private:
         const Screen now = flow_.screen();
         if (now == before) { Arrange(); Invalidate(); return; }
         if (now == Screen::Closed) { Leave(); return; }
-        from_ = shown_; shown_ = now; changed_ = Motion::Now(); changing_ = !offscreen_; saveFailure_ = SaveFailure::None;
+        from_ = shown_; shown_ = now; changed_ = Motion::Now(); changing_ = !offscreen_; saveFailure_ = SaveFailure::None; scroll_ = 0;
         focus_ = None; hover_ = None; pressed_ = None; dragging_ = None; ShowEdit(false);
         if (now == Screen::ImportPick && !sourcesLoaded_ && !sourcesLoading_) RequestSources();
         if (now == Screen::Outro) outroStart_ = changed_;
@@ -427,9 +522,9 @@ private:
     void Leave() { if (leaving_ || done_) return; ShowEdit(false); leaving_ = true; left_ = Motion::Now(); if (offscreen_ || !hwnd_) { done_ = true; return; } RequestFrame(); }
     void SaveProfile() {
         draft_.name = Profiles::TrimName(draft_.name);
-        if (draft_.name.empty()) { nameError_ = Profiles::NameError::Empty; Invalidate(); return; }
+        if (draft_.name.empty()) { nameError_ = Profiles::NameError::Empty; Arrange(); Invalidate(); return; }
         nameError_ = options_.hooks.saveProfile ? options_.hooks.saveProfile(draft_) : Profiles::NameError::None;
-        if (nameError_ != Profiles::NameError::None) { saveFailure_ = SaveFailure::None; return; }
+        if (nameError_ != Profiles::NameError::None) { saveFailure_ = SaveFailure::None; Arrange(); Invalidate(); return; }
         // QC Fenêtres 21: never on as if saved when nothing was written; the reason replaces the buttons' gap.
         saveFailure_ = options_.hooks.saveFailure ? options_.hooks.saveFailure() : SaveFailure::None;
         if (saveFailure_ == SaveFailure::None) { layers_[Grain].Drop(); flow_.ProfileAccepted(); return; }
@@ -465,29 +560,29 @@ private:
         if (uia_.Attached()) uia_.ChildrenChanged(0);
     }
     POINT Below(D2D1_RECT_F r) const { POINT p{Px(r.left), Px(r.bottom + 4)}; ClientToScreen(hwnd_, &p); return p; }
-    int Menu(const std::vector<ContextMenu::Item>& items, D2D1_RECT_F anchor, bool keyboard) {
+    int Menu(const std::vector<ContextMenu::Item>& items, int anchor, bool keyboard) {
         if (!hwnd_ || offscreen_) return 0;
-        menuOpen_ = true; Invalidate();
-        const int chosen = menu_.Track(items, Below(anchor), nullptr, keyboard, options_.reduced, false, true);
+        Reveal(anchor); menuOpen_ = true; Invalidate();
+        const int chosen = menu_.Track(items, Below(OnWindow(anchor, Rect(anchor))), nullptr, keyboard, options_.reduced, false, true);
         menuOpen_ = false; Invalidate(); return chosen;
     }
     void LanguageMenu(bool keyboard) {
         std::vector<ContextMenu::Item> items;
         for (I18n::Locale l : {I18n::Locale::Fr, I18n::Locale::En}) { ContextMenu::Item i; i.id = 1 + static_cast<int>(l); i.label = UiLanguage::Autonym(l); i.checked = l == I18n::Current(); items.push_back(i); }
-        const int chosen = Menu(items, Rect(Lang), keyboard);
+        const int chosen = Menu(items, Lang, keyboard);
         if (chosen) SetLanguage(chosen == 2 ? I18n::Locale::En : I18n::Locale::Fr);
     }
     void BrowserMenu(bool keyboard) {
         std::vector<ContextMenu::Item> items;
         for (std::size_t n = 0; n < sources_.size(); ++n) { ContextMenu::Item i; i.id = static_cast<int>(n) + 1; i.label = NativeUI::EscapeMenuText(sources_[n].name); i.description = sources_[n].detail; i.enabled = sources_[n].available; i.checked = static_cast<int>(n) == pick_.browser; i.image = sources_[n].logo; if (!i.image) i.icon = SourceIcon(sources_[n]); items.push_back(i); }
-        const int chosen = Menu(items, Rect(Browser), keyboard);
+        const int chosen = Menu(items, Browser, keyboard);
         if (chosen && chosen - 1 != pick_.browser) { pick_.browser = chosen - 1; pick_.profile = 0; SyncImport(); Arrange(); Invalidate(); }
     }
     void ProfileMenu(bool keyboard) {
         const auto* s = Source(); if (!s) return;
         std::vector<ContextMenu::Item> items;
         for (std::size_t n = 0; n < s->profiles.size(); ++n) { ContextMenu::Item i; i.id = static_cast<int>(n) + 1; i.label = NativeUI::EscapeMenuText(s->profiles[n].label); i.checked = static_cast<int>(n) == pick_.profile; items.push_back(i); }
-        const int chosen = Menu(items, Rect(Profile), keyboard);
+        const int chosen = Menu(items, Profile, keyboard);
         if (chosen) { pick_.profile = chosen - 1; SyncImport(); Invalidate(); }
     }
     void SelectIcon(int slot) {
@@ -539,6 +634,7 @@ private:
         if (id == Name) { FocusName(true); return; }
         ShowEdit(false); focus_ = id; if (hwnd_ && GetFocus() != hwnd_ && !offscreen_) SetFocus(hwnd_);
         if (id == Icons) RevealIcon(true);
+        Reveal(id);
         Invalidate();
     }
     void TabTo(bool back) {
@@ -584,13 +680,17 @@ private:
     void SyncEdit() { if (!edit_) return; syncingEdit_ = true; SetWindowTextW(edit_, draft_.name.c_str()); syncingEdit_ = false; }
     void PlaceEdit() {
         if (!edit_) return;
-        if (editDpi_ != dpi_) {
+        if (editDpi_ != dpi_ || editK_ != k_) {   // 14, or 12 DIP at least on a window drawn smaller (QC Fenêtres 23)
             if (editFont_) DeleteObject(editFont_);
-            editFont_ = CreateFontW(-Px(14), 0, 0, 0, FW_MEDIUM, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Inter Display");
-            SendMessageW(edit_, WM_SETFONT, reinterpret_cast<WPARAM>(editFont_), TRUE); editDpi_ = dpi_;
+            editFont_ = CreateFontW(-Px(std::max(14.f, TextFloorNow())), 0, 0, 0, FW_MEDIUM, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Inter Display");
+            SendMessageW(edit_, WM_SETFONT, reinterpret_cast<WPARAM>(editFont_), TRUE); editDpi_ = dpi_; editK_ = k_;
         }
-        const auto f = NameField(); const int x0 = Px(f.left + 10), y0 = Px(f.top + 6), x1 = Px(f.right - 10), y1 = Px(f.top + 26);
+        const auto f = OnWindow(Name, NameField()); const int x0 = Px(f.left + 10), y0 = Px(f.top + 6), x1 = Px(f.right - 10), y1 = Px(f.top + 26);
         SetWindowPos(edit_, HWND_TOP, x0, y0, x1 - x0, y1 - y0, SWP_NOACTIVATE);
+        if (Banded()) {   // the part under the header or the footer is not shown
+            const int top = std::max(0, Px(HeaderH) - y0), bottom = std::min(y1 - y0, Px(MiddleBottom()) - y0);
+            SetWindowRgn(edit_, CreateRectRgn(0, top, x1 - x0, std::max(top, bottom)), TRUE);
+        } else SetWindowRgn(edit_, nullptr, TRUE);
     }
     void ShowEdit(bool show) {
         if (!edit_) return;
@@ -600,7 +700,7 @@ private:
     void FocusName(bool selectAll) {
         if (flow_.screen() != Screen::Profile) return;
         if (focus_ != Name) nameAtFocus_ = draft_.name;
-        focus_ = Name; Invalidate(); if (!edit_) return;
+        focus_ = Name; Reveal(Name); Invalidate(); if (!edit_) return;
         SyncEdit(); ShowEdit(true); SetFocus(edit_);
         if (selectAll) SendMessageW(edit_, EM_SETSEL, 0, -1);
         Invalidate();
@@ -733,6 +833,7 @@ private:
     }
     void DrawMock(float x, float y, float w, float bookmarks, float alpha) {
         auto* t = c_->RenderTarget(); if (alpha <= 0) return;
+        const K::TextFloorScope picture(0);   // the browser in the picture keeps its own small texts
         if (bookmarks < 1) {
             const float s = w / Layout::mockUnits;
             if (auto* b = c_->AssetBitmap(L"onboarding\\mock-plain.png")) K::DrawBitmap(t, b, Box(x, y, Layout::mockPlainUnits * s, Layout::mockPlainH * s), alpha);
@@ -786,6 +887,7 @@ private:
         OnboardingParts::FooterButton(*c_, r, label, raisedOrAccent, accent, weight, glow, press, enabled, focus_ == id && keyboard_, alpha);
     }
     void DrawButtons(Screen s, float alpha) {
+        if (pass_ == Pass::Header || pass_ == Pass::Middle) return;
         const unsigned accent = s == Screen::Welcome ? K::Token::accent : 0;
         const auto fill = K::Accent(draft_); const unsigned profile = (static_cast<unsigned>(fill.r) << 16) | (static_cast<unsigned>(fill.g) << 8) | fill.b;
         for (const auto& b : LeftButtons(s)) DrawButton(b.id, b.label, K::Token::raised, false, ButtonWeight(s), alpha);
@@ -799,6 +901,7 @@ private:
         OnboardingParts::HeaderControls(*c_, glyphs_, lang, close, tone, alpha);
     }
     void DrawTitle(const std::wstring& text, const char* icon, float side, float vx, float vy, float alpha) {
+        if (pass_ == Pass::Middle || pass_ == Pass::Footer) return;
         const K::Font f{16, 16, 600, -.56f}; const float w = K::Width(*c_, text, f), total = 16 + 4 + w, left = Sx(Layout::titleCentre - total / 2), top = Layout::titleTop;
         // 1C7C-0 sits at top 16.4 + the 1 px border, moved by a transform: the engine keeps the fraction (the
         // glyph is antialiased across two rows) and the text lands one row lower than a box at 17 would put it.
@@ -879,14 +982,7 @@ private:
         K::Fill(*c_, Box(Sx(283.5f), Layout::labelTop, 1, 56), 0, PopupKit::White(K::Token::focus * alpha));
         DrawSlider(Hue, alpha); DrawSlider(Intensity, alpha);
         DrawButtons(Screen::Profile, alpha);
-        if (nameError_ != Profiles::NameError::None) {
-            const auto back = Rect(Back); const std::wstring why = NameErrorText();
-            K::Text(*c_, why, {back.right + 12, back.top + 8, Rect(Primary).left - 12, back.bottom}, {12, 16, 400, 0}, K::Col(K::Token::danger, alpha), DWRITE_TEXT_ALIGNMENT_LEADING, false, true);
-        } else if (saveFailure_ != SaveFailure::None) {   // QC Fenêtres 21: same place and style, 12 after the last left button, 2 lines at most, centred on the row
-            const auto r = SaveFailureBox(); const K::Font f{12, 16, 400, 0}; const std::wstring why = SaveFailureText();
-            const float h = std::min(32.f, K::WrappedHeight(*c_, why, r.right - r.left, f)), top = (r.top + r.bottom - h) / 2;
-            K::Text(*c_, why, {r.left, top, r.right, top + h}, f, K::Col(K::Token::danger, alpha), DWRITE_TEXT_ALIGNMENT_LEADING, true);
-        }
+        DrawFooterText(Screen::Profile, alpha);   // a refused name, or (QC Fenêtres 21) a profile not saved: 12 after the last left button, centred on the row
     }
     D2D1_RECT_F SaveFailureBox() const {
         const auto left = Rect(saveFailure_ == SaveFailure::Busy ? Unsaved : Back), primary = Rect(Primary);
@@ -936,12 +1032,7 @@ private:
         K::Text(*c_, ErrorTitle(), {1, 418, 719, 438}, Label(), K::Col(K::Token::danger, alpha), DWRITE_TEXT_ALIGNMENT_CENTER);
         K::Text(*c_, errorDetail_, {32, 439, 688, 455}, {12, 16, 400, 0}, K::Col(K::Token::danger, alpha), DWRITE_TEXT_ALIGNMENT_CENTER, false, true);   // 1CEQ-0: measured one row above 440 on the board
         DrawImportFlow(2, now, alpha); DrawButtons(Screen::ImportError, alpha);
-        // 1CES-0: canvas chip, radius 8, padding 6 / 8, gap 4, 4 after « Passer ».
-        const auto skip = Rect(SkipStep); const K::Font small{12, 16, 400, 0}; const std::wstring later = TR(onboarding_import_later);
-        const float w = 8 + 14 + 4 + K::Width(*c_, later, small) + 8; const D2D1_RECT_F chip = Box(skip.right + 4, skip.top + 2, w, 28);
-        K::Fill(*c_, chip, 8, K::Col(K::Token::canvas, alpha));
-        glyphs_.Fill(*c_, K::Path::info, Box(chip.left + 8, chip.top + 7, 14, 14), 112, PopupKit::White(.6f * alpha));
-        K::Text(*c_, later, {chip.left + 26, chip.top + 6, chip.right + 8, chip.bottom}, small, PopupKit::White(.6f * alpha));
+        DrawFooterText(Screen::ImportError, alpha);   // « Vous pourrez importer vos données plus tard… »
     }
     void DrawAnnotation(float alpha) {
         const auto accent = K::Accent(draft_);
@@ -953,6 +1044,7 @@ private:
     }
     void DrawContent(Screen s, Motion::Time now, float alpha) {
         if (alpha <= 0) return;
+        if (pass_ == Pass::Footer) { DrawButtons(s, alpha); DrawFooterText(s, alpha); return; }   // nothing of the middle in the footer's band
         switch (s) {
         case Screen::Welcome:
             K::Text(*c_, TR(onboarding_welcome_title), {1, 426, 719, 464}, {32, 38, 500, -1.12f}, K::Col(K::Token::text, alpha), DWRITE_TEXT_ALIGNMENT_CENTER);
@@ -972,6 +1064,12 @@ private:
     void Draw(Motion::Time now) {
         auto* t = c_->RenderTarget(); if (!t) return;
         TextLook(t);
+        // QC Fenêtres 23: the boards' units scaled by k_; cut in three bands (header, scrolling middle, footer) when the
+        // window is shorter than the board or its footer has a second row.
+        const K::TextFloorScope textFloor(TextFloorNow());
+        D2D1_MATRIX_3X2_F base; t->GetTransform(&base); const D2D1_MATRIX_3X2_F scaled = D2D1::Matrix3x2F::Scale(k_, k_) * base;
+        t->SetTransform(scaled);
+        scroll_ = std::clamp(scroll_, 0.f, Overflow()); const bool banded = Banded(); const float middleBottom = MiddleBottom();
         const Screen to = shown_, from = changing_ ? from_ : shown_; const float raw = Change(now); float u = EaseOut(raw);
         const bool tuned = Tuned(); Onboarding::Tuning::Frame tf;
         if (tuned) { tf = Onboarding::Tuning::At(Tune(), Ms(changed_, now)); u = tf.mock; }
@@ -984,7 +1082,9 @@ private:
             if (s == Screen::ImportRunning || s == Screen::ImportDone || s == Screen::ImportError) Shade(Gem, t, now, loops);
         }
         const float toneFrom = Annotation(from) ? 1.f : 0.f, toneTo = Annotation(to) ? 1.f : 0.f, tone = toneFrom + (toneTo - toneFrom) * u;
-        t->Clear(K::Col(K::Lerp(K::FromHex(K::Token::canvas), K::FromHex(0x000000), tone)));
+        const K::Rgb8 ground = K::Lerp(K::FromHex(K::Token::canvas), K::FromHex(0x000000), tone);
+        t->Clear(K::Col(ground));
+        if (banded) { t->PushAxisAlignedClip({0, HeaderH, Layout::width, middleBottom}, D2D1_ANTIALIAS_MODE_ALIASED); t->SetTransform(D2D1::Matrix3x2F::Translation(0, MiddleShift()) * scaled); pass_ = Pass::Middle; }
         Backdrop a = BackOf(from), b = BackOf(to);
         // The bookmarks bar only exists once bookmarks were imported: until then the mock has none.
         for (Backdrop* k : {&a, &b}) if (k->kind == 3 && k->bookmarks > 0) k->bookmarks = BarShown(now);
@@ -1009,14 +1109,30 @@ private:
         // flow's board: its boxes are put back right after.
         const Screen live = arranged_;
         if (content != arranged_) Arrange(content);
-        DrawHeader(content == Screen::Outro ? from : content, tone, headerAlpha);
-        if (tuned && tf.rise > 0) {   // the new content climbs into place; the header stays put
-            D2D1_MATRIX_3X2_F base; t->GetTransform(&base); t->SetTransform(D2D1::Matrix3x2F::Translation(0, tf.rise) * base);
-            DrawContent(content, now, contentAlpha); t->SetTransform(base);
-        } else DrawContent(content, now, contentAlpha);
+        auto layer = [&] {
+            if (pass_ == Pass::All || pass_ == Pass::Header) DrawHeader(content == Screen::Outro ? from : content, tone, headerAlpha);
+            if (tuned && tf.rise > 0) {   // the new content climbs into place; the header stays put
+                D2D1_MATRIX_3X2_F at; t->GetTransform(&at); t->SetTransform(D2D1::Matrix3x2F::Translation(0, tf.rise) * at);
+                DrawContent(content, now, contentAlpha); t->SetTransform(at);
+            } else DrawContent(content, now, contentAlpha);
+        };
+        layer();
+        if (banded) {
+            t->SetTransform(scaled); t->PopAxisAlignedClip();
+            // Paper 23: a 24 fade of the ground at the top of the middle (the cut picture reads as content that goes on),
+            // a bar 4 wide, radius 2, #FFFFFF33, 4 from the edge; a #FFFFFF0F rule over the footer.
+            K::Gradient(*c_, {0, HeaderH, Layout::width, HeaderH + FadeH}, 0, {0, HeaderH}, {0, HeaderH + FadeH}, {{0, ground, 1}, {1, ground, 0}}, 1);
+            const auto thumb = ScrollThumb(); K::Fill(*c_, Box(Layout::width - 8, thumb.top, 4, thumb.length), 2, PopupKit::White(0x33 / 255.f));
+            t->PushAxisAlignedClip({0, 0, Layout::width, HeaderH}, D2D1_ANTIALIAS_MODE_ALIASED); pass_ = Pass::Header; layer(); t->PopAxisAlignedClip();
+            t->PushAxisAlignedClip({0, middleBottom, Layout::width, height_}, D2D1_ANTIALIAS_MODE_ALIASED); pass_ = Pass::Footer;
+            t->SetTransform(D2D1::Matrix3x2F::Translation(0, FooterShift()) * scaled); layer(); t->SetTransform(scaled); t->PopAxisAlignedClip();
+            K::Fill(*c_, {0, middleBottom, Layout::width, middleBottom + 1}, 0, PopupKit::White(0x0F / 255.f));
+            pass_ = Pass::All;
+        }
         if (arranged_ != live) Arrange(live);
         const float hairline = 1 - tone;
-        if (hairline > 0) PopupKit::Outline(*c_, Layout::width, Layout::height, Layout::radius, PopupKit::White((0x1A / 255.f) * hairline));
+        if (hairline > 0) PopupKit::Outline(*c_, Layout::width, height_, Layout::radius, PopupKit::White((0x1A / 255.f) * hairline));
+        t->SetTransform(base);
     }
     void Paint() {
         if (!chrome_.RenderTarget()) chrome_.Resize();
@@ -1033,9 +1149,10 @@ private:
         Accessibility::Host host; host.window = hwnd_;
         host.nodes = [this] {
             std::vector<Accessibility::Node> nodes; RECT win{}; GetWindowRect(hwnd_, &win); const Screen s = flow_.screen();
-            auto bounds = [&](D2D1_RECT_F r) { return RECT{win.left + Px(r.left), win.top + Px(r.top), win.left + Px(r.right), win.top + Px(r.bottom)}; };
+            auto bounds = [&](D2D1_RECT_F paper, int id) { const auto r = OnWindow(id, paper); return RECT{win.left + Px(r.left), win.top + Px(r.top), win.left + Px(r.right), win.top + Px(r.bottom)}; };
+            auto hidden = [&](D2D1_RECT_F paper, int id) { const auto r = OnWindow(id, paper); return Banded() && BandOf(id) == Band::Middle && (r.bottom <= HeaderH || r.top >= MiddleBottom()); };   // scrolled out of the middle
             auto text = [&](long long key, const std::wstring& value) { Accessibility::Node n; n.key = key; n.parent = 500; n.role = Accessibility::Role::Text; n.name = value; n.focusable = false; nodes.push_back(n); };
-            auto button = [&](int id, const std::wstring& name, const wchar_t* automation) { Accessibility::Node n; n.key = id; n.parent = 500; n.role = Accessibility::Role::Button; n.name = name; n.automationId = automation; n.bounds = bounds(Rect(id)); n.enabled = Enabled(id); nodes.push_back(n); return nodes.size() - 1; };
+            auto button = [&](int id, const std::wstring& name, const wchar_t* automation) { Accessibility::Node n; n.key = id; n.parent = 500; n.role = Accessibility::Role::Button; n.name = name; n.automationId = automation; n.bounds = bounds(Rect(id), id); n.offscreen = hidden(Rect(id), id); n.enabled = Enabled(id); nodes.push_back(n); return nodes.size() - 1; };
             Accessibility::Node g; g.key = 500; g.role = Accessibility::Role::Group; g.focusable = false; g.bounds = win; g.automationId = L"Onboarding";
             switch (s) {
             case Screen::Profile: g.name = TR(onboarding_profile_title); break;
@@ -1046,19 +1163,19 @@ private:
             nodes.push_back(g);
             if (s == Screen::Outro || s == Screen::Closed) return nodes;
             if (s == Screen::Profile) {
-                Accessibility::Node name; name.key = Name; name.parent = 500; name.role = Accessibility::Role::Edit; name.name = TR(bookmark_field_name); name.value = draft_.name; name.automationId = L"OnboardingName"; name.bounds = bounds(NameField());
+                Accessibility::Node name; name.key = Name; name.parent = 500; name.role = Accessibility::Role::Edit; name.name = TR(bookmark_field_name); name.value = draft_.name; name.automationId = L"OnboardingName"; name.bounds = bounds(NameField(), Name); name.offscreen = hidden(NameField(), Name);
                 if (nameError_ != Profiles::NameError::None) name.help = NameErrorText();   // the same reason as on screen (a too long name is not « empty »)
                 nodes.push_back(name);
-                Accessibility::Node list; list.key = Icons; list.parent = 500; list.role = Accessibility::Role::List; list.name = TR(profile_icon); list.automationId = L"OnboardingIcons"; list.focusable = false; list.bounds = bounds(Strip()); nodes.push_back(list);
+                Accessibility::Node list; list.key = Icons; list.parent = 500; list.role = Accessibility::Role::List; list.name = TR(profile_icon); list.automationId = L"OnboardingIcons"; list.focusable = false; list.bounds = bounds(Strip(), Icons); list.offscreen = hidden(Strip(), Icons); nodes.push_back(list);
                 const int selected = IconSlot(); const auto strip = Strip();
                 for (int slot = 0; slot < ProfileIcons::count; ++slot) {
                     Accessibility::Node n; n.key = IconBase + slot; n.parent = Icons; n.role = Accessibility::Role::ListItem; n.name = I18n::T(ProfileIcons::all[IconOrder()[static_cast<std::size_t>(slot)]].label.id);
-                    n.selected = slot == selected; n.position = slot + 1; n.count = ProfileIcons::count; n.automationId = L"OnboardingIcon"; const auto r = Cell(slot); n.bounds = bounds(r); n.offscreen = r.right <= strip.left || r.left >= strip.right; nodes.push_back(n);
+                    n.selected = slot == selected; n.position = slot + 1; n.count = ProfileIcons::count; n.automationId = L"OnboardingIcon"; const auto r = Cell(slot); n.bounds = bounds(r, IconBase + slot); n.offscreen = r.right <= strip.left || r.left >= strip.right || hidden(r, IconBase + slot); nodes.push_back(n);
                 }
                 for (int which : {Hue, Intensity}) {
                     Accessibility::Node n; n.key = which; n.parent = 500; n.role = Accessibility::Role::Slider; n.automationId = which == Hue ? L"OnboardingHue" : L"OnboardingIntensity"; n.name = which == Hue ? TR(profile_hue) : TR(profile_intensity);
                     n.rangeMin = 0; n.rangeMax = which == Hue ? 359 : 100; n.smallChange = 1; n.largeChange = 10; n.rangeValue = which == Hue ? draft_.hue : K::IntensityPercent(draft_);
-                    n.value = which == Hue ? std::to_wstring(draft_.hue) + L"°, " + ProfileColor::HueName(draft_.hue) : I18n::Percent(K::IntensityPercent(draft_)); n.bounds = bounds(Lane(which)); nodes.push_back(n);
+                    n.value = which == Hue ? std::to_wstring(draft_.hue) + L"°, " + ProfileColor::HueName(draft_.hue) : I18n::Percent(K::IntensityPercent(draft_)); n.bounds = bounds(Lane(which), which); n.offscreen = hidden(Lane(which), which); nodes.push_back(n);
                 }
             }
             if (s == Screen::ImportPick) {
@@ -1092,13 +1209,24 @@ private:
     }
 
     // ---- window ----
+    // QC Fenêtres 23: the size is set before the first picture, on the work area of the pointer's monitor (centred), or
+    // of the window's own after a move to another screen or a DPI change (moved inside it if it would stick out).
+    MONITORINFO WorkOf(bool pointer) const {
+        MONITORINFO mi{sizeof(mi)}; POINT cursor{}; GetCursorPos(&cursor);
+        GetMonitorInfoW(pointer ? MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY) : MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &mi); return mi;
+    }
+    Fit FitOn(const MONITORINFO& mi) const { const float d = 96.f / static_cast<float>(dpi_); return FitFor(dpi_, (mi.rcWork.right - mi.rcWork.left) * d, (mi.rcWork.bottom - mi.rcWork.top) * d); }
+    void ApplyFit(Fit f) { k_ = f.k; height_ = f.height; scroll_ = std::clamp(scroll_, 0.f, Overflow()); }
     void Resize(bool center) {
-        const int w = Px(Layout::width), h = Px(Layout::height);
-        if (center) {
-            POINT cursor{}; GetCursorPos(&cursor); MONITORINFO mi{sizeof(mi)}; GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY), &mi);
-            SetWindowPos(hwnd_, nullptr, mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - w) / 2, mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top - h) / 2, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
-        } else SetWindowPos(hwnd_, nullptr, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-        NativeUI::ConfigureShadowlessPopup(hwnd_, Layout::radius); chrome_.Resize(); DropLayers();
+        const MONITORINFO mi = WorkOf(center); ApplyFit(FitOn(mi));
+        const int w = Px(Layout::width), h = Px(height_); const RECT& work = mi.rcWork;
+        if (center) SetWindowPos(hwnd_, nullptr, work.left + (work.right - work.left - w) / 2, work.top + (work.bottom - work.top - h) / 2, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+        else {
+            RECT now{}; GetWindowRect(hwnd_, &now);
+            const int x = std::max<int>(work.left, std::min<int>(now.left, work.right - w)), y = std::max<int>(work.top, std::min<int>(now.top, work.bottom - h));
+            SetWindowPos(hwnd_, nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        NativeUI::ConfigureShadowlessPopup(hwnd_, Layout::radius * k_); chrome_.Resize(); DropLayers();
         if (edit_ && IsWindowVisible(edit_)) PlaceEdit();
     }
     static LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
@@ -1130,12 +1258,13 @@ private:
             return 0;
         case WM_NCHITTEST: {
             POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)}; ScreenToClient(h, &p); const float x = p.x / s, y = p.y / s;
-            if (y < 48 && Hit(x, y) == None && flow_.screen() != Screen::Closed) return HTCAPTION;   // the header moves the window
+            if (y < HeaderH && Hit(x, y) == None && flow_.screen() != Screen::Closed) return HTCAPTION;   // the header moves the window
             return HTCLIENT;
         }
         case WM_MOUSEMOVE: {
             TRACKMOUSEEVENT tr{sizeof(tr), TME_LEAVE, h, 0}; TrackMouseEvent(&tr);
             const float x = GET_X_LPARAM(l) / s, y = GET_Y_LPARAM(l) / s;
+            if (scrollDragging_) { const auto th = ScrollThumb(); const float travel = std::max(1.f, MiddleBottom() - HeaderH - th.length); ScrollTo(dragScroll_ - (y - dragFrom_) * Overflow() / travel); return 0; }
             if (dragging_) { DragSlider(dragging_, x); return 0; }
             const int id = Hit(x, y);
             if (id != hover_) { hover_ = id; if (id) glow_[id]; Invalidate(); RequestFrame(); }
@@ -1143,7 +1272,9 @@ private:
         }
         case WM_MOUSELEAVE: if (hover_ && !dragging_) { hover_ = None; Invalidate(); RequestFrame(); } return 0;
         case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: {
-            const float x = GET_X_LPARAM(l) / s, y = GET_Y_LPARAM(l) / s; const int id = Hit(x, y); keyboard_ = false;
+            const float x = GET_X_LPARAM(l) / s, y = GET_Y_LPARAM(l) / s; keyboard_ = false;
+            if (OnScrollbar(x, y)) { scrollDragging_ = true; dragFrom_ = y; dragScroll_ = scroll_; SetCapture(h); return 0; }   // its bar is dragged
+            const int id = Hit(x, y);
             if (id == Name) { FocusName(false); POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)}; MapWindowPoints(h, edit_, &p, 1); SendMessageW(edit_, WM_LBUTTONDOWN, w, MAKELPARAM(std::max<LONG>(0, p.x), std::max<LONG>(0, p.y))); return 0; }
             ShowEdit(false); SetFocus(h); SetCapture(h);
             if (id == Hue || id == Intensity) { focus_ = id; dragging_ = id; DragSlider(id, x); return 0; }
@@ -1153,6 +1284,7 @@ private:
         case WM_LBUTTONUP: {
             // What was pressed is read first: releasing the capture sends WM_CAPTURECHANGED, which forgets it.
             const int was = pressed_, slider = dragging_; pressed_ = None; dragging_ = None;
+            if (scrollDragging_) { scrollDragging_ = false; if (GetCapture() == h) ReleaseCapture(); return 0; }
             if (GetCapture() == h) ReleaseCapture();
             const float x = GET_X_LPARAM(l) / s, y = GET_Y_LPARAM(l) / s; Invalidate();
             if (slider) return 0;
@@ -1160,12 +1292,16 @@ private:
             if (id && id == was) Activate(id, false);
             return 0;
         }
-        case WM_CAPTURECHANGED: dragging_ = None; pressed_ = None; Invalidate(); return 0;
+        case WM_CAPTURECHANGED: dragging_ = None; pressed_ = None; scrollDragging_ = false; Invalidate(); return 0;
         case WM_MOUSEWHEEL: {
             POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)}; ScreenToClient(h, &p);
-            if (flow_.screen() == Screen::Profile && In({Strip().left, Layout::labelTop, Strip().right, Strip().bottom}, p.x / s, p.y / s)) {
+            if (flow_.screen() == Screen::Profile && In(OnWindow(Icons, {Strip().left, Layout::labelTop, Strip().right, Strip().bottom}), p.x / s, p.y / s)) {
                 iconScrollTarget_ = std::clamp(iconScrollTarget_ - GET_WHEEL_DELTA_WPARAM(w) / static_cast<float>(WHEEL_DELTA) * Layout::cellPitch, 0.f, IconScrollMax());
                 if (options_.reduced) { iconScroll_ = iconScrollTarget_; Arrange(); Invalidate(); } else RequestFrame();
+            } else if (Banded()) {   // QC Fenêtres 23: the middle scrolls as Windows says (lines per notch, 20 each)
+                UINT lines = 3; SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+                const float step = lines == WHEEL_PAGESCROLL ? MiddleBottom() - HeaderH : static_cast<float>(lines) * 20;
+                ScrollTo(scroll_ + GET_WHEEL_DELTA_WPARAM(w) / static_cast<float>(WHEEL_DELTA) * step);
             }
             return 0;
         }
@@ -1176,10 +1312,14 @@ private:
         case WM_SYSKEYDOWN: if (w == VK_F4) { Activate(Close, true); return 0; } break;
         case WM_SIZE: if (w != SIZE_MINIMIZED) { lastStep_ = {}; RequestFrame(); } return 0;
         case WM_SHOWWINDOW: if (w) RequestFrame(); break;
-        case WM_DPICHANGED: {
+        case WM_DPICHANGED: {   // the same fit, on the new screen, at once
             dpi_ = HIWORD(w); const RECT* r = reinterpret_cast<const RECT*>(l);
-            SetWindowPos(h, nullptr, r->left, r->top, Px(Layout::width), Px(Layout::height), SWP_NOZORDER | SWP_NOACTIVATE);
+            SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
             Resize(false); Arrange(); Invalidate(); return 0;
+        }
+        case WM_EXITSIZEMOVE: case WM_DISPLAYCHANGE: {   // moved to another screen (same DPI), or the screen changed: fit again if it differs
+            const Fit f = FitOn(WorkOf(false)); if (std::fabs(f.k - k_) > .001f || std::fabs(f.height - height_) > .01f) { Resize(false); Arrange(); Invalidate(); }
+            break;
         }
         case WM_CLOSE: Activate(Close, false); return 0;
         }
@@ -1287,7 +1427,15 @@ public:
     int FocusForTest() const { return focus_; }
     void TypeNameForTest(const std::wstring& name) { draft_.name = name; nameError_ = Profiles::NameError::None; if (saveFailure_ != SaveFailure::None) { saveFailure_ = SaveFailure::None; Arrange(); } }
     SaveFailure SaveFailureForTest() const { return saveFailure_; }
-    float SaveFailureLinesForTest(Chrome& chrome) { Chrome* keep = c_; c_ = &chrome; Arrange(); const auto r = SaveFailureBox(); const float h = K::WrappedHeight(*c_, SaveFailureText(), r.right - r.left, {12, 16, 400, 0}); c_ = keep; return h / 16; }   // what typing in the field does (no EDIT off screen)
+    float SaveFailureLinesForTest(Chrome& chrome) { Chrome* keep = c_; c_ = &chrome; Arrange(); const K::TextFloorScope textFloor(TextFloorNow()); const auto r = SaveFailureBox(); const float lines = LinesOf(SaveFailureText(), r.right - r.left); c_ = keep; return lines; }
+    // QC Fenêtres 23: the window as on a small screen (FitFor), its scroll, its footer row, its parts where they are drawn.
+    void SetFitForTest(Fit f) { ApplyFit(f); }
+    float OverflowForTest() const { return Overflow(); }
+    float ScrollForTest() const { return scroll_; }
+    void ScrollForTest(float to) { ScrollTo(to); }
+    float FooterRowForTest(Chrome& chrome) { Chrome* keep = c_; c_ = &chrome; Arrange(); c_ = keep; return footerTo_; }
+    D2D1_RECT_F OnWindowForTest(Chrome& chrome, int id) { Chrome* keep = c_; c_ = &chrome; Arrange(); c_ = keep; return OnWindow(id, Rect(id)); }
+    int HitForTest(Chrome& chrome, float x, float y) { Chrome* keep = c_; c_ = &chrome; Arrange(); c_ = keep; return Hit(x, y); }   // what typing in the field does (no EDIT off screen)
     const std::wstring& NameForTest() const { return draft_.name; }
     std::vector<Accessibility::Node> UiaNodesForTest() { Arrange(); return UiaHost().nodes(); }   // what a screen reader is given
     void SetProgressForTest(float fraction) { progressForTest_ = fraction; }
@@ -1304,7 +1452,7 @@ public:
     }
     bool RenderForTest(UINT dpi, const wchar_t* path) {
         offscreen_ = true; dpi_ = dpi;
-        const bool ok = PopupKit::RenderPng(root_, Layout::width, Layout::height, dpi, path, c_, [this] {
+        const bool ok = PopupKit::RenderPng(root_, Layout::width * k_, height_ * k_, dpi, path, c_, [this] {
             auto* t = c_->RenderTarget(); if (!t) return;
             gpuTried_ = gpuTried_ && gpu_.Ready();   // the first render loads the shader inputs with this target's factory
             Arrange(); t->BeginDraw(); Draw(Motion::Now()); t->EndDraw(); DropLayers(); glyphs_.Clear();
