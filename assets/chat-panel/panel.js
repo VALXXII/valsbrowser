@@ -3111,6 +3111,10 @@
     chat_rw_fail_conflict: "Ces fichiers ont changé depuis : {0}. Rien n’est revenu.",
     chat_rw_fail_gone: "Ce point de reprise n’existe plus. Rien n’est revenu.",
     chat_rw_fail_other: "Rien n’est revenu. Réessayez.",
+    chat_hist_limit: "Browser garde vos {0} dernières conversations, tous sites confondus. Au-delà, les plus anciennes sont effacées.",
+    chat_hist_limit_count: "{0} conversations sur {1}",
+    chat_hist_limit_near: "{0}, tous sites confondus. La prochaine effacée sera « {1} » ({2}, {3}). Pour la garder, ouvrez‑la et envoyez‑lui un message : elle redevient récente.",
+    chat_hist_open: "Ouvrir « {0} »",
   };
   function tr(id, ...args) {
     const s = (L10N.strings && typeof L10N.strings[id] === "string" && L10N.strings[id]) || CB_FR[id] || "";
@@ -4689,7 +4693,7 @@
   // its place: under its button or row (over it when the panel has no room under), redrawn with the history's list
   function busyPlace() {
     const a = busyAsk; if (!a) return;
-    const at = a.hid ? historyEl.querySelector('.hrow[data-hid="' + a.hid + '"]') : a.inHistory ? historyEl.querySelector(".h-new") : a.anchor;
+    const at = a.sel ? historyEl.querySelector(a.sel) : a.anchor;
     if (!at || !at.isConnected || (a.inHistory && (!S.historyOpen || historyEl.hidden))) { busyClose(false); return; }
     if (at !== a.anchor) { a.anchor.classList.remove("ask-on"); a.anchor = at; at.classList.add("ask-on"); }
     const ar = app.getBoundingClientRect(), r = at.getBoundingClientRect();
@@ -4730,7 +4734,8 @@
       else if (e.key === "Tab") { e.preventDefault(); (document.activeElement === keep ? stop : keep).focus(); }   // Tab stays in the question
     });
     const inHistory = historyEl.contains(anchor);
-    busyAsk = { el, anchor, inHistory, hid: anchor.dataset.hid || "" };
+    const sel = !inHistory ? "" : anchor.dataset.hid ? '.hrow[data-hid="' + anchor.dataset.hid + '"]' : anchor.dataset.hlid ? '.hl-open[data-hlid="' + anchor.dataset.hlid + '"]' : anchor.classList.contains("h-new") ? ".h-new" : "";
+    busyAsk = { el, anchor, inHistory, sel };
     busyAsk.outside = (e) => { if (busyAsk && !el.contains(e.target) && !busyAsk.anchor.contains(e.target)) busyClose(true); };   // its own button: its click closes it
     document.addEventListener("pointerdown", busyAsk.outside, true);
     if (inHistory) historyEl.addEventListener("scroll", busyPlace);
@@ -4804,7 +4809,8 @@
     const list = historyEl.querySelector(".hlist");
     if (!list) return;
     clear(list);
-    const q = (historyEl.querySelector("input").value || "").toLowerCase();
+    const input = historyEl.querySelector("input"); input.removeAttribute("aria-describedby");   // QC chat 17: set again with its line
+    const q = (input.value || "").toLowerCase();
     const items = ((S.history && S.history.items) || []).filter((it) => !q || (it.title + " " + (it.subtitle || "") + " " + (it.siteLabel || "")).toLowerCase().includes(q));
     if (!S.history) { list.appendChild(h("div", { class: "hnone", text: "Chargement…" })); return; }
     if (!items.length) { list.appendChild(h("div", { class: "hnone", role: "status", text: q ? "Aucune conversation ne contient « " + q + " »." : "Aucune conversation pour l'instant." })); return; }
@@ -4818,7 +4824,33 @@
     const here = folderName(S.st.folder) || (S.st.site ? S.st.site.label : "");
     if (mine.length) { list.appendChild(h("div", { class: "hsec", text: "Ce site" + (here ? " · " + here : "") })); mine.forEach((i) => list.appendChild(row(i, false))); }
     if (others.length) { list.appendChild(h("div", { class: "hsec" + (mine.length ? " next" : ""), text: "Autres sites" })); others.forEach((i) => list.appendChild(row(i, true))); }
+    if (!q) list.appendChild(histLimit(input));   // QC chat 17: not during a search
     busyPlace();   // QC chat 12: the question follows its row, redrawn (« En cours » changes while the agent works)
+  }
+
+  // QC chat 17 (Designer, board « Limite des 200 conversations »): the store keeps the 200 most recent conversations, all
+  // sites together; the history's last line says so (12/16, white 50 %, 12 8 4, it scrolls with the list). From 190 on:
+  // white, the count in 500, the next one deleted (its site, its date), how to keep it, and a button that opens it (24
+  // high, #292929, 13 500; a long title cut by « … » on one line, whole in the tooltip). Near the limit it also describes
+  // the search field. No motion of its own: it comes with the list.
+  function histLimit(input) {
+    const H = S.history, max = H.max || 200, total = H.total, o = H.oldest;
+    const el = h("div", { class: "hlimit", id: "hlimit" });
+    if (!o || total == null || total < max - 10) { el.textContent = tr("chat_hist_limit", cbNum(max)); return el; }
+    el.classList.add("near");
+    const t = Date.parse(o.updatedAt);
+    const when = t ? new Intl.DateTimeFormat(L10N.en ? "en-US" : "fr-FR", { day: "numeric", month: "short" }).format(new Date(t)) : "";
+    const [a, z] = tr("chat_hist_limit_near", "\u0000", o.title, o.siteLabel, when).split("\u0000");
+    const p = h("p", null, a, h("b", { text: tr("chat_hist_limit_count", cbNum(total), cbNum(max)) }), z || "");
+    const [x, y] = tr("chat_hist_open", "\u0000").split("\u0000");
+    const tl = h("span", { class: "hl-t", text: o.title });
+    const btn = h("button", { class: "hl-open", type: "button", "data-hlid": o.id, "aria-label": tr("chat_hist_open", o.title),
+      onclick: () => o.thisSite ? askWhileWorking(btn, o.title, () => { post("history.select", { id: o.id }); toggleHistory(false); }, false)
+                                : (post("history.openOldest", { id: o.id }), toggleHistory(false)) }, h("span", { text: x }), tl, h("span", { text: y || "" }));
+    cbTipBind(btn, () => (tl.scrollWidth > tl.clientWidth + 0.5 ? o.title : ""));
+    el.append(p, btn);
+    input.setAttribute("aria-describedby", "hlimit");
+    return el;
   }
 
   // ---------------------------------------------------------------- header
@@ -5066,7 +5098,12 @@
       for (const q of S.queue) outboxEnd(q.text);
       renderDock();
     },
-    history(m) { S.history = { items: m.items.filter((i) => i && ID.test(i.id) && isStr(i.title, 300)), query: m.query }; if (S.historyOpen) renderHistoryList(); },
+    history(m) {
+      const o = m.oldest && ID.test(m.oldest.id) && isStr(m.oldest.title, 300) ? { id: m.oldest.id, title: m.oldest.title, siteLabel: isStr(m.oldest.siteLabel, 300) ? m.oldest.siteLabel : "", updatedAt: isStr(m.oldest.updatedAt, 40) ? m.oldest.updatedAt : "", thisSite: m.oldest.thisSite === true } : null;
+      S.history = { items: m.items.filter((i) => i && ID.test(i.id) && isStr(i.title, 300)), query: m.query,
+                    total: Number.isInteger(m.total) && m.total >= 0 ? m.total : null, max: Number.isInteger(m.max) && m.max > 0 ? m.max : 200, oldest: o };   // QC chat 17
+      if (S.historyOpen) renderHistoryList();
+    },
     "element.attached"(m) {
       if (BUB()) return;   // cv4 R35 / R7: the bubble's element is implicit — a chip never lands in a bubble
       if (S.cEls.has(m.element.id)) return;

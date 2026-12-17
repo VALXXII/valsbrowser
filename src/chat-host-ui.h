@@ -469,7 +469,33 @@ void SendHistory(const std::string& query) {
                      o.Set("updatedAt", Str(Iso(h.updatedAt))); o.Set("running", SJ::Value::Bool(turn.active && h.id == convo.data.head.id)); o.Set("current", SJ::Value::Bool(h.id == convo.data.head.id));
                      items.Push(std::move(o));
                  }
-                 SJ::Value m = SJ::Value::Obj(); m.Set("items", std::move(items)); if (!query.empty()) m.Set("query", Str(query)); Send("history", std::move(m));
+                 SJ::Value m = SJ::Value::Obj(); m.Set("items", std::move(items)); if (!query.empty()) m.Set("query", Str(query));
+                 // QC chat 17: the store keeps 200 conversations, all sites together (ChatStore::MaxConversations): the total,
+                 // and from 190 on the next one deleted (the oldest written) — the history's last line says it
+                 m.Set("total", SJ::Value::Int(static_cast<int>(out->size()))); m.Set("max", SJ::Value::Int(static_cast<int>(ChatStore::MaxConversations)));
+                 if (out->size() >= ChatStore::MaxConversations - 10 && !out->empty()) {
+                     const auto& h = out->back(); SJ::Value o = SJ::Value::Obj(); o.Set("id", Str(h.id)); o.Set("title", Str(h.title.empty() ? T8(I18n::Id::chat_title_new) : h.title));
+                     o.Set("siteLabel", Str(h.siteLabel)); o.Set("updatedAt", Str(Iso(h.updatedAt))); o.Set("thisSite", SJ::Value::Bool(h.origin == site.origin)); m.Set("oldest", std::move(o));
+                 }
+                 Send("history", std::move(m));
+             });
+}
+// QC chat 17: « Ouvrir « … » » on the next conversation deleted, of another site: its site in a new tab; the chat prepared
+// for that site within a minute opens it (PrepareChat). Of this site, the panel opens it as a row of the list.
+struct PendingOpen { std::string origin, id; double at = 0; } pendingOpen;
+void SelectHistory(const std::string& id);
+void OpenOldest(const std::string& id) {
+    if (id.empty()) return;
+    auto out = std::make_shared<std::vector<ChatStore::Header>>();
+    Ann::Run([out] { *out = History().List(); },
+             [out, id] {
+                 for (const auto& h : *out) if (h.id == id) {
+                     if (h.origin == site.origin) { if (!turn.active) SelectHistory(id); return; }
+                     if (h.origin.rfind("http://", 0) != 0 && h.origin.rfind("https://", 0) != 0) { Diag(L"the next conversation deleted is of a site that cannot be opened again"); return; }   // i18n-exempt: log detail
+                     pendingOpen = PendingOpen{h.origin, id, Ann::NowMs()};
+                     ::NewTab(W(h.origin));
+                     return;
+                 }
              });
 }
 void ForgetKept(const std::string& id);   // chat-comment.h
@@ -834,6 +860,11 @@ void PrepareChat(const std::shared_ptr<Tab>& t, bool force = false) {
         if (!sessionReady && pendingEffort.empty()) pendingEffort = it->second.effort;   // V1.2: else Medium (ApplyDefaults)   // the model chosen for this site last time (applied when the session starts, if the agent still offers it)
     }
     if (!turn.active && (convo.data.head.id.empty() || convo.data.head.origin != site.origin)) NewConversation();
+    if (!pendingOpen.id.empty() && (Ann::NowMs() - pendingOpen.at > 60000 || pendingOpen.origin == site.origin)) {   // QC chat 17: « Ouvrir « … » »
+        const std::string id = pendingOpen.origin == site.origin && Ann::NowMs() - pendingOpen.at <= 60000 ? pendingOpen.id : std::string();
+        pendingOpen = PendingOpen{};
+        if (!id.empty() && !turn.active) SelectHistory(id);
+    }
     if (post) KillTimer(post, DestroyTimer);
     if (Ann::connect.Visible()) Ann::connect.Close(false);   // the chat was asked for: the « Connecter un agent » modal (MCP) steps back
     DetectAgents([] { MaybeStartSession(); }); DetectFolder(); RefreshAnchored();
@@ -1214,6 +1245,7 @@ void OnPanelMessage(const std::string& json) {
         return;
     }
     if (type == "history.open") { SendHistory(""); return; }
+    if (type == "history.openOldest") { OpenOldest(m.Id("id")); return; }   // QC chat 17
     if (type == "history.search") { SendHistory(m.Text("query", 200)); return; }
     if (type == "history.select") { const std::string id = m.Id("id"); if (id.empty()) return; if (turn.active) { queue.clear(); afterTurn = [id] { SelectHistory(id); }; StopTurn(); } else SelectHistory(id); return; }
     if (type == "newChat") { if (turn.active) { queue.clear(); afterTurn = [] { NewConversation(); MaybeStartSession(); }; StopTurn(); } else { NewConversation(); MaybeStartSession(); } return; }

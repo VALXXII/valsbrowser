@@ -833,6 +833,15 @@ check(0 <= rs.find('if (turn.active || !Usable())') < rs.find('convo.data.items.
 check(all(x in em for x in ('EditFailed(messageId, "busy"', 'EditFailed(messageId, "parts"', 'EditFailed(messageId, "gone"')) and 'Send("edit.confirm"' not in ui, 'QC 13: every refusal answers the editor (never a silent return)')
 check('if (type == "message.editOpen") { EditOpen(' in ui and 'Send("edit.files"' in block_after(ui, 'void EditOpen('), 'QC 13: the editor\'s opening gets the files that would go back')
 
+# QC 17: the history says the 200 conversations kept (all sites); from 190 on it names the next one deleted and opens it
+sh = block_after(ui, 'void SendHistory(const std::string& query) {')
+check('m.Set("total"' in sh and 'm.Set("max"' in sh and 'ChatStore::MaxConversations - 10' in sh and 'out->back()' in sh and 'm.Set("oldest"' in sh, 'QC 17: the history carries the total, the limit and, near it, the next conversation deleted')
+oo = block_after(ui, 'void OpenOldest(')
+check('if (type == "history.openOldest") { OpenOldest(' in ui and 'SelectHistory(id)' in oo and 'pendingOpen = PendingOpen{' in oo and '::NewTab(' in oo and 'rfind("http://", 0)' in oo,
+      'QC 17: « Ouvrir » opens it here, or its site in a new tab (http(s) only) and the conversation once its chat is ready')
+pc = block_after(ui, 'void PrepareChat(')
+check('pendingOpen.origin == site.origin' in pc and '60000' in pc, 'QC 17: the tab opened for it opens the conversation (within a minute, never later)')
+
 ok = all(checks)   # every contract above counts (the checks added after the first total were printed but never failed the run)
 print(f'{sum(checks)} / {len(checks)} host contracts')
 sys.exit(0 if ok else 1)

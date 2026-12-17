@@ -566,6 +566,47 @@ try:
         check(a and a["body"] == "3" + N + "fichiers reviendront comme avant" + N + ": src/checkout/Checkout.tsx, src/Cart.tsx, src/Form.module.css. Les changements du tour suivant seront perdus, sans retour possible.".replace("src/checkout/", "").replace("src/", ""), 14,
               "one turn after the message: « Les changements du tour suivant… »", a and a["body"])
 
+    # ------------------------------------------------------------ 17. the history says the 200 conversations kept, all sites together
+    if wanted(17):
+        N = " "; NBH = "‑"
+        ROWS = [{"id": "c1", "title": "Formulaire en une colonne", "subtitle": "3 fichiers modifiés", "siteLabel": "boutique", "thisSite": True, "agentIcon": "claude", "updatedAt": "2026-12-17T10:00:00Z", "current": True},
+                {"id": "c2", "title": "Bouton de paiement", "subtitle": "1 fichier modifié", "siteLabel": "boutique", "thisSite": True, "agentIcon": "claude", "updatedAt": "2026-12-17T09:58:00Z"}]
+        LIM = """(()=>{const l=document.querySelector('.hlimit');if(!l)return null;const cs=getComputedStyle(l),b=l.querySelector('.hl-open'),i=document.querySelector('.history input');
+          return {text:l.querySelector('p')?l.querySelector('p').textContent:l.textContent,color:cs.color,pad:cs.padding,font:[cs.fontSize,cs.lineHeight],last:l===l.parentNode.lastElementChild,
+            bold:l.querySelector('b')?l.querySelector('b').textContent:null,btn:b?[b.textContent,b.offsetHeight,getComputedStyle(b).backgroundColor,getComputedStyle(b).fontSize,getComputedStyle(b).fontWeight,getComputedStyle(b).borderRadius]:null,
+            gap:b?Math.round(b.getBoundingClientRect().top-l.querySelector('p').getBoundingClientRect().bottom):null,desc:i.getAttribute('aria-describedby')}})()"""
+        load("6.7b-historique")
+        send({"type": "history", "items": ROWS, "total": 120, "max": 200}); sleep(.15)
+        l = cdp.js(LIM)
+        check(l and l["text"] == "Browser garde vos 200 dernières conversations, tous sites confondus. Au-delà, les plus anciennes sont effacées." and l["last"] and l["color"] == "rgba(255, 255, 255, 0.5)" and l["pad"] == "12px 8px 4px" and l["font"] == ["12px", "16px"] and l["desc"] is None, 17,
+              "always: a quiet line at the end of the list (12/16, white 50 %, 12 8 4)", l)
+        OLD = {"id": "c9", "title": "Menu de navigation", "siteLabel": "localhost:4173", "updatedAt": "2026-09-12T10:00:00Z", "thisSite": False}
+        send({"type": "history", "items": ROWS, "total": 196, "max": 200, "oldest": OLD}); sleep(.15)
+        l = cdp.js(LIM)
+        NEAR = ("196 conversations sur 200, tous sites confondus. La prochaine effacée sera «" + N + "Menu de navigation" + N + "» (localhost:4173, 12 sept.). Pour la garder, ouvrez" + NBH + "la et envoyez" + NBH + "lui un message" + N + ": elle redevient récente.")
+        check(l and l["text"] == NEAR and l["bold"] == "196 conversations sur 200" and l["color"] == "rgb(255, 255, 255)", 17, "from 190: the count (500), the next one deleted with its site and date, how to keep it (non-breaking hyphens)", l)
+        check(l and l["btn"] == ["Ouvrir «" + N + "Menu de navigation" + N + "»", 24, "rgb(41, 41, 41)", "13px", "500", "6px"] and l["gap"] == 8 and l["desc"] == "hlimit", 17,
+              "…its button « Ouvrir « … » » (24 high, #292929, 13 500), 8 under the text; the line also describes the search field", l)
+        cdp.js("window.__posted.length=0;document.querySelector('.hl-open').click()"); sleep(.1)
+        check(cdp.js("window.__posted.filter(m=>m.type==='history.openOldest').map(m=>m.id)") == ["c9"], 17, "…of another site: `history.openOldest` (its site in a new tab, the conversation in its chat)")
+        load("6.7b-historique")
+        LONG = "Une conversation au titre vraiment très long qui ne tient jamais sur une ligne du panneau"
+        send({"type": "history", "items": ROWS, "total": 199, "max": 200, "oldest": dict(OLD, title=LONG, thisSite=True, id="c2")}); sleep(.15)
+        fit = cdp.js("(()=>{const b=document.querySelector('.hl-open'),t=b.querySelector('.hl-t'),l=document.querySelector('.hlimit');return [b.getBoundingClientRect().right<=l.getBoundingClientRect().right+0.5,t.scrollWidth>t.clientWidth,getComputedStyle(t).textOverflow,b.offsetHeight]})()")
+        tip = cdp.js("(()=>{const b=document.querySelector('.hl-open');b.dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}));return new Promise(r=>setTimeout(()=>{const t=document.getElementById('cb-tip');r(t&&!t.hidden?t.textContent:'')},750))})()")
+        check(fit == [True, True, "ellipsis", 24] and tip == LONG, 17, "a long title: the button stays in the panel, the title cut by « … » on one line, whole in the tooltip", [fit, tip])
+        cdp.js("window.__posted.length=0;document.querySelector('.hl-open').click()"); sleep(.3)
+        check(cdp.js("!!document.querySelector('.ask:not(.ask-out)')") and cdp.js("window.__posted.filter(m=>m.type==='history.select').length") == 0, 17, "…of this site while the agent works: it asks first, as a row (point 12)")
+        cdp.js("document.querySelector('.ask .btn.neutral').click()"); sleep(.1)
+        check(cdp.js("window.__posted.filter(m=>m.type==='history.select').map(m=>m.id)") == ["c2"], 17, "…« Arrêter et ouvrir » opens it")
+        load("6.7b-historique")
+        send({"type": "history", "items": ROWS, "total": 196, "max": 200, "oldest": OLD}); sleep(.1)
+        cdp.js("(()=>{const i=document.querySelector('.history input');i.value='Bouton';i.dispatchEvent(new Event('input'))})()"); sleep(.1)
+        check(cdp.js("!document.querySelector('.hlimit') && !document.querySelector('.history input').hasAttribute('aria-describedby')"), 17, "hidden during a search")
+        send({"type": "history", "items": [], "total": 0, "max": 200}); sleep(.1)
+        cdp.js("(()=>{const i=document.querySelector('.history input');i.value='';i.dispatchEvent(new Event('input'))})()"); sleep(.1)
+        check(cdp.js("!document.querySelector('.hlimit')"), 17, "hidden when the history is empty")
+
     # ------------------------------------------------------------ 5 / 9. a failed install says why; « Installer moi-même » says what it copied
     if wanted(5) or wanted(9):
         A, N = "’", " "

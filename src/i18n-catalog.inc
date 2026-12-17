@@ -2084,6 +2084,11 @@ I18N(chat_rw_fail_locked, L"Rien n’est revenu : {0} est ouvert dans un autre 
 I18N(chat_rw_fail_conflict, L"Ces fichiers ont changé depuis : {0}. Rien n’est revenu.", L"These files changed since then: {0}. Nothing went back.")
 I18N(chat_rw_fail_gone, L"Ce point de reprise n’existe plus. Rien n’est revenu.", L"This restore point no longer exists. Nothing went back.")
 I18N(chat_rw_fail_other, L"Rien n’est revenu. Réessayez.", L"Nothing went back. Try again.")
+// QC chat 17 (Designer): the history's last line says the store keeps 200 conversations, all sites together
+I18N(chat_hist_limit, L"Browser garde vos {0} dernières conversations, tous sites confondus. Au-delà, les plus anciennes sont effacées.", L"Browser keeps your {0} most recent conversations, across all sites. Beyond that, the oldest are deleted.")
+I18N(chat_hist_limit_count, L"{0} conversations sur {1}", L"{0} of {1} conversations")
+I18N(chat_hist_limit_near, L"{0}, tous sites confondus. La prochaine effacée sera « {1} » ({2}, {3}). Pour la garder, ouvrez‑la et envoyez‑lui un message : elle redevient récente.", L"{0}, across all sites. The next one deleted will be “{1}” ({2}, {3}). To keep it, open it and send it a message: it becomes recent again.")
+I18N(chat_hist_open, L"Ouvrir « {0} »", L"Open “{0}”")
 // the changes view (« Voir les changements »), Val's go 15 Dec 2026
 I18N(chat_cb_view_title, L"Changements", L"Changes")
 I18N(chat_cb_view_back, L"Retour au fil", L"Back to thread")
