@@ -402,6 +402,11 @@ def existing_fixtures() -> None:
     # « Dupliquer l'onglet »: right of the original and active, edge cases, scroll guard, split view with / without room,
     # the 128-tab limit, the menu row under « Actualiser » (the annotation case: tests/annotation-banner)
     hosted('duplicate_tab_test')
+    # Quality review 16/12, zone « Onglets » (src/tabs-integration.h): the keyboard after a close / move, the column's
+    # drag scroll rule, Mode Focus said, saves that fail (toast + Réessayer), reopen at 128 tabs, a refused split said.
+    tabs_qa_out = ROOT / 'build/tabs-qa'
+    tabs_qa_out.mkdir(parents=True, exist_ok=True)
+    hosted('tabs_qa_test', [tabs_qa_out])
     # Split view hover frames (Val's « Atelier » boards « Fenêtre »): the pure state machine and geometry, then the host
     # (réduire / fermer through the real split view, the layered windows under a never-shown window, renders).
     fixture('split_frames_test', [*STRICT, 'tests/split-view/split_frames_test.cpp'])
