@@ -163,6 +163,26 @@ inline Display Describe(const std::wstring& uri, bool certificateError = false) 
     return d;
 }
 
+// ---- Text typed and not sent (QA 16/12, Adresse 2) ------------------------------
+// The field closes without Enter or Échap (another tab, Alt+Tab, a click on the page or the bar): what was typed
+// stays with its tab until Enter, Échap or a new navigation of that tab, and comes back with the field.
+// `refocus`: the field had the keyboard when it closed for the bar or another application (not for the page),
+// so coming back to the tab or the window gives it the keyboard again, as in other browsers.
+struct Draft {
+    bool kept = false, refocus = false;
+    std::wstring text; unsigned long selStart = 0, selEnd = 0;
+};
+// `shown`: what the field reads when nothing is typed (the page's address, empty on a new tab).
+inline Draft DraftOf(const std::wstring& typed, const std::wstring& shown, unsigned long selStart, unsigned long selEnd, bool refocus) {
+    Draft d; if (typed == shown) return d;   // nothing typed (Ctrl+L then away): nothing kept
+    d.kept = true; d.refocus = refocus; d.text = typed;
+    d.selStart = selStart > typed.size() ? static_cast<unsigned long>(typed.size()) : selStart;
+    d.selEnd = selEnd > typed.size() ? static_cast<unsigned long>(typed.size()) : selEnd;
+    return d;
+}
+// What the hidden field holds outside editing: the tab's kept text, else its address.
+inline std::wstring FieldText(const Draft& d, const std::wstring& shown) { return d.kept ? d.text : shown; }
+
 // ---- Typed text ------------------------------------------------------------
 // A path or link wrapped in double quotes (Explorer's « Copier en tant que chemin d'accès »): the quotes go.
 inline std::wstring Unquoted(const std::wstring& typed) {

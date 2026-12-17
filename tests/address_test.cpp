@@ -226,6 +226,18 @@ int main(){
       auto u=Describe(FileUrlFromPath(L"\\\\nas\\partage\\doc.html"));CHECK(u.security==Security::File&&u.runs.back().text==L"doc.html");}
      // History keeps local files (Recordable) and bookmarks still accept file: (Normalize), unchanged.
      CHECK(Recordable(FileUrlFromPath(L"C:\\x.html"))&&Normalize(L"file:///C:/x.html")==L"file:///C:/x.html");}
+    // QA 16/12 Adresse 2: the unsent text stays with its tab; nothing kept when nothing was typed.
+    {
+        CHECK(!DraftOf(L"https://exemple.fr/", L"https://exemple.fr/", 0, 19, true).kept);
+        CHECK(!DraftOf(L"", L"", 0, 0, true).kept);   // new tab, field left empty
+        const Draft d = DraftOf(L"lemonde.fr/pla", L"https://exemple.fr/", 14, 14, true);
+        CHECK(d.kept && d.refocus && d.text == L"lemonde.fr/pla" && d.selStart == 14 && d.selEnd == 14);
+        CHECK(FieldText(d, L"https://exemple.fr/") == L"lemonde.fr/pla");
+        CHECK(FieldText(Draft{}, L"https://exemple.fr/") == L"https://exemple.fr/");
+        const Draft cleared = DraftOf(L"", L"https://exemple.fr/", 0, 0, false);   // everything erased: kept, empty
+        CHECK(cleared.kept && !cleared.refocus && FieldText(cleared, L"https://exemple.fr/").empty());
+        CHECK(DraftOf(L"abc", L"x", 9, 12, false).selEnd == 3);   // a selection past the text is clamped
+    }
     std::puts("address tests passed");
     return 0;
 }
