@@ -811,6 +811,24 @@ static void RetryChecks() {
            && ActionsFor(row(State::Failed, web, ReasonFor(Engine::FileTooLarge))).first == Action::RetryElsewhere, "T3: a protected folder, a name too long, a drive too small: « Réessayer ailleurs… »");
     Expect(ActionsFor(row(State::Failed, L"", ReasonFor(Engine::NetworkFailed), true)).first == Action::Retry, "T1: the engine's own resume stays when it can");
     Expect(std::wstring(TipFor(Action::RetryElsewhere)) == L"Retry elsewhere\u2026" && std::wstring(IconFor(Action::RetryElsewhere)) == L"retry", "T3: « Retry elsewhere… », the same icon");
+    // Review of #206, point 1: a tooltip never promises a Réessayer the row does not offer.
+    const std::wstring noAddress = TR(download_tip_no_address);
+    auto promises = [](const std::wstring& s) { return s.find(L"Retry") != std::wstring::npos || s.find(L"try again") != std::wstring::npos || s.find(L"Try again") != std::wstring::npos; };
+    Expect(FailureTip(row(State::Cancelled, L"blob:https://example.test/1")).sentence == noAddress && FailureTip(row(State::Cancelled, L"")).sentence == noAddress
+           && FailureTip(row(State::Cancelled, web)).sentence == std::wstring(TR(download_tip_canceled)), "review 1: a cancel without an http/https address says its address was not kept");
+    Expect(FailureTip(row(State::Failed, L"data:text/plain,a", ReasonFor(Engine::ReasonUserShutdown))).sentence == noAddress
+           && FailureTip(row(State::Failed, web, ReasonFor(Engine::ReasonUserShutdown))).sentence == std::wstring(TR(download_tip_stopped_on_close)), "review 1: « Coupé à la fermeture » without an address: no « Réessayer » promised");
+    Expect(FailureTip(row(State::Failed, L"", ReasonFor(Engine::NetworkFailed), true)).sentence == std::wstring(TR(download_tip_network)), "review 1: the engine's own resume keeps « Try again in a moment »");
+    bool honest = true; std::string broken;
+    for (const wchar_t* uri : {L"blob:https://example.test/1", L"", L"https://example.test/f.zip"})
+        for (int r = 1; r < static_cast<int>(std::size(Engine::Codes)); ++r) {
+            Item i = row(State::Failed, uri, ReasonFor(r));
+            const auto s = FailureTip(i).sentence;
+            if (RetryFor(i) == Action::None && promises(s)) { honest = false; broken += " " + std::to_string(r); }
+        }
+    for (auto id : {I18n::Id::downloads_unavailable, I18n::Id::download_error_not_sent, I18n::Id::download_removed_during_check})
+        if (promises(FailureTip(row(State::Failed, L"blob:x", ReasonCode(id))).sentence)) honest = false;
+    Expect(honest, ("review 1: no sentence says Retry / try again on a row without Réessayer" + broken).c_str());
 }
 
 int wmain(int argc, wchar_t** argv) {

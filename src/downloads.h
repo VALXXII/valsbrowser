@@ -404,8 +404,19 @@ inline std::wstring DriveOf(const std::wstring& path) {
 // A failed or canceled row's tooltip (C5, over its reason): the sentence, what happened and what to do next, then
 // « Code : <engine code> » when the engine gave one. Empty sentence: no tooltip (text stored by an old version).
 struct FailureHelp { std::wstring sentence, code; };
+// The sentences that send to « Réessayer » (or « Réessayez »): a row that offers none (no http or https address) says
+// instead that its address was not kept.
+inline bool PromisesRetry(I18n::Id id) {
+    switch (id) {
+    case I18n::Id::download_error_offline: case I18n::Id::download_error_network: case I18n::Id::download_error_server:
+    case I18n::Id::download_error_disk_full: case I18n::Id::download_error_access_denied: case I18n::Id::download_error_name_too_long:
+    case I18n::Id::download_error_too_large: case I18n::Id::download_error_stopped_on_close: case I18n::Id::download_error_interrupted:
+    case I18n::Id::download_error_incomplete: case I18n::Id::download_error_file: return true;
+    default: return false;
+    }
+}
 inline FailureHelp FailureTip(const Item& item) {
-    if (item.state == State::Cancelled) return {TR(download_tip_canceled), TRF(download_tip_code, Engine::Codes[Engine::ReasonUserCanceled])};
+    if (item.state == State::Cancelled) return {RetryFor(item) == Action::None ? TR(download_tip_no_address) : TR(download_tip_canceled), TRF(download_tip_code, Engine::Codes[Engine::ReasonUserCanceled])};
     if (item.state != State::Failed) return {};
     const I18n::Id* id = GeneratedReason(item.reason); if (!id) return {};
     std::wstring sentence;
@@ -431,6 +442,7 @@ inline FailureHelp FailureTip(const Item& item) {
     default: break;
     }
     if (sentence.empty()) return {};
+    if (PromisesRetry(*id) && RetryFor(item) == Action::None) sentence = TR(download_tip_no_address);   // no « Réessayer » here: never promised
     const auto code = EngineCodeOf(item.reason);
     return {sentence, code.empty() ? std::wstring() : TRF(download_tip_code, code)};
 }
