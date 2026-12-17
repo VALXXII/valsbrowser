@@ -68,3 +68,26 @@ void SidebarAutoScrollTick(){
 void FocusModeAnnounce(){
     TabsAnnounce(AccessibleTabKey(current),settings.focusMode?TR(focus_mode_on_announce):TR(focus_mode_off_announce),L"FocusMode" /* i18n-exempt: UIA activity id */);}
 
+// ---- Point 9: what is saved while browsing and fails is said, with « Réessayer » -------------------------------------
+// The session (a profile switch, a profile made cold, an update restart that does not happen) and the sites' volumes
+// were only logged. Now the error toast (as « Impossible d'ouvrir la fenêtre ») gives the reason; « Réessayer » saves
+// again in the same profile. Not at the window's close: the window is gone right after (no hold: not drawn).
+void TabsRetryIn(const std::wstring& workspace,const std::function<void()>& job){
+    if(workspace.empty()){job();return;}
+    for(auto* w:LiveWorkspaces())if(w->id==workspace){if(w->cold||!w->started)return;WorkspaceScope scope(w);job();return;}
+}
+void ShowNotSavedToast(const wchar_t* id,const wchar_t* message,bool busy,std::function<void()> retry){
+    NativeChrome::ContextToast::Spec s;s.automationId=id;s.icon=NativeChrome::ContextToast::Icon::Error;s.error=true;s.durationMs=0;
+    s.message=message;s.detail=busy?TR(profile_busy_detail):TR(profile_write_failed_detail);s.action=TR(downloads_action_retry);
+    const Workspace* w=WorkspaceNow();const std::wstring workspace=w?w->id:L"";
+    TabsToast(std::move(s),[workspace,retry](bool acted){if(acted)TabsRetryIn(workspace,retry);});
+}
+bool TabsToastPossible(){
+#ifdef BROWSER_UPDATES
+    if(closingForInstall)return false;
+#endif
+    return window&&!smoke&&!windowClosing&&!halted;
+}
+void SessionNotSaved(){if(TabsToastPossible())ShowNotSavedToast(L"TabsNotSavedToast",TR(tabs_not_saved),false,[]{SaveSession();});}
+void VolumesNotSaved(bool busy){if(TabsToastPossible())ShowNotSavedToast(L"VolumesNotSavedToast",TR(volumes_not_saved),busy,[]{SaveAudioVolumes();});}
+

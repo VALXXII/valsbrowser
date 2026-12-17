@@ -29,10 +29,10 @@ std::wstring AudioFile(){return dataDir+L"\\site-volumes";}
 void LoadAudioVolumes(){if(smoke)return;ProfileStore::Lock lock(dataDir);std::ifstream in(std::filesystem::path(AudioFile()),std::ios::binary);audioVolumes.Read(in);}
 void SaveAudioVolumes(){
     if(smoke||privateWindow)return; // a private window keeps its volumes in memory only
-    ProfileStore::Lock lock(dataDir);if(!lock.Held()){Log(L"AUDIO volumes save skipped: profile busy");return;} // never write without the lock
+    ProfileStore::Lock lock(dataDir);if(!lock.Held()){Log(L"AUDIO volumes save skipped: profile busy");VolumesNotSaved(true);return;} // never write without the lock
     const auto path=std::filesystem::path(AudioFile()),temp=std::filesystem::path(AudioFile()+L".tmp");
-    {std::ofstream out(temp,std::ios::binary|std::ios::trunc);audioVolumes.Write(out);out.close();if(!out){Log(L"AUDIO volumes save failed");return;}}
-    if(!MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))Log(L"AUDIO volumes replace failed");
+    {std::ofstream out(temp,std::ios::binary|std::ios::trunc);audioVolumes.Write(out);out.close();if(!out){Log(L"AUDIO volumes save failed");VolumesNotSaved(false);return;}}
+    if(!MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){Log(L"AUDIO volumes replace failed");VolumesNotSaved(false);}
 }
 
 // ---- Artwork --------------------------------------------------------------------------------

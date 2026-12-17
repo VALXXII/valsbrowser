@@ -77,6 +77,25 @@ int wmain(int argc, wchar_t** argv) {
                  std::wstring(SU::FocusModeNote(TabsPosition::Compact)) == TR(settings_focus_mode_note_side), "8: the note: top bar -> the top, both side layouts -> the left edge");
     }
 
+    // 9. A save that fails while browsing: the error toast with the reason and « Réessayer », which saves again.
+    {   pages = {QaTab(L"Saved"), QaTab(L"Kept")}; current = 1; ApplyPages(); sessionReady = true;
+        const std::wstring good = out + L"\\data", bad = out + L"\\missing\\folder";
+        std::filesystem::create_directories(good); std::filesystem::remove_all(out + L"\\missing");
+        sessionFile = bad + L"\\session"; tabsToastShown = {}; SaveSession();
+        QaExpect(tabsToastShown.id == L"TabsNotSavedToast" && tabsToastShown.done, "9: session not written: the error toast");
+        sessionFile = good + L"\\session"; std::filesystem::remove(sessionFile); if (tabsToastShown.done) tabsToastShown.done(true);
+        {   std::string bytes; ProfileStore::ReadAll(sessionFile, bytes); std::istringstream in(bytes); const auto back = BrowserSession::Read(in);
+            QaExpect(back.urls.size() == 2 && back.active == 1, "9: « Réessayer » writes the session"); }
+        dataDir = bad; tabsToastShown = {}; SaveAudioVolumes();
+        QaExpect(tabsToastShown.id == L"VolumesNotSavedToast" && tabsToastShown.done, "9: volumes not written: the error toast");
+        dataDir = good; std::filesystem::remove(AudioFile()); if (tabsToastShown.done) tabsToastShown.done(true);
+        QaExpect(std::filesystem::exists(AudioFile()), "9: « Réessayer » writes the volumes");
+        dataDir = bad; windowClosing = true; tabsToastShown = {}; SaveAudioVolumes(); sessionFile = bad + L"\\session"; SaveSession(); windowClosing = false;
+        QaExpect(tabsToastShown.id.empty(), "9: nothing while the window closes (it is gone right after)");
+        QaExpect(std::wstring(TR(profile_write_failed_detail)).find(L'.') != std::wstring::npos && std::wstring(TR(profile_busy_detail)).size() > 20, "9: the reasons are sentences");
+        sessionReady = false; dataDir = good;
+    }
+
     pages.clear(); current = -1; DestroyWindow(window); window = nullptr;
     std::printf("%s: %d checks, %d failures\n", qaFailures ? "FAIL" : "PASS", qaChecks, qaFailures);
     std::fflush(stdout); TerminateProcess(GetCurrentProcess(), qaFailures ? 1 : 0); return qaFailures ? 1 : 0;
