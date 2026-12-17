@@ -118,7 +118,7 @@ static void EngineImport(const std::wstring& dir) {
 static void TroubleTests(const std::wstring& dir) {
     using namespace Forms; namespace fs = std::filesystem; fs::remove_all(dir); fs::create_directories(dir);
     const std::wstring path = dir + L"\\form-entries";
-    auto put = [&](const std::string& b) { std::ofstream(path, std::ios::binary) << b; };
+    auto put = [&](const std::string& b) { std::ofstream f(fs::path(path), std::ios::binary); f << b; };
     Store s; s.Add(L"val@atelier-lumen.fr", 10); std::ostringstream o; s.Write(o); const std::string good = o.str();
     std::string cut = good; cut.resize(cut.size() - 10); std::string changed = good; changed[changed.find('\t') - 1] ^= 1;
     Check(TroubleOf("", false) == FileTrouble::None && TroubleOf(good, true) == FileTrouble::None, "trouble: absent or readable is none");
