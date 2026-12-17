@@ -438,6 +438,12 @@ int wmain(int argc, wchar_t** argv) {
         Check(S.RenderForTest(root + L"/build/popups/perm-unknown-144.png", 144), "unknown kind render");
         p.Abort(); S.FinishAnimationsForTest(); Check(calls == 5, "every request answered exactly once");
     }
+    {   // QA 16/12 Adresse 14: the site's own words are quoted « » in French and “ ” in English (never « » in English).
+        OriginPrompt::Spec a; a.kind = OriginPrompt::Kind::BasicAuth; a.origin = L"intranet.exemple.test"; a.detail = L"Zone protégée";
+        Check(OriginPrompt::Build(a, true).subtitle == L"intranet.exemple.test demande un identifiant. « Zone protégée »", "auth: the site's words in « » (French)");
+        I18n::SetForProcess(I18n::Locale::En); const auto en = OriginPrompt::Build(a, true); I18n::SetForProcess(I18n::Locale::Fr);
+        Check(en.subtitle == L"intranet.exemple.test is asking you to sign in. “Zone protégée”", "auth: the site's words in “ ” (English)");
+    }
     {   // B06 HTTP auth: Submit returns the credentials once; the EDIT buffer is wiped; refusal.
         OriginPrompt::Spec s; s.kind = OriginPrompt::Kind::BasicAuth; s.origin = L"imprimante-bureau"; s.user = L"admin"; s.insecure = true;
         int calls = 0; std::wstring user, password; bool wipedAfter = false; OriginPrompt::Result* seen = nullptr;

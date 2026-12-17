@@ -172,7 +172,7 @@ inline Modal::Spec Build(const Spec& s, bool anchored) {
         // Popover title role 16/20 Medium (user override of Paper's 20/24 SemiBold, as B06).
         m.automationId = L"HttpAuthentication"; m.scope = Scope::Page; m.title = TR(auth_title);
         m.subtitle = TRF(auth_subtitle, s.origin);
-        if (!s.detail.empty()) m.subtitle += L" « " + s.detail + L" »";   // the site's words, quoted (B06 note)
+        if (!s.detail.empty()) m.subtitle += L" " + TRF(auth_site_words, s.detail);   // the site's words, quoted (B06 note); QA Adresse 14: “ ” in English
         if (s.insecure) m.notices.push_back({DialogKit::Glyph::lockOpen, TR(auth_insecure), true});
         Field user; user.label = TR(auth_user); user.value = s.user; user.automationId = L"AuthUser"; user.maxLength = 1024;
         Field pass; pass.label = TR(settings_passwords_singular); pass.password = true; pass.automationId = L"AuthPassword"; pass.maxLength = 1024;
