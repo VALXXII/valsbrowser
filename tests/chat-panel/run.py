@@ -1803,8 +1803,8 @@ try:
         load("6.1c-outil-mcp")
         perm = cdp.js("(()=>{const c=document.querySelector('.perm');const d=document.getElementById('perm-details');return {title:document.getElementById('perm-t').textContent,"
                       "visible:c.innerText,details:d.textContent,open:!d.hidden,step:(document.querySelector('.cb-thread')||{textContent:''}).textContent,wait:(document.querySelector('.cb-wait, .waiting')||{textContent:''}).textContent}})()")
-        check(perm["title"] == "Claude veut utiliser l'outil « browser_annotations_list » de « browser-annotations-preview-evil »", "permission: another server's MCP tool — the host's sentence (chat_perm_mcp), kept as is", perm["title"])
-        check(perm["open"] and "mcp__browser-annotations-preview-evil__browser_annotations_list" in perm["details"] and '"status": "pending"' in perm["details"]
+        check(perm["title"] == "Claude veut utiliser l'outil « create_issue » de « github »", "permission: another server's MCP tool — the host's sentence (chat_perm_mcp), kept as is", perm["title"])
+        check(perm["open"] and "mcp__github__create_issue" in perm["details"] and '"repo": "atelier/site"' in perm["details"]
               and "mcp__" not in perm["title"] and "mcp__" not in perm["step"], "permission: raw name and arguments only in « Détails »; steps rewritten too", perm["step"] + " / " + (perm["wait"] or ""))
         load("6.1d-outil-hote")
         check(cdp.js("document.getElementById('perm-t').textContent") == "Lire les annotations en attente de ce site", "permission: one of our tools with an argument not its own (SEC-28) — the host's words (OurToolTitle), kept as is")
