@@ -96,7 +96,8 @@ public:
 
     // Screen 1 « Commencer ».
     bool Start() { if (screen_ != Screen::Welcome) return false; screen_ = Screen::Profile; return true; }
-    // « Passer et naviguer », Échap, the close button.
+    // « Passer et naviguer », Échap, the close button. (In board 2's name field, a first Échap only cancels the name
+    // being typed: src/onboarding.h, QC Fenêtres 27.)
     bool Skip() {
         if (screen_ == Screen::Closed) return false;
         ending_ = screen_ == Screen::Outro ? Ending::Completed : Ending::Skipped;

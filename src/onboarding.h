@@ -23,7 +23,8 @@
 // shaders still. Hover 120 ms. Frames come from the display's clock (src/frame-clock.h), only while something
 // moves and the window is visible.
 // Keyboard: Tab / Maj+Tab through the controls then the buttons, Entrée = the focused control, else the main
-// button; Espace toggles; ← → on the icon strip and the sliders (Maj 10, Page 30, Début / Fin); Échap leaves.
+// button; Espace toggles; ← → on the icon strip and the sliders (Maj 10, Page 30, Début / Fin); Échap leaves (in the
+// name field, a first Échap puts back the name it had when the field took the focus, the next one leaves).
 #include <windows.h>
 #include <windowsx.h>
 #include <functional>
@@ -134,6 +135,7 @@ private:
     std::wstring root_; Chrome chrome_; Chrome* c_ = &chrome_; Accessibility::Bridge uia_; ContextMenu::Menu menu_; FrameClock::Clock clock_; bool clockOk_ = false;
     K::Glyphs glyphs_; Onboarding::Shaders::Renderer gpu_; bool gpuTried_ = false; Layer layers_[LayerCount];
     Onboarding::Flow flow_; Options options_; Profiles::Profile draft_; Profiles::NameError nameError_ = Profiles::NameError::None;
+    std::wstring nameAtFocus_;   // QC Fenêtres 27: the name when the field took the focus (a first Échap puts it back)
     std::vector<BrowserSource> sources_; bool sourcesLoaded_ = false; ImportPick pick_; std::wstring errorDetail_;
     std::vector<Item> items_; Screen arranged_ = Screen::Welcome;   // whose boxes items_ holds
     UINT dpi_ = 96; bool done_ = false, keyboard_ = false, offscreen_ = false, syncingEdit_ = false, menuOpen_ = false;
@@ -534,7 +536,7 @@ private:
     }
     bool Key(WPARAM key) {
         keyboard_ = true; const bool shift = GetKeyState(VK_SHIFT) < 0;
-        if (key == VK_ESCAPE) { Activate(Close, true); return true; }
+        if (key == VK_ESCAPE) { if (!(focus_ == Name && NameEscape())) Activate(Close, true); return true; }
         if (key == VK_TAB) { TabTo(shift); return true; }
         if (flow_.screen() == Screen::Outro) return false;
         if (key == VK_RETURN) {
@@ -581,10 +583,19 @@ private:
     }
     void FocusName(bool selectAll) {
         if (flow_.screen() != Screen::Profile) return;
+        if (focus_ != Name) nameAtFocus_ = draft_.name;
         focus_ = Name; Invalidate(); if (!edit_) return;
         SyncEdit(); ShowEdit(true); SetFocus(edit_);
         if (selectAll) SendMessageW(edit_, EM_SETSEL, 0, -1);
         Invalidate();
+    }
+    // QC Fenêtres 27: Échap in the name field first cancels the change (the name as it was when the field took the
+    // focus, all selected, the field keeps the focus); with nothing changed it leaves, as everywhere else.
+    bool NameEscape() {
+        if (EditText() == nameAtFocus_) return false;
+        draft_.name = nameAtFocus_; nameError_ = Profiles::NameError::None; SyncEdit();
+        if (edit_) SendMessageW(edit_, EM_SETSEL, 0, -1);
+        Invalidate(); return true;
     }
     static LRESULT CALLBACK EditProc(HWND h, UINT msg, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
         auto* self = reinterpret_cast<Window*>(data);
@@ -1249,6 +1260,8 @@ public:
     void SetLanguageForTest(I18n::Locale l) { SetLanguage(l); }   // what the language menu does with its answer
     bool KeyForTest(WPARAM key) { Arrange(); return Key(key); }
     int FocusForTest() const { return focus_; }
+    void TypeNameForTest(const std::wstring& name) { draft_.name = name; nameError_ = Profiles::NameError::None; }   // what typing in the field does (no EDIT off screen)
+    const std::wstring& NameForTest() const { return draft_.name; }
     std::vector<Accessibility::Node> UiaNodesForTest() { Arrange(); return UiaHost().nodes(); }   // what a screen reader is given
     void SetProgressForTest(float fraction) { progressForTest_ = fraction; }
     void SetShaderSecondsForTest(double seconds) { secondsForTest_ = seconds; }

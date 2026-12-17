@@ -169,6 +169,18 @@ int wmain(int argc, wchar_t** argv) {
         Expect(g.Shot(L"state-3-html-file"), "render: board 3, HTML file (no profile select, history unavailable)");
         g.window.ActivateForTest(W::SkipStep); Expect(g.window.Flow().screen() == Screen::Annotation, "3: Passer -> board 6");
         g.window.KeyForTest(VK_ESCAPE); Expect(g.window.Flow().screen() == Screen::Closed && g.window.Flow().ending() == Onboarding::Ending::Skipped, "Échap: straight to the browser");
+        {   // QC Fenêtres 27: in the name field a first Échap cancels the name being typed, the next one leaves.
+            Fixture e; e.root = root; e.out = out; e.Setup(); e.window.ActivateForTest(W::Primary);
+            e.window.ActivateForTest(W::Name); const std::wstring was = e.window.NameForTest();
+            e.window.KeyForTest(VK_ESCAPE);
+            Expect(e.window.Flow().screen() == Screen::Closed, "27: name unchanged: Échap leaves as before");
+            Fixture f; f.root = root; f.out = out; f.Setup(); f.window.ActivateForTest(W::Primary);
+            f.window.ActivateForTest(W::Name); f.window.TypeNameForTest(L"Brouillon");
+            f.window.KeyForTest(VK_ESCAPE);
+            Expect(f.window.Flow().screen() == Screen::Profile && f.window.NameForTest() == was && f.window.FocusForTest() == W::Name && f.saved == 0, "27: name changed: Échap puts back the name of the focus, the field keeps it, the window stays");
+            f.window.KeyForTest(VK_ESCAPE);
+            Expect(f.window.Flow().screen() == Screen::Closed && f.window.Flow().ending() == Onboarding::Ending::Skipped && f.saved == 0, "27: a second Échap leaves, nothing saved");
+        }
         // The language picker: the process language changes at once, the host is told, an untouched default name follows.
         {
             Fixture l; l.root = root; l.out = out; l.Setup(); l.window.SetDraftForTest(UI::PaperSeed(L"default", Profiles::DefaultName()));
