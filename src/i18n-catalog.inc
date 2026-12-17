@@ -539,7 +539,8 @@ I18N(bookmark_folder_deleted_links_other, L"Dossier « {1} » supprimé ({0} fav
 I18N(bookmark_deleted, L"Favori supprimé", L"Bookmark deleted")
 I18N(bookmark_announce_undo_hint, L"{0}. Ctrl+Z pour annuler", L"{0}. Ctrl+Z to undo")
 I18N(bookmark_undo_moved_to_other_folder, L"{0} dans Autres favoris", L"{0} in Other bookmarks")
-I18N(bookmark_undo_failed, L"Annulation impossible", L"Couldn’t undo")   // Adresse 4 (Designer 17/12)
+// Adresse 4 (Designer 17/12)
+I18N(bookmark_undo_failed, L"Annulation impossible", L"Couldn’t undo")
 I18N(bookmark_added_to, L"Favori ajouté à {0}", L"Bookmark added to {0}")
 I18N(bookmark_already_in, L"Déjà dans {0}", L"Already in {0}")
 I18N(bookmark_opened_in_tabs_one, L"{0} favori ouvert dans un nouvel onglet", L"{0} bookmark opened in a new tab")
@@ -556,7 +557,8 @@ I18N(bookmark_save_failed, L"Le disque est plein ou inaccessible. Libérez de la
 I18N(bookmark_save_busy, L"Une autre fenêtre bloque le profil. Réessayez dans un instant.", L"Another window is locking the profile. Try again in a moment.")
 I18N(bookmark_save_newer, L"Le fichier vient d’une version plus récente de Browser : rien n’a été écrasé.", L"The file comes from a newer version of Browser: nothing was overwritten.")
 I18N(bookmark_try_again, L"Réessayer", L"Try again")
-I18N(bookmark_failure_said, L"{0}. {1}", L"{0}. {1}")   // a failure read aloud: title and reason in one sentence
+// a failure read aloud: title and reason in one sentence
+I18N(bookmark_failure_said, L"{0}. {1}", L"{0}. {1}")
 // Adresse 4 (Designer 17/12): the five refusals, shown as C8 failures. Non-breaking spaces in the limits.
 I18N(bookmark_folder_not_created, L"Dossier non créé", L"Folder not created")
 I18N(bookmark_depth_create, L"8\u00A0niveaux de dossiers au maximum. Créez-le dans un dossier moins profond.", L"8\u00A0folder levels at most. Create it in a folder higher up.")
@@ -615,7 +617,8 @@ I18N(print_preview_chip, L"Aperçu", L"Preview")
 I18N(print_page_n, L"Page {0}", L"Page {0}")  // same: « page » is the same word in both languages
 I18N(print_printing, L"Impression en cours…", L"Printing…")
 I18N(print_failed, L"Impression impossible", L"Couldn’t print")
-I18N(print_offline, L"L’imprimante est hors ligne. Allumez-la, puis réessayez.", L"The printer is offline. Turn it on, then try again.")  // Fenêtres 5 (Designer 17/12): the next step
+// Fenêtres 5 (Designer 17/12): the next step
+I18N(print_offline, L"L’imprimante est hors ligne. Allumez-la, puis réessayez.", L"The printer is offline. Turn it on, then try again.")
 I18N(print_retry, L"Réessayer", L"Try again")
 I18N(cmd_reopen_tab, L"Rouvrir l’onglet fermé", L"Reopen closed tab")
 I18N(key_ctrl_shift_t, L"Ctrl+Maj+T", L"Ctrl+Shift+T")
