@@ -5,6 +5,7 @@ param([string]$Fixture = 'build/profiles-switch-qa', [int]$Port = 8768, [switch]
 # Hooks: `--workspace-test` enables « PROF » « qa ... » commands (src/profile-workspace.h) whose outcome is
 # logged as « WSQA ... ». Pages come from tests/e2e/profiles_switch_server.py on 127.0.0.1.
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\..\agent-guard\agent-guard.ps1"   # every browser.exe below starts through Use-AgentGuardBrowser (no agent)
 Set-Location (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 $fix = (Resolve-Path $Fixture).Path
 $root = Join-Path $env:TEMP ("browser-wsqa-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -99,7 +100,7 @@ function Seed([switch]$LoisirsOrphans) {
   foreach ($p in @("$root", "$root\profiles\ptravail01", "$root\profiles\ploisirs01")) { W "$p\settings" "browser-settings 1`nrestore-tabs=1`nask-where-to-save=0`n" }
   if ($LoisirsOrphans) { W "$root\profiles\ploisirs01\sessions\wL1" (Session "$u/ok?l1"); W "$root\profiles\ploisirs01\sessions\wL2" (Session "$u/ok?l2") }
 }
-function StartA([string]$extra = '') { $p = Start-Process "$root\browser.exe" -ArgumentList "--profile default --restore-window wqaA $extra" -PassThru; Main $p.Id | Out-Null; Start-Sleep 6; $p }
+function StartA([string]$extra = '') { $p = Use-AgentGuardBrowser { Start-Process "$root\browser.exe" -ArgumentList "--profile default --restore-window wqaA $extra" -PassThru }; Main $p.Id | Out-Null; Start-Sleep 6; $p }
 
 # ---- fixture copy and page server ------------------------------------------------------------------------
 New-Item -ItemType Directory -Force $root | Out-Null
@@ -121,7 +122,7 @@ try {
 
   # ==== H1 (other window): the same slot, deleted from a Loisirs window ===================================
   Seed; $A = StartA
-  $B = Start-Process "$root\browser.exe" -ArgumentList '--profile ploisirs01' -PassThru; Main $B.Id | Out-Null; Start-Sleep 6
+  $B = Use-AgentGuardBrowser { Start-Process "$root\browser.exe" -ArgumentList '--profile ploisirs01' -PassThru }; Main $B.Id | Out-Null; Start-Sleep 6
   DeleteFrom $B.Id 'Travail'
   Check (WaitLog 'ploisirs01' 'PROFILES deleted ptravail01' 20) 'H1 other window: Loisirs deletes Travail while window A holds its never-shown slot'
   Check ((LogText 'default') -match 'cached slot released ptravail01') 'H1 other window: window A released the slot'
@@ -228,7 +229,7 @@ try {
   # L2: the user closes A while another Travail window WITH A SESSION is open (WindowSessions counts session files;
   # a brand-new empty window has none yet): the parked Travail session follows the active rule.
   W "$root\profiles\ptravail01\sessions\wC" (Session "$u/show?c")
-  $C2 = Start-Process "$root\browser.exe" -ArgumentList '--profile ptravail01 --restore-window wC' -PassThru; Main $C2.Id | Out-Null; Start-Sleep 6
+  $C2 = Use-AgentGuardBrowser { Start-Process "$root\browser.exe" -ArgumentList '--profile ptravail01 --restore-window wC' -PassThru }; Main $C2.Id | Out-Null; Start-Sleep 6
   [Wsqa]::PostMessage((Main $A.Id), 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
   for ($i = 0; $i -lt 40 -and (Get-Process -Id $A.Id -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 250 }
   Check (-not (Get-Process -Id $A.Id -ErrorAction SilentlyContinue)) 'L2: window A closed'

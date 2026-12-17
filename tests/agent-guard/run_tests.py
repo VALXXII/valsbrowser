@@ -398,7 +398,6 @@ PENDING = {
     'tests/e2e/permission_repeat_e2e.ps1': ('064591650fc550c8', 'starts the browser with Start-Process, not through agent_guard'),
     'tests/e2e/private_isolation_e2e.ps1': ('2f51166a82622126', 'starts the browser with Start-Process, not through agent_guard'),
     'tests/e2e/product_markers.ps1': ('9a5a1dc9a3f97bb0', 'starts the browser with Start-Process, not through agent_guard'),
-    'tests/e2e/profiles_switch_e2e.ps1': ('a6517a1774922e68', 'starts the browser with Start-Process / the call operator &, not through agent_guard'),
     'tests/e2e/select_all_e2e.ps1': ('bcdd37c598794a0d', 'starts the browser with Start-Process, not through agent_guard'),
     'tests/e2e/taskbar_identity_e2e.py': ('f2c64a5c8f543b96', 'starts the browser with subprocess.Popen / subprocess.run, not through agent_guard'),
     'tests/e2e/tls_page_e2e.ps1': ('7e7cb6ab5f8ba487', 'starts the browser with Start-Process / the call operator &, not through agent_guard'),
