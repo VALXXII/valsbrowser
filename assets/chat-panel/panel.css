@@ -1030,10 +1030,15 @@ button.bt-st.run::before { content: ""; position: absolute; inset: -1px 0; }
 /* the menus' entrance (`:root:not(.reduce-motion) .menu`, opacity from 0) must never play on a transforming menu: its surface
    stays opaque from the first image — only the content cross-fades (H1's measure: translucent at +42..+83 ms otherwise) */
 .menu.menu-ghost, :root:not(.reduce-motion) .menu.menu-ghost { background: transparent; border-color: transparent; box-shadow: none; animation: none; pointer-events: none; z-index: 9; }
-.menu.menu-ghost > * { animation: fade-out 120ms ease-out both; }
+.menu.menu-ghost > * { animation: ghost-out 120ms ease-out both; }
+@keyframes ghost-out { from { opacity: var(--ghost-from, 1); } to { opacity: 0; } }   /* a menu left halfway fades out from where it was */
 .menu.morph-in, :root:not(.reduce-motion) .menu.morph-in,
 .menu.morphed, :root:not(.reduce-motion) .menu.morphed { animation: none; opacity: 1; }
 .menu.morph-in > * { animation: fade 200ms var(--ease-out) both; }
+/* region handshake (panel.js whenRegion): a menu that opens or turns into another waits unseen — no entrance played yet, no
+   click taken — until the bubble's window region holds it; the menu it replaces stays as it is meanwhile */
+.menu.await-region, :root:not(.reduce-motion) .menu.await-region { opacity: 0 !important; animation: none !important; pointer-events: none !important; }
+.menu.await-region > * { animation: none !important; }
 @keyframes fade-out { from { opacity: 1; } to { opacity: 0; } }
 /* cv5 R40: the resize handle of the diff « en grand » */
 .b-grip { display: none; }

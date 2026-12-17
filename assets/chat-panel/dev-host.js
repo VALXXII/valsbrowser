@@ -883,6 +883,8 @@
           return () => {
           document.documentElement.style.width = (m.width + inset.left + inset.right) + "px"; document.documentElement.style.height = (m.height + inset.top + inset.bottom) + "px";
           send({ type: "layout", mode: "bubble", open: false, maxWidth: lastLay.maxWidth, maxHeight: lastLay.maxHeight, side: lastLay.side, element: lastLay.element, inset, height: m.height });
+          // region handshake (as the real host, chat-host-ui.h): the region of this size is set — answered after the layout
+          if (!window.__oldHost && !window.__noRegionAck && Number.isSafeInteger(m.seq)) send({ type: "bubble.region", seq: m.seq });
           if (waitingAck) {
             waitingAck = false;
             const show = () => { window.__shownAt = performance.now(); if (bubbleOn) send({ type: "bubble.shown" }); };
@@ -891,9 +893,12 @@
           };
         };
         // the host gets the size after window.__hostLag images and sets its region at once; its answer reaches the page
-        // window.__answerLag images later
-        const later = (n, fn) => { if (!n) { fn(); return; } const f = () => { if (--n > 0) requestAnimationFrame(f); else fn(); }; requestAnimationFrame(f); };
-        later(window.__hostLag || 0, () => { const send2 = answer(); later(window.__answerLag || 0, send2); });
+        // window.__answerLag images later. Late host (its UI thread held up): window.__hostLagMs / __answerLagMs, in ms
+        const later = (n, ms, fn) => {
+          if (ms > 0) { setTimeout(() => later(n, 0, fn), ms); return; }
+          if (!n) { fn(); return; } const f = () => { if (--n > 0) requestAnimationFrame(f); else fn(); }; requestAnimationFrame(f);
+        };
+        later(window.__hostLag || 0, window.__hostLagMs || 0, () => { const send2 = answer(); later(window.__answerLag || 0, window.__answerLagMs || 0, send2); });
         break;
       }
       case "bubble.sideOut": sideLand(); break;
@@ -959,7 +964,7 @@
     const name = new URLSearchParams(location.search).get("scenario") || "interactive";
     window.__scenarioName = name;
     // window.__hello (set by a test before the page): its fields replace the greeting's (locale, the catalog's strings)
-    send(Object.assign({ type: "hello", locale: "fr", platform: "windows", bubbleShown: !window.__oldHost }, window.__hello || {}));
+    send(Object.assign({ type: "hello", locale: "fr", platform: "windows", bubbleShown: !window.__oldHost, regionAck: !window.__oldHost && !window.__noRegionAck }, window.__hello || {}));
     // dev.html?layout=bubble (no scenario): the interactive fake host in the comment-mode bubble
     const bubble = new URLSearchParams(location.search).get("layout") === "bubble";
     const steps = SC[name] || (bubble ? [LAY()] : []).concat([st(), { type: "thread.reset", conversationId: "new", items: [] }]);

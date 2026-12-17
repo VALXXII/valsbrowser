@@ -660,6 +660,14 @@ reveal = block_after(comment, 'void RevealBubble(const wchar_t* why) {')
 check('SendShown();' in reveal and reveal.find('SetWindowRgn(') < reveal.find('SendShown();'),
       'sauts #2: the reveal tells the page the surface is shown (bubble.shown), after its region is set')
 check('"bubbleShown", SJ::Value::Bool(true)' in ui, 'sauts #2: hello says this host sends bubble.shown (the page holds its entrance until then)')
+# Region handshake (comment bubble, menu -> menu cut on screen for a few images): every bubble.size with a seq is answered
+# bubble.region {seq} AFTER OnBubbleSize (its region set on the window), and hello says so
+bsz = block_after(ui, 'if (type == "bubble.size") {')
+check('"regionAck", SJ::Value::Bool(true)' in ui and 0 <= bsz.find('OnBubbleSize(') < bsz.find('Send("bubble.region"'),
+      'region handshake: hello says regionAck; bubble.region {seq} is sent after OnBubbleSize set the region (the page draws a menu out of the surface only then)')
+place = block_after(comment, 'void PlaceBubble(bool scrolling) {')
+check('else if (regionChanges) { bubble.region = rg; if (!BubbleHidden()) SetWindowRgn(' in place and 'PostMessage' not in place[place.find('else if (regionChanges)'):place.find('else if (regionChanges)') + 300],
+      'region handshake: PlaceBubble sets the region synchronously (never deferred), so the answer that follows it is true')
 check('SendShown();' in block_after(comment, 'void BubbleBack(') and 'SendShown();' in block_after(comment, 'void EnsureOnScreen(') and 'SendShown();' in block_after(comment, 'void CheckBubbleShown('),
       'sauts #2: every path that gives a hidden surface its region back says it (never a page waiting for its entrance)')
 ob2 = block_after(comment, 'void OpenBubble(')

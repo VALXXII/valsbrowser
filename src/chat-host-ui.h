@@ -706,6 +706,7 @@ int helloReduced = -1;       // the value the page last heard (HelloMessage)
 SJ::Value HelloMessage() {
     SJ::Value hello = SJ::Value::Obj(); hello.Set("locale", Str(std::string(I18n::Current() == I18n::Locale::En ? "en" : "fr"))); hello.Set("platform", Str(std::string("windows"))); hello.Set("reducedMotion", SJ::Value::Bool(Ann::Reduced())); helloReduced = int(Ann::Reduced());
     hello.Set("bubbleShown", SJ::Value::Bool(true));   // sauts #2: this host sends `bubble.shown`
+    hello.Set("regionAck", SJ::Value::Bool(true));     // region handshake: this host answers `bubble.region {seq}` (panel.js whenRegion)
     hello.Set("strings", PanelStrings());   // compact B (contract B 1.10): the panel's words, every hello (a resend keeps the language)
     return hello;
 }
@@ -1049,6 +1050,11 @@ void OnPanelMessage(const std::string& json) {
         auto edge = [&](const char* k) { const auto* e = v.Get(k); return e && e->IsNumber() && e->number >= 0 && e->number <= 10000 ? int(e->number) : 0; };
         const auto* rz = v.Get("resized");   // R40: a size chosen with the handle
         OnBubbleSize(int(w->number), int(h->number), {edge("overflowTop"), edge("overflowRight"), edge("overflowBottom"), edge("overflowLeft")}, rz && rz->IsBool() && rz->boolean);
+        // Region handshake: the region this size asks for is on the window now (or kept for the reveal, nothing shown before
+        // it): the page may draw a menu out of the surface (it waited for this, unseen — panel.js whenRegion)
+        if (const auto* sq = v.Get("seq"); sq && sq->IsNumber() && sq->number >= 1 && sq->number <= 9007199254740991.0 && sq->number == std::floor(sq->number)) {
+            SJ::Value a = SJ::Value::Obj(); a.Set("seq", SJ::Value::Int(std::int64_t(sq->number))); Send("bubble.region", std::move(a));
+        }
         return;
     }
     if (type == "stop") { StopTurn(); return; }

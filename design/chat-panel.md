@@ -963,6 +963,13 @@ remonté, interrompu à mi-course). Compatible, `"v": 1` ; ajouts au contrat (bu
 - **`bubble.hidden`** : la page joue sa sortie (120 ms, inerte et `aria-hidden` tout de suite) puis vide le fil ; une ouverture
   pendant la sortie la termine aussitôt. L'hôte garde sa région 120 ms pour cette sortie (tout de suite en mouvement réduit).
 - `hello` peut être renvoyé : `reducedMotion` est suivi dans les deux sens.
+- **`hello.regionAck`** (bool, hôte → page), **`bubble.size.seq`** (page → hôte) et **`bubble.region {seq}`** (hôte → page) :
+  chaque `bubble.size` porte un numéro ; l'hôte qui le dit répond `bubble.region` une fois la région de cette taille posée sur
+  sa fenêtre. Un menu qui s'ouvre, ou qui se transforme en un autre (R41), attend invisible cette réponse (1 s au plus) ; le
+  menu qu'il remplace reste tel quel jusque-là, puis le même mouvement qu'avant. Avant : la page dessinait le menu tout de
+  suite et la région suivait d'un message, plus tard sur un ordinateur chargé — le menu était coupé quelques images. Sans
+  `regionAck`, comme avant. La région d'une transformation (les deux boîtes, l'ancienne avec l'ombre la plus grande des deux)
+  est rendue à la fin de la transformation (200 ms + 20 après son départ).
 - Carte d'autorisation : ce qui quitte le dock (champ ou carte) s'efface dans sa couche (`.dock-ghosts`) au-dessus de ce qui
   arrive ; la demande suivante garde la carte et fond seulement ses mots ; « ↵ » garde sa place (la largeur d'« Autoriser » avec
   « ↵ », « Refuser » ne bouge jamais) et seul le signe s'efface (120 ms, décision de Designer) ; « Détails »
