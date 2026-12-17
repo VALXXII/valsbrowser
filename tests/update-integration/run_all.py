@@ -414,6 +414,11 @@ def existing_fixtures() -> None:
     # Screen-reader view of the chrome through a real UI Automation client (issue #2)
     # Native menus: a submenu's row hover follows the pointer mid-entrance (cascade, keyboard, reduced motion)
     fixture('context_menu_hover_test', [*LOOSE, '-municode', *TVG, 'tests/ui/context_menu_hover_test.cpp', 'src/native-lottie.cpp', THORVG, *UI_LIBS, '-lshell32', '-loleaut32'], [ROOT])
+    # QA Fenêtres 2: a menu taller than the screen stays inside it and scrolls (wheel, keys, bar, UIA); renders the board's states
+    menu_scroll_evidence = ROOT / 'build/context-menu-scroll-qa'
+    menu_scroll_evidence.mkdir(parents=True, exist_ok=True)
+    fixture('context_menu_scroll_test', [*LOOSE, '-municode', *TVG, 'tests/ui/context_menu_scroll_test.cpp', 'src/native-lottie.cpp', THORVG, *UI_LIBS, '-lshell32', '-loleaut32'],
+            [ROOT, menu_scroll_evidence])
     # Suggestions popup and Favoris drawer redraw at the DPI of the monitor they land on (SKIP with a single DPI, as on CI).
     fixture('address_popup_dpi_test', [*LOOSE, '-Werror', '-municode', *TVG, WV2, 'tests/ui/address_popup_dpi_test.cpp', 'src/native-lottie.cpp', THORVG, *UI_LIBS, '-lshell32', '-loleaut32', '-lmsimg32', '-lshcore'], [ROOT])
     fixture('select_all_test', [*STRICT, 'tests/ui/select_all_test.cpp', '-luser32', '-lcomctl32', '-ldwmapi', '-lgdi32'])
