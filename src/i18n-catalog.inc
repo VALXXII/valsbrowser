@@ -145,9 +145,9 @@ I18N(settings_connect_prompt_note, L"Au lancement du mode Annotation, tant qu'au
 I18N(settings_clear_annotations, L"Effacer toutes les annotations…", L"Clear all annotations…")
 I18N(settings_no_annotation, L"Aucune annotation", L"No annotations")
 I18N(settings_loading, L"Chargement…", L"Loading…")
-I18N(settings_no_sites, L"Aucun site n'a encore demandé d'accès.", L"No site has asked for access yet.")
-I18N(settings_no_sites_description, L"Aucun site n'a encore demandé d'autorisation.", L"No site has asked for permission yet.")
-I18N(settings_sites_note, L"Un site demande de nouveau l'accès la prochaine fois.", L"A site will ask for access again next time.")
+I18N(settings_no_sites, L"Aucun site n’a demandé d’accès.", L"No site has asked for access.")
+I18N(settings_no_sites_description, L"Aucun site n’a demandé d’accès.", L"No site has asked for access.")
+I18N(settings_sites_note, L"Un site demande de nouveau l’accès la prochaine fois.", L"A site will ask for access again next time.")
 I18N(settings_sites_count_one, L"{0} site", L"{0} site")  // same: same word in both languages
 I18N(settings_sites_count_other, L"{0} sites", L"{0} sites")  // same: same word in both languages
 I18N(settings_profiles_count_one, L"{0} profil", L"{0} profile")
