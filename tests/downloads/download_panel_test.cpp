@@ -615,7 +615,7 @@ static int FailureTipChecks(const std::wstring& root) {
     WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"DownloadFailureTipOwner"; RegisterClassW(&wc);
     HWND owner = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"", WS_POPUP, -12000, -12000, 10, 10, nullptr, nullptr, wc.hInstance, nullptr);
     std::vector<Item> items(3);
-    items[0].id = 1; items[0].state = State::Failed; items[0].path = L"C:\\d\\full.zip"; items[0].reason = ReasonFor(Engine::FileNoSpace);
+    items[0].id = 1; items[0].state = State::Failed; items[0].path = L"C:\\d\\full.zip"; items[0].reason = ReasonFor(Engine::FileNoSpace); items[0].uri = L"https://example.test/full.zip";
     items[1].id = 2; items[1].state = State::Failed; items[1].path = L"C:\\d\\old.zip"; items[1].reason = L"Disk quota exceeded";   // stored by an old version
     items[2].id = 3; items[2].state = State::Cancelled; items[2].path = L"C:\\d\\stopped.bin";
     expect(FailureText(items[0].reason) == L"Disk full" && FailureText(items[0].reason).find(L"Failed") == std::wstring::npos, "T3: the row shows the short reason alone (no « Failed · »)");
@@ -649,6 +649,8 @@ static int FailureTipChecks(const std::wstring& root) {
         bool named = false;
         for (const auto& n : pop.AccessibleNodes()) if (n.key == UI::Host::RowKeyBaseForTest() + 1) named = n.name == L"full.zip, Failed: Disk full. " + help.sentence && n.focusable;
         expect(named, "T3: UI Automation reads « <file>, Failed: <reason>. <sentence> »");
+        bool retry = false; for (const auto& n : pop.AccessibleNodes()) if (n.key == UI::ActionHit(1, 0)) retry = n.automationId == L"DownloadRetry" && n.name == L"Retry full.zip";
+        expect(retry, "T1: the Retry button reads « Retry <file> »");
         pop.Dispose(); DestroyWindow(pop.Window());
     } else expect(false, "T3: popover created");
     DestroyWindow(owner);
@@ -791,11 +793,32 @@ static int MorphFlashChecks(const std::wstring& root) {
     return failures;
 }
 
+// QA 16/12 Téléchargements 1: which rows offer « Réessayer » (from the address) and which only « Retirer ».
+static void RetryChecks() {
+    auto row = [](State s, const wchar_t* uri, const std::wstring& reason = L"", bool resume = false) { Item i; i.state = s; i.uri = uri; i.reason = reason; i.canResume = resume; i.path = L"C:\\d\\f.zip"; return i; };
+    const wchar_t* web = L"https://example.test/f.zip";
+    Expect(ActionsFor(row(State::Cancelled, web)).first == Action::Retry && ActionsFor(row(State::Cancelled, web)).second == Action::Remove, "T1: a cancelled download offers Réessayer, then Retirer");
+    Expect(ActionsFor(row(State::Cancelled, L"HTTP://example.test/f.zip")).first == Action::Retry, "T1: http too, whatever its case");
+    Expect(ActionsFor(row(State::Cancelled, L"blob:https://example.test/1")).first == Action::None && ActionsFor(row(State::Cancelled, L"data:text/plain,a")).first == Action::None
+           && ActionsFor(row(State::Cancelled, L"")).first == Action::None && ActionsFor(row(State::Cancelled, L"file:///C:/f.zip")).first == Action::None, "T1: no retry without an http/https address");
+    Expect(ActionsFor(row(State::Failed, web, ReasonFor(Engine::NetworkFailed))).first == Action::Retry && ActionsFor(row(State::Failed, web, ReasonFor(Engine::ReasonUserShutdown))).first == Action::Retry
+           && ActionsFor(row(State::Failed, web, ReasonFor(Engine::FileNoSpace))).first == Action::Retry && ActionsFor(row(State::Failed, web, ReasonFor(Engine::ServerFailed))).first == Action::Retry, "T1: failures and « Coupé à la fermeture » offer Réessayer");
+    bool blocked = true;
+    for (int r : {Engine::ReasonFileMalicious, Engine::ReasonFileSecurityCheckFailed, Engine::ReasonFileBlockedByPolicy, Engine::NetworkInvalidRequest}) blocked = blocked && ActionsFor(row(State::Failed, web, ReasonFor(r))).first == Action::None;
+    blocked = blocked && ActionsFor(row(State::Failed, web, ReasonCode(I18n::Id::download_removed_during_check))).first == Action::None && ActionsFor(row(State::Failed, web, ReasonCode(I18n::Id::downloads_unavailable))).first == Action::None;
+    Expect(blocked, "T1: a safety block, a file removed during the scan, an invalid link, an unknown address: Retirer only (never bypassed)");
+    Expect(ActionsFor(row(State::Failed, web, ReasonFor(Engine::FileAccessDenied))).first == Action::RetryElsewhere && ActionsFor(row(State::Failed, web, ReasonFor(Engine::FileNameTooLong))).first == Action::RetryElsewhere
+           && ActionsFor(row(State::Failed, web, ReasonFor(Engine::FileTooLarge))).first == Action::RetryElsewhere, "T3: a protected folder, a name too long, a drive too small: « Réessayer ailleurs… »");
+    Expect(ActionsFor(row(State::Failed, L"", ReasonFor(Engine::NetworkFailed), true)).first == Action::Retry, "T1: the engine's own resume stays when it can");
+    Expect(std::wstring(TipFor(Action::RetryElsewhere)) == L"Retry elsewhere\u2026" && std::wstring(IconFor(Action::RetryElsewhere)) == L"retry", "T3: « Retry elsewhere… », the same icon");
+}
+
 int wmain(int argc, wchar_t** argv) {
     // This drawer's Paper copy is English: its strings are checked in an English process, set explicitly
     // (never the OS language). The French wording is checked in tests/i18n_test.cpp.
     I18n::SetForProcess(I18n::Locale::En);
     ModelChecks();
+    RetryChecks();
     IconChecks();
     if (argc >= 3) {
         if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 2;

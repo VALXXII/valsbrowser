@@ -427,6 +427,12 @@ int main(){
                 for(const auto& row:table){DL::Item it;it.state=DL::State::Failed;it.path=L"C:\\fixture\\f.zip";it.reason=InterruptText(row.r);const auto tip=DL::FailureTip(it);
                     if(DL::FailureText(it.reason)!=row.fr||DL::EngineCodeOf(it.reason)!=row.code||tip.sentence.empty()||tip.code!=std::wstring(L"Code : ")+row.code){all=false;wrong+=std::wstring(row.code)+L" ";}}
                 Expect(all,"T3: each engine reason gets its short reason, sentence and « Code : <engine code> »");
+                // T1: the hidden view's page sits on the file's own origin as the engine writes it; the address is escaped in it.
+                Expect(RetryOrigin(L"HTTPS://user@Example.TEST:443/a/b.zip?x=1")==L"https://example.test"&&RetryOrigin(L"http://example.test:8080/f")==L"http://example.test:8080"
+                    &&RetryOrigin(L"http://example.test:80")==L"http://example.test","T1: retry page origin (lower case, no user name, no default port)");
+                Expect(HtmlAttribute(L"https://a.test/?q=\"><script>&'")==L"https://a.test/?q=&quot;&gt;&lt;script&gt;&amp;&#39;","T1: the address is escaped in the retry page");
+                {DL::Item html;html.path=L"C:\\d\\page.HTML";DL::Item zip;zip.path=L"C:\\d\\a.zip";zip.mime=L"application/zip";
+                 Expect(HtmlFile(html)&&!HtmlFile(zip)&&HtmlMime(L"text/html")&&!HtmlMime(L"application/pdf"),"T1: an HTML answer is refused only when the file was not HTML");}
                 if(!all)Log(L"T3 wrong rows: "+wrong);
             }
             // E2: the toast's progress format, no invented total (French interface: decimal comma, « Mo »).

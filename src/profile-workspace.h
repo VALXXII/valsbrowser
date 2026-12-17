@@ -363,6 +363,7 @@ std::vector<DL::Item> DownloadsLostOnClose() {
 // « Fermer » confirmed: each of them is cancelled and stays in its list as « Coupé à la fermeture », with « Réessayer »
 // (Téléchargements 1), written now (a private window writes nothing: SaveDownloads).
 void StopDownloadsOnClose() {
+    DropRetries(nullptr);   // a retry still looking for its file: its hidden view closes, its row stays as it was
     auto stop = [] {
         bool any = false;
         for (auto& d : downloads) {

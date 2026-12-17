@@ -43,15 +43,38 @@ struct Item {
     bool checking = false;
 };
 // Row actions, left to right. None marks an empty slot.
-enum class Action { None, Pause, Resume, Cancel, Retry, Remove, ShowInFolder, Open, Discard, Keep };
+enum class Action { None, Pause, Resume, Cancel, Retry, Remove, ShowInFolder, Open, Discard, Keep, RetryElsewhere };
 struct Actions { Action first = Action::None, second = Action::None; };
+// QA 16/12 Téléchargements 1: a new download from the address it came from, only an http or https one.
+inline bool RetryableUri(const std::wstring& uri) {
+    auto starts = [&](const wchar_t* scheme) { const size_t n = std::wcslen(scheme); if (uri.size() <= n) return false; for (size_t i = 0; i < n; ++i) if (std::towlower(uri[i]) != scheme[i]) return false; return true; };
+    return starts(L"https://") || starts(L"http://");
+}
+inline const I18n::Id* GeneratedReason(const std::wstring& storedReason);
+// What « Réessayer » offers a failure or a cancel (Téléchargements 1 and 3): the engine's own resume when it can; else a
+// new download from the saved address, but never for a safety block, a file removed during the scan, an invalid link or
+// a row without an address (« Retirer » only); a folder that refused the file, a name too long or a drive too small:
+// « Réessayer ailleurs… » (the save dialog first).
+inline Action RetryFor(const Item& item) {
+    if (item.state == State::Failed && item.canResume) return Action::Retry;
+    if (item.state != State::Failed && item.state != State::Cancelled) return Action::None;
+    if (!RetryableUri(item.uri)) return Action::None;
+    if (item.state == State::Cancelled) return Action::Retry;
+    const I18n::Id* id = GeneratedReason(item.reason);
+    if (!id) return Action::Retry;   // text stored by an old version: its address decides
+    switch (*id) {
+    case I18n::Id::download_blocked_dangerous: case I18n::Id::download_blocked_check_failed: case I18n::Id::download_blocked_policy:
+    case I18n::Id::download_removed_during_check: case I18n::Id::download_error_invalid_link: case I18n::Id::downloads_unavailable: return Action::None;
+    case I18n::Id::download_error_access_denied: case I18n::Id::download_error_name_too_long: case I18n::Id::download_error_too_large: return Action::RetryElsewhere;
+    default: return Action::Retry;
+    }
+}
 inline Actions ActionsFor(const Item& item) {
     switch (item.state) {
     case State::InProgress: return item.held ? Actions{Action::Discard, Action::Keep} : item.checking ? Actions{Action::None, Action::Cancel} : Actions{Action::Pause, Action::Cancel};
     case State::Paused: return {Action::Resume, Action::Cancel};
     case State::Completed: return item.missing ? Actions{Action::None, Action::Remove} : Actions{Action::ShowInFolder, Action::Open};
-    case State::Failed: return item.canResume ? Actions{Action::Retry, Action::Remove} : Actions{Action::None, Action::Remove};
-    case State::Cancelled: return {Action::None, Action::Remove};
+    case State::Failed: case State::Cancelled: return {RetryFor(item), Action::Remove};
     }
     return {};
 }
@@ -62,7 +85,7 @@ inline const wchar_t* IconFor(Action action) {
     case Action::Cancel: case Action::Remove: return L"close";
     case Action::Discard: return L"trash";
     case Action::Keep: return L"check";
-    case Action::Retry: return L"retry";
+    case Action::Retry: case Action::RetryElsewhere: return L"retry";
     case Action::ShowInFolder: return L"folder";
     case Action::Open: return L"open";
     default: return nullptr;
@@ -74,6 +97,7 @@ inline const wchar_t* TipFor(Action action) {
     case Action::Resume: return TR(downloads_action_resume);
     case Action::Cancel: return TR(downloads_action_cancel);
     case Action::Retry: return TR(downloads_action_retry);
+    case Action::RetryElsewhere: return TR(downloads_action_retry_elsewhere);
     case Action::Remove: return TR(downloads_action_remove);
     case Action::ShowInFolder: return TR(downloads_action_show_in_folder);
     case Action::Open: return TR(downloads_action_open);
@@ -299,6 +323,7 @@ inline constexpr I18n::Id GeneratedReasons[] = {
     I18n::Id::download_blocked_dangerous, I18n::Id::download_blocked_check_failed, I18n::Id::download_blocked_policy,
     I18n::Id::downloads_unavailable, I18n::Id::download_removed_during_check,
     I18n::Id::download_error_invalid_link, I18n::Id::download_error_stopped_on_close, I18n::Id::download_error_incomplete,
+    I18n::Id::download_error_not_sent,
 };
 // COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON values (static_assert in main.cpp), as the engine names them.
 namespace Engine {
@@ -346,7 +371,7 @@ inline bool BlockedReason(I18n::Id id) {
     return id == I18n::Id::download_blocked_dangerous || id == I18n::Id::download_blocked_check_failed || id == I18n::Id::download_blocked_policy;
 }
 inline std::wstring ReasonCode(I18n::Id id) { const char* n = I18n::EntryOf(id).name; return L"@" + std::wstring(n, n + std::strlen(n)); }
-inline const I18n::Id* GeneratedReason(const std::wstring& storedReason) {
+inline const I18n::Id* GeneratedReason(const std::wstring& storedReason) {   // declared with RetryFor
     const auto hash = !storedReason.empty() && storedReason[0] == L'@' ? storedReason.rfind(L'#') : std::wstring::npos;
     const std::wstring stored = hash == std::wstring::npos ? storedReason : storedReason.substr(0, hash);
     for (const auto& id : GeneratedReasons) {
@@ -398,6 +423,7 @@ inline FailureHelp FailureTip(const Item& item) {
     case I18n::Id::download_error_incomplete: sentence = TR(download_tip_incomplete); break;
     case I18n::Id::download_error_file: sentence = TR(download_tip_file); break;
     case I18n::Id::downloads_unavailable: sentence = TR(download_tip_no_address); break;
+    case I18n::Id::download_error_not_sent: sentence = TR(download_tip_not_sent); break;
     case I18n::Id::download_blocked_dangerous: sentence = TR(download_blocked_reason_dangerous); break;   // the B07 card's sentences
     case I18n::Id::download_blocked_check_failed: sentence = TR(download_blocked_reason_check); break;
     case I18n::Id::download_blocked_policy: sentence = std::wstring(TR(download_blocked_reason_policy)) + L" " + TR(download_tip_ask_admin); break;
