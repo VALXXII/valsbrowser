@@ -364,6 +364,7 @@ def existing_fixtures() -> None:
     bookmarks_evidence = ROOT / 'build/bookmarks-ui-qa'
     bookmarks_evidence.mkdir(parents=True, exist_ok=True)
     hosted('bookmarks_ui_test', [ROOT, bookmarks_evidence])
+    fixture('toast_stack_test', [*LOOSE, '-municode', '-Isrc', *TVG, 'tests/ui/toast_stack_test.cpp', 'src/native-lottie.cpp', THORVG, *UI_LIBS], [ROOT])   # Fenêtres 5
     fixture('geometry_test', [*STRICT, 'tests/design-system/geometry_test.cpp'])
     fixture('motion_test', [*STRICT, '-pedantic', 'tests/motion/motion_test.cpp', '-luser32'])
     fixture('polish_test', [*STRICT, 'tests/motion/polish_test.cpp', '-luser32'])
