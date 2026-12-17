@@ -869,6 +869,8 @@ bool PageFullscreenActive(){auto t=Active();return fullscreen.page&&t&&t->pageFu
 // engine then raises ContainsFullScreenElementChanged, which restores the window).
 void ExitPageFullscreen(){auto t=Active();if(t&&t->view.p&&t->pageFullscreen)t->view->ExecuteScript(L"document.fullscreenElement&&document.exitFullscreen()",nullptr);}
 void ToggleBrowserFullscreen(){const bool was=InFullscreen();fullscreen.browser=!fullscreen.browser;Log(std::wstring(L"FULLSCREEN browser ")+(fullscreen.browser?L"on":L"off"));ApplyFullscreen(was);}
+// QA Fenêtres 1: F6 in F11 (no site's fullscreen) puts the keyboard on the hint's « Quitter le plein écran ».
+bool FullscreenExitFocus(){return fullscreen.browser&&!fullscreen.page&&fullscreenHint.FocusExit();}
 void FullscreenTabChanged(){ // the page in fullscreen is no longer shown: it leaves fullscreen
     if(!fullscreen.page)return;
     for(auto& p:pages)if(p&&p!=Active()&&p->view.p&&p->pageFullscreen){p->view->ExecuteScript(L"document.fullscreenElement&&document.exitFullscreen()",nullptr);}
@@ -2086,6 +2088,7 @@ void CreateElementSurfaces(){
     if(!findBar.Create(instance,window,root,std::move(fh)))Log(L"FIND bar unavailable: engine find kept");
     if(!contextToast.Create(instance,window,root,[]{RequestElementFrame();}))Log(L"TOAST unavailable");
     if(!fullscreenHint.Create(instance,window,root,[]{RequestElementFrame();}))Log(L"FULLSCREEN hint unavailable");
+    fullscreenHint.SetActions([]{if(fullscreen.browser&&!fullscreen.page)ToggleBrowserFullscreen();},[]{FocusPage();});
     NativeChrome::PasswordDemo::Window::Hooks pd;pd.wake=[]{RequestElementFrame();};pd.announce=[](const std::wstring& s){Log(L"PASSWORDS demo "+s);};
     if(!passwordDemo.Create(instance,window,root,std::move(pd)))Log(L"PASSWORDS demo unavailable");
     if(!shortcutsPanel.Create(instance,window,root,[]{RequestElementFrame();}))Log(L"SHORTCUTS panel unavailable");

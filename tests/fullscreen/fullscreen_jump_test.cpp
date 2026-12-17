@@ -216,7 +216,11 @@ int wmain(int argc, wchar_t** argv) {
     {   Expect(fullscreenHint.Create(instance, window, base), "hint created");
         ToggleBrowserFullscreen(); Pump();
         Expect(fullscreenHint.Watching() && fullscreenHint.Visible() && fullscreenHint.CurrentCopy().key == L"F11", "F11: the hint shows and watches the pointer");
-        ToggleBrowserFullscreen(); Pump(); Expect(!fullscreenHint.Watching() && !InFullscreen(), "F11 off: no longer watched");
+        ToggleChromeFocus(); Pump(); Expect(fullscreenHint.ExitHasFocus(), "F11: F6 puts the keyboard on « Quitter le plein écran »");
+        {   RECT tip{}; GetWindowRect(fullscreenHint.TipForTest().Window(), &tip); const RECT button = fullscreenHint.ExitRectForTest();
+            Expect(fullscreenHint.TipForTest().Visible() && tip.top == button.bottom + NativeChrome::PopupKit::Px(window, 8) && std::abs((tip.left + tip.right) / 2 - (button.left + button.right) / 2) <= 1,
+                   "F11: its tooltip at once, centred 8 DIP under the button " + Text(tip) + " / " + Text(button)); }
+        ToggleBrowserFullscreen(); Pump(); Expect(!fullscreenHint.Watching() && !InFullscreen() && !fullscreenHint.ExitHasFocus(), "F11 off: no longer watched, the button lets the keyboard go");
         a->pageFullscreen = true; SetPageFullscreen(a, true); Pump(); Expect(fullscreenHint.Watching(), "a page's fullscreen: watched too (its « Échap » hint comes back the same way)");
         a->pageFullscreen = false; SetPageFullscreen(a, false); Pump(); Expect(!fullscreenHint.Watching(), "page fullscreen off: no longer watched"); }
 

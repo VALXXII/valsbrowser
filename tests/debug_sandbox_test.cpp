@@ -311,6 +311,40 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
             const POINT beside{monitor.right + 10, monitor.top + 1}; hint.Pointer(beside, false, true, at(8000)); hint.Pointer(beside, false, true, at(8400)); Require(!hint.Visible(), "1: not from another monitor");
             hint.Pointer(top, false, true, at(8500)); hint.Pointer({top.x, monitor.top + far}, false, true, at(8600)); hint.Pointer(top, false, true, at(8700)); hint.Pointer(top, false, true, at(8900)); Require(!hint.Visible(), "1: a quick pass through the band does nothing");
             hint.Watch(false); hint.Pointer(top, false, true, at(9000)); hint.Pointer(top, false, true, at(9400)); Require(!hint.Visible() && !hint.Watching(), "1: nothing once full screen is left"); }
+        // QA Fenêtres 1 (B): « Quitter le plein écran » at the end of the F11 pill (Paper p-V-0 « QC Fenêtres 1 »).
+        {   HWND exitWindow = hint.ExitWindowForTest(); int exits = 0, pages = 0; hint.SetActions([&] { ++exits; }, [&] { ++pages; });
+            Require(exitWindow && Styled(exitWindow, WS_EX_NOACTIVATE) && !Styled(exitWindow, WS_EX_TRANSPARENT) && Styled(hint.Window(), WS_EX_TRANSPARENT), "1B: only the button takes the mouse, the pill lets clicks through, nothing activates");
+            hint.HideNow(); hint.Show(monitor, true, L"video.example"); hint.Frame(Motion::Now() + Motion::Milliseconds(400));
+            Require(!IsWindowVisible(exitWindow), "1B: no button on the video « Échap » pill");
+            hint.HideNow(); hint.Show(monitor, false); hint.Frame(Motion::Now() + Motion::Milliseconds(400));
+            const auto box = hint.ExitBoxForTest();
+            Require(box.right - box.left == 32 && box.bottom - box.top == 32 && box.top == 4 && std::fabs(hint.WidthDip() - 1 - 4 - box.right) < .01f, "1B: button 32 x 32, centred in the 40, padding 4 on the right");
+            RECT er{}, pr{}; GetWindowRect(exitWindow, &er); GetWindowRect(hint.Window(), &pr); const RECT want = hint.ExitRectForTest();
+            Require(IsWindowVisible(exitWindow) && EqualRect(&er, &want) && er.left > pr.left && er.right <= pr.right && er.top > pr.top && er.bottom < pr.bottom, "1B: the mouse window lies on the drawn button, inside the pill");
+            const auto node = hint.ExitNode();
+            Require(node.role == Accessibility::Role::Button && node.name == TR(fullscreen_exit) && node.accelerator == L"F11" && node.focusable, "1B: screen reader: a button, « Quitter le plein écran », shortcut F11");
+            const LPARAM inside = MAKELPARAM(10, 10), outside = MAKELPARAM(static_cast<WORD>(std::lround(200 * scale)), 10);
+            SendMessageW(exitWindow, WM_MOUSEMOVE, 0, inside); Require(hint.TipForTest().Pending() && !hint.TipForTest().Visible(), "1B: tooltip after the 600 ms rest, not at once");
+            hint.TipForTest().Frame(Motion::Now() + Motion::Milliseconds(700));
+            Require(hint.TipForTest().Visible() && hint.TipForTest().Current().label == TR(fullscreen_exit) && hint.TipForTest().Current().shortcut == L"F11", "1B: tooltip « Quitter le plein écran » + F11 (its place: tests/fullscreen)");
+            SendMessageW(exitWindow, WM_LBUTTONDOWN, MK_LBUTTON, inside); Require(exits == 0, "1B: nothing on press");
+            hint.Frame(Motion::Now() + Motion::Milliseconds(10000)); Require(hint.Visible(), "1B: the hint stays while the button is held");
+            SendMessageW(exitWindow, WM_MOUSEMOVE, MK_LBUTTON, outside); SendMessageW(exitWindow, WM_LBUTTONUP, 0, outside); Require(exits == 0, "1B: released off the button: nothing");
+            SendMessageW(exitWindow, WM_MOUSEMOVE, 0, inside); SendMessageW(exitWindow, WM_LBUTTONDOWN, MK_LBUTTON, inside); SendMessageW(exitWindow, WM_LBUTTONUP, 0, inside); Require(exits == 1, "1B: full screen left on release");
+            hint.ExitHoverForTest(true); hint.Frame(Motion::Now() + Motion::Milliseconds(400)); hint.PaintForTest();
+            Require(hint.RenderForTest(root, (root + L"/build/sandbox/render_fullscreen_f11_exit_hover.png").c_str(), 192), "1B: F11 pill with its button (hover) renders (PNG)");
+            hint.ExitHoverForTest(false); hint.Frame(Motion::Now() + Motion::Milliseconds(400)); hint.PaintForTest();
+            Require(hint.RenderForTest(root, (root + L"/build/sandbox/render_fullscreen_f11_exit.png").c_str(), 192), "1B: F11 pill with its button (rest) renders (PNG)");
+            Require(!hint.FocusExit(), "1B: F6 does nothing while not full screen (not watching)");
+            hint.Watch(true); hint.HideNow();
+            const bool focused = hint.FocusExit(); Require(focused && hint.Visible() && hint.ExitHasFocus(), "1B: F6 brings the hint back with the keyboard on the button");
+            if (focused) {
+                Require(hint.TipForTest().Visible(), "1B: keyboard focus shows the tooltip at once");
+                hint.Frame(Motion::Now() + Motion::Milliseconds(60000)); Require(hint.Visible(), "1B: stays while the button has the keyboard");
+                SendMessageW(exitWindow, WM_KEYDOWN, VK_RETURN, 0); Require(exits == 2, "1B: Entrée leaves full screen");
+                SendMessageW(exitWindow, WM_KEYDOWN, VK_SPACE, 0); Require(exits == 3, "1B: Espace too");
+                SendMessageW(exitWindow, WM_KEYDOWN, VK_ESCAPE, 0); Require(pages == 1, "1B: Échap gives the keyboard back to the page"); }
+            hint.Watch(false); hint.HideNow(); hint.SetActions(nullptr, nullptr); }
         hint.Dispose();
     }
     // --- Shortcuts panel (C5 Ctrl+/).
