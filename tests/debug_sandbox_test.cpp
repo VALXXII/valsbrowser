@@ -183,18 +183,36 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
         toast.Update(ContextToast::SavingSpec(.9f)); Require(fourth == 0, "update keeps the callback");
         toast.ActivateForTest(ContextToast::Toast::CloseHit); Require(fourth == 0, "in-progress toast has no close");
         toast.Dispose(); Require(fourth == 1, "Dispose → done(false) once");
-        // Text fit: « Impossible d'ouvrir … » next to « Réessayer » (elements-integration's ShowWindowLaunchFailed)
-        // fits whole in its lane, French and English; captures at 96 and 120 DPI.
+        // Text fit: every error toast's title AND its one-line reason fit whole in their lane beside the action, French and
+        // English (QA Fenêtres 6, 9, 16: the reason was cut, « Ses onglets sont conservés… » ran 2.4 times the lane);
+        // captures at 96 and 120 DPI.
         {   ContextToast::Toast fit; Require(fit.Create(instance, owner, root), "text fit toast created");
             const std::wstring ev = root + L"/build/text-fit-evidence"; CreateDirectoryW((root + L"/build").c_str(), nullptr); CreateDirectoryW(ev.c_str(), nullptr);
             for (auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {
                 I18n::SetForProcess(lang); const bool en = lang == I18n::Locale::En;
-                ContextToast::Spec s; s.automationId = L"WindowLaunchFailedToast"; s.icon = ContextToast::Icon::Error; s.error = true; s.durationMs = 0;
-                s.message = TR(window_launch_failed); s.detail = TR(window_launch_failed_tabs_kept); s.action = TR(downloads_action_retry);
-                fit.Show(s, page, [](bool) {});
-                std::printf("text fit (%s): window launch failed %.1f / %.1f DIP\n", en ? "en" : "fr", fit.MessageWidthForTest(), fit.StatusLaneWidthForTest());
-                for (UINT dpi : {96u, 120u}) fit.RenderForTest(root, (ev + L"/window-launch-failed-" + (en ? L"en-" : L"fr-") + std::to_wstring(dpi) + L".png").c_str(), dpi);
-                Require(fit.MessageWidthForTest() <= fit.StatusLaneWidthForTest(), en ? "text fit (en): « Couldn't open a new window » fits beside « Retry »" : "text fit (fr): « Impossible d'ouvrir … » fits beside « Réessayer »");
+                struct Case { const wchar_t* name; std::wstring message, detail, action; };
+                const Case cases[] = {
+                    {L"window-launch-failed", TR(window_launch_failed), TR(window_launch_failed_refused), TR(downloads_action_retry)},
+                    {L"window-launch-busy", TR(window_launch_failed), TR(window_launch_failed_busy), TR(downloads_action_retry)},
+                    {L"window-launch-disk", TR(window_launch_failed), TR(window_launch_failed_disk), TR(downloads_action_retry)},
+                    {L"print-offline", TR(print_failed), TR(print_offline), TR(print_retry)},
+                    {L"print-windows", TR(print_failed), TR(print_failed_windows), TR(print_retry)},
+                    {L"print-tab-closed", TR(print_failed), TR(print_failed_tab_closed), L""},
+                    {L"pdf-folder", TR(pdf_failed), TR(pdf_failed_folder), TR(print_retry)},
+                    {L"pdf-disk", TR(pdf_failed), TR(download_error_disk_full), TR(print_retry)},
+                    {L"pdf-read-only", TR(pdf_failed), TR(pdf_failed_read_only), TR(print_retry)},
+                    {L"pdf-page", TR(pdf_failed), TR(pdf_failed_page), TR(print_retry)},
+                    {L"pdf-tab-closed", TR(pdf_failed), TR(pdf_failed_tab_closed), L""},
+                };
+                for (const auto& c : cases) {
+                    ContextToast::Spec s; s.automationId = L"TextFitToast"; s.icon = ContextToast::Icon::Error; s.error = true; s.durationMs = 0;
+                    s.message = c.message; s.detail = c.detail; s.action = c.action;
+                    fit.Show(s, page, [](bool) {});
+                    std::printf("text fit (%s) %ls: title %.1f, reason %.1f / lane %.1f DIP\n", en ? "en" : "fr", c.name, fit.MessageWidthForTest(), fit.DetailWidthForTest(), fit.StatusLaneWidthForTest());
+                    for (UINT dpi : {96u, 120u}) fit.RenderForTest(root, (ev + L"/" + c.name + (en ? L"-en-" : L"-fr-") + std::to_wstring(dpi) + L".png").c_str(), dpi);
+                    if (fit.MessageWidthForTest() > fit.StatusLaneWidthForTest() || fit.DetailWidthForTest() > fit.StatusLaneWidthForTest()) std::fprintf(stderr, "text fit (%s) %ls: cut\n", en ? "en" : "fr", c.name);
+                    Require(fit.MessageWidthForTest() <= fit.StatusLaneWidthForTest() && fit.DetailWidthForTest() <= fit.StatusLaneWidthForTest(), "text fit: an error toast's title and reason fit whole beside its action");
+                }
             }
             I18n::SetForProcess(I18n::Locale::Fr);
             fit.Dispose();

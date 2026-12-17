@@ -734,6 +734,27 @@ int main(){
     Expect(AboutStatusNow().title==L"Mises à jour indisponibles"&&!AboutStatusNow().hasButton,"about: build without the update engine says so, no fake check");
     // QA Fenêtres 25: our « Imprimer… » in a page menu (link, selection) shows Ctrl+P, as in the tab menu.
     { const auto g=PagePrintGroup();Expect(g.size()==3&&g[0].separator&&g[1].id==PagePrintItem&&g[1].shortcut==L"Ctrl+P"&&g[2].id==PagePdfItem,"QA Fenêtres 25: « Imprimer… » in a page menu shows Ctrl+P"); }
+    // QA Fenêtres 6: « Impression impossible » always says why; « Réessayer » only where trying again can work.
+    {   const auto off=PrintErrorSpec(PrintFailureOf(COREWEBVIEW2_PRINT_STATUS_PRINTER_UNAVAILABLE,false)),win=PrintErrorSpec(PrintFailureOf(COREWEBVIEW2_PRINT_STATUS_OTHER_ERROR,false));
+        const auto gone=PrintErrorSpec(PrintFailureOf(COREWEBVIEW2_PRINT_STATUS_OTHER_ERROR,true));
+        Expect(off.detail==TR(print_offline)&&off.action==TR(print_retry),"QA Fenêtres 6: printer offline: the board's reason and « Réessayer »");
+        Expect(win.detail==TR(print_failed_windows)&&!win.detail.empty()&&win.action==TR(print_retry),"QA Fenêtres 6: any other failure says Windows refused it, with « Réessayer »");
+        Expect(gone.detail==TR(print_failed_tab_closed)&&gone.action.empty()&&gone.error&&gone.durationMs==0,"QA Fenêtres 6: tab closed: says so and what to do, no « Réessayer » that cannot work"); }
+    // QA Fenêtres 16 / Onglets 4: « Enregistrer en PDF » that fails says why (C8 error toast), with « Réessayer ».
+    {   wchar_t tmp[MAX_PATH]{};GetTempPathW(MAX_PATH,tmp);std::wstring here=tmp;while(!here.empty()&&(here.back()==L'\\'||here.back()==L'/'))here.pop_back();
+        Expect(PdfFailureIn(L"")==PdfFailure::Folder&&PdfFailureIn(here+L"\\no-such-folder-qa-16")==PdfFailure::Folder,"QA Fenêtres 16: no download folder: « Dossier introuvable »");
+        Expect(PdfFailureIn(here)==PdfFailure::Page,"QA Fenêtres 16: a writable folder with room: the page refused the PDF");
+        Expect(PdfFailureIn(here,ERROR_DISK_FULL)==PdfFailure::Disk&&PdfFailureIn(here,ERROR_ACCESS_DENIED)==PdfFailure::ReadOnly&&PdfFailureIn(here,ERROR_PATH_NOT_FOUND)==PdfFailure::Folder,"QA Fenêtres 16: our own write's error gives the reason");
+        bool probeLeft=false;for(const auto& e:std::filesystem::directory_iterator(here))if(e.path().filename().wstring().rfind(L".browser-pdf-check-",0)==0)probeLeft=true;
+        Expect(!probeLeft,"QA Fenêtres 16: the folder check leaves no file behind");
+        const auto folder=PdfFailedSpec(PdfFailure::Folder),disk=PdfFailedSpec(PdfFailure::Disk),gone=PdfFailedSpec(PdfFailure::TabClosed);
+        Expect(folder.message==TR(pdf_failed)&&folder.detail==TR(pdf_failed_folder)&&folder.action==TR(print_retry)&&folder.error&&folder.durationMs==0,"QA Fenêtres 16: « PDF non enregistré · Dossier introuvable », « Réessayer », stays");
+        Expect(disk.detail==TR(download_error_disk_full)&&PdfFailedSpec(PdfFailure::ReadOnly).detail==TR(pdf_failed_read_only)&&PdfFailedSpec(PdfFailure::Page).detail==TR(pdf_failed_page),"QA Fenêtres 16: one reason per cause");
+        Expect(gone.detail==TR(pdf_failed_tab_closed)&&gone.action.empty(),"QA Fenêtres 16: tab closed: said, no « Réessayer »"); }
+    // QA Fenêtres 9: « Impossible d'ouvrir la fenêtre » says why and always offers « Réessayer » (the tabs are never lost).
+    for(auto why:{WindowLaunchFailure::Busy,WindowLaunchFailure::Disk,WindowLaunchFailure::Refused}){const auto s=WindowLaunchFailedSpec(why);
+        Expect(s.message==TR(window_launch_failed)&&!s.detail.empty()&&s.action==TR(downloads_action_retry)&&s.error&&s.durationMs==0,"QA Fenêtres 9: every window launch failure has its reason and « Réessayer »");}
+    Expect(WindowLaunchFailedSpec(WindowLaunchFailure::Busy).detail==TR(window_launch_failed_busy)&&WindowLaunchFailedSpec(WindowLaunchFailure::Disk).detail==TR(window_launch_failed_disk)&&WindowLaunchFailedSpec(WindowLaunchFailure::Refused).detail==TR(window_launch_failed_refused),"QA Fenêtres 9: one reason per cause");
     // Origin labels shown in dialogs.
     Expect(OriginLabel(L"https://www.exemple.test:8443/a?b")==L"exemple.test:8443"&&OriginLabel(L"about:blank")==L"Cette page"&&OriginLabel(L"https://user@site.test/")==L"site.test","origin label");
     pages.clear();

@@ -990,12 +990,23 @@ void ShowPartialRestoreToast(const std::vector<std::wstring>& urls){
     auto spec=NativeChrome::ContextToast::PartialRestoreSpec((int)urls.size(),128);
     contextToast.Show(spec,PageScreenRect(),[urls](bool acted){if(acted)OpenWindowWith(urls);});Log(L"TABS partial restore: "+std::to_wstring(urls.size())+L" not opened");
 }
-void ShowWindowLaunchFailed(const std::wstring& id){
+// « Impossible d'ouvrir la fenêtre » says why in its one line, and always offers « Réessayer » (QA Fenêtres 9): the tabs
+// are never lost. Busy: another window held the profile; Disk: their session could not be written; Refused: Windows did
+// not start the window (its tabs are already written: the retry relaunches them, or the next start restores them).
+enum class WindowLaunchFailure{Busy,Disk,Refused};
+NativeChrome::ContextToast::Spec WindowLaunchFailedSpec(WindowLaunchFailure why){
     NativeChrome::ContextToast::Spec s;s.automationId=L"WindowLaunchFailedToast";s.icon=NativeChrome::ContextToast::Icon::Error;s.error=true;s.durationMs=0;
     s.message=TR(window_launch_failed);
-    s.detail=id.empty()?TR(window_launch_failed_tabs_lost):TR(window_launch_failed_tabs_kept);
-    if(!id.empty())s.action=TR(downloads_action_retry);
-    contextToast.Show(s,PageScreenRect(),[id](bool acted){if(acted)RetryWindowLaunch(id);});Log(L"WINDOW launch failed toast");
+    s.detail=why==WindowLaunchFailure::Busy?TR(window_launch_failed_busy):why==WindowLaunchFailure::Disk?TR(window_launch_failed_disk):TR(window_launch_failed_refused);
+    s.action=TR(downloads_action_retry);return s;
+}
+void ShowWindowLaunchFailed(const std::wstring& id){
+    contextToast.Show(WindowLaunchFailedSpec(WindowLaunchFailure::Refused),PageScreenRect(),[id](bool acted){if(acted)RetryWindowLaunch(id);});Log(L"WINDOW launch failed toast");
+}
+// The tabs could not be written for the new window: they live in the toast, « Réessayer » hands them over again.
+void ShowWindowHandoverFailed(const std::vector<std::wstring>& urls,bool busy){
+    contextToast.Show(WindowLaunchFailedSpec(busy?WindowLaunchFailure::Busy:WindowLaunchFailure::Disk),PageScreenRect(),[urls](bool acted){if(acted&&!halted)OpenWindowWith(urls);});
+    Log(std::wstring(L"WINDOW handover not written")+(busy?L" (profile busy)":L""));
 }
 // A8. Without a live update engine (preview, portable without feed) the status says so
 // instead of claiming « à jour ».

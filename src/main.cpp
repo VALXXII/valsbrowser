@@ -1572,7 +1572,7 @@ void ClaimWindowSession(){
     if(claimingInWindow){for(HANDLE r:a.reservations)if(r)CloseHandle(r);windowReservations.clear();if(!a.relaunch.empty())Log(L"WINDOW in-window start: "+std::to_wstring(a.relaunch.size())+L" other session(s) left for the next start");return;}
     for(const auto& id:a.relaunch)LaunchWindow(id); // a failed relaunch stays an orphan: restored next time
 }
-void ShowWindowLaunchFailed(const std::wstring& id);
+void ShowWindowLaunchFailed(const std::wstring& id);void ShowWindowHandoverFailed(const std::vector<std::wstring>& urls,bool busy);
 // A7 / partial restore « Nouvelle fenêtre »: the URLs are written as the new window's session BEFORE
 // the launch; the new process adopts that file (its durable acknowledgement is the claim of the
 // window mutex). A failure keeps the file (orphan → restored at the next start) and offers Réessayer;
@@ -1580,7 +1580,7 @@ void ShowWindowLaunchFailed(const std::wstring& id);
 void OpenWindowWith(const std::vector<std::wstring>& urls){
     if(privateWindow){Log(L"WINDOW handover from a private window not offered");return;}
     const std::wstring id=WindowSessions::NewId();
-    if(!WindowSessions::WriteHandover(dataDir,id,SessionText(urls))){ShowWindowLaunchFailed(L"");return;}
+    bool busy=false;if(!WindowSessions::WriteHandover(dataDir,id,SessionText(urls),&busy)){ShowWindowHandoverFailed(urls,busy);return;}   // the tabs stay in the toast: « Réessayer » (QA Fenêtres 9)
     if(!LaunchWindow(id))ShowWindowLaunchFailed(id);
 }
 void RetryWindowLaunch(const std::wstring& id){if(id.empty()||WindowSessions::Live(dataDir,id))return;if(!LaunchWindow(id))ShowWindowLaunchFailed(id);}
@@ -4173,6 +4173,7 @@ bool CopyToClipboard(const std::wstring& text){
 // ---- Print / PDF -------------------------------------------------------------
 // Print: our print window (src/print-integration.h, #121), the engine's preview only as a fallback.
 void PrintPage(std::shared_ptr<Tab> tab);
+void PdfMenuSaveFailed(const std::wstring& folder,const std::weak_ptr<Tab>& tab);   // the C8 error toast with the reason (src/print-integration.h, QA Fenêtres 16)
 // PDF name: page title, else host; characters Windows refuses become spaces.
 std::wstring PdfFileName(const Tab& tab){
     std::wstring name=tab.home?L"":tab.title;if(name.empty())name=AddressBar::SiteOf(tab.uri);
@@ -4189,12 +4190,12 @@ std::wstring PdfFileName(const Tab& tab){
 // download history like a finished download (no engine operation behind it).
 void SavePageAsPdf(std::shared_ptr<Tab> tab){
     if(halted||!tab||tab->closed||!tab->view.p)return;
-    Com<ICoreWebView2_7> view7;if(FAILED(tab->view->QueryInterface(IID_ICoreWebView2_7,(void**)&view7.p))||!view7.p){Log(L"PDF ICoreWebView2_7 unavailable");return;}
-    const auto folder=EffectiveDownloadFolder();if(folder.empty()){Log(L"PDF no download folder");return;}
+    Com<ICoreWebView2_7> view7;if(FAILED(tab->view->QueryInterface(IID_ICoreWebView2_7,(void**)&view7.p))||!view7.p){Log(L"PDF ICoreWebView2_7 unavailable");PdfMenuSaveFailed(EffectiveDownloadFolder(),tab);return;}
+    const auto folder=EffectiveDownloadFolder();if(folder.empty()){Log(L"PDF no download folder");PdfMenuSaveFailed(folder,tab);return;}
     std::error_code ignored;std::filesystem::create_directories(folder,ignored);
     const auto path=UniqueDownloadPath(folder,PdfFileName(*tab));const auto uri=tab->home?std::wstring():tab->uri;const auto started=NativeChrome::DownloadsUI::UnixNowMs();
-    auto done=Callback<ICoreWebView2PrintToPdfCompletedHandler,HRESULT,BOOL>([path,uri,started](HRESULT hr,BOOL ok)->HRESULT{
-        if(FAILED(hr)||!ok){Log(L"PDF failed hr="+std::to_wstring((unsigned long)hr)+L" "+path);return S_OK;}
+    auto done=Callback<ICoreWebView2PrintToPdfCompletedHandler,HRESULT,BOOL>([path,uri,started,folder,weak=std::weak_ptr<Tab>(tab)](HRESULT hr,BOOL ok)->HRESULT{
+        if(FAILED(hr)||!ok){Log(L"PDF failed hr="+std::to_wstring((unsigned long)hr)+L" "+path);PdfMenuSaveFailed(folder,weak);return S_OK;}
         if(halted)return S_OK;
         DL::Item item;item.id=nextDownloadId++;item.path=path;item.uri=uri;item.started=started;item.state=DL::State::Completed;
         WIN32_FILE_ATTRIBUTE_DATA file{};if(GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&file))item.total=item.received=((std::int64_t)file.nFileSizeHigh<<32)|file.nFileSizeLow;
@@ -4202,7 +4203,7 @@ void SavePageAsPdf(std::shared_ptr<Tab> tab){
         if(downloadPanel.Visible()||(downloadDrawer.Visible()&&!downloadDrawer.Closing()))DownloadsChanged();else ShowDownloads();
         return S_OK;});
     const HRESULT hr=view7->PrintToPdf(path.c_str(),nullptr,done);done->Release();
-    if(FAILED(hr))Log(L"PDF PrintToPdf failed hr="+std::to_wstring((unsigned long)hr));
+    if(FAILED(hr)){Log(L"PDF PrintToPdf failed hr="+std::to_wstring((unsigned long)hr));PdfMenuSaveFailed(folder,tab);}
 }
 #include "print-integration.h"
 // ---- Split block of the tab menu (Paper p-7-0, "V2 · Bloc à plat, site nommé en en-tête") ----
