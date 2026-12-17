@@ -2824,9 +2824,23 @@ void LoadSitePermissions(std::function<void(std::vector<BrowserSettings::Site>)>
         NativeChrome::ScreenShareBlocks::MergeInto(sites,NativeChrome::ExternalAppGrants::Origins(ExternalAppsAllowed()),SitePermission{Permission::ExternalApp,PermissionState::Allow});
         done(std::move(sites));});
 }
+// QC Réglages 1: « Tout retirer » / « Retirer les autorisations » remove at once (no camera left to a site 10 more seconds;
+// closing the window keeps the removal) and keep what they removed here, in memory only (never written, never logged),
+// while the toast offers « Annuler » (10 s) or Ctrl+Z in the drawer. A permission set again meanwhile (the drawer, a page's
+// question) wins over the copy.
+struct PermissionsUndo{bool active=false,undone=false;unsigned ticket=0;std::wstring origin;std::vector<EnginePermission> engine;
+    std::vector<std::wstring> screenShare;std::vector<NativeChrome::ExternalAppGrants::Grant> apps;
+    std::vector<std::pair<std::wstring,int>> touched;};   // (origin, BrowserSettings::Permission) set from the drawer meanwhile
+PermissionsUndo permissionsUndo;unsigned permissionsUndoTicket=0;
+bool PermissionTouched(const PermissionsUndo& u,const std::wstring& origin,BrowserSettings::Permission kind){
+    const std::wstring o=NativeChrome::ScreenShareBlocks::Normalize(origin);
+    for(auto& t:u.touched)if(t.second==(int)kind&&(t.first==origin||(!o.empty()&&NativeChrome::ScreenShareBlocks::Normalize(t.first)==o)))return true;
+    return false;
+}
 void SetSitePermission(const std::wstring& origin,BrowserSettings::Permission kind,BrowserSettings::PermissionState state){
     using namespace BrowserSettings;
     if(origin.empty()||halted)return;
+    if(permissionsUndo.active)permissionsUndo.touched.push_back({origin,(int)kind});   // QC Réglages 1: « Annuler » leaves it as set now
     if(kind==Permission::ScreenShare){SetScreenShareBlocked(origin,state==PermissionState::Block);return;}   // #121: Browser's own list, Block or nothing
     if(kind==Permission::ExternalApp){if(state!=PermissionState::Allow)SetExternalAppAllowed(origin,L"",false);return;}   // Browser's own list, Allow or nothing
     const auto engineState=state==PermissionState::Allow?COREWEBVIEW2_PERMISSION_STATE_ALLOW:state==PermissionState::Block?COREWEBVIEW2_PERMISSION_STATE_DENY:COREWEBVIEW2_PERMISSION_STATE_DEFAULT;
@@ -2852,6 +2866,45 @@ void ResetSitePermissions(const std::wstring& origin){
         Com<ICoreWebView2Profile4> profile;
         if(PermissionProfile(profile))for(auto& e:raw)if(origin.empty()||e.origin==origin)WritePermission(profile.p,e.origin,e.kind,COREWEBVIEW2_PERMISSION_STATE_DEFAULT);
         Log(origin.empty()?L"SETTINGS permissions reset for every site":L"SETTINGS permissions reset for "+origin);
+        PermissionWriteDone();});
+}
+void ShowPermissionsRemovedToast(unsigned ticket,const std::wstring& origin,std::size_t sites);
+// QC Réglages 1: ResetSitePermissions with a copy kept for « Annuler ». `sites`: how many the drawer showed (the toast's detail).
+void RemoveSitePermissions(const std::wstring& origin,std::size_t sites){
+    if(halted)return;
+    const std::wstring o=NativeChrome::ScreenShareBlocks::Normalize(origin);
+    PermissionsUndo u;u.active=true;u.ticket=++permissionsUndoTicket;u.origin=origin;
+    for(auto& b:ScreenShareBlocked())if(origin.empty()||b==o)u.screenShare.push_back(b);
+    for(auto& g:ExternalAppsAllowed())if(origin.empty()||g.origin==o)u.apps.push_back(g);
+    permissionsUndo=std::move(u);const unsigned ticket=permissionsUndo.ticket;
+    SetScreenShareBlocked(origin,false);SetExternalAppAllowed(origin,L"",false);
+    ++permissionWrites;
+    QueryPermissions([origin,ticket,sites](std::vector<EnginePermission> raw){
+        Com<ICoreWebView2Profile4> profile;const bool ok=PermissionProfile(profile);
+        for(auto& e:raw)if(origin.empty()||e.origin==origin){
+            if(permissionsUndo.active&&permissionsUndo.ticket==ticket)permissionsUndo.engine.push_back(e);
+            if(ok)WritePermission(profile.p,e.origin,e.kind,COREWEBVIEW2_PERMISSION_STATE_DEFAULT);}
+        Log(origin.empty()?L"SETTINGS permissions removed for every site ("+std::to_wstring(sites)+L", undo 10 s)":L"SETTINGS permissions removed for one site (undo 10 s)");   // never the site itself (QC Réglages 4)
+        PermissionWriteDone();});
+    ShowPermissionsRemovedToast(ticket,origin,sites);
+}
+// Puts the copy back, after any write still in flight (the removal's own query first). Only what is at its default now
+// and was not set from the drawer meanwhile; the copy leaves memory here.
+void RestoreSitePermissions(unsigned ticket){
+    if(!permissionsUndo.active||permissionsUndo.ticket!=ticket||halted)return;
+    if(permissionWrites>0){permissionLoadsWaiting.push_back([ticket]{RestoreSitePermissions(ticket);});return;}
+    using BrowserSettings::Permission;
+    auto u=std::make_shared<PermissionsUndo>(std::move(permissionsUndo));permissionsUndo=PermissionsUndo{};
+    for(auto& b:u->screenShare)if(!PermissionTouched(*u,b,Permission::ScreenShare))SetScreenShareBlocked(b,true);
+    for(auto& g:u->apps)if(!PermissionTouched(*u,g.origin,Permission::ExternalApp))SetExternalAppAllowed(g.origin,g.scheme,true);
+    ++permissionWrites;
+    QueryPermissions([u](std::vector<EnginePermission> now){
+        Com<ICoreWebView2Profile4> profile;std::size_t n=0;
+        if(PermissionProfile(profile))for(auto& e:u->engine){
+            if(PermissionTouched(*u,e.origin,PermissionFromEngine(e.kind)))continue;
+            if(std::any_of(now.begin(),now.end(),[&](const EnginePermission& c){return c.origin==e.origin&&c.kind==e.kind;}))continue;   // set again meanwhile
+            WritePermission(profile.p,e.origin,e.kind,e.state);++n;}
+        Log(L"SETTINGS permissions restored ("+std::to_wstring(n)+L" engine settings)");
         PermissionWriteDone();});
 }
 // SETTINGS(tabs): background tabs sleep after settings.sleepMinutes out of sight.
@@ -3239,6 +3292,31 @@ void ShowSettingsAt(NativeChrome::SettingsUI::View v){
     CloseAudioDrawer();CloseDownloadSurfaces();historyDrawer.Hide(false,true);bookmarksDrawer.Hide(false,true);chrome.latched='S';InvalidateChrome();
     settingsDrawer.Show(v);SyncUpdateToastReserve();
 }
+// QC Réglages 3: « Gérer la saisie automatique » under a field: Réglages › Confidentialité › Adresses e‑mail.
+void ShowSettingsEmails(){
+    if(!settingsDrawer.Window())return;
+    DrawerOpening();
+    CloseAudioDrawer();CloseDownloadSurfaces();historyDrawer.Hide(false,true);bookmarksDrawer.Hide(false,true);chrome.latched='S';InvalidateChrome();
+    settingsDrawer.ShowEmails();SyncUpdateToastReserve();
+}
+// QC Réglages 1: « Annuler » (the toast) and Ctrl+Z (the drawer) — the copy goes back, the rows come back, « Autorisations
+// rétablies » 3 s. Time-out, ✕ or another toast: the removal stays and the copy is dropped.
+void UndoSitePermissions(){
+    if(!permissionsUndo.active||permissionsUndo.undone)return;
+    permissionsUndo.undone=true;RestoreSitePermissions(permissionsUndo.ticket);
+    settingsDrawer.PermissionsUndoEnded(true);
+    contextToast.Show(NativeChrome::ContextToast::BriefSpec(TR(toast_permissions_restored),NativeChrome::ContextToast::Icon::Success),PageScreenRect(),[](bool){});
+}
+void ShowPermissionsRemovedToast(unsigned ticket,const std::wstring& origin,std::size_t sites){
+    namespace CT=NativeChrome::ContextToast;
+    CT::Spec s;s.automationId=L"PermissionsRemovedToast";s.icon=CT::Icon::Success;s.message=TR(toast_permissions_removed);
+    s.detail=origin.empty()?TRP(settings_sites_count,sites):NativeChrome::SettingsUI::Host(origin);s.action=TR(common_undo);s.durationMs=10000;
+    s.silent=true;   // the drawer says it once, with « Ctrl+Z pour annuler. »
+    contextToast.Show(s,PageScreenRect(),[ticket](bool acted){
+        if(!permissionsUndo.active||permissionsUndo.ticket!=ticket||permissionsUndo.undone)return;
+        if(acted){UndoSitePermissions();return;}
+        permissionsUndo=PermissionsUndo{};settingsDrawer.PermissionsUndoEnded(false);});
+}
 void CreateSettingsPanel(){
     NativeChrome::SettingsUI::Drawer::Hooks hooks;
     hooks.schedule=[](NativeChrome::Motion::Time now){ScheduleMotion(now);};
@@ -3261,7 +3339,16 @@ void CreateSettingsPanel(){
     // only opens Windows' Default apps page on Browser: the default is never changed silently (Windows forbids it anyway).
     hooks.defaultBrowser=[]{extern bool qaDefaultCard;if(qaDefaultCard)return 0;   /* dev builds, --qa-default-card: the card shown for review */
         if(!DefaultBrowser::Registered(HKEY_CURRENT_USER))return -1;return DefaultBrowser::StatusFrom(DefaultBrowser::SystemDefault)==DefaultBrowser::Status::Default?1:0;};
-    hooks.setDefaultBrowser=[]{const std::wstring uri=DefaultBrowser::SettingsUri();Log(L"DEFAULT BROWSER Windows' Default apps page asked for");ShellExecuteW(window,L"open",uri.c_str(),nullptr,nullptr,SW_SHOWNORMAL);};
+    // QC 16/12 Réglages 20: Windows may refuse to open its Settings (policy, Settings disabled): the existing notice says so and
+    // gives the way by hand. BROWSER_TEST_DEFAULT_APPS_FAIL=1 (development builds only) injects that refusal without calling
+    // Windows, so a test never opens Settings nor changes the default browser.
+    hooks.setDefaultBrowser=[]{const std::wstring uri=DefaultBrowser::SettingsUri();Log(L"DEFAULT BROWSER Windows' Default apps page asked for");
+        bool injected=false;
+#ifndef BROWSER_CHANNEL_RELEASE
+        {wchar_t v[4]{};injected=GetEnvironmentVariableW(L"BROWSER_TEST_DEFAULT_APPS_FAIL",v,4)>0&&v[0]==L'1';}
+#endif
+        const INT_PTR r=injected?0:(INT_PTR)ShellExecuteW(window,L"open",uri.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+        if(r<=32){Log(L"DEFAULT BROWSER Windows refused to open its Default apps page (ShellExecute "+std::to_wstring((long long)r)+(injected?L", injected for a test)":L")"));ErrorNotice(TR(settings_default_browser_open_failed),TR(settings_default_browser_open_failed_body),L"DefaultBrowserNotice");}};
     hooks.vaultInfo=[]{return VaultInfo();};
     hooks.clearOnExitNote=[]{return ClearOnExitNote();};   // owner decision B
     hooks.checkUpdates=[](){CheckForUpdates();};
@@ -3274,10 +3361,23 @@ void CreateSettingsPanel(){
     hooks.loadSites=LoadSitePermissions;
     hooks.setPermission=SetSitePermission;
     hooks.resetSites=ResetSitePermissions;
+    hooks.removePermissions=RemoveSitePermissions;hooks.undoPermissions=UndoSitePermissions;   // QC Réglages 1
+    hooks.focusToast=[]{   // F6 from the drawer: only to a notice the drawer raised (permissions, e-mails), never to another one
+        if(!contextToast.Visible())return false;const std::wstring& id=contextToast.Current().automationId;
+        const bool ours=(id==L"PermissionsRemovedToast"&&permissionsUndo.active&&!permissionsUndo.undone)||id==L"EmailsRemovedToast"||id==L"EmailsRestoreFailedToast"||id==L"EmailsRemoveFailedToast"||id==L"EmailsStartEmptyFailedToast";
+        return ours&&contextToast.Focus();};
+    hooks.keepOpenFor=[](HWND h){return h&&h==contextToast.Window();};
+    if(!privateWindow){   // QC Réglages 3: a private window keeps no e-mail, and shows none
+        hooks.emails=[](std::vector<std::wstring>& out){return FormsDrawerList(out);};
+        hooks.removeEmails=[](const std::vector<std::wstring>& values){return FormsDrawerRemove(values);};
+        hooks.undoEmails=[]{FormsDrawerUndo();};
+        hooks.emailsTrouble=[](std::wstring& tip){return FormsDrawerTrouble(tip);};
+        hooks.emailsStartEmpty=[]{FormsDrawerStartEmpty();};
+    }
     // Réglages › Langue: one preference for the whole browser (the global data root, every profile and window).
     // Saving never switches this process: the next start of a window reads it (src/ui-language.h).
     hooks.savedLanguage=[]{return UiLanguage::Load(profileRoot.empty()?dataDir:profileRoot).locale;};
-    hooks.saveLanguage=[](I18n::Locale l){const bool ok=UiLanguage::Save(profileRoot.empty()?dataDir:profileRoot,l);Log(std::wstring(L"UI LANGUAGE save ")+(l==I18n::Locale::En?L"en":L"fr")+(ok?L" ok":L" FAILED"));return ok;};
+    hooks.saveLanguage=[](I18n::Locale l){const bool ok=UiLanguage::Save(profileRoot.empty()?dataDir:profileRoot,l);const DWORD err=ok?0:GetLastError();Log(std::wstring(L"UI LANGUAGE save ")+(l==I18n::Locale::En?L"en":L"fr")+(ok?L" ok":L" FAILED (Windows error "+std::to_wstring(err)+L")"));return ok;};   // the code goes to the log only (QC Réglages 6)
     // Value rows open the native menu as their list of choices.
     hooks.choose=[](const std::vector<NativeChrome::ContextMenu::Item>& items,RECT anchor,bool keyboard){return contextMenu.Track(items,{anchor.left,anchor.bottom},&anchor,keyboard,motion.ReducedMotion(),true);};
     // « Annotations » (design/annotations-settings.md): dev / preview builds with the mode, never in a

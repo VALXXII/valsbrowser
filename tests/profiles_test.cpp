@@ -156,6 +156,8 @@ int wmain(int argc, wchar_t** argv) {
         auto reg = Load(root);
         Check(reg.readOnly && reg.error == L"unknown-format" && reg.Find(DefaultId), "unknown registry version: read-only, default still shown");
         Check(!Save(root, reg) && Create(root, reg, Seed(L"Travail")).id.empty() && ReadFile(root + L"\\profiles.txt") == future, "nothing is ever written over it");
+        { std::wstring why, whyC, whyU; Profile p = *reg.Find(DefaultId); p.name = L"Maison"; NameError ne = NameError::None;   // QC Réglages 6 / 10: the cause, for the message
+          Check(!Save(root, reg, &why) && why == L"read-only" && Create(root, reg, Seed(L"Travail"), nullptr, &whyC).id.empty() && whyC == L"read-only" && !Update(root, reg, p, &ne, &whyU) && whyU == L"read-only" && reg.error == L"unknown-format", "read-only: Save / Create / Update say « read-only », the registry says why"); }
     }
     { // Damaged: good records kept, exact backup made, lost folders adopted back.
         const auto root = Case(L"damaged");
@@ -192,6 +194,7 @@ int wmain(int argc, wchar_t** argv) {
         auto stale = Load(root);   // another window's snapshot
         Profile edited = *reg.Find(work.id); edited.name = L"Bureau"; edited.hue = 30;
         Check(Update(root, reg, edited) && Load(root).Find(work.id)->name == L"Bureau", "update: renamed and recoloured");
+        { Profile ghost = edited; ghost.id = L"pghost0000001"; std::wstring why; Check(!Update(root, reg, ghost, nullptr, &why) && why == L"unknown", "update of a profile no longer in the list: « unknown »"); }
         const auto fam = Create(root, stale, Seed(L"Famille", L"users-three", 40));
         auto merged = Load(root);
         Check(!fam.id.empty() && merged.Find(fam.id) && merged.Find(work.id)->name == L"Bureau" && merged.Find(work.id)->hue == 30, "a stale window's creation merges without undoing the other window's edit");
@@ -233,7 +236,45 @@ int wmain(int argc, wchar_t** argv) {
         Tombstone t; std::wstring error; Delete(root, reg, work.id, t, error);
         const auto dir = ResolvePaths(root, work.id).dataDir; WriteFile(dir + L"\\intrus", "new");
         Check(!Undo(root, reg, t) && ReadFile(dir + L"\\intrus") == "new" && fs::exists(t.trashDir) && !reg.Find(work.id), "undo onto an existing folder: refused, both kept");
+        { std::wstring why; Check(!Undo(root, reg, t, &why) && why == L"collision", "undo onto an existing folder says « collision »"); }
         Finalize(root, t);
+    }
+    { // Review 17/12 (Designer B): an undo that fails for a passing cause offers « Réessayer » and keeps EVERYTHING while
+      // the notice shows: the tomb and its hold stay, no purge erases it (even past its deadline), a retry restores it.
+        const auto root = Case(L"undo-retry");
+        auto reg = Load(root); const auto work = Create(root, reg, Seed(L"Travail"));
+        const auto dir = ResolvePaths(root, work.id).dataDir; WriteFile(dir + L"\\history", "keep"); WriteFile(dir + L"\\profile\\Default\\Cookies", "c");
+        const auto before = Snapshot(dir);
+        Tombstone t; std::wstring error;
+        Check(Delete(root, reg, work.id, t, error) && t.hold, "fixture: deleted, set aside, its hold taken");
+        const std::wstring aside = t.trashDir + L"\\data\\" + work.id;
+        HANDLE f = CreateFileW((aside + L"\\history").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);   // another program holds a file
+        std::wstring why;
+        Check(f != INVALID_HANDLE_VALUE && !Undo(root, reg, t, &why) && why == L"in-use" && Snapshot(aside) == before && !reg.Find(work.id) && t.hold, "undo with a file in use: « in-use » (passing: « Réessayer »), every file still set aside, the hold kept");
+        Detail::Journal j; Check(Detail::ReadJournal(root, t.trashDir, j) && j.state == "aside", "the tomb stays « aside » (restorable)");
+        j.deadlineWall = 1; Detail::WriteJournal(root, t.trashDir, j);   // its 10 s are long over while the notice shows
+        PurgeTrash(root); Load(root);   // another window's purge, another window's start
+        Check(Snapshot(aside) == before, "while « Réessayer » shows (hold kept), no purge erases it, even past its deadline");
+        why.clear();
+        Check(!Undo(root, reg, t, &why) && why == L"in-use" && Snapshot(aside) == before, "« Réessayer » while the file is still in use: fails again, nothing lost");
+        CloseHandle(f);
+        Check(Undo(root, reg, t) && reg.Find(work.id) && Load(root).Find(work.id) && Snapshot(dir) == before && !fs::exists(t.trashDir), "« Réessayer » once the file is free: the profile is back, byte for byte");
+    }
+    { // The cross, a notice that replaces it or the window closing end the wait as a failed undo always ended: the hold
+      // goes, the data stays set aside until a purge (its deadline passed) erases it. Nothing is erased before.
+        const auto root = Case(L"undo-retry-cross");
+        auto reg = Load(root); const auto work = Create(root, reg, Seed(L"Travail"));
+        const auto dir = ResolvePaths(root, work.id).dataDir; WriteFile(dir + L"\\history", "keep");
+        Tombstone t; std::wstring error; Delete(root, reg, work.id, t, error);
+        const std::wstring aside = t.trashDir + L"\\data\\" + work.id;
+        HANDLE f = CreateFileW((aside + L"\\history").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        std::wstring why; Check(!Undo(root, reg, t, &why) && why == L"in-use", "fixture: undo failed « in-use »");
+        CloseHandle(f);
+        Check(ReadFile(aside + L"\\history") == "keep", "before the cross: still set aside");
+        CloseHandle(t.hold); t.hold = nullptr;   // ReleaseUndoRetry
+        Detail::Journal j; Detail::ReadJournal(root, t.trashDir, j); j.deadlineWall = 1; Detail::WriteJournal(root, t.trashDir, j);
+        PurgeTrash(root);
+        Check(!fs::exists(t.trashDir) && !reg.Find(work.id), "after the cross: erased by the next purge, as a failed undo always was");
     }
     { // A file in use: the delete is refused and NOTHING moves.
         const auto root = Case(L"in-use");

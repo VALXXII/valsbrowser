@@ -222,6 +222,149 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
             fit.Dispose();
         }
     }
+    // --- Long error toasts (Designer 17/12, QA Adresse 4 / 17): 360 while the reason fits its line, then up to 420
+    // (never past the page less 2 x 14), then the reason wraps: 1 / 2 / 3 / 4+ lines, with and without « Réessayer »,
+    // FR and EN, a 360 DIP page, renders at 100 / 125 / 150 %; the cut reason's whole text as tooltip; never closes alone.
+    {
+        ContextToast::Toast t; Require(t.Create(instance, owner, root), "long error toast created");
+        RECT tipAt{}; std::wstring tip; int tips = 0; t.onTip = [&](RECT r, const std::wstring& text) { tipAt = r; tip = text; ++tips; };
+        const std::wstring ev = root + L"/build/sandbox/toast-lines"; CreateDirectoryW((root + L"/build").c_str(), nullptr); CreateDirectoryW((root + L"/build/sandbox").c_str(), nullptr); CreateDirectoryW(ev.c_str(), nullptr);
+        auto spec = [](const std::wstring& detail, bool button) { ContextToast::Spec s; s.automationId = L"LongErrorToast"; s.icon = ContextToast::Icon::Error; s.error = true; s.durationMs = 6000;
+            s.message = TR(toast_save_failed); s.detail = detail; if (button) s.action = TR(downloads_action_retry); return s; };
+        const std::wstring words[2] = {L"L’imprimante est hors ligne ou ne répond plus. Allumez-la, vérifiez le câble et le papier, puis réessayez dans un instant",
+                                       L"The printer is offline or no longer answers. Turn it on, check the cable and the paper, then try again in a moment"};
+        for (int en = 0; en < 2; ++en) {
+            I18n::SetForProcess(en ? I18n::Locale::En : I18n::Locale::Fr);
+            for (int button = 0; button < 2; ++button) for (int narrow = 0; narrow < 2; ++narrow) {
+                RECT pg = page; if (narrow) pg.right = pg.left + static_cast<LONG>(std::lround(360 * scale));
+                const float most = narrow ? 332.f : 420.f;
+                // One line: the C8 toast, 360 x 58, as before.
+                t.Show(spec(L"Disque plein", button), pg, [](bool) {});
+                Require(!t.WideForTest() && t.SizeDip().cx == 360 && t.SizeDip().cy == 58, "short reason: 360 x 58, one line, as before");
+                // Grow letter by letter: each reason's first text that reaches 1 (wider), 2, 3 and 4 lines.
+                std::wstring all; for (int k = 0; k < 8; ++k) all += (k ? L" " : L"") + words[en];
+                int reached = 0; bool wider = false;
+                for (size_t i = 1; i <= all.size() && reached < 4; ++i) {
+                    // letter by letter: on some fonts one word is wider than the one-line widening (60 DIP)
+                    const std::wstring d = all.substr(0, i);
+                    t.Show(spec(d, button), pg, [](bool) {}); const auto sz = t.SizeDip();
+                    if (!t.WideForTest()) {
+                        if (sz.cx > 360) { wider = true; Require(sz.cx <= most && sz.cy == 58, "a reason a bit longer: the toast widens (420 at most), one line, the button on the right");
+                            Require(t.LongForTest() && t.Current().durationMs == 0 && !t.TimingForTest(), "widened on one line: never closes by itself either"); }
+                        continue;
+                    }
+                    const int lines = t.CutForTest() ? 4 : t.LinesForTest(), shown = std::min(lines, 3);   // the toast keeps 3: a cut reason counts as 4+
+                    Require(sz.cx == static_cast<LONG>(most), "a reason that wraps: the toast at 420, or the page less 2 x 14");
+                    Require(sz.cy == 2 + 8 + 20 + 20 * shown + 8 + (button ? 8 + 32 : 0), "height 2 + 8 + 20 + 20 x lines + 8 (+ 8 + 32 with the button)");
+                    Require(t.Current().durationMs == 0, "an error on several lines never closes by itself");
+                    const auto close = t.CloseBoxForTest(), lane = t.LaneForTest();
+                    Require(close.top == 7 && close.bottom == 31 && lane.top == 9, "✕ (top 7) on the title's line, the text from the top");
+                    Require(std::abs(close.left - 10 - lane.right) < .01f && std::abs(lane.left - (1 + 12 + 16 + 10)) < .01f, "text from the icon + 10 to the ✕ - 10");
+                    if (button) { const auto a = t.ActionBoxForTest(); Require(std::abs(a.right - lane.right) < .01f && std::abs(a.top - (lane.bottom + 8)) < .01f && a.bottom - a.top == 32 && std::abs(a.bottom + 8 + 1 - sz.cy) < .01f, "the button under the text, on the lane's right edge, 8 above and 8 below"); }
+                    if (lines > reached) {
+                        reached = std::min(lines, 4);
+                        if (lines > 3) {
+                            Require(t.CutForTest() && t.ShownForTest().size() > 1 && t.ShownForTest().back() == L'…' && t.ShownForTest().size() <= d.size() + 1, "past 3 lines: cut with « … »");
+                            Require(t.TipForTest() == d, "the whole reason as tooltip");
+                            tips = 0; t.HoverTextForTest(true); Require(tips == 1 && tip == d && tipAt.right > tipAt.left, "pointer over the text: the whole reason in the tooltip");
+                            t.HoverTextForTest(false); Require(tips == 2 && tip.empty(), "pointer away: the tooltip goes");
+                            t.KeyboardFocusForTest(); Require(tip == d, "keyboard focus in the toast: the tooltip at once");
+                            t.BlurForTest(); Require(tip.empty(), "focus back to the page: the tooltip goes");
+                            t.Frame(Motion::Now() + Motion::Milliseconds(60000)); Require(t.Visible(), "4+ lines: still there after a minute");
+                        } else Require(!t.CutForTest() && t.TipForTest().empty() && t.ShownForTest() == d, "3 lines or fewer: whole, no tooltip");
+                        const std::wstring name = ev + L"/" + (en ? L"en" : L"fr") + L"-" + std::to_wstring(reached) + L"-lines" + (button ? L"-button" : L"") + (narrow ? L"-narrow" : L"");
+                        for (UINT dpi : {96u, 120u, 144u}) Require(t.RenderForTest(root, (name + L"-" + std::to_wstring(dpi) + L".png").c_str(), dpi), "long error renders (PNG)");
+                    }
+                }
+                Require(reached == 4, "the reasons reached 2, 3 and 4+ lines");
+                if (!narrow) Require(wider, "a reason that fits at 420 widens the toast on one line");
+                t.HideNow();
+            }
+        }
+        // The ✕'s closeName (« Fermer : le profil sera supprimé définitivement ») as its tooltip: pointer over the ✕ and
+        // keyboard focus on it; none without a closeName; it goes when the pointer or the focus leaves.
+        {
+            const std::wstring name = L"Fermer : le profil sera supprimé définitivement";
+            auto named = spec(L"Disque plein", true); named.closeName = name;
+            t.Show(named, page, [](bool) {}); t.Frame(Motion::Now() + Motion::Milliseconds(500));
+            tips = 0; tip.clear(); t.HoverCloseForTest(true);
+            Require(tips == 1 && tip == name && t.TipKindForTest() == 2, "pointer over the ✕: its closeName as tooltip");
+            Require(tipAt.right > tipAt.left && tipAt.bottom > tipAt.top, "the ✕'s tooltip has the ✕'s box");
+            t.HoverCloseForTest(false); Require(tips == 2 && tip.empty() && t.TipKindForTest() == 0, "pointer away from the ✕: the tooltip goes");
+            t.KeyboardFocusForTest(); Require(tip.empty() && t.TipKindForTest() == 0, "keyboard focus on « Réessayer »: no tooltip (short reason)");
+            t.KeyForTest(VK_TAB); Require(tip == name && t.TipKindForTest() == 2, "Tab to the ✕: its closeName as tooltip");
+            t.KeyForTest(VK_TAB); Require(tip.empty() && t.TipKindForTest() == 0, "Tab back to « Réessayer »: the tooltip goes");
+            t.KeyForTest(VK_TAB); Require(tip == name, "the ✕ again"); t.BlurForTest(); Require(tip.empty() && t.TipKindForTest() == 0, "focus back to the page: the tooltip goes");
+            t.HoverCloseForTest(true); t.Show(spec(L"Disque plein", true), page, [](bool) {});
+            Require(tip.empty() && t.TipKindForTest() == 0, "a new notice: the ✕'s tooltip goes");
+            t.Frame(Motion::Now() + Motion::Milliseconds(500)); tips = 0; t.HoverCloseForTest(true);
+            Require(tips == 0 && t.TipKindForTest() == 0, "no closeName: no tooltip on the ✕");
+            t.HoverCloseForTest(false); t.HideNow();
+        }
+        I18n::SetForProcess(I18n::Locale::Fr);
+        // Fenêtres 12: « Lien copié » becomes « Page enregistrée »: the frame follows from the size on screen on the fold
+        // spring, bottom-left fixed; old content 40 % / new 23 % at 60 ms, 0 / 71 % at 120 ms; settled after the spring.
+        t.Show(ContextToast::BriefSpec(L"Lien copié", ContextToast::Icon::Link), page, [](bool) {});
+        t.Frame(Motion::Now() + Motion::Milliseconds(400)); const SIZE brief = t.SizeDip();
+        RECT before{}; GetWindowRect(t.Window(), &before);
+        t.Show(ContextToast::PageSavedSpec(L"Cuivre — Wikipédia.html"), page, [](bool) {});
+        Require(t.MorphingForTest() && t.FrameDipForTest().cx == brief.cx && t.FrameDipForTest().cy == brief.cy, "replacement: the frame starts at the size on screen");
+        const auto m0 = t.MorphStartForTest();
+        auto a60 = t.MorphAlphasForTest(m0 + Motion::Milliseconds(60)), a120 = t.MorphAlphasForTest(m0 + Motion::Milliseconds(120));
+        std::printf("Fenetres 12: 60 ms old %.2f new %.2f, 120 ms old %.2f new %.2f\n", a60.first, a60.second, a120.first, a120.second);
+        Require(std::abs(a60.first - .4f) < .02f && std::abs(a60.second - .23f) < .03f && a120.first == 0 && std::abs(a120.second - .71f) < .03f, "opacities as drawn (60 ms 40 / 23 %, 120 ms 0 / 71 %)");
+        t.Frame(m0 + Motion::Milliseconds(60)); const SIZE mid = t.FrameDipForTest();
+        Require(mid.cx > brief.cx && mid.cx < 360 && mid.cy > 40 && mid.cy < 58, "60 ms: between the two sizes");
+        RECT during{}; GetWindowRect(t.Window(), &during); Require(during.left == before.left && during.bottom == before.bottom, "the bottom-left corner stays");
+        t.ActivateForTest(ContextToast::Toast::ActionHit); Require(t.Visible(), "the button waits for the new content at 100 %");
+        t.Frame(m0 + Motion::Milliseconds(500)); Require(!t.MorphingForTest() && t.FrameDipForTest().cx == 360 && t.FrameDipForTest().cy == 58, "settled at 360 x 58");
+        // Interrupted: a third content on the way starts from the frame on screen.
+        t.Show(ContextToast::BriefSpec(L"Lien copié", ContextToast::Icon::Link), page, [](bool) {});
+        const auto m1 = t.MorphStartForTest(); t.Frame(m1 + Motion::Milliseconds(120)); const SIZE now1 = t.FrameDipForTest();
+        t.Show(spec(words[0] + L" " + words[0], true), page, [](bool) {});
+        Require(t.FrameDipForTest().cx == now1.cx && t.FrameDipForTest().cy == now1.cy, "interrupted: from the size on screen, no jump");
+        t.Frame(t.MorphStartForTest() + Motion::Milliseconds(500)); Require(t.FrameDipForTest().cy == t.SizeDip().cy, "then settles at the long error's size");
+        // An update every 50 ms during a change (progress): the change keeps its start and ends at its normal time.
+        t.Show(ContextToast::BriefSpec(L"Lien copié", ContextToast::Icon::Link), page, [](bool) {}); t.Frame(t.MorphStartForTest() + Motion::Milliseconds(500));
+        t.Show(ContextToast::SavingSpec(.1f), page, [](bool) {}); const auto p0 = t.MorphStartForTest();
+        for (int ms = 50; ms < 350; ms += 50) {
+            t.Frame(p0 + Motion::Milliseconds(ms)); const auto before = t.OpacitiesForTest(p0 + Motion::Milliseconds(ms));
+            t.ClockForTest(p0 + Motion::Milliseconds(ms)); t.Update(ContextToast::SavingSpec(ms / 400.f));
+            Require(t.MorphingForTest() && t.MorphStartForTest() == p0 && t.OpacitiesForTest(p0 + Motion::Milliseconds(ms)) == before, "progress during a change: same start, same opacities");
+        }
+        t.ClockForTest({}); t.Frame(p0 + Downloads::DrawerMotion::fold + Motion::Milliseconds(1)); Require(!t.MorphingForTest() && t.FrameDipForTest().cy == 58, "the change ends at its normal time");
+        // A real interruption at 25, 50 and 75 % of the change: every content keeps the opacity it had on screen.
+        for (float at : {.25f, .5f, .75f}) {
+            t.Show(ContextToast::BriefSpec(L"Lien copié", ContextToast::Icon::Link), page, [](bool) {}); t.Frame(t.MorphStartForTest() + Motion::Milliseconds(500));
+            t.Show(ContextToast::PageSavedSpec(L"page.html"), page, [](bool) {}); const auto q0 = t.MorphStartForTest();
+            const auto when = q0 + Motion::Milliseconds(static_cast<int>(at * Downloads::DrawerMotion::fold.count()));
+            t.Frame(when); const SIZE shown = t.FrameDipForTest(); auto before = t.OpacitiesForTest(when);
+            t.ClockForTest(when); t.Show(spec(words[0] + L" " + words[0], true), page, [](bool) {}); t.ClockForTest({});
+            auto after = t.OpacitiesForTest(when);
+            std::vector<float> left(before), kept(after.begin(), after.end() - 1); left.erase(std::remove(left.begin(), left.end(), 0.f), left.end());
+            bool same = left.size() == kept.size(); for (size_t i = 0; same && i < kept.size(); ++i) same = std::abs(left[i] - kept[i]) < .001f;
+            std::printf("interrupted at %.0f %%: before", at * 100); for (float v : before) std::printf(" %.3f", v); std::printf(" / after"); for (float v : after) std::printf(" %.3f", v); std::printf("\n");
+            Require(same && after.back() == 0, "interrupted: each content continues from its opacity on screen, the new one from 0");
+            Require(t.FrameDipForTest().cx == shown.cx && t.FrameDipForTest().cy == shown.cy, "interrupted: the frame from its size on screen");
+            t.Frame(t.MorphStartForTest() + Motion::Milliseconds(500));
+        }
+        // A title cut with « … »: its whole text in the tooltip.
+        {   ContextToast::Spec s = spec(L"Disque plein", true); s.message = L"Impossible d’enregistrer la page « Cuivre — Wikipédia, l’encyclopédie libre » dans le dossier Téléchargements";
+            t.Show(s, page, [](bool) {}); Require(t.TitleCutForTest() && t.TipForTest() == s.message + L". " + s.detail, "a title cut with « … »: the whole text as tooltip"); }
+        // Same size: « en cours » → réussite, a 100 ms cross-fade, the frame does not move.
+        t.Show(ContextToast::SavingSpec(.5f), page, [](bool) {}); t.Frame(t.MorphStartForTest() + Motion::Milliseconds(500));
+        t.Update(ContextToast::PageSavedSpec(L"page.html"));
+        const auto a50 = t.MorphAlphasForTest(t.MorphStartForTest() + Motion::Milliseconds(50));
+        Require(t.FrameDipForTest().cx == 360 && t.FrameDipForTest().cy == 58 && std::abs(a50.first - .5f) < .02f && std::abs(a50.second - .5f) < .02f, "same size: 100 ms cross-fade, the frame still");
+        // Progress alone (same look): no change drawn, as before.
+        t.Show(ContextToast::SavingSpec(.2f), page, [](bool) {}); t.Frame(t.MorphStartForTest() + Motion::Milliseconds(500));
+        t.Update(ContextToast::SavingSpec(.3f)); Require(!t.MorphingForTest(), "progress: updated in place");
+        // Reduced motion: no spring, the new size at once and a 100 ms fade.
+        t.SetReducedMotion(true); t.Show(ContextToast::BriefSpec(L"Lien copié", ContextToast::Icon::Link), page, [](bool) {});
+        Require(t.FrameDipForTest().cx == t.SizeDip().cx && t.FrameDipForTest().cy == 40, "reduced motion: the new size at once");
+        t.SetReducedMotion(false);
+        t.Dispose();
+    }
     // --- Tooltip (C5): never activates, never takes clicks, delay then neighbour instant.
     {
         Tooltip::Tip tip; Require(tip.Create(instance, owner, root), "tooltip created");

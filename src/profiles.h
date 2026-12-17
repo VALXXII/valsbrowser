@@ -363,11 +363,16 @@ inline std::wstring PrivateReadDir(const std::wstring& root, const std::wstring&
     return L"";
 }
 // Writes `reg` (three-way merged with the file's current state); `reg` becomes the merged result.
-inline bool Save(const std::wstring& root, Registry& reg) {
-    if (reg.readOnly) return false;
+// `why` (optional) on failure: « read-only » (reg.error says why), « busy » (another window holds the file),
+// « unknown-format », « write-failed ».
+inline bool Save(const std::wstring& root, Registry& reg, std::wstring* why = nullptr) {
+    if (reg.readOnly) { if (why) *why = L"read-only"; return false; }
     Detail::Doc base{reg.baseItems, reg.baseLast}, mine{reg.items, reg.last};
     const auto r = Detail::Commit(root, base, mine);
-    if (r != ProfileStore::Result::Written && r != ProfileStore::Result::Unchanged) return false;
+    if (r != ProfileStore::Result::Written && r != ProfileStore::Result::Unchanged) {
+        if (why) *why = r == ProfileStore::Result::Busy ? L"busy" : r == ProfileStore::Result::UnknownFormat ? L"unknown-format" : L"write-failed";
+        return false;
+    }
     reg.items = mine.items; reg.last = mine.last; reg.baseItems = base.items; reg.baseLast = base.last;
     return true;
 }
@@ -389,36 +394,39 @@ inline std::wstring Active(const Registry& reg, const std::wstring& requested) {
 // Creates a profile: new id, its folder, then the registry record (same lock). Name, icon and
 // colour come from `seed` (validated; an empty name becomes UniqueDefaultName). Returns the
 // created profile, or a profile with an empty id on failure (invalid name, read-only registry,
-// lock busy or disk error; nothing is left behind).
-inline Profile Create(const std::wstring& root, Registry& reg, Profile seed, NameError* nameError = nullptr) {
+// lock busy or disk error; nothing is left behind). `why` (optional): « read-only », « busy », « folder » (the
+// profile's folder could not be made) or Save's reasons.
+inline Profile Create(const std::wstring& root, Registry& reg, Profile seed, NameError* nameError = nullptr, std::wstring* why = nullptr) {
     if (nameError) *nameError = NameError::None;
-    if (reg.readOnly) return {};
+    if (reg.readOnly) { if (why) *why = L"read-only"; return {}; }
     seed.name = TrimName(seed.name); if (seed.name.empty()) seed.name = UniqueDefaultName(reg);
     if (const auto e = ValidateName(reg, seed.name, L""); e != NameError::None) { if (nameError) *nameError = e; return {}; }
     if (!Detail::IconKnown(seed.icon)) seed.icon = FirstUnusedIcon(reg);
     seed.hue = ((seed.hue % 360) + 360) % 360; seed.intensity = std::clamp(seed.intensity, 0.f, ProfileColor::MaxChroma);
-    ProfileStore::Lock lock(root, 10000); if (!lock.Held()) return {};
+    ProfileStore::Lock lock(root, 10000); if (!lock.Held()) { if (why) *why = L"busy"; return {}; }
     std::wstring id; for (int attempt = 0; attempt < 20; ++attempt) { id = Detail::NewId(); if (!Detail::Exists(ResolvePaths(root, id).dataDir) && !reg.Find(id)) break; id.clear(); }
-    if (id.empty()) return {};
+    if (id.empty()) { if (why) *why = L"folder"; return {}; }
     const auto paths = ResolvePaths(root, id);
     std::error_code ec; std::filesystem::create_directories(Detail::ProfilesDir(root), ec);
-    if (!CreateDirectoryW(paths.dataDir.c_str(), nullptr)) return {};   // collision refused: never reuse an existing folder
+    if (!CreateDirectoryW(paths.dataDir.c_str(), nullptr)) { if (why) *why = L"folder"; return {}; }   // collision refused: never reuse an existing folder
     seed.id = id;
     Registry next = reg; next.items.push_back(seed);
-    if (!Save(root, next) || !next.Find(id)) { RemoveDirectoryW(paths.dataDir.c_str()); return {}; }
+    if (!Save(root, next, why) || !next.Find(id)) { if (why && why->empty()) *why = L"write-failed"; RemoveDirectoryW(paths.dataDir.c_str()); return {}; }
     reg = next;
     return seed;
 }
-// Edits name/icon/colour of `p.id` (validated like Create).
-inline bool Update(const std::wstring& root, Registry& reg, Profile p, NameError* nameError = nullptr) {
+// Edits name/icon/colour of `p.id` (validated like Create). `why` (optional): « read-only », « unknown » (no such
+// profile any more), « icon » or Save's reasons.
+inline bool Update(const std::wstring& root, Registry& reg, Profile p, NameError* nameError = nullptr, std::wstring* why = nullptr) {
     if (nameError) *nameError = NameError::None;
-    if (reg.readOnly || !reg.Find(p.id)) return false;
+    if (reg.readOnly) { if (why) *why = L"read-only"; return false; }
+    if (!reg.Find(p.id)) { if (why) *why = L"unknown"; return false; }
     p.name = TrimName(p.name);
     if (const auto e = ValidateName(reg, p.name, p.id); e != NameError::None) { if (nameError) *nameError = e; return false; }
-    if (!Detail::IconKnown(p.icon)) return false;
+    if (!Detail::IconKnown(p.icon)) { if (why) *why = L"icon"; return false; }
     p.hue = ((p.hue % 360) + 360) % 360; p.intensity = std::clamp(p.intensity, 0.f, ProfileColor::MaxChroma);
     Registry next = reg; for (auto& q : next.items) if (q.id == p.id) q = p;
-    if (!Save(root, next)) return false;
+    if (!Save(root, next, why)) return false;
     reg = next; return true;
 }
 
@@ -1133,19 +1141,22 @@ inline bool Delete(const std::wstring& root, Registry& reg, const std::wstring& 
 }
 // Puts the profile back exactly (files byte for byte, its sessions as orphans ready for
 // ReopenSessions) at its former place in the list. Refuses (keeps the tomb, overwrites nothing)
-// if a destination exists again.
-inline bool Undo(const std::wstring& root, Registry& reg, const Tombstone& t) {
-    if (reg.readOnly || !Detail::SafeTrashPath(root, t.trashDir)) return false;
-    ProfileStore::Lock rootLock(root, 10000); if (!rootLock.Held()) return false;
-    Detail::Journal j; if (!Detail::ReadJournal(root, t.trashDir, j) || j.state != "aside") return false;
-    for (const auto& m : j.moves) if (Detail::Exists(m.from)) return false;   // collision: refused
-    j.state = "restoring"; if (!Detail::WriteJournal(root, t.trashDir, j)) return false;
+// if a destination exists again. `why` (optional): « read-only », « journal », « busy », « collision », « in-use »
+// (a file could not move back), « write-failed » or Save's reasons.
+inline bool Undo(const std::wstring& root, Registry& reg, const Tombstone& t, std::wstring* why = nullptr) {
+    auto fail = [why](const wchar_t* w) { if (why) *why = w; return false; };
+    if (reg.readOnly) return fail(L"read-only");
+    if (!Detail::SafeTrashPath(root, t.trashDir)) return fail(L"journal");
+    ProfileStore::Lock rootLock(root, 10000); if (!rootLock.Held()) return fail(L"busy");
+    Detail::Journal j; if (!Detail::ReadJournal(root, t.trashDir, j) || j.state != "aside") return fail(L"journal");
+    for (const auto& m : j.moves) if (Detail::Exists(m.from)) return fail(L"collision");   // collision: refused
+    j.state = "restoring"; if (!Detail::WriteJournal(root, t.trashDir, j)) return fail(L"write-failed");
     if (!Detail::RollBack(j.moves)) {   // partial: put back what came back, stay set aside
         for (const auto& m : j.moves) if (Detail::Exists(m.from) && !Detail::Exists(m.to)) Detail::MoveEntry(m.from, m.to);
-        j.state = "aside"; Detail::WriteJournal(root, t.trashDir, j); return false;
+        j.state = "aside"; Detail::WriteJournal(root, t.trashDir, j); return fail(L"in-use");
     }
     Registry next = reg; Detail::Reinsert(next, j.profile, j.index, j.order);
-    if (!Save(root, next)) {
+    if (!Save(root, next, why)) {
         for (const auto& m : j.moves) Detail::MoveEntry(m.from, m.to);
         j.state = "aside"; Detail::WriteJournal(root, t.trashDir, j); return false;
     }
