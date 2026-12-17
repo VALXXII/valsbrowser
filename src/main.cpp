@@ -6960,7 +6960,7 @@ bool EscapeOwnedBySurface(HWND focus){
 }
 bool EscapeLeavesAnnotation(bool modeActive,HWND focus){if(focus==window&&chrome.sidebar&&((chrome.sideHidden&&sideReveal.open)||chrome.sidebarPopover||sidebarHover.open))return false;   /* #127: the column / popover over the page first (top-most layer first) */return modeActive&&focus!=address&&!EscapeOwnedBySurface(focus);}
 void ToggleFocusMode(){
-    settings.focusMode=!settings.focusMode;SettingChanged(BrowserSettings::Change::FocusMode);
+    settings.focusMode=!settings.focusMode;SettingChanged(BrowserSettings::Change::FocusMode);FocusModeAnnounce();
     if(settingsDrawer.Visible())settingsDrawer.Changed();   // the switch follows the shortcut
 }
 

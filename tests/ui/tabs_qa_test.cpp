@@ -66,6 +66,17 @@ int wmain(int argc, wchar_t** argv) {
         SidebarAutoScrollTick(); QaExpect(sidebarAutoScrollAt == 0, "7: no drag: the timer stops itself");
     }
 
+    // 8. Ctrl+Maj+F said; the note names the edge that brings the bars back.
+    {   pages = {QaTab(L"Focus")}; current = 0; ApplyPages();
+        settings.focusMode = true; FocusModeAnnounce();
+        QaExpect(tabsSaid.text == TR(focus_mode_on_announce) && tabsSaid.activity == L"FocusMode" && tabsSaid.text.find(L"Ctrl+") != std::wstring::npos, "8: Mode Focus on: said, with the way out");
+        settings.focusMode = false; FocusModeAnnounce();
+        QaExpect(tabsSaid.text == TR(focus_mode_off_announce), "8: Mode Focus off: said");
+        using BrowserSettings::TabsPosition; namespace SU = NativeChrome::SettingsUI;
+        QaExpect(std::wstring(SU::FocusModeNote(TabsPosition::Top)) == TR(settings_focus_mode_note) && std::wstring(SU::FocusModeNote(TabsPosition::Side)) == TR(settings_focus_mode_note_side) &&
+                 std::wstring(SU::FocusModeNote(TabsPosition::Compact)) == TR(settings_focus_mode_note_side), "8: the note: top bar -> the top, both side layouts -> the left edge");
+    }
+
     pages.clear(); current = -1; DestroyWindow(window); window = nullptr;
     std::printf("%s: %d checks, %d failures\n", qaFailures ? "FAIL" : "PASS", qaChecks, qaFailures);
     std::fflush(stdout); TerminateProcess(GetCurrentProcess(), qaFailures ? 1 : 0); return qaFailures ? 1 : 0;

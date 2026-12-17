@@ -565,6 +565,9 @@ inline std::wstring FolderText(const std::wstring& path) {
     if (slash <= 2) return p; // "C:\Users" stays readable
     return L"…\\" + p.substr(slash + 1);   // i18n-exempt: path elision mark
 }
+// Quality review 16/12, « Onglets » 8: « Mode Focus »'s note names where the pointer brings the bars back: the window's
+// top (tabs at the top) or its left edge (the side panel and the compact one: the column comes back from there).
+inline const wchar_t* FocusModeNote(BrowserSettings::TabsPosition p) { return BrowserSettings::SidePanel(p) ? TR(settings_focus_mode_note_side) : TR(settings_focus_mode_note); }
 // Second lines of the two-line switches.
 inline const std::pair<int, I18n::Text> Descriptions[] = {
     {Suggestions, {I18n::Id::settings_suggestions_note}},
@@ -985,7 +988,8 @@ private:
         if (!pc_->RenderTarget()) pc_->Resize();
         lines_.clear();
         for (const auto& [hit, text] : Descriptions) lines_[hit] = Wrap(I18n::T(text.id), Layout::descriptionWidth);
-        noSitesLines_ = Wrap(NoSitesDescription(), Layout::rowRight - 8 - Layout::textLeft);
+        if (state_) lines_[FocusModeHit] = Wrap(FocusModeNote(state_->tabsPosition), Layout::descriptionWidth);
+        noSitesLines_ =Wrap(NoSitesDescription(), Layout::rowRight - 8 - Layout::textLeft);
         if (hooks_.clearOnExitNote) lines_[ClearOnExit] = Wrap(hooks_.clearOnExitNote(), Layout::descriptionWidth);
         sitesNoteLines_ = Wrap(SitesNote(), Layout::rowRight - Layout::textLeft - 4);
         profileNoteLines_ = Wrap(TR(settings_profile_delete_note), Layout::rowRight - Layout::textLeft - 4);
@@ -2960,6 +2964,7 @@ public:
     void Changed() {
         if (!hwnd_ || !visible_ || !state_) return;
         RefreshProfiles(); MeasureB();
+        if (pc_->RenderTarget()) lines_[FocusModeHit] = Wrap(FocusModeNote(state_->tabsPosition), Layout::descriptionWidth);   // the tabs moved: « Mode Focus »'s note follows
         const auto now = Motion::Now(); const bool reduced = Reduced();
         for (int i = 0; i < SwitchCount; ++i) switches_[i].Set(SwitchValue(SwitchHits[i]) ? 1.f : 0.f, now, Motion::Milliseconds(0), reduced ? Motion::Milliseconds(0) : Timing::toggle, Timing::switchSpring);
         SyncReveals(now);

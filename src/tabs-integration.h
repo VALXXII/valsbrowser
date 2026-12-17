@@ -63,3 +63,8 @@ void SidebarAutoScrollTick(){
     chrome.sidebarScroll=next;BuildChrome();SidebarDragMove(tabDrag.at);   // the drop line: the slot now under the pointer
 }
 
+// ---- Point 8: Mode Focus said when the shortcut switches it -----------------------------------------------------------
+// Ctrl+Maj+F hid or brought back the tabs and the address bar without a word. The switch in Réglages says its own state.
+void FocusModeAnnounce(){
+    TabsAnnounce(AccessibleTabKey(current),settings.focusMode?TR(focus_mode_on_announce):TR(focus_mode_off_announce),L"FocusMode" /* i18n-exempt: UIA activity id */);}
+

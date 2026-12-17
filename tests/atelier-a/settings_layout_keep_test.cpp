@@ -132,6 +132,16 @@ int wmain(int argc, wchar_t** argv) {
         Expect(settings.tabsPosition == TabsPosition::Top && !chrome.sidebar && settingsDrawer.Open() && settingsDrawer.CurrentViewForTest() == NativeChrome::SettingsUI::View::Tabs && settingsDrawer.FocusForTest() == hit,
                "Réglages › Onglets « En haut »: the drawer stays on Onglets, focused, in the top bar");
         Docked("Réglages › Onglets, top bar"); }
+    // Quality review 16/12, « Onglets » 8: Affichage › « Mode Focus »'s note names the edge that brings the bars back, and
+    // follows a layout change made while the drawer is open.
+    {   namespace SU = NativeChrome::SettingsUI;
+        auto note = [] { std::wstring all; for (const auto& s : settingsDrawer.SlotsForTest()) if (s.hit == SU::FocusModeHit) for (const auto& l : s.lines) all += (all.empty() ? L"" : L" ") + l; return all; };
+        settingsDrawer.Hide(false, false); Pump(300); ShowSettings(); Pump(700);
+        settingsDrawer.ActivateForTest(SU::CatDisplay, true); Pump(700);
+        Expect(settingsDrawer.CurrentViewForTest() == SU::View::Display && note().find(L"haut de la fenêtre") != std::wstring::npos, "Mode Focus note, tabs at the top: « … du haut de la fenêtre … »");
+        SetTabsPosition(TabsPosition::Side); Pump(400);
+        Expect(chrome.sidebar && settingsDrawer.Open() && note().find(L"bord gauche de la fenêtre") != std::wstring::npos, "Mode Focus note, side panel: « … du bord gauche de la fenêtre … »");
+        SetTabsPosition(TabsPosition::Top); Pump(400); }
     // The other drawers still close on a layout change (the rule is Réglages' own).
     settingsDrawer.Hide(false, false); Pump(300); ShowHistory(false); Pump(700);
     SetTabsPosition(TabsPosition::Side); Pump(500);
