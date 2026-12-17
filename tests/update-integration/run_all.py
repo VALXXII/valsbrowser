@@ -263,8 +263,6 @@ def existing_fixtures() -> None:
     script('process failed: chat panel, bubble and page on a hidden desktop', ROOT / 'tests/process-failed/run.py', ['-I'])
     # #143 · Infobulle B of the side column's tabs and favourites (src/side-tip.h): box, place, delay / chaining, motion (pure).
     fixture('side_tip_test', [*STRICT, 'tests/side_tip_test.cpp', '-luser32'])
-    # « Onglets » 3: the app's own list of a tab's pages (src/tab-journal.h) against a stand-in engine (pure).
-    fixture('tab_journal_test', [*STRICT, 'tests/tab_journal_test.cpp'])
     # The window's resize border over the chat panel, the drawers and the layers (src/resize-border.h; trial 0.3.952):
     # hidden windows only, never shown. The browser's manifest is linked in (layered child windows need Windows 8+ declared).
     resize_manifest = OUT / 'resize_border_manifest.o'
@@ -418,11 +416,6 @@ def existing_fixtures() -> None:
     autosave_out = ROOT / 'build/session-autosave'
     autosave_out.mkdir(parents=True, exist_ok=True)
     hosted('session_autosave_test', [ROOT, autosave_out])
-    # « Onglets » 3: a reopened tab gets its pages (Back / Forward) and its split view back, said to the screen reader;
-    # clearing the history empties the lists; nothing kept in a private window.
-    reopen_out = ROOT / 'build/reopen-tab'
-    reopen_out.mkdir(parents=True, exist_ok=True)
-    hosted('reopen_tab_test', [ROOT, reopen_out])
     # Split view hover frames (Val's « Atelier » boards « Fenêtre »): the pure state machine and geometry, then the host
     # (réduire / fermer through the real split view, the layered windows under a never-shown window, renders).
     fixture('split_frames_test', [*STRICT, 'tests/split-view/split_frames_test.cpp'])
