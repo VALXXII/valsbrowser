@@ -30,6 +30,20 @@ void KeepAside(int id,const std::wstring& path,const std::wstring& backup,bool r
     SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);
     accessibility.Notify('D',TRF(download_kept_announce,DL::FileName(item->path)).c_str(),L"DownloadKeptAside");   // i18n-exempt: UIA activity id
 }
+// Review 1b (Val's decision): erasing data (WipeLocalTraceFiles, under the profile lock) keeps the kept-aside rows of the
+// list file that `keep` lacks (another window's), without their address. A list that cannot be read gives none: the next
+// start brings back a row for every copy left aside (AdoptKeptOrphans).
+void KeepOthersKeptAside(std::vector<DL::Item>& keep){
+    std::string bytes;if(!ProfileStore::ReadAll(downloadsFile,bytes)||bytes.empty())return;
+    {const auto head=ProfileStore::FirstLine(bytes);if(head!="browser-downloads 2"&&head!="browser-downloads 1")return;}
+    int ignored=0;std::istringstream in(bytes);
+    for(auto& row:DL::ReadHistory(in,ignored)){
+        if(!DL::KeptAside(row))continue;
+        bool known=false;for(const auto& k:keep)known=known||_wcsicmp(k.kept.c_str(),row.kept.c_str())==0;
+        if(known)continue;
+        row.id=nextDownloadId++;row.uri.clear();keep.push_back(std::move(row));
+    }
+}
 // The copy could not be made: « Non conservé · copie ratée », « Réessayer » from its address when it has one.
 void KeepNotKept(DL::Item* item,unsigned long error){
     if(!item)return;

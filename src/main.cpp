@@ -2605,12 +2605,15 @@ std::wstring HrText(HRESULT hr){wchar_t code[16];swprintf(code,16,L"0x%08lX",(un
 // wipe up at their next activation or save (review S5): their old entries never come back, since a
 // merge only re-adds visits made after their base.
 // Returns true only when both files really are wiped (a busy lock or a failed write is reported).
+void KeepOthersKeptAside(std::vector<DL::Item>& keep);
 bool WipeLocalTraceFiles(){
     if(smoke||privateWindow)return true;
     ProfileStore::Lock lock(dataDir);if(!lock.Held()){Log(L"CLEAR profile busy: files not wiped");return false;}
     bool ok=true;
     {std::ostringstream o;AddressBar::History{}.Write(o);if(ProfileStore::WriteAtomic(HistoryFile(),o.str())){historyBase=AddressBar::History{};TraceErase::DropDamagedBackups(HistoryFile());}else{ok=false;Log(L"CLEAR history wipe failed");}}
-    {std::vector<DL::Item> keep;for(const auto& d:downloads)if(!DL::Persistent(d))keep.push_back(d);std::ostringstream o;DL::WriteHistory(o,keep);if(ProfileStore::WriteAtomic(downloadsFile,o.str())){downloadsBase.clear();TraceErase::DropDamagedBackups(downloadsFile);}else{ok=false;Log(L"CLEAR downloads wipe failed");}}
+    {std::vector<DL::Item> keep;for(const auto& d:downloads)if(!DL::Persistent(d)||DL::KeptAside(d))keep.push_back(d);
+     KeepOthersKeptAside(keep);   // N1 review 1b: kept-aside rows stay, another window's too (src/download-kept.h)
+     std::ostringstream o;DL::WriteHistory(o,keep);if(ProfileStore::WriteAtomic(downloadsFile,o.str())){downloads=keep;downloadsBase.clear();for(const auto& d:keep)if(DL::Persistent(d))downloadsBase.push_back(d);TraceErase::DropDamagedBackups(downloadsFile);}else{ok=false;Log(L"CLEAR downloads wipe failed");}}
     // The browsing log goes too (audit SEC-05); a window appending at that instant keeps it a moment: said in the log, not a failure.
     {bool erased=true;{std::lock_guard<std::mutex> guard(logLock);if(!logFile.empty())erased=LogPrivacy::Erase(logFile);}if(!erased)Log(L"CLEAR log file busy: not deleted");}
     return ok;
@@ -2618,7 +2621,8 @@ bool WipeLocalTraceFiles(){
 void FormsWipe();   // src/forms-integration.h: the e-mails typed and sent (#121 P13), erased with the engine's form data
 void ClearLocalTraces(){
     FormsWipe();closedTabs.clear();history.Clear();ClearSiteIcons();if(!WorkspaceParked())historyDrawer.Changed();
-    downloads.erase(std::remove_if(downloads.begin(),downloads.end(),[](const DL::Item& d){return d.state!=DL::State::InProgress&&d.state!=DL::State::Paused;}),downloads.end());
+    downloads.erase(std::remove_if(downloads.begin(),downloads.end(),[](const DL::Item& d){return d.state!=DL::State::InProgress&&d.state!=DL::State::Paused&&!DL::KeptAside(d);}),downloads.end());
+    DL::ForgetKeptSources(downloads,0);   // N1 review 1b: a kept-aside row stays until saved or its copy deleted; its address goes
     PruneDownloadOps();   // this profile's operations only
     if(!WipeLocalTraceFiles())Log(L"CLEAR local traces: NOT fully erased on disk");DownloadsChanged();
 }

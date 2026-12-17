@@ -16,7 +16,10 @@ tests/downloads/held_download_e2e.py keep-aside-removed and keep-blocked.
      « Supprimer la copie… »; « Supprimer la copie… » asks (« Supprimer la copie de … ? », « Annuler » / « Supprimer »);
      « Annuler » keeps everything; « Supprimer »: the hidden copy and the row go;
   4. with --desktop visible (screen lock held by the caller): captures of the rows, the menu and the question to <out>/*.png;
-  5. no agent found or started (guard), nothing left running.
+  5. erasing data (review 1b, Val): « the last hour » then « all » (the real ClearLocalTracesSelected / ClearLocalTraces,
+     through --workspace-test's « qa clear-downloads »): the kept-aside row and its copy stay, without their address, the
+     other finished row goes; after a restart the row is still there and « Enregistrer sous… » (step 2) still saves it;
+  6. no agent found or started (guard), nothing left running.
 
 Isolation as tests/downloads/retry_more_e2e.py (held_download_e2e.py's helpers): a throwaway copy of the app and its profile,
 a sealed environment with the agent guard, every process in a job object and stopped through it only, files only under <out>.
@@ -32,6 +35,7 @@ rm = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(rm)
 hd, dn, k32, u32 = rm.hd, rm.dn, rm.k32, rm.u32
 
 WM_KEYDOWN, VK_APPS, VK_DOWN, VK_RETURN = 0x0100, 0x5D, 0x28, 0x0D
+QA_COPYDATA = 0x464F5250   # « PROF »: the window protocol's « qa ... » commands, --workspace-test only
 NAME_TAKEN, REMOVED, NOT_KEPT, SAVED_AS = 'rapport-annuel.pdf', 'outil-installation.exe', 'archive-photos.zip', 'rapport-final.pdf'
 
 INVOKE = r'''param([int]$Hwnd, [string]$Id, [string]$Out)
@@ -113,7 +117,19 @@ def main() -> int:
     guard = dn.guarded_env(hd.sealed_env(app, '', dn.free_port(), None), app)   # SAFETY proven before the launch (hd.Browser guards its own too)
     if guard.get('BROWSER_ANNOTATIONS_TEST') != '1':
         raise SystemExit('agent guard missing: nothing started')
-    b = hd.Browser(app, base, folder, desk)
+    b = hd.Browser(app, base, folder, desk, browser_args='--workspace-test')
+
+    def qa(text):
+        class CDS(hd.ctypes.Structure):
+            _fields_ = [('dwData', hd.ctypes.c_size_t), ('cbData', hd.W.DWORD), ('lpData', hd.ctypes.c_void_p)]
+
+        def send():
+            h = next(iter(hd.windows_of(b.pid, 'LisiereBrowser')), None)
+            if not h:
+                return 0
+            buf = hd.ctypes.create_unicode_buffer(text); cds = CDS(QA_COPYDATA, hd.ctypes.sizeof(buf), hd.ctypes.cast(buf, hd.ctypes.c_void_p))
+            r = hd.ctypes.c_size_t(); u32.SendMessageTimeoutW(h, 0x4A, 0, hd.ctypes.byref(cds), 2, 8000, hd.ctypes.byref(r)); return r.value
+        return desk.run(send)
     try:
         op = b.connect(lambda t: t.get('url', '') == base + '/page', 60)
         if not op or not dn.wait(lambda: 'NAVIGATION OK ' + base + '/page' in b.log(), 30):
@@ -175,7 +191,27 @@ def main() -> int:
         check('delete_copy_removes_the_copy_and_the_row', done.startswith('invoked') and bool(gone), answer=done, focused=focused[:60], menu=items, popover_open=still,
               copy_left=copies[REMOVED].exists(), rows=[r[:1] + r[3:4] for r in rows(b)], log=[l for l in b.log().splitlines() if 'kept aside' in l or 'MODAL' in l][-12:])
 
-        # ---- 2. « Enregistrer sous… » on the « nom pris » row
+        # ---- 5. erasing data (Val's decision): the kept-aside row and its copy stay, without their address
+        def erased(scope):
+            answered = qa('qa clear-downloads ' + scope); time.sleep(1.5)
+            on_disk = [l.split('\t') for l in (app / 'downloads').read_text(encoding='utf-8').splitlines()[1:] if l]
+            kept = next((r for r in on_disk if r[3].endswith(NAME_TAKEN)), [])
+            return answered, kept, on_disk
+        answered, kept, on_disk = erased('hour')
+        check('erase_last_hour_keeps_the_kept_aside_row_without_its_address', answered == 1 and kept[5:6] == ['@download_kept_name_taken#KEEP_NAME_TAKEN']
+              and kept[4:5] == [''] and kept[7:8] == [str(copies[NAME_TAKEN])] and copies[NAME_TAKEN].exists()
+              and not any(r[3].endswith(NOT_KEPT) for r in on_disk), answered=answered, rows=[r[:1] + r[3:6] for r in on_disk])
+        answered, kept, on_disk = erased('all')
+        check('erase_all_keeps_the_kept_aside_row_and_its_copy', answered == 1 and kept[5:6] == ['@download_kept_name_taken#KEEP_NAME_TAKEN']
+              and kept[7:8] == [str(copies[NAME_TAKEN])] and copies[NAME_TAKEN].exists() and len(on_disk) == 1, answered=answered, rows=[r[:1] + r[3:6] for r in on_disk])
+        agent_lines.extend(l for l in b.log().splitlines() if dn.AGENT_ACTIVE.search(l))
+        b.close()
+        b = hd.Browser(app, base, folder, desk, browser_args='--workspace-test')   # the restart: the same profile, read from its files
+        op = b.connect(lambda t: t.get('url', '') == base + '/page', 60)
+        if not op or not dn.wait(lambda: 'NAVIGATION OK ' + base + '/page' in b.log(), 30):
+            raise RuntimeError('the fixture page did not load after the restart')
+        time.sleep(1)
+        # ---- 2. « Enregistrer sous… » on the « nom pris » row (after the erase and the restart)
         dn.ev(op, f"location.href='{base}/small.bin'"); dn.wait(lambda: b.popover(), 20); time.sleep(1.5)
         invoked = b.uia(uia, 'DownloadSaveAs')
         dialog = dn.wait(lambda: next(iter(visible_of(b.pid, '#32770')), None), 15)
@@ -185,7 +221,7 @@ def main() -> int:
         saved = dn.wait(lambda: target.exists() and not copies[NAME_TAKEN].exists(), 20)
         time.sleep(1.5)
         row = next((r for r in rows(b) if r[3] == str(target)), [])
-        check('save_as_moves_the_copy_where_chosen', bool(saved) and target.read_bytes() == contents[NAME_TAKEN] and row[:1] == ['C'] and len(row) < 8
+        check('save_as_moves_the_copy_where_chosen_after_erase_and_restart', bool(saved) and target.read_bytes() == contents[NAME_TAKEN] and row[:1] == ['C'] and len(row) < 8
               and (folder / NAME_TAKEN).read_bytes() == b'another file with the same name',
               invoked=invoked, answer=[l for l in answer.splitlines() if not l.startswith('el:')][:6], row=row, copy_left=copies[NAME_TAKEN].exists())
     except Exception as e:   # noqa: BLE001 - reported as a failure

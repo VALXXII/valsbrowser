@@ -46,7 +46,7 @@ inline Outcome History(const std::wstring& dataDir, const std::wstring& path, st
 }
 
 // Finished downloads started at or after `since` (or with an unknown start; since <= 0: all) are erased;
-// this window's live rows stay.
+// this window's live rows stay, and so do kept-aside rows (any window's), without their address (DL::EraseFinished).
 inline Outcome Downloads(const std::wstring& dataDir, const std::wstring& path, std::int64_t since, std::vector<NativeChrome::Downloads::Item>& mine, std::vector<NativeChrome::Downloads::Item>& base, int& nextId, DWORD timeoutMs = 5000) {
     namespace DL = NativeChrome::Downloads;
     ProfileStore::Lock lock(dataDir, timeoutMs);
@@ -57,7 +57,7 @@ inline Outcome Downloads(const std::wstring& dataDir, const std::wstring& path, 
     int ignored = 0; std::istringstream in(bytes); const auto theirs = DL::ReadHistory(in, ignored);
     if (!bytes.empty() && ProfileStore::RecordLines(bytes) != theirs.size()) return Outcome::Failed;   // damaged: never rewritten from a partial read
     auto merged = DL::MergeHistory(base, mine, theirs, nextId);
-    merged.erase(std::remove_if(merged.begin(), merged.end(), [since](const DL::Item& d) { return DL::Persistent(d) && (since <= 0 || d.started >= since || d.started == 0); }), merged.end());
+    DL::EraseFinished(merged, since);
     std::ostringstream out; DL::WriteHistory(out, merged);
     if (!ProfileStore::WriteAtomic(path, out.str())) return Outcome::Failed;
     DropDamagedBackups(path);

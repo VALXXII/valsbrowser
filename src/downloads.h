@@ -565,6 +565,16 @@ inline void StopOnClose(Item& item) { item.state = State::Failed; item.canResume
 // What the list file keeps of a row: a retry still waiting for the site is « Coupé à la fermeture » (what a close or a
 // crash would leave), never its temporary in-progress look.
 inline Item Saved(const Item& item) { Item out = item; if (item.retrying) StopOnClose(out); return out; }
+// N1 review 1b (Val's decision): « Effacer les données » leaves a kept-aside row and its hidden copy until the person saves
+// it or deletes the copy, for any period; every other finished row in the period goes. Its source address goes (browsing
+// data; saving the copy does not need it: attachment services then take it as from the internet).
+inline bool InErasePeriod(const Item& d, std::int64_t since) { return since <= 0 || d.started >= since || d.started == 0; }
+inline bool ErasedBy(const Item& d, std::int64_t since) { return Persistent(d) && !KeptAside(d) && InErasePeriod(d, since); }
+inline void ForgetKeptSources(std::vector<Item>& rows, std::int64_t since) { for (auto& d : rows) if (KeptAside(d) && InErasePeriod(d, since)) d.uri.clear(); }
+inline void EraseFinished(std::vector<Item>& rows, std::int64_t since) {
+    rows.erase(std::remove_if(rows.begin(), rows.end(), [since](const Item& d) { return ErasedBy(d, since); }), rows.end());
+    ForgetKeptSources(rows, since);
+}
 // N1 review: a kept-aside row is the only way to its hidden copy: the 50-row limit never drops it (written, merged, read).
 inline bool Limited(const Item& row, size_t& counted) { if (KeptAside(row)) return false; return counted++ >= HistoryLimit; }
 inline void WriteHistory(std::ostream& out, const std::vector<Item>& items) {

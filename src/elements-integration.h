@@ -900,7 +900,7 @@ HRESULT ClearLocalTracesSelected(const std::vector<bool>& c,std::int64_t since){
         if(!WorkspaceParked())historyDrawer.Changed();
     }
     if(on(3)){
-        if(smoke||privateWindow)downloads.erase(std::remove_if(downloads.begin(),downloads.end(),[since](const DL::Item& d){return DL::Persistent(d)&&(since<=0||d.started>=since||d.started==0);}),downloads.end());
+        if(smoke||privateWindow)DL::EraseFinished(downloads,since);   // N1 review 1b: kept-aside rows stay
         else report(TraceErase::Downloads(dataDir,downloadsFile,since,downloads,downloadsBase,nextDownloadId),L"downloads");
         PruneDownloadOps();   // this profile's operations only (a parked profile's live downloads keep theirs)
         DownloadsChanged();

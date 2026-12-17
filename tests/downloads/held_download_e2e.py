@@ -294,7 +294,7 @@ def sealed_env(app: Path, extra_args: str, cdp_port: int, extra_env=None) -> dic
 
 
 class Browser:
-    def __init__(self, app: Path, base: str, downloads: Path, desk: Desk, extra_args='', extra_env=None):
+    def __init__(self, app: Path, base: str, downloads: Path, desk: Desk, extra_args='', extra_env=None, browser_args=''):
         self.app, self.desk, self.port = app, desk, dn.free_port()
         self.http = dn.urllib.request.build_opener(dn.urllib.request.ProxyHandler({}))
         (app / 'session').write_text(f'browser-session-2\n0\n1\n"{base}/page"\n0\n', encoding='utf-8', newline='\n')
@@ -302,7 +302,8 @@ class Browser:
                                       f'download-folder={downloads}\nask-where-to-save=0\n', encoding='utf-8', newline='\n')
         self.job = Job(); self.sockets = []
         self.env = sealed_env(app, extra_args, self.port, extra_env)
-        self.pi = desk.start(str(app / 'browser.exe'), None, str(app), dn.launch_guard(self.env), self.job, resume=False)
+        cmdline = f'"{app / "browser.exe"}" {browser_args}' if browser_args else None   # the browser's own switches (--workspace-test)
+        self.pi = desk.start(str(app / 'browser.exe'), cmdline, str(app), dn.launch_guard(self.env), self.job, resume=False)
         self.pid = self.pi.dwProcessId
         self.guards = [dn.AgentQuietWatch(self.pid, log=app / 'prototype.log', work=app).start()]   # before it runs
         k32.ResumeThread(self.pi.hThread)

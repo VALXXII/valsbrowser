@@ -346,6 +346,29 @@ int wmain(int argc, wchar_t** argv) {
         std::string db; ProfileStore::ReadAll(dp, db); std::istringstream din(db); int ig = 0; const auto onDisk = DL::ReadHistory(din, ig);
         bool vieux = false, other = false; for (auto& d : onDisk) { if (d.path == L"C:/d/vieux") vieux = true; if (d.path == L"C:/d/ailleurs" || d.path == L"C:/d/recent") other = true; }
         Check(o2 == TraceErase::Outcome::Done && vieux && !other && !mine.empty() && mine.front().path == L"C:/d/encours", "A5 downloads: the period erased on disk (another window's row too), older kept, live row untouched");
+        // N1 review 1b (Val): a kept-aside row (this window's or another's) and its copy stay through any erase, without
+        // their address; every other finished row in the period goes; after a restart the row can still be saved.
+        auto keptRow = [&](int id, const wchar_t* path, const wchar_t* copy, std::int64_t started) { DL::Item i = row(id, path, started); i.state = DL::State::Failed; i.reason = DL::KeptReason(false); i.kept = copy; return i; };
+        auto keptOnDisk = [&](std::vector<DL::Item>& out) { std::string b; ProfileStore::ReadAll(dp, b); std::istringstream in(b); int n = 0; out = DL::ReadHistory(in, n); };
+        for (const std::int64_t since : {std::int64_t(0), std::int64_t(500)}) {
+            std::vector<DL::Item> rows{keptRow(4, L"C:/d/mien.pdf", L"C:/p/kept-downloads/aside/1-4-mien.pdf", 1500), row(5, L"C:/d/fini", 1600), keptRow(6, L"C:/d/vieux.pdf", L"C:/p/kept-downloads/aside/1-6-vieux.pdf", 100)};
+            writeRows(rows); std::vector<DL::Item> b1 = rows, m1 = rows;
+            rows.push_back(keptRow(7, L"C:/d/autre.pdf", L"C:/p/kept-downloads/aside/2-7-autre.pdf", 2500)); writeRows(rows);   // another window kept this one aside
+            int n1 = 200; const auto o3 = TraceErase::Downloads(dir, dp, since, m1, b1, n1);
+            std::vector<DL::Item> disk; keptOnDisk(disk);
+            int kept = 0, fini = 0; bool sources = false, oldSource = false;
+            for (const auto& d : disk) { if (DL::KeptAside(d)) { ++kept; if (d.path != L"C:/d/vieux.pdf" && !d.uri.empty()) sources = true; if (d.path == L"C:/d/vieux.pdf") oldSource = !d.uri.empty(); } if (d.path == L"C:/d/fini") ++fini; }
+            Check(o3 == TraceErase::Outcome::Done && kept == 3 && fini == 0 && !sources && (since > 0) == oldSource,
+                  since > 0 ? "N1 review 1b: a period erase keeps the kept-aside rows (another window's too), forgets the address of those in the period, erases the rest"
+                            : "N1 review 1b: a full erase keeps the kept-aside rows (another window's too), without their address, and erases the rest");
+            int memoryKept = 0; for (const auto& d : m1) if (DL::KeptAside(d)) ++memoryKept;
+            Check(memoryKept == 3, "N1 review 1b: this window's list after the erase shows the three kept-aside rows");
+            std::vector<DL::Item> restarted; keptOnDisk(restarted); bool saveable = false;
+            for (const auto& d : restarted) if (d.path == L"C:/d/autre.pdf") saveable = DL::KeptAside(d) && DL::ActionsFor(d).second == DL::Action::SaveAs && d.kept == L"C:/p/kept-downloads/aside/2-7-autre.pdf";
+            Check(saveable, "N1 review 1b: after a restart, the row is still kept aside with its copy and « Save as… »");
+        }
+        {   std::vector<DL::Item> rows{keptRow(8, L"C:/d/x.pdf", L"C:/p/kept-downloads/aside/1-8-x.pdf", 1500), row(9, L"C:/d/y", 1600)};
+            DL::EraseFinished(rows, 0); Check(rows.size() == 1 && DL::KeptAside(rows[0]) && rows[0].uri.empty(), "N1 review 1b: the private-window erase keeps the kept-aside row, without its address"); }
     }
     bool leftovers = false; for (auto& e : std::filesystem::directory_iterator(dir, ec)) if (e.path().wstring().find(L".tmp") != std::wstring::npos) leftovers = true;
     Check(!leftovers, "no temp file left behind");
