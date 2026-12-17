@@ -564,13 +564,14 @@
     clear(thumbs);
     for (const a of S.cAtt.values()) {
       thumbs.appendChild(h("div", { class: "thumb" }, h("img", { src: a.thumb, alt: a.name, style: "width:100%;height:100%;object-fit:cover;border-radius:5px;display:block" }),
-        h("button", { class: "x", type: "button", "aria-label": "Retirer l'image " + a.name, onclick: () => { S.cAtt.delete(a.id); post("attachment.remove", { id: a.id }); renderThumbs(); updateSend(); } }, icon("close"))));
+        h("button", { class: "x", type: "button", "aria-label": "Retirer l'image " + a.name, onclick: () => { S.cAtt.delete(a.id); post("attachment.remove", { id: a.id }); clearComposerErrors(); renderThumbs(); updateSend(); } }, icon("close"))));
     }
     thumbs.hidden = S.cAtt.size === 0;
   }
 
   cin.addEventListener("input", (e) => {
     if (errGhost() && !e.isComposing && hasContent()) errGhostEnd();   // H1 monkey #29: written after an error — the input comes back
+    if (!e.isComposing && hasContent()) clearComposerErrors();   // QC chat 1: a word typed after a refused image or folder
     if (!composerText().trim() && !cin.querySelector(".chip")) clear(cin);
     syncChips(); detectTrigger();
   });
@@ -1237,14 +1238,27 @@
     }
     return out;
   }
-  function activeStrip() {
+  function allStrips() {
     let all = Array.from(S.strips.values()).concat(derivedStrips());
     // bubble: the waiting message already says « Commencera après le travail en cours sur … » under itself (queue.after);
     // the host's strip that says the same thing (`wait`) would repeat it
     if (BUB() && S.queue.some((q) => q.after)) all = all.filter((s) => s.id !== "wait");
+    return all;
+  }
+  function activeStrip() {
+    const all = allStrips();
     return all.find((s) => s.tone === "danger") || all[0] || null;
   }
-  const hasDangerStrip = () => { const s = activeStrip(); return !!(s && s.tone === "danger"); };
+  // QC chat 1: a refusal of the input (an image, a folder: `error` scope composer, `errorId`) says why above it but never
+  // locks it — only what stops a message from leaving (an agent not connected, a broken agent) greys the input
+  const hasDangerStrip = () => allStrips().some((s) => s.tone === "danger" && !s.errorId);
+  // …and it goes at the next action: an image added or removed, a folder chosen, a word typed, another conversation
+  function clearComposerErrors() {
+    let gone = false;
+    for (const k of Array.from(S.strips.keys())) if (S.strips.get(k).errorId) { S.strips.delete(k); gone = true; }
+    if (gone) renderDock(true);
+    return gone;
+  }
   function stripAction(s) {
     if (s.id === "folder") { post("folder.choose"); return; }
     if (s.id === "agent") { const a = curAgent(); const act = a && agentAction(a); if (act) act.run(); return; }
@@ -1312,7 +1326,7 @@
     const p = S.perms[0];
     const s = activeStrip();
     const key = JSON.stringify([p && p.requestId, S.perms.length, dockStrip(s), S.queue, S.st.disabledReason]);
-    if (!force && key === lastDockKey) { composer.classList.toggle("disabled", !!(S.st.disabledReason || (s && s.tone === "danger"))); updateSend(); stripProgress(s); return; }
+    if (!force && key === lastDockKey) { composer.classList.toggle("disabled", !!(S.st.disabledReason || hasDangerStrip())); updateSend(); stripProgress(s); return; }
     lastDockKey = key;
     if (p && permKept(p)) { dockShown = "p:" + p.requestId; return; }
     const hadFocusInComposer = composer.contains(document.activeElement);
@@ -1330,7 +1344,7 @@
     if (s) stack.appendChild(stripNode(s));
     stack.appendChild(composer);
     if (ho) dockIn(stack);
-    composer.classList.toggle("disabled", !!(S.st.disabledReason || (s && s.tone === "danger")));
+    composer.classList.toggle("disabled", !!(S.st.disabledReason || hasDangerStrip()));
     cin.setAttribute("contenteditable", S.st.disabledReason ? "false" : "true");
     cin.setAttribute("aria-disabled", S.st.disabledReason ? "true" : "false");
     dock.append(stack, sendHint, keysRow);
@@ -1731,6 +1745,7 @@
     clear(log); S.users.clear(); S.turns.clear(); S.tools.clear(); S.perms = []; S.lastUser = null; S.lastTurn = null; S.lastAt = 0; S.planPending = null; S.editing = null;
     S.atBottom = true; S.newCount = 0; newSteps.hidden = true;
     S.berr = null; closeView(true); bTipHide();
+    for (const k of Array.from(S.strips.keys())) if (S.strips.get(k).errorId) S.strips.delete(k);   // QC chat 1: another conversation
     tick();
   }
   function applyLayout(changed) {
@@ -1850,7 +1865,7 @@
   function renderDockB(force) {
     const p = S.perms[0], s = activeStrip(), running = !!S.st.running, none = !log.firstChild;
     const err = !running && !p ? S.berr : null;
-    const off = !!(S.st.disabledReason || (s && s.tone === "danger"));
+    const off = !!(S.st.disabledReason || hasDangerStrip());
     const key = dockKeyB();
     if (!force && key === lastDockKey) { composer.classList.toggle("disabled", off); updateSend(); stripProgress(s); return; }
     lastDockKey = key;
@@ -4133,6 +4148,7 @@
   function onError(m) {
     outboxEnd();
     if (m.scope === "composer") {
+      for (const k of Array.from(S.strips.keys())) if (S.strips.get(k).errorId) S.strips.delete(k);   // QC chat 1: the last refusal only
       S.strips.set("err:" + m.id, { id: "err:" + m.id, errorId: m.id, tone: "danger", text: m.message || m.title, action: (m.actions || [])[0] });
       renderDock(true);
       shout(m.title + ". " + (m.message || ""));
@@ -4474,6 +4490,7 @@
     state(m) {
       const keys = ["site", "folder", "folderSuggestion", "askFolder", "agents", "agentId", "model", "efforts", "effort", "modes", "mode", "conversation", "running", "suggestions", "capabilities", "disabledReason"];
       holdModelLists(m);   // the model menu open: its lists and the chosen model wait for its closing
+      if ("folder" in m && m.folder && m.folder.path !== (S.st.folder && S.st.folder.path)) for (const k of Array.from(S.strips.keys())) if (S.strips.get(k).errorId) S.strips.delete(k);   // QC chat 1: a folder chosen
       for (const k of keys) if (k in m) S.st[k] = m[k];
       S.st.agents = (S.st.agents || []).filter((a) => a && ID.test(a.id) && isStr(a.name, 100));
       if (!S.st.agentId && S.st.agents[0]) S.st.agentId = S.st.agents[0].id;
@@ -4582,7 +4599,7 @@
       S.picking = false; renderComposerBar();
       say("Élément " + m.element.label + " ajouté.");
     },
-    "attachment.added"(m) { S.cAtt.set(m.attachment.id, m.attachment); renderThumbs(); updateSend(); say("Image " + m.attachment.name + " jointe."); },
+    "attachment.added"(m) { S.cAtt.set(m.attachment.id, m.attachment); clearComposerErrors(); renderThumbs(); updateSend(); say("Image " + m.attachment.name + " jointe."); },
     "pick.state"(m) { S.picking = m.active; renderComposerBar(); },   // B 1.7: the button's aria-pressed says it (the browser announces the change)
     mentions(m) { S.mentions = { query: m.query, elements: (m.elements || []).filter(validElement), files: (m.files || []).filter((f) => f && isStr(f.path, 1000)) }; if (S.menu && S.menu.combo === "@" && mentionCtx) openMentionMenu(mentionCtx.q, mentionCtx.node, mentionCtx.offset); },
     commands(m) { S.commands = m.items.filter((c) => c && isStr(c.name, 80) && /^[\w-]+$/.test(c.name)); },
