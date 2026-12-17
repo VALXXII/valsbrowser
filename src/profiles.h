@@ -227,7 +227,8 @@ inline Paths ResolvePaths(const std::wstring& root, const std::wstring& id) {
 // in src (checked by tests/profiles_test.cpp).
 inline const std::vector<std::wstring>& DefaultEntries() {
     static const std::vector<std::wstring> e{L"profile", L"session", L"sessions", L"history", L"bookmarks", L"settings", L"downloads", L"passwords", L"vault-engine-migration", L"site-volumes", L"adblock", L"favicons", L"engine-args",
-                                             L"kept-downloads", L"screen-share-blocked", L"external-apps-allowed"};
+                                             L"kept-downloads", L"screen-share-blocked", L"external-apps-allowed", L"bookmark-imports", L"form-entries",
+                                             L"form-entries-engine"};
     return e;
 }
 // Application-wide entries at the data root, shared by EVERY profile (annotations are global: one store, see
@@ -1022,6 +1023,47 @@ inline bool GiveBackKept(const std::wstring& tomb) {
     }
     return safe;
 }
+inline bool FolderEmpty(const std::wstring& folder) {
+    WIN32_FIND_DATAW f{}; HANDLE h = FindFirstFileW((folder + L"\\*").c_str(), &f);
+    if (h == INVALID_HANDLE_VALUE) return true;
+    bool empty = true;
+    do { const std::wstring n = f.cFileName; if (n != L"." && n != L"..") empty = false; } while (empty && FindNextFileW(h, &f));
+    FindClose(h); return empty;
+}
+// A tomb whose kept files could not all be given back keeps ONLY them: everything else the person deleted goes now
+// (cookies, history, settings, saved data), never kept for ever because of one kept file. The journal is marked
+// « erasing » first: from then on nothing can restore the profile (Undo wants « aside », RollBack runs only for
+// « moving » / « restoring »), and a crash in the middle of the erase is finished by PurgeTrash. Only the journal and
+// the kept-downloads folders that still hold something stay, for PurgeTrash to give them back later. False when the
+// journal could not be marked: then nothing is erased (the tomb stays whole, as before, and is tried again).
+inline bool EraseAllButKept(const std::wstring& root, const std::wstring& tomb, Journal j) {
+    if (j.state != "erasing") { j.state = "erasing"; if (!WriteJournal(root, tomb, j)) return false; }
+    bool ok = true; std::error_code ec; std::vector<std::filesystem::path> entries;
+    auto held = [](const std::wstring& folder) { return PlainFolder(folder) && !FolderEmpty(folder); };
+    for (const auto& e : FsSafe::Entries(tomb, ec)) entries.push_back(e.path());
+    if (ec) return false;
+    for (const auto& path : entries) {
+        const std::wstring n = Lower(path.filename().wstring());
+        if (n == L"journal.txt") continue;
+        if (n != L"data" || !PlainFolder(path.wstring())) { ok = DeleteTree(path.wstring()) && ok; continue; }
+        std::error_code ed; std::vector<std::filesystem::path> data;
+        for (const auto& e : FsSafe::Entries(path, ed)) data.push_back(e.path());
+        if (ed) { ok = false; continue; }
+        for (const auto& d : data) {
+            const std::wstring p = d.wstring();
+            if (Lower(d.filename().wstring()) == L"kept-downloads" && held(p)) continue;   // the default profile's
+            if (PlainFolder(p) && held(p + L"\\kept-downloads")) {   // another profile's folder: all but its kept-downloads
+                std::error_code ei; std::vector<std::filesystem::path> inner;
+                for (const auto& e : FsSafe::Entries(d, ei)) inner.push_back(e.path());
+                if (ei) { ok = false; continue; }
+                for (const auto& x : inner) if (Lower(x.filename().wstring()) != L"kept-downloads") ok = DeleteTree(x.wstring()) && ok;
+                continue;
+            }
+            ok = DeleteTree(p) && ok;
+        }
+    }
+    return ok;
+}
 } // namespace Detail
 
 // Deletes `id` (Paper P04): refuses the last profile, a read-only registry and a profile whose
@@ -1116,8 +1158,11 @@ inline bool Undo(const std::wstring& root, Registry& reg, const Tombstone& t) {
 inline bool Finalize(const std::wstring& root, Tombstone& t) {
     if (!Detail::SafeTrashPath(root, t.trashDir)) return false;
     ProfileStore::Lock rootLock(root, 10000); if (!rootLock.Held()) return false;
-    Detail::Journal j; if (Detail::ReadJournal(root, t.trashDir, j) && j.state != "aside") return false;
-    const bool ok = Detail::GiveBackKept(t.trashDir) && Detail::DeleteTree(t.trashDir);
+    Detail::Journal j; const bool known = Detail::ReadJournal(root, t.trashDir, j); if (known && j.state != "aside") return false;
+    if (!known) { j = Detail::Journal{}; j.profile = t.profile; j.index = t.index; }   // no readable journal: a new one for the erase
+    bool ok = Detail::GiveBackKept(t.trashDir);
+    if (ok) ok = Detail::DeleteTree(t.trashDir);
+    else Detail::EraseAllButKept(root, t.trashDir, j);   // a kept file not given back: only it stays (and the journal)
     if (t.hold) { CloseHandle(t.hold); t.hold = nullptr; }
     return ok;
 }
@@ -1138,6 +1183,11 @@ inline void PurgeTrash(const std::wstring& root) {
             std::error_code walk;   // a walk cut short by an error proves nothing: the tomb is kept (SEC-27)
             bool empty = true; for (const auto& e : FsSafe::EntriesRecursive(tomb, walk)) { std::error_code kind; if (e.is_regular_file(kind) || kind) { empty = false; break; } }
             if (empty && !walk) Detail::DeleteTree(tomb);
+            continue;
+        }
+        if (j.state == "erasing") {   // an erase cut short (kept files waiting, or a crash): never restored, only finished
+            Detail::EraseAllButKept(root, tomb, j);
+            if (Detail::GiveBackKept(tomb)) Detail::DeleteTree(tomb);
             continue;
         }
         if (j.state == "moving" || j.state == "restoring") {
@@ -1161,7 +1211,8 @@ inline void PurgeTrash(const std::wstring& root) {
         if (ProfileStore::ReadAll(Detail::RegistryFile(root), bytes) && ProfileStore::FirstLine(bytes) == Header) { std::istringstream in(bytes); for (const auto& p : Detail::Read(in, nullptr).items) listed = listed || p.id == j.profile.id; }
         else if (!bytes.empty()) continue;   // unknown registry: touch nothing
         if (listed) { if (Detail::RollBack(j.moves)) Detail::DeleteTree(tomb); continue; }
-        if (Detail::GiveBackKept(tomb)) Detail::DeleteTree(tomb);   // a kept file not given back: the tomb waits for the next try
+        if (Detail::GiveBackKept(tomb)) Detail::DeleteTree(tomb);
+        else Detail::EraseAllButKept(root, tomb, j);   // a kept file not given back: only it stays, for the next try
     }
 }
 
