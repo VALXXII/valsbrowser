@@ -724,7 +724,12 @@ int main(){
         { const bool wasActive=Vault::ActiveFlag();Vault::ActiveFlag()=false;const std::wstring off=ClearOnExitNote();Vault::ActiveFlag()=true;const std::wstring on=ClearOnExitNote();Vault::ActiveFlag()=wasActive;
           Expect(off.find(L"mots de passe")!=std::wstring::npos&&on.find(L"mots de passe")!=std::wstring::npos&&off!=on,"clear on exit: the note names the saved passwords it deletes (vault inactive: all of them; active: those not kept yet)"); }
         // A5 with engine categories but no engine profile (no live tab / older runtime): a real failure, never « effacé ».
-        { HRESULT got=S_FALSE;StartClearSelected({false,true,true,false,false},1,[&](HRESULT hr){got=hr;});Expect(FAILED(got),"A5: cookies/cache selected without an engine profile is reported as a failure"); }
+        { HRESULT got=S_FALSE;StartClearSelected({false,true,true,false,false},1,[&](HRESULT hr){got=hr;});Expect(FAILED(got),"A5: cookies/cache selected without an engine profile is reported as a failure");
+          // QA Fenêtres 7: that failure says why and what to do (open a page), never a code.
+          Expect(ClearDataFailureText(got)==TR(clear_data_failed_no_page),"QA Fenêtres 7: no live page: « Ouvrez une page, puis réessayez »");
+          for(HRESULT hr:{HRESULT_FROM_WIN32(ERROR_LOCK_VIOLATION),HRESULT_FROM_WIN32(ERROR_WRITE_FAULT),HRESULT_FROM_WIN32(ERROR_FILE_INVALID),E_NOINTERFACE,E_FAIL,E_ABORT}){
+              const std::wstring t=ClearDataFailureText(hr);Expect(!t.empty()&&t.find(L"0x")==std::wstring::npos&&t.find(L"(")==std::wstring::npos,"QA Fenêtres 7: the clear-data failure line carries no code");}
+          Expect(ClearDataFailureText(HRESULT_FROM_WIN32(ERROR_LOCK_VIOLATION))==TR(clear_data_failed_busy)&&ClearDataFailureText(HRESULT_FROM_WIN32(ERROR_WRITE_FAULT))==TR(clear_data_failed_disk)&&ClearDataFailureText(HRESULT_FROM_WIN32(ERROR_FILE_INVALID))==TR(clear_data_failed_format)&&ClearDataFailureText(E_FAIL)==TR(clear_data_failed_engine),"QA Fenêtres 7: one reason per cause"); }
         // Startup recovery relaunch (PR62 contract): the mode and this window's session are kept.
         Expect(RelaunchArgs(L"--private",true,L"wabc")==L"--private","recovery relaunch of a private window stays private, claims no session");
         Expect(RelaunchArgs(L"",false,L"wabc")==L"--restore-window wabc","recovery relaunch of a normal window adopts its own session again");

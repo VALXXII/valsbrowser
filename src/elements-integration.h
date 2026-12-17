@@ -890,7 +890,7 @@ std::int64_t ClearPeriodStartMs(int period){
 HRESULT ClearLocalTracesSelected(const std::vector<bool>& c,std::int64_t since){
     auto on=[&](size_t i){return i<c.size()&&c[i];};
     HRESULT result=S_OK;
-    auto report=[&](TraceErase::Outcome o,const wchar_t* what){if(o==TraceErase::Outcome::Done)return;result=o==TraceErase::Outcome::Busy?HRESULT_FROM_WIN32(ERROR_LOCK_VIOLATION):E_FAIL;Log(std::wstring(L"CLEAR ")+what+(o==TraceErase::Outcome::Busy?L": profile busy, NOT erased":o==TraceErase::Outcome::UnknownFormat?L": unknown file format, NOT erased (left untouched)":L": write failed, NOT erased"));};
+    auto report=[&](TraceErase::Outcome o,const wchar_t* what){if(o==TraceErase::Outcome::Done)return;result=o==TraceErase::Outcome::Busy?HRESULT_FROM_WIN32(ERROR_LOCK_VIOLATION):o==TraceErase::Outcome::UnknownFormat?HRESULT_FROM_WIN32(ERROR_FILE_INVALID):HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);   /* one code per cause: ClearDataFailureText */Log(std::wstring(L"CLEAR ")+what+(o==TraceErase::Outcome::Busy?L": profile busy, NOT erased":o==TraceErase::Outcome::UnknownFormat?L": unknown file format, NOT erased (left untouched)":L": write failed, NOT erased"));};
     if(on(0)){
         closedTabs.clear();if(since<=0)ClearSiteIcons();
         if(smoke||privateWindow){std::vector<std::wstring> urls;for(auto& v:history.Items())if(since<=0||v.last>=since)urls.push_back(v.url);for(auto& u:urls)history.Remove(u);}
@@ -931,6 +931,14 @@ void StartClearSelected(const std::vector<bool>& c,int period,std::function<void
     HRESULT hr=profile->ClearBrowsingDataInTimeRange((COREWEBVIEW2_BROWSING_DATA_KINDS)kinds,start,end,handler);handler->Release();
     if(FAILED(hr)){Log(L"SETTINGS ClearBrowsingDataInTimeRange failed "+HrText(hr));if(done)done(hr);}
 }
+// QA Fenêtres 7: the A5 failure line says why and what to do, never a code (the code stays in the log line above).
+std::wstring ClearDataFailureText(HRESULT hr){
+    if(hr==HRESULT_FROM_WIN32(ERROR_LOCK_VIOLATION))return TR(clear_data_failed_busy);        // another window holds the profile
+    if(hr==HRESULT_FROM_WIN32(ERROR_WRITE_FAULT))return TR(clear_data_failed_disk);           // our history / download file not written
+    if(hr==HRESULT_FROM_WIN32(ERROR_FILE_INVALID))return TR(clear_data_failed_format);        // a file this build cannot filter: left as it is
+    if(hr==E_NOINTERFACE)return TR(clear_data_failed_no_page);                                // no live page to reach the engine's data
+    return TR(clear_data_failed_engine);                                                      // the engine's own clearing failed
+}
 // `demo`: the sandbox's run of the same modal; « Effacer » only logs (nothing is erased).
 void AskClearBrowsingData(bool demo,std::function<void(bool)> result){
     auto spec=MD::ClearDataSpec();spec.demo=demo;
@@ -942,7 +950,7 @@ void AskClearBrowsingData(bool demo,std::function<void(bool)> result){
         const MD::Result now=modal.Snapshot();
         if(demo){Defer([result]{if(result)result(true);modal.Finish(MD::AcceptButton);});return;}
         StartClearSelected(now.checks,now.select,[result](HRESULT hr){
-            if(FAILED(hr)){modal.SetBusy(false);modal.SetError(TRF(clear_data_failed,HrText(hr)));return;}
+            if(FAILED(hr)){Log(L"SETTINGS clear data failed, said to the user: "+HrText(hr));modal.SetBusy(false);modal.SetError(ClearDataFailureText(hr));return;}
             if(result)result(true);modal.Finish(MD::AcceptButton);AnnounceDataCleared();});
     };
     AskModal(std::move(spec),nullptr,[result](const MD::Result& r){if(r.button!=MD::AcceptButton&&result)result(false);});
