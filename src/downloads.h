@@ -690,7 +690,7 @@ inline constexpr Box ActionBox(float top, int slot) { // slot 0 = left, 1 = righ
 }
 inline constexpr float MaskSolid() { return ActionBox(0, 0).left - Design::Space::sm; } // 186
 // QA 16/12 Téléchargements N1: a kept-aside row's text, 158 DIP left of its one button (always shown, no mask).
-inline constexpr float KeptTextRight() { return ActionBox(0, 1).left - Design::Space::sm; } // 214
+inline constexpr float KeptTextRight() { return ActionBox(0, 1).left - Design::Space::md; } // 214: 236 − 6 − 32 − 8 − 8 − 24 = 158 from textLeft
 inline constexpr float MaskStart() { return MaskSolid() - maskFade; }                    // 98
 inline constexpr float ViewTop() { return firstRow - rowGap / 2; }
 // Text-link hit area: the label plus 4 DIP around it.
