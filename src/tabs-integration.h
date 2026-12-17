@@ -111,6 +111,17 @@ void TabsSavedAgain(const wchar_t* id){
     else if(tabsToastShown.id==id)tabsToastCleared=id;   // host tests: no toast window
 }
 
+// ---- Point 13: the close question says what really happens to the window's tabs ------------------------------------
+// Another window of the profile still open: this window's session is removed at its close (WindowSessions::Release);
+// the profile's last window: they come back at the next start only with « Rouvrir les onglets » on (« Effacer en
+// quittant » keeps the session file: WipeLocalTraceFiles erases the history, the downloads list and the log only).
+// Not reopened and « Effacer en quittant » on: the history is erased at this very close (ClearOnExitAndClose), so their
+// pages are not in it either. Never Ctrl+Maj+T: the closed tabs list is the window's own and goes with it.
+int CloseWindowNote(){
+    const bool reopenAtStart=settings.restoreTabs&&(windowId.empty()||!WindowSessions::OthersOpen(dataDir,windowId));
+    return reopenAtStart?1:settings.clearOnExit?2:0;
+}
+
 // ---- Point 10 (and Fenêtres 26): « Rouvrir l'onglet fermé » at the 128-tab limit -----------------------------------------
 // Before: Ctrl+Maj+T did nothing and the menus' row was greyed, without a reason. Now the row stays active and the
 // usual « limit reached » toast answers, its « Nouvelle fenêtre » opening the closed tab there (then no longer listed).

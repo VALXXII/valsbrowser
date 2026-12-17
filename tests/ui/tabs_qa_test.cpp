@@ -116,6 +116,24 @@ int wmain(int argc, wchar_t** argv) {
         tabsToastShown = {}; Command('U'); QaExpect(tabsToastShown.id.empty(), "10: nothing closed: no toast");
     }
 
+    // 13. The close question's sentence says what really happens (the profile's last window here: no window id).
+    {   namespace MD = NativeChrome::Modal; windowId.clear(); const bool restore = settings.restoreTabs, clear = settings.clearOnExit;
+        settings.restoreTabs = true; settings.clearOnExit = true;
+        QaExpect(CloseWindowNote() == 1 && MD::CloseWindowSpec(12, L"", L"", CloseWindowNote()).body == TR(close_window_restore_note),
+                 "13: « Effacer en quittant » and « Rouvrir les onglets » on: « Les onglets seront rouverts au prochain démarrage. »");
+        sessionFile = dataDir + L"\\session"; downloadsFile = dataDir + L"\\downloads";
+        { std::ofstream f{std::filesystem::path(sessionFile)}; f << "browser-session-2\n0\n1\n\"https://kept.test/\"\n0\n"; }
+        WipeLocalTraceFiles();   // what « Effacer en quittant » erases on disk at the close
+        QaExpect(std::filesystem::exists(sessionFile) && std::filesystem::file_size(sessionFile) > 0, "13: « Effacer en quittant » keeps the session file: that sentence stays true");
+        settings.restoreTabs = false;
+        QaExpect(CloseWindowNote() == 2 && MD::CloseWindowSpec(12, L"", L"", CloseWindowNote()).body == TR(close_window_cleared_note),
+                 "13: « Effacer en quittant » on, not reopened: « L’historique sera effacé : ces onglets ne pourront pas être rouverts. »");
+        settings.clearOnExit = false;
+        QaExpect(CloseWindowNote() == 0 && MD::CloseWindowSpec(12, L"", L"", CloseWindowNote()).body == TR(close_window_history_note),
+                 "13: neither: « Vous les retrouverez dans l'historique. »");
+        settings.restoreTabs = restore; settings.clearOnExit = clear;
+    }
+
     // 15. A refused split view drop: the reason is said, not covered by « Glisser annulé ».
     {   auto a = QaTab(L"Left"), b = QaTab(L"Right"); pages = {a, b}; current = 0; ApplyPages(); chrome.Build(2, current);
         tabDrag = {}; tabDrag.tab = b; tabDrag.active = true; tabDrag.lifted = true; tabDrag.origin = 1; tabDrag.target.kind = SV::Kind::Refuse; tabDrag.target.needed = 4;

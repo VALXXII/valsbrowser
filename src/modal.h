@@ -2395,14 +2395,15 @@ inline Spec ClearDataSpec(std::vector<std::wstring> details = {}, int period = 1
 // A6 « Fermer la fenêtre » (from 2 tabs). With a download in progress the check disappears and
 // the action turns destructive.
 // Quality review 16/12, « Onglets » 13: the body no longer promises Ctrl+Maj+T (it never reopens a closed window's tabs):
-// `reopenAtStart` (the last window of the profile, « Rouvrir les onglets » on) says they come back at the next start;
-// otherwise their pages stay in the history only.
-inline Spec CloseWindowSpec(int tabs, const std::wstring& download = L"", const std::wstring& progress = L"", bool reopenAtStart = false) {
+// `note` 1 (the last window of the profile, « Rouvrir les onglets » on) says they come back at the next start; 2
+// (« Effacer en quittant » on, not reopened) that the history goes too, so they cannot be reopened; 0: their pages stay
+// in the history (src/tabs-integration.h CloseWindowNote).
+inline Spec CloseWindowSpec(int tabs, const std::wstring& download = L"", const std::wstring& progress = L"", int note = 0) {
     Spec s; s.kind = Kind::CloseWindow; s.scope = Scope::Window; s.automationId = L"CloseWindow";
     s.width = 420;   // Paper EY9-0 (comment c-npdt3g): this confirmation only; other dialogs keep 400
     s.title = TRP(close_window_title, tabs);
     if (download.empty()) {
-        s.body = reopenAtStart ? TR(close_window_restore_note) : TR(close_window_history_note); s.checkLabel = TR(common_dont_ask_again); s.checkInActions = true;
+        s.body = note == 1 ? TR(close_window_restore_note) : note == 2 ? TR(close_window_cleared_note) : TR(close_window_history_note); s.checkLabel = TR(common_dont_ask_again); s.checkInActions = true;
         s.buttons = {Make(CancelButton, TR(common_cancel), Role::Secondary, false, true, true, L"DialogCancel"), Make(AcceptButton, TR(chrome_tip_close_window), Role::Primary, true, false, false, L"DialogCloseWindow")};
     } else {
         s.body = TR(close_window_download_running); s.infos.push_back({download, progress});

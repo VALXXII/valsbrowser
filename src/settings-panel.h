@@ -989,7 +989,7 @@ private:
         lines_.clear();
         for (const auto& [hit, text] : Descriptions) lines_[hit] = Wrap(I18n::T(text.id), Layout::descriptionWidth);
         if (state_) lines_[FocusModeHit] = Wrap(FocusModeNote(state_->tabsPosition), Layout::descriptionWidth);
-        noSitesLines_ =Wrap(NoSitesDescription(), Layout::rowRight - 8 - Layout::textLeft);
+        noSitesLines_ = Wrap(NoSitesDescription(), Layout::rowRight - 8 - Layout::textLeft);
         if (hooks_.clearOnExitNote) lines_[ClearOnExit] = Wrap(hooks_.clearOnExitNote(), Layout::descriptionWidth);
         sitesNoteLines_ = Wrap(SitesNote(), Layout::rowRight - Layout::textLeft - 4);
         profileNoteLines_ = Wrap(TR(settings_profile_delete_note), Layout::rowRight - Layout::textLeft - 4);
