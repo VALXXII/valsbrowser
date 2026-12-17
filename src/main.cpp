@@ -1776,6 +1776,7 @@ DL::Item* FindDownload(int id){for(auto& item:downloads)if(item.id==id)return &i
 // Interprocess transaction (src/profile-store.h + DL::MergeHistory): another window's finished
 // downloads and removals are kept; this window's live rows are untouched.
 std::vector<DL::Item> downloadsBase;
+void VetKeptCopies(std::vector<DL::Item>& rows,const wchar_t* where);   // src/download-kept.h
 void SaveDownloads(){
     if(smoke||privateWindow)return;
     ProfileStore::Lock lock(dataDir);if(!lock.Held()){Log(L"DOWNLOADS profile busy");return;}
@@ -1784,6 +1785,7 @@ void SaveDownloads(){
     int ignored=0;std::istringstream in(bytes);const auto theirs=DL::ReadHistory(in,ignored);
     if(!bytes.empty()&&ProfileStore::RecordLines(bytes)!=theirs.size()){Log(L"DOWNLOADS file damaged: not rewritten");return;} // S3: never rewrite from a partial read
     auto merged=DL::MergeHistory(downloadsBase,downloads,theirs,nextDownloadId);
+    VetKeptCopies(merged,L"merge");   // N1 review 5 (src/download-kept.h)
     std::ostringstream out;DL::WriteHistory(out,merged);
     if(out.str()!=bytes&&!ProfileStore::WriteAtomic(downloadsFile,out.str())){Log(L"DOWNLOADS save failed");return;}
     const bool others=merged.size()!=downloads.size();
@@ -1798,6 +1800,7 @@ void LoadDownloads(){
     if(smoke||privateWindow)return; // review P3: a private window lists only its own downloads
     const auto path=std::filesystem::path(downloadsFile);
     {std::string bytes;{ProfileStore::Lock lock(dataDir);ProfileStore::ReadAll(downloadsFile,bytes);}std::istringstream in(bytes);downloads=DL::ReadHistory(in,nextDownloadId);downloadsBase=downloads;}
+    VetKeptCopies(downloads,L"start");   // N1 review 5: a copy path from the file is used only inside this profile's kept-downloads
     WIN32_FILE_ATTRIBUTE_DATA history{};const bool known=GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&history)!=0;
     bool migrated=false;
     for(auto& item:downloads){

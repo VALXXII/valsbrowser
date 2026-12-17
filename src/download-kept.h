@@ -30,6 +30,14 @@ void KeepAside(int id,const std::wstring& path,const std::wstring& backup,bool r
     SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);
     accessibility.Notify('D',TRF(download_kept_announce,DL::FileName(item->path)).c_str(),L"DownloadKeptAside");   // i18n-exempt: UIA activity id
 }
+// Review 5: the hidden copy's path as read from the list file is used only inside this profile's kept-downloads; any other
+// path is ignored (logged, the row is no longer kept aside: KEEP_COPY_GONE), never moved nor deleted.
+bool KeptCopyAccepted(const std::wstring& copy){return DL::KeptCopyPlace(copy,dataDir+L"\\kept-downloads");}
+void VetKeptCopies(std::vector<DL::Item>& rows,const wchar_t* where){
+    bool changed=false;
+    for(auto& row:rows)if(!row.kept.empty()&&!KeptCopyAccepted(row.kept)){Log(std::wstring(L"DOWNLOAD kept aside: a copy path outside this profile's kept-downloads was ignored (")+where+L"): "+DL::FileName(row.path));DL::CopyGone(row);changed=true;}
+    (void)changed;
+}
 // Review 1b (Val's decision): erasing data (WipeLocalTraceFiles, under the profile lock) keeps the kept-aside rows of the
 // list file that `keep` lacks (another window's), without their address. A list that cannot be read gives none: the next
 // start brings back a row for every copy left aside (AdoptKeptOrphans).
@@ -41,6 +49,7 @@ void KeepOthersKeptAside(std::vector<DL::Item>& keep){
         if(!DL::KeptAside(row))continue;
         bool known=false;for(const auto& k:keep)known=known||_wcsicmp(k.kept.c_str(),row.kept.c_str())==0;
         if(known)continue;
+        if(!KeptCopyAccepted(row.kept)){Log(L"DOWNLOAD kept aside: a copy path outside this profile's kept-downloads was ignored (erase)");continue;}
         row.id=nextDownloadId++;row.uri.clear();keep.push_back(std::move(row));
     }
 }
@@ -63,9 +72,10 @@ void CheckSavedKept(int id,std::wstring path,std::shared_ptr<std::atomic<int>> d
 // Closed without a choice: nothing changes. The move failed: the row stays kept aside, its tooltip says where it failed.
 void SaveKeptAs(int id){
     auto* item=FindDownload(id);if(!item||!DL::KeptAside(*item))return;
+    if(!KeptCopyAccepted(item->kept)){std::vector<DL::Item> one{*item};VetKeptCopies(one,L"Save as");*item=one[0];SaveDownloads();DownloadsChanged();return;}
     std::wstring path=item->path;bool chosen=false;
     if(!AskDownloadPath(path,std::filesystem::path(item->path).parent_path().wstring(),&chosen)||!chosen)return;
-    item=FindDownload(id);if(!item||!DL::KeptAside(*item))return;   // the dialog pumps messages: the row may have changed
+    item=FindDownload(id);if(!item||!DL::KeptAside(*item)||!KeptCopyAccepted(item->kept))return;   // the dialog pumps messages: the row may have changed
     const auto copy=item->kept;
     if(!MoveFileExW(copy.c_str(),path.c_str(),MOVEFILE_COPY_ALLOWED|MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){   // the dialog asked before replacing
         Log(L"DOWNLOAD kept aside: Save as failed ("+std::to_wstring(GetLastError())+L")");
@@ -90,6 +100,7 @@ NativeChrome::Modal::Spec DeleteKeptCopySpec(const std::wstring& name){
 }
 void DeleteKeptCopy(int id){
     auto* item=FindDownload(id);if(!item||!DL::KeptAside(*item))return;
+    if(!KeptCopyAccepted(item->kept)){std::vector<DL::Item> one{*item};VetKeptCopies(one,L"delete");*item=one[0];SaveDownloads();DownloadsChanged();return;}
     const auto copy=item->kept;
     if(!DeleteFileW(copy.c_str())&&GetFileAttributesW(copy.c_str())!=INVALID_FILE_ATTRIBUTES){Log(L"DOWNLOAD kept aside: the copy could not be deleted ("+std::to_wstring(GetLastError())+L")");return;}
     Log(L"DOWNLOAD kept aside: the copy deleted by the person: "+DL::FileName(item->path));

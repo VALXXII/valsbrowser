@@ -693,6 +693,20 @@ static int KeptAsideChecks(const std::wstring& root) {
         next = 1; const auto read = ReadHistory(big, next); expect(read.size() == 51 && hasKept(read), "N1 review 1a: a file of 61 rows: read, the kept-aside row past the limit too");
         int id = 500; const auto merged = MergeHistory({}, many, {}, id); expect(merged.size() == 51 && hasKept(merged), "N1 review 1a: merged: the limit never drops the kept-aside row");
     }
+    {   // review 5: a copy path from the list file is used only directly inside this profile's kept-downloads
+        const std::wstring rootK = L"C:\\p\\kept-downloads";
+        expect(KeptCopyPlace(rootK + L"\\aside\\1-1-report.pdf", rootK) && KeptCopyPlace(rootK + L"\\1-1-report.pdf", rootK) && KeptCopyPlace(L"c:\\P\\Kept-Downloads\\ASIDE\\x.bin", rootK),
+               "N1 review 5: a plain file in kept-downloads\\aside or kept-downloads itself is accepted");
+        bool refused = true;
+        for (const wchar_t* bad : {L"C:\\Users\\x\\Documents\\report.pdf", L"C:\\p\\kept-downloads\\aside\\..\\..\\secret.txt", L"C:\\p\\kept-downloads\\aside\\sub\\x.pdf",
+                                   L"C:\\p\\kept-downloads\\aside\\x.pdf:stream", L"C:\\p\\kept-downloads\\1-1-report.pdf.path", L"C:\\p\\kept-downloads\\aside\\..",
+                                   L"C:\\p\\kept-downloads\\aside\\", L"C:/p/kept-downloads/aside/x.pdf", L"\\\\server\\share\\x.pdf", L"C:\\p\\kept-downloads\\aside\\x.pdf.", L"x.pdf", L""})
+            if (KeptCopyPlace(bad, rootK)) { refused = false; std::printf("     accepted: %ls\n", bad); }
+        expect(refused && !KeptCopyPlace(rootK + L"\\aside\\x.pdf", L""), "N1 review 5: any other path (another folder, .., a subfolder, a stream, a note, slashes, a network path) is refused");
+        Item g = items[0]; CopyGone(g);
+        expect(!KeptAside(g) && g.kept.empty() && g.reason == L"@download_not_kept#KEEP_COPY_GONE" && FailureText(g.reason) == L"Not kept \u00b7 copy failed" && ActionsFor(g).first == Action::Retry && ActionsFor(g).second == Action::Remove
+               && FailureTip(g).code == L"Code: KEEP_COPY_GONE", "N1 review 2/5: a copy gone or refused: an ordinary « Not kept » failure (KEEP_COPY_GONE), « Retry », « Remove »");
+    }
     expect(Panel::KeptTextRight() == 214 && Panel::KeptTextRight() - Panel::textLeft == 158, "N1: the kept-aside row's text zone is 158 DIP, left of its one button");
     WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"DownloadKeptAsideOwner"; RegisterClassW(&wc);
     HWND owner = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"", WS_POPUP, -12000, -12000, 10, 10, nullptr, nullptr, wc.hInstance, nullptr);

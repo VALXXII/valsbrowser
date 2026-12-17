@@ -405,6 +405,22 @@ inline bool KeptAside(const Item& item) {
     const I18n::Id* id = item.state == State::Failed && !item.kept.empty() ? GeneratedReason(item.reason) : nullptr;
     return id && (*id == I18n::Id::download_kept_name_taken || *id == I18n::Id::download_kept_removed);
 }
+// N1 review 5: a hidden copy's path read back from the list file is accepted only as a plain file name directly inside this
+// profile's kept-downloads (keptRoot): its « aside » folder, or its own level when the move aside failed. Anything else (another
+// folder, « .. », a stream « name:x », a note « .path », a name Windows would change) is never moved nor deleted.
+inline bool KeptCopyPlace(const std::wstring& copy, const std::wstring& keptRoot) {
+    auto same = [](const std::wstring& a, const std::wstring& b) { if (a.size() != b.size()) return false; for (size_t i = 0; i < a.size(); ++i) if (std::towlower(a[i]) != std::towlower(b[i])) return false; return true; };
+    const auto slash = copy.find_last_of(L'\\');
+    if (keptRoot.empty() || slash == std::wstring::npos || copy.find(L'/') != std::wstring::npos) return false;
+    const std::wstring folder = copy.substr(0, slash), name = copy.substr(slash + 1);
+    if (name.empty() || name == L"." || name == L".." || name.find_first_of(L":*?\"<>|") != std::wstring::npos || name.back() == L'.' || name.back() == L' ') return false;
+    if (name.size() >= 5 && same(name.substr(name.size() - 5), L".path")) return false;   // a note, never a copy
+    for (wchar_t c : name) if (c < 32) return false;
+    return same(folder, keptRoot) || same(folder, keptRoot + L"\\aside");
+}
+// The hidden copy is gone (removed by an antivirus or by hand) or cannot be accepted: no copy to save any more, an ordinary
+// « Non conservé » failure (KEEP_COPY_GONE), « Réessayer » from its address when it has one, « Retirer ».
+inline void CopyGone(Item& item) { item.state = State::Failed; item.canResume = false; item.kept.clear(); item.keptSaveFailed.clear(); item.reason = ReasonCode(I18n::Id::download_not_kept) + L"#KEEP_COPY_GONE"; }
 inline std::wstring KeptReason(bool removed) { return removed ? ReasonCode(I18n::Id::download_kept_removed) + L"#KEEP_REMOVED" : ReasonCode(I18n::Id::download_kept_name_taken) + L"#KEEP_NAME_TAKEN"; }
 // The copy itself could not be made: an ordinary failure, with the Windows error (« KEEP_COPY_FAILED (112) »).
 inline std::wstring NotKeptReason(unsigned long windowsError) { return ReasonCode(I18n::Id::download_not_kept) + L"#KEEP_COPY_FAILED" + (windowsError ? L" (" + std::to_wstring(windowsError) + L")" : std::wstring()); }
