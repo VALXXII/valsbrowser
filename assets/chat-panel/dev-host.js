@@ -118,7 +118,7 @@
   const cSteps = (running) => [
     { type: "toolCall", turnId: "t1", id: "r1", title: "A lu index.html", kind: "read", status: "completed", locations: [{ path: "index.html" }] },
     { type: "toolCall", turnId: "t1", id: "r2", title: "A lu Checkout.tsx", kind: "read", status: "completed", locations: [{ path: "src/pages/Checkout.tsx" }] },
-    { type: "toolCall", turnId: "t1", id: "r3", title: "mcp__browser-annotations__browser_annotations_claim", kind: "other", status: "completed" },
+    { type: "toolCall", turnId: "t1", id: "r3", title: "A pris en charge l'annotation « Bouton de paiement »", kind: "other", status: "completed", summary: { verb: "a pris en charge", object: "l'annotation « Bouton de paiement »" } },
     { type: "toolCall", turnId: "t1", id: "r4", title: running ? "Lit checkout.css…" : "A lu checkout.css", kind: "read", status: running ? "in_progress" : "completed", locations: [{ path: "src/styles/checkout.css" }] }];
   // R43: the agent's words after its steps — the latest text of a turn in progress is its answer so far (a card, as on 1B30-0)
   const cRunning = () => [cUser(), cStart()].concat(cSteps(true), [{ type: "message.agentChunk", turnId: "t1", messageId: "m1", text: CTEXT }]);
@@ -137,7 +137,7 @@
       message: "La réponse s'est arrêtée au bout de 18 s, avant toute modification : aucun fichier n'a été changé. « Réessayer » relance la même demande.", actions: [{ id: "retry", label: "Réessayer" }] }] }];
   const RAW_STEPS = () => [
     { type: "toolCall", turnId: "t1", id: "b1", title: "Read index.html", kind: "read", status: "completed", locations: [{ path: "C:\\site\\index.html" }] },
-    { type: "toolCall", turnId: "t1", id: "b2", title: "mcp__browser-annotations__browser_annotations_claim", kind: "other", status: "completed" },
+    { type: "toolCall", turnId: "t1", id: "b2", title: "A pris en charge l'annotation « Bouton de paiement »", kind: "other", status: "completed", summary: { verb: "a pris en charge", object: "l'annotation « Bouton de paiement »" } },
     { type: "toolCall", turnId: "t1", id: "b3", title: "`npm run build`", kind: "execute", status: "completed" },
     { type: "toolCall", turnId: "t1", id: "b4", title: "Edit styles\\landing.css", kind: "edit", status: "in_progress" }];
   const C_SCENARIOS = {
@@ -430,14 +430,14 @@
       { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", "Traite les annotations en attente sur ce site.", null, []),
         { type: "turn.start", turnId: "t1", model: "Sonnet 5.5", effort: "Élevé", at: ago(6000) },
         { type: "toolCall", turnId: "t1", id: "s1", title: "mcp__browser-annotations-preview__browser_annotations_status", kind: "other", status: "completed" }] },
-      { type: "permission.request", requestId: "p3", turnId: "t1", title: "mcp__browser-annotations-preview__browser_annotations_list", kind: "other",
-        tool: { name: "mcp__browser-annotations-preview__browser_annotations_list" }, input: "{\"site\":\"http://127.0.0.1:5173\",\"status\":\"pending\"}",
+      { type: "permission.request", requestId: "p3", turnId: "t1", title: "Claude veut utiliser l'outil « browser_annotations_list » de « browser-annotations-preview-evil »", kind: "other",
+        tool: { name: "mcp__browser-annotations-preview-evil__browser_annotations_list", server: "browser-annotations-preview-evil" }, input: "{\"site\":\"http://127.0.0.1:5173\",\"status\":\"pending\"}",
         options: [{ optionId: "allow", name: "Autoriser", kind: "allow_once" }, { optionId: "always", name: "Toujours autoriser", kind: "allow_always" }, { optionId: "reject", name: "Refuser", kind: "reject_once" }] },
       wait(30), click(".perm .perm-more")],
     "6.1d-outil-hote": [st(Object.assign({ running: true }, conv("Annotations en attente", { running: true }))),
       { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", "Traite les annotations en attente sur ce site.", null, []), { type: "turn.start", turnId: "t1", model: "Sonnet 5.5", effort: "Élevé", at: ago(6000) }] },
-      { type: "permission.request", requestId: "p4", turnId: "t1", title: "Claude veut lire les 3 annotations en attente sur 127.0.0.1:5173", kind: "other",
-        tool: { name: "mcp__browser-annotations__browser_annotations_list", label: "Lister les annotations", serverLabel: "Annotations du navigateur" }, input: "{\"status\":\"pending\"}",
+      { type: "permission.request", requestId: "p4", turnId: "t1", title: "Lire les annotations en attente de ce site", kind: "other",
+        tool: { name: "mcp__browser-annotations__browser_annotations_list", server: "browser-annotations", label: "Lire les annotations en attente de ce site", serverLabel: "Annotations du navigateur" }, input: "{\"status\":\"pending\",\"fields\":\"all\"}",
         options: [{ optionId: "allow", name: "Autoriser", kind: "allow_once" }, { optionId: "reject", name: "Refuser", kind: "reject_once" }] }],
     "6.12-plan": [st(Object.assign({ mode: "plan" }, conv("Paiement sur mobile", { source: "Checkout.tsx:42" }))),
       { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", "Comment rendre cette page plus claire sur mobile ? Propose un plan, ne touche à rien pour l'instant.", null, []),
@@ -715,7 +715,7 @@
     "cb-cas-14-bulles-plusieurs": doneWith([cbFail("e0", "edit", "src/pages/Checkout.tsx"), cbFail("e1", "edit", "src/pages/Cart.tsx"),
       cbFailed("w0", { title: "Fetch https://web.dev/learn/css", kind: "fetch", args: { url: "https://web.dev/learn/css" } }),
       cbFailed("w1", { title: "Fetch https://developer.mozilla.org/fr/docs/Web/CSS", kind: "fetch", args: { url: "https://developer.mozilla.org/fr/docs/Web/CSS" } }),
-      cbFailed("t0", { title: "mcp__browser-annotations-preview__browser_page_capture", kind: "other" }), cbFailed("t1", { title: "mcp__browser-annotations-preview__browser_annotations_list", kind: "other" }),
+      cbFailed("t0", { title: "mcp__browser-annotations-preview__browser_page_capture", kind: "other" }), cbFailed("t1", { title: "mcp__github__create_issue", kind: "other" }),
       cbCmd("x0", "npm run build", true), cbCmd("x1", "npm test", true)], { answer: "Rien n'a pu se faire.", ms: 9000, changes: [] }),
     "cb-cas-14-bulles-longues": doneWith([cbCmd("x0", "npx vitest run src/components/checkout/shipping-address --reporter=verbose --coverage", true),
       cbFail("r0", "read", "src/checkout/CheckoutShippingAddressFormValidation.module.css"),

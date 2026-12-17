@@ -530,8 +530,8 @@ try:
         c = center(".bt-st"); move(*c); time.sleep(.6)
         tip = cdp.js("""(()=>{const t=document.getElementById('b-tip');return {on:!t.hidden&&getComputedStyle(t).opacity,rows:Array.from(t.querySelectorAll('.r')).map(r=>r.textContent),role:t.getAttribute('role'),
           desc:document.querySelector('.bt-st').getAttribute('aria-describedby'),hover:window.__posted.filter(m=>m.type==='hover').map(m=>m.active)}})()""")
-        check(tip["on"] == "1" and tip["rows"] == ["A lu index.html", "A lu Checkout.tsx", "A utilisé 1 outil MCP"] and tip["role"] == "tooltip" and tip["desc"] == "b-tip" and tip["hover"][-1:] == [True],
-              "bubble (hover): the step in progress shows the steps done (« A lu index.html », « A lu Checkout.tsx », « A utilisé 1 outil MCP »)", json.dumps(tip, ensure_ascii=False)[:260])
+        check(tip["on"] == "1" and tip["rows"] == ["A lu index.html", "A lu Checkout.tsx", "A pris en charge l'annotation « Bouton de paiement »"] and tip["role"] == "tooltip" and tip["desc"] == "b-tip" and tip["hover"][-1:] == [True],
+              "bubble (hover): the step in progress shows the steps done (« A lu index.html », « A lu Checkout.tsx », « A pris en charge l'annotation … », the host's words for our claim)", json.dumps(tip, ensure_ascii=False)[:260])
         tg = cdp.js("""(()=>{const a=document.getElementById('app').getBoundingClientRect(),t=document.getElementById('b-tip').getBoundingClientRect(),s=document.querySelector('.bt-st').getBoundingClientRect(),cs=getComputedStyle(document.getElementById('b-tip'));
           return {dx:Math.round(t.left-a.left),dy:Math.round(t.top-a.top),w:Math.round(t.width),h:Math.round(t.height),gap:Math.round(s.top-t.bottom),left:Math.round(t.left-s.left),radius:[cs.borderTopLeftRadius,cs.borderTopRightRadius,cs.borderBottomRightRadius,cs.borderBottomLeftRadius].join(' '),
           shadow:cs.boxShadow,bg:cs.backgroundColor,ask:window.__posted.filter(m=>m.type==='bubble.size').pop(),inset:window.__inset,winTop:Math.round(t.top),stBg:getComputedStyle(document.querySelector('.bt-st')).backgroundColor}})()""")
@@ -650,8 +650,8 @@ try:
         check(len(cp) == 1 and "-width: 240px;" in cp[0]["text"] and "+margin-left: auto;" in cp[0]["text"] and cdp.js("document.querySelector('.bt-copy span').textContent") == "Copié", "bubble (done): Copier copies the diff, then says « Copié »", cp[0]["text"][:80].replace("\n", " | ") if cp else "")
         c = center(".bt-st"); move(*c); time.sleep(.6)
         hist = cdp.js("Array.from(document.querySelectorAll('#b-tip .r')).map(r=>r.textContent)")
-        check(hist == ["A lu index.html", "A lu Checkout.tsx", "A utilisé 1 outil MCP", "A lu checkout.css", "A modifié checkout.css", "A lancé npm run build"],
-              "bubble (done): hovering « Historique » lists the turn's actions (reads, MCP tools, edits, commands)", " | ".join(hist))
+        check(hist == ["A lu index.html", "A lu Checkout.tsx", "A pris en charge l'annotation « Bouton de paiement »", "A lu checkout.css", "A modifié checkout.css", "A lancé npm run build"],
+              "bubble (done): hovering « Historique » lists the turn's actions (reads, our annotation claim in the host's words, edits, commands)", " | ".join(hist))
         move(370, 690); time.sleep(.2)
         click(".bt-bar-main"); time.sleep(.2)
         v = cdp.js("""(()=>{const v=document.getElementById('bview');return {open:!v.hidden,title:v.querySelector('.t').textContent,nums:Array.from(v.querySelectorAll('.num')).map(n=>n.textContent),lines:v.querySelectorAll('.l').length,
@@ -895,8 +895,8 @@ try:
         st4 = cdp.js("document.querySelector('.bt-stw .lb').textContent")
         c = center(".bt-st"); move(*c); time.sleep(.6)
         rows4 = cdp.js("Array.from(document.querySelectorAll('#b-tip .r')).map(r=>r.textContent)")
-        check(st4 == "Modifie landing.css…" and rows4 == ["A lu index.html", "A utilisé 1 outil MCP", "A lancé npm run build"],
-              "bubble (D4, Paper 1B30-0 / 1AIE-0): « Edit styles\\landing.css » is said « Modifie landing.css… »; done steps « A lu index.html », « A utilisé 1 outil MCP », « A lancé npm run build »", f"{st4} / {rows4}")
+        check(st4 == "Modifie landing.css…" and rows4 == ["A lu index.html", "A pris en charge l'annotation « Bouton de paiement »", "A lancé npm run build"],
+              "bubble (D4, Paper 1B30-0 / 1AIE-0): « Edit styles\\landing.css » is said « Modifie landing.css… »; done steps « A lu index.html », « A pris en charge l'annotation … » (the host words our tools), « A lancé npm run build »", f"{st4} / {rows4}")
         move(370, 690)
         # B 1.9: a second turn.start of the same turn only updates its header (the host learns model and effort late)
         load("c-2-envoye")
@@ -1803,11 +1803,11 @@ try:
         load("6.1c-outil-mcp")
         perm = cdp.js("(()=>{const c=document.querySelector('.perm');const d=document.getElementById('perm-details');return {title:document.getElementById('perm-t').textContent,"
                       "visible:c.innerText,details:d.textContent,open:!d.hidden,step:(document.querySelector('.cb-thread')||{textContent:''}).textContent,wait:(document.querySelector('.cb-wait, .waiting')||{textContent:''}).textContent}})()")
-        check(perm["title"] == "Claude veut utiliser l'outil « Lister les annotations » (Annotations du navigateur)", "permission: a raw MCP name becomes a readable title", perm["title"])
-        check(perm["open"] and "mcp__browser-annotations-preview__browser_annotations_list" in perm["details"] and '"status": "pending"' in perm["details"]
+        check(perm["title"] == "Claude veut utiliser l'outil « browser_annotations_list » de « browser-annotations-preview-evil »", "permission: another server's MCP tool — the host's sentence (chat_perm_mcp), kept as is", perm["title"])
+        check(perm["open"] and "mcp__browser-annotations-preview-evil__browser_annotations_list" in perm["details"] and '"status": "pending"' in perm["details"]
               and "mcp__" not in perm["title"] and "mcp__" not in perm["step"], "permission: raw name and arguments only in « Détails »; steps rewritten too", perm["step"] + " / " + (perm["wait"] or ""))
         load("6.1d-outil-hote")
-        check(cdp.js("document.getElementById('perm-t').textContent") == "Claude veut lire les 3 annotations en attente sur 127.0.0.1:5173", "permission: the host's human title is kept as is")
+        check(cdp.js("document.getElementById('perm-t').textContent") == "Lire les annotations en attente de ce site", "permission: one of our tools with an argument not its own (SEC-28) — the host's words (OurToolTitle), kept as is")
 
         # B 1.3 — never a false « fichier » (chat compact B: a finished turn's chips count real files only)
         load("etapes-annotations")
