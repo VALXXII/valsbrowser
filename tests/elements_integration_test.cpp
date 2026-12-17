@@ -339,6 +339,8 @@ int main(){
             Expect(!PopupsAreAllowed(L"https://exemple.test"),"Réglages « Bloqués »: forgotten (refused without a click again)");
             SetSitePermission(L"https://exemple.test",BrowserSettings::Permission::Tabs,BrowserSettings::PermissionState::Allow);
             Expect(PopupsAreAllowed(L"https://exemple.test"),"Réglages « Autorisés »: allowed");
+            SetPopupsAllowed(L"https://autre.exemple.test",true);ResetSitePermissions(L"https://exemple.test");
+            Expect(!PopupsAreAllowed(L"https://exemple.test")&&PopupsAreAllowed(L"https://autre.exemple.test"),"« Retirer les autorisations » of a site: its tabs allowance goes too, another site's stays");
             SetPopupsAllowed(L"",false);privateWindow=wasPrivate;siteStates.erase(live->serial);SyncRequestChip();ChipFrame(NativeChrome::Motion::Now()+NativeChrome::Motion::Milliseconds(400));
         }
         // B08 client certificates: the engine's real candidates, one deferral, explicit answers.
