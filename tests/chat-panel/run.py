@@ -791,7 +791,7 @@ try:
               "bubble (menu, R3): the model menu (300 px, #128 v2) opens above its button, out of the bubble, whole (nothing cut, nothing scrolled); the surface keeps its 84 px", json.dumps(g)[:300])
         check(g["ask"]["height"] == 84 and g["ask"].get("overflowTop", 0) >= g["aTop"] - g["mTop"] and g["aTop"] == g["inset"]["top"] and g["shadow"] == "none" and g["gap"] == "1px",
               "bubble (menu, R3): `bubble.size` keeps the height and asks `overflowTop`; the surface is drawn at the granted inset; Paper #128 v2 (265R-0, the old 17US-0): no shadow, rows 1 px apart", json.dumps(g["ask"]) + " " + json.dumps(g["inset"]))
-        key("Escape")
+        key("Escape"); time.sleep(.2)   # QC chat 8: the region keeps the leaving menu's box for its 120 ms exit
         last = sizes()[-1]; lastm = of("bubble.size")[-1]
         check(cdp.js("!document.querySelector('.menu:not(.menu-out)')") and last == [305, 84] and not any(k.startswith("overflow") for k in lastm) and "close" not in posted() and cdp.js("Math.round(document.getElementById('app').getBoundingClientRect().top)") == cdp.js("window.__inset.top"),
               "bubble (menu): Échap closes the menu only; the window shrinks back to the surface (no overflow)", json.dumps(lastm))
