@@ -928,9 +928,8 @@ protected:
     void RowMenu(int id, POINT at, bool keyboard, const RECT* anchor = nullptr) {
         const int index = IndexOf(id); if (index < 0 || !KeptAside((*items_)[index]) || !hooks_.rowMenu) return;
         menuOpen_ = true; const Action chosen = hooks_.rowMenu(id, at, anchor, keyboard); menuOpen_ = false;
-        if (!hwnd_ || !visible_) return;
-        if (GetForegroundWindow() != hwnd_) { SetForegroundWindow(hwnd_); SetFocus(hwnd_); }
-        if (chosen != Action::None && hooks_.action && IndexOf(id) >= 0) hooks_.action(id, chosen);
+        if (hwnd_ && visible_ && GetForegroundWindow() != hwnd_) { SetForegroundWindow(hwnd_); SetFocus(hwnd_); }
+        if (chosen != Action::None && hooks_.action && IndexOf(id) >= 0) hooks_.action(id, chosen);   // chosen: done even if the surface closed meanwhile
     }
     // From the keyboard: the focused row's menu, under its band.
     void KeyMenu() {
