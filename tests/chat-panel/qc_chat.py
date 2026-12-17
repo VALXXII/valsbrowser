@@ -36,7 +36,7 @@ import re
 _unq = lambda s: s.replace('\\"', '"').replace("\\\\", "\\")
 _cat = {m[1]: (_unq(m[2]), _unq(m[3])) for m in re.finditer(r'^I18N\((\w+), L"((?:[^"\\]|\\.)*)", L"((?:[^"\\]|\\.)*)"\)', open(os.path.join(H.ROOT, "src", "i18n-catalog.inc"), encoding="utf-8").read(), re.M)}
 _host = open(os.path.join(H.ROOT, "src", "chat-host.h"), encoding="utf-8").read()
-_qc = _host[_host.index("// quality pass of 16 Dec, zone Chat"):]; _qc = _qc[:_qc.index("return o;")]
+_qc = _host[_host.index("// quality pass of 16 Dec, zone Chat"):] if "// quality pass of 16 Dec, zone Chat" in _host else ""; _qc = _qc[:_qc.index("return o;")] if "return o;" in _qc else _qc   # missing (an older tree): the words check fails, the rest still runs
 QC_IDS = re.findall(r'\{"(\w+)", I::(\w+)\}', _qc)
 _js = open(os.path.join(ASSETS, "chat-panel", "panel.js"), encoding="utf-8").read()
 _fr = {m[1]: _unq(m[2]) for m in re.finditer(r'^\s+(\w+): "((?:[^"\\]|\\.)*)",', _js[_js.index("// quality pass of 16 Dec, zone Chat (the catalog"):], re.M)} if "// quality pass of 16 Dec, zone Chat (the catalog" in _js else {}
