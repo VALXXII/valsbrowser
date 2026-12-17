@@ -21,11 +21,16 @@ struct RetryJob {
 std::vector<std::shared_ptr<RetryJob>> retryJobs;
 std::shared_ptr<RetryJob> RetryOf(int id) { for (auto& j : retryJobs) if (j->id == id && j->owner == WorkspaceNow()) return j; return nullptr; }
 bool Retrying(int id) { return RetryOf(id) != nullptr; }
-// Ends a job; keep: its view goes on with the download (TrackDownload holds it), else it is closed.
-void EndRetry(const std::shared_ptr<RetryJob>& job, bool keep = false) {
+// Ends a job; keep: its view goes on with the download (TrackDownload holds it), else it is closed: later, from the
+// message loop (never inside the view's own events, where most ends happen), held until then; now: the window or the
+// profile closing.
+void EndRetry(const std::shared_ptr<RetryJob>& job, bool keep = false, bool now = false) {
     if (!job) return;
     job->done = true; retryJobs.erase(std::remove(retryJobs.begin(), retryJobs.end(), job), retryJobs.end());
-    if (!keep && job->view && job->view->p) job->view->p->Close();
+    if (!keep && job->view && job->view->p) {
+        if (now) job->view->p->Close();
+        else Defer([view = job->view] { if (view->p) view->p->Close(); });
+    }
     job->web.set(nullptr); job->view.reset();
 }
 // No download came: the row says why (its sentence in the tooltip), Réessayer stays where it applies.
@@ -38,7 +43,7 @@ void RetryFailed(const std::shared_ptr<RetryJob>& job, I18n::Id reason) {
     SaveDownloads(); DownloadsChanged(); UpdateDownloadIcon(false);
 }
 // A profile closed or made cold, the window closing: its retries go, nothing left behind (no row changed).
-void DropRetries(Workspace* owner) { auto jobs = retryJobs; for (auto& j : jobs) if (!owner || j->owner == owner) EndRetry(j); }
+void DropRetries(Workspace* owner) { auto jobs = retryJobs; for (auto& j : jobs) if (!owner || j->owner == owner) EndRetry(j, false, true); }   // at once
 void CancelRetry(int id) { if (auto job = RetryOf(id)) EndRetry(job); }
 // The address's origin as the engine writes it (lower case, no user name, no default port): the page must match it exactly.
 std::wstring RetryOrigin(const std::wstring& uri) {
