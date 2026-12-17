@@ -305,8 +305,8 @@ void PrintJobCancel(const std::shared_ptr<PrintJob>& job){
 void PrintJobEnded(const std::shared_ptr<PrintJob>& job,HRESULT hr,COREWEBVIEW2_PRINT_STATUS status){
     job->done=true;
     if(job->cancelled){const int n=PrintSpool::CancelJobs(job->printer,job->title,job->startedUtc);Log(L"PRINT cancelled job ended; "+std::to_wstring(n)+L" job(s) deleted from the printer queue");return;}
-    const bool ours=contextToast.Visible(PrintProgressToastId);
-    if(SUCCEEDED(hr)&&status==COREWEBVIEW2_PRINT_STATUS_SUCCEEDED){Log(L"PRINT job sent to the printer");if(ours)contextToast.Hide(PrintProgressToastId);return;}
+    // Sent: the progress card goes, on screen or still in the queue (Hide touches that id only).
+    if(SUCCEEDED(hr)&&status==COREWEBVIEW2_PRINT_STATUS_SUCCEEDED){Log(L"PRINT job sent to the printer");contextToast.Hide(PrintProgressToastId);return;}
     Log(L"PRINT job failed hr="+HrText(hr)+L" status="+std::to_wstring((int)status));
     const std::wstring reason=status==COREWEBVIEW2_PRINT_STATUS_PRINTER_UNAVAILABLE?std::wstring(TR(print_offline)):std::wstring();   // other failures: no reason on the board
     contextToast.Show(PrintErrorSpec(reason),PageScreenRect(),[job](bool retry){if(!retry||halted)return;auto again=std::make_shared<PrintJob>(*job);again->cancelled=again->done=false;PrintJobStart(again);});

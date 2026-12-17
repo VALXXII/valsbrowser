@@ -72,6 +72,31 @@ int wmain(int argc, wchar_t** argv) {
         for (int ms : {60, 120, 200}) { a->Frame(m0 + Motion::Milliseconds(ms)); Check(std::abs(b->LiftDip() - (a->FrameHeightDip() + 8)) < .01f, "the card above follows the change of size"); }
         Check(b->NextWake(Motion::Now()).frames, "frames requested while the card below changes size");
         s.HideNow(); }
+    // Review 1: a reused window (a small card's) taken by a tall one: the card above glides from where it was, no jump.
+    {   s.HideNow(); settle(s); ContextToast::Spec small = Failure(L"S1");
+        s.Show(small, page, [](bool) {}); s.Show(ContextToast::PageSavedSpec(L"page.html"), page, [](bool) {}); settle(s);
+        s.CardForTest(0)->KeyForTest(VK_ESCAPE); s.Frame(Motion::Now() + Motion::Milliseconds(400)); settle(s);
+        Check(s.CountForTest() == 1, "the small card gone, its window free");
+        const float was = s.CardForTest(0)->LiftDip();
+        ContextToast::Spec tall = Failure(L"T1"); tall.detail = L"L’imprimante est hors ligne ou ne répond plus. Allumez-la, vérifiez le câble et le papier, puis réessayez dans un instant.";
+        s.Show(tall, page, [](bool) {});
+        Check(s.CountForTest() == 2 && s.CardForTest(0)->FrameHeightDip() > 58, "the tall failure at the bottom, in the reused window");
+        Check(std::abs(s.CardForTest(1)->LiftDip() - was) < .5f, "reused window: the passing card starts from where it was (no jump)");
+        settle(s); Check(std::abs(s.CardForTest(1)->LiftDip() - (s.CardForTest(0)->FrameHeightDip() + 8)) < .01f, "then settles 8 above the tall card");
+        s.HideNow(); }
+    // Review 2: the queue follows the replacement rules: the same subject replaces in place, passing replaces passing.
+    {   for (const wchar_t* id : {L"Q1", L"Q2", L"Q3"}) s.Show(Failure(id), page, [](bool) {});
+        int a = 0, b = 0, p = 0, q = 0; ContextToast::Spec save = Failure(L"SaveFailed"); save.subject = L"save";
+        s.Show(save, page, [&](bool x) { ++a; Check(!x, "the replaced queued card: done(false)"); });
+        s.Show(save, page, [&](bool) { ++b; });
+        Check(s.WaitingForTest() == 1 && a == 1 && b == 0 && s.PillForTest().Text() == L"+1", "a save failing again: still « +1 », the old one done(false) once");
+        s.Show(ContextToast::PageSavedSpec(L"a.html"), page, [&](bool) { ++p; }); s.Show(ContextToast::BriefSpec(L"Lien copié"), page, [&](bool) { ++q; });
+        Check(s.WaitingForTest() == 2 && p == 1 && q == 0, "a passing card replaces a passing one in the queue");
+        s.HideNow(); Check(b == 1 && q == 1 && a == 1 && p == 1, "HideNow: each callback once"); }
+    // Review 3: Dispose calls done(false) for the queued cards too.
+    {   ToastStack::Stack d; Check(d.Create(instance, owner, root), "second stack created"); int n = 0;
+        for (const wchar_t* id : {L"D1", L"D2", L"D3", L"D4"}) d.Show(Failure(id), page, [&](bool) { ++n; });
+        Check(d.WaitingForTest() == 1, "D4 queued"); d.Dispose(); Check(n == 4, "Dispose: done once for every card, the queued one too"); }
     // Callbacks exactly once on Dispose for a waiting card too.
     {   int w = 0; for (const wchar_t* id : {L"W1", L"W2", L"W3"}) s.Show(Failure(id), page, [](bool) {});
         s.Show(Failure(L"W4"), page, [&](bool a) { ++w; Check(!a, "a waiting card's done(false)"); });
