@@ -429,7 +429,8 @@ gone_host = ('PoseBatch', 'StartBatchTurn', 'BatchItem', 'composerBatch', 'activ
              'OpenFromHistory', 'AnnotateHistoryCommand', 'AnnotateMarkdownItem', 'OnSubmit', 'ShowCardFor', 'RefreshStatus')
 left = [w for w in gone_host if w in host_all]
 check(not left, 'lot R (O7 and the removal): the host names no batch, no « garder en annotation », no note panel, no launcher, no card, no annotation history', left)
-gone_page = ('annotations.batch', 'annotations.status', 'annotation.show', 'annotations.request', 'pendingAnnotations', 'renderBatch', 'batch-row', 'ann-card', 'annotation.kept', 'Garder en annotation',
+# « annotation.show » is back with cas 15 (Designer, cas-15-valeurs.md: a row of the finished annotations shows its element)
+gone_page = ('annotations.batch', 'annotations.status', 'annotations.request', 'pendingAnnotations', 'renderBatch', 'batch-row', 'ann-card', 'annotation.kept', 'Garder en annotation',
              'Gardé en annotation', 'post("annotate"', 'Traiter ')
 left = [w for w in gone_page if w in page_all]
 check(not left, 'lot R: the page of the chat (panel.js, panel.css, dev-host.js) names no batch and no « garder en annotation »', left)

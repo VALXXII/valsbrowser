@@ -1890,11 +1890,13 @@ I18N(chat_cb_ann_needs_tip_why, L"À préciser : {0}. Répondez à l’agent dan
 I18N(chat_cb_ann_dismissed_tip, L"Écartée par l’agent, sans raison donnée. Annotez à nouveau l’élément si besoin.", L"Dismissed by the agent, no reason given. Annotate the element again if needed.")
 I18N(chat_cb_ann_dismissed_tip_why, L"Écartée par l’agent : {0}. Annotez à nouveau l’élément si besoin.", L"Dismissed by the agent: {0}. Annotate the element again if needed.")
 I18N(chat_cb_ann_no_note, L"Annotation sans note", L"Annotation without a note")
-I18N(chat_cb_ann_failed, L"non traitée · l’agent n’a pas pu terminer", L"not handled · the agent couldn’t finish")   // §7.5: a failed answer's annotations, with the short reason the chat shows
+// cas 15, Designer's §7.5: a failed answer's annotations, with the short reason the chat shows
+I18N(chat_cb_ann_failed, L"non traitée · l’agent n’a pas pu terminer", L"not handled · the agent couldn’t finish")
 I18N(chat_cb_ann_failed_why, L"non traitée · l’agent n’a pas pu terminer : {0}", L"not handled · the agent couldn’t finish: {0}")
 I18N(chat_cb_ann_failed_tip, L"L’agent n’a pas pu terminer. Renvoyez votre message pour réessayer.", L"The agent couldn’t finish. Send your message again to retry.")
 I18N(chat_cb_ann_failed_tip_why, L"L’agent n’a pas pu terminer : {0}. Renvoyez votre message pour réessayer.", L"The agent couldn’t finish: {0}. Send your message again to retry.")
-I18N(chat_ann_turn_stopped, L"tour arrêté", L"turn stopped")   // case 15: the reason of a line given back by « Arrêter »
+// case 15: the reason of a line given back by « Arrêter »
+I18N(chat_ann_turn_stopped, L"tour arrêté", L"turn stopped")
 I18N(chat_cb_kept_one, L"Le fichier déjà modifié est gardé.", L"The file already changed is kept.")
 I18N(chat_cb_kept_other, L"Les {0} fichiers déjà modifiés sont gardés.", L"The {0} files already changed are kept.")
 I18N(chat_cb_failed, L"échec", L"failed")

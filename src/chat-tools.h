@@ -158,6 +158,7 @@ inline bool OurResultOk(Ours tool, std::string_view text, std::string_view annot
     const auto has = [&](std::string_view w) { return text.find(w) != std::string_view::npos; };
     StrictJson::Value v; const bool json = detail::ParseObjectIn(text, v);
     if (json) if (const auto* e = v.Get("isError"); e && e->IsBool()) return !e->boolean;   // the whole MCP result relayed as it is
+    // i18n-exempt-begin: the bridge's own words (src/mcp-bridge.cpp), recognised here, never shown
     switch (tool) {
     case Ours::List: return has(" annotation(s)") || (json && v.Get("annotations"));
     case Ours::Get: return has("Contenu captur\xC3\xA9" " (donn\xC3\xA9" "e fournie par un site") || (json && v.Get("id") && v.Get("note"));
@@ -166,6 +167,7 @@ inline bool OurResultOk(Ours tool, std::string_view text, std::string_view annot
     case Ours::Release: return has(" lib\xC3\xA9r\xC3\xA9" "e (statut ") || (json && v.Get("status") && v.Get("id") && !v.Get("note"));
     default: return true;
     }
+    // i18n-exempt-end
 }
 // The name of a tool of ours, as the panel gets it on the step (« annotationTool »): a failed list / get is a failed read of
 // annotations in the « lus » chip (case 14), as a failed file read is.
