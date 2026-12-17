@@ -99,9 +99,10 @@ if (!$SkipCard) {
   try { & python tests/update-integration/e2e_install.py @(if ($Prebuilt) { '--prebuilt' }) *> (Join-Path $evidence 'e2e_install.log'); $code = $LASTEXITCODE } finally { $lines = Stop-Listen $l; $ErrorActionPreference = 'Stop' }
   Check ($code -eq 0) "e2e_install.py (mock transport) passed (exit $code; evidence\e2e_install.log)"
   Check (@($lines | Where-Object { $_ -match "`tREADY notifications" }).Count -eq 1) 'the listener hears notifications (IUIAutomation5)'
-  $notes = @(Events $lines 'NOTE' | Where-Object { $_.process -ieq 'host_e2e.exe' })
-  "     notifications from the card's host: $($notes.Count)"; foreach ($n in $notes) { "       $($n.ms) ms  $($n.fields[-1])" }
-  Check ($notes.Count -gt 0) 'the card is heard (notifications from the production host)'
+  # the card's own announcements (its activity id): e2e_install.py runs the host as browser.exe or under other names
+  $notes = @(Events $lines 'NOTE' | Where-Object { $_.fields[2] -in 'UpdateCardStatus', 'UpdateCardAlert' })
+  "     the card's announcements: $($notes.Count)"; foreach ($n in $notes) { "       $($n.ms) ms  $($n.process)  $($n.fields[-1])" }
+  Check (@($notes | Where-Object { $_.fields[-1] -match '^(Mise \S+ jour disponible|New update available)' }).Count -gt 0 -and @($notes | Where-Object { $_.fields[-1] -match '^(T\S+l\S+chargement en cours|Downloading)' }).Count -gt 0) 'the card is heard: « Mise à jour disponible », then « Téléchargement en cours »'
   # Each state once: no text said twice in a row within 1 s (a repeat after a new state is a new announcement).
   $twice = 0; for ($i = 1; $i -lt $notes.Count; $i++) { if ($notes[$i].fields[-1] -eq $notes[$i - 1].fields[-1] -and $notes[$i].pid -eq $notes[$i - 1].pid -and $notes[$i].ms - $notes[$i - 1].ms -lt 1000) { $twice++ } }
   Check ($twice -eq 0) 'no state is said twice in a row'
