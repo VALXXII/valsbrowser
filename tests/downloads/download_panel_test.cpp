@@ -36,6 +36,13 @@ static void HeldChecks() {
     Expect(ActionsFor(held).first == Action::Discard && ActionsFor(held).second == Action::Keep, "held actions: Supprimer, Conserver");
     // The Designer's states (2026-11-26): each hold kind has its sentence; checking: « Vérification… », Cancel without Pause.
     Expect(HeldBodyId(HeldBy::Mark) == I18n::Id::downloads_held_body && HeldBodyId(HeldBy::None) == I18n::Id::downloads_held_body, "SmartScreen's hold (the zone mark) keeps its sentence");
+    {   // QA 16/12 Téléchargements 15: the sentence names the button (« Conserver » / « Keep »).
+        const auto language = I18n::Current();
+        I18n::SetForProcess(I18n::Locale::Fr); const std::wstring fr = TR(downloads_held_body);
+        I18n::SetForProcess(I18n::Locale::En); const std::wstring en = TR(downloads_held_body);
+        I18n::SetForProcess(language);
+        Expect(fr.find(L"Conservez-le seulement si vous faites confiance au site.") != std::wstring::npos && fr.find(L"Gardez") == std::wstring::npos && en.find(L"Keep it only if you trust the site.") != std::wstring::npos, "held card: « Conservez-le » / « Keep it », as its « Conserver » / « Keep » button");
+    }
     Expect(HeldBodyId(HeldBy::Insecure) == I18n::Id::downloads_held_body_insecure && HeldBodyId(HeldBy::Fallback) == I18n::Id::downloads_held_body_unchecked, "an insecure hold and the fallback hold have their own sentences");
     Item insecure = held; insecure.heldBy = HeldBy::Insecure; insecure.total = insecure.received = 2048; Item unchecked = insecure; unchecked.heldBy = HeldBy::Fallback;
     Expect(DownloadsUI::AccessibleStatus(insecure) == TRF(downloads_held_status, Bytes(2048, 0)) + L". " + TR(downloads_held_body_insecure), "accessible status of an insecure hold: « status. its sentence »");
