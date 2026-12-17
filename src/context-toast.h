@@ -45,6 +45,7 @@ struct Spec {
     // `inlineAction`: the detail and the action share one row (« Effacement définitif dans 7 s. » | Annuler),
     // else the body wraps and the action sits right-aligned under it at its own width.
     bool profileCard = false, inlineAction = false;
+    bool silent = false;                                 // its owner announces it (once, in its own words): no Notify
 };
 namespace Layout {
 inline constexpr float inset = 14, radius = 10, statusWidth = 360, cardWidth = 269;
@@ -313,7 +314,8 @@ public:
         ShowWindow(hwnd_, SW_SHOWNOACTIVATE); chrome_.Resize(); Paint(); ValidateRect(hwnd_, nullptr);
         if (was) phase_ = Motion::Now() - Motion::Milliseconds(static_cast<int>(EnterMs())); // no second entrance
         timing_ = false; remaining_ = spec_.durationMs > 0 ? static_cast<ULONGLONG>(spec_.durationMs) : 0; Resume();
-        if (uia_.Listening()) { uia_.ChildrenChanged(10); const std::wstring said = spec_.message + (spec_.detail.empty() ? L"" : L". " + spec_.detail); uia_.Notify(10, said.c_str(), spec_.error ? L"ToastAlert" : L"ToastStatus"); }
+        if (uia_.Listening() && spec_.silent) uia_.ChildrenChanged(10);
+        else if (uia_.Listening()) { uia_.ChildrenChanged(10); const std::wstring said = spec_.message + (spec_.detail.empty() ? L"" : L". " + spec_.detail); uia_.Notify(10, said.c_str(), spec_.error ? L"ToastAlert" : L"ToastStatus"); }
         Wake(); return true;
     }
     // Same toast, new content (progress, « en cours » → réussite): keeps the callback and timer state.

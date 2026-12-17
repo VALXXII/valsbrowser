@@ -337,6 +337,10 @@ struct LayoutInput {
     bool language = false; I18n::Locale languageSaved = I18n::Locale::Fr; bool languageFailed = false;
     // QC Réglages 18: the « navigateur par défaut » card as the root's last row (a short drawer): its lines, fold, opacity.
     bool card = false; size_t cardLines = 2; float cardFold = 1, cardOpacity = 1;
+    // QC Réglages 1: « Autorisations retirées pour … » while « Annuler » stands (wrapped; its fade), the rows « Tout retirer »
+    // took leaving (`ghost`, fading), the rows an undo brought back entering (ms since they landed; -1: none).
+    std::vector<std::wstring> removedLines; float removedAlpha = 1;
+    const std::vector<BrowserSettings::Site>* ghost = nullptr; float ghostAlpha = 0, sitesEnterMs = -1; bool reduced = false;
     // The notes of « Langue », « Lecture automatique », « Bloquer les cookies tiers », « Affichage lissé » as they fold (by
     // hit). No entry: the note as it stands, fully open.
     std::map<int, NoteFold> noteFold;
@@ -556,13 +560,31 @@ inline std::vector<Slot> ContentSlots(View view, const LayoutInput& in, float sc
         y -= rowGap;
     } else if (view == View::Sites) {
         const size_t n = in.sites ? in.sites->size() : 0;
-        if (!in.sitesLoaded) { if (!in.sitesQuiet) add(Kind::Note, None, row, TR(settings_loading)); }
-        else if (!n) { add(Kind::Note, None, 2 * descriptionLine, TR(settings_no_sites)); }
+        namespace RV = Downloads::Reveal;
+        // QC Réglages 1 (Paper « Tout retirer, Annuler »): the removed rows leave where they were (fade, 24 DIP up, 140 ms; reduced
+        // motion: a 100 ms fade), then the sentence fades in (100 ms) in their place; an undo brings the rows back (240 ms, 35 ms
+        // apart, rising 24 DIP).
+        if (in.ghost && in.ghostAlpha > .002f) {
+            const float y0 = y; y -= (1 - in.ghostAlpha) * (in.reduced ? 0.f : RV::maskTravel);
+            labelAt(TRP(settings_sites_count, in.ghost->size())); slots.back().opacity = in.ghostAlpha;
+            for (const auto& site : *in.ghost) { auto* s = add(Kind::SiteRow, None, siteRow, Host(site.origin), BrowserSettings::SiteSummary(site)); s->opacity = in.ghostAlpha; }
+            y = y0;
+        }
+        if (!in.removedLines.empty()) {
+            std::wstring text; for (const auto& l : in.removedLines) text += (text.empty() ? L"" : L" ") + l;
+            auto* s = add(Kind::Note, None, in.removedLines.size() * 20.f, text); s->lines = in.removedLines; s->alpha = .7f; s->opacity = in.removedAlpha;   // 14/20 #FFFFFFB3
+            if (n) y += 20 - rowGap;   // the list that stays, 20 under it
+        }
+        auto entering = [&](size_t i) { if (in.sitesEnterMs < 0) return 1.f; if (in.reduced) return Motion::Clamp(in.sitesEnterMs / static_cast<float>(RV::fade.count()));
+            return Downloads::Curves::emphasized.At(Motion::Clamp((in.sitesEnterMs - i * static_cast<float>(RV::stagger.count())) / static_cast<float>(RV::enter.count()))); };
+        if (!in.sitesLoaded) { if (!in.sitesQuiet && in.removedLines.empty()) add(Kind::Note, None, row, TR(settings_loading)); }
+        else if (!n) { if (in.removedLines.empty()) add(Kind::Note, None, 2 * descriptionLine, TR(settings_no_sites)); }
         else {
-            labelAt(TRP(settings_sites_count, n));
+            labelAt(TRP(settings_sites_count, n)); slots.back().opacity = entering(0);
             for (size_t i = 0; i < n; ++i) {
                 auto* s = add(Kind::SiteRow, SiteBase + static_cast<int>(i), siteRow, Host((*in.sites)[i].origin), BrowserSettings::SiteSummary((*in.sites)[i]));
                 s->index = static_cast<int>(i);
+                const float v = entering(i); s->opacity = v; s->top += (1 - v) * (in.reduced ? 0.f : RV::maskTravel);
             }
         }
         y -= rowGap;
@@ -755,6 +777,13 @@ public:
         std::function<void(std::function<void(std::vector<BrowserSettings::Site>)>)> loadSites; // async, UI thread
         std::function<void(const std::wstring&, BrowserSettings::Permission, BrowserSettings::PermissionState)> setPermission;
         std::function<void(const std::wstring&)> resetSites;                                       // empty origin: all
+        // QC Réglages 1: remove at once and offer « Annuler » 10 s (the host keeps a copy in memory, shows the toast and calls
+        // PermissionsUndoEnded); `sites`: how many the list showed. Replaces resetSites when given. undoPermissions: Ctrl+Z.
+        std::function<void(const std::wstring& origin, std::size_t sites)> removePermissions;
+        std::function<void()> undoPermissions;
+        // F6 while « Annuler » stands: focus the toast's button (true when it took it); the drawer stays open while the window
+        // that took the activation is `keepOpenFor`'s (the toast), and F6 there brings the focus back.
+        std::function<bool()> focusToast; std::function<bool(HWND)> keepOpenFor;
         std::function<int(const std::vector<ContextMenu::Item>&, RECT, bool)> choose;            // modal native menu, 0 = dismissed
         // Réglages › Profils (Paper p-I-0 P02). Empty `profiles` hides the row (private window).
         std::function<std::vector<ProfileItem>()> profiles;
@@ -811,6 +840,18 @@ private:
     // Search: the query typed in the root's field and what it finds.
     std::wstring query_; std::vector<SearchResult> results_; NativeUI::AccentCaret caret_;
     std::vector<BrowserSettings::Site> sites_; bool sitesLoaded_ = false; int site_ = -1; unsigned loadTicket_ = 0;
+    // QC Réglages 1: a removal waiting for its « Annuler » (its sentence, wrapped), the rows leaving, the rows coming back.
+    bool removalPending_ = false; std::vector<std::wstring> removedLines_; Lane removedFade_, ghost_; std::vector<BrowserSettings::Site> ghostSites_;
+    bool sitesEnterPending_ = false, sitesEntering_ = false; Motion::Time sitesEnterAt_{};
+    float SitesEnterMs(Motion::Time now) const { return sitesEntering_ ? std::chrono::duration<float, std::milli>(now - sitesEnterAt_).count() : -1.f; }
+    bool SitesEnterMoving(Motion::Time now) const { const float ms = SitesEnterMs(now); return ms >= 0 && ms < (Reduced() ? Downloads::Reveal::fade.count() : Downloads::Reveal::enter.count() + Downloads::Reveal::stagger.count() * static_cast<float>(sites_.size())); }
+    void StartRemoval(const std::wstring& text) {
+        const auto now = Motion::Now(); removalPending_ = true; sitesEnterPending_ = sitesEntering_ = false;
+        if (!pc_->RenderTarget()) pc_->Resize();
+        removedLines_ = Wrap(text, Layout::rowRight - Layout::textLeft);
+        removedFade_.Snap(0); removedFade_.Set(1, now, Reduced() ? Motion::Milliseconds(0) : Downloads::Reveal::exit, Downloads::Reveal::fade);
+        Announce(TRF(settings_permissions_undo_hint, text));   // polite, once
+    }
     // « Annotations »: what the host last said, read when the section (or the root) is shown.
     unsigned countTicket_ = 0;
     std::size_t annotationCount_ = SIZE_MAX;
@@ -1020,6 +1061,9 @@ private:
         in.annotationCount = annotationCount_;
         in.layout = layout_; in.tutorial = static_cast<bool>(hooks_.openTutorial); in.newSite = NewSiteOn(); in.bValues = bValues_; in.bTitles = bTitles_;
         in.importData = static_cast<bool>(hooks_.importData);
+        if (removalPending_) { in.removedLines = removedLines_; in.removedAlpha = revealTarget_ ? 1.f : removedFade_.Value(revealNow_); }
+        if (!ghostSites_.empty()) { const float g = revealTarget_ ? ghost_.Target() : ghost_.Value(revealNow_); if (g > .002f) { in.ghost = &ghostSites_; in.ghostAlpha = g; } }
+        in.sitesEnterMs = revealTarget_ ? -1.f : SitesEnterMs(revealNow_); in.reduced = Reduced();
         in.card = CardShown(View::Main) && CardInList(); if (in.card) { in.cardLines = CardLines().size(); in.cardFold = CardFold(); in.cardOpacity = CardOpacity() * CardSwap(); }
         if (hooks_.vaultInfo) { const auto v = hooks_.vaultInfo(); in.vaultManager = v.first; in.vaultCount = v.second; } return in;
     }
@@ -1885,7 +1929,7 @@ private:
             case Kind::Note:
                 if (s.fine) { for (size_t k = 0; k < s.lines.size(); ++k) { const float y = s.top + Layout::agentNoteTop + k * Layout::agentNoteLine; pc_->Text(s.lines[k], {Layout::textLeft, y, Layout::agentRight, y + Layout::agentNoteLine}, 13, AnnotationSettings::ChatInk::noteAlpha); } break; }
                 if (s.tall) { for (size_t k = 0; k < s.lines.size(); ++k) { const float y = s.top + s.padTop + k * Layout::bLine; pc_->Text(s.lines[k], {Layout::textLeft, y, Layout::slotRight + 1, y + Layout::bLine}, 14, s.alpha, false, false, 0); } break; }   // Réglages › Annotations · B: 14/18, untracked
-                { const auto lines = s.lines.empty() ? Wrap(s.text, Layout::rowRight - Layout::textLeft) : s.lines; for (size_t k = 0; k < lines.size(); ++k) Label14(lines[k], Layout::textLeft, s.top + k * 20, Layout::rowRight, .5f, 20); break; }
+                { const auto lines = s.lines.empty() ? Wrap(s.text, Layout::rowRight - Layout::textLeft) : s.lines; for (size_t k = 0; k < lines.size(); ++k) Label14(lines[k], Layout::textLeft, s.top + k * 20, Layout::rowRight, s.alpha, 20); break; }
             case Kind::Engine: EngineRow(s, now); break;
             case Kind::Search: SearchRow(s, now); break;
             case Kind::Danger: DangerContent(s, now); break;
@@ -2109,6 +2153,7 @@ private:
         hooks_.loadSites([this, ticket](std::vector<BrowserSettings::Site> sites) {
             if (ticket != loadTicket_ || !hwnd_) return; // a newer load superseded this one
             sites_ = std::move(sites); sitesLoaded_ = true;
+            if (sitesEnterPending_) { sitesEnterPending_ = false; sitesEntering_ = !sites_.empty(); sitesEnterAt_ = Motion::Now(); }   // « Annuler »: the rows come back
             if (Current() == View::Site && (site_ < 0 || site_ >= static_cast<int>(sites_.size()))) Navigate(depth_ - 1, Motion::Now());
             if (visible_) { auto order = FocusOrder(); if (focus_ && std::find(order.begin(), order.end(), focus_) == order.end()) focus_ = 0; RefreshTips(); Invalidate(); Schedule(Motion::Now()); }
         });
@@ -2328,7 +2373,7 @@ private:
                        if (s.hit == ImportData) n->automationId = L"SettingsImportData"; else if (s.hit == ExternalAgents) n->automationId = L"SettingsExternalAgents"; else if (s.hit == CatAgents) n->automationId = L"SettingsAgents"; } break;
             case Kind::Folder: n = &add(s.hit, Role::Button, s.text.empty() ? std::wstring(TR(settings_save_in)) : s.text, box);
                 n->help = hooks_.downloadFolder ? hooks_.downloadFolder() : L""; break;
-            case Kind::SiteRow: n = &add(s.hit, Role::Button, s.text, box); n->help = s.value; break;
+            case Kind::SiteRow: if (!s.hit) break; n = &add(s.hit, Role::Button, s.text, box); n->help = s.value; break;   // a removed row leaving is not read
             case Kind::Danger: n = &add(s.hit, Role::Button, s.text, box); n->enabled = !s.disabled; n->focusable = !s.disabled;
                 if (s.hit == AnnotationClear && annotationCount_ != SIZE_MAX) n->help = annotationCount_ == 0 ? std::wstring(TR(settings_no_annotation)) : AnnotationSettings::ClearAction(annotationCount_); break;
             case Kind::ProfileRow: case Kind::Editor: break;   // Profils views: described by UiaNodes
@@ -2579,9 +2624,21 @@ private:
                 LoadSites();
             }
         } else if (hit == ResetSite && site_ >= 0 && site_ < static_cast<int>(sites_.size())) {
-            if (hooks_.resetSites) hooks_.resetSites(sites_[site_].origin);
+            // QC Réglages 1: removed at once (never a camera left 10 more seconds), « Annuler » in the toast for 10 s.
+            const std::wstring origin = sites_[site_].origin;
+            if (hooks_.removePermissions) { StartRemoval(TRF(settings_permissions_removed_site, Host(origin))); hooks_.removePermissions(origin, 1); }
+            else if (hooks_.resetSites) hooks_.resetSites(origin);
+            sites_.erase(sites_.begin() + site_);   // the list the view pops back to has lost it already (no jump when the reload lands)
             Navigate(depth_ - 1, now); LoadSites();
-        } else if (hit == ResetAll && !sites_.empty()) { if (hooks_.resetSites) hooks_.resetSites(L""); sites_.clear(); LoadSites(); }
+        } else if (hit == ResetAll && !sites_.empty()) {
+            const std::size_t n = sites_.size();
+            if (hooks_.removePermissions) {
+                StartRemoval(TRP(settings_permissions_removed_count, n)); ghostSites_ = sites_;
+                ghost_.Snap(1); ghost_.Set(0, now, Motion::Milliseconds(0), Reduced() ? Downloads::Reveal::fade : Downloads::Reveal::exit);
+                hooks_.removePermissions(L"", n);
+            } else if (hooks_.resetSites) hooks_.resetSites(L"");
+            sites_.clear(); LoadSites();
+        }
         else if (hit == CatProfiles) { RefreshProfiles(); Push(View::Profiles, now); }
         else if (IsProfileRow(hit)) { OpenProfile(hit - ProfileRowBase); if (profileIndex_ >= 0) Push(View::Profile, now); }
         else if (hit == ProfileDelete) { if (hooks_.deleteProfile && !profileId_.empty() && !LastProfile() && !ProfilesReadOnly()) { const std::wstring id = profileId_; Modal([&] { hooks_.deleteProfile(id, keyboard); }); } }
@@ -2855,7 +2912,7 @@ private:
         case WM_SIZE: pc_->Resize(); Invalidate(); return 0;
         case WM_DPICHANGED: ApplyGeometry(Motion::Now(), true); return 0;
         case WM_MOUSEACTIVATE: return MA_ACTIVATE;
-        case WM_ACTIVATE: if (LOWORD(w) == WA_INACTIVE && !modal_) Hide(false, true); return 0;
+        case WM_ACTIVATE: if (LOWORD(w) == WA_INACTIVE && !modal_ && !(hooks_.keepOpenFor && hooks_.keepOpenFor(reinterpret_cast<HWND>(l)))) Hide(false, true); return 0;
         case WM_MOUSEMOVE: {
             if (!tracking_) { TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, h, 0}; TrackMouseEvent(&track); tracking_ = true; }
             if (Current() == View::Profile) { const auto o = EditorOrigin(); if (editor_.Dragging()) { editor_.PointerMove(GET_X_LPARAM(l) * scale - o.x, GET_Y_LPARAM(l) * scale - o.y); return 0; } editor_.PointerMove(GET_X_LPARAM(l) * scale - o.x, GET_Y_LPARAM(l) * scale - o.y); }
@@ -2883,6 +2940,8 @@ private:
         case WM_MOUSEWHEEL: { const auto now = Motion::Now(); ScrollTo(scrolls_[depth_].Target() - GET_WHEEL_DELTA_WPARAM(w) / 120.f * Layout::pitch * 1.5f, now); Repoint(); Schedule(now); return 0; }
         case WM_KEYDOWN: {
             if (focus_ == ProfileEditorHit && Current() == View::Profile && w != VK_ESCAPE && w != VK_BACK && editor_.Key(w)) { keyboard_ = true; Invalidate(); return 0; }
+            if (w == 'Z' && GetKeyState(VK_CONTROL) < 0 && removalPending_ && hooks_.undoPermissions) { keyboard_ = true; hooks_.undoPermissions(); return 0; }   // QC Réglages 1: = « Annuler »
+            if (w == VK_F6 && GetKeyState(VK_CONTROL) >= 0 && removalPending_ && hooks_.focusToast && hooks_.focusToast()) return 0;   // to the toast's « Annuler »
             // Escape and Backspace step back out of a sub-view; Escape on the main view closes.
             if (w == VK_ESCAPE && depth_ == 0 && Searching()) { keyboard_ = true; ClearSearch(); Interact(hover_, pressed_); return 0; }
             if ((w == VK_ESCAPE || w == VK_BACK || (w == VK_LEFT && GetKeyState(VK_MENU) < 0)) && depth_ > 0) { keyboard_ = true; Navigate(depth_ - 1, Motion::Now()); Interact(hover_, pressed_); RefreshTips(); return 0; }
@@ -2941,7 +3000,7 @@ public:
     Design::Box AgentActionForTest(const Slot& s) const { return AgentAction(s); }
     TrailingSpan TrailingForTest(const Slot& s) const { return Trailing(s); }
     float TextWidthForTest(const std::wstring& text, float size) const { return pc_->TextWidth(text, size, false, false, size >= 16 ? -.16f : -.14f); }
-    void SettleForTest() { for (auto& h : agentH_) h.Snap(h.Target()); installEnd_ = {}; opens_.Snap(opens_.Target()); slide_.Snap(slide_.Target()); page_.Snap(page_.Target()); for (auto& l : scrolls_) l.Snap(l.Target()); for (int i = 0; i < SwitchCount; ++i) { switches_[i].Snap(switches_[i].Target()); knobPress_[i].Snap(0); } customLines_.Snap(customLines_.Target()); homeLines_.Snap(homeLines_.Target()); for (auto& [hit, n] : noteLanes_) { n.h.Snap(n.h.Target()); n.a.Snap(n.a.Target()); } cardFade_.Snap(cardFade_.Target()); cardFold_.Snap(cardFold_.Target()); cardLeaving_ = false; cardSwap_.Snap(cardSwap_.Target()); }
+    void SettleForTest() { for (auto& h : agentH_) h.Snap(h.Target()); installEnd_ = {}; opens_.Snap(opens_.Target()); slide_.Snap(slide_.Target()); page_.Snap(page_.Target()); for (auto& l : scrolls_) l.Snap(l.Target()); for (int i = 0; i < SwitchCount; ++i) { switches_[i].Snap(switches_[i].Target()); knobPress_[i].Snap(0); } customLines_.Snap(customLines_.Target()); homeLines_.Snap(homeLines_.Target()); for (auto& [hit, n] : noteLanes_) { n.h.Snap(n.h.Target()); n.a.Snap(n.a.Target()); } cardFade_.Snap(cardFade_.Target()); cardFold_.Snap(cardFold_.Target()); cardLeaving_ = false; cardSwap_.Snap(cardSwap_.Target()); removedFade_.Snap(removedFade_.Target()); ghost_.Snap(ghost_.Target()); ghostSites_.clear(); sitesEntering_ = false; }
     void ScrollForTest(float y) { scrolls_[depth_].Snap(std::clamp(y, 0.f, MaxScroll(Current(), Motion::Now(), true))); }
     void HoverForTest(int hit) { Interact(hit, 0); }
     // The root footer's layout switch and « BETA » chip (tests/settings_layout_switch_test.cpp).
@@ -3086,6 +3145,16 @@ public:
     void ShowAgents() { if (ChatOn()) Show(View::Agents); else Show(); }
     // « Ton agent »: an agent's status changed (the host's AgentStatus listener): the rows follow, announced while shown.
     void ChatAgentsChanged() { if (hwnd_ && ChatOn()) ApplyChat(hooks_.chatAgents(), true); }
+    // QC Réglages 1: the host's « Annuler » window ended — restored (« Annuler », Ctrl+Z: the rows come back) or for good (time-out,
+    // ✕, another toast: « Aucun site n’a demandé d’accès. » or the list as it is).
+    void PermissionsUndoEnded(bool restored) {
+        if (!removalPending_) return;
+        removalPending_ = false; removedLines_.clear(); ghostSites_.clear(); ghost_.Snap(0); sitesEnterPending_ = restored;
+        if (!hwnd_) return;
+        LoadSites();
+        if (visible_) { if (uia_.Listening()) uia_.ChildrenChanged(DrawerKey); RefreshTips(); Invalidate(); Schedule(Motion::Now()); }
+    }
+    bool RemovalPendingForTest() const { return removalPending_; }
     // Leaves along the path it came in on; `animate` false hides at once.
     void Hide(bool keyboard, bool animate) {
         if (!visible_ || closing_) { if (visible_ && !animate) Finish(); return; }
@@ -3148,7 +3217,7 @@ public:
     Motion::Wake NextWakeForTest() const { return NextWake(Motion::Now()); }
     void SetReducedMotion() { SyncReducedMotion(); Invalidate(); }
     bool Moving(Motion::Time now) const {
-        bool moving = slide_.Moving(now) || plate_.Moving(now) || CardLeaving(now) || cardSwap_.Moving(now) || (cardLeaving_ && Reduced() && FooterSettle(now) < 1) || page_.Moving(now) || Spinning(now) || customReveal_.Moving(now) || homeReveal_.Moving(now) || customLines_.Moving(now) || homeLines_.Moving(now) || switchReveal_.Moving(now) || InstallAnimating() || opens_.Moving(now);
+        bool moving = slide_.Moving(now) || plate_.Moving(now) || CardLeaving(now) || removedFade_.Moving(now) || ghost_.Moving(now) || SitesEnterMoving(now) || cardSwap_.Moving(now) || (cardLeaving_ && Reduced() && FooterSettle(now) < 1) || page_.Moving(now) || Spinning(now) || customReveal_.Moving(now) || homeReveal_.Moving(now) || customLines_.Moving(now) || homeLines_.Moving(now) || switchReveal_.Moving(now) || InstallAnimating() || opens_.Moving(now);
         for (auto& lane : scrolls_) moving = moving || lane.Moving(now);
         for (auto& lane : switches_) moving = moving || lane.Moving(now);
         for (auto& lane : knobPress_) moving = moving || lane.Moving(now);
@@ -3167,6 +3236,8 @@ public:
         const bool painted = ApplyGeometry(now);
         if (closing_ && !slide_.Moving(now)) { Finish(); return; }
         if (cardLeaving_ && !CardLeaving(now) && FooterSettle(now) >= 1) cardLeaving_ = false;   // « Plus tard »: the card has gone
+        if (sitesEntering_ && !SitesEnterMoving(now)) sitesEntering_ = false;
+        if (!ghostSites_.empty() && !ghost_.Moving(now) && ghost_.Value(now) <= 0) ghostSites_.clear();
         PlaceEdit(now); SyncEditor(now);
         // A slide step is painted by ApplyGeometry (with its region); other motion repaints here.
         const bool content = (Moving(now) && !(closing_ && !page_.Moving(now))) || motion_.NextWake(now).delay.has_value();

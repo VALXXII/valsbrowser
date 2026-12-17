@@ -157,6 +157,13 @@ I18N(settings_last_profile_note, L"Il faut au moins un profil. Pour repartir de 
 I18N(settings_delete_profile, L"Supprimer le profil…", L"Delete profile…")
 I18N(settings_remove_all, L"Tout retirer", L"Remove all")
 I18N(settings_remove_permissions, L"Retirer les autorisations", L"Remove permissions")
+// QC Réglages 1: « Tout retirer » / « Retirer les autorisations » remove at once; the drawer says what went, the toast undoes it 10 s.
+I18N(settings_permissions_removed_count_one, L"Autorisations retirées pour {0} site.", L"Permissions removed for {0} site.")
+I18N(settings_permissions_removed_count_other, L"Autorisations retirées pour {0} sites.", L"Permissions removed for {0} sites.")
+I18N(settings_permissions_removed_site, L"Autorisations retirées pour {0}.", L"Permissions removed for {0}.")
+I18N(settings_permissions_undo_hint, L"{0} Ctrl+Z pour annuler.", L"{0} Press Ctrl+Z to undo.")
+I18N(toast_permissions_removed, L"Autorisations retirées", L"Permissions removed")
+I18N(toast_permissions_restored, L"Autorisations rétablies", L"Permissions restored")
 I18N(settings_search_placeholder, L"Rechercher un réglage", L"Search settings")
 I18N(settings_search_no_result, L"Aucun réglage pour « {0} »", L"No settings for “{0}”")
 I18N(settings_custom_search_placeholder, L"https://exemple.fr/?q=%s", L"https://example.com/?q=%s")
