@@ -36,6 +36,9 @@ import argparse, ast, base64, ctypes, ctypes.wintypes as W, hashlib, struct, htt
 import ssl, urllib.parse, urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tests' / 'agent-guard'))
+import agent_guard as G   # noqa: E402  the test browser: no agent, never this computer's (tests/agent-guard)
+
 ROOT = Path(__file__).resolve().parents[2]
 tree = ast.parse((ROOT / 'tests/annotations/sandbox_qa.py').read_text(encoding='utf-8'))   # its stdlib CDP transport only
 exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'WS'], type_ignores=[]),
@@ -95,7 +98,9 @@ def main() -> int:
     env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f'--remote-debugging-port={port} --remote-debugging-address=127.0.0.1 '
                '"--host-resolver-rules=MAP popup.test 127.0.0.1, MAP later.test 127.0.0.1"')
     http_open = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    env = G.secure_env(env, work=out, exe=app / 'browser.exe', agent=False)
     proc = subprocess.Popen([str(app / 'browser.exe')], cwd=app, env=env)
+    guard = G.watch(proc.pid, env, log=app / 'prototype.log', work=out, expect_agent=False)
     u32 = ctypes.windll.user32; u32.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
     res = {'label': a.label, 'binary_sha256': hashlib.sha256((app / 'browser.exe').read_bytes()).hexdigest(),
            'version': json.loads((app / 'version.json').read_text(encoding='utf-8')), 'fixture': base, 'checks': {}, 'failures': []}
@@ -355,6 +360,12 @@ def main() -> int:
         if tls:
             tls.shutdown(); tls.server_close()
         log = app / 'prototype.log'
+        guard.stop()
+        try:
+            guard.check(); G.check_log(log, None, expect_agent=False); G.check_agents_quiet(log)
+            res['agent_guard'] = 'no agent started, no « AGENTS … ready » line in the log'
+        except G.AgentGuardError as e:
+            res['failures'].append(f'agent guard: {e}')
         res['log_tail'] = [l for l in (log.read_text(encoding='utf-8', errors='replace').splitlines() if log.exists() else [])
                            if 'POPUP' in l or 'ERROR' in l][-40:]
         (out / 'result.json').write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding='utf-8')
