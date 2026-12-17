@@ -336,12 +336,14 @@ int wmain(int argc, wchar_t** argv) {
                 Id::profile_delete_failed, Id::profile_delete_disk, Id::profile_delete_gone, Id::profile_undo_failed_body, Id::profile_undo_failed_busy,
                 Id::profile_undo_failed_collision, Id::profile_undo_failed_in_use, Id::profile_undo_failed_write, Id::profile_undo_failed_read,
                 Id::settings_default_browser_open_failed_body};
-            const std::vector<Id> titles{Id::profile_switch_failed, Id::profile_edit_failed, Id::profile_undo_failed, Id::profile_not_deleted, Id::settings_default_browser_open_failed};
+            const std::vector<Id> titles{Id::profile_created_window_failed, Id::profile_window_failed, Id::profile_switch_failed, Id::profile_edit_failed, Id::profile_undo_failed, Id::profile_not_deleted, Id::settings_default_browser_open_failed};
             for (auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {
                 I18n::SetForProcess(lang); const char* tag = lang == I18n::Locale::En ? "en" : "fr";
                 int worst = 0; std::string over;
                 for (Id id : bodies) { const int n = NativeChrome::PopupKit::Measure(c, I18n::T(id), 350, NativeChrome::PopupKit::Type{14, 20}, true).lines; worst = std::max(worst, n); if (n > 3) over += " " + std::to_string(static_cast<int>(id)); }
-                for (const std::wstring& t : {TRF(profile_created_window_failed, L"Famille"), TRF(profile_window_failed, L"Famille")}) { const int n = NativeChrome::PopupKit::Measure(c, t, 350, NativeChrome::PopupKit::Type{14, 20}, true).lines; if (n > 2) over += " title"; }
+                // a profile name is 32 characters at most: the widest one goes in the reason, the titles stay short (review 17/12 b, 4)
+                const std::wstring wide(32, L'W');
+                for (const std::wstring& t : {TRF(profile_created_window_failed_body, wide), TRF(profile_window_failed_body, wide)}) { const int n = NativeChrome::PopupKit::Measure(c, t, 350, NativeChrome::PopupKit::Type{14, 20}, true).lines; worst = std::max(worst, n); if (n > 3) over += " named-reason"; }
                 int titleLines = 0; for (Id id : titles) titleLines = std::max(titleLines, NativeChrome::PopupKit::Measure(c, I18n::T(id), 350, NativeChrome::PopupKit::Type{14, 20, 0, true}, true).lines);
                 std::printf("     %s: longest reason %d line(s) at 350 DIP, longest title %d line(s)%s\n", tag, worst, titleLines, over.c_str());
                 Expect(over.empty() && worst <= 3 && titleLines == 1, (std::string("every profile / default-browser reason fits 3 lines of 350 DIP, titles one line (") + tag + ")").c_str());

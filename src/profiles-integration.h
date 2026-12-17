@@ -199,7 +199,7 @@ void SwitchProfile(const std::wstring& id){
 void OpenProfileInNewWindow(const std::wstring& id){
     if(Profiles::Launch(ProfileExe(),id)){Log(L"PROFILES new window "+id);return;}
     Log(L"PROFILES new window failed "+id+L" (error "+std::to_wstring(GetLastError())+L")");
-    ErrorNotice(TRF(profile_window_failed,ProfileName(id)),TR(profile_window_failed_body));
+    ErrorNotice(TR(profile_window_failed),TRF(profile_window_failed_body,ProfileName(id)));
 }
 void ProfileRowMenu(const std::wstring& id,POINT at,bool keyboard){
     std::vector<CM::Item> items{CM::Command(1,TR(toast_open_in_new_window))};
@@ -253,7 +253,7 @@ void OpenProfileDialog(bool keyboard){
         if(!Profiles::Launch(ProfileExe(),made.id)){
             // QC Réglages 10: said once the dialog has closed (it closes on success).
             Log(L"PROFILES created but its window did not start "+made.id+L" (error "+std::to_wstring(GetLastError())+L")");
-            const std::wstring name=made.name;Defer([name]{ErrorNotice(TRF(profile_created_window_failed,name),TR(profile_created_window_failed_body));});
+            const std::wstring name=made.name;Defer([name]{ErrorNotice(TR(profile_created_window_failed),TRF(profile_created_window_failed_body,name));});
         }
         return L"";
     };
