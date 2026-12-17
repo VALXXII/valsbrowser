@@ -194,13 +194,13 @@ int wmain(int argc, wchar_t** argv) {
     }
     // ---- QC Réglages 5 (drawn): a creation error grows the « Nouveau profil » window DOWNWARD on the drawers' curve, its
     //      top where it was; the line fades in (150 ms, 100 ms reduced); never past the work area's bottom.
-    //      Runs: normal, reduced, owner at the work area's bottom. ----
+    //      QC Réglages 8: the error is « Créer »'s help in the accessible tree. Runs: normal, reduced, owner at the work area's bottom. ----
     for (int run = 0; run < 3; ++run) {
         WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"ProfileUiDialogOwner"; RegisterClassW(&wc);
         RECT work{0, 0, 1280, 1024}; SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
         const int ownerTop = run == 2 ? static_cast<int>(work.bottom) - 260 : 0;
         HWND owner = CreateWindowExW(0, wc.lpszClassName, L"", WS_POPUP, 0, ownerTop, 800, run == 2 ? 260 : 600, nullptr, nullptr, wc.hInstance, nullptr);
-        struct Seen { float h0 = 0, h1 = 0, hMid = 0, hEnd = 0, in1 = -1, inMid = -1, inEnd = -1; RECT r0{}, r1{}, rMid{}, rEnd{}; bool folding = false, foldEnded = false; };
+        struct Seen { float h0 = 0, h1 = 0, hMid = 0, hEnd = 0, in1 = -1, inMid = -1, inEnd = -1; RECT r0{}, r1{}, rMid{}, rEnd{}; bool folding = false, foldEnded = false, help = false; };
         static NativeChrome::ProfileDialog::Dialog* running = nullptr; static Seen seen;
         seen = Seen{};
         NativeChrome::ProfileDialog::Dialog dialog; dialog.Init(wc.hInstance, owner, root); running = &dialog;
@@ -212,6 +212,7 @@ int wmain(int argc, wchar_t** argv) {
             SetTimer(nullptr, 0, 60, [](HWND, UINT, UINT_PTR id1, DWORD) { KillTimer(nullptr, id1); seen.hMid = running->HeightForTest(); seen.rMid = running->WindowForTest(); seen.inMid = running->ErrorInForTest(); });
             SetTimer(nullptr, 0, 800, [](HWND, UINT, UINT_PTR id2, DWORD) {
                 KillTimer(nullptr, id2); seen.hEnd = running->HeightForTest(); seen.rEnd = running->WindowForTest(); seen.foldEnded = !running->FoldingForTest(); seen.inEnd = running->ErrorInForTest();
+                for (const auto& n : running->NodesForTest()) if (n.automationId == L"ProfileDialogAccept" && n.help == L"Profil non créé : le disque est plein. Libérez de la place, puis réessayez.") seen.help = true;
                 running->Cancel(); });
         });
         if (owner) dialog.Run(spec);
@@ -230,6 +231,7 @@ int wmain(int argc, wchar_t** argv) {
         } else {
             Expect(seen.r1.top == seen.r0.top && seen.rMid.top == seen.r0.top && seen.rEnd.top == seen.r0.top && seen.rEnd.bottom > seen.r0.bottom, said("the top stays where it was, the window grows downward").c_str());
         }
+        Expect(seen.help, said("QC Réglages 8: the creation error is « Créer le profil »'s help (screen readers)").c_str());
         if (owner) DestroyWindow(owner);
     }
     // ---- P04 notices (deleted with inline Annuler, restored with Rouvrir) ----

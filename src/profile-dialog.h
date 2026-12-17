@@ -10,6 +10,7 @@
 // A creation error (QC Réglages 5, drawn): the window's top stays where it is and the window grows downward on the
 // drawers' section fold (Downloads::DrawerMotion::fold); the line fades in rising 4 DIP in 150 ms. Reduced motion: the
 // size at once, the line fades in 100 ms. A window that would pass the work area's bottom rises just enough to stay in.
+// Screen readers (QC Réglages 8): an error is announced once, and is the help of what it concerns (« Nom », « Créer »).
 // Keyboard: focus starts in Nom; Tab / Maj+Tab cycle Nom → Icône → Teinte → Intensité → Hex →
 // Annuler → Créer; Entrée in Nom or on Créer submits; Échap cancels.
 #include <windows.h>
@@ -87,16 +88,18 @@ class Dialog {
         SetWindowPos(hwnd_, nullptr, restX_, restY_ + rise, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
+    // QC Réglages 8: a new error is said once (the delete dialog's model: the tree changed, then the words).
+    void Announce(const std::wstring& text) { if (uia_.Listening() && !text.empty()) { uia_.ChildrenChanged(1); uia_.Notify(1, text.c_str(), L"ProfileDialog"); } }   // i18n-exempt: UIA activity id
     // The line's fade (0..1): ease-out over 150 ms, 100 ms reduced.
     float ErrorIn(Motion::Time now) const {
         const float u = Motion::Clamp(static_cast<float>(std::chrono::duration<double, std::milli>(now - errorAt_).count()) / (spec_.reduced ? 100.f : 150.f));
         return 1 - (1 - u) * (1 - u) * (1 - u);
     }
     void Submit() {
-        if (!editor_.CommitName(true)) { editor_.SetFocusStop(ProfileEditor::Name, keyboard_); return; }
+        if (!editor_.CommitName(true)) { editor_.SetFocusStop(ProfileEditor::Name, keyboard_); Announce(ProfileEditor::NameErrorText(editor_.Error())); return; }
         Profiles::NameError ne = Profiles::NameError::None;
         const std::wstring err = spec_.submit ? spec_.submit(editor_.Value(), ne) : L"";
-        if (ne != Profiles::NameError::None) { editor_.ShowNameError(ne); editor_.SetFocusStop(ProfileEditor::Name, keyboard_); return; }
+        if (ne != Profiles::NameError::None) { editor_.ShowNameError(ne); editor_.SetFocusStop(ProfileEditor::Name, keyboard_); Announce(ProfileEditor::NameErrorText(ne)); return; }
         if (!err.empty()) {
             if (error_.empty()) {   // the window grows downward from where its top is, the line fades in (a second error only changes its words)
                 const auto now = Motion::Now();
@@ -104,7 +107,7 @@ class Dialog {
                 errorOpen_.Set(1, now, Motion::Milliseconds(0), spec_.reduced ? Motion::Milliseconds(0) : Downloads::DrawerMotion::fold, Downloads::DrawerMotion::foldSpring);
                 errorShown_ = Motion::Clamp(errorOpen_.Value(now)); SetTimer(hwnd_, FrameTimer, 10, nullptr);
             }
-            error_ = err; Measure(); Resize(true); Invalidate(); return;
+            error_ = err; Measure(); Resize(true); Invalidate(); Announce(err); return;
         }
         accepted_ = true; Close();
     }
@@ -155,6 +158,7 @@ public:
     bool FoldingForTest() const { return errorOpen_.Moving(Motion::Now()); }
     float ErrorInForTest() const { return error_.empty() ? 0.f : ErrorIn(Motion::Now()); }   // the line's fade-in (QC Réglages 5)
     RECT WindowForTest() const { RECT r{}; if (hwnd_) GetWindowRect(hwnd_, &r); return r; }
+    std::vector<Accessibility::Node> NodesForTest() const { return Nodes(); }
     void SubmitForTest() { Submit(); }
 private:
     float Alpha(Motion::Time now) {
@@ -224,19 +228,22 @@ private:
         }
         return DefWindowProcW(h, msg, w, l);
     }
-    void AttachUia() {
-        Accessibility::Host host; host.window = hwnd_;
-        host.nodes = [this] {
+    std::vector<Accessibility::Node> Nodes() const {
             std::vector<Accessibility::Node> nodes; RECT win{}; GetWindowRect(hwnd_, &win);
             Accessibility::Node g; g.key = 1; g.role = Accessibility::Role::Group; g.name = spec_.title; g.help = spec_.body; g.automationId = L"ProfileDialog"; g.focusable = false; g.bounds = win; nodes.push_back(g);
             auto ed = editor_.Nodes(1000, 1, win); nodes.insert(nodes.end(), ed.begin(), ed.end());
             for (int b : {BtnCancel, BtnAccept}) {
                 const auto r = ButtonBox(b); Accessibility::Node n; n.key = b; n.parent = 1; n.role = Accessibility::Role::Button; n.name = b == BtnAccept ? spec_.accept : std::wstring(TR(common_cancel)); n.automationId = b == BtnAccept ? L"ProfileDialogAccept" : L"ProfileDialogCancel";
-                n.bounds = {win.left + Px(r.left), win.top + Px(r.top), win.left + Px(r.right), win.top + Px(r.bottom)}; nodes.push_back(n);
+                n.bounds = {win.left + Px(r.left), win.top + Px(r.top), win.left + Px(r.right), win.top + Px(r.bottom)};
+                if (b == BtnAccept && !error_.empty()) n.help = error_;   // QC Réglages 8: the creation error is « Créer »'s help
+                nodes.push_back(n);
             }
             if (!error_.empty()) { Accessibility::Node e; e.key = 2; e.parent = 1; e.role = Accessibility::Role::Text; e.name = error_; e.focusable = false; nodes.push_back(e); }
             return nodes;
-        };
+    }
+    void AttachUia() {
+        Accessibility::Host host; host.window = hwnd_;
+        host.nodes = [this] { return Nodes(); };
         host.focused = [this]() -> long long { if (focus_) return focus_; const int f = editor_.Focus(); return f ? 1000 + f : 0; };
         host.invoke = [this](long long key) { if (key == BtnCancel || key == BtnAccept) PostMessageW(hwnd_, WM_KEYDOWN, VK_RETURN, 0), focus_ = static_cast<int>(key); else editor_.Accessible(1000, key, 0, 0); };
         host.select = [this](long long key) { editor_.Accessible(1000, key, 1, 0); };
