@@ -197,8 +197,11 @@ inline Modal::Spec Build(const Spec& s, bool anchored) {
             m.title = s.app.empty() ? std::wstring(TR(external_title)) : TRF(external_title_app, s.app);
             m.subtitle = TRF(external_subtitle, s.origin);
             if (!scheme.empty()) { m.checkLabel = TRF(external_always, scheme); m.originCheck = true; m.checkInHeadLane = true; }
-            const std::wstring short_ = s.app.empty() ? std::wstring(TR(downloads_action_open)) : TRF(external_open_app, s.app.substr(0, s.app.find(L' ')));
-            m.buttons = {button(Id::Cancel, TR(common_cancel), Role::Secondary, false, true, false, L"ExternalCancel"), button(Id::Accept, short_, Role::Primary, true, false, true, L"ExternalOpen")};
+            // QA 16/12 Adresse 19 (Designer 17/12): the application's whole name (« Ouvrir Microsoft Teams », was « Ouvrir Microsoft »);
+            // the button grows up to 240 (212 of text), never past « Annuler » and its gap, then the name ends in « … » (tooltip: whole).
+            const std::wstring open = s.app.empty() ? std::wstring(TR(downloads_action_open)) : TRF(external_open_app, s.app);
+            m.buttons = {button(Id::Cancel, TR(common_cancel), Role::Secondary, false, true, false, L"ExternalCancel"), button(Id::Accept, open, Role::Primary, true, false, true, L"ExternalOpen")};
+            m.buttons.back().maxWidth = 240;
         }
         break;
     }

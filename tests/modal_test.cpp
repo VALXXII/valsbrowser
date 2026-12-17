@@ -467,7 +467,12 @@ int wmain(int argc, wchar_t** argv) {
         Check(m.checkLabel.empty() && m.buttons[0].isDefault && m.buttons[0].label == L"Annuler", "external app (third party): Annuler default, no remember");
         s.frame.clear(); s.app = L"Zoom Workplace"; s.detail = L"zoommtg://zoom.us/join";
         m = OriginPrompt::Build(s, true);
-        Check(m.title == L"Ouvrir Zoom Workplace ?" && m.checkLabel == L"Toujours autoriser ce site à ouvrir les liens zoommtg" && m.buttons[1].label == L"Ouvrir Zoom", "external app (known): Paper text");
+        Check(m.title == L"Ouvrir Zoom Workplace ?" && m.checkLabel == L"Toujours autoriser ce site à ouvrir les liens zoommtg" && m.buttons[1].label == L"Ouvrir Zoom Workplace" && m.buttons[1].maxWidth == 240, "external app (known): the whole name in the button, at most 240 (QA Adresse 19, Designer 17/12)");
+        s.app = L"Microsoft Teams"; m = OriginPrompt::Build(s, true);
+        Check(m.buttons[1].label == L"Ouvrir Microsoft Teams", "external app: « Ouvrir Microsoft Teams », never « Ouvrir Microsoft »");
+        I18n::SetForProcess(I18n::Locale::En); m = OriginPrompt::Build(s, true); I18n::SetForProcess(I18n::Locale::Fr);
+        Check(m.buttons[1].label == L"Open Microsoft Teams", "external app (English): « Open Microsoft Teams »");
+        s.app = L"Zoom Workplace";
         int calls = 0; OriginPrompt::Result got;
         p.Show(s, {}, [&](OriginPrompt::Result& r) { ++calls; got = r; });
         Check(m.armMs == 500, "SEC-22 external app: armed 500 ms");
@@ -802,6 +807,21 @@ int wmain(int argc, wchar_t** argv) {
         OriginPrompt::Spec e; e.kind = OriginPrompt::Kind::ExternalApp; e.origin = L"meet.exemple.test"; e.detail = L"mailto:camille.demo@exemple.test";
         const auto m = OriginPrompt::Build(e, true);
         Check(!m.largeTitle && m.checkInHeadLane && m.tileGlyph, "B06: regular title, lane check row");
+        {   // QA 16/12 Adresse 19 (Designer 17/12): the whole name grows the button up to 240, never past « Annuler » and its gap;
+            // a longer one ends in « … » with the whole label in its tooltip; a name that fits has no tooltip.
+            q.SetPageArea({100, 100, 1100, 800});
+            OriginPrompt::Spec a = e; a.app = L"Microsoft Teams"; a.detail = L"msteams:/l/meetup-join/x";
+            q.Show(a, {}, [](OriginPrompt::Result&) {}); q.Surface().FinishAnimationsForTest();
+            { auto& d = q.Surface(); const auto open = d.BoxForTest(Modal::Dialog::ButtonHit(1)), cancel = d.BoxForTest(Modal::Dialog::ButtonHit(0));
+              Check(open.right - open.left < 240 && d.CutButtonTipsForTest() == 0, "Ouvrir Microsoft Teams: whole, no tooltip");
+              Check(cancel.right + 8 <= open.left + .01f, "Ouvrir Microsoft Teams: « Annuler » and its 8 gap kept on the row"); }
+            q.Abort(); q.Surface().FinishAnimationsForTest();
+            a.app = L"Application de visioconférence et de réunions d'équipe pour entreprises"; q.Show(a, {}, [](OriginPrompt::Result&) {}); q.Surface().FinishAnimationsForTest();
+            { auto& d = q.Surface(); const auto open = d.BoxForTest(Modal::Dialog::ButtonHit(1)), cancel = d.BoxForTest(Modal::Dialog::ButtonHit(0));
+              Check(open.right - open.left <= 240.01f && cancel.right + 8 <= open.left + .01f && open.right <= d.WidthForTest() - 16 + .01f, "long name: the button stops at 240, inside the card, « Annuler » untouched");
+              Check(d.CutButtonTipsForTest() == 1 && d.CutButtonTipForTest(1) == L"Ouvrir " + a.app, "long name: « … » on the button, the whole label in its tooltip"); }
+            q.Abort(); q.Surface().FinishAnimationsForTest();
+        }
         q.SetPageArea({100, 100, 1100, 800});
         for (UINT dpiCase = 0; dpiCase < 1; ++dpiCase) {
             q.Show(e, {}, [](OriginPrompt::Result&) {}); q.Surface().FinishAnimationsForTest(); auto& d = q.Surface();
