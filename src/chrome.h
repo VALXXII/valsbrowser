@@ -1466,7 +1466,8 @@ public:
         if(!full){if(shown)target->PopAxisAlignedClip();return fill;}   // compact: the icon alone
         const bool closeShown=h>0||focus==CloseBase+i;
         const auto t=Sidebar::TitleIn(rb,closeShown);
-        const float rest=h>0?K::titleRest+(K::titleHover-K::titleRest)*h:asleep?.32f:K::titleRest;
+        // A sleeping row's title rests at 32 % and its hover rises from there (Onglets 5: it no longer jumps to the awake rest first).
+        const float restBase=asleep?.32f:K::titleRest,rest=restBase+(K::titleHover-restBase)*h;
         const float o=(rest+(K::titleActive-rest)*emphasis)*labels*alpha;
         FadedText(title,R(t),Design::Type::label.size,o,false,active,0);
         if(closeShown){const auto cb=R(Sidebar::CloseIn(rb));const float press=motion?motion->Visual(CloseBase+i,now).press:0;
