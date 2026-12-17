@@ -7,9 +7,9 @@
 // (Profiles::Create + open its window) and returns an error to show, or "" to close.
 //
 // Motion (P05): 150 ms opacity (+4 DIP rise) in, 120 ms out; reduced motion: opacity only.
-// A creation error folds its line open on the drawers' section fold (Downloads::DrawerMotion::fold, as the bookmark
-// popover's address help): the window grows and re-centres gliding, the line fades in under its clip, tucked 8 DIP
-// up as it opens (QC Réglages 5); reduced motion: at once.
+// A creation error (QC Réglages 5, drawn): the window's top stays where it is and the window grows downward on the
+// drawers' section fold (Downloads::DrawerMotion::fold); the line fades in rising 4 DIP in 150 ms. Reduced motion: the
+// size at once, the line fades in 100 ms. A window that would pass the work area's bottom rises just enough to stay in.
 // Keyboard: focus starts in Nom; Tab / Maj+Tab cycle Nom → Icône → Teinte → Intensité → Hex →
 // Annuler → Créer; Entrée in Nom or on Créer submits; Échap cancels.
 #include <windows.h>
@@ -48,6 +48,7 @@ class Dialog {
     int focus_ = None, hover_ = None, pressed_ = None; std::wstring error_;
     Motion::Time opened_{}; bool entering_ = false, leaving_ = false; Motion::Time left_{};
     Downloads::Lane errorOpen_; float errorShown_ = 0;   // the error line's fold (0..1) and its value for this frame
+    Motion::Time errorAt_{}; bool errorFading_ = false; int anchorTop_ = 0;   // when the line began to fade in; the top it keeps
     static constexpr UINT_PTR FrameTimer = 1;
     float Scale() const { return dpi_ / 96.f; }
     int Px(float dip) const { return static_cast<int>(std::lround(dip * Scale())); }
@@ -67,9 +68,13 @@ class Dialog {
     }
     void Invalidate() { if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE); }
     void PlaceEditor() { editor_.Place({Layout::pad, EditorTop()}, Scale(), !leaving_); }
-    void Resize() {
+    // keepTop: an error's growth keeps the top (anchorTop_) and goes downward. Always inside the work area: a window
+    // whose bottom would pass it rises just as much (frame by frame while it grows: it glides, never jumps).
+    void Resize(bool keepTop = false) {
         RECT o{}; GetWindowRect(owner_, &o); const int w = Px(Layout::width), h = Px(height_);
-        const int x = o.left + (o.right - o.left - w) / 2, y = o.top + std::max<int>(Px(80), (o.bottom - o.top - h) / 3);
+        const int x = o.left + (o.right - o.left - w) / 2; int y = keepTop ? anchorTop_ : o.top + std::max<int>(Px(80), (o.bottom - o.top - h) / 3);
+        MONITORINFO mi{}; mi.cbSize = sizeof(mi);
+        if (GetMonitorInfoW(MonitorFromWindow(owner_, MONITOR_DEFAULTTONEAREST), &mi)) y = std::max<int>(mi.rcWork.top, std::min<int>(y, mi.rcWork.bottom - h));
         restX_ = x; restY_ = y;
         SetWindowPos(hwnd_, HWND_TOP, x, y, w, h, SWP_NOACTIVATE); NativeUI::ConfigureShadowlessPopup(hwnd_, Layout::radius); chrome_.Resize(); PlaceEditor();
     }
@@ -82,18 +87,24 @@ class Dialog {
         SetWindowPos(hwnd_, nullptr, restX_, restY_ + rise, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
+    // The line's fade (0..1): ease-out over 150 ms, 100 ms reduced.
+    float ErrorIn(Motion::Time now) const {
+        const float u = Motion::Clamp(static_cast<float>(std::chrono::duration<double, std::milli>(now - errorAt_).count()) / (spec_.reduced ? 100.f : 150.f));
+        return 1 - (1 - u) * (1 - u) * (1 - u);
+    }
     void Submit() {
         if (!editor_.CommitName(true)) { editor_.SetFocusStop(ProfileEditor::Name, keyboard_); return; }
         Profiles::NameError ne = Profiles::NameError::None;
         const std::wstring err = spec_.submit ? spec_.submit(editor_.Value(), ne) : L"";
         if (ne != Profiles::NameError::None) { editor_.ShowNameError(ne); editor_.SetFocusStop(ProfileEditor::Name, keyboard_); return; }
         if (!err.empty()) {
-            if (error_.empty()) {   // the line folds open (a second error only changes its words)
+            if (error_.empty()) {   // the window grows downward from where its top is, the line fades in (a second error only changes its words)
                 const auto now = Motion::Now();
+                anchorTop_ = restY_; errorAt_ = now; errorFading_ = true;
                 errorOpen_.Set(1, now, Motion::Milliseconds(0), spec_.reduced ? Motion::Milliseconds(0) : Downloads::DrawerMotion::fold, Downloads::DrawerMotion::foldSpring);
-                errorShown_ = Motion::Clamp(errorOpen_.Value(now)); if (errorOpen_.Moving(now)) SetTimer(hwnd_, FrameTimer, 10, nullptr);
+                errorShown_ = Motion::Clamp(errorOpen_.Value(now)); SetTimer(hwnd_, FrameTimer, 10, nullptr);
             }
-            error_ = err; Measure(); Resize(); Invalidate(); return;
+            error_ = err; Measure(); Resize(true); Invalidate(); return;
         }
         accepted_ = true; Close();
     }
@@ -107,12 +118,16 @@ class Dialog {
         PopupKit::DrawText(chrome_, spec_.title, {Layout::pad, Layout::pad, Layout::width - Layout::pad, Layout::pad + 20}, PopupKit::Type{16, 20, -.16f, true}, PopupKit::White(1));
         PopupKit::DrawText(chrome_, spec_.body, {Layout::pad, Layout::pad + 24, Layout::width - Layout::pad, Layout::pad + 24 + bodyH_}, PopupKit::Type{14, 20}, PopupKit::White(.7f), true);
         editor_.Paint(chrome_, {Layout::pad, EditorTop()});
-        if (!error_.empty() && errorShown_ > .002f) {   // clipped to its open part, fading in, tucked up while it folds
-            const float top = EditorTop() + editor_.Height() + Layout::gap, y = top - (1 - errorShown_) * Downloads::DrawerMotion::foldTravel;
-            const bool folding = errorShown_ < 1;
-            if (folding) { t->PushAxisAlignedClip(D2D1::RectF(0, top, Layout::width, top + ErrorH()), D2D1_ANTIALIAS_MODE_ALIASED); t->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), errorShown_), nullptr); }
-            PopupKit::DrawText(chrome_, error_, {Layout::pad, y, Layout::width - Layout::pad, y + 20}, PopupKit::Type{14, 20}, D2D1::ColorF(Design::Danger::r, Design::Danger::g, Design::Danger::b, 1), true);
-            if (folding) { t->PopLayer(); t->PopAxisAlignedClip(); }
+        if (!error_.empty() && errorShown_ > .002f) {   // fading in, rising 4 DIP; kept above the buttons while the room opens
+            const float e = ErrorIn(Motion::Now()), top = EditorTop() + editor_.Height() + Layout::gap, y = top + (spec_.reduced ? 0.f : 4 * (1 - e));
+            const bool clipped = errorShown_ < 1, layered = e < .998f;
+            if (e > .002f) {
+                if (clipped) t->PushAxisAlignedClip(D2D1::RectF(0, top, Layout::width, top + ErrorH() + Layout::actionsTop), D2D1_ANTIALIAS_MODE_ALIASED);
+                if (layered) t->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), e), nullptr);
+                PopupKit::DrawText(chrome_, error_, {Layout::pad, y, Layout::width - Layout::pad, y + 20}, PopupKit::Type{14, 20}, D2D1::ColorF(Design::Danger::r, Design::Danger::g, Design::Danger::b, 1), true);
+                if (layered) t->PopLayer();
+                if (clipped) t->PopAxisAlignedClip();
+            }
         }
         for (int b : {BtnCancel, BtnAccept}) {
             const auto box = ButtonBox(b); const bool accept = b == BtnAccept; const float lift = (hover_ == b ? .06f : 0) + (pressed_ == b ? .04f : 0);
@@ -138,6 +153,8 @@ public:
     void SetDraftForTest(const Profiles::Profile& p) { editor_.SetValue(p); }
     float HeightForTest() const { return height_; }   // DIP, as shown now (the error line's fold included)
     bool FoldingForTest() const { return errorOpen_.Moving(Motion::Now()); }
+    float ErrorInForTest() const { return error_.empty() ? 0.f : ErrorIn(Motion::Now()); }   // the line's fade-in (QC Réglages 5)
+    RECT WindowForTest() const { RECT r{}; if (hwnd_) GetWindowRect(hwnd_, &r); return r; }
     void SubmitForTest() { Submit(); }
 private:
     float Alpha(Motion::Time now) {
@@ -150,9 +167,12 @@ private:
         const auto now = Motion::Now(); const float a = Alpha(now);
         Present(a, entering_ || leaving_ ? (leaving_ ? 1.f : Motion::Clamp(static_cast<float>(std::chrono::duration<double, std::milli>(now - opened_).count()) / 150.f)) : 1.f);
         const bool folding = errorOpen_.Moving(now); const float shown = Motion::Clamp(errorOpen_.Value(now));
-        if (shown != errorShown_ && !leaving_) { errorShown_ = shown; Measure(); Resize(); Invalidate(); }   // one height per frame, the last one exact
+        if (shown != errorShown_ && !leaving_) { errorShown_ = shown; Measure(); Resize(true); Invalidate(); }   // one height per frame, the last one exact
+        const bool fading = !error_.empty() && ErrorIn(now) < 1;
+        if (fading || errorFading_) Invalidate();   // the fade's frames, and the one that lands it
+        errorFading_ = fading;
         if (leaving_ && a <= 0) { KillTimer(hwnd_, FrameTimer); done_ = true; PostMessageW(owner_, WM_NULL, 0, 0); }
-        else if (!entering_ && !leaving_ && !folding) KillTimer(hwnd_, FrameTimer);
+        else if (!entering_ && !leaving_ && !folding && !fading) KillTimer(hwnd_, FrameTimer);
     }
     int Hit(float x, float y) const { for (int b : {BtnCancel, BtnAccept}) { const auto r = ButtonBox(b); if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return b; } return None; }
     static LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
@@ -235,7 +255,7 @@ public:
     // Modal. Returns true when `submit` succeeded.
     bool Run(Spec spec) {
         if (!owner_ || hwnd_) return false;
-        spec_ = std::move(spec); done_ = accepted_ = false; error_.clear(); errorOpen_.Snap(0); errorShown_ = 0; focus_ = hover_ = pressed_ = None; keyboard_ = spec_.keyboard;
+        spec_ = std::move(spec); done_ = accepted_ = false; error_.clear(); errorOpen_.Snap(0); errorShown_ = 0; errorFading_ = false; focus_ = hover_ = pressed_ = None; keyboard_ = spec_.keyboard;
         hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED, L"LisiereProfileDialog", spec_.title.c_str(), WS_POPUP | WS_CLIPCHILDREN, 0, 0, 1, 1, owner_, nullptr, instance_, this);
         if (!hwnd_) return false;
         SetLayeredWindowAttributes(hwnd_, 0, 0, LWA_ALPHA);
