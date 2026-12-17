@@ -31,6 +31,19 @@ inline View Of(const AgentStatus::Status& s) {
     return {"starting", Text::None, false, false};
 }
 
+// QC chat 3: why the chat's own download (private Node + adapter) failed, in the words the person can act on — never
+// « Vérifiez la connexion » for a full disk or a damaged file. The raw cause (file, Windows error) only goes to the log.
+enum class PrepareWhy { Network, Disk, Damaged, Other };
+inline PrepareWhy WhyPrepareFailed(AgentRuntime::PrepareError e) {
+    using E = AgentRuntime::PrepareError;
+    switch (e) {
+    case E::Network: return PrepareWhy::Network;
+    case E::Disk: return PrepareWhy::Disk;
+    case E::Integrity: case E::Archive: return PrepareWhy::Damaged;
+    default: return PrepareWhy::Other;
+    }
+}
+
 // A turn that failed because the agent stopped answering (its CLI closed — « Query closed before response received » —,
 // the process ended, a sign-in refused): the host asks the agents' one status again, then shows ONE card for the real cause
 // with its action — never the generic « Quelque chose n'a pas fonctionné ».

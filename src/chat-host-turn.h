@@ -189,6 +189,11 @@ void DetectAgents(std::function<void()> then = nullptr) {
 void StartSession();
 // Downloads the private Node and the adapter (pinned fingerprints), with the progress in the panel, then starts.
 std::shared_ptr<std::atomic<bool>> prepareCancel;
+// QC chat 3: the strip's words for a failed download — the step and its cause, the strip's « Réessayer » is the next step
+std::wstring PrepareFailedText(AgentRuntime::PrepareError e) {
+    using PW = ChatAgentStatus::PrepareWhy; const PW why = ChatAgentStatus::WhyPrepareFailed(e);
+    return TRF(chat_agent_prepare_failed, why == PW::Network ? TR(chat_agent_why_network) : why == PW::Disk ? TR(chat_agent_why_disk) : why == PW::Damaged ? TR(chat_agent_why_damaged) : TR(chat_agent_why_other));
+}
 void PrepareAgent(const std::string& id, std::function<void(bool)> then) {
     const auto* def = AgentOf(id); if (!def || preparing) { if (then) then(false); return; }
     // « Ton agent » (Val's decision via Fix, 24/11): without a usable CLI — missing, too old, Claude Desktop only, a failed
@@ -241,7 +246,7 @@ void PrepareAgent(const std::string& id, std::function<void(bool)> then) {
                 if (const auto* def = AgentOf(id)) { AgentStatus::Status s = AgentStatus::Get(def->rt); s.runtimeReady = ok; ApplyStatus(id, s); AgentStatus::Refresh(def->rt); }
                 a.prepared = ok;
             }
-            else { a.status = "error"; a.detail = TR(chat_agent_unavailable);
+            else { a.status = "error"; a.prepareError = shared->result.error; a.detail = PrepareFailedText(shared->result.error);   // QC chat 3: « Préparation échouée : <cause> », never « Indisponible »
                 if (!turn.active) { Acp::Error e; e.code = Acp::ErrorCode::NeedsPrepare; SendError(ProblemFor(e, id), std::string(AgentRuntime::PrepareErrorName(shared->result.error)) + " " + shared->result.detail); } }   // a waiting turn says it itself
             SendState(); if (then) then(ok);
         });
@@ -430,7 +435,7 @@ void OnStarted(const Acp::StartResult& r) {
         Strip("auth", "danger", TRF(chat_strip_disconnected, W(Agent().name)), "connect", TR(chat_action_connect));
         break;
     case Acp::StartState::NotInstalled: info.status = "notInstalled"; info.detail = TR(chat_agent_not_installed); break;
-    default: info.status = "error"; info.detail = r.error.code == Acp::ErrorCode::CliTooOld ? TR(chat_agent_too_old) : TR(chat_agent_unavailable); break;
+    default: info.status = "error"; info.detail = r.error.code == Acp::ErrorCode::CliTooOld ? TR(chat_agent_too_old) : TRF(chat_agent_unavailable, W(Agent().name)); break;   // QC chat 3: « X n'a pas pu démarrer », never « Indisponible »
     }
     // not ready: no process is left. The object is kept after AuthRequired only (Session::Authenticate starts from it).
     if (session && r.state != Acp::StartState::AuthRequired) { session->Dispose(); disposed.push_back(std::move(session)); session.reset(); }

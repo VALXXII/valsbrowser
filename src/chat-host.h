@@ -326,6 +326,7 @@ Acp::Resolver AgentResolver(AgentRuntime::Environment env, AgentRuntime::Agent r
 struct AgentInfo {   // what the panel shows for one agent (state.agents)
     std::string status = "starting"; std::wstring detail; double progress = -1; bool cli = false, prepared = false, known = false;
     bool signedIn = false;   // seen signed in since Browser started (a detection said so, or a session was ready): « plus connecté » is true only then
+    AgentRuntime::PrepareError prepareError = AgentRuntime::PrepareError::None;   // QC chat 3: why its last download failed (the card's words)
     std::vector<Acp::AuthMethod> auth; std::vector<Acp::ConfigOption> options; Acp::ModeState modes; Acp::Capabilities caps; std::vector<Acp::Command> commands;
 };
 std::map<std::string, AgentInfo> agentInfo;
@@ -671,7 +672,11 @@ Problem ProblemFor(const Acp::Error& e, const std::string& agent) {
     switch (e.code) {
     case Acp::ErrorCode::NotInstalled: p.title = TRF(chat_err_not_installed_title, name); p.message = TRF(chat_err_not_installed, name); p.install = true; p.retry = false; break;
     case Acp::ErrorCode::CliTooOld: p.title = TRF(chat_err_too_old_title, name); p.message = TRF(chat_err_too_old, name); p.install = true; p.retry = false; break;
-    case Acp::ErrorCode::NeedsPrepare: p.title = TR(chat_err_prepare_title); p.message = TR(chat_err_prepare); break;
+    case Acp::ErrorCode::NeedsPrepare: {   // QC chat 3: the download's real cause — a disk or a damaged file never says « Vérifiez la connexion »
+        using PW = ChatAgentStatus::PrepareWhy; const PW why = ChatAgentStatus::WhyPrepareFailed(agentInfo[agent].prepareError);
+        p.title = TR(chat_err_prepare_title);
+        p.message = why == PW::Disk ? TR(chat_err_prepare_disk) : why == PW::Damaged ? TR(chat_err_prepare_damaged) : why == PW::Other ? TR(chat_err_prepare_other) : TR(chat_err_prepare);
+        break; }
     case Acp::ErrorCode::AuthRequired: p.title = TRF(chat_err_auth_title, name); p.message = TR(chat_err_auth); p.connect = true; p.retry = false; break;
     case Acp::ErrorCode::ProcessExited: case Acp::ErrorCode::SpawnFailed: p.title = TRF(chat_err_exited_title, name); p.message = TR(chat_err_exited); break;
     case Acp::ErrorCode::Timeout: p.title = TRF(chat_err_timeout_title, name); p.message = TR(chat_err_timeout); break;

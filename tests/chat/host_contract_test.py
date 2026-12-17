@@ -767,6 +767,14 @@ check(0 <= add_att.find('composerAttachments.size() >= 10') < add_att.find('TR(c
       'QC 2: the 11th image is refused with its own reason (10 images at most), never the size and kinds')
 pick = block_after(ui, 'void PickImage(')
 check('TR(chat_err_image_heavy)' in pick and '(9u << 20)' in pick, 'QC 2: a picked file over 9 Mo says « trop lourde »')
+# QC 3: a failed download says « Préparation échouée : <cause> » on the strip and its cause on the card; never « Indisponible »
+prep = block_after(turn, 'void PrepareAgent(')
+check('a.prepareError = shared->result.error; a.detail = PrepareFailedText(shared->result.error);' in prep and 'TR(chat_agent_unavailable)' not in turn,
+      'QC 3: the strip of a failed download names its cause (never « Indisponible »)')
+pf = case_of(host_h, 'case Acp::ErrorCode::NeedsPrepare:')
+check('WhyPrepareFailed(agentInfo[agent].prepareError)' in pf and all(x in pf for x in ('TR(chat_err_prepare_disk)', 'TR(chat_err_prepare_damaged)', 'TR(chat_err_prepare_other)')),
+      'QC 3: the card of a failed download says its cause (disk, damaged, other), « Vérifiez la connexion » for the network only')
+check('{0}' in CAT['chat_agent_unavailable'][0] and 'Indisponible' not in CAT['chat_agent_unavailable'][0], 'QC 3: a session that does not start says « X n\'a pas pu démarrer »', CAT['chat_agent_unavailable'])
 
 ok = all(checks)   # every contract above counts (the checks added after the first total were printed but never failed the run)
 print(f'{sum(checks)} / {len(checks)} host contracts')
