@@ -510,8 +510,11 @@ bool ScreenShareUnblock(){
 void TabOpenRefused(const std::shared_ptr<Tab>& t,const std::wstring& uri){
     if(!t||t->closed||halted)return;
     const std::wstring key=OriginOf(t->uri);
+    // Who asked for the other kinds stays (a frame's screen-share block is unblocked for that frame's site).
+    const auto* was=SiteStateOf(t);const std::wstring asker=was?was->requester:std::wstring();
     RecordSiteAnswer(t,key,{SiteRequest::Kind::Popups},false,false,false);
     auto* st=SiteStateOf(t);if(!st)return;
+    if(!asker.empty())st->requester=asker;
     const bool first=st->popupCount==0;++st->popupCount;
     if(!BlockedTabShown(uri).empty())NativeChrome::PopupAllows::Remember(st->popups,uri);
     Log(L"POPUP refused without a click: "+std::to_wstring(st->popupCount)+L" for this page");
