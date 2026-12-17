@@ -1,4 +1,4 @@
-﻿param([switch]$SkipCard, [switch]$SkipForms)
+﻿param([switch]$SkipCard, [switch]$SkipForms, [ValidateSet('', 'listener', 'host', 'seed')][string]$Build = '', [switch]$Prebuilt)
 # Screen-reader QA (real windows: run it on the test server under the screen lock, never on a person's desktop). A UI
 # Automation client (tests/accessibility/uia_listen.cpp) hears what Narrator would hear, without speaking: every
 # notification, live region, system alert and focus change on the desktop, and the UI Automation tree of our popups.
@@ -12,6 +12,9 @@
 #      never a second time from the page (notification, live region, alert, or the focused field's description).
 # Agent guard: the host starts through Use-AgentGuardBrowser (BROWSER_ANNOTATIONS_TEST=1, empty agent folders).
 # Evidence: build\screen-reader\ (the listener logs, the host log excerpt, captures of the list and the bubble).
+# Compiling apart (a shared machine that hands out one compile place at a time): -Build listener|host|seed compiles that
+# one program and stops; -Prebuilt then runs without compiling (part A uses e2e_install.py --prebuilt: run
+# tests/update-integration/run_all.py, or e2e_install.py once, before it).
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 . (Join-Path $PSScriptRoot 'job_guard.ps1')   # every process started here dies with this script, even interrupted
@@ -60,10 +63,20 @@ public static class SR {
 "     window animations (SPI_GETCLIENTAREAANIMATION): $([SR]::Animations())"
 New-Item -ItemType Directory -Force $work, $evidence | Out-Null
 
-# ---- the listener ------------------------------------------------------------------------------------------------------
-$listener = Join-Path $work 'uia_listen.exe'
-& $gxx -std=c++17 -O1 -Wall -Wextra -static -municode tests/accessibility/uia_listen.cpp -o $listener -lole32 -loleaut32 -luuid
-if ($LASTEXITCODE -ne 0) { throw 'uia_listen build failed' }
+# ---- the three programs ------------------------------------------------------------------------------------------------
+$bin = Join-Path $work 'bin'; New-Item -ItemType Directory -Force $bin | Out-Null
+$listener = Join-Path $bin 'uia_listen.exe'; $hostBuilt = Join-Path $bin 'browser.exe'; $seed = Join-Path $bin 'autofill_seed.exe'
+$builds = [ordered]@{
+  listener = { & $gxx -std=c++17 -O1 -Wall -Wextra -static -municode tests/accessibility/uia_listen.cpp -o $listener -lole32 -loleaut32 -luuid }
+  host = { & $gxx -std=c++17 -O1 -w -static -municode -mwindows -DBROWSER_NO_ANNOTATIONS -DTVG_STATIC '-Ideps/thorvg-1.1.3/inc' -Isrc '-Ideps/webview2/build/native/include' tests/e2e/mtls_host.cpp src/native-lottie.cpp src/update-core.cpp src/update-package.cpp src/update-toast.cpp src/annotations.cpp src/agent-connect.cpp build/lottie-backend/src/libthorvg-1.a -o $hostBuilt -lole32 -luuid -lcomctl32 -lshlwapi -lgdi32 -ld2d1 -ldwrite -lwindowscodecs -ldwmapi -lwinhttp -lbcrypt -lshell32 -luser32 -lkernel32 -ladvapi32 -lcrypt32 -loleaut32 -luserenv }
+  seed = { & $gxx -std=c++17 -O1 -static -municode -Isrc tests/e2e/autofill_seed.cpp -o $seed -lshell32 -lole32 -ladvapi32 }
+}
+if ($Build) { & $builds[$Build]; if ($LASTEXITCODE -ne 0) { "FAIL build $Build"; exit 1 }; "built $Build"; exit 0 }
+foreach ($name in $builds.Keys) {
+  $exe = @{ listener = $listener; host = $hostBuilt; seed = $seed }[$name]
+  if ($Prebuilt) { if (!(Test-Path $exe)) { throw "-Prebuilt: $exe is missing (run with -Build $name first)" } }
+  else { & $builds[$name]; if ($LASTEXITCODE -ne 0) { throw "$name build failed" } }
+}
 function Start-Listen([string]$name) {
   $log = Join-Path $evidence "uia-$name.log"; $stop = Join-Path $work "stop-$name"; Remove-Item $stop -ErrorAction SilentlyContinue
   $p = Start-Process -FilePath $listener -ArgumentList "`"$log`"", "`"$stop`"" -PassThru -WindowStyle Hidden
@@ -81,7 +94,7 @@ function Events($lines, [string]$kind) {
 if (!$SkipCard) {
   "---- A. update card (production host, mock transport)"
   $l = Start-Listen 'card'
-  try { & python -I tests/update-integration/e2e_install.py *> (Join-Path $evidence 'e2e_install.log'); $code = $LASTEXITCODE } finally { $lines = Stop-Listen $l }
+  try { & python -I tests/update-integration/e2e_install.py @(if ($Prebuilt) { '--prebuilt' }) *> (Join-Path $evidence 'e2e_install.log'); $code = $LASTEXITCODE } finally { $lines = Stop-Listen $l }
   Check ($code -eq 0) "e2e_install.py (mock transport) passed (exit $code; evidence\e2e_install.log)"
   Check (@($lines | Where-Object { $_ -match "`tREADY notifications" }).Count -eq 1) 'the listener hears notifications (IUIAutomation5)'
   $notes = @(Events $lines 'NOTE' | Where-Object { $_.process -ieq 'host_e2e.exe' })
@@ -104,13 +117,9 @@ if (!$SkipForms) {
   function HostPids { Get-CimInstance Win32_Process -Filter "Name='browser.exe'" | Where-Object { $_.ExecutablePath -ieq $hostExe } | ForEach-Object ProcessId }
   foreach ($p in HostPids) { Stop-Process -Id $p -Force }
   Remove-Item $hostDir, $pki -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force $hostDir, $pki | Out-Null
-  & $gxx -std=c++17 -O1 -w -static -municode -mwindows -DBROWSER_NO_ANNOTATIONS -DTVG_STATIC '-Ideps/thorvg-1.1.3/inc' -Isrc '-Ideps/webview2/build/native/include' tests/e2e/mtls_host.cpp src/native-lottie.cpp src/update-core.cpp src/update-package.cpp src/update-toast.cpp src/annotations.cpp src/agent-connect.cpp build/lottie-backend/src/libthorvg-1.a -o $hostExe -lole32 -luuid -lcomctl32 -lshlwapi -lgdi32 -ld2d1 -ldwrite -lwindowscodecs -ldwmapi -lwinhttp -lbcrypt -lshell32 -luser32 -lkernel32 -ladvapi32 -lcrypt32 -loleaut32 -luserenv
-  if ($LASTEXITCODE -ne 0) { throw 'host build failed' }
+  Copy-Item $hostBuilt $hostExe
   Copy-Item (Join-Path $root 'deps\webview2\build\native\x64\WebView2Loader.dll') $hostDir; Copy-Item (Join-Path $root 'assets') "$hostDir\assets" -Recurse
   [IO.File]::WriteAllText((Join-Path $hostDir 'profiles.txt'), "browser-profiles 1`nlast=default`np=default|house|0|0|1|Personnel`n")
-  $seed = Join-Path $work 'autofill_seed.exe'
-  & $gxx -std=c++17 -O1 -static -municode -Isrc tests/e2e/autofill_seed.cpp -o $seed -lshell32 -lole32 -ladvapi32
-  if ($LASTEXITCODE -ne 0) { throw 'seed helper build failed' }
   & $seed $hostDir $origin '-' '-' 'valentin.m@example.com' 'valerie.d@example.org'   # « - »: no account, nothing in the vault
   Check ($LASTEXITCODE -eq 0) 'synthetic profile: two fictitious typed e-mails, no account'
   $o = 'C:\Program Files\Git\usr\bin\openssl.exe'; $ErrorActionPreference = 'Continue'
