@@ -43,6 +43,13 @@ static void StoreTests(const std::wstring& dir) {
     auto m = s.Match(L"va", 5); Check(m.size() == 2 && m[0] == L"VAL@atelier-lumen.fr", "match: most recently used first");
     Check(s.Match(L"", 5).empty() && s.Match(L"zz", 5).empty(), "match: an empty or unknown prefix gives nothing");
     Check(s.Touch(L"valentin.m@exemple.test", 50) && s.Match(L"va", 5)[0] == L"valentin.m@exemple.test", "a pick refreshes the date only");
+    {   // QC Réglages 3: Réglages › Adresses e‑mail lists most recently used first; « Annuler » puts an entry back as it was.
+        Store r = s; Check(r.Recent() == std::vector<std::wstring>{L"valentin.m@exemple.test", L"VAL@atelier-lumen.fr"}, "Recent(): every e-mail, most recently used first");
+        const Entry kept = r.Entries()[0]; Check(r.Remove(kept.value) && r.Restore(kept) && r.Entries().size() == 2, "Restore(): the removed entry comes back");
+        bool same = false; for (const auto& e : r.Entries()) same = same || e == kept; Check(same, "Restore(): its date and count kept");
+        Entry older = kept; older.used = 1; Check(!r.Restore(older), "Restore(): an address used again meanwhile keeps its new date (never overwritten)");
+        Entry bad; bad.value = L"pas-une-adresse"; Check(!r.Restore(bad), "Restore(): never a value that is not an e-mail");
+    }
     // File round trip and damage.
     std::ostringstream o; s.Write(o); std::istringstream in(o.str()); bool damaged = true; Store back = Store::Read(in, &damaged);
     Check(!damaged && back == s, "file round trip (header, lines, trailer with digest)");

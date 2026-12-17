@@ -1,0 +1,195 @@
+// QC 16/12 « Réglages » (controle-qualite-2026-12-16.md, drawings qc-dessins/reglages/valeurs-reglages.md) on the real
+// drawer with SYNTHETIC hooks: search finds « Profils » / « Gérer les mots de passe » (2), the two custom search errors (7),
+// the texts of 6 / 13 / 14, the card's exit (5) and its place in a short drawer (18), « Tout retirer » removed at once
+// with « Annuler » (1), Confidentialité › « Adresses e‑mail » (3). Captures (96 / 192 dpi, FR and EN) go to <capture
+// folder>. Nothing on the machine is read or written (the hooks are fakes); the owner window sits off-screen.
+// Usage: settings_qc_test.exe <repo root> <capture folder>
+#include <windows.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+#include "../src/chrome.h"
+#include "../src/settings-panel.h"
+
+using namespace NativeChrome;
+using SettingsUI::Kind;
+static int failures = 0, checks = 0;
+static void Check(bool ok, const char* what) { ++checks; if (!ok) { ++failures; std::printf("FAIL %s\n", what); } else std::printf("ok   %s\n", what); }
+static const SettingsUI::Slot* Hit(const std::vector<SettingsUI::Slot>& slots, int hit) { for (auto& s : slots) if (s.hit == hit) return &s; return nullptr; }
+static const SettingsUI::Slot* OfKind(const std::vector<SettingsUI::Slot>& slots, Kind k) { for (auto& s : slots) if (s.kind == k) return &s; return nullptr; }
+static const Accessibility::Node* Node(const std::vector<Accessibility::Node>& nodes, int hit) { const long long key = SettingsUI::Drawer::UiaKey(hit); for (auto& n : nodes) if (n.key == key) return &n; return nullptr; }
+static bool Finds(const std::wstring& q, int hit, bool profiles, bool vault) {
+    for (const auto& r : SettingsUI::SearchSettings(q, false, true, false, profiles, vault)) if (r.entry->hit == hit) return true;
+    return false;
+}
+static bool InOrder(const SettingsUI::Drawer& dr, int hit) { const auto o = dr.FocusOrderForTest(); return std::find(o.begin(), o.end(), hit) != o.end(); }
+static std::wstring Joined(const SettingsUI::Slot& s) { std::wstring t; for (const auto& l : s.lines) t += (t.empty() ? L"" : L" ") + l; return t.empty() ? s.text : t; }
+
+int wmain(int argc, wchar_t** argv) {
+    if (argc < 3) { std::printf("usage: settings_qc_test <repo root> <capture folder>\n"); return 2; }
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) { std::printf("FAIL native COM initialization\n"); return 1; }
+    const std::wstring root = argv[1], shots = argv[2];
+    CreateDirectoryW(shots.c_str(), nullptr);
+    I18n::SetForProcess(I18n::Locale::Fr);
+    HINSTANCE hi = GetModuleHandleW(nullptr);
+    WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = hi; wc.lpszClassName = L"SettingsQcOwner"; RegisterClassW(&wc);
+    HWND owner = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"owner", WS_POPUP | WS_VISIBLE, -32000, -32000, 1100, 1060, nullptr, nullptr, hi, nullptr);
+
+    // ---- Texts (no window) ----------------------------------------------------------------------------------------
+    Check(Finds(L"profil", SettingsUI::CatProfiles, true, false) && !Finds(L"profil", SettingsUI::CatProfiles, false, false), "2: « profil » finds « Profils » (only when the root lists it)");
+    Check(Finds(L"mots de passe", SettingsUI::ManagePasswords, true, true) && !Finds(L"mots de passe", SettingsUI::ManagePasswords, true, false), "2: « Gérer les mots de passe » found only while the vault is active");
+    Check(std::wstring(SettingsUI::CustomSearchError(L"https://exemple.fr/?q=")) == TR(settings_custom_search_error), "7: no %s: the « %s » message");
+    Check(std::wstring(SettingsUI::CustomSearchError(L"exemple fr/?q=%s")) == TR(settings_custom_search_invalid) && std::wstring(TR(settings_custom_search_invalid)).find(L"https://") != std::wstring::npos, "7: %s there but not an address: what to fix");
+    Check(std::wstring(TR(language_pending)) == L"Fermez toutes les fenêtres de Browser pour l’appliquer.", "13: « Fermez toutes les fenêtres de Browser pour l’appliquer. »");
+    Check(std::wstring(TR(settings_no_sites)) == L"Aucun site n’a demandé d’accès.", "14: « Aucun site n’a demandé d’accès. »");
+    Check(std::wstring(TR(language_save_failed)).find(L"disque") != std::wstring::npos, "6: the language failure says why (the disk) and what to do");
+    I18n::SetForProcess(I18n::Locale::En);
+    Check(std::wstring(TR(language_pending)) == L"Close all Browser windows to apply it." && std::wstring(TR(settings_no_sites)) == L"No site has asked for access.", "13 / 14 in English");
+    I18n::SetForProcess(I18n::Locale::Fr);
+
+    // ---- The drawer --------------------------------------------------------------------------------------------------
+    int status = 0; bool reduced = false;
+    std::vector<BrowserSettings::Site> sites;
+    { using namespace BrowserSettings;
+      sites = {{L"https://meet.google.com", {{Permission::Camera, PermissionState::Allow}, {Permission::Microphone, PermissionState::Allow}}},
+               {L"https://maps.example.com", {{Permission::Location, PermissionState::Allow}}},
+               {L"https://news.example.com", {{Permission::Notifications, PermissionState::Block}}}}; }
+    std::vector<std::pair<std::wstring, std::size_t>> removedPermissions; int loads = 0;
+    std::vector<std::wstring> emails = {L"val@atelier-lumen.fr", L"valentin.m@example.com", L"contact@atelier-lumen.fr", L"v.martin@studio-nord.fr"};
+    std::vector<std::vector<std::wstring>> removedEmails;
+    auto hooks = [&] {
+        SettingsUI::Drawer::Hooks h;
+        h.savedLanguage = [] { return I18n::Current(); };
+        h.saveLanguage = [](I18n::Locale) { return true; };
+        h.defaultBrowser = [&] { return status; };
+        h.setDefaultBrowser = [] {};
+        h.now = [] { return 1'800'000'000LL; };
+        h.reducedMotion = [&] { return reduced; };
+        h.version = [] { SettingsUI::Drawer::Version v; v.text = L"Browser 0.3.79 · À jour"; v.canCheck = true; return v; };
+        h.loadSites = [&](std::function<void(std::vector<BrowserSettings::Site>)> done) { ++loads; done(sites); };
+        h.removePermissions = [&](const std::wstring& origin, std::size_t n) {
+            removedPermissions.push_back({origin, n});
+            sites.erase(std::remove_if(sites.begin(), sites.end(), [&](const BrowserSettings::Site& s) { return origin.empty() || s.origin == origin; }), sites.end()); };
+        h.undoPermissions = [] {};
+        h.emails = [&](std::vector<std::wstring>& out) { out = emails; return true; };
+        h.removeEmails = [&](const std::vector<std::wstring>& v) { removedEmails.push_back(v); for (const auto& e : v) emails.erase(std::remove(emails.begin(), emails.end(), e), emails.end()); return true; };
+        h.undoEmails = [] {};
+        return h;
+    };
+    auto shot = [&](SettingsUI::Drawer& dr, const std::wstring& name, float height = 731) {
+        dr.SettleForTest();
+        const bool a = dr.RenderForTest(shots + L"\\" + name + L"-96.png", 96, height, root), b = dr.RenderForTest(shots + L"\\" + name + L"-192.png", 192, height, root);
+        Check(a && b, "capture rendered (96 and 192 dpi)");
+    };
+    BrowserSettings::State st;
+
+    for (const auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {
+        I18n::SetForProcess(lang); const std::wstring L = lang == I18n::Locale::Fr ? L"fr" : L"en";
+        // 18: the card in a short drawer — the root list's last row under 554 DIP, the footer's above.
+        status = 0; SettingsUI::Drawer dr; Check(dr.Create(hi, owner, root, &st, hooks()), "drawer created"); dr.Show(); dr.SettleForTest();
+        for (const float h : {300.f, 400.f, 553.f, 554.f, 920.f}) {
+            dr.HeightOverrideForTest(h); dr.SettleForTest();
+            const bool inList = h < 554; const auto slots = dr.SlotsForTest(); const auto* card = OfKind(slots, Kind::Card);
+            char what[160]; std::snprintf(what, sizeof what, "18: %.0f DIP: the card %s", h, inList ? "is the list's last row" : "sits in the footer");
+            Check(dr.CardInListForTest() == inList && (card != nullptr) == inList, what);
+            if (inList && card) {
+                const auto* agents = Hit(slots, SettingsUI::CatDisplay); Check(agents && card->top >= agents->top + agents->height + 32 - .5f, "18: 32 DIP under the last rubric");
+                const auto order = dr.FocusOrderForTest(); const auto later = std::find(order.begin(), order.end(), SettingsUI::DefaultLater), display = std::find(order.begin(), order.end(), SettingsUI::CatDisplay);
+                Check(later != order.end() && display != order.end() && later > display, "18: Tab reaches « Plus tard » after the rubrics");
+            }
+            shot(dr, L + L"-18-card-" + std::to_wstring(static_cast<int>(h)), h);
+        }
+        // 5: « Plus tard » — the card goes, nothing left in the list.
+        dr.HeightOverrideForTest(400); dr.ActivateForTest(SettingsUI::DefaultLater, true); dr.SettleForTest();
+        Check(!dr.CardShownForTest() && !OfKind(dr.SlotsForTest(), Kind::Card), "5: « Plus tard »: the card has gone (list mode too)");
+        dr.HeightOverrideForTest(0); dr.Hide(false, false); dr.Dispose();
+    }
+    I18n::SetForProcess(I18n::Locale::Fr);
+
+    {   // 1: « Tout retirer » — removed at once, the sentence in the drawer, « Annuler » in the host's toast.
+        status = 1; SettingsUI::Drawer dr; dr.Create(hi, owner, root, &st, hooks()); dr.ShowSites(); dr.SettleForTest();
+        Check(dr.SlotsForTest().size() >= 4 && Hit(dr.SlotsForTest(), SettingsUI::SiteBase + 2), "1: three sites listed");
+        shot(dr, L"fr-01-before");
+        dr.ActivateForTest(SettingsUI::ResetAll, false);
+        Check(removedPermissions.size() == 1 && removedPermissions[0].first.empty() && removedPermissions[0].second == 3, "1: « Tout retirer »: removed at once, the host told 3 sites (its toast)");
+        Check(dr.RemovalPendingForTest(), "1: « Annuler » stands");
+        dr.SettleForTest(); auto slots = dr.SlotsForTest();
+        const auto* note = OfKind(slots, Kind::Note);
+        Check(note && Joined(*note) == L"Autorisations retirées pour 3 sites." && !Hit(slots, SettingsUI::SiteBase), "1: the drawer says only « Autorisations retirées pour 3 sites. »");
+        Check(!InOrder(dr, SettingsUI::ResetAll), "1: « Tout retirer » inactive while the list is empty");
+        shot(dr, L"fr-01-after");
+        dr.PermissionsUndoEnded(false); dr.SettleForTest(); slots = dr.SlotsForTest(); note = OfKind(slots, Kind::Note);
+        Check(!dr.RemovalPendingForTest() && note && Joined(*note) == L"Aucun site n’a demandé d’accès.", "1: 10 s later: the normal empty state");
+        shot(dr, L"fr-01-empty");
+        dr.Hide(false, false); dr.Dispose();
+    }
+    {   // 1: one site — back to the list of 2 with the sentence above it.
+        using namespace BrowserSettings;
+        sites = {{L"https://meet.google.com", {{Permission::Camera, PermissionState::Allow}}}, {L"https://maps.example.com", {{Permission::Location, PermissionState::Allow}}}, {L"https://news.example.com", {{Permission::Notifications, PermissionState::Block}}}};
+        removedPermissions.clear();
+        SettingsUI::Drawer dr; dr.Create(hi, owner, root, &st, hooks()); dr.ShowSites(); dr.SettleForTest();
+        dr.ActivateForTest(SettingsUI::SiteBase, false); dr.SettleForTest();
+        dr.ActivateForTest(SettingsUI::ResetSite, false); dr.SettleForTest();
+        Check(removedPermissions.size() == 1 && removedPermissions[0].first == L"https://meet.google.com" && removedPermissions[0].second == 1, "1: « Retirer les autorisations »: that site, at once");
+        const auto slots = dr.SlotsForTest(); const auto* note = OfKind(slots, Kind::Note);
+        Check(dr.CurrentViewForTest() == SettingsUI::View::Sites && note && Joined(*note) == L"Autorisations retirées pour meet.google.com." && Hit(slots, SettingsUI::SiteBase + 1) && !Hit(slots, SettingsUI::SiteBase + 2),
+              "1: back on the list of 2 sites, the sentence above it");
+        shot(dr, L"fr-01-one-site");
+        const int before = loads; dr.PermissionsUndoEnded(true); Check(loads == before + 1 && !dr.RemovalPendingForTest(), "1: « Annuler »: the list read again (the rows come back)");
+        dr.Hide(false, false); dr.Dispose();
+    }
+
+    for (const auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {   // 3: Confidentialité › « Adresses e‑mail »
+        I18n::SetForProcess(lang); const std::wstring L = lang == I18n::Locale::Fr ? L"fr" : L"en"; const bool fr = lang == I18n::Locale::Fr;
+        emails = {L"val@atelier-lumen.fr", L"valentin.m@example.com", L"contact@atelier-lumen.fr", L"v.martin@studio-nord.fr"}; removedEmails.clear();
+        st.autofill = true; status = 1;
+        SettingsUI::Drawer dr; dr.Create(hi, owner, root, &st, hooks()); dr.Show(SettingsUI::View::Privacy); dr.SettleForTest();
+        const auto* row = Hit(dr.SlotsForTest(), SettingsUI::EmailsHit);
+        Check(row && row->kind == Kind::Nav && row->value == L"4", "3: Confidentialité lists « Adresses e‑mail · 4 › »");
+        shot(dr, L + L"-03-privacy", 920);
+        dr.ActivateForTest(SettingsUI::EmailsHit, false); dr.SettleForTest();
+        auto slots = dr.SlotsForTest();
+        Check(dr.CurrentViewForTest() == SettingsUI::View::Emails && dr.DepthForTest() == 2, "3: the row opens the sub-view (Retour: Confidentialité)");
+        int rows = 0; for (const auto& s : slots) rows += s.kind == Kind::EmailRow && s.hit ? 1 : 0;
+        const auto* first = Hit(slots, SettingsUI::EmailBase);
+        Check(rows == 4 && first && first->text == L"val@atelier-lumen.fr" && std::abs(first->height - 36) < .01f, "3: four 36 DIP rows, in the host's order (most recent first)");
+        const auto* count = OfKind(slots, Kind::Label); Check(count && count->text == (fr ? L"4 adresses" : L"4 addresses"), "3: « 4 adresses »");
+        const auto nodes = dr.AccessibleNodesForTest(); const auto* n = Node(nodes, SettingsUI::EmailBase);
+        Check(n && n->name == L"val@atelier-lumen.fr" && n->help == (fr ? L"adresse, 1 sur 4, Suppr pour retirer" : L"address, 1 of 4, press Delete to remove"), "3: read « adresse, 1 sur 4, Suppr pour retirer »");
+        const auto x = SettingsUI::Layout::EmailRemoveBox(first->top);
+        Check(dr.HitForTest((x.left + x.right) / 2, (x.top + x.bottom) / 2) == SettingsUI::EmailRemoveBase, "3: the ✕ answers the pointer");
+        dr.HoverForTest(SettingsUI::EmailRemoveBase); shot(dr, L + L"-03-hover", 920);
+        const auto tip = dr.TipForTest(SettingsUI::EmailRemoveBase); Check(tip.second == (fr ? L"Retirer" : L"Remove"), "3: the ✕'s tip « Retirer »");
+        dr.HoverForTest(0);
+        dr.FocusForTest(SettingsUI::EmailBase, true); dr.KeyForTest(VK_DELETE);
+        Check(removedEmails.size() == 1 && removedEmails[0] == std::vector<std::wstring>{L"val@atelier-lumen.fr"}, "3: Suppr removes that address at once (the host keeps the copy)");
+        Check(dr.FocusForTest() == SettingsUI::EmailBase, "3: the focus moves to the next address");
+        dr.SettleForTest(); rows = 0; for (const auto& s : dr.SlotsForTest()) rows += s.kind == Kind::EmailRow && s.hit ? 1 : 0;
+        Check(rows == 3, "3: three addresses left");
+        shot(dr, L + L"-03-after-remove", 920);
+        st.autofill = false; dr.Changed(); dr.SettleForTest();
+        const auto* off = OfKind(dr.SlotsForTest(), Kind::Note); Check(off && Joined(*off) == TR(settings_emails_off), "3: switch off: the note above the list, the list stays");
+        shot(dr, L + L"-03-switch-off", 920);
+        st.autofill = true; dr.Changed();
+        dr.ActivateForTest(SettingsUI::EmailsResetAll, false); dr.SettleForTest();
+        Check(removedEmails.size() == 2 && removedEmails[1].size() == 3, "3: « Tout retirer »: all three at once");
+        slots = dr.SlotsForTest(); bool empty = false; for (const auto& s : slots) empty = empty || (s.kind == Kind::EmailRow && s.text == TR(settings_emails_empty));
+        Check(empty && !InOrder(dr, SettingsUI::EmailsResetAll), "3: empty: « Aucune adresse retenue », « Tout retirer » inactive");
+        shot(dr, L + L"-03-empty", 920);
+        dr.Hide(false, false); dr.Dispose();
+    }
+    {   // 3: a private window (no hook): no row, nothing kept.
+        I18n::SetForProcess(I18n::Locale::Fr);
+        auto h = hooks(); h.emails = nullptr; h.removeEmails = nullptr; h.undoEmails = nullptr;
+        SettingsUI::Drawer dr; dr.Create(hi, owner, root, &st, h); dr.Show(SettingsUI::View::Privacy); dr.SettleForTest();
+        Check(!Hit(dr.SlotsForTest(), SettingsUI::EmailsHit), "3: no hook (private window): no « Adresses e‑mail » row");
+        dr.Hide(false, false); dr.Dispose();
+    }
+    DestroyWindow(owner);
+    std::printf("%s Réglages QC 16/12: %d checks, %d failed\n", failures ? "FAIL" : "PASS", checks, failures);
+    CoUninitialize();
+    return failures ? 1 : 0;
+}

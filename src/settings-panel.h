@@ -3130,6 +3130,7 @@ public:
     Design::Box AboutForTest() const { return Layout::About(VersionTop()); }
     Design::Box AboutChevronForTest() const { return Layout::AboutChevron(VersionTop()); }
     float HeightForTest() const { return Height(); }
+    void HeightOverrideForTest(float h) { heightOverride_ = h; SyncCardMode(Motion::Now(), true); }   // QC Réglages 18: the drawer at 300…920 DIP
     void OpenWithoutWindowForTest() { visible_ = true; closing_ = false; }   // the UIA tree as when open; the window stays hidden (windowless tests)
     std::pair<RECT, std::wstring> TipForTest(int hit) { RefreshTips(); const auto* t = tip_.ToolForTest(static_cast<UINT_PTR>(hit)); return t ? std::make_pair(t->rect, t->text) : std::make_pair(RECT{}, std::wstring()); }
     // Paints the drawer as it stands into a PNG (offscreen Direct2D: works on a locked desktop).

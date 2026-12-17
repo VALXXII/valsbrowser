@@ -299,6 +299,12 @@ def existing_fixtures() -> None:
     default_browser_evidence.mkdir(parents=True, exist_ok=True)
     fixture('default_browser_settings_test', [*LOOSE, '-Werror', '-municode', *TVG, WV2, 'tests/default_browser_settings_test.cpp', 'src/native-lottie.cpp', THORVG,
             *UI_LIBS, '-loleaut32', '-lshell32', '-lmsimg32', '-lbcrypt'], [ROOT, default_browser_evidence])
+    # QC 16/12 « Réglages » (search 2, errors 6 / 7, texts 13 / 14, the card 5 / 18 at 300…920 DIP, « Tout retirer » with
+    # « Annuler » 1, « Adresses e‑mail » 3): the real drawer, fake hooks, captures FR / EN at 96 and 192 dpi.
+    settings_qc_evidence = ROOT / 'build/settings-qc/captures'
+    settings_qc_evidence.mkdir(parents=True, exist_ok=True)
+    fixture('settings_qc_test', [*LOOSE, '-Werror', '-municode', *TVG, WV2, 'tests/settings_qc_test.cpp', 'src/native-lottie.cpp', THORVG,
+            *UI_LIBS, '-loleaut32', '-lshell32', '-lmsimg32', '-lbcrypt'], [ROOT, settings_qc_evidence])
     # Réglages › the version line opens « À propos de Browser » (Paper « À propos : point d'entrée » A). Windowless: the
     # drawer is never shown. Its real-window twin (night run only): tests/e2e/about_entry_e2e.py.
     about_evidence = ROOT / 'build/settings-about/captures'
