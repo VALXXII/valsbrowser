@@ -115,7 +115,26 @@ int wmain(int argc, wchar_t** argv) {
         Expect(f.window.Flow().screen() == Screen::ImportRunning, "an answer with another token is ignored");
         f.window.ImportFinished(f.token, {true, false, L"Google Chrome est ouvert. Fermez-le, puis réessayez."});
         Expect(f.window.Flow().screen() == Screen::ImportError && f.window.Flow().failedHistory(), "history failed -> board 5.1");
-        Expect(is(box(W::SkipStep), 20, 530, 67, 32) && is(box(W::Primary), 610, 530, 90, 32), "5.1: « Passer », « Réessayer » 90");
+        Expect(is(box(W::Back), 20, 530, 67, 32) && is(box(W::SkipStep), 95, 530, 67, 32) && is(box(W::Primary), 610, 530, 90, 32), "5.1 (QC Fenêtres 20): « Retour » « Passer » as on board 3, « Réessayer » 90");
+        {   // QC Fenêtres 20: Retour from the error state; a lasting cause picks another browser with the main button.
+            Fixture x; x.root = root; x.out = out; x.Setup();
+            auto xbox = [&](int id) { for (const auto& i : x.window.ItemsForTest(probe)) if (i.first == id) return i.second; return D2D1_RECT_F{}; };
+            x.window.ActivateForTest(W::Primary); x.window.ActivateForTest(W::Primary); x.window.ActivateForTest(W::Primary);
+            const UI::ImportPick picked = x.window.PickForTest();
+            x.window.ImportFinished(x.token, {true, false, L"Google Chrome est ouvert. Fermez-le, puis réessayez."});
+            x.window.ActivateForTest(W::Back);
+            Expect(x.window.Flow().screen() == Screen::ImportPick && x.window.FocusForTest() == W::Browser && x.window.PickForTest().browser == picked.browser && x.window.PickForTest().profile == picked.profile && x.started == 1,
+                   "20: Retour on 5.1 -> board 3, its browser list focused, browser and profile as they were, nothing started");
+            x.window.ActivateForTest(W::Primary);
+            UI::ImportOutcome lasting{false, true, L"Format non reconnu."}; lasting.lasting = true;
+            x.window.ImportFinished(x.token, lasting);
+            const auto primary = xbox(W::Primary);
+            Expect(x.window.Flow().screen() == Screen::ImportError && xbox(W::Back).right == 0 && is(xbox(W::SkipStep), 20, 530, 67, 32) && Near(primary.right, 700, .01f) && primary.right - primary.left > 150,
+                   "20: lasting cause: « Passer » … « Choisir un autre navigateur », no Retour");
+            Expect(x.Shot(L"state-5.1-lasting"), "render: board 5.1, lasting cause");
+            x.window.KeyForTest(VK_RETURN);
+            Expect(x.window.Flow().screen() == Screen::ImportPick && x.window.FocusForTest() == W::Browser && x.started == 2, "20: Entrée = « Choisir un autre navigateur »: back on board 3, nothing retried");
+        }
         f.window.ActivateForTest(W::Primary);
         Expect(f.window.Flow().screen() == Screen::ImportRunning && f.started == 2 && !f.window.Flow().askedBookmarks() && f.window.Flow().askedHistory(), "Réessayer asks for the history only");
         f.window.ImportFinished(f.token, {false, true, L""});

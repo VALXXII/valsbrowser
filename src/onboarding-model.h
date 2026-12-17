@@ -23,6 +23,7 @@ struct ImportPick { int browser = -1, profile = 0; bool bookmarks = true, histor
 struct BarItem { std::wstring title; bool folder = false; };
 struct ImportOutcome {
     bool bookmarksSaved = false, historySaved = false; std::wstring detail;   // detail: why the first failure happened
+    bool lasting = false;   // that failure does not go away by retrying (format not recognised, version not supported): pick another source
     std::vector<BarItem> bar;                                                  // bookmarks saved: what now sits in the bookmarks bar, in order
 };
 

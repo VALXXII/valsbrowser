@@ -137,6 +137,7 @@ private:
     Onboarding::Flow flow_; Options options_; Profiles::Profile draft_; Profiles::NameError nameError_ = Profiles::NameError::None;
     std::wstring nameAtFocus_;   // QC Fenêtres 27: the name when the field took the focus (a first Échap puts it back)
     std::vector<BrowserSource> sources_; bool sourcesLoaded_ = false; ImportPick pick_; std::wstring errorDetail_;
+    bool errorLasting_ = false;   // board 5.1: the cause stays (QC Fenêtres 20): no Retour, the main button picks another browser
     std::vector<Item> items_; Screen arranged_ = Screen::Welcome;   // whose boxes items_ holds
     UINT dpi_ = 96; bool done_ = false, keyboard_ = false, offscreen_ = false, syncingEdit_ = false, menuOpen_ = false;
     int focus_ = None, hover_ = None, pressed_ = None, dragging_ = None;
@@ -241,7 +242,9 @@ private:
         case Screen::Profile: return {{Back, TR(common_back), false}};
         case Screen::ImportPick: return {{Back, TR(common_back), false}, {SkipStep, TR(onboarding_skip), false}};
         case Screen::ImportRunning: return {{Cancel, TR(common_cancel), false}};
-        case Screen::ImportError: return {{SkipStep, TR(onboarding_skip), false}};
+        case Screen::ImportError:   // QC Fenêtres 20: a passing cause can go back to board 3; a lasting one does it with its main button
+            if (errorLasting_) return {{SkipStep, TR(onboarding_skip), false}};
+            return {{Back, TR(common_back), false}, {SkipStep, TR(onboarding_skip), false}};
         case Screen::Annotation: return {{Decline, TR(common_later), false}};   // #125 v2 E2 (Paper 1SWL-0): « Plus tard »
         default: return {};
         }
@@ -251,7 +254,7 @@ private:
         case Screen::Welcome: return TR(onboarding_start);
         case Screen::Profile: case Screen::ImportDone: return TR(onboarding_continue);
         case Screen::ImportPick: return TR(onboarding_import_action);
-        case Screen::ImportError: return TR(onboarding_retry);
+        case Screen::ImportError: return errorLasting_ ? TR(onboarding_choose_browser) : TR(onboarding_retry);
         case Screen::Annotation: return TR(onboarding_try_minute);   // #125 v2 E2: « Essayer en 1 minute » (the tutorial, once the browser is up)
         default: return L"";
         }
@@ -432,7 +435,7 @@ private:
         if (!started) { importToken_ = 0; flow_.CancelImport(); }
     }
     void ApplyImport() {
-        const Screen before = flow_.screen(); errorDetail_ = pending_.detail; importAnswered_ = false;
+        const Screen before = flow_.screen(); errorDetail_ = pending_.detail; errorLasting_ = pending_.lasting; importAnswered_ = false;
         flow_.ImportFinished(importToken_, pending_.bookmarksSaved, pending_.historySaved); importToken_ = 0; Changed(before);
     }
     std::wstring ErrorTitle() const {
@@ -511,12 +514,13 @@ private:
             else if (before == Screen::Profile) SaveProfile();
             else if (before == Screen::ImportPick) BeginImport(false);
             else if (before == Screen::ImportDone) flow_.Continue();
-            else if (before == Screen::ImportError) BeginImport(true);
+            else if (before == Screen::ImportError) { if (errorLasting_) flow_.Back(); else BeginImport(true); }
             else if (before == Screen::Annotation) flow_.AnswerAnnotation(true);
             break;
         default: return;
         }
         Changed(before);
+        if (before == Screen::ImportError && flow_.screen() == Screen::ImportPick) { focus_ = Browser; keyboard_ = keyboard; Invalidate(); }   // back on board 3: on its browser list
     }
     void Focus(int id, bool keyboard) {
         keyboard_ = keyboard;

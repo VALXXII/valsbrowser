@@ -4,7 +4,7 @@
 // src/onboarding.h; the host wiring (profile, import, language, annotation mode) is src/onboarding-integration.h.
 //
 //   1 Welcome ──Commencer──▶ 2 Profile ──Continuer──▶ 3 ImportPick ──Importer──▶ 4 ImportRunning
-//      │                        ◀──Retour──               ◀──Retour / Annuler──        │
+//      │                        ◀──Retour──               ◀──Retour / Annuler──        │   (5.1 ─Retour▶ 3, QC Fenêtres 20)
 //      │ Passer et naviguer                                │ Passer                    ├─ all saved ─▶ 5 ImportDone ──Continuer─┐
 //      ▼                                                   ▼                           └─ a failure ─▶ 5.1 ImportError ─Passer──┤
 //   browser (Skipped)                                 6 Annotation ◀───────────────────────────────────  Réessayer ▶ 4 ───────┘
@@ -103,10 +103,12 @@ public:
         ending_ = screen_ == Screen::Outro ? Ending::Completed : Ending::Skipped;
         running_ = 0; screen_ = Screen::Closed; return true;
     }
-    // « Retour »: the drafts are kept by the window.
+    // « Retour »: the drafts are kept by the window. From the error state (QC Fenêtres 20): back to board 3 to pick
+    // another browser, its settings as they were.
     bool Back() {
         if (screen_ == Screen::Profile) { screen_ = Screen::Welcome; return true; }
         if (screen_ == Screen::ImportPick) { screen_ = Screen::Profile; return true; }
+        if (screen_ == Screen::ImportError) { retrying_ = false; screen_ = Screen::ImportPick; return true; }
         return false;
     }
     // Screen 2 « Continuer », once the host saved the profile.
