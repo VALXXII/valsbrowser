@@ -1113,3 +1113,22 @@ button.bt-st.run::before { content: ""; position: absolute; inset: -1px 0; }
 /* M2 / F4 (review): a bubble the host closed is gone at once — no fade, nothing drawn */
 :root.bub #app.b-gone { opacity: 0 !important; transition: none !important; animation: none !important; visibility: hidden; }
 
+/* QC chat 12 (Designer, board « Nouveau chat pendant le travail »): the question asked while the agent works — the menus'
+   surface (#242424, 1 px #FFFFFF1A, radius 12, shadow 0 16 48 #00000080), the panel's width less 8 a side, 4 under what was
+   clicked; 12 inside, 10 between (title and body 4); title 13/18 500 white, body 13/18 white 80 %; buttons 28 high, radius 6,
+   8 a side, 8 apart, at the right: « Continuer ici » in the profile's accent (500), « Arrêter et ouvrir » #FFFFFF14 (400).
+   In like the menus (150 ms, scale .97, 4 px up), out in a fade (120 ms ease-out); reduced: fades only. The button or the row
+   it hangs from stays pressed (#FFFFFF0F, the row #FFFFFF14). */
+.ask { position: absolute; z-index: 12; background: var(--menu); border: 1px solid #FFFFFF1A; border-radius: 12px; box-shadow: #00000080 0 16px 48px;
+  padding: 12px; display: flex; flex-direction: column; gap: 10px; pointer-events: auto; transform-origin: var(--origin, top center); animation: fade 150ms ease-out both; }
+@media (prefers-reduced-motion: no-preference) { :root:not(.reduce-motion) .ask { animation: menu-in 150ms var(--ease-out) both; } }
+.ask .ask-tx { display: flex; flex-direction: column; gap: 4px; }
+.ask .ask-t { color: #FFFFFF; font-size: 13px; font-weight: 500; line-height: 18px; }
+.ask .ask-b { color: var(--w80); font-size: 13px; line-height: 18px; }
+.ask .ask-ft { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.ask .btn { padding: 0 8px; }
+.ask .btn.primary { background: var(--ta-accent, var(--accent)); }
+.ask .btn.neutral { background: var(--fill8); font-weight: 400; }
+.ask.ask-out, :root:not(.reduce-motion) .ask.ask-out { animation: fade-out 120ms ease-out both; pointer-events: none; }
+.hd-btn.ask-on { background: var(--fill6); }
+.hrow.ask-on { background: var(--fill8); }

@@ -258,7 +258,17 @@ SJ::Value PanelStrings() {
         {"agents_action_update", I::agents_action_update},
         {"chat_copy_failed_said", I::chat_copy_failed_said},
         {"ton_agent_row_cancel", I::ton_agent_row_cancel},
-        {"chat_new_message", I::chat_new_message}};
+        {"chat_new_message", I::chat_new_message},
+        {"chat_busy_title", I::chat_busy_title},
+        {"chat_busy_new", I::chat_busy_new},
+        {"chat_busy_open", I::chat_busy_open},
+        {"chat_busy_kept", I::chat_busy_kept},
+        {"chat_busy_kept_one", I::chat_busy_kept_one},
+        {"chat_busy_kept_other", I::chat_busy_kept_other},
+        {"chat_busy_queue_one", I::chat_busy_queue_one},
+        {"chat_busy_queue_other", I::chat_busy_queue_other},
+        {"chat_busy_keep", I::chat_busy_keep},
+        {"chat_busy_stop", I::chat_busy_stop}};
     SJ::Value o = SJ::Value::Obj();
     for (const auto& e : ids) o.Set(e.first, Str(T8(e.second)));
     return o;

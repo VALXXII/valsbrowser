@@ -243,7 +243,7 @@
                                onclick: () => toggleHistory() }, icon("history"));
   const hd = h("header", { class: "hd" },
     h("div", { class: "hd-main" }, hdLogo, h("div", { class: "hd-titles" }, hdSource, h("div", { class: "hd-row" }, hdTitle, gauge))),
-    h("button", { class: "hd-btn", type: "button", "aria-label": "Nouveau chat", onclick: () => post("newChat") }, icon("plus")),
+    h("button", { class: "hd-btn", type: "button", "aria-label": "Nouveau chat", onclick: (e) => askWhileWorking(e.currentTarget, null, () => post("newChat")) }, icon("plus")),   // QC chat 12
     histBtn,
     h("button", { class: "hd-btn", type: "button", "aria-label": "Fermer le chat", onclick: () => post("close") }, icon("close")));
   hdSource.style.cssText = "background:none;border:0;padding:0;text-align:left;font:inherit;font-size:12px;line-height:16px;color:#FFFFFF80;align-self:flex-start;max-width:100%";
@@ -3068,6 +3068,16 @@
     chat_copy_failed_said: "Copie impossible : Windows a refusé l'accès au presse-papiers. Réessayez.",
     ton_agent_row_cancel: "Annuler",
     chat_new_message: "Nouveau message",
+    chat_busy_title: "{0} travaille encore",
+    chat_busy_new: "Ouvrir un nouveau chat arrête son travail.",
+    chat_busy_open: "Ouvrir « {0} » arrête son travail.",
+    chat_busy_kept: "Cette conversation reste dans l’historique.",
+    chat_busy_kept_one: "Cette conversation reste dans l’historique, avec le fichier déjà modifié.",
+    chat_busy_kept_other: "Cette conversation reste dans l’historique, avec les {0} fichiers déjà modifiés.",
+    chat_busy_queue_one: "La suite en file ne sera pas envoyée.",
+    chat_busy_queue_other: "Les {0} suites en file ne seront pas envoyées.",
+    chat_busy_keep: "Continuer ici",
+    chat_busy_stop: "Arrêter et ouvrir",
   };
   function tr(id, ...args) {
     const s = (L10N.strings && typeof L10N.strings[id] === "string" && L10N.strings[id]) || CB_FR[id] || "";
@@ -4346,6 +4356,78 @@
   // QC chat 8: the history leaves as it came, backwards — opacity 1 → 0, translateY(0 → −6px), 120 ms CSS ease-out; hidden
   // only at the end. Meanwhile it is inert and lets the pointer through, aria-expanded is false and the focus is back on its
   // button at once. Opened again meanwhile: the entrance starts from the opacity it had. Reduced motion: hidden at once.
+  // QC chat 12 (Designer, board « Nouveau chat pendant le travail »): while the agent works, « + » (the header's, the
+  // history's « Nouveau ») and another conversation of the history ask first — a stopped turn does not resume and its
+  // queue is thrown away. The question hangs 4 under what was clicked, the panel's width less 8 a side; it says what
+  // stops, what stays (the files already changed in this turn) and what is lost (the queue). « Continuer ici » is the safe
+  // choice, in the profile's accent, with the focus; Échap or a click outside is « Continuer ici », the focus back on the
+  // button. Only « Arrêter et ouvrir » posts `newChat` / `history.select`. No turn: it opens at once, as before.
+  let busyAsk = null, busySeq = 0;
+  const cbUpperFirst = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);   // « l'agent travaille encore » starts a title
+  function busyFiles() {   // the files changed so far in the running turn (as its chips count them: a failed or cut change is none)
+    const t = S.lastTurn && S.turns.get(S.lastTurn);
+    if (!t || !t.running) return 0;
+    const paths = new Set();
+    for (const s of t.segs || []) if (s.kind === "steps") for (const x of s.tools) {
+      if (!["edit", "delete", "move"].includes(x.kind) || x.refused || x.notStarted || isRunning(x) || x.stopped || x.status === "failed") continue;
+      const p = (x.locations || []).map((l) => l && l.path).find((q) => typeof q === "string" && q); if (p) paths.add(p);
+    }
+    return paths.size;
+  }
+  // its place: under its button or row (over it when the panel has no room under), redrawn with the history's list
+  function busyPlace() {
+    const a = busyAsk; if (!a) return;
+    const at = a.hid ? historyEl.querySelector('.hrow[data-hid="' + a.hid + '"]') : a.inHistory ? historyEl.querySelector(".h-new") : a.anchor;
+    if (!at || !at.isConnected || (a.inHistory && (!S.historyOpen || historyEl.hidden))) { busyClose(false); return; }
+    if (at !== a.anchor) { a.anchor.classList.remove("ask-on"); a.anchor = at; at.classList.add("ask-on"); }
+    const ar = app.getBoundingClientRect(), r = at.getBoundingClientRect();
+    a.el.style.left = (ar.left + 8) + "px"; a.el.style.width = Math.max(0, ar.width - 16) + "px";
+    const hgt = a.el.offsetHeight, under = r.bottom + 4;
+    const top = under + hgt <= ar.bottom - 8 || r.top - 4 - hgt < ar.top + 8 ? under : r.top - 4 - hgt;
+    a.el.style.top = top + "px";
+    a.el.style.setProperty("--origin", top === under ? "top center" : "bottom center");
+  }
+  function busyClose(back) {
+    const a = busyAsk; if (!a) return;
+    busyAsk = null;
+    a.anchor.classList.remove("ask-on");
+    document.removeEventListener("pointerdown", a.outside, true);
+    if (a.inHistory) historyEl.removeEventListener("scroll", busyPlace);
+    window.removeEventListener("resize", busyPlace);
+    const el = a.el;
+    el.classList.add("ask-out"); el.inert = true; el.removeAttribute("role"); el.setAttribute("aria-hidden", "true");
+    setTimeout(() => el.remove(), 140);   // 120 ms + one image (a hidden page never sends animationend)
+    if (back && a.anchor.isConnected) a.anchor.focus({ preventScroll: true });
+  }
+  function askWhileWorking(anchor, title, go, same) {
+    if (same && S.st.running) { toggleHistory(false); return; }   // the conversation already open: back to it (the host would stop the turn to open it again)
+    if (!S.st.running || same) { go(); return; }
+    if (busyAsk) { const was = busyAsk.anchor; busyClose(true); if (was === anchor) return; }
+    closeMenu();
+    const files = busyFiles(), queued = S.queue.length, n = ++busySeq;
+    const body = [title ? tr("chat_busy_open", title) : tr("chat_busy_new"),
+      files === 0 ? tr("chat_busy_kept") : files === 1 ? tr("chat_busy_kept_one") : tr("chat_busy_kept_other", cbNum(files))];
+    if (queued) body.push(queued === 1 ? tr("chat_busy_queue_one") : tr("chat_busy_queue_other", cbNum(queued)));
+    const keep = h("button", { class: "btn primary", type: "button", onclick: () => busyClose(true) }, tr("chat_busy_keep"));
+    const stop = h("button", { class: "btn neutral", type: "button", onclick: () => { busyClose(false); go(); } }, tr("chat_busy_stop"));
+    const el = h("div", { class: "ask", role: "alertdialog", "aria-modal": "true", "aria-labelledby": "ask-t-" + n, "aria-describedby": "ask-b-" + n },
+      h("div", { class: "ask-tx" }, h("div", { class: "ask-t", id: "ask-t-" + n, text: tr("chat_busy_title", cbUpperFirst(curAgentName())) }), h("div", { class: "ask-b", id: "ask-b-" + n, text: body.join(" ") })),
+      h("div", { class: "ask-ft" }, keep, stop));
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); busyClose(true); }
+      else if (e.key === "Tab") { e.preventDefault(); (document.activeElement === keep ? stop : keep).focus(); }   // Tab stays in the question
+    });
+    const inHistory = historyEl.contains(anchor);
+    busyAsk = { el, anchor, inHistory, hid: anchor.dataset.hid || "" };
+    busyAsk.outside = (e) => { if (busyAsk && !el.contains(e.target) && !busyAsk.anchor.contains(e.target)) busyClose(true); };   // its own button: its click closes it
+    document.addEventListener("pointerdown", busyAsk.outside, true);
+    if (inHistory) historyEl.addEventListener("scroll", busyPlace);
+    window.addEventListener("resize", busyPlace);
+    anchor.classList.add("ask-on");
+    menuLayer.appendChild(el);
+    busyPlace();
+    keep.focus({ preventScroll: true });
+  }
   function toggleHistory(force) {
     const open = force != null ? force : !S.historyOpen;
     const was = S.historyOpen;
@@ -4363,6 +4445,7 @@
       closeMenu(); post("history.open"); renderHistory(); const i = historyEl.querySelector("input"); if (i) i.focus();
       return;
     }
+    if (busyAsk && busyAsk.inHistory) busyClose(false);   // QC chat 12: its question goes with the history
     const end = () => { historyEl.hidden = true; historyEl.classList.remove("h-out"); historyEl.inert = false; historyEl.style.animation = ""; };
     if (was && !historyEl.hidden && !isReduced() && !S.replay) {
       if (historyEl.getAnimations) for (const a of historyEl.getAnimations()) if (!(window.CSSAnimation && a instanceof CSSAnimation)) a.cancel();   // a re-entry still running
@@ -4390,7 +4473,7 @@
     input.value = q;
     input.addEventListener("input", () => { clearTimeout(histTimer); histTimer = setTimeout(() => post("history.search", { query: input.value }), 120); renderHistoryList(); });
     historyEl.appendChild(h("div", { class: "search" }, icon("search"), input,
-      h("button", { class: "btn-s", type: "button", onclick: () => { toggleHistory(false); post("newChat"); } }, icon("plus"), "Nouveau")));
+      h("button", { class: "btn-s h-new", type: "button", onclick: (e) => askWhileWorking(e.currentTarget, null, () => { toggleHistory(false); post("newChat"); }) }, icon("plus"), "Nouveau")));   // QC chat 12
     historyEl.appendChild(h("div", { class: "hlist", role: "group", "aria-label": "Conversations", style: "display:flex;flex-direction:column;gap:4px" }));
     historyEl.addEventListener("keydown", histKeys);
     renderHistoryList();
@@ -4414,7 +4497,8 @@
     if (!S.history) { list.appendChild(h("div", { class: "hnone", text: "Chargement…" })); return; }
     if (!items.length) { list.appendChild(h("div", { class: "hnone", role: "status", text: q ? "Aucune conversation ne contient « " + q + " »." : "Aucune conversation pour l'instant." })); return; }
     const mine = items.filter((i) => i.thisSite), others = items.filter((i) => !i.thisSite);
-    const row = (it, other) => h("button", { class: "hrow", type: "button", "aria-current": it.current ? "true" : null, onclick: () => { post("history.select", { id: it.id }); toggleHistory(false); } },
+    const row = (it, other) => h("button", { class: "hrow", type: "button", "data-hid": it.id, "aria-current": it.current ? "true" : null,
+      onclick: (e) => askWhileWorking(e.currentTarget, it.title, () => { post("history.select", { id: it.id }); toggleHistory(false); }, !!it.current) },   // QC chat 12
       agentIcon({ icon: it.agentIcon, id: it.agentIcon }),
       h("span", { class: "grow" }, h("span", { class: "t", text: it.title }), h("span", { class: "s", title: other && it.siteLabel ? it.siteLabel : null, text: other ? [isStr(it.folderName, 200) && it.folderName || it.siteLabel, it.subtitle].filter(Boolean).join(" · ") : it.subtitle || "" })),
       it.running ? h("span", { class: "live" }, h("i"), "En cours") : h("span", { class: "when", text: relTime(it.updatedAt) }));
@@ -4422,6 +4506,7 @@
     const here = folderName(S.st.folder) || (S.st.site ? S.st.site.label : "");
     if (mine.length) { list.appendChild(h("div", { class: "hsec", text: "Ce site" + (here ? " · " + here : "") })); mine.forEach((i) => list.appendChild(row(i, false))); }
     if (others.length) { list.appendChild(h("div", { class: "hsec" + (mine.length ? " next" : ""), text: "Autres sites" })); others.forEach((i) => list.appendChild(row(i, true))); }
+    busyPlace();   // QC chat 12: the question follows its row, redrawn (« En cours » changes while the agent works)
   }
 
   // ---------------------------------------------------------------- header
@@ -4910,6 +4995,7 @@
     // keys back to the input when they were on it or nowhere: Entrée sends what waited there.
     const keysOnBlock = tasEl.contains(document.activeElement) || document.activeElement === document.body || !document.activeElement;
     TA = validTa(m);
+    if (TA && TA.accent) document.documentElement.style.setProperty("--ta-accent", TA.accent);   // QC chat 12-14: the profile's accent for the whole panel's questions
     if (shownBefore || tasShown()) { updateView(); renderDock(); } else updateSend();
     if (shownBefore && !tasShown() && keysOnBlock && cin.isConnected) {
       cin.focus({ preventScroll: true }); const s = window.getSelection(); if (s) { s.selectAllChildren(cin); s.collapseToEnd(); }

@@ -288,6 +288,107 @@ try:
         cdp.js("document.querySelector('.perm').__shownAt=-1e6;document.querySelector('.perm .btn.primary').click()"); sleep(.03)
         check(cdp.js("document.querySelector('.dock-ghosts').children.length") >= 1, 8, "the answered permission card leaves in its own layer (the existing hand-over, kept)")
 
+    # ------------------------------------------------------------ 12. « + » or another conversation while the agent works asks first
+    if wanted(12):
+        N = " "
+        def key(k, code, vk, shift=False):
+            cdp.call("Input.dispatchKeyEvent", type="rawKeyDown", key=k, code=code, windowsVirtualKeyCode=vk, modifiers=8 if shift else 0)
+            cdp.call("Input.dispatchKeyEvent", type="keyUp", key=k, code=code, windowsVirtualKeyCode=vk, modifiers=8 if shift else 0)
+        PLUS = "document.querySelector('.hd-btn[aria-label=\"Nouveau chat\"]')"
+        ASK = """(()=>{const a=document.querySelector('.ask:not(.ask-out)');if(!a)return null;const at=document.querySelector('.ask-on'),b=at?at.getBoundingClientRect():null,r=a.getBoundingClientRect(),cs=getComputedStyle(a),
+          ap=document.getElementById('app').getBoundingClientRect(),L=id=>{const e=document.getElementById(a.getAttribute(id));return e?e.textContent:null};
+          return {role:a.getAttribute('role'),modal:a.getAttribute('aria-modal'),title:L('aria-labelledby'),body:L('aria-describedby'),gap:b?Math.round(r.top-b.bottom):null,left:Math.round(r.left-ap.left),right:Math.round(ap.right-r.right),
+            bg:cs.backgroundColor,border:cs.borderTopColor,radius:cs.borderRadius,pad:cs.padding,shadow:cs.boxShadow,anim:[cs.animationName,cs.animationDuration,cs.animationTimingFunction],
+            focus:document.activeElement?document.activeElement.textContent:'',btns:[...a.querySelectorAll('.btn')].map(x=>{const c=getComputedStyle(x);return [x.textContent,c.backgroundColor,c.fontWeight,x.offsetHeight,c.borderRadius,c.paddingLeft]}),
+            pressed:at?[at.className,getComputedStyle(at).backgroundColor]:null}})()"""
+        load("6.10-travaille")
+        for i, f in enumerate(["src/tokens.css", "src/Form.module.css", "src/Field.tsx"]):
+            send({"type": "toolCall", "turnId": "t1", "id": f"e{i}", "title": "Edit " + f, "kind": "edit", "status": "completed", "locations": [{"path": f}]})
+        send({"type": "toolCall", "turnId": "t1", "id": "e3", "title": "Edit src/Field.tsx", "kind": "edit", "status": "completed", "locations": [{"path": "src/Field.tsx"}]})
+        send({"type": "toolCall", "turnId": "t1", "id": "e4", "title": "Edit src/Checkout.tsx", "kind": "edit", "status": "in_progress", "locations": [{"path": "src/Checkout.tsx"}]})
+        send({"type": "toolCall", "turnId": "t1", "id": "e5", "title": "Edit src/Cart.tsx", "kind": "edit", "status": "failed", "locations": [{"path": "src/Cart.tsx"}]})
+        send({"type": "queue", "items": [{"id": "q1", "text": "Et fais pareil pour le panier"}, {"id": "q2", "text": "Puis le total"}]}); sleep(.15)
+        cdp.js("window.__posted.length=0")
+        cdp.js(PLUS + ".click()"); sleep(.3)
+        a = cdp.js(ASK)
+        BODY = "Ouvrir un nouveau chat arrête son travail. Cette conversation reste dans l’historique, avec les 3" + N + "fichiers déjà modifiés. Les 2" + N + "suites en file ne seront pas envoyées."
+        check(a and "newChat" not in posted(), 12, "« + » while the agent works: a question, nothing posted yet", [a, posted()])
+        if a:
+            check(a["role"] == "alertdialog" and a["modal"] == "true" and a["title"] == "Claude Code travaille encore" and a["body"] == BODY, 12,
+                  "…an alertdialog named by its title, described by its body: 3 files done (a running or failed change is none, a file twice is one), 2 follow-ups lost", a)
+            check(a["gap"] == 4 and a["left"] == 8 and a["right"] == 8, 12, "…4 under « + », the panel's width less 8 a side", a)
+            check(a["bg"] == "rgb(36, 36, 36)" and a["border"] == "rgba(255, 255, 255, 0.1)" and a["radius"] == "12px" and a["pad"] == "12px" and "16px 48px" in a["shadow"], 12, "…the menus' surface (#242424, 1 px #FFFFFF1A, radius 12, 12 inside, shadow 0 16 48)", a)
+            check(a["anim"] == ["menu-in", "0.15s", "cubic-bezier(0.23, 1, 0.32, 1)"], 12, "…enters like the menus: 150 ms cubic-bezier(0.23, 1, 0.32, 1), scale .97 and 4 px", a["anim"])
+            check(a["btns"] == [["Continuer ici", "rgb(62, 103, 255)", "500", 28, "6px", "8px"], ["Arrêter et ouvrir", "rgba(255, 255, 255, 0.08)", "400", 28, "6px", "8px"]] and a["focus"] == "Continuer ici", 12,
+                  "…« Continuer ici » in the accent (500) with the focus, « Arrêter et ouvrir » neutral #FFFFFF14 (400); 28 high, radius 6, 8 a side", a["btns"])
+            check(a["pressed"] and "hd-btn" in a["pressed"][0] and a["pressed"][1] == "rgba(255, 255, 255, 0.06)", 12, "…« + » stays pressed (#FFFFFF0F)", a["pressed"])
+            gap = cdp.js("(()=>{const t=document.querySelector('.ask .ask-tx'),f=document.querySelector('.ask .ask-ft'),b=document.querySelector('.ask .ask-b'),tt=document.querySelector('.ask .ask-t');return [Math.round(f.getBoundingClientRect().top-t.getBoundingClientRect().bottom),Math.round(b.getBoundingClientRect().top-tt.getBoundingClientRect().bottom),getComputedStyle(tt).fontWeight,getComputedStyle(b).color]})()")
+            check(gap == [10, 4, "500", "rgba(255, 255, 255, 0.8)"], 12, "…10 between text and buttons, 4 between title and body; title 500, body white 80 %", gap)
+            key("Tab", "Tab", 9); f1 = cdp.js("document.activeElement.textContent")
+            key("Tab", "Tab", 9); f2 = cdp.js("document.activeElement.textContent")
+            key("Tab", "Tab", 9, True); f3 = cdp.js("document.activeElement.textContent")
+            check([f1, f2, f3] == ["Arrêter et ouvrir", "Continuer ici", "Arrêter et ouvrir"], 12, "…Tab stays in the question", [f1, f2, f3])
+            key("Escape", "Escape", 27); sleep(.03)
+            out = cdp.js("(()=>{const g=document.querySelector('.ask.ask-out');if(!g)return null;const cs=getComputedStyle(g);return [cs.animationName,cs.animationDuration,cs.animationTimingFunction,g.inert,g.getAttribute('role'),document.activeElement===" + PLUS + ",!!document.querySelector('.ask:not(.ask-out)'),document.querySelector('.ask-on')===null]})()")
+            check(out == ["fade-out", "0.12s", "ease-out", True, None, True, False, True], 12, "Échap = « Continuer ici »: it fades out in 120 ms ease-out (inert), the focus back on « + », not pressed any more", out)
+            sleep(.25)
+            check(cdp.js("!document.querySelector('.ask')") and "newChat" not in posted(), 12, "…gone after its 120 ms; nothing posted (the agent keeps working)", posted())
+            cdp.js(PLUS + ".click()"); sleep(.2)
+            cdp.js("(()=>{const l=document.querySelector('.log');l.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))})()"); sleep(.25)
+            check(cdp.js("!document.querySelector('.ask')") and "newChat" not in posted(), 12, "a click outside = « Continuer ici »")
+            cdp.js(PLUS + ".click()"); sleep(.2)
+            cdp.js("document.querySelector('.ask .btn.neutral').click()"); sleep(.05)
+            check(posted().count("newChat") == 1, 12, "« Arrêter et ouvrir »: only now `newChat` goes", posted())
+        # the profile's accent (the host's `agents.setup.accent`), never a fixed blue
+        load("6.10-travaille")
+        send({"type": "agents.setup", "show": False, "title": "t", "body": "b", "note": "n", "accent": "#0099A0", "rows": []}); sleep(.1)
+        cdp.js(PLUS + ".click()"); sleep(.3)
+        a = cdp.js(ASK)
+        check(a and a["btns"][0][1] == "rgb(0, 153, 160)", 12, "« Continuer ici » wears the profile's accent (#0099A0 here)", a and a["btns"])
+        check(a and a["body"] == "Ouvrir un nouveau chat arrête son travail. Cette conversation reste dans l’historique.", 12, "no file changed, no queue: « Cette conversation reste dans l’historique. » alone", a and a["body"])
+        send({"type": "queue", "items": [{"id": "q1", "text": "Et fais pareil pour le panier"}]}); sleep(.1)
+        cdp.js("document.querySelector('.ask .btn.primary').click()"); sleep(.2)
+        send({"type": "toolCall", "turnId": "t1", "id": "e0", "title": "Edit src/tokens.css", "kind": "edit", "status": "completed", "locations": [{"path": "src/tokens.css"}]}); sleep(.05)
+        cdp.js(PLUS + ".click()"); sleep(.3)
+        a = cdp.js(ASK)
+        check(a and a["body"].endswith("avec le fichier déjà modifié. La suite en file ne sera pas envoyée."), 12, "one file, one follow-up: the singular words", a and a["body"])
+        # the history: another conversation asks, under its row; the one open and no turn open at once
+        load("6.7b-historique")
+        send({"type": "queue", "items": [{"id": "q1", "text": "Et fais pareil pour le panier"}, {"id": "q2", "text": "Puis le total"}]}); sleep(.1)
+        cdp.js("window.__posted.length=0")
+        cdp.js("document.querySelector('.hrow[data-hid=c2]').click()"); sleep(.3)
+        a = cdp.js(ASK)
+        check(a and a["body"] == "Ouvrir «" + N + "Bouton de paiement" + N + "» arrête son travail. Cette conversation reste dans l’historique. Les 2" + N + "suites en file ne seront pas envoyées." and "history.select" not in posted(), 12,
+              "another conversation of the history: « Ouvrir « Bouton de paiement » arrête son travail… », nothing posted", [a and a["body"], posted()])
+        check(a and a["gap"] == 4 and a["left"] == 8 and a["pressed"] and "hrow" in a["pressed"][0] and a["pressed"][1] == "rgba(255, 255, 255, 0.08)", 12, "…4 under its row, which stays pressed (#FFFFFF14)", a)
+        send({"type": "history", "items": [
+            {"id": "c1", "title": "Titre de la page", "subtitle": "Modifie Footer.tsx…", "siteLabel": "127.0.0.1:5173", "thisSite": True, "agentIcon": "claude", "updatedAt": "2026-12-17T10:00:00Z", "running": True, "current": True},
+            {"id": "c2", "title": "Bouton de paiement", "subtitle": "1 fichier modifié", "siteLabel": "127.0.0.1:5173", "thisSite": True, "agentIcon": "claude", "updatedAt": "2026-12-17T09:58:00Z"}]}); sleep(.1)
+        kept = cdp.js("(()=>{const a=document.querySelector('.ask:not(.ask-out)'),r=document.querySelector('.hrow[data-hid=c2]');return !!a&&r.classList.contains('ask-on')&&Math.round(a.getBoundingClientRect().top-r.getBoundingClientRect().bottom)})()")
+        check(kept == 4, 12, "the list redrawn while it is open (« En cours » moves on): the question stays, on its new row", kept)
+        cdp.js("document.querySelector('.ask .btn.neutral').click()"); sleep(.2)
+        sel = cdp.js("window.__posted.filter(m=>m.type==='history.select').map(m=>m.id)")
+        check(sel == ["c2"] and cdp.js("document.getElementById('history').classList.contains('h-out')||document.getElementById('history').hidden"), 12, "« Arrêter et ouvrir »: `history.select` c2 goes, the history closes", sel)
+        load("6.7b-historique")
+        cdp.js("window.__posted.length=0")
+        cdp.js("document.querySelector('.h-new').click()"); sleep(.3)
+        a = cdp.js(ASK)
+        check(a and a["body"].startswith("Ouvrir un nouveau chat") and a["gap"] == 4 and "newChat" not in posted(), 12, "the history's « Nouveau » asks too, under it", a)
+        key("Escape", "Escape", 27); sleep(.05)
+        check(cdp.js("document.activeElement===document.querySelector('.h-new')&&!document.getElementById('history').hidden&&!document.getElementById('history').classList.contains('h-out')"), 12, "…Échap closes the question only: the history stays, the focus on « Nouveau »")
+        cdp.js("window.__posted.length=0")
+        cdp.js("document.querySelector('.hrow[data-hid=c1]').click()"); sleep(.2)
+        check(not cdp.js("!!document.querySelector('.ask:not(.ask-out)')") and cdp.js("window.__posted.filter(m=>m.type==='history.select').length") == 0 and cdp.js("document.getElementById('history').classList.contains('h-out')||document.getElementById('history').hidden"), 12,
+              "the conversation already open, the agent working: no question, no `history.select` (the host stopped the turn to reopen it), the history closes")
+        load("6.11-fait")
+        cdp.js("window.__posted.length=0")
+        cdp.js(PLUS + ".click()"); sleep(.2)
+        check(not cdp.js("!!document.querySelector('.ask')") and posted().count("newChat") == 1, 12, "no turn running: « + » opens a new chat at once, as before", posted())
+        load("6.10-travaille", reduced=True)
+        cdp.js(PLUS + ".click()"); sleep(.2)
+        a = cdp.js(ASK)
+        check(a and a["anim"][:2] == ["fade", "0.15s"], 12, "reduced motion: a fade only", a and a["anim"])
+
     # ------------------------------------------------------------ 5 / 9. a failed install says why; « Installer moi-même » says what it copied
     if wanted(5) or wanted(9):
         A, N = "’", " "
