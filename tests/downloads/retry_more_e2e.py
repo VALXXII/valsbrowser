@@ -46,18 +46,23 @@ try {
 
 DIALOG = r'''param([int]$Hwnd, [string]$Path, [string]$Out)
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-$r = @()
+$A = [System.Windows.Automation.AutomationElement]; $r = @()
 try {
-  $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$Hwnd)
+  $root = $A::FromHandle([IntPtr]$Hwnd); $edit = $null; $fallback = $null
   foreach ($e in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
-    $n = $e.Current.Name; if ($n) { $r += 'name:' + $n }
+    $c = $e.Current; $type = $c.ControlType.ProgrammaticName -replace 'ControlType\.', ''
+    $r += 'el:' + $c.AutomationId + '|' + $type + '|' + $c.Name
+    if ($type -eq 'Edit') {
+      $parent = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($e)
+      if ($c.AutomationId -eq '1001' -or ($parent -and $parent.Current.AutomationId -eq 'FileNameControlHost')) { if (-not $edit) { $edit = $e } }
+      elseif (-not $fallback -and $c.AutomationId -ne 'SearchEditBox' -and $c.Name -match 'nom|name') { $fallback = $e }
+    }
   }
-  $id = { param($v) New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty, $v) }
-  $edit = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.AndCondition((& $id '1001'), (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)))))
+  if (-not $edit) { $edit = $fallback }
   $p = $null
   if ($edit -and $edit.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$p)) { $r += 'value-before:' + $p.Current.Value; $p.SetValue($Path); $r += 'typed' } else { $r += 'no name field' }
   Start-Sleep -Milliseconds 300
-  $save = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (& $id '1'))
+  $save = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($A::AutomationIdProperty, '1')))
   $q = $null
   if ($save -and $save.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$q)) { $q.Invoke(); $r += 'saved' } else { $r += 'no save button' }
 } catch { $r += 'error: ' + $_.Exception.Message }
@@ -218,8 +223,10 @@ def main() -> int:
         dialog = dn.wait(lambda: next(iter(desk.run(lambda: [h for h in hd.windows_of(b.pid, '#32770') if u32.IsWindowVisible(h)]) or []), None), 15)
         target = chosen / 'elsewhere.bin'
         answer = ps(scripts['dialog'], f'-Hwnd {dialog} -Path "{target}"') if dialog else 'no dialog'
-        names = [l[5:] for l in answer.splitlines() if l.startswith('name:')]
-        on_folder = any(str(locked).lower() in n.lower() or n.lower().rstrip('\\').endswith('\\protected') or n.lower().endswith(' protected') for n in names)
+        elements = [l[3:] for l in answer.splitlines() if l.startswith('el:')]
+        names = [e.split('|', 2)[2] for e in elements if e.count('|') >= 2]
+        # the breadcrumb (or the address) names the folder the dialog opened on
+        on_folder = any(n.lower() == 'protected' or str(locked).lower() in n.lower() or n.lower().rstrip('\\').endswith('\\protected') for n in names)
         saved = dn.wait(lambda: target.exists() and target.stat().st_size == SIZE, 40)
         time.sleep(2)
         after = lines_of(b.model(), 'elsewhere.bin')
@@ -227,10 +234,11 @@ def main() -> int:
         check('protected_folder_offers_retry_elsewhere', bool(failed) and deny.returncode == 0 and len(before) == 1 and before[0][5].startswith('@download_error_access_denied'),
               deny=deny.returncode, row=[r[:1] + r[5:6] for r in before], retry_button=b.uia(uia, 'DownloadRetry', probe=True) if not failed else '')
         check('retry_elsewhere_dialog_opens_on_the_rows_folder', bool(dialog) and on_folder, invoked=invoked,
-              dialog=bool(dialog), names=[n for n in names if 'protected' in n.lower() or ':\\' in n][:8])
+              dialog=bool(dialog), names=[n for n in names if 'protected' in n.lower() or ':\\' in n][:8],
+              edits=[e for e in elements if '|Edit|' in e or '|ComboBox|' in e][:10])
         check('retry_elsewhere_saves_to_the_chosen_place_same_row', bool(saved) and len(after) == 1 and after[0][0] == 'C' and after[0][3] == str(target)
               and not any(lines_of(b.model(), n) for n in ('elsewhere (1).bin',)),
-              answer=[l for l in answer.splitlines() if not l.startswith('name:')], rows=[r[:1] + r[3:4] for r in after],
+              answer=[l for l in answer.splitlines() if not l.startswith('el:')], rows=[r[:1] + r[3:4] for r in after],
               log=[l for l in seg.splitlines() if l.startswith('DOWNLOAD')][-8:])
     finally:
         finish(b)
