@@ -2797,19 +2797,6 @@ void SetExternalAppAllowed(const std::wstring& origin,const std::wstring& scheme
     if(changed&&!ProfileStore::WriteAtomic(ExternalAppsFile(),EG::Serialize(list)))Log(L"EXTERNAL allowed list: write failed");
     if(changed)Log(allow?L"EXTERNAL allowed list: added "+origin+L" "+scheme:L"EXTERNAL allowed list: removed "+(origin.empty()?std::wstring(L"every site"):origin));
 }
-// QC Réglages 1: « Tout retirer » / « Retirer les autorisations » remove at once (no camera left to a site 10 more seconds;
-// closing the window keeps the removal) and keep what they removed here, in memory only (never written, never logged),
-// while the toast offers « Annuler » (10 s) or Ctrl+Z in the drawer. A permission set again meanwhile (the drawer, a page's
-// question) wins over the copy.
-struct PermissionsUndo{bool active=false,undone=false;unsigned ticket=0;std::wstring origin;std::vector<EnginePermission> engine;
-    std::vector<std::wstring> screenShare;std::vector<NativeChrome::ExternalAppGrants::Grant> apps;
-    std::vector<std::pair<std::wstring,int>> touched;};   // (origin, BrowserSettings::Permission) set from the drawer meanwhile
-PermissionsUndo permissionsUndo;unsigned permissionsUndoTicket=0;
-bool PermissionTouched(const PermissionsUndo& u,const std::wstring& origin,BrowserSettings::Permission kind){
-    const std::wstring o=NativeChrome::ScreenShareBlocks::Normalize(origin);
-    for(auto& t:u.touched)if(t.second==(int)kind&&(t.first==origin||(!o.empty()&&NativeChrome::ScreenShareBlocks::Normalize(t.first)==o)))return true;
-    return false;
-}
 // SETTINGS(permissions): the panel's Autorisations views. Load is asynchronous (engine call);
 // `done` runs on the UI thread with the sites that have at least one non-default permission.
 void LoadSitePermissions(std::function<void(std::vector<BrowserSettings::Site>)> done){
@@ -2831,6 +2818,19 @@ void LoadSitePermissions(std::function<void(std::vector<BrowserSettings::Site>)>
         // Application links allowed by « Toujours autoriser ce site à ouvrir les liens … »: one row per site, every scheme.
         NativeChrome::ScreenShareBlocks::MergeInto(sites,NativeChrome::ExternalAppGrants::Origins(ExternalAppsAllowed()),SitePermission{Permission::ExternalApp,PermissionState::Allow});
         done(std::move(sites));});
+}
+// QC Réglages 1: « Tout retirer » / « Retirer les autorisations » remove at once (no camera left to a site 10 more seconds;
+// closing the window keeps the removal) and keep what they removed here, in memory only (never written, never logged),
+// while the toast offers « Annuler » (10 s) or Ctrl+Z in the drawer. A permission set again meanwhile (the drawer, a page's
+// question) wins over the copy.
+struct PermissionsUndo{bool active=false,undone=false;unsigned ticket=0;std::wstring origin;std::vector<EnginePermission> engine;
+    std::vector<std::wstring> screenShare;std::vector<NativeChrome::ExternalAppGrants::Grant> apps;
+    std::vector<std::pair<std::wstring,int>> touched;};   // (origin, BrowserSettings::Permission) set from the drawer meanwhile
+PermissionsUndo permissionsUndo;unsigned permissionsUndoTicket=0;
+bool PermissionTouched(const PermissionsUndo& u,const std::wstring& origin,BrowserSettings::Permission kind){
+    const std::wstring o=NativeChrome::ScreenShareBlocks::Normalize(origin);
+    for(auto& t:u.touched)if(t.second==(int)kind&&(t.first==origin||(!o.empty()&&NativeChrome::ScreenShareBlocks::Normalize(t.first)==o)))return true;
+    return false;
 }
 void SetSitePermission(const std::wstring& origin,BrowserSettings::Permission kind,BrowserSettings::PermissionState state){
     using namespace BrowserSettings;
