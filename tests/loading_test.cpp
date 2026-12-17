@@ -15,7 +15,10 @@ int wmain(int argc,wchar_t** argv){
  a.Start(1,at(380));Check(a.Sample(at(380)).fraction==.15f);
  a.Committed(at(400));Check(a.Sample(at(400)).fraction==.15f);Check(a.Sample(at(760)).fraction==.65f);
  Check(!a.NextWake(at(761),false).delay);Check(b.Sample(at(800)).opacity==0);
- a.Start(2,at(900));a.Finish(1,at(910));Check(a.Sample(at(1260)).fraction==.15f);
+ // QA 16/12 Adresse 12: another navigation during a load goes on from where the bar is (it went back to zero).
+ a.Start(2,at(900));Check(a.Sample(at(900)).fraction==.65f);a.Finish(1,at(910));Check(a.Sample(at(1260)).fraction==.65f);
+ {Loading::State m;m.Start(1,at(0));const float mid=m.Sample(at(180)).fraction;m.Start(2,at(180));Check(m.Sample(at(180)).fraction==mid&&m.Sample(at(540)).fraction==.15f);
+  m.Committed(at(600));Check(m.Sample(at(960)).fraction==.65f);m.Start(3,at(1000));m.Committed(at(1010));Check(m.Sample(at(1010)).fraction==.65f&&m.Sample(at(1400)).fraction==.65f);}   // never backwards
  a.Finish(2,at(1300));Check(a.Sample(at(1660)).fraction==1);Check(a.Sample(at(1760)).opacity==.5f);
  Check(a.Sample(at(1860)).opacity==0&&!a.NextWake(at(1860),false).delay);
  a.Start(3,at(2000));Check(a.Sample(at(2000),true).fraction==.15f&&!a.NextWake(at(2000),true).delay);
