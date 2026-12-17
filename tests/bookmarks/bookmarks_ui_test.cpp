@@ -229,13 +229,22 @@ static void Client(){
         IUIAutomationElement* e=nullptr;uia->ElementFromHandle(name,&e);Expect(e&&Name(e)==L"Nom","Nom field named");if(e)e->Release();
         e=nullptr;uia->ElementFromHandle(url,&e);Expect(e&&Name(e)==L"Adresse","Adresse field named");if(e)e->Release();
         OnUi([&]{Capture(pop,L"popover-valid");});
+        const float closedH=NativeChrome::BookmarkPopover::Layout::Height(true,true,false),openH=NativeChrome::BookmarkPopover::Layout::Height(true,true,true);
+        float h0=0;bool folding=false;OnUi([&]{h0=bookmarkPopover.HeightForTest();});Expect(std::fabs(h0-closedH)<.01f,"popover: no help, closed height");
         OnUi([]{bookmarkPopover.SetUrlForTest(L"lemonde..fr/international");bookmarkPopover.CommitForTest();SendMessageW(bookmarkPopover.UrlEdit(),EM_SETSEL,-1,-1);});
+        OnUi([&]{folding=bookmarkPopover.FoldingForTest();h0=bookmarkPopover.HeightForTest();});
+        const bool still=NativeChrome::Motion::PreferredReducedMotion();Expect(still?(!folding&&std::fabs(h0-openH)<.01f):(folding&&h0<openH-1),"QC Adresse 10: the help unfolds (the height glides, not at once; reduced motion: at once)");
+        Expect(WaitFor([]{bool f=true;OnUi([&]{f=bookmarkPopover.FoldingForTest();});return !f;}),"the help settles");
+        {RECT pr{};OnUi([&]{bookmarkPopover.FrameForTest();h0=bookmarkPopover.HeightForTest();GetWindowRect(bookmarkPopover.Window(),&pr);});
+            Expect(std::fabs(h0-openH)<.01f&&std::abs((pr.bottom-pr.top)-S(openH))<=1,"settled: the full height, window included");}
         COLORREF ink=0;bool error=false;OnUi([&]{error=bookmarkPopover.ShowsError();HDC dc=GetDC(url);SendMessageW(pop,WM_CTLCOLOREDIT,(WPARAM)dc,(LPARAM)url);ink=GetTextColor(dc);ReleaseDC(url,dc);RedrawWindow(pop,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_ALLCHILDREN);Capture(pop,L"popover-invalid");});
         Expect(error&&ink==RGB(0xFF,0x7B,0x6E),"invalid address: text in danger #FF7B6E, message shown");
         e=nullptr;uia->ElementFromHandle(url,&e);BSTR help=nullptr;if(e){e->get_CurrentHelpText(&help);e->Release();}
         Expect(Str(help).find(L"Adresse non valide")==0,"the error is the field's UIA help text");
         OnUi([&]{bookmarkPopover.SetUrlForTest(L"lemonde.fr/international");error=bookmarkPopover.ShowsError();HDC dc=GetDC(url);SendMessageW(pop,WM_CTLCOLOREDIT,(WPARAM)dc,(LPARAM)url);ink=GetTextColor(dc);ReleaseDC(url,dc);});
         Expect(!error&&ink==RGB(255,255,255),"valid again while typing: white text, message gone");
+        OnUi([&]{folding=bookmarkPopover.FoldingForTest();h0=bookmarkPopover.HeightForTest();});Expect(still?(!folding&&std::fabs(h0-closedH)<.01f):(folding&&h0>closedH+1),"valid again: the help folds away (not at once; reduced motion: at once)");
+        Expect(WaitFor([]{bool f=true;OnUi([&]{f=bookmarkPopover.FoldingForTest();});return !f;}),"the fold ends (no timer left)");
         OnUi([]{bookmarkPopover.KeyForTest(VK_ESCAPE);});}
 
     // 6. Drawer: List with levels and expand states.

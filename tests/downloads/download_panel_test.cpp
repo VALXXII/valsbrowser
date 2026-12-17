@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <cstdio>
 #include <cstdlib>
+#include <cmath>
 #include <sstream>
 #include "../../src/download-panel.h"
 
@@ -591,6 +592,48 @@ static int CancelSurfaceChecks(const std::wstring& root) {
         items[0].state = State::Cancelled; host->ModelChangedForTest();
         expect(!host->RevealShownForTest(1), surface == 0 ? "after cancel: the row's actions hide (no hover)" : "drawer: after cancel the actions hide");
         items[0].state = State::InProgress;
+        // 7. QC Téléchargements 12 / N3: the list changes. What stays glides from where it shows to its new place on the
+        //    sections' fold; a departure folds away (a ghost, never hit); an arrival unfolds; an interruption turns from
+        //    where things show; reduced motion: at once. The popover's height glides with its rows.
+        {   const auto keep = items; const auto fold = DrawerMotion::fold;
+            host->SetReducedMotion(true); host->RelayoutForTest(Motion::Now()); host->SetReducedMotion(false);
+            auto top = [&](int id, Motion::Time t) { return host->RowForTest(id, t).top; };
+            const Motion::Time t0 = Motion::Now(); const float top2 = top(2, t0), top3 = top(3, t0);
+            const float h0 = surface == 0 ? pop.HeightForTest(t0) : 0.f;
+            items.erase(items.begin() + 1);   // « Retirer de l'historique » on the paused row
+            expect(host->RelayoutForTest(t0) && host->GlidingForTest(t0), surface == 0 ? "popover: a removed row starts a glide" : "drawer: a removed row starts a glide");
+            expect(std::abs(top(3, t0) - top3) < .5f && host->GhostsForTest() == 1, "the row below stays where it shows, the removed one folds away as a ghost");
+            const float mid = top(3, t0 + fold / 2);
+            expect(mid < top3 - 1 && mid > top2 + 1, "halfway: the row below is between its old and new places");
+            const Motion::Time t1 = t0 + fold + Motion::Milliseconds(20);
+            expect(std::abs(top(3, t1) - top2) < .5f && !host->GlidingForTest(t1), "settled: the row below took the removed row's place");
+            if (surface == 0) {
+                const float h1 = pop.SettledHeightForTest();
+                expect(h1 < h0 - 1 && std::abs(pop.HeightForTest(t0) - h0) < .5f && pop.HeightForTest(t0 + fold / 2) < h0 - .5f && pop.HeightForTest(t0 + fold / 2) > h1 + .5f && std::abs(pop.HeightForTest(t1) - h1) < .5f,
+                       "popover: the window's height glides from the old height to the new one");
+            }
+            host->PruneForTest(t1);
+            expect(host->GhostsForTest() == 0, "the ghost is gone once folded");
+            // An arrival at the top, interrupted halfway by its removal: nothing jumps.
+            Item fresh; fresh.id = 9; fresh.state = State::Completed; fresh.path = L"C:\\d\\new.txt";
+            const float top1 = top(1, t1);
+            items.insert(items.begin(), fresh);
+            host->RelayoutForTest(t1);
+            expect(host->RowForTest(9, t1).opacity < .01f && std::abs(top(1, t1) - top1) < .5f, "an arrival starts unseen, the rows below where they show");
+            const Motion::Time t2 = t1 + fold / 2; const float o9 = host->RowForTest(9, t2).opacity, before = top(1, t2);
+            expect(o9 > .05f && o9 < .95f && before > top1 + 1, "halfway: the arrival is fading in, the rows below make room");
+            items.erase(items.begin());
+            host->RelayoutForTest(t2);
+            expect(std::abs(top(1, t2) - before) < .5f && host->GhostsForTest() == 1, "interrupted: the rows turn back from where they show, the arrival folds away from its own state");
+            const Motion::Time t3 = t2 + fold + Motion::Milliseconds(20);
+            expect(std::abs(top(1, t3) - top1) < .5f && !host->GlidingForTest(t3), "interrupted: back at the old place");
+            host->PruneForTest(t3);
+            // Reduced motion: at once.
+            host->SetReducedMotion(true); const float top4 = top(4, t3);
+            items.erase(items.begin());
+            expect(!host->RelayoutForTest(t3) && top(4, t3) < top4 - 1 && host->GhostsForTest() == 0 && !host->GlidingForTest(t3), "reduced motion: the list changes at once");
+            items = keep; host->RelayoutForTest(t3);
+        }
         (void)name; host->Dispose(); DestroyWindow(host->Window());
     }
     // N2 on the « À confirmer » card: its long name (the file the user must decide on) has the whole name as a tip.
