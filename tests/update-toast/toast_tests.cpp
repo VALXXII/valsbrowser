@@ -54,9 +54,10 @@ static void FrenchModelTests() {
 
 static void ModelTests() {
     auto a = Describe(V(Phase::Available));
-    CHECK(a.title == L"New update available" && a.body == L"A new update is ready to be downloaded." && a.buttons[0].label == L"Download" && a.buttons[1].label == L"Later");
+    CHECK(a.title == L"Update available" && a.body == L"A new update is ready to be downloaded." && a.buttons[0].label == L"Download" && a.buttons[1].label == L"Later");
     auto d = Describe(V(Phase::Downloading, PaperReceived, PaperTotal, 14));
     CHECK(d.title == L"Downloading…" && d.buttons[0].label == L"Cancel" && d.size == L"50.4/200.0MB" && d.eta == L"00:14");
+    CHECK(Describe(V(Phase::Ready)).title == L"Ready to install");   // Designer 17/12: « Update available », « Ready to install »
     auto i = Describe(V(Phase::Installed));
     CHECK(i.title == L"Update installed" && i.buttons.empty() && i.icon == Glyph::Check);
     CHECK(Describe(V(Phase::Installing)).buttons.empty() && Describe(V(Phase::Installing)).icon == Glyph::Tray);

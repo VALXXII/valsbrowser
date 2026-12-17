@@ -120,6 +120,9 @@ int main() {
         Flow h = AtImport(); h.SetSourceAvailable(true); h.SetCategories(true, true);
         h.ImportFinished(h.BeginImport(), true, false); h.Retry();
         Expect(h.CancelImport() && h.screen() == Screen::ImportError, "Annuler during a retry -> back to the error state it came from");
+        Flow k = AtImport(); k.SetSourceAvailable(true); k.SetCategories(true, true);
+        k.ImportFinished(k.BeginImport(), true, false);
+        Expect(k.Back() && k.screen() == Screen::ImportPick && k.BeginImport() != 0 && !k.retrying() && k.askedBookmarks() && k.askedHistory(), "QC Fenêtres 20: Retour on the error state -> board 3, a fresh import from there");
     }
     {
         Flow f = AtImport(); f.SkipImport();

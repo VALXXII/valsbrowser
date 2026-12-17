@@ -23,7 +23,8 @@
 // shaders still. Hover 120 ms. Frames come from the display's clock (src/frame-clock.h), only while something
 // moves and the window is visible.
 // Keyboard: Tab / Maj+Tab through the controls then the buttons, Entrée = the focused control, else the main
-// button; Espace toggles; ← → on the icon strip and the sliders (Maj 10, Page 30, Début / Fin); Échap leaves.
+// button; Espace toggles; ← → on the icon strip and the sliders (Maj 10, Page 30, Début / Fin); Échap leaves (in the
+// name field, a first Échap puts back the name it had when the field took the focus, the next one leaves).
 #include <windows.h>
 #include <windowsx.h>
 #include <functional>
@@ -80,6 +81,7 @@ inline constexpr float mockUnits = 1180, mockPlainUnits = 600, mockPlainH = 440,
 
 struct Hooks {
     std::function<Profiles::NameError(const Profiles::Profile&)> saveProfile;     // « Continuer » on board 2: None = saved
+    std::function<SaveFailure()> saveFailure;   // after saveProfile answered None: why nothing was written (None: it was)
     // The import sources of board 3. Called on a WORKER thread (listing browsers, profiles and logos takes time and
     // must never hold the window): as soon as the window opens, and again after a language change.
     std::function<std::vector<BrowserSource>()> sources;
@@ -120,7 +122,7 @@ inline Profiles::Profile PaperSeed(const std::wstring& id, const std::wstring& n
 
 class Window {
 public:
-    enum Id : int { None = 0, Lang = 1, Close = 2, Primary = 10, Back = 11, SkipAll = 12, SkipStep = 13, Cancel = 14, Decline = 15,
+    enum Id : int { None = 0, Lang = 1, Close = 2, Primary = 10, Back = 11, SkipAll = 12, SkipStep = 13, Cancel = 14, Decline = 15, Unsaved = 16,
                     Name = 20, Hue = 21, Intensity = 22, Icons = 23, Browser = 30, Profile = 31, CheckBookmarks = 32, CheckHistory = 33, IconBase = 100 };
     static constexpr UINT FrameMessage = WM_APP + 0x4F0, HostMessage = WM_APP + 0x4F1, ReplayDoneMessage = WM_APP + 0x4F2, SourcesMessage = WM_APP + 0x4F3;
     static constexpr float TextGamma = OnboardingParts::TextGamma, TextContrast = OnboardingParts::TextContrast;
@@ -134,7 +136,10 @@ private:
     std::wstring root_; Chrome chrome_; Chrome* c_ = &chrome_; Accessibility::Bridge uia_; ContextMenu::Menu menu_; FrameClock::Clock clock_; bool clockOk_ = false;
     K::Glyphs glyphs_; Onboarding::Shaders::Renderer gpu_; bool gpuTried_ = false; Layer layers_[LayerCount];
     Onboarding::Flow flow_; Options options_; Profiles::Profile draft_; Profiles::NameError nameError_ = Profiles::NameError::None;
+    std::wstring nameAtFocus_;   // QC Fenêtres 27: the name when the field took the focus (a first Échap puts it back)
+    SaveFailure saveFailure_ = SaveFailure::None;   // QC Fenêtres 21: the profile was not written (until a try succeeds or the name changes)
     std::vector<BrowserSource> sources_; bool sourcesLoaded_ = false; ImportPick pick_; std::wstring errorDetail_;
+    bool errorLasting_ = false;   // board 5.1: the cause stays (QC Fenêtres 20): no Retour, the main button picks another browser
     std::vector<Item> items_; Screen arranged_ = Screen::Welcome;   // whose boxes items_ holds
     UINT dpi_ = 96; bool done_ = false, keyboard_ = false, offscreen_ = false, syncingEdit_ = false, menuOpen_ = false;
     int focus_ = None, hover_ = None, pressed_ = None, dragging_ = None;
@@ -236,10 +241,14 @@ private:
     std::vector<ButtonSpec> LeftButtons(Screen s) {
         switch (s) {
         case Screen::Welcome: return {{SkipAll, TR(onboarding_skip_browse), false}};
-        case Screen::Profile: return {{Back, TR(common_back), false}};
+        case Screen::Profile:   // QC Fenêtres 21: a passing failure keeps « Continuer sans enregistrer » beside Retour
+            if (saveFailure_ == SaveFailure::Busy) return {{Back, TR(common_back), false}, {Unsaved, TR(onboarding_continue_unsaved), false}};
+            return {{Back, TR(common_back), false}};
         case Screen::ImportPick: return {{Back, TR(common_back), false}, {SkipStep, TR(onboarding_skip), false}};
         case Screen::ImportRunning: return {{Cancel, TR(common_cancel), false}};
-        case Screen::ImportError: return {{SkipStep, TR(onboarding_skip), false}};
+        case Screen::ImportError:   // QC Fenêtres 20: a passing cause can go back to board 3; a lasting one does it with its main button
+            if (errorLasting_) return {{SkipStep, TR(onboarding_skip), false}};
+            return {{Back, TR(common_back), false}, {SkipStep, TR(onboarding_skip), false}};
         case Screen::Annotation: return {{Decline, TR(common_later), false}};   // #125 v2 E2 (Paper 1SWL-0): « Plus tard »
         default: return {};
         }
@@ -247,9 +256,10 @@ private:
     std::wstring PrimaryLabel(Screen s) {
         switch (s) {
         case Screen::Welcome: return TR(onboarding_start);
-        case Screen::Profile: case Screen::ImportDone: return TR(onboarding_continue);
+        case Screen::Profile: return saveFailure_ == SaveFailure::Busy ? TR(onboarding_retry) : saveFailure_ == SaveFailure::Denied ? TR(onboarding_continue_unsaved) : TR(onboarding_continue);
+        case Screen::ImportDone: return TR(onboarding_continue);
         case Screen::ImportPick: return TR(onboarding_import_action);
-        case Screen::ImportError: return TR(onboarding_retry);
+        case Screen::ImportError: return errorLasting_ ? TR(onboarding_choose_browser) : TR(onboarding_retry);
         case Screen::Annotation: return TR(onboarding_try_minute);   // #125 v2 E2: « Essayer en 1 minute » (the tutorial, once the browser is up)
         default: return L"";
         }
@@ -308,7 +318,7 @@ private:
         std::vector<int> o; const Screen s = flow_.screen();
         if (s == Screen::Profile) o = {Name, Icons, Hue, Intensity};
         if (s == Screen::ImportPick) { o.push_back(Browser); if (ProfileSelectShown()) o.push_back(Profile); o.push_back(CheckBookmarks); o.push_back(CheckHistory); }
-        for (const auto& i : items_) if (i.id >= Primary && i.id <= Decline) o.push_back(i.id);
+        for (const auto& i : items_) if (i.id >= Primary && i.id <= Unsaved) o.push_back(i.id);
         if (s != Screen::Outro && s != Screen::Closed) { o.push_back(Lang); o.push_back(Close); }
         o.erase(std::remove_if(o.begin(), o.end(), [this](int id) { return !Enabled(id); }), o.end());
         return o;
@@ -380,7 +390,7 @@ private:
         const Screen now = flow_.screen();
         if (now == before) { Arrange(); Invalidate(); return; }
         if (now == Screen::Closed) { Leave(); return; }
-        from_ = shown_; shown_ = now; changed_ = Motion::Now(); changing_ = !offscreen_;
+        from_ = shown_; shown_ = now; changed_ = Motion::Now(); changing_ = !offscreen_; saveFailure_ = SaveFailure::None;
         focus_ = None; hover_ = None; pressed_ = None; dragging_ = None; ShowEdit(false);
         if (now == Screen::ImportPick && !sourcesLoaded_ && !sourcesLoading_) RequestSources();
         if (now == Screen::Outro) outroStart_ = changed_;
@@ -419,8 +429,14 @@ private:
         draft_.name = Profiles::TrimName(draft_.name);
         if (draft_.name.empty()) { nameError_ = Profiles::NameError::Empty; Invalidate(); return; }
         nameError_ = options_.hooks.saveProfile ? options_.hooks.saveProfile(draft_) : Profiles::NameError::None;
-        if (nameError_ == Profiles::NameError::None) { layers_[Grain].Drop(); flow_.ProfileAccepted(); }
+        if (nameError_ != Profiles::NameError::None) { saveFailure_ = SaveFailure::None; return; }
+        // QC Fenêtres 21: never on as if saved when nothing was written; the reason replaces the buttons' gap.
+        saveFailure_ = options_.hooks.saveFailure ? options_.hooks.saveFailure() : SaveFailure::None;
+        if (saveFailure_ == SaveFailure::None) { layers_[Grain].Drop(); flow_.ProfileAccepted(); return; }
+        Arrange(); Invalidate();
+        if (uia_.Attached()) { uia_.ChildrenChanged(0); uia_.Notify(500, SaveFailureText().c_str(), L"OnboardingProfileNotSaved"); }
     }
+    std::wstring SaveFailureText() const { return saveFailure_ == SaveFailure::Busy ? TR(onboarding_profile_busy) : TR(onboarding_profile_denied); }
     void BeginImport(bool retry) {
         SyncImport();
         const unsigned token = retry ? flow_.Retry() : flow_.BeginImport(); if (!token) return;
@@ -430,7 +446,7 @@ private:
         if (!started) { importToken_ = 0; flow_.CancelImport(); }
     }
     void ApplyImport() {
-        const Screen before = flow_.screen(); errorDetail_ = pending_.detail; importAnswered_ = false;
+        const Screen before = flow_.screen(); errorDetail_ = pending_.detail; errorLasting_ = pending_.lasting; importAnswered_ = false;
         flow_.ImportFinished(importToken_, pending_.bookmarksSaved, pending_.historySaved); importToken_ = 0; Changed(before);
     }
     std::wstring ErrorTitle() const {
@@ -499,6 +515,7 @@ private:
         case SkipStep: flow_.SkipImport(); break;
         case Cancel: importToken_ = 0; flow_.CancelImport(); break;
         case Decline: flow_.AnswerAnnotation(false); break;
+        case Unsaved: layers_[Grain].Drop(); flow_.ProfileUnsaved(); break;
         case Browser: BrowserMenu(keyboard); return;
         case Profile: ProfileMenu(keyboard); return;
         case CheckBookmarks: pick_.bookmarks = !pick_.bookmarks; SyncImport(); Invalidate(); return;
@@ -506,15 +523,16 @@ private:
         case Name: FocusName(true); return;
         case Primary:
             if (before == Screen::Welcome) flow_.Start();
-            else if (before == Screen::Profile) SaveProfile();
+            else if (before == Screen::Profile) { if (saveFailure_ == SaveFailure::Denied) { layers_[Grain].Drop(); flow_.ProfileUnsaved(); } else SaveProfile(); }
             else if (before == Screen::ImportPick) BeginImport(false);
             else if (before == Screen::ImportDone) flow_.Continue();
-            else if (before == Screen::ImportError) BeginImport(true);
+            else if (before == Screen::ImportError) { if (errorLasting_) flow_.Back(); else BeginImport(true); }
             else if (before == Screen::Annotation) flow_.AnswerAnnotation(true);
             break;
         default: return;
         }
         Changed(before);
+        if (before == Screen::ImportError && flow_.screen() == Screen::ImportPick) { focus_ = Browser; keyboard_ = keyboard; Invalidate(); }   // back on board 3: on its browser list
     }
     void Focus(int id, bool keyboard) {
         keyboard_ = keyboard;
@@ -534,7 +552,7 @@ private:
     }
     bool Key(WPARAM key) {
         keyboard_ = true; const bool shift = GetKeyState(VK_SHIFT) < 0;
-        if (key == VK_ESCAPE) { Activate(Close, true); return true; }
+        if (key == VK_ESCAPE) { if (!(focus_ == Name && NameEscape())) Activate(Close, true); return true; }
         if (key == VK_TAB) { TabTo(shift); return true; }
         if (flow_.screen() == Screen::Outro) return false;
         if (key == VK_RETURN) {
@@ -581,10 +599,19 @@ private:
     }
     void FocusName(bool selectAll) {
         if (flow_.screen() != Screen::Profile) return;
+        if (focus_ != Name) nameAtFocus_ = draft_.name;
         focus_ = Name; Invalidate(); if (!edit_) return;
         SyncEdit(); ShowEdit(true); SetFocus(edit_);
         if (selectAll) SendMessageW(edit_, EM_SETSEL, 0, -1);
         Invalidate();
+    }
+    // QC Fenêtres 27: Échap in the name field first cancels the change (the name as it was when the field took the
+    // focus, all selected, the field keeps the focus); with nothing changed it leaves, as everywhere else.
+    bool NameEscape() {
+        if (EditText() == nameAtFocus_) return false;
+        draft_.name = nameAtFocus_; nameError_ = Profiles::NameError::None; SyncEdit();
+        if (edit_) SendMessageW(edit_, EM_SETSEL, 0, -1);
+        Invalidate(); return true;
     }
     static LRESULT CALLBACK EditProc(HWND h, UINT msg, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR data) {
         auto* self = reinterpret_cast<Window*>(data);
@@ -855,7 +882,15 @@ private:
         if (nameError_ != Profiles::NameError::None) {
             const auto back = Rect(Back); const std::wstring why = NameErrorText();
             K::Text(*c_, why, {back.right + 12, back.top + 8, Rect(Primary).left - 12, back.bottom}, {12, 16, 400, 0}, K::Col(K::Token::danger, alpha), DWRITE_TEXT_ALIGNMENT_LEADING, false, true);
+        } else if (saveFailure_ != SaveFailure::None) {   // QC Fenêtres 21: same place and style, 12 after the last left button, 2 lines at most, centred on the row
+            const auto r = SaveFailureBox(); const K::Font f{12, 16, 400, 0}; const std::wstring why = SaveFailureText();
+            const float h = std::min(32.f, K::WrappedHeight(*c_, why, r.right - r.left, f)), top = (r.top + r.bottom - h) / 2;
+            K::Text(*c_, why, {r.left, top, r.right, top + h}, f, K::Col(K::Token::danger, alpha), DWRITE_TEXT_ALIGNMENT_LEADING, true);
         }
+    }
+    D2D1_RECT_F SaveFailureBox() const {
+        const auto left = Rect(saveFailure_ == SaveFailure::Busy ? Unsaved : Back), primary = Rect(Primary);
+        return {left.right + 12, left.top, primary.left - 12, left.bottom};
     }
     // Board 2's refused name: one reason for the screen and the screen reader.
     std::wstring NameErrorText() const { return nameError_ == Profiles::NameError::Duplicate ? TR(profile_name_duplicate) : nameError_ == Profiles::NameError::TooLong ? TR(profile_name_max) : TR(profile_name_empty); }
@@ -1036,7 +1071,8 @@ private:
             if (s == Screen::ImportRunning) text(600, TR(onboarding_import_running));
             if (s == Screen::ImportDone) text(600, TR(onboarding_import_done));
             if (s == Screen::ImportError) { text(600, ErrorTitle()); text(601, errorDetail_); text(602, TR(onboarding_import_later)); }
-            static const wchar_t* ids[] = {L"OnboardingPrimary", L"OnboardingBack", L"OnboardingSkip", L"OnboardingSkipStep", L"OnboardingCancel", L"OnboardingDecline"};
+            if (s == Screen::Profile && saveFailure_ != SaveFailure::None) text(603, SaveFailureText());   // QC Fenêtres 21: also announced when it appears
+            static const wchar_t* ids[] = {L"OnboardingPrimary", L"OnboardingBack", L"OnboardingSkip", L"OnboardingSkipStep", L"OnboardingCancel", L"OnboardingDecline", L"OnboardingContinueUnsaved"};
             for (const auto& b : const_cast<Window*>(this)->LeftButtons(s)) button(b.id, b.label, ids[b.id - Primary]);
             const std::wstring primary = const_cast<Window*>(this)->PrimaryLabel(s);
             if (!primary.empty()) button(Primary, primary, ids[0]);
@@ -1090,7 +1126,7 @@ private:
             if (reinterpret_cast<HWND>(l) == edit_) { const HDC dc = reinterpret_cast<HDC>(w); NativeUI::EditBuffer::Clip(edit_, dc); SetTextColor(dc, RGB(255, 255, 255)); SetBkColor(dc, RGB(0x29, 0x29, 0x29)); return reinterpret_cast<LRESULT>(editBrush_); }
             break;
         case WM_COMMAND:
-            if (reinterpret_cast<HWND>(l) == edit_ && HIWORD(w) == EN_CHANGE && !syncingEdit_) { draft_.name = EditText(); nameError_ = Profiles::NameError::None; Invalidate(); }
+            if (reinterpret_cast<HWND>(l) == edit_ && HIWORD(w) == EN_CHANGE && !syncingEdit_) { draft_.name = EditText(); nameError_ = Profiles::NameError::None; if (saveFailure_ != SaveFailure::None) { saveFailure_ = SaveFailure::None; Arrange(); } Invalidate(); }
             return 0;
         case WM_NCHITTEST: {
             POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)}; ScreenToClient(h, &p); const float x = p.x / s, y = p.y / s;
@@ -1249,6 +1285,10 @@ public:
     void SetLanguageForTest(I18n::Locale l) { SetLanguage(l); }   // what the language menu does with its answer
     bool KeyForTest(WPARAM key) { Arrange(); return Key(key); }
     int FocusForTest() const { return focus_; }
+    void TypeNameForTest(const std::wstring& name) { draft_.name = name; nameError_ = Profiles::NameError::None; if (saveFailure_ != SaveFailure::None) { saveFailure_ = SaveFailure::None; Arrange(); } }
+    SaveFailure SaveFailureForTest() const { return saveFailure_; }
+    float SaveFailureLinesForTest(Chrome& chrome) { Chrome* keep = c_; c_ = &chrome; Arrange(); const auto r = SaveFailureBox(); const float h = K::WrappedHeight(*c_, SaveFailureText(), r.right - r.left, {12, 16, 400, 0}); c_ = keep; return h / 16; }   // what typing in the field does (no EDIT off screen)
+    const std::wstring& NameForTest() const { return draft_.name; }
     std::vector<Accessibility::Node> UiaNodesForTest() { Arrange(); return UiaHost().nodes(); }   // what a screen reader is given
     void SetProgressForTest(float fraction) { progressForTest_ = fraction; }
     void SetShaderSecondsForTest(double seconds) { secondsForTest_ = seconds; }
