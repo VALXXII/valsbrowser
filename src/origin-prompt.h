@@ -481,8 +481,7 @@ private:
         if (spec_.kind == Kind::SiteStatus && id == Id::Unblock) {
             const int k = Permission::ScreenCapture; const Spec before = spec_;
             if (std::find(spec_.blocked.begin(), spec_.blocked.end(), k) == spec_.blocked.end() || !hooks_.unblock || !hooks_.unblock(k, before)) return;
-            spec_.blocked.erase(std::remove(spec_.blocked.begin(), spec_.blocked.end(), k), spec_.blocked.end()); spec_.unblocked.push_back(k);
-            if (dialog_.Visible()) { dialog_.Morph(Content(spec_)); dialog_.FocusControl(Modal::Dialog::LinkHit(0)); }
+            ShowSaved(k, true);
             return;
         }
         // QA Fenêtres 18: « Toujours autoriser ce site »: the row says « Autorisés » and where to change it, the list and the
@@ -490,8 +489,7 @@ private:
         if (spec_.kind == Kind::SiteStatus && id == Id::AllowTabs) {
             const int k = Permission::Popups; const Spec before = spec_;
             if (std::find(spec_.blocked.begin(), spec_.blocked.end(), k) == spec_.blocked.end() || !hooks_.allowTabs || !hooks_.allowTabs(before)) return;
-            spec_.blocked.erase(std::remove(spec_.blocked.begin(), spec_.blocked.end(), k), spec_.blocked.end()); spec_.unblocked.push_back(k); spec_.popups.clear(); spec_.popupUris.clear();
-            if (dialog_.Visible()) { dialog_.Morph(Content(spec_)); dialog_.FocusControl(Modal::Dialog::LinkHit(0)); }
+            ShowSaved(k, true);
             return;
         }
         // QA Fenêtres 18: an address of the list: the host opens it in a new tab, it leaves the list (the popover shortens);
@@ -522,7 +520,26 @@ private:
         for (auto& b : m.buttons) if (b.id == Id::Cancel) b.closes = false;
         dialog_.Update(std::move(m));
     }
+    // « Ne plus bloquer » / « Toujours autoriser ce site » saved: the row says « Débloqué » / « Autorisés » and where to
+    // change it, the button (and the list) leave and the popover shortens (Dialog::Morph, 120 ms); `focus`: to « Autorisations
+    // du site » (the button that had it is gone).
+    void ShowSaved(int k, bool focus) {
+        spec_.blocked.erase(std::remove(spec_.blocked.begin(), spec_.blocked.end(), k), spec_.blocked.end()); spec_.unblocked.push_back(k);
+        if (k == Permission::Popups) { spec_.popups.clear(); spec_.popupUris.clear(); }
+        if (dialog_.Visible()) { dialog_.Morph(Content(spec_)); if (focus) dialog_.FocusControl(Modal::Dialog::LinkHit(0)); }
+    }
 public:
+    // The host saved a choice of this popover later (Designer 17/12: the notice's « Réessayer » after a read failure): shown
+    // as if it had passed at once, only while the popover is still open about that site (`site`: Spec::site for Popups,
+    // Spec::requester for ScreenCapture). The focus moves only if it was in the popover.
+    bool ChoiceSaved(int kind, const std::wstring& site) {
+        if (spec_.kind != Kind::SiteStatus || !dialog_.Visible() || site.empty()) return false;
+        if ((kind == Permission::Popups ? spec_.site : spec_.requester) != site) return false;
+        if (std::find(spec_.blocked.begin(), spec_.blocked.end(), kind) == spec_.blocked.end()) return false;
+        const HWND f = GetFocus(), w = dialog_.Window();
+        ShowSaved(kind, f && w && (f == w || IsChild(w, f)));
+        return true;
+    }
     // QA Fenêtres 18: what a click (or Entrée) on the list's address `i` does.
     void OpenBlockedTab(size_t i) {
         if (spec_.kind != Kind::SiteStatus || i >= spec_.popups.size() || !hooks_.openTab || !hooks_.openTab(i, spec_)) return;

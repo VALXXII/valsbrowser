@@ -2813,17 +2813,20 @@ std::vector<std::wstring> popupsAllowedPrivate;
 std::wstring PopupsAllowedFile(){return dataDir+L"\\popups-allowed";}   // NativeChrome::PopupAllows::FileName
 // Review 4: the list stays in memory and is read again only when its file changed (another window wrote it) or the
 // profile did: a page calling window.open in a loop costs one look at the file's stamp per call, no lock and no read.
-struct PopupsAllowedCache{std::wstring path;ProfileStore::Stamp stamp;std::vector<std::wstring> list;bool valid=false,failed=false;} popupsAllowedCache;
+// A read that failed (another window held the profile a moment, the file unreadable) is tried again at the next call once
+// a second has passed, so an allowed site is not refused for the whole session; the lock is awaited 200 ms at most here
+// (a page's window.open never holds the window for the 5 s of a save).
+struct PopupsAllowedCache{std::wstring path;ProfileStore::Stamp stamp;std::vector<std::wstring> list;bool valid=false,failed=false;ULONGLONG failedAt=0;} popupsAllowedCache;
 int popupsAllowedReads=0;   // file reads (tests)
 std::vector<std::wstring> PopupsAllowed(){
     if(privateWindow)return popupsAllowedPrivate;
     if(smoke||dataDir.empty())return {};
     auto& c=popupsAllowedCache;const std::wstring path=PopupsAllowedFile();const auto stamp=ProfileStore::StampOf(path);
-    if(c.valid&&c.path==path&&c.stamp==stamp)return c.list;
-    std::string bytes;bool read=false;{ProfileStore::Lock lock(dataDir);read=lock.Held()&&ProfileStore::ReadAll(path,bytes);}
-    if(!read){   // what this window knew stays until the file changes again (no retry on every call)
+    if(c.valid&&c.path==path&&c.stamp==stamp&&!(c.failed&&GetTickCount64()-c.failedAt>=1000))return c.list;
+    std::string bytes;bool read=false;{ProfileStore::Lock lock(dataDir,200);read=lock.Held()&&ProfileStore::ReadAll(path,bytes);}
+    if(!read){   // what this window knew stays meanwhile
         if(!c.failed)Log(L"POPUP allowed list: not read (profile busy or file unreadable)");   // once, not per window.open
-        if(c.path!=path)c.list.clear();c.path=path;c.stamp=stamp;c.valid=c.failed=true;return c.list;}
+        if(c.path!=path)c.list.clear();c.path=path;c.stamp=stamp;c.valid=c.failed=true;c.failedAt=GetTickCount64();return c.list;}
     ++popupsAllowedReads;c.path=path;c.stamp=stamp;c.list=NativeChrome::PopupAllows::Parse(bytes);c.valid=true;c.failed=false;return c.list;
 }
 bool PopupsAreAllowed(const std::wstring& origin){return NativeChrome::PopupAllows::Contains(PopupsAllowed(),origin);}
