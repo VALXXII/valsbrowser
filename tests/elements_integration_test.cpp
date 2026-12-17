@@ -305,11 +305,11 @@ int main(){
             Expect(bell2.deferral.completed==1&&bell2.state==COREWEBVIEW2_PERMISSION_STATE_DENY,"kind 4: Bloquer denies once (remember policy unchanged)");
             ElementsNavigationStarting(live);run();originPrompt.Surface().FinishAnimationsForTest();
             PermissionArgs none(COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION);PermissionRequested(live,&none);run();
-            Expect(originPrompt.Surface().CurrentSpec().subtitle==L"Le moteur ne précise pas de quoi il s'agit.","kind 0: says the engine gave no type");
+            Expect(originPrompt.Surface().CurrentSpec().subtitle==L"Ce navigateur ne sait pas ce que le site demande. Dans le doute, bloquez : vous pourrez changer d'avis dans Réglages.","kind 0: says what is unknown and what to do (QA Adresse 20)");
             originPrompt.Abort();run();Expect(none.deferral.completed==1&&none.state==COREWEBVIEW2_PERMISSION_STATE_DENY,"kind 0: dismissed once");
             originPrompt.Surface().FinishAnimationsForTest();
             PermissionArgs later((COREWEBVIEW2_PERMISSION_KIND)14);PermissionRequested(live,&later);run();
-            Expect(originPrompt.Surface().CurrentSpec().subtitle==L"Type non reconnu par ce navigateur (code moteur 14).","kind 14 (future SDK): named by its code, not guessed");
+            Expect(originPrompt.Surface().CurrentSpec().subtitle==L"Ce navigateur ne sait pas ce que le site demande. Dans le doute, bloquez : vous pourrez changer d'avis dans Réglages.","kind 14 (future SDK): not guessed, no engine code shown (QA Adresse 20)");
             originPrompt.Abort();run();Expect(later.deferral.completed==1,"kind 14: dismissed once");
             originPrompt.Surface().FinishAnimationsForTest();siteStates.erase(live->serial);SyncRequestChip();ChipFrame(NativeChrome::Motion::Now()+NativeChrome::Motion::Milliseconds(400));
         }

@@ -124,8 +124,9 @@ inline std::wstring Subtitle(int p) {
     case Permission::LocalFonts: return TR(perm_sub_fonts);
     case Permission::WindowManagement: return TR(perm_sub_windows);
     case Permission::PersistentStorage: return TR(perm_sub_storage);
+    // QA 16/12 Adresse 20: no « moteur », no code (the kind is in the log): what the person can do, and where to undo it.
     case Permission::Unknown: return TR(perm_sub_unknown);
-    default: return TRF(perm_sub_unrecognized, std::to_wstring(p));   // a newer engine kind: never guessed
+    default: return TR(perm_sub_unknown);   // a newer engine kind: never guessed
     }
 }
 inline const char* Glyph(int p) {

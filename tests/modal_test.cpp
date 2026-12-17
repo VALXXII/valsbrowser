@@ -388,9 +388,9 @@ int wmain(int argc, wchar_t** argv) {
         Check(st.subtitle == L"Protège les données locales du site quand le navigateur libère de l'espace. Les mots de passe sont gérés séparément." && !has(st.title, L"notification") && !has(st.subtitle, L"otification"), "permission kinds: 13 never described as notifications");
         Check(st.checkLabel == L"Mémoriser pour ce site" && st.notices.empty(), "permission kinds: 13 keeps the remember check (policy unchanged)");
         auto unknown = OriginPrompt::Build(spec({OPP::Unknown}, L"exemple.fr"), true);
-        Check(unknown.title == L"exemple.fr demande une autorisation" && unknown.subtitle == L"Le moteur ne précise pas de quoi il s'agit." && unknown.headGlyph == DialogKit::Glyph::info, "permission kinds: 0 says the engine gave no type");
+        Check(unknown.title == L"exemple.fr demande une autorisation" && unknown.subtitle == L"Ce navigateur ne sait pas ce que le site demande. Dans le doute, bloquez : vous pourrez changer d'avis dans Réglages." && unknown.headGlyph == DialogKit::Glyph::info, "permission kinds: 0 says what is unknown and what to do (QA Adresse 20)");
         auto future = OriginPrompt::Build(spec({14}), true);
-        Check(future.title == L"x.com demande une autorisation" && future.subtitle == L"Type non reconnu par ce navigateur (code moteur 14).", "permission kinds: a future kind is named by its engine code, not guessed");
+        Check(future.title == L"x.com demande une autorisation" && future.subtitle == L"Ce navigateur ne sait pas ce que le site demande. Dans le doute, bloquez : vous pourrez changer d'avis dans Réglages." && future.subtitle.find(L"moteur") == std::wstring::npos, "permission kinds: a future kind is not guessed, no engine code (QA Adresse 20)");
         auto notif = OriginPrompt::Build(spec({Notifications}, L"lemonde.fr"), true);
         Check(notif.title == L"lemonde.fr veut vous envoyer des notifications" && notif.subtitle == L"Le site pourra afficher des alertes en dehors de la page." && !has(notif.subtitle, L"onglet fermé"), "notifications: Paper title and subtitle, no unproven promise");
         Check(notif.notices.empty() && notif.checkLabel.empty(), "notifications: no note and no check (Paper B02)");
