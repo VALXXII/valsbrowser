@@ -866,6 +866,21 @@ private:
     // The card shows while Browser is registered but not the default, unless « Plus tard » was answered < 30 days ago.
     bool CardDue() const { return defaultBrowser_ == 0 && state_ && BrowserSettings::DefaultBrowserCardDue(*state_, NowSeconds()); }
     bool CardIn(View v) const { return v == View::Main && CardDue(); }
+    // « Plus tard » (QC Réglages 5, Paper « Carte par défaut, sortie animée »): the card fades out where it is (150 ms,
+    // emphasized) and its buttons stop answering at the click; from 100 ms its block folds away on DrawerMotion::fold
+    // (≈ 380 ms), the switch and the version staying at the bottom. Reduced motion: a 100 ms fade, then the size at once
+    // and the switch and the version fade in 100 ms at their place. CardShown: drawn (due, or leaving).
+    Lane cardFade_, cardFold_; bool cardLeaving_ = false; Motion::Time cardLaterAt_{};
+    bool CardLeaving(Motion::Time now) const { return cardLeaving_ && (cardFold_.Moving(now) || cardFold_.Value(now) > .0005f || cardFade_.Moving(now)); }
+    bool CardShown(View v) const { return v == View::Main && (CardIn(v) || CardLeaving(Motion::Now())); }
+    float CardFold() const { return cardLeaving_ && !CardIn(View::Main) ? Motion::Clamp(cardFold_.Value(Motion::Now())) : 1.f; }
+    float CardOpacity() const { return cardLeaving_ && !CardIn(View::Main) ? Motion::Clamp(cardFade_.Value(Motion::Now())) : 1.f; }
+    // Reduced motion: the switch and the version fade back in at their new place once the size changed.
+    float FooterSettle(Motion::Time now) const {
+        if (!cardLeaving_ || !Reduced()) return 1;
+        const float ms = std::chrono::duration<float, std::milli>(now - cardLaterAt_).count(), fade = static_cast<float>(Downloads::Reveal::fade.count());
+        return ms < fade ? 1.f : Motion::Clamp((ms - fade) / fade);
+    }
     // Its halftone: the onboarding's renderer and shader (src/onboarding-shaders.h), one layer, the onboarding's loop.
     std::wstring root_; Onboarding::Shaders::Renderer gpu_; bool gpuTried_ = false; Onboarding::Shaders::Layer cardLayer_;
     Motion::Time cardClock_{}; double cardSecondsForTest_ = -1; bool forceSoftwareForTest_ = false;
@@ -944,7 +959,7 @@ private:
     // Footer height per view (DIP): main = clear + version; sites = note + "Tout retirer"; site = one danger row.
     float FooterHeight(View v) const {
         if (v == View::Profile) { const auto& note = LastProfile() ? lastProfileNoteLines_ : profileNoteLines_; return 1 + 12 + note.size() * Layout::descriptionLine + 8 + Layout::row + Layout::padBottom; }
-        return v == View::Sites ? 1 + 12 + 40 + 8 + Layout::row + Layout::padBottom : v == View::Site ? 1 + 12 + Layout::row + Layout::padBottom : Layout::footer + (CardIn(v) ? Layout::CardBlock(CardLines().size()) : 0) + SwitchHeight(v);
+        return v == View::Sites ? 1 + 12 + 40 + 8 + Layout::row + Layout::padBottom : v == View::Site ? 1 + 12 + Layout::row + Layout::padBottom : Layout::footer + (CardShown(v) ? Layout::CardBlock(CardLines().size()) * CardFold() : 0) + SwitchHeight(v);
     }
     // Root footer's layout switch (Val's « Atelier » boards): the root view only, under the « navigateur par défaut »
     // card when it shows, above the version line. Selected segment = the « Position des onglets » setting.
@@ -1592,7 +1607,7 @@ private:
     // ---- « Navigateur par défaut » card -------------------------------------------------
     // Shader frames only while someone can see them move: open (not leaving), on the root, the card shown, motion
     // allowed, a hardware device (WARP draws one still frame). Hidden, the drawer asks the host for no frame at all.
-    bool CardLoops() const { return visible_ && !closing_ && CardIn(Current()) && Onboarding::ShaderLoops(Reduced(), gpu_.Animated(), true, false) && !page_.Moving(Motion::Now()); }
+    bool CardLoops() const { return visible_ && !closing_ && (CardIn(Current()) || (CardShown(Current()) && CardOpacity() > .001f)) && Onboarding::ShaderLoops(Reduced(), gpu_.Animated(), true, false) && !page_.Moving(Motion::Now()); }
     // A new halftone picture is due (30 a second, as the onboarding's lattice).
     bool CardFrameDue(Motion::Time now) const { return CardLoops() && (cardLayer_.shaded == Motion::Time{} || std::chrono::duration<float, std::milli>(now - cardLayer_.shaded).count() >= 1000.f / 30 - 3); }
     double CardSeconds(Motion::Time now) const {
@@ -1776,7 +1791,8 @@ private:
                 pc_->Icon(L"caret", R(chevron), 14, .5f + .3f * v.hover); t->SetTransform(base);
             } else DangerRow(TR(settings_delete_profile), y, ProfileDelete, now, !ProfilesReadOnly());
         } else if (view != View::Sites && view != View::Site) {
-            if (CardIn(view)) Card(top + 13, now);
+            if (CardShown(view)) { const float o = CardOpacity(); if (o > .002f) { const bool layered = o < .998f; if (layered) PushOpacity(o); Card(top + 13, now); if (layered) t->PopLayer(); } }
+            const float settle = FooterSettle(now); const bool settling = settle < .998f; if (settling) PushOpacity(settle);
             if (SwitchIn(view)) LayoutSwitch(now);
             // Version + check for updates. The glyph spins while a check runs.
             const auto version = hooks_.version ? hooks_.version() : Version{};
@@ -1798,6 +1814,7 @@ private:
             float turn = 0;
             if (Spinning(now)) turn = -SpinDegrees(now); // counter-clockwise, the way the glyph's arrow points
             IconButton(L"reload", Layout::Trailing(y, Layout::slot), CheckUpdates, now, turn, version.canCheck && !version.checking);
+            if (settling) t->PopLayer();
         } else if (view == View::Sites) {
             const auto& lines = sitesNoteLines_;
             for (size_t k = 0; k < lines.size() && k < 2; ++k) Label14(lines[k], Layout::textLeft, top + 13 + k * 20, Layout::rowRight, .5f, 20);
@@ -2546,6 +2563,9 @@ private:
         else if (hit == DefaultMake) { if (hooks_.setDefaultBrowser) hooks_.setDefaultBrowser(); }
         else if (hit == DefaultLater) {   // away for 30 days; the focus goes on to the next stop: the version line, else its button
             state_->defaultBrowserLaterAt = NowSeconds(); if (hooks_.changed) hooks_.changed(Change::DefaultBrowserLater);
+            cardLeaving_ = true; cardLaterAt_ = now; cardFade_.Snap(1); cardFold_.Snap(1);
+            if (Reduced()) { cardFade_.Set(0, now, Motion::Milliseconds(0), Downloads::Reveal::fade); cardFold_.Set(0, now, Downloads::Reveal::fade, Motion::Milliseconds(1)); }
+            else { cardFade_.Set(0, now, Motion::Milliseconds(0), Motion::Milliseconds(150), Downloads::Curves::emphasized); cardFold_.Set(0, now, Motion::Milliseconds(100), Downloads::DrawerMotion::fold, Downloads::DrawerMotion::foldSpring); }
             if (focus_ == DefaultLater || focus_ == DefaultMake) focus_ = !keyboard ? 0 : AboutOn() ? AboutVersion : hooks_.version && hooks_.version().canCheck ? CheckUpdates : 0;
             hover_ = pressed_ = 0; motion_.ClearInteractions();
         }
@@ -2889,7 +2909,7 @@ public:
     Design::Box AgentActionForTest(const Slot& s) const { return AgentAction(s); }
     TrailingSpan TrailingForTest(const Slot& s) const { return Trailing(s); }
     float TextWidthForTest(const std::wstring& text, float size) const { return pc_->TextWidth(text, size, false, false, size >= 16 ? -.16f : -.14f); }
-    void SettleForTest() { for (auto& h : agentH_) h.Snap(h.Target()); installEnd_ = {}; opens_.Snap(opens_.Target()); slide_.Snap(slide_.Target()); page_.Snap(page_.Target()); for (auto& l : scrolls_) l.Snap(l.Target()); for (int i = 0; i < SwitchCount; ++i) { switches_[i].Snap(switches_[i].Target()); knobPress_[i].Snap(0); } customLines_.Snap(customLines_.Target()); homeLines_.Snap(homeLines_.Target()); for (auto& [hit, n] : noteLanes_) { n.h.Snap(n.h.Target()); n.a.Snap(n.a.Target()); } }
+    void SettleForTest() { for (auto& h : agentH_) h.Snap(h.Target()); installEnd_ = {}; opens_.Snap(opens_.Target()); slide_.Snap(slide_.Target()); page_.Snap(page_.Target()); for (auto& l : scrolls_) l.Snap(l.Target()); for (int i = 0; i < SwitchCount; ++i) { switches_[i].Snap(switches_[i].Target()); knobPress_[i].Snap(0); } customLines_.Snap(customLines_.Target()); homeLines_.Snap(homeLines_.Target()); for (auto& [hit, n] : noteLanes_) { n.h.Snap(n.h.Target()); n.a.Snap(n.a.Target()); } cardFade_.Snap(cardFade_.Target()); cardFold_.Snap(cardFold_.Target()); cardLeaving_ = false; }
     void ScrollForTest(float y) { scrolls_[depth_].Snap(std::clamp(y, 0.f, MaxScroll(Current(), Motion::Now(), true))); }
     void HoverForTest(int hit) { Interact(hit, 0); }
     // The root footer's layout switch and « BETA » chip (tests/settings_layout_switch_test.cpp).
@@ -2993,6 +3013,7 @@ public:
             SyncNotes(now, true);   // the notes as they stand, open from the first frame
             defaultBrowser_ = hooks_.defaultBrowser ? hooks_.defaultBrowser() : -1;   // the card: Windows' answer now
             cardClock_ = now; cardLayer_.shaded = {};                               // its halftone loop starts on Paper's frame
+            cardLeaving_ = false; cardFade_.Snap(1); cardFold_.Snap(1);            // a card that returns 30 days later is already there
             if (target != View::Main) { views_[1] = target; depth_ = 1; page_.Snap(1); scrolls_[1].Snap(0); }
         }
         { const auto version = hooks_.version ? hooks_.version() : Version{}; SetChecking(version.checking, now); }
@@ -3090,7 +3111,7 @@ public:
     Motion::Wake NextWakeForTest() const { return NextWake(Motion::Now()); }
     void SetReducedMotion() { SyncReducedMotion(); Invalidate(); }
     bool Moving(Motion::Time now) const {
-        bool moving = slide_.Moving(now) || plate_.Moving(now) || page_.Moving(now) || Spinning(now) || customReveal_.Moving(now) || homeReveal_.Moving(now) || customLines_.Moving(now) || homeLines_.Moving(now) || switchReveal_.Moving(now) || InstallAnimating() || opens_.Moving(now);
+        bool moving = slide_.Moving(now) || plate_.Moving(now) || CardLeaving(now) || (cardLeaving_ && Reduced() && FooterSettle(now) < 1) || page_.Moving(now) || Spinning(now) || customReveal_.Moving(now) || homeReveal_.Moving(now) || customLines_.Moving(now) || homeLines_.Moving(now) || switchReveal_.Moving(now) || InstallAnimating() || opens_.Moving(now);
         for (auto& lane : scrolls_) moving = moving || lane.Moving(now);
         for (auto& lane : switches_) moving = moving || lane.Moving(now);
         for (auto& lane : knobPress_) moving = moving || lane.Moving(now);
@@ -3108,6 +3129,7 @@ public:
         if (!visible_) return;
         const bool painted = ApplyGeometry(now);
         if (closing_ && !slide_.Moving(now)) { Finish(); return; }
+        if (cardLeaving_ && !CardLeaving(now) && FooterSettle(now) >= 1) cardLeaving_ = false;   // « Plus tard »: the card has gone
         PlaceEdit(now); SyncEditor(now);
         // A slide step is painted by ApplyGeometry (with its region); other motion repaints here.
         const bool content = (Moving(now) && !(closing_ && !page_.Moving(now))) || motion_.NextWake(now).delay.has_value();
