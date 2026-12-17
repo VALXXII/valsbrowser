@@ -604,6 +604,46 @@ int wmain(int argc, wchar_t** argv) {
             w2.Hide(); w2.Surface().FinishAnimationsForTest();
         }
         w2.SetDemo(); Check(!w2.Real() && w2.Accounts().size() == NativeChrome::PasswordDemo::SampleAccounts().size(), "B05: back to the fictitious demonstration for the sandbox");
+        {   // QC Réglages 15: every text of the manager (list, detail, confirmation, announcements) comes from the catalogue:
+            // French word for word as before, English with no French left. Fictitious account, no secret.
+            using D = NativeChrome::PasswordDemo::Demo;
+            auto texts = [](const Modal::Spec& s) { std::vector<std::wstring> t{s.title, s.subtitle, s.accountsTitle, s.danger.title, s.danger.subtitle, s.danger.text};
+                for (auto& f : s.fields) t.push_back(f.label); for (auto& n : s.notices) t.push_back(n.text); for (auto& b : s.buttons) t.push_back(b.label); for (auto& l : s.links) t.push_back(l.label); return t; };
+            auto french = [](const std::wstring& t) { for (const wchar_t* w : {L"é", L"è", L"à", L"ç", L"«", L"»", L" sur ", L"Supprimer", L"Retour", L"Annuler", L"Identifiant", L"Mots de passe", L"Enregistr", L"Modifié", L"Utilisé", L"Lecture seule", L"Démonstration", L"Aucun"}) if (t.find(w) != std::wstring::npos) return true; return false; };
+            std::wstring heard; D::Hooks h15; h15.announce = [&](const std::wstring& t0) { heard = t0; };
+            for (auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {
+                I18n::SetForProcess(lang); const bool en = lang == I18n::Locale::En; std::vector<std::wstring> seen;
+                NativeChrome::PasswordDemo::Window m; Check(m.Create(hi, owner, root, h15), "QC 15: surface created");
+                m.SetReal({{L"compte.exemple.test", L"camille@exemple.test", L"", L"", L"", 41}, {L"autre.exemple.test", L"dominique@exemple.test", L"", L"", L"", 42}}, [](std::uint64_t) { return true; });
+                Check(m.Show({0, 0, 900, 700}), "QC 15: shown"); m.Surface().ArmNowForTest();
+                const Modal::Spec list = m.Surface().CurrentSpec(); for (auto& t : texts(list)) seen.push_back(t);
+                Check(list.title == (en ? L"Passwords" : L"Mots de passe") && list.accountsTitle == (en ? L"Saved · 2" : L"Enregistrés · 2"), "QC 15: list title and « Enregistrés · {0} » in the window's language");
+                m.Surface().ActivateForTest(Modal::Dialog::AccountHit(0)); const Modal::Spec detail = m.Surface().CurrentSpec(); for (auto& t : texts(detail)) seen.push_back(t);
+                Check(detail.fields.size() == 2 && detail.fields[0].label == (en ? L"Username" : L"Identifiant") && detail.fields[1].label == (en ? L"Password" : L"Mot de passe")
+                      && detail.buttons.size() == 2 && detail.buttons[0].label == (en ? L"Delete this password…" : L"Supprimer ce mot de passe…") && detail.buttons[1].label == (en ? L"Back" : L"Retour"), "QC 15: detail labels and buttons");
+                m.Surface().ActivateForTest(Modal::Dialog::ButtonHit(0)); const Modal::Spec confirm = m.Surface().CurrentSpec(); for (auto& t : texts(confirm)) seen.push_back(t);
+                Check(confirm.danger.title == (en ? L"Delete this password?" : L"Supprimer ce mot de passe ?")
+                      && confirm.danger.text == (en ? L"camille@exemple.test on compte.exemple.test. Your account isn’t deleted." : L"camille@exemple.test sur compte.exemple.test. Votre compte n'est pas supprimé.")
+                      && confirm.buttons.size() == 2 && confirm.buttons[0].label == (en ? L"Cancel" : L"Annuler") && confirm.buttons[1].label == (en ? L"Delete" : L"Supprimer") && confirm.buttons[1].initialFocus, "QC 15: confirmation, one message with its two values; focus unchanged (point 21 untouched)");
+                m.Surface().ActivateForTest(Modal::Dialog::ButtonHit(1));
+                Check(heard == (en ? L"Password deleted: camille@exemple.test on compte.exemple.test" : L"Mot de passe supprimé : camille@exemple.test sur compte.exemple.test"), "QC 15: removal announced as one message");
+                m.Hide(); m.Surface().FinishAnimationsForTest();
+                m.SetReadOnly(true); m.Show({0, 0, 900, 700}); m.Surface().ArmNowForTest(); for (auto& t : texts(m.Surface().CurrentSpec())) seen.push_back(t);
+                Check(m.Surface().CurrentSpec().subtitle == (en ? L"Read-only in a private window: nothing can be changed here." : L"Lecture seule dans une fenêtre privée : rien ne peut être modifié ici."), "QC 15: private window subtitle");
+                m.Surface().ActivateForTest(Modal::Dialog::AccountHit(0)); for (auto& t : texts(m.Surface().CurrentSpec())) seen.push_back(t);
+                m.Hide(); m.Surface().FinishAnimationsForTest(); m.SetReadOnly(false);
+                m.SetReal({}, nullptr); m.Show({0, 0, 900, 700}); for (auto& t : texts(m.Surface().CurrentSpec())) seen.push_back(t);
+                Check(m.Surface().CurrentSpec().accountsTitle == (en ? L"No passwords saved by Browser" : L"Aucun mot de passe enregistré par Browser"), "QC 15: empty list title");
+                m.Hide(); m.Surface().FinishAnimationsForTest();
+                m.SetDemo(); m.Show({0, 0, 900, 700}); m.Surface().ArmNowForTest(); for (auto& t : texts(m.Surface().CurrentSpec())) seen.push_back(t);
+                m.Surface().ActivateForTest(Modal::Dialog::AccountHit(0)); for (auto& t : texts(m.Surface().CurrentSpec())) seen.push_back(t);
+                Check(m.Surface().CurrentSpec().notices.size() == 1 && m.Surface().CurrentSpec().notices[0].text == (en ? L"Used on github.com/login · Modified March 12, 2026" : L"Utilisé sur github.com/login · Modifié le 12 mars 2026"), "QC 15: demonstration detail line");
+                m.Hide(); m.Surface().FinishAnimationsForTest();
+                if (en) { std::wstring left; for (auto& t : seen) if (french(t)) left += L" « " + t + L" »"; Check(left.empty(), "QC 15: no French left in the English manager"); if (!left.empty()) std::printf("  French left:%ls\n", left.c_str()); }
+                m.Dispose();
+            }
+            I18n::SetForProcess(I18n::Locale::Fr);
+        }
         w.Dispose(); w2.Dispose();
     }
     {   // B04 save (DEMONSTRATION surface): identifier required; « Jamais pour ce site ».

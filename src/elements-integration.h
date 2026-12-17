@@ -1589,7 +1589,7 @@ bool VaultChoiceStillValid(const std::shared_ptr<Tab>& t,const std::wstring& ori
 #endif
     if(t!=Active()||!foreground||!t->errorPage.shown.empty()||!t->https.shown.empty()){VaultNotice(TR(vault_fill_canceled),Vault::RefusalText(Vault::Refusal::Stale));return false;}
     const auto refusal=Vault::CanFill(atAction,VaultTargetNow(t,false),origin);
-    if(refusal!=Vault::Refusal::None){Log(std::wstring(L"VAULT fill refused: ")+Vault::RefusalText(refusal));VaultNotice(L"Remplissage annulé",Vault::RefusalText(refusal));return false;}   // F5: said, not only logged
+    if(refusal!=Vault::Refusal::None){Log(std::wstring(L"VAULT fill refused: ")+Vault::RefusalText(refusal));VaultNotice(TR(vault_fill_canceled),Vault::RefusalText(refusal));return false;}   // F5: said, not only logged
     return true;
 }
 // The account the person chose (B03 from the key, or our list under the field, #121): every guard at choice (§5), then

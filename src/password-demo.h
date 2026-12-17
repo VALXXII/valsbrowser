@@ -26,11 +26,11 @@ struct Account { std::wstring site, user, password /* fictitious */, page, modif
 // shows a number shaped like a real social security number: replaced by an obvious fake.)
 inline std::vector<Account> SampleAccounts() {
     return {
-        {L"github.com", L"valxxii", L"Lumen-atelier-2026!", L"github.com/login", L"Modifié le 12 mars 2026"},
-        {L"github.com", L"atelier-lumen-bot", L"exemple-robot-0000", L"github.com/login", L"Modifié le 2 février 2026"},
-        {L"ameli.fr", L"0 00 00 00 000 000", L"exemple-ameli-0000", L"ameli.fr/assure", L"Modifié le 5 janvier 2026"},
-        {L"sncf-connect.com", L"v.mercier@exemple.fr", L"exemple-train-0000", L"sncf-connect.com/connexion", L"Modifié le 9 octobre 2025"},
-        {L"mail.proton.me", L"v.mercier@exemple.fr", L"exemple-mail-0000", L"account.proton.me/login", L"Modifié le 21 août 2025"},
+        {L"github.com", L"valxxii", L"Lumen-atelier-2026!", L"github.com/login", TRF(vault_modified_on, L"12", TR(month_long_3), L"2026")},
+        {L"github.com", L"atelier-lumen-bot", L"exemple-robot-0000", L"github.com/login", TRF(vault_modified_on, L"2", TR(month_long_2), L"2026")},
+        {L"ameli.fr", L"0 00 00 00 000 000", L"exemple-ameli-0000", L"ameli.fr/assure", TRF(vault_modified_on, L"5", TR(month_long_1), L"2026")},
+        {L"sncf-connect.com", L"v.mercier@exemple.fr", L"exemple-train-0000", L"sncf-connect.com/connexion", TRF(vault_modified_on, L"9", TR(month_long_10), L"2025")},
+        {L"mail.proton.me", L"v.mercier@exemple.fr", L"exemple-mail-0000", L"account.proton.me/login", TRF(vault_modified_on, L"21", TR(month_long_8), L"2025")},
     };
 }
 class Demo {
@@ -53,8 +53,8 @@ private:
         return s;
     }
     Modal::Spec ListSpec() const {
-        Modal::Spec s = Base(); s.automationId = real_ ? L"PasswordList" : L"PasswordDemoList"; s.title = L"Mots de passe";
-        s.subtitle = readOnly_ ? L"Lecture seule dans une fenêtre privée : rien ne peut être modifié ici." : real_ ? std::wstring(engineDeleted_ || (engineOffer_ && !readOnly_) ? TR(vault_list_subtitle_short) : TR(vault_list_subtitle))   /* the offer's own line speaks of the engine */ : L"Démonstration : comptes fictifs en mémoire, rien n'est enregistré.";
+        Modal::Spec s = Base(); s.automationId = real_ ? L"PasswordList" : L"PasswordDemoList"; s.title = TR(settings_passwords);
+        s.subtitle = readOnly_ ? std::wstring(TR(vault_list_read_only)) : real_ ? std::wstring(engineDeleted_ || (engineOffer_ && !readOnly_) ? TR(vault_list_subtitle_short) : TR(vault_list_subtitle))   /* the offer's own line speaks of the engine */ : std::wstring(TR(vault_demo_subtitle));
         // Option A: no Paper frame for this offer (flagged). Built from the small popups (A10, PUX-0): the explanation as an
         // info line (B05's PW-COEXIST footer line), then the family's 32 DIP link row « label  › » (Paper QM2-0) that leads
         // to the confirmation; both sit together above the list. No destructive button here: the danger is in the dialog.
@@ -62,28 +62,28 @@ private:
             s.notices.push_back({DialogKit::Glyph::info, TR(vault_engine_offer_text), false});
             s.links.push_back({EngineLink, TR(vault_engine_offer_action), L"VaultEngineOffer"});
         } else if (real_ && engineDeleted_) s.notices.push_back({DialogKit::Glyph::checkCircle, TR(vault_engine_deleted), false});
-        s.accountsTitle = L"Enregistrés · " + std::to_wstring(accounts_.size()); s.accountsNavigate = true;
+        s.accountsTitle = TRF(vault_saved_count, std::to_wstring(accounts_.size())); s.accountsNavigate = true;
         for (auto& a : accounts_) s.accounts.push_back({a.site + L" · " + a.user, std::wstring(12, L'\x2022')});
-        if (accounts_.empty()) s.accountsTitle = real_ ? L"Aucun mot de passe enregistré par Browser" : L"Aucun mot de passe enregistré";
+        if (accounts_.empty()) s.accountsTitle = real_ ? TR(vault_list_empty) : TR(vault_demo_list_empty);
         return s;
     }
     Modal::Spec DetailSpec(bool confirm) const {
         const Account& a = accounts_[current_];
         Modal::Spec s = Base(); s.automationId = confirm ? L"PasswordDemoConfirm" : L"PasswordDemoDetail"; s.title = a.site;
-        Modal::Field user; user.label = L"Identifiant"; user.value = a.user; user.automationId = L"PasswordDemoUser";
-        Modal::Field pass; pass.label = L"Mot de passe"; pass.value = real_ ? std::wstring(12, L'\x2022') : a.password; pass.password = true; pass.reveal = !real_; pass.automationId = L"PasswordDemoPassword";   // real: never decrypted here
+        Modal::Field user; user.label = TR(auth_user); user.value = a.user; user.automationId = L"PasswordDemoUser";
+        Modal::Field pass; pass.label = TR(settings_passwords_singular); pass.value = real_ ? std::wstring(12, L'\x2022') : a.password; pass.password = true; pass.reveal = !real_; pass.automationId = L"PasswordDemoPassword";   // real: never decrypted here
         s.fields = {user, pass};
-        s.notices.push_back({DialogKit::Glyph::info, real_ ? a.modified : L"Utilisé sur " + a.page + L" · " + a.modified, false});   // real: no usage trace is kept
+        s.notices.push_back({DialogKit::Glyph::info, real_ ? a.modified : TRF(vault_used_on, a.page, a.modified), false});   // real: no usage trace is kept
         if (confirm) {   // Paper F7Q-0: confirmation inside the panel, no modal; focus on « Supprimer »
-            s.danger = {L"Supprimer ce mot de passe ?", L"", a.user + L" sur " + a.site + L". Votre compte n'est pas supprimé.", true};
-            Modal::Button keep = Modal::Make(KeepButton, L"Annuler", Modal::Role::Secondary, false, false, false, L"PasswordDemoKeep"); keep.closes = false;
-            Modal::Button del = Modal::Make(ConfirmButton, L"Supprimer", Modal::Role::Danger, false, false, true, L"PasswordDemoDelete"); del.closes = false;
+            s.danger = {TR(vault_delete_title), L"", TRF(vault_delete_body, a.user, a.site), true};
+            Modal::Button keep = Modal::Make(KeepButton, TR(common_cancel), Modal::Role::Secondary, false, false, false, L"PasswordDemoKeep"); keep.closes = false;
+            Modal::Button del = Modal::Make(ConfirmButton, TR(common_delete), Modal::Role::Danger, false, false, true, L"PasswordDemoDelete"); del.closes = false;
             s.buttons = {keep, del}; s.stretchButtons = true;
         } else {
-            Modal::Button del = Modal::Make(DeleteButton, L"Supprimer ce mot de passe…", Modal::Role::Danger, false, false, false, L"PasswordDemoAskDelete"); del.closes = false; del.leading = true;
-            Modal::Button back = Modal::Make(BackButton, L"Retour", Modal::Role::Secondary, false, false, true, L"PasswordDemoBack"); back.closes = false;
+            Modal::Button del = Modal::Make(DeleteButton, TR(vault_delete_ask), Modal::Role::Danger, false, false, false, L"PasswordDemoAskDelete"); del.closes = false; del.leading = true;
+            Modal::Button back = Modal::Make(BackButton, TR(common_back), Modal::Role::Secondary, false, false, true, L"PasswordDemoBack"); back.closes = false;
             s.buttons = {del, back}; s.softButtons = true;
-            if (readOnly_) { s.buttons = {back}; s.notices.push_back({DialogKit::Glyph::info, L"Suppression disponible dans une fenêtre normale.", false}); }   // §6: no inert action
+            if (readOnly_) { s.buttons = {back}; s.notices.push_back({DialogKit::Glyph::info, TR(vault_delete_private), false}); }   // §6: no inert action
         }
         return s;
     }
@@ -96,11 +96,11 @@ private:
         case KeepButton: Go(View::Detail); break;
         case ConfirmButton: {
             if (current_ < accounts_.size()) {
-                const std::wstring what = accounts_[current_].user + L" sur " + accounts_[current_].site;
-                if (real_ && !(remove_ && remove_(accounts_[current_].id))) { if (hooks_.announce) hooks_.announce(L"Le mot de passe n'a pas pu être supprimé : " + what); Go(View::Detail); break; }
+                const std::wstring user = accounts_[current_].user, site = accounts_[current_].site;   // « {0} sur {1} »: one message, two values
+                if (real_ && !(remove_ && remove_(accounts_[current_].id))) { if (hooks_.announce) hooks_.announce(TRF(vault_delete_failed_said, user, site)); Go(View::Detail); break; }
                 SecureZeroMemory(accounts_[current_].password.data(), accounts_[current_].password.size() * sizeof(wchar_t));
                 accounts_.erase(accounts_.begin() + static_cast<std::ptrdiff_t>(current_));
-                if (hooks_.announce) hooks_.announce(real_ ? L"Mot de passe supprimé : " + what : L"Mot de passe supprimé (démonstration) : " + what);
+                if (hooks_.announce) hooks_.announce(real_ ? TRF(vault_deleted_said, user, site) : TRF(vault_deleted_demo_said, user, site));
             }
             Go(View::List); break;
         }
