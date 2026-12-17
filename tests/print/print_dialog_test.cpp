@@ -158,13 +158,14 @@ int wmain(int argc, wchar_t** argv) {
 
     // 2. Logic, headless (windows created, never shown).
     HINSTANCE hi = GetModuleHandleW(nullptr);
-    struct Log { int changed = 0, accepted = 0, cancelled = 0, added = 0; PD::State last; std::vector<std::pair<int, std::pair<UINT, UINT>>> wants; } log;
+    struct Log { int changed = 0, accepted = 0, cancelled = 0, added = 0, activated = 0; PD::State last; std::vector<std::pair<int, std::pair<UINT, UINT>>> wants; } log;
     PD::Dialog::Hooks hooks;
     hooks.changed = [&](const PD::State& s) { ++log.changed; log.last = s; };
     hooks.want = [&](int page, UINT w, UINT h) { log.wants.push_back({page, {w, h}}); };
     hooks.accept = [&](const PD::State& s) { ++log.accepted; log.last = s; };
     hooks.cancel = [&] { ++log.cancelled; };
     hooks.addPrinter = [&] { ++log.added; };
+    hooks.activated = [&] { ++log.activated; };
     PD::Dialog d; Check(d.Create(hi, nullptr, root, hooks), "Create (hidden windows)");
     Check(!IsWindowVisible(d.Window()) && !IsWindowVisible(d.Scrim()), "nothing is shown by Create");
     using D = PD::Dialog;
@@ -273,6 +274,22 @@ int wmain(int argc, wchar_t** argv) {
         d.KeyForTest(VK_ESCAPE); d.KeyForTest(VK_RETURN);
         Check(log.cancelled == 2 && log.accepted == 1 && !d.Visible(), "Échap: cancel, exactly once");
         d.FinishAnimationsForTest();
+    }
+    {   // QA Fenêtres 19: back from Windows' Settings, the printer list is read again without closing the window.
+        PD::State none; none.printers = {L"Enregistrer en PDF"}; none.pdf = 0;
+        Check(d.OpenHeadlessForTest(none, area, 8), "QA 19: open without printers (headless)");
+        d.SetDocument(4); const int activated = log.activated;
+        SendMessageW(d.Window(), WM_ACTIVATE, WA_ACTIVE, 0);
+        Check(log.activated == activated + 1, "QA Fenêtres 19: the window back in front asks the host to read the printers again");
+        Check(!d.SetPrinters({L"Enregistrer en PDF"}), "QA Fenêtres 19: the same list changes nothing");
+        Check(d.SetPrinters({L"Enregistrer en PDF", L"QA Neuve"}) && !d.Current().NoPrinter() && d.Current().SavesPdf(), "QA Fenêtres 19: a printer installed meanwhile joins the list, the PDF stays chosen");
+        d.ActivateForTest(D::PrinterHit, true); const auto texts = d.ListTextsForTest();
+        Check(texts.size() == 2 && texts[1] == L"QA Neuve", "QA Fenêtres 19: the list shows it, « Aucune imprimante installée » is gone");
+        const int changed = log.changed; d.ActivateForTest(D::ListHit(2));
+        Check(d.Current().printer == 1 && log.changed == changed + 1, "QA Fenêtres 19: the new printer can be chosen");
+        Check(d.SetPrinters({L"Enregistrer en PDF", L"Autre", L"QA Neuve"}) && d.Current().printer == 2 && log.changed == changed + 1, "QA Fenêtres 19: the chosen printer stays chosen at its new place, no new document");
+        Check(d.SetPrinters({L"Enregistrer en PDF", L"Autre"}) && d.Current().SavesPdf() && log.changed == changed + 2, "QA Fenêtres 19: its printer gone, « Enregistrer en PDF » is chosen and a new document asked");
+        d.Abort(); d.FinishAnimationsForTest();
     }
     {   // State 1 with a long document: the grid scrolls (not on the board).
         Check(d.OpenHeadlessForTest(st, area, 8), "reopen for a long document");

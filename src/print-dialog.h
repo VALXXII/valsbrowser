@@ -176,6 +176,7 @@ public:
         std::function<void(const State&)> accept;                          // « Enregistrer » / « Imprimer »
         std::function<void()> cancel;                                      // « Annuler », Échap, Abort
         std::function<void()> addPrinter;                                  // « Ajouter une imprimante… » (state 4)
+        std::function<void()> activated;                                   // the window came back to the front (re-read the printers: SetPrinters)
         std::function<bool()> keyboard;                                    // was the host's last input the keyboard?
     };
     // Focus / hit ids (stable; tests and UIA).
@@ -983,7 +984,7 @@ private:
         case WM_LBUTTONUP: { if (listOpen_) return 0; const int hit = HitAt(GET_X_LPARAM(l) * scale, GET_Y_LPARAM(l) * scale); const int was = pressed_; pressed_ = 0; if (GetCapture() == h) ReleaseCapture(); Interact(); if (was && was == hit) Activate(hit, false); return 0; }
         case WM_KEYDOWN: if ((l & (1 << 30)) && (w == VK_RETURN || w == VK_SPACE)) return 0; if (Key(w)) return 0; break;
         case WM_SYSKEYDOWN: if ((w == VK_DOWN || w == VK_UP) && focus_ == PrinterHit && open_) { if (!listOpen_) Activate(PrinterHit, true); return 0; } break;
-        case WM_ACTIVATE: if (LOWORD(w) == WA_INACTIVE && listOpen_) CloseList(); break;
+        case WM_ACTIVATE: if (LOWORD(w) == WA_INACTIVE && listOpen_) CloseList(); if (LOWORD(w) != WA_INACTIVE && open_ && hooks_.activated) hooks_.activated(); break;
         case WM_SETFOCUS: InvalidateRect(h, nullptr, FALSE); return 0;
         case WM_DPICHANGED: if (open_) { MakeFont(); ClearPages(); Place(false); RequestPages(); } return 0;
         case WM_APP + 1: Activate(static_cast<int>(w), true); return 0;
@@ -1057,6 +1058,23 @@ public:
     // State 6: the engine made no PDF of this document; it still prints.
     void SetUnavailable() { if (!open_) return; unavailable_ = true; total_ = -1; ClearPages(); Recompute(); field_.SetColor(FieldColor()); Changed(false); }
     // The destination's paper (portrait, mm): a new sheet shape.
+    // QA Fenêtres 19: the host re-read Windows' printers (back from « Ajouter une imprimante… » in Windows' Settings). The
+    // same list changes nothing. Otherwise the list (« Aucune imprimante installée » included) is rebuilt; the chosen
+    // destination stays the same by its name, or becomes « Enregistrer en PDF » when its printer is gone (a new document,
+    // as any change of destination). `printers`: the shown names, « Enregistrer en PDF » first. True when it changed.
+    bool SetPrinters(const std::vector<std::wstring>& printers) {
+        if (!open_ || printers.empty() || printers == state_.printers) return false;
+        const bool wasPdf = state_.SavesPdf();
+        const std::wstring chosen = state_.printer >= 0 && state_.printer < static_cast<int>(state_.printers.size()) ? state_.printers[static_cast<size_t>(state_.printer)] : L"";
+        state_.printers = printers; state_.pdf = 0;
+        int at = state_.pdf;
+        if (!wasPdf) for (size_t i = 1; i < printers.size(); ++i) if (printers[i] == chosen) { at = static_cast<int>(i); break; }
+        const bool lost = !wasPdf && at == state_.pdf; state_.printer = at;
+        if (listOpen_) { BuildRows(); listHighlight_ = -1; for (size_t i = 0; i < rows_.size(); ++i) if (rows_[i].kind == RowKind::Choice && rows_[i].printer == state_.printer) listHighlight_ = static_cast<int>(i); if (listHighlight_ < 0) listHighlight_ = 0; }
+        Layout(); InvalidateRect(hwnd_, nullptr, FALSE); if (uia_.Listening()) uia_.ChildrenChanged(GroupKey);
+        if (lost) Changed(true);
+        return true;
+    }
     void SetPaper(float widthMm, float heightMm) { if (!open_ || (widthMm == state_.paperWidth && heightMm == state_.paperHeight)) return; state_.paperWidth = widthMm; state_.paperHeight = heightMm; ClearPages(); Layout(); InvalidateRect(hwnd_, nullptr, FALSE); }
     // One rendered page (0-based, premultiplied BGRA).
     void SetPage(int page, UINT width, UINT height, std::vector<BYTE> pixels) {

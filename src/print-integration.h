@@ -153,6 +153,7 @@ struct PrintSession {
     bool previewed=false;              // a first preview arrived (else a failure falls back to the engine)
     bool fromPage=false;               // opened by the page's window.print()
     int paperFor=-1;                   // the destination whose paper the dialog has
+    bool addPrinterAsked=false;        // « Ajouter une imprimante… » sent the person to Windows' Settings (QA Fenêtres 19)
 };
 std::shared_ptr<PrintSession> printSession;
 std::wstring printLastDestination;          // the last chosen destination (« » = PDF), for the session
@@ -496,7 +497,15 @@ void CreatePrintSurfaces(){
     h.want=[](int page,UINT w,UINT hgt){if(auto s=printSession)printRenderer.Want(s->generation,page,w,hgt);};
     h.accept=[](const PD::State& st){Log(L"PRINT accepted: "+std::wstring(st.SavesPdf()?L"PDF":L"printer"));PrintAccepted(st);if(auto t=PrintTab();t&&t==Active())FocusPage();};
     h.cancel=[]{auto s=printSession;Log(L"PRINT cancelled");if(s&&s->fromPage)printPageQuietUntil=GetTickCount64()+1000;if(s)printRenderer.Drop(++s->generation);if(auto t=PrintTab();t&&t==Active())FocusPage();};
-    h.addPrinter=[]{Log(L"PRINT Windows printer settings asked for");if(PrintSpool::QaMode())return; /* QA: never opens Windows Settings */if((INT_PTR)ShellExecuteW(window,L"open",L"ms-settings:printers",nullptr,nullptr,SW_SHOWNORMAL)<=32)Log(L"PRINT printer settings could not open");};
+    // QA Fenêtres 19: back in front after Windows' Settings (or with no printer at all), the list is read again: a printer
+    // installed meanwhile shows without closing the window. Only then: a printer list can be slow to read.
+    h.activated=[]{auto s=printSession;if(halted||!s||!printDialog.Visible())return;if(!s->addPrinterAsked&&!printDialog.Current().NoPrinter())return;
+        std::vector<std::wstring> shown{TR(cmd_save_pdf)},names{L""};for(auto& name:PrintSpool::Names()){shown.push_back(name);names.push_back(name);}
+        if(shown==printDialog.Current().printers)return;
+        const std::wstring paper=s->paperFor>=0&&s->paperFor<(int)s->names.size()?s->names[(size_t)s->paperFor]:L"";
+        s->names=names;s->paperFor=-1;for(size_t i=0;i<names.size();++i)if(names[i]==paper){s->paperFor=(int)i;break;}   // the same printer keeps its paper at its new place
+        printDialog.SetPrinters(shown);Log(L"PRINT printer list read again: "+std::to_wstring(names.size()-1)+L" printer(s)");};
+    h.addPrinter=[]{if(auto s=printSession)s->addPrinterAsked=true;Log(L"PRINT Windows printer settings asked for");if(PrintSpool::QaMode())return; /* QA: never opens Windows Settings */if((INT_PTR)ShellExecuteW(window,L"open",L"ms-settings:printers",nullptr,nullptr,SW_SHOWNORMAL)<=32)Log(L"PRINT printer settings could not open");};
     if(!printDialog.Create(instance,window,base,std::move(h)))Log(L"PRINT window unavailable: the engine's preview is kept");
 }
 void DisposePrintSurfaces(){
