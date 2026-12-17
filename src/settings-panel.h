@@ -2206,7 +2206,7 @@ private:
             case Kind::Label: n = &add(textKey++, Role::Text, s.text, box); n->focusable = false; break;
             case Kind::Note: n = &add(textKey++, Role::Text, s.text, box); n->focusable = false; break;
             case Kind::Search: n = &add(s.hit, Role::Edit, TR(settings_search_placeholder), box); n->value = query_; break;
-            case Kind::Field: n = &add(s.hit, Role::Edit, s.hit == CustomSearchField ? TR(settings_custom_search_name) : TR(settings_homepage_name), box); n->value = FieldValue(s.hit); n->help = FieldTexts(s.hit).hint; break;
+            case Kind::Field: n = &add(s.hit, Role::Edit, s.hit == CustomSearchField ? TR(settings_custom_search_name) : TR(settings_homepage_name), box); n->value = FieldValue(s.hit); n->help = FieldMessage(s.hit); break;   // a displayed error is what is read (QC Réglages 8)
             case Kind::Engine: n = &add(s.hit, Role::Button, BrowserSettings::Info(static_cast<Engine>(s.index)).name, box); n->selected = s.index == SelectedIndex(); break;
             case Kind::Switch: n = &add(s.hit, Role::Button, s.text, box); n->toggle = SwitchValue(s.hit) ? 2 : 1; n->help = join(s.lines); break;
             case Kind::Segmented: for (int k = 0; k < BrowserSettings::TabsPositionCount; ++k) { const auto b = SegmentBox(s, k); auto* seg = &add(TabsLayoutBase + k, Role::Button, BrowserSettings::Info(static_cast<BrowserSettings::TabsPosition>(k)).label, Layout::Box{b.left, b.top, b.right, b.bottom}); seg->selected = k == s.index; seg->help = s.text; } break;
@@ -2408,7 +2408,7 @@ private:
             if (chosen > 0) {
                 const auto want = static_cast<I18n::Locale>(chosen - 1);
                 if (hooks_.saveLanguage(want)) { changed |= languageSaved_ != want || languageFailed_; languageSaved_ = want; languageFailed_ = false; }
-                else { languageSaved_ = onDisk(); languageFailed_ = true; changed = true; }   // never « saved » on failure: the value stays what is on disk
+                else { languageSaved_ = onDisk(); languageFailed_ = true; changed = true; Announce(TR(language_save_failed)); }   // never « saved » on failure: the value stays what is on disk; heard once (QC Réglages 8)
             }
             if (changed) { if (uia_.Listening()) uia_.ChildrenChanged(DrawerKey); Invalidate(); }
         } else if (hit == AutoplayHit) {
@@ -2633,7 +2633,10 @@ private:
             EndEdit(); SyncReveals(now); SyncFieldLines(now); return;
         }
         const std::wstring clean = hit == CustomSearchField ? SearchTemplate(text) : HomepageUrl(text);
-        if (clean.empty()) { drafts_[hit] = text; errors_[hit] = true; SyncFieldLines(now); if (!stay) EndEdit(); else ApplyCaret(); Invalidate(); Schedule(now); return; }
+        if (clean.empty()) {
+            drafts_[hit] = text; errors_[hit] = true; SyncFieldLines(now);
+            if (visible_ && !closing_) { Announce(FieldMessage(hit)); if (uia_.Listening()) uia_.ChildrenChanged(DrawerKey); }   // QC Réglages 8: heard once, then read as the field's help
+            if (!stay) EndEdit(); else ApplyCaret(); Invalidate(); Schedule(now); return; }
         drafts_.erase(hit); errors_[hit] = false; SyncFieldLines(now);
         if (hit == CustomSearchField) {
             const bool changedText = clean != state_->customSearch; state_->customSearch = clean; customPending_ = false;
