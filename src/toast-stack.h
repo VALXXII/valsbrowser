@@ -95,6 +95,8 @@ class Stack {
     std::deque<Waiting> waiting_; Pill pill_;
     RECT page_{}; float reserve_ = 0; bool reduced_ = false;
     std::function<void(RECT, const std::wstring&)> tip_;
+    bool replacing_ = false;   // inside a done(false): a new content takes that card's place (Replacing)
+    struct Replaced { bool& flag; bool was; explicit Replaced(bool& f) : flag(f), was(f) { flag = true; } ~Replaced() { flag = was; } };
 
     static bool Waits(const ContextToast::Spec& s) { return s.durationMs == 0; }
     static bool SameSubject(const ContextToast::Spec& a, const ContextToast::Spec& b) {
@@ -177,7 +179,7 @@ public:
         page_ = pageScreen;
         auto morph = [&](ContextToast::Toast* c) {
             const bool waits = Waits(spec), was = Waits(c->Current());
-            c->Show(std::move(spec), page_, std::move(done), true);
+            { Replaced r(replacing_); c->Show(std::move(spec), page_, std::move(done), true); }
             if (waits != was) { const auto before = Places(); order_.erase(std::find(order_.begin(), order_.end(), c)); Insert(c, waits); Glide(before); }
             Pill(); return true;
         };
@@ -186,10 +188,10 @@ public:
         if (!inPlaceOf.empty()) for (auto* c : order_) if (c->Visible() && c->Current().automationId == inPlaceOf) return morph(c);
         // In the queue too: the same subject replaces in place, a passing card replaces a passing one; the old one done(false) once.
         for (auto& w : waiting_) if (SameSubject(w.spec, spec) || (!Waits(spec) && !Waits(w.spec))) {
-            auto old = std::move(w.done); w.spec = std::move(spec); w.done = std::move(done); if (old) old(false); return true;
+            auto old = std::move(w.done); w.spec = std::move(spec); w.done = std::move(done); if (old) { Replaced r(replacing_); old(false); } return true;
         }
         // A passing card replaces a passing card.
-        if (!Waits(spec)) for (auto it = order_.rbegin(); it != order_.rend(); ++it) if ((*it)->Visible() && !Waits((*it)->Current())) { (*it)->Show(std::move(spec), page_, std::move(done)); Pill(); return true; }
+        if (!Waits(spec)) for (auto it = order_.rbegin(); it != order_.rend(); ++it) if ((*it)->Visible() && !Waits((*it)->Current())) { { Replaced r(replacing_); (*it)->Show(std::move(spec), page_, std::move(done)); } Pill(); return true; }
         if (Room() >= Layout::maxCards) {
             ContextToast::Toast* oldest = nullptr; for (auto* c : order_) if (c->Visible() && !Waits(c->Current())) { oldest = c; break; }
             if (oldest) oldest->Hide();
@@ -213,11 +215,12 @@ public:
     }
     // At once, no fade (the window minimised: no frame would finish a fade); a queued one leaves the queue. done(false) once.
     void HideNow(const std::wstring& automationId) {
+        Replaced r(replacing_);   // as ContextToast::Toast::HideNow: reads as replaced
         for (auto* c : std::vector<ContextToast::Toast*>(order_)) if (c->Shown() && c->Current().automationId == automationId) c->HideNow();
         for (auto it = waiting_.begin(); it != waiting_.end(); ++it) if (it->spec.automationId == automationId) { auto done = std::move(it->done); waiting_.erase(it); if (done) done(false); break; }
         Pill();
     }
-    void HideNow() { auto w = std::move(waiting_); waiting_.clear(); for (auto& x : w) if (x.done) x.done(false); for (auto* c : std::vector<ContextToast::Toast*>(order_)) c->HideNow(); Pill(); }
+    void HideNow() { Replaced r(replacing_); auto w = std::move(waiting_); waiting_.clear(); for (auto& x : w) if (x.done) x.done(false); for (auto* c : std::vector<ContextToast::Toast*>(order_)) c->HideNow(); Pill(); }
     bool Visible() const { for (auto* c : order_) if (c->Visible()) return true; return false; }
     bool Visible(const std::wstring& automationId) const { for (auto* c : order_) if (c->Visible() && c->Current().automationId == automationId) return true; return false; }
     // The newest card's spec (the one shown last), or an empty spec.
@@ -229,6 +232,11 @@ public:
     HWND Window() const { for (auto* c : order_) if (c->Visible()) return c->Window(); return cards_.empty() ? nullptr : cards_.front().toast->Window(); }
     std::wstring Fit(const std::function<std::wstring(const std::wstring&)>& sentence, const std::wstring& name) { return cards_.empty() ? sentence(name) : cards_.front().toast->Fit(sentence, name); }
     ContextToast::Toast* Showing(const std::wstring& automationId) const { for (auto* c : order_) if (c->Visible() && c->Current().automationId == automationId) return c; return nullptr; }
+    // Inside a card's done(false): true when a new content takes its place (same subject, a passing one, HideNow), false
+    // when it ends by itself (✕ / Échap, its timer, Hide, the stack going). ContextToast::Toast::Replacing for the stack.
+    bool Replacing() const { return replacing_; }
+    // Inside the tooltip callback: the card on screen whose ✕ tooltip is up (to go above it), else an empty rect.
+    RECT TipAbove() const { for (auto& c : cards_) if (c.toast) { const RECT r = c.toast->TipAbove(); if (!IsRectEmpty(&r)) return r; } return RECT{}; }
     bool Queued(const std::wstring& automationId) const { for (auto& w : waiting_) if (w.spec.automationId == automationId) return true; return false; }
     HWND WindowOf(const std::wstring& automationId) const { for (auto* c : order_) if (c->Visible() && c->Current().automationId == automationId) return c->Window(); return nullptr; }
     bool Owns(HWND h) const { for (auto& c : cards_) if (c.toast && c.toast->Window() == h) return true; return h && h == pill_.Window(); }

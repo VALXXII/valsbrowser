@@ -103,6 +103,8 @@ inline constexpr const char* caretDown = "M216.49,104.49l-80,80a12,12,0,0,1-17,0
 inline constexpr const char* caretRight = "M184.49,136.49l-80,80a12,12,0,0,1-17-17L159,128,87.51,56.49a12,12,0,1,1,17-17l80,80A12,12,0,0,1,184.49,136.49Z";
 inline constexpr const char* close = "M208.49,191.51a12,12,0,0,1-17,17L128,145,64.49,208.49a12,12,0,0,1-17-17L111,128,47.51,64.49a12,12,0,0,1,17-17L128,111l63.51-63.52a12,12,0,0,1,17,17L145,128Z";
 inline constexpr const char* download = SiteRequest::Path::download;
+// assets/icons/detail-pause.svg (Phosphor « pause », bold): a paused download's info line (QA 16/12 Téléchargements 2).
+inline constexpr const char* pause = "M200,28H160a20,20,0,0,0-20,20V208a20,20,0,0,0,20,20h40a20,20,0,0,0,20-20V48A20,20,0,0,0,200,28Zm-4,176H164V52h32ZM96,28H56A20,20,0,0,0,36,48V208a20,20,0,0,0,20,20H96a20,20,0,0,0,20-20V48A20,20,0,0,0,96,28ZM92,204H60V52H92Z";
 inline constexpr const char* checkCircle = "M176.49,95.51a12,12,0,0,1,0,17l-56,56a12,12,0,0,1-17,0l-24-24a12,12,0,1,1,17-17L112,143l47.51-47.52A12,12,0,0,1,176.49,95.51ZM236,128A108,108,0,1,1,128,20,108.12,108.12,0,0,1,236,128Zm-24,0a84,84,0,1,0-84,84A84.09,84.09,0,0,0,212,128Z";
 // Brand flower (viewBox 936 0 288 288), #DFDFDF in the À propos tile.
 inline constexpr const char* flower = "M1178.594 144a49.5 49.5 0 0 0-49.297-85.386 49.5 49.5 0 0 0-98.595 0A49.5 49.5 0 0 0 981.404 144a49.5 49.5 0 0 0 49.298 85.377 49.5 49.5 0 0 0 98.595 0A49.5 49.5 0 0 0 1178.594 144ZM1057.5 144a22.5 22.5 0 1 1 22.5 22.5A22.5 22.5 0 0 1 1057.5 144Zm81.393-59.984a22.5 22.5 0 1 1 22.5 38.97c-2.982 1.722-11.836 5.49-33.862 7.222a49.59 49.59 0 0 0-11.835-20.452C1128.217 91.53 1135.912 85.737 1138.893 84.016ZM1080 40.5a22.5 22.5 0 0 1 22.5 22.5c0 3.442-1.126 12.994-10.677 32.94a49.264 49.264 0 0 0-23.625 0C1058.624 75.994 1057.5 66.444 1057.5 63A22.5 22.5 0 0 1 1080 40.5ZM990.371 92.25a22.5 22.5 0 0 1 30.735-8.234c2.982 1.722 10.676 7.516 23.197 25.74a49.59 49.59 0 0 0-11.835 20.452c-22.028-1.732-30.882-5.502-33.862-7.222A22.5 22.5 0 0 1 990.371 92.25Zm30.735 111.736a22.5 22.5 0 1 1-22.5-38.97c2.982-1.722 11.836-5.49 33.862-7.222a49.59 49.59 0 0 0 11.835 20.452C1031.782 196.47 1024.087 202.264 1021.106 203.986ZM1080 247.5a22.5 22.5 0 0 1-22.5-22.5c0-3.442 1.126-12.994 10.676-32.94a49.264 49.264 0 0 0 23.625 0C1101.374 212.007 1102.5 221.558 1102.5 225A22.5 22.5 0 0 1 1080 247.5Zm89.628-51.75a22.5 22.5 0 0 1-30.735 8.236c-2.982-1.722-10.676-7.516-23.197-25.74a49.59 49.59 0 0 0 11.835-20.452c22.028 1.732 30.882 5.502 33.862 7.222A22.5 22.5 0 0 1 1169.628 195.75Z";
@@ -371,7 +373,7 @@ struct Select {
 };
 enum class StatusIcon { None, Check, Download, Warning, Busy };
 struct Status { StatusIcon icon = StatusIcon::None; std::wstring title, detail; Button button; bool hasButton = false; };
-struct Info { std::wstring text, trailing; };                 // A6 download in progress row
+struct Info { std::wstring text, trailing; const char* glyph = nullptr; };   // A6 download row (glyph: null = download)
 struct Link { int id = 0; std::wstring label; std::wstring automationId; };   // a 32 DIP row « label  › » (A10 popups, Paper QM2-0)
 struct Notice { const char* glyph = nullptr; std::wstring text; bool boxed = false; }; // B06 lock box / info line
 // B01/B02 request rows. `toggle` (B02 « Clic sur la puce », EAC-0): -1 none, 1 on, 0 off. A toggle
@@ -422,6 +424,11 @@ inline constexpr float subtitle = .5f, fullMax = 480, headGap = 4, subtitleSpace
 inline constexpr float bar = 3, barRight = 4, barRadius = 1.5f;   // its track starts 5 under the head (84 in the padding box)
 inline constexpr unsigned barInk = 0x3A3A3A;
 inline constexpr int barHoldMs = 700, barFadeMs = 200;   // not in Paper: shown while scrolling, then a short fade
+// QC Téléchargements N4 (« Voir tout » grows the card without a jump): the update card's no-bounce spring (response 0.3 s,
+// damping 1, about 441 ms) for the height and the body's descent; 120 ms fades (button out at the click, subtitle in,
+// the 128 footer fade to the 48 one and the thin bar at the arrival). Reduced motion: the height at once, fades kept.
+inline constexpr float growResponse = .3f;
+inline constexpr int growFadeMs = 120;
 // Paper SVG exports, verbatim (viewBox origin and size beside each).
 inline constexpr const char* added = "M80 60.5A67.5 67.5 0 1 0 147.5 128 67.575 67.575 0 0 0 80 60.5Zm0 120a52.5 52.5 0 1 1 52.5-52.5A52.556 52.556 0 0 1 80 180.5Zm32.5-52.5a7.5 7.5 0 0 1-7.5 7.5H87.5v17.5a7.5 7.5 0 0 1-15 0V135.5H55a7.5 7.5 0 0 1 0-15h17.5V103a7.5 7.5 0 0 1 15 0v17.5h17.5A7.5 7.5 0 0 1 112.5 128Z";   // 1.6 49.704 160
 inline constexpr const char* fixed = "M110.306 59.694a7.5 7.5 0 0 1 0 10.625l-35 35a7.5 7.5 0 0 1-10.625 0l-15-15a7.5 7.5 0 1 1 10.625-10.625L70 89.375l29.694-29.7A7.5 7.5 0 0 1 110.306 59.694ZM147.5 80A67.5 67.5 0 1 1 80 12.5 67.575 67.575 0 0 1 147.5 80Zm-15 0a52.5 52.5 0 1 0-52.5 52.5A52.556 52.556 90 0 0 132.5 80Z";   // 0 0 160
@@ -498,6 +505,7 @@ struct Spec {
     std::vector<Check> checks;                                 // detailed list (A5)
     Select select; bool hasSelect = false;
     std::vector<Notice> notices; std::vector<Row> rows; std::vector<Info> infos;
+    std::wstring infosMore;                                    // « + 2 autres » under the info lines (#FFFFFF80)
     Status status; bool hasStatus = false;
     std::vector<Link> links;                                   // links close with done(link.id)
     std::wstring accountsTitle; std::vector<Account> accounts; std::wstring manageLabel; int manageId = -1; // B03
@@ -581,7 +589,7 @@ public:
     static constexpr long long NoteTextKey = 9500;                   // UIA text nodes of the notes (not hits)
 private:
     using Kit = DialogKit::Kit;
-    enum class B { Badge, Hero, Head, Message, Select, Segments, Sources, Checks, Field, Notice, Rows, Info, Status, Links, Footnote, Check, Accounts, Danger, Error, Actions, NoteHead, NoteRule, NoteText, NoteSubtitle, NoteHeadRule };
+    enum class B { Badge, Hero, Head, Message, Select, Segments, Sources, Checks, Field, Notice, Rows, Info, InfoMore, Status, Links, Footnote, Check, Accounts, Danger, Error, Actions, NoteHead, NoteRule, NoteText, NoteSubtitle, NoteHeadRule };
     struct Block { B type; size_t index; D2D1_RECT_F r; };
     struct Box { int hit = 0; D2D1_RECT_F r{}; };
     HWND hwnd_ = nullptr, scrim_ = nullptr, owner_ = nullptr, restore_ = nullptr; HINSTANCE instance_ = nullptr;
@@ -608,6 +616,10 @@ private:
     std::vector<NoteLine> noteLines_;
     float notesAvail_ = 1e9f, notesFull_ = 0, notesBodyTop_ = 0;
     Motion::Time notesBarAt_{}; bool notesBarShown_ = false;   // the thin scroll bar: last scroll, shown since
+    // N4: the Mini -> Full growth. The card's height and the body's offset (its descent under the subtitle) follow
+    // springs; the click and the arrival start the 120 ms fades (epoch: nothing fading, as a card opened Full).
+    Motion::Spring notesGrow_{.25f}, notesShift_{.05f}; bool notesGrowing_ = false; float notesTarget_ = 0, notesMiniButtonTop_ = 0;
+    Motion::Time notesExpandAt_{}, notesArriveAt_{}, notesClock_{};   // notesClock_: the frame's instant while it places
     Lottie::Asset logo_; bool logoTried_ = false, logoOk_ = false; Motion::Time logoStart_{};
     std::vector<uint32_t> logoPixels_;
     // One bitmap for the looping logo, refilled per frame; owned by `logoTarget_` (held, so a new target never shares its address).
@@ -844,12 +856,39 @@ private:
             height_ = std::min({notesFull_, avail, N::fullMax});
             if (notesFull_ > height_ + .5f) { messageFull_ = contentEnd + N::scrollBottom - notesBodyTop_; messageHeight_ = std::max(0.f, height_ - 1 - notesBodyTop_); }
             if (messageFull_ <= messageHeight_ + .5f) messageFull_ = messageHeight_ = 0;
+            notesTarget_ = height_;
+            if (notesGrowing_) {   // N4: the bottom stays at its corner, the top rises; the body is revealed from the bottom
+                const auto now = notesClock_ != Motion::Time{} ? notesClock_ : Motion::Now();
+                if (notesExpandAt_ == Motion::Time{}) notesExpandAt_ = now;   // the growth's clock starts with the spring, after the Full layout
+                notesGrow_.Set(height_, now, N::growResponse, reduced_);
+                height_ = std::clamp(notesGrow_.Value(now), 1.f, std::max(notesTarget_, N::miniHeight));
+            }
         }
+    }
+    float NotesFade(Motion::Time now, Motion::Time from) const { return Motion::Fraction(now, from, from + Motion::Milliseconds(NotesPaper::growFadeMs)); }
+    bool NotesFading(Motion::Time now) const {
+        const auto end = Motion::Milliseconds(NotesPaper::growFadeMs);
+        return notesGrowing_ || (now >= notesExpandAt_ && now < notesExpandAt_ + end) || (now >= notesArriveAt_ && now < notesArriveAt_ + end);
+    }
+    float NotesBodyShift(Motion::Time now) const { return notesGrowing_ ? notesShift_.Value(now) : 0.f; }
+    // N4: the spring reached the Full height: the 128 footer fade crossfades to the 48 one, the thin bar fades in.
+    void ArriveNotes(Motion::Time now) {
+        notesGrowing_ = false; notesGrow_.Settle(); notesShift_.Settle(); notesArriveAt_ = now;
+        if (messageFull_ > messageHeight_) { notesBarShown_ = true; notesBarAt_ = now; }
+        Place(false);
     }
     void ExpandNotes() {
         if (!NotesOn() || !spec_.notes.collapsed) return;
+        float miniTop = 0; for (const auto& b : blocks_) if (b.type == B::NoteText) { miniTop = b.r.top; break; }
+        notesMiniButtonTop_ = Find(NotesExpandHit).top - height_;   // from the bottom edge: the button leaves where it was
+        notesGrow_.Snap(height_); notesGrowing_ = true; notesExpandAt_ = notesArriveAt_ = {};
         spec_.notes.collapsed = false; scroll_ = 0; notesBarShown_ = false; hover_ = pressed_ = 0; motion_.ClearInteractions();
-        Place(false); FocusStop(CloseHit);
+        Place(false);
+        const auto now = notesExpandAt_ != Motion::Time{} ? notesExpandAt_ : Motion::Now();   // set by the first Full layout
+        float fullTop = miniTop; for (const auto& b : blocks_) if (b.type == B::NoteText) { fullTop = b.r.top; break; }
+        notesShift_.Snap(miniTop - fullTop); notesShift_.Set(0, now, NotesPaper::growResponse, reduced_);
+        if (reduced_) ArriveNotes(now);
+        FocusStop(CloseHit);
         if (uia_.Listening()) uia_.ChildrenChanged(GroupKey);
         if (spec_.onButton) spec_.onButton(NotesExpandHit);
     }
@@ -973,7 +1012,8 @@ private:
             fieldTops_[i] = r.top + label;
             if (f.reveal) boxes_.push_back({RevealHit(i), {right - 28, fieldTops_[i] + 4, right - 4, fieldTops_[i] + 28}});
         }
-        for (size_t i = 0; i < spec_.infos.size(); ++i) { next(B::Info, i, 32); actionsLift = false; }
+        for (size_t i = 0; i < spec_.infos.size(); ++i) { next(B::Info, i, 32, i > 0 ? 8.f : -1.f); actionsLift = false; }   // 8 between info lines
+        if (!spec_.infosMore.empty() && !spec_.infos.empty()) next(B::InfoMore, 0, DialogKit::Type::detail.line, 8.f);
         if (spec_.hasStatus) {
             // A8 contract: the row is 48 minimum and grows (padding 6) when the detail needs 2 lines;
             // icon, text block and button stay vertically centred.
@@ -1384,12 +1424,12 @@ private:
         if (!open_ || (key != VK_DOWN && key != VK_UP) || focus_ != SelectHit || EditIndex(GetFocus()) >= 0) return false;
         Activate(SelectHit, true); return true;
     }
-    void Scroll(float dy) { const float max = std::max(0.f, messageFull_ - messageHeight_); const float s = std::clamp(scroll_ + dy, 0.f, max); if (s != scroll_) { scroll_ = s; notesBarAt_ = Motion::Now(); notesBarShown_ = true; InvalidateRect(hwnd_, nullptr, FALSE); } }
+    void Scroll(float dy) { if (notesGrowing_) return; const float max = std::max(0.f, messageFull_ - messageHeight_); const float s = std::clamp(scroll_ + dy, 0.f, max); if (s != scroll_) { scroll_ = s; notesBarAt_ = Motion::Now(); notesBarShown_ = true; InvalidateRect(hwnd_, nullptr, FALSE); } }
     // The notes' thin scroll bar: opaque while scrolling, then fades (reduced motion: hidden at once after the hold).
     float NotesBarAlpha(Motion::Time now) const {
         if (!notesBarShown_ || !NotesOn() || spec_.notes.collapsed || messageFull_ <= messageHeight_) return 0;
         const auto hold = notesBarAt_ + Motion::Milliseconds(NotesPaper::barHoldMs);
-        if (now <= hold) return 1;
+        if (now <= hold) return NotesFade(now, notesArriveAt_);   // N4: 120 ms in after the growth (1 otherwise)
         if (reduced_) return 0;
         return 1 - Motion::Fraction(now, hold, hold + Motion::Milliseconds(NotesPaper::barFadeMs));
     }
@@ -1587,9 +1627,10 @@ private:
             if (!DrawLogo(slot, LogoProgress(now))) kit_.DrawGlyph(N::logoPoster, slot, 13, DialogKit::White(N::logoInk), 48, 13, 239.883f);
             kit_.Text(spec_.title, N::titleStyle, b.r.left + N::indent, b.r.top, b.r.right - b.r.left - N::indent - (N::close + 8), DialogKit::White(N::title));
         }
+        const float subIn = NotesFade(now, notesExpandAt_);   // N4: 120 ms in from the click (1 for a card opened Full)
         for (const auto& b : blocks_) {   // 26KS-0 / 26KU-0: fixed under the title, never scrolled
-            if (b.type == B::NoteSubtitle) kit_.Text(spec_.notes.subtitle, N::subtitleStyle, b.r.left + N::indent, b.r.top, b.r.right - b.r.left - N::indent, DialogKit::White(N::subtitle));
-            else if (b.type == B::NoteHeadRule) kit_.Fill(b.r, 0, DialogKit::Rgb(0xDDDDDD, N::rule));
+            if (b.type == B::NoteSubtitle) kit_.Text(spec_.notes.subtitle, N::subtitleStyle, b.r.left + N::indent, b.r.top, b.r.right - b.r.left - N::indent, DialogKit::White(N::subtitle * subIn));
+            else if (b.type == B::NoteHeadRule) kit_.Fill(b.r, 0, DialogKit::Rgb(0xDDDDDD, N::rule * subIn));
         }
         {
             const auto r = Find(CloseHit); const auto v = motion_.Visual(CloseHit, now);
@@ -1599,9 +1640,10 @@ private:
         }
         // Body: clipped inside the border (Mini: overflow clip) or under the head when the Full view scrolls.
         const bool scrolls = !mini && messageFull_ > messageHeight_;
-        const D2D1_RECT_F clip = scrolls ? D2D1_RECT_F{1, notesBodyTop_, width_ - 1, height_ - 1} : D2D1_RECT_F{1, 1, width_ - 1, height_ - 1};
+        const float shift = NotesBodyShift(now);   // N4: the body descends under the subtitle with the height's spring
+        const D2D1_RECT_F clip = scrolls ? D2D1_RECT_F{1, notesBodyTop_ + std::min(0.f, shift), width_ - 1, height_ - 1} : D2D1_RECT_F{1, 1, width_ - 1, height_ - 1};
         t->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_ALIASED);
-        const float dy = scrolls ? -scroll_ : 0;
+        const float dy = (scrolls ? -scroll_ : 0) + shift;
         for (const auto& b : blocks_) {
             const D2D1_RECT_F r{b.r.left, b.r.top + dy, b.r.right, b.r.bottom + dy};
             if (r.bottom < clip.top || r.top > clip.bottom) continue;
@@ -1619,10 +1661,13 @@ private:
             }
         }
         t->PopAxisAlignedClip();
-        if (scrolls) {
+        // N4: the Mini's 128 footer fade stays at the bottom while the card grows (the text fades into it, never cut),
+        // then crossfades in 120 ms to the 48 one; the « Voir tout » button fades out in 120 ms from the click.
+        const float arrived = notesGrowing_ ? 0.f : NotesFade(now, notesArriveAt_);
+        if (scrolls && arrived > 0) {
             // 26ML-0: 48 DIP at the bottom inside the border, #171717 from transparent to opaque, over the body.
             const float c = Design::Surface::canvas, top = height_ - 1 - N::fade;
-            const D2D1_GRADIENT_STOP stops[] = {{0, D2D1::ColorF(c, c, c, 0)}, {1, D2D1::ColorF(c, c, c, 1)}};
+            const D2D1_GRADIENT_STOP stops[] = {{0, D2D1::ColorF(c, c, c, 0)}, {1, D2D1::ColorF(c, c, c, arrived)}};
             ID2D1GradientStopCollection* list = nullptr; ID2D1LinearGradientBrush* fade = nullptr;
             if (SUCCEEDED(t->CreateGradientStopCollection(stops, 2, &list)) && SUCCEEDED(t->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({0, top}, {0, height_ - 1}), list, &fade)))
                 t->FillRectangle({1, top, width_ - 1, height_ - 1}, fade);
@@ -1638,17 +1683,27 @@ private:
                 kit_.Fill({x1 - N::bar, trackTop + at, x1, trackTop + at + thumb}, N::barRadius, DialogKit::Rgb(N::barInk, alpha));
             }
         }
-        if (mini) {
+        if (mini || arrived < 1) {
             // 145U-0: #171717 from transparent (top of the 128 DIP overlay) to opaque at 55.98 %, over the content.
-            const float top = NotesFooterTop(), c = Design::Surface::canvas;
-            const D2D1_GRADIENT_STOP stops[] = {{0, D2D1::ColorF(c, c, c, 0)}, {N::footerSolid, D2D1::ColorF(c, c, c, 1)}, {1, D2D1::ColorF(c, c, c, 1)}};
+            const float top = NotesFooterTop(), c = Design::Surface::canvas, a = mini ? 1.f : 1 - arrived;
+            const D2D1_GRADIENT_STOP stops[] = {{0, D2D1::ColorF(c, c, c, 0)}, {N::footerSolid, D2D1::ColorF(c, c, c, a)}, {1, D2D1::ColorF(c, c, c, a)}};
             ID2D1GradientStopCollection* list = nullptr; ID2D1LinearGradientBrush* fade = nullptr;
             if (SUCCEEDED(t->CreateGradientStopCollection(stops, 3, &list)) && SUCCEEDED(t->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({0, top}, {0, height_}), list, &fade)))
                 t->FillRectangle({1 - N::footerInset, top, width_ - 1 + N::footerInset, height_}, fade);
             if (fade) fade->Release();
             if (list) list->Release();
+        }
+        if (mini) {
             const auto r = Find(NotesExpandHit); const auto v = motion_.Visual(NotesExpandHit, now);
             kit_.Button(r, spec_.notes.showAll, Kit::Tone::Secondary, v.hover, v.press, Focused(NotesExpandHit), false);
+        } else if (const float out = 1 - NotesFade(now, notesExpandAt_); out > 0) {   // leaving: drawn only, no longer a hit
+            const float bl = 1 - N::footerInset + 16, br = width_ - 1 + N::footerInset - 16, top = height_ + notesMiniButtonTop_;
+            ID2D1Layer* layer = nullptr;
+            if (SUCCEEDED(t->CreateLayer(nullptr, &layer))) {
+                t->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), out), layer);
+                kit_.Button({std::round(bl), top, std::round(br), top + P::button}, spec_.notes.showAll, Kit::Tone::Secondary, 0, 0, false, false);
+                t->PopLayer(); layer->Release();
+            }
         }
     }
     // ---- « À propos » B paint (Paper 257B-0) -------------------------------------------------------------------------
@@ -1929,12 +1984,13 @@ private:
             case B::Info: {
                 const auto& info = spec_.infos[b.index];
                 kit_.Fill(b.r, P::fieldRadius, DialogKit::White(P::infoFill));
-                kit_.DrawGlyph(DialogKit::Glyph::download, {left + 8, b.r.top + 8, left + 24, b.r.top + 24}, 16, DialogKit::White(P::muted));
+                kit_.DrawGlyph(info.glyph ? info.glyph : DialogKit::Glyph::download, {left + 8, b.r.top + 8, left + 24, b.r.top + 24}, 16, DialogKit::White(P::muted));
                 const float tw = info.trailing.empty() ? 0 : kit_.Width(info.trailing, DialogKit::Type::detailTabular);
                 kit_.Text(info.text, DialogKit::Type::detail, left + 32, b.r.top + 7, cw - 40 - tw - 8, DialogKit::White(P::link));
                 if (tw > 0) kit_.Text(info.trailing, DialogKit::Type::detailTabular, right - 8 - tw, b.r.top + 7, tw + 1, DialogKit::White(P::muted));
                 break;
             }
+            case B::InfoMore: kit_.Text(spec_.infosMore, DialogKit::Type::detail, left, b.r.top, cw, DialogKit::White(P::muted)); break;
             case B::Status: {
                 const float sy = b.r.top;
                 kit_.Fill(b.r, P::fieldRadius, DialogKit::White(P::infoFill));
@@ -2177,7 +2233,7 @@ private:
         hiddenForTest_ = !visible;
         spec_ = std::move(spec); done_ = std::move(done); area_ = area; ++generation_;
         ReleaseLogo(); logoStart_ = Motion::Now();
-        busy_ = submitted_ = false; error_.clear(); fieldError_.clear(); busyLabel_.clear(); scroll_ = 0; notesBarShown_ = false; hover_ = pressed_ = 0; focus_ = clicked_ = 0; motion_.ClearInteractions();
+        busy_ = submitted_ = false; error_.clear(); fieldError_.clear(); busyLabel_.clear(); scroll_ = 0; notesBarShown_ = false; notesGrowing_ = false; notesExpandAt_ = notesArriveAt_ = {}; hover_ = pressed_ = 0; focus_ = clicked_ = 0; motion_.ClearInteractions();
         keyboard_ = OpenedFromKeyboard(); open_ = true; spinStart_ = Motion::Now(); armedFrom_ = GetTickCount64() + static_cast<ULONGLONG>(spec_.armMs); foregroundForTest_ = false;
         HWND f = GetFocus(); restore_ = f && f != hwnd_ && !IsChild(hwnd_, f) ? f : nullptr;
         SetWindowTextW(hwnd_, AccessibleName().c_str());
@@ -2209,7 +2265,7 @@ public:
     // Replace the content of an open dialog (B05 list ↔ detail ↔ confirmation); keeps `done`.
     void Update(Spec spec) {
         if (!open_) return;
-        spec_ = std::move(spec); ++generation_; busy_ = submitted_ = false; error_.clear(); fieldError_.clear(); scroll_ = 0; notesBarShown_ = false; hover_ = pressed_ = 0; motion_.ClearInteractions();
+        spec_ = std::move(spec); ++generation_; busy_ = submitted_ = false; error_.clear(); fieldError_.clear(); scroll_ = 0; notesBarShown_ = false; notesGrowing_ = false; notesExpandAt_ = notesArriveAt_ = {}; hover_ = pressed_ = 0; motion_.ClearInteractions();
         SetWindowTextW(hwnd_, AccessibleName().c_str()); CreateEdits(); Place(false); FocusStop(InitialStop());
         if (uia_.Listening()) uia_.ChildrenChanged(GroupKey);
     }
@@ -2267,6 +2323,7 @@ public:
         if (fade_.Moving(now) || closing_) w = Motion::Earlier(w, Motion::Frame());
         if (open_ && !reduced_ && (busy_ || (spec_.hasStatus && spec_.status.icon == StatusIcon::Busy))) w = Motion::Earlier(w, Motion::Frame());
         if (LogoAnimating()) w = Motion::Earlier(w, Motion::Frame());   // the « Nouveautés » logo loops only while shown
+        if (open_ && NotesOn() && NotesFading(now)) w = Motion::Earlier(w, Motion::Frame());   // N4: the growth and its fades
         if (open_ && NotesBarAlpha(now) > 0) {   // the notes' scroll bar: a deadline for its hold, frames for its fade
             const auto hold = notesBarAt_ + Motion::Milliseconds(NotesPaper::barHoldMs);
             w = Motion::Earlier(w, now < hold ? Motion::Deadline(now, hold) : reduced_ ? Motion::Wake{} : Motion::Frame());
@@ -2277,6 +2334,7 @@ public:
         if (!hwnd_) return;
         if (closing_ && !fade_.Moving(now)) { FinishClosing(); return; }
         if ((open_ || closing_) && fade_.Moving(now)) Place(true);   // exit retraces the 4 DIP entrance, shorter
+        else if (open_ && notesGrowing_) { if (notesGrow_.Moving(now) || notesShift_.Moving(now)) { notesClock_ = now; Place(false); notesClock_ = {}; } else ArriveNotes(now); }   // N4
         ApplyAlpha();
         if (open_ || closing_) InvalidateRect(hwnd_, nullptr, FALSE);
     }
@@ -2322,7 +2380,7 @@ public:
     std::wstring ErrorForTest() const { return error_; }
     bool ClosingForTest() const { return closing_; }
     std::wstring FieldErrorForTest() const { return fieldError_; }
-    void FinishAnimationsForTest() { fade_.Settle(); if (closing_) FinishClosing(); else if (open_) { Place(false); ApplyAlpha(); } }
+    void FinishAnimationsForTest() { fade_.Settle(); if (closing_) FinishClosing(); else if (open_) { if (notesGrowing_) ArriveNotes(Motion::Now()); Place(false); ApplyAlpha(); } }
     // Paint the current content into a PNG (offscreen Direct2D, works on a locked desktop).
     bool RenderForTest(const std::wstring& png, UINT dpi = 0) {
         if (!open_) return false;
@@ -2348,6 +2406,12 @@ public:
     D2D1_RECT_F NoteHeadRuleForTest() const { for (auto& b : blocks_) if (b.type == B::NoteHeadRule) return b.r; return {}; }
     float NotesBodyTopForTest() const { return notesBodyTop_; }
     float NotesBarAlphaForTest(Motion::Time now) const { return NotesBarAlpha(now); }
+    // N4: the growth's clock (the click), whether it still runs, its height and the body's offset at an instant.
+    Motion::Time NotesExpandedAtForTest() const { return notesExpandAt_; }
+    bool NotesGrowingForTest() const { return notesGrowing_; }
+    float NotesTargetForTest() const { return notesTarget_; }
+    float NotesHeightAtForTest(Motion::Time t) const { return notesGrowing_ ? notesGrow_.Value(t) : height_; }
+    float NotesShiftAtForTest(Motion::Time t) const { return NotesBodyShift(t); }
     void ScrollForTestBy(float dy) { Scroll(dy); }
     float ScrollForTest() const { return scroll_; }
     bool ReducedForTest() const { return reduced_; }
@@ -2414,17 +2478,47 @@ inline Spec ClearDataSpec(std::vector<std::wstring> details = {}, int period = 1
 }
 // A6 « Fermer la fenêtre » (from 2 tabs). With a download in progress the check disappears and
 // the action turns destructive.
-inline Spec CloseWindowSpec(int tabs, const std::wstring& download = L"", const std::wstring& progress = L"") {
+// QA 16/12 Téléchargements 2: the downloads the close cancels, running or paused (paused: « En pause · 1,2/3,8 Go »).
+// restartable: « Réessayer » will offer it afterwards (an http or https address, not a private window's list).
+struct CloseDownload { std::wstring name, size; bool paused = false, restartable = true; };
+inline Spec CloseWindowSpec(int tabs, const std::vector<CloseDownload>& downloads);
+// Quality review 16/12, « Onglets » 13: the body no longer promises Ctrl+Maj+T (it never reopens a closed window's tabs):
+// `note` 1 (the last window of the profile, « Rouvrir les onglets » on) says they come back at the next start; 2
+// (« Effacer en quittant » on, not reopened) that the history goes too, so they cannot be reopened; 0: their pages stay
+// in the history (src/tabs-integration.h CloseWindowNote).
+inline Spec CloseWindowSpec(int tabs, const std::wstring& download = L"", const std::wstring& progress = L"", int note = 0) {
     Spec s; s.kind = Kind::CloseWindow; s.scope = Scope::Window; s.automationId = L"CloseWindow";
     s.width = 420;   // Paper EY9-0 (comment c-npdt3g): this confirmation only; other dialogs keep 400
     s.title = TRP(close_window_title, tabs);
     if (download.empty()) {
-        s.body = TR(close_window_reopen_with); s.bodyKeys = {L"Ctrl", TR(key_shift), L"T"}; s.checkLabel = TR(common_dont_ask_again); s.checkInActions = true;
+        s.body = note == 1 ? TR(close_window_restore_note) : note == 2 ? TR(close_window_cleared_note) : TR(close_window_history_note); s.checkLabel = TR(common_dont_ask_again); s.checkInActions = true;
         s.buttons = {Make(CancelButton, TR(common_cancel), Role::Secondary, false, true, true, L"DialogCancel"), Make(AcceptButton, TR(chrome_tip_close_window), Role::Primary, true, false, false, L"DialogCloseWindow")};
     } else {
-        s.body = TR(close_window_download_running); s.infos.push_back({download, progress});
-        s.buttons = {Make(CancelButton, TR(common_cancel), Role::Secondary, false, true, true, L"DialogCancel"), Make(AcceptButton, TR(close_window_cancel_download), Role::Danger, true, false, false, L"DialogCloseWindow")};
+        return CloseWindowSpec(tabs, std::vector<CloseDownload>{{download, progress, false}});
     }
+    return s;
+}
+// One running: the existing sentence; one paused, several of one state, a mix: the drawn sentences. « Ne pas fermer »
+// (« annuler » no longer has two meanings in one question), the danger action counts the files; 3 info lines at most,
+// then « + 2 autres ».
+inline Spec CloseWindowSpec(int tabs, const std::vector<CloseDownload>& downloads) {
+    if (downloads.empty()) return CloseWindowSpec(tabs);
+    Spec s; s.kind = Kind::CloseWindow; s.scope = Scope::Window; s.automationId = L"CloseWindow";
+    s.width = 420; s.title = TRP(close_window_title, tabs);
+    const int count = static_cast<int>(downloads.size()), paused = static_cast<int>(std::count_if(downloads.begin(), downloads.end(), [](const CloseDownload& d) { return d.paused; }));
+    const std::wstring n = std::to_wstring(count);
+    // « Vous pourrez les relancer » only when each of them can be: else the first sentence alone.
+    const bool restartable = std::all_of(downloads.begin(), downloads.end(), [](const CloseDownload& d) { return d.restartable; });
+    if (count == 1) s.body = !paused ? TR(close_window_download_running) : restartable ? TR(close_window_download_paused) : TR(close_window_download_paused_lost);
+    else if (paused > 0 && paused < count) s.body = restartable ? TRF(close_window_downloads_mixed, n, std::to_wstring(paused)) : TRF(close_window_downloads_mixed_lost, n, std::to_wstring(paused));
+    else s.body = restartable ? TRF(close_window_downloads_many, n) : TRF(close_window_downloads_many_lost, n);
+    for (int i = 0; i < count && i < 3; ++i) {
+        const auto& d = downloads[i];
+        s.infos.push_back({d.name, d.paused ? (d.size.empty() ? std::wstring(TR(downloads_state_paused)) : TRF(close_window_paused_size, d.size)) : d.size, d.paused ? DialogKit::Glyph::pause : nullptr});
+    }
+    if (count > 3) s.infosMore = TRP(close_window_more, count - 3);
+    const std::wstring danger = count == 1 ? std::wstring(TR(close_window_cancel_download)) : count == 2 ? std::wstring(TR(close_window_cancel_two)) : TRF(close_window_cancel_many, n);
+    s.buttons = {Make(CancelButton, TR(close_window_dont_close), Role::Secondary, false, true, true, L"DialogCancel"), Make(AcceptButton, danger, Role::Danger, true, false, false, L"DialogCloseWindow")};
     return s;
 }
 // A6 « Ouvrir tous les favoris » (from 15). `open` < `count` when the 128-tab limit cuts it.

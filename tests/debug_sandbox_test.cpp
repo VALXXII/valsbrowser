@@ -234,18 +234,36 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
         toast.Update(ContextToast::SavingSpec(.9f)); Require(fourth == 0, "update keeps the callback");
         toast.ActivateForTest(ContextToast::Toast::CloseHit); Require(fourth == 0, "in-progress toast has no close");
         toast.Dispose(); Require(fourth == 1, "Dispose → done(false) once");
-        // Text fit: « Impossible d'ouvrir … » next to « Réessayer » (elements-integration's ShowWindowLaunchFailed)
-        // fits whole in its lane, French and English; captures at 96 and 120 DPI.
+        // Text fit: every error toast's title AND its one-line reason fit whole in their lane beside the action, French and
+        // English (QA Fenêtres 6, 9, 16: the reason was cut, « Ses onglets sont conservés… » ran 2.4 times the lane);
+        // captures at 96 and 120 DPI.
         {   ContextToast::Toast fit; Require(fit.Create(instance, owner, root), "text fit toast created");
             const std::wstring ev = root + L"/build/text-fit-evidence"; CreateDirectoryW((root + L"/build").c_str(), nullptr); CreateDirectoryW(ev.c_str(), nullptr);
             for (auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {
                 I18n::SetForProcess(lang); const bool en = lang == I18n::Locale::En;
-                ContextToast::Spec s; s.automationId = L"WindowLaunchFailedToast"; s.icon = ContextToast::Icon::Error; s.error = true; s.durationMs = 0;
-                s.message = TR(window_launch_failed); s.detail = TR(window_launch_failed_tabs_kept); s.action = TR(downloads_action_retry);
-                fit.Show(s, page, [](bool) {});
-                std::printf("text fit (%s): window launch failed %.1f / %.1f DIP\n", en ? "en" : "fr", fit.MessageWidthForTest(), fit.StatusLaneWidthForTest());
-                for (UINT dpi : {96u, 120u}) fit.RenderForTest(root, (ev + L"/window-launch-failed-" + (en ? L"en-" : L"fr-") + std::to_wstring(dpi) + L".png").c_str(), dpi);
-                Require(fit.MessageWidthForTest() <= fit.StatusLaneWidthForTest(), en ? "text fit (en): « Couldn't open a new window » fits beside « Retry »" : "text fit (fr): « Impossible d'ouvrir … » fits beside « Réessayer »");
+                struct Case { const wchar_t* name; std::wstring message, detail, action; };
+                const Case cases[] = {
+                    {L"window-launch-failed", TR(window_launch_failed), TR(window_launch_failed_refused), TR(downloads_action_retry)},
+                    {L"window-launch-busy", TR(window_launch_failed), TR(window_launch_failed_busy), TR(downloads_action_retry)},
+                    {L"window-launch-disk", TR(window_launch_failed), TR(window_launch_failed_disk), TR(downloads_action_retry)},
+                    {L"print-offline", TR(print_failed), TR(print_offline), TR(print_retry)},
+                    {L"print-windows", TR(print_failed), TR(print_failed_windows), TR(print_retry)},
+                    {L"print-tab-closed", TR(print_failed), TR(print_failed_tab_closed), L""},
+                    {L"pdf-folder", TR(pdf_failed), TR(pdf_failed_folder), TR(print_retry)},
+                    {L"pdf-disk", TR(pdf_failed), TR(download_error_disk_full), TR(print_retry)},
+                    {L"pdf-read-only", TR(pdf_failed), TR(pdf_failed_read_only), TR(print_retry)},
+                    {L"pdf-page", TR(pdf_failed), TR(pdf_failed_page), TR(print_retry)},
+                    {L"pdf-tab-closed", TR(pdf_failed), TR(pdf_failed_tab_closed), L""},
+                };
+                for (const auto& c : cases) {
+                    ContextToast::Spec s; s.automationId = L"TextFitToast"; s.icon = ContextToast::Icon::Error; s.error = true; s.durationMs = 0;
+                    s.message = c.message; s.detail = c.detail; s.action = c.action;
+                    fit.Show(s, page, [](bool) {});
+                    std::printf("text fit (%s) %ls: title %.1f, reason %.1f / lane %.1f DIP\n", en ? "en" : "fr", c.name, fit.MessageWidthForTest(), fit.DetailWidthForTest(), fit.StatusLaneWidthForTest());
+                    for (UINT dpi : {96u, 120u}) fit.RenderForTest(root, (ev + L"/" + c.name + (en ? L"-en-" : L"-fr-") + std::to_wstring(dpi) + L".png").c_str(), dpi);
+                    if (fit.MessageWidthForTest() > fit.StatusLaneWidthForTest() || fit.DetailWidthForTest() > fit.StatusLaneWidthForTest()) std::fprintf(stderr, "text fit (%s) %ls: cut\n", en ? "en" : "fr", c.name);
+                    Require(fit.MessageWidthForTest() <= fit.StatusLaneWidthForTest() && fit.DetailWidthForTest() <= fit.StatusLaneWidthForTest(), "text fit: an error toast's title and reason fit whole beside its action");
+                }
             }
             I18n::SetForProcess(I18n::Locale::Fr);
             fit.Dispose();
@@ -313,6 +331,26 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
                 t.HideNow();
             }
         }
+        // The ✕'s closeName (« Fermer : le profil sera supprimé définitivement ») as its tooltip: pointer over the ✕ and
+        // keyboard focus on it; none without a closeName; it goes when the pointer or the focus leaves.
+        {
+            const std::wstring name = L"Fermer : le profil sera supprimé définitivement";
+            auto named = spec(L"Disque plein", true); named.closeName = name;
+            t.Show(named, page, [](bool) {}); t.Frame(Motion::Now() + Motion::Milliseconds(500));
+            tips = 0; tip.clear(); t.HoverCloseForTest(true);
+            Require(tips == 1 && tip == name && t.TipKindForTest() == 2, "pointer over the ✕: its closeName as tooltip");
+            Require(tipAt.right > tipAt.left && tipAt.bottom > tipAt.top, "the ✕'s tooltip has the ✕'s box");
+            t.HoverCloseForTest(false); Require(tips == 2 && tip.empty() && t.TipKindForTest() == 0, "pointer away from the ✕: the tooltip goes");
+            t.KeyboardFocusForTest(); Require(tip.empty() && t.TipKindForTest() == 0, "keyboard focus on « Réessayer »: no tooltip (short reason)");
+            t.KeyForTest(VK_TAB); Require(tip == name && t.TipKindForTest() == 2, "Tab to the ✕: its closeName as tooltip");
+            t.KeyForTest(VK_TAB); Require(tip.empty() && t.TipKindForTest() == 0, "Tab back to « Réessayer »: the tooltip goes");
+            t.KeyForTest(VK_TAB); Require(tip == name, "the ✕ again"); t.BlurForTest(); Require(tip.empty() && t.TipKindForTest() == 0, "focus back to the page: the tooltip goes");
+            t.HoverCloseForTest(true); t.Show(spec(L"Disque plein", true), page, [](bool) {});
+            Require(tip.empty() && t.TipKindForTest() == 0, "a new notice: the ✕'s tooltip goes");
+            t.Frame(Motion::Now() + Motion::Milliseconds(500)); tips = 0; t.HoverCloseForTest(true);
+            Require(tips == 0 && t.TipKindForTest() == 0, "no closeName: no tooltip on the ✕");
+            t.HoverCloseForTest(false); t.HideNow();
+        }
         I18n::SetForProcess(I18n::Locale::Fr);
         // Fenêtres 12: « Lien copié » becomes « Page enregistrée »: the frame follows from the size on screen on the fold
         // spring, bottom-left fixed; old content 40 % / new 23 % at 60 ms, 0 / 71 % at 120 ms; settled after the spring.
@@ -328,7 +366,7 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
         t.Frame(m0 + Motion::Milliseconds(60)); const SIZE mid = t.FrameDipForTest();
         Require(mid.cx > brief.cx && mid.cx < 360 && mid.cy > 40 && mid.cy < 58, "60 ms: between the two sizes");
         RECT during{}; GetWindowRect(t.Window(), &during); Require(during.left == before.left && during.bottom == before.bottom, "the bottom-left corner stays");
-        t.ActivateForTest(ContextToast::Toast::ActionHit); Require(t.Visible(), "the button waits for the new content at 100 %");
+        t.ActivateForTest(ContextToast::Toast::ActionHit); Require(t.Visible(), "the button waits for the new content (half visible, QA toasts 17/12)");
         t.Frame(m0 + Motion::Milliseconds(500)); Require(!t.MorphingForTest() && t.FrameDipForTest().cx == 360 && t.FrameDipForTest().cy == 58, "settled at 360 x 58");
         // Interrupted: a third content on the way starts from the frame on screen.
         t.Show(ContextToast::BriefSpec(L"Lien copié", ContextToast::Icon::Link), page, [](bool) {});
@@ -402,6 +440,87 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
         Require(sz.cx == 420 && sz.cy == 118 && std::abs(b.left - l2.left) < .01f && t.Current().durationMs == 0, "a failure: 420 x 118, the button under the text aligned on it, stays");
         t.Dispose();
     }
+    // --- QA toasts 17/12: a press while the notice changes size (Fenêtres 12). A press counts once the arriving content is
+    // the one on screen (opacity >= 0.5) and its button is inside the frame where it is drawn; before, it is ignored; a press
+    // begun on the old content never completes on the new one; a progress update keeps a press; keyboard and screen reader
+    // alike; the hover follows a pointer at rest; the ✕'s tooltip asks to go above the notice.
+    {
+        using T = ContextToast::Toast; T t; Require(t.Create(instance, owner, root), "press toast created");
+        int calls = 0, taken = 0; auto counted = [&](bool actioned) { ++calls; if (actioned) ++taken; };
+        auto settle = [&] { t.ClockForTest({}); t.Frame(t.MorphStartForTest() + Motion::Milliseconds(600)); };
+        auto brief = [&] { t.Show(ContextToast::BriefSpec(L"Lien copié", ContextToast::Icon::Link), page, [](bool) {}); settle(); };
+        // When the arriving « Page enregistrée » takes a press: the first frame its button is both half visible and inside.
+        brief(); t.Show(ContextToast::PageSavedSpec(L"page.html"), page, [](bool) {}); auto m0 = t.MorphStartForTest();
+        int from = -1;
+        for (int ms = 0; ms <= 600 && from < 0; ms += 5) { const auto at = m0 + Motion::Milliseconds(ms); t.Frame(at); if (t.TakesForTest(T::ActionHit, at)) from = ms; }
+        std::printf("QA toasts: « Afficher » takes a press from %d ms (new content %.2f, frame %ld x %ld)\n", from, t.FadeInForTest(m0 + Motion::Milliseconds(from)), t.FrameDipForTest().cx, t.FrameDipForTest().cy);
+        Require(from > 0 && t.FadeInForTest(m0 + Motion::Milliseconds(from)) >= .5f, "the button takes a press once half visible, not before");
+        Require(from <= Downloads::DrawerMotion::fold.count(), "…before the change ends");
+        // Early press (mouse), screen reader and keyboard before that point: ignored.
+        brief(); calls = taken = 0; t.Show(ContextToast::PageSavedSpec(L"page.html"), page, counted); m0 = t.MorphStartForTest();
+        const auto early = m0 + Motion::Milliseconds(30); t.Frame(early); t.ClockForTest(early);
+        Require(t.FadeInForTest(early) < .5f, "30 ms: the new content under half visible");
+        t.PressForTest(T::ActionHit); Require(t.PressedForTest() == 0 && GetCapture() != t.Window(), "early press: not taken (no press, no capture)");
+        t.ReleaseForTest(T::ActionHit); t.ActivateForTest(T::ActionHit); t.KeyboardFocusForTest(); t.KeyForTest(VK_RETURN); t.KeyForTest(VK_SPACE);
+        Require(calls == 0 && t.Visible(), "early press, screen reader, Entrée / Espace: ignored");
+        // After the halfway point: taken, once.
+        const auto late = m0 + Motion::Milliseconds(from); t.Frame(late); t.ClockForTest(late);
+        t.PressForTest(T::ActionHit); Require(t.PressedForTest() == T::ActionHit, "after half: the press is taken");
+        t.ReleaseForTest(T::ActionHit); t.PressForTest(T::ActionHit); t.ReleaseForTest(T::ActionHit); t.ActivateForTest(T::ActionHit);
+        Require(calls == 1 && taken == 1, "after half: « Afficher » acts once");
+        t.ClockForTest({}); t.HideNow();
+        // A press begun on the old content, then the content changes size: dropped, capture released, no action.
+        calls = taken = 0; t.Show(ContextToast::SaveFailedSpec(L"Disque plein"), page, counted); settle();
+        t.PressForTest(T::ActionHit); Require(t.PressedForTest() == T::ActionHit && GetCapture() == t.Window(), "a press on « Réessayer »");
+        t.Update(ContextToast::PageSavedSpec(L"page.html"));
+        Require(t.MorphingForTest() && t.PressedForTest() == 0 && GetCapture() != t.Window(), "the content changes size and title: the press is dropped, capture released");
+        settle(); t.ReleaseForTest(T::ActionHit); Require(calls == 0 && t.Visible(), "…its release on the new content does nothing");
+        t.HideNow();
+        // A pure progress update during a press: the press stays and completes.
+        calls = taken = 0; t.Show(ContextToast::SavingSpec(.2f), page, counted); settle();
+        t.PressForTest(T::ActionHit); t.Update(ContextToast::SavingSpec(.3f));
+        Require(!t.MorphingForTest() && t.PressedForTest() == T::ActionHit, "progress update: the press is kept");
+        t.ReleaseForTest(T::ActionHit); Require(calls == 1 && taken == 1, "…and « Annuler » acts");
+        t.HideNow();
+        // Keyboard: the focused button gone after an Update: Entrée does nothing.
+        calls = taken = 0; t.Show(ContextToast::SaveFailedSpec(L"Disque plein"), page, counted); settle(); t.KeyboardFocusForTest();
+        { ContextToast::Spec s = ContextToast::SaveFailedSpec(L"Le dossier Téléchargements est protégé en écriture"); s.action.clear(); t.Update(s); }
+        settle(); t.KeyForTest(VK_RETURN); t.KeyForTest(VK_SPACE); Require(calls == 0 && t.Visible(), "the focused « Réessayer » gone: Entrée / Espace do nothing");
+        t.BlurForTest(); t.HideNow();
+        // Reduced motion: the new size at once, a 100 ms fade; the 0.5 rule holds.
+        t.SetReducedMotion(true); brief(); calls = taken = 0; t.Show(ContextToast::PageSavedSpec(L"page.html"), page, counted); m0 = t.MorphStartForTest();
+        t.Frame(m0 + Motion::Milliseconds(20)); t.ClockForTest(m0 + Motion::Milliseconds(20)); t.PressForTest(T::ActionHit); t.ReleaseForTest(T::ActionHit);
+        Require(calls == 0, "reduced motion, 20 ms: ignored");
+        t.Frame(m0 + Motion::Milliseconds(60)); t.ClockForTest(m0 + Motion::Milliseconds(60)); t.PressForTest(T::ActionHit); t.ReleaseForTest(T::ActionHit);
+        Require(calls == 1 && taken == 1, "reduced motion, 60 ms (fade past half): taken once");
+        t.ClockForTest({}); t.HideNow(); t.SetReducedMotion(false);
+        // Interrupted change: a press on the arriving content, then a third content: dropped; the third one from 0 again.
+        brief(); calls = taken = 0; t.Show(ContextToast::PageSavedSpec(L"page.html"), page, counted); m0 = t.MorphStartForTest();
+        const auto mid = m0 + Motion::Milliseconds(from + 10); t.Frame(mid); t.ClockForTest(mid);
+        t.PressForTest(T::ActionHit); Require(t.PressedForTest() == T::ActionHit, "interrupted: a press on the arriving « Afficher »");
+        t.Update(ContextToast::SaveFailedSpec(L"Le disque est plein : libérez de la place puis réessayez"));
+        Require(t.PressedForTest() == 0 && GetCapture() != t.Window() && t.MorphStartForTest() == mid, "interrupted: the press is dropped, the change starts again");
+        t.ReleaseForTest(T::ActionHit); t.ActivateForTest(T::ActionHit); Require(calls == 0, "interrupted: the third content's « Réessayer » not triggered by it");
+        int again = -1; for (int ms = 0; ms <= 600 && again < 0; ms += 5) { const auto at = mid + Motion::Milliseconds(ms); t.Frame(at); if (t.TakesForTest(T::ActionHit, at)) again = ms; }
+        Require(again > 0 && t.FadeInForTest(mid + Motion::Milliseconds(again)) >= .5f, "interrupted: the new button waits for its own half");
+        t.ClockForTest(mid + Motion::Milliseconds(again)); t.PressForTest(T::ActionHit); t.ReleaseForTest(T::ActionHit);
+        Require(calls == 1 && taken == 1, "…then acts once");
+        t.ClockForTest({}); t.HideNow();
+        // The pointer at rest over where « Afficher » arrives: no hover while it takes no press, its hover once the change ends.
+        brief(); t.Show(ContextToast::PageSavedSpec(L"page.html"), page, [](bool) {}); m0 = t.MorphStartForTest();
+        t.Frame(m0 + Motion::Milliseconds(10)); t.ClockForTest(m0 + Motion::Milliseconds(10)); t.PointerRestForTest(T::ActionHit);
+        Require(t.HoverForTest() == 0, "pointer at rest, 10 ms: no hover yet");
+        t.ClockForTest({}); t.Frame(m0 + Motion::Milliseconds(600)); Require(!t.MorphingForTest() && t.HoverForTest() == T::ActionHit, "the change ends with the pointer still: « Afficher » lit");
+        t.PointerAwayForTest(); t.HideNow();
+        // The ✕'s tooltip asks for the notice's rect (to go above it); the text lane's does not.
+        RECT above{}; std::wstring said; t.onTip = [&](RECT, const std::wstring& text) { said = text; above = t.TipAbove(); };
+        { ContextToast::Spec s = ContextToast::SaveFailedSpec(L"Disque plein"); s.closeName = L"Fermer : le profil sera supprimé définitivement"; s.help = L"Le disque est plein : libérez de la place puis réessayez."; t.Show(s, page, [](bool) {}); settle();
+          RECT card{}; GetWindowRect(t.Window(), &card);
+          t.HoverCloseForTest(true); Require(said == s.closeName && EqualRect(&above, &card), "✕ tooltip: above the notice (its rect on screen)");
+          t.HoverCloseForTest(false); t.HoverTextForTest(true); Require(said == s.help && IsRectEmpty(&above), "the text lane's tooltip: where it was (no « above »)");
+          t.HoverTextForTest(false); }
+        t.onTip = nullptr; t.Dispose();
+    }
     // --- Tooltip (C5): never activates, never takes clicks, delay then neighbour instant.
     {
         Tooltip::Tip tip; Require(tip.Create(instance, owner, root), "tooltip created");
@@ -461,6 +580,74 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
         hint.Show(monitor, false); Require(hint.CurrentCopy().key == L"F11", "F11 variant");
         hint.Show(monitor, true, L"jeu.exemple.fr", true); Require(hint.CurrentCopy().prefix == L"Maintenez", "locked keyboard: hold Échap");
         hint.SetHoldProgress(.6f); hint.PaintForTest(); Require(hint.RenderForTest(root, (root + L"/build/sandbox/render_fullscreen_locked.png").c_str(), 192), "hint renders (PNG)"); hint.Frame(Motion::Now() + Motion::Milliseconds(5000)); Require(hint.Visible(), "stays while Échap is held");
+        // QA Fenêtres 11: every change starts from what is on screen (no jump to 0 or to 1).
+        hint.HideNow(); hint.Show(monitor, false); hint.Frame(Motion::Now() + Motion::Milliseconds(400));
+        Require(hint.AlphaForTest() > .99f && hint.SlideForTest() < .01f, "11: in place");
+        hint.Hide(); hint.Frame(Motion::Now() + Motion::Milliseconds(100));
+        {   const float a = hint.AlphaForTest(); Require(a > .3f && a < .7f, "11: half faded out");
+            hint.Show(monitor, true, L"video.example");
+            Require(hint.Visible() && std::fabs(hint.AlphaForTest() - a) < .05f && hint.SlideForTest() < .01f, "11 (a): shown again while it fades out: from its opacity, no new slide");
+            hint.Frame(Motion::Now() + Motion::Milliseconds(40)); Require(hint.AlphaForTest() > a + .1f && hint.SlideForTest() < .01f, "11 (a): and up from there"); }
+        hint.HideNow(); hint.Show(monitor, false); hint.Frame(Motion::Now() + Motion::Milliseconds(40));
+        {   const float a = hint.AlphaForTest(), s = hint.SlideForTest(); Require(a > .3f && a < .9f && s > .5f, "11: entering");
+            hint.Show(monitor, false);
+            Require(std::fabs(hint.AlphaForTest() - a) < .01f && std::fabs(hint.SlideForTest() - s) < .01f, "11 (c): shown again while it enters: the entry goes on, no jump to its place");
+            hint.Hide(); hint.Frame(Motion::Now() + Motion::Milliseconds(1));
+            Require(hint.LeavingForTest() && hint.AlphaForTest() <= a + .01f && hint.AlphaForTest() > a - .1f && std::fabs(hint.SlideForTest() - s) < .01f, "11 (b): hidden while it enters: fades from where it is, never up to full");
+            hint.Frame(Motion::Now() + Motion::Milliseconds(static_cast<int>(200 * a) + 20)); Require(!hint.LeavingForTest() && !hint.Visible(), "11 (b): gone at the 200 ms pace"); }
+        // QA Fenêtres 1: the pointer at the top brings it back (Paper p-V-0 « QC Fenêtres 1 »).
+        {   hint.HideNow(); hint.Show(monitor, false); hint.HideNow(); const auto t0 = Motion::Now(); const POINT top{monitor.left + 300, monitor.top + 1};
+            const auto at = [&](int ms) { return t0 + Motion::Milliseconds(ms); };
+            const LONG nearY = static_cast<LONG>(std::lround(60 * scale)), farY = static_cast<LONG>(std::lround(200 * scale));
+            hint.Pointer(top, false, true, at(0)); hint.Pointer(top, false, true, at(400)); Require(!hint.Visible(), "1: nothing while not watching (not full screen)");
+            hint.Watch(true); Require(hint.Watching(), "1: watching");
+            hint.Pointer(top, false, true, at(0)); hint.Pointer({top.x + 400, top.y + 2}, false, true, at(250)); Require(!hint.Visible(), "1: not before 300 ms");
+            hint.Pointer({top.x + 200, top.y}, false, true, at(320)); Require(hint.Visible() && hint.CurrentCopy().key == L"F11", "1: back after 300 ms in the top band, moving inside it");
+            hint.Pointer({top.x, monitor.top + nearY}, false, true, at(5000)); hint.Frame(at(5010)); Require(hint.Visible() && hint.AlphaForTest() > .99f, "1: stays while the pointer is within 88 DIP of the top (no 3 s limit)");
+            hint.Pointer({top.x, monitor.top + farY}, false, true, at(5100)); hint.Frame(at(5550)); Require(hint.Visible(), "1: still there under 600 ms after the pointer left");
+            hint.Frame(at(5650)); Require(hint.LeavingForTest(), "1: leaves 600 ms after the pointer left");
+            hint.Frame(at(5750)); const float a = hint.AlphaForTest(); Require(a > .3f && a < .7f, "1: fading out (200 ms, linear)");
+            hint.Pointer({top.x, monitor.top + nearY}, false, true, at(5760)); Require(hint.Visible() && std::fabs(hint.AlphaForTest() - a) < .05f, "1: the pointer back while it fades: from its opacity");
+            hint.HideNow(); hint.Pointer(top, false, true, at(6000)); hint.Pointer(top, false, true, at(6400)); Require(hint.Visible(), "1: again");
+            hint.HideNow(); hint.Pointer(top, true, true, at(7000)); hint.Pointer(top, true, true, at(7400)); Require(!hint.Visible(), "1: not while a mouse button is held (a click, a drag)");
+            hint.Pointer(top, false, false, at(7500)); hint.Pointer(top, false, false, at(7900)); Require(!hint.Visible(), "1: not while another window is in front");
+            const POINT beside{monitor.right + 10, monitor.top + 1}; hint.Pointer(beside, false, true, at(8000)); hint.Pointer(beside, false, true, at(8400)); Require(!hint.Visible(), "1: not from another monitor");
+            hint.Pointer(top, false, true, at(8500)); hint.Pointer({top.x, monitor.top + farY}, false, true, at(8600)); hint.Pointer(top, false, true, at(8700)); hint.Pointer(top, false, true, at(8900)); Require(!hint.Visible(), "1: a quick pass through the band does nothing");
+            hint.Watch(false); hint.Pointer(top, false, true, at(9000)); hint.Pointer(top, false, true, at(9400)); Require(!hint.Visible() && !hint.Watching(), "1: nothing once full screen is left"); }
+        // QA Fenêtres 1 (B): « Quitter le plein écran » at the end of the F11 pill (Paper p-V-0 « QC Fenêtres 1 »).
+        {   HWND exitWindow = hint.ExitWindowForTest(); int exits = 0, pages = 0; hint.SetActions([&] { ++exits; }, [&] { ++pages; });
+            Require(exitWindow && Styled(exitWindow, WS_EX_NOACTIVATE) && !Styled(exitWindow, WS_EX_TRANSPARENT) && Styled(hint.Window(), WS_EX_TRANSPARENT), "1B: only the button takes the mouse, the pill lets clicks through, nothing activates");
+            hint.HideNow(); hint.Show(monitor, true, L"video.example"); hint.Frame(Motion::Now() + Motion::Milliseconds(400));
+            Require(!IsWindowVisible(exitWindow), "1B: no button on the video « Échap » pill");
+            hint.HideNow(); hint.Show(monitor, false); hint.Frame(Motion::Now() + Motion::Milliseconds(400));
+            const auto box = hint.ExitBoxForTest();
+            Require(box.right - box.left == 32 && box.bottom - box.top == 32 && box.top == 4 && std::fabs(hint.WidthDip() - 1 - 4 - box.right) < .01f, "1B: button 32 x 32, centred in the 40, padding 4 on the right");
+            RECT er{}, pr{}; GetWindowRect(exitWindow, &er); GetWindowRect(hint.Window(), &pr); const RECT want = hint.ExitRectForTest();
+            Require(IsWindowVisible(exitWindow) && EqualRect(&er, &want) && er.left > pr.left && er.right <= pr.right && er.top > pr.top && er.bottom < pr.bottom, "1B: the mouse window lies on the drawn button, inside the pill");
+            const auto node = hint.ExitNode();
+            Require(node.role == Accessibility::Role::Button && node.name == TR(fullscreen_exit) && node.accelerator == L"F11" && node.focusable, "1B: screen reader: a button, « Quitter le plein écran », shortcut F11");
+            const LPARAM inside = MAKELPARAM(10, 10), outside = MAKELPARAM(static_cast<WORD>(std::lround(200 * scale)), 10);
+            SendMessageW(exitWindow, WM_MOUSEMOVE, 0, inside); Require(hint.TipForTest().Pending() && !hint.TipForTest().Visible(), "1B: tooltip after the 600 ms rest, not at once");
+            hint.TipForTest().Frame(Motion::Now() + Motion::Milliseconds(700));
+            Require(hint.TipForTest().Visible() && hint.TipForTest().Current().label == TR(fullscreen_exit) && hint.TipForTest().Current().shortcut == L"F11", "1B: tooltip « Quitter le plein écran » + F11 (its place: tests/fullscreen)");
+            SendMessageW(exitWindow, WM_LBUTTONDOWN, MK_LBUTTON, inside); Require(exits == 0, "1B: nothing on press");
+            hint.Frame(Motion::Now() + Motion::Milliseconds(10000)); Require(hint.Visible(), "1B: the hint stays while the button is held");
+            SendMessageW(exitWindow, WM_MOUSEMOVE, MK_LBUTTON, outside); SendMessageW(exitWindow, WM_LBUTTONUP, 0, outside); Require(exits == 0, "1B: released off the button: nothing");
+            SendMessageW(exitWindow, WM_MOUSEMOVE, 0, inside); SendMessageW(exitWindow, WM_LBUTTONDOWN, MK_LBUTTON, inside); SendMessageW(exitWindow, WM_LBUTTONUP, 0, inside); Require(exits == 1, "1B: full screen left on release");
+            hint.ExitHoverForTest(true); hint.Frame(Motion::Now() + Motion::Milliseconds(400)); hint.PaintForTest();
+            Require(hint.RenderForTest(root, (root + L"/build/sandbox/render_fullscreen_f11_exit_hover.png").c_str(), 192), "1B: F11 pill with its button (hover) renders (PNG)");
+            hint.ExitHoverForTest(false); hint.Frame(Motion::Now() + Motion::Milliseconds(400)); hint.PaintForTest();
+            Require(hint.RenderForTest(root, (root + L"/build/sandbox/render_fullscreen_f11_exit.png").c_str(), 192), "1B: F11 pill with its button (rest) renders (PNG)");
+            Require(!hint.FocusExit(), "1B: F6 does nothing while not full screen (not watching)");
+            hint.Watch(true); hint.HideNow();
+            const bool focused = hint.FocusExit(); Require(focused && hint.Visible() && hint.ExitHasFocus(), "1B: F6 brings the hint back with the keyboard on the button");
+            if (focused) {
+                Require(hint.TipForTest().Visible(), "1B: keyboard focus shows the tooltip at once");
+                hint.Frame(Motion::Now() + Motion::Milliseconds(60000)); Require(hint.Visible(), "1B: stays while the button has the keyboard");
+                SendMessageW(exitWindow, WM_KEYDOWN, VK_RETURN, 0); Require(exits == 2, "1B: Entrée leaves full screen");
+                SendMessageW(exitWindow, WM_KEYDOWN, VK_SPACE, 0); Require(exits == 3, "1B: Espace too");
+                SendMessageW(exitWindow, WM_KEYDOWN, VK_ESCAPE, 0); Require(pages == 1, "1B: Échap gives the keyboard back to the page"); }
+            hint.Watch(false); hint.HideNow(); hint.SetActions(nullptr, nullptr); }
         hint.Dispose();
     }
     // --- Shortcuts panel (C5 Ctrl+/).

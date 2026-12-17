@@ -12,10 +12,13 @@ namespace BrowserSession {
 // orientation (0 side by side, 1 stacked) and relative weights.
 struct Group { int orientation=0; std::vector<int> members; std::vector<float> weights; };
 struct State { std::vector<std::string> urls; int active=0; std::vector<Group> groups; };
+// An address longer than this (a `data:` image or document of several megabytes) is never written and, in an older
+// file, read as a new tab: the other tabs always come back (before: one such address cost the whole session).
+inline constexpr size_t MaxUrlBytes=1024*1024;
 // Format 2 = format 1 + a trailing group list. Format 1 files are still read.
 inline void Write(std::ostream& out,const State& state){
     out << "browser-session-2\n" << state.active << '\n' << state.urls.size() << '\n';
-    for(const auto& url:state.urls)out << std::quoted(url) << '\n';
+    for(const auto& url:state.urls)out << std::quoted(url.size()>MaxUrlBytes?std::string():url) << '\n';
     out << state.groups.size() << '\n';
     for(const auto& g:state.groups){
         out << g.orientation << ' ' << g.members.size();
@@ -28,7 +31,7 @@ inline State Read(std::istream& in){
     if(!std::getline(in,version))return {};
     const bool v2=version=="browser-session-2";
     if((!v2&&version!="browser-session-1")||!(in>>state.active>>count)||count<1||count>128||state.active<0||state.active>=count)return {};
-    for(int i=0;i<count;++i){std::string url;if(!(in>>std::quoted(url))||url.size()>1024*1024)return {};state.urls.push_back(std::move(url));}
+    for(int i=0;i<count;++i){std::string url;if(!(in>>std::quoted(url)))return {};if(url.size()>MaxUrlBytes)url.clear();state.urls.push_back(std::move(url));}
     if(!v2)return state;
     // A damaged group list never costs the tabs: the groups alone are dropped.
     int groups=0;if(!(in>>groups)||groups<0||groups>64)return state;

@@ -895,19 +895,22 @@ void ApplyFullscreen(bool wasFull){
     Layout();
     // C7: the pill names the real origin of the page that took the screen (« Cette page » only
     // without one). No keyboard-lock variant here: WebView2 exposes no keyboard-lock signal.
-    if(full){auto t=Active();fullscreenHint.Show(MonitorScreenRect(),fullscreen.page,fullscreen.page&&t?OriginLabel(t->uri):std::wstring());}else fullscreenHint.Hide();
+    // QA Fenêtres 1: while full screen, the pointer at the top brings the hint back (fullscreen-hint.h Watch).
+    if(full){auto t=Active();fullscreenHint.Show(MonitorScreenRect(),fullscreen.page,fullscreen.page&&t?OriginLabel(t->uri):std::wstring());fullscreenHint.Watch(true);}else{fullscreenHint.Watch(false);fullscreenHint.Hide();}
     RequestElementFrame();
 }
 void SetPageFullscreen(const std::shared_ptr<Tab>& t,bool on){
     if(on&&t!=Active())return;const bool was=InFullscreen();fullscreen.page=on;
     Log(std::wstring(L"FULLSCREEN page ")+(on?L"on":L"off"));if(was!=InFullscreen()||on)ApplyFullscreen(was);
-    else Layout();   // the page left while F11 stays: the window keeps its size, its pages (a split) come back
+    else{Layout();fullscreenHint.Retarget(false);}   // the page left while F11 stays: the window keeps its size, its pages (a split) come back; the hint is F11's again
 }
 bool PageFullscreenActive(){auto t=Active();return fullscreen.page&&t&&t->pageFullscreen;}
 // Échap / F11 during a page's fullscreen: the page leaves it (its fullscreenchange fires; the
 // engine then raises ContainsFullScreenElementChanged, which restores the window).
 void ExitPageFullscreen(){auto t=Active();if(t&&t->view.p&&t->pageFullscreen)t->view->ExecuteScript(L"document.fullscreenElement&&document.exitFullscreen()",nullptr);}
 void ToggleBrowserFullscreen(){const bool was=InFullscreen();fullscreen.browser=!fullscreen.browser;Log(std::wstring(L"FULLSCREEN browser ")+(fullscreen.browser?L"on":L"off"));ApplyFullscreen(was);}
+// QA Fenêtres 1: F6 in F11 (no site's fullscreen) puts the keyboard on the hint's « Quitter le plein écran ».
+bool FullscreenExitFocus(){return fullscreen.browser&&!fullscreen.page&&fullscreenHint.FocusExit();}
 void FullscreenTabChanged(){ // the page in fullscreen is no longer shown: it leaves fullscreen
     if(!fullscreen.page)return;
     for(auto& p:pages)if(p&&p!=Active()&&p->view.p&&p->pageFullscreen){p->view->ExecuteScript(L"document.fullscreenElement&&document.exitFullscreen()",nullptr);}
@@ -930,7 +933,7 @@ std::int64_t ClearPeriodStartMs(int period){
 HRESULT ClearLocalTracesSelected(const std::vector<bool>& c,std::int64_t since){
     auto on=[&](size_t i){return i<c.size()&&c[i];};
     HRESULT result=S_OK;
-    auto report=[&](TraceErase::Outcome o,const wchar_t* what){if(o==TraceErase::Outcome::Done)return;result=o==TraceErase::Outcome::Busy?HRESULT_FROM_WIN32(ERROR_LOCK_VIOLATION):E_FAIL;Log(std::wstring(L"CLEAR ")+what+(o==TraceErase::Outcome::Busy?L": profile busy, NOT erased":o==TraceErase::Outcome::UnknownFormat?L": unknown file format, NOT erased (left untouched)":L": write failed, NOT erased"));};
+    auto report=[&](TraceErase::Outcome o,const wchar_t* what){if(o==TraceErase::Outcome::Done)return;result=o==TraceErase::Outcome::Busy?HRESULT_FROM_WIN32(ERROR_LOCK_VIOLATION):o==TraceErase::Outcome::UnknownFormat?HRESULT_FROM_WIN32(ERROR_FILE_INVALID):HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);   /* one code per cause: ClearDataFailureText */Log(std::wstring(L"CLEAR ")+what+(o==TraceErase::Outcome::Busy?L": profile busy, NOT erased":o==TraceErase::Outcome::UnknownFormat?L": unknown file format, NOT erased (left untouched)":L": write failed, NOT erased"));};
     if(on(0)){
         FinishHistoryRemoval();DropHistoryUndo();   // review 11: « Annuler » never brings back erased pages (the icon forgotten first, for a period)
         closedTabs.clear();if(since<=0)ClearSiteIcons();
@@ -972,6 +975,14 @@ void StartClearSelected(const std::vector<bool>& c,int period,std::function<void
     HRESULT hr=profile->ClearBrowsingDataInTimeRange((COREWEBVIEW2_BROWSING_DATA_KINDS)kinds,start,end,handler);handler->Release();
     if(FAILED(hr)){Log(L"SETTINGS ClearBrowsingDataInTimeRange failed "+HrText(hr));if(done)done(hr);}
 }
+// QA Fenêtres 7: the A5 failure line says why and what to do, never a code (the code stays in the log line above).
+std::wstring ClearDataFailureText(HRESULT hr){
+    if(hr==HRESULT_FROM_WIN32(ERROR_LOCK_VIOLATION))return TR(clear_data_failed_busy);        // another window holds the profile
+    if(hr==HRESULT_FROM_WIN32(ERROR_WRITE_FAULT))return TR(clear_data_failed_disk);           // our history / download file not written
+    if(hr==HRESULT_FROM_WIN32(ERROR_FILE_INVALID))return TR(clear_data_failed_format);        // a file this build cannot filter: left as it is
+    if(hr==E_NOINTERFACE)return TR(clear_data_failed_no_page);                                // no live page to reach the engine's data
+    return TR(clear_data_failed_engine);                                                      // the engine's own clearing failed
+}
 // `demo`: the sandbox's run of the same modal; « Effacer » only logs (nothing is erased).
 void AskClearBrowsingData(bool demo,std::function<void(bool)> result){
     auto spec=MD::ClearDataSpec();spec.demo=demo;
@@ -983,14 +994,14 @@ void AskClearBrowsingData(bool demo,std::function<void(bool)> result){
         const MD::Result now=modal.Snapshot();
         if(demo){Defer([result]{if(result)result(true);modal.Finish(MD::AcceptButton);});return;}
         StartClearSelected(now.checks,now.select,[result](HRESULT hr){
-            if(FAILED(hr)){modal.SetBusy(false);modal.SetError(TRF(clear_data_failed,HrText(hr)));return;}
+            if(FAILED(hr)){Log(L"SETTINGS clear data failed, said to the user: "+HrText(hr));modal.SetBusy(false);modal.SetError(ClearDataFailureText(hr));return;}
             if(result)result(true);modal.Finish(MD::AcceptButton);AnnounceDataCleared();});
     };
     AskModal(std::move(spec),nullptr,[result](const MD::Result& r){if(r.button!=MD::AcceptButton&&result)result(false);});
 }
 bool closeConfirmed=false;
 // WM_CLOSE: true = close now. Otherwise the modal asks and re-posts WM_CLOSE on « Fermer ».
-int ParkedDownloadsRunning();
+std::vector<DL::Item> DownloadsLostOnClose(std::vector<bool>* listed=nullptr);void StopDownloadsOnClose();
 bool CloseWindowAllowed(bool demo,std::function<void(bool)> result){
     // Never asked for the updater's install handoff (closeWithoutPrompt) or a clear on exit
     // already under way: a question there would block the install / the shutdown.
@@ -998,13 +1009,21 @@ bool CloseWindowAllowed(bool demo,std::function<void(bool)> result){
     const int n=(int)std::count_if(pages.begin(),pages.end(),[](const std::shared_ptr<Tab>& t){return t&&!t->closed;});
     // A6 variant: a download still running is cancelled by closing: always asked (independent of
     // « Ne plus demander », which is about tabs).
-    const DL::Item* running=nullptr;for(const auto& d:downloads)if(d.state==DL::State::InProgress){running=&d;break;}
-    // Same-window profiles: a download running in a profile cached in this window is cancelled too.
-    const int parkedRunning=demo?0:ParkedDownloadsRunning();
-    DL::Item parkedItem;if(!running&&parkedRunning){parkedItem.path=TRP(close_window_other_profile_downloads,parkedRunning);running=&parkedItem;}
+    // A paused one is cancelled the same way: asked too, each file listed (QA 16/12 Téléchargements 2), with those of
+    // the profiles cached in this window.
+    std::vector<MD::CloseDownload> lost;
+    // « Réessayer » is promised only for a row still listed after the close: not a private window's (its list goes with it)
+    // nor one that « Effacer en quittant » erases at this close.
+    std::vector<bool> listed;
+    if(!demo){const auto rows=DownloadsLostOnClose(&listed);for(size_t i=0;i<rows.size();++i){const auto& d=rows[i];lost.push_back({DL::FileName(d.path),BrowserUpdate::ToastModel::FormatSize((std::uint64_t)std::max<std::int64_t>(d.received,0),(std::uint64_t)std::max<std::int64_t>(d.total,0)) /* E2: 1 decimal, total unknown = received only */,d.state==DL::State::Paused,!privateWindow&&listed[i]&&DL::RetryableUri(d.uri)});}}
+    const bool running=!lost.empty();
     if(!demo&&!running&&(n<=1||!settings.confirmCloseTabs))return true;
-    if(modalOpen&&!demo)return false; // one question at a time
-    auto spec=running&&!demo?MD::CloseWindowSpec(std::max(n,1),DL::FileName(running->path),BrowserUpdate::ToastModel::FormatSize((std::uint64_t)std::max<std::int64_t>(running->received,0),(std::uint64_t)std::max<std::int64_t>(running->total,0)) /* E2: 1 decimal, total unknown = received only */):MD::CloseWindowSpec(std::max(n,2));
+    // One question at a time (QA Fenêtres 8): with a site's alert or another question open, the close question waits its
+    // turn in the queue (it was dropped: the cross did nothing, with no sign) and is asked once, however many clicks.
+    if(!demo&&((modalOpen&&modalActive.spec.automationId==L"CloseWindow")||std::any_of(modalQueue.begin(),modalQueue.end(),[](const ModalJob& j){return j.spec.automationId==L"CloseWindow";})))return false;
+    // « Onglets » 13: the sentence says what really happens (CloseWindowNote, src/tabs-integration.h).
+    const int closeNote=CloseWindowNote();
+    auto spec=running?MD::CloseWindowSpec(std::max(n,1),lost):MD::CloseWindowSpec(std::max(n,2),L"",L"",closeNote);
     if(running&&!demo&&n<=1)spec.title=TR(close_window_question);
     // F4: a private window's tabs cannot be reopened (no history, no Ctrl+Maj+T) and « Ne plus demander »
     // is not offered here (its settings write belongs to the normal windows' transaction).
@@ -1031,12 +1050,23 @@ void ShowPartialRestoreToast(const std::vector<std::wstring>& urls){
     auto spec=NativeChrome::ContextToast::PartialRestoreSpec((int)urls.size(),128);
     contextToast.Show(spec,PageScreenRect(),[urls](bool acted){if(acted)OpenWindowWith(urls);});Log(L"TABS partial restore: "+std::to_wstring(urls.size())+L" not opened");
 }
-void ShowWindowLaunchFailed(const std::wstring& id){
+// « Impossible d'ouvrir la fenêtre » says why in its one line, and always offers « Réessayer » (QA Fenêtres 9): the tabs
+// are never lost. Busy: another window held the profile; Disk: their session could not be written; Refused: Windows did
+// not start the window (its tabs are already written: the retry relaunches them, or the next start restores them).
+enum class WindowLaunchFailure{Busy,Disk,Refused};
+NativeChrome::ContextToast::Spec WindowLaunchFailedSpec(WindowLaunchFailure why){
     NativeChrome::ContextToast::Spec s;s.automationId=L"WindowLaunchFailedToast";s.icon=NativeChrome::ContextToast::Icon::Error;s.error=true;s.durationMs=0;
     s.message=TR(window_launch_failed);
-    s.detail=id.empty()?TR(window_launch_failed_tabs_lost):TR(window_launch_failed_tabs_kept);
-    if(!id.empty())s.action=TR(downloads_action_retry);
-    contextToast.Show(s,PageScreenRect(),[id](bool acted){if(acted)RetryWindowLaunch(id);});Log(L"WINDOW launch failed toast");
+    s.detail=why==WindowLaunchFailure::Busy?TR(window_launch_failed_busy):why==WindowLaunchFailure::Disk?TR(window_launch_failed_disk):TR(window_launch_failed_refused);
+    s.action=TR(downloads_action_retry);return s;
+}
+void ShowWindowLaunchFailed(const std::wstring& id){
+    contextToast.Show(WindowLaunchFailedSpec(WindowLaunchFailure::Refused),PageScreenRect(),[id](bool acted){if(acted)RetryWindowLaunch(id);});Log(L"WINDOW launch failed toast");
+}
+// The tabs could not be written for the new window: they live in the toast, « Réessayer » hands them over again.
+void ShowWindowHandoverFailed(const std::vector<std::wstring>& urls,bool busy){
+    contextToast.Show(WindowLaunchFailedSpec(busy?WindowLaunchFailure::Busy:WindowLaunchFailure::Disk),PageScreenRect(),[urls](bool acted){if(acted&&!halted)OpenWindowWith(urls);});
+    Log(std::wstring(L"WINDOW handover not written")+(busy?L" (profile busy)":L""));
 }
 // A8. Without a live update engine (preview, portable without feed) the status says so
 // instead of claiming « à jour ».
@@ -2111,8 +2141,9 @@ void CreateElementSurfaces(){
     if(!contextToast.Create(instance,window,root,[]{RequestElementFrame();}))Log(L"TOAST unavailable");
     contextToast.onAnnounce=[](const std::wstring& text){Log(L"TOAST "+text);accessibility.Notify('C',text.c_str(),L"ToastWaiting" /* i18n-exempt: UIA activity id */);};   // Fenêtres 5: a 4th waits
     // Spec::help, or a reason cut with « … » (long error, Designer 17/12): the C5 tooltip; at once under the keyboard focus.
-    contextToast.SetTip([](RECT r,const std::wstring& text){if(!chromeTip.Window())return;if(text.empty()){chromeTip.Hide();return;}RECT bounds=NativeChrome::TooltipPlacement::VisibleRect(window);if(contextToast.HasFocus())chromeTip.Show(TipContent(text.c_str()),r,&bounds);else chromeTip.Hover(TipContent(text.c_str()),r,&bounds);});
+    contextToast.SetTip([](RECT r,const std::wstring& text){if(!chromeTip.Window())return;if(text.empty()){chromeTip.Hide();return;}RECT bounds=NativeChrome::TooltipPlacement::VisibleRect(window);const RECT above=contextToast.TipAbove();const RECT* over=IsRectEmpty(&above)?nullptr:&above;if(contextToast.HasFocus())chromeTip.Show(TipContent(text.c_str()),r,&bounds,over);else chromeTip.Hover(TipContent(text.c_str()),r,&bounds,over);});   // the ✕'s tip above the notice (TipAbove)
     if(!fullscreenHint.Create(instance,window,root,[]{RequestElementFrame();}))Log(L"FULLSCREEN hint unavailable");
+    fullscreenHint.SetActions([]{if(fullscreen.browser&&!fullscreen.page)ToggleBrowserFullscreen();},[]{FocusPage();});
     NativeChrome::PasswordDemo::Window::Hooks pd;pd.wake=[]{RequestElementFrame();};pd.announce=[](const std::wstring& s){Log(L"PASSWORDS demo "+s);};
     if(!passwordDemo.Create(instance,window,root,std::move(pd)))Log(L"PASSWORDS demo unavailable");
     if(!shortcutsPanel.Create(instance,window,root,[]{RequestElementFrame();}))Log(L"SHORTCUTS panel unavailable");
@@ -2363,15 +2394,18 @@ void ChromeTipDrag(){if(chromeTip.Window()&&(chromeTip.Visible()||chromeTip.Pend
 void ChromeTipLeft(){chromeTipMute.Muted(0,ChromeTipMenuOpen(chromeTipMute.id));if(chromeTip.Window())chromeTip.Hide();sideTip.Leave();}
 // #127 compact column (Val, 24 nov.): the icons carry their names as tooltips, so the keyboard focus shows the focused
 // control's tooltip too (a tab's title, a bookmark's, a tool's); anywhere else it just hides the pointer's.
+// Quality review 16/12, « Onglets » 11: a focused TAB shows its tooltip in every layout (the top bar, the complete
+// column), as the pointer does: there a cut title or an icon-only tab was otherwise unreadable from the keyboard.
 void ChromeTipFocus(int id){
     if(!chromeTip.Window())return;
     ChromeTipMenuSync();if(chromeTipMute.Muted(id,ChromeTipMenuOpen(chromeTipMute.id))){chromeTip.HideNow();return;}   // #143: never over the menu it opened (until the focus leaves it)
-    if(id&&chrome.sidebar&&!chrome.sidebarOverlay&&chrome.side.mode==NativeChrome::Sidebar::Mode::Compact)   // #143: a tab / favourite: Infobulle B at once
+    const bool compact=chrome.sidebar&&!chrome.sidebarOverlay&&chrome.side.mode==NativeChrome::Sidebar::Mode::Compact;
+    if(id&&chrome.sidebar&&!chrome.sidebarOverlay&&(compact||NativeChrome::IsTab(id)))   // #143: a tab / favourite: Infobulle B at once
         for(auto& r:chrome.regions)if(r.id==id&&r.tip&&*r.tip&&SideTipItem(r)){chromeTip.Hide();SideTipHover(r,true);return;}
     sideTip.Leave();
-    if(id&&chrome.sidebar&&!chrome.sidebarOverlay&&chrome.side.mode==NativeChrome::Sidebar::Mode::Compact)
+    if(id&&(compact||(!chrome.sidebar&&NativeChrome::IsTab(id))))
         for(auto& r:chrome.regions){if(r.id!=id||!r.tip||!*r.tip)continue;
-            RECT target{S(r.rect.left),S(r.rect.top),S(r.rect.right),S(r.rect.bottom)};MapWindowPoints(window,nullptr,reinterpret_cast<POINT*>(&target),2);
+            RECT target=compact?RECT{S(r.rect.left),S(r.rect.top),S(r.rect.right),S(r.rect.bottom)}:ChromePx(r.rect) /* the top bar: placed as the pointer's (Mode Focus: the panel's offset) */;MapWindowPoints(window,nullptr,reinterpret_cast<POINT*>(&target),2);
             RECT bounds=NativeChrome::TooltipPlacement::VisibleRect(window);chromeTip.Show(TipContent(r.tip),target,&bounds);return;}
     chromeTip.Hide();
 }

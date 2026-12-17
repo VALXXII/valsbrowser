@@ -4,6 +4,7 @@
 // spring from where they were; the cards above follow a card changing size; callbacks exactly once.
 // Usage: toast_stack_test.exe <repo root>
 #include "../../src/toast-stack.h"
+#include "../../src/profile-undo-retry.h"
 #include <cstdio>
 
 using namespace NativeChrome;
@@ -130,6 +131,25 @@ int wmain(int argc, wchar_t** argv) {
         s.Show(Failure(L"R1"), page, [](bool) {});
         Check(std::abs(s.CardForTest(1)->LiftDip() - (s.CardForTest(0)->FrameHeightDip() + 8)) < .01f, "reduced motion: the passing card at its new place at once");
         s.SetReducedMotion(false); s.HideNow(); }
+    {   // Merge of the 18/12 group: the stack hosts the profile's « Réessayer » notice (ProfileUndoRetry) and the ✕'s tooltip
+        // above its card. Replacing() is true only while a new content takes that card's place; another notice stacks beside it.
+        int retried = 0, released = 0, parked = 0; RECT above{}, card{}; std::wstring tip;
+        s.SetTip([&](RECT, const std::wstring& text) { tip = text; above = s.TipAbove(); });
+        ProfileUndoRetry::Basic<ToastStack::Stack> n; n.toast = &s; n.page = [&] { return page; };
+        n.retry = [&] { ++retried; }; n.release = [&] { ++released; }; n.parked = [&] { ++parked; };
+        n.Offer(Failure(L"ProfileUndoFailedToast")); settle(s);
+        auto* retry = s.Showing(L"ProfileUndoFailedToast"); Check(retry != nullptr, "the retry notice is a card of the stack");
+        if (retry) { GetWindowRect(retry->Window(), &card); retry->HoverCloseForTest(true);
+            Check(tip == retry->Current().closeName && EqualRect(&above, &card), "its ✕'s tooltip: its name, above its card (Stack::TipAbove)");
+            retry->HoverCloseForTest(false); Check(tip.empty() && IsRectEmpty(&above), "the tooltip gone: no rect left"); }
+        s.Show(ContextToast::PageSavedSpec(L"page.html"), page, [](bool) {});
+        Check(s.Visible(L"ProfileUndoFailedToast") && !n.Parked() && parked == 0 && released == 0, "another notice: the retry stays beside it, not parked");
+        s.Show(Failure(L"ProfileUndoFailedToast"), page, [](bool) {});
+        Check(n.Parked() && parked == 1 && released == 0 && !s.Replacing(), "its place taken (same notice): parked, nothing released");
+        s.HideNow(); Check(!n.Tick() && s.Visible(L"ProfileUndoFailedToast") && s.Current().silent && n.Returns() == 1, "the screen free: back, quietly");
+        settle(s); if (auto* c = s.Showing(L"ProfileUndoFailedToast")) c->ActivateForTest(ContextToast::Toast::CloseHit);
+        Check(released == 1 && retried == 0 && !n.Active(), "its ✕: given up once (Replacing() false)");
+        s.SetTip(nullptr); s.HideNow(); }
     s.Dispose(); DestroyWindow(owner);
     std::printf("%s toast stack: %d checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);
     return failures ? 1 : 0;
