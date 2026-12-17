@@ -2033,6 +2033,7 @@ I18N(chat_cb_copy, L"Copier", L"Copy")
 I18N(chat_cb_copied, L"Copié", L"Copied")
 I18N(chat_cb_copied_said, L"Copié.", L"Copied.")
 I18N(chat_copy_failed_said, L"Copie impossible : Windows a refusé l'accès au presse-papiers. Réessayez.", L"Couldn't copy: Windows refused access to the clipboard. Try again.")
+I18N(chat_new_message, L"Nouveau message", L"New message")
 // the changes view (« Voir les changements »), Val's go 15 Dec 2026
 I18N(chat_cb_view_title, L"Changements", L"Changes")
 I18N(chat_cb_view_back, L"Retour au fil", L"Back to thread")

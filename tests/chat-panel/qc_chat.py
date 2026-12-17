@@ -188,6 +188,29 @@ try:
         send({"type": "queue", "items": []}); sleep(.1)
         check(cdp.js("document.getElementById('cb-tip').hidden"), 10, "the row gone: its bubble goes with it")
 
+    # ------------------------------------------------------------ 21. the thread stays glued to its end; an end or an error is « Nouveau message »
+    if wanted(21):
+        pill = lambda: cdp.js("(()=>{const p=document.querySelector('.newsteps');return p&&!p.hidden?p.textContent:''})()")
+        load("6.6-nouvelles-etapes")
+        before = pill()
+        send({"type": "turn.end", "turnId": "t2", "stopReason": "end_turn", "durationMs": 9000, "changes": []}); sleep(.15)
+        check("nouvelles" in before and pill() == "Nouveau message", 21, "scrolled up, the answer's end arrives: the pill says « Nouveau message », not « 3 nouvelles étapes »", [before, pill()])
+        load("6.6-nouvelles-etapes")
+        send({"type": "error", "id": "e21", "scope": "thread", "turnId": "t2", "title": "Claude s'est arrêté en route", "message": "La connexion avec Claude Code a été perdue."}); sleep(.15)
+        check(pill() == "Nouveau message", 21, "scrolled up, an error arrives: « Nouveau message »", pill())
+        load("6.6-nouvelles-etapes")
+        # the pill clicked: text arrives while the smooth scroll is half-way (the first scroll event that is not at the end)
+        cdp.js("""(()=>{window.__mid=0;const s=document.querySelector('.scroller');
+          s.addEventListener('scroll',()=>{if(window.__mid||s.scrollTop<=0||s.scrollHeight-s.scrollTop-s.clientHeight<24)return;window.__mid=1;
+            window.devHost.send({type:'message.agentChunk',turnId:'t2',messageId:'m21',text:Array.from({length:40},(_, k)=>'Ligne '+k+' de la réponse qui arrive pendant le défilement.').join('\\n\\n')})});
+          document.querySelector('.newsteps').click()})()"""); sleep(1.2)
+        end = cdp.js("(()=>{const s=document.querySelector('.scroller');return {mid:window.__mid,gap:Math.round(s.scrollHeight-s.scrollTop-s.clientHeight),pill:!document.querySelector('.newsteps').hidden}})()")
+        check(end["mid"] == 1, 21, "the pill's scroll glides (a half-way scroll event was seen; else this runtime cannot prove the next check)", end)
+        check(end["gap"] < 24 and not end["pill"], 21, "text arriving during the glide: the thread ends at its new end and the pill does not come back", end)
+        cdp.js("(()=>{const s=document.querySelector('.scroller');s.scrollTop=0;s.dispatchEvent(new Event('scroll'))})()"); sleep(.1)
+        send({"type": "message.agentChunk", "turnId": "t2", "messageId": "m21", "text": " Encore."}); sleep(.2)
+        check(cdp.js("document.querySelector('.scroller').scrollTop") < 24, 21, "scrolled up again afterwards: the thread stays where the person put it")
+
     check(_cat["agents_action_retry"][1] == _cat["chat_action_retry"][1] == "Try again", 11, "English: one word for « Réessayer » in the chat and Réglages › Agents (« Try again »)", [_cat["agents_action_retry"], _cat["chat_action_retry"]])
     check(not any("in in " in en for _, en in _cat.values()), 11, "English: no « signing in in »", [k for k, v in _cat.items() if "in in " in v[1]])
 

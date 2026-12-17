@@ -64,7 +64,7 @@
     users: new Map(), turns: new Map(), tools: new Map(),
     lastUser: null, lastTurn: null, lastAt: 0,
     perms: [], queue: [], queueOpen: false, queueMore: "", strips: new Map(), history: null, historyOpen: false, commands: [],
-    picking: false, menu: null, atBottom: true, newCount: 0,
+    picking: false, menu: null, atBottom: true, newCount: 0, newMsg: false,
     cEls: new Map(), cAtt: new Map(), editing: null, replay: false, fatal: false,
     planPending: null,
     // B 1.8 — comment mode: the page as a compact bubble next to the element (Paper 18NS-0 … 19IO-0)
@@ -307,10 +307,18 @@
   gripEl.addEventListener("pointercancel", gripEnd);
   document.body.appendChild(menuLayer);
 
+  // QC chat 21: during the smooth scroll to the end (the pill), the scroll events half-way said « not at the end »: text
+  // arriving then left the thread behind and the pill came back. While it glides down it stays « at the end »; a move up
+  // (wheel, keys, bar) ends the glide, and so does its end.
+  let glideEnd = false, glideTop = 0, glideTimer = 0;
+  const glideStop = () => { glideEnd = false; clearTimeout(glideTimer); };
+  scroller.addEventListener("scrollend", () => { if (glideEnd) { glideStop(); S.atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 24; } });
   scroller.addEventListener("scroll", () => {
     const at = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 24;
-    S.atBottom = at;
-    if (at && S.newCount) { S.newCount = 0; newSteps.hidden = true; }
+    if (glideEnd && (at || scroller.scrollTop < glideTop)) glideStop();
+    glideTop = scroller.scrollTop;
+    S.atBottom = at || glideEnd;
+    if (at && S.newCount) { S.newCount = 0; S.newMsg = false; newSteps.hidden = true; }
     bFade(); noteLog();
   }, { passive: true });
   // The end of the thread's own content: never the brief overflow of a row sliding below it (a FLIP transform). Glued to
@@ -349,15 +357,22 @@
     scrollQueued = true;
     requestAnimationFrame(() => { scrollQueued = false; if (S.atBottom) scroller.scrollTop = logEnd(); });
   }
-  function noteNew(n) {
+  function noteNew(n, kind) {
     if (S.replay || S.atBottom) return;
     S.newCount += n;
-    newSteps.lastChild.textContent = S.newCount > 1 ? S.newCount + " nouvelles étapes" : "1 nouvelle étape";
+    if (kind === "message") S.newMsg = true;   // QC chat 21: an answer's end or an error is a message, not « 1 nouvelle étape »
+    newSteps.lastChild.textContent = S.newMsg ? tr("chat_new_message") : S.newCount > 1 ? S.newCount + " nouvelles étapes" : "1 nouvelle étape";
     newSteps.hidden = false;
   }
   function scrollToEnd(smooth) {
-    S.atBottom = true; S.newCount = 0; newSteps.hidden = true;
-    scroller.scrollTo({ top: scroller.scrollHeight, behavior: smooth && !isReduced() ? "smooth" : "auto" });
+    S.atBottom = true; S.newCount = 0; S.newMsg = false; newSteps.hidden = true;
+    const glide = smooth && !isReduced();
+    glideStop();
+    if (glide && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight >= 24) {
+      glideEnd = true; glideTop = scroller.scrollTop;
+      glideTimer = setTimeout(glideStop, 1500);   // a glide that never says its end (no scrollend) never keeps the thread glued
+    }
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: glide ? "smooth" : "auto" });
   }
 
   // ---------------------------------------------------------------- announcements
@@ -1759,7 +1774,7 @@
     S.usage = null; S.usageWarned = false; renderGauge();
     S.queueOpen = false;
     clear(log); S.users.clear(); S.turns.clear(); S.tools.clear(); S.perms = []; S.lastUser = null; S.lastTurn = null; S.lastAt = 0; S.planPending = null; S.editing = null;
-    S.atBottom = true; S.newCount = 0; newSteps.hidden = true;
+    S.atBottom = true; S.newCount = 0; S.newMsg = false; newSteps.hidden = true;
     S.berr = null; closeView(true); bTipHide();
     for (const k of Array.from(S.strips.keys())) if (S.strips.get(k).errorId) S.strips.delete(k);   // QC chat 1: another conversation
     tick();
@@ -2418,7 +2433,7 @@
     const first = (m.actions || []).find((a) => a && ID.test(a.id) && isStr(a.label, 40));
     S.berr = { id: m.id, turnId: retryId, action: first || null };
     bStatus(t); stick(); renderDock(true);
-    noteNew(1);
+    noteNew(1, "message");
     shout("Une erreur est apparue. " + plainText);
   }
 
@@ -3038,6 +3053,7 @@
     agents_action_update: "Mettre à jour",
     chat_copy_failed_said: "Copie impossible : Windows a refusé l'accès au presse-papiers. Réessayez.",
     ton_agent_row_cancel: "Annuler",
+    chat_new_message: "Nouveau message",
   };
   function tr(id, ...args) {
     const s = (L10N.strings && typeof L10N.strings[id] === "string" && L10N.strings[id]) || CB_FR[id] || "";
@@ -4158,7 +4174,7 @@
     refreshWaiting();
     renderDock(true);
     placeholder();
-    noteNew(1);
+    noteNew(1, "message");
     stick();
     if (!S.replay) say(t.cbt ? (changes.length ? trp("chat_cb_done_files_said", changes.length) : notes[m.stopReason] || tr("chat_cb_done_said")) : changes.length ? "Terminé. " + plural(changes.length, "fichier modifié", "fichiers modifiés") + "." : notes[m.stopReason] || "Terminé.");
   }
@@ -4195,7 +4211,7 @@
     const t = m.turnId && S.turns.get(m.turnId);
     if (t) { if (t.running) addSeg(t, { kind: "error", el: card, render() {} }); else t.el.appendChild(card); stick(); }
     else add(card);
-    noteNew(1);
+    noteNew(1, "message");
     shout(m.title + ". " + (m.message || ""));
   }
 
