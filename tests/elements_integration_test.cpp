@@ -314,6 +314,33 @@ int main(){
         ElementsTabClosed(live);run();
         Expect(clip.deferral.completed==1&&clip.state==COREWEBVIEW2_PERMISSION_STATE_DENY&&chip().empty()&&!promptOpen,"tab closed: request denied, chip gone");
         originPrompt.Surface().FinishAnimationsForTest();
+        // QA Fenêtres 18: tabs a page asked for without a click are refused (main.cpp NewWindowRequested): one chip (tabs,
+        // struck through) counting them, the status popover listing the latest addresses, « Toujours autoriser ce site ».
+        {
+            const bool wasPrivate=privateWindow;privateWindow=true;SetPopupsAllowed(L"",false);
+            Expect(BlockedTabShown(L"https://user:secret@www.pub.exemple.test/noel-offre?x=1")==L"pub.exemple.test/noel-offre?x=1"&&BlockedTabShown(L"about:blank").empty()&&BlockedTabShown(L"javascript:x").empty(),
+                   "an address as listed: host and path, never a user name or password; only http(s)");
+            TabOpenRefused(live,L"https://user:secret@pub.exemple.test/noel-offre");run();
+            Expect(chip()==std::vector<const char*>{SiteRequest::Path::tabs}&&chrome.requestState==State::Blocked&&chrome.requestTip==L"Onglet bloqué","first refused tab: the tabs chip, blocked, « Onglet bloqué »");
+            TabOpenRefused(live,L"about:blank");TabOpenRefused(live,L"https://b.exemple.test/2");TabOpenRefused(live,L"https://c.exemple.test/3");TabOpenRefused(live,L"https://d.exemple.test/4");run();
+            Expect(chip()==std::vector<const char*>{SiteRequest::Path::tabs}&&chrome.requestTip==L"5 onglets bloqués"&&siteStates[live->serial].popups.size()==3&&siteStates[live->serial].popupCount==5,
+                   "five refused: still one chip, counted in digits, the 3 latest addresses kept");
+            RequestChipActivated();run();
+            Expect(promptOpen&&promptActive.spec.kind==OP::Kind::SiteStatus&&promptActive.spec.popupCount==5&&promptActive.spec.popups==std::vector<std::wstring>{L"d.exemple.test/4",L"c.exemple.test/3",L"b.exemple.test/2"},
+                   "chip click: the status popover, the addresses as shown, the most recent first");
+            Expect(originPrompt.Surface().CurrentSpec().title==L"exemple.test : onglets bloqués"&&originPrompt.Surface().CurrentSpec().rows[0].sentence==L"Le site a voulu en ouvrir cinq sans que vous cliquiez."
+                   &&originPrompt.Surface().CurrentSpec().addresses.size()==3,"popover: title, the count in words, the list");
+            Expect(OpenRefusedTab(0)&&siteStates[live->serial].popups.size()==2&&siteStates[live->serial].popups[0]==L"https://c.exemple.test/3"&&!OpenRefusedTab(5),"an address of the list: opened, out of the tab's list");
+            run();
+            Expect(PopupsAllowFromPrompt()&&PopupsAreAllowed(L"https://exemple.test/")&&!SiteRequest::Has(siteStates[live->serial].g.blocked,SiteRequest::Kind::Popups)&&chip().empty(),
+                   "« Toujours autoriser ce site »: the site in the list, the chip leaves");
+            originPrompt.Abort();run();originPrompt.Surface().FinishAnimationsForTest();ChipFrame(NativeChrome::Motion::Now()+NativeChrome::Motion::Milliseconds(400));
+            SetSitePermission(L"https://exemple.test",BrowserSettings::Permission::Tabs,BrowserSettings::PermissionState::Block);
+            Expect(!PopupsAreAllowed(L"https://exemple.test"),"Réglages « Bloqués »: forgotten (refused without a click again)");
+            SetSitePermission(L"https://exemple.test",BrowserSettings::Permission::Tabs,BrowserSettings::PermissionState::Allow);
+            Expect(PopupsAreAllowed(L"https://exemple.test"),"Réglages « Autorisés »: allowed");
+            SetPopupsAllowed(L"",false);privateWindow=wasPrivate;siteStates.erase(live->serial);SyncRequestChip();ChipFrame(NativeChrome::Motion::Now()+NativeChrome::Motion::Milliseconds(400));
+        }
         // B08 client certificates: the engine's real candidates, one deferral, explicit answers.
         {
             FakeCert good(L"Camille Démo",L"Autorité Démo",(double)time(nullptr)+86400*365),old(L"Ancien poste",L"CA Démo",1000);

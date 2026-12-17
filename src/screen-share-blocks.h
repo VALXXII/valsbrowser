@@ -53,13 +53,14 @@ inline bool Set(std::vector<std::wstring>& list, const std::wstring& origin, boo
     if (it == list.end()) return false;
     list.erase(it); return true;
 }
-inline std::vector<std::wstring> Parse(const std::string& bytes) {
+// `header`: the first line the list is written with (src/popup-allows.h shares this format under its own).
+inline std::vector<std::wstring> Parse(const std::string& bytes, const char* header = Header) {
     std::vector<std::wstring> out; std::size_t at = 0; bool first = true;
     while (at < bytes.size() && out.size() < MaxOrigins) {
         std::size_t end = bytes.find('\n', at); if (end == std::string::npos) end = bytes.size();
         std::string line = bytes.substr(at, end - at); at = end + 1;
         if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (first) { first = false; if (line != Header) return {}; continue; }
+        if (first) { first = false; if (line != header) return {}; continue; }
         if (line.empty() || line.size() > MaxOriginLength * 4) continue;
         const std::wstring o = Normalize(Wide(line));
         if (!o.empty() && std::find(out.begin(), out.end(), o) == out.end()) out.push_back(o);
@@ -67,8 +68,8 @@ inline std::vector<std::wstring> Parse(const std::string& bytes) {
     std::sort(out.begin(), out.end());
     return out;
 }
-inline std::string Serialize(const std::vector<std::wstring>& list) {
-    std::string s = std::string(Header) + "\n";
+inline std::string Serialize(const std::vector<std::wstring>& list, const char* header = Header) {
+    std::string s = std::string(header) + "\n";
     for (const auto& o : list) { const std::wstring n = Normalize(o); if (!n.empty()) s += Utf8(n) + "\n"; }
     return s;
 }

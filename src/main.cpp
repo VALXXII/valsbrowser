@@ -85,6 +85,7 @@
 #endif
 #include "profile-store.h"
 #include "screen-share-blocks.h"
+#include "popup-allows.h"
 #include "external-app-grants.h"   // « Toujours autoriser ce site à ouvrir les liens … »: Browser's own per-profile list
 #include "window-sessions.h"
 #include "trace-erase.h"
@@ -2800,6 +2801,28 @@ void SetExternalAppAllowed(const std::wstring& origin,const std::wstring& scheme
     if(changed&&!ProfileStore::WriteAtomic(ExternalAppsFile(),EG::Serialize(list)))Log(L"EXTERNAL allowed list: write failed");
     if(changed)Log(allow?L"EXTERNAL allowed list: added "+origin+L" "+scheme:L"EXTERNAL allowed list: removed "+(origin.empty()?std::wstring(L"every site"):origin));
 }
+// QA Fenêtres 18 « Toujours autoriser ce site » (src/popup-allows.h): the sites whose tabs opened without a click are not
+// refused; this profile's file, read and written under the profile lock. A private window keeps it for its session only.
+std::vector<std::wstring> popupsAllowedPrivate;
+std::wstring PopupsAllowedFile(){return dataDir+L"\\"+NativeChrome::PopupAllows::FileName;}
+std::vector<std::wstring> PopupsAllowed(){
+    if(privateWindow)return popupsAllowedPrivate;
+    if(smoke||dataDir.empty())return {};
+    std::string bytes;{ProfileStore::Lock lock(dataDir);if(!lock.Held()||!ProfileStore::ReadAll(PopupsAllowedFile(),bytes))return {};}
+    return NativeChrome::PopupAllows::Parse(bytes);
+}
+bool PopupsAreAllowed(const std::wstring& origin){return NativeChrome::PopupAllows::Contains(PopupsAllowed(),origin);}
+// Adds (allowed) or removes `origin`; empty origin with !allowed: every site.
+void SetPopupsAllowed(const std::wstring& origin,bool allowed){
+    namespace PA=NativeChrome::PopupAllows;
+    if(privateWindow){if(origin.empty()&&!allowed)popupsAllowedPrivate.clear();else PA::Set(popupsAllowedPrivate,origin,allowed);return;}
+    if(smoke||dataDir.empty())return;
+    ProfileStore::Lock lock(dataDir);if(!lock.Held()){Log(L"POPUP allowed list: profile busy, not saved");return;}
+    std::string bytes;if(!ProfileStore::ReadAll(PopupsAllowedFile(),bytes))return;
+    auto list=PA::Parse(bytes);const bool changed=origin.empty()&&!allowed?(list.clear(),true):PA::Set(list,origin,allowed);
+    if(changed&&!ProfileStore::WriteAtomic(PopupsAllowedFile(),PA::Serialize(list)))Log(L"POPUP allowed list: write failed");
+    if(changed)Log(std::wstring(L"POPUP allowed list: ")+(allowed?L"added ":L"removed ")+(origin.empty()?std::wstring(L"every site"):origin));
+}
 // SETTINGS(permissions): the panel's Autorisations views. Load is asynchronous (engine call);
 // `done` runs on the UI thread with the sites that have at least one non-default permission.
 void LoadSitePermissions(std::function<void(std::vector<BrowserSettings::Site>)> done){
@@ -2820,6 +2843,8 @@ void LoadSitePermissions(std::function<void(std::vector<BrowserSettings::Site>)>
         NativeChrome::ScreenShareBlocks::MergeInto(sites,ScreenShareBlocked(),SitePermission{Permission::ScreenShare,PermissionState::Block});
         // Application links allowed by « Toujours autoriser ce site à ouvrir les liens … »: one row per site, every scheme.
         NativeChrome::ScreenShareBlocks::MergeInto(sites,NativeChrome::ExternalAppGrants::Origins(ExternalAppsAllowed()),SitePermission{Permission::ExternalApp,PermissionState::Allow});
+        // Tabs without a click allowed by « Toujours autoriser ce site » (QA Fenêtres 18).
+        NativeChrome::ScreenShareBlocks::MergeInto(sites,PopupsAllowed(),SitePermission{Permission::Tabs,PermissionState::Allow});
         done(std::move(sites));});
 }
 void SetSitePermission(const std::wstring& origin,BrowserSettings::Permission kind,BrowserSettings::PermissionState state){
@@ -2827,6 +2852,7 @@ void SetSitePermission(const std::wstring& origin,BrowserSettings::Permission ki
     if(origin.empty()||halted)return;
     if(kind==Permission::ScreenShare){SetScreenShareBlocked(origin,state==PermissionState::Block);return;}   // #121: Browser's own list, Block or nothing
     if(kind==Permission::ExternalApp){if(state!=PermissionState::Allow)SetExternalAppAllowed(origin,L"",false);return;}   // Browser's own list, Allow or nothing
+    if(kind==Permission::Tabs){SetPopupsAllowed(origin,state==PermissionState::Allow);return;}   // QA Fenêtres 18: Browser's own list, Allow or nothing
     const auto engineState=state==PermissionState::Allow?COREWEBVIEW2_PERMISSION_STATE_ALLOW:state==PermissionState::Block?COREWEBVIEW2_PERMISSION_STATE_DENY:COREWEBVIEW2_PERMISSION_STATE_DEFAULT;
     if(kind!=Permission::Other){
         const auto k=kind==Permission::Camera?COREWEBVIEW2_PERMISSION_KIND_CAMERA:kind==Permission::Microphone?COREWEBVIEW2_PERMISSION_KIND_MICROPHONE:kind==Permission::Location?COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION:kind==Permission::Notifications?COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS:COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ;
@@ -2845,6 +2871,7 @@ void ResetSitePermissions(const std::wstring& origin){
     if(halted)return;
     SetScreenShareBlocked(origin,false);   // #121: « Toujours bloquer ce site » goes with the site's other permissions
     SetExternalAppAllowed(origin,L"",false);   // and « Toujours autoriser ce site à ouvrir les liens … » too
+    SetPopupsAllowed(origin,false);   // and « Toujours autoriser ce site » for tabs without a click (QA Fenêtres 18)
     ++permissionWrites;
     QueryPermissions([origin](std::vector<EnginePermission> raw){
         Com<ICoreWebView2Profile4> profile;
@@ -3647,7 +3674,9 @@ void PopupAssign(const PopupHost::RequestPtr& r){
 }
 void CreateTab(std::wstring uri,int index,std::wstring title,const PopupHost::RequestPtr& popup);
 // NewWindowRequested: always handled by the host (never the engine's own unmanaged window). Admitted: HTTP(S) as
-// before, and the exact blank document; refused otherwise (the page gets null). IsUserInitiated is recorded only.
+// before, and the exact blank document; refused otherwise (the page gets null). QA Fenêtres 18: without a click
+// (IsUserInitiated false) it is refused too, unless the opener's site is in « Toujours autoriser ce site » (popup-allows.h);
+// the tab's chip says so (TabOpenRefused). The engine itself lets these through (WebView2 raises the event for them).
 HRESULT NewWindowRequested(const std::shared_ptr<Tab>& opener,ICoreWebView2NewWindowRequestedEventArgs* a){
     if(halted||!a)return S_OK;a->put_Handled(TRUE);
     LPWSTR raw=nullptr;if(!Check(a->get_Uri(&raw),L"NewWindow get_Uri")||!raw)return S_OK;std::wstring uri=raw;CoTaskMemFree(raw);
@@ -3664,6 +3693,7 @@ HRESULT NewWindowRequested(const std::shared_ptr<Tab>& opener,ICoreWebView2NewWi
     if(!opener||opener->closed||!environment.p)return S_OK;
     // The debug sandbox (an internal page) never gets a linked web window: its previous behaviour, an unlinked tab.
     if(opener->sandbox||IsSandboxUri(opener->uri)){if(uri!=L"about:blank")NewTab(uri);Log(L"POPUP from the debug sandbox: unlinked tab");return S_OK;}
+    if(!user&&!PopupsAreAllowed(OriginOf(opener->uri))){Log(L"POPUP refused: no click");TabOpenRefused(opener,uri);return S_OK;}
     if(pages.size()>=128){if(WorkspaceParked())Log(L"TABS limit reached in a hidden profile");else ShowTabLimitToast(uri);return S_OK;}
     ICoreWebView2Deferral* deferral=nullptr;if(FAILED(a->GetDeferral(&deferral))||!deferral){Log(L"POPUP refused: no deferral");return S_OK;}
     auto com=std::make_shared<PopupCom>();com->deferral.deferral=deferral;com->args=ComRef<ICoreWebView2NewWindowRequestedEventArgs>(a);com->env.set(environment.p);

@@ -91,7 +91,7 @@ function Session([string]$url) { "browser-session-2`n0`n1`n`"$url`"`n0`n" }
 # A fresh root: Personnel (neutral, default) + Travail + Loisirs; this window's set {Personnel active, Travail cached}.
 function Seed([switch]$LoisirsOrphans) {
   Procs | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; Start-Sleep 1
-  Get-ChildItem $root -Force | Where-Object { $_.Name -in @('profile','sessions','profiles','adblock','favicons','windows','profiles.txt','session','settings','history','downloads','bookmarks','prototype.log','engine-args') } | Remove-Item -Recurse -Force
+  Get-ChildItem $root -Force | Where-Object { $_.Name -in @('profile','sessions','profiles','adblock','favicons','windows','profiles.txt','session','settings','history','downloads','bookmarks','prototype.log','engine-args','popups-allowed') } | Remove-Item -Recurse -Force
   W "$root\profiles.txt" "browser-profiles 1`nlast=default`np=default|house|0|0|1|Personnel`np=ptravail01|briefcase|150|140|0|Travail`np=ploisirs01|users-three|40|140|0|Loisirs`n"
   W "$root\sessions\wqaA" (Session "$u/show")
   W "$root\profiles\ptravail01\sessions\wqaB" (Session "$u/tick")
@@ -327,8 +327,9 @@ try {
   Start-Sleep 5; $s6 = TState $A.Id
   Check (-not $s6.Active -and $s6.Surfaces -eq '0') "T6: released at the end ($($s6.Line))"
   # T7: a link opening a new tab (target=_blank, here window.open from /opener 1.2 s after load) gets the same blur;
-  # the opened red page ends selected and sharp.
-  Seed; W "$root\sessions\wqaA" "browser-session-2`n1`n2`n`"$u/pat?c=3366ee`"`n`"$u/opener?c=ee3333`"`n0`n"
+  # the opened red page ends selected and sharp. An open without a click is refused unless the site is allowed
+  # (QA Fenêtres 18, src/popup-allows.h): the test site is, in the default profile's own list.
+  Seed; W "$root\popups-allowed" "browser-popups-allowed 1`n$u`n"; W "$root\sessions\wqaA" "browser-session-2`n1`n2`n`"$u/pat?c=3366ee`"`n`"$u/opener?c=ee3333`"`n0`n"
   $A = StartA '--workspace-test'
   Check (WaitLog 'default' 'TRANSITION tab capture .* gpu blur' 5) "T7 link opened in a new tab: outgoing capture with the GPU blur ($("$(LastLine 'default' 'TRANSITION tab')".Trim()))"
   Start-Sleep 2; $s7 = TState $A.Id; $r7 = [Wsqa]::Row((Main $A.Id), 0.86)

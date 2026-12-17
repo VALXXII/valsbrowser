@@ -4,6 +4,7 @@
 // busy locks the controls, secrets are wiped, focus is restored, presets carry Paper's text.
 // Usage: modal_test.exe <repo root>
 #include <windows.h>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -763,6 +764,7 @@ int wmain(int argc, wchar_t** argv) {
         auto m = OriginPrompt::Build(s, true);
         Check(m.title == L"meet.google.com : acc\u00e8s refus\u00e9" && m.subtitle.empty() && m.rows.size() == 1 && m.rows[0].label == L"Partage d'\u00e9cran" && m.rows[0].trailing == L"Bloqu\u00e9"
               && m.rows[0].detail == L"Vous avez choisi \u00ab Toujours bloquer ce site \u00bb." && m.rows[0].glyph == DialogKit::Glyph::screen, "screen-share block: title, the row and its reason, no engine note");
+        Check(m.rows[0].sentence == m.rows[0].detail && m.padding == 17, "screen-share block: the reason is drawn under the row (not only read), column 306 inside the border");
         Check(m.buttons.size() == 1 && m.buttons[0].id == OriginPrompt::Id::Unblock && m.buttons[0].label == L"Ne plus bloquer" && !m.buttons[0].closes && m.actionsUnderRows && m.links.size() == 1,
               "screen-share block: \u00ab Ne plus bloquer \u00bb under the row (the popover stays), then \u00ab Autorisations du site \u00bb");
         OriginPrompt::Prompt q; int asked = 0; bool allow = false; OriginPrompt::Prompt::Hooks h; h.unblock = [&](int k, const OriginPrompt::Spec&) { ++asked; return allow && k == Pm::ScreenCapture; };
@@ -777,6 +779,7 @@ int wmain(int argc, wchar_t** argv) {
         const auto& after = q.Surface().CurrentSpec();
         Check(asked == 2 && calls == 0 && q.Visible() && after.buttons.empty() && after.title == L"meet.google.com" && after.rows.size() == 1 && after.rows[0].trailing == L"D\u00e9bloqu\u00e9"
               && after.rows[0].detail == L"Relancez le partage depuis le site : il vous redemandera l'autorisation.", "Ne plus bloquer: \u00ab D\u00e9bloqu\u00e9 \u00bb and how to share again, the button gone, still open");
+        Check(after.rows[0].sentence == after.rows[0].detail, "Ne plus bloquer: how to share again is drawn under the row");
         const RECT first = box();
         Check(q.Surface().MorphingForTest() && std::abs((first.bottom - first.top) - (before.bottom - before.top)) <= static_cast<int>(4 * k) + 1, "the change starts from the popover as it was (no jump)");
         Check(q.Surface().FocusForTest() == Modal::Dialog::LinkHit(0), "focus on \u00ab Autorisations du site \u00bb");
@@ -787,6 +790,72 @@ int wmain(int argc, wchar_t** argv) {
         Check(calls == 1, "Échap closes it");
         // Reduced motion: opacity only, the height at once.
         q.SetReducedMotion(true); allow = true; calls = 0;
+        q.Show(s, {200, 150, 224, 174}, [&](OriginPrompt::Result&) { ++calls; }); q.Surface().FinishAnimationsForTest();
+        const RECT r0 = box(); q.Surface().ActivateForTest(Modal::Dialog::ButtonHit(0)); const RECT r1 = box();
+        Check(r1.bottom < r0.bottom && r1.top == r0.top, "reduced motion: the height changes at once");
+        q.Surface().KeyForTest(VK_ESCAPE); q.Surface().FinishAnimationsForTest(); q.SetReducedMotion(false); q.Dispose();
+    }
+    {   // QA Fenêtres 18 (Paper « Onglet bloqué, puce », Designer's values): tabs refused without a click, in the status popover.
+        namespace Pm = OriginPrompt::Permission;
+        OriginPrompt::Spec s; s.kind = OriginPrompt::Kind::SiteStatus; s.origin = L"lemonde.fr"; s.blocked = {Pm::Popups}; s.popupCount = 2;
+        s.popups = {L"pub.exemple-regie.com/noel-offre", L"abonnement.lemonde.fr/offre-decembre-une-adresse-bien-trop-longue-pour-la-ligne", L"c.exemple.test/3", L"d.exemple.test/4"};
+        auto m = OriginPrompt::Build(s, true);
+        Check(m.title == L"lemonde.fr : onglets bloqués" && m.subtitle.empty() && m.rows.size() == 1 && m.rows[0].label == L"Onglets" && m.rows[0].trailing == L"Bloqués"
+              && m.rows[0].sentence == L"Le site a voulu en ouvrir deux sans que vous cliquiez." && m.rows[0].glyph == DialogKit::Glyph::tabs && DialogKit::Glyph::tabs == SiteRequest::Path::tabs,
+              "tabs blocked: title, the « Onglets » row (Tabs glyph), the count in words, « Bloqués », no engine note");
+        Check(m.addresses.size() == 3 && m.addresses[0] == s.popups[0] && m.addresses[2] == s.popups[2], "tabs blocked: the 3 most recent addresses, in order");
+        Check(m.buttons.size() == 1 && m.buttons[0].id == OriginPrompt::Id::AllowTabs && m.buttons[0].label == L"Toujours autoriser ce site" && !m.buttons[0].closes && m.buttons[0].role == Modal::Role::Secondary
+              && m.actionsUnderRows && m.stretchButtons && m.columnGap == 8 && m.padding == 17 && m.links.size() == 1, "tabs blocked: « Toujours autoriser ce site » (raised, stays open), then « Autorisations du site »");
+        Check(OriginPrompt::CountWords(1) == L"un" && OriginPrompt::CountWords(9) == L"neuf" && OriginPrompt::CountWords(10) == L"10", "a count in a sentence: words up to nine, digits above");
+        { auto one = s; one.popupCount = 1; Check(OriginPrompt::Build(one, true).rows[0].sentence == L"Le site a voulu en ouvrir un sans que vous cliquiez.", "one tab: « en ouvrir un »"); }
+        { auto both = s; both.blocked = {Pm::ScreenCapture, Pm::Popups}; const auto b = OriginPrompt::Build(both, true);
+          Check(b.title == L"lemonde.fr : accès refusé" && b.buttons.size() == 2 && b.rows.size() == 2, "screen sharing and tabs both refused: one row and one button each"); }
+        s.popups.resize(3);
+        OriginPrompt::Prompt q; int asked = 0; bool allow = false; std::vector<size_t> opened; OriginPrompt::Prompt::Hooks h;
+        h.allowTabs = [&](const OriginPrompt::Spec&) { ++asked; return allow; };
+        h.openTab = [&](size_t i, const OriginPrompt::Spec&) { opened.push_back(i); return true; };
+        Check(q.Create(hi, owner, root, std::move(h)), "tabs blocked: prompt");
+        auto box = [&] { RECT r{}; GetWindowRect(q.Surface().Window(), &r); return r; };
+        int calls = 0; q.Show(s, {200, 150, 224, 174}, [&](OriginPrompt::Result&) { ++calls; }); q.Surface().FinishAnimationsForTest();
+        q.Surface().RenderForTest(root + L"/build/qa-alignment/tabs-blocked-96.png", 96); q.Surface().RenderForTest(root + L"/build/qa-alignment/tabs-blocked-144.png", 144);
+        {
+            const auto a0 = q.Surface().BoxForTest(Modal::Dialog::AddressHit(0)), a1 = q.Surface().BoxForTest(Modal::Dialog::AddressHit(1)), a2 = q.Surface().BoxForTest(Modal::Dialog::AddressHit(2));
+            const auto b = q.Surface().BoxForTest(Modal::Dialog::ButtonHit(0)), l = q.Surface().BoxForTest(Modal::Dialog::LinkHit(0));
+            std::printf("     list %.1f..%.1f x %.1f..%.1f, button %.1f..%.1f x %.1f..%.1f, link top %.1f, width %.1f\n", a0.left, a0.right, a0.top, a2.bottom, b.left, b.right, b.top, b.bottom, l.top, q.Surface().WidthForTest());
+            Check(b.left == 17 && b.right - b.left == 306 && b.bottom - b.top == 32, "button: 306 x 32 on the column");
+            Check(a0.left == b.left + 32 && a0.right == b.right && a0.bottom - a0.top == 28 && a1.top == a0.bottom && a2.top == a1.bottom, "list: indented 32 (the row text's column), 274 wide, rows 28, no gap");
+            Check(b.top == a2.bottom + 8, "gap 8 between the list and the button");
+            const float rowH = a0.top - 8 - (17 + 20 + 16);
+            Check(rowH >= 52 && std::fmod(rowH - 34, 18.f) == 0, "the « Onglets » row: padding 6, name 20, 2, sentence lines of 18, then 8 to the list");
+        }
+        Check(q.Surface().OrderForTest() == std::vector<int>{Modal::Dialog::AddressHit(0), Modal::Dialog::AddressHit(1), Modal::Dialog::AddressHit(2), Modal::Dialog::ButtonHit(0), Modal::Dialog::LinkHit(0)},
+              "Tab: each address, then the button, then « Autorisations du site »");
+        {
+            const auto nodes = q.Surface().NodesForTest(); int listed = 0;
+            for (const auto& n : nodes) if (n.automationId == L"BlockedTabAddress") ++listed;
+            Check(listed == 3, "screen reader: the 3 addresses");
+        }
+        q.Surface().ActivateForTest(Modal::Dialog::AddressHit(1));
+        const auto& left = q.Surface().CurrentSpec();
+        Check(opened == std::vector<size_t>{1} && calls == 0 && q.Visible() && left.addresses.size() == 2 && left.addresses[1] == L"c.exemple.test/3" && q.Surface().FocusForTest() == Modal::Dialog::AddressHit(1),
+              "an address: opened (its index), out of the list, the focus on the next one");
+        q.Surface().FinishAnimationsForTest();
+        const RECT before = box(); const float k = GetDpiForWindow(q.Surface().Window()) / 96.f;
+        q.Surface().ActivateForTest(Modal::Dialog::ButtonHit(0));
+        Check(asked == 1 && calls == 0 && q.Visible() && q.Surface().CurrentSpec().addresses.size() == 2 && !q.Surface().MorphingForTest(), "Toujours autoriser, not saved: the popover stays as it was");
+        allow = true; q.Surface().ActivateForTest(Modal::Dialog::ButtonHit(0));
+        const auto& after = q.Surface().CurrentSpec();
+        Check(asked == 2 && calls == 0 && q.Visible() && after.buttons.empty() && after.addresses.empty() && after.title == L"lemonde.fr" && after.rows.size() == 1 && after.rows[0].trailing == L"Autorisés"
+              && after.rows[0].sentence == L"Le site pourra ouvrir des onglets sans clic. Vous pouvez changer ça dans Autorisations du site.", "Toujours autoriser: « Autorisés » and where to change it, the list and the button gone, still open");
+        const RECT first = box();
+        Check(q.Surface().MorphingForTest() && std::abs((first.bottom - first.top) - (before.bottom - before.top)) <= static_cast<int>(4 * k) + 1, "the change starts from the popover as it was (no jump)");
+        Check(q.Surface().FocusForTest() == Modal::Dialog::LinkHit(0), "focus on « Autorisations du site »");
+        Sleep(170); q.Surface().Frame(Motion::Now()); const RECT end = box();
+        Check(!q.Surface().MorphingForTest() && end.top == before.top && end.bottom < before.bottom, "after 120 ms: shorter, its top where it was");
+        q.Surface().RenderForTest(root + L"/build/qa-alignment/tabs-allowed-96.png", 96); q.Surface().RenderForTest(root + L"/build/qa-alignment/tabs-allowed-144.png", 144);
+        q.Surface().KeyForTest(VK_ESCAPE); q.Surface().FinishAnimationsForTest();
+        Check(calls == 1, "Échap closes it");
+        q.SetReducedMotion(true); calls = 0;
         q.Show(s, {200, 150, 224, 174}, [&](OriginPrompt::Result&) { ++calls; }); q.Surface().FinishAnimationsForTest();
         const RECT r0 = box(); q.Surface().ActivateForTest(Modal::Dialog::ButtonHit(0)); const RECT r1 = box();
         Check(r1.bottom < r0.bottom && r1.top == r0.top, "reduced motion: the height changes at once");

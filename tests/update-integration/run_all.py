@@ -383,6 +383,9 @@ def existing_fixtures() -> None:
     # « Toujours autoriser ce site à ouvrir les liens … » of « Ouvrir une application ? » (src/external-app-grants.h): the
     # per-profile site + scheme pairs, the question skipped for the page's own site only, the Réglages row that forgets them
     fixture('external_app_grants_test', [*STRICT, 'tests/external_app_grants_test.cpp'])
+    # QA Fenêtres 18 « Toujours autoriser ce site » for tabs opened without a click (src/popup-allows.h): the per-profile
+    # list, the latest addresses the status popover lists, the Réglages « Onglets » row
+    fixture('popup_allows_test', [*STRICT, 'tests/popup_allows_test.cpp'])
     # A navigation the engine turned into a download is never an error page (src/download-navigation.h; real engine:
     # tests/downloads/download_navigation_e2e.py)
     fixture('download_navigation_test', [*STRICT, 'tests/download_navigation_test.cpp'])

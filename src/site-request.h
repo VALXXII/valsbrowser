@@ -29,12 +29,16 @@ inline constexpr const char* screen = "M208,36H48A28,28,0,0,0,20,64V176a28,28,0,
 // Phosphor « database » (bold): persistent storage (COREWEBVIEW2_PERMISSION_KIND_PERSISTENT_STORAGE).
 inline constexpr const char* storage = "M196,35.52C177.62,25.51,153.48,20,128,20S78.38,25.51,60,35.52C39.37,46.79,28,62.58,28,80v96c0,17.42,11.37,33.21,32,44.48,18.35,10,42.49,15.52,68,15.52s49.62-5.51,68-15.52c20.66-11.27,32-27.06,32-44.48V80C228,62.58,216.63,46.79,196,35.52ZM204,128c0,17-31.21,36-76,36s-76-19-76-36v-8.46a88.9,88.9,0,0,0,8,4.94c18.35,10,42.49,15.52,68,15.52s49.62-5.51,68-15.52a88.9,88.9,0,0,0,8-4.94ZM128,44c44.79,0,76,19,76,36s-31.21,36-76,36S52,97,52,80,83.21,44,128,44Zm0,168c-44.79,0-76-19-76-36v-8.46a88.9,88.9,0,0,0,8,4.94c18.35,10,42.49,15.52,68,15.52s49.62-5.51,68-15.52a88.9,88.9,0,0,0,8-4.94V176C204,193,172.79,212,128,212Z";
 inline constexpr const char* download = "M228,144v64a12,12,0,0,1-12,12H40a12,12,0,0,1-12-12V144a12,12,0,0,1,24,0v52H204V144a12,12,0,0,1,24,0Zm-108.49,8.49a12,12,0,0,0,17,0l40-40a12,12,0,0,0-17-17L140,115V32a12,12,0,0,0-24,0v83L96.49,95.51a12,12,0,0,0-17,17Z";
+// Phosphor « tabs » (bold, assets/icons/phosphor-bold/tabs-bold.svg): QA Fenêtres 18, tabs a page opened without a click.
+inline constexpr const char* tabs = "M255.49,164.55h0l0-.06a.29.29,0,0,0,0-.09L233.2,90.25A19.87,19.87,0,0,0,214.05,76H204a12,12,0,0,0,0,24h7.07l16.8,56H196.93L177.2,90.25A19.87,19.87,0,0,0,158.05,76H148a12,12,0,0,0,0,24h7.07l16.8,56H140.93L121.2,90.25A19.87,19.87,0,0,0,102.05,76H42A19.87,19.87,0,0,0,22.8,90.25L.55,164.4a.29.29,0,0,0,0,.09l0,.06a5.68,5.68,0,0,0-.16.62A12,12,0,0,0,12,180H244a12,12,0,0,0,11.49-15.45ZM44.93,100H99.07l16.8,56H28.13Z";
 }
 // COREWEBVIEW2_PERMISSION_KIND values (no WebView2 header needed).
 namespace Kind { inline constexpr int Microphone = 1, Camera = 2, Geolocation = 3, Notifications = 4, ClipboardRead = 6, MultipleDownloads = 7, FileReadWrite = 8, WindowManagement = 12, PersistentStorage = 13; }
 // QA Fenêtres 24: screen sharing refused by Browser's own « Toujours bloquer ce site » list (src/screen-share-blocks.h).
 // Not a WebView2 permission kind (getDisplayMedia goes through ScreenCaptureStarting): a value no engine kind uses.
 namespace Kind { inline constexpr int ScreenCapture = 1001; }
+// QA Fenêtres 18: tabs a page asked for without a click, refused by Browser (NewWindowRequested, src/popup-allows.h).
+namespace Kind { inline constexpr int Popups = 1002; }
 // Same mapping as OriginPrompt::Text::Glyph (the popover's row / header glyph).
 inline const char* GlyphOf(int kind) {
     switch (kind) {
@@ -43,6 +47,7 @@ inline const char* GlyphOf(int kind) {
     case Kind::ClipboardRead: return Path::clipboard; case Kind::MultipleDownloads: return Path::download;
     case Kind::FileReadWrite: return Path::file; case Kind::WindowManagement: case Kind::ScreenCapture: return Path::screen;
     case Kind::PersistentStorage: return Path::storage;
+    case Kind::Popups: return Path::tabs;
     default: return Path::info;
     }
 }

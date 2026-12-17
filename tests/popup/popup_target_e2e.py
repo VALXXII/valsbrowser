@@ -23,8 +23,8 @@ Checks (each recorded with its observed values in <out>/result.json):
   blob_own      (QA Fenêtres 17) a document the page made itself, window.open(URL.createObjectURL(blob)), opens in a tab
                 of its own (it was refused: nothing happened)
   blob_other_site  a frame of another site (localhost beside 127.0.0.1) opening a blob of its own is still refused
-  observed_open_without_click  (QA Fenêtres 18, recorded only) window.open from a page that never had a click: does the
-                engine block it, or does the host get the request (« POPUP request web user=0 »)?
+  open_without_click_refused  (QA Fenêtres 18) window.open from a page that never had a click: the engine hands it to
+                the host (user=0), which refuses it (null, no new page, « POPUP refused: no click »)
   https_only    HTTPS-only (on in this copy) still runs in the popup's first load: an http:// popup to a non-exempt host
                 (popup.test, mapped to 127.0.0.1 by --host-resolver-rules: no DNS leaves the machine) shows the host's
                 « not secure » interstitial
@@ -256,7 +256,7 @@ def main() -> int:
         refused_logged = host_log().count('POPUP refused: address not admitted') > refused0
         check('blob_other_site', frame is not None and other is True and not extra and refused_logged,
               frame_found=frame is not None, null_returned=other, new_pages=extra, refused_logged=refused_logged)
-        # ---- QA Fenêtres 18 (recorded only): window.open from a page that never had a click
+        # ---- QA Fenêtres 18: window.open from a page that never had a click is refused by the host
         fresh = connect(lambda t: '/target?n=F' in t.get('url', ''))
         if fresh:
             known = {t['id'] for t in targets()}; log0 = host_log()
@@ -269,6 +269,9 @@ def main() -> int:
         else:
             res['observed_open_without_click'] = {'error': 'page n=F not found'}
         print('observed open without click', json.dumps(res['observed_open_without_click'], ensure_ascii=False), flush=True)
+        o = res['observed_open_without_click']
+        check('open_without_click_refused', fresh is not None and o.get('returned') == 'null' and not o.get('new_pages')
+              and any('POPUP refused: no click' in l for l in o.get('host_lines', [])) and not o.get('host_got_request'), **o)
         # ---- HTTPS-only in the popup's first load (http:// to a non-exempt host)
         ref = ev(op, f"(()=>{{window.rh=window.open('http://popup.test:{srv.server_port}/target?n=T','https');return !!rh}})()")
         time.sleep(3)
