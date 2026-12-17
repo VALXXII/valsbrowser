@@ -4511,8 +4511,13 @@ const wchar_t* const BookmarkUndoToastId=L"BookmarkUndoToast";const wchar_t* con
 const wchar_t* const BookmarkRefusedToastId=L"BookmarkRefusedToast";const wchar_t* const BookmarkSaveToastId=L"BookmarkSaveFailedToast";
 void SyncToastReserve(){contextToast.SetBottomReserve(UpdateToastHeight());}
 bool BookmarkToastWindow(HWND f){if(!f)return false;for(auto id:{BookmarkUndoToastId,BookmarkNoticeToastId,BookmarkRefusedToastId,BookmarkSaveToastId})if(contextToast.WindowOf(id)==f)return true;return false;}
-void HideBookmarkToasts(){for(auto id:{BookmarkUndoToastId,BookmarkNoticeToastId,BookmarkRefusedToastId,BookmarkSaveToastId})contextToast.Hide(id);}   // minimized: as the old toast did
-void ShowBookmarkCard(NativeChrome::ContextToast::Spec s,std::function<void(bool)> done=[](bool){}){s.subject=L"bookmarks";SyncToastReserve();contextToast.Show(std::move(s),PageScreenRect(),std::move(done));}
+// Minimized: at once (no frame runs while minimised: a fade would end in view when the window comes back).
+void HideBookmarkToasts(){for(auto id:{BookmarkUndoToastId,BookmarkNoticeToastId,BookmarkRefusedToastId,BookmarkSaveToastId})contextToast.HideNow(id);}
+// Review 7: a failure may take the place of the passing bookmark card; a passing card never replaces a failure (it goes
+// above it, as any passing card); two different failures coexist (« Favoris non enregistrés » and « Dossier non changé »).
+void ShowBookmarkCard(NativeChrome::ContextToast::Spec s,std::function<void(bool)> done=[](bool){}){
+    std::wstring in;if(s.error&&s.durationMs==0)for(auto id:{BookmarkUndoToastId,BookmarkNoticeToastId})if(contextToast.Showing(id)){in=id;break;}
+    SyncToastReserve();contextToast.Show(std::move(s),PageScreenRect(),std::move(done),in);}
 // A failure: the title, the reason and what to do (read aloud as one sentence by the toast), an optional button.
 void ShowBookmarkRefused(const std::wstring& title,const std::wstring& reason,const std::wstring& action=L"",std::function<void()> act=nullptr){
     namespace CT=NativeChrome::ContextToast;CT::Spec s;s.automationId=BookmarkRefusedToastId;s.icon=CT::Icon::Error;s.error=true;s.durationMs=0;s.message=title;s.detail=reason;s.action=action;
@@ -4618,7 +4623,10 @@ std::wstring UniqueFolderName(BM::Id parent){
 // interprocess transaction as a normal window (no history, session or usage trace comes with it).
 BM::Id NewFolder(BM::Id parent,size_t index=BM::End){
     const BM::Id id=bookmarks.AddFolder(parent,index,UniqueFolderName(parent),NativeChrome::DownloadsUI::UnixNowMs());
-    if(!id){ShowBookmarkRefused(TR(bookmark_folder_not_created),TR(bookmark_depth_create));return 0;}   // Adresse 4, failure 1
+    if(!id){   // Adresse 4, failure 1: the real reason (8 levels, or 10 000 bookmarks with « Gérer les favoris »)
+        if(!bookmarks.HasRoom())ShowBookmarkRefused(TR(bookmark_folder_not_created),TR(bookmark_limit_add),TR(bookmarks_manage),ManageBookmarksFromToast);
+        else ShowBookmarkRefused(TR(bookmark_folder_not_created),TR(bookmark_depth_create));
+        return 0;}
     PushUndo({{BookmarkStep::Created,id}},TR(bookmark_undo_folder_created));SaveBookmarks();BookmarksChanged();AnnounceBookmark(TRF(bookmark_folder_created,bookmarks.Find(id)->title));return id;
 }
 // A change with its undo, on one line: a removal (trash) or a success (check, the profile's ink); « Annuler » = Ctrl+Z.

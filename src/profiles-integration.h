@@ -288,7 +288,8 @@ void ShowDeletedToast(){
 // The countdown: one update per second; it pauses while the toast has the pointer or the focus.
 void ProfileUndoTick(){
     if(!profileUndo.active){KillTimer(window,ProfileUndoTimerId);return;}
-    const HWND card=contextToast.WindowOf(L"ProfileDeletedToast");const bool held=card&&(GetFocus()==card||[card]{POINT p;GetCursorPos(&p);RECT r{};GetWindowRect(card,&r);return PtInRect(&r,p)!=FALSE;}());
+    // Review 6: the countdown runs only while its card is on screen (queued behind 3 cards: nobody can see « Annuler »).
+    const HWND card=contextToast.WindowOf(L"ProfileDeletedToast");const bool held=!card||(GetFocus()==card||[card]{POINT p;GetCursorPos(&p);RECT r{};GetWindowRect(card,&r);return PtInRect(&r,p)!=FALSE;}());
     if(held){profileUndo.until+=250;return;}
     if(GetTickCount64()>=profileUndo.until){contextToast.Hide(L"ProfileDeletedToast");FinalizeProfileDelete();return;}
     static int lastShown=-1;const auto spec=DeletedToastSpec();const int left=(int)((profileUndo.until-GetTickCount64()+999)/1000);
@@ -348,7 +349,7 @@ void AskDeleteProfile(const std::wstring& id,bool keyboard){
     if(profileRegistry.readOnly){VaultNotice(TR(profiles_read_only),DeleteErrorText(L"read-only"));return;}
     // One undo at a time, never finalised behind the user's back: a second delete waits (review L4).
     // The pending notice is never replaced: it takes the focus (its countdown pauses) so « Annuler » is right there.
-    if(profileUndo.active){Log(L"PROFILES delete refused while an undo is pending");if(contextToast.Visible())contextToast.Focus();return;}
+    if(profileUndo.active){Log(L"PROFILES delete refused while an undo is pending");contextToast.Focus(L"ProfileDeletedToast");return;}
     if(takeover.Busy()){Log(L"PROFILES delete refused while a take-over is in progress");VaultNotice(TR(profile_delete_in_progress),TR(profile_delete_in_progress_body));return;}
     // Private windows share the default profile's engine folder: « Personnel » waits until they are closed (review M2).
     if(id==Profiles::DefaultId&&PrivateWindowsOpen()){VaultNotice(TR(profile_close_private_first),TRF(profile_close_private_first_body,p->name));return;}
