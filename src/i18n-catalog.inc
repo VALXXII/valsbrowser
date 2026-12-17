@@ -6,7 +6,7 @@
 
 // ---- Language setting (Réglages › Langue) --------------------------------------
 I18N(language_label, L"Langue", L"Language")
-I18N(language_pending, L"Au prochain démarrage.", L"Applies at next start.")
+I18N(language_pending, L"Fermez toutes les fenêtres de Browser pour l’appliquer.", L"Close all Browser windows to apply it.")
 I18N(language_save_failed, L"La langue n’a pas été enregistrée : le fichier n’a pas pu être écrit sur le disque. Vérifiez qu’il reste de la place, puis réessayez.", L"The language wasn’t saved: the file couldn’t be written to the disk. Check there is free space, then try again.")
 I18N(language_keywords, L"langue language anglais english francais français interface", L"language langue english anglais french francais français interface")
 

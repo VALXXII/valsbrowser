@@ -289,6 +289,9 @@ inline constexpr int ShortcutsNoteKey = -2;
 inline constexpr int NewSiteNoteKey = -3, SentNoteKey = -4;
 // « Langue »: why its last save failed, wrapped under the label (QC Réglages 6: the cause and what to do take two lines).
 inline constexpr int LanguageFailedKey = -5;
+// « Fermez toutes les fenêtres de Browser pour l’appliquer. » (QC Réglages 13), wrapped where it shows: under a switch's
+// description, under a value row's label (« Lecture automatique »), under « Langue »'s label (after its glyph).
+inline constexpr int PendingSwitchKey = -6, PendingValueKey = -7, PendingLeadKey = -8;
 inline constexpr int SentLineKey(int k) { return -10 - k; }
 // One profile as the drawer lists it (Paper P02 « Profils · liste »).
 struct ProfileItem { std::wstring id, name; const char* glyph = nullptr; D2D1_COLOR_F ink{1, 1, 1, 1}; bool current = false; };
@@ -358,7 +361,8 @@ inline std::vector<Slot> ContentSlots(View view, const LayoutInput& in, float sc
         slots.push_back(s); y += r * (rowH + rowGap);
     };
     auto lead = [&](Kind kind, int hit, const wchar_t* icon, const wchar_t* text, std::wstring value) { auto* s = add(kind, hit, row, text, std::move(value)); s->icon = icon; return s; };
-    auto pending = [&](int hit, bool note) { auto lines = described(hit); if (note) lines.push_back(TR(language_pending)); return lines; };
+    auto pendingNote = [&](int key) { auto lines = described(key); if (lines.empty()) lines.push_back(TR(language_pending)); return lines; };
+    auto pending = [&](int hit, bool note) { auto lines = described(hit); if (note) { const auto p = pendingNote(PendingSwitchKey); lines.insert(lines.end(), p.begin(), p.end()); } return lines; };
     if (view == View::Main) {
         add(Kind::Search, SearchField, field);
         endGroup();
@@ -376,7 +380,7 @@ inline std::vector<Slot> ContentSlots(View view, const LayoutInput& in, float sc
         if (in.language) {
             std::vector<std::wstring> lines;
             if (in.languageFailed) { lines = described(LanguageFailedKey); if (lines.empty()) lines.push_back(TR(language_save_failed)); }
-            else if (in.languageSaved != I18n::Current()) lines.push_back(TR(language_pending));
+            else if (in.languageSaved != I18n::Current()) lines = pendingNote(PendingLeadKey);
             auto* s = add(Kind::Value, LanguageHit, lines.empty() ? row : TwoLine(lines.size()), TR(language_label), UiLanguage::Autonym(in.languageSaved));
             s->path = TranslateGlyph; s->lines = std::move(lines); s->error = in.languageFailed;
         }
@@ -447,8 +451,9 @@ inline std::vector<Slot> ContentSlots(View view, const LayoutInput& in, float sc
         endGroup();
         labelAt(TR(settings_group_sound));
         {
-            auto* s = add(Kind::Value, AutoplayHit, in.autoplayPending ? TwoLine(1) : row, TR(settings_autoplay), st ? BrowserSettings::Info(st->autoplay).label : L"");
-            if (in.autoplayPending) s->lines = {TR(language_pending)};
+            auto note = in.autoplayPending ? pendingNote(PendingValueKey) : std::vector<std::wstring>{};
+            auto* s = add(Kind::Value, AutoplayHit, note.empty() ? row : TwoLine(note.size()), TR(settings_autoplay), st ? BrowserSettings::Info(st->autoplay).label : L"");
+            s->lines = std::move(note);
         }
         twoLine(MuteBackground, TR(settings_mute_background));
         y -= rowGap;
@@ -1007,6 +1012,9 @@ private:
         profileNoteLines_ = Wrap(TR(settings_profile_delete_note), Layout::rowRight - Layout::textLeft - 4);
         lastProfileNoteLines_ = Wrap(TR(settings_last_profile_note), Layout::rowRight - Layout::textLeft - 4);
         lines_[LanguageFailedKey] = Wrap(TR(language_save_failed), Layout::rowRight - 8 - Layout::nameLeft);   // under « Langue »'s label (x 44 .. 312)
+        lines_[PendingLeadKey] = Wrap(TR(language_pending), Layout::rowRight - 8 - Layout::nameLeft);
+        lines_[PendingValueKey] = Wrap(TR(language_pending), Layout::rowRight - 8 - Layout::textLeft);
+        lines_[PendingSwitchKey] = Wrap(TR(language_pending), Layout::descriptionWidth);
         // Réglages › Annotations · B: its notes and descriptions break like Paper's text (greedy, untracked 14/18).
         lines_[ShortcutsNoteKey] = Greedy(AnnotationSettings::ShortcutsNote(), Layout::bWidth, 14, false, false);
         lines_[NewSiteNoteKey] = Greedy(TR(annotations_new_site_note), Layout::bWidth, 14, false, false);

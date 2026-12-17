@@ -51,12 +51,12 @@ int main() {
 
     // English, set explicitly (never the OS language nor the user's real preference).
     I18n::SetForProcess(Locale::En);
-    Check(std::wstring(TR(language_label)) == L"Language" && std::wstring(TR(language_pending)) == L"Applies at next start.", "TR in English once set");
+    Check(std::wstring(TR(language_label)) == L"Language" && std::wstring(TR(language_pending)) == L"Close all Browser windows to apply it.", "TR in English once set");
     Check(std::wstring(I18n::Tag()) == L"en-US" && std::string(I18n::HtmlLang()) == "en", "engine tag en-US, html lang en");
     Check(I18n::Decimal(1.5, 1) == L"1.5" && I18n::Percent(100) == L"100%", "English decimal point, « 100% »");
     Check(I18n::U8(I18n::Id::language_label) == "Language", "U8 follows the language");
     I18n::SetForProcess(Locale::Fr);
-    Check(std::string(I18n::U8(I18n::Id::language_pending)) == "Au prochain d\xC3\xA9marrage.", "back to French");
+    Check(std::string(I18n::U8(I18n::Id::language_pending)) == "Fermez toutes les fen\xC3\xAAtres de Browser pour l\xE2\x80\x99appliquer.", "back to French");
 
     // Preference file: parse.
     using UiLanguage::Status;
