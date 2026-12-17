@@ -211,6 +211,29 @@ try:
         send({"type": "message.agentChunk", "turnId": "t2", "messageId": "m21", "text": " Encore."}); sleep(.2)
         check(cdp.js("document.querySelector('.scroller').scrollTop") < 24, 21, "scrolled up again afterwards: the thread stays where the person put it")
 
+    # ------------------------------------------------------------ 20. the permission card in a narrow panel
+    if wanted(20):
+        P_OPTS = ("options:[{optionId:'allow',name:'Autoriser',kind:'allow_once'},{optionId:'always',name:'Toujours autoriser',kind:'allow_always'},"
+                  "{optionId:'reject',name:'Refuser',kind:'reject_once'}]")
+        geo_js = ("(()=>{const c=document.querySelector('.perm');if(!c)return null;const R=c.getBoundingClientRect();const b=(s)=>{const n=c.querySelector(s);if(!n)return null;const r=n.getBoundingClientRect();"
+                  "return [Math.round(r.left-R.left),Math.round(r.top-R.top),Math.round(r.right-R.left),Math.round(r.bottom-R.top)]};"
+                  "return {w:Math.round(R.width),sw:b('.always'),refuse:b('.btn:not(.primary)'),allow:b('.btn.primary'),"
+                  "order:[...c.querySelectorAll('.perm-ft button')].map(x=>x.classList.contains('always')?'sw':x.firstChild.textContent)}})()")
+        seen = {}
+        for panel in (320, 345, 349, 352, 380):   # the panel follows the window: min(380, max(320, window − 320)) — 345 / 352 = windows of 665 / 672 px
+            load("6.10-travaille", w=panel)
+            send({"type": "toolCall", "turnId": "t1", "id": "e1", "title": "Edit style.css", "kind": "edit", "status": "pending", "locations": [{"path": "C:\\site\\style.css"}]}); sleep(.15)
+            cdp.js("window.devHost.send({type:'permission.request',requestId:'p1',turnId:'t1',toolCallId:'e1',title:'Claude veut modifier style.css',kind:'edit'," + P_OPTS + "})"); sleep(.3)
+            g = cdp.js(geo_js); seen[panel] = g
+            if not g: check(False, 20, f"panel {panel} px: the card shows"); continue
+            two = g["refuse"][1] > g["sw"][1] + 10
+            together = g["refuse"][1] == g["allow"][1] and 0 < g["allow"][0] - g["refuse"][2] <= 9
+            inside = g["sw"][0] >= 0 and g["allow"][2] <= g["w"] - 11 and g["refuse"][0] >= 0
+            check(inside and together and g["order"] == ["sw", "Refuser", "Autoriser"], 20, f"panel {panel} px: « Autoriser » stays in the card, « Refuser » and « Autoriser » together, order switch → Refuser → Autoriser", g)
+            if panel in (320, 345): check(two and g["allow"][2] == g["w"] - 12, 20, f"panel {panel} px: the buttons go under the switch, on the right", g)
+            if panel in (352, 380): check(not two and g["allow"][2] == g["w"] - 12, 20, f"panel {panel} px: one line, as before", g)
+        print("     QC 20 geometry by panel width:", json.dumps(seen))
+
     check(_cat["agents_action_retry"][1] == _cat["chat_action_retry"][1] == "Try again", 11, "English: one word for « Réessayer » in the chat and Réglages › Agents (« Try again »)", [_cat["agents_action_retry"], _cat["chat_action_retry"]])
     check(not any("in in " in en for _, en in _cat.values()), 11, "English: no « signing in in »", [k for k, v in _cat.items() if "in in " in v[1]])
 

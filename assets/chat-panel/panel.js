@@ -1476,7 +1476,7 @@
       h("div", { id: "perm-d" }, p.diff ? diffView(p.diff) : null, p.command ? h("pre", { class: "cmd", text: p.command }) : null),
       p.details ? detailsBlock(p.details) : null,
       reject ? instead : null,
-      h("div", { class: "perm-ft" }, sw, reject ? refuse : null, allow));   // F10: no refuse option, no « Refuser »
+      h("div", { class: "perm-ft" }, sw, h("div", { class: "perm-acts" }, reject ? refuse : null, allow)));   // F10: no refuse option, no « Refuser »; QC chat 20: one group
     card.__shownAt = p.shownAt || (p.shownAt = performance.now()); card.__req = p.requestId;
     card.addEventListener("keydown", (e) => {
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (!e.repeat) refuse.click(); }   // O10: a held Échap refuses this card only
@@ -1990,7 +1990,7 @@
     });
     const card = h("div", { class: "bperm" + (S.replay || p.shown ? "" : swap ? " perm-swap" : " pop-in"), role: "alertdialog", "aria-modal": "false", "aria-labelledby": "perm-t", tabindex: "-1" },
       h("div", { class: "bperm-rows" }, file, reject ? h("label", { class: "bperm-in" }, icon("pencilFill", "ic"), instead) : null),
-      h("div", { class: "bperm-ft" }, sw, reject ? refuse : null, allow));   // F10
+      h("div", { class: "bperm-ft" }, sw, h("div", { class: "perm-acts" }, reject ? refuse : null, allow)));   // F10; QC chat 20: one group
     card.__shownAt = p.shownAt || (p.shownAt = performance.now()); card.__req = p.requestId;   // SEC-23: armed from its first appearance (a redraw of the same request does not re-arm)
     card.addEventListener("keydown", (e) => {
       if ((e.key === "Enter" || e.key === " ") && e.repeat && e.target !== instead) e.preventDefault();   // SEC-23: a held key answers nothing
