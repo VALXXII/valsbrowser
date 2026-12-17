@@ -42,6 +42,7 @@
 #include "bookmark-toast.h"
 #include "bookmarks-panel.h"
 #include "bookmark-drag.h"
+#include "caption-press.h"   // « Agrandir » acts on the release over it (QA Fenêtres 13)
 #include "tab-favorite-drop.h"
 #include "bookmark-promote.h"
 #include "bookmark-move.h"
@@ -410,6 +411,7 @@ POINT pressAt{};   // client pixels of the last left press on the chrome
 bool PressKeepsNewTab(int pressedId,int releasedOn,POINT up){
     return pressedId=='T'&&releasedOn!='T'&&std::abs(up.x-pressAt.x)<=GetSystemMetrics(SM_CXDRAG)&&std::abs(up.y-pressAt.y)<=GetSystemMetrics(SM_CYDRAG);
 }
+CaptionPress::Press maximizePress;   // the « Agrandir » press, released over the button or not (src/caption-press.h)
 void UpdateInteraction(int newHover,int newPressed){hover=newHover;pressed=newPressed;auto now=NativeChrome::Motion::Now();int group=NativeChrome::IsClose(hover)?NativeChrome::TabBase+NativeChrome::TabIndex(hover):hover;motion.SetInteraction(group,pressed==hover?pressed:0,now);InvalidateChrome();ScheduleMotion(now);}
 
 constexpr UINT Shortcut=WM_APP+1;
@@ -6279,12 +6281,13 @@ case WM_SYSCOMMAND:if((w&0xFFF0)==SC_KEYMENU&&l==0)return 0;
     if(InFullscreen()&&!IsIconic(h)){const WPARAM c=w&0xFFF0;if(c==SC_MAXIMIZE||c==SC_RESTORE||c==SC_MOVE||c==SC_SIZE)return 0;}break;
 case WM_NCHITTEST:{if(InFullscreen())return HTCLIENT;POINT p{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(h,&p);RECT r;GetClientRect(h,&r);int edge=S(4);if(!IsZoomed(h)){bool left=p.x<edge,right=p.x>=r.right-edge,top=p.y<S(3),bottom=p.y>=r.bottom-edge;if(top&&left)return HTTOPLEFT;if(top&&right)return HTTOPRIGHT;if(bottom&&left)return HTBOTTOMLEFT;if(bottom&&right)return HTBOTTOMRIGHT;if(left)return HTLEFT;if(right)return HTRIGHT;if(top)return HTTOP;if(bottom)return HTBOTTOM;}float x=p.x*96.f/GetDpiForWindow(h),y=p.y*96.f/GetDpiForWindow(h);int id=chrome.Hit(x,y);if(id=='M')return HTMAXBUTTON;if(chrome.sidebar){if(!id&&SidebarCaption(x,y))return HTCAPTION;return HTCLIENT;}
     if(chrome.Local(x,y)&&y<44&&!id)return HTCAPTION; /* the tab row's empty space (Mode Focus: only while the floating panel shows it) */return HTCLIENT;}
-case WM_NCLBUTTONDOWN:if(w==HTMAXBUTTON){Command('M');return 0;}break;
+case WM_NCLBUTTONDOWN:if(w==HTMAXBUTTON){maximizePress.Down();UpdateInteraction('M','M');return 0;}break;   // acts on the release over it (QA Fenêtres 13, src/caption-press.h)
+case WM_NCLBUTTONUP:if(maximizePress.held){const bool go=maximizePress.Up(w==HTMAXBUTTON);UpdateInteraction(w==HTMAXBUTTON?'M':0,0);if(go)Command('M');return 0;}break;
 // A click on the B01 request chip must not take activation from its popover (light dismiss
 // would answer « fermé »): the chip's click then hands focus back to that same popover.
 case WM_MOUSEACTIVATE:{if(!RequestChipOpen())break;POINT p;GetCursorPos(&p);ScreenToClient(h,&p);const float d=GetDpiForWindow(h)/96.f;if(chrome.Hit(p.x/d,p.y/d)=='Q')return MA_NOACTIVATE;break;}
-case WM_NCMOUSEMOVE:if(w==HTMAXBUTTON){UpdateInteraction('M',0);TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE|TME_NONCLIENT,h,0};TrackMouseEvent(&track);return 0;}break;
-case WM_NCMOUSELEAVE:UpdateInteraction(0,0);return 0;
+case WM_NCMOUSEMOVE:if(w==HTMAXBUTTON){UpdateInteraction('M',maximizePress.held?'M':0);TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE|TME_NONCLIENT,h,0};TrackMouseEvent(&track);return 0;}if(maximizePress.held&&hover=='M')UpdateInteraction(0,'M');break;   // held off the button: no longer shown pressed
+case WM_NCMOUSELEAVE:maximizePress.Cancel();UpdateInteraction(0,0);return 0;
 case WM_NCLBUTTONDBLCLK:if(w==HTCAPTION){Command('M');return 0;}break;
 // Maximized in fullscreen (ApplyFullscreen keeps the show state): the maximized place is the whole monitor, so a restore
 // from the taskbar or a work-area change brings it back over the taskbar too.

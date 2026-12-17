@@ -523,6 +523,17 @@ int main(){
         exitClear=ExitClear::Waiting;
         Expect(CloseWindowAllowed()&&!modalOpen,"clear on exit under way: close continues, no new question");
         exitClear=ExitClear::Idle;
+        // QA Fenêtres 13: « Agrandir » acts on the release over it, like Windows' caption buttons. A press alone, a press
+        // slid off the button (the pointer leaves the non-client area) or released over the caption changes nothing.
+        {   const bool zoomed=IsZoomed(window)!=FALSE;
+            ChromeProc(window,WM_NCLBUTTONDOWN,HTMAXBUTTON,0);
+            Expect((IsZoomed(window)!=FALSE)==zoomed&&maximizePress.held,"QA Fenêtres 13: a press on « Agrandir » changes nothing yet");
+            ChromeProc(window,WM_NCMOUSELEAVE,0,0);ChromeProc(window,WM_NCLBUTTONUP,HTMAXBUTTON,0);
+            Expect((IsZoomed(window)!=FALSE)==zoomed&&!maximizePress.held,"QA Fenêtres 13: pressed, slid off and back, released: nothing");
+            ChromeProc(window,WM_NCLBUTTONDOWN,HTMAXBUTTON,0);ChromeProc(window,WM_NCLBUTTONUP,HTCAPTION,0);
+            Expect((IsZoomed(window)!=FALSE)==zoomed&&!maximizePress.held,"QA Fenêtres 13: pressed, released over the caption: nothing");
+            CaptionPress::Press p;p.Down();const bool go=p.Up(true);
+            Expect(go&&!p.held&&!p.Up(true),"QA Fenêtres 13: pressed and released on the button: once"); }
         modal.Abort();run();deferredJobs.clear();pages={live};current=0;
         DestroyWindow(window);window=nullptr;
     }
