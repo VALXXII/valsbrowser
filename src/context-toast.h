@@ -48,6 +48,7 @@ enum class Icon { None, Info, Success, Error, Progress, Link };
 struct Spec {
     std::wstring automationId, message, detail, action; // message = title (Card/Status) or text (Brief)
     std::wstring help;                                   // the whole sentence when `detail` is short: read by screen readers, the text's tooltip
+    std::wstring subject;                                // stack (src/toast-stack.h): cards of one subject replace each other (« Réessayer » → « Impression en cours… »)
     Icon icon = Icon::None; bool error = false;          // error: announced as an alert
     int durationMs = 4000;                               // 0 = stays until acted on
     Kind kind = Kind::Status; bool closable = true;      // ✕ (Status only)
@@ -103,6 +104,15 @@ private:
     struct Look { Spec spec; float width = 0, height = 0; bool wide = false, cut = false, longer = false, titleCut = false; int lines = 1; std::wstring shown; };
     struct Fading { Look look; float start = 1; };
     std::vector<Fading> fades_; bool morphing_ = false, crossfade_ = false; float fromW_ = 0, fromH_ = 0, frameW_ = 0, frameH_ = 0; Motion::Time morphAt_{};
+    // Stack (Fenêtres 5, src/toast-stack.h): the card sits Lift() DIP above its rest: what is under it, live (below_), plus
+    // a glide on DrawerMotion::foldSpring from where it was when the stack changed (glideFrom_ at glideAt_).
+    std::function<float()> below_; std::function<bool()> follow_; float glideFrom_ = 0; Motion::Time glideAt_{}; bool gliding_ = false;
+    float Lift(Motion::Time now) const {
+        const float base = below_ ? below_() : 0;
+        if (!gliding_) return base;
+        const float e = Elapsed(now, glideAt_);
+        return e >= static_cast<float>(Downloads::DrawerMotion::fold.count()) ? base : base + glideFrom_ * (1 - MorphSpring(e));
+    }
     Motion::Time clock_{};   // tests: a fixed clock for the change's start
     Motion::Time Clock() const { return clock_ == Motion::Time{} ? Motion::Now() : clock_; }
     Look Copy() const { return {spec_, width_, height_, wide_, cut_, long_, titleCut_, lines_, shown_}; }
@@ -305,7 +315,7 @@ private:
             }
         }
     }
-    POINT Rest() const { return {page_.left + Px(Layout::inset), page_.bottom - Px(Layout::inset + bottomReserve_) - Px(FrameH())}; }
+    POINT Rest() const { return {page_.left + Px(Layout::inset), page_.bottom - Px(Layout::inset + bottomReserve_ + Lift(Clock())) - Px(FrameH())}; }
     float EnterMs() const { return reduced_ ? Layout::reducedMs : spec_.kind == Kind::Card ? Layout::cardEnterMs : Layout::statusEnterMs; }
     float Rise() const { return reduced_ ? 0 : spec_.kind == Kind::Card ? Layout::cardRise : Layout::statusRise; }
     float Elapsed(Motion::Time now) const { return Elapsed(now, phase_); }
@@ -337,8 +347,9 @@ private:
     const std::wstring& Said() const { return spec_.help.empty() ? spec_.detail : spec_.help; }
     void Finish(bool actioned) {
         HelpTip(false);
-        visible_ = leaving_ = timing_ = morphing_ = false; fades_.clear(); remaining_ = 0; ShowWindow(hwnd_, SW_HIDE);
+        visible_ = leaving_ = timing_ = morphing_ = gliding_ = false; fades_.clear(); remaining_ = 0; ShowWindow(hwnd_, SW_HIDE);
         auto done = std::move(done_); done_ = nullptr; if (done) done(actioned);
+        if (onGone) onGone();
     }
     void Leave(bool actioned) {
         if (!visible_ || leaving_) return;
@@ -372,6 +383,7 @@ private:
         case WM_LBUTTONUP: { const int hit = HitAt(GET_X_LPARAM(l) * s, GET_Y_LPARAM(l) * s), was = pressed_; pressed_ = 0; if (GetCapture() == h) ReleaseCapture(); Interact(); if (was && was == hit) Activate(hit); return 0; }
         case WM_KEYDOWN: {
             const auto o = Order();
+            if (w == VK_TAB && onTabOut && !o.empty() && focus_ == o.back()) { onTabOut(); return 0; }   // past the last button: the next card
             if ((w == VK_TAB || w == VK_LEFT || w == VK_RIGHT) && !o.empty()) { keyboard_ = true; auto it = std::find(o.begin(), o.end(), focus_); size_t i = it == o.end() ? 0 : (static_cast<size_t>(it - o.begin()) + 1) % o.size(); focus_ = o[i]; Paint(); ValidateRect(h, nullptr); if (uia_.Listening()) uia_.Raise(focus_, UIA_AutomationFocusChangedEventId); return 0; }
             if ((w == VK_RETURN || w == VK_SPACE) && focus_) { Activate(focus_); return 0; }
             if (w == VK_ESCAPE) { Leave(false); return 0; }                                  // Paper: Échap ferme le toast focalisé
@@ -387,6 +399,21 @@ private:
         return DefWindowProcW(h, msg, w, l);
     }
 public:
+    // Stack hooks (src/toast-stack.h): what is under the card (DIP, live) and whether it moves; the card is hidden (after its
+    // exit fade); Tab past its last button.
+    void SetBelow(std::function<float()> below, std::function<bool()> follow) { below_ = std::move(below); follow_ = std::move(follow); }
+    std::function<void()> onGone, onTabOut;
+    float LiftDip() const { return Lift(Clock()); }
+    float FrameHeightDip() const { return FrameH(); }
+    bool Shown() const { return visible_; }                       // leaving included
+    bool Moving() const { return visible_ && (morphing_ || gliding_ || leaving_); }
+    // The stack changed under the card: from `lift` (where it was) to its new place on the fold spring (reduced motion: at once).
+    void GlideFrom(float lift) {
+        const float base = below_ ? below_() : 0;
+        glideFrom_ = reduced_ ? 0 : lift - base; gliding_ = std::abs(glideFrom_) > .25f; glideAt_ = Clock();
+        if (visible_ && !leaving_ && Elapsed(Clock()) >= EnterMs()) Place(1, false);
+        Wake();
+    }
     // Spec::help's tooltip: the owner's tooltip shows `text` at `anchor` (screen px); an empty text hides it.
     std::function<void(RECT anchor, const std::wstring& text)> onTip;
     ~Toast() { Dispose(); }
@@ -417,11 +444,12 @@ public:
     }
     // Shows `spec` 14 DIP inside the bottom-left corner of `pageScreen` (screen px). Replaces a
     // visible toast (its callback receives false first). Returns false without a window.
-    bool Show(Spec spec, RECT pageScreen, std::function<void(bool actioned)> done) {
+    // `keep`: a card leaving after its action becomes the new content in place (« Réessayer » → « Impression en cours… »).
+    bool Show(Spec spec, RECT pageScreen, std::function<void(bool actioned)> done, bool keep = false) {
         if (!hwnd_) { if (done) done(false); return false; }
         HelpTip(false);
         if (auto previous = std::move(done_)) { done_ = nullptr; previous(false); }
-        const bool was = visible_ && !leaving_;
+        const bool was = visible_ && (!leaving_ || keep);
         Look before; if (was) before = Copy();
         spec_ = std::move(spec); done_ = std::move(done); page_ = pageScreen; leaving_ = false; focus_ = 0; hover_ = pressed_ = 0; motion_.ClearInteractions();
         visible_ = true; phase_ = Motion::Now(); Measure(); if (long_) spec_.durationMs = 0;
@@ -491,7 +519,7 @@ public:
     void SetReducedMotion(bool reduced) { reduced_ = reduced; motion_.SetReducedMotion(reduced); }
     Motion::Wake NextWake(Motion::Time now) const {
         auto w = motion_.NextWake(now);
-        if (visible_ && (leaving_ || morphing_ || Elapsed(now) < EnterMs())) w = Motion::Earlier(w, Motion::Frame());
+        if (visible_ && (leaving_ || morphing_ || gliding_ || (follow_ && follow_()) || Elapsed(now) < EnterMs())) w = Motion::Earlier(w, Motion::Frame());
         if (visible_ && timing_ && !leaving_) { auto d = Motion::Deadline(now, deadline_); if (!d.delay) d = Motion::Frame(); w = Motion::Earlier(w, d); }
         return w;
     }
@@ -499,6 +527,7 @@ public:
         if (!hwnd_ || !visible_) return;
         if (leaving_) { const float u = Motion::Clamp(Elapsed(now) / (reduced_ ? Layout::reducedMs : Layout::exitMs)); Place(1 - u, false); if (u >= 1) Finish(false); return; }
         if (timing_ && now >= deadline_) { timing_ = false; remaining_ = 0; Leave(false); return; }
+        if (gliding_ && Elapsed(now, glideAt_) >= static_cast<float>(Downloads::DrawerMotion::fold.count())) gliding_ = false;
         const bool changing = morphing_; if (changing) StepMorph(now);
         const float u = Motion::Clamp(Elapsed(now) / EnterMs());
         Place(1 - (1 - u) * (1 - u) * (1 - u), true); if (changing) chrome_.Resize();

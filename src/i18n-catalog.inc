@@ -948,6 +948,10 @@ I18N(toast_save_failed, L"Échec de l'enregistrement", L"Save failed")
 I18N(toast_complete_page, L"Page complète", L"Complete page")
 I18N(toast_saving_page, L"Enregistrement de la page…", L"Saving page…")
 I18N(toast_window_name, L"Notification", L"Notification")  // same: same word in both languages
+// Fenêtres 5 (Designer 17/12): cards waiting their turn when 3 cards wait for an action; the pill above the stack, and its announcement.
+I18N(toast_waiting_pill, L"+{0}", L"+{0}")  // same: a count
+I18N(toast_waiting_one, L"{0} notification en attente", L"{0} notification waiting")
+I18N(toast_waiting_other, L"{0} notifications en attente", L"{0} notifications waiting")
 I18N(common_error, L"Erreur", L"Error")
 I18N(fullscreen_exit, L"Quitter le plein écran", L"Exit full screen")
 I18N(fullscreen_to_exit, L"pour quitter", L"to exit")
