@@ -192,6 +192,23 @@ int wmain(int argc, wchar_t** argv) {
         spec.note = L"Les téléchargements en cours dans ces fenêtres seront annulés.";
         Expect(d.RenderForTest(root, spec, 0, (out + L"/profile-delete-open-windows.png").c_str()) && (d.HeightForTest() == h0 + 20 + 16 || d.HeightForTest() == h0 + 40 + 16), "delete dialog with open windows: the downloads note adds its wrapped lines + gap, nothing clipped");
     }
+    // ---- QC Réglages 5: a creation error folds the « Nouveau profil » window taller on the drawers' curve, not at once ----
+    {
+        WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"ProfileUiDialogOwner"; RegisterClassW(&wc);
+        HWND owner = CreateWindowExW(0, wc.lpszClassName, L"", WS_POPUP, 0, 0, 800, 600, nullptr, nullptr, wc.hInstance, nullptr);
+        static NativeChrome::ProfileDialog::Dialog* running = nullptr; static float h0 = 0, h1 = 0, hEnd = 0; static bool folding = false, foldEnded = false;
+        NativeChrome::ProfileDialog::Dialog dialog; dialog.Init(wc.hInstance, owner, root); running = &dialog;
+        NativeChrome::ProfileDialog::Spec spec; spec.seed.name = L"Essai"; spec.reduced = false;
+        spec.submit = [](const Profiles::Profile&, Profiles::NameError&) { return std::wstring(L"Profil non créé : le disque est plein. Libérez de la place, puis réessayez."); };
+        SetTimer(nullptr, 0, 300, [](HWND, UINT, UINT_PTR id, DWORD) {
+            KillTimer(nullptr, id); h0 = running->HeightForTest(); running->SubmitForTest(); h1 = running->HeightForTest(); folding = running->FoldingForTest();
+            SetTimer(nullptr, 0, 800, [](HWND, UINT, UINT_PTR id2, DWORD) { KillTimer(nullptr, id2); hEnd = running->HeightForTest(); foldEnded = !running->FoldingForTest(); running->Cancel(); });
+        });
+        if (owner) dialog.Run(spec);
+        Expect(owner && folding && h1 >= h0 && h1 < h0 + 36 - 1, "QC Réglages 5: the error line unfolds (the window grows gliding, not at once)");
+        Expect(foldEnded && std::fabs(hEnd - (h0 + 20 + 16)) < .01f, "the fold settles on the full height (line + gap), no timer left");
+        if (owner) DestroyWindow(owner);
+    }
     // ---- P04 notices (deleted with inline Annuler, restored with Rouvrir) ----
     {
         WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"ProfileUiOwner"; RegisterClassW(&wc);

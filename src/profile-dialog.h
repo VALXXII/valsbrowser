@@ -7,6 +7,9 @@
 // (Profiles::Create + open its window) and returns an error to show, or "" to close.
 //
 // Motion (P05): 150 ms opacity (+4 DIP rise) in, 120 ms out; reduced motion: opacity only.
+// A creation error folds its line open on the drawers' section fold (Downloads::DrawerMotion::fold, as the bookmark
+// popover's address help): the window grows and re-centres gliding, the line fades in under its clip, tucked 8 DIP
+// up as it opens (QC Réglages 5); reduced motion: at once.
 // Keyboard: focus starts in Nom; Tab / Maj+Tab cycle Nom → Icône → Teinte → Intensité → Hex →
 // Annuler → Créer; Entrée in Nom or on Créer submits; Échap cancels.
 #include <windows.h>
@@ -44,11 +47,12 @@ class Dialog {
     Spec spec_; float height_ = 0, bodyH_ = 0; UINT dpi_ = 96; bool done_ = false, accepted_ = false, keyboard_ = false;
     int focus_ = None, hover_ = None, pressed_ = None; std::wstring error_;
     Motion::Time opened_{}; bool entering_ = false, leaving_ = false; Motion::Time left_{};
+    Downloads::Lane errorOpen_; float errorShown_ = 0;   // the error line's fold (0..1) and its value for this frame
     static constexpr UINT_PTR FrameTimer = 1;
     float Scale() const { return dpi_ / 96.f; }
     int Px(float dip) const { return static_cast<int>(std::lround(dip * Scale())); }
     float EditorTop() const { return Layout::pad + Layout::title + 4 + bodyH_ + Layout::gap; }
-    float ErrorH() const { return error_.empty() ? 0.f : 20.f + Layout::gap; }
+    float ErrorH() const { return error_.empty() ? 0.f : errorShown_ * (20.f + Layout::gap); }
     D2D1_RECT_F ButtonBox(int b) const {
         const float y = height_ - Layout::pad - Layout::buttonH; const float right = Layout::width - Layout::pad;
         const float acceptW = std::max(Layout::buttonMin, const_cast<Chrome&>(chrome_).TextWidth(spec_.accept, 14, true) + 2 * Layout::buttonPad);
@@ -83,7 +87,14 @@ class Dialog {
         Profiles::NameError ne = Profiles::NameError::None;
         const std::wstring err = spec_.submit ? spec_.submit(editor_.Value(), ne) : L"";
         if (ne != Profiles::NameError::None) { editor_.ShowNameError(ne); editor_.SetFocusStop(ProfileEditor::Name, keyboard_); return; }
-        if (!err.empty()) { error_ = err; Measure(); Resize(); Invalidate(); return; }
+        if (!err.empty()) {
+            if (error_.empty()) {   // the line folds open (a second error only changes its words)
+                const auto now = Motion::Now();
+                errorOpen_.Set(1, now, Motion::Milliseconds(0), spec_.reduced ? Motion::Milliseconds(0) : Downloads::DrawerMotion::fold, Downloads::DrawerMotion::foldSpring);
+                errorShown_ = Motion::Clamp(errorOpen_.Value(now)); if (errorOpen_.Moving(now)) SetTimer(hwnd_, FrameTimer, 10, nullptr);
+            }
+            error_ = err; Measure(); Resize(); Invalidate(); return;
+        }
         accepted_ = true; Close();
     }
     void Close() { if (leaving_) return; leaving_ = true; left_ = Motion::Now(); editor_.Hide(); SetTimer(hwnd_, FrameTimer, 10, nullptr); }
@@ -96,7 +107,13 @@ class Dialog {
         PopupKit::DrawText(chrome_, spec_.title, {Layout::pad, Layout::pad, Layout::width - Layout::pad, Layout::pad + 20}, PopupKit::Type{16, 20, -.16f, true}, PopupKit::White(1));
         PopupKit::DrawText(chrome_, spec_.body, {Layout::pad, Layout::pad + 24, Layout::width - Layout::pad, Layout::pad + 24 + bodyH_}, PopupKit::Type{14, 20}, PopupKit::White(.7f), true);
         editor_.Paint(chrome_, {Layout::pad, EditorTop()});
-        if (!error_.empty()) { const float y = EditorTop() + editor_.Height() + Layout::gap; PopupKit::DrawText(chrome_, error_, {Layout::pad, y, Layout::width - Layout::pad, y + 20}, PopupKit::Type{14, 20}, D2D1::ColorF(Design::Danger::r, Design::Danger::g, Design::Danger::b, 1), true); }
+        if (!error_.empty() && errorShown_ > .002f) {   // clipped to its open part, fading in, tucked up while it folds
+            const float top = EditorTop() + editor_.Height() + Layout::gap, y = top - (1 - errorShown_) * Downloads::DrawerMotion::foldTravel;
+            const bool folding = errorShown_ < 1;
+            if (folding) { t->PushAxisAlignedClip(D2D1::RectF(0, top, Layout::width, top + ErrorH()), D2D1_ANTIALIAS_MODE_ALIASED); t->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), errorShown_), nullptr); }
+            PopupKit::DrawText(chrome_, error_, {Layout::pad, y, Layout::width - Layout::pad, y + 20}, PopupKit::Type{14, 20}, D2D1::ColorF(Design::Danger::r, Design::Danger::g, Design::Danger::b, 1), true);
+            if (folding) { t->PopLayer(); t->PopAxisAlignedClip(); }
+        }
         for (int b : {BtnCancel, BtnAccept}) {
             const auto box = ButtonBox(b); const bool accept = b == BtnAccept; const float lift = (hover_ == b ? .06f : 0) + (pressed_ == b ? .04f : 0);
             // User correction (2026-11-14): « Créer le profil » previews the DRAFT profile's accent fill
@@ -119,6 +136,9 @@ class Dialog {
 public:
     D2D1_COLOR_F DraftAccentForTest() const { return DraftAccent(); }
     void SetDraftForTest(const Profiles::Profile& p) { editor_.SetValue(p); }
+    float HeightForTest() const { return height_; }   // DIP, as shown now (the error line's fold included)
+    bool FoldingForTest() const { return errorOpen_.Moving(Motion::Now()); }
+    void SubmitForTest() { Submit(); }
 private:
     float Alpha(Motion::Time now) {
         const auto ms = [&](Motion::Time a) { return static_cast<float>(std::chrono::duration<double, std::milli>(now - a).count()); };
@@ -129,8 +149,10 @@ private:
     void Step() {
         const auto now = Motion::Now(); const float a = Alpha(now);
         Present(a, entering_ || leaving_ ? (leaving_ ? 1.f : Motion::Clamp(static_cast<float>(std::chrono::duration<double, std::milli>(now - opened_).count()) / 150.f)) : 1.f);
+        const bool folding = errorOpen_.Moving(now); const float shown = Motion::Clamp(errorOpen_.Value(now));
+        if (shown != errorShown_ && !leaving_) { errorShown_ = shown; Measure(); Resize(); Invalidate(); }   // one height per frame, the last one exact
         if (leaving_ && a <= 0) { KillTimer(hwnd_, FrameTimer); done_ = true; PostMessageW(owner_, WM_NULL, 0, 0); }
-        else if (!entering_ && !leaving_) KillTimer(hwnd_, FrameTimer);
+        else if (!entering_ && !leaving_ && !folding) KillTimer(hwnd_, FrameTimer);
     }
     int Hit(float x, float y) const { for (int b : {BtnCancel, BtnAccept}) { const auto r = ButtonBox(b); if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return b; } return None; }
     static LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
@@ -213,7 +235,7 @@ public:
     // Modal. Returns true when `submit` succeeded.
     bool Run(Spec spec) {
         if (!owner_ || hwnd_) return false;
-        spec_ = std::move(spec); done_ = accepted_ = false; error_.clear(); focus_ = hover_ = pressed_ = None; keyboard_ = spec_.keyboard;
+        spec_ = std::move(spec); done_ = accepted_ = false; error_.clear(); errorOpen_.Snap(0); errorShown_ = 0; focus_ = hover_ = pressed_ = None; keyboard_ = spec_.keyboard;
         hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED, L"LisiereProfileDialog", spec_.title.c_str(), WS_POPUP | WS_CLIPCHILDREN, 0, 0, 1, 1, owner_, nullptr, instance_, this);
         if (!hwnd_) return false;
         SetLayeredWindowAttributes(hwnd_, 0, 0, LWA_ALPHA);
