@@ -127,6 +127,28 @@ int wmain(int argc, wchar_t** argv) {
         a.cold = false; a.engine = a.controller = true;   // even if A had come back live, its recent failure keeps it out
         Expect(WF::Target({a, b}, L"B", now + 1000).empty(), "systemic: a recently failed profile is never the fallback within 60 s");
     }
+    // ---- long menus (QC 16/12 Réglages 19): only the profiles scroll, the menu stays in the work area ----
+    {
+        auto many = [&](int n, int current) { PM::Model m; m.tabCount = 2; const wchar_t* names[] = {L"Travail", L"Personnel", L"Famille", L"Études", L"Sport", L"Association", L"Freelance", L"Voyages", L"Jardin", L"Vélo"};
+            for (int i = 0; i < n; ++i) { PM::Profile p; p.id = L"p" + std::to_wstring(i); p.name = names[i % 10]; p.icon = L"house"; p.ink = ink(ProfileColor::Ink(30 * i, .14f)); p.current = i == current; m.profiles.push_back(p); } return m; };
+        const RECT work{0, 0, 1366, 720}, chip{0, 8, 64, 72};   // 683 × 360 DIP at 200 %, the button 32 × 32 at 4 from the top
+        PM::Menu lm;
+        { const auto m = many(10, 0); const auto r = lm.TestFit(m, work, chip, 192);
+          Expect(r.y == 80 && std::fabs(r.height - 312) < .01f && r.mode == 1 && std::fabs(r.zone - 156) < .01f, "10 profiles at 200 % on 683 × 360: 4 under the button, 312 high (8 from the bottom), a 156 profile zone");
+          Expect(std::fabs(lm.TestRowY(15) + 32 + 5 - 312) < .01f && lm.TestRowY(0) == 5, "« Liste des onglets » stays on top, « Gérer les profils… » stays at the bottom");
+          Expect(lm.TestHitRow(47) == 2 && lm.TestHitRow(46 + 156 + 4) == -1 && lm.TestHitRow(46 + 156 + 9 + 16) == 13, "the zone hits its own rows; below it the separator, then « Nouveau profil… »");
+          lm.TestWheel(-120); Expect(std::fabs(lm.TestScrollTarget() - 48) < .01f && lm.TestHitRow(47) == 3, "a wheel notch glides 48 (reduced motion: at once)");
+          lm.TestWheel(-1200); Expect(std::fabs(lm.TestScrollTarget() - lm.TestMaxScroll()) < .01f && std::fabs(lm.TestMaxScroll() - 164) < .01f, "the wheel stops at the last profile");
+          const auto nodes = lm.TestNodesAfterFit(); std::wstring first; for (const auto& n : nodes) if (n.automationId == L"ProfileMenuProfile") { first = n.name; break; }
+          Expect(first == L"Travail, profil 1 sur 10, actuel", "rows read « Travail, profil 1 sur 10, actuel »");
+          lm.TestDone(); }
+        { const auto m = many(10, 9); const auto r = lm.TestFit(m, work, chip, 192); Expect(std::fabs(r.scroll - 164) < .01f, "the zone opens on the current profile (the 10th)"); lm.TestDone(); }
+        { const auto m = many(10, 0); lm.TestFit(m, work, chip, 192); for (int k = 0; k < 11; ++k) lm.TestMove(1);
+          Expect(lm.HoverRow() == 11 && std::fabs(lm.TestScrollTarget() - 164) < .01f, "↓ to the last profile brings it whole into the zone"); lm.TestMove(-1, true); Expect(lm.HoverRow() == 15, "Fin: the last item of the menu"); lm.TestDone(); }
+        { const auto m = many(10, 0); const auto r = lm.TestFit(m, {0, 0, 1366, 440}, chip, 192); Expect(r.mode == 2, "a zone under 64: the whole menu scrolls"); lm.TestDone(); }
+        { const auto m = many(10, 0); const auto r = lm.TestFit(m, work, {0, 640, 64, 704}, 192); Expect(r.y == 16 && std::fabs(r.height - 308) < .01f, "flipped above the button: 8 from the top of the work area"); lm.TestDone(); }
+        for (int n : {1, 3}) for (UINT dpi : {96u, 192u}) { const auto m = many(n, 0); const auto r = lm.TestFit(m, {0, 0, 1920, 1040}, {0, 8, 64, 72}, dpi); Expect(r.mode == 0 && r.y == 72 + static_cast<int>(dpi / 24), "1 and 3 profiles at 100 % and 200 %: unchanged, no scrolling"); lm.TestDone(); }
+    }
     // ---- private window menu: tab list + « Nouvelle fenêtre privée », no profile rows ----
     {
         PM::Model pm; pm.privateWindow = true; pm.tabCount = 2; PM::Menu priv;
