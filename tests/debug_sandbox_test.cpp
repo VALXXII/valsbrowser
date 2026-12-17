@@ -316,7 +316,7 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
         t.Frame(m0 + Motion::Milliseconds(60)); const SIZE mid = t.FrameDipForTest();
         Require(mid.cx > brief.cx && mid.cx < 360 && mid.cy > 40 && mid.cy < 58, "60 ms: between the two sizes");
         RECT during{}; GetWindowRect(t.Window(), &during); Require(during.left == before.left && during.bottom == before.bottom, "the bottom-left corner stays");
-        t.ActivateForTest(ContextToast::Toast::ActionHit); Require(t.Visible(), "the button waits for the new content at 100 %");
+        t.ActivateForTest(ContextToast::Toast::ActionHit); Require(t.Visible(), "the button waits for the new content (half visible, QA toasts 17/12)");
         t.Frame(m0 + Motion::Milliseconds(500)); Require(!t.MorphingForTest() && t.FrameDipForTest().cx == 360 && t.FrameDipForTest().cy == 58, "settled at 360 x 58");
         // Interrupted: a third content on the way starts from the frame on screen.
         t.Show(ContextToast::BriefSpec(L"Lien copié", ContextToast::Icon::Link), page, [](bool) {});
@@ -363,6 +363,80 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
         t.SetReducedMotion(true); t.Show(ContextToast::BriefSpec(L"Lien copié", ContextToast::Icon::Link), page, [](bool) {});
         Require(t.FrameDipForTest().cx == t.SizeDip().cx && t.FrameDipForTest().cy == 40, "reduced motion: the new size at once");
         t.SetReducedMotion(false);
+        t.Dispose();
+    }
+    // --- QA toasts 17/12: a press while the notice changes size (Fenêtres 12). A press counts once the arriving content is
+    // the one on screen (opacity >= 0.5) and its button is inside the frame where it is drawn; before, it is ignored; a press
+    // begun on the old content never completes on the new one; a progress update keeps a press; keyboard and screen reader
+    // alike; the hover follows a pointer at rest.
+    {
+        using T = ContextToast::Toast; T t; Require(t.Create(instance, owner, root), "press toast created");
+        int calls = 0, taken = 0; auto counted = [&](bool actioned) { ++calls; if (actioned) ++taken; };
+        auto settle = [&] { t.ClockForTest({}); t.Frame(t.MorphStartForTest() + Motion::Milliseconds(600)); };
+        auto brief = [&] { t.Show(ContextToast::BriefSpec(L"Lien copié", ContextToast::Icon::Link), page, [](bool) {}); settle(); };
+        // When the arriving « Page enregistrée » takes a press: the first frame its button is both half visible and inside.
+        brief(); t.Show(ContextToast::PageSavedSpec(L"page.html"), page, [](bool) {}); auto m0 = t.MorphStartForTest();
+        int from = -1;
+        for (int ms = 0; ms <= 600 && from < 0; ms += 5) { const auto at = m0 + Motion::Milliseconds(ms); t.Frame(at); if (t.TakesForTest(T::ActionHit, at)) from = ms; }
+        std::printf("QA toasts: « Afficher » takes a press from %d ms (new content %.2f, frame %ld x %ld)\n", from, t.FadeInForTest(m0 + Motion::Milliseconds(from)), t.FrameDipForTest().cx, t.FrameDipForTest().cy);
+        Require(from > 0 && t.FadeInForTest(m0 + Motion::Milliseconds(from)) >= .5f, "the button takes a press once half visible, not before");
+        Require(from <= Downloads::DrawerMotion::fold.count(), "…before the change ends");
+        // Early press (mouse), screen reader and keyboard before that point: ignored.
+        brief(); calls = taken = 0; t.Show(ContextToast::PageSavedSpec(L"page.html"), page, counted); m0 = t.MorphStartForTest();
+        const auto early = m0 + Motion::Milliseconds(30); t.Frame(early); t.ClockForTest(early);
+        Require(t.FadeInForTest(early) < .5f, "30 ms: the new content under half visible");
+        t.PressForTest(T::ActionHit); Require(t.PressedForTest() == 0 && GetCapture() != t.Window(), "early press: not taken (no press, no capture)");
+        t.ReleaseForTest(T::ActionHit); t.ActivateForTest(T::ActionHit); t.KeyboardFocusForTest(); t.KeyForTest(VK_RETURN); t.KeyForTest(VK_SPACE);
+        Require(calls == 0 && t.Visible(), "early press, screen reader, Entrée / Espace: ignored");
+        // After the halfway point: taken, once.
+        const auto late = m0 + Motion::Milliseconds(from); t.Frame(late); t.ClockForTest(late);
+        t.PressForTest(T::ActionHit); Require(t.PressedForTest() == T::ActionHit, "after half: the press is taken");
+        t.ReleaseForTest(T::ActionHit); t.PressForTest(T::ActionHit); t.ReleaseForTest(T::ActionHit); t.ActivateForTest(T::ActionHit);
+        Require(calls == 1 && taken == 1, "after half: « Afficher » acts once");
+        t.ClockForTest({}); t.HideNow();
+        // A press begun on the old content, then the content changes size: dropped, capture released, no action.
+        calls = taken = 0; t.Show(ContextToast::SaveFailedSpec(L"Disque plein"), page, counted); settle();
+        t.PressForTest(T::ActionHit); Require(t.PressedForTest() == T::ActionHit && GetCapture() == t.Window(), "a press on « Réessayer »");
+        t.Update(ContextToast::PageSavedSpec(L"page.html"));
+        Require(t.MorphingForTest() && t.PressedForTest() == 0 && GetCapture() != t.Window(), "the content changes size and title: the press is dropped, capture released");
+        settle(); t.ReleaseForTest(T::ActionHit); Require(calls == 0 && t.Visible(), "…its release on the new content does nothing");
+        t.HideNow();
+        // A pure progress update during a press: the press stays and completes.
+        calls = taken = 0; t.Show(ContextToast::SavingSpec(.2f), page, counted); settle();
+        t.PressForTest(T::ActionHit); t.Update(ContextToast::SavingSpec(.3f));
+        Require(!t.MorphingForTest() && t.PressedForTest() == T::ActionHit, "progress update: the press is kept");
+        t.ReleaseForTest(T::ActionHit); Require(calls == 1 && taken == 1, "…and « Annuler » acts");
+        t.HideNow();
+        // Keyboard: the focused button gone after an Update: Entrée does nothing.
+        calls = taken = 0; t.Show(ContextToast::SaveFailedSpec(L"Disque plein"), page, counted); settle(); t.KeyboardFocusForTest();
+        { ContextToast::Spec s = ContextToast::SaveFailedSpec(L"Le dossier Téléchargements est protégé en écriture"); s.action.clear(); t.Update(s); }
+        settle(); t.KeyForTest(VK_RETURN); t.KeyForTest(VK_SPACE); Require(calls == 0 && t.Visible(), "the focused « Réessayer » gone: Entrée / Espace do nothing");
+        t.BlurForTest(); t.HideNow();
+        // Reduced motion: the new size at once, a 100 ms fade; the 0.5 rule holds.
+        t.SetReducedMotion(true); brief(); calls = taken = 0; t.Show(ContextToast::PageSavedSpec(L"page.html"), page, counted); m0 = t.MorphStartForTest();
+        t.Frame(m0 + Motion::Milliseconds(20)); t.ClockForTest(m0 + Motion::Milliseconds(20)); t.PressForTest(T::ActionHit); t.ReleaseForTest(T::ActionHit);
+        Require(calls == 0, "reduced motion, 20 ms: ignored");
+        t.Frame(m0 + Motion::Milliseconds(60)); t.ClockForTest(m0 + Motion::Milliseconds(60)); t.PressForTest(T::ActionHit); t.ReleaseForTest(T::ActionHit);
+        Require(calls == 1 && taken == 1, "reduced motion, 60 ms (fade past half): taken once");
+        t.ClockForTest({}); t.HideNow(); t.SetReducedMotion(false);
+        // Interrupted change: a press on the arriving content, then a third content: dropped; the third one from 0 again.
+        brief(); calls = taken = 0; t.Show(ContextToast::PageSavedSpec(L"page.html"), page, counted); m0 = t.MorphStartForTest();
+        const auto mid = m0 + Motion::Milliseconds(from + 10); t.Frame(mid); t.ClockForTest(mid);
+        t.PressForTest(T::ActionHit); Require(t.PressedForTest() == T::ActionHit, "interrupted: a press on the arriving « Afficher »");
+        t.Update(ContextToast::SaveFailedSpec(L"Le disque est plein : libérez de la place puis réessayez"));
+        Require(t.PressedForTest() == 0 && GetCapture() != t.Window() && t.MorphStartForTest() == mid, "interrupted: the press is dropped, the change starts again");
+        t.ReleaseForTest(T::ActionHit); t.ActivateForTest(T::ActionHit); Require(calls == 0, "interrupted: the third content's « Réessayer » not triggered by it");
+        int again = -1; for (int ms = 0; ms <= 600 && again < 0; ms += 5) { const auto at = mid + Motion::Milliseconds(ms); t.Frame(at); if (t.TakesForTest(T::ActionHit, at)) again = ms; }
+        Require(again > 0 && t.FadeInForTest(mid + Motion::Milliseconds(again)) >= .5f, "interrupted: the new button waits for its own half");
+        t.ClockForTest(mid + Motion::Milliseconds(again)); t.PressForTest(T::ActionHit); t.ReleaseForTest(T::ActionHit);
+        Require(calls == 1 && taken == 1, "…then acts once");
+        t.ClockForTest({}); t.HideNow();
+        // The pointer at rest over where « Afficher » arrives: no hover while it takes no press, its hover once the change ends.
+        brief(); t.Show(ContextToast::PageSavedSpec(L"page.html"), page, [](bool) {}); m0 = t.MorphStartForTest();
+        t.Frame(m0 + Motion::Milliseconds(10)); t.ClockForTest(m0 + Motion::Milliseconds(10)); t.PointerRestForTest(T::ActionHit);
+        Require(t.HoverForTest() == 0, "pointer at rest, 10 ms: no hover yet");
+        t.ClockForTest({}); t.Frame(m0 + Motion::Milliseconds(600)); Require(!t.MorphingForTest() && t.HoverForTest() == T::ActionHit, "the change ends with the pointer still: « Afficher » lit");
+        t.PointerAwayForTest(); t.HideNow();
         t.Dispose();
     }
     // --- Tooltip (C5): never activates, never takes clicks, delay then neighbour instant.

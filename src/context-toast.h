@@ -96,6 +96,7 @@ private:
     Spec spec_; std::function<void(bool)> done_; RECT page_{}; float bottomReserve_ = 0;
     bool visible_ = false, leaving_ = false, reduced_ = false, hovered_ = false, keyboard_ = false, helpTip_ = false;
     int tipKind_ = 0;                                    // the tooltip up: 0 none, 1 the text lane, 2 the ✕ (closeName)
+    POINT cursorForTest_{}; bool cursorSet_ = false;     // tests: the pointer in the window (client px) instead of the real one
     int hover_ = 0, pressed_ = 0, focus_ = 0; Motion::Time phase_{}; float width_ = 0, height_ = 0;
     ULONGLONG remaining_ = 0, resumed_ = 0; Motion::Time deadline_{}; bool timing_ = false;
     // Long error: the reason under the title (wide_), `lines_` lines, `shown_` = the reason as drawn (cut with « … »).
@@ -178,7 +179,36 @@ private:
         return {x, 0, right, height_};
     }
     D2D1_RECT_F CloseBox() const { if (!HasClose()) return {}; const float r = width_ - 1 - Layout::padRight, cy = wide_ ? 1 + Layout::padY + 10 : height_ / 2; return {r - Layout::close, cy - Layout::close / 2, r, cy + Layout::close / 2}; }
-    int HitAt(float x, float y) { if (morphing_) return None; if (HasAction() && PopupKit::Contains(ActionBox(), x, y)) return ActionHit; if (HasClose() && PopupKit::Contains(CloseBox(), x, y)) return CloseHit; return None; }
+    // While the content changes (Fenêtres 12), a button takes a press only once the arriving content is the one the person
+    // sees (its opacity at least `pressFrom`) and the button, where it is drawn now, is inside the frame on screen. Before
+    // that a press was aimed at the old content: it never triggers the new content's action. Mouse, keyboard and the
+    // screen reader's press alike.
+    static constexpr float pressFrom = .5f;
+    bool Takes(int hit, Motion::Time now) {
+        if (hit == ActionHit ? !HasAction() : hit == CloseHit ? !HasClose() : true) return false;
+        if (!morphing_) return true;
+        if (FadeIn(now) < pressFrom) return false;
+        const auto b = hit == ActionHit ? ActionBox() : CloseBox();
+        return b.left >= -.01f && b.top >= -.01f && b.right <= FrameW() + .01f && b.bottom <= FrameH() + .01f;
+    }
+    int HitAt(float x, float y, Motion::Time now) {
+        if (HasAction() && PopupKit::Contains(ActionBox(), x, y)) return Takes(ActionHit, now) ? ActionHit : None;
+        if (HasClose() && PopupKit::Contains(CloseBox(), x, y)) return Takes(CloseHit, now) ? CloseHit : None;
+        return None;
+    }
+    int HitAt(float x, float y) { return HitAt(x, y, Clock()); }
+    // A press begun on the content that is going (its size, title, icon or kind change): dropped, capture released, so
+    // it never completes on the new one. A progress update alone keeps it.
+    void DropPress() { pressed_ = 0; hover_ = 0; if (hwnd_ && GetCapture() == hwnd_) ReleaseCapture(); motion_.SetInteraction(0, 0, Motion::Now()); }
+    // The pointer resting on the toast while its content changes: the button under it lights up as soon as it takes a
+    // press, and when the change ends, without waiting for the pointer to move.
+    void RefreshHover(Motion::Time now) {
+        if (!hovered_ || !hwnd_) return;
+        POINT p = cursorForTest_;
+        if (!cursorSet_) { if (!GetCursorPos(&p)) return; ScreenToClient(hwnd_, &p); }
+        const float s = 96.f / PopupKit::Dpi(hwnd_); const int hit = HitAt(p.x * s, p.y * s, now);
+        if (hit != hover_) { hover_ = hit; motion_.SetInteraction(hover_, pressed_ == hover_ ? pressed_ : 0, Motion::Now()); HelpTip(!hit); }
+    }
     void DrawIcon(D2D1_RECT_F box) {
         Chrome& chrome_ = *surface_;
         switch (spec_.icon) {
@@ -358,7 +388,7 @@ private:
         if (done) done(actioned);
         Wake();
     }
-    void Activate(int hit) { if (morphing_) return; if (hit == ActionHit && HasAction()) Leave(true); else if (hit == CloseHit && HasClose()) Leave(false); }
+    void Activate(int hit) { if (!Takes(hit, Clock())) return; if (hit == ActionHit) Leave(true); else Leave(false); }   // a button gone after an Update: nothing
     void Interact() { motion_.SetInteraction(hover_, pressed_ == hover_ ? pressed_ : 0, Motion::Now()); Paint(); ValidateRect(hwnd_, nullptr); Wake(); }
     std::vector<int> Order() const { std::vector<int> o; if (HasAction()) o.push_back(ActionHit); if (HasClose()) o.push_back(CloseHit); return o; }
     static LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
@@ -432,6 +462,7 @@ public:
         const bool was = visible_ && !leaving_;
         Look before; if (was) before = Copy();
         spec_ = std::move(spec); done_ = std::move(done); page_ = pageScreen; leaving_ = false; focus_ = 0; hover_ = pressed_ = 0; motion_.ClearInteractions();
+        if (GetCapture() == hwnd_) ReleaseCapture();   // a press on the previous content never completes on this one
         visible_ = true; phase_ = Motion::Now(); Measure(); if (long_) spec_.durationMs = 0;
         if (was) Morph(std::move(before)); else morphing_ = false;
         NativeUI::ConfigureShadowlessPopup(hwnd_, Radius()); chrome_.Resize();
@@ -455,7 +486,7 @@ public:
         spec_ = std::move(spec); Measure(); if (long_) spec_.durationMs = 0;
         const bool restart = spec_.durationMs != duration;
         // A new detail alone (progress) replaces the arriving text: the change on its way keeps its time, frame and opacities.
-        if (width_ != before.width || height_ != before.height || spec_.message != before.spec.message || spec_.icon != before.spec.icon || spec_.kind != before.spec.kind) Morph(std::move(before));
+        if (width_ != before.width || height_ != before.height || spec_.message != before.spec.message || spec_.icon != before.spec.icon || spec_.kind != before.spec.kind) { Morph(std::move(before)); DropPress(); }
         HideTip();
         NativeUI::ConfigureShadowlessPopup(hwnd_, Radius()); Place(1, false); chrome_.Resize(); Paint(); ValidateRect(hwnd_, nullptr);
         if (restart) { timing_ = false; remaining_ = spec_.durationMs > 0 ? static_cast<ULONGLONG>(spec_.durationMs) : 0; Resume(); }
@@ -515,13 +546,23 @@ public:
         if (!hwnd_ || !visible_) return;
         if (leaving_) { const float u = Motion::Clamp(Elapsed(now) / (reduced_ ? Layout::reducedMs : Layout::exitMs)); Place(1 - u, false); if (u >= 1) Finish(false); return; }
         if (timing_ && now >= deadline_) { timing_ = false; remaining_ = 0; Leave(false); return; }
-        const bool changing = morphing_; if (changing) StepMorph(now);
+        const bool changing = morphing_; if (changing) { StepMorph(now); RefreshHover(now); }
         const float u = Motion::Clamp(Elapsed(now) / EnterMs());
         Place(1 - (1 - u) * (1 - u) * (1 - u), true); if (changing) chrome_.Resize();
         Paint(); ValidateRect(hwnd_, nullptr);
     }
     // Tests: drive paths without input injection.
     void ActivateForTest(int hit) { Activate(hit); }
+    // Tests: the pointer pressed / released / resting at `hit`'s centre, through the window procedure (the clock: ClockForTest).
+    LPARAM PointForTest(int hit) { const auto b = hit == ActionHit ? ActionBox() : CloseBox(); return MAKELPARAM(Px((b.left + b.right) / 2), Px((b.top + b.bottom) / 2)); }
+    void PressForTest(int hit) { SendMessageW(hwnd_, WM_LBUTTONDOWN, MK_LBUTTON, PointForTest(hit)); }
+    void ReleaseForTest(int hit) { SendMessageW(hwnd_, WM_LBUTTONUP, 0, PointForTest(hit)); }
+    void PointerRestForTest(int hit) { const LPARAM l = PointForTest(hit); cursorForTest_ = {GET_X_LPARAM(l), GET_Y_LPARAM(l)}; cursorSet_ = true; SendMessageW(hwnd_, WM_MOUSEMOVE, 0, l); }
+    void PointerAwayForTest() { cursorSet_ = false; SendMessageW(hwnd_, WM_MOUSELEAVE, 0, 0); }
+    int HoverForTest() const { return hover_; }
+    int PressedForTest() const { return pressed_; }
+    bool TakesForTest(int hit, Motion::Time now) { return Takes(hit, now); }
+    float FadeInForTest(Motion::Time now) const { return morphing_ ? FadeIn(now) : 1.f; }
     void KeyForTest(WPARAM key) { SendMessageW(hwnd_, WM_KEYDOWN, key, 0); }
     void PaintForTest() { Paint(); }
     bool RenderForTest(const std::wstring& root, const wchar_t* png, UINT dpi = 96) { return PopupKit::RenderPng(root, width_, height_, dpi, png, surface_, [this] { Paint(); }); }
