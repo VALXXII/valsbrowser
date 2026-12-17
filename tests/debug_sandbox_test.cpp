@@ -277,6 +277,40 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
         hint.Show(monitor, false); Require(hint.CurrentCopy().key == L"F11", "F11 variant");
         hint.Show(monitor, true, L"jeu.exemple.fr", true); Require(hint.CurrentCopy().prefix == L"Maintenez", "locked keyboard: hold Échap");
         hint.SetHoldProgress(.6f); hint.PaintForTest(); Require(hint.RenderForTest(root, (root + L"/build/sandbox/render_fullscreen_locked.png").c_str(), 192), "hint renders (PNG)"); hint.Frame(Motion::Now() + Motion::Milliseconds(5000)); Require(hint.Visible(), "stays while Échap is held");
+        // QA Fenêtres 11: every change starts from what is on screen (no jump to 0 or to 1).
+        hint.HideNow(); hint.Show(monitor, false); hint.Frame(Motion::Now() + Motion::Milliseconds(400));
+        Require(hint.AlphaForTest() > .99f && hint.SlideForTest() < .01f, "11: in place");
+        hint.Hide(); hint.Frame(Motion::Now() + Motion::Milliseconds(100));
+        {   const float a = hint.AlphaForTest(); Require(a > .3f && a < .7f, "11: half faded out");
+            hint.Show(monitor, true, L"video.example");
+            Require(hint.Visible() && std::fabs(hint.AlphaForTest() - a) < .05f && hint.SlideForTest() < .01f, "11 (a): shown again while it fades out: from its opacity, no new slide");
+            hint.Frame(Motion::Now() + Motion::Milliseconds(40)); Require(hint.AlphaForTest() > a + .1f && hint.SlideForTest() < .01f, "11 (a): and up from there"); }
+        hint.HideNow(); hint.Show(monitor, false); hint.Frame(Motion::Now() + Motion::Milliseconds(40));
+        {   const float a = hint.AlphaForTest(), s = hint.SlideForTest(); Require(a > .3f && a < .9f && s > .5f, "11: entering");
+            hint.Show(monitor, false);
+            Require(std::fabs(hint.AlphaForTest() - a) < .01f && std::fabs(hint.SlideForTest() - s) < .01f, "11 (c): shown again while it enters: the entry goes on, no jump to its place");
+            hint.Hide(); hint.Frame(Motion::Now() + Motion::Milliseconds(1));
+            Require(hint.LeavingForTest() && hint.AlphaForTest() <= a + .01f && hint.AlphaForTest() > a - .1f && std::fabs(hint.SlideForTest() - s) < .01f, "11 (b): hidden while it enters: fades from where it is, never up to full");
+            hint.Frame(Motion::Now() + Motion::Milliseconds(static_cast<int>(200 * a) + 20)); Require(!hint.LeavingForTest() && !hint.Visible(), "11 (b): gone at the 200 ms pace"); }
+        // QA Fenêtres 1: the pointer at the top brings it back (Paper p-V-0 « QC Fenêtres 1 »).
+        {   hint.HideNow(); hint.Show(monitor, false); hint.HideNow(); const auto t0 = Motion::Now(); const POINT top{monitor.left + 300, monitor.top + 1};
+            const auto at = [&](int ms) { return t0 + Motion::Milliseconds(ms); };
+            const LONG near = static_cast<LONG>(std::lround(60 * scale)), far = static_cast<LONG>(std::lround(200 * scale));
+            hint.Pointer(top, false, true, at(0)); hint.Pointer(top, false, true, at(400)); Require(!hint.Visible(), "1: nothing while not watching (not full screen)");
+            hint.Watch(true); Require(hint.Watching(), "1: watching");
+            hint.Pointer(top, false, true, at(0)); hint.Pointer({top.x + 400, top.y + 2}, false, true, at(250)); Require(!hint.Visible(), "1: not before 300 ms");
+            hint.Pointer({top.x + 200, top.y}, false, true, at(320)); Require(hint.Visible() && hint.CurrentCopy().key == L"F11", "1: back after 300 ms in the top band, moving inside it");
+            hint.Pointer({top.x, monitor.top + near}, false, true, at(5000)); hint.Frame(at(5010)); Require(hint.Visible() && hint.AlphaForTest() > .99f, "1: stays while the pointer is within 88 DIP of the top (no 3 s limit)");
+            hint.Pointer({top.x, monitor.top + far}, false, true, at(5100)); hint.Frame(at(5550)); Require(hint.Visible(), "1: still there under 600 ms after the pointer left");
+            hint.Frame(at(5650)); Require(hint.LeavingForTest(), "1: leaves 600 ms after the pointer left");
+            hint.Frame(at(5750)); const float a = hint.AlphaForTest(); Require(a > .3f && a < .7f, "1: fading out (200 ms, linear)");
+            hint.Pointer({top.x, monitor.top + near}, false, true, at(5760)); Require(hint.Visible() && std::fabs(hint.AlphaForTest() - a) < .05f, "1: the pointer back while it fades: from its opacity");
+            hint.HideNow(); hint.Pointer(top, false, true, at(6000)); hint.Pointer(top, false, true, at(6400)); Require(hint.Visible(), "1: again");
+            hint.HideNow(); hint.Pointer(top, true, true, at(7000)); hint.Pointer(top, true, true, at(7400)); Require(!hint.Visible(), "1: not while a mouse button is held (a click, a drag)");
+            hint.Pointer(top, false, false, at(7500)); hint.Pointer(top, false, false, at(7900)); Require(!hint.Visible(), "1: not while another window is in front");
+            const POINT beside{monitor.right + 10, monitor.top + 1}; hint.Pointer(beside, false, true, at(8000)); hint.Pointer(beside, false, true, at(8400)); Require(!hint.Visible(), "1: not from another monitor");
+            hint.Pointer(top, false, true, at(8500)); hint.Pointer({top.x, monitor.top + far}, false, true, at(8600)); hint.Pointer(top, false, true, at(8700)); hint.Pointer(top, false, true, at(8900)); Require(!hint.Visible(), "1: a quick pass through the band does nothing");
+            hint.Watch(false); hint.Pointer(top, false, true, at(9000)); hint.Pointer(top, false, true, at(9400)); Require(!hint.Visible() && !hint.Watching(), "1: nothing once full screen is left"); }
         hint.Dispose();
     }
     // --- Shortcuts panel (C5 Ctrl+/).

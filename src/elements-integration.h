@@ -855,7 +855,8 @@ void ApplyFullscreen(bool wasFull){
     Layout();
     // C7: the pill names the real origin of the page that took the screen (« Cette page » only
     // without one). No keyboard-lock variant here: WebView2 exposes no keyboard-lock signal.
-    if(full){auto t=Active();fullscreenHint.Show(MonitorScreenRect(),fullscreen.page,fullscreen.page&&t?OriginLabel(t->uri):std::wstring());}else fullscreenHint.Hide();
+    // QA Fenêtres 1: while full screen, the pointer at the top brings the hint back (fullscreen-hint.h Watch).
+    if(full){auto t=Active();fullscreenHint.Show(MonitorScreenRect(),fullscreen.page,fullscreen.page&&t?OriginLabel(t->uri):std::wstring());fullscreenHint.Watch(true);}else{fullscreenHint.Watch(false);fullscreenHint.Hide();}
     RequestElementFrame();
 }
 void SetPageFullscreen(const std::shared_ptr<Tab>& t,bool on){

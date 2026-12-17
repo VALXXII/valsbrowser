@@ -212,6 +212,13 @@ int wmain(int argc, wchar_t** argv) {
         BothKinds(a, "side, windowed"); ShowWindow(window, SW_MAXIMIZE); Relayout(); BothKinds(a, "side, maximized");
         Expect(chrome.sidebar && !chrome.contentOnly, "side layout back after fullscreen");
         settings.focusMode = true; Relayout(); BothKinds(a, "side + Mode Focus, maximized"); settings.focusMode = false; Relayout(); }
+    // 7. QA Fenêtres 1: while full screen the hint watches the pointer at the top (src/fullscreen-hint.h), and stops after.
+    {   Expect(fullscreenHint.Create(instance, window, base), "hint created");
+        ToggleBrowserFullscreen(); Pump();
+        Expect(fullscreenHint.Watching() && fullscreenHint.Visible() && fullscreenHint.CurrentCopy().key == L"F11", "F11: the hint shows and watches the pointer");
+        ToggleBrowserFullscreen(); Pump(); Expect(!fullscreenHint.Watching() && !InFullscreen(), "F11 off: no longer watched");
+        a->pageFullscreen = true; SetPageFullscreen(a, true); Pump(); Expect(fullscreenHint.Watching(), "a page's fullscreen: watched too (its « Échap » hint comes back the same way)");
+        a->pageFullscreen = false; SetPageFullscreen(a, false); Pump(); Expect(!fullscreenHint.Watching(), "page fullscreen off: no longer watched"); }
 
     std::printf("%s: %d checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);
     // The window and its desktop end with the process at once (no WM_DESTROY path, no static teardown of the browser's
