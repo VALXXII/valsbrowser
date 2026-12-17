@@ -128,12 +128,12 @@ void CheckSavedKept(int id,std::wstring path,std::shared_ptr<std::atomic<int>> d
 std::wstring SavedKeptSource(const std::wstring& uri){return uri.empty()?L"about:internet":uri;}   // i18n-exempt: URL zone (an unknown source is the internet)
 void SaveKeptAs(int id){
     auto* item=FindDownload(id);if(!item||!DL::KeptAside(*item))return;
-    if(!KeptCopyAccepted(item->kept)){std::vector<DL::Item> one{*item};VetKeptCopies(one,L"Save as");*item=one[0];SaveDownloads();DownloadsChanged();return;}
-    if(!KeptCopyThere(*item)){KeptCopyGoneNow(*item,L"before Save as");return;}   // review 2: checked before the dialog opens
+    if(!KeptCopyAccepted(item->kept)){std::vector<DL::Item> one{*item};VetKeptCopies(one,L"Save as");*item=one[0];SaveDownloads();DownloadsChanged();return;}   // i18n-exempt: log text
+    if(!KeptCopyThere(*item)){KeptCopyGoneNow(*item,L"before Save as");return;}   // review 2: checked before the dialog opens (i18n-exempt: log text)
     std::wstring path=item->path;bool chosen=false;
     if(!AskDownloadPath(path,std::filesystem::path(item->path).parent_path().wstring(),&chosen)||!chosen)return;
     item=FindDownload(id);if(!item||!DL::KeptAside(*item)||!KeptCopyAccepted(item->kept))return;   // the dialog pumps messages: the row may have changed
-    if(!KeptCopyThere(*item)){KeptCopyGoneNow(*item,L"while the save dialog was open");return;}
+    if(!KeptCopyThere(*item)){KeptCopyGoneNow(*item,L"while the save dialog was open");return;}   // i18n-exempt: log text
     const auto copy=item->kept;
     if(!MoveFileExW(copy.c_str(),path.c_str(),MOVEFILE_COPY_ALLOWED|MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){   // the dialog asked before replacing
         const DWORD error=GetLastError();Log(L"DOWNLOAD kept aside: Save as failed ("+std::to_wstring(error)+L")");
@@ -174,7 +174,7 @@ void DeleteKeptCopy(int id){
 }
 void AskDeleteKeptCopy(int id){
     auto* item=FindDownload(id);if(!item||!DL::KeptAside(*item))return;
-    if(!KeptCopyThere(*item)){KeptCopyGoneNow(*item,L"before the delete question");return;}   // nothing to delete: the row says it, « Retirer » takes it away
+    if(!KeptCopyThere(*item)){KeptCopyGoneNow(*item,L"before the delete question");return;}   // nothing to delete: the row says it, « Retirer » takes it away (i18n-exempt: log text)
     Log(L"DOWNLOAD kept aside: delete question asked");
     AskModal(DeleteKeptCopySpec(DL::FileName(item->path)),nullptr,[id](const NativeChrome::Modal::Result& r){Log(std::wstring(L"DOWNLOAD kept aside: delete question answered ")+(r.button==NativeChrome::Modal::AcceptButton?L"Delete":L"Cancel"));if(r.button==NativeChrome::Modal::AcceptButton)DeleteKeptCopy(id);});
 }
