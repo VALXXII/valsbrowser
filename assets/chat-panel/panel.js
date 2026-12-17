@@ -313,9 +313,12 @@
     if (at && S.newCount) { S.newCount = 0; newSteps.hidden = true; }
     bFade(); noteLog();
   }, { passive: true });
+  // The end of the thread's own content: never the brief overflow of a row sliding below it (a FLIP transform). Glued to
+  // scrollHeight, the thread followed that overflow one frame after a list opened and came back (11 px, cas 15's list).
+  const logEnd = () => Math.max(0, Math.ceil(scroller.scrollTop + log.getBoundingClientRect().bottom - scroller.getBoundingClientRect().top - scroller.clientTop - scroller.clientHeight));
   // Item heights settle after layout (content-visibility, fonts, code blocks): stay glued to the end.
   if (window.ResizeObserver) {
-    new ResizeObserver(() => { if (S.atBottom) scroller.scrollTop = scroller.scrollHeight; noteLog(); publishSize(); }).observe(log);
+    new ResizeObserver(() => { if (S.atBottom) scroller.scrollTop = logEnd(); noteLog(); publishSize(); }).observe(log);
     // cards #5: in the panel too — a request's card (or the input growing) makes the thread's box shorter: glued to the
     // end, the last lines stay above the dock instead of sliding under it
     new ResizeObserver(() => { pinAfterDock(); if (BUB()) bFade(); }).observe(scroller);
@@ -344,7 +347,7 @@
   function stick() {
     if (scrollQueued) return;
     scrollQueued = true;
-    requestAnimationFrame(() => { scrollQueued = false; if (S.atBottom) scroller.scrollTop = scroller.scrollHeight; });
+    requestAnimationFrame(() => { scrollQueued = false; if (S.atBottom) scroller.scrollTop = logEnd(); });
   }
   function noteNew(n) {
     if (S.replay || S.atBottom) return;
@@ -3089,7 +3092,7 @@
     return out;
   }
   // stay glued to the end at once (not at the next frame) so the slides start from the final scroll
-  function pinNow() { if (S.atBottom) scroller.scrollTop = scroller.scrollHeight; }
+  function pinNow() { if (S.atBottom) scroller.scrollTop = logEnd(); }
   // a node leaves: it stays where it was on screen and fades; the rest slides into its place. Its ghost lives in a layer of
   // its own over the thread (`.cb-ghosts`), OUT of the scrolled content: left in it (absolute), it kept the content as tall
   // as before, the scroll could not follow the change, and its removal 150 ms later made the browser clamp the scroll — the
