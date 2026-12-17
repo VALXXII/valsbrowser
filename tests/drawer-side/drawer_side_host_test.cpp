@@ -263,7 +263,8 @@ int wmain(int argc, wchar_t** argv) {
             Expect(!TipComing(), name + ": not the toolbar's tooltip");
             const auto box = sideTip.Target();
             Expect(Near(box.left, r0.rect.right + 8, .01f) && Near((box.top + box.bottom) / 2, (r0.rect.top + r0.rect.bottom) / 2, .51f), name + ": 8 DIP right of the hovered " + (compact ? "plate" : "row") + ", centred on it (" + std::to_string(box.left) + ")");
-            Expect(Near(box.Height(), 56, .01f) && sideTip.Current().title == L"Planete" && sideTip.Current().address == L"planete.test", name + ": title, then icon + address (56 high)");
+            Expect(Near(box.Height(), compact ? 78 : 56, .01f) && sideTip.Current().title == L"Planete" && sideTip.Current().address == L"planete.test", name + ": title, then icon + address (" + (compact ? "78 high with the hint line" : "56 high") + ")");
+            Expect(sideTip.Current().hint == (compact ? std::wstring(TR(sidebar_tab_close_hint)) : std::wstring()), name + (compact ? ": « Onglets » 17 A, the hint line under the address" : ": no hint line (the row has its ✕)"));
             Pump(500);
             {   const RECT pl = sideTip.Placed(); const float m = ST::Window::Margin();
                 Expect(sideTip.WindowShown() && sideTip.Presents() > 0 && pl.left == origin.x + (LONG)std::lround((box.left - m) * s) && pl.top == origin.y + (LONG)std::lround((box.top - m) * s),
@@ -275,7 +276,8 @@ int wmain(int argc, wchar_t** argv) {
             Pump(400);
             const auto rt = regionOf(tile);
             if (rt.id) { HoverOver(tile); Expect(sideTip.Shown() && sideTip.Item() == tile && sideTip.Current().title == L"Le Monde" && sideTip.Current().address == L"lemonde.fr", name + ": a favourite's tip (title, then its address)");
-                         Expect(Near(sideTip.Target().left, rt.rect.right + 8, .01f), name + ": 8 DIP right of the favourite's tile"); }
+                         Expect(Near(sideTip.Target().left, rt.rect.right + 8, .01f), name + ": 8 DIP right of the favourite's tile");
+                         Expect(sideTip.Current().hint.empty(), name + ": a favourite's tip has no hint line"); }
             else Expect(false, name + ": the favourite's tile is laid out");
             ChromeTipHide();   // a click
             Expect(!sideTip.Shown(), name + ": a click: it goes");
@@ -292,11 +294,67 @@ int wmain(int argc, wchar_t** argv) {
         // The keyboard in the compact column: at once.
         settings.tabsPosition = BrowserSettings::TabsPosition::Compact; ApplyLayout(); Relayout(); sideTip.HideNow(); chromeTip.HideNow();
         ChromeTipFocus(NativeChrome::TabBase + 1); Expect(sideTip.Shown() && sideTip.Item() == NativeChrome::TabBase + 1 && !chromeTip.Visible(), "Infobulle B, compact, keyboard focus on a tab: its tip at once");
+        Expect(sideTip.Current().hint.empty(), "« Onglets » 17 A: no hint line on keyboard focus (Ctrl+W, the Menu key)");
         ChromeTipFocus(0); Expect(!sideTip.Shown(), "Infobulle B, keyboard focus gone: it goes");
         // Reduced motion: a fade only (no slide, no scale).
         sideTip.HideNow(); sideTip.SetReducedMotion(true); HoverOver(NativeChrome::TabBase);
         { const auto f = sideTip.MotionForTest().At(NativeChrome::Motion::Now()); Expect(sideTip.Shown() && Near(f.dx, 0) && Near(f.scale, 1), "Infobulle B, reduced motion: no slide, no scale"); }
         sideTip.SetReducedMotion(false); HoverNowhere(); Pump(300); sideTip.HideNow();
+        // ---- « Onglets » 16 / 17 A (valeurs-onglets-panneau.md): the title on up to 3 lines, the compact column's hint
+        // line « Clic milieu ou clic droit › Fermer », and what it says is true: both close the POINTED tab. ----
+        {   const int tab0 = NativeChrome::TabBase;
+            const std::wstring longTitle = L"Le guide complet pour bien choisir son vélo électrique en 2026 : autonomie, poids, prix, entretien et accessoires expliqués simplement à tous";
+            auto showTip = [&](int id, int ms) { sideTip.HideNow(); chromeTip.HideNow(); chromeTipMute.Reset(); HoverNowhere(); Pump(50); HoverOver(id); Pump(ms); };
+            settings.tabsPosition = BrowserSettings::TabsPosition::Compact; ApplyLayout(); Relayout();
+            for (auto locale : {I18n::Locale::Fr, I18n::Locale::En}) {
+                I18n::SetForProcess(locale); const std::wstring lang = locale == I18n::Locale::Fr ? L"fr" : L"en"; const std::string name = std::string("17 A ") + (locale == I18n::Locale::Fr ? "FR" : "EN");
+                const std::wstring hint = TR(sidebar_tab_close_hint);
+                a->title = L"Planete"; a->home = false; Relayout(); showTip(tab0, 400);
+                {   const auto& c = sideTip.Current(); const auto box = sideTip.Target();
+                    Expect(c.hint == hint && c.lines == 1 && Near(box.Height(), 78, .01f), name + ": one-line title, address, hint: 78 high (" + std::to_string(box.Height()) + ")"); }
+                sideTip.SaveForTest((out + L"\\side-tip-17a-one-line-" + lang + L".png").c_str());
+                a->title = longTitle; Relayout(); showTip(tab0, 400);
+                {   const auto& c = sideTip.Current(); const auto box = sideTip.Target();
+                    Expect(c.lines == 3 && !c.shown.empty() && c.shown.back() == L'\u2026' && c.shown.size() < longTitle.size(), "16 / " + name + ": a long title on 3 lines, the 3rd ending with « … »");
+                    Expect(Near(box.Height(), 118, .01f) && Near(box.Width(), 300, .01f) && c.hint == hint, "16 / " + name + ": 3 lines + address + hint: 118 high, 300 wide (" + std::to_string(box.Height()) + " x " + std::to_string(box.Width()) + ")"); }
+                sideTip.SaveForTest((out + L"\\side-tip-16-long-title-" + lang + L".png").c_str());
+                a->title = L"Planete"; a->home = true; Relayout(); showTip(tab0, 400);
+                {   const auto& c = sideTip.Current(); const auto box = sideTip.Target();
+                    Expect(c.address.empty() && c.title == TR(tab_new) && c.hint == hint && Near(box.Height(), 56, .01f), name + ": a tab without an address: the hint right under the title, 56 high (" + std::to_string(box.Height()) + ")"); }
+                sideTip.SaveForTest((out + L"\\side-tip-17a-no-address-" + lang + L".png").c_str());
+                a->home = false; Relayout();
+            }
+            I18n::SetForProcess(I18n::Locale::Fr);
+            // The complete column: the title wraps too, no hint line (its rows have their ✕).
+            settings.tabsPosition = BrowserSettings::TabsPosition::Side; ApplyLayout(); a->title = longTitle; Relayout(); showTip(tab0, 700);
+            Expect(sideTip.Shown() && sideTip.Current().lines == 3 && sideTip.Current().hint.empty() && Near(sideTip.Target().Height(), 96, .01f), "16: complete column, a long title on 3 lines, no hint: 96 high (" + std::to_string(sideTip.Target().Height()) + ")");
+            sideTip.SaveForTest((out + L"\\side-tip-16-long-title-complete-fr.png").c_str());
+            a->title = L"Planete"; sideTip.HideNow(); HoverNowhere();
+            // What the hint says, in the compact column, on a tab that is NOT the active one (and then on the active one).
+            settings.tabsPosition = BrowserSettings::TabsPosition::Compact; ApplyLayout(); Relayout();
+            auto centre = [](int id) { const RECT r = RegionRect(id); return MAKELPARAM((r.left + r.right) / 2, (r.top + r.bottom) / 2); };
+            auto has = [](const std::shared_ptr<Tab>& t) { return std::find(pages.begin(), pages.end(), t) != pages.end(); };
+            // Three fresh tabs, `active` selected; `button` up over tab `pointed`; the pointed one must be the one closed.
+            auto trial = [&](int active, int pointed, UINT button, const std::string& what) {
+                std::shared_ptr<Tab> t[3] = {MakeTab(L"Un"), MakeTab(L"Deux"), MakeTab(L"Trois")};
+                pages = {t[0], t[1], t[2]}; current = active; Relayout();
+                const RECT r = RegionRect(tab0 + pointed);
+                Expect(r.right > r.left && r.bottom > r.top, what + ": the pointed plate is laid out");
+                SendMessageW(window, button, 0, centre(tab0 + pointed)); Pump(100);
+                bool rest = pages.size() == 2 && !has(t[pointed]); for (int k = 0; k < 3; ++k) if (k != pointed) rest = rest && has(t[k]);
+                Expect(rest, what + ": the pointed tab closed, the two others still open");
+                if (active != pointed) Expect(Active() == t[active], what + ": the active tab stays active");
+            };
+            trial(0, 1, WM_MBUTTONUP, "17 A, middle click on an inactive tab");
+            trial(1, 1, WM_MBUTTONUP, "17 A, middle click on the active tab");
+            std::wstring seen; int menus = 0;
+            menuChoiceForTest = [&](const std::vector<CM::Item>& items) { ++menus; for (auto& i : items) if (!i.separator && i.label == TR(cmd_close_tab)) { seen = i.label; return i.enabled ? i.id : 0; } return 0; };
+            trial(0, 2, WM_RBUTTONUP, "17 A, right click › « Fermer l’onglet » on an inactive tab");
+            Expect(menus == 1 && seen == TR(cmd_close_tab), "17 A: the right click opened the tab's menu, « Fermer l’onglet » in it");
+            trial(2, 2, WM_RBUTTONUP, "17 A, right click › « Fermer l’onglet » on the active tab");
+            menuChoiceForTest = nullptr;
+            pages = {a, MakeTab(L"Notes")}; current = 0; Relayout();
+        }
         pages.pop_back(); settings.tabsPosition = BrowserSettings::TabsPosition::Top; ApplyLayout(); Relayout();
     }
     // ---- 8. Side Mode Focus: the toolbar menus opened by their shortcut come from the column (owner, 2026-11-26: Ctrl+J

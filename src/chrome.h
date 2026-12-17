@@ -1371,7 +1371,7 @@ public:
         else{sidebarPopover=false;sidePop={};}
         const auto& C=SideColumn();const bool full=C.mode==SB::Mode::Complete;
         tips.reserve(count);for(int i=0;i<count;i++){const std::wstring title=titles&&i<(int)titles->size()?(*titles)[i]:L"";std::wstring t=title.empty()?std::wstring(i<(int)sideHome.size()&&sideHome[i]?TR(tab_new):TR(chrome_tab_untitled_tip)):title;
-            const std::wstring d=i<(int)sideDetails.size()?sideDetails[i]:L"";if(!full)t+=L"\n"+(d.empty()?std::wstring(TR(sidebar_middle_click_close)):TRF(sidebar_tab_detail,d));tips.push_back(t);}
+            tips.push_back(t);}   /* the side column's tab rows show Infobulle B (src/side-tip.h), not this tip */
         // Column (the one over the page first: it wins the hit test where it covers the compact column).
         brandTip=profileButton.shown?(profileButton.privateWindow?std::wstring(TR(chrome_tip_private_window)):TRF(chrome_tip_profile,profileButton.name)):TRF(chrome_tip_tab_list,std::to_wstring(count));
         regions.push_back({900,R(C.profile),brandTip.c_str()});

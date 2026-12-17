@@ -2276,8 +2276,12 @@ float SideColumnRight(){return chrome.SideColumn().column;}
 bool SideTipItem(const NativeChrome::Region& r){return chrome.sidebar&&(NativeChrome::IsTab(r.id)||NativeChrome::IsBookmark(r.id))&&r.rect.right<=SideColumnRight()+.5f;}
 // `atOnce`: the keyboard (no delay, as in the compact column).
 void SideTipHover(const NativeChrome::Region& r,bool atOnce=false){
-    const bool compact=atOnce||chrome.SideColumn().mode==NativeChrome::Sidebar::Mode::Compact;
-    sideTip.Hover(r.id,{r.rect.left,r.rect.top,r.rect.right,r.rect.bottom},SideTipContent(r.id),compact,SideTipPanelLeft);}
+    const bool column=chrome.SideColumn().mode==NativeChrome::Sidebar::Mode::Compact,compact=atOnce||column;
+    auto content=SideTipContent(r.id);
+    // « Onglets » 17 A: in the compact column (no close button), a tab hovered with the pointer says how to close it;
+    // not on keyboard focus (Ctrl+W and the Menu key), not on favourites, not in the complete column (its ✕ shows).
+    if(column&&!atOnce&&NativeChrome::IsTab(r.id))content.hint=TR(sidebar_tab_close_hint);
+    sideTip.Hover(r.id,{r.rect.left,r.rect.top,r.rect.right,r.rect.bottom},content,compact,SideTipPanelLeft);}
 bool ChromeTipMenuOpen(int id){
     if(!id)return false;
     if(id==chrome.latched||id==chrome.bandOpen)return true;

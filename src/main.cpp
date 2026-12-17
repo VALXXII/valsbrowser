@@ -4148,7 +4148,9 @@ MenuPlacement PlaceMenu(const D2D1_RECT_F& control,float chromeWidth,UINT dpi){
 }
 // Every right-click menu is the native one (src/context-menu.h). `anchor` is the chrome
 // region a keyboard-opened menu belongs to; 0 opens it at the pointer.
+std::function<int(const std::vector<CM::Item>&)> menuChoiceForTest;   // host tests: the row chosen, without the modal menu
 int ShowMenu(const std::vector<CM::Item>& items,int anchor){
+    if(menuChoiceForTest)return menuChoiceForTest(items);
     POINT p{};GetCursorPos(&p);
     auto region=anchor?std::find_if(chrome.regions.begin(),chrome.regions.end(),[anchor](const NativeChrome::Region& r){return r.id==anchor;}):chrome.regions.end();
     if(region==chrome.regions.end())return contextMenu.Track(items,p,nullptr,false,motion.ReducedMotion());
