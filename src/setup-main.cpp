@@ -405,6 +405,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             else if (id == IdLaunch) g.options.launch = !g.options.launch;
             else if (id == IdRemoveData) g.removeData = !g.removeData;
             else if (id == IdPrimary) Primary();
+            else if (id == IDCANCEL && g.page == Page::Done) DestroyWindow(hwnd);  // Échap closes « Terminé »: never « Ouvrir Browser »
             else if (id == IdSecondary || id == IDCANCEL) Secondary();
             if (id == IdDesktop || id == IdLaunch || id == IdRemoveData) InvalidateRect(GetDlgItem(hwnd, id), nullptr, TRUE);
             return 0;
@@ -488,7 +489,7 @@ int RunWindow(HINSTANCE hi) {
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
-            SendMessageW(g.window, WM_COMMAND, MAKEWPARAM(IdSecondary, BN_CLICKED), 0);
+            SendMessageW(g.window, WM_COMMAND, MAKEWPARAM(IDCANCEL, BN_CLICKED), 0);
             continue;
         }
         if (IsDialogMessageW(g.window, &msg)) continue;
