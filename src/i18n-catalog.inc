@@ -262,10 +262,12 @@ I18N(chat_wait_permission, L"{0} attend votre accord sur {1}.", L"{0} is waiting
 I18N(chat_action_show, L"Voir", L"Show")
 I18N(chat_mark_waiting, L"En attente", L"Waiting")
 I18N(chat_mode_ask_desc, L"Propose chaque modification.", L"Proposes every change.")
-I18N(chat_mode_auto, L"Automatique", L"Auto")  // the owner, 17 Dec 2026: in French when Browser is (Designer's words); English unchanged
-I18N(chat_mode_edits, L"Modifier seul", L"Accept edits")  // the owner, 17 Dec 2026: in French when Browser is (Designer's words); English unchanged
-I18N(chat_mode_edits_desc, L"Modifie les fichiers sans demander.", L"Automatically accept all file edits")  // the owner, 17 Dec 2026 (Designer's words)
-I18N(chat_mode_auto_desc, L"{0} décide seul des autorisations.", L"{0} handles permission decisions")  // the owner, 17 Dec 2026 (Designer's words; {0}: Claude, Codex)
+// the owner, 17 Dec 2026: « Modifier seul » and « Automatique » in French when Browser is (Designer's words; {0}: Claude, Codex);
+// English unchanged
+I18N(chat_mode_auto, L"Automatique", L"Auto")
+I18N(chat_mode_edits, L"Modifier seul", L"Accept edits")
+I18N(chat_mode_edits_desc, L"Modifie les fichiers sans demander.", L"Automatically accept all file edits")
+I18N(chat_mode_auto_desc, L"{0} décide seul des autorisations.", L"{0} handles permission decisions")
 I18N(chat_mode_plan, L"Planifier", L"Plan")
 I18N(chat_mode_plan_desc, L"Propose un plan, ne touche à aucun fichier.", L"Proposes a plan, touches no file.")
 I18N(chrome_tip_private_window, L"Fenêtre privée (Ctrl+Maj+M)", L"Private window (Ctrl+Shift+M)")
