@@ -353,7 +353,17 @@ public:
             return false;
         }
         DropDraft(true); ClearNameError(); value_.name = text;
-        if (text != savedName_) { savedName_ = text; if (hooks_.changed) hooks_.changed(value_, Name); if (savedName_ != text) { Invalidate(); return false; } }   // not written: the host showed the saved name again
+        if (text != savedName_) {
+            const std::wstring before = savedName_; savedName_ = text;
+            if (hooks_.changed) hooks_.changed(value_, Name);
+            if (showError_) {   // refused by the host (the name was taken meanwhile in another window): the saved name stays, the text stays as a draft with its reason
+                savedName_ = before; value_.name = before;
+                if (style_ == Style::Drawer) if (auto* d = DraftOf()) { d->name = true; d->nameText = raw; d->error = error_; }
+                if (name_ && NameText() != raw) SetNameText(raw);
+                Invalidate(); return false;
+            }
+            if (savedName_ != text) { Invalidate(); return false; }   // not written: the host showed the saved name again
+        }
         if (name_ && NameText() != text) SetNameText(text);
         Invalidate(); return true;
     }
@@ -502,7 +512,7 @@ public:
     std::vector<Accessibility::Node> Nodes(long long base, long long parent, RECT hostScreen) const {
         std::vector<Accessibility::Node> out;
         auto bounds = [&](D2D1_RECT_F r) { return RECT{hostScreen.left + static_cast<LONG>((origin_.x + r.left) * scale_), hostScreen.top + static_cast<LONG>((origin_.y + r.top) * scale_), hostScreen.left + static_cast<LONG>((origin_.x + r.right) * scale_), hostScreen.top + static_cast<LONG>((origin_.y + r.bottom) * scale_)}; };
-        Accessibility::Node name; name.key = base + Name; name.parent = parent; name.role = Accessibility::Role::Edit; name.name = TR(bookmark_field_name); name.value = value_.name; name.help = showError_ ? NameErrorText(error_) : style_ == Style::Drawer ? TR(profile_name_max_drawer) : TR(profile_name_max); name.value = NameText(); name.automationId = L"ProfileName"; name.bounds = bounds(NameField()); out.push_back(name);
+        Accessibility::Node name; name.key = base + Name; name.parent = parent; name.role = Accessibility::Role::Edit; name.name = TR(bookmark_field_name); name.help = showError_ ? NameErrorText(error_) : style_ == Style::Drawer ? TR(profile_name_max_drawer) : TR(profile_name_max); name.value = NameText(); name.automationId = L"ProfileName"; name.bounds = bounds(NameField()); out.push_back(name);
         Accessibility::Node grid; grid.key = base + Icons; grid.parent = parent; grid.role = Accessibility::Role::List; grid.name = TR(profile_icon); grid.automationId = L"ProfileIcons"; grid.focusable = false;
         grid.bounds = bounds({0, IconsTop(), Layout::GridWidth(), IconsTop() + 2 * Layout::cell + Layout::cellGap}); out.push_back(grid);
         const int sel = IconIndex();
@@ -536,7 +546,7 @@ public:
         return false;
     }
     // Test hooks.
-    void TestSetName(const std::wstring& s) { nameText_ = s; if (name_) SetWindowTextW(name_, s.c_str()); else value_.name = s; }
+    void TestSetName(const std::wstring& s) { nameText_ = s; if (name_) SetWindowTextW(name_, s.c_str()); else value_.name = s; if (style_ == Style::Dialog) { value_.name = Profiles::TrimName(s); Invalidate(); } }   // the dialog: as typed
     void TestSetHex(const std::wstring& s) { hexText_ = s; if (hex_) SetWindowTextW(hex_, s.c_str()); }
     void TestAttach(Hooks h, Style s) { hooks_ = std::move(h); style_ = s; }   // hooks without native edits (headless tests)
     void TestFocus(int stop) { focus_ = stop; keyboard_ = true; }
