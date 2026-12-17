@@ -126,6 +126,7 @@ void RunOnboarding(Onboarding::Reason reason) {
     o.hooks.message = [](WPARAM token, LPARAM) { OnboardingImportRead(token); };
     o.hooks.language = [](I18n::Locale l) { if (!UiLanguage::Save(profileRoot, l)) Log(L"ONBOARDING language not saved"); else Log(std::wstring(L"ONBOARDING language ") + (l == I18n::Locale::En ? L"en" : L"fr")); };
     o.hooks.created = [](HWND h) { onboardingWindow = h; };   // where the worker posts its answer
+    o.hooks.log = [](const std::wstring& line) { Log(line); };
     if (onboardingDebug) { o.debug = true; o.tuningFile = profileRoot + L"\\onboarding-tuning.txt"; Log(L"ONBOARDING debug panel (2 -> 3 transition)"); }
     o.stage = &onboardingStage;
     OB::Window ui; onboardingUi = &ui;

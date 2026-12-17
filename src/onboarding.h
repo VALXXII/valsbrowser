@@ -95,6 +95,7 @@ struct Hooks {
     std::function<void(I18n::Locale)> language;                                   // persist the choice
     std::function<void(WPARAM, LPARAM)> message;                                  // Window::HostMessage posted by the host's worker
     std::function<void(HWND)> created;                                            // the window exists (where the worker posts)
+    std::function<void(const std::wstring&)> log;                                 // a line for the browser's log
 };
 struct Options {
     Profiles::Profile seed;                       // the draft the profile board starts from
@@ -1213,7 +1214,22 @@ private:
     // of the window's own after a move to another screen or a DPI change (moved inside it if it would stick out).
     MONITORINFO WorkOf(bool pointer) const {
         MONITORINFO mi{sizeof(mi)}; POINT cursor{}; GetCursorPos(&cursor);
-        GetMonitorInfoW(pointer ? MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY) : MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &mi); return mi;
+        GetMonitorInfoW(pointer ? MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY) : MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST), &mi);
+        ShrinkWorkForTest(mi.rcWork); return mi;
+    }
+    void Note(const std::wstring& line) const { if (options_.hooks.log) options_.hooks.log(line); }
+    // Test only (BROWSER_ANNOTATIONS_TEST=1, the real window on a test machine whose screen is large):
+    // BROWSER_TEST_WORK_AREA=<w>x<h>, in DIP, makes the work area that small from its top-left corner. Only ever smaller:
+    // a larger or malformed value is ignored, with a log line.
+    void ShrinkWorkForTest(RECT& work) const {
+        wchar_t on[8]{}, value[64]{};
+        if (GetEnvironmentVariableW(L"BROWSER_ANNOTATIONS_TEST", on, 8) == 0 || std::wstring(on) != L"1") return;
+        const DWORD n = GetEnvironmentVariableW(L"BROWSER_TEST_WORK_AREA", value, 64); if (n == 0 || n >= 64) return;
+        wchar_t* end = nullptr; const long w = std::wcstol(value, &end, 10); long h = 0; bool ok = end != value && (*end == L'x' || *end == L'X');
+        if (ok) { wchar_t* start = end + 1; h = std::wcstol(start, &end, 10); ok = end != start && *end == 0; }
+        const float s = static_cast<float>(dpi_) / 96; const LONG pw = std::lround(w * s), ph = std::lround(h * s);
+        if (!ok || w <= 0 || h <= 0 || pw > work.right - work.left || ph > work.bottom - work.top) { Note(std::wstring(L"ONBOARDING test work area ignored (not WxH, or larger than the real one): ") + value); return; }   // i18n-exempt: log only
+        work.right = work.left + pw; work.bottom = work.top + ph; Note(std::wstring(L"ONBOARDING test work area ") + value + L" DIP");   // i18n-exempt: log only
     }
     Fit FitOn(const MONITORINFO& mi) const { const float d = 96.f / static_cast<float>(dpi_); return FitFor(dpi_, (mi.rcWork.right - mi.rcWork.left) * d, (mi.rcWork.bottom - mi.rcWork.top) * d); }
     void ApplyFit(Fit f) { k_ = f.k; height_ = f.height; scroll_ = std::clamp(scroll_, 0.f, Overflow()); }
@@ -1226,6 +1242,7 @@ private:
             const int x = std::max<int>(work.left, std::min<int>(now.left, work.right - w)), y = std::max<int>(work.top, std::min<int>(now.top, work.bottom - h));
             SetWindowPos(hwnd_, nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
         }
+        Note(L"ONBOARDING window " + std::to_wstring(w) + L" x " + std::to_wstring(h) + L" px, scale " + std::to_wstring(static_cast<int>(std::lround(k_ * 1000))) + L" per mille, middle scrolls " + std::to_wstring(static_cast<int>(std::lround(Overflow()))));   // i18n-exempt: log only
         NativeUI::ConfigureShadowlessPopup(hwnd_, Layout::radius * k_); chrome_.Resize(); DropLayers();
         if (edit_ && IsWindowVisible(edit_)) PlaceEdit();
     }
