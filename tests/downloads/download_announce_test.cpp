@@ -45,6 +45,16 @@ int main() {
         b.state = State::Completed; Expect(!A::Observe(b).empty(), "retried then finished: said");
         // Cancelled by the person: nothing.
         Item e = Running(L"C:\\dl\\gros.iso"); A::Observe(e); e.state = State::Cancelled; Expect(A::Observe(e).empty(), "cancelled: nothing said");
+        // Rows this session creates start « seen running » (Started): an end before the list was ever observed is said once.
+        Item f; A::Started(f); f.path = L"C:\\dl\\petit.txt"; f.state = State::Completed;
+        Expect(A::Observe(f) == TRF(a11y_status_and_prefix, L"petit.txt", TR(downloads_state_completed)), "instant completion: said");
+        Expect(A::Observe(f).empty(), "instant completion: said once only");
+        Item g; A::Started(g); g.path = L"C:\\dl\\virus.exe"; g.state = State::Failed; g.reason = TR(download_error_network);
+        Expect(A::Observe(g) == TRF(a11y_status_and_prefix, L"virus.exe", FailureText(g.reason)), "failed at the start: said with its reason");
+        Item k; A::Started(k); k.path = L"C:\\dl\\outil2.exe"; k.state = State::InProgress; k.held = true;
+        Expect(A::Observe(k) == TRF(a11y_status_and_prefix, L"outil2.exe", TR(downloads_state_held)), "held at the start: said");
+        Item pdf; pdf.path = L"C:\\dl\\page.pdf"; pdf.state = State::Completed; A::Started(pdf);
+        Expect(A::Observe(pdf) == TRF(a11y_status_and_prefix, L"page.pdf", TR(downloads_state_completed)) && A::Observe(pdf).empty(), "a page saved as PDF: said once");
         // Rows read from the history (never seen running): nothing, whatever their state.
         Item h1; h1.path = L"C:\\dl\\vieux.pdf"; h1.state = State::Completed;
         Item h2; h2.path = L"C:\\dl\\vieux.zip"; h2.state = State::Failed; h2.reason = TR(download_error_network);

@@ -33,6 +33,9 @@ inline std::wstring Spoken(const Item& item) {
     default: return {};
     }
 }
+// A row this session creates (the engine's download, a page saved as PDF) starts « seen running »: its first end is said
+// even when it is already over before the list is first observed (a tiny file, a block at the start, the PDF written).
+inline void Started(Item& item) { item.spoken = Active; }
 // Records the item's category; the words to say when it just reached one that is said (empty otherwise).
 inline std::wstring Observe(Item& item) {
     const Category now = CategoryOf(item), before = static_cast<Category>(item.spoken);
