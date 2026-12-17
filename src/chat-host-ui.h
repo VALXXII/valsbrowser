@@ -1327,7 +1327,8 @@ void OnPanelMessage(const std::string& json) {
         SendOrQueue(T8(id == "mobile" ? I18n::Id::chat_prompt_mobile : I18n::Id::chat_prompt_contrast), {}, {});
         return;
     }
-    if (type == "copy") { DWORD why = 0; const bool ok = ::CopyToClipboard(W(m.Text("text", 400000)), why); if (!ok) Diag(why ? L"copy: the clipboard refused (error " + std::to_wstring(why) + L")" : std::wstring(L"copy: nothing to copy"));   // the refusal's own code (main.cpp) SJ::Value r = SJ::Value::Obj(); r.Set("ok", SJ::Value::Bool(ok)); Send("copy.done", std::move(r)); return; }
+    // the refusal's own code, read where it happened (main.cpp CopyToClipboard)
+    if (type == "copy") { DWORD why = 0; const bool ok = ::CopyToClipboard(W(m.Text("text", 400000)), why); if (!ok) Diag(why ? L"copy: the clipboard refused (error " + std::to_wstring(why) + L")" : std::wstring(L"copy: nothing to copy")); SJ::Value r = SJ::Value::Obj(); r.Set("ok", SJ::Value::Bool(ok)); Send("copy.done", std::move(r)); return; }
     if (type == "link.open") { const std::string url = m.Text("url", 2000); if (url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0) CreateTab(W(url), -1, TR(tab_new), nullptr); else Diag(L"link refused: " + W(ClipUtf8(url, 120))); return; }
     if (type == "file.open") {   // shown in the Explorer (never executed): a file of the project folder only
         std::string rel = m.Text("path", 1024), abs; if (rel.empty() || folder.empty()) return;
