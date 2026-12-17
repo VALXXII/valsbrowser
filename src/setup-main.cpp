@@ -20,6 +20,7 @@
 
 #include "build-info.h"
 #include "elevation.h"
+#include "setup-checkbox-a11y.h"
 #include "setup-core.h"
 #include "setup-uninstall-key.h"
 #include "ui-language.h"
@@ -407,7 +408,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             else if (id == IdPrimary) Primary();
             else if (id == IDCANCEL && g.page == Page::Done) DestroyWindow(hwnd);  // Échap closes « Terminé »: never « Ouvrir Browser »
             else if (id == IdSecondary || id == IDCANCEL) Secondary();
-            if (id == IdDesktop || id == IdLaunch || id == IdRemoveData) InvalidateRect(GetDlgItem(hwnd, id), nullptr, TRUE);
+            if (id == IdDesktop || id == IdLaunch || id == IdRemoveData) {
+                InvalidateRect(GetDlgItem(hwnd, id), nullptr, TRUE);
+                SetupCheckboxA11y::Toggled(GetDlgItem(hwnd, id));
+            }
             return 0;
         }
         case MsgProgress: {
@@ -437,7 +441,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             DestroyWindow(hwnd);
             return 0;
-        case WM_DESTROY: PostQuitMessage(0); return 0;
+        case WM_DESTROY:
+            for (HWND box : {g.desktop, g.launch, g.removeDataBox}) SetupCheckboxA11y::Clear(box);
+            PostQuitMessage(0);
+            return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
@@ -481,6 +488,10 @@ int RunWindow(HINSTANCE hi) {
     g.removeDataBox = button(IdRemoveData, TR(setup_remove_data));
     g.secondary = button(IdSecondary, TR(setup_btn_cancel));
     g.primary = button(IdPrimary, TR(setup_btn_install));
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // Dynamic Annotation of the three option boxes (check box role + state)
+    SetupCheckboxA11y::Annotate(g.desktop, &g.options.desktop);
+    SetupCheckboxA11y::Annotate(g.launch, &g.options.launch);
+    SetupCheckboxA11y::Annotate(g.removeDataBox, &g.removeData);
     Layout();
     SetPage(Page::Options);
     ShowWindow(g.window, SW_SHOWNORMAL);
