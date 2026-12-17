@@ -448,6 +448,8 @@ def existing_fixtures() -> None:
     fixture('download_file_kinds_test', [*STRICT, '-municode', *TVG, 'tests/downloads/download_file_kinds_test.cpp', 'src/native-lottie.cpp', THORVG,
             '-ld2d1', '-ldwrite', '-lwindowscodecs', '-lole32', '-luuid', '-lcomctl32', '-lgdi32', '-ldwmapi', '-lshell32'],
             [ROOT, downloads_evidence])
+    # Screen readers: a download finished, failed, blocked or held is said once, several together as one message (no window)
+    fixture('download_announce_test', [*STRICT, 'tests/downloads/download_announce_test.cpp'])
     # Browsing history drawer opened by the toolbar button (same line as test-history.ps1)
     history_evidence = ROOT / 'build/history-qa'
     history_evidence.mkdir(parents=True, exist_ok=True)

@@ -27,6 +27,7 @@
 #include "native-ui.h"
 #include "frame-clock.h"
 #include "download-panel.h"
+#include "download-announce.h"   // screen readers: a download finished, failed or waiting for a decision, said once
 #include "kept-downloads.h"   // « Conserver »: our own names for kept bytes, and what a killed browser left of them
 #include "history-panel.h"
 #include "settings.h"
@@ -1872,7 +1873,8 @@ std::wstring MotionLabReplay(NativeChrome::Tuning::Group group){
     return std::wstring(L"Rejoué : ")+T::GroupName(group)+done;
 }
 // i18n-exempt-end
-void DownloadsChanged(){if(WorkspaceParked())return; /* a hidden profile's event: the window shows another profile */downloadPanel.Changed();downloadDrawer.Changed();}
+void AnnounceDownloads();
+void DownloadsChanged(){if(WorkspaceParked())return; /* a hidden profile's event: the window shows another profile */downloadPanel.Changed();downloadDrawer.Changed();AnnounceDownloads();}
 bool HasZoneMark(const std::wstring& path);
 // Can a zone mark exist where the file is? A volume with named streams (not FAT32 / exFAT) and zone information kept by
 // policy (Attachments\SaveZoneInformation is not 1). Test hook BROWSER_TEST_HELD_UNMARKABLE=1 (never in a release build).
@@ -2441,7 +2443,7 @@ void TrackDownload(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab,std
     ICoreWebView2DownloadOperation* raw=nullptr;if(FAILED(args->get_DownloadOperation(&raw))||!raw){Log(L"DOWNLOAD operation unavailable");return;}
     auto entry=std::make_shared<DownloadOperation>();entry->op.p=raw;entry->owner=WorkspaceNow();entry->tab=tab;entry->view=std::move(view);   // the profile that started it (scope of DownloadStarting)
     auto* again=retryOf?FindDownload(retryOf):nullptr;   // QA 16/12 Téléchargements 1: a retry from the address keeps its row in place
-    DL::Item item;item.id=again?again->id:nextDownloadId++;item.started=again?again->started:NativeChrome::DownloadsUI::UnixNowMs();const int id=item.id;
+    DL::Item item;item.id=again?again->id:nextDownloadId++;item.started=again?again->started:NativeChrome::DownloadsUI::UnixNowMs();const int id=item.id;NativeChrome::Downloads::Announce::Started(item);   // its first end is said, even an instant one or a retry from its address
     LPWSTR text=nullptr;if(SUCCEEDED(args->get_ResultFilePath(&text))&&text){item.path=text;CoTaskMemFree(text);}
     text=nullptr;if(SUCCEEDED(raw->get_Uri(&text))&&text){item.uri=text;CoTaskMemFree(text);}
     text=nullptr;if(SUCCEEDED(raw->get_MimeType(&text))&&text){item.mime=DL::CleanMime(text);CoTaskMemFree(text);}   // the row's icon (DL::KindOf)
@@ -4200,10 +4202,10 @@ void SavePageAsPdf(std::shared_ptr<Tab> tab){
     auto done=Callback<ICoreWebView2PrintToPdfCompletedHandler,HRESULT,BOOL>([path,uri,started,folder,weak=std::weak_ptr<Tab>(tab)](HRESULT hr,BOOL ok)->HRESULT{
         if(FAILED(hr)||!ok){Log(L"PDF failed hr="+std::to_wstring((unsigned long)hr)+L" "+path);PdfMenuSaveFailed(folder,weak);return S_OK;}
         if(halted)return S_OK;
-        DL::Item item;item.id=nextDownloadId++;item.path=path;item.uri=uri;item.started=started;item.state=DL::State::Completed;
+        DL::Item item;item.id=nextDownloadId++;item.path=path;item.uri=uri;item.started=started;item.state=DL::State::Completed;NativeChrome::Downloads::Announce::Started(item);   // said once: « <name>.pdf, Terminé »
         WIN32_FILE_ATTRIBUTE_DATA file{};if(GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&file))item.total=item.received=((std::int64_t)file.nFileSizeHigh<<32)|file.nFileSizeLow;
         downloads.insert(downloads.begin(),item);SaveDownloads();Log(L"PDF saved "+DL::FileName(path));
-        if(downloadPanel.Visible()||(downloadDrawer.Visible()&&!downloadDrawer.Closing()))DownloadsChanged();else ShowDownloads();
+        if(downloadPanel.Visible()||(downloadDrawer.Visible()&&!downloadDrawer.Closing()))DownloadsChanged();else{ShowDownloads();AnnounceDownloads();}   // opening the popover says nothing by itself
         return S_OK;});
     const HRESULT hr=view7->PrintToPdf(path.c_str(),nullptr,done);done->Release();
     if(FAILED(hr)){Log(L"PDF PrintToPdf failed hr="+std::to_wstring((unsigned long)hr));PdfMenuSaveFailed(folder,tab);}
@@ -5378,8 +5380,8 @@ void RefreshAboutStatus();
 bool installedToastReplaced=false;
 // « Plus tard » (Val, 2026-11-26, choice B): the card hides for this session only. The engine keeps its offer and saves
 // nothing (src/update-core.cpp), so it comes back at the next start; a newer version or the manual check shows it at once.
-std::wstring updateLaterVersion;
-void ShowUpdateView(){if(updatesStarted){auto v=updates.View();if(installedToastReplaced&&v.phase==BrowserUpdate::Phase::Installed)v=BrowserUpdate::View{};updateToast.SetView(BrowserUpdate::CardView(v,updateLaterVersion));}settingsDrawer.Changed();RefreshAboutStatus();}
+BrowserUpdate::Later updateLater;   // « Plus tard » / the card's cross: the version and phase hidden for this session
+void ShowUpdateView(){if(updatesStarted){auto v=updates.View();if(installedToastReplaced&&v.phase==BrowserUpdate::Phase::Installed)v=BrowserUpdate::View{};BrowserUpdate::ForgetLater(updateLater,v);updateToast.SetView(BrowserUpdate::CardView(v,updateLater));}settingsDrawer.Changed();RefreshAboutStatus();}
 // Periodic checks for a long-running browser: ONE one-shot timer, due-aware and re-armed after every
 // engine notification and every firing. Delay = time to the persisted next-check (6 h TTL / back-off),
 // never below 15 min nor above 6 h, so an idle browser wakes at most a few times per hour and usually
@@ -5392,7 +5394,7 @@ void ArmUpdateTimer(){
 void UpdateTimerFired(){KillTimer(window,UpdateTimerId);updateTimerDelayMs=0;if(updatesStarted&&!closingForInstall)updates.AutoCheck();ArmUpdateTimer();}
 void UpdateAction(BrowserUpdate::Action action){
     if(!updatesStarted||closingForInstall)return;
-    if(action==BrowserUpdate::Action::Later){const auto v=updates.View();if(v.phase==BrowserUpdate::Phase::Available)updateLaterVersion=v.version;Log(L"UPDATE later: card hidden for this session");ShowUpdateView();return;}
+    if(action==BrowserUpdate::Action::Later){const auto v=updates.View();if(BrowserUpdate::CanPutOff(v.phase))updateLater={v.version,v.phase};Log(L"UPDATE later: card hidden for this session (nothing cancelled)");ShowUpdateView();return;}
     // The session is saved before the helper exists and again by WM_CLOSE.
     if(action==BrowserUpdate::Action::RestartInstall)SaveSession();
     const auto result=updates.Perform(action);
@@ -5470,7 +5472,7 @@ void AboutUpdateAction(int button){
     if(button==MD::AboutDownloadButton){UpdateAction(BrowserUpdate::Action::Download);return;}
     if(button==MD::AboutRestartButton)UpdateAction(BrowserUpdate::Action::RestartInstall); // #60 handoff: closeWithoutPrompt, normal close
 }
-void CheckForUpdates(){if(UpdateCheckAvailable()){updateLaterVersion.clear();updates.CheckNow();ShowUpdateView();}}
+void CheckForUpdates(){if(UpdateCheckAvailable()){updateLater={};updates.CheckNow();ShowUpdateView();}}
 // Settings footer: "browser <v> · <statut>", kept within ~200 DIP at 14 px (hence the terse wording).
 // A manual check from the drawer goes through the engine like the menu command, so the toast
 // surfaces Available/Ready/Error by itself; "À jour" only lives here (the toast stays hidden).
@@ -5753,6 +5755,18 @@ void AnnounceDuplicated(const std::wstring& label){accessibility.Notify(Accessib
 void AnnounceDataCleared(){accessibility.Notify('S',TR(a11y_data_cleared),L"ClearData");}
 // Raised on the History button that opened the drawer (the drawer is painted, it has no UIA tree of its own).
 void AnnounceHistory(const std::wstring& text){accessibility.Notify('Y',text.c_str(),L"History");}   // i18n-exempt: UIA activity id
+// QA 16/12 Téléchargements 6 (src/download-announce.h): the rows that just finished, failed or wait for a decision, said
+// once, politely, on the Downloads button; changes within 600 ms of the first are said as one message (no flood).
+std::vector<std::wstring> downloadNews;ULONGLONG downloadNewsArmed=0;
+void AnnounceDownloads(){
+    if(!downloadNews.empty()&&GetTickCount64()-downloadNewsArmed>2000)downloadNews.clear();   // its timer went with its profile: dropped, never blocking
+    const bool idle=downloadNews.empty();
+    for(auto& item:downloads){auto said=NativeChrome::Downloads::Announce::Observe(item);if(!said.empty())downloadNews.push_back(std::move(said));}
+    if(!idle||downloadNews.empty())return;
+    downloadNewsArmed=GetTickCount64();
+    DeferAfter(600,[]{const auto text=NativeChrome::Downloads::Announce::Batch(downloadNews);const size_t n=downloadNews.size();downloadNews.clear();
+        if(text.empty())return;Log(L"DOWNLOADS announced to screen readers: "+std::to_wstring(n)+L" change(s)");accessibility.NotifyPolite('D',text.c_str(),L"Downloads" /* i18n-exempt: UIA activity id */);});
+}
 void AnnounceDownloadRestarted(const std::wstring& file){accessibility.Notify('D',TRF(downloads_restarted,file).c_str(),L"DownloadRestarted");}   // i18n-exempt: UIA activity id
 LRESULT CALLBACK AddressProc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
     if(msg==WM_IME_STARTCOMPOSITION)addressKeys.SetComposing(true);

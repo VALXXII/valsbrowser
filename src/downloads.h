@@ -41,6 +41,8 @@ struct Item {
     // InProgress only, not held: every byte is in and the engine's own check of the file still runs (« Vérification… »,
     // no Pause): it completes by itself, or becomes held.
     bool checking = false;
+    // Screen readers: the last state category said or seen (src/download-announce.h); never saved, 0 = not seen yet.
+    unsigned char spoken = 0;
     // InProgress only: « Réessayer » clicked, the site not answered yet (QA 16/12 Téléchargements 1): the in-progress look
     // at 0, only ×. Saved as « Coupé à la fermeture » (Saved), never as anything else.
     bool retrying = false;
