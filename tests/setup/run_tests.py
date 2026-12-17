@@ -1033,10 +1033,256 @@ def case_signed_release():
     return c
 
 
+# ---------------------------------------------------------------- the setup window, on a desktop of its own
+# The interactive window (no --unattended) runs on a desktop created for the case (CreateDesktop): it is never displayed,
+# receives no real input and cannot take the user's foreground. Keys and clicks are messages posted from a thread that
+# lives on that desktop; the screen-reader view is read there with MSAA (what UI Automation's proxy reads for these
+# BUTTONs). Every process of the case (the setup, a browser it starts, the uninstaller's temp copy) is in a job object
+# killed with the case.
+u32 = ctypes.WinDLL('user32', use_last_error=True)
+k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+oleacc = ctypes.WinDLL('oleacc')
+ole32 = ctypes.WinDLL('ole32')
+u32.CreateDesktopW.restype = W.HANDLE
+u32.CreateDesktopW.argtypes = [W.LPCWSTR, W.LPCWSTR, ctypes.c_void_p, W.DWORD, W.DWORD, ctypes.c_void_p]
+u32.SetThreadDesktop.argtypes = [W.HANDLE]
+u32.CloseDesktop.argtypes = [W.HANDLE]
+u32.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
+u32.GetDlgItem.restype = W.HWND
+u32.GetDlgItem.argtypes = [W.HWND, ctypes.c_int]
+WNDENUMPROC = ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+u32.EnumDesktopWindows.argtypes = [W.HANDLE, WNDENUMPROC, W.LPARAM]
+k32.CreateJobObjectW.restype = W.HANDLE
+k32.AssignProcessToJobObject.argtypes = [W.HANDLE, W.HANDLE]
+k32.TerminateJobObject.argtypes = [W.HANDLE, W.UINT]
+k32.SetInformationJobObject.argtypes = [W.HANDLE, ctypes.c_int, ctypes.c_void_p, W.DWORD]
+k32.WaitForSingleObject.argtypes = [W.HANDLE, W.DWORD]
+k32.GetExitCodeProcess.argtypes = [W.HANDLE, ctypes.POINTER(W.DWORD)]
+k32.ResumeThread.argtypes = [W.HANDLE]
+k32.CloseHandle.argtypes = [W.HANDLE]
+WM_COMMAND, WM_KEYDOWN, WM_CLOSE, VK_ESCAPE = 0x0111, 0x0100, 0x0010, 0x1B
+ID_DESKTOP, ID_LAUNCH, ID_REMOVE_DATA, ID_PRIMARY, ID_SECONDARY = 101, 102, 103, 104, 105   # src/setup-main.cpp, enum Id
+ROLE_CHECKBUTTON, ROLE_PUSHBUTTON, STATE_CHECKED = 0x2C, 0x2B, 0x10
+
+
+class _STARTUPINFO(ctypes.Structure):
+    _fields_ = [('cb', W.DWORD), ('lpReserved', W.LPWSTR), ('lpDesktop', W.LPWSTR), ('lpTitle', W.LPWSTR), ('dwX', W.DWORD), ('dwY', W.DWORD),
+                ('dwXSize', W.DWORD), ('dwYSize', W.DWORD), ('dwXCountChars', W.DWORD), ('dwYCountChars', W.DWORD), ('dwFillAttribute', W.DWORD),
+                ('dwFlags', W.DWORD), ('wShowWindow', W.WORD), ('cbReserved2', W.WORD), ('lpReserved2', ctypes.c_void_p),
+                ('hStdInput', W.HANDLE), ('hStdOutput', W.HANDLE), ('hStdError', W.HANDLE)]
+
+
+class _PROCESS_INFORMATION(ctypes.Structure):
+    _fields_ = [('hProcess', W.HANDLE), ('hThread', W.HANDLE), ('dwProcessId', W.DWORD), ('dwThreadId', W.DWORD)]
+
+
+class _BASIC(ctypes.Structure):
+    _fields_ = [('a', ctypes.c_int64), ('b', ctypes.c_int64), ('LimitFlags', W.DWORD), ('c', ctypes.c_size_t), ('d', ctypes.c_size_t),
+                ('e', W.DWORD), ('f', ctypes.c_size_t), ('g', W.DWORD), ('h', W.DWORD)]
+
+
+class _EXT(ctypes.Structure):
+    _fields_ = [('Basic', _BASIC), ('Io', ctypes.c_uint64 * 6), ('i', ctypes.c_size_t), ('j', ctypes.c_size_t), ('k', ctypes.c_size_t), ('l', ctypes.c_size_t)]
+
+
+class _VARIANT(ctypes.Structure):   # 24 bytes on x64: vt, 3 reserved words, a 16-byte union
+    _fields_ = [('vt', ctypes.c_ushort), ('r1', ctypes.c_ushort), ('r2', ctypes.c_ushort), ('r3', ctypes.c_ushort),
+                ('lo', ctypes.c_longlong), ('hi', ctypes.c_longlong)]
+
+
+class _GUID(ctypes.Structure):
+    _fields_ = [('a', ctypes.c_uint32), ('b', ctypes.c_uint16), ('c', ctypes.c_uint16), ('d', ctypes.c_ubyte * 8)]
+
+
+IID_IACCESSIBLE = _GUID(0x618736E0, 0x3C3D, 0x11CF, (ctypes.c_ubyte * 8)(0x81, 0x0C, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71))
+
+
+class HiddenDesk:
+    """A desktop of the case's own and one thread living on it (window lookups, posted messages, MSAA)."""
+
+    def __init__(self, name: str):
+        import queue, threading
+        self.name = f'browser-setup-{name}-{os.getpid()}'
+        self.hdesk = u32.CreateDesktopW(self.name, None, None, 0, 0x10000000, None)   # GENERIC_ALL
+        if not self.hdesk:
+            raise ctypes.WinError(ctypes.get_last_error())
+        self.job = k32.CreateJobObjectW(None, None)
+        info = _EXT(); info.Basic.LimitFlags = 0x2000   # KILL_ON_JOB_CLOSE
+        k32.SetInformationJobObject(self.job, 9, ctypes.byref(info), ctypes.sizeof(info))
+        self._q = queue.Queue()
+        self._queue = queue
+        threading.Thread(target=self._thread, daemon=True).start()
+
+    def _thread(self):
+        ok = u32.SetThreadDesktop(self.hdesk)   # before COM: an STA makes a hidden window on the thread's desktop
+        ole32.CoInitialize(None)
+        while True:
+            fn, out = self._q.get()
+            if fn is None:
+                return
+            try:
+                if not ok:
+                    raise RuntimeError('SetThreadDesktop failed')
+                out.put((True, fn()))
+            except BaseException as e:
+                out.put((False, e))
+
+    def run(self, fn, timeout=60):
+        out = self._queue.Queue(); self._q.put((fn, out))
+        ok, v = out.get(timeout=timeout)
+        if not ok:
+            raise v
+        return v
+
+    def spawn(self, cmd, env, cwd):
+        si = _STARTUPINFO(); si.cb = ctypes.sizeof(si); si.lpDesktop = 'WinSta0\\' + self.name
+        pi = _PROCESS_INFORMATION()
+        block = ''.join(f'{k}={v}\0' for k, v in sorted(env.items(), key=lambda kv: kv[0].upper())) + '\0'
+        line = ctypes.create_unicode_buffer(subprocess.list2cmdline([str(c) for c in cmd]))
+        if not k32.CreateProcessW(None, line, None, None, False, 0x00000400 | 0x00000004, ctypes.create_unicode_buffer(block), str(cwd),
+                                  ctypes.byref(si), ctypes.byref(pi)):   # CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED
+            raise ctypes.WinError(ctypes.get_last_error())
+        k32.AssignProcessToJobObject(self.job, pi.hProcess)
+        k32.ResumeThread(pi.hThread); k32.CloseHandle(pi.hThread)
+        return pi.dwProcessId, pi.hProcess
+
+    def setup_windows(self, pid=None) -> list[int]:
+        def read():
+            found = []
+
+            @WNDENUMPROC
+            def cb(h, _):
+                n = ctypes.create_unicode_buffer(64); u32.GetClassNameW(h, n, 64)
+                q = W.DWORD(); u32.GetWindowThreadProcessId(h, ctypes.byref(q))
+                if n.value == 'BrowserSetupWindow' and (pid is None or q.value == pid):
+                    found.append(h)
+                return True
+            u32.EnumDesktopWindows(self.hdesk, cb, 0)
+            return found
+        return self.run(read)
+
+    def wait_window(self, pid=None, seconds=30) -> int:
+        end = time.time() + seconds
+        while time.time() < end:
+            w = self.setup_windows(pid)
+            if w:
+                return w[0]
+            time.sleep(0.2)
+        return 0
+
+    def post(self, hwnd, msg, wp=0, lp=0):
+        return self.run(lambda: bool(u32.PostMessageW(hwnd, msg, wp, lp)))
+
+    def child(self, hwnd, cid) -> int:
+        return self.run(lambda: u32.GetDlgItem(hwnd, cid) or 0)
+
+    def text(self, hwnd) -> str:
+        def read():
+            b = ctypes.create_unicode_buffer(256); u32.GetWindowTextW(hwnd, b, 256); return b.value
+        return self.run(read)
+
+    def visible(self, hwnd) -> bool:
+        return self.run(lambda: bool(u32.IsWindowVisible(hwnd)))
+
+    def msaa(self, hwnd) -> tuple[int, int]:
+        """(role, state) of the control as a screen reader gets it (IAccessible of its client object)."""
+        def read():
+            acc = ctypes.c_void_p()
+            hr = oleacc.AccessibleObjectFromWindow(W.HWND(hwnd), ctypes.c_long(-4), ctypes.byref(IID_IACCESSIBLE), ctypes.byref(acc))   # OBJID_CLIENT
+            if hr or not acc.value:
+                return (-1, -1)
+            vtbl = ctypes.cast(ctypes.cast(acc, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+            getter = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, _VARIANT, ctypes.POINTER(_VARIANT))
+            release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtbl[2])
+            out = []
+            for index in (13, 14):   # get_accRole, get_accState
+                child = _VARIANT(); child.vt = 3   # VT_I4, CHILDID_SELF
+                v = _VARIANT()
+                hr = getter(vtbl[index])(acc, child, ctypes.byref(v))
+                out.append(int(v.lo & 0xFFFFFFFF) if hr == 0 and v.vt == 3 else -1)
+            release(acc)
+            return tuple(out)
+        return self.run(read)
+
+    def close(self):
+        k32.TerminateJobObject(self.job, 1); k32.CloseHandle(self.job)
+        self._q.put((None, None))
+        time.sleep(0.5)
+        for _ in range(20):   # the desktop closes once its last window is gone
+            if u32.CloseDesktop(self.hdesk):
+                break
+            time.sleep(0.25)
+
+
+def wait_until(cond, seconds) -> bool:
+    end = time.time() + seconds
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.2)
+    return bool(cond())
+
+
+def case_window_keys_and_boxes():
+    """Interactive window: the option boxes are check boxes for a screen reader (role and live checked state), and
+    Échap on « Browser est installé » closes the window without starting Browser (« Ouvrir Browser une fois installé »
+    unchecked: the secondary button is then « Ouvrir Browser », which Échap used to press)."""
+    c = Case('window_keys_and_boxes')
+    s = c.copy_setup('0.3.2', P['0.3.2'])
+    d = HiddenDesk('keys')
+    try:
+        pid, proc = d.spawn([s, '--no-launch'], c.env, c.t)
+        win = d.wait_window(pid)
+        check(bool(win), 'setup window shown (hidden desktop)')
+        if not win:
+            return c
+        desktop, launch = d.child(win, ID_DESKTOP), d.child(win, ID_LAUNCH)
+        role, state = d.msaa(launch)
+        check(role == ROLE_CHECKBUTTON, f'« Open Browser when done » is a check box for a screen reader (role {role:#x})')
+        check(state >= 0 and not state & STATE_CHECKED, f'« Open Browser when done » read as unchecked with --no-launch (state {state:#x})')
+        role, state = d.msaa(desktop)
+        check(role == ROLE_CHECKBUTTON and state >= 0 and not state & STATE_CHECKED, f'« Create a desktop shortcut »: unchecked check box (role {role:#x}, state {state:#x})')
+        d.post(win, WM_COMMAND, ID_LAUNCH)
+        check(wait_until(lambda: d.msaa(launch)[1] & STATE_CHECKED and d.msaa(launch)[1] > 0, 5), 'clicking the box: read as checked at once')
+        d.post(win, WM_COMMAND, ID_LAUNCH)
+        check(wait_until(lambda: not d.msaa(launch)[1] & STATE_CHECKED, 5), 'clicking again: read as unchecked')
+        role, _ = d.msaa(d.child(win, ID_PRIMARY))
+        check(role == ROLE_PUSHBUTTON, f'« Install » stays a push button (role {role:#x})')
+        d.post(win, WM_COMMAND, ID_PRIMARY)
+        secondary = d.child(win, ID_SECONDARY)
+        done = wait_until(lambda: d.visible(secondary) and d.text(secondary) == 'Open Browser', 120)
+        check(done, f'« Browser is installed » page with « Open Browser » ({d.text(secondary)!r})')
+        if done:
+            d.post(win, WM_KEYDOWN, VK_ESCAPE)
+            closed = k32.WaitForSingleObject(proc, 30000) == 0
+            code = W.DWORD(); k32.GetExitCodeProcess(proc, ctypes.byref(code))
+            check(closed and code.value == 0, f'Échap closes the finished setup (exit {code.value})')
+            time.sleep(3)   # a browser started by mistake writes its launch line at once
+            check(not c.launches(), f'Échap did not start Browser (« Open Browser when done » unchecked): {c.launches()}')
+        k32.CloseHandle(proc)
+        installed_ok(c, '0.3.2', OUT / 'payload-0.3.2', P['0.3.2'])
+
+        # The uninstaller's « Also delete my browsing data » box (irreversible): a check box too.
+        upid, uproc = d.spawn([c.root / 'uninstall.exe'], c.env, c.t)
+        k32.WaitForSingleObject(uproc, 30000); k32.CloseHandle(uproc)   # the in-root copy re-runs from Temp and exits
+        uwin = d.wait_window(None)
+        check(bool(uwin), 'uninstall window shown (temp copy, hidden desktop)')
+        if uwin:
+            role, state = d.msaa(d.child(uwin, ID_REMOVE_DATA))
+            check(role == ROLE_CHECKBUTTON and state >= 0 and not state & STATE_CHECKED,
+                  f'« Also delete my browsing data » read as an unchecked check box (role {role:#x}, state {state:#x})')
+            d.post(uwin, WM_CLOSE)
+            check(wait_until(lambda: not d.setup_windows(), 20), 'uninstall window closed without uninstalling')
+        check((c.root / 'uninstall.exe').exists(), 'nothing uninstalled')
+    finally:
+        d.close()
+    return c
+
+
 CASES = [case_fresh_no_launch, case_fresh_launch_ack, case_update_keeps_data_and_repair, case_foreign_shortcuts,
          case_running_browser, case_damaged_setups, case_reparse_roots, case_faults_rollback, case_first_install_rollback,
          case_uninstall, case_uninstall_data_junction, case_helper_refreshes_display_version, case_existing_install_gets_name_and_registration,
-         case_repair_rollback, case_ancestor_junction, case_serialization, case_signed_release]
+         case_repair_rollback, case_ancestor_junction, case_serialization, case_signed_release, case_window_keys_and_boxes]
 
 
 def main() -> int:

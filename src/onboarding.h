@@ -853,10 +853,12 @@ private:
         DrawSlider(Hue, alpha); DrawSlider(Intensity, alpha);
         DrawButtons(Screen::Profile, alpha);
         if (nameError_ != Profiles::NameError::None) {
-            const auto back = Rect(Back); const std::wstring why = nameError_ == Profiles::NameError::Duplicate ? TR(profile_name_duplicate) : nameError_ == Profiles::NameError::TooLong ? TR(profile_name_max) : TR(profile_name_empty);
+            const auto back = Rect(Back); const std::wstring why = NameErrorText();
             K::Text(*c_, why, {back.right + 12, back.top + 8, Rect(Primary).left - 12, back.bottom}, {12, 16, 400, 0}, K::Col(K::Token::danger, alpha), DWRITE_TEXT_ALIGNMENT_LEADING, false, true);
         }
     }
+    // Board 2's refused name: one reason for the screen and the screen reader.
+    std::wstring NameErrorText() const { return nameError_ == Profiles::NameError::Duplicate ? TR(profile_name_duplicate) : nameError_ == Profiles::NameError::TooLong ? TR(profile_name_max) : TR(profile_name_empty); }
     void DrawImportPick(float alpha) {
         DrawTitle(TR(onboarding_import_title), K::Path::cloudDown, 128, 0, 0, alpha);
         const auto* s = Source();
@@ -991,7 +993,8 @@ private:
     }
 
     // ---- UI Automation ----
-    void AttachUia() {
+    void AttachUia() { uia_.Attach(UiaHost()); }
+    Accessibility::Host UiaHost() {
         Accessibility::Host host; host.window = hwnd_;
         host.nodes = [this] {
             std::vector<Accessibility::Node> nodes; RECT win{}; GetWindowRect(hwnd_, &win); const Screen s = flow_.screen();
@@ -1009,7 +1012,7 @@ private:
             if (s == Screen::Outro || s == Screen::Closed) return nodes;
             if (s == Screen::Profile) {
                 Accessibility::Node name; name.key = Name; name.parent = 500; name.role = Accessibility::Role::Edit; name.name = TR(bookmark_field_name); name.value = draft_.name; name.automationId = L"OnboardingName"; name.bounds = bounds(NameField());
-                if (nameError_ != Profiles::NameError::None) name.help = nameError_ == Profiles::NameError::Duplicate ? TR(profile_name_duplicate) : TR(profile_name_empty);
+                if (nameError_ != Profiles::NameError::None) name.help = NameErrorText();   // the same reason as on screen (a too long name is not « empty »)
                 nodes.push_back(name);
                 Accessibility::Node list; list.key = Icons; list.parent = 500; list.role = Accessibility::Role::List; list.name = TR(profile_icon); list.automationId = L"OnboardingIcons"; list.focusable = false; list.bounds = bounds(Strip()); nodes.push_back(list);
                 const int selected = IconSlot(); const auto strip = Strip();
@@ -1049,7 +1052,7 @@ private:
         host.setRange = [this](long long key, double v) { if (key == Hue || key == Intensity) SetSlider(static_cast<int>(key), static_cast<int>(std::lround(v))); };
         host.setValue = [this](long long key, const std::wstring& v) { if (key == Name) { draft_.name = v; SyncEdit(); nameError_ = Profiles::NameError::None; Invalidate(); } };
         host.focus = [this](long long key) { Focus(key >= IconBase ? static_cast<int>(Icons) : static_cast<int>(key), true); };
-        uia_.Attach(std::move(host));
+        return host;
     }
 
     // ---- window ----
@@ -1246,6 +1249,7 @@ public:
     void SetLanguageForTest(I18n::Locale l) { SetLanguage(l); }   // what the language menu does with its answer
     bool KeyForTest(WPARAM key) { Arrange(); return Key(key); }
     int FocusForTest() const { return focus_; }
+    std::vector<Accessibility::Node> UiaNodesForTest() { Arrange(); return UiaHost().nodes(); }   // what a screen reader is given
     void SetProgressForTest(float fraction) { progressForTest_ = fraction; }
     void SetShaderSecondsForTest(double seconds) { secondsForTest_ = seconds; }
     void SetDraftForTest(const Profiles::Profile& p) { draft_ = p; RevealIcon(false); }
