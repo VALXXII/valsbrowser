@@ -219,7 +219,7 @@ def main() -> int:
             at = alpha(bar); chord(VK_CONTROL, ord('F'))
             again = sample(lambda: (bool(user.IsWindowVisible(bar)), alpha(bar), bool(exstyle(bar) & 0x20)), .35)
             seq = [f[1][1] for f in again]
-            check(f'find [{tag}]: Ctrl+F during the exit brings the bar back from where it was (never hidden, no drop)',
+            check(f'find [{tag}]: Ctrl+F during the exit: the bar is never hidden and comes back to full opacity',
                   all(f[1][0] for f in again) and min(seq) >= min(at, seq[0]) - 40 and seq[-1] == 255 and not again[-1][1][2],
                   alpha_when_interrupted=at, alphas=seq[:20], click_through_at_end=again[-1][1][2])
             key(VK_ESCAPE); key(VK_ESCAPE, False); time.sleep(.5)
