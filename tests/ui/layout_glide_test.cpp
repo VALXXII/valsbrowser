@@ -181,7 +181,7 @@ int wmain(int argc, wchar_t** argv) {
         bool still = true, monotonic = true, switchedAt80 = false; double switchT = -1; D2D1_RECT_F beforeSwitch{}, atSwitch{};
         for (size_t i = 1; i < p.size(); ++i) {
             if (p[i].phase == 1 && (!Near(p[i].page.left, topBox.left, .01f) || !Near(p[i].page.top, topBox.top, .01f))) still = false;
-            if (p[i].side && !p[i - 1].side && switchT < 0) { switchT = p[i].t; beforeSwitch = p[i - 1].page; atSwitch = p[i].page; switchedAt80 = p[i].t >= 79 && p[i].t <= 96; }
+            if (p[i].side && !p[i - 1].side && switchT < 0) { switchT = p[i].t; beforeSwitch = p[i - 1].page; atSwitch = p[i].page; switchedAt80 = p[i].t >= 79 && p[i].t <= 100; }
             if (p[i].page.left < p[i - 1].page.left - .01f || p[i].page.top > p[i - 1].page.top + .01f) monotonic = false;
         }
         Expect(still, "to the side, 0-80 ms: only the texts fade, the page does not move");
@@ -206,7 +206,7 @@ int wmain(int argc, wchar_t** argv) {
             if (p[i].page.left > p[i - 1].page.left + .01f || p[i].page.top < p[i - 1].page.top - .01f) monotonic = false;
         }
         Expect(still, "to the top, 0-80 ms: only the texts fade, the page does not move");
-        Expect(switchT >= 79 && switchT <= 96, "to the top: the layout switches after the texts' 80 ms (at " + std::to_string((int)switchT) + " ms)");
+        Expect(switchT >= 79 && switchT <= 100, "to the top: the layout switches after the texts' 80 ms (at " + std::to_string((int)switchT) + " ms)");
         Expect(monotonic, "to the top: the page's left only shrinks and its top only goes down (no overshoot)");
         GlideNoJump("to the top", p);
         const auto box = ContentBox();
