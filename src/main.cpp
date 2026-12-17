@@ -27,6 +27,7 @@
 #include "native-ui.h"
 #include "frame-clock.h"
 #include "download-panel.h"
+#include "download-announce.h"   // screen readers: a download finished, failed or waiting for a decision, said once
 #include "kept-downloads.h"   // « Conserver »: our own names for kept bytes, and what a killed browser left of them
 #include "history-panel.h"
 #include "settings.h"
@@ -1881,7 +1882,8 @@ std::wstring MotionLabReplay(NativeChrome::Tuning::Group group){
     return std::wstring(L"Rejoué : ")+T::GroupName(group)+done;
 }
 // i18n-exempt-end
-void DownloadsChanged(){if(WorkspaceParked())return; /* a hidden profile's event: the window shows another profile */downloadPanel.Changed();downloadDrawer.Changed();}
+void AnnounceDownloads();
+void DownloadsChanged(){if(WorkspaceParked())return; /* a hidden profile's event: the window shows another profile */downloadPanel.Changed();downloadDrawer.Changed();AnnounceDownloads();}
 bool HasZoneMark(const std::wstring& path);
 // Can a zone mark exist where the file is? A volume with named streams (not FAT32 / exFAT) and zone information kept by
 // policy (Attachments\SaveZoneInformation is not 1). Test hook BROWSER_TEST_HELD_UNMARKABLE=1 (never in a release build).
@@ -5743,6 +5745,18 @@ void AnnounceDuplicated(const std::wstring& label){accessibility.Notify(Accessib
 void AnnounceDataCleared(){accessibility.Notify('S',TR(a11y_data_cleared),L"ClearData");}
 // Raised on the History button that opened the drawer (the drawer is painted, it has no UIA tree of its own).
 void AnnounceHistory(const std::wstring& text){accessibility.Notify('Y',text.c_str(),L"History");}   // i18n-exempt: UIA activity id
+// QA 16/12 Téléchargements 6 (src/download-announce.h): the rows that just finished, failed or wait for a decision, said
+// once, politely, on the Downloads button; changes within 600 ms of the first are said as one message (no flood).
+std::vector<std::wstring> downloadNews;ULONGLONG downloadNewsArmed=0;
+void AnnounceDownloads(){
+    if(!downloadNews.empty()&&GetTickCount64()-downloadNewsArmed>2000)downloadNews.clear();   // its timer went with its profile: dropped, never blocking
+    const bool idle=downloadNews.empty();
+    for(auto& item:downloads){auto said=NativeChrome::Downloads::Announce::Observe(item);if(!said.empty())downloadNews.push_back(std::move(said));}
+    if(!idle||downloadNews.empty())return;
+    downloadNewsArmed=GetTickCount64();
+    DeferAfter(600,[]{const auto text=NativeChrome::Downloads::Announce::Batch(downloadNews);const size_t n=downloadNews.size();downloadNews.clear();
+        if(text.empty())return;Log(L"DOWNLOADS announced to screen readers: "+std::to_wstring(n)+L" change(s)");accessibility.NotifyPolite('D',text.c_str(),L"Downloads" /* i18n-exempt: UIA activity id */);});
+}
 LRESULT CALLBACK AddressProc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
     if(msg==WM_IME_STARTCOMPOSITION)addressKeys.SetComposing(true);
     if(msg==WM_IME_ENDCOMPOSITION)addressKeys.SetComposing(false);
