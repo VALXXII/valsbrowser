@@ -147,7 +147,7 @@ def main() -> int:
         pi = desk.start(None, cmd, str(work), flags=0x08000000)
         k32.WaitForSingleObject(pi.hProcess, 120000); k32.CloseHandle(pi.hProcess); k32.CloseHandle(pi.hThread)
         try:
-            return o.read_text(encoding='utf-8-sig').strip()
+            return o.read_bytes().decode('utf-8-sig', 'replace').strip()   # a capture writes a PNG there
         except OSError:
             return 'no output'
 
@@ -171,9 +171,13 @@ def main() -> int:
     app = fresh_app('private'); b = PrivateBrowser(app, base, folder, desk)
     try:
         op = b.connect(lambda t: t.get('type', '') == 'page', 60)
-        if op:
-            dn.ev(op, f"location.href='{base}/page'")
-        loaded = op and dn.wait(lambda: dn.ev(op, 'location.href') == base + '/page', 30)
+        loaded = False
+        for _ in range(3):   # the private window's first page may still be settling: ask again
+            if op:
+                dn.ev(op, f"location.href='{base}/page'")
+            loaded = op and dn.wait(lambda: dn.ev(op, 'location.href') == base + '/page', 15)
+            if loaded:
+                break
         time.sleep(1)
         SLOW['value'] = True
         if loaded:
