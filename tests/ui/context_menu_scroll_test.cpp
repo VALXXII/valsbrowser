@@ -39,7 +39,8 @@ static float Bar() { float v = 0; OnUi([&] { v = menu.TestBar(0, Motion::Now());
 static float RowTop(int row) { float v = 0; OnUi([&] { v = menu.TestRowTop(0, row); }); return v; }
 static int Hover() { int v = 0; OnUi([&] { v = menu.TestHoverRow(0); }); return v; }
 static void Key(WPARAM key) { OnUi([&] { menu.TestKey(key); }); }
-static RECT Window() { RECT r{}; OnUi([&] { GetWindowRect(menu.LevelWindow(0), &r); }); return r; }
+// Where the level rests: after its 180 ms entrance (it slides 6 DIP toward its place).
+static RECT Window() { WaitFor([] { bool e = true; OnUi([&] { e = menu.TestEntering(0); }); return !e; }); RECT r{}; OnUi([&] { GetWindowRect(menu.LevelWindow(0), &r); }); return r; }
 static bool Near(float a, float b, float tolerance = .51f) { return std::fabs(a - b) <= tolerance; }
 // The row stays whole inside the fades (the first and last rows may reach the edges).
 static bool Inside(int row) {
@@ -115,9 +116,10 @@ int wmain(int argc, wchar_t** argv) {
         Expect(Hover() == 79 && Near(Target(), Height() - View()), "End: the last row, at the bottom");
         Key(VK_HOME); Sleep(220);
         Expect(Hover() == 0 && Target() == 0, "Home: the first row, at the top");
-        for (int i = 0; i < 24; ++i) Key(VK_DOWN);
+        int down = 0; while (RowTop(down + 1) + CM::Layout::row <= View() - CM::Layout::scrollFade) ++down;   // the last row shown whole above the bottom fade
+        for (int i = 0; i < down + 3; ++i) Key(VK_DOWN);
         Sleep(220);
-        Expect(Hover() == 24 && Inside(24) && Target() > 0, "Down x 24: the row stays whole inside the fades, the menu scrolled with it");
+        Expect(Hover() == down + 3 && Inside(down + 3) && Target() > 0, "Down past the bottom fade: the row stays whole inside the fades, the menu scrolled with it");
         const int before = Hover(); Key(VK_NEXT); Sleep(220); const int paged = Hover();
         std::printf("   Page suiv.: row %d -> %d (view %.0f DIP)\n", before, paged, View());
         Expect(paged > before && RowTop(paged) - RowTop(before) <= View() + .5f && RowTop(paged) - RowTop(before) > View() - 2 * CM::Layout::row && Inside(paged), "Page suiv.: a menu's height down, in view");
