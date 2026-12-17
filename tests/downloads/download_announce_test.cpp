@@ -27,12 +27,17 @@ int main() {
         // Failed with its displayed reason; a block reads as its row does.
         Item b = Running(L"C:\\dl\\data.zip"); A::Observe(b);
         b.state = State::Failed; b.reason = TR(download_error_disk_full);
-        Expect(A::Observe(b) == TRF(a11y_status_and_prefix, L"data.zip", FailureText(b.reason)), "failed: the name and the displayed reason");
+        // (built from the catalogue, never from the row's wording: the row may show the reason alone or « Échec · reason »)
+        Expect(A::Observe(b) == TRF(a11y_status_and_prefix, L"data.zip", TRF(downloads_announce_failed, TR(download_error_disk_full))), "failed: « data.zip, Échec · <reason> »");
         Expect(A::Observe(b).empty(), "failed: said once only");
         Item c = Running(L"C:\\dl\\setup.exe"); A::Observe(c);
         c.state = State::Failed; c.reason = ReasonCode(I18n::Id::download_blocked_dangerous);
         const auto blocked = A::Observe(c);
-        Expect(blocked == TRF(a11y_status_and_prefix, L"setup.exe", FailureText(c.reason)) && blocked.find(TR(downloads_blocked_prefix)) != std::wstring::npos, "blocked: « setup.exe, Bloqué · fichier dangereux »");
+        Expect(blocked == TRF(a11y_status_and_prefix, L"setup.exe", TR(download_blocked_dangerous)), "blocked: « setup.exe, Bloqué · fichier dangereux », no « Échec » added");
+        Item n = Running(L"C:\\dl\\vide.bin"); A::Observe(n); n.state = State::Failed; n.reason.clear();
+        Expect(A::Observe(n) == TRF(a11y_status_and_prefix, L"vide.bin", TR(downloads_failed)), "failed without a reason: « vide.bin, Échec », never doubled");
+        Item r = Running(L"C:\\dl\\scan.exe"); A::Observe(r); r.state = State::Failed; r.reason = ReasonCode(I18n::Id::download_removed_during_check);
+        Expect(A::Observe(r) == TRF(a11y_status_and_prefix, L"scan.exe", TR(download_removed_during_check)), "removed during the scan: read as its row");
         // Waiting for a decision, then kept: both said once.
         Item d = Running(L"C:\\dl\\outil.exe"); A::Observe(d);
         d.held = true; d.received = 1000;
@@ -50,7 +55,7 @@ int main() {
         Expect(A::Observe(f) == TRF(a11y_status_and_prefix, L"petit.txt", TR(downloads_state_completed)), "instant completion: said");
         Expect(A::Observe(f).empty(), "instant completion: said once only");
         Item g; A::Started(g); g.path = L"C:\\dl\\virus.exe"; g.state = State::Failed; g.reason = TR(download_error_network);
-        Expect(A::Observe(g) == TRF(a11y_status_and_prefix, L"virus.exe", FailureText(g.reason)), "failed at the start: said with its reason");
+        Expect(A::Observe(g) == TRF(a11y_status_and_prefix, L"virus.exe", TRF(downloads_announce_failed, TR(download_error_network))), "failed at the start: « Échec · <reason> »");
         Item k; A::Started(k); k.path = L"C:\\dl\\outil2.exe"; k.state = State::InProgress; k.held = true;
         Expect(A::Observe(k) == TRF(a11y_status_and_prefix, L"outil2.exe", TR(downloads_state_held)), "held at the start: said");
         Item pdf; pdf.path = L"C:\\dl\\page.pdf"; pdf.state = State::Completed; A::Started(pdf);
