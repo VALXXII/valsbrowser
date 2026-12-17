@@ -886,6 +886,9 @@ private:
     // Search: the query typed in the root's field and what it finds.
     std::wstring query_; std::vector<SearchResult> results_; NativeUI::AccentCaret caret_;
     std::vector<BrowserSettings::Site> sites_; bool sitesLoaded_ = false; int site_ = -1; unsigned loadTicket_ = 0;
+    // QC Réglages 1: the site whose permissions were just removed, kept for its own page while that page slides away
+    // (the list underneath has already lost it). Dropped once the page is still, or when another page is pushed.
+    std::vector<BrowserSettings::Site> leavingSite_;
     // QC Réglages 1: a removal waiting for its « Annuler » (its sentence, wrapped), the rows leaving, the rows coming back.
     bool removalPending_ = false; std::vector<std::wstring> removedLines_; Lane removedFade_, ghost_; std::vector<BrowserSettings::Site> ghostSites_;
     bool sitesEnterPending_ = false, sitesEntering_ = false; Motion::Time sitesEnterAt_{};
@@ -1146,12 +1149,14 @@ private:
         customLinesValue_ = target ? customLines_.Target() : customLines_.Value(now); homeLinesValue_ = target ? homeLines_.Target() : homeLines_.Value(now);
         for (size_t i = 0; i < agentH_.size(); ++i) agentHValue_[i] = target ? agentH_[i].Target() : agentH_[i].Value(now);
     }
+    LayoutInput InputFor(View v) const { LayoutInput in = Input(); if (v == View::Site && !leavingSite_.empty()) { in.sites = &leavingSite_; in.site = 0; } return in; }
+    std::wstring SiteTitle() const { return !leavingSite_.empty() ? Host(leavingSite_.front().origin) : site_ >= 0 && site_ < static_cast<int>(sites_.size()) ? Host(sites_[site_].origin) : L""; }
     std::vector<Slot> Slots(View v, Motion::Time now, bool target = false) const {
         const int d = std::max(0, DepthOf(v)); Reveals(now, target);
-        return ContentSlots(v, Input(), target ? scrolls_[d].Target() : scrolls_[d].Value(now));
+        return ContentSlots(v, InputFor(v), target ? scrolls_[d].Target() : scrolls_[d].Value(now));
     }
     float MaxScroll(View v, Motion::Time now, bool target) const {
-        float bottom = 0; Reveals(now, target); ContentSlots(v, Input(), 0, &bottom);
+        float bottom = 0; Reveals(now, target); ContentSlots(v, InputFor(v), 0, &bottom);
         return std::max(0.f, bottom + Layout::groupGap - ViewBottom(v));
     }
     int SelectedIndex() const { return state_ ? static_cast<int>(state_->engine) : 0; }
@@ -1997,7 +2002,7 @@ private:
         if (view == View::Main) pc_->Text(TR(settings_title), R(Layout::Title(false)), 16, .9f, false, true, -.16f);
         else {
             IconButton(L"back", Layout::BackButton(), Back, now);
-            const std::wstring title = view == View::Site ? (site_ >= 0 && site_ < static_cast<int>(sites_.size()) ? Host(sites_[site_].origin) : L"") : view == View::Profile ? editor_.Value().name : Title(view);
+            const std::wstring title = view == View::Site ? SiteTitle() : view == View::Profile ? editor_.Value().name : Title(view);
             pc_->Text(title, R(Layout::Title(true)), 16, .9f, false, true, -.16f);
         }
         IconButton(L"close", Layout::CloseButton(), Close, now);
@@ -2220,7 +2225,7 @@ private:
     }
     void Push(View v, Motion::Time now) {
         if (depth_ + 1 >= MaxDepth) return;
-        views_[depth_ + 1] = v;
+        views_[depth_ + 1] = v; leavingSite_.clear();   // a new page: never the removed site's copy
         if (v == View::Engine) plate_.Snap(EngineTop(SelectedIndex()));
         if (v == View::Agents) LoadChat(true);   // from its row or a search result: detected again as it opens
         Navigate(depth_ + 1, now);
@@ -2737,6 +2742,7 @@ private:
             const std::wstring origin = sites_[site_].origin;
             if (hooks_.removePermissions) { StartRemoval(TRF(settings_permissions_removed_site, Host(origin))); hooks_.removePermissions(origin, 1); }
             else if (hooks_.resetSites) hooks_.resetSites(origin);
+            leavingSite_.assign(1, sites_[site_]);   // its page still reads it while it slides away
             sites_.erase(sites_.begin() + site_);   // the list the view pops back to has lost it already (no jump when the reload lands)
             Navigate(depth_ - 1, now); LoadSites();
         } else if (hit == ResetAll && !sites_.empty()) {
@@ -3095,6 +3101,8 @@ public:
     float PageForTest(Motion::Time now) const { return page_.Value(now); }
     float SlideForTest(Motion::Time now) const { return slide_.Value(now); }
     bool PageMovingForTest(Motion::Time now) const { return page_.Moving(now); }
+    std::wstring SitePageTitleForTest() const { return SiteTitle(); }
+    std::vector<Slot> SitePageSlotsForTest() const { return Slots(View::Site, Motion::Now()); }
     // The views a frame at `now` paints (same rule as Paint): one, or two during a push / pop.
     std::vector<View> PaintedViewsForTest(Motion::Time now) const {
         const float pos = page_.Value(now); const int lo = std::clamp(static_cast<int>(std::floor(pos)), 0, MaxDepth - 1), hi = std::min(MaxDepth - 1, lo + 1);
@@ -3115,7 +3123,7 @@ public:
     Design::Box AgentActionForTest(const Slot& s) const { return AgentAction(s); }
     TrailingSpan TrailingForTest(const Slot& s) const { return Trailing(s); }
     float TextWidthForTest(const std::wstring& text, float size) const { return pc_->TextWidth(text, size, false, false, size >= 16 ? -.16f : -.14f); }
-    void SettleForTest() { for (auto& h : agentH_) h.Snap(h.Target()); installEnd_ = {}; opens_.Snap(opens_.Target()); slide_.Snap(slide_.Target()); page_.Snap(page_.Target()); for (auto& l : scrolls_) l.Snap(l.Target()); for (int i = 0; i < SwitchCount; ++i) { switches_[i].Snap(switches_[i].Target()); knobPress_[i].Snap(0); } customLines_.Snap(customLines_.Target()); homeLines_.Snap(homeLines_.Target()); for (auto& [hit, n] : noteLanes_) { n.h.Snap(n.h.Target()); n.a.Snap(n.a.Target()); } cardFade_.Snap(cardFade_.Target()); cardFold_.Snap(cardFold_.Target()); cardLeaving_ = false; cardSwap_.Snap(cardSwap_.Target()); removedFade_.Snap(removedFade_.Target()); ghost_.Snap(ghost_.Target()); ghostSites_.clear(); sitesEntering_ = false; emailsLeaveA_.Snap(0); emailsLeaveH_.Snap(0); emailsLeaving_.clear(); }
+    void SettleForTest() { for (auto& h : agentH_) h.Snap(h.Target()); installEnd_ = {}; opens_.Snap(opens_.Target()); slide_.Snap(slide_.Target()); page_.Snap(page_.Target()); for (auto& l : scrolls_) l.Snap(l.Target()); for (int i = 0; i < SwitchCount; ++i) { switches_[i].Snap(switches_[i].Target()); knobPress_[i].Snap(0); } customLines_.Snap(customLines_.Target()); homeLines_.Snap(homeLines_.Target()); for (auto& [hit, n] : noteLanes_) { n.h.Snap(n.h.Target()); n.a.Snap(n.a.Target()); } cardFade_.Snap(cardFade_.Target()); cardFold_.Snap(cardFold_.Target()); cardLeaving_ = false; cardSwap_.Snap(cardSwap_.Target()); removedFade_.Snap(removedFade_.Target()); ghost_.Snap(ghost_.Target()); ghostSites_.clear(); sitesEntering_ = false; emailsLeaveA_.Snap(0); emailsLeaveH_.Snap(0); emailsLeaving_.clear(); if (Current() != View::Site) leavingSite_.clear(); }
     void ScrollForTest(float y) { scrolls_[depth_].Snap(std::clamp(y, 0.f, MaxScroll(Current(), Motion::Now(), true))); }
     void HoverForTest(int hit) { Interact(hit, 0); }
     // The root footer's layout switch and « BETA » chip (tests/settings_layout_switch_test.cpp).
@@ -3203,7 +3211,7 @@ public:
         }
         if (!visible_) {
             slide_.Snap(0); for (auto& lane : scrolls_) lane.Snap(0); focus_ = 0; keyboard_ = false; hover_ = pressed_ = 0; motion_.ClearInteractions();
-            depth_ = 0; views_.fill(View::Main); page_.Snap(0); site_ = -1; query_.clear(); results_.clear();
+            depth_ = 0; views_.fill(View::Main); page_.Snap(0); site_ = -1; leavingSite_.clear(); query_.clear(); results_.clear();
             // An address being typed (and its error) survives the drawer closing while the window lives (QC Réglages 12): a
             // field waiting for its address stays unfolded with its draft; one with nothing typed is dropped as before.
             if (!drafts_.count(CustomSearchField)) customPending_ = false;
@@ -3377,6 +3385,7 @@ public:
         if (sitesEntering_ && !SitesEnterMoving(now)) sitesEntering_ = false;
         if (!emailsLeaving_.empty() && !emailsLeaveH_.Moving(now) && emailsLeaveH_.Value(now) <= 0) emailsLeaving_.clear();
         if (!ghostSites_.empty() && !ghost_.Moving(now) && ghost_.Value(now) <= 0) ghostSites_.clear();
+        if (!leavingSite_.empty() && !page_.Moving(now) && Current() != View::Site) leavingSite_.clear();
         PlaceEdit(now); SyncEditor(now);
         // A slide step is painted by ApplyGeometry (with its region); other motion repaints here.
         const bool content = (Moving(now) && !(closing_ && !page_.Moving(now))) || motion_.NextWake(now).delay.has_value();

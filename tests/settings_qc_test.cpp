@@ -154,6 +154,28 @@ int wmain(int argc, wchar_t** argv) {
         const int before = loads; dr.PermissionsUndoEnded(true); Check(loads == before + 1 && !dr.RemovalPendingForTest(), "1: « Annuler »: the list read again (the rows come back)");
         dr.Hide(false, false); dr.Dispose();
     }
+    {   // 1: the page of the removed site keeps reading THAT site while it slides away (first, middle, last), even interrupted.
+        using namespace BrowserSettings;
+        const std::vector<Site> three = {{L"https://meet.google.com", {{Permission::Camera, PermissionState::Allow}}}, {L"https://maps.example.com", {{Permission::Location, PermissionState::Allow}}}, {L"https://news.example.com", {{Permission::Notifications, PermissionState::Block}}}};
+        const wchar_t* hosts[] = {L"meet.google.com", L"maps.example.com", L"news.example.com"};
+        const wchar_t* names[] = {L"Caméra", L"Position", L"Notifications"};
+        for (int i = 0; i < 3; ++i) {
+            sites = three; removedPermissions.clear();
+            SettingsUI::Drawer dr; dr.Create(hi, owner, root, &st, hooks()); dr.ShowSites(); dr.SettleForTest();
+            dr.ActivateForTest(SettingsUI::SiteBase + i, false); dr.SettleForTest();
+            dr.ActivateForTest(SettingsUI::ResetSite, false);   // no settle: mid-slide
+            const auto page = dr.SitePageSlotsForTest(); const auto* perm = Hit(page, SettingsUI::PermissionBase);
+            std::printf("     site %d leaving: title %ls, row %ls, page moving %d\n", i, dr.SitePageTitleForTest().c_str(), perm ? perm->text.c_str() : L"none", dr.PageMovingForTest(Motion::Now()) ? 1 : 0);
+            Check(dr.CurrentViewForTest() == SettingsUI::View::Sites && dr.SitePageTitleForTest() == hosts[i] && perm && perm->text == names[i] && !Hit(page, SettingsUI::PermissionBase + 1),
+                  i == 0 ? "1: mid-slide, the first site's page still reads that site" : i == 1 ? "1: mid-slide, the middle site's page still reads that site" : "1: mid-slide, the last site's page still reads that site (never empty)");
+            Check(!Hit(dr.SlotsForTest(), SettingsUI::SiteBase + 2), "1: the list underneath has already lost it");
+            if (i == 1) {   // interrupted: another site opened mid-slide reads its own name at once
+                dr.ActivateForTest(SettingsUI::SiteBase, false);
+                Check(dr.SitePageTitleForTest() == hosts[0], "1: interrupted by opening another site: that page reads the new site");
+            }
+            dr.SettleForTest(); dr.Hide(false, false); dr.Dispose();
+        }
+    }
 
     for (const auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {   // 3: Confidentialité › « Adresses e‑mail »
         I18n::SetForProcess(lang); const std::wstring L = lang == I18n::Locale::Fr ? L"fr" : L"en"; const bool fr = lang == I18n::Locale::Fr;
