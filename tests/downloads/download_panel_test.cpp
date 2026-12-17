@@ -719,9 +719,13 @@ static int KeptAsideChecks(const std::wstring& root) {
     HWND owner = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"", WS_POPUP, -12000, -12000, 10, 10, nullptr, nullptr, wc.hInstance, nullptr);
     std::vector<std::pair<int, Action>> fired; int menus = 0;
     UI::Host::Hooks hooks; hooks.schedule = [](Motion::Time) {}; hooks.action = [&](int id, Action a) { fired.push_back({id, a}); };
-    hooks.rowMenu = [&](int, POINT, const RECT*, bool) { ++menus; return Action::DeleteCopy; };
+    int menuMode = 0; HWND popHwnd = nullptr;   // review 6: 0 « Delete copy… » chosen; 1 dismissed by a click on another app; 2 by a press on the popover; 3 by Échap
+    hooks.rowMenu = [&](int, POINT, const RECT*, bool, UI::RowMenuEnd& end) {
+        ++menus; if (menuMode == 0) return Action::DeleteCopy;
+        end.outside = menuMode != 3; end.on = menuMode == 2 ? popHwnd : nullptr; return Action::None; };
     UI::Popover pop;
     if (pop.Create(wc.hInstance, owner, root, &items, hooks)) {
+        popHwnd = pop.Window();
         pop.ShowForTest(Panel::width, Panel::Height(3, false));
         expect(pop.RevealShownForTest(1) && pop.RevealShownForTest(2) && !pop.RevealShownForTest(3), "N1: « Save as… » always shown on a kept-aside row (not on hover only)");
         const auto* tip = pop.TipsForTest().ToolForTest(UI::ReasonTip(1));
@@ -745,6 +749,16 @@ static int KeptAsideChecks(const std::wstring& root) {
         for (size_t i = 0; i < order.size() && pop.FocusForTest() != UI::RowHit(3); ++i) SendMessageW(pop.Window(), WM_KEYDOWN, VK_TAB, 0);
         fired.clear(); SendMessageW(pop.Window(), WM_KEYDOWN, VK_APPS, 0);
         expect(menus == 1 && fired.empty(), "N1: no menu on any other row");
+        {   // review 6: Échap or a press on the popover: it stays and takes the focus back; a click on another app: it closes
+            auto menuOnRow1 = [&](int mode) { menuMode = mode; for (size_t i = 0; i < order.size() && pop.FocusForTest() != UI::RowHit(1); ++i) SendMessageW(pop.Window(), WM_KEYDOWN, VK_TAB, 0); fired.clear(); SendMessageW(pop.Window(), WM_KEYDOWN, VK_APPS, 0); };
+            menuOnRow1(3); expect(menus == 2 && pop.Visible() && fired.empty(), "N1 review 6: the menu closed by Échap: the popover stays open");
+            menuOnRow1(2); expect(menus == 3 && pop.Visible() && fired.empty(), "N1 review 6: the menu closed by a press on the popover itself: the popover stays open");
+            menuOnRow1(1); expect(menus == 4 && !pop.Visible() && fired.empty(), "N1 review 6: the menu closed by a click on another app or window: the popover closes, never takes the focus back");
+            UI::RowMenuEnd elsewhere{true, owner}, here{true, pop.Window()}, escape{};
+            expect(UI::Host::CloseAfterMenu(Action::None, elsewhere, pop.Window()) && UI::Host::CloseAfterMenu(Action::None, UI::RowMenuEnd{true, nullptr}, pop.Window())
+                   && !UI::Host::CloseAfterMenu(Action::None, here, pop.Window()) && !UI::Host::CloseAfterMenu(Action::None, escape, pop.Window())
+                   && !UI::Host::CloseAfterMenu(Action::SaveAs, elsewhere, pop.Window()), "N1 review 6: closes after a click on the browser window or another app only, never after a choice or Échap");
+        }
         pop.Dispose(); DestroyWindow(pop.Window());
     } else expect(false, "N1: popover created");
     DestroyWindow(owner);

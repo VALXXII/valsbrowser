@@ -160,6 +160,7 @@ class Menu {
     const Item* highlighted_ = nullptr;
     std::vector<std::unique_ptr<Level>> levels_; int depth_ = 0; // open levels
     int result_ = 0; bool done_ = false, reduced_ = false; Choice choice_; bool keyedChoice_ = false;
+    bool outside_ = false; HWND outsideOn_ = nullptr;   // the last Track() was dismissed by a press or an activation elsewhere (on that window; null: another app)
     std::function<bool(int)> draggable_; POINT pressAt_{}; int drag_ = 0;   // opt-in row drag (bookmark menus only)   // the input that drives the current pick (keyboard vs pointer)
     std::function<void(int)> background_; // middle click on a row: open in the background, menu stays
     bool contextRows_ = false;            // right click on a row returns it with context = true
@@ -604,7 +605,7 @@ class Menu {
         case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
         case WM_ACTIVATE:
             // Another window took activation (Alt+Tab, a click elsewhere): dismiss.
-            if (LOWORD(w) == WA_INACTIVE && !done_ && depth_ && !LevelOf(reinterpret_cast<HWND>(lp))) Finish(0);
+            if (LOWORD(w) == WA_INACTIVE && !done_ && depth_ && !LevelOf(reinterpret_cast<HWND>(lp))) { outside_ = true; outsideOn_ = reinterpret_cast<HWND>(lp); Finish(0); }
             return 0;
         case WM_TIMER:
             if (!l) return 0;
@@ -689,6 +690,10 @@ public:
     bool Open() const { return depth_ > 0; }
     // Dismisses an open Track() from outside (its surface closed meanwhile): it returns 0.
     void Cancel() { if (depth_ && !done_) Finish(0); }
+    // How the last Track() that returned 0 ended: a press on another window, or another window taking activation (true; the
+    // window, null for another app's), rather than Échap or a choice.
+    bool DismissedOutside() const { return outside_; }
+    HWND DismissedOn() const { return outsideOn_; }
     // Native QA (--split-test): open levels, and highlighting a row by its label as the
     // pointer (fill) or the keyboard (fill + ring) would. Disabled and read-only rows refuse.
     int Depth() const { return depth_; }
@@ -747,7 +752,7 @@ public:
     // fromChecked: a keyboard-opened list (a select's options) starts on its checked row, not the first.
     int Track(const std::vector<Item>& items, POINT at, const RECT* exclude = nullptr, bool keyboard = false, bool reduced = false, bool alignRight = false, bool fromChecked = false) {
         if (!owner_ || items.empty() || depth_) return 0;
-        result_ = 0; done_ = false; reduced_ = reduced; choice_ = {}; keyedChoice_ = keyboard;
+        result_ = 0; done_ = false; reduced_ = reduced; choice_ = {}; keyedChoice_ = keyboard; outside_ = false; outsideOn_ = nullptr;
         int flipX = at.x, flipY = at.y;
         const bool fromRight = exclude && alignRight;
         if (exclude) { at = {fromRight ? exclude->right : exclude->left, exclude->bottom}; flipX = fromRight ? exclude->right : exclude->right; flipY = exclude->top; }
@@ -763,7 +768,7 @@ public:
             // A press outside every level dismisses the menu and is swallowed, like Windows menus.
             const bool press = msg.message == WM_LBUTTONDOWN || msg.message == WM_RBUTTONDOWN || msg.message == WM_MBUTTONDOWN ||
                                msg.message == WM_NCLBUTTONDOWN || msg.message == WM_NCRBUTTONDOWN || msg.message == WM_NCMBUTTONDOWN;
-            if (press && !LevelOf(msg.hwnd)) { Finish(0); break; }
+            if (press && !LevelOf(msg.hwnd)) { outside_ = true; outsideOn_ = msg.hwnd; Finish(0); break; }
             if (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) { if (Key(msg.wParam)) continue; }
             if (msg.message == WM_CHAR || msg.message == WM_SYSCHAR || msg.message == WM_KEYUP || msg.message == WM_SYSKEYUP) continue;
             TranslateMessage(&msg); DispatchMessageW(&msg);

@@ -635,6 +635,9 @@ public:
     }
 };
 
+// N1 review 6: how a row's menu ended when nothing was chosen: dismissed by a press or an activation on another window (on;
+// null: another app's) rather than by Échap.
+struct RowMenuEnd { bool outside = false; HWND on = nullptr; };
 // Window, input, reveals, tooltips and keyboard shared by both surfaces.
 class Host {
 public:
@@ -644,9 +647,14 @@ public:
         std::function<void(bool)> closed;              // true when closed from the keyboard
         std::function<void()> viewAll;                 // popover link → drawer
         // N1: a kept-aside row's menu (right click, Shift+F10, the Menu key) at a screen point, from the keyboard or not:
-        // the chosen action (None: dismissed). Runs its own loop; the surface stays open meanwhile.
-        std::function<Action(int, POINT, const RECT*, bool)> rowMenu;
+        // the chosen action (None: dismissed; how, in the last argument). Runs its own loop; the surface stays open meanwhile.
+        std::function<Action(int, POINT, const RECT*, bool, RowMenuEnd&)> rowMenu;
     };
+    // N1 review 6: after the row's menu the surface takes the focus back, unless the menu was dismissed by a click on another
+    // window or another app: then it closes, as it does when that click comes without a menu.
+    static bool CloseAfterMenu(Action chosen, const RowMenuEnd& end, HWND self) {
+        return chosen == Action::None && end.outside && (!self || (end.on != self && !IsChild(self, end.on)));
+    }
 protected:
     HWND hwnd_ = nullptr, owner_ = nullptr;
     Tooltip::Tools tip_;
@@ -927,8 +935,11 @@ protected:
     // N1: the menu of a kept-aside row (no other row has one), then its action.
     void RowMenu(int id, POINT at, bool keyboard, const RECT* anchor = nullptr) {
         const int index = IndexOf(id); if (index < 0 || !KeptAside((*items_)[index]) || !hooks_.rowMenu) return;
-        menuOpen_ = true; const Action chosen = hooks_.rowMenu(id, at, anchor, keyboard); menuOpen_ = false;
-        if (hwnd_ && visible_ && GetForegroundWindow() != hwnd_) { SetForegroundWindow(hwnd_); SetFocus(hwnd_); }
+        RowMenuEnd end; menuOpen_ = true; const Action chosen = hooks_.rowMenu(id, at, anchor, keyboard, end); menuOpen_ = false;
+        if (hwnd_ && visible_) {
+            if (CloseAfterMenu(chosen, end, hwnd_)) Dismiss(false);   // review 6: a click elsewhere: never the focus taken back
+            else if (GetForegroundWindow() != hwnd_) { SetForegroundWindow(hwnd_); SetFocus(hwnd_); }
+        }
         if (chosen != Action::None && hooks_.action && IndexOf(id) >= 0) hooks_.action(id, chosen);   // chosen: done even if the surface closed meanwhile
     }
     // From the keyboard: the focused row's menu, under its band.
