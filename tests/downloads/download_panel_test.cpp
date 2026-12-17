@@ -707,6 +707,13 @@ static int KeptAsideChecks(const std::wstring& root) {
         expect(!KeptAside(g) && g.kept.empty() && g.reason == L"@download_not_kept#KEEP_COPY_GONE" && FailureText(g.reason) == L"Not kept \u00b7 copy failed" && ActionsFor(g).first == Action::Retry && ActionsFor(g).second == Action::Remove
                && FailureTip(g).code == L"Code: KEEP_COPY_GONE", "N1 review 2/5: a copy gone or refused: an ordinary « Not kept » failure (KEEP_COPY_GONE), « Retry », « Remove »");
     }
+    {   // review 3: a refused delete says why and what to do; a failed Save as says it aloud, with its cause when known
+        expect(DeleteCopyFailedDetail(32) == L"Another program (often your antivirus) is still using it. It stays kept aside: try again in a moment." && DeleteCopyFailedDetail(33) == DeleteCopyFailedDetail(32)
+               && DeleteCopyFailedDetail(5) == L"Windows refused to delete it. It stays kept aside: try again, or put it elsewhere with Save as\u2026", "N1 review 3: the refused delete's detail: a program holds it, or Windows refused (no code)");
+        expect(SaveKeptFailedSaid(L"D:\\Bureau\\report.pdf", 112) == L"Couldn\u2019t save to \u201cBureau\u201d. There isn\u2019t enough space left on drive D. Free up some space, then try again."
+               && SaveKeptFailedSaid(L"D:\\Bureau\\report.pdf", 5) == L"Couldn\u2019t save to \u201cBureau\u201d. Windows won\u2019t save to \u201cBureau\u201d. Try again and choose another folder."
+               && SaveKeptFailedSaid(L"D:\\Bureau\\report.pdf", 2) == L"Couldn\u2019t save to \u201cBureau\u201d.", "N1 review 3: a failed Save as said aloud: the tooltip's sentence, then the drive full or the folder refused");
+    }
     expect(Panel::KeptTextRight() == 214 && Panel::KeptTextRight() - Panel::textLeft == 158, "N1: the kept-aside row's text zone is 158 DIP, left of its one button");
     WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"DownloadKeptAsideOwner"; RegisterClassW(&wc);
     HWND owner = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"", WS_POPUP, -12000, -12000, 10, 10, nullptr, nullptr, wc.hInstance, nullptr);

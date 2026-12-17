@@ -7,6 +7,7 @@
 // zone mark goes through attachment services again. A copy that could not even be made is an ordinary failure,
 // « Non conservé · copie ratée » (KEEP_COPY_FAILED, with the Windows code).
 void AskModal(NativeChrome::Modal::Spec spec,const std::shared_ptr<Tab>& tab,std::function<void(const NativeChrome::Modal::Result&)> done);
+void DownloadNotice(const std::wstring& message,const std::wstring& detail,const wchar_t* automationId);   // src/main.cpp, after elements-integration.h
 void DownloadAction(int id,DL::Action action);
 
 // The row of a keep: by its id, else (a leftover adopted at the start, ids 900000000+) the list's row for that file.
@@ -16,7 +17,7 @@ DL::Item* KeptRow(int id,const std::wstring& path){
     return nullptr;
 }
 // The hidden copy leaves kept-downloads' own level for « aside » (the next start's sweep would hand it out again, under
-// the row's feet), its note goes; then the row is kept aside and the change is said.
+// the row's feet), its note with it; then the row is kept aside and the change is said.
 void KeepAside(int id,const std::wstring& path,const std::wstring& backup,bool removed){
     const auto aside=dataDir+L"\\kept-downloads\\aside";CreateDirectoryW(aside.c_str(),nullptr);
     std::wstring copy=backup;const auto to=aside+L"\\"+KeptDownloads::NameOf(backup);
@@ -93,8 +94,10 @@ void SaveKeptAs(int id){
     if(!KeptCopyThere(*item)){KeptCopyGoneNow(*item,L"while the save dialog was open");return;}
     const auto copy=item->kept;
     if(!MoveFileExW(copy.c_str(),path.c_str(),MOVEFILE_COPY_ALLOWED|MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){   // the dialog asked before replacing
-        Log(L"DOWNLOAD kept aside: Save as failed ("+std::to_wstring(GetLastError())+L")");
-        item->keptSaveFailed=DL::FolderOf(path);DownloadsChanged();return;
+        const DWORD error=GetLastError();Log(L"DOWNLOAD kept aside: Save as failed ("+std::to_wstring(error)+L")");
+        item->keptSaveFailed=DL::FolderOf(path);DownloadsChanged();
+        accessibility.Notify('D',DL::SaveKeptFailedSaid(path,error).c_str(),L"DownloadKeptSaveFailed");   // review 3: said aloud too; i18n-exempt: UIA activity id
+        return;
     }
     Log(L"DOWNLOAD kept aside, saved by the person: "+DL::FileName(path));
     item->state=DL::State::Completed;item->path=path;item->kept.clear();item->keptSaveFailed.clear();item->reason.clear();item->missing=false;item->canResume=false;
@@ -118,8 +121,12 @@ void DeleteKeptCopy(int id){
     auto* item=FindDownload(id);if(!item||!DL::KeptAside(*item))return;
     if(!KeptCopyAccepted(item->kept)){std::vector<DL::Item> one{*item};VetKeptCopies(one,L"delete");*item=one[0];SaveDownloads();DownloadsChanged();return;}
     const auto copy=item->kept;
-    if(!DeleteFileW(copy.c_str())&&GetFileAttributesW(copy.c_str())!=INVALID_FILE_ATTRIBUTES){Log(L"DOWNLOAD kept aside: the copy could not be deleted ("+std::to_wstring(GetLastError())+L")");return;}
+    if(!DeleteFileW(copy.c_str())){const DWORD error=GetLastError();
+        if(GetFileAttributesW(copy.c_str())!=INVALID_FILE_ATTRIBUTES){   // review 3: never a silent failure: the notice says why and what to do
+            Log(L"DOWNLOAD kept aside: the copy could not be deleted ("+std::to_wstring(error)+L")");
+            DownloadNotice(TR(download_delete_copy_failed),DL::DeleteCopyFailedDetail(error),L"DownloadKeptDeleteFailed");return;}}   // i18n-exempt: UIA id
     Log(L"DOWNLOAD kept aside: the copy deleted by the person: "+DL::FileName(item->path));
+    DeleteFileW(KeptDownloads::SidecarOf(copy).c_str());
     DownloadAction(id,DL::Action::Remove);
 }
 void AskDeleteKeptCopy(int id){

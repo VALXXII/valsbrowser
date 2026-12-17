@@ -450,6 +450,19 @@ inline std::wstring FolderOf(const std::wstring& path) {
 inline std::wstring DriveOf(const std::wstring& path) {
     return path.size() >= 2 && path[1] == L':' && std::iswalpha(path[0]) ? std::wstring(1, static_cast<wchar_t>(std::towupper(path[0]))) : std::wstring();
 }
+// N1 review 3: what a refused « Supprimer la copie… » says under its title: a program holds the copy (sharing or lock
+// violation), or Windows refused; never a code.
+inline std::wstring DeleteCopyFailedDetail(unsigned long windowsError) {
+    return windowsError == 32 || windowsError == 33 ? TR(download_delete_copy_in_use) : TR(download_delete_copy_refused);   // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
+}
+// What a failed « Enregistrer sous… » says aloud: the tooltip's sentence (Designer's values), then its cause when Windows gave
+// a known one (the drive full, the folder refused), with the existing sentences.
+inline std::wstring SaveKeptFailedSaid(const std::wstring& path, unsigned long windowsError) {
+    const auto folder = FolderOf(path); std::wstring said = TRF(download_tip_save_failed, folder);
+    if (windowsError == 112 || windowsError == 39) { const auto drive = DriveOf(path); if (!drive.empty()) said += L" " + TRF(download_tip_disk_full, drive); }   // ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL
+    else if (windowsError == 5 && !folder.empty()) said += L" " + TRF(download_tip_access_denied, folder);   // ERROR_ACCESS_DENIED
+    return said;
+}
 // A failed or canceled row's tooltip (C5, over its reason): the sentence, what happened and what to do next, then
 // « Code : <engine code> » when the engine gave one. Empty sentence: no tooltip (text stored by an old version).
 struct FailureHelp { std::wstring sentence, code; };

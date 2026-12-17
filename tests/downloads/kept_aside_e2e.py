@@ -14,7 +14,8 @@ tests/downloads/held_download_e2e.py keep-aside-removed and keep-blocked.
      becomes a finished download there; attachment services check it even though the copy carried its zone mark (review 4);
   3. the row's menu from the keyboard (focus, the Menu key): the popover stays open, the menu says « Enregistrer sous… »,
      « Supprimer la copie… »; « Supprimer la copie… » asks (« Supprimer la copie de … ? », « Annuler » / « Supprimer »);
-     « Annuler » keeps everything; « Supprimer »: the hidden copy and the row go;
+     « Annuler » keeps everything; « Supprimer » while a program holds the copy (review 3): the error notice says why and
+     what to do, everything stays; « Supprimer » then: the hidden copy and the row go;
   4. with --desktop visible (screen lock held by the caller): captures of the rows, the menu and the question to <out>/*.png;
   5. erasing data (review 1b, Val): « the last hour » then « all » (the real ClearLocalTracesSelected / ClearLocalTraces,
      through --workspace-test's « qa clear-downloads »): the kept-aside row and its copy stay, without their address, the
@@ -117,8 +118,8 @@ def main() -> int:
     now = int(time.time() * 1000)
     seeded = [
         ['F', '2048', str(now - 240000), str(folder / GONE), 'https://exemple.test/notes-reunion.docx', '@download_kept_removed#KEEP_REMOVED', '', str(aside / f'4242-9-{GONE}')],
-        ['F', str(len(contents[NAME_TAKEN])), str(now - 60000), str(folder / NAME_TAKEN), 'https://exemple.test/rapport-annuel.pdf', '@download_kept_name_taken#KEEP_NAME_TAKEN', 'application/pdf', str(copies[NAME_TAKEN])],
-        ['F', str(len(contents[REMOVED])), str(now - 120000), str(folder / REMOVED), 'https://exemple.test/outil-installation.exe', '@download_kept_removed#KEEP_REMOVED', '', str(copies[REMOVED])],
+        ['F', str(len(contents[NAME_TAKEN])), str(now - 120000), str(folder / NAME_TAKEN), 'https://exemple.test/rapport-annuel.pdf', '@download_kept_name_taken#KEEP_NAME_TAKEN', 'application/pdf', str(copies[NAME_TAKEN])],
+        ['F', str(len(contents[REMOVED])), str(now - 60000), str(folder / REMOVED), 'https://exemple.test/outil-installation.exe', '@download_kept_removed#KEEP_REMOVED', '', str(copies[REMOVED])],
         ['F', '3000000', str(now - 180000), str(folder / NOT_KEPT), 'https://exemple.test/archive-photos.zip', '@download_not_kept#KEEP_COPY_FAILED (112)', 'application/zip'],
     ]
     (app / 'downloads').write_text('browser-downloads 2\n' + ''.join('\t'.join(r) + '\n' for r in seeded), encoding='utf-8', newline='\n')
@@ -180,7 +181,7 @@ def main() -> int:
             time.sleep(.6)
             said = ps(scripts['dump'], f'-Hwnd {dialog}') if dialog else 'no dialog'
             question_shot = shot('question-' + answer)
-            done = ps(scripts['invoke'], f'-Hwnd {dialog} -Id {"DialogDelete" if answer == "supprimer" else "DialogCancel"}') if dialog else 'no dialog'
+            done = ps(scripts['invoke'], f'-Hwnd {dialog} -Id {"DialogCancel" if answer == "annuler" else "DialogDelete"}') if dialog else 'no dialog'
             time.sleep(1.5)
             return focused, items, still, said, done, menu_shot, question_shot
 
@@ -193,6 +194,21 @@ def main() -> int:
               and 'DialogCancel|Annuler' in said and 'DialogDelete|Supprimer' in said and done.startswith('invoked') and copies[REMOVED].exists()
               and any(r[3].endswith(REMOVED) for r in rows(b)), question=said, answer=done)
         # the popover went when the question took the focus: shown again by a new download
+        dn.ev(op, f"location.href='{base}/small.bin'"); dn.wait(lambda: b.popover(), 20); time.sleep(1.5)
+        # review 3: a program holds the copy (opened without delete sharing): « Supprimer » is refused; the error notice says
+        # why and what to do, the copy and the row stay
+        held = open(copies[REMOVED], 'rb')
+        try:
+            focused, items, still, said, done, *_ = menu_delete('refus')
+            toast = dn.wait(lambda: next(iter(visible_of(b.pid, 'LisiereContextToast')), None), 10)
+            notice = ps(scripts['dump'], f'-Hwnd {toast}') if toast else 'no notice'
+            shot('suppression-refusee')
+        finally:
+            held.close()
+        check('delete_refused_says_why_and_keeps_the_copy', done.startswith('invoked') and 'La copie n’a pas pu être supprimée' in notice
+              and ('Un autre programme (souvent l’antivirus) l’utilise encore.' in notice or 'Windows a refusé de la supprimer.' in notice)
+              and copies[REMOVED].exists() and any(r[3].endswith(REMOVED) for r in rows(b)) and any('the copy could not be deleted (' in l for l in b.log().splitlines()),
+              answer=done, notice=notice, log=[l for l in b.log().splitlines() if 'kept aside' in l or 'notice' in l][-6:])
         dn.ev(op, f"location.href='{base}/small.bin'"); dn.wait(lambda: b.popover(), 20); time.sleep(1.5)
         focused, items, still, said, done, *_ = menu_delete('supprimer')
         gone = dn.wait(lambda: not copies[REMOVED].exists() and not any(r[3].endswith(REMOVED) for r in rows(b)), 10)
