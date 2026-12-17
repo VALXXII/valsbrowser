@@ -786,7 +786,7 @@ void RefusedDocumentFollow(const std::shared_ptr<Tab>& t,bool closing){
     contextToast.Hide();
 }
 // « Enregistrer le document » could not run (its page closed or went elsewhere in the last instant, or the page did not
-// run the save): the same card again, without the button, with « Cherchez sur le site un bouton « Télécharger ». »;
+// run the save): the same card again, without the button, with « Cherchez un bouton Télécharger sur le site. »;
 // never in another profile than the one it was asked in.
 void RefusedDocumentNotSaved(const std::shared_ptr<Tab>& t,const std::wstring& uri,const std::wstring& dir,const wchar_t* why){
     Log(std::wstring(L"POPUP refused document not saved: ")+why);

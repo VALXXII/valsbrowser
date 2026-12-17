@@ -482,7 +482,7 @@ int main(){
             namespace CT=NativeChrome::ContextToast;
             auto ask=[&](const std::wstring& uri,BOOL user,const std::wstring& from=L"https://exemple.test/page",bool known=true){
                 NewWindowArgs a;a.uri=uri;a.user=user;a.frame.source=from;a.frameKnown=known;NewWindowRequested(live,&a);run();return a.handled==TRUE&&a.deferrals==0;};
-            const std::wstring body=L"Par sécurité, Browser n’ouvre pas dans un nouvel onglet les documents créés par un site.",look=L"Cherchez sur le site un bouton « Télécharger ».";
+            const std::wstring body=L"Par sécurité, Browser n’ouvre pas dans un nouvel onglet les documents créés par un site.",look=L"Cherchez un bouton Télécharger sur le site.";
             const std::wstring pdf=L"data:application/pdf;base64,"+std::wstring(1677722,L'A');
             Expect(ask(pdf,FALSE)&&!contextToast.Visible(),"a data: document without a click: refused, no card, as before");
             Expect(ask(pdf,TRUE)&&contextToast.Visible(),"a data: document the person clicked for in the page: refused (no tab), the card");
@@ -1105,16 +1105,16 @@ int main(){
         Expect(folder.message==TR(pdf_failed)&&folder.detail==TR(pdf_failed_folder)&&folder.action==TR(print_retry)&&folder.error&&folder.durationMs==0,"QA Fenêtres 16: « PDF non enregistré · Dossier introuvable », « Réessayer », stays");
         Expect(disk.detail==TR(download_error_disk_full)&&PdfFailedSpec(PdfFailure::ReadOnly).detail==TR(pdf_failed_read_only)&&PdfFailedSpec(PdfFailure::Page).detail==TR(pdf_failed_page),"QA Fenêtres 16: one reason per cause");
         Expect(gone.detail==TR(pdf_failed_tab_closed)&&gone.action.empty(),"QA Fenêtres 16: tab closed: said, no « Réessayer »");
-        Expect(folder.help==L"Le dossier des téléchargements est introuvable. Choisissez un autre dossier dans Réglages, puis réessayez."
-               &&PdfFailedSpec(PdfFailure::ReadOnly).help==L"Le dossier des téléchargements est en lecture seule. Choisissez un autre dossier dans Réglages, puis réessayez."
-               &&disk.help==L"Le disque du dossier des téléchargements est plein. Libérez de la place, puis cliquez sur Réessayer.","help sentences: « Dossier introuvable », « Dossier en lecture seule », « Disque plein » say why and what to do");
+        Expect(folder.help==L"Le dossier des téléchargements est introuvable. Choisissez un autre dossier dans Réglages, puis cliquez sur Réessayer."
+               &&PdfFailedSpec(PdfFailure::ReadOnly).help==L"Le dossier des téléchargements est en lecture seule. Choisissez un autre dossier dans Réglages, puis cliquez sur Réessayer."
+               &&disk.help==L"Le disque est plein. Libérez de la place, puis cliquez sur Réessayer.","help sentences: « Dossier introuvable », « Dossier en lecture seule », « Disque plein » say why and what to do");
         for(const auto& s:{folder,disk,PdfFailedSpec(PdfFailure::ReadOnly)})Expect(s.help.find(L":\\")==std::wstring::npos&&s.help.find(L'\\')==std::wstring::npos,"a help sentence never names a path"); }
     // QA Fenêtres 9: « Impossible d'ouvrir la fenêtre » says why and always offers « Réessayer » (the tabs are never lost).
     for(auto why:{WindowLaunchFailure::Busy,WindowLaunchFailure::Disk,WindowLaunchFailure::Refused}){const auto s=WindowLaunchFailedSpec(why);
         Expect(s.message==TR(window_launch_failed)&&!s.detail.empty()&&s.action==TR(downloads_action_retry)&&s.error&&s.durationMs==0,"QA Fenêtres 9: every window launch failure has its reason and « Réessayer »");}
     Expect(WindowLaunchFailedSpec(WindowLaunchFailure::Busy).help==L"Une autre fenêtre de Browser utilise ce profil. Attendez un instant, puis cliquez sur Réessayer."
-           &&WindowLaunchFailedSpec(WindowLaunchFailure::Disk).help==L"Les onglets de la nouvelle fenêtre n’ont pas pu être écrits : le disque est plein ou protégé en écriture. Libérez de la place ou retirez la protection, puis cliquez sur Réessayer."
-           &&WindowLaunchFailedSpec(WindowLaunchFailure::Refused).help==L"Windows n’a pas ouvert la fenêtre. Ses onglets sont gardés : cliquez sur Réessayer, ou ils se rouvriront au prochain démarrage de Browser.",
+           &&WindowLaunchFailedSpec(WindowLaunchFailure::Disk).help==L"La nouvelle fenêtre n’a pas pu enregistrer ses onglets : le disque est plein ou protégé. Libérez de la place, puis cliquez sur Réessayer."
+           &&WindowLaunchFailedSpec(WindowLaunchFailure::Refused).help==L"Windows n’a pas ouvert la fenêtre. Ses onglets sont gardés. Cliquez sur Réessayer, ou ils se rouvriront au prochain démarrage de Browser.",
            "help sentences: the three « Impossible d'ouvrir la fenêtre » reasons; only « Refusée par Windows » (its tabs already written) promises they reopen");
     Expect(WindowLaunchFailedSpec(WindowLaunchFailure::Busy).detail==TR(window_launch_failed_busy)&&WindowLaunchFailedSpec(WindowLaunchFailure::Disk).detail==TR(window_launch_failed_disk)&&WindowLaunchFailedSpec(WindowLaunchFailure::Refused).detail==TR(window_launch_failed_refused),"QA Fenêtres 9: one reason per cause");
     // Origin labels shown in dialogs.
