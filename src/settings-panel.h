@@ -719,6 +719,7 @@ inline const Searchable SearchIndex[] = {
     // « Gérer les mots de passe » (found only while the vault is active, as its row).
     {ManagePasswords, {I::settings_manage_passwords}, {I::settings_path_privacy_forms}, View::Privacy, {I::search_kw_manage_passwords}},
     {Autofill, {I::settings_autofill}, {I::settings_path_privacy_forms}, View::Privacy, {I::search_kw_autofill}},
+    {EmailsHit, {I::settings_emails}, {I::settings_path_privacy_forms}, View::Privacy, {I::search_kw_emails}},   // QC Réglages 3: only where the row is shown
     {Permissions, {I::settings_site_permissions}, {I::settings_path_privacy_data}, View::Privacy, {I::search_kw_site_permissions}},
     {ClearOnExit, {I::settings_clear_on_exit}, {I::settings_path_privacy_data}, View::Privacy, {I::search_kw_clear_on_exit}},
     {ImportData, {I::settings_import_data}, {I::settings_path_privacy_data}, View::Privacy, {I::search_kw_import_data}},
@@ -760,7 +761,7 @@ inline std::wstring Folded(const std::wstring& text) {
         switch (c) {
         case L'à': case L'â': case L'ä': c = L'a'; break; case L'é': case L'è': case L'ê': case L'ë': c = L'e'; break;
         case L'î': case L'ï': c = L'i'; break; case L'ô': case L'ö': c = L'o'; break; case L'ù': case L'û': case L'ü': c = L'u'; break;
-        case L'ç': c = L'c'; break; case L'’': c = L'\''; break; default: break;
+        case L'ç': c = L'c'; break; case L'’': c = L'\''; break; case L'\u2010': case L'\u2011': c = L'-'; break; default: break;   // « e‑mail » typed with a normal or a no-break hyphen
         }
         out += c;
     }
@@ -769,14 +770,14 @@ inline std::wstring Folded(const std::wstring& text) {
 // Results: title matches first (with the matched span), then keyword matches.
 struct SearchResult { const Searchable* entry; size_t at = std::wstring::npos, length = 0; };
 // `profiles`: the root lists « Profils »; `vault`: « Gérer les mots de passe » is shown (the vault is active).
-inline std::vector<SearchResult> SearchSettings(const std::wstring& query, bool annotations = false, bool importData = true, bool chat = false, bool profiles = true, bool vault = false) {
+inline std::vector<SearchResult> SearchSettings(const std::wstring& query, bool annotations = false, bool importData = true, bool chat = false, bool profiles = true, bool vault = false, bool emails = false) {
     std::vector<SearchResult> titled, keyed; const std::wstring q = Folded(BrowserSettings::TrimText(query));
     if (q.empty()) return {};
     for (const auto& e : SearchIndex) {
         if (!annotations && IsAnnotationEntry(e)) continue;
         if (!chat && (IsAgentsEntry(e) || IsChatAnnotationEntry(e))) continue;
         if (!importData && e.hit == ImportData) continue;   // a private window has no import row
-        if ((!profiles && e.hit == CatProfiles) || (!vault && e.hit == ManagePasswords)) continue;   // no row, no result
+        if ((!profiles && e.hit == CatProfiles) || (!vault && e.hit == ManagePasswords) || (!emails && e.hit == EmailsHit)) continue;   // no row, no result
         const size_t at = Folded(I18n::T(e.title.id)).find(q);
         if (at != std::wstring::npos) titled.push_back({&e, at, q.size()});
         else if (Folded(I18n::T(e.keywords.id)).find(q) != std::wstring::npos) keyed.push_back({&e});
@@ -942,6 +943,7 @@ private:
     std::map<int, std::vector<std::wstring>> lines_; std::vector<std::wstring> noSitesLines_, sitesNoteLines_;
     // QC Réglages 3: the e-mails (most recently used first), whether the host can show them, their notes, the rows leaving.
     std::vector<std::wstring> emails_, emailsNoteLines_, emailsOffLines_, emailsEmptyLines_; bool emailsShown_ = false, emailsUndoPending_ = false;
+    std::wstring announced_;   // the last sentence said to screen readers (tests)
     int emailsTrouble_ = 0; std::wstring emailsTroubleTip_; std::vector<std::wstring> emailsDamagedLines_[2], emailsNewerLines_[2];   // [0] title, [1] note
     std::vector<std::pair<int, std::wstring>> emailsLeaving_; Lane emailsLeaveA_, emailsLeaveH_;
     void LoadEmails() {
@@ -959,6 +961,7 @@ private:
         std::sort(emailsLeaving_.begin(), emailsLeaving_.end());
         for (auto it = emailsLeaving_.rbegin(); it != emailsLeaving_.rend(); ++it) emails_.erase(emails_.begin() + it->first);
         emailsUndoPending_ = true;
+        Announce(TRF(settings_permissions_undo_hint, std::wstring(values.size() == 1 ? TR(toast_email_removed) : TR(toast_emails_removed)) + L"."));   // said once, here: the notice stays silent
         emailsLeaveA_.Snap(1); emailsLeaveH_.Snap(1);
         if (Reduced()) { emailsLeaveA_.Set(0, now, Motion::Milliseconds(0), Downloads::Reveal::fade); emailsLeaveH_.Set(0, now, Downloads::Reveal::fade, Motion::Milliseconds(1)); }
         else { emailsLeaveA_.Set(0, now, Motion::Milliseconds(0), Downloads::Reveal::exit); emailsLeaveH_.Set(0, now, Downloads::Reveal::exit, Downloads::DrawerMotion::fold, Downloads::DrawerMotion::foldSpring); }
@@ -2261,7 +2264,7 @@ private:
         Invalidate(); Schedule(Motion::Now());
     }
     // The rows a query can reach here: those this drawer shows (Profils in a normal window, the vault's list while active).
-    std::vector<SearchResult> Find() const { return SearchSettings(query_, AnnotationsOn(), static_cast<bool>(hooks_.importData), ChatOn(), !profiles_.empty(), hooks_.vaultInfo && hooks_.vaultInfo().first); }
+    std::vector<SearchResult> Find() const { return SearchSettings(query_, AnnotationsOn(), static_cast<bool>(hooks_.importData), ChatOn(), !profiles_.empty(), hooks_.vaultInfo && hooks_.vaultInfo().first, emailsShown_); }
     void ClearSearch() { if (edit_ && editing_ == SearchField) SetWindowTextW(edit_, L""); SetQuery(L""); }
     // A result: a switch toggles where it is; anything else opens its view on the row.
     void OpenResult(int index, bool keyboard) {
@@ -2299,7 +2302,7 @@ private:
         auto order = FocusOrder(); if (focus_ && std::find(order.begin(), order.end(), focus_) == order.end()) focus_ = 0;
         RefreshTips(); Invalidate(); Schedule(Motion::Now());
     }
-    void Announce(const std::wstring& text) { if (uia_.Listening()) uia_.Notify(HitBase + Close, text.c_str(), L"Reglages"); }   // i18n-exempt: UIA activity id
+    void Announce(const std::wstring& text) { announced_ = text; if (uia_.Listening()) uia_.Notify(HitBase + Close, text.c_str(), L"Reglages"); }   // i18n-exempt: UIA activity id
     // ---- « Agents » ------------------------------------------------------------
     // Reads the chat agents' status (cheap: the host keeps it); `detect`: also asks for a new detection (the view opens),
     // whose answer comes back through ChatAgentsChanged().
@@ -3331,6 +3334,7 @@ public:
         if (visible_) { if (uia_.Listening()) uia_.ChildrenChanged(DrawerKey); RefreshTips(); Invalidate(); Schedule(Motion::Now()); }
     }
     const std::vector<std::wstring>& EmailsForTest() const { return emails_; }
+    const std::wstring& AnnouncedForTest() const { return announced_; }
     // Leaves along the path it came in on; `animate` false hides at once.
     void Hide(bool keyboard, bool animate) {
         if (!visible_ || closing_) { if (visible_ && !animate) Finish(); return; }

@@ -305,7 +305,7 @@ bool FormsDrawerRemove(const std::vector<std::wstring>& values) {
     if (!ok) return true;   // already gone (another window removed them): the list is simply up to date
     Log(L"FORMS typed info removed from Réglages (" + std::to_wstring(removed.size()) + L")");
     emailsUndo = EmailsUndo{true, ++emailsUndoTicket, std::move(removed)}; const unsigned ticket = emailsUndo.ticket;
-    CT::Spec s; s.automationId = L"EmailsRemovedToast"; s.icon = CT::Icon::Success; s.action = TR(common_undo); s.durationMs = 10000;
+    CT::Spec s; s.automationId = L"EmailsRemovedToast"; s.icon = CT::Icon::Success; s.action = TR(common_undo); s.durationMs = 10000; s.silent = true;   // the drawer says it once, with Ctrl+Z
     s.message = values.size() == 1 ? TR(toast_email_removed) : TR(toast_emails_removed);
     s.detail = values.size() == 1 ? values.front() : TRP(settings_emails_count, values.size());
     contextToast.Show(s, PageScreenRect(), [ticket](bool acted) { FormsDrawerUndoEnded(ticket, acted); });

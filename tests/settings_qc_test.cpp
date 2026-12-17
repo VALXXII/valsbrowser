@@ -204,6 +204,15 @@ int wmain(int argc, wchar_t** argv) {
         Check(removedEmails.size() == 1 && removedEmails[0] == std::vector<std::wstring>{L"val@atelier-lumen.fr"}, "3: Suppr removes that address at once (the host keeps the copy)");
         Check(dr.FocusForTest() == SettingsUI::EmailBase, "3: the focus moves to the next address");
         { const int f = toastFocus; dr.KeyForTest(VK_F6); Check(toastFocus == f + 1, "3: F6 goes to the e-mail notice (« Annuler »), as for the permissions"); }
+        Check(dr.AnnouncedForTest() == (fr ? L"Adresse retirée. Ctrl+Z pour annuler." : L"Address removed. Press Ctrl+Z to undo."), "3: removing says Ctrl+Z once, in the drawer's words (the notice stays silent)");
+        {   // the search finds « Adresses e‑mail » (normal or no-break hyphen), only where the row is shown
+            auto found = [](const std::wstring& q, bool shown) { for (const auto& r : SettingsUI::SearchSettings(q, false, true, false, true, false, shown)) if (r.entry->hit == SettingsUI::EmailsHit) return true; return false; };
+            Check(found(L"e-mail", true) && found(L"e\u2011mail", true) && found(fr ? L"adresses" : L"email", true) && found(L"courriel", true) == fr, "3: search: « Adresses e‑mail » found, typed with a normal or a no-break hyphen");
+            Check(!found(L"e-mail", false), "3: search: no row (private window), no result");
+            const auto r = SettingsUI::SearchSettings(L"e-mail", false, true, false, true, false, true); bool path = false;
+            for (const auto& x : r) if (x.entry->hit == SettingsUI::EmailsHit) path = std::wstring(I18n::T(x.entry->path.id)) == (fr ? L"Confidentialité › Formulaires" : L"Privacy › Forms");
+            Check(path, "3: search: its path is Confidentialité › Formulaires");
+        }
         dr.SettleForTest(); rows = 0; for (const auto& s : dr.SlotsForTest()) rows += s.kind == Kind::EmailRow && s.hit ? 1 : 0;
         Check(rows == 3, "3: three addresses left");
         shot(dr, L + L"-03-after-remove", 920);
