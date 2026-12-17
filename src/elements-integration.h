@@ -960,7 +960,7 @@ void AskClearBrowsingData(bool demo,std::function<void(bool)> result){
 }
 bool closeConfirmed=false;
 // WM_CLOSE: true = close now. Otherwise the modal asks and re-posts WM_CLOSE on « Fermer ».
-std::vector<DL::Item> DownloadsLostOnClose();void StopDownloadsOnClose();
+std::vector<DL::Item> DownloadsLostOnClose(std::vector<bool>* listed=nullptr);void StopDownloadsOnClose();
 bool CloseWindowAllowed(bool demo,std::function<void(bool)> result){
     // Never asked for the updater's install handoff (closeWithoutPrompt) or a clear on exit
     // already under way: a question there would block the install / the shutdown.
@@ -971,7 +971,10 @@ bool CloseWindowAllowed(bool demo,std::function<void(bool)> result){
     // A paused one is cancelled the same way: asked too, each file listed (QA 16/12 Téléchargements 2), with those of
     // the profiles cached in this window.
     std::vector<MD::CloseDownload> lost;
-    if(!demo)for(const auto& d:DownloadsLostOnClose())lost.push_back({DL::FileName(d.path),BrowserUpdate::ToastModel::FormatSize((std::uint64_t)std::max<std::int64_t>(d.received,0),(std::uint64_t)std::max<std::int64_t>(d.total,0)) /* E2: 1 decimal, total unknown = received only */,d.state==DL::State::Paused,!privateWindow&&DL::RetryableUri(d.uri)});   // a private window's list goes with it
+    // « Réessayer » is promised only for a row still listed after the close: not a private window's (its list goes with it)
+    // nor one that « Effacer en quittant » erases at this close.
+    std::vector<bool> listed;
+    if(!demo){const auto rows=DownloadsLostOnClose(&listed);for(size_t i=0;i<rows.size();++i){const auto& d=rows[i];lost.push_back({DL::FileName(d.path),BrowserUpdate::ToastModel::FormatSize((std::uint64_t)std::max<std::int64_t>(d.received,0),(std::uint64_t)std::max<std::int64_t>(d.total,0)) /* E2: 1 decimal, total unknown = received only */,d.state==DL::State::Paused,!privateWindow&&listed[i]&&DL::RetryableUri(d.uri)});}}
     const bool running=!lost.empty();
     if(!demo&&!running&&(n<=1||!settings.confirmCloseTabs))return true;
     // One question at a time (QA Fenêtres 8): with a site's alert or another question open, the close question waits its

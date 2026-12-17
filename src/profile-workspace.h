@@ -354,10 +354,13 @@ void PublishDirtyWorkspaces() {
 // Downloads running or paused in a profile cached in this window (closing the window cancels them: asked first).
 // The downloads closing this window cancels: running or paused, this profile's first (as listed), then those of the
 // profiles cached in this window (QA 16/12 Téléchargements 2).
-std::vector<DL::Item> DownloadsLostOnClose() {
+// listed (optional), one per row: whether the row is still in its list after the close. Not when this window's profile
+// clears its traces on exit (« Effacer en quittant », ClearOnExitAndClose, the active profile only): its « Coupé à la
+// fermeture » rows are erased with the rest, so the close question must not promise « Réessayer » for them.
+std::vector<DL::Item> DownloadsLostOnClose(std::vector<bool>* listed) {
     std::vector<DL::Item> lost;
-    for (const auto& d : downloads) if (DL::LostOnClose(d)) lost.push_back(d);
-    for (auto* w : LiveWorkspaces()) { if (w == activeWorkspace) continue; WorkspaceScope scope(w); for (const auto& d : downloads) if (DL::LostOnClose(d)) lost.push_back(d); }
+    for (const auto& d : downloads) if (DL::LostOnClose(d)) { lost.push_back(d); if (listed) listed->push_back(!settings.clearOnExit); }
+    for (auto* w : LiveWorkspaces()) { if (w == activeWorkspace) continue; WorkspaceScope scope(w); for (const auto& d : downloads) if (DL::LostOnClose(d)) { lost.push_back(d); if (listed) listed->push_back(true); } }
     return lost;
 }
 // « Fermer » confirmed: each of them is cancelled and stays in its list as « Coupé à la fermeture », with « Réessayer »

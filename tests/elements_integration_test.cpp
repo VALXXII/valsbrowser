@@ -523,6 +523,11 @@ int main(){
                 CloseWindowAllowed(false,nullptr);run();
                 Expect(modalOpen&&modalActive.spec.body==L"5 téléchargements, dont 2 en pause, seront annulés.","review 2: a private window (its list goes with it): the first sentence alone");
                 finish(MD::CancelButton);
+                privateWindow=false;settings.clearOnExit=true;   // « Effacer en quittant » erases the « Coupé à la fermeture » rows at this close
+                CloseWindowAllowed(false,nullptr);run();
+                Expect(modalOpen&&modalActive.spec.body==L"5 téléchargements, dont 2 en pause, seront annulés.","group 18/12: « Effacer en quittant » on: no « Réessayer » promised, the first sentence alone");
+                finish(MD::CancelButton);
+                settings.clearOnExit=false;privateWindow=true;
                 {   std::vector<NativeChrome::Downloads::Item> five(downloads.begin(),downloads.begin()+5);downloads.erase(downloads.begin(),downloads.begin()+4);   // the paused rapport.pdf alone
                     CloseWindowAllowed(false,nullptr);run();
                     Expect(modalOpen&&modalActive.spec.body==L"Un téléchargement en pause sera annulé.","review 2: one paused in a private window: the first sentence alone");
