@@ -779,6 +779,17 @@ check('{0}' in CAT['chat_agent_unavailable'][0] and 'Indisponible' not in CAT['c
 pnet = case_of(host_h, 'case Acp::ErrorCode::Network:')
 check('TRF(chat_err_network_title, name)' in pnet and 'TR(chat_err_network)' in pnet and 'case Acp::ErrorCode::Network' not in case_of(host_h, 'case Acp::ErrorCode::Overloaded:'),
       'QC 4: a network failure has its own card (check the connection), apart from an overloaded service')
+# QC 6: an undo that fails says its cause and what to do — a file held open is not « changed since », the store's words are
+# cleaned before the panel sees them, and an early refusal still gives the waiting resend its answer (never left hanging)
+uw = block_after(turn, 'UndoWhy UndoWhyOf(')
+check('first(CS::ConflictReason::InUse)' in uw and 'w.kind = "locked"' in uw and 'w.kind = "partial"' in uw and 'ChatReason::Clean(w.detail, ThisUserName(), 200)' in uw,
+      'QC 6: a locked / read-only file and a partial restore have their own kind; the technical words are cleaned')
+und = block_after(turn, 'void Undo(const std::string& panelTurn')
+check('SendUndoFailed(t, why, out.get())' in und and 'chat_err_undo' not in und and 'next(false)' in und[:und.find('Ann::Run(')],
+      'QC 6: every failure goes out with its kind and sentence; an early refusal answers the waiting resend (false)')
+us = block_after(turn, 'std::wstring UndoSentence(')
+check(all(x in us for x in ('TRF(chat_undo_locked, f)', 'TR(chat_undo_damaged)', 'TRF(chat_undo_partial, f)', 'TR(chat_undo_store_busy)')), 'QC 6: one sentence per cause')
+check(all(k in CAT[i][0] for i, k in (('chat_undo_gone', 'Demandez'), ('chat_err_undo', 'Réessayez'), ('chat_undo_locked', 'Fermez-le'))), 'QC 6: each sentence says what to do next')
 
 ok = all(checks)   # every contract above counts (the checks added after the first total were printed but never failed the run)
 print(f'{sum(checks)} / {len(checks)} host contracts')

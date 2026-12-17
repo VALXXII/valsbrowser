@@ -1225,11 +1225,55 @@ void ProcessQueue() {
 }
 
 // ---------------------------------------------------------------- undo (contract C)
+// QC chat 6 (and 13, 14): why an undo or a « Revenir » did not go through, in words the person can act on — its kind, the
+// first file concerned (its NAME only: no path on screen) and the store's technical words (cleaned: the tooltip of 13 / 14,
+// the log). A file held open or read-only is not « changed since » (the store refuses it before touching anything: InUse).
+struct UndoWhy { std::string kind, file, detail; };
+UndoWhy UndoWhyOf(const CS::Result& r) {
+    UndoWhy w; const auto name = [](const std::string& p) { const auto at = p.find_last_of("/\\"); return at == std::string::npos ? p : p.substr(at + 1); };
+    const auto first = [&](CS::ConflictReason why) -> const CS::Conflict* { for (const auto& c : r.conflicts) if (c.reason == why) return &c; return nullptr; };
+    switch (r.status) {
+    case CS::Status::Conflict:
+        if (const auto* c = first(CS::ConflictReason::InUse)) { w.kind = "locked"; w.file = name(c->path); w.detail = std::string(CS::ConflictReasonName(c->reason)) + " · " + c->path; }
+        else if (const auto* l = first(CS::ConflictReason::SnapshotLost)) { w.kind = "damaged"; w.file = name(l->path); w.detail = std::string(CS::ConflictReasonName(l->reason)) + " · " + l->path; }
+        else { w.kind = "conflict"; if (!r.conflicts.empty()) { w.file = name(r.conflicts.front().path); w.detail = std::string(CS::ConflictReasonName(r.conflicts.front().reason)) + " · " + r.conflicts.front().path; } }
+        break;
+    case CS::Status::Partial: w.kind = "partial"; if (!r.failed.empty()) w.file = name(r.failed.front()); break;   // the others went back: the turns are undone
+    case CS::Status::NotFound: case CS::Status::AlreadyUndone: w.kind = "gone"; break;
+    case CS::Status::TurnOpen: w.kind = "busy"; break;
+    case CS::Status::Busy: w.kind = "storeBusy"; break;
+    case CS::Status::Corrupt: w.kind = "damaged"; break;
+    default: w.kind = "store"; break;   // IoError, NoProject, InvalidProject: Browser's own copies could not be read or written
+    }
+    if (w.detail.empty()) w.detail = r.detail;
+    w.detail = ChatReason::Clean(w.detail, ThisUserName(), 200);   // never a user's folder, a secret, markup
+    return w;
+}
+// The sentence of « Tout annuler » for each kind: the cause, then what to do (the Revenir surfaces word their own, 13 / 14)
+std::wstring UndoSentence(const UndoWhy& w) {
+    const std::wstring f = W(w.file);
+    if (w.kind == "locked") return TRF(chat_undo_locked, f);
+    if (w.kind == "damaged") return TR(chat_undo_damaged);
+    if (w.kind == "partial") return TRF(chat_undo_partial, f);
+    if (w.kind == "gone") return TR(chat_undo_gone);
+    if (w.kind == "busy") return TR(chat_undo_busy);
+    if (w.kind == "storeBusy") return TR(chat_undo_store_busy);
+    if (w.kind == "conflict") return TR(chat_undo_conflict);
+    return TR(chat_err_undo);
+}
+void SendUndoFailed(const std::string& panelTurn, const UndoWhy& w, const CS::Result* r) {
+    SJ::Value m = SJ::Value::Obj(); m.Set("turnId", Str(panelTurn)); m.Set("ok", SJ::Value::Bool(false));
+    if (w.kind == "conflict" && r) { SJ::Value cs = SJ::Value::Arr(); for (const auto& c : r->conflicts) { if (cs.items.size() >= 30) break; cs.Push(Str(c.path)); } m.Set("conflicts", std::move(cs)); }
+    m.Set("message", Str(UndoSentence(w))); m.Set("why", Str(w.kind));
+    if (!w.file.empty()) m.Set("file", Str(w.file));
+    if (!w.detail.empty()) m.Set("detail", Str(w.detail));
+    Send("turn.undone", std::move(m));
+}
 void Undo(const std::string& panelTurn, const std::string& checkpoint) {
-    auto fail = [&](I18n::Id why) { SJ::Value m = SJ::Value::Obj(); m.Set("turnId", Str(panelTurn)); m.Set("ok", SJ::Value::Bool(false)); m.Set("message", Str(T8(why))); Send("turn.undone", std::move(m)); };
-    if (turn.active) { fail(I18n::Id::chat_undo_busy); return; }
-    if (folder.empty()) { fail(I18n::Id::chat_undo_gone); return; }
-    std::string snapshotTurn; if (checkpoint.empty()) { auto it = snapshotOfTurn.find(panelTurn); if (it == snapshotOfTurn.end()) { fail(I18n::Id::chat_undo_gone); return; } snapshotTurn = it->second; }
+    auto fail = [&](const char* kind) { UndoWhy w; w.kind = kind; Diag(L"undo refused: " + W(std::string(kind))); SendUndoFailed(panelTurn, w, nullptr); if (auto next = std::move(afterUndo)) { afterUndo = nullptr; next(false); } };   // i18n-exempt: log detail
+    if (turn.active) { fail("busy"); return; }
+    if (folder.empty()) { fail("gone"); return; }
+    std::string snapshotTurn; if (checkpoint.empty()) { auto it = snapshotOfTurn.find(panelTurn); if (it == snapshotOfTurn.end()) { fail("gone"); return; } snapshotTurn = it->second; }
     auto out = std::make_shared<CS::Result>(); auto store = Snapshots(); const std::wstring dir = folder;
     Ann::Run([out, store, dir, snapshotTurn, checkpoint] {
             *out = store->Open(dir); if (out->status != CS::Status::Ok && out->status != CS::Status::Conflict) return;
@@ -1241,12 +1285,11 @@ void Undo(const std::string& panelTurn, const std::string& checkpoint) {
             std::vector<std::string> turns; for (const auto& id : out->undoneTurns) for (const auto& p : snapshotOfTurn) if (p.second == id) turns.push_back(p.first);
             if (turns.empty() && !panelTurn.empty()) turns.push_back(panelTurn);
             const bool ok = out->ok();
+            const UndoWhy why = ok ? UndoWhy{} : UndoWhyOf(*out);
             for (const auto& t : turns) {
+                if (!ok) { SendUndoFailed(t, why, out.get()); continue; }   // QC chat 6: its cause and what to do
                 SJ::Value m = SJ::Value::Obj(); m.Set("turnId", Str(t)); m.Set("ok", SJ::Value::Bool(ok));
-                if (!ok) {
-                    if (out->status == CS::Status::Conflict) { SJ::Value cs = SJ::Value::Arr(); for (const auto& c : out->conflicts) { if (cs.items.size() >= 30) break; cs.Push(Str(c.path)); } m.Set("conflicts", std::move(cs)); m.Set("message", Str(T8(I18n::Id::chat_undo_conflict))); }
-                    else m.Set("message", Str(T8(out->status == CS::Status::NotFound || out->status == CS::Status::AlreadyUndone ? I18n::Id::chat_undo_gone : out->status == CS::Status::TurnOpen ? I18n::Id::chat_undo_busy : I18n::Id::chat_err_undo)));
-                } else for (auto& item : convo.data.items) { const auto* ty = item.Get("type"); const auto* id = item.Get("turnId"); if (ty && ty->string == "turn.end" && id && id->string == t) { item.Set("undoable", SJ::Value::Bool(false)); item.Set("undone", SJ::Value::Bool(true)); } }
+                for (auto& item : convo.data.items) { const auto* ty = item.Get("type"); const auto* id = item.Get("turnId"); if (ty && ty->string == "turn.end" && id && id->string == t) { item.Set("undoable", SJ::Value::Bool(false)); item.Set("undone", SJ::Value::Bool(true)); } }
                 Send("turn.undone", std::move(m));
             }
             if (ok) { SaveConvo(); doneMarkSelector.clear(); ApplyMark("clear", ""); if (auto t = ChatTab()) turnNavStamp = t->navStamp; AfterTurnPage(out->restored); }

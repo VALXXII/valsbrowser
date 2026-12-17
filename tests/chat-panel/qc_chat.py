@@ -107,6 +107,18 @@ try:
         type_in("x")
         check(strip_text() == "", 2, "…and it goes at the next word typed (point 1)", strip_text())
 
+    # ------------------------------------------------------------ 6. « Tout annuler » that fails says why and what to do
+    if wanted(6):
+        LOCKED = "Rien n'a été annulé : Checkout.tsx est ouvert dans un autre programme ou protégé contre l'écriture. Fermez-le, puis réessayez."
+        load("cb-replie")
+        send({"type": "turn.undone", "turnId": "t1", "ok": False, "why": "locked", "file": "Checkout.tsx", "message": LOCKED}); sleep(.1)
+        note = cdp.js("(()=>{const n=document.querySelector('.cb-conflict');return n?[n.textContent,n.getAttribute('role')]:null})()")
+        check(note and note[0] == LOCKED and note[1] == "alert", 6, "a locked file: the host's whole sentence (cause + what to do), never « Impossible d'annuler … Vérifiez les fichiers concernés »", note)
+        load("cb-replie")
+        send({"type": "turn.undone", "turnId": "t1", "ok": False, "why": "conflict", "conflicts": ["src/components/Field.tsx"], "message": "Ces fichiers ont changé depuis : rien n'a été annulé."}); sleep(.1)
+        note = cdp.js("(()=>{const n=document.querySelector('.cb-conflict');return n?n.textContent:''})()")
+        check("Field.tsx" in note, 6, "a real conflict still names its files (the existing sentence)", note)
+
 finally:
     try: srv.shutdown()
     except Exception: pass
