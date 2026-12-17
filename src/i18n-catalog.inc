@@ -2032,7 +2032,7 @@ I18N(chat_cb_plan_edit, L"Modifier", L"Edit")
 I18N(chat_cb_copy, L"Copier", L"Copy")
 I18N(chat_cb_copied, L"Copié", L"Copied")
 I18N(chat_cb_copied_said, L"Copié.", L"Copied.")
-I18N(chat_copy_failed_said, L"Copie impossible : Windows a refusé l'accès au presse-papiers. Réessayez.", L"Couldn't copy: Windows refused access to the clipboard. Try again.")
+I18N(chat_copy_failed_said, L"Copie impossible : une autre application utilise le presse-papiers. Réessayez.", L"Couldn’t copy: another app is using the clipboard. Try again.")
 I18N(chat_new_message, L"Nouveau message", L"New message")
 // QC chat 12 (Designer): « + » or another conversation while the agent works asks first
 I18N(chat_busy_title, L"{0} travaille encore", L"{0} is still working")

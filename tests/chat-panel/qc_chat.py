@@ -136,17 +136,40 @@ try:
         has = cdp.js("!!document.querySelector('[aria-label=\"Copier la réponse\"]')")
         check(has, 15, "the turn has its « Copier la réponse » button")
         if has:
-            cdp.js("document.querySelector('[aria-label=\"Copier la réponse\"]').click()"); send({"type": "copy.done", "ok": True}); sleep(.6)
-            said = cdp.js("window.__said")
-            check(any("Copié" in s for s in said), 15, "« Copier la réponse »: « Copié. » is said (the host's answer is no longer ignored)", said)
-            cdp.js("window.__said=[];document.querySelector('[aria-label=\"Copier la réponse\"]').click()"); send({"type": "copy.done", "ok": False}); sleep(.6)
-            said = cdp.js("window.__said")
-            check(any("Copie impossible" in s and "Réessayez" in s for s in said) and not any("Copié" in s for s in said), 15, "a refused copy: « Copie impossible : … Réessayez. » is said, never « Copié »", said)
+            N = " "
+            FAILED = "Copie impossible" + N + ": une autre application utilise le presse-papiers. Réessayez."
+            CP = "document.querySelector('.cp-btn')"
+            STATE = """(()=>{const b=document.querySelector('.cp-btn'),s=b.querySelectorAll('svg'),t=document.getElementById('cb-tip');
+              return {label:b.getAttribute('aria-label'),done:b.classList.contains('done'),op:[...s].map(x=>getComputedStyle(x).opacity),size:[...s].map(x=>x.getBoundingClientRect().width),
+                tr:getComputedStyle(s[0]).transitionDuration,tip:t&&!t.hidden?t.textContent:'',red:[...s].some(x=>getComputedStyle(x).color!==getComputedStyle(s[0]).color)}})()"""
+            cdp.js("window.__copyOk=true;window.__said=[];" + CP + ".click()"); sleep(.3)
+            s = cdp.js(STATE); said = cdp.js("window.__said")
+            check(s["done"] and s["label"] == "Copié" and s["op"] == ["0", "0.6"] and s["size"][0] == s["size"][1] and s["tr"] == "0.12s" and any("Copié" in x for x in said), 15,
+                  "« Copier la réponse » copied: the icon becomes a check (same size, same colour) by a 120 ms cross-fade, its name « Copié », « Copié. » said", [s, said])
+            sleep(1.4); s = cdp.js(STATE)
+            check(not s["done"] and s["label"] == "Copier la réponse" and s["op"] == ["0.6", "0"], 15, "…back to the copy icon after 1.5 s", s)
+            cdp.js("window.__copyOk=false;window.__said=[];" + CP + ".click()"); sleep(.3)
+            s = cdp.js(STATE); said = cdp.js("window.__said")
+            check(not s["done"] and s["op"] == ["0.6", "0"] and not s["red"] and s["tip"] == FAILED and s["label"] == "Copier la réponse", 15,
+                  "refused: the icon stays, nothing turns red, its bubble shows by itself: « Copie impossible : une autre application utilise le presse-papiers. Réessayez. »", s)
+            check(sum(FAILED in x for x in said) == 1 and not any("Copié" in x for x in said), 15, "…the screen reader hears the same sentence, once (never « Copié »)", said)
+            sleep(2.5); s1 = cdp.js(STATE)["tip"]; sleep(1.5); s2 = cdp.js(STATE)["tip"]
+            check(s1 == FAILED and s2 == "", 15, "…the bubble stays 4 s, then goes (pointer and focus elsewhere)", [s1, s2])
+            r = cdp.js("(()=>{const r=" + CP + ".getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()")
+            cdp.js("window.__copyOk=false;" + CP + ".click()"); sleep(.1)
+            cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=r[0], y=r[1]); sleep(4.4)
+            s1 = cdp.js(STATE)["tip"]
+            cdp.call("Input.dispatchMouseEvent", type="mouseMoved", x=5, y=5); sleep(.2)
+            s2 = cdp.js(STATE)["tip"]
+            check(s1 == FAILED and s2 == "", 15, "…longer while the pointer stays on the button; it goes when the pointer leaves", [s1, s2])
+            cdp.js("window.__copyOk=null")
+            load("cb-replie", reduced=True)
+            check(cdp.js("getComputedStyle(document.querySelector('.cp-btn svg')).transitionDuration") == "0s", 15, "reduced motion: no cross-fade")
         load("markdown")
         cdp.js("window.__said=[];new MutationObserver(()=>{for(const n of document.querySelectorAll('.sr-only'))if(n.textContent)window.__said.push(n.textContent)}).observe(document.body,{subtree:true,childList:true,characterData:true})")
         code_btn = cdp.js("!!document.querySelector('[aria-label=\"Copier le code\"]')")
         if code_btn:
-            cdp.js("document.querySelector('[aria-label=\"Copier le code\"]').click()"); send({"type": "copy.done", "ok": False}); sleep(.6)
+            cdp.js("window.__copyOk=false;document.querySelector('[aria-label=\"Copier le code\"]').click()"); sleep(.6)
             word = cdp.js("document.querySelector('[aria-label=\"Copier le code\"] span').textContent")
             check(any("Copie impossible" in s for s in cdp.js("window.__said")) and word != "Copié", 15, "« Copier le code » refused: said, and the button never reads « Copié »", word)
 

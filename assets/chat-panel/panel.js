@@ -3065,7 +3065,7 @@
     // quality pass of 16 Dec, zone Chat (the catalog's French; tests/chat-panel/qc_chat.py checks they match)
     chat_err_image_heavy: "Image trop lourde : 9 Mo au plus. Choisissez une image plus légère.",
     agents_action_update: "Mettre à jour",
-    chat_copy_failed_said: "Copie impossible : Windows a refusé l'accès au presse-papiers. Réessayez.",
+    chat_copy_failed_said: "Copie impossible : une autre application utilise le presse-papiers. Réessayez.",
     ton_agent_row_cancel: "Annuler",
     chat_new_message: "Nouveau message",
     chat_busy_title: "{0} travaille encore",
@@ -3336,11 +3336,11 @@
   function cbTipBind(el, text) {
     el._cbTip = text;
     el.addEventListener("pointerenter", (e) => { if (e.pointerType !== "touch") cbTipShow(el, false); });
-    el.addEventListener("pointerleave", () => { if (cbTipFor === el || cbTipTimer) cbTipHide(); });
+    el.addEventListener("pointerleave", () => { if ((cbTipFor === el || cbTipTimer) && !(el._cbHold && el._cbHold())) cbTipHide(); });   // a refused copy's bubble holds 4 s
     el.addEventListener("pointerdown", cbTipHide);
     el.addEventListener("click", cbTipHide);
     el.addEventListener("focus", () => { if (el.matches(":focus-visible")) cbTipShow(el, true); });
-    el.addEventListener("blur", () => { if (cbTipFor === el || cbTipTimer) cbTipHide(); });
+    el.addEventListener("blur", () => { if ((cbTipFor === el || cbTipTimer) && !(el._cbHold && el._cbHold())) cbTipHide(); });
     el.addEventListener("keydown", (e) => { if (e.key === "Escape" && (cbTipFor === el || cbTipTimer)) { e.stopPropagation(); e.preventDefault(); cbTipHide(); } });
   }
   window.addEventListener("blur", cbTipHide);
@@ -4006,9 +4006,44 @@
     return b;
   }
   let lastCopy = null;
+  // Designer (17 Dec 2026), an icon-only « Copier »: copied = the icon becomes a check (same size, same colour) for 1.5 s,
+  // 120 ms cross-fade (none under reduced motion), its bubble and its name « Copié » meanwhile; refused = the icon stays,
+  // nothing turns red, its C5 bubble shows by itself for 4 s (or as long as the pointer or the focus stays on it) with the
+  // reason and what to do; the screen reader hears the same sentence, once
+  function iconCopy(label, get) {
+    const b = h("button", { class: "icon-btn cp-btn", type: "button", "aria-label": label }, h("span", { class: "cp-ic" }, icon("copy"), icon("check")));
+    const C = b._cp = { label, state: "", timer: 0, until: 0 };
+    cbTipBind(b, () => (C.state === "done" ? tr("chat_cb_copied") : C.state === "fail" ? tr("chat_copy_failed_said") : label));
+    b.addEventListener("click", () => { lastCopy = b; post("copy", { text: get() }); });
+    const over = () => b.matches(":hover") || (document.activeElement === b && b.matches(":focus-visible"));
+    const leave = () => { if (C.state === "fail" && Date.now() >= C.until && !over()) iconCopyReset(b); };
+    b.addEventListener("pointerleave", () => setTimeout(leave, 0)); b.addEventListener("blur", () => setTimeout(leave, 0));
+    C.over = over; b._cbHold = () => C.state === "fail" && Date.now() < C.until;
+    return b;
+  }
+  function iconCopyReset(b) {
+    const C = b._cp; clearTimeout(C.timer); C.timer = 0;
+    const was = C.state; C.state = ""; b.classList.remove("done"); b.setAttribute("aria-label", C.label);
+    if (cbTipFor === b) { if (was === "fail" && !C.over()) cbTipHide(); else cbTipShow(b, true); }
+  }
+  function iconCopyDone(b, ok) {
+    const C = b._cp; clearTimeout(C.timer);
+    if (ok) {
+      C.state = "done"; b.classList.add("done"); b.setAttribute("aria-label", tr("chat_cb_copied"));
+      if (cbTipFor === b) cbTipShow(b, true);
+      say(tr("chat_cb_copied_said"));
+      C.timer = setTimeout(() => iconCopyReset(b), 1500);
+      return;
+    }
+    C.state = "fail"; b.classList.remove("done"); b.setAttribute("aria-label", C.label); C.until = Date.now() + 4000;
+    if (b.isConnected) cbTipShow(b, true);
+    say(tr("chat_copy_failed_said"));
+    C.timer = setTimeout(() => { C.timer = 0; if (!C.over()) iconCopyReset(b); }, 4000);   // else: it goes when the pointer or the focus leaves
+  }
   function onCopyDone(m) {
     const b = lastCopy;
     if (!b) return;
+    if (b._cp) { iconCopyDone(b, !!m.ok); return; }
     const cb = !BUB();
     // QC chat 15: a copy the clipboard refused is said, with its reason and what to do (never silence); an icon-only button
     // (« Copier la réponse ») has no word to change: « Copié. » is said only
@@ -4225,7 +4260,7 @@
     closeFollows(t);
     if (t.b) bStatus(t);   // « S'est arrêté », or « Historique » (Paper 1AE7-0, 1AWI-0): no hover actions, no « Revenir » in the bubble
     else if (m.stopReason !== "error") t.el.appendChild(h("div", { class: "actions" },
-      h("button", { class: "icon-btn", type: "button", "aria-label": "Copier la réponse", onclick: (e) => { lastCopy = e.currentTarget; post("copy", { text: copyText }); } }, icon("copy")),   // QC chat 15: its answer is said too
+      iconCopy("Copier la réponse", () => copyText),   // QC chat 15: its answer is said too; Designer 17 Dec: the check, or the bubble that says why
       h("button", { class: "icon-btn", type: "button", "aria-label": "Relancer", onclick: () => post("retry", { turnId: t.id }) }, icon("history"))));
     if (!t.b && m.checkpointId && ID.test(m.checkpointId)) rwButton(t, m.checkpointId);   // QC chat 14: it asks first
     t.el.classList.remove("live");

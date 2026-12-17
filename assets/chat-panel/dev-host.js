@@ -916,7 +916,7 @@
         break;
       case "setEffort": send({ type: "state", effort: m.id }); break;
       case "setMode": send({ type: "state", mode: m.id }); break;
-      case "copy": send({ type: "copy.done", ok: true }); break;
+      case "copy": if (window.__copyOk !== null) send({ type: "copy.done", ok: window.__copyOk !== false }); break;   // a test sets false (refused) or null (it answers itself)
       case "pickElement": send({ type: "pick.state", active: !!m.active }); break;
       case "setAgent": send({ type: "state", agentId: m.id, model: m.id === "codex" ? "terra" : "sonnet", conversation: null }); send({ type: "thread.reset", conversationId: "new", items: [] }); break;
       case "checkpoint.viewChanges": if (window.__noChangesDiff) break; send({ type: "changes.diff", turnId: m.turnId, diffs: /^c-/.test(window.__scenarioName || "") && window.__scenarioName !== "c-diff-plusieurs-fichiers" ? [C_DIFF] : FULL_DIFFS }); break;
