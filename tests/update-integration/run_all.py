@@ -367,6 +367,7 @@ def existing_fixtures() -> None:
     history_undo_out = OUT / 'history-undo'; history_undo_out.mkdir(parents=True, exist_ok=True)
     hosted('history_undo_test', [ROOT, history_undo_out])   # QA Adresse 3 review 10-12: a throwaway data folder
     fixture('address_depart_test', [*LOOSE, '-municode', '-Isrc', *TVG, 'tests/ui/address_depart_test.cpp', 'src/native-lottie.cpp', THORVG, *UI_LIBS], [ROOT])
+    fixture('toast_stack_test', [*LOOSE, '-municode', '-Isrc', *TVG, 'tests/ui/toast_stack_test.cpp', 'src/native-lottie.cpp', THORVG, *UI_LIBS], [ROOT])   # Fenêtres 5
     fixture('geometry_test', [*STRICT, 'tests/design-system/geometry_test.cpp'])
     fixture('motion_test', [*STRICT, '-pedantic', 'tests/motion/motion_test.cpp', '-luser32'])
     fixture('polish_test', [*STRICT, 'tests/motion/polish_test.cpp', '-luser32'])
