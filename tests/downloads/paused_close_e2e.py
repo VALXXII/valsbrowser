@@ -4,7 +4,7 @@
 
 One tab, « Ne plus demander » on (confirm-close-tabs=0): before the fix the window closed without a word and the paused
 download was lost. Expected:
-  - the close question appears (BrowserModalDialog of this process), names the paused file and says it will be canceled;
+  - the close question appears (BrowserModalDialog of this process) and says the download will be canceled;
   - « Fermer et annuler le téléchargement » closes the window;
   - observed, not judged (the review asked what the row becomes): the `downloads` file after the exit and after the next
     start (state letter and reason of the row, or no row), and what is left of the file in the download folder.
@@ -137,8 +137,9 @@ def main() -> int:
             names = ps(dump, f'-Hwnd {modal}', 'dialog') if modal else ''
             alive = k32.WaitForSingleObject(b.pi.hProcess, 0) == 0x102   # WAIT_TIMEOUT: still running, waiting for the answer
             said = re.search(r'sera annulé|will be canceled', names or '') is not None
-            check('close_asks_with_a_paused_download', bool(modal) and alive and said and NAME in (names or ''),
-                  dialog=bool(modal), window_still_open=alive, says_paused=said, uia=(names or '').splitlines()[:20])
+            # The file's info line is drawn, not exposed to UI Automation (its name: tests/elements_integration_test.cpp).
+            check('close_asks_with_a_paused_download', bool(modal) and alive and said,
+                  dialog=bool(modal), window_still_open=alive, says_canceled=said, uia=(names or '').splitlines()[:20])
             confirm = ps(uia, f'-Hwnd {modal} -Id DialogCloseWindow', 'confirm') if modal else 'no dialog'
             exited = k32.WaitForSingleObject(b.pi.hProcess, 30000) == 0
             check('confirm_closes_the_window', exited, confirm=confirm)
