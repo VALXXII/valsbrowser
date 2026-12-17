@@ -43,10 +43,15 @@ inline int RowHit(int item) { return ActionBase + item * 3 + 2; }
 inline bool IsAction(int hit) { return hit >= ActionBase; }
 inline int HitItem(int hit) { return (hit - ActionBase) / 3; }
 inline int HitSlot(int hit) { return (hit - ActionBase) % 3; }
+// The tooltip over a failed or canceled row's reason (its own tool, apart from the name's RowHit one).
+inline UINT_PTR ReasonTip(int item) { return static_cast<UINT_PTR>(1u << 30) + static_cast<UINT_PTR>(item); }
 inline bool IsRow(int hit) { return IsAction(hit) && HitSlot(hit) == 2; }
 // A row click (or Entrée on the focused row, or UIA Invoke) opens the file only once it is downloaded
 // and still there; rows in progress, paused, failed, blocked or cancelled do nothing.
 inline bool Openable(const Item& item) { return item.state == State::Completed && !item.missing; }
+// A row the keyboard reaches by itself: a finished file (Entrée opens it), or a failure / cancel whose reason has its
+// sentence (focus shows that tooltip, Entrée does nothing; QA 16/12 Téléchargements 3).
+inline bool RowFocusable(const Item& item) { return Openable(item) || !FailureTip(item).sentence.empty(); }
 inline std::int64_t FileTimeMs(FILETIME ft) { ULARGE_INTEGER v; v.LowPart = ft.dwLowDateTime; v.HighPart = ft.dwHighDateTime; return static_cast<std::int64_t>(v.QuadPart / 10000ULL); }
 inline std::int64_t UnixNowMs() { FILETIME ft; GetSystemTimeAsFileTime(&ft); return FileTimeMs(ft) - 11644473600000LL; }
 // Local time minus UTC (ms), for calendar-day periods.
@@ -719,7 +724,7 @@ protected:
             else if (slot.kind == SlotKind::ViewAll) order.push_back(ViewAllHit);
             else if (slot.kind == SlotKind::Row && slot.opacity > .5f) {
                 const auto& item = (*items_)[slot.index]; auto a = ActionsFor(item);
-                if (Openable(item)) order.push_back(RowHit(item.id));
+                if (RowFocusable(item)) order.push_back(RowHit(item.id));
                 if (a.first != Action::None) order.push_back(ActionHit(item.id, 0));
                 if (a.second != Action::None) order.push_back(ActionHit(item.id, 1));
             }
@@ -749,7 +754,7 @@ protected:
         if (!IsAction(previous)) return;
         const int item = HitItem(previous);
         auto safe = [&](int hit) { return in(hit) && !Destructive(ActionAt(hit)); };
-        auto move = [&](int hit) { focus_ = hit; focusAction_ = ActionAt(hit); Reveal(focus_); if (uia_.Listening()) uia_.Raise(UiaKey(focus_), UIA_AutomationFocusChangedEventId); };
+        auto move = [&](int hit) { focus_ = hit; focusAction_ = ActionAt(hit); Reveal(focus_); FocusTip(); if (uia_.Listening()) uia_.Raise(UiaKey(focus_), UIA_AutomationFocusChangedEventId); };
         for (const int hit : {RowHit(item), ActionHit(item, 0), ActionHit(item, 1)}) if (safe(hit)) { move(hit); return; }
         const auto at = std::find_if(order.begin(), order.end(), [&](int hit) { return IsAction(hit) && HitItem(hit) == item; });
         if (at == order.end()) return;   // the row itself left
@@ -773,8 +778,8 @@ protected:
         if (!tip_) return;
         tip_.Clear();
         const auto origin = Origin(Motion::Now());
-        auto add = [&](UINT_PTR id, Design::Box b, const std::wstring& text) {
-            tip_.Add(id, {Px(b.left + origin.x), Px(b.top + origin.y), Px(b.right + origin.x), Px(b.bottom + origin.y)}, text);
+        auto add = [&](UINT_PTR id, Design::Box b, const std::wstring& text, const std::wstring& detail = L"") {
+            tip_.Add(id, {Px(b.left + origin.x), Px(b.top + origin.y), Px(b.right + origin.x), Px(b.bottom + origin.y)}, text, detail);
         };
         if (!items_) return;
         const auto scene = MakeScene(Motion::Now());
@@ -800,7 +805,21 @@ protected:
             // where both overlap, the button's tip wins.
             const auto n = Panel::Name(slot.top); const auto full = FileName(item.path);
             if (chrome_.TextWidth(full, Panel::line, true, false, -.16f) > Panel::MaskSolid() - n.left) add(static_cast<UINT_PTR>(RowHit(item.id)), Design::Box{n.left, n.top, Panel::MaskSolid(), n.bottom}, full);
+            // A failure's (or a cancel's) reason as Detail draws it (glyph, gap, 14 text), up to the buttons' mask: its
+            // sentence, then « Code : <engine code> » (QA 16/12 Téléchargements 3).
+            const auto help = FailureTip(item);
+            if (!help.sentence.empty()) {
+                const std::wstring reason = item.state == State::Failed ? FailureText(item.reason) : std::wstring(TR(downloads_state_canceled));
+                const auto d = Panel::Detail(slot.top);
+                const float right = std::min(Panel::MaskSolid(), d.left + Panel::detailIcon + Panel::iconGap + chrome_.TextWidth(reason, Panel::detailText, false, true, -.14f));
+                add(ReasonTip(item.id), Design::Box{d.left, d.top, right, d.bottom}, help.sentence, help.code);
+            }
         }
+    }
+    // Keyboard focus on a failed or canceled row shows its reason's tooltip, as hover does.
+    void FocusTip() {
+        if (!tip_) return;
+        RefreshTips(); tip_.Focus(keyboard_ && IsRow(focus_) ? ReasonTip(HitItem(focus_)) : 0);
     }
     void Ticker() {
         bool active = false;
@@ -822,9 +841,14 @@ protected:
     static constexpr UINT InvokeMessage = WM_APP + 61;
     static constexpr long long RowKeyBase = 1000000000LL;
     static std::wstring StatusText(const Item& item) { return AccessibleStatus(item); }
+    // « <fichier>, Échec : <raison>. <phrase> » for a failure with its sentence (QA 16/12 Téléchargements 3), else the name.
+    static std::wstring RowName(const Item& item) {
+        const auto help = item.state == State::Failed ? FailureTip(item) : FailureHelp{};
+        return help.sentence.empty() ? FileName(item.path) : TRF(download_failed_row_name, FileName(item.path), FailureText(item.reason), help.sentence);
+    }
     static const wchar_t* ActionId(Action a) {
         switch (a) { case Action::Pause: return L"DownloadPause"; case Action::Resume: return L"DownloadResume"; case Action::Cancel: return L"DownloadCancel";
-        case Action::Retry: return L"DownloadRetry"; case Action::Remove: return L"DownloadRemove"; case Action::ShowInFolder: return L"DownloadShowInFolder"; case Action::Open: return L"DownloadOpen";
+        case Action::Retry: return L"DownloadRetry"; case Action::RetryElsewhere: return L"DownloadRetryElsewhere"; case Action::Remove: return L"DownloadRemove"; case Action::ShowInFolder: return L"DownloadShowInFolder"; case Action::Open: return L"DownloadOpen";
         case Action::Discard: return L"DownloadDiscard"; case Action::Keep: return L"DownloadKeep"; default: return L""; }
     }
 public:
@@ -841,13 +865,13 @@ public:
             if (slot.kind == SlotKind::ViewAll) { Accessibility::Node v; v.key = ViewAllHit; v.role = Accessibility::Role::Button; v.name = TR(downloads_view_all); v.automationId = L"DownloadsViewAll"; v.bounds = screen(Panel::ViewAll(slot.top, const_cast<View&>(view_).ViewAllWidth())); out.push_back(v); continue; }
             if (slot.kind != SlotKind::Row || slot.opacity <= .5f || slot.index < 0 || slot.index >= static_cast<int>(items_->size())) continue;
             const auto& item = (*items_)[slot.index];
-            Accessibility::Node row; row.key = RowKeyBase + item.id; row.parent = 3; row.role = Accessibility::Role::ListItem; row.name = FileName(item.path); row.status = StatusText(item);
-            row.automationId = L"DownloadItem"; row.position = ++position; row.count = count; row.focusable = Openable(item); row.bounds = screen(slot.height > 0 ? HeldCard::Card(slot.top, slot.height) : Panel::Hover(slot.top));
+            Accessibility::Node row; row.key = RowKeyBase + item.id; row.parent = 3; row.role = Accessibility::Role::ListItem; row.name = RowName(item); row.status = StatusText(item);
+            row.automationId = L"DownloadItem"; row.position = ++position; row.count = count; row.focusable = RowFocusable(item); row.bounds = screen(slot.height > 0 ? HeldCard::Card(slot.top, slot.height) : Panel::Hover(slot.top));
             row.offscreen = slot.top + Panel::tile < scene.viewTop || slot.top > scene.viewBottom; out.push_back(row);
             const auto actions = ActionsFor(item);
             for (int sl = 0; sl < 2; ++sl) {
                 const Action a = sl == 0 ? actions.first : actions.second; if (a == Action::None) continue;
-                Accessibility::Node b; b.key = ActionHit(item.id, sl); b.parent = row.key; b.role = Accessibility::Role::Button; b.name = TipFor(a); b.help = FileName(item.path);
+                Accessibility::Node b; b.key = ActionHit(item.id, sl); b.parent = row.key; b.role = Accessibility::Role::Button; b.name = a == Action::Retry ? TRF(downloads_action_retry_named, FileName(item.path)) : std::wstring(TipFor(a)); b.help = FileName(item.path);
                 b.automationId = ActionId(a); b.bounds = screen(slot.height > 0 ? HeldCard::Button(slot.top, slot.height, sl) : Panel::ActionBox(slot.top, sl)); b.offscreen = row.offscreen; out.push_back(b);
             }
         }
@@ -902,7 +926,7 @@ protected:
                 auto it = std::find(order.begin(), order.end(), focus_);
                 int index = it == order.end() ? (back ? static_cast<int>(order.size()) - 1 : 0) : static_cast<int>(it - order.begin()) + (back ? -1 : 1);
                 index = (index + static_cast<int>(order.size())) % static_cast<int>(order.size());
-                focus_ = order[index]; focusAction_ = ActionAt(focus_); Reveal(focus_); Interact(hover_, pressed_); if (uia_.Listening()) uia_.Raise(UiaKey(focus_), UIA_AutomationFocusChangedEventId); return 0;
+                focus_ = order[index]; focusAction_ = ActionAt(focus_); Reveal(focus_); Interact(hover_, pressed_); FocusTip(); if (uia_.Listening()) uia_.Raise(UiaKey(focus_), UIA_AutomationFocusChangedEventId); return 0;
             }
             if ((w == VK_RETURN || w == VK_SPACE) && focus_) { keyboard_ = true; Activate(focus_, true); return 0; }
             return 0;
@@ -913,7 +937,7 @@ protected:
             const int hit = static_cast<int>(w); auto order = FocusOrder();
             if (std::find(order.begin(), order.end(), hit) == order.end()) return 0;
             keyboard_ = true; focus_ = hit; focusAction_ = ActionAt(focus_); Reveal(focus_); Interact(hover_, pressed_);
-            if (l == 0) Activate(hit, true);
+            if (l == 0) Activate(hit, true); else FocusTip();
             return 0;
         }
         case WM_DESTROY: KillTimer(h, TickTimer); return 0;

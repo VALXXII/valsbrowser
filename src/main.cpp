@@ -1769,7 +1769,8 @@ std::map<int,std::shared_ptr<DownloadOperation>> downloadOps;
 bool KeepWaitingForEngine(int id);   // « Conserver » waiting for the engine's own pass: its operation is kept, row or not
 void PruneDownloadOps(Workspace* owner=WorkspaceNow()){for(auto it=downloadOps.begin();it!=downloadOps.end();)it=it->second->owner==owner&&!FindDownload(it->first)&&!KeepWaitingForEngine(it->first)?downloadOps.erase(it):std::next(it);}
 // Drops every operation of a workspace leaving this window (its engine is closed with it).
-void DropDownloadOps(Workspace* owner){for(auto it=downloadOps.begin();it!=downloadOps.end();)it=it->second->owner==owner?downloadOps.erase(it):std::next(it);}
+void DropRetries(Workspace* owner);
+void DropDownloadOps(Workspace* owner){DropRetries(owner);for(auto it=downloadOps.begin();it!=downloadOps.end();)it=it->second->owner==owner?downloadOps.erase(it):std::next(it);}
 bool downloadDismissClick=false;
 DL::Item* FindDownload(int id){for(auto& item:downloads)if(item.id==id)return &item;return nullptr;}
 // Interprocess transaction (src/profile-store.h + DL::MergeHistory): another window's finished
@@ -1808,26 +1809,10 @@ void LoadDownloads(){
     }
     if(migrated){Log(L"DOWNLOADS history dated from file times");SaveDownloads();}
 }
-// Stored as a stable code (« @download_error_offline »), rendered in the interface language by DL::FailureText:
-// a row saved in one language reads in the other after a switch.
-std::wstring InterruptText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON r){
-    switch(r){
-    case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE:return DL::ReasonCode(I18n::Id::download_error_disk_full);
-    case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_ACCESS_DENIED:return DL::ReasonCode(I18n::Id::download_error_access_denied);
-    case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NAME_TOO_LONG:return DL::ReasonCode(I18n::Id::download_error_name_too_long);
-    case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TOO_LARGE:return DL::ReasonCode(I18n::Id::download_error_too_large);
-    // E6: three distinct French reasons (the row shows them alone, see DL::FailureText).
-    case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_MALICIOUS:return DL::ReasonCode(I18n::Id::download_blocked_dangerous);
-    case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_SECURITY_CHECK_FAILED:return DL::ReasonCode(I18n::Id::download_blocked_check_failed);
-    case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_BLOCKED_BY_POLICY:return DL::ReasonCode(I18n::Id::download_blocked_policy);
-    case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED:return DL::ReasonCode(I18n::Id::download_error_offline);
-    case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED:case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_TIMEOUT:case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_SERVER_DOWN:case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_INVALID_REQUEST:return DL::ReasonCode(I18n::Id::download_error_network);
-    case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_SHUTDOWN:case COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_DOWNLOAD_PROCESS_CRASHED:return DL::ReasonCode(I18n::Id::download_error_interrupted);
-    default:break;
-    }
-    if(r>=COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FAILED&&r<=COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CROSS_ORIGIN_REDIRECT)return DL::ReasonCode(I18n::Id::download_error_server);
-    return DL::ReasonCode(I18n::Id::download_error_file);
-}
+// Stored as a stable code with the engine's own (« @download_error_offline#NETWORK_DISCONNECTED »), rendered in the
+// interface language by DL::FailureText: a row saved in one language reads in the other after a switch. The table: DL::ReasonFor.
+static_assert(DL::Engine::FileFailed==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_FAILED&&DL::Engine::FileAccessDenied==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_ACCESS_DENIED&&DL::Engine::FileNoSpace==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE&&DL::Engine::FileNameTooLong==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NAME_TOO_LONG&&DL::Engine::FileTooLarge==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TOO_LARGE&&DL::Engine::FileTooShort==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TOO_SHORT&&DL::Engine::FileHashMismatch==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_HASH_MISMATCH&&DL::Engine::NetworkFailed==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED&&DL::Engine::NetworkTimeout==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_TIMEOUT&&DL::Engine::NetworkDisconnected==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED&&DL::Engine::NetworkServerDown==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_SERVER_DOWN&&DL::Engine::NetworkInvalidRequest==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_INVALID_REQUEST&&DL::Engine::ServerFailed==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FAILED&&DL::Engine::ServerCrossOriginRedirect==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CROSS_ORIGIN_REDIRECT&&DL::Engine::ProcessCrashed==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_DOWNLOAD_PROCESS_CRASHED&&DL::Engine::ReasonFileMalicious==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_MALICIOUS&&DL::Engine::ReasonFileBlockedByPolicy==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_BLOCKED_BY_POLICY&&DL::Engine::ReasonFileSecurityCheckFailed==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_SECURITY_CHECK_FAILED&&DL::Engine::CodeCount==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_DOWNLOAD_PROCESS_CRASHED+1,"engine interrupt reasons (DL::Engine::Codes)");
+std::wstring InterruptText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON r){return DL::ReasonFor(static_cast<int>(r));}
 void ShowDownloadDrawer();void SyncLatch();
 void DeferAfter(UINT ms,std::function<void()> job);void ShowDownloads();bool KeepWaitingForEngine(int id);
 // Toolbar icon: a run lasts while any download is active; its progress counts
@@ -2384,8 +2369,9 @@ std::wstring UniqueDownloadPath(const std::wstring& folder,const std::wstring& s
     return target.wstring();
 }
 // Save dialog for one download: false = the user cancelled. A dialog that cannot
-// open keeps the engine's path rather than losing the download.
-bool AskDownloadPath(std::wstring& path){
+// open keeps the engine's path rather than losing the download. start: the folder it opens on (default: the downloads').
+bool AskDownloadPath(std::wstring& path,const std::wstring& start=L"");
+bool AskDownloadPath(std::wstring& path,const std::wstring& start){
     namespace fs=std::filesystem;const auto file=fs::path(path).filename().wstring(),ext=fs::path(path).extension().wstring();
     IFileSaveDialog* dialog=nullptr;if(FAILED(CoCreateInstance(CLSID_FileSaveDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&dialog)))||!dialog){Log(L"DOWNLOADS save dialog unavailable");return true;}
     FILEOPENDIALOGOPTIONS options=0;dialog->GetOptions(&options);dialog->SetOptions(options|FOS_FORCEFILESYSTEM|FOS_OVERWRITEPROMPT|FOS_PATHMUSTEXIST|FOS_NOREADONLYRETURN);
@@ -2394,14 +2380,14 @@ bool AskDownloadPath(std::wstring& path){
     const COMDLG_FILTERSPEC types[2]={{label.c_str(),spec.c_str()},{TR(save_dialog_all_files),L"*.*"}};
     if(kind.empty())dialog->SetFileTypes(1,types+1);else{dialog->SetFileTypes(2,types);dialog->SetDefaultExtension(ext.c_str()+1);}
     dialog->SetTitle(TR(save_dialog_title));dialog->SetFileName(file.c_str());
-    IShellItem* folder=nullptr;if(SUCCEEDED(SHCreateItemFromParsingName(EffectiveDownloadFolder().c_str(),nullptr,IID_PPV_ARGS(&folder)))&&folder){dialog->SetFolder(folder);folder->Release();}
+    IShellItem* folder=nullptr;if(SUCCEEDED(SHCreateItemFromParsingName((start.empty()?EffectiveDownloadFolder():start).c_str(),nullptr,IID_PPV_ARGS(&folder)))&&folder){dialog->SetFolder(folder);folder->Release();}
     bool keep=true;const HRESULT hr=dialog->Show(window);
     if(hr==HRESULT_FROM_WIN32(ERROR_CANCELLED))keep=false;
     else if(FAILED(hr))Log(L"DOWNLOADS save dialog failed hr="+std::to_wstring((unsigned long)hr));
     else{IShellItem* item=nullptr;PWSTR chosen=nullptr;if(SUCCEEDED(dialog->GetResult(&item))&&item&&SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH,&chosen))&&chosen)path=chosen;else Log(L"DOWNLOADS save dialog result unavailable");CoTaskMemFree(chosen);if(item)item->Release();}
     dialog->Release();return keep;
 }
-void TrackDownload(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab=0,std::shared_ptr<Com<ICoreWebView2Controller>> view=nullptr);
+void TrackDownload(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab=0,std::shared_ptr<Com<ICoreWebView2Controller>> view=nullptr,int retryOf=0);
 // "Demander où enregistrer": the engine waits on a deferral while the save dialog
 // runs from the message loop, never re-entrantly inside its event handler.
 constexpr UINT DownloadAskMessage=WM_APP+21;
@@ -2445,16 +2431,18 @@ bool KeepControllerForDownloads(const std::shared_ptr<Tab>& t){
     t->controller->put_IsVisible(FALSE);Log(L"DOWNLOAD tab closed during its download: its page stays hidden until the download ends");return true;
 }
 // History row + popover for a download whose path is settled.
-void TrackDownload(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab,std::shared_ptr<Com<ICoreWebView2Controller>> view){
+void TrackDownload(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab,std::shared_ptr<Com<ICoreWebView2Controller>> view,int retryOf){
     ICoreWebView2DownloadOperation* raw=nullptr;if(FAILED(args->get_DownloadOperation(&raw))||!raw){Log(L"DOWNLOAD operation unavailable");return;}
     auto entry=std::make_shared<DownloadOperation>();entry->op.p=raw;entry->owner=WorkspaceNow();entry->tab=tab;entry->view=std::move(view);   // the profile that started it (scope of DownloadStarting)
-    DL::Item item;item.id=nextDownloadId++;item.started=NativeChrome::DownloadsUI::UnixNowMs();const int id=item.id;
+    auto* again=retryOf?FindDownload(retryOf):nullptr;   // QA 16/12 Téléchargements 1: a retry from the address keeps its row in place
+    DL::Item item;item.id=again?again->id:nextDownloadId++;item.started=again?again->started:NativeChrome::DownloadsUI::UnixNowMs();const int id=item.id;
     LPWSTR text=nullptr;if(SUCCEEDED(args->get_ResultFilePath(&text))&&text){item.path=text;CoTaskMemFree(text);}
     text=nullptr;if(SUCCEEDED(raw->get_Uri(&text))&&text){item.uri=text;CoTaskMemFree(text);}
     text=nullptr;if(SUCCEEDED(raw->get_MimeType(&text))&&text){item.mime=DL::CleanMime(text);CoTaskMemFree(text);}   // the row's icon (DL::KindOf)
     if(item.path.empty())item.path=L"download";
     entry->insecure=DL::Keep::InsecureSource(item.uri);
-    downloads.insert(downloads.begin(),item);downloadOps[id]=entry;
+    if(again)*again=item;else downloads.insert(downloads.begin(),item);
+    downloadOps[id]=entry;
     EventRegistrationToken token{};
     auto bytes=Callback<ICoreWebView2BytesReceivedChangedEventHandler,ICoreWebView2DownloadOperation*,IUnknown*>([id](ICoreWebView2DownloadOperation*,IUnknown*)->HRESULT{if(!halted)SyncDownload(id);return S_OK;});
     raw->add_BytesReceivedChanged(bytes,&token);bytes->Release();
@@ -2462,18 +2450,22 @@ void TrackDownload(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab,std
     raw->add_EstimatedEndTimeChanged(end,&token);end->Release();
     auto state=Callback<ICoreWebView2StateChangedEventHandler,ICoreWebView2DownloadOperation*,IUnknown*>([id](ICoreWebView2DownloadOperation*,IUnknown*)->HRESULT{if(!halted)SyncDownload(id);return S_OK;});
     raw->add_StateChanged(state,&token);state->Release();
-    Log(L"DOWNLOAD started "+DL::FileName(downloads.front().path));
+    Log(L"DOWNLOAD started "+DL::FileName(item.path));
     // Open (or refresh) the history first so even an instant completion is shown.
     if(downloadPanel.Visible()||(downloadDrawer.Visible()&&!downloadDrawer.Closing()))DownloadsChanged();else ShowDownloads();
     SyncDownload(id);
 }
+#include "download-retry.h"
 void DownloadAction(int id,DL::Action action){
     auto* item=FindDownload(id);if(!item)return;
     auto found=downloadOps.find(id);auto entry=found==downloadOps.end()?nullptr:found->second;auto* op=entry?entry->op.p:nullptr;
     switch(action){
     // Pause / Resume / Cancel need the row's live operation. Without it (never expected), the row is not left offering
     // a dead action: it becomes a non-resumable failure (« Remove »), logged.
+    case DL::Action::RetryElsewhere:Defer([id]{RetryElsewhere(id);});break;   // the save dialog from the message loop, never inside the click
     case DL::Action::Pause:case DL::Action::Resume:case DL::Action::Retry:case DL::Action::Cancel:
+        if(action==DL::Action::Retry&&!(op&&item->canResume)){StartRetry(id,L"");break;}   // QA 16/12 Téléchargements 1: from its address
+        if(action==DL::Action::Cancel&&item->retrying){CancelRetry(id);break;}   // the site has not answered yet: back to « Annulé »
         if(!op){Log(L"DOWNLOAD action without its operation: "+DL::FileName(item->path));if(item->state==DL::State::InProgress||item->state==DL::State::Paused||item->state==DL::State::Failed){item->state=DL::State::Failed;item->canResume=false;item->reason=DL::ReasonCode(I18n::Id::downloads_unavailable);SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);}break;}
         if(action==DL::Action::Pause){if(SUCCEEDED(op->Pause()))entry->userPaused=true;}
         else if(action==DL::Action::Cancel){const HRESULT hr=op->Cancel();Log(L"DOWNLOAD cancel "+DL::FileName(item->path)+(SUCCEEDED(hr)?L"":L" failed"));}
@@ -2484,7 +2476,8 @@ void DownloadAction(int id,DL::Action action){
     case DL::Action::Discard:{if(!item->held)break;const auto path=item->path;
         Log(L"DOWNLOAD held file discarded by the user: "+DL::FileName(path));DownloadAction(id,DL::Action::Remove);
         DeferAfter(1500,[path]{if(GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES&&!DeleteFileW(path.c_str()))Log(L"DOWNLOAD discarded file could not be removed");});break;}
-    case DL::Action::Remove:{if(!KeepWaitingForEngine(id)){if(op&&(item->state==DL::State::InProgress||item->state==DL::State::Paused))op->Cancel();downloadOps.erase(id);}   /* a keep goes on without its row */downloads.erase(std::find_if(downloads.begin(),downloads.end(),[id](const DL::Item& d){return d.id==id;}));SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);break;}
+    case DL::Action::Remove:{CancelRetry(id);item=FindDownload(id);if(!item)break;   /* its save rebuilt the list */
+        if(!KeepWaitingForEngine(id)){if(op&&(item->state==DL::State::InProgress||item->state==DL::State::Paused))op->Cancel();downloadOps.erase(id);}   /* a keep goes on without its row */downloads.erase(std::find_if(downloads.begin(),downloads.end(),[id](const DL::Item& d){return d.id==id;}));SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);break;}
     case DL::Action::ShowInFolder:{if(FileGoneNow(item))break;const auto path=item->path;CloseDownloadSurfaces();
         PIDLIST_ABSOLUTE pidl=ILCreateFromPathW(path.c_str());HRESULT hr=pidl?SHOpenFolderAndSelectItems(pidl,0,nullptr,0):E_FAIL;if(pidl)ILFree(pidl);
         if(FAILED(hr))Log(L"DOWNLOAD show in folder failed "+path);break;}
@@ -5747,6 +5740,7 @@ void AnnounceDuplicated(const std::wstring& label){accessibility.Notify(Accessib
 void AnnounceDataCleared(){accessibility.Notify('S',TR(a11y_data_cleared),L"ClearData");}
 // Raised on the History button that opened the drawer (the drawer is painted, it has no UIA tree of its own).
 void AnnounceHistory(const std::wstring& text){accessibility.Notify('Y',text.c_str(),L"History");}   // i18n-exempt: UIA activity id
+void AnnounceDownloadRestarted(const std::wstring& file){accessibility.Notify('D',TRF(downloads_restarted,file).c_str(),L"DownloadRestarted");}   // i18n-exempt: UIA activity id
 LRESULT CALLBACK AddressProc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
     if(msg==WM_IME_STARTCOMPOSITION)addressKeys.SetComposing(true);
     if(msg==WM_IME_ENDCOMPOSITION)addressKeys.SetComposing(false);
@@ -6437,7 +6431,7 @@ case ImportIconsMessage:ImportIconsArrived();return 0;
 // A window that never became ready (WebView2 recovery) never removes its session: it keeps it for the
 // relaunch or the next start. Release also gives up this window's open marker inside the profile lock.
 case WM_ACTIVATEAPP:if(!w)contentTransition.Cancel();AnnotationWindowState();break; /* another application came to the foreground; V3-B: the annotation band's wave stops in the background */
-case WM_CLOSE:OuterDragEnd(true);BandDragEnd(true);if(!CloseWindowAllowed())return 0;windowClosing=true;popups.CancelAll(); /* pending window.open requests: settled before the profiles close */contentTransition.Cancel();SaveSession();ProfilesClosing();if(!smoke&&!privateWindow&&!windowId.empty()&&WindowSessions::Release(dataDir,windowId,closeWithoutPrompt||!sessionReady,windowLive))Log(L"WINDOW closed among others: session removed");SaveDownloads();if(!bookmarksSaveFailed)SaveBookmarks();if(!ClearOnExitAndClose())DestroyWindow(h);return 0;
+case WM_CLOSE:OuterDragEnd(true);BandDragEnd(true);if(!CloseWindowAllowed())return 0;windowClosing=true;StopDownloadsOnClose();popups.CancelAll(); /* pending window.open requests: settled before the profiles close */contentTransition.Cancel();SaveSession();ProfilesClosing();if(!smoke&&!privateWindow&&!windowId.empty()&&WindowSessions::Release(dataDir,windowId,closeWithoutPrompt||!sessionReady,windowLive))Log(L"WINDOW closed among others: session removed");SaveDownloads();if(!bookmarksSaveFailed)SaveBookmarks();if(!ClearOnExitAndClose())DestroyWindow(h);return 0;
 case WM_DESTROY:ChatShutdown();ChatAgentsShutdown(); /* the agent's process tree and the panel's WebView go first, then the agents' hub (a running install, a sign-in console) */AnnotationShutdown(); /* #125: a private window's annotations go with it */contentTransition.Destroy();StopEngineStart();accessibility.Detach();DisposeElementSurfaces();
 #ifdef BROWSER_UPDATES
     StopUpdates(); // bounded: cancels transfers; an already launched install helper is a separate process

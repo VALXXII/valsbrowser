@@ -949,7 +949,7 @@ void AskClearBrowsingData(bool demo,std::function<void(bool)> result){
 }
 bool closeConfirmed=false;
 // WM_CLOSE: true = close now. Otherwise the modal asks and re-posts WM_CLOSE on « Fermer ».
-int ParkedDownloadsRunning();
+std::vector<DL::Item> DownloadsLostOnClose();void StopDownloadsOnClose();
 bool CloseWindowAllowed(bool demo,std::function<void(bool)> result){
     // Never asked for the updater's install handoff (closeWithoutPrompt) or a clear on exit
     // already under way: a question there would block the install / the shutdown.
@@ -957,15 +957,14 @@ bool CloseWindowAllowed(bool demo,std::function<void(bool)> result){
     const int n=(int)std::count_if(pages.begin(),pages.end(),[](const std::shared_ptr<Tab>& t){return t&&!t->closed;});
     // A6 variant: a download still running is cancelled by closing: always asked (independent of
     // « Ne plus demander », which is about tabs).
-    // A paused one is cancelled the same way: asked too (a running one is named first).
-    const DL::Item* running=nullptr;for(const auto& d:downloads)if(d.state==DL::State::InProgress){running=&d;break;}
-    if(!running)for(const auto& d:downloads)if(DL::LostOnClose(d)){running=&d;break;}
-    // Same-window profiles: a download running in a profile cached in this window is cancelled too.
-    const int parkedRunning=demo?0:ParkedDownloadsRunning();
-    DL::Item parkedItem;if(!running&&parkedRunning){parkedItem.path=TRP(close_window_other_profile_downloads,parkedRunning);running=&parkedItem;}
+    // A paused one is cancelled the same way: asked too, each file listed (QA 16/12 Téléchargements 2), with those of
+    // the profiles cached in this window.
+    std::vector<MD::CloseDownload> lost;
+    if(!demo)for(const auto& d:DownloadsLostOnClose())lost.push_back({DL::FileName(d.path),BrowserUpdate::ToastModel::FormatSize((std::uint64_t)std::max<std::int64_t>(d.received,0),(std::uint64_t)std::max<std::int64_t>(d.total,0)) /* E2: 1 decimal, total unknown = received only */,d.state==DL::State::Paused,!privateWindow&&DL::RetryableUri(d.uri)});   // a private window's list goes with it
+    const bool running=!lost.empty();
     if(!demo&&!running&&(n<=1||!settings.confirmCloseTabs))return true;
     if(modalOpen&&!demo)return false; // one question at a time
-    auto spec=running&&!demo?MD::CloseWindowSpec(std::max(n,1),DL::FileName(running->path),BrowserUpdate::ToastModel::FormatSize((std::uint64_t)std::max<std::int64_t>(running->received,0),(std::uint64_t)std::max<std::int64_t>(running->total,0)) /* E2: 1 decimal, total unknown = received only */):MD::CloseWindowSpec(std::max(n,2));
+    auto spec=running?MD::CloseWindowSpec(std::max(n,1),lost):MD::CloseWindowSpec(std::max(n,2));
     if(running&&!demo&&n<=1)spec.title=TR(close_window_question);
     // F4: a private window's tabs cannot be reopened (no history, no Ctrl+Maj+T) and « Ne plus demander »
     // is not offered here (its settings write belongs to the normal windows' transaction).

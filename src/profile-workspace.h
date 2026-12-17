@@ -352,10 +352,30 @@ void PublishDirtyWorkspaces() {
     }
 }
 // Downloads running or paused in a profile cached in this window (closing the window cancels them: asked first).
-int ParkedDownloadsRunning() {
-    int n = 0;
-    for (auto* w : LiveWorkspaces()) { if (w == activeWorkspace) continue; WorkspaceScope scope(w); for (const auto& d : downloads) if (DL::LostOnClose(d)) ++n; }
-    return n;
+// The downloads closing this window cancels: running or paused, this profile's first (as listed), then those of the
+// profiles cached in this window (QA 16/12 Téléchargements 2).
+std::vector<DL::Item> DownloadsLostOnClose() {
+    std::vector<DL::Item> lost;
+    for (const auto& d : downloads) if (DL::LostOnClose(d)) lost.push_back(d);
+    for (auto* w : LiveWorkspaces()) { if (w == activeWorkspace) continue; WorkspaceScope scope(w); for (const auto& d : downloads) if (DL::LostOnClose(d)) lost.push_back(d); }
+    return lost;
+}
+// « Fermer » confirmed: each of them is cancelled and stays in its list as « Coupé à la fermeture », with « Réessayer »
+// (Téléchargements 1), written now (a private window writes nothing: SaveDownloads).
+void StopDownloadsOnClose() {
+    DropRetries(nullptr);   // a retry still looking for its file: its hidden view closes, its row stays as it was
+    auto stop = [] {
+        bool any = false;
+        for (auto& d : downloads) {
+            if (!DL::LostOnClose(d)) continue;
+            auto op = downloadOps.find(d.id);
+            if (op != downloadOps.end() && op->second->owner == WorkspaceNow()) { if (op->second->op.p) op->second->op.p->Cancel(); downloadOps.erase(op); }   // its later events find no row to change
+            DL::StopOnClose(d); any = true; Log(L"DOWNLOAD stopped on close: " + DL::FileName(d.path));
+        }
+        if (any) SaveDownloads();
+    };
+    stop();
+    for (auto* w : LiveWorkspaces()) { if (w == activeWorkspace) continue; WorkspaceScope scope(w); stop(); }
 }
 
 // ---- window set: the profiles of this window come back in this window after a restart ----------------------

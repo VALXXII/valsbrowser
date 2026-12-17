@@ -136,7 +136,7 @@ def main() -> int:
             modal = dn.wait(lambda: modal_of(b.pid), 10)
             names = ps(dump, f'-Hwnd {modal}', 'dialog') if modal else ''
             alive = k32.WaitForSingleObject(b.pi.hProcess, 0) == 0x102   # WAIT_TIMEOUT: still running, waiting for the answer
-            said = re.search(r'sera annulé|will be canceled', names or '') is not None
+            said = re.search(r'en pause sera annulé|paused download will be canceled', names or '') is not None   # QA 16/12 T2: the drawn sentence
             # The file's info line is drawn, not exposed to UI Automation (its name: tests/elements_integration_test.cpp).
             check('close_asks_with_a_paused_download', bool(modal) and alive and said,
                   dialog=bool(modal), window_still_open=alive, says_canceled=said, uia=(names or '').splitlines()[:20])
@@ -150,6 +150,9 @@ def main() -> int:
             files = sorted(p.name for p in downloads.iterdir())
             observe('after_exit', row=after_exit, download_folder=files, processes_left_at_drain=left,
                     log=[l for l in seg.splitlines() if l.startswith(('DOWNLOAD', 'TABS'))][-12:])
+            # QA 16/12 Téléchargements 2: the cancelled row stays, « Coupé à la fermeture », written at the close.
+            check('kept_as_stopped_on_close', after_exit['present'] and after_exit['state'] == 'F' and after_exit['reason'].startswith('@download_error_stopped_on_close'),
+                  row=after_exit)
         except Exception:
             b.close(); raise
         # ---- 2. the next start on the same profile: what the row becomes
@@ -158,8 +161,10 @@ def main() -> int:
             op = b.connect(lambda t: t.get('url', '') == base + '/page', 60)
             loaded = bool(op) and bool(dn.wait(lambda: 'NAVIGATION OK ' + base + '/page' in b.log(), 30))
             time.sleep(3)
-            observe('next_start', loaded=loaded, row=row(b.model()), download_folder=sorted(p.name for p in downloads.iterdir()),
+            again = row(b.model())
+            observe('next_start', loaded=loaded, row=again, download_folder=sorted(p.name for p in downloads.iterdir()),
                     log=[l for l in b.log().splitlines() if l.startswith('DOWNLOAD')][-12:])
+            check('still_listed_after_restart', again['present'] and again['state'] == 'F', row=again)
             agent_lines += [l for l in b.log().splitlines() if dn.AGENT_ACTIVE.search(l)]
         finally:
             b.close()

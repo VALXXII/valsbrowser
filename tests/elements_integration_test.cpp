@@ -409,14 +409,60 @@ int main(){
             Expect(DL::FailureText(InterruptText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_MALICIOUS))==L"Bloqué · fichier dangereux"
                 &&DL::FailureText(InterruptText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_SECURITY_CHECK_FAILED))==L"Bloqué · analyse impossible"
                 &&DL::FailureText(InterruptText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_BLOCKED_BY_POLICY))==L"Bloqué · règle de sécurité"
-                &&DL::FailureText(InterruptText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED))==L"Échec · Hors ligne","E6: blocked rows in French, by reason");
+                &&DL::FailureText(InterruptText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED))==L"Hors ligne","E6: blocked rows in French, by reason; QA 16/12 Téléchargements 3: a failure shows its short reason alone");
+            // QA 16/12 Téléchargements 3: every engine reason of the table gets its short reason, stored with the engine's code.
+            {
+                struct Row{COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON r;const wchar_t* fr;const wchar_t* code;};
+                const Row table[]={{COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED,L"Hors ligne",L"NETWORK_DISCONNECTED"},
+                    {COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED,L"Connexion coupée",L"NETWORK_FAILED"},{COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_TIMEOUT,L"Connexion coupée",L"NETWORK_TIMEOUT"},
+                    {COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_SERVER_DOWN,L"Connexion coupée",L"NETWORK_SERVER_DOWN"},{COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_INVALID_REQUEST,L"Lien non valide",L"NETWORK_INVALID_REQUEST"},
+                    {COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FAILED,L"Refusé par le site",L"SERVER_FAILED"},{COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FORBIDDEN,L"Refusé par le site",L"SERVER_FORBIDDEN"},
+                    {COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CROSS_ORIGIN_REDIRECT,L"Refusé par le site",L"SERVER_CROSS_ORIGIN_REDIRECT"},{COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE,L"Disque plein",L"FILE_NO_SPACE"},
+                    {COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_ACCESS_DENIED,L"Dossier protégé",L"FILE_ACCESS_DENIED"},{COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NAME_TOO_LONG,L"Nom trop long",L"FILE_NAME_TOO_LONG"},
+                    {COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TOO_LARGE,L"Trop gros pour ce disque",L"FILE_TOO_LARGE"},{COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_SHUTDOWN,L"Coupé à la fermeture",L"USER_SHUTDOWN"},
+                    {COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_DOWNLOAD_PROCESS_CRASHED,L"Interrompu",L"DOWNLOAD_PROCESS_CRASHED"},{COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_HASH_MISMATCH,L"Fichier reçu incomplet",L"FILE_HASH_MISMATCH"},
+                    {COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TOO_SHORT,L"Fichier reçu incomplet",L"FILE_TOO_SHORT"},{COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_FAILED,L"Écriture impossible",L"FILE_FAILED"},
+                    {COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TRANSIENT_ERROR,L"Écriture impossible",L"FILE_TRANSIENT_ERROR"},{COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_MALICIOUS,L"Bloqué · fichier dangereux",L"FILE_MALICIOUS"}};
+                bool all=true;std::wstring wrong;
+                for(const auto& row:table){DL::Item it;it.state=DL::State::Failed;it.path=L"C:\\fixture\\f.zip";it.reason=InterruptText(row.r);const auto tip=DL::FailureTip(it);
+                    if(DL::FailureText(it.reason)!=row.fr||DL::EngineCodeOf(it.reason)!=row.code||tip.sentence.empty()||tip.code!=std::wstring(L"Code : ")+row.code){all=false;wrong+=std::wstring(row.code)+L" ";}}
+                Expect(all,"T3: each engine reason gets its short reason, sentence and « Code : <engine code> »");
+                // T1: the hidden view's page sits on the file's own origin as the engine writes it; the address is escaped in it.
+                Expect(RetryOrigin(L"HTTPS://user@Example.TEST:443/a/b.zip?x=1")==L"https://example.test"&&RetryOrigin(L"http://example.test:8080/f")==L"http://example.test:8080"
+                    &&RetryOrigin(L"http://example.test:80")==L"http://example.test","T1: retry page origin (lower case, no user name, no default port)");
+                Expect(HtmlAttribute(L"https://a.test/?q=\"><script>&'")==L"https://a.test/?q=&quot;&gt;&lt;script&gt;&amp;&#39;","T1: the address is escaped in the retry page");
+                {DL::Item html;html.path=L"C:\\d\\page.HTML";DL::Item zip;zip.path=L"C:\\d\\a.zip";zip.mime=L"application/zip";
+                 Expect(HtmlFile(html)&&!HtmlFile(zip)&&HtmlMime(L"text/html")&&!HtmlMime(L"application/pdf"),"T1: an HTML answer is refused only when the file was not HTML");}
+                if(!all)Log(L"T3 wrong rows: "+wrong);
+                // Review of #206, point 3: a retry waiting for the site (its job as StartRetry leaves it, no engine here).
+                {   auto waiting=[](int id){DL::Item w;w.id=id;w.path=L"C:\\fixture\\attente.zip";w.uri=L"https://exemple.test/attente.zip";w.state=DL::State::InProgress;w.retrying=true;w.total=4096;downloads.insert(downloads.begin(),w);
+                        auto job=std::make_shared<RetryJob>();job->id=id;job->owner=WorkspaceNow();job->uri=w.uri;retryJobs.push_back(job);};
+                    waiting(778001);
+                    Expect(Retrying(778001)&&DL::ActionsFor(*FindDownload(778001)).second==DL::Action::Cancel,"review 3: waiting for the site: × only");
+                    DownloadAction(778001,DL::Action::Cancel);
+                    const auto* back=FindDownload(778001);
+                    Expect(!Retrying(778001)&&back&&back->state==DL::State::Cancelled&&!back->retrying,"review 3: × while waiting: back to « Annulé », the retry dropped");
+                    downloads.erase(std::find_if(downloads.begin(),downloads.end(),[](const DL::Item& d){return d.id==778001;}));
+                    waiting(778002);
+                    static int profileTag=0;Workspace* profile=reinterpret_cast<Workspace*>(&profileTag);   // a stand-in profile (none in this test): only compared
+                    retryJobs.back()->owner=profile;
+                    DropRetries(profile);   // its profile closed (disposed or made cold, in its scope)
+                    const auto* stopped=FindDownload(778002);
+                    Expect(!Retrying(778002)&&stopped&&stopped->state==DL::State::Failed&&DL::FailureText(stopped->reason)==L"Coupé à la fermeture","review 3: the profile closed while waiting: « Coupé à la fermeture »");
+                    downloads.erase(std::find_if(downloads.begin(),downloads.end(),[](const DL::Item& d){return d.id==778002;}));
+                    waiting(778003);
+                    DropRetries(nullptr);StopDownloadsOnClose();   // the window closing
+                    const auto* closed=FindDownload(778003);
+                    Expect(retryJobs.empty()&&closed&&closed->state==DL::State::Failed&&DL::FailureText(closed->reason)==L"Coupé à la fermeture","review 3: the window closed while waiting: « Coupé à la fermeture »");
+                    downloads.erase(std::find_if(downloads.begin(),downloads.end(),[](const DL::Item& d){return d.id==778003;})); }
+            }
             // E2: the toast's progress format, no invented total (French interface: decimal comma, « Mo »).
             Expect(BrowserUpdate::ToastModel::FormatSize(52848230,209715200)==L"50,4/200,0 Mo"&&BrowserUpdate::ToastModel::FormatSize(52848230,0)==L"50,4 Mo","E2: one decimal, unknown total = received only (no %)");
             // The same rows and format in an English interface (the Paper copy), from the same stored codes.
             I18n::SetForProcess(I18n::Locale::En);
             Expect(DL::FailureText(InterruptText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_MALICIOUS))==L"Blocked · dangerous file"
-                &&DL::FailureText(InterruptText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED))==L"Failed · Offline"
-                &&BrowserUpdate::ToastModel::FormatSize(52848230,209715200)==L"50.4/200.0MB","E6/E2 in English: « Blocked · dangerous file », « Failed · Offline », « 50.4/200.0MB »");
+                &&DL::FailureText(InterruptText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED))==L"Offline"
+                &&BrowserUpdate::ToastModel::FormatSize(52848230,209715200)==L"50.4/200.0MB","E6/E2 in English: « Blocked · dangerous file », « Offline », « 50.4/200.0MB »");
             I18n::SetForProcess(I18n::Locale::Fr);
         }
         // A2/A4/A6 real variants on the production modal surface.
@@ -447,20 +493,50 @@ int main(){
             finish(MD::CancelButton);live->refreshing=false;
             Expect(reload.deferral.completed==1&&reload.accepted==0,"« Rester sur la page »: unload refused, completed once");
             // Closing with a download running (one tab): always asked, destructive wording.
-            NativeChrome::Downloads::Item d;d.id=777001;d.path=L"C:\\fixture\\rapport.pdf";d.state=NativeChrome::Downloads::State::InProgress;d.received=52848230;d.total=209715200;downloads.insert(downloads.begin(),d);
+            NativeChrome::Downloads::Item d;d.id=777001;d.path=L"C:\\fixture\\rapport.pdf";d.uri=L"https://exemple.test/rapport.pdf";d.state=NativeChrome::Downloads::State::InProgress;d.received=52848230;d.total=209715200;downloads.insert(downloads.begin(),d);
             const bool allowed=CloseWindowAllowed(false,nullptr);run();
             Expect(!allowed&&modalOpen&&modalActive.spec.kind==MD::Kind::CloseWindow&&!modalActive.spec.infos.empty()&&modalActive.spec.infos[0].text==L"rapport.pdf"&&modalActive.spec.infos[0].trailing==L"50,4/200,0 Mo","close with a running download: A6 download variant with the real file");
-            Expect(modalActive.spec.buttons[1].label==L"Fermer et annuler le téléchargement","close with a download: destructive action named");
+            Expect(modalActive.spec.buttons[1].label==L"Fermer et annuler le téléchargement"&&modalActive.spec.buttons[0].label==L"Ne pas fermer","close with a download: destructive action named, « Ne pas fermer » (QA 16/12 Téléchargements 2)");
             finish(MD::CancelButton);
             // QA 16/12 Téléchargements 2: a paused download is cancelled by the close too: asked, even with one tab and
-            // « Ne plus demander », with the existing sentence (the drawn texts of a paused download come in a later lot).
+            // « Ne plus demander », with the drawn sentence and its info line « En pause · <size> ».
             downloads.front().state=NativeChrome::Downloads::State::Paused;
             {
                 auto keep=pages;const bool confirm=settings.confirmCloseTabs;pages={live};settings.confirmCloseTabs=false;
                 const bool pausedAllowed=CloseWindowAllowed(false,nullptr);run();
                 Expect(!pausedAllowed&&modalOpen&&modalActive.spec.kind==MD::Kind::CloseWindow&&!modalActive.spec.infos.empty()&&modalActive.spec.infos[0].text==L"rapport.pdf","close with a paused download (one tab, « Ne plus demander »): asked, the paused file named");
-                Expect(modalActive.spec.body==L"Un téléchargement est en cours et sera annulé."&&modalActive.spec.buttons[1].label==L"Fermer et annuler le téléchargement","close with a paused download: existing sentence, destructive action named");
-                finish(MD::CancelButton);pages=keep;settings.confirmCloseTabs=confirm;
+                Expect(modalActive.spec.body==L"Un téléchargement en pause sera annulé. Vous pourrez le relancer depuis Téléchargements ; il repartira du début."&&modalActive.spec.buttons[1].label==L"Fermer et annuler le téléchargement"
+                    &&modalActive.spec.infos[0].trailing==L"En pause · 50,4/200,0 Mo"&&modalActive.spec.infos[0].glyph==NativeChrome::DialogKit::Glyph::pause,"close with a paused download: drawn sentence, « En pause · size » with the pause glyph");
+                finish(MD::CancelButton);
+                // Five downloads, two paused: the mixed sentence, three lines then « + 2 autres », « Fermer et annuler les 5 ».
+                for(int i=0;i<4;++i){NativeChrome::Downloads::Item more;more.id=777100+i;more.path=L"C:\\fixture\\f"+std::to_wstring(i)+L".zip";more.uri=L"https://exemple.test/f.zip";more.state=i==0?NativeChrome::Downloads::State::Paused:NativeChrome::Downloads::State::InProgress;more.received=1024;more.total=2048;downloads.insert(downloads.begin(),more);}
+                CloseWindowAllowed(false,nullptr);run();
+                Expect(modalOpen&&modalActive.spec.body==L"5 téléchargements, dont 2 en pause, seront annulés. Vous pourrez les relancer depuis Téléchargements ; ils repartiront du début."
+                    &&modalActive.spec.infos.size()==3&&modalActive.spec.infosMore==L"+ 2 autres"&&modalActive.spec.buttons[1].label==L"Fermer et annuler les 5","close with five downloads (two paused): mixed sentence, 3 lines + « + 2 autres », the count on the action");
+                finish(MD::CancelButton);
+                // Review of #206, point 2: « Vous pourrez les relancer » only when each one can be: a blob: address, a private window.
+                downloads.front().uri=L"blob:https://exemple.test/1";
+                CloseWindowAllowed(false,nullptr);run();
+                Expect(modalOpen&&modalActive.spec.body==L"5 téléchargements, dont 2 en pause, seront annulés.","review 2: one file without an http/https address: the first sentence alone");
+                finish(MD::CancelButton);
+                downloads.front().uri=L"https://exemple.test/f3.zip";privateWindow=true;
+                CloseWindowAllowed(false,nullptr);run();
+                Expect(modalOpen&&modalActive.spec.body==L"5 téléchargements, dont 2 en pause, seront annulés.","review 2: a private window (its list goes with it): the first sentence alone");
+                finish(MD::CancelButton);
+                {   std::vector<NativeChrome::Downloads::Item> five(downloads.begin(),downloads.begin()+5);downloads.erase(downloads.begin(),downloads.begin()+4);   // the paused rapport.pdf alone
+                    CloseWindowAllowed(false,nullptr);run();
+                    Expect(modalOpen&&modalActive.spec.body==L"Un téléchargement en pause sera annulé.","review 2: one paused in a private window: the first sentence alone");
+                    finish(MD::CancelButton);
+                    downloads.erase(downloads.begin());downloads.insert(downloads.begin(),five.begin(),five.end()); }
+                privateWindow=false;
+                {   auto all=MD::CloseWindowSpec(1,std::vector<MD::CloseDownload>{{L"a.zip",L"1",false,false},{L"b.zip",L"1",false,true}});
+                    Expect(all.body==L"2 téléchargements seront annulés.","review 2: several running, one not restartable: the first sentence alone"); }
+                // « Fermer » confirmed: each row stays as « Coupé à la fermeture » (a failure with Réessayer later), none in progress.
+                StopDownloadsOnClose();
+                bool stopped=true;for(const auto& d:downloads)if(d.id==777001||d.id>=777100&&d.id<777104)stopped=stopped&&d.state==NativeChrome::Downloads::State::Failed&&NativeChrome::Downloads::FailureText(d.reason)==L"Coupé à la fermeture";
+                Expect(stopped,"after the close: running and paused rows become « Coupé à la fermeture »");
+                for(int i=0;i<4;++i)downloads.erase(downloads.begin());
+                pages=keep;settings.confirmCloseTabs=confirm;
             }
             downloads.erase(downloads.begin());
             // QA 16/12 Téléchargements 4: « Afficher dans le dossier » on a file moved away while the list is open: the row
