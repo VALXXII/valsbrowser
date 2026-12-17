@@ -91,3 +91,16 @@ bool TabsToastPossible(){
 void SessionNotSaved(){if(TabsToastPossible())ShowNotSavedToast(L"TabsNotSavedToast",TR(tabs_not_saved),false,[]{SaveSession();});}
 void VolumesNotSaved(bool busy){if(TabsToastPossible())ShowNotSavedToast(L"VolumesNotSavedToast",TR(volumes_not_saved),busy,[]{SaveAudioVolumes();});}
 
+// ---- Point 10 (and Fenêtres 26): « Rouvrir l'onglet fermé » at the 128-tab limit -----------------------------------------
+// Before: Ctrl+Maj+T did nothing and the menus' row was greyed, without a reason. Now the row stays active and the
+// usual « limit reached » toast answers, its « Nouvelle fenêtre » opening the closed tab there (then no longer listed).
+void ReopenTabLimit(){
+    if(closedTabs.empty())return;const ClosedTab entry=closedTabs.back();
+    auto spec=NativeChrome::ContextToast::TabLimitSpec(128);if(privateWindow)spec.action.clear();   // no handover from a private window
+    TabsToast(std::move(spec),[entry](bool acted){
+        if(!acted)return;
+        for(auto it=closedTabs.rbegin();it!=closedTabs.rend();++it)if(it->uri==entry.uri&&it->title==entry.title&&it->index==entry.index){closedTabs.erase(std::next(it).base());break;}
+        OpenWindowWith({entry.uri});});
+    Log(L"TABS reopen at the limit: limit toast");
+}
+

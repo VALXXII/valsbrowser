@@ -96,6 +96,18 @@ int wmain(int argc, wchar_t** argv) {
         sessionReady = false; dataDir = good;
     }
 
+    // 10 (Fenêtres 26). « Rouvrir l'onglet fermé » with 128 tabs: the limit toast, nothing opened, the rows active.
+    {   pages.clear(); for (int i = 0; i < 128; ++i) pages.push_back(QaTab(L"Full")); current = 0; ApplyPages();
+        closedTabs = {{L"https://closed.test/", L"Closed", 3}}; tabsToastShown = {};
+        Command('U');
+        QaExpect(pages.size() == 128 && tabsToastShown.id == L"TabLimitToast" && closedTabs.size() == 1, "10: Ctrl+Maj+T at 128 tabs: the limit toast, the closed tab kept");
+        if (tabsToastShown.done) tabsToastShown.done(false);
+        QaExpect(closedTabs.size() == 1, "10: the toast dismissed: the closed tab still listed");
+        QaExpect(QaEnabled(EmptyAreaMenuItems(), EmptyReopen), "10: the tab bar's menu: « Rouvrir l'onglet fermé » active at the limit");
+        closedTabs.clear(); QaExpect(!QaEnabled(EmptyAreaMenuItems(), EmptyReopen), "10: nothing closed: the row greyed as before");
+        tabsToastShown = {}; Command('U'); QaExpect(tabsToastShown.id.empty(), "10: nothing closed: no toast");
+    }
+
     pages.clear(); current = -1; DestroyWindow(window); window = nullptr;
     std::printf("%s: %d checks, %d failures\n", qaFailures ? "FAIL" : "PASS", qaChecks, qaFailures);
     std::fflush(stdout); TerminateProcess(GetCurrentProcess(), qaFailures ? 1 : 0); return qaFailures ? 1 : 0;
