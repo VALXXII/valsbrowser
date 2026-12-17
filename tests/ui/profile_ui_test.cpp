@@ -200,7 +200,7 @@ int wmain(int argc, wchar_t** argv) {
         RECT work{0, 0, 1280, 1024}; SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
         const int ownerTop = run == 2 ? static_cast<int>(work.bottom) - 260 : 0;
         HWND owner = CreateWindowExW(0, wc.lpszClassName, L"", WS_POPUP, 0, ownerTop, 800, run == 2 ? 260 : 600, nullptr, nullptr, wc.hInstance, nullptr);
-        struct Seen { float h0 = 0, h1 = 0, hMid = 0, hEnd = 0, in1 = -1, inMid = -1, inEnd = -1; RECT r0{}, r1{}, rMid{}, rEnd{}; bool folding = false, foldEnded = false, help = false; };
+        struct Seen { float h0 = 0, h1 = 0, hMid = 0, hEnd = 0, in1 = -1, inMid = -1, inEnd = -1, f0 = -1, f50 = -1, f75 = -1, f100 = -1, f150 = -1; RECT r0{}, r1{}, rMid{}, rEnd{}; bool folding = false, foldEnded = false, help = false; };
         static NativeChrome::ProfileDialog::Dialog* running = nullptr; static Seen seen;
         seen = Seen{};
         NativeChrome::ProfileDialog::Dialog dialog; dialog.Init(wc.hInstance, owner, root); running = &dialog;
@@ -212,17 +212,20 @@ int wmain(int argc, wchar_t** argv) {
             SetTimer(nullptr, 0, 60, [](HWND, UINT, UINT_PTR id1, DWORD) { KillTimer(nullptr, id1); seen.hMid = running->HeightForTest(); seen.rMid = running->WindowForTest(); seen.inMid = running->ErrorInForTest(); });
             SetTimer(nullptr, 0, 800, [](HWND, UINT, UINT_PTR id2, DWORD) {
                 KillTimer(nullptr, id2); seen.hEnd = running->HeightForTest(); seen.rEnd = running->WindowForTest(); seen.foldEnded = !running->FoldingForTest(); seen.inEnd = running->ErrorInForTest();
+                seen.f0 = running->ErrorFadeForTest(0); seen.f50 = running->ErrorFadeForTest(50); seen.f75 = running->ErrorFadeForTest(75); seen.f100 = running->ErrorFadeForTest(100); seen.f150 = running->ErrorFadeForTest(150);
                 for (const auto& n : running->NodesForTest()) if (n.automationId == L"ProfileDialogAccept" && n.help == L"Profil non créé : le disque est plein. Libérez de la place, puis réessayez.") seen.help = true;
                 running->Cancel(); });
         });
         if (owner) dialog.Run(spec);
         const char* tag = run == 0 ? "" : run == 1 ? " (reduced motion)" : " (owner at the work area's bottom)";
+        std::printf("     run %d: height %.1f -> %.1f / %.1f / %.1f DIP; line %.2f / %.2f / %.2f; window top %ld -> %ld / %ld / %ld, bottom %ld -> %ld (work area bottom %ld)\n", run, seen.h0, seen.h1, seen.hMid, seen.hEnd,
+                    seen.in1, seen.inMid, seen.inEnd, seen.r0.top, seen.r1.top, seen.rMid.top, seen.rEnd.top, seen.r0.bottom, seen.rEnd.bottom, work.bottom);
         auto said = [&](const char* what) { return std::string(what) + tag; };
         if (run == 1) {
-            Expect(owner && std::fabs(seen.h1 - (seen.h0 + 20 + 16)) < .01f && seen.in1 < .2f && seen.inMid > .2f && seen.inEnd > .999f, said("QC Réglages 5: the size changes at once, the line fades in 100 ms").c_str());
+            Expect(owner && std::fabs(seen.h1 - (seen.h0 + 20 + 16)) < .01f && seen.in1 < 1 && seen.f0 < .01f && seen.f50 > .3f && seen.f50 < .99f && seen.f100 > .999f && seen.inEnd > .999f, said("QC Réglages 5: the size changes at once, the line fades in 100 ms").c_str());
         } else {
             Expect(owner && seen.folding && seen.h1 >= seen.h0 && seen.h1 < seen.h0 + 36 - 1 && seen.hMid > seen.h1 && seen.hMid < seen.h0 + 36, said("QC Réglages 5: the window grows gliding, not at once").c_str());
-            Expect(seen.in1 < .2f && seen.inMid > .2f && seen.inEnd > .999f, said("the error line fades in over 150 ms").c_str());
+            Expect(seen.in1 < 1 && seen.f0 < .01f && seen.f75 > .3f && seen.f75 < .99f && seen.f100 < .999f && seen.f150 > .999f && seen.inEnd > .999f, said("the error line fades in over 150 ms").c_str());
         }
         Expect(seen.foldEnded && std::fabs(seen.hEnd - (seen.h0 + 20 + 16)) < .01f, said("the window settles on the full height (line + gap)").c_str());
         if (run == 2) {

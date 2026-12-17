@@ -103,11 +103,13 @@ class Dialog {
         if (!err.empty()) {
             if (error_.empty()) {   // the window grows downward from where its top is, the line fades in (a second error only changes its words)
                 const auto now = Motion::Now();
-                anchorTop_ = restY_; errorAt_ = now; errorFading_ = true;
+                anchorTop_ = restY_; errorFading_ = true;
                 errorOpen_.Set(1, now, Motion::Milliseconds(0), spec_.reduced ? Motion::Milliseconds(0) : Downloads::DrawerMotion::fold, Downloads::DrawerMotion::foldSpring);
                 errorShown_ = Motion::Clamp(errorOpen_.Value(now)); SetTimer(hwnd_, FrameTimer, 10, nullptr);
             }
-            error_ = err; Measure(); Resize(true); Invalidate(); Announce(err); return;
+            const bool fresh = error_.empty(); error_ = err; Measure(); Resize(true);
+            if (fresh) errorAt_ = Motion::Now();   // the fade's clock starts once the window has its new size (its first frame)
+            Invalidate(); Announce(err); return;
         }
         accepted_ = true; Close();
     }
@@ -157,6 +159,7 @@ public:
     float HeightForTest() const { return height_; }   // DIP, as shown now (the error line's fold included)
     bool FoldingForTest() const { return errorOpen_.Moving(Motion::Now()); }
     float ErrorInForTest() const { return error_.empty() ? 0.f : ErrorIn(Motion::Now()); }   // the line's fade-in (QC Réglages 5)
+    float ErrorFadeForTest(int ms) const { return ErrorIn(errorAt_ + Motion::Milliseconds(ms)); }   // its value `ms` after it began
     RECT WindowForTest() const { RECT r{}; if (hwnd_) GetWindowRect(hwnd_, &r); return r; }
     std::vector<Accessibility::Node> NodesForTest() const { return Nodes(); }
     void SubmitForTest() { Submit(); }
