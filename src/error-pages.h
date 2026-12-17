@@ -463,6 +463,7 @@ inline std::wstring Html(Kind kind, const std::wstring& url, const std::wstring&
 .retry{display:flex;flex-direction:column;align-items:center;gap:8px;padding-top:24px;font-size:14px;line-height:20px;color:#FFFFFF80;font-feature-settings:"tnum"}
 .sheet:not([hidden])~.retry{display:none}
 .track{width:120px;height:2px;border-radius:1px;background:#FFFFFF14;overflow:hidden}.fill{height:2px;border-radius:1px;background:#FFFFFF80;width:0}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 )CSS";
     if (sheet) h += SheetCss();
     h += extras.reducedMotion ? L"" : L"main{animation:in 160ms ease-out}@keyframes in{from{opacity:0;transform:translateY(8px)}}@media (prefers-reduced-motion:reduce){main{animation:none}}";
@@ -494,7 +495,9 @@ inline std::wstring Html(Kind kind, const std::wstring& url, const std::wstring&
         h += Sheet(CertificateCode(extras.certStatus), {{TR(error_sheet_issuer), issuer}}, false);
     }
     if (offline) h += L"<div class=\"status\" role=\"status\" aria-live=\"polite\"><i></i><span id=\"st\">" + WebText::Html(restored ? TR(error_connection_back) : TR(error_waiting_network)) + L"</span></div>";
-    if (delay) h += L"<div class=\"retry\" role=\"status\" aria-live=\"polite\"><span id=\"count\">" + WebText::Html(TRF(error_retry_in, std::to_wstring(delay))) + L"</span><div class=\"track\" aria-hidden=\"true\"><div class=\"fill\" id=\"fill\"></div></div></div>";
+    // QA 16/12 Adresse 8: the countdown is not a live region (it was read every second); a separate polite status says
+    // it once at the start, then « Rechargement… » when the automatic retry goes.
+    if (delay) h += L"<div class=\"retry\"><span id=\"count\">" + WebText::Html(TRF(error_retry_in, std::to_wstring(delay))) + L"</span><div class=\"track\" aria-hidden=\"true\"><div class=\"fill\" id=\"fill\"></div></div></div><span class=\"sr\" id=\"say\" role=\"status\" aria-live=\"polite\"></span>";
     h += L"</main><script>\"use strict\";const T=\"" + WebText::Js(token) + L"\";let busy=" + (retrying ? L"true" : L"false") + L";";
     // Texts the script writes itself, from the catalog (escaped for a JS string), only where the page uses them.
     h += L"const RELOADING=\"" + WebText::Js(TR(error_reloading)) + L"\";";
@@ -516,8 +519,15 @@ addEventListener("keydown",e=>{if(e.key==="F5"||((e.ctrlKey||e.metaKey)&&(e.key=
 )JS";
     if (offline) h += LR"JS(addEventListener("online",()=>{document.body.classList.add("back");document.getElementById("st").textContent=BACK;reload("retry")});)JS";
     if (delay) {
-        h += L"{const total=" + std::to_wstring(delay) + L";let left=total;const C=document.getElementById(\"count\"),F=document.getElementById(\"fill\");";
-        h += LR"JS(const E=document.getElementById("essai");const tick=()=>{F.style.width=((total-left)/total*120)+"px";C.textContent=RETRY_IN.replace("{0}",left);if(E&&ESSAI)E.textContent=ESSAI.replace("{0}",left);if(left<=0){if(!busy){busy=true;send("autoRetry")}return}left--;setTimeout(tick,1000)};tick()})JS";
+        // The bar glides over the whole wait (one linear transition from where it is); the seconds come from the clock,
+        // not from a chain of timers. Reduced motion: no glide, the bar steps with the seconds.
+        h += L"{const total=" + std::to_wstring(delay) + L",reduce=" + (extras.reducedMotion ? L"true" : L"false") + L"||matchMedia(\"(prefers-reduced-motion: reduce)\").matches;const C=document.getElementById(\"count\"),F=document.getElementById(\"fill\"),Y=document.getElementById(\"say\");";
+        h += LR"JS(const E=document.getElementById("essai"),t0=performance.now();let shown=-1;
+if(!reduce)requestAnimationFrame(()=>requestAnimationFrame(()=>{F.style.transition="width "+total+"s linear";F.style.width="120px"}));
+const tick=()=>{const gone=performance.now()-t0,left=Math.max(0,total-Math.floor(gone/1000));if(reduce)F.style.width=((total-left)/total*120)+"px";
+ if(left!==shown){shown=left;C.textContent=RETRY_IN.replace("{0}",left);if(E&&ESSAI)E.textContent=ESSAI.replace("{0}",left)}
+ if(left<=0){if(!busy){busy=true;Y.textContent=RELOADING;send("autoRetry")}return}setTimeout(tick,1000-gone%1000+5)};
+tick();setTimeout(()=>{if(!busy)Y.textContent=RETRY_IN.replace("{0}",total)},400)})JS";
     }
     h += L"</script></html>";
     return h;

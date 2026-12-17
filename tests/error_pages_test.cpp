@@ -100,6 +100,15 @@ int main() {
         Require(delay == (attempt == 0 ? 8 : attempt == 1 ? 16 : attempt == 2 ? 32 : 0), "8, 16, 32 s then stop");
         Require(Has(page, L"Nouvel essai dans " + std::to_wstring(delay) + L" s") == (delay != 0), "countdown shown only while retries remain");
     }
+    {   // QA 16/12 Adresse 8: the countdown is never a live region (read every second); one polite status says it once, then
+        // « Rechargement… »; the bar glides over the whole wait (one linear transition), steps only with reduced motion.
+        const auto page = ErrorPages::Html(Kind::TimedOut, L"https://impots.gouv.fr", token, false);
+        Require(Has(page, L"<div class=\"retry\"><span id=\"count\">") && !Has(page, L"class=\"retry\" role=") && Has(page, L"<span class=\"sr\" id=\"say\" role=\"status\" aria-live=\"polite\"></span>"), "countdown: not live, one separate status");
+        Require(Has(page, L"Y.textContent=RELOADING;send(\"autoRetry\")") && Has(page, L"Y.textContent=RETRY_IN.replace(\"{0}\",total)"), "status: said at the start and when the retry goes, never each second");
+        Require(Has(page, L"F.style.transition=\"width \"+total+\"s linear\"") && Has(page, L",reduce=false||matchMedia") && !Has(page, L"setTimeout(tick,1000)}"), "bar: one linear glide over the wait, seconds from the clock");
+        ErrorPages::Extras reduced; reduced.reducedMotion = true;
+        Require(Has(ErrorPages::Html(Kind::TimedOut, L"https://impots.gouv.fr", token, false, reduced), L",reduce=true||matchMedia"), "reduced motion: no glide");
+    }
     // Board « compléments » 1SYN-0: the three remaining pages have their glass icon and the boards' texts.
     {
         const auto reset = ErrorPages::Html(Kind::Reset, L"https://lemonde.fr/", token, false), unreachable = ErrorPages::Html(Kind::Unreachable, L"http://intranet.local/", token, false), generic = ErrorPages::Html(Kind::Generic, L"https://exemple.fr/rapport?x=1#y", token, false);
