@@ -37,6 +37,7 @@ enum class Kind { Status, Card, Brief };
 enum class Icon { None, Info, Success, Error, Progress, Link };
 struct Spec {
     std::wstring automationId, message, detail, action; // message = title (Card/Status) or text (Brief)
+    std::wstring help;                                   // the whole sentence when `detail` is short: read by screen readers, the text's tooltip
     Icon icon = Icon::None; bool error = false;          // error: announced as an alert
     int durationMs = 4000;                               // 0 = stays until acted on
     Kind kind = Kind::Status; bool closable = true;      // ✕ (Status only)
@@ -80,7 +81,7 @@ public:
 private:
     HWND hwnd_ = nullptr, owner_ = nullptr, restore_ = nullptr; Chrome chrome_; Chrome* surface_ = &chrome_; Motion::State motion_; PopupKit::Pump pump_; PopupKit::GlyphCache glyphs_; Accessibility::Bridge uia_;
     Spec spec_; std::function<void(bool)> done_; RECT page_{}; float bottomReserve_ = 0;
-    bool visible_ = false, leaving_ = false, reduced_ = false, hovered_ = false, keyboard_ = false;
+    bool visible_ = false, leaving_ = false, reduced_ = false, hovered_ = false, keyboard_ = false, helpTip_ = false;
     int hover_ = 0, pressed_ = 0, focus_ = 0; Motion::Time phase_{}; float width_ = 0, height_ = 0;
     ULONGLONG remaining_ = 0, resumed_ = 0; Motion::Time deadline_{}; bool timing_ = false;
 
@@ -225,12 +226,24 @@ private:
     // Life timer: runs only while neither hovered nor focused.
     void Pause() { if (!timing_) return; const auto now = Motion::Now(); remaining_ = deadline_ > now ? static_cast<ULONGLONG>(std::chrono::duration_cast<Motion::Milliseconds>(deadline_ - now).count()) + 1 : 1; timing_ = false; }
     void Resume() { if (!visible_ || leaving_ || timing_ || !remaining_ || hovered_ || GetFocus() == hwnd_) return; deadline_ = Motion::Now() + Motion::Milliseconds(remaining_); timing_ = true; Wake(); }
+    // `help` as the tooltip of the status toast's text lane (the pointer over it, not over a button).
+    void HelpTip(bool over) {
+        const bool show = over && visible_ && !leaving_ && !spec_.help.empty() && spec_.kind == Kind::Status;
+        if (show == helpTip_ || !onTip) { helpTip_ = show && onTip; return; }
+        helpTip_ = show;
+        if (!show) { onTip(RECT{}, L""); return; }
+        const auto lane = StatusLane(); RECT r{Px(lane.left), Px(lane.top), Px(lane.right), Px(lane.bottom)}; MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT*>(&r), 2);
+        onTip(r, spec_.help);
+    }
+    const std::wstring& Said() const { return spec_.help.empty() ? spec_.detail : spec_.help; }
     void Finish(bool actioned) {
+        HelpTip(false);
         visible_ = leaving_ = timing_ = false; remaining_ = 0; ShowWindow(hwnd_, SW_HIDE);
         auto done = std::move(done_); done_ = nullptr; if (done) done(actioned);
     }
     void Leave(bool actioned) {
         if (!visible_ || leaving_) return;
+        HelpTip(false);
         const bool focused = GetFocus() == hwnd_;
         timing_ = false; remaining_ = 0; leaving_ = true; phase_ = Motion::Now();
         auto done = std::move(done_); done_ = nullptr;      // exactly once, at the decision
@@ -254,8 +267,8 @@ private:
         case WM_PAINT: { PAINTSTRUCT ps; BeginPaint(h, &ps); Paint(); EndPaint(h, &ps); return 0; }
         case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
         case WM_TIMER: if (w == PopupKit::Pump::TimerId) { KillTimer(h, w); const auto now = Motion::Now(); Frame(now); pump_.Request(NextWake(now)); } return 0;
-        case WM_MOUSEMOVE: { if (!hovered_) { hovered_ = true; Pause(); TRACKMOUSEEVENT t{sizeof(t), TME_LEAVE, h, 0}; TrackMouseEvent(&t); } const int hit = HitAt(GET_X_LPARAM(l) * s, GET_Y_LPARAM(l) * s); if (hit != hover_) { hover_ = hit; Interact(); } return 0; }
-        case WM_MOUSELEAVE: hovered_ = false; hover_ = 0; Interact(); Resume(); return 0;
+        case WM_MOUSEMOVE: { if (!hovered_) { hovered_ = true; Pause(); TRACKMOUSEEVENT t{sizeof(t), TME_LEAVE, h, 0}; TrackMouseEvent(&t); } const int hit = HitAt(GET_X_LPARAM(l) * s, GET_Y_LPARAM(l) * s); if (hit != hover_) { hover_ = hit; Interact(); } HelpTip(!hit); return 0; }
+        case WM_MOUSELEAVE: hovered_ = false; hover_ = 0; HelpTip(false); Interact(); Resume(); return 0;
         case WM_LBUTTONDOWN: { keyboard_ = false; pressed_ = HitAt(GET_X_LPARAM(l) * s, GET_Y_LPARAM(l) * s); if (pressed_) SetCapture(h); Interact(); return 0; }
         case WM_LBUTTONUP: { const int hit = HitAt(GET_X_LPARAM(l) * s, GET_Y_LPARAM(l) * s), was = pressed_; pressed_ = 0; if (GetCapture() == h) ReleaseCapture(); Interact(); if (was && was == hit) Activate(hit); return 0; }
         case WM_KEYDOWN: {
@@ -275,6 +288,8 @@ private:
         return DefWindowProcW(h, msg, w, l);
     }
 public:
+    // Spec::help's tooltip: the owner's tooltip shows `text` at `anchor` (screen px); an empty text hides it.
+    std::function<void(RECT anchor, const std::wstring& text)> onTip;
     ~Toast() { Dispose(); }
     bool Create(HINSTANCE instance, HWND owner, const std::wstring& root, std::function<void()> wake = nullptr) {
         owner_ = owner; motion_.EnablePolish(); chrome_.SetMotion(&motion_);
@@ -285,7 +300,7 @@ public:
         host.nodes = [this] {
             std::vector<Accessibility::Node> nodes; if (!visible_ || leaving_) return nodes;
             auto screen = [&](D2D1_RECT_F r) { RECT p{Px(r.left), Px(r.top), Px(r.right), Px(r.bottom)}; MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT*>(&p), 2); return p; };
-            Accessibility::Node g; g.key = 10; g.role = Accessibility::Role::Group; g.name = spec_.message; g.help = spec_.detail; g.status = spec_.error ? TR(common_error) : L"";
+            Accessibility::Node g; g.key = 10; g.role = Accessibility::Role::Group; g.name = spec_.message; g.help = Said(); g.status = spec_.error ? TR(common_error) : L"";
             g.automationId = spec_.automationId; g.focusable = false; GetWindowRect(hwnd_, &g.bounds); nodes.push_back(g);
             if (HasAction()) { Accessibility::Node a; a.key = ActionHit; a.parent = 10; a.name = spec_.action; a.automationId = spec_.automationId + L"Action"; a.bounds = screen(ActionBox()); nodes.push_back(a); }
             if (HasClose()) { Accessibility::Node c; c.key = CloseHit; c.parent = 10; c.name = TR(common_close); c.accelerator = TR(key_escape); c.automationId = spec_.automationId + L"Close"; c.bounds = screen(CloseBox()); nodes.push_back(c); }
@@ -305,6 +320,7 @@ public:
     // visible toast (its callback receives false first). Returns false without a window.
     bool Show(Spec spec, RECT pageScreen, std::function<void(bool actioned)> done) {
         if (!hwnd_) { if (done) done(false); return false; }
+        HelpTip(false);
         if (auto previous = std::move(done_)) { done_ = nullptr; previous(false); }
         const bool was = visible_ && !leaving_;
         spec_ = std::move(spec); done_ = std::move(done); page_ = pageScreen; leaving_ = false; focus_ = 0; hover_ = pressed_ = 0; motion_.ClearInteractions();
@@ -313,7 +329,7 @@ public:
         ShowWindow(hwnd_, SW_SHOWNOACTIVATE); chrome_.Resize(); Paint(); ValidateRect(hwnd_, nullptr);
         if (was) phase_ = Motion::Now() - Motion::Milliseconds(static_cast<int>(EnterMs())); // no second entrance
         timing_ = false; remaining_ = spec_.durationMs > 0 ? static_cast<ULONGLONG>(spec_.durationMs) : 0; Resume();
-        if (uia_.Listening()) { uia_.ChildrenChanged(10); const std::wstring said = spec_.message + (spec_.detail.empty() ? L"" : L". " + spec_.detail); uia_.Notify(10, said.c_str(), spec_.error ? L"ToastAlert" : L"ToastStatus"); }
+        if (uia_.Listening()) { uia_.ChildrenChanged(10); const std::wstring said = spec_.message + (Said().empty() ? L"" : L". " + Said()); uia_.Notify(10, said.c_str(), spec_.error ? L"ToastAlert" : L"ToastStatus"); }
         Wake(); return true;
     }
     // Same toast, new content (progress, « en cours » → réussite): keeps the callback and timer state.
