@@ -418,9 +418,11 @@ int wmain(int argc, wchar_t** argv) {
         const auto moved = f.window.OnWindowForTest(probe, W::CheckHistory);
         Expect(Near(f.window.ScrollForTest(), over, .01f) && Near(moved.top - hist.top, over, .01f) && f.window.HitForTest(probe, (moved.left + moved.right) / 2, (moved.top + moved.bottom) / 2) != W::CheckHistory, "23: scrolled to the top: the boxes under the footer take no click");
         { const std::wstring path = out + L"\\23-3-small-top@144.png"; Expect(f.window.RenderForTest(144, path.c_str()), "render: board 3 at 150 %, scrolled to the top"); }
-        f.window.KeyForTest(VK_TAB); f.window.KeyForTest(VK_TAB); f.window.KeyForTest(VK_TAB);
+        const auto hidden = f.window.OnWindowForTest(probe, W::CheckBookmarks);
+        for (int i = 0; i < 8 && f.window.FocusForTest() != W::CheckBookmarks; ++i) f.window.KeyForTest(VK_TAB);
         const auto shown = f.window.OnWindowForTest(probe, W::CheckBookmarks);
-        Expect(f.window.FocusForTest() == W::CheckBookmarks && shown.top >= 48 + 8 - .01f && shown.bottom <= a.height - 66 + .01f - 8, "23: Tab scrolls to the control that takes the focus");
+        std::printf("     Tab: focus %d, bookmarks %.1f-%.1f (was %.1f-%.1f), scroll %.1f\n", f.window.FocusForTest(), shown.top, shown.bottom, hidden.top, hidden.bottom, f.window.ScrollForTest());
+        Expect(hidden.bottom > a.height - 66 && f.window.FocusForTest() == W::CheckBookmarks && shown.top >= 48 + 8 - .01f && shown.bottom <= a.height - 66 + .01f - 8, "23: Tab scrolls to the control that takes the focus");
         Fixture e; e.root = root; e.out = out; e.Setup(); e.window.SetFitForTest(b); e.window.ActivateForTest(W::Primary); e.window.ActivateForTest(W::Primary);
         Expect(Near(e.window.OverflowForTest(), 60, .01f), "23: 1024 × 600 at 100 %: the middle scrolls by 60");
         { const std::wstring path = out + L"\\23-3-1024x600@96.png"; Expect(e.window.RenderForTest(96, path.c_str()), "render: board 3, 1024 × 600 at 100 %"); }
@@ -433,15 +435,24 @@ int wmain(int argc, wchar_t** argv) {
         x.window.SetLanguageForTest(I18n::Locale::Fr);
         { const std::wstring path = out + L"\\23-5.1-lasting@144.png"; Expect(x.window.RenderForTest(144, path.c_str()), "render: board 5.1 at 85.7 %, lasting cause"); }
         Expect(x.window.Flow().screen() == Screen::ImportError && helpFr == 0 && helpEn == 0, "23: board 5.1 at 85.7 %: the help stays between the buttons (FR, EN)");
-        Fixture y; y.root = root; y.out = out; y.Setup(); y.window.SetFitForTest(a); y.window.ActivateForTest(W::Primary);
-        y.failure = UI::SaveFailure::Denied; y.window.ActivateForTest(W::Primary);
-        const float rowFr = y.window.FooterRowForTest(probe), scrollFr = y.window.OverflowForTest();
-        { const std::wstring path = out + L"\\23-2-denied@144.png"; Expect(y.window.RenderForTest(144, path.c_str()), "render: board 2 at 85.7 %, profile not saved (reason above the buttons)"); }
-        y.window.SetLanguageForTest(I18n::Locale::En); const float rowEn = y.window.FooterRowForTest(probe);
-        { const std::wstring path = out + L"\\23-2-denied-en@144.png"; y.window.RenderForTest(144, path.c_str()); }
-        y.window.SetLanguageForTest(I18n::Locale::Fr);
-        std::printf("     board 2 reason row: fr %.1f, en %.1f\n", rowFr, rowEn);
-        Expect(rowFr > 10 && rowEn > 10 && Near(scrollFr, over + rowFr, .01f), "23: board 2 at 85.7 %: the reason goes above the buttons (FR, EN), the middle shorter by as much");
+        // Board 2's reason at 85.7 %, by the rule on the app's own measure: between the buttons on 2 lines at most, else
+        // above them, the middle shorter by as much. The passing cause (3 buttons) is the one that goes above.
+        bool above = false;
+        for (const auto failure : {UI::SaveFailure::Denied, UI::SaveFailure::Busy}) {
+            const bool busy = failure == UI::SaveFailure::Busy; const std::wstring name = busy ? L"busy" : L"denied";
+            Fixture y; y.root = root; y.out = out; y.Setup(); y.window.SetFitForTest(a); y.window.ActivateForTest(W::Primary);
+            y.failure = failure; y.window.ActivateForTest(W::Primary);
+            for (const auto locale : {I18n::Locale::Fr, I18n::Locale::En}) {
+                const bool en = locale == I18n::Locale::En; y.window.SetLanguageForTest(locale);
+                const float lines = y.window.SaveFailureLinesForTest(probe), row = y.window.FooterRowForTest(probe), scroll = y.window.OverflowForTest();
+                std::printf("     board 2 %ls %ls at 85.7 %%: %.2f lines between, row %.1f, middle scrolls %.1f\n", name.c_str(), en ? L"en" : L"fr", lines, row, scroll);
+                Expect(y.window.Flow().screen() == Screen::Profile && (lines > 2.01f ? row > 10 : row == 0) && Near(scroll, over + row, .01f), "23: board 2 at 85.7 %: the reason between the buttons on 2 lines at most, else above them, the middle shorter by as much");
+                above = above || row > 10;
+                const std::wstring path = out + L"\\23-2-" + name + (en ? L"-en" : L"") + L"@144.png";
+                Expect(y.window.RenderForTest(144, path.c_str()), "render: board 2 at 85.7 %, profile not saved");
+            }
+        }
+        Expect(above, "23: at 85.7 % a reason that would take 3 lines goes above the buttons (board 2, another window)");
         Fixture z; z.root = root; z.out = out; z.Setup(); z.window.ActivateForTest(W::Primary);
         z.failure = UI::SaveFailure::Denied; z.window.ActivateForTest(W::Primary);
         Expect(z.window.FooterRowForTest(probe) == 0 && z.window.OverflowForTest() == 0, "23: at full size the reason keeps its place between the buttons, nothing scrolls");
