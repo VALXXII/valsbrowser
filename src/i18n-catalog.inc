@@ -344,6 +344,16 @@ I18N(suggest_open_address, L"Ouvrir l'adresse", L"Open address")
 I18N(suggest_search_with, L"Rechercher avec {0}", L"Search with {0}")
 I18N(suggest_window_name, L"Suggestions", L"Suggestions")  // same: same word in both languages
 I18N(suggest_remove_tip, L"Retirer de l'historique (Maj+Suppr)", L"Remove from history (Shift+Delete)")
+// QA Adresse 3 (Designer 17/12): a site row's ×, its toast and what is read; {0} = pages, {1} = the site.
+I18N(suggest_remove_site_tip_one, L"Retirer la page de {1} (Maj+Suppr)", L"Remove {1}’s page from history (Shift+Delete)")
+I18N(suggest_remove_site_tip_other, L"Retirer les {0} pages de {1} (Maj+Suppr)", L"Remove {1}’s {0} pages from history (Shift+Delete)")
+I18N(history_site_removed_one, L"{1} retiré de l’historique ({0} page)", L"{1} removed from history ({0} page)")
+I18N(history_site_removed_other, L"{1} retiré de l’historique ({0} pages)", L"{1} removed from history ({0} pages)")
+I18N(history_page_removed, L"Page retirée de l’historique", L"Page removed from history")
+I18N(history_site_removed_said_one, L"{1} retiré de l’historique, {0} page. Annuler dans la notification.", L"{1} removed from history, {0} page. Undo in the notification.")
+I18N(history_site_removed_said_other, L"{1} retiré de l’historique, {0} pages. Annuler dans la notification.", L"{1} removed from history, {0} pages. Undo in the notification.")
+I18N(history_page_removed_said, L"Page retirée de l’historique. Annuler dans la notification.", L"Page removed from history. Undo in the notification.")
+I18N(history_removal_undone, L"Rendu à l’historique", L"Put back in history")
 I18N(workspace_profile_failed, L"Le profil « {0} » n'a pas pu démarrer", L"The profile “{0}” couldn’t start")
 I18N(workspace_profile_failed_body, L"Ses onglets sont conservés. Choisissez-le de nouveau pour réessayer.", L"Its tabs are kept. Choose it again to try again.")
 

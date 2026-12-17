@@ -395,6 +395,18 @@ public:
     bool RemoveHost(const std::wstring& host) {
         return EraseIf([&](size_t i) { Parts p; return Split(items_[i].url, p) && ReadableHost(p.host) == host; });
     }
+    // QA Adresse 3: the pages a removal takes (to put back with « Annuler »), then removed.
+    std::vector<Visit> TakePage(const std::wstring& url) { std::vector<Visit> out; if (auto* v = Find(url)) { out.push_back(*v); Remove(url); } return out; }
+    std::vector<Visit> TakeHost(const std::wstring& host) {
+        std::vector<Visit> out; for (const auto& v : items_) { Parts p; if (Split(v.url, p) && ReadableHost(p.host) == host) out.push_back(v); }
+        if (!out.empty()) RemoveHost(host); return out;
+    }
+    // A taken page put back as it was (visits, last visit, title). Visited again meanwhile: both counts, the latest date.
+    void Restore(const Visit& page) {
+        if (auto* v = Find(page.url)) { v->visits += page.visits; v->last = std::max(v->last, page.last); if (v->title.empty()) v->title = page.title; return; }
+        if (items_.size() >= Limit) Evict();
+        Add(page);
+    }
     // Whether any remembered page still belongs to `site` (see SiteOf).
     bool HasSite(const std::wstring& site) const { for (auto& v : items_) if (SiteOf(v.url) == site) return true; return false; }
     void Clear() { items_.clear(); keys_.clear(); index_.clear(); }
@@ -493,6 +505,7 @@ struct Suggestion {
     std::wstring title; // Site: page title, may be empty
     size_t match = std::wstring::npos, matchLength = 0; // highlighted range of `text`
     bool host = false;  // Site row aggregating every page of one host
+    int pages = 0;      // host row: how many pages it takes away (QA Adresse 3: « gitlab.com · 12 pages »)
     std::wstring site;  // Site/Address: the site whose remembered favicon the row shows
     bool popular = false; // from the bundled list (never visited): not removable
     std::wstring alias;   // popular row matched by this alias ("gmail" -> mail.google.com)
@@ -578,7 +591,7 @@ inline Suggestions Suggest(const std::wstring& typed, const History& history, bo
     // even when only deep pages were visited (two or more). A visited root page becomes that row.
     for (auto& h : HostTotals(history)) {
         if (!h.root && h.pages < 2) continue; // a single deep page is its own row
-        Suggestion row; row.kind = Kind::Site; row.url = h.url; row.text = h.host; row.title = h.title; row.host = !h.root; row.site = SiteOf(h.url);
+        Suggestion row; row.kind = Kind::Site; row.url = h.url; row.text = h.host; row.title = h.title; row.host = !h.root; row.pages = h.pages; row.site = SiteOf(h.url);
         consider(row, h.title, h.visits, h.last);
     }
     for (auto& v : history.Items()) {

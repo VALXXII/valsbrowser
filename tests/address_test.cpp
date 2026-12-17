@@ -136,6 +136,19 @@ int main(){
     CHECK(h.RemoveHost(L"github.com")&&Suggest(L"github",h).rows[1].text==L"gist.github.com");
     CHECK(!h.HasSite(L"github.com")&&h.HasSite(L"gist.github.com"));
 
+    // QA Adresse 3: a removal takes the pages; « Annuler » puts back the same pages, visits, dates and titles.
+    {History g;g.Record(L"https://gitlab.com/a",L"A",100);g.Record(L"https://gitlab.com/a",L"A",150);g.Record(L"https://gitlab.com/b",L"B",200);g.Record(L"https://gist.github.com/x",L"X",300);
+     const History before=g;Suggestion row;for(const auto& r:Suggest(L"gitl",g).rows)if(r.host)row=r;
+     CHECK(row.host&&row.pages==2&&row.text==L"gitlab.com");
+     auto taken=g.TakeHost(L"gitlab.com");CHECK(taken.size()==2&&!g.HasSite(L"gitlab.com")&&g.Items().size()==1);
+     for(const auto& v:taken)g.Restore(v);
+     bool same=g.Items().size()==before.Items().size();
+     for(const auto& v:before.Items()){const Visit* r=nullptr;for(const auto& w:g.Items())if(w.url==v.url)r=&w;same=same&&r&&r->visits==v.visits&&r->last==v.last&&r->title==v.title;}
+     CHECK(same);
+     auto page=g.TakePage(L"https://gitlab.com/b");CHECK(page.size()==1&&page[0].visits==1&&page[0].last==200);
+     g.Record(L"https://gitlab.com/b",L"B",500);g.Restore(page[0]);   // visited again meanwhile: both counts, the latest date
+     for(const auto& w:g.Items())if(w.url==L"https://gitlab.com/b")CHECK(w.visits==2&&w.last==500);
+     CHECK(g.TakePage(L"https://nowhere.example/").empty()&&g.TakeHost(L"nowhere.example").empty());}
     // Persistence round trip, garbage rejected, tabs in titles neutralised.
     History saved;saved.Record(L"https://example.org/été",L"Tab\there",7);
     std::stringstream stream;saved.Write(stream);auto restored=History::Read(stream);

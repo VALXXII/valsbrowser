@@ -1368,16 +1368,39 @@ void OpenSuggestion(int index){
     const auto target=SuggestionTarget(rows[index]);
     HideSuggestions();if(auto a=Active())a->addressDraft={}; /* sent: nothing kept */editing=false;ShowWindow(address,SW_HIDE);Navigate(Active(),target);FocusPage();
 }
-void RemoveSuggestion(int index){
-    const auto rows=suggestions.Data().rows;if(index<0||index>=(int)rows.size()||rows[index].kind!=AddressBar::Kind::Site)return;
-    const auto& row=rows[index];if(row.popular||!(row.host?history.RemoveHost(row.text):history.Remove(row.url)))return;
-    SaveHistory();Log(L"HISTORY removed "+(row.host?row.text:row.url));   // SEC-05 (review): a page row's text has no scheme, so the release log's redaction would keep it whole
-    if(!history.HasSite(row.site)&&!BookmarkedSite(row.site))ForgetSiteIcon(row.site);
-    // Recompute from what was typed, without completing it again.
+// QA Adresse 3 (Designer 17/12): a page or a whole site taken out of history (the suggestions' ×, Maj+Suppr, the History
+// panel) comes with « Annuler » for 6 s, a card of the page's stack: undo puts back the pages, visits, dates and the icon.
+// The file is written, and the icon forgotten, when the card goes (or the window closes).
+struct HistoryUndo{std::vector<AddressBar::Visit> pages;std::wstring site,profile;unsigned gen=0;bool active=false;} historyUndo;
+void RefreshSuggestionsFromTyped(int active,bool announce);
+void FinishHistoryRemoval(){
+    if(!historyUndo.active)return;historyUndo.active=false;const auto site=historyUndo.site;historyUndo.pages.clear();
+    if(historyUndo.profile!=dataDir)return;   // another profile now: its history was saved when it left
+    SaveHistory();if(!site.empty()&&!history.HasSite(site)&&!BookmarkedSite(site))ForgetSiteIcon(site);
+}
+void UndoHistoryRemoval(unsigned gen){
+    if(!historyUndo.active||historyUndo.gen!=gen||historyUndo.profile!=dataDir)return;
+    for(const auto& v:historyUndo.pages)history.Restore(v);
+    historyUndo.active=false;historyUndo.pages.clear();SaveHistory();Log(L"HISTORY removal undone");
+    if(suggestions.Visible())RefreshSuggestionsFromTyped(suggestions.Active(),false);
+    if(!WorkspaceParked())historyDrawer.Changed();
+    accessibility.Notify('C',TR(history_removal_undone),L"History" /* i18n-exempt: UIA activity id */);
+}
+void TookFromHistory(std::vector<AddressBar::Visit> pages,const std::wstring& host);   // after the page's toasts (elements-integration.h)
+// Recompute from what was typed, without completing it again.
+void RefreshSuggestionsFromTyped(int active,bool announce){
     SetAddressText(addressTyped,(int)addressTyped.size(),(int)addressTyped.size());
     auto data=AddressBar::Suggest(addressTyped,history,false,&popularSites);
     if(data.rows.empty()){HideSuggestions();return;}
-    const int active=std::min(index,(int)data.rows.size()-1);PlaceSuggestions(std::move(data),active);AnnounceSuggestion();
+    active=std::min(active,(int)data.rows.size()-1);PlaceSuggestions(std::move(data),active);if(announce)AnnounceSuggestion();
+}
+void RemoveSuggestion(int index){
+    const auto rows=suggestions.Data().rows;if(index<0||index>=(int)rows.size()||rows[index].kind!=AddressBar::Kind::Site)return;
+    const auto& row=rows[index];if(row.popular)return;
+    auto pages=row.host?history.TakeHost(row.text):history.TakePage(row.url);if(pages.empty())return;
+    TookFromHistory(std::move(pages),row.host?row.text:L"");   // SEC-05 (review): the log names the host, or the page's url
+    suggestions.Depart(index,row,motion.ReducedMotion());
+    RefreshSuggestionsFromTyped(index,false);
 }
 void CreateSuggestions(){
     NativeChrome::AddressUI::Hooks hooks;
@@ -3346,10 +3369,21 @@ void OpenFromHistory(const std::wstring& url,bool newTab){
     if(newTab||!t||!t->view.p){if(pages.size()<128)NewTab(url);return;}
     Navigate(t,url);FocusPage();
 }
+void TookFromHistory(std::vector<AddressBar::Visit> pages,const std::wstring& host){
+    if(pages.empty())return;
+    FinishHistoryRemoval();   // the one before is final now
+    const std::wstring site=AddressBar::SiteOf(pages.front().url);const size_t n=pages.size();
+    historyUndo.pages=std::move(pages);historyUndo.site=site;historyUndo.profile=dataDir;historyUndo.active=true;const unsigned gen=++historyUndo.gen;
+    Log(L"HISTORY removed "+(host.empty()?historyUndo.pages.front().url:host)+L" ("+std::to_wstring(n)+L")");   // i18n-exempt: log
+    namespace CT=NativeChrome::ContextToast;CT::Spec s;s.automationId=L"HistoryUndoToast";s.subject=L"history";s.icon=CT::Icon::Trash;s.line=true;s.durationMs=6000;
+    s.message=host.empty()?std::wstring(TR(history_page_removed)):TRP(history_site_removed,n,host);s.action=TR(common_undo);
+    contextToast.SetBottomReserve(UpdateToastHeight());
+    contextToast.Show(std::move(s),PageScreenRect(),[gen](bool acted){if(acted)UndoHistoryRemoval(gen);else if(historyUndo.gen==gen)FinishHistoryRemoval();});
+    accessibility.Notify('C',(host.empty()?std::wstring(TR(history_page_removed_said)):TRP(history_site_removed_said,n,host)).c_str(),L"History" /* i18n-exempt: UIA activity id */);
+}
 void RemoveFromHistory(const std::wstring& url){
-    if(!history.Remove(url))return;
-    SaveHistory();Log(L"HISTORY removed "+url);
-    const auto site=AddressBar::SiteOf(url);if(!site.empty()&&!history.HasSite(site)&&!BookmarkedSite(site))ForgetSiteIcon(site);
+    auto pages=history.TakePage(url);if(pages.empty())return;
+    TookFromHistory(std::move(pages),L"");   // QA Adresse 3: the same « Annuler » as the suggestions'
     if(!WorkspaceParked())historyDrawer.Changed();
 }
 void CreateHistoryPanel(){
@@ -7528,5 +7562,5 @@ int WINAPI wWinMain(HINSTANCE hi,HINSTANCE,LPWSTR args,int show){
      SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",nullptr);}
     StartWorkspaces();
     StartEngine(); // loader, probe, environment; a failure opens the recovery dialog
-    MSG msg;while(GetMessageW(&msg,nullptr,0,0)>0){if(motionLab.Window()&&IsDialogMessageW(motionLab.Window(),&msg))continue;if(msg.message==WM_KEYDOWN||msg.message==WM_SYSKEYDOWN){int cmd=Key((UINT)msg.wParam);if(cmd){keyboardModality=true;Command(cmd);SyncAccessibility();continue;}}TranslateMessage(&msg);DispatchMessageW(&msg);}KeepsAfterEngine();StopEngineStart();engineStart.reset();environment.set(nullptr);if(loader)FreeLibrary(loader);RunPendingRelaunch();suggestions.Dispose();downloadPanel.Dispose();downloadDrawer.Dispose();settingsDrawer.Dispose();historyDrawer.Dispose();bookmarkPopover.Dispose();bookmarksDrawer.Dispose();contextMenu.Dispose();splitOverlay.Dispose();splitFrames.Dispose();statusBubble.Dispose();motionLab.Dispose();chrome.Dispose();DeleteObject(font);DeleteObject(paper);for(auto name:NativeChrome::FontFiles)RemoveFontResourceExW((base+L"\\assets\\fonts\\"+name).c_str(),FR_PRIVATE,nullptr);CoUninitialize();return halted?2:0;
+    MSG msg;while(GetMessageW(&msg,nullptr,0,0)>0){if(motionLab.Window()&&IsDialogMessageW(motionLab.Window(),&msg))continue;if(msg.message==WM_KEYDOWN||msg.message==WM_SYSKEYDOWN){int cmd=Key((UINT)msg.wParam);if(cmd){keyboardModality=true;Command(cmd);SyncAccessibility();continue;}}TranslateMessage(&msg);DispatchMessageW(&msg);}KeepsAfterEngine();StopEngineStart();engineStart.reset();environment.set(nullptr);if(loader)FreeLibrary(loader);RunPendingRelaunch();suggestions.Dispose();downloadPanel.Dispose();downloadDrawer.Dispose();settingsDrawer.Dispose();historyDrawer.Dispose();FinishHistoryRemoval();bookmarkPopover.Dispose();bookmarksDrawer.Dispose();contextMenu.Dispose();splitOverlay.Dispose();splitFrames.Dispose();statusBubble.Dispose();motionLab.Dispose();chrome.Dispose();DeleteObject(font);DeleteObject(paper);for(auto name:NativeChrome::FontFiles)RemoveFontResourceExW((base+L"\\assets\\fonts\\"+name).c_str(),FR_PRIVATE,nullptr);CoUninitialize();return halted?2:0;
 }
