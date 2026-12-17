@@ -1,0 +1,204 @@
+"""« Conserver » whose file could not be placed (QA 16/12 Téléchargements N1): the kept-aside rows. Real browser, real
+engine, local server only.
+
+    python tests/downloads/kept_aside_e2e.py --app <built app dir> --out <dir under the repo's build/> [--desktop hidden|visible]
+
+The list file is written before the start with three rows of a keep that went wrong (what src/download-kept.h leaves):
+« Gardé à part · nom pris » (KEEP_NAME_TAKEN), « Gardé à part · retiré » (KEEP_REMOVED), each with its hidden copy in
+<app>/kept-downloads/aside, and « Non conservé · copie ratée » (KEEP_COPY_FAILED (112)). The transition itself is
+tests/downloads/held_download_e2e.py keep-aside-removed and keep-blocked.
+  1. the rows: accessible names « <fichier>, Gardé à part : nom pris. <phrase> » with the folder's own name, one
+     « Enregistrer sous… » button each (no « Retirer », no « Réessayer »); the not-kept row: its sentence, « Réessayer »
+     and « Retirer »;
+  2. « Enregistrer sous… »: the save dialog proposes the file's name; the hidden copy moves to the chosen place, the row
+     becomes a finished download there;
+  3. the row's menu from the keyboard (focus, the Menu key): the popover stays open, the menu says « Enregistrer sous… »,
+     « Supprimer la copie… »; « Supprimer la copie… » asks (« Supprimer la copie de … ? », « Annuler » / « Supprimer »);
+     « Annuler » keeps everything; « Supprimer »: the hidden copy and the row go;
+  4. with --desktop visible (screen lock held by the caller): captures of the rows, the menu and the question to <out>/*.png;
+  5. no agent found or started (guard), nothing left running.
+
+Isolation as tests/downloads/retry_more_e2e.py (held_download_e2e.py's helpers): a throwaway copy of the app and its profile,
+a sealed environment with the agent guard, every process in a job object and stopped through it only, files only under <out>.
+"""
+import argparse, http.server, importlib.util, json, shutil, sys, threading, time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / 'tests' / 'hygiene')); import hygiene  # noqa: E402,F401
+_spec = importlib.util.spec_from_file_location('retry_more_e2e', HERE / 'retry_more_e2e.py')
+rm = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(rm)
+hd, dn, k32, u32 = rm.hd, rm.dn, rm.k32, rm.u32
+
+WM_KEYDOWN, VK_APPS, VK_DOWN, VK_RETURN = 0x0100, 0x5D, 0x28, 0x0D
+NAME_TAKEN, REMOVED, NOT_KEPT, SAVED_AS = 'rapport-annuel.pdf', 'outil-installation.exe', 'archive-photos.zip', 'rapport-final.pdf'
+
+INVOKE = r'''param([int]$Hwnd, [string]$Id, [string]$Out)
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$r = 'missing'
+try { $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$Hwnd)
+  $e = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)))
+  if ($e) { $p = $null; if ($e.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke(); $r = 'invoked:' + $e.Current.Name } else { $r = 'no-invoke' } } } catch { $r = 'error: ' + $_.Exception.Message }
+[System.IO.File]::WriteAllText($Out, $r)
+'''
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(); ap.add_argument('--app', required=True); ap.add_argument('--out', required=True)
+    ap.add_argument('--desktop', choices=('hidden', 'visible'), default='hidden')
+    a = ap.parse_args()
+    src, out = Path(a.app).resolve(), Path(a.out).resolve()
+    shutil.rmtree(out, ignore_errors=True); out.mkdir(parents=True)
+    work = out / 'work'; work.mkdir()
+    uia = work / 'uia.ps1'; uia.write_text(hd.UIA, encoding='utf-8')
+    scripts = {}
+    for name, text in (('focus', rm.FOCUS), ('dialog', rm.DIALOG), ('dump', rm.DUMP), ('shot', rm.SHOT), ('invoke', INVOKE)):
+        scripts[name] = work / f'{name}.ps1'; scripts[name].write_text(text, encoding='utf-8')
+    srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), rm.Fixture); srv.daemon_threads = True; base = f'http://127.0.0.1:{srv.server_port}'
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    desk = hd.Desk(a.desktop == 'hidden')
+    visible = a.desktop == 'visible'
+    res = {'checks': {}, 'failures': []}
+    agent_lines = []
+
+    def check(name, ok, **seen):
+        res['checks'][name] = {'ok': bool(ok), **seen}
+        if not ok:
+            res['failures'].append(name)
+        print(('ok   ' if ok else 'FAIL ') + name + ' ' + json.dumps(seen, ensure_ascii=False, default=str)[:2500], flush=True)
+
+    def ps(script, args, o=None):
+        o = o or work / f'ps-{time.monotonic_ns()}.txt'
+        cmd = f'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{script}" {args} -Out "{o}"'
+        pi = desk.start(None, cmd, str(work), flags=0x08000000)
+        k32.WaitForSingleObject(pi.hProcess, 120000); k32.CloseHandle(pi.hProcess); k32.CloseHandle(pi.hThread)
+        try:
+            return o.read_bytes().decode('utf-8-sig', 'replace').strip()
+        except OSError:
+            return 'no output'
+
+    def shot(name):
+        if visible:
+            p = out / f'{name}.png'; ps(scripts['shot'], '', p); return str(p)
+        return ''
+
+    def visible_of(pid, cls):
+        return desk.run(lambda: [h for h in hd.windows_of(pid, cls) if u32.IsWindowVisible(h)]) or []
+
+    def rows(b):
+        return [l.split('\t') for l in b.model().splitlines()[1:] if l]
+
+    app = out / 'app'; app.mkdir()
+    for f in ('browser.exe', 'WebView2Loader.dll', 'version.json'):
+        if (src / f).exists():
+            shutil.copy2(src / f, app / f)
+    shutil.copytree(src / 'assets', app / 'assets')
+    for sub in ('Desktop', 'Documents', 'Downloads'):
+        (app / 'home' / sub).mkdir(parents=True, exist_ok=True)
+    folder = out / 'Telechargements'; folder.mkdir(); chosen = out / 'choisi'; chosen.mkdir()
+    aside = app / 'kept-downloads' / 'aside'; aside.mkdir(parents=True)
+    copies = {NAME_TAKEN: aside / f'4242-7-{NAME_TAKEN}', REMOVED: aside / f'4242-8-{REMOVED}'}
+    contents = {NAME_TAKEN: b'%PDF-1.4 kept aside ' + bytes(range(256)) * 64, REMOVED: b'MZ kept aside ' + bytes(range(256)) * 96}
+    for n, p in copies.items():
+        p.write_bytes(contents[n])
+    (folder / NAME_TAKEN).write_bytes(b'another file with the same name')   # what took the name
+    now = int(time.time() * 1000)
+    seeded = [
+        ['F', str(len(contents[NAME_TAKEN])), str(now - 60000), str(folder / NAME_TAKEN), 'https://exemple.test/rapport-annuel.pdf', '@download_kept_name_taken#KEEP_NAME_TAKEN', 'application/pdf', str(copies[NAME_TAKEN])],
+        ['F', str(len(contents[REMOVED])), str(now - 120000), str(folder / REMOVED), 'https://exemple.test/outil-installation.exe', '@download_kept_removed#KEEP_REMOVED', '', str(copies[REMOVED])],
+        ['F', '3000000', str(now - 180000), str(folder / NOT_KEPT), 'https://exemple.test/archive-photos.zip', '@download_not_kept#KEEP_COPY_FAILED (112)', 'application/zip'],
+    ]
+    (app / 'downloads').write_text('browser-downloads 2\n' + ''.join('\t'.join(r) + '\n' for r in seeded), encoding='utf-8', newline='\n')
+    guard = dn.guarded_env(hd.sealed_env(app, '', dn.free_port(), None), app)   # SAFETY proven before the launch (hd.Browser guards its own too)
+    if guard.get('BROWSER_ANNOTATIONS_TEST') != '1':
+        raise SystemExit('agent guard missing: nothing started')
+    b = hd.Browser(app, base, folder, desk)
+    try:
+        op = b.connect(lambda t: t.get('url', '') == base + '/page', 60)
+        if not op or not dn.wait(lambda: 'NAVIGATION OK ' + base + '/page' in b.log(), 30):
+            raise RuntimeError('the fixture page did not load')
+        time.sleep(1)
+        rm.SLOW['value'] = False
+        dn.ev(op, f"location.href='{base}/small.bin'")   # opens the popover
+        pop = dn.wait(lambda: b.popover(), 20)
+        time.sleep(2)
+        tree = ps(scripts['dump'], f'-Hwnd {pop}') if pop else 'no popover'
+        lines = tree.splitlines()
+        named = lambda n: next((l for l in lines if l.startswith('DownloadItem|' + n)), '')
+        ids_after = lambda n: [l.split('|')[0] for l in lines[lines.index(named(n)) + 1:][:2]] if named(n) else []
+        shot('rangees-gardees-a-part')
+        # ---- 1. the rows
+        taken, removed, notkept = named(NAME_TAKEN), named(REMOVED), named(NOT_KEPT)
+        check('kept_aside_rows_say_their_cause_and_folder',
+              taken.startswith(f'DownloadItem|{NAME_TAKEN}, Gardé à part : nom pris. Un autre fichier porte déjà ce nom dans « Telechargements »')
+              and removed.startswith(f'DownloadItem|{REMOVED}, Gardé à part : retiré. Un programme (souvent l’antivirus) a retiré le fichier de « Telechargements »'),
+              name_taken=taken, removed=removed)
+        check('kept_aside_rows_offer_save_as_only', ids_after(NAME_TAKEN)[:1] == ['DownloadSaveAs'] and ids_after(REMOVED)[:1] == ['DownloadSaveAs']
+              and 'DownloadRemove' not in ids_after(NAME_TAKEN)[1:2] and 'DownloadRemove' not in ids_after(REMOVED)[1:2]
+              and any(l == 'DownloadSaveAs|Enregistrer sous…' for l in lines),
+              after_name_taken=ids_after(NAME_TAKEN), after_removed=ids_after(REMOVED))
+        check('not_kept_row_is_an_ordinary_failure', notkept.startswith(f'DownloadItem|{NOT_KEPT}, Échec : Non conservé · copie ratée. Browser n’a pas pu garder ce fichier. Téléchargez-le de nouveau.')
+              and ids_after(NOT_KEPT) == ['DownloadRetry', 'DownloadRemove'], row=notkept, after=ids_after(NOT_KEPT))
+
+        # ---- 3. the menu and the question, on the « retiré » row (first: « Annuler », then « Supprimer »)
+        def menu_delete(answer):
+            pop = b.popover()
+            focused = ps(scripts['focus'], f'-Hwnd {pop} -Match "{REMOVED}"') if pop else 'no popover'
+            desk.run(lambda: u32.PostMessageW(pop, WM_KEYDOWN, VK_APPS, 0))
+            menu = dn.wait(lambda: next(iter(visible_of(b.pid, 'LisiereContextMenu')), None), 10)
+            items = ps(scripts['dump'], f'-Hwnd {menu}') if menu else 'no menu'
+            still = bool(b.popover()) and bool(desk.run(lambda: u32.IsWindowVisible(pop)))
+            menu_shot = shot('menu-' + answer)
+            if menu:
+                desk.run(lambda: (u32.PostMessageW(menu, WM_KEYDOWN, VK_DOWN, 0), u32.PostMessageW(menu, WM_KEYDOWN, VK_RETURN, 0)))
+            dialog = dn.wait(lambda: next(iter(visible_of(b.pid, 'BrowserModalDialog')), None), 10)
+            time.sleep(.6)
+            said = ps(scripts['dump'], f'-Hwnd {dialog}') if dialog else 'no dialog'
+            question_shot = shot('question-' + answer)
+            done = ps(scripts['invoke'], f'-Hwnd {dialog} -Id {"DialogDelete" if answer == "supprimer" else "DialogCancel"}') if dialog else 'no dialog'
+            time.sleep(1.5)
+            return focused, items, still, said, done, menu_shot, question_shot
+
+        focused, items, still, said, done, *_ = menu_delete('annuler')
+        check('row_menu_from_the_keyboard_keeps_the_popover_open', focused.startswith('focused:') and still
+              and 'Enregistrer sous…' in items and 'Supprimer la copie…' in items and items.index('Enregistrer sous…') < items.index('Supprimer la copie…'),
+              focused=focused[:80], popover_still_open=still, menu=items)
+        check('delete_question_asks_and_cancel_keeps_everything', f'Supprimer la copie de {REMOVED} ?' in said and 'Elle ne pourra pas être récupérée.' in said
+              and 'Annuler' in said and 'Supprimer' in said and done.startswith('invoked') and copies[REMOVED].exists()
+              and any(r[3].endswith(REMOVED) for r in rows(b)), question=said, answer=done)
+        # the popover went when the question took the focus: shown again by a new download
+        dn.ev(op, f"location.href='{base}/small.bin'"); dn.wait(lambda: b.popover(), 20); time.sleep(1.5)
+        focused, items, still, said, done, *_ = menu_delete('supprimer')
+        gone = dn.wait(lambda: not copies[REMOVED].exists() and not any(r[3].endswith(REMOVED) for r in rows(b)), 10)
+        check('delete_copy_removes_the_copy_and_the_row', done.startswith('invoked') and bool(gone), answer=done,
+              copy_left=copies[REMOVED].exists(), rows=[r[:1] + r[3:4] for r in rows(b)])
+
+        # ---- 2. « Enregistrer sous… » on the « nom pris » row
+        dn.ev(op, f"location.href='{base}/small.bin'"); dn.wait(lambda: b.popover(), 20); time.sleep(1.5)
+        invoked = b.uia(uia, 'DownloadSaveAs')
+        dialog = dn.wait(lambda: next(iter(visible_of(b.pid, '#32770')), None), 15)
+        target = chosen / SAVED_AS
+        time.sleep(2.5)
+        answer = ps(scripts['dialog'], f'-Hwnd {dialog} -Path "{target}" -Name {NAME_TAKEN}') if dialog else 'no dialog'
+        saved = dn.wait(lambda: target.exists() and not copies[NAME_TAKEN].exists(), 20)
+        time.sleep(1.5)
+        row = next((r for r in rows(b) if r[3] == str(target)), [])
+        check('save_as_moves_the_copy_where_chosen', bool(saved) and target.read_bytes() == contents[NAME_TAKEN] and row[:1] == ['C'] and len(row) < 8
+              and (folder / NAME_TAKEN).read_bytes() == b'another file with the same name',
+              invoked=invoked, answer=[l for l in answer.splitlines() if not l.startswith('el:')][:6], row=row, copy_left=copies[NAME_TAKEN].exists())
+    except Exception as e:   # noqa: BLE001 - reported as a failure
+        check('harness', False, error=repr(e))
+    finally:
+        agent_lines.extend(l for l in b.log().splitlines() if dn.AGENT_ACTIVE.search(l))
+        b.close()
+        srv.shutdown()
+    check('no_agent_found_or_started', not agent_lines, lines=agent_lines[:5])
+    (out / 'result.json').write_text(json.dumps(res, indent=1, ensure_ascii=False), encoding='utf-8')
+    n, bad = len(res['checks']), len(res['failures'])
+    print(f'{n - bad}/{n} checks passed' + (f'; failed: {", ".join(res["failures"])}' if bad else ''))
+    return 1 if bad else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

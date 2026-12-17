@@ -44,9 +44,15 @@ struct Item {
     // InProgress only: « Réessayer » clicked, the site not answered yet (QA 16/12 Téléchargements 1): the in-progress look
     // at 0, only ×. Saved as « Coupé à la fermeture » (Saved), never as anything else.
     bool retrying = false;
+    // Failed only, QA 16/12 Téléchargements N1: a « Conserver » whose file could not be placed (KEEP_NAME_TAKEN,
+    // KEEP_REMOVED): the hidden copy that holds its bytes (the profile's kept-downloads\aside), « Enregistrer sous… »
+    // moves it where the person wants. Saved in the list file.
+    std::wstring kept;
+    // That move failed (not saved): the folder's own name, said first in the tooltip.
+    std::wstring keptSaveFailed;
 };
 // Row actions, left to right. None marks an empty slot.
-enum class Action { None, Pause, Resume, Cancel, Retry, Remove, ShowInFolder, Open, Discard, Keep, RetryElsewhere };
+enum class Action { None, Pause, Resume, Cancel, Retry, Remove, ShowInFolder, Open, Discard, Keep, RetryElsewhere, SaveAs, DeleteCopy };   // DeleteCopy: the row's menu only
 struct Actions { Action first = Action::None, second = Action::None; };
 // QA 16/12 Téléchargements 1: a new download from the address it came from, only an http or https one.
 inline bool RetryableUri(const std::wstring& uri) {
@@ -58,7 +64,9 @@ inline const I18n::Id* GeneratedReason(const std::wstring& storedReason);
 // new download from the saved address, but never for a safety block, a file removed during the scan, an invalid link or
 // a row without an address (« Retirer » only); a folder that refused the file, a name too long or a drive too small:
 // « Réessayer ailleurs… » (the save dialog first).
+inline bool KeptAside(const Item& item);
 inline Action RetryFor(const Item& item) {
+    if (KeptAside(item)) return Action::None;   // its bytes are here: « Enregistrer sous… », never a new download
     if (item.state == State::Failed) {   // the place refused the file: the engine's own resume would write there again
         const I18n::Id* id = GeneratedReason(item.reason);
         if (id && (*id == I18n::Id::download_error_access_denied || *id == I18n::Id::download_error_name_too_long || *id == I18n::Id::download_error_too_large))
@@ -82,7 +90,7 @@ inline Actions ActionsFor(const Item& item) {
     case State::InProgress: return item.held ? Actions{Action::Discard, Action::Keep} : item.checking || item.retrying ? Actions{Action::None, Action::Cancel} : Actions{Action::Pause, Action::Cancel};
     case State::Paused: return {Action::Resume, Action::Cancel};
     case State::Completed: return item.missing ? Actions{Action::None, Action::Remove} : Actions{Action::ShowInFolder, Action::Open};
-    case State::Failed: case State::Cancelled: return {RetryFor(item), Action::Remove};
+    case State::Failed: case State::Cancelled: return KeptAside(item) ? Actions{Action::None, Action::SaveAs} : Actions{RetryFor(item), Action::Remove};
     }
     return {};
 }
@@ -96,6 +104,7 @@ inline const wchar_t* IconFor(Action action) {
     case Action::Retry: case Action::RetryElsewhere: return L"retry";
     case Action::ShowInFolder: return L"folder";
     case Action::Open: return L"open";
+    case Action::SaveAs: return L"floppy-disk";   // Phosphor (MIT), drawn as a vector (src/download-panel.h View::FloppyDisk)
     default: return nullptr;
     }
 }
@@ -111,6 +120,8 @@ inline const wchar_t* TipFor(Action action) {
     case Action::Open: return TR(downloads_action_open);
     case Action::Discard: return TR(downloads_action_discard);
     case Action::Keep: return TR(downloads_action_keep);
+    case Action::SaveAs: return TR(downloads_action_save_as);
+    case Action::DeleteCopy: return TR(downloads_menu_delete_copy);
     default: return L"";
     }
 }
@@ -331,7 +342,7 @@ inline constexpr I18n::Id GeneratedReasons[] = {
     I18n::Id::download_blocked_dangerous, I18n::Id::download_blocked_check_failed, I18n::Id::download_blocked_policy,
     I18n::Id::downloads_unavailable, I18n::Id::download_removed_during_check,
     I18n::Id::download_error_invalid_link, I18n::Id::download_error_stopped_on_close, I18n::Id::download_error_incomplete,
-    I18n::Id::download_error_not_sent,
+    I18n::Id::download_error_not_sent, I18n::Id::download_kept_name_taken, I18n::Id::download_kept_removed, I18n::Id::download_not_kept,
 };
 // COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON values (static_assert in main.cpp), as the engine names them.
 namespace Engine {
@@ -388,6 +399,20 @@ inline const I18n::Id* GeneratedReason(const std::wstring& storedReason) {   // 
     }
     return nullptr;
 }
+// QA 16/12 Téléchargements N1: a « Conserver » whose file could not be placed, kept aside (its hidden copy known), with
+// its cause and code: « @download_kept_name_taken#KEEP_NAME_TAKEN ».
+inline bool KeptAside(const Item& item) {
+    const I18n::Id* id = item.state == State::Failed && !item.kept.empty() ? GeneratedReason(item.reason) : nullptr;
+    return id && (*id == I18n::Id::download_kept_name_taken || *id == I18n::Id::download_kept_removed);
+}
+inline std::wstring KeptReason(bool removed) { return removed ? ReasonCode(I18n::Id::download_kept_removed) + L"#KEEP_REMOVED" : ReasonCode(I18n::Id::download_kept_name_taken) + L"#KEEP_NAME_TAKEN"; }
+// The copy itself could not be made: an ordinary failure, with the Windows error (« KEEP_COPY_FAILED (112) »).
+inline std::wstring NotKeptReason(unsigned long windowsError) { return ReasonCode(I18n::Id::download_not_kept) + L"#KEEP_COPY_FAILED" + (windowsError ? L" (" + std::to_wstring(windowsError) + L")" : std::wstring()); }
+// The cause alone, for the row's accessible name (« nom pris »).
+inline std::wstring KeptCause(const Item& item) {
+    const I18n::Id* id = GeneratedReason(item.reason);
+    return id && *id == I18n::Id::download_kept_removed ? TR(download_kept_cause_removed) : TR(download_kept_cause_name_taken);
+}
 inline bool RemovedDuringCheckRow(const Item& item) {
     const I18n::Id* id = item.state == State::Failed ? GeneratedReason(item.reason) : nullptr;
     return id && *id == I18n::Id::download_removed_during_check;
@@ -419,7 +444,7 @@ inline bool PromisesRetry(I18n::Id id) {
     case I18n::Id::download_error_offline: case I18n::Id::download_error_network: case I18n::Id::download_error_server:
     case I18n::Id::download_error_disk_full: case I18n::Id::download_error_access_denied: case I18n::Id::download_error_name_too_long:
     case I18n::Id::download_error_too_large: case I18n::Id::download_error_stopped_on_close: case I18n::Id::download_error_interrupted:
-    case I18n::Id::download_error_incomplete: case I18n::Id::download_error_file: return true;
+    case I18n::Id::download_error_incomplete: case I18n::Id::download_error_file: case I18n::Id::download_not_kept: return true;
     default: return false;
     }
 }
@@ -447,6 +472,14 @@ inline FailureHelp FailureTip(const Item& item) {
     case I18n::Id::download_blocked_check_failed: sentence = TR(download_blocked_reason_check); break;
     case I18n::Id::download_blocked_policy: sentence = std::wstring(TR(download_blocked_reason_policy)) + L" " + TR(download_tip_ask_admin); break;
     case I18n::Id::download_removed_during_check: sentence = TR(download_tip_antivirus); break;
+    case I18n::Id::download_kept_name_taken: case I18n::Id::download_kept_removed: {   // N1: the folder by its own name
+        if (!KeptAside(item)) break;
+        const auto folder = FolderOf(item.path); if (folder.empty()) break;
+        sentence = *id == I18n::Id::download_kept_removed ? TRF(download_tip_kept_removed, folder) : TRF(download_tip_kept_name_taken, folder);
+        if (!item.keptSaveFailed.empty()) sentence = TRF(download_tip_save_failed, item.keptSaveFailed) + L" " + sentence;   // « Enregistrer sous… » failed
+        break;
+    }
+    case I18n::Id::download_not_kept: sentence = TR(download_tip_not_kept); break;
     default: break;
     }
     if (sentence.empty()) return {};
@@ -541,7 +574,8 @@ inline void WriteHistory(std::ostream& out, const std::vector<Item>& items) {
         const char state = item.state == State::Completed ? 'C' : item.state == State::Failed ? 'F' : 'X';
         // The MIME type is a trailing field (2026-11-26): still version 2, older builds read the five before it.
         out << state << '\t' << (item.total > 0 ? item.total : item.received) << '\t' << item.started << '\t' << ToUtf8(item.path) << '\t' << ToUtf8(item.uri) << '\t' << ToUtf8(item.reason);
-        if (!item.mime.empty()) out << '\t' << ToUtf8(CleanMime(item.mime));
+        if (!item.mime.empty() || !item.kept.empty()) out << '\t' << ToUtf8(CleanMime(item.mime));
+        if (!item.kept.empty()) out << '\t' << ToUtf8(item.kept);   // N1: a kept-aside row's hidden copy (trailing, 2026-12-17)
         out << '\n';
         ++written;
     }
@@ -554,7 +588,7 @@ inline void WriteHistory(std::ostream& out, const std::vector<Item>& items) {
 inline std::string HistoryKey(const Item& i) { return ToUtf8(i.path) + "\t" + std::to_string(i.started) + "\t" + ToUtf8(i.uri); }
 inline bool SameRow(const Item& x, const Item& y) {
     const Item a = Saved(x), b = Saved(y);
-    return a.state == b.state && a.reason == b.reason && (a.total > 0 ? a.total : a.received) == (b.total > 0 ? b.total : b.received);
+    return a.state == b.state && a.reason == b.reason && a.kept == b.kept && (a.total > 0 ? a.total : a.received) == (b.total > 0 ? b.total : b.received);
 }
 inline std::vector<Item> MergeHistory(const std::vector<Item>& base, const std::vector<Item>& mine, const std::vector<Item>& theirs, int& nextId) {
     std::map<std::string, const Item*> b, m;
@@ -603,7 +637,8 @@ inline std::vector<Item> ReadHistory(std::istream& in, int& nextId) {
         if (fields[1].empty() || !end || *end || bytes < 0) continue;
         if (!FromUtf8(fields[2], item.path) || item.path.empty() || !FromUtf8(fields[3], item.uri)) continue;
         if (fields.size() > 4 && !FromUtf8(fields[4], item.reason)) continue;
-        if (version == 2 && fields.size() > 5) { std::wstring mime; if (FromUtf8(fields[5], mime)) item.mime = CleanMime(mime); }
+        if (version == 2 && fields.size() > 5) { std::wstring mime; if (FromUtf8(fields[5], mime) && !mime.empty()) item.mime = CleanMime(mime); }
+        if (version == 2 && fields.size() > 6) { std::wstring kept; if (FromUtf8(fields[6], kept)) item.kept = kept; }
         item.received = item.total = bytes; item.started = started; item.id = nextId++;
         items.push_back(std::move(item));
     }
@@ -654,6 +689,8 @@ inline constexpr Box ActionBox(float top, int slot) { // slot 0 = left, 1 = righ
     return {right - button, top + (tile - button) / 2, right, top + (tile + button) / 2};
 }
 inline constexpr float MaskSolid() { return ActionBox(0, 0).left - Design::Space::sm; } // 186
+// QA 16/12 Téléchargements N1: a kept-aside row's text, 158 DIP left of its one button (always shown, no mask).
+inline constexpr float KeptTextRight() { return ActionBox(0, 1).left - Design::Space::sm; } // 214
 inline constexpr float MaskStart() { return MaskSolid() - maskFade; }                    // 98
 inline constexpr float ViewTop() { return firstRow - rowGap / 2; }
 // Text-link hit area: the label plus 4 DIP around it.

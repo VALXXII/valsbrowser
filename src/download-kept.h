@@ -1,0 +1,94 @@
+#pragma once
+// QA 16/12 Téléchargements N1 (included by src/main.cpp after src/download-retry.h): a « Conserver » whose file could not
+// be placed. Its bytes are never dropped: the row says « Gardé à part · nom pris » (KEEP_NAME_TAKEN: another file took
+// the name and no other name could be made) or « Gardé à part · retiré » (KEEP_REMOVED: a program removed the file
+// without a verdict and it could not be put back), and « Enregistrer sous… » moves the hidden copy where the person
+// wants. Nothing here bypasses a verdict: the engine's and Windows' passes ran before, and a file saved without its
+// zone mark goes through attachment services again. A copy that could not even be made is an ordinary failure,
+// « Non conservé · copie ratée » (KEEP_COPY_FAILED, with the Windows code).
+void AskModal(NativeChrome::Modal::Spec spec,const std::shared_ptr<Tab>& tab,std::function<void(const NativeChrome::Modal::Result&)> done);
+void DownloadAction(int id,DL::Action action);
+
+// The row of a keep: by its id, else (a leftover adopted at the start, ids 900000000+) the list's row for that file.
+DL::Item* KeptRow(int id,const std::wstring& path){
+    if(auto* item=FindDownload(id))return item;
+    for(auto& d:downloads)if(!path.empty()&&_wcsicmp(d.path.c_str(),path.c_str())==0&&(d.state==DL::State::Completed||d.state==DL::State::Failed))return &d;
+    return nullptr;
+}
+// The hidden copy leaves kept-downloads' own level for « aside » (the next start's sweep would hand it out again, under
+// the row's feet), its note goes; then the row is kept aside and the change is said.
+void KeepAside(int id,const std::wstring& path,const std::wstring& backup,bool removed){
+    const auto aside=dataDir+L"\\kept-downloads\\aside";CreateDirectoryW(aside.c_str(),nullptr);
+    std::wstring copy=backup;const auto to=aside+L"\\"+KeptDownloads::NameOf(backup);
+    if(MoveFileExW(backup.c_str(),to.c_str(),0)){DeleteFileW(KeptDownloads::SidecarOf(backup).c_str());copy=to;}
+    else Log(L"DOWNLOAD kept aside: the hidden copy could not be set apart ("+std::to_wstring(GetLastError())+L"), it stays with its note");
+    auto* item=KeptRow(id,path);
+    Log(std::wstring(L"DOWNLOAD kept aside (")+(removed?L"KEEP_REMOVED":L"KEEP_NAME_TAKEN")+L"): "+DL::FileName(path)+(item?L"":L", no row for it"));
+    if(!item)return;
+    item->held=false;item->checking=false;item->retrying=false;item->endTime=0;item->state=DL::State::Failed;item->canResume=false;item->missing=false;
+    item->kept=copy;item->keptSaveFailed.clear();item->reason=DL::KeptReason(removed);
+    SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);
+    accessibility.Notify('D',TRF(download_kept_announce,DL::FileName(item->path)).c_str(),L"DownloadKeptAside");   // i18n-exempt: UIA activity id
+}
+// The copy could not be made: « Non conservé · copie ratée », « Réessayer » from its address when it has one.
+void KeepNotKept(DL::Item* item,unsigned long error){
+    if(!item)return;
+    item->held=false;item->checking=false;item->endTime=0;item->state=DL::State::Failed;item->canResume=false;item->reason=DL::NotKeptReason(error);
+}
+// A file saved from its hidden copy without the zone mark: attachment services, as for any download; a removal with a
+// virus verdict says it, another removal shows the file gone.
+void CheckSavedKept(int id,std::wstring path,std::shared_ptr<std::atomic<int>> done,std::shared_ptr<std::atomic<long>> result,int tries){
+    if(!done->load()){if(tries<600)DeferAfter(100,[=]{CheckSavedKept(id,path,done,result,tries+1);});return;}
+    if(done->load()==1||GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES)return;
+    auto* item=FindDownload(id);if(!item||item->path!=path||item->state!=DL::State::Completed)return;
+    if(VirusVerdict(result->load())){item->state=DL::State::Failed;item->reason=DL::ReasonCode(I18n::Id::download_blocked_dangerous);Log(L"DOWNLOAD kept aside, saved: removed with a virus verdict");}
+    else{item->missing=true;Log(L"DOWNLOAD kept aside, saved: removed by attachment services");}
+    SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);
+}
+// « Enregistrer sous… »: the save dialog on the row's own folder with its name; the hidden copy moves to the chosen place.
+// Closed without a choice: nothing changes. The move failed: the row stays kept aside, its tooltip says where it failed.
+void SaveKeptAs(int id){
+    auto* item=FindDownload(id);if(!item||!DL::KeptAside(*item))return;
+    std::wstring path=item->path;bool chosen=false;
+    if(!AskDownloadPath(path,std::filesystem::path(item->path).parent_path().wstring(),&chosen)||!chosen)return;
+    item=FindDownload(id);if(!item||!DL::KeptAside(*item))return;   // the dialog pumps messages: the row may have changed
+    const auto copy=item->kept;
+    if(!MoveFileExW(copy.c_str(),path.c_str(),MOVEFILE_COPY_ALLOWED|MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){   // the dialog asked before replacing
+        Log(L"DOWNLOAD kept aside: Save as failed ("+std::to_wstring(GetLastError())+L")");
+        item->keptSaveFailed=DL::FolderOf(path);DownloadsChanged();return;
+    }
+    Log(L"DOWNLOAD kept aside, saved by the person: "+DL::FileName(path));
+    item->state=DL::State::Completed;item->path=path;item->kept.clear();item->keptSaveFailed.clear();item->reason.clear();item->missing=false;item->canResume=false;
+    SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);
+    if(!HasZoneMark(path)||KeepTestSaveRemoves()){
+        auto done=std::make_shared<std::atomic<int>>(0);auto result=std::make_shared<std::atomic<long>>(0);
+        QuarantineKeptFile(path,item->uri,done,result);CheckSavedKept(id,path,done,result,0);
+    }
+}
+// « Supprimer la copie… »: the A6 confirmation (420), « Annuler » focused, « Supprimer » neutral; then the hidden copy and
+// the row go.
+NativeChrome::Modal::Spec DeleteKeptCopySpec(const std::wstring& name){
+    namespace MD=NativeChrome::Modal;
+    MD::Spec s;s.kind=MD::Kind::Generic;s.scope=MD::Scope::Window;s.automationId=L"DeleteKeptCopy";s.width=420;
+    s.title=TRF(download_delete_copy_title,name);s.body=TR(download_delete_copy_body);
+    s.buttons={MD::Make(MD::CancelButton,TR(common_cancel),MD::Role::Secondary,false,true,true,L"DialogCancel"),MD::Make(MD::AcceptButton,TR(common_delete),MD::Role::Secondary,false,false,false,L"DialogDelete")};
+    return s;
+}
+void DeleteKeptCopy(int id){
+    auto* item=FindDownload(id);if(!item||!DL::KeptAside(*item))return;
+    const auto copy=item->kept;
+    if(!DeleteFileW(copy.c_str())&&GetFileAttributesW(copy.c_str())!=INVALID_FILE_ATTRIBUTES){Log(L"DOWNLOAD kept aside: the copy could not be deleted ("+std::to_wstring(GetLastError())+L")");return;}
+    Log(L"DOWNLOAD kept aside: the copy deleted by the person: "+DL::FileName(item->path));
+    DownloadAction(id,DL::Action::Remove);
+}
+void AskDeleteKeptCopy(int id){
+    auto* item=FindDownload(id);if(!item||!DL::KeptAside(*item))return;
+    AskModal(DeleteKeptCopySpec(DL::FileName(item->path)),nullptr,[id](const NativeChrome::Modal::Result& r){if(r.button==NativeChrome::Modal::AcceptButton)DeleteKeptCopy(id);});
+}
+// The row's menu (right click, Shift+F10, the Menu key): « Enregistrer sous… », a separator, « Supprimer la copie… ».
+DL::Action DownloadRowMenu(int,POINT at,const RECT* anchor,bool keyboard){
+    namespace CM=NativeChrome::ContextMenu;
+    const std::vector<CM::Item> items{CM::Command(1,TR(downloads_action_save_as)),CM::Separator(),CM::Command(2,TR(downloads_menu_delete_copy))};
+    const int cmd=contextMenu.Track(items,at,anchor,keyboard,motion.ReducedMotion());
+    return cmd==1?DL::Action::SaveAs:cmd==2?DL::Action::DeleteCopy:DL::Action::None;
+}

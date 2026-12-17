@@ -443,14 +443,40 @@ public:
         }
         case State::Paused: x = Run(L"detail-pause", Bytes(item.received, item.total), x, y, muted); Run(nullptr, TR(downloads_state_paused), x + Panel::groupGap, y, muted); break;
         case State::Completed: Run(item.missing ? L"warning" : L"check-circle", item.missing ? std::wstring(TR(downloads_state_file_deleted)) : FolderLabel(item.path), x, y, muted); break;
-        case State::Failed: Run(L"warning", FailureText(item.reason), x, y, muted); break;
+        case State::Failed:
+            if (KeptAside(item)) {   // N1: « Gardé à part · … », full amber, no icon (it waits for « Enregistrer sous… »)
+                const auto ink = chrome_.ink; chrome_.ink = Amber();
+                const std::wstring text = FailureText(item.reason); const float w = chrome_.TextWidth(text, Panel::detailText, false, true, -.14f);
+                chrome_.Text(text, {x, y, std::min(x + w + 2, Panel::KeptTextRight()), y + Panel::line}, Panel::detailText, 1, true, false, -.14f);
+                chrome_.ink = ink; break;
+            }
+            Run(L"warning", FailureText(item.reason), x, y, muted); break;
         case State::Cancelled: Run(L"detail-close", TR(downloads_state_canceled), x, y, muted); break;
         }
     }
     Motion::InteractionVisual Interaction(const Scene& scene, int hit) const { return scene.motion ? scene.motion->Visual(hit, scene.now) : Motion::InteractionVisual{}; }
+    ID2D1PathGeometry* floppy_ = nullptr;
+    // Phosphor « FloppyDisk » (bold, MIT), drawn as a vector like Warning: no bundled bitmap of it.
+    void FloppyDisk(D2D1_RECT_F box, float size, float opacity) {
+        static constexpr const char* path = "M222.14,69.17,186.83,33.86A19.86,19.86,0,0,0,172.69,28H48A20,20,0,0,0,28,48V208a20,20,0,0,0,20,20H208a20,20,0,0,0,20-20V83.31A19.86,19.86,0,0,0,222.14,69.17ZM164,204H92V160h72Zm40,0H188V156a20,20,0,0,0-20-20H88a20,20,0,0,0-20,20v48H52V52H171l33,33ZM164,84a12,12,0,0,1-12,12H96a12,12,0,0,1,0-24h56A12,12,0,0,1,164,84Z";
+        if (!floppy_) floppy_ = DialogKit::SvgGeometry(chrome_.Factory(), path);
+        auto* t = chrome_.RenderTarget(); if (!floppy_ || !t) return;
+        D2D1_MATRIX_3X2_F base; t->GetTransform(&base);
+        const float x = (box.left + box.right - size) / 2, y = (box.top + box.bottom - size) / 2;
+        t->SetTransform(D2D1::Matrix3x2F::Scale(size / 256.f, size / 256.f) * D2D1::Matrix3x2F::Translation(x, y) * base);
+        chrome_.SolidBrush()->SetColor(D2D1::ColorF(1, 1, 1, opacity)); t->FillGeometry(floppy_, chrome_.SolidBrush());
+        t->SetTransform(base);
+    }
     void ActionButton(Action action, D2D1_RECT_F box, int hit, const Scene& scene) {
         const auto* icon = IconFor(action); if (!icon) return;
         auto v = Interaction(scene, hit);
+        if (action == Action::SaveAs) {   // N1: the row buttons' ghost look, its glyph white 50 % (the style's own)
+            const auto style = Design::Resolve(Design::ButtonVariant::Ghost, {v.hover, v.press, false, scene.focus == hit});
+            if (style.fill) chrome_.Round(box, style.radius, style.surface);
+            if (style.focus) chrome_.FocusRing(box, style.radius);
+            FloppyDisk(box, style.iconSize * Motion::PressScale(v.press, scene.motion && scene.motion->ReducedMotion()), style.iconOpacity);
+            return;
+        }
         if (action == Action::ShowInFolder) { // closed folder that opens under the pointer (or keyboard focus)
             const auto style = Design::Resolve(Design::ButtonVariant::Ghost, {v.hover, v.press, false, scene.focus == hit});
             if (style.fill) chrome_.Round(box, style.radius, style.surface);
@@ -468,7 +494,7 @@ public:
         {
             const float s = Panel::fileIcon, x = (tile.left + tile.right - s) / 2, y = (tile.top + tile.bottom - s) / 2;
             const D2D1_RECT_F box = D2D1::RectF(x, y, x + s, y + s);
-            const float fade = item.state == State::Completed && !item.missing ? 1.f : item.held ? .8f : .5f;
+            const float fade = item.state == State::Completed && !item.missing ? 1.f : item.held || KeptAside(item) ? .8f : .5f;
             const auto kind = KindOf(item.path, item.mime);
             if (kind == FileKind::Other) {
                 if (auto* icon = FileIcon(item)) {
@@ -480,7 +506,9 @@ public:
         }
         const auto name = Panel::Name(top);
         // A held row keeps its name readable (#FFFFFFE6 at the rows' .9): it waits for a decision.
-        chrome_.Text(FileName(item.path), {name.left, name.top, name.right, name.bottom}, Panel::line, item.held ? .9f * .9f : Design::Text::muted, false, true, -.16f);
+        // A kept-aside row too (N1), its text in the 158 DIP left of its always-shown button (no mask).
+        const bool kept = KeptAside(item);
+        chrome_.Text(FileName(item.path), {name.left, name.top, kept ? Panel::KeptTextRight() : name.right, name.bottom}, Panel::line, item.held || kept ? .9f * .9f : Design::Text::muted, false, true, -.16f);
         // Keyboard focus on a finished row (Entrée opens it): the ring around the tile + text band, 6 DIP out.
         if (scene.focus == RowHit(item.id)) chrome_.FocusRing({Panel::padding - 6, top - 6, Panel::width - Panel::padding + 6, top + Panel::tile + 6}, Design::Radius::control + 6);
         Detail(item, top, scene.nowMs);
@@ -490,7 +518,7 @@ public:
         if (scene.reveals) { auto found = scene.reveals->find(item.id); if (found != scene.reveals->end()) reveal = &found->second; }
         const auto actions = ActionsFor(item);
         const float bandTop = top - Panel::rowGap / 2, bandBottom = top + Panel::tile + Panel::rowGap / 2;
-        Element(D2D1::RectF(Panel::MaskStart() - 8, bandTop, Panel::width, bandBottom), reveal->Layer(0, scene.now), [&] {
+        if (!kept) Element(D2D1::RectF(Panel::MaskStart() - 8, bandTop, Panel::width, bandBottom), reveal->Layer(0, scene.now), [&] {
             auto* t = chrome_.RenderTarget();
             if (fade_) {
                 fade_->SetStartPoint({Panel::MaskStart(), 0}); fade_->SetEndPoint({Panel::MaskSolid(), 0});
@@ -615,6 +643,9 @@ public:
         std::function<void(int, Action)> action;       // item id, action
         std::function<void(bool)> closed;              // true when closed from the keyboard
         std::function<void()> viewAll;                 // popover link → drawer
+        // N1: a kept-aside row's menu (right click, Shift+F10, the Menu key) at a screen point, from the keyboard or not:
+        // the chosen action (None: dismissed). Runs its own loop; the surface stays open meanwhile.
+        std::function<Action(int, POINT, const RECT*, bool)> rowMenu;
     };
 protected:
     HWND hwnd_ = nullptr, owner_ = nullptr;
@@ -627,6 +658,7 @@ protected:
     int hoverItem_ = -1, hover_ = 0, pressed_ = 0, focus_ = 0; // hoverItem_: item id
     Action focusAction_ = Action::None;   // what the focused target did when it was focused (KeepFocusInRow)
     bool keyboard_ = false, visible_ = false, animatingPainted_ = false, tracking_ = false;
+    bool menuOpen_ = false;   // a row's menu is open: losing activation to it does not close the surface
     static constexpr UINT_PTR TickTimer = 1;
     float Dpi() const { return static_cast<float>(GetDpiForWindow(hwnd_ ? hwnd_ : owner_)); }
     int Px(float dip) const { return static_cast<int>(std::lround(dip * Dpi() / 96.f)); }
@@ -690,7 +722,7 @@ protected:
     // A row shows its actions while hovered or holding keyboard focus. A download in progress or paused shows its
     // Pause / Resume and Cancel at all times (user report 2026-11-14: an active download looked un-cancellable while
     // the pointer was elsewhere); the name keeps its mask, the hit lanes are the same buttons.
-    static bool Active(const Item& item) { return (item.state == State::InProgress && !item.held) || item.state == State::Paused; }   // a held row (DL-V5) reveals on hover
+    static bool Active(const Item& item) { return (item.state == State::InProgress && !item.held) || item.state == State::Paused || KeptAside(item); }   // N1: « Enregistrer sous… » always shown   // a held row (DL-V5) reveals on hover
     bool ActiveId(int id) const { if (!items_) return false; for (const auto& i : *items_) if (i.id == id) return Active(i); return false; }
     void UpdateReveals(Motion::Time now) {
         const bool reduced = motion_.ReducedMotion();
@@ -767,7 +799,7 @@ protected:
         if (ActivateOther(hit, keyboard)) return;
         if (!IsAction(hit) || !hooks_.action) return;
         const int index = IndexOf(HitItem(hit)); if (index < 0) return;
-        if (IsRow(hit)) { if (Openable((*items_)[index])) hooks_.action(HitItem(hit), Action::Open); return; }
+        if (IsRow(hit)) { if (Openable((*items_)[index])) hooks_.action(HitItem(hit), Action::Open); else if (KeptAside((*items_)[index])) hooks_.action(HitItem(hit), Action::SaveAs); return; }
         const auto actions = ActionsFor((*items_)[index]);
         const Action action = HitSlot(hit) == 0 ? actions.first : actions.second;
         if (action != Action::None) hooks_.action(HitItem(hit), action);
@@ -804,14 +836,15 @@ protected:
             // The name as Row draws it (line 16, medium); past MaskSolid the buttons' mask hides it. Added after the buttons:
             // where both overlap, the button's tip wins.
             const auto n = Panel::Name(slot.top); const auto full = FileName(item.path);
-            if (chrome_.TextWidth(full, Panel::line, true, false, -.16f) > Panel::MaskSolid() - n.left) add(static_cast<UINT_PTR>(RowHit(item.id)), Design::Box{n.left, n.top, Panel::MaskSolid(), n.bottom}, full);
+            const bool kept = KeptAside(item); const float textRight = kept ? Panel::KeptTextRight() : Panel::MaskSolid();
+            if (chrome_.TextWidth(full, Panel::line, true, false, -.16f) > textRight - n.left) add(static_cast<UINT_PTR>(RowHit(item.id)), Design::Box{n.left, n.top, textRight, n.bottom}, full);
             // A failure's (or a cancel's) reason as Detail draws it (glyph, gap, 14 text), up to the buttons' mask: its
             // sentence, then « Code : <engine code> » (QA 16/12 Téléchargements 3).
             const auto help = FailureTip(item);
             if (!help.sentence.empty()) {
                 const std::wstring reason = item.state == State::Failed ? FailureText(item.reason) : std::wstring(TR(downloads_state_canceled));
                 const auto d = Panel::Detail(slot.top);
-                const float right = std::min(Panel::MaskSolid(), d.left + Panel::detailIcon + Panel::iconGap + chrome_.TextWidth(reason, Panel::detailText, false, true, -.14f));
+                const float right = std::min(textRight, d.left + (kept ? 0 : Panel::detailIcon + Panel::iconGap) + chrome_.TextWidth(reason, Panel::detailText, false, true, -.14f));
                 add(ReasonTip(item.id), Design::Box{d.left, d.top, right, d.bottom}, help.sentence, help.code);
             }
         }
@@ -844,12 +877,13 @@ protected:
     // « <fichier>, Échec : <raison>. <phrase> » for a failure with its sentence (QA 16/12 Téléchargements 3), else the name.
     static std::wstring RowName(const Item& item) {
         const auto help = item.state == State::Failed ? FailureTip(item) : FailureHelp{};
+        if (KeptAside(item) && !help.sentence.empty()) return TRF(download_kept_row_name, FileName(item.path), KeptCause(item), help.sentence);   // N1
         return help.sentence.empty() ? FileName(item.path) : TRF(download_failed_row_name, FileName(item.path), FailureText(item.reason), help.sentence);
     }
     static const wchar_t* ActionId(Action a) {
         switch (a) { case Action::Pause: return L"DownloadPause"; case Action::Resume: return L"DownloadResume"; case Action::Cancel: return L"DownloadCancel";
         case Action::Retry: return L"DownloadRetry"; case Action::RetryElsewhere: return L"DownloadRetryElsewhere"; case Action::Remove: return L"DownloadRemove"; case Action::ShowInFolder: return L"DownloadShowInFolder"; case Action::Open: return L"DownloadOpen";
-        case Action::Discard: return L"DownloadDiscard"; case Action::Keep: return L"DownloadKeep"; default: return L""; }
+        case Action::Discard: return L"DownloadDiscard"; case Action::Keep: return L"DownloadKeep"; case Action::SaveAs: return L"DownloadSaveAs"; default: return L""; }
     }
 public:
     // The accessible tree of the surface (screen pixels), in reading order. Public: tests read it.
@@ -890,6 +924,24 @@ protected:
     // A row's node key is RowKeyBase + id; its hit is RowHit(id). Other nodes use their hit as key.
     static long long UiaKey(int hit) { return IsRow(hit) ? RowKeyBase + HitItem(hit) : hit; }
     static int HitOfKey(long long key) { return key >= RowKeyBase ? RowHit(static_cast<int>(key - RowKeyBase)) : key > 0 ? static_cast<int>(key) : 0; }
+    // N1: the menu of a kept-aside row (no other row has one), then its action.
+    void RowMenu(int id, POINT at, bool keyboard, const RECT* anchor = nullptr) {
+        const int index = IndexOf(id); if (index < 0 || !KeptAside((*items_)[index]) || !hooks_.rowMenu) return;
+        menuOpen_ = true; const Action chosen = hooks_.rowMenu(id, at, anchor, keyboard); menuOpen_ = false;
+        if (!hwnd_ || !visible_) return;
+        if (GetForegroundWindow() != hwnd_) { SetForegroundWindow(hwnd_); SetFocus(hwnd_); }
+        if (chosen != Action::None && hooks_.action && IndexOf(id) >= 0) hooks_.action(id, chosen);
+    }
+    // From the keyboard: the focused row's menu, under its band.
+    void KeyMenu() {
+        if (!focus_ || !IsAction(focus_) || !items_) return;
+        const int id = HitItem(focus_); const int index = IndexOf(id); if (index < 0) return;
+        for (const auto& slot : Slots(Motion::Now())) if (slot.kind == SlotKind::Row && slot.index == index) {
+            const auto origin = Origin(Motion::Now()); const auto b = Panel::Hover(slot.top);
+            RECT r{Px(Panel::textLeft + origin.x), Px(b.top + origin.y), Px(b.right + origin.x), Px(b.bottom + origin.y)}; MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT*>(&r), 2);
+            keyboard_ = true; RowMenu(id, {r.left, r.bottom}, true, &r); return;
+        }
+    }
     void ClearPointer() { if (GetCapture() == hwnd_) ReleaseCapture(); reveals_.clear(); motion_.ClearInteractions(); hoverItem_ = -1; hover_ = pressed_ = 0; tracking_ = false; }
     static LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         auto* self = reinterpret_cast<Host*>(GetWindowLongPtrW(h, GWLP_USERDATA));
@@ -905,7 +957,14 @@ protected:
         case WM_PAINT: { PAINTSTRUCT ps; BeginPaint(h, &ps); PaintNow(); EndPaint(h, &ps); return 0; }
         case WM_SIZE: chrome_.Resize(); Invalidate(); return 0;
         case WM_MOUSEACTIVATE: return MA_ACTIVATE;
-        case WM_ACTIVATE: if (LOWORD(w) == WA_INACTIVE) Dismiss(false); return 0;
+        case WM_ACTIVATE: if (LOWORD(w) == WA_INACTIVE && !menuOpen_) Dismiss(false); return 0;
+        case WM_CONTEXTMENU: {   // the pointer's (the keyboard's comes from WM_KEYDOWN: lParam -1 here is ignored)
+            if (l == -1) return 0;
+            POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)}; POINT c = p; ScreenToClient(h, &c); int item = -1; Hit(c.x * scale, c.y * scale, item);
+            if (item >= 0) RowMenu(item, p, false);
+            return 0;
+        }
+        case WM_SYSKEYDOWN: if (w == VK_F10 && GetKeyState(VK_SHIFT) < 0) { KeyMenu(); return 0; } break;
         case WM_MOUSEMOVE: {
             if (!tracking_) { TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, h, 0}; TrackMouseEvent(&track); tracking_ = true; }
             int item = -1; const int hit = Hit(GET_X_LPARAM(l) * scale, GET_Y_LPARAM(l) * scale, item);
@@ -929,6 +988,7 @@ protected:
                 focus_ = order[index]; focusAction_ = ActionAt(focus_); Reveal(focus_); Interact(hover_, pressed_); FocusTip(); if (uia_.Listening()) uia_.Raise(UiaKey(focus_), UIA_AutomationFocusChangedEventId); return 0;
             }
             if ((w == VK_RETURN || w == VK_SPACE) && focus_) { keyboard_ = true; Activate(focus_, true); return 0; }
+            if (w == VK_APPS) { KeyMenu(); return 0; }
             return 0;
         }
         case WM_TIMER: if (w == TickTimer) { Invalidate(); Ticker(); } return 0;

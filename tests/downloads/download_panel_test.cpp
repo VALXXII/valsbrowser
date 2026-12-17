@@ -658,6 +658,67 @@ static int FailureTipChecks(const std::wstring& root) {
     return failures;
 }
 
+// ---- QA 16/12 Téléchargements N1: a « Conserver » whose file could not be placed: kept aside, or not kept ----
+static int KeptAsideChecks(const std::wstring& root) {
+    using namespace NativeChrome; using namespace NativeChrome::Downloads; namespace UI = NativeChrome::DownloadsUI;
+    int failures = 0; auto expect = [&](bool ok, const char* what) { std::printf("%s %s\n", ok ? "ok  " : "FAIL", what); if (!ok) ++failures; };
+    I18n::SetForProcess(I18n::Locale::En);
+    std::vector<Item> items(3);
+    items[0].id = 1; items[0].state = State::Failed; items[0].path = L"C:\\Users\\x\\Downloads\\report.pdf"; items[0].uri = L"https://example.test/report.pdf"; items[0].reason = KeptReason(false); items[0].kept = L"C:\\p\\kept-downloads\\aside\\1-1-report.pdf"; items[0].total = items[0].received = 4096;
+    items[1] = items[0]; items[1].id = 2; items[1].path = L"C:\\Users\\x\\Downloads\\setup.exe"; items[1].reason = KeptReason(true); items[1].kept = L"C:\\p\\kept-downloads\\aside\\1-2-setup.exe";
+    items[2].id = 3; items[2].state = State::Failed; items[2].path = L"C:\\Users\\x\\Downloads\\photos.zip"; items[2].uri = L"https://example.test/photos.zip"; items[2].reason = NotKeptReason(112);
+    expect(KeptAside(items[0]) && KeptAside(items[1]) && !KeptAside(items[2]), "N1: kept aside = a keep's cause with its hidden copy");
+    { Item no = items[0]; no.kept.clear(); expect(!KeptAside(no), "N1: without its hidden copy, never « kept aside »"); }
+    expect(ActionsFor(items[0]).first == Action::None && ActionsFor(items[0]).second == Action::SaveAs && RetryFor(items[0]) == Action::None, "N1: a kept-aside row offers « Save as… » only (no Remove, no Retry)");
+    expect(FailureText(items[0].reason) == L"Kept aside \u00b7 name taken" && FailureText(items[1].reason) == L"Kept aside \u00b7 removed" && FailureText(items[2].reason) == L"Not kept \u00b7 copy failed", "N1: the second lines");
+    const auto taken = FailureTip(items[0]), removed = FailureTip(items[1]), notKept = FailureTip(items[2]);
+    expect(taken.sentence == L"Another file already has this name in \u201cDownloads\u201d, and Browser couldn\u2019t choose another one. Your file is kept aside: Save as\u2026 to put it where you want." && taken.code == L"Code: KEEP_NAME_TAKEN", "N1: KEEP_NAME_TAKEN's tooltip names the folder, then its code");
+    expect(removed.sentence.rfind(L"A program (often your antivirus) removed the file from \u201cDownloads\u201d", 0) == 0 && removed.sentence.find(L"Your antivirus may remove it again.") != std::wstring::npos && removed.code == L"Code: KEEP_REMOVED", "N1: KEEP_REMOVED's tooltip");
+    expect(notKept.sentence == L"Browser couldn\u2019t keep this file. Download it again." && notKept.code == L"Code: KEEP_COPY_FAILED (112)" && ActionsFor(items[2]).first == Action::Retry && ActionsFor(items[2]).second == Action::Remove, "N1: not kept: an ordinary failure, the Windows code, « Retry » from its address, « Remove »");
+    { Item n = items[2]; n.uri.clear(); expect(FailureTip(n).sentence == TR(download_tip_no_address) && ActionsFor(n).first == Action::None, "N1: not kept without an address: never « Download it again »"); }
+    expect(NotKeptReason(0) == L"@download_not_kept#KEEP_COPY_FAILED", "N1: no Windows code: the code alone");
+    { Item f = items[0]; f.keptSaveFailed = L"Desktop"; expect(FailureTip(f).sentence.rfind(L"Couldn\u2019t save to \u201cDesktop\u201d. Another file", 0) == 0, "N1: « Save as… » failed: the tooltip says where first"); }
+    {   std::stringstream io; std::vector<Item> rows = items; for (auto& r : rows) r.started = 10; rows[1].mime.clear(); WriteHistory(io, rows); int next = 1; const auto back = ReadHistory(io, next);
+        expect(back.size() == 3 && back[0].kept == items[0].kept && back[1].kept == items[1].kept && back[1].mime.empty() && back[2].kept.empty() && KeptAside(back[0]) && KeptAside(back[1]), "N1: the hidden copy is kept in the list file (a trailing field)");
+        Item moved = items[0]; moved.started = 10; moved.kept = L"C:\\other"; expect(!SameRow(rows[0], moved), "N1: another hidden copy is another row state (merged as a change)"); }
+    { Item f = items[0]; f.keptSaveFailed = L"Desktop"; std::stringstream io; WriteHistory(io, {f}); expect(io.str().find("Desktop") == std::string::npos, "N1: a failed Save as is not written"); }
+    expect(Panel::KeptTextRight() == 214 && Panel::KeptTextRight() - Panel::textLeft == 158, "N1: the kept-aside row's text zone is 158 DIP, left of its one button");
+    WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"DownloadKeptAsideOwner"; RegisterClassW(&wc);
+    HWND owner = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"", WS_POPUP, -12000, -12000, 10, 10, nullptr, nullptr, wc.hInstance, nullptr);
+    std::vector<std::pair<int, Action>> fired; int menus = 0;
+    UI::Host::Hooks hooks; hooks.schedule = [](Motion::Time) {}; hooks.action = [&](int id, Action a) { fired.push_back({id, a}); };
+    hooks.rowMenu = [&](int, POINT, const RECT*, bool) { ++menus; return Action::DeleteCopy; };
+    UI::Popover pop;
+    if (pop.Create(wc.hInstance, owner, root, &items, hooks)) {
+        pop.ShowForTest(Panel::width, Panel::Height(3, false));
+        expect(pop.RevealShownForTest(1) && pop.RevealShownForTest(2) && !pop.RevealShownForTest(3), "N1: « Save as… » always shown on a kept-aside row (not on hover only)");
+        const auto* tip = pop.TipsForTest().ToolForTest(UI::ReasonTip(1));
+        expect(tip && tip->text == taken.sentence && tip->detail == taken.code, "N1: the cause carries its sentence and code as a tooltip");
+        const auto* button = pop.TipsForTest().ToolForTest(static_cast<UINT_PTR>(UI::ActionHit(1, 1)));
+        expect(button && button->text == L"Save as\u2026", "N1: the button's tooltip is its label");
+        bool named = false, saveAs = false;
+        for (const auto& n : pop.AccessibleNodes()) {
+            if (n.key == UI::Host::RowKeyBaseForTest() + 1) named = n.name == L"report.pdf, Kept aside: name taken. " + taken.sentence && n.focusable;
+            if (n.key == UI::ActionHit(1, 1)) saveAs = n.automationId == L"DownloadSaveAs" && n.name == L"Save as\u2026" && n.help == L"report.pdf";
+        }
+        expect(named, "N1: UI Automation reads « <file>, Kept aside: name taken. <sentence> »");
+        expect(saveAs, "N1: the button: name = its label, help = the file name");
+        const auto order = pop.FocusOrderForTest();
+        expect(std::find(order.begin(), order.end(), UI::RowHit(1)) != order.end() && std::find(order.begin(), order.end(), UI::ActionHit(1, 1)) != order.end(), "N1: the keyboard reaches the row and its button");
+        for (size_t i = 0; i < order.size() && pop.FocusForTest() != UI::RowHit(1); ++i) SendMessageW(pop.Window(), WM_KEYDOWN, VK_TAB, 0);
+        fired.clear(); SendMessageW(pop.Window(), WM_KEYDOWN, VK_RETURN, 0);
+        expect(fired.size() == 1 && fired[0] == std::pair<int, Action>{1, Action::SaveAs}, "N1: Entrée on the row: « Save as… »");
+        fired.clear(); SendMessageW(pop.Window(), WM_KEYDOWN, VK_APPS, 0);
+        expect(menus == 1 && fired.size() == 1 && fired[0] == std::pair<int, Action>{1, Action::DeleteCopy}, "N1: the Menu key opens the row's menu, its choice is the row's action");
+        for (size_t i = 0; i < order.size() && pop.FocusForTest() != UI::RowHit(3); ++i) SendMessageW(pop.Window(), WM_KEYDOWN, VK_TAB, 0);
+        fired.clear(); SendMessageW(pop.Window(), WM_KEYDOWN, VK_APPS, 0);
+        expect(menus == 1 && fired.empty(), "N1: no menu on any other row");
+        pop.Dispose(); DestroyWindow(pop.Window());
+    } else expect(false, "N1: popover created");
+    DestroyWindow(owner);
+    return failures;
+}
+
 // ---- "View all" morph: nothing from before shows at the growing edges (user report 2026-11-23: small flashes) ----
 // The drawer is a colour-keyed layered window (NativeUI::KeyedDrawer): DWM shows its surface through its window region,
 // the key colour transparent, and a present only reaches the pixels inside the region in force when it presents. So the
@@ -854,6 +915,7 @@ int wmain(int argc, wchar_t** argv) {
         Fixture f(argv[1], argv[2]);
         failures += CancelSurfaceChecks(f.root);
         failures += FailureTipChecks(f.root);
+        failures += KeptAsideChecks(f.root);
         failures += MorphFlashChecks(f.root);
         // Same scales as the Paper exports: x2.875 (first frame), x1.875 (View all + drawer).
         const UINT paper = 276, drawerPaper = 180;

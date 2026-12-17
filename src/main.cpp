@@ -2012,7 +2012,7 @@ void WatchRemovedDuringCheck(int id){
 //   5. at exit before the end: the engine's end awaited (5 s at most), the file given back if it removed it then; the
 //      engine still up: our name stays for the next start's sweep. Never a second name beside the download.
 // SmartScreen still checks the file when it is opened. A keep that cannot be made (no hard link, no copy) ends as
-// « Échec · Erreur de fichier » with « Retirer ».
+// « Non conservé · copie ratée »; one whose file cannot be placed is kept aside (src/download-kept.h, QA N1).
 std::wstring UniqueDownloadPath(const std::wstring& folder,const std::wstring& suggested);
 // One « Conserver » until our own name is gone. copying: our name is a copy being made (0 running, 1 made, else
 // 0x10000 + the error); cancelled: the engine was let go (cancelAt); marked: its zone mark was there then; seen: a
@@ -2035,10 +2035,12 @@ bool KeptByUs(int id){return keepJobs.count(id)>0;}   // a « Conserver » of ou
 std::int64_t KeepTestMs(const wchar_t* name,std::int64_t fallback){wchar_t v[32]{};if(GetEnvironmentVariableW(name,v,32)&&*v)return _wtoi64(v);return fallback;}
 bool KeepTestSaveRemoves(){wchar_t v[16]{};return GetEnvironmentVariableW(L"BROWSER_TEST_KEEP_SAVE",v,16)&&std::wstring(v)==L"remove";}
 bool KeepTestNoCancel(){wchar_t v[8]{};return GetEnvironmentVariableW(L"BROWSER_TEST_KEEP_NO_CANCEL",v,8)&&std::wstring(v)==L"1";}   // the engine never let go: a stop meanwhile leaves its download held
+bool KeepTestNoGiveBack(){wchar_t v[8]{};return GetEnvironmentVariableW(L"BROWSER_TEST_KEEP_GIVE_BACK",v,8)&&std::wstring(v)==L"fail";}   // N1: the file removed by the final pass cannot be put back (kept aside)
 #else
 #define KeepTestMs(name,fallback) (fallback)   /* the hooks' names are not even in a release binary */
 inline bool KeepTestSaveRemoves(){return false;}
 inline bool KeepTestNoCancel(){return false;}
+inline bool KeepTestNoGiveBack(){return false;}
 #endif
 // What is at a kept file's path (DL::Keep::At): a name whose removal is pending is still listed but cannot be opened.
 DL::Keep::At KeepPathState(const std::wstring& path){
@@ -2070,11 +2072,7 @@ std::wstring KeepBackupPath(int id,const std::wstring& path){
     const auto folder=dataDir+L"\\kept-downloads";CreateDirectoryW(folder.c_str(),nullptr);
     return folder+L"\\"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(id)+L"-"+DL::FileName(path);
 }
-// The row after a keep that could not be made (logged by the caller): « Échec · Erreur de fichier », with « Retirer ».
-void KeepFailed(DL::Item* item){
-    item->held=false;item->endTime=0;item->state=DL::State::Failed;item->canResume=false;item->reason=DL::ReasonCode(I18n::Id::download_error_file);
-    SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);
-}
+void KeepAside(int id,const std::wstring& path,const std::wstring& backup,bool removed);void KeepNotKept(DL::Item* item,unsigned long error);   // src/download-kept.h (N1)
 // Windows attachment services on a kept file (what the engine does for every finished download): zone mark and
 // antivirus scan, off the UI thread. done: 1 saved, 2 refused (the file may be gone).
 void QuarantineKeptFile(const std::wstring& path,const std::wstring& uri,std::shared_ptr<std::atomic<int>> done,std::shared_ptr<std::atomic<long>> result){
@@ -2110,9 +2108,9 @@ void KeepSettled(int id,KeepJob& k){
     if(!there&&r!=1&&VirusVerdict(hr)){
         if(item){item->state=DL::State::Failed;item->canResume=false;item->reason=DL::ReasonCode(I18n::Id::download_blocked_dangerous);SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);}
     }else if(!there){
-        const bool back=PutKeptFileBack(k.backup,k.at);
+        const bool back=!KeepTestNoGiveBack()&&PutKeptFileBack(k.backup,k.at);
         Log(back?L"DOWNLOAD kept file given back: attachment services removed it without a verdict":L"DOWNLOAD keep failed: attachment services removed the file and it could not be given back");
-        if(!back){if(item)KeepFailed(item);Log(L"DOWNLOAD the kept file stays in the profile's folder "+k.backup);return;}   // the bytes are never dropped
+        if(!back){Log(L"DOWNLOAD the kept file stays in the profile's folder "+k.backup);KeepAside(id,k.at,k.backup,true);return;}   // the bytes are never dropped: kept aside (N1, KEEP_REMOVED)
     }
     DropKeptName(k.backup);
 }
@@ -2145,7 +2143,7 @@ void WatchKept(int id){
         case KeptDownloads::Watch::Settle:
             if(KeptFileIsOurs(k.path,k.backup)){SettleKept(id,k,k.path);return;}
             {const auto other=KeepAnotherName(k.path,k.backup);if(!other.empty()){SettleKept(id,k,other);return;}}
-            Log(L"DOWNLOAD kept leftover stays in the profile's folder: "+k.backup);keepJobs.erase(job);return;
+            Log(L"DOWNLOAD kept leftover stays in the profile's folder: "+k.backup);{const auto path=k.path,backup=k.backup;keepJobs.erase(job);KeepAside(id,path,backup,false);}return;   // N1: its row kept aside
         case KeptDownloads::Watch::Wait:break;
         }
         ++k.looks;DeferAfter(DL::Keep::LookAfterMs(k.looks),[id]{WatchKept(id);});return;
@@ -2160,8 +2158,8 @@ void WatchKept(int id){
         std::wstring at=k.path;
         if(!KeptFileIsOurs(k.path,k.backup)){   // something else took the path: the kept file takes a name of its own
             at=KeepAnotherName(k.path,k.backup);
-            if(auto* item=FindDownload(id)){if(at.empty()){Log(L"DOWNLOAD keep failed: the kept file stays in the profile's folder "+k.backup);KeepFailed(item);}else{item->path=at;SaveDownloads();DownloadsChanged();}}
-            if(at.empty()){keepJobs.erase(job);return;}
+            if(at.empty()){Log(L"DOWNLOAD keep failed: the kept file stays in the profile's folder "+k.backup);const auto path=k.path,backup=k.backup;keepJobs.erase(job);KeepAside(id,path,backup,false);return;}   // N1: kept aside (KEEP_NAME_TAKEN)
+            if(auto* item=FindDownload(id)){item->path=at;SaveDownloads();DownloadsChanged();}
         }
         SettleKept(id,k,at);return;}
     }
@@ -2228,10 +2226,10 @@ void KeepCopied(int id){
     job->second.copying.reset();
     if(r==1){WaitEnginePass(id);return;}
     // Nothing can hold the kept bytes: the engine is let go (it removes its file) and the row says so, with « Retirer ».
-    Log(L"DOWNLOAD keep failed: the held file could not be kept ("+std::to_wstring(r-0x10000)+L")");
+    Log(L"DOWNLOAD keep failed: the held file could not be kept ("+std::to_wstring(r-0x10000)+L")");const unsigned long copyError=(unsigned long)(r-0x10000);
     KeptDownloads::Abandon(job->second.backup);keepJobs.erase(job);   // never made: its note goes, whatever stands at our name
     auto found=downloadOps.find(id);if(found!=downloadOps.end()){auto entry=found->second;downloadOps.erase(found);if(entry->op.p)entry->op->Cancel();}
-    if(auto* item=FindDownload(id))KeepFailed(item);
+    if(auto* item=FindDownload(id)){KeepNotKept(item,copyError);SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);}   // N1: « Non conservé · copie ratée »
 }
 // The window closes before a keep's end (step 5): a copy being made ends first (bounded); a final pass under way ends
 // (bounded); a file given back after the engine's removal (its pass over, the same file as our name) stays where it is and
@@ -2243,7 +2241,7 @@ ULONGLONG keepsClosedAt=0;   // when the window closed with a keep waiting for t
 void KeepsAtExit(){
     if(keepJobs.empty())return;
     for(auto& [id,k]:keepJobs){
-        if(k.copying){for(int i=0;i<600&&!k.copying->load();++i)Sleep(DL::Keep::StepMs);if(k.copying->load()!=1){KeptDownloads::Abandon(k.backup);Log(L"DOWNLOAD keep at exit: the copy could not be made");continue;}}
+        if(k.copying){for(int i=0;i<600&&!k.copying->load();++i)Sleep(DL::Keep::StepMs);if(const long r=k.copying->load();r!=1){KeptDownloads::Abandon(k.backup);Log(L"DOWNLOAD keep at exit: the copy could not be made");KeepNotKept(FindDownload(id),r?(unsigned long)(r-0x10000):0);continue;}}   // N1: the row says it before the list is saved
         if(!k.settling){
             if(k.adopted||!(k.cancelled&&k.seen&&k.marked&&KeptDownloads::SameFileId(k.path,k.backup))){   // the engine may still remove its file
                 if(auto* item=FindDownload(id)){item->state=DL::State::Completed;item->missing=false;item->held=false;}
@@ -2370,8 +2368,8 @@ std::wstring UniqueDownloadPath(const std::wstring& folder,const std::wstring& s
 }
 // Save dialog for one download: false = the user cancelled. A dialog that cannot
 // open keeps the engine's path rather than losing the download. start: the folder it opens on (default: the downloads').
-bool AskDownloadPath(std::wstring& path,const std::wstring& start=L"");
-bool AskDownloadPath(std::wstring& path,const std::wstring& start){
+bool AskDownloadPath(std::wstring& path,const std::wstring& start=L"",bool* chosen=nullptr);   // chosen: a place was picked (N1)
+bool AskDownloadPath(std::wstring& path,const std::wstring& start,bool* chosen){
     namespace fs=std::filesystem;const auto file=fs::path(path).filename().wstring(),ext=fs::path(path).extension().wstring();
     IFileSaveDialog* dialog=nullptr;if(FAILED(CoCreateInstance(CLSID_FileSaveDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&dialog)))||!dialog){Log(L"DOWNLOADS save dialog unavailable");return true;}
     FILEOPENDIALOGOPTIONS options=0;dialog->GetOptions(&options);dialog->SetOptions(options|FOS_FORCEFILESYSTEM|FOS_OVERWRITEPROMPT|FOS_PATHMUSTEXIST|FOS_NOREADONLYRETURN);
@@ -2384,7 +2382,7 @@ bool AskDownloadPath(std::wstring& path,const std::wstring& start){
     bool keep=true;const HRESULT hr=dialog->Show(window);
     if(hr==HRESULT_FROM_WIN32(ERROR_CANCELLED))keep=false;
     else if(FAILED(hr))Log(L"DOWNLOADS save dialog failed hr="+std::to_wstring((unsigned long)hr));
-    else{IShellItem* item=nullptr;PWSTR chosen=nullptr;if(SUCCEEDED(dialog->GetResult(&item))&&item&&SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH,&chosen))&&chosen)path=chosen;else Log(L"DOWNLOADS save dialog result unavailable");CoTaskMemFree(chosen);if(item)item->Release();}
+    else{IShellItem* item=nullptr;PWSTR picked=nullptr;if(SUCCEEDED(dialog->GetResult(&item))&&item&&SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH,&picked))&&picked){path=picked;if(chosen)*chosen=true;}else Log(L"DOWNLOADS save dialog result unavailable");CoTaskMemFree(picked);if(item)item->Release();}
     dialog->Release();return keep;
 }
 void TrackDownload(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab=0,std::shared_ptr<Com<ICoreWebView2Controller>> view=nullptr,int retryOf=0);
@@ -2456,6 +2454,7 @@ void TrackDownload(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab,std
     SyncDownload(id);
 }
 #include "download-retry.h"
+#include "download-kept.h"
 void DownloadAction(int id,DL::Action action){
     auto* item=FindDownload(id);if(!item)return;
     auto found=downloadOps.find(id);auto entry=found==downloadOps.end()?nullptr:found->second;auto* op=entry?entry->op.p:nullptr;
@@ -2463,6 +2462,8 @@ void DownloadAction(int id,DL::Action action){
     // Pause / Resume / Cancel need the row's live operation. Without it (never expected), the row is not left offering
     // a dead action: it becomes a non-resumable failure (« Remove »), logged.
     case DL::Action::RetryElsewhere:Defer([id]{RetryElsewhere(id);});break;   // the save dialog from the message loop, never inside the click
+    case DL::Action::SaveAs:Defer([id]{SaveKeptAs(id);});break;               // N1: a kept-aside row's hidden copy, where the person wants
+    case DL::Action::DeleteCopy:Defer([id]{AskDeleteKeptCopy(id);});break;
     case DL::Action::Pause:case DL::Action::Resume:case DL::Action::Retry:case DL::Action::Cancel:
         if(action==DL::Action::Retry&&!(op&&item->canResume)){StartRetry(id,L"");break;}   // QA 16/12 Téléchargements 1: from its address
         if(action==DL::Action::Cancel&&item->retrying){CancelRetry(id);break;}   // the site has not answered yet: back to « Annulé »
@@ -2493,6 +2494,7 @@ void CreateDownloadPanel(){
     // The toolbar button stays latched while either surface is (still) open.
     hooks.closed=[](bool keyboard){SyncLatch();SyncUpdateToastReserve();if(keyboard&&!halted)FocusPage();};
     hooks.viewAll=[](){ShowDownloadDrawer();};
+    hooks.rowMenu=DownloadRowMenu;   // N1: a kept-aside row's menu
     auto drawerHooks=hooks;
     if(!downloadPanel.Create(instance,window,base,&downloads,std::move(hooks)))Log(L"DOWNLOADS panel unavailable");
     if(!downloadDrawer.Create(instance,window,base,&downloads,std::move(drawerHooks)))Log(L"DOWNLOADS drawer unavailable");
