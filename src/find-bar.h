@@ -26,7 +26,7 @@
 // Reduced motion: in and out at once.
 // QA Adresse 15 (Designer 17/12): a narrow page or a split view. The bar sits on the page it searches, its width
 // min(420, page - 16), 277 at least. The text area keeps 80 DIP: below, in this order, Aa and ab go into one 32 x 32
-// « Options » button (settings glyph 16 @70 %, a 6 DIP accent dot when an option is on; it opens the app's context
+// « Options » button (Phosphor SlidersHorizontal 16 @70 %, a 6 DIP accent dot when an option is on; it opens the app's context
 // menu 6 DIP under the bar, right-aligned, options checked), the counter shortens (« 2/7 »), the search glyph goes;
 // they come back in the reverse order with an 8 DIP margin. The leaving element fades in 100 ms, the arriving one
 // appears in 100 ms (Reveal::fade), the field's width follows DrawerMotion::foldSpring; dragging the separator: the bar
@@ -216,11 +216,11 @@ private:
             }
             if (focused) PopupKit::InsetRing(chrome_, b, buttonRadius);
         }
-        // « Options » (QA Adresse 15): 32 x 32, radius 3, the settings glyph 16 @70 %, a 6 DIP accent dot when an option is on.
+        // « Options » (QA Adresse 15): 32 x 32, radius 3, Phosphor SlidersHorizontal 16 @70 %, a 6 DIP accent dot when an option is on.
         if (const float a = foldedIn_.Value(now); a > 0) {
             const auto b = HitBox(OptionsHit); const auto v = motion_.Visual(OptionsHit, now); const float plate = std::max(v.hover, v.press);
             if (plate > 0) PopupKit::Fill(chrome_, b, buttonRadius, PopupKit::Hex(v.press > v.hover ? pressed : hover, plate * a));
-            SlidersGlyph(chrome_, b, PopupKit::White(glyph * a));
+            glyphs_.Draw(chrome_, PopupKit::Glyphs::slidersHorizontal, b, icon * Motion::PressScale(v.press, reduced_, true), PopupKit::White(glyph * a));
             if (options_.matchCase || options_.wholeWord) { const auto k = Design::Accent::Get(); PopupKit::Fill(chrome_, {b.right - 4 - dot, b.top + 4, b.right - 4, b.top + 4 + dot}, dot / 2, D2D1::ColorF(k.r, k.g, k.b, a)); }
             if (focus_ == OptionsHit && GetFocus() == hwnd_ && fold_ >= 1) PopupKit::InsetRing(chrome_, b, buttonRadius);
         }
@@ -237,15 +237,6 @@ private:
         }
         PopupKit::Outline(chrome_, width_, Layout::height, radius, PopupKit::White(border));
         if (t->EndDraw() == D2DERR_RECREATE_TARGET) chrome_.RecreateTarget();
-    }
-    // The settings glyph (two sliders, 16 DIP, Phosphor's spirit; drawn until the SlidersHorizontal icon is in the app).
-    void SlidersGlyph(Chrome& c, D2D1_RECT_F b, D2D1_COLOR_F color) {
-        auto* t = c.RenderTarget(); auto* brush = c.SolidBrush(); if (!t || !brush) return;
-        const float x = (b.left + b.right) / 2 - 8, y = (b.top + b.bottom) / 2 - 8; brush->SetColor(color);
-        ID2D1StrokeStyle* round = nullptr; c.Factory()->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND), nullptr, 0, &round);
-        auto line = [&](float x1, float y1, float x2, float y2) { t->DrawLine({x + x1, y + y1}, {x + x2, y + y2}, brush, 1.5f, round); };
-        line(2.5f, 5, 13.5f, 5); line(10, 2.5f, 10, 7.5f); line(2.5f, 11, 13.5f, 11); line(6, 8.5f, 6, 13.5f);
-        if (round) round->Release();
     }
     POINT Rest() const { return {page_.right - Px(Layout::inset) - Px(width_), page_.top + Px(Layout::inset)}; }
     void Place(float progress) {

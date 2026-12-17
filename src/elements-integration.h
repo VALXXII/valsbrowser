@@ -71,8 +71,6 @@ RECT PageScreenRect(){
     if(window)MapWindowPoints(window,nullptr,reinterpret_cast<POINT*>(&r),2);return r;
 }
 RECT WindowScreenRect(){RECT r{};if(window)GetWindowRect(window,&r);return r;}
-// The find bar hangs 8 DIP inside the page's top-right corner; in Mode Focus it keeps clear of the floating panel while
-// the panel is on screen (it follows the slide: FocusApply), so it never covers the toolbar.
 RECT OriginAnchorRect(){
     FocusAnchor(L"permission prompt"); // i18n-exempt: log tag. Mode Focus: the permission prompt hangs from the address field: the panel at rest
     auto i=chrome.indicator;if(i.right<=i.left||i.bottom<=i.top)i=chrome.AddressSlot();
@@ -670,6 +668,8 @@ bool FindShownBeside(const std::shared_ptr<Tab>& s){
     const int m=(int)(std::find(v.members.begin(),v.members.end(),s)-v.members.begin());const int k=v.a.SlotOf(m);return k>=0&&!v.a.slots[k].rail;
 }
 std::shared_ptr<Tab> FindTarget(){const auto s=findSession.tab.lock();return findBar.Visible()&&s&&FindShownBeside(s)?s:Active();}
+// The find bar hangs 8 DIP inside the page's top-right corner; in Mode Focus it keeps clear of the floating panel while
+// the panel is on screen (it follows the slide: FocusApply), so it never covers the toolbar.
 RECT FindPageArea(const std::shared_ptr<Tab>& t){
     RECT r=PageScreenRect();
     const auto v=CurrentSplit();

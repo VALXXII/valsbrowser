@@ -112,7 +112,7 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
     HWND foreground = GetForegroundWindow();
 
     // Exact Paper glyphs parse and stay inside the 256 view box.
-    for (const char* path : {PopupKit::Glyphs::search, PopupKit::Glyphs::caretUp, PopupKit::Glyphs::caretDown, PopupKit::Glyphs::close, PopupKit::Glyphs::info, PopupKit::Glyphs::checkCircle, PopupKit::Glyphs::warningCircle, PopupKit::Glyphs::link, PopupKit::Glyphs::cornersIn}) {
+    for (const char* path : {PopupKit::Glyphs::search, PopupKit::Glyphs::caretUp, PopupKit::Glyphs::caretDown, PopupKit::Glyphs::close, PopupKit::Glyphs::info, PopupKit::Glyphs::checkCircle, PopupKit::Glyphs::warningCircle, PopupKit::Glyphs::link, PopupKit::Glyphs::cornersIn, PopupKit::Glyphs::slidersHorizontal}) {
         ID2D1Factory* f = nullptr; D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &f); Require(f != nullptr, "d2d factory");
         auto* g = PopupKit::ParsePath(f, path); Require(g != nullptr, "glyph parses");
         D2D1_RECT_F b{}; g->GetBounds(nullptr, &b); Require(b.left >= 8 && b.top >= 8 && b.right <= 248 && b.bottom <= 248 && b.right - b.left > 100, "glyph bounds in the Phosphor box");
