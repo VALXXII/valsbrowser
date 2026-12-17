@@ -549,6 +549,24 @@
   const cbAnnList = (k, ids, extra) => CBS(k, { title: "A lu " + annWords(ids.length), kind: "other", status: "completed", summary: annSum(ids.length), notesRead: ids }, extra || {});
   const cbAnnGet = (k, id, note, extra) => CBS(k, { title: "A ouvert l'annotation « " + note + " »", kind: "other", status: "completed", summary: { verb: "a ouvert", object: "l'annotation « " + note + " »" }, notesRead: [id] }, extra || {});
   const cbAnnNone = (k) => CBS(k, { title: "N'a trouvé aucune annotation en attente", kind: "other", status: "completed", summary: { verb: "n'a trouvé", object: "aucune annotation en attente" } });
+  // cas 15 · the annotations the turn finished or gave back, as the host sends them with the turn's end (« notesDone »: each
+  // annotation once with its LAST state, the reason cleaned host-side, the note as written, else the element's name)
+  const ND = (id, state, extra) => Object.assign({ id: "ann_" + id, state }, extra || {});
+  const C15 = () => [ND("p4ya2kq7wm3zt6hc5nr2vd4bx", "resolved", { note: "Aligne le bouton à droite" }), ND("t2m6ra4qx7wz3kc5ne2hu6dy4f", "resolved", { note: "Titre sur une seule ligne" }),
+    ND("l7c3yb5pe2qx4mt6ra2vn5wz3k", "released", { note: "Agrandis le logo", reason: "Introuvable dans le code" })];
+  const C15_STATES = () => [ND("p4ya2kq7wm3zt6hc5nr2vd4bx", "resolved", { note: "Aligne le bouton à droite" }), ND("d3x5kq2wm7zt4hc6nr2vb5ya4p", "dismissed", { note: "Change la police du site", reason: "Hors de ce projet" }),
+    ND("n6q2ra4wx7mz3kc5te2hu6dy4b", "needs_info", { note: "Mets-le en couleur", reason: "Quelle couleur voulez-vous ?" }), ND("r2b5yq7pe3wx4mt6ka2vn5cz3h", "released", { name: "Bouton Payer" }),
+    ND("s4k7wq2ym5zt3hc6nr2vb4xa7p", "released")];
+  const C15_ANS = "C'est fait pour deux annotations : le bouton de paiement est aligné à droite et le titre tient sur une ligne. Je n'ai pas trouvé le logo dans le code, je te la rends.";
+  const c15 = (notes, opts) => doneWith([cbRead("r0", "src/components/checkout/PaymentButton.tsx"), cbRead("r1", "src/components/layout/Header.tsx"), cbRead("r2", "src/components/layout/Footer.tsx"), cbFind("s0", "logo", "src")],
+    Object.assign({ answer: C15_ANS, ms: 48000, changes: [cbChg("src/components/checkout/PaymentButton.tsx", 4, 2), cbChg("src/components/layout/Header.tsx", 2, 2)], end: notes ? { notesDone: notes } : {} }, opts || {}));
+  const C15_EN = { chat_cb_ann_done_one: "{0} annotation done", chat_cb_ann_done_other: "{0} annotations done", chat_cb_ann_left_one: "{0} not handled", chat_cb_ann_left_other: "{0} not handled",
+    chat_cb_ann_left_alone_one: "{0} annotation not handled", chat_cb_ann_left_alone_other: "{0} annotations not handled", chat_cb_ann_released: "not handled", chat_cb_ann_released_why: "not handled · {0}",
+    chat_cb_ann_needs: "needs details", chat_cb_ann_needs_why: "needs details · {0}", chat_cb_ann_dismissed: "dismissed", chat_cb_ann_dismissed_why: "dismissed · {0}",
+    chat_cb_ann_released_tip: "Not handled. It stays pending and comes back in the next batch.", chat_cb_ann_released_tip_why: "Not handled: {0}. It stays pending and comes back in the next batch.",
+    chat_cb_ann_needs_tip: "Needs details. Reopen it from the annotation history to send it again.", chat_cb_ann_needs_tip_why: "Needs details: {0}. Reopen it from the annotation history to send it again.",
+    chat_cb_ann_dismissed_tip: "Dismissed by the agent. Reopen it from the annotation history if needed.", chat_cb_ann_dismissed_tip_why: "Dismissed by the agent: {0}. Reopen it from the annotation history if needed.",
+    chat_cb_ann_no_note: "Annotation without a note" };
   Object.assign(SC, {
     // cas 1a · files read (name + folder), the annotations apart under a rule
     "cb-cas-1a": doneWith(C_STD().concat([cbAnnList("an", ANN.slice(0, 2))])).concat(openChip("read")),
@@ -572,6 +590,20 @@
       CBS("ag", { title: "Ouvre l'annotation « Bouton de paiement »", kind: "other", status: "in_progress" }), wait(40),
       { type: "toolCallUpdate", id: "ag", title: "A ouvert l'annotation « Bouton de paiement »", kind: "other", status: "completed", summary: { verb: "a ouvert", object: "l'annotation « Bouton de paiement »" }, notesRead: [ANN[0]] }, wait(40),
       cbSay("ma", C_ANS), cbEnd2(9000, C_CHG7.slice(0, 1))]),
+    // cas 15 (Paper « Validé — Chat compact · B · cas 15 · annotations terminées »): the board's turn, the chip closed / open
+    "cb-cas-15": c15(C15()),
+    "cb-cas-15-liste": c15(C15()).concat(openChip("ann")),
+    // given back only: the return arrow and « 1 non traitée »; a stopped turn's line says « tour arrêté »
+    "cb-cas-15-rendues": c15([ND("l7c3yb5pe2qx4mt6ra2vn5wz3k", "released", { note: "Agrandis le logo", reason: "tour arrêté" })]).concat(openChip("ann")),
+    // Designer's section 6: done; given back without a reason, no note (the element's name), no note nor name; to precise; dismissed
+    "cb-cas-15-etats": c15(C15_STATES()).concat(openChip("ann")),
+    // long words at 320 px: the note cut with « … », the reason wrapped, never cut
+    "cb-cas-15-long": c15([ND("p4ya2kq7wm3zt6hc5nr2vd4bx", "resolved", { note: "Aligne le bouton de paiement à droite sur grand écran et en pleine largeur sous 640 px dans le panier" }),
+      ND("l7c3yb5pe2qx4mt6ra2vn5wz3k", "released", { note: "Agrandis le logo de l'en-tête sur toutes les pages du site", reason: "Le logo vient d'une image servie par un autre site, je ne peux pas la changer depuis ce projet" })]).concat(openChip("ann")),
+    // a conversation saved before « notesDone »: no chip, no error
+    "cb-cas-15-ancienne": c15(null),
+    // English: the browser's catalog words
+    "cb-cas-15-en": [() => send({ type: "hello", locale: "en", platform: "windows", strings: C15_EN })].concat(c15(C15_STATES()), openChip("ann")),
     // cas 1b · commands in mono, « échec » in red, the chip « 2 · 1 échec »
     "cb-cas-1b": doneWith(C_READ6.concat([cbCmd("x0", "npx stylelint \"src/**/*.css\"", true), cbCmd("x1", "npx vitest run src/components/form"), cbFind("s0", "margin: 16px", "src"), cbFind("s1", "*.module.css", "src")])).concat(openChip("cmd")),
     // cas 1c · texts searched in mono, the folder in grey (the number of results is not told by the agents)

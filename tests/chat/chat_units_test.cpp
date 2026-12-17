@@ -1285,8 +1285,69 @@ static void TestReasonKind() {
           "a path in it: no text, the kind alone");
 }
 
+// Compact B, case 15: the chip of finished annotations — each annotation once, with its LAST state in the turn; a claim still held
+// at the end is given back with the end's reason; the elements of the message closed by the host unless the agent closed them
+static void TestNotesLedger() {
+    using ChatTools::NotesLedger; using ChatTools::NoteState; using ChatTools::NoteEnd;
+    const auto find = [](const std::vector<NoteEnd>& v, const char* id) -> const NoteEnd* { for (const auto& n : v) if (n.id == id) return &n; return nullptr; };
+    {   NotesLedger l;   // each outcome of resolve, and release with and without a reason
+        l.Claimed("ann_a"); l.Claimed("ann_b"); l.Claimed("ann_c"); l.Claimed("ann_d"); l.Claimed("ann_e");
+        Check(l.Resolved("ann_a", "resolved", "ignored for done"), "resolve « resolved » is taken");
+        Check(l.Resolved("ann_b", "needs_info", "Quelle couleur voulez-vous"), "resolve « needs_info » is taken");
+        Check(l.Resolved("ann_c", "dismissed", "Hors du projet"), "resolve « dismissed » is taken");
+        l.Released("ann_d", "Introuvable dans le code"); l.Released("ann_e", "");
+        const auto f = l.Final("", {}, false, "");
+        Check(f.size() == 5 && f[0].id == "ann_a" && f[4].id == "ann_e", "one line per annotation, in the order they were first taken");
+        Check(f[0].state == NoteState::Resolved && f[0].reason.empty(), "done: no reason kept (the row says the note only)");
+        Check(f[1].state == NoteState::NeedsInfo && f[1].reason == "Quelle couleur voulez-vous", "to precise: its question as the reason");
+        Check(f[2].state == NoteState::Dismissed && f[2].reason == "Hors du projet", "dismissed: its reason");
+        Check(f[3].state == NoteState::Released && f[3].reason == "Introuvable dans le code" && f[4].state == NoteState::Released && f[4].reason.empty(), "given back, with or without a reason");
+        Check(std::string(ChatTools::NoteStateName(NoteState::NeedsInfo)) == "needs_info" && std::string(ChatTools::NoteStateName(NoteState::Released)) == "released", "state names as the panel reads them"); }
+    {   NotesLedger l;   // an outcome the bridge refuses counts for nothing
+        Check(!l.Resolved("ann_x", "done", "") && !l.Resolved("ann_x", "", "") && !l.Resolved("ann_x", "Resolved", "") && l.Empty(), "an unknown outcome: nothing");
+        l.Released("", "no id"); Check(l.Empty(), "no annotation id: nothing"); }
+    {   NotesLedger l;   // the last state wins: given back then done, done then given back, given back then taken again
+        l.Claimed("ann_a"); l.Released("ann_a", "pas trouvé"); l.Claimed("ann_a"); l.Resolved("ann_a", "resolved", "");
+        l.Claimed("ann_b"); l.Resolved("ann_b", "resolved", ""); l.Released("ann_b", "finalement non");
+        l.Claimed("ann_c"); l.Released("ann_c", "plus tard"); l.Claimed("ann_c");
+        const auto f = l.Final("tour arrêté", {}, false, "");
+        Check(f.size() == 3, "an annotation given back then done is ONE line");
+        Check(f[0].state == NoteState::Resolved && f[0].reason.empty(), "given back then done: done, the old reason gone");
+        Check(f[1].state == NoteState::Released && f[1].reason == "finalement non", "done then given back: given back");
+        Check(f[2].state == NoteState::Released && f[2].reason == "tour arrêté", "given back then taken again, still held at the end: given back with the end's reason"); }
+    {   NotesLedger l;   // the end of the turn: held ones, and the elements the host closes
+        l.Claimed("ann_held"); l.Claimed("ann_el2"); l.Released("ann_el1", "le mien");
+        const auto stopped = l.Final("tour arrêté", {"ann_el1", "ann_el2", "ann_el3", ""}, false, "tour arrêté");
+        Check(find(stopped, "ann_held") && find(stopped, "ann_held")->state == NoteState::Released && find(stopped, "ann_held")->reason == "tour arrêté", "stopped: a claim still held is given back, « tour arrêté »");
+        Check(find(stopped, "ann_el1")->reason == "le mien", "an element the agent gave back itself keeps the agent's state and reason");
+        Check(find(stopped, "ann_el2")->state == NoteState::Released && find(stopped, "ann_el2")->reason == "tour arrêté" && find(stopped, "ann_el3")->reason == "tour arrêté", "the other elements: given back with the end's reason");
+        Check(stopped.size() == 4, "an element with no annotation is not a line");
+        const auto ended = l.Final("", {"ann_el3"}, true, "");
+        Check(find(ended, "ann_el3")->state == NoteState::Resolved && find(ended, "ann_held")->state == NoteState::Released && find(ended, "ann_held")->reason.empty(),
+              "a turn that ended well: the element resolved by the host is done; a claim the agent kept is « non traitée » with no reason");
+        const auto again = l.Final("", {}, false, "");
+        Check(find(again, "ann_held") && find(again, "ann_el3") == nullptr, "Final does not change the ledger (a second call gives the same lines)"); }
+    {   NotesLedger l; for (int i = 0; i < 300; ++i) l.Claimed("ann_" + std::to_string(i));
+        Check(l.Final("", {}, false, "").size() == NotesLedger::Max, "at most 200 lines for one turn"); }
+    // the facts the chip needs from a list / get result: the element's name (accessible name, else its text) and its selector
+    {   const auto t = ChatTools::TargetsIn(R"({"annotations":[{"id":"ann_k3","note":"","target":{"selector":"button.pay","accessibleName":"Payer","text":"Payer 12 €"}},)"
+                                            R"({"id":"ann_k4","target":{"selector":"h1","text":"Titre"}},{"id":"nope","target":{"selector":"x"}},{"id":"ann_k5"}]})");
+        Check(t.size() == 2 && t[0].id == "ann_k3" && t[0].name == "Payer" && t[0].selector == "button.pay" && t[1].name == "Titre" && t[1].selector == "h1",
+              "TargetsIn: accessible name first, else the text; a bad id or no target is skipped"); }
+}
+// Case 15's reasons: the same cleaning as a failed step's, up to 280 characters (the bridge's limit for « reason »)
+static void TestNoteReason() {
+    using ChatReason::Clean; const std::size_t N = ChatReason::NoteReasonChars;
+    std::string r280(280, 'a'); for (std::size_t i = 10; i < 280; i += 11) r280[i] = ' ';
+    Check(Clean(r280, "", N).size() == 280 && Clean(r280 + "b", "", N).empty() && Clean(r280).empty(), "a reason of 280 characters kept for an annotation, 281 not; a step's reason stays at 120");
+    Check(Clean("Introuvable dans le code", "jdupont", N) == "Introuvable dans le code", "a plain reason is kept as it is");
+    for (const char* bad : {"Pas trouvé dans C:\\Users\\jdupont\\site\\logo.svg", "voir /home/jdupont/site", "jeton expiré", "token=abc123 refusé", "Fichier de jdupont introuvable",
+                            "clé sk-ant-api03-AbCdEf123456 refusée", "<b>gras</b>", "mail jdupont@example.com"})
+        Check(Clean(bad, "jdupont", N).empty(), bad);
+}
+
 int wmain() {
-    TestReason(); TestReasonKind();
+    TestReason(); TestReasonKind(); TestNotesLedger(); TestNoteReason();
     TestLocal(); TestAgentStatusText(); TestTurnOutcome(); TestPrompt(); TestTools(); TestMarks(); TestAgentPaths(); TestOptions(); TestBubble(); TestLot4();
     const std::wstring root = TempDir();
     TestStore(root); TestFolder(root); TestServed(root); TestAnchorStore(root);

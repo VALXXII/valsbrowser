@@ -15,6 +15,7 @@
 namespace ChatReason {
 
 constexpr std::size_t MaxChars = 120;       // what is kept: one short line (code points)
+constexpr std::size_t NoteReasonChars = 280;   // cas 15: why an annotation was given back or not done (the bridge's « reason », at most 280)
 constexpr std::size_t ScanBytes = 4096;     // only the start of the text is read: the first line is the reason
 
 namespace detail {
@@ -57,8 +58,9 @@ inline std::vector<std::string_view> Tokens(std::string_view s) {
 }
 }  // namespace detail
 
-// The reason to show and say, or "" (doubt). `userName`: this PC's user (never shown; "" when unknown).
-inline std::string Clean(std::string_view raw, std::string_view userName = {}) {
+// The reason to show and say, or "" (doubt). `userName`: this PC's user (never shown; "" when unknown). `maxChars`: longer is a
+// doubt (a failed step's reason: 120; an annotation given back, to precise or dismissed: NoteReasonChars, it wraps).
+inline std::string Clean(std::string_view raw, std::string_view userName = {}, std::size_t maxChars = MaxChars) {
     using namespace detail;
     std::string_view head = raw.substr(0, raw.size() < ScanBytes ? raw.size() : ScanBytes);
     // 1. the colour codes of a terminal (ESC [ … letter) go; any other escape is a doubt
@@ -102,7 +104,7 @@ inline std::string Clean(std::string_view raw, std::string_view userName = {}) {
     // « Error: » / « error: » before the words: the panel's « Échec · » says it already
     for (std::string_view p : {"error: ", "erreur : ", "erreur: "})
         if (LowerAscii(out.substr(0, p.size())) == p) { out.erase(0, p.size()); n -= p.size(); break; }
-    if (out.empty() || n > MaxChars) return "";
+    if (out.empty() || n > maxChars) return "";
     // 5. what must never be shown
     const std::string low = LowerAscii(out);
     if (out.find('\\') != std::string::npos || Has(low, ":/") || Has(low, "../") || Has(low, "~/") || Has(low, "%userprofile%") || Has(low, "%appdata%")

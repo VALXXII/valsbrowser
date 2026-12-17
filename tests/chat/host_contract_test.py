@@ -721,6 +721,25 @@ check('ChatReason::Clean(t.text, ThisUserName())' in tj and 'm.Set("reason", Str
       and 'ChatReason::KindOf(t.text)' in tj and 'm.Set("reasonKind", Str(std::string(ChatReason::KindName(k.kind))))' in tj,
       'a failed step\'s reason reaches the panel only cleaned (ChatReason::Clean), never the agent\'s raw text')
 
+# Compact B, case 15 (Designer, 17 Dec 2026): the chip of finished annotations. Only a call of ours that worked counts (done, not
+# refused, once); the agent's words reach the panel only cleaned (ChatReason::Clean, 280 characters, the PC's user name given);
+# the list goes with the turn's end, kept with it (Keep before Send); a failed list / get is named (« annotationTool »)
+woc = block_after(turn, 'void WordOurCall(')
+rec = block_after(woc, 'if (call.done && !call.counted')
+check('!turn.refusedTools.count(t.id)' in woc[woc.find('if (call.done && !call.counted'):woc.find('if (call.done && !call.counted') + 160]
+      and 'turn.notes.Claimed(call.annotation)' in rec and 'turn.notes.Released(call.annotation, why("reason"))' in rec and 'turn.notes.Resolved(call.annotation, outcome' in rec,
+      'cas 15: a claim / release / resolve is recorded only once done (completed), once, never when refused', rec[:200])
+check('ChatReason::Clean(ChatTools::TextArg(call.input, key, 8 * 1024), ThisUserName(), ChatReason::NoteReasonChars)' in rec and 'Str(call.input' not in turn,
+      'cas 15: a release\'s reason and a resolve\'s summary reach the panel only cleaned (ChatReason::Clean, 280), never as the agent wrote them')
+ct = block_after(turn, 'void CompleteTurn(')
+check(0 <= ct.find('turn.notes.Final(') < ct.find('m.Set("notesDone"') < ct.find('Keep("turn.end", m)') < ct.find('Send("turn.end"') and ct.find('Keep("turn.end", m)') < ct.find('CloseAnnotations(turn.elements, resolved'),
+      'cas 15: the list (notesDone) goes with the turn\'s end and is kept with the conversation, computed with the same outcome as the elements\' closing')
+check('TR(chat_ann_turn_stopped)' in ct and 'o.Set("reason", Str(n.reason))' in ct and 'Str(t.text' not in ct, 'cas 15: a line given back by « Arrêter » says « tour arrêté »; reasons as recorded (cleaned or ours)')
+sh = block_after(ui, 'if (type == "annotation.show")')
+check('annotationTargets.find(id)' in sh and 'AnnotationHost::PeekArg(it->second.selector, true)' in sh and 'SetTimer(post, PeekTimer' in sh and 'Diag(' in sh,
+      'cas 15: « annotation.show » brings the element on screen and frames it (the peek), a known selector only, else the log says why')
+check('if (w == PeekTimer) { KillTimer(h, PeekTimer);' in ui and 'PeekArg("", false)' in ui[ui.find('if (w == PeekTimer)'):ui.find('if (w == PeekTimer)') + 220], 'cas 15: the frame goes after a moment (PeekTimer), the timer killed')
+
 ok = all(checks)   # every contract above counts (the checks added after the first total were printed but never failed the run)
 print(f'{sum(checks)} / {len(checks)} host contracts')
 sys.exit(0 if ok else 1)

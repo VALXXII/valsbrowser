@@ -2691,6 +2691,21 @@
     const ids = a.slice(0, 500).filter((v) => typeof v === "string" && /^ann_[a-z0-9_]{1,60}$/.test(v));
     return ids.length ? Array.from(new Set(ids)) : null;
   }
+  // cas 15 · the annotations the turn finished or gave back (host « notesDone » on the turn's end, each with its last state):
+  // the id, the state, the reason the host cleaned, the note as written, else the element's name; anything else is dropped
+  // (no field: an older conversation — no chip, never a guess)
+  const NOTE_STATES = ["resolved", "needs_info", "dismissed", "released"];
+  function validNotesDone(a) {
+    if (!Array.isArray(a)) return null;
+    const out = [], seen = new Set();
+    for (const n of a.slice(0, 200)) {
+      if (!n || typeof n.id !== "string" || !/^ann_[a-z0-9_]{1,60}$/.test(n.id) || seen.has(n.id) || !NOTE_STATES.includes(n.state)) continue;
+      seen.add(n.id);
+      const one = (s, max) => (isStr(s, max) ? s.replace(/\s+/g, " ").trim() : "");
+      out.push({ id: n.id, state: n.state, reason: n.state === "resolved" ? "" : one(n.reason, 1200), note: one(n.note, 800), name: one(n.name, 400) });
+    }
+    return out.length ? out : null;
+  }
   function stepPart(x) {
     if (x.summary) return x.summary;
     const files = (x.locations || []).map((l) => l && l.path).filter((p) => typeof p === "string" && p);
@@ -2829,6 +2844,26 @@
     chat_cb_failures_one: "{0} échec", chat_cb_failures_other: "{0} échecs",
     chat_cb_annotations_one: "{0} annotation", chat_cb_annotations_other: "{0} annotations",
     chat_cb_annotations_read_one: "{0} annotation lue", chat_cb_annotations_read_other: "{0} annotations lues",
+    // case 15: the chip of finished annotations
+    chat_cb_ann_done_one: "{0} annotation terminée",
+    chat_cb_ann_done_other: "{0} annotations terminées",
+    chat_cb_ann_left_one: "{0} non traitée",
+    chat_cb_ann_left_other: "{0} non traitées",
+    chat_cb_ann_left_alone_one: "{0} annotation non traitée",
+    chat_cb_ann_left_alone_other: "{0} annotations non traitées",
+    chat_cb_ann_released: "non traitée",
+    chat_cb_ann_released_why: "non traitée · {0}",
+    chat_cb_ann_needs: "à préciser",
+    chat_cb_ann_needs_why: "à préciser · {0}",
+    chat_cb_ann_dismissed: "écartée",
+    chat_cb_ann_dismissed_why: "écartée · {0}",
+    chat_cb_ann_released_tip: "Non traitée. Elle reste en attente et reviendra au prochain lot.",
+    chat_cb_ann_released_tip_why: "Non traitée : {0}. Elle reste en attente et reviendra au prochain lot.",
+    chat_cb_ann_needs_tip: "À préciser. Rouvrez-la depuis l'historique des annotations pour la renvoyer.",
+    chat_cb_ann_needs_tip_why: "À préciser : {0}. Rouvrez-la depuis l'historique des annotations pour la renvoyer.",
+    chat_cb_ann_dismissed_tip: "Écartée par l'agent. Rouvrez-la depuis l'historique des annotations si besoin.",
+    chat_cb_ann_dismissed_tip_why: "Écartée par l'agent : {0}. Rouvrez-la depuis l'historique des annotations si besoin.",
+    chat_cb_ann_no_note: "Annotation sans note",
     chat_cb_added_one: "{0} ligne ajoutée", chat_cb_added_other: "{0} lignes ajoutées",
     chat_cb_removed_one: "{0} retirée", chat_cb_removed_other: "{0} retirées",
     chat_cb_kept_one: "Le fichier déjà modifié est gardé.", chat_cb_kept_other: "Les {0} fichiers déjà modifiés sont gardés.",
@@ -3456,6 +3491,14 @@
     if (finds.length) out.push({ key: "find", icon: "search", rows: finds, n: finds.length - fails(finds), failures: fails(finds) });
     if (pages.size) { const pr = Array.from(pages.values()); out.push({ key: "web", icon: "globe", rows: pr, n: pr.length - fails(pr), failures: fails(pr) }); }
     if (mcp.length) out.push({ key: "mcp", icon: "plugs", rows: mcp, n: mcp.length - fails(mcp), failures: fails(mcp) });
+    // cas 15 (Designer, 17 Dec 2026): last, the annotations the turn finished (the check counts only the real « terminées »);
+    // the ones given back, then « à préciser » and « écartées », under a rule — « · N non traitées »
+    const nd = t.notesDone || [];
+    if (nd.length) {
+      const done = nd.filter((n) => n.state === "resolved");
+      const left = nd.filter((n) => n.state === "released").concat(nd.filter((n) => n.state === "needs_info" || n.state === "dismissed"));
+      out.push({ key: "ann", icon: done.length ? "check" : "arrowUUpLeft", rows: done, left, n: done.length });
+    }
     return out;
   }
   // what a chip says (its accessible name and its hover bubble, cas 2)
@@ -3490,6 +3533,7 @@
   function chipWords(g) {
     if (onlyFails(g)) return failTipText(failTip(g));
     const fails = g.failures ? " · " + trp("chat_cb_failures", g.failures) : "";
+    if (g.key === "ann") return g.n ? trp("chat_cb_ann_done", g.n) + (g.left.length ? " · " + trp("chat_cb_ann_left", g.left.length) : "") : trp("chat_cb_ann_left_alone", g.left.length);   // cas 15
     if (g.key === "read") return (g.rows.length ? trp("chat_cb_read", g.rows.length - (g.failures || 0)) + (g.notes ? " · " + trp("chat_cb_annotations", g.notes) : "") : trp("chat_cb_annotations_read", g.notes)) + fails;
     if (g.key === "cmd") return trp("chat_cb_commands", g.n) + (g.failures ? " · " + trp("chat_cb_failures", g.failures) : "") + (g.stopped ? " · " + trp("chat_cb_stopped", g.stopped) : "");
     if (g.key === "find") return trp("chat_cb_searches", g.n) + fails;
@@ -3507,6 +3551,20 @@
   }
   // a failed row of a list: its bubble adds « Échec · {raison} » (or « … raison inconnue ») under what it said (provisional)
   const failTipFor = (r, base) => () => { const b = base(); return r.failed && r.reason ? [b, r.reason].filter(Boolean).join("\n") : b; };
+  // cas 15 · one annotation of the chip's list: its note as written (else its element's name, else « Annotation sans note »),
+  // one line cut with « … »; given back / to precise / dismissed: the state and its reason under it, never cut. A click shows
+  // it on the page (« annotation.show », as the message's card). The reason is the host's, cleaned (src/chat-reason.h).
+  const ANN_KIND = { released: "released", needs_info: "needs", dismissed: "dismissed" };
+  function annRow(r, left) {
+    const note = r.note || r.name || tr("chat_cb_ann_no_note");
+    const why = r.reason ? cbLowerFirst(r.reason.replace(/[.!?…:;,\s]+$/, "")) : "", k = ANN_KIND[r.state] || "released";
+    const sub = left ? (why ? tr("chat_cb_ann_" + k + "_why", why) : tr("chat_cb_ann_" + k)) : "";
+    const nt = h("span", { class: "cb-fn", text: note });
+    const b = h("button", Object.assign({ class: "cb-file cb-ann" + (left ? " cb-annleft" : ""), type: "button", onclick: () => post("annotation.show", { id: r.id }) }, left ? { "aria-label": note + ", " + sub } : {}),
+      h("span", { class: "cb-annic" }, icon(left ? "arrowUUpLeft" : "check")), left ? h("span", { class: "cb-anntx" }, nt, h("span", { class: "cb-annwhy", text: sub })) : nt);
+    cbTipBind(b, left ? () => (why ? tr("chat_cb_ann_" + k + "_tip_why", why) : tr("chat_cb_ann_" + k + "_tip")) : () => (nt.scrollWidth - nt.clientWidth > 0.5 ? note : ""));
+    return b;
+  }
   function cbChips(t, changes) {
     const groups = cbGroups(t, changes);
     const box = h("div", { class: "cb-acts" });
@@ -3537,6 +3595,13 @@
             h("span", { class: "cb-p", text: "+" + cbNum(added) }), h("span", { class: "cb-m", text: "−" + cbNum(removed) }));
           if (g.failures) b.append(h("span", { class: "cb-fails" }, h("span", { class: "cb-sep", text: "·  " }), trp("chat_cb_failures", g.failures)));   // cas 13 · 1
         }
+      } else if (g.key === "ann") {   // cas 15: ✓ 2 · 1 non traitée — given back only: ↩ 1 non traitée; the bubble says it in full
+        const words = chipWords(g);
+        b.setAttribute("aria-label", words);
+        b.append(icon(g.icon, "cb-ic"));
+        if (g.n) b.append(h("span", { class: "cb-n", text: cbNum(g.n) }));
+        if (g.left.length) b.append(h("span", { class: "cb-left", text: (g.n ? "· " : "") + trp("chat_cb_ann_left", g.left.length) }));
+        cbTipBind(b, () => (openKey === g.key ? "" : words));
       } else {
         const words = chipWords(g);
         b.setAttribute("aria-label", words);
@@ -3632,6 +3697,11 @@
             : h("button", { class: "cb-file cb-page", type: "button", onclick: () => post("link.open", { url: r.url }) }, words, icon("arrowOut", "cb-out"));
           cbTipBind(rw, failTipFor(r, cutText(rw, r.url))); L.append(rw);
         }
+      } else if (g.key === "ann") {   // cas 15: done first (a check), a rule, then given back, to precise, dismissed (the return arrow)
+        L.setAttribute("role", "group");
+        for (const r of g.rows) L.append(annRow(r, false));
+        if (g.rows.length && g.left.length) L.append(h("div", { class: "cb-rule cb-annrule", "aria-hidden": "true" }));
+        for (const r of g.left) L.append(annRow(r, true));
       } else if (g.key === "mcp") {   // cas 10: the tool's name, its server in grey
         for (const r of g.rows) { const rw = folderRow(r.name, r.server, r.failed ? failState(r) : null); if (r.failed) rw.classList.add("cb-failed"); cbTipBind(rw, failTipFor(r, cutText(rw, r.name + " · " + r.server))); L.append(rw); }
       }
@@ -3983,6 +4053,7 @@
     const cbFirst = t.cbt && t.running ? flipFirst(flipScope(t)) : null;   // compact B: measured before anything moves
     t.running = false;
     t.stop = typeof m.stopReason === "string" ? m.stopReason : "end_turn";
+    t.notesDone = validNotesDone(m.notesDone);   // cas 15
     if (t.stop === "cancelled") for (const s of t.segs) if (s.kind === "steps") for (const x of s.tools) {   // what the stop cut
       if (x.stopped || x.notStarted || x.refused) continue;
       if (x.status === "in_progress") x.stopped = true; else if (x.status === "pending") x.notStarted = true;

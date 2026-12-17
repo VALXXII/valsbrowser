@@ -9,6 +9,7 @@
 // Our own MCP server (the annotation bridge handed to the session, src/mcp-bridge.cpp) has five tools. They read and
 // write the annotation store only — never the project's code, never a command, never the network — which is why the
 // integration answers their permission requests itself (allow once, no card), even in « Demander ».
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -135,5 +136,69 @@ inline int ListCount(std::string_view resultText) {
     StrictJson::Value v; if (!detail::ParseObjectIn(resultText, v)) return -1;
     const auto* list = v.Get("annotations"); return list && list->IsArray() ? int(list->items.size()) : -1;
 }
+// What the chip of finished annotations (compact B, case 15) shows of an annotation besides its note: the element it aims at
+// (its accessible name, else its text) when it has no note, and its selector for « annotation.show ». Read from a list / get
+// result, tolerantly, for display only.
+struct TargetFacts { std::string id, name, selector; };
+inline std::vector<TargetFacts> TargetsIn(std::string_view resultText) {
+    std::vector<TargetFacts> out;
+    StrictJson::Value v; if (!detail::ParseObjectIn(resultText, v)) return out;
+    auto take = [&](const StrictJson::Value& a) {
+        if (!a.IsObject() || out.size() >= 500) return;
+        const auto* id = a.Get("id"); const auto* t = a.Get("target");
+        if (!id || !id->IsString() || id->string.rfind("ann_", 0) != 0 || id->string.size() > 64 || !t || !t->IsObject()) return;
+        const auto text = [&](const char* k) { const auto* f = t->Get(k); return f && f->IsString() && f->string.size() <= 4096 ? f->string : std::string(); };
+        TargetFacts f; f.id = id->string; f.name = text("accessibleName"); if (f.name.empty()) f.name = text("text"); f.selector = text("selector");
+        out.push_back(std::move(f));
+    };
+    if (const auto* list = v.Get("annotations"); list && list->IsArray()) for (const auto& a : list->items) take(a);
+    else take(v);
+    return out;
+}
+
+// Compact B, case 15 (Designer, 17 Dec 2026): the annotations a turn finished or gave back, one line each with its LAST state in
+// the turn (given back then done: done). Only a call that worked counts — a claim, resolve or release reported completed; a
+// refused or failed one counts for nothing. A claim still held when the turn ends (or is stopped) is given back with the end's
+// reason; the elements sent with the message, closed by the host at the end, count too unless the agent closed them itself.
+// Reasons come in already cleaned (src/chat-reason.h). Pure: tests/chat/chat_units_test.cpp.
+enum class NoteState { Held, Resolved, NeedsInfo, Dismissed, Released };
+inline const char* NoteStateName(NoteState s) {
+    switch (s) { case NoteState::Resolved: return "resolved"; case NoteState::NeedsInfo: return "needs_info"; case NoteState::Dismissed: return "dismissed"; case NoteState::Released: return "released"; default: return "held"; }
+}
+struct NoteEnd { std::string id; NoteState state = NoteState::Held; std::string reason; };
+class NotesLedger {
+public:
+    static constexpr std::size_t Max = 200;   // lines kept for one turn
+    void Claimed(const std::string& id) { Set(id, NoteState::Held, std::string()); }
+    // the outcome as the bridge takes it (resolved | needs_info | dismissed); anything else: the bridge refused it, nothing
+    bool Resolved(const std::string& id, std::string_view outcome, const std::string& reason) {
+        const NoteState s = outcome == "resolved" ? NoteState::Resolved : outcome == "needs_info" ? NoteState::NeedsInfo : outcome == "dismissed" ? NoteState::Dismissed : NoteState::Held;
+        if (s == NoteState::Held) return false;
+        Set(id, s, s == NoteState::Resolved ? std::string() : reason); return true;
+    }
+    void Released(const std::string& id, const std::string& reason) { Set(id, NoteState::Released, reason); }
+    bool Empty() const { return lines_.empty(); }
+    // The turn's end: each one still held is given back with `endReason` ("" = none known); then each element of the message,
+    // as the host closes it (resolved, or given back with `elementReason`), unless the agent gave it a state of its own.
+    std::vector<NoteEnd> Final(const std::string& endReason, const std::vector<std::string>& elements, bool elementsResolved, const std::string& elementReason) const {
+        std::vector<NoteEnd> out = lines_;
+        for (const auto& e : elements) {
+            if (e.empty()) continue;
+            auto it = std::find_if(out.begin(), out.end(), [&](const NoteEnd& n) { return n.id == e; });
+            if (it != out.end() && it->state != NoteState::Held) continue;
+            NoteEnd n; n.id = e; n.state = elementsResolved ? NoteState::Resolved : NoteState::Released; n.reason = elementsResolved ? std::string() : elementReason;
+            if (it != out.end()) *it = n; else if (out.size() < Max) out.push_back(n);
+        }
+        for (auto& n : out) if (n.state == NoteState::Held) { n.state = NoteState::Released; n.reason = endReason; }
+        return out;
+    }
+private:
+    void Set(const std::string& id, NoteState s, const std::string& reason) {
+        if (id.empty()) return;
+        for (auto& n : lines_) if (n.id == id) { n.state = s; n.reason = reason; return; }
+        if (lines_.size() < Max) lines_.push_back(NoteEnd{id, s, reason});
+    }
+    std::vector<NoteEnd> lines_;
+};
 
 } // namespace ChatTools

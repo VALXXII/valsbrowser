@@ -606,6 +606,9 @@ LRESULT CALLBACK PostProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (w == PanelFocusTimer) { void PanelKeyboardTry(); PanelKeyboardTry(); return 0; }   // M4 panel (2)
         if (w == KeysBackTimer) { void KeysBackTick(); KeysBackTick(); return 0; }   // « Ton agent »: the browser back in front after a sign-in console
         if (w == HeldTimer) { KillTimer(h, HeldTimer); ReleaseHeld(); return 0; }   // M14: the element never came: the message leaves without it
+#if CHAT_HAS_TRANSITION
+        if (w == PeekTimer) { KillTimer(h, PeekTimer); if (auto t = ChatTab()) Query(t, L"peek", W(AnnotationHost::PeekArg("", false)), nullptr); return 0; }   // case 15: the frame of « annotation.show » goes
+#endif
         if (w == StopTimer) { KillTimer(h, StopTimer); if (turn.active && turn.cancelled) { DisposeSession(L"stop not answered"); if (turn.active) FinishTurn("cancelled"); } return 0; }   // M1   // i18n-exempt: log reason
         if (w == HoverTimer) { if ((!Open() && !BubbleOpen()) || !panelReady) { KillTimer(h, HoverTimer); return 0; } if (!PointerInPanel()) { KillTimer(h, HoverTimer); Send("pointer.leave"); Diag(L"pointer left the panel: hover tooltip closed"); } return 0; }
     }
@@ -1041,6 +1044,17 @@ void OnPanelMessage(const std::string& json) {
         Query(ChatTab(), L"peek", W(AnnotationHost::PeekArg(selector, active)), nullptr);
 #else
         (void)active;
+#endif
+        return;
+    }
+    // Case 15 (contract 1.4 « annotation.show »): a row of the « terminées » chip — its element brought on screen (soft scroll)
+    // and framed a moment, as the chips' peek does (R26). Its selector is known from this session only: the element sent with
+    // the message, or a list / get result; unknown (an older conversation, another page): nothing happens, the log says why.
+    if (type == "annotation.show") {
+        const std::string id = m.Text("id", 64); const auto it = annotationTargets.find(id);
+        if (it == annotationTargets.end() || it->second.selector.empty()) { Diag(L"annotation.show: no selector known for this annotation in this session"); return; }   // i18n-exempt: log detail
+#if CHAT_HAS_TRANSITION
+        if (auto t = ChatTab()) { Query(t, L"peek", W(AnnotationHost::PeekArg(it->second.selector, true)), nullptr); if (post) SetTimer(post, PeekTimer, 1600, nullptr); }
 #endif
         return;
     }
