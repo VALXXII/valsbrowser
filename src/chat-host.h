@@ -308,7 +308,11 @@ SJ::Value PanelStrings() {
         {"chat_hist_open", I::chat_hist_open},
         {"chat_busy_finished", I::chat_busy_finished},
         {"chat_cb_ann_gone", I::chat_cb_ann_gone},
-        {"chat_cb_ann_other_page", I::chat_cb_ann_other_page}};
+        {"chat_cb_ann_other_page", I::chat_cb_ann_other_page},
+        {"chat_mode_edits", I::chat_mode_edits},
+        {"chat_mode_edits_desc", I::chat_mode_edits_desc},
+        {"chat_mode_auto", I::chat_mode_auto},
+        {"chat_mode_auto_desc", I::chat_mode_auto_desc}};
     SJ::Value o = SJ::Value::Obj();
     for (const auto& e : ids) o.Set(e.first, Str(T8(e.second)));
     return o;
@@ -573,8 +577,8 @@ ModeView ModesOf(const std::string& agent, const AgentInfo& info) {
         m.list.push_back({PlanOptionId, c.name.empty() ? c.value : c.name, c.description, "plan"}); if (o.currentValue == m.map.planOn) m.current = PlanOptionId; }
     return m;
 }
-// R4 (Paper 14RK-0, updated by the user): exactly four lines, in this order, named to the letter — « Accept edits »
-// (Claude acceptEdits, Codex workspace-write), « Auto » (Claude auto, Codex agent: the agent decides its permissions),
+// R4 (Paper 14RK-0, updated by the user): exactly four lines, in this order, named to the letter — « Modifier seul »
+// (Claude acceptEdits, Codex workspace-write), « Automatique » (Claude auto, Codex agent: the agent decides its permissions),
 // « Demander », « Planifier » (ChatOptions::PaperModes). The mode that bypasses every permission is never offered
 // (ModeMap::never), nor any other mode of the adapter. The page gets the kinds "edits", "auto", "ask", "plan".
 void NameMode(ModeEntry& m, const ModeView& v) {

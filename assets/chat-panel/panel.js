@@ -109,8 +109,9 @@
   // the agent does not have is not shown; anything else (the adapter's « bypass every permission », unknown modes) never is.
   // `kind` comes from the host; before 1.9 acceptEdits came as « auto » — its id still tells it apart.
   const MODE_ROWS = [
-    { kind: "edits", label: "Accept edits", desc: () => "Automatically accept all file edits", icon: "chevronsUp" },
-    { kind: "auto", label: "Auto", desc: () => curAgentName().replace(/ Code$/, "") + " handles permission decisions", icon: "bolt" },
+    // the owner, 17 Dec 2026: these two in the browser's language (Designer's French words; English unchanged)
+    { kind: "edits", label: () => tr("chat_mode_edits"), desc: () => tr("chat_mode_edits_desc"), icon: "chevronsUp" },
+    { kind: "auto", label: () => tr("chat_mode_auto"), desc: () => tr("chat_mode_auto_desc", curAgentName().replace(/ Code$/, "")), icon: "bolt" },
     { kind: "ask", label: "Demander", desc: () => "Propose chaque modification.", icon: "shield" },
     { kind: "plan", label: "Planifier", desc: () => "Propose un plan, ne touche à aucun fichier.", icon: "list" },
   ];
@@ -119,7 +120,7 @@
   function shownModes() {
     const all = (S.st.modes || []).filter((m) => m && ID.test(String(m.id)));
     const out = [];
-    for (const row of MODE_ROWS) { const m = all.find((x) => modeKind(x) === row.kind); if (m) out.push({ id: m.id, kind: row.kind, label: row.label, desc: row.desc(), icon: row.icon }); }
+    for (const row of MODE_ROWS) { const m = all.find((x) => modeKind(x) === row.kind); if (m) out.push({ id: m.id, kind: row.kind, label: typeof row.label === "function" ? row.label() : row.label, desc: row.desc(), icon: row.icon }); }
     return out;
   }
   const curMode = () => shownModes().find((m) => m.id === S.st.mode) || null;
@@ -3118,6 +3119,10 @@
     chat_busy_finished: "L’agent a terminé.",
     chat_cb_ann_gone: "Cet élément n’est plus sur la page.",
     chat_cb_ann_other_page: "Cet élément est sur une autre page : {0}",
+    chat_mode_edits: "Modifier seul",
+    chat_mode_edits_desc: "Modifie les fichiers sans demander.",
+    chat_mode_auto: "Automatique",
+    chat_mode_auto_desc: "{0} décide seul des autorisations.",
   };
   function tr(id, ...args) {
     const s = (L10N.strings && typeof L10N.strings[id] === "string" && L10N.strings[id]) || CB_FR[id] || "";

@@ -348,7 +348,7 @@ def run_main():
         logged(r'CHAT modes offered', 0, 5)
         modes = re.findall(r'CHAT modes offered: ([^\r\n]+)', C.log_text())
         report['measures']['modes'] = modes[-1] if modes else ''
-        step('R4 · the modes of Paper 14RK-0, in order: Accept edits, Auto, Demander, Planifier',
+        step('R4 · the modes of Paper 14RK-0, in order: Modifier seul, Automatique, Demander, Planifier',
              bool(modes) and modes[-1].strip() == 'acceptEdits=edits, auto=auto, default=ask, plan=plan', modes[-1] if modes else 'no log')
         step('R9 · the permission is asked', asked is not None, asked.group(0) if asked else '')
         step('R2 / D1 · after the first message, bubble open: the element shows the bubble frame (its icon comes when the bubble closes)', C.wait_for(lambda: bubble_frame()['frames'] == 1, 6))

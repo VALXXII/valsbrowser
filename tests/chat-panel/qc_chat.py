@@ -720,6 +720,34 @@ try:
         send({"type": "annotation.where", "items": [{"id": A1, "at": "elsewhere"}, {"id": 7}, "x"]}); sleep(.05)
         check(not cdp.js(ROW + "(0)")["off"], "ann", "an answer the panel cannot read changes nothing")
 
+    # ------------------------------------------------------------ mode. the owner, 17 Dec 2026: « Accept edits » and « Auto » in French when Browser is
+    if wanted("mode"):
+        ROWS_JS = "[...document.querySelectorAll('.menu.modes .mi')].map(b=>b.innerText.split('\\n').map(s=>s.trim()).filter(Boolean))"
+        FR = [["Modifier seul", "Modifie les fichiers sans demander."], ["Automatique", "Claude décide seul des autorisations."], ["Demander", "Propose chaque modification."], ["Planifier", "Propose un plan, ne touche à aucun fichier."]]
+        EN = [["Accept edits", "Automatically accept all file edits"], ["Auto", "Claude handles permission decisions"]]
+        chosen = {}
+        for lang in ("fr", "en"):
+            load("6.7a-vide")
+            if lang == "en":
+                send({"type": "hello", "locale": "en", "platform": "windows", "strings": {"chat_mode_edits": "Accept edits", "chat_mode_edits_desc": "Automatically accept all file edits", "chat_mode_auto": "Auto", "chat_mode_auto_desc": "{0} handles permission decisions"}}); sleep(.1)
+            cdp.js("document.querySelector('.tb.mode').click()"); sleep(.3)
+            rows = cdp.js(ROWS_JS)
+            if lang == "fr": check(rows == FR, "mode", "French: « Modifier seul », « Automatique » and their descriptions; « Demander », « Planifier » unchanged", rows)
+            else: check(rows and rows[:2] == EN, "mode", "English: « Accept edits », « Auto » unchanged, to the letter", rows)
+            cdp.js("window.__posted.length=0;[...document.querySelectorAll('.menu.modes .mi')][0].click()"); sleep(.2)
+            chosen[lang] = cdp.js("window.__posted.filter(m=>m.type==='setMode').map(m=>m.id)")
+        check(chosen["fr"] == chosen["en"] == ["acceptEdits"], "mode", "the mode sent is the same in both languages (its id, never the label)", chosen)
+        FIT = """(()=>{const b=document.querySelector('.tb.mode'),l=b.querySelector('.lbl'),f=b.closest('.foot'),F=f.getBoundingClientRect(),kids=[...f.children].filter(x=>!x.hidden&&x.offsetWidth);
+          const R=kids.map(x=>x.getBoundingClientRect());let overlap=false;for(let i=1;i<R.length;i++)if(R[i].left<R[i-1].right-.5)overlap=true;
+          return {label:l?l.textContent:null,cut:l?l.scrollWidth>l.clientWidth+.5:null,inside:R.every(r=>r.left>=F.left-.5&&r.right<=F.right+.5),overlap,aria:b.getAttribute('aria-label')}})()"""
+        for w in (320, 380):
+            for kind, mid, word in (("edits", "acceptEdits", "Modifier seul"), ("auto", "auto", "Automatique")):
+                load("6.7a-vide", w=w)
+                send({"type": "state", "mode": mid}); sleep(.15)
+                f = cdp.js(FIT)
+                check(f and f["label"] == word and not f["cut"] and f["inside"] and not f["overlap"] and f["aria"] == "Mode : " + word, "mode",
+                      f"panel {w} px: the field button reads « {word} », whole, inside the bar, nothing overlaps", f)
+
     # ------------------------------------------------------------ 5 / 9. a failed install says why; « Installer moi-même » says what it copied
     if wanted(5) or wanted(9):
         A, N = "’", " "

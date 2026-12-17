@@ -862,8 +862,8 @@ try:
           icons:Array.from(m.querySelectorAll('.mi .lead')).map(i=>{const r=i.getBoundingClientRect(),cs=getComputedStyle(i);return [Math.round(r.width),cs.color,cs.opacity]}),
           checked:(m.querySelector('.mi[aria-checked=true] .lb')||{}).textContent,w:Math.round(m.getBoundingClientRect().width),shadow:getComputedStyle(m).boxShadow,gap:getComputedStyle(m).rowGap,
           rowH:Math.round(m.querySelector('.mi').getBoundingClientRect().height)}})()""")
-        check(mm["rows"] == [["Accept edits", "Automatically accept all file edits"], ["Auto", "Claude handles permission decisions"], ["Demander", "Propose chaque modification."], ["Planifier", "Propose un plan, ne touche à aucun fichier."]],
-              "modes (R4, Paper 14RK-0): exactly Accept edits, Auto, Demander, Planifier with Paper's words, in that order", json.dumps(mm["rows"], ensure_ascii=False))
+        check(mm["rows"] == [["Modifier seul", "Modifie les fichiers sans demander."], ["Automatique", "Claude décide seul des autorisations."], ["Demander", "Propose chaque modification."], ["Planifier", "Propose un plan, ne touche à aucun fichier."]],
+              "modes (R4, Paper 14RK-0; French words of 17 Dec): exactly Modifier seul, Automatique, Demander, Planifier, in that order", json.dumps(mm["rows"], ensure_ascii=False))
         check(mm["icons"] == [[16, "rgb(62, 103, 255)", "1"], [16, "rgb(62, 103, 255)", "1"], [15, "rgb(255, 255, 255)", "0.85"], [15, "rgb(255, 255, 255)", "0.85"]] and mm["checked"] == "Demander" and mm["w"] == 290
               and mm["shadow"] == "rgba(0, 0, 0, 0.5) 0px 16px 48px 0px" and mm["gap"] == "2px" and mm["rowH"] == 51,
               "modes (R4, Paper 14RK-0): double chevron and bolt 16 px #3E67FF, shield and list 15 px white 85 %, 290 px, shadow 0 16 48, rows 51 px, 2 px apart", json.dumps(mm)[:300])
