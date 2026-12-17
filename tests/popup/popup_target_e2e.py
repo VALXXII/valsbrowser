@@ -41,7 +41,9 @@ Checks (each recorded with its observed values in <out>/result.json):
                 no tab, the « Document non ouvert » card (our own toast window shown, « POPUP refused document: card (data) »);
                 the same window.open without a click: no card. « Enregistrer le document » (the toast's own invoke message,
                 as a screen reader's, posted to our own toast window only) downloads it through the engine: « DOWNLOAD
-                started document.pdf », the file in this copy's download folder with the page's exact bytes.
+                started document.pdf », the file in this copy's download folder with the page's exact bytes. First the same
+                click inside a frame of another site (localhost beside 127.0.0.1): the card without the button, nothing saved
+                (the page never receives another site's document).
 """
 from __future__ import annotations
 import argparse, ast, base64, ctypes, ctypes.wintypes as W, hashlib, struct, http.server, json, os, shutil, socket, subprocess, sys, threading, time
@@ -75,7 +77,11 @@ padding:8px;width:300px;height:24px}</style><body>
 <button id=signin onclick="window.open('/target?n=K7','signin','popup,width=480,height=600')">sign-in pop-up</button>
 <form id=form action=/target target=_blank method=get><input type=hidden name=n value=K8><button id=send>form to a new tab</button></form>
 <button id=datadoc onclick="window.open('data:application/pdf;base64,JVBERi0xLjQKJSVFT0YK')">a document the page made (data:)</button>
+<iframe id=docframe style="display:block;border:0;margin:4px;width:220px;height:48px"></iframe>
 """
+# QA Fenêtres 17 review 1: the same document asked for by a frame of another site.
+DOCFRAME = """<!doctype html><title>DOCFRAME</title><body style="margin:0">
+<button id=d style="display:block;margin:0;width:200px;height:40px" onclick="window.open('data:application/pdf;base64,JVBERi0xLjQKJSVFT0YK')">document</button>"""
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -85,6 +91,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path.startswith('/slow'):
             time.sleep(.3)
         body = (TARGET if self.path.startswith('/target') else CLICKS if self.path.startswith('/clicks') else
+                DOCFRAME if self.path.startswith('/docframe') else
                 'ok' if self.path.startswith('/slow') else OPENER).encode()
         self.send_response(200); self.send_header('Content-Type', 'text/html; charset=utf-8'); self.send_header('Content-Length', str(len(body)))
         self.end_headers(); self.wfile.write(body)
@@ -426,6 +433,21 @@ def main() -> int:
             r = cl.call('Runtime.evaluate', {'expression': "window.open('data:application/pdf;base64,JVBERi0xLjQKJSVFT0YK')===null", 'returnByValue': True, 'userGesture': False})
             time.sleep(2)
             rd['no_click'] = {'returned_null': r.get('result', {}).get('value'), 'card_logged': 'POPUP refused document' in host_log()[len(log0):]}
+            # review 1: a frame of another site asks for the same document: the card without the button, nothing saved
+            ev(cl, f"(()=>{{const f=document.getElementById('docframe');f.src='http://localhost:{srv.server_port}/docframe';return true}})()")
+            time.sleep(2.5)
+            logf = host_log()
+            pos = ev(cl, "(()=>{const b=document.getElementById('docframe').getBoundingClientRect();return [b.left+100,b.top+20]})()")
+            if isinstance(pos, list):
+                for kind in ('mousePressed', 'mouseReleased'):
+                    cl.call('Input.dispatchMouseEvent', {'type': kind, 'x': pos[0], 'y': pos[1], 'button': 'left', 'buttons': 0 if kind == 'mouseReleased' else 1, 'clickCount': 1})
+            rd['other_frame_card'] = bool(wait(lambda: 'POPUP refused document: card (data, asked by a frame of another or an unknown site: no button)' in host_log()[len(logf):], 6))
+            ft = wait(own_toast, 3)
+            if ft:
+                u32.PostMessageW(ft, 0x8000 + 1, 1, 0)   # the button's invoke: there is no button, nothing may happen
+            time.sleep(3)
+            rd['other_frame_nothing_saved'] = 'DOWNLOAD started' not in host_log()[len(logf):] and not any(downloads.iterdir())
+            time.sleep(6)   # this card's 6 s and the click's activation are over
             log1 = host_log()
             rd['clicked'] = click('#datadoc')
             rd['card_logged'] = bool(wait(lambda: 'POPUP refused document: card (data)' in host_log()[len(log1):], 6))
@@ -439,7 +461,8 @@ def main() -> int:
             rd['file_bytes_match'] = bool(wait(lambda: file.exists() and file.read_bytes() == b'%PDF-1.4\n%%EOF\n', 8))
             rd['save_lines'] = [l for l in host_log()[len(log2):].splitlines() if 'POPUP refused document' in l or 'DOWNLOAD' in l][-6:]
             print('refused document', json.dumps(rd, ensure_ascii=False), flush=True)
-            check('refused_document', rd['no_click']['returned_null'] is True and not rd['no_click']['card_logged'] and rd['clicked'] and rd['card_logged']
+            check('refused_document', rd['no_click']['returned_null'] is True and not rd['no_click']['card_logged'] and rd['other_frame_card'] and rd['other_frame_nothing_saved']
+                  and rd['clicked'] and rd['card_logged']
                   and rd['card_window_shown'] and not rd['new_pages'] and rd['download_started'] and rd['file_bytes_match'], **rd)
         except Exception as e:   # recorded, the rest of the result kept
             res['failures'].append(f'refused_document aborted: {e!r}'); print('FAIL refused_document aborted', repr(e), flush=True)

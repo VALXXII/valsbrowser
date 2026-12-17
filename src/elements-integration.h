@@ -760,16 +760,39 @@ bool ExternalAppWindowRequested(const std::shared_ptr<Tab>& opener,const std::ws
 }
 // QA Fenêtres 17: « Document non ouvert ». The person clicked for a document Browser does not open in a new tab
 // (PopupHost::ClassifyRefused): the card says why, the raw address only in its tooltip (never a file: path). A data:
-// document offers « Enregistrer le document »; the others say to look for the site's own Download button.
-NativeChrome::ContextToast::Spec RefusedDocumentSpec(PopupHost::RefusedDocument kind,const std::wstring& uri){
+// document offers « Enregistrer le document » only when the frame that asked is of the page's own site (review 1: the
+// save runs in the page, which must never receive another site's document); the others say to look for the site's own
+// Download button.
+NativeChrome::ContextToast::Spec RefusedDocumentSpec(PopupHost::RefusedDocument kind,const std::wstring& uri,bool savable){
     namespace CT=NativeChrome::ContextToast;using RD=PopupHost::RefusedDocument;
     CT::Spec s;s.kind=CT::Kind::Card;s.automationId=L"RefusedDocumentToast";s.icon=CT::Icon::Info;s.durationMs=6000;s.cardClose=true;
     s.message=TR(refused_document_title);
     s.detail=kind==RD::OtherSite?TR(refused_document_other_site):TR(refused_document_body);
-    if(kind==RD::Data)s.action=TR(refused_document_save);else s.detail+=L" "+std::wstring(TR(refused_document_look));
+    if(kind==RD::Data&&savable)s.action=TR(refused_document_save);else s.detail+=L" "+std::wstring(TR(refused_document_look));
     const std::wstring shown=PopupHost::RefusedAddressShown(uri);const long long bytes=PopupHost::DataUriBytes(uri);
     if(!shown.empty())s.tip=bytes>=0?TRF(refused_document_address_size,shown,NativeChrome::Downloads::Bytes(bytes,0)):TRF(refused_document_address,shown);
     return s;
+}
+// The card on screen: the tab it is about and that page's site when it was shown.
+struct RefusedDocumentCard{std::weak_ptr<Tab> tab;std::wstring site;} refusedCard;
+bool RefusedDocumentShown(){return contextToast.Visible()&&contextToast.Current().automationId==L"RefusedDocumentToast";}
+// Review 2: its tab closes, or its page goes to another site: the card goes by itself (only this card, only for its tab),
+// so « Enregistrer le document » is never offered without a page to save from. Called from ElementsTabClosed and the
+// tab's SourceChanged.
+void RefusedDocumentFollow(const std::shared_ptr<Tab>& t,bool closing){
+    if(!t||!RefusedDocumentShown()||refusedCard.tab.lock()!=t)return;
+    if(!closing&&!t->closed&&PopupHost::WebOrigin(t->uri)==refusedCard.site)return;
+    Log(closing||t->closed?L"POPUP refused document card gone: its tab closed":L"POPUP refused document card gone: its page went to another site");
+    contextToast.Hide();
+}
+// « Enregistrer le document » could not run (its page closed or went elsewhere in the last instant, or the page did not
+// run the save): the same card again, without the button, with « Cherchez sur le site un bouton « Télécharger ». »;
+// never in another profile than the one it was asked in.
+void RefusedDocumentNotSaved(const std::shared_ptr<Tab>& t,const std::wstring& uri,const std::wstring& dir,const wchar_t* why){
+    Log(std::wstring(L"POPUP refused document not saved: ")+why);
+    if(halted||dir!=dataDir||WorkspaceParked())return;
+    refusedCard={t,t?PopupHost::WebOrigin(t->uri):std::wstring()};
+    contextToast.Show(RefusedDocumentSpec(PopupHost::RefusedDocument::Data,uri,false),PageScreenRect(),[](bool){});
 }
 // « Enregistrer le document »: the data: document is downloaded by its own page (a link with « download », never added to
 // the page), so the engine's download checks, the download folder and the Téléchargements surface apply as for any
@@ -778,27 +801,32 @@ std::wstring RefusedDocumentSaveScript(const std::wstring& uri){
     const std::wstring name=PopupHost::DocumentFileName(PopupHost::DataUriMime(uri));
     return L"(()=>{const a=document.createElement('a');a.href=\""+WebText::Js(uri)+L"\";a.download=\""+WebText::Js(name)+L"\";a.click();return true;})()";
 }
-void SaveRefusedDocument(const std::shared_ptr<Tab>& t,const std::wstring& uri,const std::wstring& site){
+void SaveRefusedDocument(const std::shared_ptr<Tab>& t,const std::wstring& uri,const std::wstring& site,const std::wstring& dir){
     if(halted)return;
-    if(!t||t->closed||!t->view.p){Log(L"POPUP refused document not saved: its page is closed");return;}
-    if(PopupHost::WebOrigin(t->uri)!=site){Log(L"POPUP refused document not saved: its page went to another site");return;}
-    auto cb=Callback<ICoreWebView2ExecuteScriptCompletedHandler,HRESULT,LPCWSTR>([](HRESULT e,LPCWSTR result)->HRESULT{
-        Log(std::wstring(L"POPUP refused document save asked of its page: ")+(SUCCEEDED(e)&&result&&wcscmp(result,L"true")==0?L"ok":L"failed"));return S_OK;});
-    if(FAILED(t->view->ExecuteScript(RefusedDocumentSaveScript(uri).c_str(),cb)))Log(L"POPUP refused document save could not run in its page");
+    if(dir!=dataDir){Log(L"POPUP refused document save dropped: another profile is shown");return;}
+    if(!t||t->closed||!t->view.p){RefusedDocumentNotSaved(t,uri,dir,L"its page is closed");return;}
+    if(PopupHost::WebOrigin(t->uri)!=site){RefusedDocumentNotSaved(t,uri,dir,L"its page went to another site");return;}
+    auto cb=Callback<ICoreWebView2ExecuteScriptCompletedHandler,HRESULT,LPCWSTR>([weak=std::weak_ptr<Tab>(t),uri,dir](HRESULT e,LPCWSTR result)->HRESULT{
+        if(SUCCEEDED(e)&&result&&wcscmp(result,L"true")==0){Log(L"POPUP refused document save asked of its page: ok");return S_OK;}
+        Defer([weak,uri,dir]{RefusedDocumentNotSaved(weak.lock(),uri,dir,L"the page did not run the save");});return S_OK;});
+    if(FAILED(t->view->ExecuteScript(RefusedDocumentSaveScript(uri).c_str(),cb)))RefusedDocumentNotSaved(t,uri,dir,L"the save could not run in its page");
     cb->Release();
 }
-// Called for a refused window the person clicked for (IsUserInitiated): without a click, nothing, as before.
-void ShowRefusedDocument(const std::shared_ptr<Tab>& opener,const std::wstring& uri){
+// Called for a refused window the person clicked for (IsUserInitiated): without a click, nothing, as before. `from`:
+// the frame that asked (NewWindowRequested's OriginalSourceFrameInfo), empty when the engine does not say.
+void ShowRefusedDocument(const std::shared_ptr<Tab>& opener,const std::wstring& uri,const std::wstring& from){
     using RD=PopupHost::RefusedDocument;
     if(halted||!opener||opener->closed||opener->sandbox||IsSandboxUri(opener->uri))return;
     const RD kind=PopupHost::ClassifyRefused(uri,opener->uri);if(kind==RD::None)return;
     if(WorkspaceParked()){Log(L"POPUP refused document in a hidden profile: no card");return;}
-    Log(std::wstring(L"POPUP refused document: card (")+(kind==RD::Data?L"data":kind==RD::OtherSite?L"another site's blob":L"other")+L")");
-    contextToast.Show(RefusedDocumentSpec(kind,uri),PageScreenRect(),[weak=std::weak_ptr<Tab>(opener),uri,site=PopupHost::WebOrigin(opener->uri),kind](bool acted){
-        if(!acted||kind!=RD::Data||halted)return;
-        Defer([weak,uri,site]{SaveRefusedDocument(weak.lock(),uri,site);});});
+    const std::wstring site=PopupHost::WebOrigin(opener->uri),asker=PopupHost::WebOrigin(from);
+    const bool savable=kind==RD::Data&&!asker.empty()&&asker==site;
+    Log(std::wstring(L"POPUP refused document: card (")+(savable?L"data":kind==RD::Data?L"data, asked by a frame of another or an unknown site: no button":kind==RD::OtherSite?L"another site's blob":L"other")+L")");
+    refusedCard={opener,site};
+    contextToast.Show(RefusedDocumentSpec(kind,uri,savable),PageScreenRect(),[weak=std::weak_ptr<Tab>(opener),uri,site,savable,dir=dataDir](bool acted){
+        if(!acted||!savable||halted)return;
+        Defer([weak,uri,site,dir]{SaveRefusedDocument(weak.lock(),uri,site,dir);});});
 }
-
 // ---------------------------------------------------------------------------------------
 // Find in page (C1/C2): ICoreWebView2Find with the engine's own find bar suppressed.
 struct FindSession { std::weak_ptr<Tab> tab; Com<ICoreWebView2Find> find; EventRegistrationToken activeToken{},countToken{}; bool events=false; std::wstring term; NativeChrome::FindBar::Options options; } findSession;
@@ -2133,7 +2161,7 @@ bool RegisterSandboxResources(const std::shared_ptr<Tab>& t){
 }
 // A tab is closing (or its renderer died): end everything that waits on it.
 void ElementsTabClosed(const std::shared_ptr<Tab>& t){
-    AbortTabModals(t);AbortTabPrompts(t);
+    AbortTabModals(t);AbortTabPrompts(t);RefusedDocumentFollow(t,true);
     PrintTabClosed(t);
     if(findSession.tab.lock()==t){if(findBar.Visible())findBar.Hide();FindDetach();}
     if(t->pageFullscreen){t->pageFullscreen=false;if(fullscreen.page){const bool was=InFullscreen();fullscreen.page=false;ApplyFullscreen(was);}}
