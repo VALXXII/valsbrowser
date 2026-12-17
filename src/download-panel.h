@@ -726,6 +726,16 @@ protected:
         return order;
     }
     int IndexOf(int id) const { if (!items_) return -1; for (size_t i = 0; i < items_->size(); ++i) if ((*items_)[i].id == id) return static_cast<int>(i); return -1; }
+    // The focused target left the order because its row changed (QA 16/12 Téléchargements 4: « Ouvrir » on a file found
+    // gone leaves « Retirer » only): the focus stays on that row's remaining target; none when the row itself left.
+    void KeepFocusInRow(const std::vector<int>& order) {
+        if (!focus_ || std::find(order.begin(), order.end(), focus_) != order.end()) return;
+        const int previous = focus_; focus_ = 0;
+        if (!IsAction(previous)) return;
+        const int item = HitItem(previous);
+        for (const int hit : {ActionHit(item, 1), ActionHit(item, 0), RowHit(item)})
+            if (std::find(order.begin(), order.end(), hit) != order.end()) { focus_ = hit; Reveal(focus_); if (uia_.Listening()) uia_.Raise(UiaKey(focus_), UIA_AutomationFocusChangedEventId); return; }
+    }
     void Activate(int hit, bool keyboard) {
         if (ActivateOther(hit, keyboard)) return;
         if (!IsAction(hit) || !hooks_.action) return;
@@ -1001,7 +1011,7 @@ public:
     // The model changed (progress, state, list): resize to fit and repaint.
     void Changed() {
         if (!hwnd_ || !visible_) return;
-        auto order = FocusOrder(); if (focus_ && std::find(order.begin(), order.end(), focus_) == order.end()) focus_ = 0;
+        KeepFocusInRow(FocusOrder());
         RECT r; GetWindowRect(hwnd_, &r);
         if (r.bottom - r.top != Px(Height())) Place(); else RefreshTips();
         Repoint(); Ticker(); // the row under the pointer may have changed
@@ -1378,7 +1388,7 @@ public:
     void Changed() {
         if (!hwnd_ || !visible_) return;
         auto now = Motion::Now();
-        auto order = FocusOrder(); if (focus_ && std::find(order.begin(), order.end(), focus_) == order.end()) focus_ = 0;
+        KeepFocusInRow(FocusOrder());
         scroll_.Snap(std::clamp(scroll_.Value(now), 0.f, MaxScroll(now, true)));
         RefreshTips(); Repoint(); Ticker();
     }

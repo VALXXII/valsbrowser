@@ -463,6 +463,15 @@ int main(){
                 finish(MD::CancelButton);pages=keep;settings.confirmCloseTabs=confirm;
             }
             downloads.erase(downloads.begin());
+            // QA 16/12 Téléchargements 4: « Afficher dans le dossier » on a file moved away while the list is open: the row
+            // becomes « Fichier supprimé » (only « Retirer ») at once, instead of the surface closing on nothing.
+            {
+                NativeChrome::Downloads::Item gone;gone.id=777002;gone.path=L"C:\\fixture-qa4-absent\\facture.pdf";gone.state=NativeChrome::Downloads::State::Completed;gone.total=gone.received=2048;downloads.insert(downloads.begin(),gone);
+                DownloadAction(777002,NativeChrome::Downloads::Action::ShowInFolder);run();
+                const auto* row=FindDownload(777002);
+                Expect(row&&row->missing&&NativeChrome::Downloads::ActionsFor(*row).first==NativeChrome::Downloads::Action::None&&NativeChrome::Downloads::ActionsFor(*row).second==NativeChrome::Downloads::Action::Remove,"file gone while the list is open: « Fichier supprimé » with « Retirer » only");
+                downloads.erase(downloads.begin());
+            }
             {auto keep=pages;pages={live};Expect(CloseWindowAllowed(false,nullptr),"one tab, no download: closes without asking");pages=keep;}
             // F4: a private window's close question promises no reopening and offers no « Ne plus demander ».
             {
