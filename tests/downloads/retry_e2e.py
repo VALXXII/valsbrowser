@@ -110,9 +110,15 @@ def main() -> int:
             raise RuntimeError('the fixture page did not load')
         time.sleep(1)
 
+        loads = {'n': 0}
+
         def cancelled(start_js, name):
-            """A download started by the page, cancelled while it runs (the slow first answer)."""
-            SLOW['value'] = True; mark = len(b.log())
+            """A download started by a freshly loaded page (one download per page: never the engine's « several files »
+            question), cancelled while it runs (the slow first answer)."""
+            SLOW['value'] = True; loads['n'] += 1; fresh = f'{base}/page?n={loads["n"]}'
+            mark = len(b.log()); dn.ev(op, f"location.href='{fresh}'")
+            dn.wait(lambda: 'NAVIGATION OK ' + fresh in b.log()[mark:], 20); time.sleep(.5)
+            mark = len(b.log())
             dn.ev(op, start_js)
             started = dn.wait(lambda: f'DOWNLOAD started {name}' in b.log()[mark:], 20)
             time.sleep(1.5)
