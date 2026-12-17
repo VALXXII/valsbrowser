@@ -1,4 +1,5 @@
 #pragma once
+#include <random>
 // QA 16/12 Téléchargements 1: « Réessayer » a download the engine cannot resume (cancelled, failed, stopped on close, also
 // after a restart): a new download from the http or https address the row kept, through the engine's own download path
 // (SmartScreen and every engine verdict apply; a download blocked for safety offers no retry, DL::RetryFor), the row kept
@@ -122,7 +123,8 @@ void WireRetryView(const std::shared_ptr<RetryJob>& job) {
         Com<ICoreWebView2WebResourceRequest> request; LPWSTR raw = nullptr;
         if (FAILED(a->get_Request(&request.p)) || !request.p || FAILED(request->get_Uri(&raw)) || !raw) { CoTaskMemFree(raw); return S_OK; }
         const bool ours = _wcsicmp(job->page.c_str(), raw) == 0; CoTaskMemFree(raw); if (!ours) return S_OK;
-        const std::wstring html = L"<!doctype html><meta charset=\"utf-8\"><a id=\"d\" href=\"" + HtmlAttribute(job->uri) + L"\" download></a>";
+        // Referer: the origin only (sites that check it still see their own), never this page's path.
+        const std::wstring html = L"<!doctype html><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"origin\"><a id=\"d\" href=\"" + HtmlAttribute(job->uri) + L"\" download></a>";
         const std::string body = DL::ToUtf8(html);
         IStream* stream = SHCreateMemStream(reinterpret_cast<const BYTE*>(body.data()), static_cast<UINT>(body.size()));
         Com<ICoreWebView2WebResourceResponse> response;
@@ -160,9 +162,8 @@ void WireRetryView(const std::shared_ptr<RetryJob>& job) {
 void StartRetry(int id, const std::wstring& target) {
     auto* item = FindDownload(id);
     if (!item || halted || windowClosing || Retrying(id) || !DL::RetryableUri(item->uri) || !environment.p) return;
-    static unsigned serial = 0;
     auto job = std::make_shared<RetryJob>(); job->id = id; job->owner = WorkspaceNow(); job->uri = item->uri; job->target = target;
-    job->page = RetryOrigin(item->uri) + L"/.browser-retry-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++serial);
+    { std::random_device random; wchar_t tag[17]{}; swprintf_s(tag, L"%08x%08x", random(), random()); job->page = RetryOrigin(item->uri) + L"/.browser-retry-" + tag; }   // nothing about this process
     retryJobs.push_back(job); std::weak_ptr<RetryJob> weak = job;
     Log(L"DOWNLOAD retry from its address: " + DL::FileName(item->path));
     auto done = Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler, HRESULT, ICoreWebView2Controller*>([weak](HRESULT hr, ICoreWebView2Controller* c) -> HRESULT {

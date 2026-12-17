@@ -30,6 +30,7 @@ CHUNK = b'\x5a' * (64 << 10)
 SLOW = {'value': True}          # the first answer of each address runs slowly (cancelled while it runs)
 EXPIRED = {'value': False}      # /expiring.zip answers a sign-in page once set
 HITS = {}
+REFERERS = {}                   # path -> the Referer of each request
 
 
 class Fixture(http.server.BaseHTTPRequestHandler):
@@ -58,6 +59,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split('?')[0]
         HITS[path] = HITS.get(path, 0) + 1
+        REFERERS.setdefault(path, []).append(self.headers.get('Referer'))
         if path == '/page':
             return self.body('text/html; charset=utf-8', b'<!doctype html><title>OPENER</title><a id="pdf" href="/invoice.pdf" download>invoice</a>')
         if path == '/report.bin':
@@ -140,6 +142,9 @@ def main() -> int:
         check('retry_restarts_from_the_address', started and stopped and bool(done) and file.exists() and file.stat().st_size == SIZE,
               cancel=cancel, retry=retry, size=file.stat().st_size if file.exists() else None,
               log=[l for l in seg.splitlines() if l.startswith('DOWNLOAD')][-10:])
+        refs = REFERERS.get('/report.bin', [])
+        check('referer_is_the_origin_only', len(refs) >= 2 and refs[-1] == base + '/' and 'browser-retry' not in str(refs),
+              referers=refs)   # review of #206, point 4: never our page's path nor the process number
         check('two_clicks_one_download_same_row', seg.count('DOWNLOAD retry from its address: report.bin') == 1 and len(listed) == 1
               and listed[0][0] == 'C' and not (downloads / 'report (1).bin').exists(),
               retries=seg.count('DOWNLOAD retry from its address'), rows=[r[:2] for r in listed], files=sorted(p.name for p in downloads.iterdir()))
