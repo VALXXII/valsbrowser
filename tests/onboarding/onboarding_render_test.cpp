@@ -44,10 +44,10 @@ static std::shared_ptr<const NativeChrome::FaviconImage> PaperLogo(const std::ws
 }
 struct Fixture {
     std::shared_ptr<const NativeChrome::FaviconImage> logo;
-    UI::Window window; std::wstring root, out; int saved = 0, started = 0; unsigned token = 0; Profiles::Profile savedProfile; I18n::Locale language = I18n::Locale::Fr; bool refuseName = false;
+    UI::Window window; std::wstring root, out; int saved = 0, started = 0; unsigned token = 0; Profiles::Profile savedProfile; I18n::Locale language = I18n::Locale::Fr; bool refuseName = false, tooLong = false;
     void Setup(bool annotation = true) {
         UI::Options o; o.seed = UI::PaperSeed(L"default", L"Alex"); o.annotation = annotation; o.reduced = true;
-        o.hooks.saveProfile = [this](const Profiles::Profile& p) { if (refuseName) return Profiles::NameError::Duplicate; ++saved; savedProfile = p; return Profiles::NameError::None; };
+        o.hooks.saveProfile = [this](const Profiles::Profile& p) { if (refuseName) return Profiles::NameError::Duplicate; if (tooLong) return Profiles::NameError::TooLong; ++saved; savedProfile = p; return Profiles::NameError::None; };
         o.hooks.sources = [this] { auto s = FakeSources(); s[0].logo = logo; return s; };
         o.hooks.startImport = [this](unsigned t, const UI::ImportPick&, bool, bool) { ++started; token = t; return true; };
         o.hooks.language = [this](I18n::Locale l) { language = l; };
@@ -147,6 +147,13 @@ int wmain(int argc, wchar_t** argv) {
         g.refuseName = true; g.window.KeyForTest(VK_RETURN);
         Expect(g.window.Flow().screen() == Screen::Profile && g.saved == 0, "2: a name the host refuses keeps the board (error shown)");
         Expect(g.Shot(L"state-2-name-refused"), "render: board 2 with a refused name");
+        {   // QA 16/12 Fenêtres 22: the screen reader gets the same reason as the screen, also for a too long name.
+            auto help = [&] { for (const auto& n : g.window.UiaNodesForTest()) if (n.key == W::Name) return n.help; return std::wstring(L"<no name field>"); };
+            Expect(help() == TR(profile_name_duplicate), "2: a refused name: the field's help is the reason shown");
+            g.refuseName = false; g.tooLong = true; g.window.KeyForTest(VK_RETURN);
+            Expect(g.window.Flow().screen() == Screen::Profile && help() == TR(profile_name_max), "2: a too long name is read as « 32 caractères au plus. », never as an empty name");
+            g.tooLong = false;
+        }
         g.refuseName = false; g.window.KeyForTest(VK_RETURN); Expect(g.window.Flow().screen() == Screen::ImportPick && g.saved == 1, "2: accepted once the host agrees");
         UI::ImportPick none = g.window.PickForTest(); none.bookmarks = none.history = false; g.window.SetPickForTest(none);
         Expect(!g.window.Flow().CanImport(), "3: nothing checked: Importer disabled");
