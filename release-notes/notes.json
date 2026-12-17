@@ -67,8 +67,8 @@
       "en": "The window’s close button is no longer ignored during a site alert."
     },
     {
-      "fr": "Notices : une erreur longue passe sur plusieurs lignes et reste affichée.",
-      "en": "Notices: a long error wraps over several lines and stays on screen."
+      "fr": "Notifications : une erreur longue tient sur plusieurs lignes, sans disparaître.",
+      "en": "Notifications: a long error wraps over several lines and stays on screen."
     }
   ]
 }
