@@ -33,6 +33,26 @@ int wmain(int argc, wchar_t** argv) {
     if (!window) { std::fputs("FAIL: window\n", stderr); return 1; }
     ShowWindow(window, SW_SHOWNORMAL); chrome.width = 1180; chrome.height = 815;
 
+    // 2. Entrée on a close button, Ctrl+Maj+Page préc. / suiv.: the keyboard lands on a tab, never on nothing.
+    {   auto a = QaTab(L"Alpha"), b = QaTab(L"Beta"), c = QaTab(L"Gamma"), d = QaTab(L"Delta");
+        pages = {a, b, c, d}; current = 1; b->usedAt = ++useClock; ApplyPages(); chrome.Build((int)pages.size(), current);
+        SetFocus(window); QaExpect(GetFocus() == window, "2: the window takes the keyboard (its own desktop)");
+        keyboardFocus = NativeChrome::CloseBase + 1; WndProc(window, WM_KEYDOWN, VK_RETURN, 0);   // the active tab's close button
+        QaExpect(pages.size() == 3 && Active() != b && keyboardFocus == NativeChrome::TabBase + current && GetFocus() == window && keyboardModality,
+                 "2: Entrée on the active tab's close button: the keyboard on the tab now active");
+        const auto active = Active(); keyboardFocus = NativeChrome::CloseBase + 2; WndProc(window, WM_KEYDOWN, VK_RETURN, 0);   // a background tab (the last)
+        QaExpect(pages.size() == 2 && Active() == active && keyboardFocus == NativeChrome::TabBase + 1 && GetFocus() == window,
+                 "2: Entrée on a background tab's close button: the keyboard on its neighbour");
+        a = QaTab(L"One"); b = QaTab(L"Two"); c = QaTab(L"Three");   // fresh tabs: the closed ones stay closed
+        pages = {a, b, c}; current = 1; b->usedAt = ++useClock; ApplyPages(); chrome.Build(3, current);
+        SetFocus(window); keyboardFocus = NativeChrome::TabBase + 1; Command(MoveTabLeft);
+        QaExpect(pages[0] == b && current == 0 && keyboardFocus == NativeChrome::TabBase + 0 && GetFocus() == window, "2: Ctrl+Maj+Page préc.: the keyboard follows the moved tab");
+        Command(MoveTabRight); Command(MoveTabRight);
+        QaExpect(pages[2] == b && current == 2 && keyboardFocus == NativeChrome::TabBase + 2, "2: Ctrl+Maj+Page suiv. twice: still on the moved tab");
+        keyboardFocus = 0; Command(MoveTabLeft);
+        QaExpect(pages[1] == b && keyboardFocus == 0, "2: a move made while the keyboard is not in the strip does not pull it there");
+    }
+
     pages.clear(); current = -1; DestroyWindow(window); window = nullptr;
     std::printf("%s: %d checks, %d failures\n", qaFailures ? "FAIL" : "PASS", qaChecks, qaFailures);
     std::fflush(stdout); TerminateProcess(GetCurrentProcess(), qaFailures ? 1 : 0); return qaFailures ? 1 : 0;
