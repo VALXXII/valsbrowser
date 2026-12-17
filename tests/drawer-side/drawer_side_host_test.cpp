@@ -355,6 +355,62 @@ int wmain(int argc, wchar_t** argv) {
             menuChoiceForTest = nullptr;
             pages = {a, MakeTab(L"Notes")}; current = 0; Relayout();
         }
+        // ---- « Onglets » 18 (valeurs-onglets-panneau.md): a short window folds the favourites first ----
+        {   constexpr int Row = NativeChrome::Chrome::SidebarGridToggleId; std::vector<decltype(bookmarks.Add(BM::BarRoot, 0, L"", L"", 0))> added;
+            for (int i = 0; i < 39; ++i) added.push_back(bookmarks.Add(BM::BarRoot, 0, L"Favori " + std::to_wstring(i), L"https://f" + std::to_wstring(i) + L".test/", 0));
+            settings.tabsPosition = BrowserSettings::TabsPosition::Side; ApplyLayout(); BookmarksChanged(); Relayout(); sideTip.HideNow(); chromeTip.HideNow();
+            const RECT start = Win(window);
+            auto heightTo = [&](float dip, bool pump) { RECT c{}; GetClientRect(window, &c); const RECT w = Win(window); const int extra = (w.bottom - w.top) - c.bottom;
+                SetWindowPos(window, nullptr, 0, 0, w.right - w.left, Px(dip) + extra, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE); if (pump) Relayout(); };
+            heightTo(738, true);
+            Expect(chrome.side.foldRows == 2 && !chrome.side.toggleOpens && !chrome.side.line.Empty(), "18: a tall window: 2 rows of tiles, the line (" + std::to_string(chrome.bandItems.size()) + " bookmarks)");
+            // Unfolded, then the window short: it folds by itself, and does not unfold again by itself.
+            Command(Row); Pump(50); Expect(chrome.sidebarGridOpen, "18: « Tous les favoris » unfolds in place in a tall window");
+            heightTo(380, true); Expect(chrome.side.foldRows == 1 && !chrome.sidebarGridOpen && chrome.side.toggleOpens, "18: 380 high: 1 row, the grid folded by itself");
+            heightTo(738, true); Expect(chrome.side.foldRows == 2 && !chrome.sidebarGridOpen, "18: tall again: 2 rows, not unfolded by itself");
+            // The fold: what leaves fades out in 80 ms, the list glides up from where it was shown (.22 s), nothing jumps.
+            motion.SetReducedMotion(false); chrome.SetTabsReducedMotion(false);
+            {   const float tallTop = chrome.side.tabsView.top; heightTo(380, false); const auto now = NativeChrome::Motion::Now();
+                const float shown = chrome.side.tabsView.top + chrome.gridFold.listShift.Value(now);
+                Expect(chrome.gridFold.active && chrome.gridFold.from.grid.tiles.size() == 10 && chrome.gridFold.keep == 5, "18: a row leaving: its 5 tiles kept to fade out");
+                Expect(std::fabs(shown - tallTop) < 1.5f && chrome.GridFoldOut(now) > .8f, "18: the list shown where it was the frame before (" + std::to_string(shown) + " / " + std::to_string(tallTop) + ")");
+                Pump(60); { const auto t = NativeChrome::Motion::Now(); const float mid = chrome.side.tabsView.top + chrome.gridFold.listShift.Value(t);
+                    Expect(mid < tallTop - .5f && mid > chrome.side.tabsView.top + .5f && chrome.GridFoldOut(t) < .5f, "18: 60 ms in: the list on its way up, the row mostly faded (" + std::to_string(mid) + ")"); }
+                Pump(400); Expect(!chrome.GridFoldMoving(NativeChrome::Motion::Now()) && std::fabs(chrome.gridFold.listShift.Value(NativeChrome::Motion::Now())) < .05f, "18: settled after the rows' spring"); }
+            // Back up 8 DIP above the threshold only (hysteresis), the row fading in over 120 ms, the list gliding down.
+            heightTo(418, true); Expect(chrome.side.foldRows == 1, "18: 418 (above 414, under 422): still 1 row");
+            {   const float shortTop = chrome.side.tabsView.top; heightTo(424, false); const auto now = NativeChrome::Motion::Now();
+                Expect(chrome.side.foldRows == 2 && chrome.gridFold.freshFrom == 5 && chrome.GridFoldIn(now) < .3f, "18: 424: the second row back, fading in");
+                Expect(std::fabs(chrome.side.tabsView.top + chrome.gridFold.listShift.Value(now) - shortTop) < 1.5f, "18: the list starts from where it was shown");
+                Pump(450); }
+            // Interrupted half way: from where it is shown, never a jump.
+            {   heightTo(380, false); Pump(70); const auto t0 = NativeChrome::Motion::Now(); const float at = chrome.side.tabsView.top + chrome.gridFold.listShift.Value(t0);
+                heightTo(430, false); const auto t1 = NativeChrome::Motion::Now(); const float from = chrome.side.tabsView.top + chrome.gridFold.listShift.Value(t1);
+                Expect(std::fabs(from - at) < 3.f, "18: turned back half way: the list goes on from where it was (" + std::to_string(at) + " -> " + std::to_string(from) + ")"); Pump(450); }
+            // The popover from the row (under 2 rows): open, its motion, keyboard, Échap, a click elsewhere.
+            heightTo(380, true);
+            {   const auto row = chrome.side.gridToggle; Command(Row); const auto now = NativeChrome::Motion::Now();
+                Expect(chrome.sidebarPopover && !chrome.sidePop.box.Empty() && std::fabs(chrome.sidePop.box.left - (chrome.side.column + 4)) < .01f && (std::fabs(chrome.sidePop.box.top - row.top) < .01f || std::fabs(chrome.sidePop.box.bottom - (chrome.height - 4)) < .01f) && chrome.sidePop.box.bottom <= chrome.height - 4 + .01f, "18: « Tous les favoris » opens the popover, 4 right of the column, its top on the row's or kept 4 from the window's edge");
+                Expect(chrome.SidePopMoving(now) && chrome.sidePopShow.Value(now) < .5f, "18: the popover appears on its spring (opacity, 4 DIP)");
+                Pump(300); Expect(!chrome.SidePopMoving(NativeChrome::Motion::Now()) && chrome.sidePopShow.Value(NativeChrome::Motion::Now()) > .99f, "18: settled after .18 s");
+                Command(Row); Expect(!chrome.sidebarPopover && !chrome.PopoverOnScreen().Empty(), "18: the row again: it closes, fading out");
+                Pump(200); Expect(chrome.PopoverOnScreen().Empty(), "18: gone after its 100 ms fade (the page's hole too)"); }
+            {   keyboardModality = true; keyboardFocus = Row; Command(Row); Pump(30);
+                Expect(chrome.sidebarPopover && keyboardFocus == NativeChrome::BookmarkBase, "18: Entrée on the row: the popover, the focus on its first tile");
+                SendMessageW(window, WM_KEYDOWN, VK_ESCAPE, 0); Pump(30);
+                Expect(!chrome.sidebarPopover && keyboardFocus == Row, "18: Échap: closed, the focus back on the row"); Pump(200); keyboardFocus = 0; keyboardModality = false; }
+            {   Command(Row); Pump(250); const float x = chrome.side.column / 2, y = chrome.side.tabsView.bottom - 4;
+                SendMessageW(window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(Px(x), Px(y))); SendMessageW(window, WM_LBUTTONUP, 0, MAKELPARAM(Px(x), Px(y))); Pump(200);
+                Expect(!chrome.sidebarPopover, "18: a click elsewhere closes it"); }
+            // Reduced motion: no glide, 100 ms fades.
+            motion.SetReducedMotion(true); chrome.SetTabsReducedMotion(true);
+            {   heightTo(738, true); heightTo(380, false); const auto now = NativeChrome::Motion::Now();
+                Expect(std::fabs(chrome.gridFold.listShift.Value(now)) < .01f && chrome.gridFold.active && std::fabs(chrome.gridFold.outMs - 100) < .01f, "18: reduced motion: the list in place at once, a 100 ms fade");
+                Command(Row); Expect(chrome.sidebarPopover && chrome.SidePopMoving(NativeChrome::Motion::Now()), "18: reduced motion: the popover fades in"); Pump(200); Command(Row); Pump(200); }
+            SetWindowPos(window, nullptr, 0, 0, start.right - start.left, start.bottom - start.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE); Relayout();
+            for (auto id : added) bookmarks.Remove(id); BookmarksChanged();
+            settings.tabsPosition = BrowserSettings::TabsPosition::Compact; ApplyLayout(); Relayout();
+        }
         pages.pop_back(); settings.tabsPosition = BrowserSettings::TabsPosition::Top; ApplyLayout(); Relayout();
     }
     // ---- 8. Side Mode Focus: the toolbar menus opened by their shortcut come from the column (owner, 2026-11-26: Ctrl+J

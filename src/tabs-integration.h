@@ -446,3 +446,24 @@ void SessionSaveTick(){
     };
     try{std::thread(job).detach();}catch(...){job();}   // no thread to be had: written here
 }
+
+// ---- « Onglets » 18 (lot 3): a short window folds the complete column's favourites first ----------------------------
+// The geometry is src/sidebar.h FoldRows; the fades and glides src/chrome.h GridFold. Here: « Tous les favoris (N) »
+// under 2 rows of tiles opens the popover of all the bookmarks (the compact « » »'s), Entrée / Espace with the focus on
+// its first tile, Échap closing it with the focus back on the row; the page keeps its hole under the popover until its
+// 100 ms fade has ended.
+bool gridPopoverFromRow=false;
+void SidePopoverWatch(){if(!chrome.sidePopJustLeft||!window)return;chrome.sidePopJustLeft=false;SetTimer(window,SidePopoverGoneTimerId,(UINT)NativeChrome::Chrome::sidePopOutMs+20,nullptr);}
+void SidePopoverGone(){if(window)KillTimer(window,SidePopoverGoneTimerId);if(chrome.sidebarPopover)return;chrome.sidePopLeaving={};SidebarHoles();InvalidateChrome();}
+void GridToggleCommand(){
+    const bool open=!chrome.sidebarPopover;SidebarPopover(open);gridPopoverFromRow=open&&chrome.sidebarPopover;
+    if(gridPopoverFromRow&&keyboardModality&&!chrome.sidePop.grid.tiles.empty()){keyboardFocus=NativeChrome::BookmarkBase;InvalidateChrome();}
+}
+bool GridPopoverEscape(){
+    if(!gridPopoverFromRow||!chrome.side.toggleOpens)return false;
+    const bool back=keyboardFocus!=0;SidebarPopover(false);gridPopoverFromRow=false;
+    if(back){keyboardFocus=NativeChrome::Chrome::SidebarGridToggleId;keyboardModality=true;}
+    InvalidateChrome();return true;
+}
+// A press elsewhere than in the popover or on its row closes it (the row's own click toggles it).
+void GridPopoverClickAway(float x,float y){if(!chrome.sidebarPopover||!chrome.side.toggleOpens||chrome.PopoverOnScreen().Contains(x,y))return;if(chrome.Hit(x,y)==NativeChrome::Chrome::SidebarGridToggleId)return;SidebarPopover(false);gridPopoverFromRow=false;}
