@@ -157,6 +157,8 @@ def main() -> int:
             if (src / f).exists():
                 shutil.copy2(src / f, app / f)
         shutil.copytree(src / 'assets', app / 'assets')
+        for sub in ('Desktop', 'Documents', 'Downloads'):   # the save dialog's usual places, in the sealed home
+            (app / 'home' / sub).mkdir(parents=True, exist_ok=True)
         return app
 
     def lines_of(model, name):

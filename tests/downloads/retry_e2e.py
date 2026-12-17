@@ -207,7 +207,8 @@ def main() -> int:
               saved=[r[:1] + r[5:6] for r in saved])
         time.sleep(16)   # the site answers after all: nothing starts
         seg = b.log()[mark:]
-        check('cancel_while_waiting_back_to_cancelled', len(listed) == 1 and listed[0][0] == 'X' and 'DOWNLOAD started hold.zip' not in seg and not (downloads / 'hold.zip').exists()
+        check('cancel_while_waiting_back_to_cancelled', len(listed) == 1 and listed[0][0] == 'X' and 'DOWNLOAD started hold.zip' not in seg
+              and 'DOWNLOAD retry: a late answer refused' in seg and not (downloads / 'hold.zip').exists()
               and not (b.app / 'home' / 'Downloads' / 'hold.zip').exists(),   # nor saved by the engine on its own
               rows=[r[:1] + r[5:6] for r in rows(b.model(), 'hold.zip')], log=[l for l in seg.splitlines() if l.startswith('DOWNLOAD')][-8:])
 

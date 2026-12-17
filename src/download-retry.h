@@ -17,24 +17,37 @@ struct RetryJob {
     std::wstring uri, page, target;   // target: chosen in « Réessayer ailleurs… », else the row's folder and name
     std::shared_ptr<Com<ICoreWebView2Controller>> view; Com<ICoreWebView2> web;
     bool clicked = false, done = false;
+    bool answered = false;   // after the click: the site answered (a download or a page)
+    bool draining = false;   // ended before that answer: its view stays to refuse it (CloseDrain)
 };
-std::vector<std::shared_ptr<RetryJob>> retryJobs;
+std::vector<std::shared_ptr<RetryJob>> retryJobs, retryDrains;
 std::shared_ptr<RetryJob> RetryOf(int id) { for (auto& j : retryJobs) if (j->id == id && j->owner == WorkspaceNow()) return j; return nullptr; }
 bool Retrying(int id) { return RetryOf(id) != nullptr; }
-// Ends a job; keep: its view goes on with the download (TrackDownload holds it), else it is closed: later, from the
-// message loop (never inside the view's own events, where most ends happen), held until then; now: the window or the
-// profile closing.
-void EndRetry(const std::shared_ptr<RetryJob>& job, bool keep = false, bool now = false) {
-    if (!job) return;
-    job->done = true; retryJobs.erase(std::remove(retryJobs.begin(), retryJobs.end(), job), retryJobs.end());
-    if (!keep && job->view && job->view->p) {
-        // Its request stopped first: an answer arriving after × or the 30 s would otherwise still be saved by the engine
-        // (a download with no view raises no event here: no row, no check of ours).
-        if (job->web.p) job->web->Stop();
+// Closes a job's view: later, from the message loop (never inside the view's own events, where most ends happen), held
+// until then; now: the window or the profile closing.
+void CloseRetryView(const std::shared_ptr<RetryJob>& job, bool now) {
+    retryDrains.erase(std::remove(retryDrains.begin(), retryDrains.end(), job), retryDrains.end());
+    job->draining = false;
+    if (job->view && job->view->p) {
         if (now) job->view->p->Close();
         else Defer([view = job->view] { if (view->p) view->p->Close(); });
     }
     job->web.set(nullptr); job->view.reset();
+}
+// Ends a job; keep: its view goes on with the download (TrackDownload holds it). Ended after its click and before the
+// site's answer (×, the 30 s): the link's request belongs to the engine's downloads, not to the page (nothing stops it),
+// and its answer, once the view is gone, would be saved by the engine with no event here (no row, none of our checks).
+// So the view stays, refuses that answer (RetryDownloadStarting), then closes; 10 minutes at most.
+void EndRetry(const std::shared_ptr<RetryJob>& job, bool keep = false, bool now = false) {
+    if (!job) return;
+    job->done = true; retryJobs.erase(std::remove(retryJobs.begin(), retryJobs.end(), job), retryJobs.end());
+    if (keep) { job->web.set(nullptr); job->view.reset(); return; }
+    if (!now && job->clicked && !job->answered && job->view && job->view->p) {
+        job->draining = true; retryDrains.push_back(job); std::weak_ptr<RetryJob> weak = job;
+        DeferAfter(10 * 60 * 1000, [weak] { if (auto j = weak.lock(); j && j->draining) { Log(L"DOWNLOAD retry: no late answer in 10 min, its view closed"); CloseRetryView(j, false); } });
+        return;
+    }
+    CloseRetryView(job, now);
 }
 // No download came: the row says why (its sentence in the tooltip), Réessayer stays where it applies.
 void RetryFailed(const std::shared_ptr<RetryJob>& job, I18n::Id reason) {
@@ -49,6 +62,7 @@ void RetryFailed(const std::shared_ptr<RetryJob>& job, I18n::Id reason) {
 // The window closing (owner null): the views go at once, StopDownloadsOnClose then stops every row.
 void DropRetries(Workspace* owner) {
     bool changed = false;
+    { auto drains = retryDrains; for (auto& d : drains) if (!owner || d->owner == owner) CloseRetryView(d, true); }
     auto jobs = retryJobs;
     for (auto& j : jobs) {
         if (owner && j->owner != owner) continue;
@@ -91,7 +105,12 @@ void AnnounceDownloadRestarted(const std::wstring& file);
 // The download starts in the hidden view: through the usual checks, in the row's folder under its name, the row kept.
 HRESULT RetryDownloadStarting(const std::weak_ptr<RetryJob>& weak, ICoreWebView2DownloadStartingEventArgs* args) {
     auto job = weak.lock();
-    if (!job || job->done || halted) { args->put_Cancel(TRUE); return S_OK; }
+    if (job) job->answered = true;
+    if (!job || job->done || halted) {
+        args->put_Cancel(TRUE);
+        if (job && job->draining) { Log(L"DOWNLOAD retry: a late answer refused (after × or the timeout)"); CloseRetryView(job, false); }
+        return S_OK;
+    }
     args->put_Handled(TRUE);   // the native list, never the engine's flyout
     auto* item = FindDownload(job->id); if (!item) { args->put_Cancel(TRUE); EndRetry(job); return S_OK; }
     std::wstring mime; { Com<ICoreWebView2DownloadOperation> op; LPWSTR text = nullptr; if (SUCCEEDED(args->get_DownloadOperation(&op.p)) && op.p && SUCCEEDED(op->get_MimeType(&text)) && text) mime = DL::CleanMime(text); CoTaskMemFree(text); }
@@ -110,9 +129,14 @@ HRESULT RetryDownloadStarting(const std::weak_ptr<RetryJob>& weak, ICoreWebView2
 }
 // The hidden view's answers: our page loaded (click the link), or a page shown or failed instead of a download.
 void RetryNavigated(const std::weak_ptr<RetryJob>& weak, ICoreWebView2NavigationCompletedEventArgs* args) {
-    auto job = weak.lock(); if (!job || job->done || !job->web.p) return;
+    auto job = weak.lock(); if (!job) return;
     BOOL ok = FALSE; args->get_IsSuccess(&ok);
     COREWEBVIEW2_WEB_ERROR_STATUS error = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN; args->get_WebErrorStatus(&error);
+    if (job->clicked && (ok || error != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED)) {   // a page or a failure: the site answered
+        job->answered = true;
+        if (job->draining) { CloseRetryView(job, false); return; }   // late, and not a download: nothing to refuse
+    }
+    if (job->done || !job->web.p) return;
     if (!job->clicked) {
         if (!ok) { RetryFailed(job, I18n::Id::download_error_interrupted); return; }
         job->clicked = true;
