@@ -3357,6 +3357,8 @@ void CreateSettingsPanel(){
         hooks.emails=[](std::vector<std::wstring>& out){return FormsDrawerList(out);};
         hooks.removeEmails=[](const std::vector<std::wstring>& values){return FormsDrawerRemove(values);};
         hooks.undoEmails=[]{FormsDrawerUndo();};
+        hooks.emailsTrouble=[](std::wstring& tip){return FormsDrawerTrouble(tip);};
+        hooks.emailsStartEmpty=[]{FormsDrawerStartEmpty();};
     }
     // Réglages › Langue: one preference for the whole browser (the global data root, every profile and window).
     // Saving never switches this process: the next start of a window reads it (src/ui-language.h).

@@ -175,6 +175,38 @@ inline ProfileStore::Result Commit(const std::wstring& dataDir, const std::wstri
     return ProfileStore::Commit<Store>(dataDir, path, base, mine, [](const Store& b, const Store& m, const Store& t) { return Store::Merge(b, m, t); }, timeoutMs,
                                        {Store::Header}, false, [](const Store& s) { return s.Entries().size() <= Store::Limit && !Vault::Store::Digest(Store::Header).empty(); });
 }
+// QC Réglages 3 (Designer 17/12): why the file cannot be used, told apart by its header, never guessed. Newer: our
+// family's header with a higher version (« browser-form-entries 2 »); Damaged: anything else that is not a complete,
+// consistent file of this version (an empty file that exists included). None: absent, or readable.
+enum class FileTrouble { None, Damaged, Newer };
+inline FileTrouble TroubleOf(const std::string& bytes, bool exists) {
+    if (!exists) return FileTrouble::None;
+    if (bytes.empty() || bytes.size() > Store::MaxFileBytes) return FileTrouble::Damaged;
+    const std::string head = ProfileStore::FirstLine(bytes), family = "browser-form-entries ";
+    if (head.rfind(family, 0) == 0 && head != Store::Header) {
+        const std::string v = head.substr(family.size());
+        const bool digits = !v.empty() && v.size() <= 6 && std::all_of(v.begin(), v.end(), [](char c) { return c >= '0' && c <= '9'; });
+        return digits && std::stoi(v) > 1 ? FileTrouble::Newer : FileTrouble::Damaged;
+    }
+    std::istringstream in(bytes); bool damaged = false; Store::Read(in, &damaged);
+    return damaged ? FileTrouble::Damaged : FileTrouble::None;
+}
+// « Repartir d'une liste vide »: under the profile lock, the file read again; readable now or newer: nothing replaced;
+// damaged: its exact copy first (ProfileStore's « .damaged-<stamp> »), then an empty store. No copy: nothing replaced.
+enum class StartEmpty { Done, Readable, Newer, Busy, BackupFailed, WriteFailed };
+inline StartEmpty StartEmptyList(const std::wstring& dataDir, const std::wstring& path, Store& base, Store& mine) {
+    if (WritesForbidden()) return StartEmpty::WriteFailed;
+    ProfileStore::Lock lock(dataDir, 2000); if (!lock.Held()) return StartEmpty::Busy;
+    const bool exists = GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; std::string bytes;
+    if (exists && !ProfileStore::ReadAll(path, bytes)) return StartEmpty::Busy;   // held by another program: neither damaged nor newer
+    const auto trouble = TroubleOf(bytes, exists);
+    if (trouble == FileTrouble::None) return StartEmpty::Readable;
+    if (trouble == FileTrouble::Newer) return StartEmpty::Newer;
+    if (!ProfileStore::BackupDamaged(path, bytes)) return StartEmpty::BackupFailed;
+    std::ostringstream o; Store{}.Write(o);
+    if (!ProfileStore::WriteAtomic(path, o.str())) return StartEmpty::WriteFailed;
+    base = Store{}; mine = Store{}; return StartEmpty::Done;
+}
 // « Effacer les données » (clear on exit, full clear): the file replaced by an empty store, under the lock.
 inline bool Wipe(const std::wstring& dataDir, const std::wstring& path, Store& base, Store& mine) {
     if (WritesForbidden()) return false;

@@ -228,6 +228,42 @@ int wmain(int argc, wchar_t** argv) {
         Check(!Hit(dr.SlotsForTest(), SettingsUI::EmailsHit), "3: no hook (private window): no « Adresses e‑mail » row");
         dr.Hide(false, false); dr.Dispose();
     }
+    for (const auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {   // 3 (Designer 17/12): the e-mail file unusable — damaged, newer
+        I18n::SetForProcess(lang); const std::wstring L = lang == I18n::Locale::Fr ? L"fr" : L"en"; const bool fr = lang == I18n::Locale::Fr;
+        for (int trouble = 1; trouble <= 2; ++trouble) {
+            int started = 0, checked = 0; const std::wstring tip = trouble == 1 ? L"form-entries \u00B7 code 1 (damaged)" : L"form-entries \u00B7 code 2 (version 2)";
+            auto h = hooks(); h.emails = [&](std::vector<std::wstring>& out) { out.clear(); return started > 0; };   // after the new start: a readable empty list
+            h.emailsTrouble = [&](std::wstring& t) { t = tip; return started ? 0 : trouble; };
+            h.emailsStartEmpty = [&] { ++started; };
+            h.checkUpdates = [&] { ++checked; };
+            st.autofill = true;
+            SettingsUI::Drawer dr; dr.Create(hi, owner, root, &st, h); dr.Show(SettingsUI::View::Privacy); dr.SettleForTest();
+            const auto* row = Hit(dr.SlotsForTest(), SettingsUI::EmailsHit);
+            Check(row && row->value == (fr ? L"Illisible" : L"Can\u2019t be read"), "3: unusable file: the row stays, « Illisible » in place of the count");
+            if (trouble == 1) shot(dr, L + L"-03-privacy-unreadable", 920);
+            dr.ActivateForTest(SettingsUI::EmailsHit, false); dr.SettleForTest();
+            const auto slots = dr.SlotsForTest(); const SettingsUI::Slot* title = nullptr; const SettingsUI::Slot* note = nullptr;
+            for (const auto& s : slots) { if (s.kind == Kind::EmailRow && s.tall) title = &s; if (s.kind == Kind::Note && s.index == SettingsUI::EmailsTroubleTip) note = &s; }
+            const int button = trouble == 1 ? SettingsUI::EmailsStartEmpty : SettingsUI::CheckUpdates; const auto* b = Hit(slots, button);
+            const std::wstring wantTitle = trouble == 1 ? (fr ? L"Les adresses retenues sont illisibles" : L"Saved addresses can\u2019t be read") : (fr ? L"Ces adresses viennent d\u2019une version plus récente de Browser" : L"These addresses come from a newer version of Browser");
+            std::printf("     %ls trouble %d: title %zu line(s), note %zu line(s), button %ls\n", L.c_str(), trouble, title ? title->lines.size() : 0, note ? note->lines.size() : 0, b ? b->text.c_str() : L"none");
+            Check(title && title->text == wantTitle && !title->lines.empty() && title->lines.size() <= 2, trouble == 1 ? "3: damaged: « Les adresses retenues sont illisibles », fits in 2 lines" : "3: newer: « Ces adresses viennent d’une version plus récente de Browser », fits in 2 lines");
+            Check(note && title && note->lines.size() <= 3 && note->top > title->top, "3: its sentence under the title, at most 3 lines");
+            Check(b && note && b->kind == Kind::Button && b->top > note->top && InOrder(dr, button), trouble == 1 ? "3: damaged: the neutral button « Repartir d’une liste vide »" : "3: newer: the existing « Rechercher une mise à jour », nothing that erases");
+            Check(!Hit(slots, trouble == 1 ? SettingsUI::CheckUpdates : SettingsUI::EmailsStartEmpty), "3: never the other case's button");
+            Check(!InOrder(dr, SettingsUI::EmailsResetAll), "3: « Tout retirer » inactive");
+            Check(dr.TipForTest(SettingsUI::EmailsTroubleTip).second == tip, "3: the raw detail (file name, code) in the sentence's tooltip only");
+            bool raw = false; for (const auto& s : slots) raw = raw || s.text.find(L"form-entries") != std::wstring::npos || Joined(s).find(L"code") != std::wstring::npos; Check(!raw, "3: no file name or code in the text");
+            shot(dr, L + (trouble == 1 ? L"-03-damaged" : L"-03-newer"), 920);
+            dr.ActivateForTest(button, false); dr.SettleForTest();
+            if (trouble == 1) {
+                bool emptyState = false; for (const auto& s : dr.SlotsForTest()) emptyState = emptyState || (s.kind == Kind::EmailRow && s.text == TR(settings_emails_empty));
+                Check(started == 1 && emptyState, "3: « Repartir d’une liste vide »: the host asked once, then the empty state");
+            } else Check(checked == 1, "3: newer: the button runs the existing update check");
+            dr.Hide(false, false); dr.Dispose();
+        }
+    }
+    I18n::SetForProcess(I18n::Locale::Fr);
     DestroyWindow(owner);
     std::printf("%s Réglages QC 16/12: %d checks, %d failed\n", failures ? "FAIL" : "PASS", checks, failures);
     CoUninitialize();

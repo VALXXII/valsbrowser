@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <thread>
 
 static int failures = 0, checks = 0;
 static void Check(bool ok, const char* what) { ++checks; std::printf("%s %s\n", ok ? "ok  " : "FAIL", what); if (!ok) ++failures; }
@@ -111,6 +112,40 @@ static void EngineImport(const std::wstring& dir) {
     const std::wstring other = dir + L"\\Other"; DeleteFileW(other.c_str());
     MakeWebData(other, "CREATE TABLE keywords (short_name VARCHAR);");
     Check(ReadEngineEmails(other, got, dir) == EngineImport::Nothing, "a Web Data without the autofill table: nothing");
+}
+
+// QC Réglages 3 (Designer 17/12): an unusable file told apart by its header; « Repartir d'une liste vide » keeps an exact copy.
+static void TroubleTests(const std::wstring& dir) {
+    using namespace Forms; namespace fs = std::filesystem; fs::remove_all(dir); fs::create_directories(dir);
+    const std::wstring path = dir + L"\\form-entries";
+    auto put = [&](const std::string& b) { std::ofstream(path, std::ios::binary) << b; };
+    Store s; s.Add(L"val@atelier-lumen.fr", 10); std::ostringstream o; s.Write(o); const std::string good = o.str();
+    std::string cut = good; cut.resize(cut.size() - 10); std::string changed = good; changed[changed.find('\t') - 1] ^= 1;
+    Check(TroubleOf("", false) == FileTrouble::None && TroubleOf(good, true) == FileTrouble::None, "trouble: absent or readable is none");
+    Check(TroubleOf("", true) == FileTrouble::Damaged, "trouble: an empty file that exists is damaged");
+    Check(TroubleOf(cut, true) == FileTrouble::Damaged && TroubleOf(changed, true) == FileTrouble::Damaged && TroubleOf("not ours\n", true) == FileTrouble::Damaged, "trouble: cut, changed byte, unknown header: damaged");
+    Check(TroubleOf("browser-form-entries 2\nanything\n", true) == FileTrouble::Newer && TroubleOf("browser-form-entries 17\n", true) == FileTrouble::Newer, "trouble: our header with a higher version: newer");
+    Check(TroubleOf("browser-form-entries 0\n", true) == FileTrouble::Damaged && TroubleOf("browser-form-entries x\n", true) == FileTrouble::Damaged, "trouble: a version that is not a higher number: damaged, never « update »");
+    Store base, mine;
+    put(cut); ProfileStore::DamagedStampForTest() = L"t1";
+    Check(StartEmptyList(dir, path, base, mine) == StartEmpty::Done, "start empty: a damaged file is replaced");
+    Check(Bytes(path + L".damaged-t1") == cut, "start empty: the exact copy « .damaged-<stamp> » exists first");
+    { std::istringstream in(Bytes(path)); bool d = true; const Store e = Store::Read(in, &d); Check(!d && e.Entries().empty(), "start empty: the file is now a valid empty list"); }
+    put(changed); ProfileStore::DamagedStampForTest() = L"bad|name";
+    Check(StartEmptyList(dir, path, base, mine) == StartEmpty::BackupFailed && Bytes(path) == changed, "start empty: no copy, nothing replaced (byte for byte)");
+    ProfileStore::DamagedStampForTest().clear();
+    const std::string newer = "browser-form-entries 2\nsomething we cannot read\n"; put(newer);
+    Check(StartEmptyList(dir, path, base, mine) == StartEmpty::Newer && Bytes(path) == newer, "start empty: a newer file is refused and byte for byte identical");
+    put(good); Check(StartEmptyList(dir, path, base, mine) == StartEmpty::Readable && Bytes(path) == good, "start empty: a file readable meanwhile is read again, nothing replaced");
+    put(cut);
+    {   // locked by another window (another thread holds the profile mutex): neither damaged nor newer, nothing replaced
+        HANDLE taken = CreateEventW(nullptr, TRUE, FALSE, nullptr), release = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        std::thread other([&] { ProfileStore::Lock l(dir, 1000); SetEvent(taken); WaitForSingleObject(release, 10000); });
+        WaitForSingleObject(taken, 5000);
+        Check(StartEmptyList(dir, path, base, mine) == StartEmpty::Busy && Bytes(path) == cut, "start empty: the profile locked elsewhere: busy, nothing replaced");
+        SetEvent(release); other.join(); CloseHandle(taken); CloseHandle(release);
+    }
+    fs::remove_all(dir);
 }
 
 static void Reports() {
@@ -299,7 +334,7 @@ int wmain(int argc, wchar_t** argv) {
     const std::wstring out = argc > 2 ? argv[2] : Root + L"\\build\\form-memory";
     std::filesystem::create_directories(out);
     for (auto* name : NativeChrome::FontFiles) AddFontResourceExW((Root + L"\\assets\\fonts\\" + name).c_str(), FR_PRIVATE, nullptr);
-    Values(); StoreTests(out + L"\\store"); EngineImport(out); Reports(); RowsTests(); Placement(); Words(); ScriptTests(out); Surfaces(out); KeyPill(out);
+    Values(); StoreTests(out + L"\\store"); TroubleTests(out + L"\\trouble"); EngineImport(out); Reports(); RowsTests(); Placement(); Words(); ScriptTests(out); Surfaces(out); KeyPill(out);
     std::printf("%s form memory / list under the field / validation bubble: %d checks, %d failed\n", failures ? "FAIL" : "PASS", checks, failures);
     CoUninitialize();
     return failures ? 1 : 0;
