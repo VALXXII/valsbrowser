@@ -419,6 +419,20 @@ int main(){
             contextToast.ActivateForTest(NativeChrome::ContextToast::Toast::ActionHit);run();
             Expect(contextToast.Visible()&&contextToast.Current().action==L"Réessayer"&&!PopupsAreAllowed(L"https://exemple.test")
                    &&count(logText(),"POPUP allowed list: file not read, not saved")==2,"« Réessayer » failing again: the notice comes back with that failure's reason");
+            {   // Another profile shown in this window before « Réessayer » runs (its click goes through Defer): nothing written there.
+                const std::wstring other=L"build/elements-integration/popups-other",mine=dataDir;std::filesystem::remove_all(other,ec);std::filesystem::create_directories(other,ec);
+                dataDir=other;contextToast.ActivateForTest(NativeChrome::ContextToast::Toast::ActionHit);run();dataDir=mine;
+                const std::string log2=logText();
+                Expect(!std::filesystem::exists(other+L"/popups-allowed")&&count(log2,"POPUP allow retry dropped: another profile is shown")==1&&log2.find("exemple")==std::string::npos
+                       &&!PopupsAreAllowed(L"https://exemple.test"),"the profile changed before « Réessayer » ran: nothing written in the other profile, logged without the site");
+                std::filesystem::remove_all(other,ec);
+            }
+            if(allow>=0)originPrompt.Surface().ActivateForTest(MD::Dialog::ButtonHit((size_t)allow));run();   // not saved again: the notice is back
+            SiteChoiceNoticeLeaves();
+            Expect(!contextToast.Visible(),"a profile switch (SwitchWorkspace): the notice of a choice not saved goes, its « Réessayer » with it");
+            {NativeChrome::ContextToast::Spec o;o.automationId=L"OtherNotice";o.message=L"Autre notice";contextToast.Show(o,PageScreenRect(),[](bool){});
+             SiteChoiceNoticeLeaves();Expect(contextToast.Visible(),"another notice stays");contextToast.HideNow();}
+            if(allow>=0)originPrompt.Surface().ActivateForTest(MD::Dialog::ButtonHit((size_t)allow));run();   // the notice back for the last step
             std::filesystem::remove(dir+L"/popups-allowed",ec);   // readable again (the empty folder goes)
             contextToast.ActivateForTest(NativeChrome::ContextToast::Toast::ActionHit);run();
             bool gone=true;for(const auto& b:originPrompt.Surface().CurrentSpec().buttons)gone=gone&&b.id!=OP::Id::AllowTabs;

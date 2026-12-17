@@ -508,6 +508,9 @@ void SiteChoiceNotSaved(ListSave why,std::function<void()> retry){
     if(again){s.action=TR(profile_undo_retry);s.durationMs=0;s.closable=true;}   // as the profile that could not be restored
     contextToast.Show(s,PageScreenRect(),[again,retry](bool acted){if(again&&acted&&!halted)Defer(retry);});
 }
+// A profile switch in this window (profile-workspace.h SwitchWorkspace): the notice of a choice not saved belongs to the
+// profile that leaves (its « Réessayer » would act there); it goes, only if it is the one shown.
+void SiteChoiceNoticeLeaves(){if(contextToast.Visible()&&contextToast.Current().automationId==L"SiteChoiceNotSaved")contextToast.Hide();}
 // « Ne plus bloquer » in the status popover: `requester` (the site the popover was opened about) out of the list; the
 // chip of `tab` (the popover's) leaves if it still shows that site's block (review 1: the tab may be elsewhere by now).
 bool ScreenShareUnblock(const std::wstring& requester,const std::weak_ptr<Tab>& tab){
@@ -515,7 +518,9 @@ bool ScreenShareUnblock(const std::wstring& requester,const std::weak_ptr<Tab>& 
     const ListSave saved=SetScreenShareBlocked(requester,false);
     if(saved!=ListSave::Saved){
         Log(L"SCREEN CAPTURE unblock not saved: the site stays blocked");
-        SiteChoiceNotSaved(saved,[requester,tab]{if(ScreenShareUnblock(requester,tab))originPrompt.ChoiceSaved(OP::Permission::ScreenCapture,requester);});
+        SiteChoiceNotSaved(saved,[requester,tab,dir=dataDir]{   // the profile may change between the click and its Defer
+            if(dataDir!=dir){Log(L"SCREEN CAPTURE unblock retry dropped: another profile is shown");return;}
+            if(ScreenShareUnblock(requester,tab))originPrompt.ChoiceSaved(OP::Permission::ScreenCapture,requester);});
         return false;}
     auto t=tab.lock();auto* st=SiteStateOf(t);
     if(st&&!st->demo&&st->requester==requester){SiteRequest::Remove(st->g.blocked,SiteRequest::Kind::ScreenCapture);SyncRequestChip();RefreshRequestChip();}
@@ -553,7 +558,9 @@ bool PopupsAllowFromPrompt(const std::wstring& site,const std::weak_ptr<Tab>& ta
     const ListSave saved=SetPopupsAllowed(site,true);
     if(saved!=ListSave::Saved){
         Log(L"POPUP allow not saved: the site stays refused without a click");
-        SiteChoiceNotSaved(saved,[site,tab]{if(PopupsAllowFromPrompt(site,tab))originPrompt.ChoiceSaved(OP::Permission::Popups,site);});
+        SiteChoiceNotSaved(saved,[site,tab,dir=dataDir]{   // the profile may change between the click and its Defer
+            if(dataDir!=dir){Log(L"POPUP allow retry dropped: another profile is shown");return;}
+            if(PopupsAllowFromPrompt(site,tab))originPrompt.ChoiceSaved(OP::Permission::Popups,site);});
         return false;}
     auto t=tab.lock();auto* st=SiteStateOf(t);
     if(st&&!st->demo&&st->origin==site){SiteRequest::Remove(st->g.blocked,SiteRequest::Kind::Popups);st->popups.clear();SyncRequestChip();RefreshRequestChip();}
