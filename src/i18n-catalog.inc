@@ -183,7 +183,8 @@ I18N(settings_emails_busy_short, L"Une autre fenêtre de Browser écrit dans ce 
 I18N(settings_emails_write_failed, L"Le fichier n’a pas pu être écrit sur le disque. Vérifiez qu’il reste de la place, puis réessayez.", L"The file couldn’t be written to the disk. Check there is free space, then try again.")
 I18N(settings_emails_file_damaged, L"Le fichier des adresses est abîmé : rien n’a changé. Vous pouvez repartir d’une liste vide dans « Adresses e‑mail ».", L"The address file is damaged: nothing changed. You can start with an empty list in “Email addresses”.")
 I18N(settings_emails_file_newer, L"Ces adresses viennent d’une version plus récente de Browser : rien n’a changé. Mettez Browser à jour pour les retrouver.", L"These addresses come from a newer version of Browser: nothing changed. Update Browser to get them back.")
-I18N(settings_emails_unreadable, L"Illisible", L"Can’t be read")  // QC Réglages 3, the « Adresses e‑mail » row: never the password vault's entry
+// QC Réglages 3, the « Adresses e‑mail » row: its own entry, never the password vault's.
+I18N(settings_emails_unreadable, L"Illisible", L"Can’t be read")
 I18N(settings_emails_damaged_title, L"Les adresses retenues sont illisibles", L"Saved addresses can’t be read")
 I18N(settings_emails_damaged_note, L"Le fichier qui les garde est abîmé. Browser ne peut pas les afficher ni en retenir de nouvelles.", L"The file that keeps them is damaged. Browser can’t show them or save new ones.")
 I18N(settings_emails_start_empty, L"Repartir d’une liste vide", L"Start with an empty list")
