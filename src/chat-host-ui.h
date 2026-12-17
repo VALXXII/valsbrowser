@@ -1048,14 +1048,30 @@ void OnPanelMessage(const std::string& json) {
         return;
     }
     // Case 15 (contract 1.4 « annotation.show »): a row of the « terminées » chip — its element brought on screen (soft scroll)
-    // and framed a moment, as the chips' peek does (R26). Its selector is known from this session only: the element sent with
-    // the message, or a list / get result; unknown (an older conversation, another page): nothing happens, the log says why.
+    // and framed a moment, as the chips' peek does (R26). Its selector comes from this session (the element sent with the
+    // message, a list / get result) or else from the annotation store by its id; gone, or on another page: nothing on screen, the log says why.
     if (type == "annotation.show") {
-        const std::string id = m.Text("id", 64); const auto it = annotationTargets.find(id);
-        if (it == annotationTargets.end() || it->second.selector.empty()) { Diag(L"annotation.show: no selector known for this annotation in this session"); return; }   // i18n-exempt: log detail
+        const std::string id = m.Text("id", 64);
+        const auto show = [](const std::string& selector) {
 #if CHAT_HAS_TRANSITION
-        if (auto t = ChatTab()) { Query(t, L"peek", W(AnnotationHost::PeekArg(it->second.selector, true)), nullptr); if (post) SetTimer(post, PeekTimer, 1600, nullptr); }
+            if (auto t = ChatTab()) { Query(t, L"peek", W(AnnotationHost::PeekArg(selector, true)), nullptr); if (post) SetTimer(post, PeekTimer, 1600, nullptr); }
+#else
+            (void)selector;
 #endif
+        };
+        if (const auto it = annotationTargets.find(id); it != annotationTargets.end() && !it->second.selector.empty()) { show(it->second.selector); return; }
+        // Not learnt in this session (a conversation opened again): read from the annotation store by its id, off the UI thread.
+        // Gone, or its element on another page: the same as the message's element card — nothing on screen, the log says why.
+        if (id.rfind("ann_", 0) != 0) { Diag(L"annotation.show: not an annotation id"); return; }   // i18n-exempt: log detail
+        auto found = std::make_shared<ChatTools::TargetFacts>();
+        Ann::Run([id, found] {
+                BA::Entry e; std::lock_guard<std::mutex> g(Ann::writeLock);
+                if (Ann::Store().Find(id, e).ok()) { found->id = id; found->selector = e.annotation.target.selector; found->name = e.annotation.target.accessibleName; }
+            }, [id, found, show] {
+                if (found->selector.empty()) { Diag(L"annotation.show: annotation not in the store, or without a selector"); return; }   // i18n-exempt: log detail
+                if (annotationTargets.size() < 2000) annotationTargets[id] = *found;
+                show(found->selector);
+            });
         return;
     }
     if (type == "bubble.size") {   // contract B 1.8, + R3 overflow (§20)

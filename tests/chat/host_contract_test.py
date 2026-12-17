@@ -743,8 +743,10 @@ check(0 <= ct.find('turn.notes.Final(') < ct.find('m.Set("notesDone"') < ct.find
       'cas 15: the list (notesDone) goes with the turn\'s end and is kept with the conversation, computed with the same outcome as the elements\' closing')
 check('TR(chat_ann_turn_stopped)' in ct and 'o.Set("reason", Str(n.reason))' in ct and 'Str(t.text' not in ct, 'cas 15: a line given back by « Arrêter » says « tour arrêté »; reasons as recorded (cleaned or ours)')
 sh = block_after(ui, 'if (type == "annotation.show")')
-check('annotationTargets.find(id)' in sh and 'AnnotationHost::PeekArg(it->second.selector, true)' in sh and 'SetTimer(post, PeekTimer' in sh and 'Diag(' in sh,
-      'cas 15: « annotation.show » brings the element on screen and frames it (the peek), a known selector only, else the log says why')
+check('annotationTargets.find(id)' in sh and 'AnnotationHost::PeekArg(selector, true)' in sh and 'SetTimer(post, PeekTimer' in sh and 'Diag(' in sh,
+      'cas 15: « annotation.show » brings the element on screen and frames it (the peek), else the log says why')
+check(0 <= sh.find('annotationTargets.find(id)') < sh.find('Ann::Run(') and 'Ann::Store().Find(id, e)' in sh and 'std::lock_guard<std::mutex> g(Ann::writeLock)' in sh and sh.find('show(found->selector)') > sh.find('Ann::Run('),
+      'review 3: an annotation this session does not know (conversation opened again) is read from the store by its id, off the UI thread, then shown')
 check('if (w == PeekTimer) { KillTimer(h, PeekTimer);' in ui and 'PeekArg("", false)' in ui[ui.find('if (w == PeekTimer)'):ui.find('if (w == PeekTimer)') + 220], 'cas 15: the frame goes after a moment (PeekTimer), the timer killed')
 
 ok = all(checks)   # every contract above counts (the checks added after the first total were printed but never failed the run)
