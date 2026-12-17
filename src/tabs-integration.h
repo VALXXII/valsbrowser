@@ -112,14 +112,88 @@ void TabsSavedAgain(const wchar_t* id){
 }
 
 // ---- Point 13: the close question says what really happens to the window's tabs ------------------------------------
-// Another window of the profile still open: this window's session is removed at its close (WindowSessions::Release);
-// the profile's last window: they come back at the next start only with « Rouvrir les onglets » on (« Effacer en
-// quittant » keeps the session file: WipeLocalTraceFiles erases the history, the downloads list and the log only).
-// Not reopened and « Effacer en quittant » on: the history is erased at this very close (ClearOnExitAndClose), so their
-// pages are not in it either. Never Ctrl+Maj+T: the closed tabs list is the window's own and goes with it.
+// Another window of the profile still open (3): this window is set aside at its close (WindowSessions::Release,
+// ClosedWindowText) and Ctrl+Maj+T in another window brings it back. The profile's last window: its tabs come back at
+// the next start only with « Rouvrir les onglets » on (1; « Effacer en quittant » keeps the session file:
+// WipeLocalTraceFiles erases the history, the downloads list and the log only). Not reopened and « Effacer en quittant »
+// on (2): the history is erased at this very close (ClearOnExitAndClose), so their pages are not in it either.
 int CloseWindowNote(){
-    const bool reopenAtStart=settings.restoreTabs&&(windowId.empty()||!WindowSessions::OthersOpen(dataDir,windowId));
-    return reopenAtStart?1:settings.clearOnExit?2:0;
+    if(!windowId.empty()&&WindowSessions::OthersOpen(dataDir,windowId))return 3;
+    return settings.restoreTabs?1:settings.clearOnExit?2:0;
+}
+// The window's state when it closes among others: tabs, active tab, split views, titles and place. Empty (nothing set
+// aside): a private window, the smoke runs, a session never ready, a stopped engine, the update's install handoff.
+std::string ClosedWindowText(){
+    if(smoke||privateWindow||!sessionReady||halted||closeWithoutPrompt||!window||pages.empty()||pages.size()>128)return {};
+    BrowserSession::State state;state.active=std::clamp(current,0,(int)pages.size()-1);std::vector<std::string> titles;
+    for(auto& tab:pages){state.urls.push_back(tab->home?"":Utf8(tab->uri));titles.push_back(Utf8(tab->title));}
+    state.groups=SessionGroups();
+    WINDOWPLACEMENT wp{sizeof(wp)};RECT place{};bool maximized=false;
+    if(!InFullscreen()&&GetWindowPlacement(window,&wp)){place=wp.rcNormalPosition;maximized=IsZoomed(window)!=FALSE;}   // full screen: Windows' usual place
+    return WindowSessions::Closed::Text(WindowSessions::Closed::NowMs(),place,maximized,titles,state);
+}
+// The newest closed window of the profile, if Ctrl+Maj+T reopens it (closed after this window's last closed tab).
+bool NewestClosedWindow(WindowSessions::Closed::Entry& out,bool onlyIfNewest){
+    if(smoke||privateWindow||windowId.empty())return false;
+    auto list=WindowSessions::Closed::List(dataDir);if(list.empty())return false;
+    if(onlyIfNewest&&!closedTabs.empty()&&closedTabs.back().closedAt>=list.front().closedAt)return false;
+    out=std::move(list.front());return true;
+}
+std::function<bool(const std::wstring& id,const std::wstring& extra)> reopenLaunchForTest;   // host tests: no process started
+// Ctrl+Maj+T, « Rouvrir la fenêtre fermée » (menus), the profile menu's row (`tab`: the preview's tab to show first).
+// A new window process adopts the set-aside session (handed over like « Nouvelle fenêtre »), at its old place.
+bool ReopenClosedWindow(int tab,bool onlyIfNewest){
+    WindowSessions::Closed::Entry newest;if(halted||!NewestClosedWindow(newest,onlyIfNewest))return false;
+    WindowSessions::Closed::Entry e;if(!WindowSessions::Closed::Take(dataDir,newest.id,e)){Log(L"WINDOW reopen: taken by another window");return false;}
+    if(tab>=0&&tab<(int)e.state.urls.size())e.state.active=tab;
+    std::ostringstream o;BrowserSession::Write(o,e.state);
+    const std::wstring id=WindowSessions::NewId();
+    if(!WindowSessions::WriteHandover(dataDir,id,o.str())){   // put back: nothing lost, the failure said
+        std::vector<std::string> titles;for(auto& t:e.titles)titles.push_back(Utf8(t));
+        {ProfileStore::Lock lock(dataDir,10000);WindowSessions::Closed::Put(dataDir,e.id,WindowSessions::Closed::Text(e.closedAt,e.place,e.maximized,titles,e.state));}
+        ShowWindowLaunchFailed(L"");return true;}
+    std::wstring extra=L" --reopened "+std::to_wstring(e.state.urls.size());   // i18n-exempt: command line
+    if(e.place.right>e.place.left&&e.place.bottom>e.place.top)extra+=L" --window-place at"+std::to_wstring(e.place.left)+L","+std::to_wstring(e.place.top)+L","+std::to_wstring(e.place.right)+L","+std::to_wstring(e.place.bottom)+(e.maximized?L",1":L",0");   // i18n-exempt: command line
+    if(!(reopenLaunchForTest?reopenLaunchForTest(id,extra):LaunchWindow(id,extra)))ShowWindowLaunchFailed(id);else Log(L"WINDOW reopened "+id+L" ("+std::to_wstring(e.state.urls.size())+L" tabs)");
+    return true;
+}
+// The menus' row: « Rouvrir la fenêtre fermée  3 onglets » when Ctrl+Maj+T reopens a window, else the tab row as before.
+CM::Item ReopenMenuItem(int id){
+    WindowSessions::Closed::Entry e;
+    if(NewestClosedWindow(e,true)){auto item=CM::Command(id,TR(cmd_reopen_window),TR(key_ctrl_shift_t));item.second=TRP(closed_window_tabs,(int)e.state.urls.size());item.help=item.second;   /* read too, not only seen */return item;}
+    return CM::Command(id,TR(cmd_reopen_tab),TR(key_ctrl_shift_t),!closedTabs.empty());
+}
+// The profile menu's « Rouvrir la fenêtre fermée » row and its preview: the newest closed window of the profile.
+void ClosedWindowMenu(NativeChrome::ProfileMenu::Model& m){
+    if(m.privateWindow)return;m.reopenRow=true;
+    WindowSessions::Closed::Entry e;if(!NewestClosedWindow(e,false))return;
+    m.closed.name=TR(closed_window_tabs_of);m.closed.windows=1;
+    for(size_t i=0;i<e.state.urls.size();++i){
+        NativeChrome::ProfileMenu::Tab t;const std::wstring url=WindowSessions::Closed::FromUtf8(e.state.urls[i]);
+        t.site=SiteHost(url);t.title=i<e.titles.size()?e.titles[i]:L"";if(t.title.empty())t.title=t.site.empty()?std::wstring(TR(tab_new)):t.site;
+        if(!t.site.empty())t.icon=SiteIcon(t.site);t.session=e.id;t.index=(int)i;m.closed.tabs.push_back(std::move(t));}
+}
+// The reopened window's own start: --reopened <tabs> (the announcement) and --window-place at<l>,<t>,<r>,<b>,<maximized>
+// (« at »: a screen left of the main one has negative coordinates, and a value starting with « - » is not read as one). Blanked
+// out of the command line once read: an update's relaunch of this window is not a reopening.
+int reopenedTabs=0;RECT reopenedPlace{};bool reopenedMaximized=false;
+void ReopenedWindowArgs(const wchar_t* args){
+    if(!args)return;wchar_t* line=const_cast<wchar_t*>(args);
+    auto blank=[](wchar_t* from){wchar_t* e=from;while(*e&&*e!=L' ')++e;while(*e==L' ')++e;while(*e&&*e!=L' ')++e;for(wchar_t* c=from;c<e;++c)*c=L' ';};
+    if(wchar_t* r=wcsstr(line,L"--reopened ")){reopenedTabs=std::max(0,_wtoi(r+11));blank(r);}
+    if(wchar_t* p=wcsstr(line,L"--window-place ")){long l=0,t=0,r=0,b=0;int m=0;if(swscanf(p+15,L"at%ld,%ld,%ld,%ld,%d",&l,&t,&r,&b,&m)==5&&r>l&&b>t){reopenedPlace={l,t,r,b};reopenedMaximized=m!=0;}blank(p);}
+}
+// Before the window is first shown: its old place, if that screen is still there.
+void ReopenedWindowPlace(int& show){
+    if(!window||reopenedPlace.right<=reopenedPlace.left||!MonitorFromRect(&reopenedPlace,MONITOR_DEFAULTTONULL))return;
+    WINDOWPLACEMENT wp{sizeof(wp)};if(!GetWindowPlacement(window,&wp))return;
+    wp.rcNormalPosition=reopenedPlace;wp.showCmd=SW_HIDE;wp.flags=0;
+    if(SetWindowPlacement(window,&wp)&&reopenedMaximized)show=SW_SHOWMAXIMIZED;
+}
+// « Fenêtre rouverte, 3 onglets », once its tabs are back.
+void ReopenedWindowAnnounce(){
+    if(reopenedTabs<=0)return;reopenedTabs=0;const std::wstring text=TRP(window_reopened,(int)pages.size());
+    TabsAnnounce(AccessibleTabKey(current),text,L"WindowReopened" /* i18n-exempt: UIA activity id */);
 }
 
 // ---- Point 10 (and Fenêtres 26): « Rouvrir l'onglet fermé » at the 128-tab limit -----------------------------------------

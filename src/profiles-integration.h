@@ -143,6 +143,7 @@ DWORD_PTR SendProfileCommand(HWND target,const std::wstring& text){COPYDATASTRUC
 
 // ---- the menu ------------------------------------------------------------------------------------
 std::wstring SiteHost(const std::wstring& url){std::wstring h=url;const auto s=h.find(L"://");if(s!=std::wstring::npos)h=h.substr(s+3);const auto e=h.find_first_of(L"/?#:");if(e!=std::wstring::npos)h=h.substr(0,e);return h;}
+void ClosedWindowMenu(PM::Model& m);bool ReopenClosedWindow(int tab,bool onlyIfNewest);   // « Onglets » 13 (src/tabs-integration.h)
 PM::Model ProfileMenuModel(){
     PM::Model m;m.tabCount=(int)pages.size();
     for(const auto& p:profileRegistry.items){
@@ -159,6 +160,7 @@ PM::Model ProfileMenuModel(){
         if(row.current&&std::none_of(live.begin(),live.end(),[](const Profiles::WindowInfo& w){return w.sessionId==windowId;})){row.windows=std::max(row.windows,1);}
         m.profiles.push_back(std::move(row));
     }
+    ClosedWindowMenu(m);
     return m;
 }
 RECT ProfileButtonScreen(){FocusAnchor(L"profile menu"); /* i18n-exempt: log tag. Mode Focus: the profile menu (Ctrl+Maj+M too) opens under the panel at rest */if(chrome.sidebar){const RECT c=RegionScreen(900);if(c.right>c.left)return c;} /* the side layouts: the column's profile button (in Focus, the column back at rest) */const auto p=NativeChrome::Design::ProfileButton::Plate();RECT r=ChromePx({p.left,p.top,p.right,p.bottom});MapWindowPoints(window,nullptr,(POINT*)&r,2);return r;}
@@ -201,6 +203,7 @@ void ProfileMenuOpen(bool keyboard){
     case PM::Action::OpenTab:OpenTabIn(choice.profile,choice.session,choice.tab);break;
     case PM::Action::RowMenu:ProfileRowMenu(choice.profile,choice.at,choice.keyboard);break;
     case PM::Action::NewWindow:OpenProfileInNewWindow(choice.profile);break;   // the row's context action through UI Automation
+    case PM::Action::ReopenWindow:ReopenClosedWindow(choice.tab,false);break;   // « Rouvrir la fenêtre fermée » (src/tabs-integration.h)
     default:if(keyboard){keyboardFocus=900;SetFocus(window);InvalidateChrome();}break;
     }
 }

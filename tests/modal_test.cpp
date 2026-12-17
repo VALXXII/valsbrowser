@@ -259,15 +259,28 @@ int wmain(int argc, wchar_t** argv) {
         Check(calls3 == 1, "dispose while open: done once");
     }
     {   // A6 presets (Paper text) and the download variant turns destructive.
-        auto a = Modal::CloseWindowSpec(12);
+        auto a = Modal::CloseWindowSpec(12, L"", L"", 3);   // another window of the profile stays open (EY9-0)
         Check(a.title == L"Fermer 12 onglets ?" && a.checkLabel == L"Ne plus demander" && a.buttons[1].role == Modal::Role::Primary, "close window: Paper text");
         auto b = Modal::CloseWindowSpec(3, L"orca-windows-setup.exe", L"50.4/200.0MB");
         Check(b.checkLabel.empty() && b.buttons[1].role == Modal::Role::Danger && b.infos.size() == 1, "close window + download: destructive, no check");
         // A6 420 (Paper EY9-0, comment c-npdt3g): width, caps after the body, check on the actions row.
         Check(a.width == 420 && b.width == 420 && Modal::ClearDataSpec().width == 0, "close window: 420 DIP for this confirmation only");
-        // Quality review 16/12, « Onglets » 13: no Ctrl+Maj+T promise (it never reopens a closed window's tabs): the
-        // history, or the next start for the profile's last window with « Rouvrir les onglets » on.
-        Check(a.body == L"Vous les retrouverez dans l'historique." && a.bodyKeys.empty() && a.checkInActions, "close window: no Ctrl Maj T promise, the history");
+        // Quality review 16/12, « Onglets » 13: the body says what really happens. Another window open: Ctrl+Maj+T reopens
+        // this one; the profile's last window: the next start with « Rouvrir les onglets » on, else not reopened.
+        Check(a.body == L"Vous pourrez rouvrir la fenêtre avec" && a.bodyKeys.size() == 3 && a.bodyKeys[0] == L"Ctrl" && a.bodyKeys[1] == L"Maj" && a.bodyKeys[2] == L"T" && a.checkInActions, "close window, another window open: « Vous pourrez rouvrir la fenêtre avec Ctrl Maj T »");
+        {   const auto off = Modal::CloseWindowSpec(12);
+            Check(off.body == L"Ils ne seront pas rouverts au prochain démarrage. Les pages restent dans l’Historique." && off.bodyKeys.empty(), "close window, last window, not reopened: the pages stay in the history");
+            for (auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {
+                const std::wstring tag = lang == I18n::Locale::Fr ? L"fr" : L"en";
+                I18n::SetForProcess(lang); d.Show(Modal::CloseWindowSpec(12), Area(), [](const Modal::Result&) {});
+                const float h = d.HeightForTest(); std::printf("     close window, not reopened (%ls): %.1f DIP high\n", tag.c_str(), h);
+                Check(h > 126 + 8 && h <= 126 + 28, std::string("close window, not reopened: two body lines, nothing cut (") + (lang == I18n::Locale::Fr ? "fr" : "en") + ")");
+                d.RenderForTest(root + L"/build/popups/a6-close-not-reopened-" + tag + L".png", 96); d.KeyForTest(VK_ESCAPE); d.FinishAnimationsForTest();
+                d.Show(Modal::CloseWindowSpec(12, L"", L"", 3), Area(), [](const Modal::Result&) {});
+                Check(d.HeightForTest() <= 126 + 0.5f && d.HeightForTest() >= 124 - 0.5f, std::string("close window, another window open: one line, caps inline (") + (lang == I18n::Locale::Fr ? "fr" : "en") + ")");
+                d.RenderForTest(root + L"/build/popups/a6-close-reopen-keys-" + tag + L".png", 96); d.KeyForTest(VK_ESCAPE); d.FinishAnimationsForTest();
+            }
+            I18n::SetForProcess(I18n::Locale::Fr); }
         {   const auto last = Modal::CloseWindowSpec(12, L"", L"", true);
             Check(last.body == L"Les onglets seront rouverts au prochain démarrage." && last.bodyKeys.empty() && last.checkLabel == a.checkLabel, "close window: last window, reopened at the next start"); }
         {   const auto cleared = Modal::CloseWindowSpec(12, L"", L"", 2);
