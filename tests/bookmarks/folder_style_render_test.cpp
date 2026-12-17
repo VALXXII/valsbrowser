@@ -15,6 +15,7 @@
 #define _UNICODE
 #endif
 #include <windows.h>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -135,7 +136,7 @@ int wmain(int argc, wchar_t** argv) {
     for (UINT dpi : {96u, 192u}) {
         const float k = dpi / 96.f; const std::wstring sfx = dpi == 96 ? L"" : L"@2x";
         // 1 · Hover: the palette button lit under the pointer.
-        drawer.ScrollForTest(0); drawer.HoverForTest(BookmarksUI::RowHit(veille) + 2); Sleep(260);
+        drawer.SettleForTest(); drawer.ScrollForTest(0); drawer.HoverForTest(BookmarksUI::RowHit(veille) + 2); Sleep(260);
         Check(drawer.RenderForTest(root, file(L"1-tiroir-survol" + sfx).c_str(), dpi, 300, false), "1 drawer, Veille hovered");
         if (dpi == 192) {
             const float top = drawer.RowTopForTest(veille); const D2D1_RECT_F tile{Downloads::Panel::padding + BookmarksUI::Layout::indent, top, Downloads::Panel::padding + BookmarksUI::Layout::indent + 32, top + 32};
@@ -165,7 +166,7 @@ int wmain(int argc, wchar_t** argv) {
         for (int i = 0; i < 4; ++i) drawer.KeyForTest(VK_RIGHT);
         Check(drawer.PickerForTest().focus == P::Model::CellOf(19) && drawer.Focus() == BookmarksUI::PickerBase + P::Model::CellOf(19), "arrows: rocket");
         Check(drawer.PickerHintForTest().size() == 2, "hint: two lines (board 23RD-0)");
-        drawer.ScrollForTest(0); Check(drawer.RenderForTest(root, file(L"2-selecteur-clavier" + sfx).c_str(), dpi, 470, true), "2 drawer, picker open, keyboard focus");
+        drawer.SettleForTest(); drawer.ScrollForTest(0); Check(drawer.RenderForTest(root, file(L"2-selecteur-clavier" + sfx).c_str(), dpi, 470, true), "2 drawer, picker open, keyboard focus");   // the picker's fold settled (QC Adresse 16)
         if (dpi == 192) {
             const float pt = drawer.PickerTopForTest(); const float left = BookmarksUI::Layout::pickerLeft + P::padding, stops = pt + P::padding, grid = stops + P::swatch + P::gap;
             const auto chosen = P::Stop(P::Model::CellOf(15), left, stops, grid), focus = P::Stop(P::Model::CellOf(19), left, stops, grid);
@@ -182,7 +183,7 @@ int wmain(int argc, wchar_t** argv) {
         Check(drawer.Picking() == demo.divers && drawer.PickerForTest().color == -1 && drawer.PickerForTest().icon == 0 && drawer.PickerForTest().focus == -1, "click on Divers' palette: picker on « Sans couleur », no keyboard focus");
         std::wstring hint; for (const auto& l : drawer.PickerHintForTest()) hint += (hint.empty() ? L"" : L" ") + l;
         Check(hint.find(L"Sans couleur ni ic") == 0 || hint.find(L"No color") == 0, "no colour: the board 4 explanation (240T-0)");
-        drawer.ScrollForTest(0); Check(drawer.RenderForTest(root, file(L"4-sans-couleur" + sfx).c_str(), dpi, 600, false), "4 drawer, no colour");
+        drawer.SettleForTest(); drawer.ScrollForTest(0); Check(drawer.RenderForTest(root, file(L"4-sans-couleur" + sfx).c_str(), dpi, 600, false), "4 drawer, no colour");
         drawer.ActivateForTest(BookmarksUI::RowHit(divers) + 2, false);
         Check(drawer.Picking() == 0, "the palette button again folds it");
     }
@@ -201,6 +202,37 @@ int wmain(int argc, wchar_t** argv) {
         drawer.KeyForTest(VK_ESCAPE); Check(visiting == 0 && drawer.Picking() == 0, "Escape ends the visit");
         // Delete on a folder row still removes (its first action), not the palette.
         bool removed = false; (void)removed;
+    }
+
+    // ---- QC Adresse 16: folders and the picker fold on the History drawer's curve; the logical list changes at once ----
+    {
+        drawer.SettleForTest(); drawer.ScrollForTest(0); drawer.SetReducedMotion(false);
+        const size_t n0 = drawer.Rows().size(); const float b0 = drawer.ContentBottomForTest(false);
+        Check(!drawer.FoldingForTest() && drawer.Rows()[0].folder && drawer.Rows()[0].open && n0 > 2, "the bar root is open, nothing folding at rest");
+        drawer.ActivateForTest(BookmarksUI::RowHit(0), false);   // its chevron row: fold
+        const size_t n1 = drawer.Rows().size(); const float shown = drawer.ContentBottomForTest(false), settled = drawer.ContentBottomForTest(true);
+        Check(n1 < n0 && !drawer.Rows()[0].open, "closing: its rows leave the list at once (keyboard, UIA, drag)");
+        Check(drawer.FoldingForTest() && drawer.GhostsForTest() == n0 - n1, "they fold away as ghosts (drawn, never hit)");
+        Check(settled < b0 - 1 && shown > settled + 1, "the list will end higher, but glides there (not at once)");
+        Sleep(600);
+        Check(!drawer.FoldingForTest() && drawer.GhostsForTest() == 0 && std::fabs(drawer.ContentBottomForTest(false) - settled) < .01f, "folded: ghosts gone, no lane left at rest");
+        drawer.ActivateForTest(BookmarksUI::RowHit(0), false); Sleep(90);
+        const float mid = drawer.ContentBottomForTest(false);
+        Check(drawer.Rows().size() == n0 && mid > settled + 1 && mid < b0 - 1, "opening: its rows are back at once, the block grows");
+        drawer.ActivateForTest(BookmarksUI::RowHit(0), false); const float turn = drawer.ContentBottomForTest(false);
+        Check(std::fabs(turn - mid) < .15f * (b0 - settled), "interrupted: it turns from where it is (no jump)");
+        drawer.ActivateForTest(BookmarksUI::RowHit(0), false); Sleep(600); Check(!drawer.FoldingForTest() && std::fabs(drawer.ContentBottomForTest(false) - b0) < .01f, "reopened: back to the full list");
+        // The « Personnaliser » picker unfolds under its folder, and folds away as it was.
+        const int v = rowOf(demo.veille); const float pb0 = drawer.ContentBottomForTest(false);
+        drawer.ActivateForTest(BookmarksUI::RowHit(v) + 2, false);
+        Check(drawer.Picking() == demo.veille && drawer.FoldingForTest() && drawer.ContentBottomForTest(true) > drawer.ContentBottomForTest(false) + 1, "the picker unfolds (the rows under it glide down)");
+        Sleep(600); const float pb1 = drawer.ContentBottomForTest(false); Check(!drawer.FoldingForTest() && pb1 > pb0 + 1, "unfolded");
+        drawer.KeyForTest(VK_ESCAPE);
+        Check(drawer.Picking() == 0 && drawer.FoldingForTest() && drawer.ContentBottomForTest(false) > pb0 + 1, "Escape: closed at once for the keyboard, folding away on screen");
+        Sleep(600); Check(!drawer.FoldingForTest() && std::fabs(drawer.ContentBottomForTest(false) - pb0) < .01f, "folded away");
+        drawer.SetReducedMotion(true); drawer.ActivateForTest(BookmarksUI::RowHit(0), false);
+        Check(!drawer.FoldingForTest() && drawer.GhostsForTest() == 0, "reduced motion: a folder folds at once");
+        drawer.ActivateForTest(BookmarksUI::RowHit(0), false); drawer.SetReducedMotion(false);
     }
 
     // ---- The popover (right click → « Personnaliser… ») and the folder's menu (board 3) ---------------------------

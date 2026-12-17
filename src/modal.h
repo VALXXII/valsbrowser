@@ -102,6 +102,8 @@ inline constexpr const char* caretDown = "M216.49,104.49l-80,80a12,12,0,0,1-17,0
 inline constexpr const char* caretRight = "M184.49,136.49l-80,80a12,12,0,0,1-17-17L159,128,87.51,56.49a12,12,0,1,1,17-17l80,80A12,12,0,0,1,184.49,136.49Z";
 inline constexpr const char* close = "M208.49,191.51a12,12,0,0,1-17,17L128,145,64.49,208.49a12,12,0,0,1-17-17L111,128,47.51,64.49a12,12,0,0,1,17-17L128,111l63.51-63.52a12,12,0,0,1,17,17L145,128Z";
 inline constexpr const char* download = SiteRequest::Path::download;
+// assets/icons/detail-pause.svg (Phosphor « pause », bold): a paused download's info line (QA 16/12 Téléchargements 2).
+inline constexpr const char* pause = "M200,28H160a20,20,0,0,0-20,20V208a20,20,0,0,0,20,20h40a20,20,0,0,0,20-20V48A20,20,0,0,0,200,28Zm-4,176H164V52h32ZM96,28H56A20,20,0,0,0,36,48V208a20,20,0,0,0,20,20H96a20,20,0,0,0,20-20V48A20,20,0,0,0,96,28ZM92,204H60V52H92Z";
 inline constexpr const char* checkCircle = "M176.49,95.51a12,12,0,0,1,0,17l-56,56a12,12,0,0,1-17,0l-24-24a12,12,0,1,1,17-17L112,143l47.51-47.52A12,12,0,0,1,176.49,95.51ZM236,128A108,108,0,1,1,128,20,108.12,108.12,0,0,1,236,128Zm-24,0a84,84,0,1,0-84,84A84.09,84.09,0,0,0,212,128Z";
 // Brand flower (viewBox 936 0 288 288), #DFDFDF in the À propos tile.
 inline constexpr const char* flower = "M1178.594 144a49.5 49.5 0 0 0-49.297-85.386 49.5 49.5 0 0 0-98.595 0A49.5 49.5 0 0 0 981.404 144a49.5 49.5 0 0 0 49.298 85.377 49.5 49.5 0 0 0 98.595 0A49.5 49.5 0 0 0 1178.594 144ZM1057.5 144a22.5 22.5 0 1 1 22.5 22.5A22.5 22.5 0 0 1 1057.5 144Zm81.393-59.984a22.5 22.5 0 1 1 22.5 38.97c-2.982 1.722-11.836 5.49-33.862 7.222a49.59 49.59 0 0 0-11.835-20.452C1128.217 91.53 1135.912 85.737 1138.893 84.016ZM1080 40.5a22.5 22.5 0 0 1 22.5 22.5c0 3.442-1.126 12.994-10.677 32.94a49.264 49.264 0 0 0-23.625 0C1058.624 75.994 1057.5 66.444 1057.5 63A22.5 22.5 0 0 1 1080 40.5ZM990.371 92.25a22.5 22.5 0 0 1 30.735-8.234c2.982 1.722 10.676 7.516 23.197 25.74a49.59 49.59 0 0 0-11.835 20.452c-22.028-1.732-30.882-5.502-33.862-7.222A22.5 22.5 0 0 1 990.371 92.25Zm30.735 111.736a22.5 22.5 0 1 1-22.5-38.97c2.982-1.722 11.836-5.49 33.862-7.222a49.59 49.59 0 0 0 11.835 20.452C1031.782 196.47 1024.087 202.264 1021.106 203.986ZM1080 247.5a22.5 22.5 0 0 1-22.5-22.5c0-3.442 1.126-12.994 10.676-32.94a49.264 49.264 0 0 0 23.625 0C1101.374 212.007 1102.5 221.558 1102.5 225A22.5 22.5 0 0 1 1080 247.5Zm89.628-51.75a22.5 22.5 0 0 1-30.735 8.236c-2.982-1.722-10.676-7.516-23.197-25.74a49.59 49.59 0 0 0 11.835-20.452c22.028 1.732 30.882 5.502 33.862 7.222A22.5 22.5 0 0 1 1169.628 195.75Z";
@@ -367,7 +369,7 @@ struct Select {
 };
 enum class StatusIcon { None, Check, Download, Warning, Busy };
 struct Status { StatusIcon icon = StatusIcon::None; std::wstring title, detail; Button button; bool hasButton = false; };
-struct Info { std::wstring text, trailing; };                 // A6 download in progress row
+struct Info { std::wstring text, trailing; const char* glyph = nullptr; };   // A6 download row (glyph: null = download)
 struct Link { int id = 0; std::wstring label; std::wstring automationId; };   // a 32 DIP row « label  › » (A10 popups, Paper QM2-0)
 struct Notice { const char* glyph = nullptr; std::wstring text; bool boxed = false; }; // B06 lock box / info line
 // B01/B02 request rows. `toggle` (B02 « Clic sur la puce », EAC-0): -1 none, 1 on, 0 off. A toggle
@@ -499,6 +501,7 @@ struct Spec {
     std::vector<Check> checks;                                 // detailed list (A5)
     Select select; bool hasSelect = false;
     std::vector<Notice> notices; std::vector<Row> rows; std::vector<Info> infos;
+    std::wstring infosMore;                                    // « + 2 autres » under the info lines (#FFFFFF80)
     Status status; bool hasStatus = false;
     std::vector<Link> links;                                   // links close with done(link.id)
     std::wstring accountsTitle; std::vector<Account> accounts; std::wstring manageLabel; int manageId = -1; // B03
@@ -582,7 +585,7 @@ public:
     static constexpr long long NoteTextKey = 9500;                   // UIA text nodes of the notes (not hits)
 private:
     using Kit = DialogKit::Kit;
-    enum class B { Badge, Hero, Head, Message, Select, Segments, Sources, Checks, Field, Notice, Rows, Info, Status, Links, Footnote, Check, Accounts, Danger, Error, Actions, NoteHead, NoteRule, NoteText, NoteSubtitle, NoteHeadRule };
+    enum class B { Badge, Hero, Head, Message, Select, Segments, Sources, Checks, Field, Notice, Rows, Info, InfoMore, Status, Links, Footnote, Check, Accounts, Danger, Error, Actions, NoteHead, NoteRule, NoteText, NoteSubtitle, NoteHeadRule };
     struct Block { B type; size_t index; D2D1_RECT_F r; };
     struct Box { int hit = 0; D2D1_RECT_F r{}; };
     HWND hwnd_ = nullptr, scrim_ = nullptr, owner_ = nullptr, restore_ = nullptr; HINSTANCE instance_ = nullptr;
@@ -993,7 +996,8 @@ private:
             fieldTops_[i] = r.top + label;
             if (f.reveal) boxes_.push_back({RevealHit(i), {right - 28, fieldTops_[i] + 4, right - 4, fieldTops_[i] + 28}});
         }
-        for (size_t i = 0; i < spec_.infos.size(); ++i) { next(B::Info, i, 32); actionsLift = false; }
+        for (size_t i = 0; i < spec_.infos.size(); ++i) { next(B::Info, i, 32, i > 0 ? 8.f : -1.f); actionsLift = false; }   // 8 between info lines
+        if (!spec_.infosMore.empty() && !spec_.infos.empty()) next(B::InfoMore, 0, DialogKit::Type::detail.line, 8.f);
         if (spec_.hasStatus) {
             // A8 contract: the row is 48 minimum and grows (padding 6) when the detail needs 2 lines;
             // icon, text block and button stay vertically centred.
@@ -1963,12 +1967,13 @@ private:
             case B::Info: {
                 const auto& info = spec_.infos[b.index];
                 kit_.Fill(b.r, P::fieldRadius, DialogKit::White(P::infoFill));
-                kit_.DrawGlyph(DialogKit::Glyph::download, {left + 8, b.r.top + 8, left + 24, b.r.top + 24}, 16, DialogKit::White(P::muted));
+                kit_.DrawGlyph(info.glyph ? info.glyph : DialogKit::Glyph::download, {left + 8, b.r.top + 8, left + 24, b.r.top + 24}, 16, DialogKit::White(P::muted));
                 const float tw = info.trailing.empty() ? 0 : kit_.Width(info.trailing, DialogKit::Type::detailTabular);
                 kit_.Text(info.text, DialogKit::Type::detail, left + 32, b.r.top + 7, cw - 40 - tw - 8, DialogKit::White(P::link));
                 if (tw > 0) kit_.Text(info.trailing, DialogKit::Type::detailTabular, right - 8 - tw, b.r.top + 7, tw + 1, DialogKit::White(P::muted));
                 break;
             }
+            case B::InfoMore: kit_.Text(spec_.infosMore, DialogKit::Type::detail, left, b.r.top, cw, DialogKit::White(P::muted)); break;
             case B::Status: {
                 const float sy = b.r.top;
                 kit_.Fill(b.r, P::fieldRadius, DialogKit::White(P::infoFill));
@@ -2453,17 +2458,47 @@ inline Spec ClearDataSpec(std::vector<std::wstring> details = {}, int period = 1
 }
 // A6 « Fermer la fenêtre » (from 2 tabs). With a download in progress the check disappears and
 // the action turns destructive.
-inline Spec CloseWindowSpec(int tabs, const std::wstring& download = L"", const std::wstring& progress = L"") {
+// QA 16/12 Téléchargements 2: the downloads the close cancels, running or paused (paused: « En pause · 1,2/3,8 Go »).
+// restartable: « Réessayer » will offer it afterwards (an http or https address, not a private window's list).
+struct CloseDownload { std::wstring name, size; bool paused = false, restartable = true; };
+inline Spec CloseWindowSpec(int tabs, const std::vector<CloseDownload>& downloads);
+// Quality review 16/12, « Onglets » 13: the body no longer promises Ctrl+Maj+T (it never reopens a closed window's tabs):
+// `note` 1 (the last window of the profile, « Rouvrir les onglets » on) says they come back at the next start; 2
+// (« Effacer en quittant » on, not reopened) that the history goes too, so they cannot be reopened; 0: their pages stay
+// in the history (src/tabs-integration.h CloseWindowNote).
+inline Spec CloseWindowSpec(int tabs, const std::wstring& download = L"", const std::wstring& progress = L"", int note = 0) {
     Spec s; s.kind = Kind::CloseWindow; s.scope = Scope::Window; s.automationId = L"CloseWindow";
     s.width = 420;   // Paper EY9-0 (comment c-npdt3g): this confirmation only; other dialogs keep 400
     s.title = TRP(close_window_title, tabs);
     if (download.empty()) {
-        s.body = TR(close_window_reopen_with); s.bodyKeys = {L"Ctrl", TR(key_shift), L"T"}; s.checkLabel = TR(common_dont_ask_again); s.checkInActions = true;
+        s.body = note == 1 ? TR(close_window_restore_note) : note == 2 ? TR(close_window_cleared_note) : TR(close_window_history_note); s.checkLabel = TR(common_dont_ask_again); s.checkInActions = true;
         s.buttons = {Make(CancelButton, TR(common_cancel), Role::Secondary, false, true, true, L"DialogCancel"), Make(AcceptButton, TR(chrome_tip_close_window), Role::Primary, true, false, false, L"DialogCloseWindow")};
     } else {
-        s.body = TR(close_window_download_running); s.infos.push_back({download, progress});
-        s.buttons = {Make(CancelButton, TR(common_cancel), Role::Secondary, false, true, true, L"DialogCancel"), Make(AcceptButton, TR(close_window_cancel_download), Role::Danger, true, false, false, L"DialogCloseWindow")};
+        return CloseWindowSpec(tabs, std::vector<CloseDownload>{{download, progress, false}});
     }
+    return s;
+}
+// One running: the existing sentence; one paused, several of one state, a mix: the drawn sentences. « Ne pas fermer »
+// (« annuler » no longer has two meanings in one question), the danger action counts the files; 3 info lines at most,
+// then « + 2 autres ».
+inline Spec CloseWindowSpec(int tabs, const std::vector<CloseDownload>& downloads) {
+    if (downloads.empty()) return CloseWindowSpec(tabs);
+    Spec s; s.kind = Kind::CloseWindow; s.scope = Scope::Window; s.automationId = L"CloseWindow";
+    s.width = 420; s.title = TRP(close_window_title, tabs);
+    const int count = static_cast<int>(downloads.size()), paused = static_cast<int>(std::count_if(downloads.begin(), downloads.end(), [](const CloseDownload& d) { return d.paused; }));
+    const std::wstring n = std::to_wstring(count);
+    // « Vous pourrez les relancer » only when each of them can be: else the first sentence alone.
+    const bool restartable = std::all_of(downloads.begin(), downloads.end(), [](const CloseDownload& d) { return d.restartable; });
+    if (count == 1) s.body = !paused ? TR(close_window_download_running) : restartable ? TR(close_window_download_paused) : TR(close_window_download_paused_lost);
+    else if (paused > 0 && paused < count) s.body = restartable ? TRF(close_window_downloads_mixed, n, std::to_wstring(paused)) : TRF(close_window_downloads_mixed_lost, n, std::to_wstring(paused));
+    else s.body = restartable ? TRF(close_window_downloads_many, n) : TRF(close_window_downloads_many_lost, n);
+    for (int i = 0; i < count && i < 3; ++i) {
+        const auto& d = downloads[i];
+        s.infos.push_back({d.name, d.paused ? (d.size.empty() ? std::wstring(TR(downloads_state_paused)) : TRF(close_window_paused_size, d.size)) : d.size, d.paused ? DialogKit::Glyph::pause : nullptr});
+    }
+    if (count > 3) s.infosMore = TRP(close_window_more, count - 3);
+    const std::wstring danger = count == 1 ? std::wstring(TR(close_window_cancel_download)) : count == 2 ? std::wstring(TR(close_window_cancel_two)) : TRF(close_window_cancel_many, n);
+    s.buttons = {Make(CancelButton, TR(close_window_dont_close), Role::Secondary, false, true, true, L"DialogCancel"), Make(AcceptButton, danger, Role::Danger, true, false, false, L"DialogCloseWindow")};
     return s;
 }
 // A6 « Ouvrir tous les favoris » (from 15). `open` < `count` when the 128-tab limit cuts it.

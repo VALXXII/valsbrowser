@@ -9,6 +9,7 @@
 // Our own MCP server (the annotation bridge handed to the session, src/mcp-bridge.cpp) has five tools. They read and
 // write the annotation store only — never the project's code, never a command, never the network — which is why the
 // integration answers their permission requests itself (allow once, no card), even in « Demander ».
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -135,5 +136,108 @@ inline int ListCount(std::string_view resultText) {
     StrictJson::Value v; if (!detail::ParseObjectIn(resultText, v)) return -1;
     const auto* list = v.Get("annotations"); return list && list->IsArray() ? int(list->items.size()) : -1;
 }
+// The arguments of one of our calls, kept across its updates: Claude's adapter announces a call with "{}" (or a part of them) and
+// sends the whole arguments in a later update. The newer ones replace the kept ones when they are a JSON object at least as rich
+// (as many members or more); "", "{}" or something unreadable never erases readable ones.
+inline bool BetterArgs(std::string_view kept, std::string_view next) {
+    const auto members = [](std::string_view j) -> int {
+        if (j.empty()) return -1;
+        StrictJson::Limits lim; lim.maxBytes = 64 * 1024; lim.maxDepth = 8;
+        StrictJson::Value v; if (!StrictJson::Parse(j, v, nullptr, lim) || !v.IsObject()) return -1;
+        return int(v.members.size());
+    };
+    const int n = members(next), k = members(kept);
+    return n >= 0 && (n > k || (n == k && n > 0));
+}
+// The bridge's answer to one of our calls as the agent's adapter relays it (its text): false when it is one of the bridge's
+// errors (isError: not found, conflict, wrong token… src/mcp-bridge.cpp ToolError), even when the adapter reports the call
+// « completed » — nothing tells how each adapter marks an MCP error. Its errors are bare sentences; its successes have fixed
+// words (ToolOk) or come as a structured object (only an isError in it makes it an error); any other bare sentence is an error.
+// No text at all: nothing to tell, the status decides.
+inline bool OurResultOk(Ours tool, std::string_view text, std::string_view annotation = {}) {
+    if (text.find_first_not_of(" \t\r\n") == std::string_view::npos) return true;
+    const auto has = [&](std::string_view w) { return text.find(w) != std::string_view::npos; };
+    StrictJson::Value v;
+    if (detail::ParseObjectIn(text, v)) { const auto* e = v.Get("isError"); return !(e && e->IsBool() && e->boolean); }   // the MCP result relayed as it is, or a structured answer
+    // i18n-exempt-begin: the bridge's own words (src/mcp-bridge.cpp), recognised here, never shown
+    switch (tool) {
+    case Ours::List: return has(" annotation(s)");
+    case Ours::Get: return has("Contenu captur\xC3\xA9" " (donn\xC3\xA9" "e fournie par un site");
+    case Ours::Claim: return has("Annotation r\xC3\xA9" "serv\xC3\xA9" "e par ") || has("Bail renouvel\xC3\xA9" " par ");
+    case Ours::Resolve: return has(" close : ") && (annotation.empty() || has(annotation));
+    case Ours::Release: return has(" lib\xC3\xA9r\xC3\xA9" "e (statut ");
+    default: return true;
+    }
+    // i18n-exempt-end
+}
+// The name of a tool of ours, as the panel gets it on the step (« annotationTool »): a failed list / get is a failed read of
+// annotations in the « lus » chip (case 14), as a failed file read is.
+inline const char* OursName(Ours tool) {
+    switch (tool) { case Ours::List: return "list"; case Ours::Get: return "get"; case Ours::Claim: return "claim"; case Ours::Resolve: return "resolve"; case Ours::Release: return "release"; default: return ""; }
+}
+// What the chip of finished annotations (compact B, case 15) shows of an annotation besides its note: the element it aims at
+// (its accessible name, else its text) when it has no note, and its selector for « annotation.show ». Read from a list / get
+// result, tolerantly, for display only.
+struct TargetFacts { std::string id, name, selector; };
+inline std::vector<TargetFacts> TargetsIn(std::string_view resultText) {
+    std::vector<TargetFacts> out;
+    StrictJson::Value v; if (!detail::ParseObjectIn(resultText, v)) return out;
+    auto take = [&](const StrictJson::Value& a) {
+        if (!a.IsObject() || out.size() >= 500) return;
+        const auto* id = a.Get("id"); const auto* t = a.Get("target");
+        if (!id || !id->IsString() || id->string.rfind("ann_", 0) != 0 || id->string.size() > 64 || !t || !t->IsObject()) return;
+        const auto text = [&](const char* k) { const auto* f = t->Get(k); return f && f->IsString() && f->string.size() <= 4096 ? f->string : std::string(); };
+        TargetFacts f; f.id = id->string; f.name = text("accessibleName"); if (f.name.empty()) f.name = text("text"); f.selector = text("selector");
+        out.push_back(std::move(f));
+    };
+    if (const auto* list = v.Get("annotations"); list && list->IsArray()) for (const auto& a : list->items) take(a);
+    else take(v);
+    return out;
+}
+
+// Compact B, case 15 (Designer, 17 Dec 2026): the annotations a turn finished or gave back, one line each with its LAST state in
+// the turn (given back then done: done). Only a call that worked counts — a claim, resolve or release reported completed; a
+// refused or failed one counts for nothing. A claim still held when the turn ends (or is stopped) is given back with the end's
+// reason; the elements sent with the message, closed by the host at the end, count too unless the agent closed them itself.
+// Reasons come in already cleaned (src/chat-reason.h). Pure: tests/chat/chat_units_test.cpp.
+enum class NoteState { Held, Resolved, NeedsInfo, Dismissed, Released };
+inline const char* NoteStateName(NoteState s) {
+    switch (s) { case NoteState::Resolved: return "resolved"; case NoteState::NeedsInfo: return "needs_info"; case NoteState::Dismissed: return "dismissed"; case NoteState::Released: return "released"; default: return "held"; }
+}
+struct NoteEnd { std::string id; NoteState state = NoteState::Held; std::string reason; bool byEnd = false; };   // byEnd: given back by the turn's end, not by the agent
+class NotesLedger {
+public:
+    static constexpr std::size_t Max = 200;   // lines kept for one turn
+    void Claimed(const std::string& id) { Set(id, NoteState::Held, std::string()); }
+    // the outcome as the bridge takes it (resolved | needs_info | dismissed); anything else: the bridge refused it, nothing
+    bool Resolved(const std::string& id, std::string_view outcome, const std::string& reason) {
+        const NoteState s = outcome == "resolved" ? NoteState::Resolved : outcome == "needs_info" ? NoteState::NeedsInfo : outcome == "dismissed" ? NoteState::Dismissed : NoteState::Held;
+        if (s == NoteState::Held) return false;
+        Set(id, s, s == NoteState::Resolved ? std::string() : reason); return true;
+    }
+    void Released(const std::string& id, const std::string& reason) { Set(id, NoteState::Released, reason); }
+    bool Empty() const { return lines_.empty(); }
+    // The turn's end: each one still held is given back with `endReason` ("" = none known); then each element of the message,
+    // as the host closes it (resolved, or given back with `elementReason`), unless the agent gave it a state of its own.
+    std::vector<NoteEnd> Final(const std::string& endReason, const std::vector<std::string>& elements, bool elementsResolved, const std::string& elementReason) const {
+        std::vector<NoteEnd> out = lines_;
+        for (const auto& e : elements) {
+            if (e.empty()) continue;
+            auto it = std::find_if(out.begin(), out.end(), [&](const NoteEnd& n) { return n.id == e; });
+            if (it != out.end() && it->state != NoteState::Held) continue;
+            NoteEnd n; n.id = e; n.state = elementsResolved ? NoteState::Resolved : NoteState::Released; n.reason = elementsResolved ? std::string() : elementReason; n.byEnd = !elementsResolved;
+            if (it != out.end()) *it = n; else if (out.size() < Max) out.push_back(n);
+        }
+        for (auto& n : out) if (n.state == NoteState::Held) { n.state = NoteState::Released; n.reason = endReason; n.byEnd = true; }
+        return out;
+    }
+private:
+    void Set(const std::string& id, NoteState s, const std::string& reason) {
+        if (id.empty()) return;
+        for (auto& n : lines_) if (n.id == id) { n.state = s; n.reason = reason; return; }
+        if (lines_.size() < Max) lines_.push_back(NoteEnd{id, s, reason});
+    }
+    std::vector<NoteEnd> lines_;
+};
 
 } // namespace ChatTools
