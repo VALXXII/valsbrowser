@@ -2049,6 +2049,7 @@ void PromptDownloadCommand(OP::Prompt::Command c,const OP::Spec& s){
     else line=L"prompt.dangerousDownload → signalement simulé (démonstration : rien n'est envoyé à Microsoft)";   // i18n-exempt-end
     Log(L"SANDBOX "+line);if(t&&!t->closed)SandboxLog(t,line);
 }
+NativeChrome::Tooltip::Content TipContent(const wchar_t* tip);   // below (the chrome's tooltips)
 void CreateElementSurfaces(){
     const std::wstring root=base;
     // The Période select (Effacer les données) drops the shared shadowless menu under its field.
@@ -2071,6 +2072,8 @@ void CreateElementSurfaces(){
     fh.close=[]{CloseFindBar(true);};fh.wake=[]{RequestElementFrame();};
     if(!findBar.Create(instance,window,root,std::move(fh)))Log(L"FIND bar unavailable: engine find kept");
     if(!contextToast.Create(instance,window,root,[]{RequestElementFrame();}))Log(L"TOAST unavailable");
+    // Spec::help, or a reason cut with « … » (long error, Designer 17/12): the C5 tooltip; at once under the keyboard focus.
+    contextToast.onTip=[](RECT r,const std::wstring& text){if(!chromeTip.Window())return;if(text.empty()){chromeTip.Hide();return;}RECT bounds=NativeChrome::TooltipPlacement::VisibleRect(window);if(contextToast.HasFocus())chromeTip.Show(TipContent(text.c_str()),r,&bounds);else chromeTip.Hover(TipContent(text.c_str()),r,&bounds);};
     if(!fullscreenHint.Create(instance,window,root,[]{RequestElementFrame();}))Log(L"FULLSCREEN hint unavailable");
     NativeChrome::PasswordDemo::Window::Hooks pd;pd.wake=[]{RequestElementFrame();};pd.announce=[](const std::wstring& s){Log(L"PASSWORDS demo "+s);};
     if(!passwordDemo.Create(instance,window,root,std::move(pd)))Log(L"PASSWORDS demo unavailable");
