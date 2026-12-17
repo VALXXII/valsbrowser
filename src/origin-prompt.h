@@ -81,6 +81,10 @@ struct Spec {
     // QA Fenêtres 18: the addresses of the tabs refused here, as shown (no user name or password), the most recent first
     // (at most 3), and how many the page asked for in all. The host keeps the real addresses in the same order.
     std::vector<std::wstring> popups; int popupCount = 0;
+    // The host's keys for what this popover was opened about (never shown; review 1): `site` the page's origin (the tabs
+    // allowance), `requester` who asked (the screen-share block), `popupUris` the real addresses behind `popups`, same
+    // order. Its actions act on these, whatever the tab shows meanwhile.
+    std::wstring site, requester; std::vector<std::wstring> popupUris;
     // Origin prompts come from pages (or the address-bar chip): pointer unless the host knows better.
     Modal::Spec::Modality modality = Modal::Spec::Modality::Pointer;
 };
@@ -454,7 +458,8 @@ public:
         // (the popover stays as it was).
         std::function<bool(int kind, const Spec&)> unblock;
         // SiteStatus (QA Fenêtres 18): « Toujours autoriser ce site » (false: not saved, the popover stays as it was), and an
-        // address of the list opened in a new tab (its index in Spec::popups; false: not opened, it stays listed).
+        // address of the list opened in a new tab (its index in Spec::popups and Spec::popupUris; false: not opened, it stays
+        // listed).
         std::function<bool(const Spec&)> allowTabs;
         std::function<bool(size_t index, const Spec&)> openTab;
     };
@@ -485,7 +490,7 @@ private:
         if (spec_.kind == Kind::SiteStatus && id == Id::AllowTabs) {
             const int k = Permission::Popups; const Spec before = spec_;
             if (std::find(spec_.blocked.begin(), spec_.blocked.end(), k) == spec_.blocked.end() || !hooks_.allowTabs || !hooks_.allowTabs(before)) return;
-            spec_.blocked.erase(std::remove(spec_.blocked.begin(), spec_.blocked.end(), k), spec_.blocked.end()); spec_.unblocked.push_back(k); spec_.popups.clear();
+            spec_.blocked.erase(std::remove(spec_.blocked.begin(), spec_.blocked.end(), k), spec_.blocked.end()); spec_.unblocked.push_back(k); spec_.popups.clear(); spec_.popupUris.clear();
             if (dialog_.Visible()) { dialog_.Morph(Content(spec_)); dialog_.FocusControl(Modal::Dialog::LinkHit(0)); }
             return;
         }
@@ -522,6 +527,7 @@ public:
     void OpenBlockedTab(size_t i) {
         if (spec_.kind != Kind::SiteStatus || i >= spec_.popups.size() || !hooks_.openTab || !hooks_.openTab(i, spec_)) return;
         spec_.popups.erase(spec_.popups.begin() + static_cast<long>(i));
+        if (i < spec_.popupUris.size()) spec_.popupUris.erase(spec_.popupUris.begin() + static_cast<long>(i));
         if (!dialog_.Visible()) return;
         dialog_.Morph(Content(spec_));
         const size_t shown = std::min<size_t>(spec_.popups.size(), 3);

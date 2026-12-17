@@ -898,6 +898,8 @@ I18N(site_status_tabs_allow, L"Toujours autoriser ce site", L"Always allow this 
 I18N(site_status_tabs_allowed_note, L"Le site pourra ouvrir des onglets sans clic. Vous pouvez changer ça dans Autorisations du site.", L"The site can open tabs without a click. You can change this in Site permissions.")
 I18N(chip_tabs_blocked_one, L"Onglet bloqué", L"Tab blocked")
 I18N(chip_tabs_blocked_other, L"{0} onglets bloqués", L"{0} tabs blocked")
+I18N(site_choice_not_saved, L"Choix non enregistré", L"Choice not saved")
+I18N(site_list_read_failed, L"Le fichier n’a pas pu être lu ; rien n’a été modifié. Réessayez dans un instant.", L"The file couldn’t be read; nothing was changed. Try again in a moment.")
 I18N(tab_blocked_announce, L"Onglet bloqué sur {0}", L"Tab blocked on {0}")
 // A count inside a sentence: in words up to nine (Designer's rule), digits above.
 I18N(count_word_1, L"un", L"one")

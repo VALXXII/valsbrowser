@@ -2771,16 +2771,20 @@ std::vector<std::wstring> ScreenShareBlocked(){
     return NativeChrome::ScreenShareBlocks::Parse(bytes);
 }
 bool ScreenShareIsBlocked(const std::wstring& origin){return NativeChrome::ScreenShareBlocks::Contains(ScreenShareBlocked(),origin);}
+// Why a change to one of Browser's own site lists was not saved (QA Fenêtres 18 / 24, review 3): the status popover then
+// stays as it was and a notice says why (elements-integration.h SiteChoiceNotSaved).
+enum class ListSave{Saved,Busy,ReadFailed,WriteFailed};
 // Adds (blocked) or removes `origin`; empty origin with !blocked: every site.
-void SetScreenShareBlocked(const std::wstring& origin,bool blocked){
+ListSave SetScreenShareBlocked(const std::wstring& origin,bool blocked){
     namespace SB=NativeChrome::ScreenShareBlocks;
-    if(privateWindow){if(origin.empty()&&!blocked)screenShareBlockedPrivate.clear();else SB::Set(screenShareBlockedPrivate,origin,blocked);return;}
-    if(smoke||dataDir.empty())return;
-    ProfileStore::Lock lock(dataDir);if(!lock.Held()){Log(L"SCREEN CAPTURE block list: profile busy, not saved");return;}
-    std::string bytes;if(!ProfileStore::ReadAll(ScreenShareBlocksFile(),bytes))return;
+    if(privateWindow){if(origin.empty()&&!blocked)screenShareBlockedPrivate.clear();else SB::Set(screenShareBlockedPrivate,origin,blocked);return ListSave::Saved;}
+    if(smoke||dataDir.empty())return ListSave::Saved;
+    ProfileStore::Lock lock(dataDir);if(!lock.Held()){Log(L"SCREEN CAPTURE block list: profile busy, not saved");return ListSave::Busy;}
+    std::string bytes;if(!ProfileStore::ReadAll(ScreenShareBlocksFile(),bytes)){Log(L"SCREEN CAPTURE block list: file not read, not saved");return ListSave::ReadFailed;}
     auto list=SB::Parse(bytes);const bool changed=origin.empty()&&!blocked?(list.clear(),true):SB::Set(list,origin,blocked);
-    if(changed&&!ProfileStore::WriteAtomic(ScreenShareBlocksFile(),SB::Serialize(list)))Log(L"SCREEN CAPTURE block list: write failed");
+    if(changed&&!ProfileStore::WriteAtomic(ScreenShareBlocksFile(),SB::Serialize(list))){Log(L"SCREEN CAPTURE block list: write failed");return ListSave::WriteFailed;}
     if(changed)Log(std::wstring(L"SCREEN CAPTURE block list: ")+(blocked?L"added ":L"removed ")+(origin.empty()?std::wstring(L"every site"):origin));
+    return ListSave::Saved;
 }
 // « Toujours autoriser ce site à ouvrir les liens … » (src/external-app-grants.h): this profile's file, read and written
 // under the profile lock, like the screen-share blocks. A private window keeps its pairs for its session only.
@@ -2806,24 +2810,36 @@ void SetExternalAppAllowed(const std::wstring& origin,const std::wstring& scheme
 // QA Fenêtres 18 « Toujours autoriser ce site » (src/popup-allows.h): the sites whose tabs opened without a click are not
 // refused; this profile's file, read and written under the profile lock. A private window keeps it for its session only.
 std::vector<std::wstring> popupsAllowedPrivate;
-std::wstring PopupsAllowedFile(){return dataDir+L"\\"+NativeChrome::PopupAllows::FileName;}
+std::wstring PopupsAllowedFile(){return dataDir+L"\\popups-allowed";}   // NativeChrome::PopupAllows::FileName
+// Review 4: the list stays in memory and is read again only when its file changed (another window wrote it) or the
+// profile did: a page calling window.open in a loop costs one look at the file's stamp per call, no lock and no read.
+struct PopupsAllowedCache{std::wstring path;ProfileStore::Stamp stamp;std::vector<std::wstring> list;bool valid=false,failed=false;} popupsAllowedCache;
+int popupsAllowedReads=0;   // file reads (tests)
 std::vector<std::wstring> PopupsAllowed(){
     if(privateWindow)return popupsAllowedPrivate;
     if(smoke||dataDir.empty())return {};
-    std::string bytes;{ProfileStore::Lock lock(dataDir);if(!lock.Held()||!ProfileStore::ReadAll(PopupsAllowedFile(),bytes))return {};}
-    return NativeChrome::PopupAllows::Parse(bytes);
+    auto& c=popupsAllowedCache;const std::wstring path=PopupsAllowedFile();const auto stamp=ProfileStore::StampOf(path);
+    if(c.valid&&c.path==path&&c.stamp==stamp)return c.list;
+    std::string bytes;bool read=false;{ProfileStore::Lock lock(dataDir);read=lock.Held()&&ProfileStore::ReadAll(path,bytes);}
+    if(!read){   // what this window knew stays until the file changes again (no retry on every call)
+        if(!c.failed)Log(L"POPUP allowed list: not read (profile busy or file unreadable)");   // once, not per window.open
+        if(c.path!=path)c.list.clear();c.path=path;c.stamp=stamp;c.valid=c.failed=true;return c.list;}
+    ++popupsAllowedReads;c.path=path;c.stamp=stamp;c.list=NativeChrome::PopupAllows::Parse(bytes);c.valid=true;c.failed=false;return c.list;
 }
 bool PopupsAreAllowed(const std::wstring& origin){return NativeChrome::PopupAllows::Contains(PopupsAllowed(),origin);}
-// Adds (allowed) or removes `origin`; empty origin with !allowed: every site.
-void SetPopupsAllowed(const std::wstring& origin,bool allowed){
+// Adds (allowed) or removes `origin`; empty origin with !allowed: every site. The log never names the site (QC Réglages 4).
+ListSave SetPopupsAllowed(const std::wstring& origin,bool allowed){
     namespace PA=NativeChrome::PopupAllows;
-    if(privateWindow){if(origin.empty()&&!allowed)popupsAllowedPrivate.clear();else PA::Set(popupsAllowedPrivate,origin,allowed);return;}
-    if(smoke||dataDir.empty())return;
-    ProfileStore::Lock lock(dataDir);if(!lock.Held()){Log(L"POPUP allowed list: profile busy, not saved");return;}
-    std::string bytes;if(!ProfileStore::ReadAll(PopupsAllowedFile(),bytes))return;
+    if(privateWindow){if(origin.empty()&&!allowed)popupsAllowedPrivate.clear();else PA::Set(popupsAllowedPrivate,origin,allowed);return ListSave::Saved;}
+    if(smoke||dataDir.empty())return ListSave::Saved;
+    ProfileStore::Lock lock(dataDir);if(!lock.Held()){Log(L"POPUP allowed list: profile busy, not saved");return ListSave::Busy;}
+    const std::wstring path=PopupsAllowedFile();
+    std::string bytes;if(!ProfileStore::ReadAll(path,bytes)){Log(L"POPUP allowed list: file not read, not saved");return ListSave::ReadFailed;}
     auto list=PA::Parse(bytes);const bool changed=origin.empty()&&!allowed?(list.clear(),true):PA::Set(list,origin,allowed);
-    if(changed&&!ProfileStore::WriteAtomic(PopupsAllowedFile(),PA::Serialize(list)))Log(L"POPUP allowed list: write failed");
-    if(changed)Log(std::wstring(L"POPUP allowed list: ")+(allowed?L"added ":L"removed ")+(origin.empty()?std::wstring(L"every site"):origin));
+    if(changed&&!ProfileStore::WriteAtomic(path,PA::Serialize(list))){Log(L"POPUP allowed list: write failed");popupsAllowedCache.valid=false;return ListSave::WriteFailed;}
+    popupsAllowedCache.path=path;popupsAllowedCache.stamp=ProfileStore::StampOf(path);popupsAllowedCache.list=list;popupsAllowedCache.valid=true;popupsAllowedCache.failed=false;
+    if(changed)Log(std::wstring(L"POPUP allowed list: ")+(allowed?L"added one site":origin.empty()?L"removed every site":L"removed one site"));
+    return ListSave::Saved;
 }
 // SETTINGS(permissions): the panel's Autorisations views. Load is asynchronous (engine call);
 // `done` runs on the UI thread with the sites that have at least one non-default permission.
@@ -3785,7 +3801,8 @@ void CreateTab(std::wstring uri,int index,std::wstring title,const PopupHost::Re
 HRESULT NewWindowRequested(const std::shared_ptr<Tab>& opener,ICoreWebView2NewWindowRequestedEventArgs* a){
     if(halted||!a)return S_OK;a->put_Handled(TRUE);
     LPWSTR raw=nullptr;if(!Check(a->get_Uri(&raw),L"NewWindow get_Uri")||!raw)return S_OK;std::wstring uri=raw;CoTaskMemFree(raw);
-    BOOL user=FALSE;if(FAILED(a->get_IsUserInitiated(&user)))user=FALSE;
+    BOOL user=FALSE;const bool userKnown=SUCCEEDED(a->get_IsUserInitiated(&user));if(!userKnown)user=FALSE;
+    if(!userKnown)Log(L"POPUP click unknown (IsUserInitiated failed): not refused, as before QA Fenêtres 18");
     if(!PopupHost::AdmitInitialUri(uri,IsSandboxUri)){
         // A link toward an application (figma://… in a new tab): no window, the « Ouvrir l'application ? » question
         // instead, as Chrome and Edge ask it (PopupHost::ExternalAppWindow). The frame that opened it, when known.
@@ -3798,7 +3815,7 @@ HRESULT NewWindowRequested(const std::shared_ptr<Tab>& opener,ICoreWebView2NewWi
     if(!opener||opener->closed||!environment.p)return S_OK;
     // The debug sandbox (an internal page) never gets a linked web window: its previous behaviour, an unlinked tab.
     if(opener->sandbox||IsSandboxUri(opener->uri)){if(uri!=L"about:blank")NewTab(uri);Log(L"POPUP from the debug sandbox: unlinked tab");return S_OK;}
-    if(!user&&!PopupsAreAllowed(OriginOf(opener->uri))){Log(L"POPUP refused: no click");TabOpenRefused(opener,uri);return S_OK;}
+    if(userKnown&&!user&&!PopupsAreAllowed(OriginOf(opener->uri))){TabOpenRefused(opener,uri);return S_OK;}   // logged there (the first, then a count)
     if(pages.size()>=128){if(WorkspaceParked())Log(L"TABS limit reached in a hidden profile");else ShowTabLimitToast(uri);return S_OK;}
     ICoreWebView2Deferral* deferral=nullptr;if(FAILED(a->GetDeferral(&deferral))||!deferral){Log(L"POPUP refused: no deferral");return S_OK;}
     auto com=std::make_shared<PopupCom>();com->deferral.deferral=deferral;com->args=ComRef<ICoreWebView2NewWindowRequestedEventArgs>(a);com->env.set(environment.p);
