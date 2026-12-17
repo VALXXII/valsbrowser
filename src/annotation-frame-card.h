@@ -20,7 +20,8 @@
 //           movement); fades in 150 ms and out 120 ms, opacity only, reduced motion the same (the live-site card E1b's);
 //           stays 300 ms after the hover left the frame so the pointer can reach it (Mode Focus's bar grace); goes at once
 //           when the page scrolls under a still pointer, a selection starts, the mode ends; follows the window when it
-//           moves. It never takes the keyboard (the page keeps it: WS_EX_NOACTIVATE): its buttons are for the pointer and
+//           moves; glides 120 ms (cubic-bezier(.2, 0, 0, 1), from where it is) to another iframe entered while it is up
+//           (at once with reduced motion). It never takes the keyboard (the page keeps it: WS_EX_NOACTIVATE): its buttons are for the pointer and
 //           UI Automation (Invoke). 8 px from the page area's edges (the chat bubble's margin); no room under nor above
 //           (an iframe taller than the visible page): inside it, at the bottom of what is visible of it (the bubble's
 //           rule 10). Buttons: « Annoter le cadre » hover / pressed = the accent's (Design::Accent::StateColor, every accent
@@ -79,6 +80,9 @@ private:
     CardHooks hooks_; unsigned accent_ = 0x3E67FF; bool open_ = false, closing_ = false, inside_ = false, offscreen_ = false;
     int hover_ = None, pressed_ = None; std::map<int, float> glow_;
     UINT dpi_ = 96; Motion::Time fadeAt_{}, lastStep_{}; float fadeFrom_ = 0, fadeTo_ = 0, fadeMs_ = 1;
+    // Another iframe while the card is up: the card glides there (120 ms, the mode's frame curve) from where it is shown
+    // (audit #14: it jumped there at full opacity). The window moves; its pixels do not change.
+    POINT posFrom_{}, posTo_{}; Motion::Time posAt_{}; bool posGliding_ = false;
 
     float Scale() const { return dpi_ / 96.f; }
     int Px(float dip) const { return static_cast<int>(std::lround(dip * Scale())); }
@@ -109,9 +113,16 @@ private:
         const auto now = Motion::Now(); fadeFrom_ = Alpha(now); fadeTo_ = to; fadeAt_ = now; fadeMs_ = static_cast<float>(std::max(1, ms));
         if (hwnd_ && !offscreen_) SetTimer(hwnd_, SettleTimer, static_cast<UINT>(std::max(1, ms) + 40), nullptr);
     }
+    static constexpr float GlideMs = 120;
+    POINT PosAt(Motion::Time now) const {
+        if (!posGliding_) return posTo_;
+        const float u = Downloads::Curves::emphasized.At(Motion::Clamp(Ms(posAt_, now) / GlideMs));   // cubic-bezier(.2, 0, 0, 1)
+        return {posFrom_.x + static_cast<LONG>(std::lround((posTo_.x - posFrom_.x) * u)), posFrom_.y + static_cast<LONG>(std::lround((posTo_.y - posFrom_.y) * u))};
+    }
     bool Animating() const {
         const auto now = Motion::Now();
         if (Ms(fadeAt_, now) < fadeMs_) return true;
+        if (posGliding_ && Ms(posAt_, now) < GlideMs) return true;
         for (const auto& g : glow_) { const float want = g.first == hover_ ? 1.f : 0.f; if (std::fabs(g.second - want) > .001f) return true; }
         return false;
     }
@@ -119,6 +130,7 @@ private:
         const auto now = Motion::Now(); const float dt = lastStep_ == Motion::Time{} ? 16 : std::min(100.f, Ms(lastStep_, now)); lastStep_ = now;
         PopupKit::SetAlpha(hwnd_, Alpha(now));
         if (closing_ && Ms(fadeAt_, now) >= fadeMs_) { Finish(); return; }
+        if (posGliding_) { const POINT p = PosAt(now); SetWindowPos(hwnd_, nullptr, p.x, p.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); if (Ms(posAt_, now) >= GlideMs) posGliding_ = false; }
         for (auto& g : glow_) { const float want = g.first == hover_ ? 1.f : 0.f, step = dt / 120.f; g.second = want > g.second ? std::min(want, g.second + step) : std::max(want, g.second - step); }
         Invalidate();
         if (Animating()) RequestFrame(); else if (!clockOk_ && hwnd_) KillTimer(hwnd_, 1);
@@ -155,6 +167,7 @@ private:
         if (!hwnd_) return;
         if (GetCapture() == hwnd_) ReleaseCapture();
         KillTimer(hwnd_, SettleTimer); PopupKit::SetAlpha(hwnd_, 0); ShowWindow(hwnd_, SW_HIDE);
+        if (posGliding_) { posGliding_ = false; posFrom_ = posTo_; }
         open_ = closing_ = inside_ = false; hover_ = pressed_ = None; glow_.clear(); fadeFrom_ = fadeTo_ = 0;
         if (!clockOk_) KillTimer(hwnd_, 1);
     }
@@ -230,13 +243,18 @@ public:
     // The card's size in screen pixels at the owner's DPI (Ensure first).
     SIZE SizePx() { if (owner_) { const UINT d = GetDpiForWindow(owner_); if (d) dpi_ = d; } return {Px(CardSpec::width), Px(Height())}; }
     // Shown (or moved, when already shown) with its top-left corner at `at` (screen pixels); fades in from what is on screen.
-    bool Show(POINT at, unsigned accent, CardHooks hooks) {
+    // `glide`: already shown, it glides to `at` from where it is (another iframe; never with reduced motion); otherwise it
+    // is placed at once (the window moved: it follows).
+    bool Show(POINT at, unsigned accent, CardHooks hooks, bool glide = false) {
         if (!hwnd_) return false;
         accent_ = accent; hooks_ = std::move(hooks);
-        const SIZE sz = SizePx();
-        SetWindowPos(hwnd_, HWND_TOP, at.x, at.y, sz.cx, sz.cy, SWP_NOACTIVATE);
-        NativeUI::ConfigureShadowlessPopup(hwnd_, CardSpec::radius); chrome_.Resize();
+        const SIZE sz = SizePx(); const auto now = Motion::Now();
         const bool was = open_ && !closing_;
+        if (glide && was && !offscreen_) {
+            posFrom_ = PosAt(now); posTo_ = at; posAt_ = now; posGliding_ = posFrom_.x != at.x || posFrom_.y != at.y;
+            SetWindowPos(hwnd_, HWND_TOP, posFrom_.x, posFrom_.y, sz.cx, sz.cy, SWP_NOACTIVATE);
+        } else { posFrom_ = posTo_ = at; posGliding_ = false; SetWindowPos(hwnd_, HWND_TOP, at.x, at.y, sz.cx, sz.cy, SWP_NOACTIVATE); }
+        NativeUI::ConfigureShadowlessPopup(hwnd_, CardSpec::radius); chrome_.Resize();
         open_ = true; closing_ = false; lastStep_ = {};
         if (!was) { hover_ = pressed_ = None; glow_.clear(); inside_ = false; Fade(1, CardSpec::fadeInMs); }
         Paint(); PopupKit::SetAlpha(hwnd_, Alpha(Motion::Now())); ShowWindow(hwnd_, SW_SHOWNOACTIVATE); RequestFrame();
@@ -258,6 +276,8 @@ public:
     float HeightForTest(Chrome& c) { Chrome* keep = c_; c_ = &c; const float h = Height(); c_ = keep; return h; }
     D2D1_RECT_F ButtonForTest(int id, Chrome& c) { Chrome* keep = c_; c_ = &c; const auto r = ButtonBox(id); c_ = keep; return r; }
     void HoverForTest(int id) { hover_ = id; glow_.clear(); if (id) glow_[id] = 1; }
+    // The glide between two iframes, without a window: the card at `from`, asked to `to`, `ms` later (#14).
+    POINT GlideForTest(POINT from, POINT to, float ms) { posFrom_ = from; posTo_ = to; posGliding_ = true; posAt_ = Motion::Now(); return PosAt(posAt_ + std::chrono::duration_cast<Motion::Clock::duration>(std::chrono::duration<double, std::milli>(ms))); }
     void ActivateForTest(int id) { Activate(id); }
     bool RenderForTest(UINT dpi, const wchar_t* path, Chrome& measure) {
         dpi_ = dpi; const float h = HeightForTest(measure);

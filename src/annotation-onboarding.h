@@ -172,7 +172,10 @@ public:
     bool Success() const { return okReady_; }
     // The pose (ring / arrow frames, or the success frame >= 0) in `box` (its centre, 14 DIP). False: not drawn (no
     // assets): the caller draws the still glyph.
-    bool Draw(ID2D1RenderTarget* t, int slot, D2D1_RECT_F box, float scale, const DownloadIcon::Pose& pose, K::Rgb8 ink, float alpha) {
+    // `ring` false: the arrow / check layer alone — the end of an install shows the simple check of « ✓ Prêt » (design
+    // decision of 15 Dec 2026), never the Downloads button's circled check: its ring (download-ring-*.json held full) is
+    // left out; the shared Downloads assets and src/download-icon.h are untouched.
+    bool Draw(ID2D1RenderTarget* t, int slot, D2D1_RECT_F box, float scale, const DownloadIcon::Pose& pose, K::Rgb8 ink, float alpha, bool ring = true) {
         if (!t || root_.empty() || alpha <= 0 || slot < 0 || slot > 1) return false;
         const unsigned side = std::clamp(static_cast<unsigned>(std::ceil(14 * scale)), 1u, 64u);
         if (side != side_ && !Load(side)) { Drop(); return false; }
@@ -180,7 +183,7 @@ public:
         const bool success = pose.success >= 0 && okReady_;
         auto& s = slots_[slot];
         if (s.target != t) { if (s.bitmap) s.bitmap->Release(); s = Slot{}; s.target = t; }
-        const long long key = (((static_cast<long long>(pose.ring) * 256 + (success ? 128 + pose.success : pose.arrow)) * 2 + (success ? 1 : 0)) << 24) | (static_cast<long long>(ink.r) << 16) | (ink.g << 8) | ink.b;
+        const long long key = (((static_cast<long long>(pose.ring) * 256 + (success ? 128 + pose.success : pose.arrow)) * 2 + (success ? 1 : 0)) << 24) | (static_cast<long long>(ink.r) << 16) | (ink.g << 8) | ink.b | (ring ? 0LL : (1LL << 60));
         if (!s.bitmap || key != s.key) {
             auto at = [&](Lottie::Asset& a, int frame, int frames) { return a.Sample(static_cast<double>(frame) / (frames - 1), side); };
             const int ring = success ? DownloadIcon::FillEnd : pose.ring;
@@ -191,7 +194,7 @@ public:
             const std::size_t n = static_cast<std::size_t>(side) * side; px_.resize(n);
             for (std::size_t i = 0; i < n; ++i) {
                 const float ta = (tr->bgra[i] >> 24) / 255.f, fa = (fi->bgra[i] >> 24) / 255.f, aa = (ar->bgra[i] >> 24) / 255.f, keep = 1 - (cu->bgra[i] >> 24) / 255.f;
-                const float ringA = fa + ta * (1 - fa), a = std::clamp(aa + ringA * keep * (1 - aa), 0.f, 1.f);
+                const float ringA = ring ? fa + ta * (1 - fa) : 0.f, a = std::clamp(aa + ringA * keep * (1 - aa), 0.f, 1.f);
                 px_[i] = (static_cast<uint32_t>(std::lround(a * 255)) << 24) | (static_cast<uint32_t>(std::lround(ink.r * a)) << 16) | (static_cast<uint32_t>(std::lround(ink.g * a)) << 8) | static_cast<uint32_t>(std::lround(ink.b * a));
             }
             HRESULT hr = S_OK;
@@ -223,9 +226,19 @@ private:
     UINT dpi_ = 96; bool offscreen_ = false, keyboard_ = false, menuOpen_ = false, open_ = false;
     int focus_ = None, hover_ = None, pressed_ = None;
     std::map<int, float> glow_;
-    Motion::Time opened_{}, lastStep_{}, changed_{}, left_{}, grewAt_{};
-    Step shown_ = Step::What, from_ = Step::What; bool changing_ = false, entering_ = false, leaving_ = false;
+    Motion::Time opened_{}, lastStep_{};
+    // Step changes, the page's glide and A4's button (pure: annotation-onboarding-flow.h); each new change starts from what
+    // is drawn (animation audit #19 – #22). `wasMoving_`: one last frame once it stops, at its exact end.
+    AO::Transition move_; bool wasMoving_ = false;
+    // The window's and the veil's opacity, always from what is shown: a close during the entrance, stepping aside for a
+    // sign-in and coming back, the mode ending under it (audit #18, #24, #27). Linear, as before.
+    A::Ramp winA_, veilA_; bool entering_ = false, leaving_ = false, asideFading_ = false, dismissing_ = false;
     Part part_ = Part::None; D2D1_POINT_2F pointer_{-100, -100}; bool caretOn_ = true;   // A2's hovered element and the pointer; A3's caret blink
+    // A2: the hover frame glides between the page's parts and fades in / out, 120 ms, as the mode's own frame does
+    // (src/annotation-script.h: transform / size cubic-bezier(.2, 0, 0, 1), opacity ease-out; reduced: opacity only) (#26).
+    // Rect relative to the page's left (it moves with the page); `framePart_` the part whose tag is drawn.
+    D2D1_RECT_F frameFrom_{}, frameTo_{}; Motion::Time frameAt_{}; A::Ramp frameA_; Part framePart_ = Part::None;
+    A::Ramp dots_[AO::StepCount];   // each progress pill's share of « current » (#25)
     bool noteActive_ = false;   // A3: the person clicked or edited the written note (the caret shows from then on)
     bool NoteActive() const { return noteActive_ || flow_.text() != flow_.suggestion(); }
     double secondsForTest_ = -1;
@@ -235,14 +248,25 @@ private:
     bool aside_ = false;   // 3b: stepped aside while the sign-in page's tab is in front (TabInFront)
     DownloadIcon::Model install_[2]; Motion::Time ended_[2]{}; int endKind_[2] = {0, 0}; AState endTo_[2] = {AState::Unknown, AState::Unknown};   // the install's end: 1 the success morph, 2 the fade to the error icon
     float cardFrom_ = -1, cardTo_ = -1; Motion::Time cardAt_{};   // the card glides between its places (Paper: one per state)
-    InstallGlyph installGlyph_; bool morphForTest_ = false; int morphDrawsForTest_ = 0;   // tests: the morph drawn off screen
-    static constexpr float SuccessMs = DownloadIcon::SuccessMorph * 1000.f / 60, SuccessHoldMs = 600, FailMs = 150, GlideMs = 220;
+    // …and its height with it, the tiles' height too, on the same clock (audit #23: the height used to change at once
+    // while the top glided). The two lines under the tiles fade in / out over the glide; each tile's look (rest, current,
+    // failed) and its 32 % (the other agent busy) cross-fade.
+    float cardHFrom_ = 0, cardHTo_ = 0, tileHFrom_ = 0, tileHTo_ = 0;
+    struct TroubleShot { std::wstring text, link; float rel = 0, linkRel = 0; bool any = false; } troubleDrawn_, troubleOut_;   // rel: below the card's top
+    Motion::Time troubleAt_{};
+    TonAgent::Look lookNow_[2] = {TonAgent::Look::Rest, TonAgent::Look::Rest}, lookWas_[2] = {TonAgent::Look::Rest, TonAgent::Look::Rest};
+    bool lookSeen_[2] = {false, false}; Motion::Time lookAt_[2]{}; A::Ramp dim_[2];
+    InstallGlyph installGlyph_; bool morphForTest_ = false; int morphDrawsForTest_ = 0, plainMorphsForTest_ = 0;   // plain: the end's check drawn without the ring   // tests: the morph drawn off screen
+    static constexpr float SuccessMs = DownloadIcon::SuccessMorph * 1000.f / 60, SuccessHoldMs = 600, FailMs = 150, GlideMs = 220, HandMs = 100;
 
     // ---- small helpers ----
     float Scale() const { return dpi_ / 96.f; }
     int Px(float dip) const { return static_cast<int>(std::lround(dip * Scale())); }
     static float Ms(Motion::Time from, Motion::Time to) { return static_cast<float>(std::chrono::duration<double, std::milli>(to - from).count()); }
     static float EaseOut(float u) { u = Motion::Clamp(u); const float v = 1 - u; return 1 - v * v * v * v; }
+    static double MsOf(Motion::Time t) { return std::chrono::duration<double, std::milli>(t.time_since_epoch()).count(); }   // AO::Transition's clock
+    static constexpr A::Bezier Linear{0, 0, 1, 1};
+    int StepMs() const { return Onboarding::TransitionMs(options_.reduced); }
     static bool In(D2D1_RECT_F r, float x, float y) { return x >= r.left && x < r.right && y >= r.top && y < r.bottom; }
     static D2D1_RECT_F Box(float x, float y, float w, float h) { return {x, y, x + w, y + h}; }
     static D2D1_RECT_F Grow(D2D1_RECT_F r, float d) { return {r.left - d, r.top - d, r.right + d, r.bottom + d}; }
@@ -368,13 +392,14 @@ private:
 
     // ---- the fake page (A2 – A4) ----
     static float SiteLeft(Step s) { return s == Step::Write ? Layout::siteLeftWrite : Layout::siteLeft; }
-    // The button's width: 160, growing to 260 on A4 (instantly off screen and with reduced motion).
-    float PayWidth(Step s, Motion::Time now) const {
-        if (s != Step::Result) return AO::PayFrom;
-        if (offscreen_ || options_.reduced || grewAt_ == Motion::Time{}) return AO::PayTo;
-        return AO::PayFrom + (AO::PayTo - AO::PayFrom) * EaseOut(Ms(grewAt_, now) / AO::GrowMs);
-    }
-    float DoneShown(Motion::Time now) const { return offscreen_ || options_.reduced || grewAt_ == Motion::Time{} ? 1.f : Motion::Clamp((Ms(grewAt_, now) - AO::GrowMs) / AO::ShowDoneMs); }
+    // The button's width: 160, 260 on A4, as AO::Transition draws it (growing once A4 shows, shrinking back with « Recommencer »);
+    // off screen and with reduced motion each step has its own width (the page fades with its step: never seen changing).
+    bool Moves() const { return !offscreen_ && !options_.reduced; }
+    void ResetMoves(Step s, bool animate) { move_.leftPick = Layout::siteLeft; move_.leftWrite = Layout::siteLeftWrite; move_.Reset(s, animate, StepMs()); frameA_.Snap(0); framePart_ = Part::None; frameAt_ = {}; DotsTo(s, Motion::Time{}, false); }
+    float PayWidth(Step s, Motion::Time now) const { return Moves() ? move_.Pay(MsOf(now)) : s == Step::Result ? AO::PayTo : AO::PayFrom; }
+    float DoneShown(Motion::Time now) const { return Moves() ? move_.Done(MsOf(now)) : 1.f; }
+    // Where the page of the step drawn is (gliding, or where it was when its step began to leave).
+    float SiteLeftNow(Step s, Motion::Time now) const { return offscreen_ ? SiteLeft(s) : move_.SiteLeft(MsOf(now)); }
     D2D1_RECT_F SiteBox(float left) const { return Box(left, Layout::siteTop, Layout::siteW, Layout::siteH); }
     D2D1_RECT_F PartBox(Part p, float left, float payW) {
         const float x = left + Layout::sitePad, top = Layout::siteTop + Layout::siteHeader + Layout::sitePad, w = Layout::siteW - 2 * Layout::sitePad;
@@ -412,16 +437,32 @@ private:
         return cardFrom_ + (cardTo_ - cardFrom_) * EaseOut(Ms(cardAt_, now) / GlideMs);
     }
     bool CardGliding() const { return cardFrom_ >= 0 && !offscreen_ && !options_.reduced && Ms(cardAt_, Motion::Now()) < GlideMs; }
-    // The card goes to its place for the state (from where it is shown now).
+    float TileH() const { return TonAgent::Card::TileHeight(MarkNow(Agent::Claude), MarkNow(Agent::Codex)); }
+    // The card's height and the tiles' height as drawn: on the top's clock (one glide for the whole card).
+    float CardGlide(Motion::Time now) const { return EaseOut(Ms(cardAt_, now) / GlideMs); }
+    bool GlidingAt(Motion::Time now) const { return cardTo_ >= 0 && cardFrom_ >= 0 && !offscreen_ && !options_.reduced && Ms(cardAt_, now) < GlideMs; }
+    float CardHAt(Motion::Time now) const { return GlidingAt(now) ? cardHFrom_ + (cardHTo_ - cardHFrom_) * CardGlide(now) : TonHeight(); }
+    float TileHAt(Motion::Time now) const { return GlidingAt(now) ? tileHFrom_ + (tileHTo_ - tileHFrom_) * CardGlide(now) : TileH(); }
+    // The two lines under the tiles: the new ones fade in over the glide, the ones they replace fade out (#23).
+    float TroubleIn(Motion::Time now) const { return offscreen_ || options_.reduced || troubleAt_ == Motion::Time{} ? 1.f : Motion::Clamp(Ms(troubleAt_, now) / GlideMs); }
+    // The card goes to its place, height and tiles' height for the state (from where and how it is shown now).
     void GlideCard(Motion::Time now) {
-        const float want = TonTop();
-        if (cardTo_ < 0 || offscreen_ || options_.reduced || flow_.step() != Step::Connect) { cardTo_ = want; cardFrom_ = -1; return; }
-        if (std::fabs(want - cardTo_) < .01f) return;
-        cardFrom_ = CardTopAt(now); cardTo_ = want; cardAt_ = now;
+        const float want = TonTop(), wantH = TonHeight(), wantTile = TileH();
+        const bool live = Moves() && flow_.step() == Step::Connect && cardTo_ >= 0;
+        if (live && troubleDrawn_.any && troubleDrawn_.text != TroubleText()) { troubleOut_ = troubleDrawn_; troubleAt_ = now; }   // the lines drawn leave (others may come)
+        else if (live && !troubleDrawn_.any && !TroubleText().empty()) { troubleOut_ = TroubleShot{}; troubleAt_ = now; }        // new lines come
+        if (cardTo_ < 0 || offscreen_ || options_.reduced || flow_.step() != Step::Connect) { cardTo_ = want; cardHTo_ = wantH; tileHTo_ = wantTile; cardFrom_ = -1; return; }
+        if (std::fabs(want - cardTo_) < .01f && std::fabs(wantH - cardHTo_) < .01f && std::fabs(wantTile - tileHTo_) < .01f) return;
+        // from what is drawn: mid-glide its value now, else the last state's (the live state is already the new one)
+        const bool gliding = GlidingAt(now);
+        cardHFrom_ = gliding ? CardHAt(now) : cardHTo_; tileHFrom_ = gliding ? TileHAt(now) : tileHTo_; cardFrom_ = CardTopAt(now);
+        cardTo_ = want; cardHTo_ = wantH; tileHTo_ = wantTile; cardAt_ = now;
     }
-    TonCard TonLayout(float top) {
+    // `now`: the tiles and the card at their drawn height (a glide); Time{}: at the state's own height.
+    TonCard TonLayout(float top, Motion::Time now = Motion::Time{}) {
         namespace C = TonAgent::Card; TonCard k{};
-        const float tileW = (C::width - 2 * C::pad - C::gap) / 2, tileH = C::TileHeight(MarkNow(Agent::Claude), MarkNow(Agent::Codex));
+        const bool drawn = now != Motion::Time{};
+        const float tileW = (C::width - 2 * C::pad - C::gap) / 2, tileH = drawn ? TileHAt(now) : TileH();
         k.tile[0] = Box(C::left + C::pad, top + C::pad, tileW, tileH); k.tile[1] = Box(C::left + C::pad + tileW + C::gap, top + C::pad, tileW, tileH);
         k.kind = TonAgent::TroubleOf(TargetStatus());
         float bottom = top + C::pad + tileH + C::pad;
@@ -431,6 +472,7 @@ private:
             if (link) { const float w = K::Width(*c_, LinkText(), {12, 16, 500, 0}); k.link = Box(std::round(Layout::width / 2 - w / 2), y + 2 * C::troubleLine + C::troubleLinkGap, w, C::troubleLine); }
             bottom = top + C::Height(MarkNow(Agent::Claude), MarkNow(Agent::Codex), k.kind, link);
         }
+        if (drawn) bottom = top + CardHAt(now);
         k.card = {C::left, top, C::left + C::width, bottom};
         return k;
     }
@@ -456,7 +498,7 @@ private:
         if (id == Send) return flow_.CanSend();
         return true;
     }
-    int Hit(float x, float y) const { if (leaving_) return None; for (auto it = items_.rbegin(); it != items_.rend(); ++it) if (In(it->r, x, y)) return Enabled(it->id) || it->id == Send ? it->id : None; return None; }
+    int Hit(float x, float y) const { if (leaving_ || aside_) return None; for (auto it = items_.rbegin(); it != items_.rend(); ++it) if (In(it->r, x, y)) return Enabled(it->id) || it->id == Send ? it->id : None; return None; }
     std::vector<int> TabOrder() const {
         std::vector<int> o; const Step s = flow_.step(); if (s == Step::Closed) return o;
         if (s == Step::Pick) o.push_back(Payer);
@@ -475,40 +517,49 @@ private:
         if (offscreen_ || options_.reduced || !gpu_.Animated()) return 0;
         return std::chrono::duration<double>(now - opened_).count();
     }
-    float Change(Motion::Time now) const { return changing_ ? Motion::Clamp(Ms(changed_, now) / static_cast<float>(Onboarding::TransitionMs(options_.reduced))) : 1.f; }
     // A6 moves: the card gliding, an « Installation… » morph looping, an install's end (success morph, fade to the error).
     float EndMs(int i) const { return endKind_[i] == 2 ? FailMs : endTo_[i] == AState::Ready ? SuccessMs : SuccessMs + SuccessHoldMs; }
     bool Ending(int i, Motion::Time now) const { return endKind_[i] != 0 && Ms(ended_[i], now) < EndMs(i); }
     bool TonMoving() const {
-        if (offscreen_ || (flow_.step() != Step::Connect && shown_ != Step::Connect)) return false;
+        if (offscreen_ || (flow_.step() != Step::Connect && move_.to != Step::Connect && move_.from != Step::Connect)) return false;
         if (CardGliding()) return true;
         if (options_.reduced) return false;
         const auto now = Motion::Now();
+        if (TroubleIn(now) < 1) return true;
+        for (int i = 0; i < 2; ++i) if (Ms(lookAt_[i], now) < GlideMs || dim_[i].Moving(now)) return true;
         for (int i = 0; i < 2; ++i) if (St(TonAgent::AllAgentsAt(i)).state == AState::Installing || Ending(i, now)) return true;
         return false;
     }
-    bool Growing() const { return flow_.step() == Step::Result && grewAt_ != Motion::Time{} && Ms(grewAt_, Motion::Now()) < AO::GrowMs + AO::ShowDoneMs + 20; }
+    bool FrameMoving(Motion::Time now) const { return frameA_.Moving(now) || (Moves() && Ms(frameAt_, now) < 120); }
+    bool DotsMoving(Motion::Time now) const { for (const auto& d : dots_) if (d.Moving(now)) return true; return false; }
     bool Animating() const {
-        if (changing_ || entering_ || leaving_ || TonMoving() || Growing()) return true;
+        const auto now = Motion::Now();
+        if (entering_ || leaving_ || asideFading_ || (!offscreen_ && move_.Moving(MsOf(now))) || TonMoving() || FrameMoving(now) || DotsMoving(now)) return true;
         for (const auto& g : glow_) { const float want = g.first == hover_ ? 1.f : 0.f; if (std::fabs(g.second - want) > .001f) return true; }
         return false;
     }
     bool Due(Motion::Time now) const { return grain_.shaded == Motion::Time{} || Ms(grain_.shaded, now) >= 1000.f / 30 - 3; }
-    float VeilIn(Motion::Time now) const { return Motion::Clamp(Ms(opened_, now) / static_cast<float>(options_.reduced ? A::Spec::modalReducedIn : A::Spec::modalIn)); }
-    float LeaveMs() const { return flow_.ending() == AO::Ending::Finished ? static_cast<float>(Onboarding::OutroFadeMs) : 120.f; }
+    int VeilInMs() const { return options_.reduced ? A::Spec::modalReducedIn : A::Spec::modalIn; }
+    static constexpr int WindowInMs = 150, AsideOutMs = 120;
+    int LeaveMs() const { return flow_.ending() == AO::Ending::Finished ? Onboarding::OutroFadeMs : 120; }
     void SetVeil(float u) { if (veil_) SetLayeredWindowAttributes(veil_, 0, static_cast<BYTE>(std::lround(255 * A::Spec::veilOpacity * Motion::Clamp(u))), LWA_ALPHA); }
+    // Window and veil towards `to` from what they show (in, out, aside, back).
+    void FadeTo(float to, int windowMs, int veilMs, Motion::Time now) { winA_.Set(to, now, windowMs, Linear); veilA_.Set(to, now, veilMs, Linear); }
     void Step_() {
         const auto now = Motion::Now(); const float dt = lastStep_ == Motion::Time{} ? 16 : std::min(100.f, Ms(lastStep_, now)); lastStep_ = now;
-        if (entering_) { const float u = Motion::Clamp(Ms(opened_, now) / 150.f); PopupKit::SetAlpha(hwnd_, u); SetVeil(VeilIn(now)); if (u >= 1 && VeilIn(now) >= 1) entering_ = false; }
-        if (leaving_) {
-            const float u = Motion::Clamp(Ms(left_, now) / LeaveMs());
-            PopupKit::SetAlpha(hwnd_, 1 - u); SetVeil(1 - u);
-            if (u >= 1) { leaving_ = false; Finish(); return; }
+        if (entering_ || leaving_ || asideFading_) {
+            PopupKit::SetAlpha(hwnd_, winA_.Value(now)); SetVeil(veilA_.Value(now));
+            if (!winA_.Moving(now) && !veilA_.Moving(now)) {
+                entering_ = false;
+                if (leaving_) { leaving_ = false; Finish(); return; }
+                if (asideFading_) { asideFading_ = false; if (aside_) { if (hwnd_) ShowWindow(hwnd_, SW_HIDE); if (veil_) ShowWindow(veil_, SW_HIDE); } }
+            }
         }
-        if (changing_ && Change(now) >= 1) { changing_ = false; from_ = shown_; Invalidate(); }
         for (auto& g : glow_) { const float want = g.first == hover_ ? 1.f : 0.f, step = dt / 120.f; g.second = want > g.second ? std::min(want, g.second + step) : std::max(want, g.second - step); }
-        if (Animating() || (ShadersLoop() && Due(now))) Invalidate();
-        if (Animating() || ShadersLoop()) RequestFrame(); else if (!clockOk_ && hwnd_) KillTimer(hwnd_, 1);
+        const bool animating = Animating();
+        if (animating || wasMoving_ || (ShadersLoop() && Due(now))) Invalidate();   // wasMoving_: one last frame at the motions' exact end
+        wasMoving_ = animating;
+        if (animating || ShadersLoop()) RequestFrame(); else if (!clockOk_ && hwnd_) KillTimer(hwnd_, 1);
     }
     void Blink(bool on) {   // A3's caret: 530 ms on / off while the note is there
         caretOn_ = true;
@@ -521,16 +572,24 @@ private:
         const Step now = flow_.step();
         if (now == before) { Arrange(); Invalidate(); return; }
         if (now == Step::Closed) { Blink(false); Leave(); return; }
-        from_ = shown_; shown_ = now; changed_ = Motion::Now(); changing_ = !offscreen_;
-        grewAt_ = now == Step::Result ? changed_ : Motion::Time{};
-        focus_ = now == Step::Write ? static_cast<int>(Field) : keyboard_ ? static_cast<int>(Primary) : static_cast<int>(None); hover_ = None; pressed_ = None; part_ = Part::None; noteActive_ = false;
+        const auto t = Motion::Now();
+        if (offscreen_) move_.Reset(now, false, StepMs());
+        else { move_.animate = !options_.reduced; move_.ms = StepMs(); move_.Go(now, MsOf(t)); }   // from what is drawn (#19 – #22)
+        DotsTo(now, t, Moves());
+        focus_ = now == Step::Write ? static_cast<int>(Field) : keyboard_ ? static_cast<int>(Primary) : static_cast<int>(None); hover_ = None; pressed_ = None; SetPart(Part::None, t); noteActive_ = false;
         Blink(now == Step::Write);
-        if (now == Step::Connect) { cardTo_ = -1; GlideCard(changed_); AgentStatus::Refresh(); }   // the screen shown: the agents detected again
+        if (now == Step::Connect) { cardTo_ = -1; troubleDrawn_ = troubleOut_ = TroubleShot{}; troubleAt_ = Motion::Time{}; lookSeen_[0] = lookSeen_[1] = false; GlideCard(t); AgentStatus::Refresh(); }   // the screen shown: the agents detected again
         Arrange(); Invalidate(); RequestFrame();
         if (uia_.Attached()) uia_.ChildrenChanged(0);
         Announce(Title(now) + L". " + Body(now));
     }
-    void Leave() { if (leaving_ || !open_) return; leaving_ = true; left_ = Motion::Now(); if (offscreen_ || !hwnd_) { leaving_ = false; Finish(); return; } RequestFrame(); }
+    // Leaves from the opacity it shows (a close during the entrance never jumps to 100 % first: #18); hidden aside: at once.
+    void Leave() {
+        if (leaving_ || !open_) return;
+        leaving_ = true; entering_ = asideFading_ = false;
+        if (offscreen_ || !hwnd_ || !IsWindowVisible(hwnd_)) { leaving_ = false; Finish(); return; }
+        FadeTo(0, LeaveMs(), LeaveMs(), Motion::Now()); RequestFrame();
+    }
     // The window is gone: the browser is given back, then the host hears how it ended.
     void Finish() {
         if (!open_) return; open_ = false;
@@ -624,26 +683,36 @@ private:
     }
     // « Connexion dans un autre onglet » (Paper note 265A-0): hidden with its veil and the browser given back, so nothing
     // covers the sign-in page; the window stays open (the host keeps it) until its tab is in front again.
+    // It fades out (120 ms, from what it shows) before it hides (#24); the browser is given back at once.
     void StepAside() {
         aside_ = true; hover_ = pressed_ = None;
         if (offscreen_) return;
         if (hwnd_ && GetCapture() == hwnd_) ReleaseCapture();
-        if (hwnd_) ShowWindow(hwnd_, SW_HIDE);
-        if (veil_) ShowWindow(veil_, SW_HIDE);
         if (owner_) EnableWindow(owner_, TRUE);
+        if (!hwnd_ || !IsWindowVisible(hwnd_)) return;
+        entering_ = false; asideFading_ = true;
+        FadeTo(0, AsideOutMs, AsideOutMs, Motion::Now()); RequestFrame();
     }
     // Back on the tab it was opened over: « Ton agent » again over the browser (modal), the agents detected again — signed
     // in meanwhile: « Prêt » at once (the hub's sign-in check, AgentStatus::Refresh).
+    // Back: painted before it shows (never its last image nor a blank frame), then the opening's fade from what it shows
+    // — from 0 once hidden, from where it was when it comes back during its fade out (#24).
     void ComeBack(RECT ownerClient) {
         aside_ = false;
+        cardTo_ = -1; GlideCard(Motion::Now()); Arrange();
         if (!offscreen_ && hwnd_) {
-            if (veil_) { SetWindowPos(veil_, nullptr, ownerClient.left, ownerClient.top, ownerClient.right - ownerClient.left, ownerClient.bottom - ownerClient.top, SWP_NOZORDER | SWP_NOACTIVATE); SetVeil(1); ShowWindow(veil_, SW_SHOWNOACTIVATE); }
-            Place(ownerClient);
-            SetWindowPos(hwnd_, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+            const auto now = Motion::Now();
+            if (!IsWindowVisible(hwnd_)) {
+                winA_.Snap(0); veilA_.Snap(0); PopupKit::SetAlpha(hwnd_, 0); SetVeil(0);
+                if (veil_) { SetWindowPos(veil_, nullptr, ownerClient.left, ownerClient.top, ownerClient.right - ownerClient.left, ownerClient.bottom - ownerClient.top, SWP_NOZORDER | SWP_NOACTIVATE); ShowWindow(veil_, SW_SHOWNOACTIVATE); }
+                Place(ownerClient); Arrange(); Paint(); ValidateRect(hwnd_, nullptr);
+                SetWindowPos(hwnd_, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+            }
+            asideFading_ = false; entering_ = true; FadeTo(1, WindowInMs, VeilInMs(), now);
             if (owner_) EnableWindow(owner_, FALSE);
             SetForegroundWindow(hwnd_); SetFocus(hwnd_);
         }
-        cardTo_ = -1; GlideCard(Motion::Now()); Arrange(); Invalidate(); RequestFrame();
+        Invalidate(); RequestFrame();
         if (uia_.Attached()) uia_.ChildrenChanged(0);
         Announce(Title(flow_.step()) + L". " + Body(flow_.step()));
         AgentStatus::Refresh();
@@ -749,13 +818,20 @@ private:
             if (focus_ == Primary && keyboard_) PopupKit::InsetRing(*c_, p, P::ButtonRadius);
         } else P::FooterButton(*c_, p, PrimaryLabel(s), AccentHex(), true, 500, glow_[Primary], pressed_ == Primary && hover_ == Primary ? 1.f : 0.f, true, focus_ == Primary && keyboard_, alpha);
     }
-    void DrawDots(Step s, float alpha) {
+    // The progress: each pill's share of « current » (0..1) as drawn — it slides from one step to the next with the change,
+    // from where it is (#25: the dots used to fade out and in with the step).
+    float DotShare(int i, Motion::Time now) const { return offscreen_ ? (i == AO::Index(flow_.step() == Step::Closed ? move_.to : flow_.step()) ? 1.f : 0.f) : Motion::Clamp(dots_[i].Value(now)); }
+    void DotsTo(Step s, Motion::Time now, bool animate) {
+        const int current = AO::Index(s); if (current < 0) return;
+        for (int i = 0; i < AO::StepCount; ++i) { const float to = i == current ? 1.f : 0.f; if (animate) dots_[i].Set(to, now, StepMs(), A::Curves::out); else dots_[i].Snap(to); }
+    }
+    void DrawDots(Motion::Time now) {
         if (Alone()) return;   // « Ton agent » alone: no tutorial, no progress
-        const int current = AO::Index(s); const float total = Layout::dotWide + (AO::StepCount - 1) * (Layout::dot + Layout::dotGap); float x = Layout::width / 2 - total / 2;
+        const float total = Layout::dotWide + (AO::StepCount - 1) * (Layout::dot + Layout::dotGap); float x = Layout::width / 2 - total / 2;
         const float top = Layout::dotsCentre - Layout::dot / 2;
         for (int i = 0; i < AO::StepCount; ++i) {
-            const float w = i == current ? Layout::dotWide : Layout::dot;
-            K::Fill(*c_, Box(x, top, w, Layout::dot), 3, i == current ? K::Col(K::Token::text, alpha) : PopupKit::White((0x40 / 255.f) * alpha));
+            const float v = DotShare(i, now), w = Layout::dot + (Layout::dotWide - Layout::dot) * v;
+            K::Fill(*c_, Box(x, top, w, Layout::dot), 3, PopupKit::White(0x40 / 255.f + (1 - 0x40 / 255.f) * v));
             x += w + Layout::dotGap;
         }
     }
@@ -820,10 +896,15 @@ private:
     }
     // What the trial's steps draw over the page (the page itself may be drawn by the transition).
     void DrawTrial(Step s, Motion::Time now, float alpha, bool withSite) {
-        const float left = SiteLeft(s), payW = PayWidth(s, now);
+        const float left = SiteLeftNow(s, now), payW = PayWidth(s, now);
         if (withSite) DrawSite(left, payW, alpha);
         if (s == Step::Pick) {
-            if (part_ != Part::None) { const auto r = PartBox(part_, left, payW); DrawFrame(r, AH_Wide(AO::TagOf(part_)), 2, alpha); }
+            const float frame = offscreen_ ? (part_ != Part::None ? 1.f : 0.f) : Motion::Clamp(frameA_.Value(now));
+            const Part tag = offscreen_ ? part_ : framePart_;
+            if (frame > 0 && tag != Part::None) {
+                D2D1_RECT_F r = offscreen_ ? PartBox(tag, 0, payW) : FrameNow(now); r.left += left; r.right += left;
+                DrawFrame(r, AH_Wide(AO::TagOf(tag)), 2, alpha * frame);
+            }
             DrawPill(Layout::coachLeft, TR(annotation_onboarding_coach), false, L"1", alpha);   // i18n-exempt: the step's number
             if (In(SiteBox(left), pointer_.x, pointer_.y)) DrawCrosshair(pointer_, alpha);
         } else if (s == Step::Write) {
@@ -894,9 +975,23 @@ private:
         const bool animate = morphForTest_ || (!options_.reduced && !offscreen_); const bool ending = animate && Ending(i, now);
         const float endMs = ending ? Ms(ended_[i], now) : 0;
         const bool morphing = ending && endKind_[i] == 1 && installGlyph_.Success();   // success: the arrow morphs into the check (then the mark)
-        if (m == TonAgent::Mark::Ready && !morphing) {
+        const bool endedWell = ending && endKind_[i] == 1;   // « ✓ Prêt »'s own end (its assets load at the first frame)
+        if (m == TonAgent::Mark::Ready && !endedWell) {
             const std::wstring text = std::wstring(L"\u2713 ") + MarkWord(s); const K::Font f{13, 17, 500, 0}; const float w = K::Width(*c_, text, f);   // i18n-exempt: the check sign
             K::Text(*c_, text, {std::round(cx - w / 2), top, std::round(cx - w / 2) + w + 2, top + 17}, f, colour);
+            return;
+        }
+        if (m == TonAgent::Mark::Ready) {   // the install ended well: the arrow morphs into the check, without the Downloads ring
+            // « ✓ Prêt » laid out as it stays (the same text, font and centre: the words never move), the morph drawn where its
+            // « ✓ » is; over the morph's last 100 ms the drawn check hands over to the « ✓ » itself (never a swap in one frame).
+            const std::wstring sign = L"\u2713", rest = L" " + MarkWord(s); const K::Font f{13, 17, 500, 0};   // i18n-exempt: the check sign
+            const float w = K::Width(*c_, sign + rest, f), x0 = std::round(cx - w / 2), sw = K::Width(*c_, sign, f);
+            const float hand = Motion::Clamp((endMs - (SuccessMs - HandMs)) / HandMs);
+            const D2D1_RECT_F icon = Box(std::round(x0 + sw / 2 - 7), std::round(top + 17.f / 2 - 7), 14, 14);
+            DownloadIcon::Pose pose; pose.idle = false; pose.ring = DownloadIcon::FillEnd; pose.arrow = DownloadIcon::Morph; pose.success = std::min(DownloadIcon::SuccessMorph, static_cast<int>(endMs * 60 / 1000));
+            if (hand < 1 && installGlyph_.Draw(c_->RenderTarget(), i, icon, Scale(), pose, Tone(0x2FD1D9), alpha * (1 - hand), false)) { ++morphDrawsForTest_; ++plainMorphsForTest_; }
+            auto signColour = colour; signColour.a *= hand;
+            K::Spans(*c_, {{sign, signColour}, {rest, colour}}, {x0, top, x0 + w + 2, top + 17}, f);
             return;
         }
         const std::wstring word = MarkWord(s, retry); const bool tall = m == TonAgent::Mark::Error || m == TonAgent::Mark::SignInFailed;
@@ -906,7 +1001,7 @@ private:
         auto still = [&](const char* d, D2D1_COLOR_F col) { glyphs_.Fill(*c_, d, icon, TonGlyph::side, col); };
         if (morphing) {
             DownloadIcon::Pose pose; pose.idle = false; pose.ring = DownloadIcon::FillEnd; pose.arrow = DownloadIcon::Morph; pose.success = std::min(DownloadIcon::SuccessMorph, static_cast<int>(endMs * 60 / 1000));
-            if (installGlyph_.Draw(c_->RenderTarget(), i, icon, Scale(), pose, Tone(0x2FD1D9), alpha)) ++morphDrawsForTest_; else still(TonGlyph::download, colour);
+            if (installGlyph_.Draw(c_->RenderTarget(), i, icon, Scale(), pose, Tone(0x2FD1D9), alpha, false)) { ++morphDrawsForTest_; ++plainMorphsForTest_; } else still(TonGlyph::download, colour);   // never the circled check
         } else if (m == TonAgent::Mark::Installing && animate) {
             const auto pose = install_[i].At(now);
             if (!pose.idle && installGlyph_.Draw(c_->RenderTarget(), i, icon, Scale(), pose, Tone(0x2FD1D9), alpha)) ++morphDrawsForTest_; else still(TonGlyph::download, colour);
@@ -925,15 +1020,34 @@ private:
     // The other tile while one agent installs or signs in: 32 % (Val; Designer, boards 2 Installation and 3b: opacity .32).
     static float TileAlpha(Agent a) { return TonAgent::Waits(St(TonAgent::Other(a))) ? K::Token::disabled : 1.f; }
     // A tile (Paper 2351-0 at rest, 24YR-0 hovered, 235O-0 current, 236S-0 failed): the frame, the logo, the name, the mark.
-    void DrawTile(Agent a, D2D1_RECT_F r, bool target, Motion::Time now, float alpha) {
-        namespace C = TonAgent::Card; const int id = a == Agent::Claude ? ClaudeRow : CodexRow; const auto look = TonAgent::LookOf(St(a), target);
-        const float lift = TileLift(id); alpha *= TileAlpha(a);
+    // A tile's frame in a look (rest — hovered by `lift` —, current, failed) at `alpha`.
+    void TileFrame(TonAgent::Look look, D2D1_RECT_F r, float lift, float alpha) {
+        namespace C = TonAgent::Card;
+        if (alpha <= 0) return;
         if (look == TonAgent::Look::Current) { K::Fill(*c_, r, C::tileRadius, K::Col(Tone(0x192A2A), alpha)); K::Border(*c_, r, C::tileRadius, 1.5f, K::Col(Tone(0x2FD1D9), alpha)); }
         else if (look == TonAgent::Look::Danger) { K::Fill(*c_, r, C::tileRadius, K::Col(K::Token::danger, K::Token::focus * alpha)); K::Border(*c_, r, C::tileRadius, 1.5f, K::Col(K::Token::danger, alpha)); }
         else {   // at rest #1F1F1F inset 1 #2A2A2A; hovered #262626 inset 1 #3A3A3A
             K::Fill(*c_, r, C::tileRadius, K::Col(K::Lerp(K::FromHex(0x1F1F1F), K::FromHex(0x262626), lift), alpha));
             K::Border(*c_, r, C::tileRadius, 1, K::Col(K::Lerp(K::FromHex(0x2A2A2A), K::FromHex(0x3A3A3A), lift), alpha));
         }
+    }
+    void DrawTile(Agent a, D2D1_RECT_F r, bool target, Motion::Time now, float alpha) {
+        namespace C = TonAgent::Card; const int id = a == Agent::Claude ? ClaudeRow : CodexRow, i = TonAgent::Index(a); const auto look = TonAgent::LookOf(St(a), target);
+        const float lift = TileLift(id);
+        // The look and the 32 % (the other agent busy) cross over the card's glide when they change (#23: they switched in
+        // one frame); off screen, reduced motion or the step just shown: at once.
+        const bool animate = Moves() && lookSeen_[i];
+        if (!lookSeen_[i] || look != lookNow_[i]) {
+            lookWas_[i] = animate ? lookNow_[i] : look; lookNow_[i] = look; lookAt_[i] = animate ? now : Motion::Time{};
+            if (animate) RequestFrame();
+        }
+        if (!lookSeen_[i]) dim_[i].Snap(TileAlpha(a));
+        else if (dim_[i].Target() != TileAlpha(a)) { dim_[i].Set(TileAlpha(a), now, animate ? static_cast<int>(GlideMs) : 0, A::Curves::out); if (animate) RequestFrame(); }
+        lookSeen_[i] = true;
+        alpha *= Motion::Clamp(dim_[i].Value(now));
+        const float u = lookAt_[i] == Motion::Time{} ? 1.f : Motion::Clamp(Ms(lookAt_[i], now) / GlideMs);
+        if (u < 1) TileFrame(lookWas_[i], r, lookWas_[i] == TonAgent::Look::Rest ? lift : 0.f, alpha * (1 - u));
+        TileFrame(look, r, lift, alpha * u);
         const float cx = (r.left + r.right) / 2;
         {   // the logo in its 34 box, clipped to it like the board's <svg> (Claude Code's top rays leave its view box)
             const D2D1_RECT_F box = Box(std::floor(cx - C::logo / 2), r.top + C::tilePadTop, C::logo, C::logo);
@@ -947,21 +1061,45 @@ private:
     // A6 « Ton agent » (Paper 22ZR-0 … 251H-0).
     void DrawTon(Motion::Time now, float alpha) {
         namespace C = TonAgent::Card;
-        const auto k = TonLayout(std::floor(CardTopAt(now))); const Agent target = Target();   // on a whole pixel, as the boards draw it (141.5 → 141)
+        const float top = std::floor(CardTopAt(now));   // on a whole pixel, as the boards draw it (141.5 → 141)
+        const auto k = TonLayout(top, offscreen_ ? Motion::Time{} : now); const Agent target = Target();
         K::Fill(*c_, k.card, C::radius, K::Col(K::Token::canvas, alpha));
         DrawTile(Agent::Claude, k.tile[0], target == Agent::Claude, now, alpha);
         DrawTile(Agent::Codex, k.tile[1], target == Agent::Codex, now, alpha);
+        // The two lines under the tiles: the ones replaced fade out where they were, the new ones fade in, both inside the
+        // card as it glides to its new height (#23).
+        const float in = TroubleIn(now);
+        auto* rt = c_->RenderTarget();
+        const D2D1_RECT_F clip{k.card.left, k.card.top, k.card.right, k.card.bottom};
+        if (rt) rt->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_ALIASED);
+        if (in < 1 && troubleOut_.any) {
+            const D2D1_RECT_F r{C::left + C::pad, top + troubleOut_.rel, C::left + C::width - C::pad, top + troubleOut_.rel + 2 * C::troubleLine};
+            K::Text(*c_, troubleOut_.text, r, {12, 16, 400, 0}, K::Col(0xA6A6A6, alpha * (1 - in)), DWRITE_TEXT_ALIGNMENT_CENTER, true);
+            if (!troubleOut_.link.empty()) {
+                const float w = K::Width(*c_, troubleOut_.link, {12, 16, 500, 0}), x = std::round(Layout::width / 2 - w / 2);
+                K::Text(*c_, troubleOut_.link, {x, top + troubleOut_.linkRel, x + w + 4, top + troubleOut_.linkRel + C::troubleLine}, {12, 16, 500, 0}, PopupKit::White((0xE6 / 255.f) * alpha * (1 - in)));
+            }
+        }
+        if (rt) rt->PopAxisAlignedClip();
+        troubleDrawn_ = TroubleShot{};
         if (k.kind == TonAgent::Trouble::None) return;
+        troubleDrawn_.any = true; troubleDrawn_.text = TroubleText(); troubleDrawn_.rel = k.trouble.top - top;
+        if (LinkId()) { troubleDrawn_.link = LinkText(); troubleDrawn_.linkRel = k.link.top - top; }
+        alpha *= in;
+        if (rt) rt->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_ALIASED);
         K::Text(*c_, TroubleText(), k.trouble, {12, 16, 400, 0}, K::Col(0xA6A6A6, alpha), DWRITE_TEXT_ALIGNMENT_CENTER, true);
+        if (rt) rt->PopAxisAlignedClip();
         const int id = LinkId(); if (!id) return;
         // « Installer moi-même ↗ » (Paper 2378-0) / « Rouvrir la page de connexion ↗ » (263P-0): 12/16 500 #E6E6E6, underlined
         // from the font; hover: white.
         const std::wstring link = LinkText();
+        if (rt) rt->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_ALIASED);   // inside the card while it grows
         if (auto* layout = K::MakeLayout(*c_, link, k.link.right - k.link.left + 4, {12, 16, 500, 0}, false, DWRITE_TEXT_ALIGNMENT_LEADING, false)) {
             layout->SetUnderline(TRUE, {0, static_cast<UINT32>(link.size())});
             if (auto* b = c_->SolidBrush()) { b->SetColor(PopupKit::White((0xE6 / 255.f + glow_[id] * (1 - 0xE6 / 255.f)) * alpha)); c_->RenderTarget()->DrawTextLayout(D2D1::Point2F(k.link.left, k.link.top), layout, b, D2D1_DRAW_TEXT_OPTIONS_NONE); }
             layout->Release();
         }
+        if (rt) rt->PopAxisAlignedClip();
         if (focus_ == id && keyboard_) PopupKit::InsetRing(*c_, Rect(id), 6);
     }
     // A key cap: #171717 with a 3 DIP #0B0B0B bottom border, radius 12 (the inner edge's bottom corners 12 × 9).
@@ -1010,7 +1148,9 @@ private:
         K::Fill(*c_, Box(pill.left + Layout::statusPad, py + 12, 8, 8), 4, r == AO::Reader::None ? PopupKit::White(.3f * alpha) : K::Col(Tone(0x2FD1D9), alpha));
         K::Text(*c_, status, {pill.left + Layout::statusPad + 16, py + 8, pill.right, py + 24}, f, PopupKit::White((0xE6 / 255.f) * alpha));
     }
-    void DrawContent(Step s, Motion::Time now, float alpha, bool siteDrawn) {
+    // `footer`: the footer's opacity — 1 when both steps have the same buttons (they stay; #25), else the step's.
+    void DrawContent(Step s, Motion::Time now, float alpha, bool siteDrawn, float footer) {
+        if (footer > 0 && s != Step::Closed) DrawButtons(s, footer);
         if (alpha <= 0 || s == Step::Closed) return;
         switch (s) {
         case Step::What: P::AnnotationDemo(*c_, glyphs_, Accent(), alpha); break;
@@ -1020,7 +1160,11 @@ private:
         case Step::Ready: DrawReady(alpha); break;
         default: break;
         }
-        DrawText(s, alpha); DrawDots(s, alpha); DrawButtons(s, alpha);
+        DrawText(s, alpha);
+    }
+    bool PrimaryShown(Step s) const { return s != Step::Connect || CanContinue(); }
+    bool FooterSame(Step a, Step b) const {
+        return SecondaryLabel(a) == SecondaryLabel(b) && TextPrimary(a) == TextPrimary(b) && PrimaryShown(a) == PrimaryShown(b) && (!PrimaryShown(a) || PrimaryLabel(a) == PrimaryLabel(b));
     }
     void Draw(Motion::Time now) {
         auto* t = c_->RenderTarget(); if (!t) return;
@@ -1031,16 +1175,20 @@ private:
         t->Clear(K::Col(0x000000));
         P::GrainBackdrop(*c_, grain_, trame_, Tint(), 1);
         K::Gradient(*c_, {-2, P::GrainVeilTop, 727, 579}, 0, {0, P::GrainVeilTop}, {0, 579}, {{P::GrainVeilFrom, K::FromHex(0x000000), 0}, {P::GrainVeilTo, K::FromHex(0x000000), 1}});
-        const Step live = arranged_;
-        const float raw = Change(now); const bool swapped = !changing_ || raw >= .4f; const Step content = swapped ? shown_ : from_;
-        const float alpha = !changing_ ? 1.f : raw < .4f ? 1 - raw / .4f : (raw - .4f) / .6f;
-        // Between two steps of the trial the page stays and glides to its place (A3 sits 40 to the left).
-        const bool glide = changing_ && AO::Trial(from_) && AO::Trial(shown_);
-        if (glide) { const float u = EaseOut(raw), left = SiteLeft(from_) + (SiteLeft(shown_) - SiteLeft(from_)) * u; DrawSite(left, content == Step::Result ? PayWidth(Step::Result, now) : AO::PayFrom, 1); }
+        const Step live = arranged_; const double ms = MsOf(now);
+        // The step drawn and its opacity (AO::Transition: from what was drawn when the change began).
+        const Step content = offscreen_ ? move_.to : move_.Content(ms);
+        const float alpha = offscreen_ ? 1.f : move_.Alpha(ms);
+        // Between two steps of the trial the page stays and glides to its place (A3 sits 40 to the left); never with reduced motion.
+        const bool glide = !offscreen_ && move_.glide && move_.Moving(ms);
+        if (glide) DrawSite(move_.SiteLeft(ms), PayWidth(content, now), 1);
         if (content != arranged_) Arrange(content);
+        // The dots slide from one step to the next (the current one 16 wide); the footer stays when both steps have it (#25).
+        DrawDots(now);
+        const float footer = offscreen_ || FooterSame(move_.from, move_.to) ? 1.f : alpha;
         auto control = [&](int id, D2D1_RECT_F r) { return P::Control{r, .08f * glow_[id] + (pressed_ == id && hover_ == id ? .04f : 0) + (id == Lang && menuOpen_ ? .08f : 0), focus_ == id && keyboard_}; };
         P::HeaderControls(*c_, glyphs_, control(Lang, LangBox()), control(Close, CloseBox()), 1, 1);
-        DrawContent(content, now, alpha, glide);
+        DrawContent(content, now, alpha, glide, footer);
         if (arranged_ != live) Arrange(live);
     }
     void Paint() {
@@ -1120,7 +1268,29 @@ private:
         const D2D1_POINT_2F was = pointer_; pointer_ = {x, y};
         if (flow_.step() != Step::Pick) return;
         const Part p = PartAt(x, y);
-        if (p != part_ || In(SiteBox(Layout::siteLeft), x, y) || In(SiteBox(Layout::siteLeft), was.x, was.y)) { part_ = p; Invalidate(); }
+        if (p != part_) SetPart(p, Motion::Now());
+        if (In(SiteBox(Layout::siteLeft), x, y) || In(SiteBox(Layout::siteLeft), was.x, was.y)) Invalidate();
+    }
+    // The frame (rect relative to the page's left) as drawn now: gliding to its part, 120 ms (#26).
+    static D2D1_RECT_F LerpRect(D2D1_RECT_F a, D2D1_RECT_F b, float u) { return {a.left + (b.left - a.left) * u, a.top + (b.top - a.top) * u, a.right + (b.right - a.right) * u, a.bottom + (b.bottom - a.bottom) * u}; }
+    D2D1_RECT_F FrameNow(Motion::Time now) const {
+        if (!Moves() || frameAt_ == Motion::Time{}) return frameTo_;
+        static constexpr A::Bezier glide{.2f, 0, 0, 1};
+        return LerpRect(frameFrom_, frameTo_, glide(Motion::Clamp(Ms(frameAt_, now) / 120.f)));
+    }
+    // A2: another part under the pointer. In view: the frame glides there from where it is; from nothing: it fades in at
+    // its place; to nothing: it fades out where it is. Reduced motion: opacity only (the mode's own frame).
+    void SetPart(Part p, Motion::Time now) {
+        if (p == part_) return;
+        part_ = p;
+        if (p != Part::None) {
+            const auto r = PartBox(p, 0, AO::PayFrom);
+            const bool shown = frameA_.Value(now) > .01f && framePart_ != Part::None;
+            if (shown && Moves()) { frameFrom_ = FrameNow(now); frameAt_ = now; } else { frameFrom_ = r; frameAt_ = {}; }
+            frameTo_ = r; framePart_ = p;
+        }
+        frameA_.Set(p != Part::None ? 1.f : 0.f, now, offscreen_ ? 0 : 120, A::Curves::easeOut);
+        Invalidate(); RequestFrame();
     }
     LRESULT Handle(HWND h, UINT msg, WPARAM w, LPARAM l) {
         const float s = Scale();
@@ -1150,7 +1320,7 @@ private:
             if (id != hover_) { hover_ = id; if (id) glow_[id]; Invalidate(); RequestFrame(); }
             return 0;
         }
-        case WM_MOUSELEAVE: pointer_ = {-100, -100}; if (part_ != Part::None) { part_ = Part::None; } if (hover_) hover_ = None; Invalidate(); RequestFrame(); return 0;
+        case WM_MOUSELEAVE: pointer_ = {-100, -100}; SetPart(Part::None, Motion::Now()); if (hover_) hover_ = None; Invalidate(); RequestFrame(); return 0;
         case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: { const int id = Hit(GET_X_LPARAM(l) / s, GET_Y_LPARAM(l) / s); keyboard_ = false; SetFocus(h); SetCapture(h); pressed_ = id; if (id) focus_ = id; Invalidate(); return 0; }
         case WM_LBUTTONUP: {
             const int was = pressed_; pressed_ = None; if (GetCapture() == h) ReleaseCapture();
@@ -1172,6 +1342,7 @@ private:
     // A new opening: no tile picked, nothing moving; the statuses as they are now, followed from here on.
     void ResetTon() {
         pick_.Reset(); chatAgent_ = Agent::Claude; manualForTest_ = reopenForTest_ = 0; page_.clear(); cardFrom_ = cardTo_ = -1; aside_ = false;
+        troubleDrawn_ = troubleOut_ = TroubleShot{}; troubleAt_ = Motion::Time{}; lookSeen_[0] = lookSeen_[1] = false;
         for (int i = 0; i < 2; ++i) { install_[i] = DownloadIcon::Model{}; endKind_[i] = 0; endTo_[i] = AState::Unknown; }
         Listen();
         for (Agent a : AgentStatus::AllAgents) if (St(a).state == AState::Installing) install_[TonAgent::Index(a)].Update(true, 0, false, Motion::Now(), options_.reduced || offscreen_);   // already installing (opened again)
@@ -1180,7 +1351,7 @@ public:
     Window() = default; Window(const Window&) = delete; Window& operator=(const Window&) = delete;
     ~Window() { if (open_) { silent_ = true; Finish(); } Unlisten(); }
     HWND Handle() const { return hwnd_; }
-    bool Visible() const { return open_; }
+    bool Visible() const { return open_ && !dismissing_; }   // dismissed: gone for the host at once, its fade goes on
     const AO::Flow& Flow() const { return flow_; }
     // Opens over the browser: `owner` its window, `ownerClient` its client area in screen pixels (centring, veil).
     // `root`: the folder that holds assets\. False: nothing shown (the host falls back to the « Connecter un agent » modal).
@@ -1199,9 +1370,9 @@ public:
         Place(ownerClient); dpi_ = GetDpiForWindow(hwnd_) ? GetDpiForWindow(hwnd_) : dpi_; Place(ownerClient);
         menu_.Init(instance, hwnd_, root_);
         clockOk_ = clock_.Start(hwnd_, FrameMessage);
-        open_ = true; shown_ = from_ = flow_.step(); changing_ = leaving_ = false; Arrange(); AttachUia();
+        open_ = true; leaving_ = asideFading_ = dismissing_ = false; wasMoving_ = false; ResetMoves(flow_.step(), !options_.reduced); Arrange(); AttachUia();
         Paint();   // the first frame builds the shader: before the window shows
-        opened_ = Motion::Now(); lastStep_ = {}; entering_ = true;
+        opened_ = Motion::Now(); lastStep_ = {}; entering_ = true; winA_.Snap(0); veilA_.Snap(0); FadeTo(1, WindowInMs, VeilInMs(), opened_);
         if (veil_) ShowWindow(veil_, SW_SHOWNOACTIVATE);
         SetWindowPos(hwnd_, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
         if (owner_) EnableWindow(owner_, FALSE);   // modal: the browser behind waits, as for « Connecter un agent »
@@ -1214,7 +1385,7 @@ public:
     // Brought back to the front (the band's reminder or the chat asked again while it is open); stepped aside for a sign-in,
     // it comes back over the browser's client area `ownerClient` (screen pixels).
     void Raise(RECT ownerClient = RECT{}) {
-        if (!open_ || !hwnd_ || offscreen_) return;
+        if (!open_ || !hwnd_ || offscreen_ || leaving_ || dismissing_) return;
         if (aside_) { if (ownerClient.right > ownerClient.left) ComeBack(ownerClient); return; }
         SetForegroundWindow(hwnd_); SetFocus(hwnd_); if (flow_.step() == Step::Connect) AgentStatus::Refresh();
     }
@@ -1230,7 +1401,15 @@ public:
     bool Aside() const { return open_ && aside_; }
     bool AloneOpen() const { return open_ && flow_.alone(); }
     // The mode ended under it (the page went away): it goes at once and the host is not told (nothing was answered).
-    void Dismiss() { if (!open_) return; silent_ = true; leaving_ = false; Finish(); }
+    // The mode ended under it: the host is not told (nothing was answered); it is gone for the host at once (Visible) and
+    // the browser is given back at once, while it fades out from what it shows (#27: it used to vanish in one frame).
+    void Dismiss() {
+        if (!open_ || dismissing_) return;
+        silent_ = true; dismissing_ = true;
+        if (owner_ && !offscreen_) EnableWindow(owner_, TRUE);
+        if (leaving_) return;   // already leaving (its fade goes on, the host is not told)
+        Leave();
+    }
     // (before « Ton agent ») the host's MCP connection status for A6's rows: kept as given, never shown — A6 and A7 read
     // the agents' one status (src/agent-status.h). Left for the host's code (src/annotation-mode.h, worker C).
     void SetStatus(A::AgentKind a, const A::AppStatus& status) { if (a == A::AgentKind::Other) return; (a == A::AgentKind::Claude ? claude_ : codex_) = status; }
@@ -1240,7 +1419,7 @@ public:
     void SetupForTest(const std::wstring& root, Options options) {
         root_ = root; options_ = std::move(options); claude_ = options_.claude; codex_ = options_.codex; offscreen_ = true; open_ = true;
         ResetTon(); installGlyph_.SetRoot(root_);
-        flow_ = AO::Flow(options_.start, options_.alone); flow_.Suggest(TR(annotation_onboarding_write_hint)); noteActive_ = false; manual_ = silent_ = false; shown_ = from_ = flow_.step(); changing_ = leaving_ = false; focus_ = hover_ = pressed_ = None; keyboard_ = false; part_ = Part::None; pointer_ = {-100, -100};
+        flow_ = AO::Flow(options_.start, options_.alone); flow_.Suggest(TR(annotation_onboarding_write_hint)); noteActive_ = false; manual_ = silent_ = false; ResetMoves(flow_.step(), false); leaving_ = asideFading_ = dismissing_ = false; focus_ = hover_ = pressed_ = None; keyboard_ = false; part_ = Part::None; pointer_ = {-100, -100};
         if (flow_.step() == Step::Write) focus_ = Field;
     }
     bool OpenForTest() const { return open_; }
@@ -1291,6 +1470,12 @@ public:
     }
     int MorphDrawsForTest() const { return morphDrawsForTest_; }
     int EndKindForTest(AgentStatus::Agent a) const { return endKind_[TonAgent::Index(a)]; }
+    int PlainMorphsForTest() const { return plainMorphsForTest_; }
+    // An install of `a` that ended well `ms` ago, towards `to`: its success morph without the ring, then the mark.
+    void EndForTest(AgentStatus::Agent a, AgentStatus::State to, double ms) {
+        morphForTest_ = true; const int i = TonAgent::Index(a); endKind_[i] = 1; endTo_[i] = to;
+        ended_[i] = Motion::Now() - std::chrono::duration_cast<Motion::Clock::duration>(std::chrono::duration<double, std::milli>(ms));
+    }
     K::Rgb8 AccentForTest() const { return Accent(); }
     bool RenderForTest(UINT dpi, const wchar_t* path) {
         offscreen_ = true; dpi_ = dpi;

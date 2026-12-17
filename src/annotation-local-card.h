@@ -46,7 +46,8 @@ private:
     Chrome chrome_; Chrome* c_ = &chrome_; Accessibility::Bridge uia_; FrameClock::Clock clock_; bool clockOk_ = false;
     Hooks hooks_; std::wstring host_; unsigned accent_ = 0x0099A0; bool reduced_ = false, offscreen_ = false, open_ = false, closing_ = false, keyboard_ = false;
     int hover_ = None, pressed_ = None, focus_ = Discover; std::map<int, float> glow_;
-    UINT dpi_ = 96; Motion::Time opened_{}, left_{}, lastStep_{};
+    UINT dpi_ = 96; Motion::Time opened_{}, left_{}, lastStep_{}; float leaveFrom_ = 1;   // the opacity shown when it began to leave
+    Motion::Time deactivatedAt_{};   // when a click elsewhere (it lost the activation) began to put it away
 
     float Scale() const { return dpi_ / 96.f; }
     int Px(float dip) const { return static_cast<int>(std::lround(dip * Scale())); }
@@ -75,10 +76,13 @@ private:
         for (const auto& g : glow_) { const float want = g.first == hover_ ? 1.f : 0.f; if (std::fabs(g.second - want) > .001f) return true; }
         return false;
     }
+    float EnterAlpha(Motion::Time now) const { return Motion::Clamp(Ms(opened_, now) / 150.f); }
+    // Out in 120 ms from the opacity it shows (audit #17: closed during its 150 ms entrance, it jumped to 100 % first).
+    float LeaveAlpha(float u) const { return leaveFrom_ * (1 - Motion::Clamp(u)); }
     void Step() {
         const auto now = Motion::Now(); const float dt = lastStep_ == Motion::Time{} ? 16 : std::min(100.f, Ms(lastStep_, now)); lastStep_ = now;
-        if (closing_) { const float u = Motion::Clamp(Ms(left_, now) / 120.f); PopupKit::SetAlpha(hwnd_, 1 - u); if (u >= 1) { Finish(); return; } }
-        else PopupKit::SetAlpha(hwnd_, Motion::Clamp(Ms(opened_, now) / 150.f));
+        if (closing_) { const float u = Motion::Clamp(Ms(left_, now) / 120.f); PopupKit::SetAlpha(hwnd_, LeaveAlpha(u)); if (u >= 1) { Finish(); return; } }
+        else PopupKit::SetAlpha(hwnd_, EnterAlpha(now));
         for (auto& g : glow_) { const float want = g.first == hover_ ? 1.f : 0.f, step = dt / 120.f; g.second = want > g.second ? std::min(want, g.second + step) : std::max(want, g.second - step); }
         Invalidate();
         if (Animating()) RequestFrame(); else if (!clockOk_ && hwnd_) KillTimer(hwnd_, 1);
@@ -163,7 +167,7 @@ private:
             if (w == VK_RETURN || w == VK_SPACE) { Activate(focus_); return 0; }
             return 0;
         case WM_APP + 1: Activate(static_cast<int>(w)); return 0;
-        case WM_ACTIVATE: if (LOWORD(w) == WA_INACTIVE && open_ && !closing_) Close(); return 0;   // a click elsewhere
+        case WM_ACTIVATE: if (LOWORD(w) == WA_INACTIVE && open_ && !closing_) { Close(); deactivatedAt_ = left_; } return 0;   // a click elsewhere
         case WM_MOUSEACTIVATE: return MA_ACTIVATE;
         }
         return DefWindowProcW(h, msg, w, l);
@@ -172,6 +176,10 @@ public:
     Card() = default; Card(const Card&) = delete; Card& operator=(const Card&) = delete;
     ~Card() { if (hwnd_) { hooks_.closed = nullptr; Finish(); } }
     bool Visible() const { return open_ && !closing_; }
+    // A click elsewhere began to put it away within the last `ms` (animation audit #16, confirmed in a real window: the click
+    // on « Annoter » first takes the activation from the card — it starts to fade — then reaches the button, which reopened a
+    // new card). That click is the « second click » that puts it away: the host does not open it again.
+    bool PutAwayWithin(int ms) const { return deactivatedAt_ != Motion::Time{} && Ms(deactivatedAt_, Motion::Now()) < static_cast<float>(ms); }
     HWND Window() const { return hwnd_; }
     // `button`: the toolbar button in screen pixels; `host`: the live site's name (« boutique-sable.fr »); `accent`: 0xRRGGBB.
     // `bottomLeft` (#127 side panel, provisional until Paper draws it): « Annoter » sits at the bottom of the column, so the
@@ -179,7 +187,7 @@ public:
     bool Show(HINSTANCE instance, HWND owner, const std::wstring& root, RECT button, std::wstring host, unsigned accent, bool reduced, Hooks hooks, const POINT* bottomLeft = nullptr) {
         if (hwnd_) { if (closing_) Finish(); else return true; }
         instance_ = instance; owner_ = owner; root_ = root; host_ = std::move(host); accent_ = accent; reduced_ = reduced; hooks_ = std::move(hooks);
-        hover_ = pressed_ = None; focus_ = Discover; keyboard_ = false; glow_.clear(); offscreen_ = false;
+        hover_ = pressed_ = None; focus_ = Discover; keyboard_ = false; glow_.clear(); offscreen_ = false; deactivatedAt_ = {};
         if (!PopupKit::Register(instance, L"BrowserAnnotationLocalCard", Proc)) return false;
         hwnd_ = PopupKit::CreatePopup(instance, owner, L"BrowserAnnotationLocalCard", TR(annotation_local_card_title), 0, this, Radius);
         if (!hwnd_) return false;
@@ -196,9 +204,15 @@ public:
         if (hooks_.announce) hooks_.announce(std::wstring(TR(annotation_local_card_title)) + L". " + Body());
         return true;
     }
-    void Close() { if (!hwnd_ || closing_) return; closing_ = true; left_ = Motion::Now(); if (owner_ && GetForegroundWindow() == hwnd_) SetForegroundWindow(owner_); RequestFrame(); }
+    void Close() { if (!hwnd_ || closing_) return; left_ = Motion::Now(); leaveFrom_ = EnterAlpha(left_); closing_ = true; if (owner_ && GetForegroundWindow() == hwnd_) SetForegroundWindow(owner_); RequestFrame(); }
 
     // ---- tests ----
+    // The opacity `ms` after the opening, and `leaveMs` after a close asked `closeAtMs` after the opening (< 0: none).
+    float AlphaForTest(float ms, float closeAtMs = -1, float leaveMs = 0) {
+        const auto t0 = Motion::Now(); const auto at = [&](float v) { return t0 + std::chrono::duration_cast<Motion::Clock::duration>(std::chrono::duration<double, std::milli>(v)); };
+        opened_ = t0; if (closeAtMs < 0) return EnterAlpha(at(ms));
+        leaveFrom_ = EnterAlpha(at(closeAtMs)); return LeaveAlpha(leaveMs / 120.f);
+    }
     void SetupForTest(const std::wstring& root, std::wstring host, unsigned accent, Hooks hooks) { root_ = root; host_ = std::move(host); accent_ = accent; hooks_ = std::move(hooks); offscreen_ = true; open_ = true; focus_ = Discover; }
     void ActivateForTest(int id) { if (id == Discover) { if (hooks_.discover) hooks_.discover(); } open_ = false; if (hooks_.closed) hooks_.closed(); }
     float HeightForTest(Chrome& c) { Chrome* keep = c_; c_ = &c; const float h = Height(); c_ = keep; return h; }

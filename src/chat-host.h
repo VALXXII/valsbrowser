@@ -76,6 +76,150 @@ std::wstring W(const std::string& s) { return AH::Wide(s); }
 std::string T8(I18n::Id id) { return I18n::U8(id); }
 SJ::Value Str(const std::string& s) { return SJ::Value::Str(s); }
 SJ::Value Str(const std::wstring& s) { return SJ::Value::Str(U8(s)); }
+// Compact chat B (contract B 1.10): the panel's own words for the compact turn, in the browser's language (`hello.strings`).
+// The keys are the catalog ids; plural pairs go as id_one / id_other and the panel applies the language's rule.
+SJ::Value PanelStrings() {
+    using I = I18n::Id;
+    static const std::pair<const char*, I> ids[] = {
+        {"chat_cb_earlier_one", I::chat_cb_earlier_one}, {"chat_cb_earlier_other", I::chat_cb_earlier_other},
+        {"chat_cb_modified_one", I::chat_cb_modified_one}, {"chat_cb_modified_other", I::chat_cb_modified_other},
+        {"chat_cb_read_one", I::chat_cb_read_one}, {"chat_cb_read_other", I::chat_cb_read_other},
+        {"chat_cb_commands_one", I::chat_cb_commands_one}, {"chat_cb_commands_other", I::chat_cb_commands_other},
+        {"chat_cb_searches_one", I::chat_cb_searches_one}, {"chat_cb_searches_other", I::chat_cb_searches_other},
+        {"chat_cb_added_one", I::chat_cb_added_one}, {"chat_cb_added_other", I::chat_cb_added_other},
+        {"chat_cb_removed_one", I::chat_cb_removed_one}, {"chat_cb_removed_other", I::chat_cb_removed_other},
+        {"chat_cb_view_changes", I::chat_cb_view_changes}, {"chat_cb_undone", I::chat_cb_undone},
+        {"chat_cb_steps", I::chat_cb_steps}, {"chat_cb_pages_one", I::chat_cb_pages_one},
+        {"chat_cb_pages_other", I::chat_cb_pages_other}, {"chat_cb_tools_one", I::chat_cb_tools_one},
+        {"chat_cb_tools_other", I::chat_cb_tools_other}, {"chat_cb_failures_one", I::chat_cb_failures_one},
+        {"chat_cb_failures_other", I::chat_cb_failures_other}, {"chat_cb_annotations_one", I::chat_cb_annotations_one},
+        {"chat_cb_annotations_other", I::chat_cb_annotations_other}, {"chat_cb_annotations_read_one", I::chat_cb_annotations_read_one},
+        {"chat_cb_annotations_read_other", I::chat_cb_annotations_read_other}, {"chat_cb_kept_one", I::chat_cb_kept_one},
+        {"chat_cb_kept_other", I::chat_cb_kept_other}, {"chat_cb_failed", I::chat_cb_failed},
+        {"chat_cb_moved", I::chat_cb_moved}, {"chat_cb_on_page", I::chat_cb_on_page},
+        {"chat_cb_in_folder", I::chat_cb_in_folder}, {"chat_cb_waiting", I::chat_cb_waiting},
+        {"chat_cb_stopped_file", I::chat_cb_stopped_file}, {"chat_cb_refused_edit", I::chat_cb_refused_edit},
+        {"chat_cb_refused_command", I::chat_cb_refused_command}, {"chat_cb_refused_step", I::chat_cb_refused_step},
+        {"chat_cb_refused_read", I::chat_cb_refused_read}, {"chat_cb_refused_page", I::chat_cb_refused_page},
+        {"chat_cb_refused_tool", I::chat_cb_refused_tool}, {"chat_cb_refused_move", I::chat_cb_refused_move},
+        {"chat_cb_refused_delete", I::chat_cb_refused_delete}, {"chat_cb_failed_edit", I::chat_cb_failed_edit},
+        {"chat_cb_failed_read", I::chat_cb_failed_read}, {"chat_cb_failed_search", I::chat_cb_failed_search},
+        {"chat_cb_failed_page", I::chat_cb_failed_page}, {"chat_cb_failed_tool", I::chat_cb_failed_tool},
+        {"chat_cb_failed_command", I::chat_cb_failed_command}, {"chat_cb_failed_edit_tip", I::chat_cb_failed_edit_tip},
+        {"chat_cb_stopped_one", I::chat_cb_stopped_one}, {"chat_cb_stopped_other", I::chat_cb_stopped_other}, {"chat_cb_stopped_word", I::chat_cb_stopped_word},
+        {"chat_cb_failed_tip_read", I::chat_cb_failed_tip_read},
+        {"chat_cb_failed_tip_command", I::chat_cb_failed_tip_command},
+        {"chat_cb_failed_tip_search", I::chat_cb_failed_tip_search},
+        {"chat_cb_failed_tip_page", I::chat_cb_failed_tip_page},
+        {"chat_cb_failed_tip_tool", I::chat_cb_failed_tip_tool},
+        {"chat_cb_failed_n_edit_one", I::chat_cb_failed_n_edit_one},
+        {"chat_cb_failed_n_edit_other", I::chat_cb_failed_n_edit_other},
+        {"chat_cb_failed_n_read_one", I::chat_cb_failed_n_read_one},
+        {"chat_cb_failed_n_read_other", I::chat_cb_failed_n_read_other},
+        {"chat_cb_failed_n_command_one", I::chat_cb_failed_n_command_one},
+        {"chat_cb_failed_n_command_other", I::chat_cb_failed_n_command_other},
+        {"chat_cb_failed_n_search_one", I::chat_cb_failed_n_search_one},
+        {"chat_cb_failed_n_search_other", I::chat_cb_failed_n_search_other},
+        {"chat_cb_failed_n_page_one", I::chat_cb_failed_n_page_one},
+        {"chat_cb_failed_n_page_other", I::chat_cb_failed_n_page_other},
+        {"chat_cb_failed_n_tool_one", I::chat_cb_failed_n_tool_one},
+        {"chat_cb_failed_n_tool_other", I::chat_cb_failed_n_tool_other},
+        {"chat_cb_searched", I::chat_cb_searched}, {"chat_cb_searching", I::chat_cb_searching},
+        {"chat_cb_fetched", I::chat_cb_fetched}, {"chat_cb_fetching", I::chat_cb_fetching},
+        {"chat_cb_moved_to", I::chat_cb_moved_to}, {"chat_cb_moving_to", I::chat_cb_moving_to},
+        {"chat_cb_used_tool", I::chat_cb_used_tool},
+        {"chat_cb_thinking", I::chat_cb_thinking}, {"chat_cb_thought", I::chat_cb_thought},
+        {"chat_cb_dur_s", I::chat_cb_dur_s}, {"chat_cb_dur_min", I::chat_cb_dur_min}, {"chat_cb_dur_min_s", I::chat_cb_dur_min_s},
+        {"chat_cb_line", I::chat_cb_line}, {"chat_cb_conflict_one", I::chat_cb_conflict_one}, {"chat_cb_conflict_other", I::chat_cb_conflict_other},
+        {"chat_cb_did_read", I::chat_cb_did_read},
+        {"chat_cb_doing_read", I::chat_cb_doing_read},
+        {"chat_cb_did_edit", I::chat_cb_did_edit},
+        {"chat_cb_doing_edit", I::chat_cb_doing_edit},
+        {"chat_cb_did_delete", I::chat_cb_did_delete},
+        {"chat_cb_doing_delete", I::chat_cb_doing_delete},
+        {"chat_cb_did_move", I::chat_cb_did_move},
+        {"chat_cb_doing_move", I::chat_cb_doing_move},
+        {"chat_cb_did_search", I::chat_cb_did_search},
+        {"chat_cb_doing_search", I::chat_cb_doing_search},
+        {"chat_cb_did_search_project", I::chat_cb_did_search_project},
+        {"chat_cb_doing_search_project", I::chat_cb_doing_search_project},
+        {"chat_cb_did_run", I::chat_cb_did_run},
+        {"chat_cb_doing_run", I::chat_cb_doing_run},
+        {"chat_cb_did_run_any", I::chat_cb_did_run_any},
+        {"chat_cb_doing_run_any", I::chat_cb_doing_run_any},
+        {"chat_cb_did_fetch_any", I::chat_cb_did_fetch_any},
+        {"chat_cb_doing_fetch_any", I::chat_cb_doing_fetch_any},
+        {"chat_cb_using_tool", I::chat_cb_using_tool},
+        {"chat_cb_used_one_mcp", I::chat_cb_used_one_mcp},
+        {"chat_cb_thought_plain", I::chat_cb_thought_plain},
+        {"chat_cb_step", I::chat_cb_step},
+        {"chat_cb_waiting_plain", I::chat_cb_waiting_plain},
+        {"chat_cb_working", I::chat_cb_working},
+        {"chat_cb_step_failed_said", I::chat_cb_step_failed_said},
+        {"chat_cb_step_failed_said_reason", I::chat_cb_step_failed_said_reason},
+        {"chat_cb_undone_said", I::chat_cb_undone_said},
+        {"chat_cb_not_undone_said", I::chat_cb_not_undone_said},
+        {"chat_cb_undo_failed", I::chat_cb_undo_failed},
+        {"chat_cb_undo_failed_reason", I::chat_cb_undo_failed_reason},
+        {"chat_cb_preview_label", I::chat_cb_preview_label},
+        {"chat_cb_end_stopped", I::chat_cb_end_stopped},
+        {"chat_cb_end_refusal", I::chat_cb_end_refusal},
+        {"chat_cb_end_max_tokens", I::chat_cb_end_max_tokens},
+        {"chat_cb_done_said", I::chat_cb_done_said},
+        {"chat_cb_done_files_said_one", I::chat_cb_done_files_said_one},
+        {"chat_cb_done_files_said_other", I::chat_cb_done_files_said_other},
+        {"chat_cb_plan_proposed_one", I::chat_cb_plan_proposed_one},
+        {"chat_cb_plan_proposed_other", I::chat_cb_plan_proposed_other},
+        {"chat_cb_plan_progress", I::chat_cb_plan_progress},
+        {"chat_cb_plan_said_one", I::chat_cb_plan_said_one},
+        {"chat_cb_plan_said_other", I::chat_cb_plan_said_other},
+        {"chat_cb_plan_item_done", I::chat_cb_plan_item_done},
+        {"chat_cb_plan_item_running", I::chat_cb_plan_item_running},
+        {"chat_cb_plan_run", I::chat_cb_plan_run},
+        {"chat_cb_plan_edit", I::chat_cb_plan_edit},
+        {"chat_cb_copy", I::chat_cb_copy},
+        {"chat_cb_copied", I::chat_cb_copied},
+        {"chat_cb_copied_said", I::chat_cb_copied_said},
+        {"chat_cb_view_title", I::chat_cb_view_title},
+        {"chat_cb_view_back", I::chat_cb_view_back},
+        {"chat_cb_view_said_one", I::chat_cb_view_said_one},
+        {"chat_cb_view_said_other", I::chat_cb_view_said_other},
+        {"chat_cb_view_files_one", I::chat_cb_view_files_one},
+        {"chat_cb_view_files_other", I::chat_cb_view_files_other},
+        {"chat_cb_view_lines_added_one", I::chat_cb_view_lines_added_one},
+        {"chat_cb_view_lines_added_other", I::chat_cb_view_lines_added_other},
+        {"chat_cb_view_lines_removed_one", I::chat_cb_view_lines_removed_one},
+        {"chat_cb_view_lines_removed_other", I::chat_cb_view_lines_removed_other},
+        {"chat_cb_view_file_added_one", I::chat_cb_view_file_added_one},
+        {"chat_cb_view_file_added_other", I::chat_cb_view_file_added_other},
+        {"chat_cb_view_file_removed_one", I::chat_cb_view_file_removed_one},
+        {"chat_cb_view_file_removed_other", I::chat_cb_view_file_removed_other},
+        {"chat_cb_view_undo_all", I::chat_cb_view_undo_all},
+        {"chat_cb_view_files_label", I::chat_cb_view_files_label},
+        {"chat_cb_view_go_to", I::chat_cb_view_go_to},
+        {"chat_cb_view_loading", I::chat_cb_view_loading},
+        {"chat_cb_view_no_preview", I::chat_cb_view_no_preview},
+        {"chat_cb_view_no_preview_type", I::chat_cb_view_no_preview_type},
+        {"chat_cb_view_copy_diff", I::chat_cb_view_copy_diff},
+        {"chat_cb_view_diff_label", I::chat_cb_view_diff_label},
+        {"chat_cb_view_line_added", I::chat_cb_view_line_added},
+        {"chat_cb_view_line_removed", I::chat_cb_view_line_removed},
+        {"chat_cb_view_show_unchanged_one", I::chat_cb_view_show_unchanged_one},
+        {"chat_cb_view_show_unchanged_other", I::chat_cb_view_show_unchanged_other},
+        {"chat_cb_view_unchanged_one", I::chat_cb_view_unchanged_one},
+        {"chat_cb_view_unchanged_other", I::chat_cb_view_unchanged_other},
+        {"chat_cb_view_shown_said_one", I::chat_cb_view_shown_said_one},
+        {"chat_cb_view_shown_said_other", I::chat_cb_view_shown_said_other},
+        {"chat_cb_view_truncated", I::chat_cb_view_truncated},
+        {"chat_cb_tag_new", I::chat_cb_tag_new},
+        {"chat_cb_tag_deleted", I::chat_cb_tag_deleted},
+        {"chat_cb_gauge_name", I::chat_cb_gauge_name}, {"chat_cb_gauge_detail", I::chat_cb_gauge_detail},
+        {"chat_cb_gauge_full", I::chat_cb_gauge_full}, {"chat_cb_gauge_label_detail", I::chat_cb_gauge_label_detail}, {"chat_cb_gauge_label_full", I::chat_cb_gauge_label_full},
+        {"chat_cb_gauge_warn", I::chat_cb_gauge_warn}};
+    SJ::Value o = SJ::Value::Obj();
+    for (const auto& e : ids) o.Set(e.first, Str(T8(e.second)));
+    return o;
+}
 std::string Base64(const std::string& in) {
     static const char* t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; std::string out; out.reserve((in.size() + 2) / 3 * 4);
     for (std::size_t i = 0; i < in.size(); i += 3) {
@@ -176,7 +320,7 @@ struct Turn {
     std::size_t startItem = std::size_t(-1);       // D6: its `turn.start` in convo.items (model + effort filled in once known)
     std::string markSelector; std::string planPermission, planId; std::vector<Acp::PlanEntry> lastPlan; std::vector<Acp::PermissionOption> planOptions;
     Acp::Error failure; Problem problem;   // why it failed (an agent error code, or our own sentence)
-    struct OurCall { ChatTools::Ours tool = ChatTools::Ours::None; std::string annotation; int count = -1; bool done = false; };
+    struct OurCall { ChatTools::Ours tool = ChatTools::Ours::None; std::string annotation; int count = -1; bool done = false; std::set<std::string> read; };   // read: ids of the annotations a list / get read
     std::map<std::string, OurCall> ourCalls;   // tool call id -> one of our annotation tools (its step line is ours to word)
     std::map<std::string, std::string> toolKinds;   // tool call id -> its ACP kind (an update may not repeat it)
     std::set<std::string> refusedTools, droppedTools;   // tool call id -> its request was refused by the user / withdrawn unanswered (stop): the step never happened
@@ -515,7 +659,7 @@ void SendError(const Problem& p, const std::string& detail, const char* scope = 
 
 void SyncChromeBits();
 // Mode Commentaire (chat-comment.h)
-bool CommentLayout(); bool BubbleOpen(); bool BubbleWarm(); void BubblePageReady(); void SyncMarks(); void CloseBubble(bool focusPage); void SendLayout(bool openNow); void OnBubbleSize(int wCss, int hCss, ChatBubble::Edges over, bool resized);
+bool CommentLayout(); bool BubbleOpen(); bool BubbleWarm(); void BubblePageReady(); void SyncMarks(); void CloseBubble(bool focusPage); void SwapLand(); void SendLayout(bool openNow); void OnBubbleSize(int wCss, int hCss, ChatBubble::Edges over, bool resized);
 bool TakeCommentSelection(const std::shared_ptr<Tab>& t, std::uint64_t serial, bool captureImpossible); bool CommentFirst(const std::shared_ptr<Tab>& t); bool KeepAnchorElement(Element& e);
 bool SwitchEngineTo(const std::string& id); void AddAnchorElement(std::vector<std::string>& ids); void RefreshWaitStrip(); void ShowEngineWork();
 void SwitchLayout(bool comment); void RefreshAnchored(); std::string BubbleSelector(); void ForgetPage(); void PlaceBubble(bool scrolling = false); std::string ShownId();

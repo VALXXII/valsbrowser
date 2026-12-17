@@ -258,6 +258,9 @@ def existing_fixtures() -> None:
     # The « Mode Annotation » banner's rectangle in the three tab layouts, the column's fold and its column over the page
     # (bug 2026-12-14, compact column): pure cut at 4 DPI, then src/main.cpp with the banner window on a hidden desktop.
     script('annotation banner: pure + host on a hidden desktop', ROOT / 'tests/annotation-banner/run.py', ['-I'])
+    # A WebView2 process fails with the annotation mode and the chat on (crash of 14 Dec 2026, test server): src/main.cpp with
+    # a stand-in engine raising ProcessFailed of every kind on the chat's view and the page's, alone and in a row.
+    script('process failed: chat panel, bubble and page on a hidden desktop', ROOT / 'tests/process-failed/run.py', ['-I'])
     # #143 · Infobulle B of the side column's tabs and favourites (src/side-tip.h): box, place, delay / chaining, motion (pure).
     fixture('side_tip_test', [*STRICT, 'tests/side_tip_test.cpp', '-luser32'])
     # The window's resize border over the chat panel, the drawers and the layers (src/resize-border.h; trial 0.3.952):
@@ -396,6 +399,9 @@ def existing_fixtures() -> None:
     fixture('split_view_test', [*STRICT, 'tests/split-view/split_view_test.cpp'])
     fixture('site_name_test', [*STRICT, 'tests/split-view/site_name_test.cpp'])
     hosted('split_ui_test')
+    # « Dupliquer l'onglet »: right of the original and active, edge cases, scroll guard, split view with / without room,
+    # the 128-tab limit, the menu row under « Actualiser » (the annotation case: tests/annotation-banner)
+    hosted('duplicate_tab_test')
     # Split view hover frames (Val's « Atelier » boards « Fenêtre »): the pure state machine and geometry, then the host
     # (réduire / fermer through the real split view, the layered windows under a never-shown window, renders).
     fixture('split_frames_test', [*STRICT, 'tests/split-view/split_frames_test.cpp'])
@@ -481,6 +487,9 @@ def integration() -> None:
     # The chat's model menu never changes while it is open (a new list waits for its closing): the panel's page alone in a
     # headless Chromium with a throw-away profile and the fake host (dev-host.js); no browser.exe, no agent, no network.
     run('chat panel: the open model menu holds a new list (headless, fake host)', [sys.executable, '-I', ROOT / 'tests/chat-panel/model_menu_hold.py'])
+    # Passkeys: no passkey offered under a user-name field, modal requests untouched (src/passkey-autofill.h): a bare WebView2
+    # host, window never shown, local pages, DevTools' virtual authenticator only (the Windows passkey API is never used).
+    run('passkeys: nothing offered under the field, page and frames (off-screen host)', [sys.executable, '-I', ROOT / 'tests/passkey-autofill/run.py'])
     # v0.3.239's own package validator (from git history) accepts the assets/bin bridge, refuses a root one
     run('old client validator accepts the release bridge payload', [sys.executable, HERE / 'old_validator.py'])
     script('host integration + mocked end-to-end install', HERE / 'e2e_install.py')

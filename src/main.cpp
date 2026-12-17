@@ -56,6 +56,7 @@
 #include "motion-lab.h"
 #include "webview2-runtime.h"
 #include "elevation.h"
+#include "passkey-autofill.h"   // no passkey suggested under a user-name field (WebView2Feedback #5740)
 #include "webview2-install.h"
 #include <wrl/client.h>
 #include "viewport-scrollbar.h"
@@ -229,6 +230,9 @@ struct Tab { unsigned serial=NextTabSerial(); Com<ICoreWebView2Controller> contr
     bool navigationHeld=false; std::wstring heldUri;   // its first navigation waits while the ad blocker is replaced (AdBlockHoldStart)
     // Overlay scrollbar (Paper V3 "Scrollbar minimale"): root scroll metrics posted by the page.
     NativeChrome::Scrollbar::Metrics scroll;
+    // « Dupliquer l'onglet »: where the original was scrolled, restored once after the copy's first navigation if it
+    // still shows that very address (DuplicateNavigationCompleted). Best effort: no scroll, no restore.
+    struct { std::wstring uri; float x=0,y=0; bool pending=false; } duplicateScroll;
     // Link preview: the engine's status text (hovered link), drawn by our own bubble.
     std::wstring status;
     // Paper p-D-0 surfaces: network error page, debug sandbox (opened by the user in this tab),
@@ -296,7 +300,7 @@ bool SyncFocusMode(); void FocusPlace(); void ToggleFocusMode(); void FocusEvalu
 NativeChrome::Motion::Wake FocusWake(NativeChrome::Motion::Time now); void InvalidateFocusPanel(); void FocusHoles(bool force);
 double FocusMs(NativeChrome::Motion::Time t); void FocusAnchor(const wchar_t* why=L"surface"); bool FocusPanelOver(const RECT& px); bool FocusHoleOver(const RECT& px); extern bool focusLive; void FocusSlideHide(); float PageTopDip(); float ChromeBottomDip(); RECT FocusPanelPixels();
 D2D1_POINT_2F ChromeOrigin(); D2D1_RECT_F ChromeClient(D2D1_RECT_F r); RECT ChromePx(D2D1_RECT_F r);
-void FocusAbove(); HWND AnnotationBannerWindow(); D2D1_RECT_F FocusChatCard(float widthDip);
+void FocusAbove(); HWND AnnotationBannerWindow(); bool AnnotationBannerSpan(int& left,int& right); void AnnotationReducedMotion(bool reduced); D2D1_RECT_F FocusChatCard(float widthDip);
 constexpr UINT_PTR FocusMotionTimerId=0x464F,FocusWarmTimerId=0x4650; void FocusMotionTimer(); void FocusMotionWarm(); void FocusMotionFrame(NativeChrome::Motion::Time now); NativeChrome::Motion::Wake FocusMotionWake(NativeChrome::Motion::Time now); bool FocusMotionKeepsFocus(); bool FocusMotionSliding(); void FocusMotionToggle(bool toFocus); void FocusMotionLayoutChanged(); bool FocusMotionRevealFrom(float& shown); void FocusMotionRevealMoved(); float FocusMotionChatTop(); // Mode Focus entry / exit motion (src/focus-motion.h); the side layouts' column revealed during it; the side chat card's top // Mode Focus with the annotation mode: the banner above the panel, the chat card beside it
 // restore=true (Escape, lost capture, Alt+Tab): the order before the press comes back.
 void CancelTabDrag(bool restore=false){EndSplitDrag(restore);tabDrag={};chrome.dragIndex=-1;chrome.dragOffset=0;chrome.sidebarDrag=-1;chrome.sidebarInsert=-1;InvalidateChrome();}
@@ -1248,6 +1252,53 @@ void NewTab(std::wstring uri=L"",int index=-1,std::wstring title=TR(tab_new));
 // SETTINGS(tabs): where a user-created tab ("+", Ctrl+T, menu) opens; -1 = at the end.
 int UserTabIndex(){return !smoke&&settings.tabPosition==BrowserSettings::TabPosition::NextToActive&&current>=0&&current<(int)pages.size()?current+1:-1;}
 void ReopenTab(){if(closedTabs.empty()||pages.size()>=128)return;auto tab=closedTabs.back();NewTab(tab.uri,tab.index,tab.title);if(!halted)closedTabs.pop_back();}
+// ---- « Dupliquer l'onglet » (tab menu under « Actualiser », Ctrl+Maj+K; Paper « 27 · Dupliquer l'onglet » A) --------
+// A new tab with the original's address and title, just right of it, active, opened like every new tab (CreateTab: the
+// tab-opening transition). Zoom, session and private window are the window's own. Not copied (WebView2 exposes neither):
+// the Back / Forward history (Back is greyed in the copy) and form contents (never copied by script). The home tab gives a
+// new home tab; the QA sandbox is never copied; an error / « HTTPS seulement » page and a sleeping tab keep their real
+// address in tab->uri; a POST result is reopened by its address, the form never sent again.
+// In the split view on screen, the copy joins it right after the original when one more page fits (SV::Fits, as the
+// menu's « Ajouter » rows); otherwise, or when the original's group is not on screen, it is a tab right of the group.
+struct DuplicatePlan{std::wstring uri,title;int index=-1;int group=0,insert=-1; /* group member slot for the copy; -1: a plain tab */};
+SplitView GroupView(int group);
+DuplicatePlan PlanDuplicate(const std::shared_ptr<Tab>& tab){
+    DuplicatePlan p;const int at=TabIndexOf(tab);if(!tab||tab->closed||at<0)return p;
+    const bool blank=tab->home||tab->uri.empty()||tab->sandbox||tab->sandboxPending||IsSandboxUri(tab->uri);
+    p.uri=blank?L"":tab->uri;p.title=blank?std::wstring(TR(tab_new)):tab->title;p.index=at+1;
+    const int g=tab->group&&splitGroups.count(tab->group)&&Members(tab->group).size()>=2?tab->group:0;if(!g)return p;
+    auto v=g==VisibleGroup()?CurrentSplit():SplitView{};
+    if(v.group==g&&SV::Fits(SV::Extent(ContentBox(),v.a.orientation),v.min,(int)v.members.size()+1)){
+        const int slot=(int)(std::find(v.members.begin(),v.members.end(),tab)-v.members.begin());p.group=g;p.insert=slot+1;return p;}
+    for(auto& m:Members(g))p.index=std::max(p.index,TabIndexOf(m)+1);   // right of the whole group
+    return p;
+}
+void AnnounceDuplicated(const std::wstring& label);
+// After CreateTab placed and selected the copy: its split view slot, the scroll to restore, the announcement.
+void SettleDuplicate(const std::shared_ptr<Tab>& original,const std::shared_ptr<Tab>& copy,const DuplicatePlan& p){
+    if(!copy||copy->closed||halted)return;
+    if(p.insert>=0){auto v=GroupView(p.group);if(v.group&&p.insert<=(int)v.members.size()){SV::Target t;t.kind=SV::Kind::Insert;t.index=p.insert;t.orientation=v.a.orientation;ApplySplitTarget(copy,t,nullptr,v);}}
+    // Scroll (best effort): the original's last root position reported by its page (viewport-scrollbar-host.h), never
+    // from an error page; restored once, only if the copy's first navigation lands on the same address.
+    if(original&&!p.uri.empty()&&original->scroll.valid&&original->https.shown.empty()&&original->errorPage.shown.empty()&&(original->scroll.x!=0||original->scroll.y!=0))
+        copy->duplicateScroll={p.uri,original->scroll.x,original->scroll.y,true};
+    AnnounceDuplicated(TabLabel(copy));
+}
+void DuplicateTab(std::shared_ptr<Tab> tab){
+    if(halted||!tab||tab->closed)return;const auto p=PlanDuplicate(tab);if(p.index<0)return;
+    if(pages.size()>=128){ShowTabLimitToast(p.uri);return;}   // the usual « limit reached » message
+    const size_t before=pages.size();NewTab(p.uri,p.index,p.title);
+    if(pages.size()!=before+1||p.index>=(int)pages.size())return;   // no engine yet: nothing opened
+    auto copy=pages[p.index];if(copy==tab||copy!=Active())return;
+    Log(L"TABS duplicated"+std::wstring(p.insert>=0?L" into the split view":L""));SettleDuplicate(tab,copy,p);
+}
+// The copy's first navigation completed: its original's scroll, once, when it shows the planned address.
+void DuplicateNavigationCompleted(const std::shared_ptr<Tab>& t,bool ok){
+    if(!t||!t->duplicateScroll.pending)return;auto s=t->duplicateScroll;t->duplicateScroll={};
+    if(!ok||halted||t->closed||!t->view.p||t->uri!=s.uri||!std::isfinite(s.x)||!std::isfinite(s.y))return;
+    wchar_t js[160];swprintf(js,160,L"window.scrollTo({left:%.0f,top:%.0f,behavior:'instant'})",(double)s.x,(double)s.y);
+    CheckTab(t->view->ExecuteScript(js,nullptr),L"Duplicate scroll");
+}
 std::wstring HomeDocument(); // NEWTAB: HomeHtml, or the most visited sites (defined with the site icons)
 // SETTINGS(newtab): what a new tab (Ctrl+T, "+", a fresh start) opens: "" is the home tab.
 std::wstring NewTabTarget(){return settings.newTabPage==BrowserSettings::NewTabPage::Custom?settings.homepage:L"";}
@@ -1344,7 +1395,7 @@ void CloseAt(int index,CloseReason why=CloseReason::User){if(halted||index<0||in
     if(!WorkspaceParked()){motion.ClearInteractions();hover=pressed=keyboardFocus=0;}auto t=pages[index];if(why!=CloseReason::Placeholder&&!t->home&&!t->uri.empty()){if(closedTabs.size()==25)closedTabs.erase(closedTabs.begin());closedTabs.push_back({t->uri,t->title,index});}ElementsTabClosed(t);FormsTabClosed(t);t->closed=true;t->favicon.Close();if(t->controller.p&&!KeepControllerForDownloads(t))t->controller->Close();pages.erase(pages.begin()+index);DissolveSmallGroups();RefreshAudio();
     if(pages.empty()){current=-1;NewTab(NewTabTarget());}else if(active)Select(next);else{current=next;motion.SelectTab((int)pages[current]->serial,NativeChrome::Motion::Now());ApplyPages();Update();}
 }
-enum ShortcutCommand { FocusChrome=3000, FindPage, PrintActive, FocusChromeBack, MoveTabLeft='{', MoveTabRight='}', SelectTabBase=3010 };
+enum ShortcutCommand { FocusChrome=3000, FindPage, PrintActive, FocusChromeBack, MoveTabLeft='{', MoveTabRight='}', SelectTabBase=3010, DuplicateTabCommand=3080 };
 std::vector<int> ShownPanels(){std::vector<int> out;auto v=CurrentSplit();if(v.group)for(auto& s:v.a.slots)if(!s.rail)out.push_back(TabIndexOf(v.members[s.member]));return out;}
 void Close(){CloseAt(current);}
 // ---- Split view: hover frames (src/split-frames.h, src/split-frames-ui.h; Val's « Atelier » boards « Fenêtre ») -------
@@ -1413,7 +1464,7 @@ void SplitFramesInit(HINSTANCE hi){
 }
 bool HoldTab(const std::wstring& uri,const std::wstring& title); // a new tab asked before the engine is ready (CreateTab, below)
 void Command(int cmd){if(cmd==MotionLabCommand){if(motionLabMode)motionLab.Toggle();return;}if(halted||!chrome.Enabled(cmd))return;SideFocusCommand(cmd);
-    if(tabDrag.tab){CancelTabDrag();if(GetCapture()==window)ReleaseCapture();UpdateInteraction(hover,0);}auto t=Active();if(cmd>=SelectTabBase&&cmd<SelectTabBase+9){const auto before=Active();const int group=VisibleGroup();Select(cmd==SelectTabBase+8?(int)pages.size()-1:cmd-SelectTabBase);SplitFramesFlashIfMoved(before,group);return;}switch(cmd){case FocusChrome:ToggleChromeFocus();break;case FocusChromeBack:ToggleChromeFocus(true);break;case FindPage:OpenFindBar();break;case '{':MoveTab(current,current-1);break;case '}':MoveTab(current,current+1);break;case 'L':FocusAddress();break;case ']':if(!pages.empty()){const int group=VisibleGroup();Select((current+1)%(int)pages.size());SplitFramesFlashIfMoved(t,group);}break;case '[':if(!pages.empty()){const int group=VisibleGroup();Select((current+(int)pages.size()-1)%(int)pages.size());SplitFramesFlashIfMoved(t,group);}break;case 'T':if(HoldTab(NewTabTarget(),TR(tab_new)))break; /* the engine is still starting: opened once it is ready */NewTab(NewTabTarget(),UserTabIndex());FocusAddress();break;case 'W':Close();break;case 'U':ReopenTab();break;case 'R':if(t&&t->view.p&&t->loading.IsLoading()){Check(t->view->Stop(),L"Stop");break;}if(t&&t->view.p&&CheckTab(t->view->Reload(),L"Reload")){t->refreshing=true;auto now=NativeChrome::Motion::Now();chrome.lottie.RefreshBegin(now);SyncStopMorph(now);InvalidateChrome();ScheduleMotion(now);}break;case 'H':Navigate(t,L"");break;case 'B':if(t&&t->view.p){BOOL yes=FALSE;t->view->get_CanGoBack(&yes);if(yes&&Check(t->view->GoBack(),L"GoBack")){auto now=NativeChrome::Motion::Now();chrome.nav.back.Kick(-1,now,motion.ReducedMotion(),TravelParams(true));InvalidateChrome();ScheduleMotion(now);}}break;case 'F':if(t&&t->view.p){BOOL yes=FALSE;t->view->get_CanGoForward(&yes);if(yes&&Check(t->view->GoForward(),L"GoForward")){auto now=NativeChrome::Motion::Now();chrome.nav.forward.Kick(1,now,motion.ReducedMotion(),TravelParams(false));InvalidateChrome();ScheduleMotion(now);}}break;default:ExtraCommand(cmd);break;}}
+    if(tabDrag.tab){CancelTabDrag();if(GetCapture()==window)ReleaseCapture();UpdateInteraction(hover,0);}auto t=Active();if(cmd>=SelectTabBase&&cmd<SelectTabBase+9){const auto before=Active();const int group=VisibleGroup();Select(cmd==SelectTabBase+8?(int)pages.size()-1:cmd-SelectTabBase);SplitFramesFlashIfMoved(before,group);return;}switch(cmd){case FocusChrome:ToggleChromeFocus();break;case FocusChromeBack:ToggleChromeFocus(true);break;case FindPage:OpenFindBar();break;case '{':MoveTab(current,current-1);break;case '}':MoveTab(current,current+1);break;case 'L':FocusAddress();break;case ']':if(!pages.empty()){const int group=VisibleGroup();Select((current+1)%(int)pages.size());SplitFramesFlashIfMoved(t,group);}break;case '[':if(!pages.empty()){const int group=VisibleGroup();Select((current+(int)pages.size()-1)%(int)pages.size());SplitFramesFlashIfMoved(t,group);}break;case 'T':if(HoldTab(NewTabTarget(),TR(tab_new)))break; /* the engine is still starting: opened once it is ready */NewTab(NewTabTarget(),UserTabIndex());FocusAddress();break;case 'W':Close();break;case 'U':ReopenTab();break;case DuplicateTabCommand:DuplicateTab(t);break;case 'R':if(t&&t->view.p&&t->loading.IsLoading()){Check(t->view->Stop(),L"Stop");break;}if(t&&t->view.p&&CheckTab(t->view->Reload(),L"Reload")){t->refreshing=true;auto now=NativeChrome::Motion::Now();chrome.lottie.RefreshBegin(now);SyncStopMorph(now);InvalidateChrome();ScheduleMotion(now);}break;case 'H':Navigate(t,L"");break;case 'B':if(t&&t->view.p){BOOL yes=FALSE;t->view->get_CanGoBack(&yes);if(yes&&Check(t->view->GoBack(),L"GoBack")){auto now=NativeChrome::Motion::Now();chrome.nav.back.Kick(-1,now,motion.ReducedMotion(),TravelParams(true));InvalidateChrome();ScheduleMotion(now);}}break;case 'F':if(t&&t->view.p){BOOL yes=FALSE;t->view->get_CanGoForward(&yes);if(yes&&Check(t->view->GoForward(),L"GoForward")){auto now=NativeChrome::Motion::Now();chrome.nav.forward.Kick(1,now,motion.ReducedMotion(),TravelParams(false));InvalidateChrome();ScheduleMotion(now);}}break;default:ExtraCommand(cmd);break;}}
 bool BookmarkPopoverFocus();bool SmokeBookmarks();bool FolderRenameFocus();
 bool EscapeOwnedBySurface(HWND focus); // below, after the surfaces: a drawer or a toolbar popover with the keyboard closes on its own Échap
 bool EscapeLeavesAnnotation(bool modeActive,HWND focus); // below: Key()'s decision for Échap in the annotation mode (tests/shortcuts_test.cpp)
@@ -1447,6 +1498,7 @@ int Key(UINT key){
         // Ctrl+Z undoes a bookmark change only from the chrome, the toast or the Favoris drawer, never in a text field or the page.
         if(!shift&&key=='Z'){HWND f=GetFocus();return f&&(f==window||f==bookmarkToast.Window()||f==bookmarksDrawer.Window())?BookmarkUndoCommand:0;}
         if(shift&&key=='T')return 'U';
+        if(shift&&key=='K')return DuplicateTabCommand; // Ctrl+Maj+K: « Dupliquer l’onglet » (as in Edge)
         if(shift&&key=='N')return 'P'; // Ctrl+Maj+N: nouvelle fenêtre privée
         if(shift&&key=='M'&&(profilesEnabled||privateWindow))return 900; // Ctrl+Maj+M: menu des profils (Paper p-I-0) / fenêtre privée
         if(!shift&&key>='1'&&key<='9')return SelectTabBase+key-'1';
@@ -2520,7 +2572,7 @@ void ApplyReducedMotion(){
     motion.SetReducedMotion(reduced);chrome.SetTabsReducedMotion(reduced);if(reduced)ClearChromeMotion();
     downloadPanel.SetReducedMotion(reduced);downloadDrawer.SetReducedMotion(reduced);historyDrawer.SetReducedMotion(reduced);bookmarksDrawer.SetReducedMotion(reduced);
     SyncUpdateToastMotion();
-    settingsDrawer.SetReducedMotion();ElementsReducedMotion(reduced);
+    settingsDrawer.SetReducedMotion();ElementsReducedMotion(reduced);AnnotationReducedMotion(reduced); /* the annotation band, its page script and the chat page, both ways */
     if(reduced)ScrollbarSettleHover();
     InvalidateChrome();ScheduleMotion(NativeChrome::Motion::Now());
 }
@@ -3476,7 +3528,7 @@ HRESULT DownloadNavigationFailed(const std::shared_ptr<Tab>& t,UINT64 navigation
 HRESULT NavigationCompleted(const std::shared_ptr<Tab>& t,ICoreWebView2NavigationCompletedEventArgs* a){
     if(halted||!t||t->closed)return S_OK;
     BOOL ok=FALSE;a->get_IsSuccess(&ok);
-    ElementsNavigationCompleted(t,ok!=FALSE);ChatNavigationCompleted(t);
+    ElementsNavigationCompleted(t,ok!=FALSE);ChatNavigationCompleted(t);DuplicateNavigationCompleted(t,ok!=FALSE);
     UINT64 navigationId=0;
     if(!Check(a->get_NavigationId(&navigationId),L"NavigationCompleted id"))return S_OK;
     t->loading.Finish(navigationId,NativeChrome::Motion::Now());t->refreshing=false;
@@ -3672,6 +3724,8 @@ void CreateTab(std::wstring uri,int index,std::wstring title,const PopupHost::Re
         // metrics; PageMessage hands them to ScrollbarMessageFrom.
         {auto* barrier=PopupScriptBarrier(popup,L"scrollbar");HRESULT added=t->view->AddScriptToExecuteOnDocumentCreated(ScrollbarScript,barrier);if(barrier){if(FAILED(added))popups.Finish(popup,false);barrier->Release();}Check(added,L"AddScriptToExecuteOnDocumentCreated scrollbar");}
         RegisterPrintScript(t,popup);   // window.print() opens our print window (#121)
+        // Passkeys: no passkey offered under a user-name field; sites show their own passkey button (src/passkey-autofill.h)
+        {auto* barrier=PopupScriptBarrier(popup,L"passkey");HRESULT added=t->view->AddScriptToExecuteOnDocumentCreated(NativeChrome::Passkey::NoAutofillScript,barrier);if(barrier){if(FAILED(added))popups.Finish(popup,false);barrier->Release();}if(FAILED(added))Log(L"PASSKEY no-autofill script not added: the engine's passkey suggestion stays");}
         IID faviconInterface;CLSIDFromString(L"{517B2D1D-7DAE-4A66-A4F4-10352FFB9518}",&faviconInterface);
         if(!Check(t->view->QueryInterface(faviconInterface,(void**)&t->faviconView.p),L"QueryInterface favicon"))return S_OK;
         auto faviconChanged=Callback<ICoreWebView2FaviconChangedEventHandler,ICoreWebView2*,IUnknown*>([weak](ICoreWebView2*,IUnknown*)->HRESULT{auto tab=weak.lock();if(tab&&!tab->closed&&!halted)RequestFavicon(tab);return S_OK;});
@@ -4284,9 +4338,12 @@ void EmptyAreaMenu(int anchor){
     if(chosen==EmptyNewTab)Command('T');else if(chosen==EmptyReopen)Command('U');
     else if(chosen>=EmptyPosition&&chosen<EmptyPosition+BrowserSettings::TabsPositionCount)SetTabsPosition(static_cast<BrowserSettings::TabsPosition>(chosen-EmptyPosition));
 }
+enum TabMenuId{NewTabItem=1,ReloadItem,CopyItem,ReopenItem,CloseItem,CloseOthersItem,PrintItem,PdfItem,DuplicateItem,PlaceRight=20,PlaceLeft,PlaceTop,PlaceBottom,ReverseItem,OrientItem,ResizeItem,QuitItem,TabsPositionItem=40};
+// The menu's first group (Paper « 27 · Dupliquer l'onglet » A: « Dupliquer l’onglet » under « Actualiser », no icon, no separator).
+std::vector<CM::Item> TabMenuTop(const std::shared_ptr<Tab>& tab){const bool link=!tab->home&&!tab->uri.empty();
+    return {CM::Command(NewTabItem,TR(tab_new),L"Ctrl+T"),CM::Command(ReloadItem,TR(cmd_reload),L"Ctrl+R",tab->view.p!=nullptr),CM::Command(DuplicateItem,TR(cmd_duplicate_tab),TR(key_ctrl_shift_k)),CM::Command(CopyItem,TR(chrome_tip_copy_link),L"",link),CM::Separator()};}
 void TabContextMenu(int tabIndex,int anchor){
     if(tabIndex<0||tabIndex>=(int)pages.size())return;
-    enum{NewTabItem=1,ReloadItem,CopyItem,ReopenItem,CloseItem,CloseOthersItem,PrintItem,PdfItem,PlaceRight=20,PlaceLeft,PlaceTop,PlaceBottom,ReverseItem,OrientItem,ResizeItem,QuitItem,TabsPositionItem=40};
     auto tab=pages[tabIndex];const bool link=!tab->home&&!tab->uri.empty(),page=link&&tab->view.p;
     auto v=CurrentSplit();std::vector<CM::Item> split;
     if(v.group&&tab->group==v.group){
@@ -4297,7 +4354,7 @@ void TabContextMenu(int tabIndex,int anchor){
     }
     // V2 block: replaces the former four "Placer … de X" rows, same place, no shortcut.
     auto block=BuildSplitMenu(tab);
-    std::vector<CM::Item> items{CM::Command(NewTabItem,TR(tab_new),L"Ctrl+T"),CM::Command(ReloadItem,TR(cmd_reload),L"Ctrl+R",tab->view.p!=nullptr),CM::Command(CopyItem,TR(chrome_tip_copy_link),L"",link),CM::Separator()};
+    std::vector<CM::Item> items=TabMenuTop(tab);
     // A member of the shown group: its commands and "Avec un autre site ›" form one block (Paper 12b).
     if(!split.empty()){items.insert(items.end(),split.begin(),split.end());if(block.items.empty())items.push_back(CM::Separator());}
     if(!block.items.empty()){items.insert(items.end(),block.items.begin(),block.items.end());items.push_back(CM::Separator());}
@@ -4325,6 +4382,7 @@ void TabContextMenu(int tabIndex,int anchor){
     case ReloadItem:if(tabIndex==current)Command('R');else if(tab->view.p)CheckTab(tab->view->Reload(),L"Reload");break;
     case CopyItem:if(tabIndex==current)Command('C');else if(CopyToClipboard(tab->uri))AnnounceCopied();break;
     case ReopenItem:Command('U');break;
+    case DuplicateItem:DuplicateTab(tab);break;   // the clicked tab, active or not
     // The preview draws inside the page: a background tab is brought forward first.
     case PrintItem:{auto it=std::find(pages.begin(),pages.end(),tab);if(it==pages.end())break;if(tab!=Active())Select((int)(it-pages.begin()));PrintPage(tab);break;}
     case PdfItem:SavePageAsPdf(tab);break;
@@ -5676,6 +5734,7 @@ void SyncAccessibility(){
 }
 void AnnounceSplit(const std::wstring& text){accessibility.Notify(AccessibleTabKey(current),text.c_str(),L"SplitView");}
 void AnnounceCopied(){accessibility.Notify('C',TR(link_copied),L"CopyLink");}
+void AnnounceDuplicated(const std::wstring& label){accessibility.Notify(AccessibleTabKey(current),TRF(tab_duplicated,label).c_str(),L"DuplicateTab");}
 // Raised on the Réglages button: it always exists, unlike drawer rows.
 void AnnounceDataCleared(){accessibility.Notify('S',TR(a11y_data_cleared),L"ClearData");}
 // Raised on the History button that opened the drawer (the drawer is painted, it has no UIA tree of its own).
@@ -6923,7 +6982,7 @@ struct FocusMotionState{
     // frame ~60 ms: 13 frames per motion on the screen). Its rounded clip goes from one layout's card radius to the other's.
     IDCompositionVisual2 *chatFrame=nullptr,*chatV=nullptr;IDCompositionSurface* chatS=nullptr;IDCompositionRectangleClip* chatClip=nullptr;
     bool hasChatPic=false;int chatW=0,chatH=0;FX::Rect chatInset;float chatRadiusN=0,chatRadiusF=0;
-    IDCompositionVisual2 *bannerFrame=nullptr,*banner=nullptr;IDCompositionSurface* bannerS=nullptr;bool hasBanner=false;int bannerW=0,bannerH=0;FX::Rect bannerNormal,bannerFocus;   // the annotation banner's picture
+    IDCompositionVisual2 *bannerFrame=nullptr,*banner=nullptr;IDCompositionSurface* bannerS=nullptr;bool hasBanner=false;int bannerW=0,bannerH=0;FX::Rect bannerNormal,bannerFocus; /* jump audit 5: three slices of the picture: the text at both ends keeps its size, only the text-free span between them stretches */IDCompositionVisual2 *bannerSliceL=nullptr,*bannerSliceM=nullptr,*bannerSliceR=nullptr,*bannerM=nullptr,*bannerR=nullptr;IDCompositionRectangleClip *bannerClipL=nullptr,*bannerClipM=nullptr,*bannerClipR=nullptr;bool bannerSliced=false;int bannerSpanL=0,bannerSpanR=0;   // the annotation banner's picture
     IDCompositionVisual2 *layer=nullptr,*root=nullptr,*coverPage=nullptr,*bandFrame=nullptr,*bandFill=nullptr,*pageFrame=nullptr,*page=nullptr,*bar=nullptr;
     IDCompositionSurface *canvasS=nullptr,*pageS=nullptr,*barS=nullptr;
     IDCompositionRectangleClip *pageClip=nullptr,*bandClip=nullptr;IDCompositionEffectGroup *barGroup=nullptr,*layerGroup=nullptr;
@@ -6942,7 +7001,7 @@ struct FocusMotionState{
 template<class T> void FocusMotionRelease(T*& p){if(p){p->Release();p=nullptr;}}
 // The transition's visual tree off the layer and released (the layer, the device and the canvas surface stay).
 void FocusMotionTear(){auto& m=focusMotion;if(m.layer&&m.root)m.layer->RemoveVisual(m.root);
-    FocusMotionRelease(m.chatV);FocusMotionRelease(m.chatFrame);FocusMotionRelease(m.chatClip);FocusMotionRelease(m.banner);FocusMotionRelease(m.bannerFrame);FocusMotionRelease(m.bar);FocusMotionRelease(m.columnV);FocusMotionRelease(m.page);FocusMotionRelease(m.pageFrame);FocusMotionRelease(m.bandFill);FocusMotionRelease(m.bandFrame);FocusMotionRelease(m.coverPage);FocusMotionRelease(m.root);
+    FocusMotionRelease(m.chatV);FocusMotionRelease(m.chatFrame);FocusMotionRelease(m.chatClip);FocusMotionRelease(m.banner);FocusMotionRelease(m.bannerM);FocusMotionRelease(m.bannerR);FocusMotionRelease(m.bannerSliceL);FocusMotionRelease(m.bannerSliceM);FocusMotionRelease(m.bannerSliceR);FocusMotionRelease(m.bannerClipL);FocusMotionRelease(m.bannerClipM);FocusMotionRelease(m.bannerClipR);FocusMotionRelease(m.bannerFrame);FocusMotionRelease(m.bar);FocusMotionRelease(m.columnV);FocusMotionRelease(m.page);FocusMotionRelease(m.pageFrame);FocusMotionRelease(m.bandFill);FocusMotionRelease(m.bandFrame);FocusMotionRelease(m.coverPage);FocusMotionRelease(m.root);
     FocusMotionRelease(m.pageClip);FocusMotionRelease(m.bandClip);FocusMotionRelease(m.columnClip);FocusMotionRelease(m.barClip);FocusMotionRelease(m.barGroup);FocusMotionRelease(m.layerGroup);m.built=false;
     if(auto* dev=contentTransition.Device())dev->Commit();}
 bool FocusMotionSliding(){return focusMotion.active&&focusMotion.sliding;}
@@ -7007,15 +7066,15 @@ bool FocusMotionBuild(){
     // filled again was not composed any more (hidden-desktop QA: only the first switch of a session moved).
     auto* dev=contentTransition.Device();
     bool ok=dev&&SUCCEEDED(dev->CreateVisual(&m.root))&&SUCCEEDED(dev->CreateVisual(&m.coverPage))&&SUCCEEDED(dev->CreateVisual(&m.bandFrame))&&SUCCEEDED(dev->CreateVisual(&m.bandFill))&&
-        SUCCEEDED(dev->CreateVisual(&m.pageFrame))&&SUCCEEDED(dev->CreateVisual(&m.page))&&SUCCEEDED(dev->CreateVisual(&m.bar))&&SUCCEEDED(dev->CreateVisual(&m.columnV))&&SUCCEEDED(dev->CreateVisual(&m.chatFrame))&&SUCCEEDED(dev->CreateVisual(&m.chatV))&&SUCCEEDED(dev->CreateRectangleClip(&m.chatClip))&&SUCCEEDED(dev->CreateVisual(&m.bannerFrame))&&SUCCEEDED(dev->CreateVisual(&m.banner))&&
+        SUCCEEDED(dev->CreateVisual(&m.pageFrame))&&SUCCEEDED(dev->CreateVisual(&m.page))&&SUCCEEDED(dev->CreateVisual(&m.bar))&&SUCCEEDED(dev->CreateVisual(&m.columnV))&&SUCCEEDED(dev->CreateVisual(&m.chatFrame))&&SUCCEEDED(dev->CreateVisual(&m.chatV))&&SUCCEEDED(dev->CreateRectangleClip(&m.chatClip))&&SUCCEEDED(dev->CreateVisual(&m.bannerFrame))&&SUCCEEDED(dev->CreateVisual(&m.banner))&&SUCCEEDED(dev->CreateVisual(&m.bannerM))&&SUCCEEDED(dev->CreateVisual(&m.bannerR))&&SUCCEEDED(dev->CreateVisual(&m.bannerSliceL))&&SUCCEEDED(dev->CreateVisual(&m.bannerSliceM))&&SUCCEEDED(dev->CreateVisual(&m.bannerSliceR))&&SUCCEEDED(dev->CreateRectangleClip(&m.bannerClipL))&&SUCCEEDED(dev->CreateRectangleClip(&m.bannerClipM))&&SUCCEEDED(dev->CreateRectangleClip(&m.bannerClipR))&&
         SUCCEEDED(dev->CreateRectangleClip(&m.pageClip))&&SUCCEEDED(dev->CreateRectangleClip(&m.bandClip))&&SUCCEEDED(dev->CreateRectangleClip(&m.columnClip))&&SUCCEEDED(dev->CreateRectangleClip(&m.barClip))&&SUCCEEDED(dev->CreateEffectGroup(&m.barGroup))&&SUCCEEDED(dev->CreateEffectGroup(&m.layerGroup));
     // layer -> root (cross-fade) -> [ coverPage, bandFrame (clip) -> bandFill, pageFrame (offset, rounded clip) -> page (scale),
-    // column (side layouts: offset, clip), bannerFrame -> banner, bar (offset, clip, opacity) ]
+    // column (side layouts: offset, clip), bannerFrame -> [ slice L / M / R (clip) -> banner / bannerM / bannerR ], bar (offset, clip, opacity) ]
     ok=ok&&SUCCEEDED(m.root->AddVisual(m.coverPage,FALSE,nullptr))&&SUCCEEDED(m.root->AddVisual(m.bandFrame,TRUE,m.coverPage))&&SUCCEEDED(m.bandFrame->AddVisual(m.bandFill,FALSE,nullptr))&&
-        SUCCEEDED(m.root->AddVisual(m.pageFrame,TRUE,m.bandFrame))&&SUCCEEDED(m.pageFrame->AddVisual(m.page,FALSE,nullptr))&&SUCCEEDED(m.root->AddVisual(m.chatFrame,TRUE,m.pageFrame))&&SUCCEEDED(m.chatFrame->AddVisual(m.chatV,FALSE,nullptr))&&SUCCEEDED(m.chatFrame->SetClip(m.chatClip))&&SUCCEEDED(m.root->AddVisual(m.columnV,TRUE,m.chatFrame))&&SUCCEEDED(m.root->AddVisual(m.bannerFrame,TRUE,m.columnV))&&SUCCEEDED(m.bannerFrame->AddVisual(m.banner,FALSE,nullptr))&&SUCCEEDED(m.root->AddVisual(m.bar,TRUE,m.bannerFrame))&&
+        SUCCEEDED(m.root->AddVisual(m.pageFrame,TRUE,m.bandFrame))&&SUCCEEDED(m.pageFrame->AddVisual(m.page,FALSE,nullptr))&&SUCCEEDED(m.root->AddVisual(m.chatFrame,TRUE,m.pageFrame))&&SUCCEEDED(m.chatFrame->AddVisual(m.chatV,FALSE,nullptr))&&SUCCEEDED(m.chatFrame->SetClip(m.chatClip))&&SUCCEEDED(m.root->AddVisual(m.columnV,TRUE,m.chatFrame))&&SUCCEEDED(m.root->AddVisual(m.bannerFrame,TRUE,m.columnV))&&SUCCEEDED(m.bannerFrame->AddVisual(m.bannerSliceL,FALSE,nullptr))&&SUCCEEDED(m.bannerFrame->AddVisual(m.bannerSliceM,TRUE,m.bannerSliceL))&&SUCCEEDED(m.bannerFrame->AddVisual(m.bannerSliceR,TRUE,m.bannerSliceM))&&SUCCEEDED(m.bannerSliceL->AddVisual(m.banner,FALSE,nullptr))&&SUCCEEDED(m.bannerSliceM->AddVisual(m.bannerM,FALSE,nullptr))&&SUCCEEDED(m.bannerSliceR->AddVisual(m.bannerR,FALSE,nullptr))&&SUCCEEDED(m.bannerSliceL->SetClip(m.bannerClipL))&&SUCCEEDED(m.bannerSliceM->SetClip(m.bannerClipM))&&SUCCEEDED(m.bannerSliceR->SetClip(m.bannerClipR))&&SUCCEEDED(m.root->AddVisual(m.bar,TRUE,m.bannerFrame))&&
         SUCCEEDED(m.pageFrame->SetClip(m.pageClip))&&SUCCEEDED(m.bandFrame->SetClip(m.bandClip))&&SUCCEEDED(m.columnV->SetClip(m.columnClip))&&SUCCEEDED(m.bar->SetClip(m.barClip))&&SUCCEEDED(m.bar->SetEffect(m.barGroup))&&SUCCEEDED(m.root->SetEffect(m.layerGroup))&&
         SUCCEEDED(m.layer->AddVisual(m.root,FALSE,nullptr));
-    if(ok)for(auto* v:{m.coverPage,m.bandFill,m.page,m.bar,m.columnV,m.chatV,m.banner}){v->SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD);v->SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR);}
+    if(ok)for(auto* v:{m.coverPage,m.bandFill,m.page,m.bar,m.columnV,m.chatV,m.banner,m.bannerM,m.bannerR}){v->SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD);v->SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR);}
     if(!ok){FocusMotionTear();m.broken=true;Log(L"FOCUS motion unavailable (composition): the switch is instant");return false;}
     m.built=true;return true;
 }
@@ -7095,8 +7154,18 @@ void FocusMotionApply(){
     m.pageClip->SetBottomLeftRadiusX(br);m.pageClip->SetBottomLeftRadiusY(br);m.pageClip->SetBottomRightRadiusX(br);m.pageClip->SetBottomRightRadiusY(br);
     m.page->SetContent(m.pageS);m.page->SetTransform(D2D1::Matrix3x2F::Scale(m.pageW?pw/m.pageW:1.f,m.pageH?ph/m.pageH:1.f));
     if(m.hasBanner){const auto b=FX::Lerp(m.bannerNormal,m.bannerFocus,static_cast<float>(std::clamp(x,0.0,1.0)));const float bw=(b.right-b.left)*s,bh=(b.bottom-b.top)*s;
-        m.bannerFrame->SetOffsetX(b.left*s);m.bannerFrame->SetOffsetY(b.top*s);m.banner->SetContent(m.bannerS);m.banner->SetTransform(D2D1::Matrix3x2F::Scale(m.bannerW?bw/m.bannerW:1.f,m.bannerH?bh/m.bannerH:1.f));}
-    else m.banner->SetContent(nullptr);
+        m.bannerFrame->SetOffsetX(b.left*s);m.bannerFrame->SetOffsetY(b.top*s);const float sy=m.bannerH?bh/m.bannerH:1.f,W0=(float)m.bannerW;
+        auto clip=[&](IDCompositionRectangleClip* c,float l,float r){c->SetLeft(l);c->SetTop(0.f);c->SetRight(std::max(l,r));c->SetBottom(bh);};
+        // Jump audit 5: the left end (mark, « Mode Annotation », BETA) as captured, the right end (reminder, switch, « Quitter »)
+        // moved with the band's right edge by whole pixels, the text-free span between them stretched (gradient, wave, mask):
+        // no text grows during the motion (the side layouts' banner changes width by the column's).
+        const float l=(float)m.bannerSpanL,r=(float)m.bannerSpanR,shift=std::round(bw-W0);
+        if(m.bannerSliced&&r-l+shift>1.f){const float sx=(r-l+shift)/(r-l);
+            m.banner->SetContent(m.bannerS);m.banner->SetTransform(D2D1::Matrix3x2F::Scale(1.f,sy));clip(m.bannerClipL,0.f,l);
+            m.bannerM->SetContent(m.bannerS);m.bannerM->SetTransform(D2D1::Matrix3x2F::Translation(-l,0.f)*D2D1::Matrix3x2F::Scale(sx,sy)*D2D1::Matrix3x2F::Translation(l,0.f));clip(m.bannerClipM,l,r+shift);
+            m.bannerR->SetContent(m.bannerS);m.bannerR->SetTransform(D2D1::Matrix3x2F::Scale(1.f,sy)*D2D1::Matrix3x2F::Translation(shift,0.f));clip(m.bannerClipR,r+shift,bw);}
+        else{m.banner->SetContent(m.bannerS);m.banner->SetTransform(D2D1::Matrix3x2F::Scale(W0>0?bw/W0:1.f,sy));clip(m.bannerClipL,0.f,bw);m.bannerM->SetContent(nullptr);m.bannerR->SetContent(nullptr);}}
+    else{m.banner->SetContent(nullptr);m.bannerM->SetContent(nullptr);m.bannerR->SetContent(nullptr);}
     if(m.hasBar){m.bar->SetContent(m.barS);m.bar->SetOffsetX(0.f);m.bar->SetOffsetY(fr.barOffset*s);m.barGroup->SetOpacity(fr.barOpacity);
         const float bl=m.side?m.columnW*s:0.f;m.barClip->SetLeft(bl);m.barClip->SetTop(0.f);m.barClip->SetRight(std::max(bl,W));m.barClip->SetBottom(m.normal.barHeight*s);}   // the top bar whole; side layouts: the window bar right of the column
     else m.bar->SetContent(nullptr);
@@ -7208,7 +7277,7 @@ void FocusMotionToggle(bool toFocus){
         if(w>0&&h>0){HDC screen=GetDC(window);HDC mem=CreateCompatibleDC(screen);BITMAPINFO bi{};bi.bmiHeader.biSize=sizeof(bi.bmiHeader);bi.bmiHeader.biWidth=w;bi.bmiHeader.biHeight=-h;bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;bi.bmiHeader.biCompression=BI_RGB;
             void* bits=nullptr;HBITMAP dib=CreateDIBSection(screen,&bi,DIB_RGB_COLORS,&bits,nullptr,0);
             if(dib&&bits){HGDIOBJ old=SelectObject(mem,dib);if(PrintWindow(bw,mem,0x2)){std::vector<UINT32> b(static_cast<const UINT32*>(bits),static_cast<const UINT32*>(bits)+(size_t)w*h);for(auto& v:b)v|=0xFF000000u;
-                if(contentTransition.UploadSurface(b.data(),w,h,m.bannerS)){m.hasBanner=true;m.bannerW=w;m.bannerH=h;}}SelectObject(mem,old);}
+                if(contentTransition.UploadSurface(b.data(),w,h,m.bannerS)){m.hasBanner=true;m.bannerW=w;m.bannerH=h;m.bannerSliced=AnnotationBannerSpan(m.bannerSpanL,m.bannerSpanR)&&m.bannerSpanL>0&&m.bannerSpanR<w;}}SelectObject(mem,old);}
             if(dib)DeleteObject(dib);
             DeleteDC(mem);ReleaseDC(window,screen);}
         const float band=chrome.annotationBand,W=chrome.ClientWidth();const auto fb=FM::Banner(W,band);
