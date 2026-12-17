@@ -452,7 +452,7 @@ try:
     # cas 1a · files read: name + folder; annotations apart under a rule, outside the count
     load("cb-cas-1a", h=700)
     r1a = cdp.js("""(()=>{const l=document.querySelector('.cb-list');const rows=Array.from(l.querySelectorAll('.cb-item:not(.cb-notes)')).map(r=>[r.querySelector('.cb-nm').textContent,(r.querySelector('.cb-dir')||{}).textContent||'']);
-      const n=l.querySelector('.cb-notes');const c=(s)=>{const e=l.querySelector(s);const k=getComputedStyle(e);return [k.color,k.fontSize,k.lineHeight]};
+      const n=l.querySelector('.cb-notes');const c=(s)=>{const e=l.querySelector(s);if(!e)return null;const k=getComputedStyle(e);return [k.color,k.fontSize,k.lineHeight]};
       return {rows,notes:n?[n.querySelector('.cb-nt').textContent,(n.querySelector('.cb-dir')||{}).textContent,n.getBoundingClientRect().height]:null,rule:!!l.querySelector('.cb-rule'),h:l.getBoundingClientRect().height,
         dir:c('.cb-dir'),nt:c('.cb-nt'),name:c('.cb-nm'),buttons:l.querySelectorAll('button').length,chip:document.querySelector('.cb-chip[data-cb=read]').getAttribute('aria-label'),n:document.querySelector('.cb-chip[data-cb=read]').innerText}})()""")
     check(r1a["rows"] == [["Checkout.tsx", "src/pages/checkout"], ["Form.module.css", "src/components/form"], ["Field.tsx", "src/components/form"], ["tokens.css", "src/styles"], ["breakpoints.css", "src/styles"],
@@ -460,7 +460,7 @@ try:
           and r1a["n"] == "6" and r1a["chip"] == "6 fichiers lus · 2 annotations" and r1a["buttons"] == 0 and r1a["h"] == 6 * 28 + 1 + 32 + 8,
           "cas 1a: each file read with its folder in grey; « 2 annotations » apart under a rule (32 px), not in the « 6 »; « 6 fichiers lus · 2 annotations »; nothing to click; 209 px", r1a)
     check(r1a["notes"] and r1a["notes"][1] is None, "cas 12: « 2 annotations » alone — no page nor site after it (the browser is not told where they were read)", r1a["notes"])
-    check(r1a["dir"] == ["rgba(255, 255, 255, 0.4)", "12px", "16px"] and r1a["nt"][0] == "rgba(255, 255, 255, 0.6)" and r1a["name"] == ["rgba(255, 255, 255, 0.8)", "13px", "18px"],
+    check(r1a["dir"] == ["rgba(255, 255, 255, 0.4)", "12px", "16px"] and (r1a["nt"] or [None])[0] == "rgba(255, 255, 255, 0.6)" and r1a["name"] == ["rgba(255, 255, 255, 0.8)", "13px", "18px"],
           "cas 1a: values — name 13/18 #FFFFFFCC, folder 12/16 #FFFFFF66, « N annotations » #FFFFFF99", [r1a["name"], r1a["dir"], r1a["nt"]])
     turn_shot("1a-lus-annotations", "1a-lus-annotations.png")
 
@@ -470,7 +470,7 @@ try:
     listOf = lambda: cdp.js("(()=>{const l=document.querySelector('.cb-list');if(!l)return null;return {files:l.querySelectorAll('.cb-item:not(.cb-notes)').length,notes:Array.from(l.querySelectorAll('.cb-notes .cb-nt')).map(n=>n.textContent)}})()")
     load("cb-notes-direct", h=700); time.sleep(.4)
     dchip = chipOf(); hover(".cb-chip[data-cb=read]", .9); dtip = tipNow(); unhover()
-    cdp.js("document.querySelector('.cb-chip[data-cb=read]').click()"); time.sleep(.3); dlist = listOf()
+    cdp.js("(document.querySelector('.cb-chip[data-cb=read]')||{click(){}}).click()"); time.sleep(.3); dlist = listOf()
     check(dchip and dchip[0] == "2 annotations lues" and dchip[1].strip() == "2" and dtip == "2 annotations lues" and dlist == {"files": 0, "notes": ["2 annotations"]},
           "cas 1a (host's real messages, live then turn end): a list of 2 then a get of one of them — chip « 2 annotations lues », bubble the same, its list the one row « 2 annotations »", [dchip, dtip, dlist])
     load("cb-notes-liste-get", h=700)
