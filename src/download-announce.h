@@ -53,6 +53,7 @@ inline std::wstring Observe(Item& item) {
     const Category now = CategoryOf(item), before = static_cast<Category>(item.spoken);
     item.spoken = now;
     if (before == Unseen || before == now) return {};
+    if (KeptAside(item)) return {};   // QA N1: a keep kept aside is said in its own words (download_kept_announce, src/download-kept.h)
     return now == Completed || now == Failed || now == Held ? Spoken(item) : std::wstring();
 }
 // One message for the changes queued together: up to three, each a sentence; past three, the first two then the count.
