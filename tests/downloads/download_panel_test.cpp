@@ -539,13 +539,35 @@ static int CancelSurfaceChecks(const std::wstring& root) {
                 expect(fired.empty(), "UIA Invoke on a cancelled or active row does nothing");
                 items[2].missing = true; host->ModelChangedForTest(); fired.clear(); click(Panel::textLeft + 20, midY(done));
                 expect(fired.empty(), "pointer: a finished row whose file is gone does nothing"); items[2].missing = false; host->ModelChangedForTest();
-                // QA 16/12 Téléchargements 4: the keyboard focus on « Afficher dans le dossier » when the file is found gone
-                // (the row turns « Fichier supprimé », that button leaves): the focus stays on the row, on « Retirer ».
-                SendMessageW(host->Window(), UI::Host::InvokeMessageForTest(), static_cast<WPARAM>(UI::ActionHit(3, 0)), 1);
-                const bool onFolder = host->FocusForTest() == UI::ActionHit(3, 0);
-                items[2].missing = true; if (surface == 0) pop.Changed(); else drawer.Changed();
-                expect(onFolder && host->FocusForTest() == UI::ActionHit(3, 1), "keyboard: the file found gone keeps the focus on its row (« Retirer »), never lost");
-                items[2].missing = false; if (surface == 0) pop.Changed(); else drawer.Changed();
+                // QA 16/12 Téléchargements 4 (review of #204): a second Entrée after the row changed under the focus never
+                // removes a row or cancels a download. The fake hook changes nothing: the test changes the model as the host does.
+                auto changed = [&] { if (surface == 0) pop.Changed(); else drawer.Changed(); };
+                auto destructive = [&] { for (auto& f : fired) if (f.second == Action::Remove || f.second == Action::Cancel || f.second == Action::Discard) return true; return false; };
+                auto focusedSafe = [&] { const int f = host->FocusForTest(); if (!f) return false; if (UI::IsRow(f)) return true;
+                    for (const auto& it : items) if (it.id == UI::HitItem(f)) { const auto a = ActionsFor(it); const Action x = UI::HitSlot(f) == 0 ? a.first : a.second; return x != Action::Remove && x != Action::Cancel && x != Action::Discard && x != Action::None; }
+                    return false; };
+                // « Ouvrir » pressed twice on a file found gone (the row turns « Fichier supprimé », only « Retirer » left).
+                SendMessageW(host->Window(), UI::Host::InvokeMessageForTest(), static_cast<WPARAM>(UI::ActionHit(3, 1)), 1);
+                fired.clear(); SendMessageW(host->Window(), WM_KEYDOWN, VK_RETURN, 0);
+                const bool opened = fired.size() == 1 && fired[0].second == Action::Open;
+                items[2].missing = true; changed();
+                fired.clear(); SendMessageW(host->Window(), WM_KEYDOWN, VK_RETURN, 0);
+                expect(opened && focusedSafe() && UI::HitItem(host->FocusForTest()) != 3 && !destructive(), "keyboard: « Ouvrir » twice on a file found gone: the focus leaves for a safe target, the second Entrée removes nothing");
+                items[2].missing = false; changed();
+                // « Conserver » pressed twice: the keep fails (« Erreur de fichier », only « Retirer » in the same place) or
+                // succeeds (« Ouvrir » there): never « Retirer ».
+                const Item keepRow = items[3];
+                for (bool fails : {true, false}) {
+                    items[3] = keepRow; items[3].state = State::InProgress; items[3].held = true; items[3].received = items[3].total = 2048; changed();
+                    SendMessageW(host->Window(), UI::Host::InvokeMessageForTest(), static_cast<WPARAM>(UI::ActionHit(4, 1)), 1);
+                    fired.clear(); SendMessageW(host->Window(), WM_KEYDOWN, VK_RETURN, 0);
+                    const bool kept = fired.size() == 1 && fired[0].first == 4 && fired[0].second == Action::Keep;
+                    items[3].held = false; items[3].state = fails ? State::Failed : State::Completed; items[3].canResume = false; changed();
+                    fired.clear(); SendMessageW(host->Window(), WM_KEYDOWN, VK_RETURN, 0);
+                    expect(kept && focusedSafe() && !destructive(), fails ? "keyboard: « Conserver » twice, the keep fails: the second Entrée never lands on « Retirer »"
+                                                                        : "keyboard: « Conserver » twice, the keep succeeds: the second Entrée is no removal");
+                }
+                items[3] = keepRow; changed();
             }
         }
         // 4d. QA 16/12 Téléchargements N2: a long name (cut, its extension gone) carries its whole name as a tip over the

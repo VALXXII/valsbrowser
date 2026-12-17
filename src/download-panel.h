@@ -620,6 +620,7 @@ protected:
     Hooks hooks_;
     std::vector<Item>* items_ = nullptr;
     int hoverItem_ = -1, hover_ = 0, pressed_ = 0, focus_ = 0; // hoverItem_: item id
+    Action focusAction_ = Action::None;   // what the focused target did when it was focused (KeepFocusInRow)
     bool keyboard_ = false, visible_ = false, animatingPainted_ = false, tracking_ = false;
     static constexpr UINT_PTR TickTimer = 1;
     float Dpi() const { return static_cast<float>(GetDpiForWindow(hwnd_ ? hwnd_ : owner_)); }
@@ -726,15 +727,36 @@ protected:
         return order;
     }
     int IndexOf(int id) const { if (!items_) return -1; for (size_t i = 0; i < items_->size(); ++i) if ((*items_)[i].id == id) return static_cast<int>(i); return -1; }
-    // The focused target left the order because its row changed (QA 16/12 Téléchargements 4: « Ouvrir » on a file found
-    // gone leaves « Retirer » only): the focus stays on that row's remaining target; none when the row itself left.
+    // What a focused target does now (None: the row itself, which opens, or a section / « Tout afficher »).
+    Action ActionAt(int hit) const {
+        if (!IsAction(hit) || IsRow(hit)) return Action::None;
+        const int index = IndexOf(HitItem(hit)); if (index < 0) return Action::None;
+        const auto a = ActionsFor((*items_)[index]); return HitSlot(hit) == 0 ? a.first : a.second;
+    }
+    static bool Destructive(Action a) { return a == Action::Remove || a == Action::Cancel || a == Action::Discard; }
+    // The focused row changed under the focus (QA 16/12 Téléchargements 4: « Ouvrir » on a file found gone; « Conserver »
+    // that fails; « Annuler » done). A second Entrée (or Entrée held down) must never remove the row or cancel a download
+    // the person did not aim at: when the focused target left, or now does something destructive it did not do when it was
+    // focused, the focus goes to that row's own target, then its first, then its second button, never to « Retirer »,
+    // « Annuler » or « Supprimer »; with only such a button left, to the next row's first safe target (else the one before);
+    // none when nothing safe is left or the row itself left.
     void KeepFocusInRow(const std::vector<int>& order) {
-        if (!focus_ || std::find(order.begin(), order.end(), focus_) != order.end()) return;
-        const int previous = focus_; focus_ = 0;
+        if (!focus_) return;
+        auto in = [&](int hit) { return std::find(order.begin(), order.end(), hit) != order.end(); };
+        const Action now = in(focus_) ? ActionAt(focus_) : Action::None;
+        if (in(focus_) && (now == focusAction_ || !Destructive(now))) { focusAction_ = now; return; }
+        const int previous = focus_; focus_ = 0; focusAction_ = Action::None;
         if (!IsAction(previous)) return;
         const int item = HitItem(previous);
-        for (const int hit : {ActionHit(item, 1), ActionHit(item, 0), RowHit(item)})
-            if (std::find(order.begin(), order.end(), hit) != order.end()) { focus_ = hit; Reveal(focus_); if (uia_.Listening()) uia_.Raise(UiaKey(focus_), UIA_AutomationFocusChangedEventId); return; }
+        auto safe = [&](int hit) { return in(hit) && !Destructive(ActionAt(hit)); };
+        auto move = [&](int hit) { focus_ = hit; focusAction_ = ActionAt(hit); Reveal(focus_); if (uia_.Listening()) uia_.Raise(UiaKey(focus_), UIA_AutomationFocusChangedEventId); };
+        for (const int hit : {RowHit(item), ActionHit(item, 0), ActionHit(item, 1)}) if (safe(hit)) { move(hit); return; }
+        const auto at = std::find_if(order.begin(), order.end(), [&](int hit) { return IsAction(hit) && HitItem(hit) == item; });
+        if (at == order.end()) return;   // the row itself left
+        auto other = [&](int hit) { return IsAction(hit) && HitItem(hit) != item && safe(hit); };
+        const auto next = std::find_if(at, order.end(), other);
+        if (next != order.end()) { move(*next); return; }
+        for (auto it = at; it != order.begin();) { --it; if (other(*it)) { move(*it); return; } }
     }
     void Activate(int hit, bool keyboard) {
         if (ActivateOther(hit, keyboard)) return;
@@ -880,7 +902,7 @@ protected:
                 auto it = std::find(order.begin(), order.end(), focus_);
                 int index = it == order.end() ? (back ? static_cast<int>(order.size()) - 1 : 0) : static_cast<int>(it - order.begin()) + (back ? -1 : 1);
                 index = (index + static_cast<int>(order.size())) % static_cast<int>(order.size());
-                focus_ = order[index]; Reveal(focus_); Interact(hover_, pressed_); if (uia_.Listening()) uia_.Raise(UiaKey(focus_), UIA_AutomationFocusChangedEventId); return 0;
+                focus_ = order[index]; focusAction_ = ActionAt(focus_); Reveal(focus_); Interact(hover_, pressed_); if (uia_.Listening()) uia_.Raise(UiaKey(focus_), UIA_AutomationFocusChangedEventId); return 0;
             }
             if ((w == VK_RETURN || w == VK_SPACE) && focus_) { keyboard_ = true; Activate(focus_, true); return 0; }
             return 0;
@@ -890,7 +912,7 @@ protected:
         case InvokeMessage: {   // UIA Invoke (lParam 0) or SetFocus (1): the same paths as Entrée / Tab
             const int hit = static_cast<int>(w); auto order = FocusOrder();
             if (std::find(order.begin(), order.end(), hit) == order.end()) return 0;
-            keyboard_ = true; focus_ = hit; Reveal(focus_); Interact(hover_, pressed_);
+            keyboard_ = true; focus_ = hit; focusAction_ = ActionAt(focus_); Reveal(focus_); Interact(hover_, pressed_);
             if (l == 0) Activate(hit, true);
             return 0;
         }
