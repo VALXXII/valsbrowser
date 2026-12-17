@@ -480,6 +480,9 @@ inline bool FromUtf8(const std::string& s, std::wstring& out) {
 inline bool Persistent(const Item& item) { return item.state == State::Completed || item.state == State::Failed || item.state == State::Cancelled; }
 // Closing the window cancels these, so the close question names them: running (held included) or paused by the user.
 inline bool LostOnClose(const Item& item) { return item.state == State::InProgress || item.state == State::Paused; }
+inline std::wstring ReasonFor(int engine);
+// After the close: « Coupé à la fermeture » (USER_SHUTDOWN), a failure the list keeps.
+inline void StopOnClose(Item& item) { item.state = State::Failed; item.canResume = false; item.held = false; item.checking = false; item.endTime = 0; item.reason = ReasonFor(Engine::ReasonUserShutdown); }
 inline void WriteHistory(std::ostream& out, const std::vector<Item>& items) {
     out << "browser-downloads 2\n";
     size_t written = 0;

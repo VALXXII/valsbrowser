@@ -469,17 +469,30 @@ int main(){
             NativeChrome::Downloads::Item d;d.id=777001;d.path=L"C:\\fixture\\rapport.pdf";d.state=NativeChrome::Downloads::State::InProgress;d.received=52848230;d.total=209715200;downloads.insert(downloads.begin(),d);
             const bool allowed=CloseWindowAllowed(false,nullptr);run();
             Expect(!allowed&&modalOpen&&modalActive.spec.kind==MD::Kind::CloseWindow&&!modalActive.spec.infos.empty()&&modalActive.spec.infos[0].text==L"rapport.pdf"&&modalActive.spec.infos[0].trailing==L"50,4/200,0 Mo","close with a running download: A6 download variant with the real file");
-            Expect(modalActive.spec.buttons[1].label==L"Fermer et annuler le téléchargement","close with a download: destructive action named");
+            Expect(modalActive.spec.buttons[1].label==L"Fermer et annuler le téléchargement"&&modalActive.spec.buttons[0].label==L"Ne pas fermer","close with a download: destructive action named, « Ne pas fermer » (QA 16/12 Téléchargements 2)");
             finish(MD::CancelButton);
             // QA 16/12 Téléchargements 2: a paused download is cancelled by the close too: asked, even with one tab and
-            // « Ne plus demander », with the existing sentence (the drawn texts of a paused download come in a later lot).
+            // « Ne plus demander », with the drawn sentence and its info line « En pause · <size> ».
             downloads.front().state=NativeChrome::Downloads::State::Paused;
             {
                 auto keep=pages;const bool confirm=settings.confirmCloseTabs;pages={live};settings.confirmCloseTabs=false;
                 const bool pausedAllowed=CloseWindowAllowed(false,nullptr);run();
                 Expect(!pausedAllowed&&modalOpen&&modalActive.spec.kind==MD::Kind::CloseWindow&&!modalActive.spec.infos.empty()&&modalActive.spec.infos[0].text==L"rapport.pdf","close with a paused download (one tab, « Ne plus demander »): asked, the paused file named");
-                Expect(modalActive.spec.body==L"Un téléchargement est en cours et sera annulé."&&modalActive.spec.buttons[1].label==L"Fermer et annuler le téléchargement","close with a paused download: existing sentence, destructive action named");
-                finish(MD::CancelButton);pages=keep;settings.confirmCloseTabs=confirm;
+                Expect(modalActive.spec.body==L"Un téléchargement en pause sera annulé. Vous pourrez le relancer depuis Téléchargements ; il repartira du début."&&modalActive.spec.buttons[1].label==L"Fermer et annuler le téléchargement"
+                    &&modalActive.spec.infos[0].trailing==L"En pause · 50,4/200,0 Mo"&&modalActive.spec.infos[0].glyph==NativeChrome::DialogKit::Glyph::pause,"close with a paused download: drawn sentence, « En pause · size » with the pause glyph");
+                finish(MD::CancelButton);
+                // Five downloads, two paused: the mixed sentence, three lines then « + 2 autres », « Fermer et annuler les 5 ».
+                for(int i=0;i<4;++i){NativeChrome::Downloads::Item more;more.id=777100+i;more.path=L"C:\\fixture\\f"+std::to_wstring(i)+L".zip";more.state=i==0?NativeChrome::Downloads::State::Paused:NativeChrome::Downloads::State::InProgress;more.received=1024;more.total=2048;downloads.insert(downloads.begin(),more);}
+                CloseWindowAllowed(false,nullptr);run();
+                Expect(modalOpen&&modalActive.spec.body==L"5 téléchargements, dont 2 en pause, seront annulés. Vous pourrez les relancer depuis Téléchargements ; ils repartiront du début."
+                    &&modalActive.spec.infos.size()==3&&modalActive.spec.infosMore==L"+ 2 autres"&&modalActive.spec.buttons[1].label==L"Fermer et annuler les 5","close with five downloads (two paused): mixed sentence, 3 lines + « + 2 autres », the count on the action");
+                finish(MD::CancelButton);
+                // « Fermer » confirmed: each row stays as « Coupé à la fermeture » (a failure with Réessayer later), none in progress.
+                StopDownloadsOnClose();
+                bool stopped=true;for(const auto& d:downloads)if(d.id==777001||d.id>=777100&&d.id<777104)stopped=stopped&&d.state==NativeChrome::Downloads::State::Failed&&NativeChrome::Downloads::FailureText(d.reason)==L"Coupé à la fermeture";
+                Expect(stopped,"after the close: running and paused rows become « Coupé à la fermeture »");
+                for(int i=0;i<4;++i)downloads.erase(downloads.begin());
+                pages=keep;settings.confirmCloseTabs=confirm;
             }
             downloads.erase(downloads.begin());
             // QA 16/12 Téléchargements 4: « Afficher dans le dossier » on a file moved away while the list is open: the row
