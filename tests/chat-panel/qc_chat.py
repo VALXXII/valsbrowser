@@ -150,6 +150,20 @@ try:
             word = cdp.js("document.querySelector('[aria-label=\"Copier le code\"] span').textContent")
             check(any("Copie impossible" in s for s in cdp.js("window.__said")) and word != "Copié", 15, "« Copier le code » refused: said, and the button never reads « Copié »", word)
 
+    # ------------------------------------------------------------ 18. « Connexion… » can be cancelled from the strip
+    if wanted(18):
+        load("6.7a-vide")
+        send({"type": "thread.reset", "conversationId": "c1", "items": [{"type": "message.user", "id": "u1", "text": "Bonjour", "elements": []}]})
+        send({"type": "state", "agents": [{"id": "claude", "name": "Claude Code", "icon": "claude", "status": "preparing", "detail": "Connexion…", "signingIn": True}], "agentId": "claude"}); sleep(.15)
+        btn = cdp.js("(()=>{const b=document.querySelector('.dock .strip .btn-s');return b?b.textContent:''})()")
+        check(btn == "Annuler", 18, "« Connexion… » in a conversation: the strip has « Annuler »", btn)
+        if btn:
+            cdp.js("document.querySelector('.dock .strip .btn-s').click()")
+            last = cdp.js("window.__posted.filter(m=>m.type==='agents.setup.act').map(m=>m.agentId+':'+m.action)")
+            check(last == ["claude:cancel"], 18, "…which asks the host what the block's « Annuler » asks (agents.setup.act cancel)", last)
+        send({"type": "state", "agents": [{"id": "claude", "name": "Claude Code", "icon": "claude", "status": "preparing", "detail": "Préparation de Claude… 42 %", "progress": .42}], "agentId": "claude"}); sleep(.15)
+        check(cdp.js("!document.querySelector('.dock .strip .btn-s')"), 18, "a download in progress keeps its strip without a button")
+
     check(_cat["agents_action_retry"][1] == _cat["chat_action_retry"][1] == "Try again", 11, "English: one word for « Réessayer » in the chat and Réglages › Agents (« Try again »)", [_cat["agents_action_retry"], _cat["chat_action_retry"]])
     check(not any("in in " in en for _, en in _cat.values()), 11, "English: no « signing in in »", [k for k, v in _cat.items() if "in in " in v[1]])
 

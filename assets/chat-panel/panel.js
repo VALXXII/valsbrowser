@@ -1233,7 +1233,8 @@
     if (a && S.st.folder && !(tasShown() && !log.firstChild)) {   // « Ton agent »: the block (empty chat) already says it
       if (a.status === "notConnected") out.push({ id: "agent", tone: "danger", text: typeof a.notice === "string" && a.notice && a.notice.length <= 200 ? a.notice : a.name + " n'est pas connecté.", action: { id: "connect", label: "Se connecter" } });
       else if (a.status === "notInstalled") out.push({ id: "agent", tone: "neutral", text: a.name + " n'est pas installé sur cet ordinateur.", action: { id: "prepare", label: "Installer" } });
-      else if (a.status === "preparing") out.push({ id: "agent", tone: "neutral", text: (a.detail || "Préparation de " + a.name + "…"), progress: a.progress });
+      // QC chat 18: « Connexion… » (a sign-in page left open in a tab) can be cancelled from here too, as in the block
+      else if (a.status === "preparing") out.push({ id: "agent", tone: "neutral", text: (a.detail || "Préparation de " + a.name + "…"), progress: a.progress, action: a.signingIn === true ? { id: "cancel", label: tr("ton_agent_row_cancel") } : undefined });
       else if (a.status === "error") out.push({ id: "agent", tone: "danger", text: a.detail || a.name + " n'a pas pu démarrer.", action: { id: "prepare", label: agentAction(a).label } });
     }
     return out;
@@ -1268,6 +1269,7 @@
   }
   function stripAction(s) {
     if (s.id === "folder") { post("folder.choose"); return; }
+    if (s.id === "agent" && s.action && s.action.id === "cancel") { const a = curAgent(); if (a) post("agents.setup.act", { agentId: a.id, action: "cancel" }); return; }   // QC chat 18
     if (s.id === "agent") { const a = curAgent(); const act = a && agentAction(a); if (act) act.run(); return; }
     if (s.errorId) post("error.action", { errorId: s.errorId, actionId: s.action.id });
     else post("strip.action", { stripId: s.id, actionId: s.action.id });
@@ -3028,6 +3030,7 @@
     chat_err_image_heavy: "Image trop lourde : 9 Mo au plus. Choisissez une image plus légère.",
     agents_action_update: "Mettre à jour",
     chat_copy_failed_said: "Copie impossible : Windows a refusé l'accès au presse-papiers. Réessayez.",
+    ton_agent_row_cancel: "Annuler",
   };
   function tr(id, ...args) {
     const s = (L10N.strings && typeof L10N.strings[id] === "string" && L10N.strings[id]) || CB_FR[id] || "";

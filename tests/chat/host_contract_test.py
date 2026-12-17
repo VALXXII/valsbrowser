@@ -807,6 +807,9 @@ check('History().Save(*copy, why.get())' in sc and 'Diag(' in sc and 'Strip("sav
 sh_ = block_after(ui, 'void SelectHistory(')
 check(0 <= sh_.find('if (!*ok) {') < sh_.find('Strip("open", "neutral", TR(chat_strip_not_opened))') and 'if (!*ok || ' not in sh_, 'QC 16: an unreadable conversation says « ne peut plus être ouverte »')
 
+# QC 18: an agent signing in tells the panel (`signingIn`), whose strip offers the block's « Annuler »
+check('AgentStatus::Get(def.rt).state == AgentStatus::State::SigningIn) a.Set("signingIn"' in state, 'QC 18: « Connexion… » is marked so the strip can cancel it')
+
 ok = all(checks)   # every contract above counts (the checks added after the first total were printed but never failed the run)
 print(f'{sum(checks)} / {len(checks)} host contracts')
 sys.exit(0 if ok else 1)
