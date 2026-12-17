@@ -667,6 +667,9 @@ static void SnapshotTests(Painter& painter) {
         {L"available", V(Phase::Available)}, {L"downloading", V(Phase::Downloading, PaperReceived, PaperTotal, 14)}, {L"ready", V(Phase::Ready)},
         {L"installed", V(Phase::Installed)}, {L"installing", V(Phase::Installing)},
         {L"error", V(Phase::Error, 0, 0, -1, L"Impossible de vérifier le paquet de mise à jour.")},
+        // The engine's own failure texts (QA 16/12 Téléchargements 9): a download cut by the server, and no Internet.
+        {L"error-download", V(Phase::Error, 0, 0, -1, TR(update_error_download_failed))},
+        {L"error-offline", V(Phase::Error, 0, 0, -1, TR(update_error_offline))},
         {L"downloading-unknown-total", V(Phase::Downloading, 3 * 1048576 + 300000, 0, -1)},
     };
     for (float dpi : {96.f, 120.f, 144.f, 192.f}) for (const State& s : states) {
@@ -683,6 +686,24 @@ static void SnapshotTests(Painter& painter) {
         CHECK(outside == 0);
         if (dpi == 96 || dpi == 144) { wchar_t name[96]; std::swprintf(name, 96, L"%ls-%d.png", s.name, (int)dpi); CHECK(k.Save(name)); }
         layer.Drop(); painter.Unbind();
+    }
+    // Every failure text of the update engine keeps the drawn body (one or two lines), French and English (QA 16/12
+    // Téléchargements 9: the texts now give the cause and the next step; the card is not made to grow for them).
+    {
+        const auto keep = I18n::Current();
+        for (auto locale : {I18n::Locale::Fr, I18n::Locale::En}) {
+            I18n::SetForProcess(locale);
+            const std::wstring texts[] = {TR(update_error_offline), TR(update_error_unreachable), TR(update_error_check_failed),
+                TR(update_error_download_failed), TR(update_error_prepare_folder), TR(update_error_write), TR(update_error_disk),
+                TR(update_error_package_digest), TR(update_error_package_invalid), TR(update_error_locked), TR(update_error_prepare),
+                TR(update_error_prepared_invalid), TR(update_error_launch_install), TRF(update_error_install_failed_kept, L"0.3.1261")};
+            for (const auto& text : texts) {
+                const auto g = painter.Measure(Describe(V(Phase::Error, 0, 0, -1, text)), 269);
+                CHECK(g.bodyLines >= 1 && g.bodyLines <= 2);
+                if (g.bodyLines > 2) std::fwprintf(stderr, L"  too long for the card (%d lines): %ls\n", g.bodyLines, text.c_str());
+            }
+        }
+        I18n::SetForProcess(keep);
     }
     // Transition strips (real presenter frames, the real icon frames), 144 DPI: 8 frames each.
     auto strip = [&](const wchar_t* name, bool reduced, const View& from, const View& to, const double* times, double settleFrom, const View* after = nullptr, double afterAt = 0) {
