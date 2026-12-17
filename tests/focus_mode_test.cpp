@@ -78,7 +78,10 @@ int main() {
         Require(Same(FM::Content(W, H, FM::ChatReserve(chat), banner), 4, 32, 792, 736), "203J-0: the page under the banner, x 4, 788 wide, 4 above the bottom");
         Require(Same(FM::ChatCard(W, H, chat, banner), 796, 32, 1176, 736), "203J-0: the chat card x 796, top 32, 380 x 704");
         Require(Same(FM::Content(W, H, 0, banner), 4, 32, 1176, 736), "Mode Commentaire (no chat card): the page to W - 4 under the banner");
-        Require(FM::PageTop(0) == 4 && FM::PageTop(2) == 4 && FM::PageTop(32) == 32 && FM::PageTop(16) == 16, "page top: the inset, or under the banner (sliding in)");
+        Require(FM::PageTop(0) == 4 && FM::PageTop(2) == 5.75f && FM::PageTop(32) == 32 && FM::PageTop(16) == 18, "page top: the inset, or under the banner; sliding in, from the inset to the banner's bottom in proportion (jump audit 16)");
+        { bool moves = true, glued = true; float last = FM::PageTop(0);   // every step of the slide moves the page, the gap above it only closes
+          for (int i = 1; i <= 32; ++i) { const float b = float(i), t = FM::PageTop(b); moves = moves && t > last; glued = glued && t - b >= -1e-4f && t - b <= FM::pageInset * (1 - b / 32) + 1e-4f; last = t; }
+          Require(moves && glued, "page top while the banner slides: moves at every step, never under the banner, the 4 DIP gap closing (jump audit 16)"); }
         Require(Same(FM::Panel(W, false, 1, above), 4, 36, 792, 120), "20MM-0: the revealed panel x 4, top 36 (4 under the banner), 788 wide (the page's)");
         Require(Same(FM::Panel(W, false, 0, above), 4, 32 - 84, 792, 32), "hidden: the panel's bottom on the banner's (it slides out from behind it)");
         Require(Same(FM::Panel(W, true, 1, above), 4, 36, 792, 160), "bookmarks band: 124 high under the banner");

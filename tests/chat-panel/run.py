@@ -390,7 +390,7 @@ try:
                 spec = FID[name] if isinstance(FID[name], dict) else {"nodes": FID[name]}
                 fidelity[name] = cdp.js("(" + FID_JS + ")(" + json.dumps(spec["nodes"]) + "," + json.dumps(spec.get("root", "#app")) + "," + str(spec.get("dy", 0)) + ")")
             over = cdp.js("(()=>{const s=document.querySelector('.scroller'),a=document.getElementById('app');return [s.scrollHeight-s.clientHeight, s.scrollTop, a.scrollTop, Math.round(a.getBoundingClientRect().height)]})()")
-            if name in ("c-2-autorisation", "c-fil-long", "c-menu-modele-fil-long", "c-autorisation-reouverte", "c-autorisation-courte", "c-autorisation-sans-refus"): check(over[0] > 0 and over[2] == 0, f"{name}: at its maximum height only the thread scrolls", str(over))
+            if name in ("c-2-autorisation", "c-fil-long", "c-menu-modele-fil-long", "c-autorisation-reouverte", "c-autorisation-courte", "c-autorisation-sans-refus", "c-2-envoye-max"): check(over[0] > 0 and over[2] == 0, f"{name}: at its maximum height only the thread scrolls", str(over))
             else: check(over[:3] == [0, 0, 0] and size and over[3] == size[1], f"{name}: the window fits the content exactly (nothing scrolls, nothing is cut)", str(over) + " " + str(size))
             out = os.path.join(COMMENT, name + ".png")
             cdp.call("Emulation.setDefaultBackgroundColorOverride", color={"r": 0, "g": 0, "b": 0, "a": 0})
@@ -920,9 +920,11 @@ try:
         cards2 = cdp.js("Array.from(document.querySelectorAll('.turn.bt > .bt-text')).map(c=>{const s=getComputedStyle(c);return [s.borderTopLeftRadius,s.borderTopRightRadius,s.borderBottomRightRadius,s.borderBottomLeftRadius].join(' ')})")
         check(cards2 == ["4px 10px 4px 4px", "4px 4px 16px 12px"], "bubble (R17): without a bar, the last card closes the group (4/4/16/12)", str(cards2))
         load("c-1-vide")
-        host({"type": "layout", "mode": "bubble", "maxWidth": 320, "maxHeight": 520, "side": "right", "element": "button.btn-primary"})
+        # another element's opening (the bubble already on screen for this one keeps its place: no entrance replayed, sauts #2)
+        host({"type": "layout", "mode": "bubble", "maxWidth": 320, "maxHeight": 520, "side": "right", "element": "h1.title", "elementKey": "h1.title"})
         an = cdp.js("(()=>{const a=document.getElementById('app'),s=getComputedStyle(a);return [s.animationName, s.animationDuration, a.style.getPropertyValue('--b-dx')]})()")
-        host({"type": "layout", "mode": "bubble", "maxWidth": 320, "maxHeight": 520, "side": "left", "element": "button.btn-primary"})
+        time.sleep(.45)   # sauts #8: the side is kept while the entrance plays — taken after it
+        host({"type": "layout", "mode": "bubble", "maxWidth": 320, "maxHeight": 520, "side": "left", "element": "h1.title", "elementKey": "h1.title"})
         an2 = cdp.js("document.getElementById('app').style.getPropertyValue('--b-dx')")
         check(an == ["b-in", "0.25s", "-12px"] and an2 == "12px", "bubble (R18): it slides in from the element's side (12 px, 250 ms — cv4 R30) — no scale", f"{an} {an2}")
         load("c-menu-modele")
@@ -1076,7 +1078,7 @@ try:
         check(m11 == ["S'est arrêté", False, "false"], "review M11: a turn replayed with no end (browser closed during it) shows « S'est arrêté », not a ring for ever", str(m11))
         # M2 / F4: the host closes the bubble (bubble.hidden): nothing visible nor readable, the old thread is gone before the next opening
         load("c-fil-long")
-        host({"type": "bubble.hidden"})
+        host({"type": "bubble.hidden"}); time.sleep(.1)   # sauts #1: its 120 ms exit plays (inert at once), then the thread is emptied
         m2 = cdp.js("(()=>{const a=document.getElementById('app');return [getComputedStyle(a).opacity, a.inert===true, a.getAttribute('aria-hidden'), document.querySelectorAll('.turn').length]})()")
         host({"type": "layout", "mode": "bubble", "maxWidth": 305, "maxHeight": 520, "element": "h1.title"})
         first = cdp.js("[document.querySelectorAll('.turn, .um').length, document.getElementById('app').inert===true, document.getElementById('app').getAttribute('aria-hidden')]")
@@ -1251,10 +1253,10 @@ try:
         n0 = len(sizes())
         host({"type": "state", "running": False})
         pn = cdp.js("""(()=>({bub:document.documentElement.classList.contains('bub'),hd:document.querySelector('.hd').getClientRects().length,role:document.getElementById('app').getAttribute('role'),
-          meta:(document.querySelector('.turn .meta')||{}).textContent,bt:document.querySelectorAll('.turn.bt').length,pick:document.querySelector('.tb.pick').getClientRects().length,bar:!!document.querySelector('.card4')}))()""")
-        check(cdp.js("(()=>{const s=document.querySelector('.turn .meta svg');return !!s&&s.nextElementSibling.textContent==='Sonnet · Élevé · 18 s'&&Math.round(s.getBoundingClientRect().width)===12})()"),
-              "panel (R12): the provider's logo left of « Sonnet · Élevé · 18 s » in the answer's header")
-        check(not pn["bub"] and pn["hd"] == 1 and pn["role"] is None and pn["meta"] == "Sonnet · Élevé · 18 s" and pn["bt"] == 0 and pn["pick"] == 1 and pn["bar"] and len(sizes()) == n0,
+          meta:(document.querySelector('.turn .meta')||{}).textContent,bt:document.querySelectorAll('.turn.bt').length,pick:document.querySelector('.tb.pick').getClientRects().length,bar:!!document.querySelector('.cb-chip.cb-mod')}))()""")
+        check(cdp.js("(()=>{const s=document.querySelector('.turn .meta svg');return !!s&&s.nextElementSibling.textContent==='Sonnet 5.5 · Élevé · 18 s'&&Math.round(s.getBoundingClientRect().width)===12})()"),
+              "panel (R12): the provider's logo left of « Sonnet 5.5 · Élevé · 18 s » in the answer's header (chat compact B: the model keeps its version)")
+        check(not pn["bub"] and pn["hd"] == 1 and pn["role"] is None and pn["meta"] == "Sonnet 5.5 · Élevé · 18 s" and pn["bt"] == 0 and pn["pick"] == 1 and pn["bar"] and len(sizes()) == n0,
               "layout: back to `panel` the chat is the panel again (header, thread drawn again by thread.reset), no more `bubble.size`", json.dumps(pn, ensure_ascii=False))
 
     # B 1.8 — the folder's name rather than its path or the site's address (Paper 156L-0)
@@ -1301,7 +1303,7 @@ try:
                     "o[k]=[Math.round(r.left-R.left),Math.round(r.top-R.top),Math.round(r.width),Math.round(r.height)];if(r.left<R.left-.5||r.right>R.right+.5)o.out.push(k);}"
                     "o.doc=document.documentElement.scrollWidth>document.documentElement.clientWidth;return o})()")
         def p_text(): return cdp.js("document.querySelector('.log').innerText")
-        p_steps = lambda: cdp.js("Array.from(document.querySelectorAll('.log .step, .log .fold, .log .waiting')).map(n=>n.textContent.trim())")
+        p_steps = lambda: cdp.js("Array.from(document.querySelectorAll('.log .cb-row .cb-tx, .log .waiting')).map(n=>n.textContent.trim())")
 
         # --- points 2 and 4 (panel): the card keeps its shape whatever takes the focus in it
         load("6.10-travaille"); cdp.js("document.getElementById('composer-input').focus()")   # the user was typing: the card does not take the keyboard
@@ -1347,22 +1349,20 @@ try:
         # --- point 3 (panel): the thread says what is true — « Veut modifier » until the answer, « A modifié » once done, nothing if refused
         load("6.10-travaille"); p_tool("pending", True); p_ask()
         s0 = p_steps(); t0 = p_text()
-        check("A modifié" not in t0 and "Modifie style.css" not in t0 and any(s.endswith("eut modifier style.css") for s in s0) and "Attend votre accord pour modifier style.css" in t0,
+        check("A modifié" not in t0 and "Modifie style.css" not in t0 and any(s.startswith("Veut modifier style.css") for s in s0) and "Attend votre accord…" in t0,
               "thread (point 3): while the request waits the step reads « Veut modifier style.css » — never « A modifié », never « Modifie… »", str(s0))
-        # Designer, 25 Nov 2026: in the opened list the waiting step has its own state — a still clock 12 px and « Attend votre
-        # accord », both #A6A6A6 (the panel's line of the boards 8 / 9), no spinning ring
-        cdp.js("document.querySelector('.log .steps > .fold').click()"); time.sleep(.2)
-        w0 = cdp.js("(()=>{const n=document.querySelector('.log .step.want');if(!n)return null;const v=n.querySelector('svg'),c=getComputedStyle(n);return {text:n.textContent,color:c.color,icon:[v.getBoundingClientRect().width,getComputedStyle(v).animationName,"
-                    "getComputedStyle(v.querySelector('path')).fill,v.getAttribute('viewBox')],spin:!!n.querySelector('.spin'),others:Array.from(document.querySelectorAll('.log .steps .step')).map(x=>x.className.replace('step ','')+':'+x.textContent)}})()")
-        check(w0 and w0["text"] == "Attend votre accord" and w0["color"] == "rgb(166, 166, 166)" and w0["icon"] == [12, "none", "rgb(166, 166, 166)", "0 0 256 256"] and not w0["spin"],
-              "thread (Designer 25 Nov): in the opened list a step waiting for the user's agreement reads « Attend votre accord » with a still clock, 12 px, both #A6A6A6 — no spinning ring", json.dumps(w0, ensure_ascii=False)[:400])
-        cdp.js("document.querySelector('.log .steps > .fold').click()"); time.sleep(.15)
-        wl = cdp.js("(()=>{const n=document.querySelector('.log .waiting'),v=n.querySelector('svg'),c=getComputedStyle(n);return [n.textContent,c.color,c.fontSize,c.lineHeight,c.columnGap,v.getBoundingClientRect().width,getComputedStyle(v.querySelector('path')).fill,v.getAttribute('viewBox')]})()")
-        check(wl == ["Attend votre accord pour modifier style.css", "rgb(166, 166, 166)", "13px", "16px", "8px", 14, "rgb(166, 166, 166)", "0 0 256 256"],
-              "thread (Paper, boards 8 / 9 of the permission card): the line « Attend votre accord pour modifier … » — a clock 14 px and the words, both #A6A6A6, 13 / 16, 8 px apart", str(wl))
+        # Designer, 25 Nov 2026: the waiting step has its own state — a still clock 12 px, #A6A6A6, no spinning ring. Chat compact B:
+        # it is a row of the live thread, with the card's words « Veut modifier … » (not drawn on the B board: provisional)
+        w0 = cdp.js("(()=>{const n=document.querySelector('.log .cb-row.cb-want');if(!n)return null;const v=n.querySelector('svg'),c=getComputedStyle(n);return {text:n.querySelector('.cb-tx').textContent,color:c.color,icon:[v.getBoundingClientRect().width,getComputedStyle(v).animationName,"
+                    "getComputedStyle(v.querySelector('path')).fill,v.getAttribute('viewBox')],spin:!!n.querySelector('.spin')}})()")
+        check(w0 and w0["text"] == "Veut modifier style.css  +1 −1" and w0["color"] == "rgb(166, 166, 166)" and w0["icon"] == [12, "none", "rgb(166, 166, 166)", "0 0 256 256"] and not w0["spin"],
+              "thread (Designer 25 Nov, chat compact B cas 5 · 2): a step waiting for the user's agreement — « Veut modifier style.css +1 −1 » with a still clock, 12 px, both #A6A6A6 — no spinning ring", json.dumps(w0, ensure_ascii=False)[:400])
+        wl = cdp.js("(()=>{const n=document.querySelector('.log .cb-wait');if(!n)return null;const c=getComputedStyle(n);return [n.textContent,c.color,c.fontSize,c.lineHeight,c.fontWeight,!!n.querySelector('svg'),document.querySelector('.log .working').hidden]})()")
+        check(wl == ["Attend votre accord…", "rgb(166, 166, 166)", "14px", "16px", "500", False, True],
+              "thread (chat compact B, cas 5 · 2): « Attend votre accord… » in the place of « Travaille… » — 14/16 500 #A6A6A6, still, no clock", str(wl))
         p_arm(".perm"); x, y = p_center(".perm .btn.primary"); p_mouse(x, y)
         s1 = p_steps(); t1 = p_text()
-        w1 = cdp.js("[!!document.querySelector('.log .step.want'), !!document.querySelector('.log .step.run .spin')]")
+        w1 = cdp.js("[!!document.querySelector('.log .cb-row.cb-want'), !!document.querySelector('.log .cb-row.cb-run .spin')]")
         check(w1 == [False, True], "thread (Designer 25 Nov): once answered the step is a running step again (its ring), no longer a waiting one", str(w1))
         check("A modifié" not in t1 and "Veut modifier" not in t1 and any(s == "Modifie style.css…" for s in s1), "thread (point 3): allowed, the edit is under way — « Modifie style.css… »", str(s1))
         p_tool("completed"); s2 = p_steps()
@@ -1376,8 +1376,8 @@ try:
                "{type:'toolCall',turnId:'t1',id:'r1',title:'Read style.css',kind:'read',status:'completed',locations:[{path:'style.css'}]},"
                "{type:'toolCall',turnId:'t1',id:'e1',title:'Edit style.css',kind:'edit',status:'failed',refused:true,locations:[{path:'style.css'}]},"
                "{type:'turn.end',turnId:'t1',stopReason:'end_turn',durationMs:4000}]})"); time.sleep(.3)
-        t4 = p_text()
-        check("A lu style.css" in t4 and "modifié" not in t4 and "échec" not in t4, "thread (point 3): a conversation opened again does not show the refused edit either", str(p_steps()))
+        t4 = p_text(); c4 = cdp.js("Array.from(document.querySelectorAll('.cb-chip')).map(b=>b.getAttribute('aria-label'))")
+        check(c4 == ["1 fichier lu"] and "modifié" not in t4 and "échec" not in t4, "thread (point 3): a conversation opened again does not show the refused edit either (chat compact B: one chip « 1 fichier lu », no « modifiés »)", str(c4))
         # no request (mode Auto / Accept edits): a pending edit is simply under way
         load("6.10-travaille"); p_tool("pending", True)
         check(any(s == "Modifie style.css…" for s in p_steps()), "thread: without a request (Auto), a pending edit reads « Modifie style.css… »", str(p_steps()))
@@ -1554,7 +1554,7 @@ try:
         # Owner decision (24 Nov 2026): the card tells the truth — « ↵ » on « Autoriser », its `aria-keyshortcuts` and the
         # announcement « Autoriser avec Entrée » are there only while Entrée really allows (the keyboard is in the card)
         keys_js = ("(()=>{const c=document.querySelector('.perm');if(!c)return null;const a=c.querySelector('.btn.primary');"
-                   "return {keys:c.classList.contains('kbd-on'),aria:a.getAttribute('aria-keyshortcuts'),kbd:getComputedStyle(a.querySelector('.kbd')).display!=='none',"
+                   "return {keys:c.classList.contains('kbd-on'),aria:a.getAttribute('aria-keyshortcuts'),kbd:(k=>getComputedStyle(k).display!=='none'&&+getComputedStyle(k).opacity>0&&k.getBoundingClientRect().width>0)(a.querySelector('.kbd')),"
                    "esc:c.querySelector('.btn:not(.primary)').getAttribute('aria-keyshortcuts'),refuse:c.querySelector('.btn:not(.primary)').textContent,said:document.querySelector('.sr-only[role=alert]').textContent,active:document.activeElement===c}})()")
         perm_msg = ("{type:'permission.request',requestId:'%s',turnId:'t1',title:'Claude veut modifier checkout.css',kind:'edit',"
                     "options:[{optionId:'allow',name:'Autoriser',kind:'allow_once'},{optionId:'reject',name:'Refuser',kind:'reject_once'}]}")
@@ -1584,7 +1584,7 @@ try:
               "permission (owner, 24 Nov): after the user's own message the card has no keyboard — no « ↵ », no aria-keyshortcuts on « Autoriser », « Entrée » is not announced (« Refuser avec Échap. » stays: it is true)", json.dumps(k2, ensure_ascii=False)[:300])
         cdp.js("document.querySelector('.perm').__shownAt = -1e6"); key("Enter")
         check(not any(x.startswith("permission.respond") for x in posted()), "permission (SEC-23 unchanged): Entrée answers nothing while the card has no keyboard", str(posted()[-3:]))
-        cdp.js("document.querySelector('.perm').focus()"); k3 = cdp.js(keys_js) or {}
+        cdp.js("document.querySelector('.perm').focus()"); time.sleep(.2); k3 = cdp.js(keys_js) or {}   # cards #4: « ↵ » opens its width in 120 ms
         cdp.js("document.querySelector('.perm .instead').focus()"); k3b = cdp.js(keys_js) or {}
         cdp.js("document.querySelector('.perm').focus()"); key("Enter")
         check(k3.get("keys") and k3.get("aria") == "Enter" and k3.get("kbd") and k3b.get("keys") and k3b.get("kbd") and "permission.respond:allow" in posted(),
@@ -1662,10 +1662,10 @@ try:
         check(esc == [1, "Paiement pleine largeur", False], "header (R11): F2 opens the same field; Échap cancels (nothing sent, the old name stays, the panel stays open)", str(esc))
 
         load("6.10-travaille")
-        p0 = cdp.js("[document.querySelectorAll('.turn').length, document.querySelectorAll('.marker').length, document.querySelectorAll('.step').length]")
+        p0 = cdp.js("[document.querySelectorAll('.turn').length, document.querySelectorAll('.marker').length, document.querySelectorAll('.cb-row').length]")
         tid = cdp.js("document.querySelector('.turn:last-of-type').dataset.turn || document.querySelectorAll('.turn')[document.querySelectorAll('.turn').length-1].dataset.turn")
         cdp.js("window.devHost.send({type:'turn.start',turnId:" + json.dumps(tid) + ",model:'Opus 5.5',effort:'high',agentId:'claude-code',at:new Date().toISOString()})"); time.sleep(.1)
-        p1 = cdp.js("(()=>{const ts=document.querySelectorAll('.turn'),t=ts[ts.length-1];return [ts.length, document.querySelectorAll('.marker').length, document.querySelectorAll('.step').length, t.querySelector('.meta').textContent, !!t.querySelector('.meta svg')]})()")
+        p1 = cdp.js("(()=>{const ts=document.querySelectorAll('.turn'),t=ts[ts.length-1];return [ts.length, document.querySelectorAll('.marker').length, document.querySelectorAll('.cb-row').length, t.querySelector('.meta').textContent, !!t.querySelector('.meta svg')]})()")
         check(p1[:3] == p0 and p1[3] == "Opus 5.5 · Élevé" and p1[4], "panel (B 1.9): a second `turn.start` of the same turn updates its header only (« Opus 5.5 · Élevé »), no « Passé à » marker", f"{p0} -> {p1}")
         # cv4 R26: a pause on an element chip (input or thread) asks the host to show the element; leaving gives the page back
         load("6.9-ecrire")
@@ -1692,19 +1692,20 @@ try:
         f10p = cdp.js("[Array.from(document.querySelectorAll('.perm .btn')).map(b=>b.firstChild.textContent), !!document.querySelector('.perm .instead')]")
         check(f10p == [["Autoriser"], False], "review F10 (panel): a request with no refuse option shows only « Autoriser »", str(f10p))
         load("etapes-brutes")
-        pl4 = cdp.js("Array.from(document.querySelectorAll('.steps .step span:not(.spin):not(.fail-tag)')).map(n=>n.textContent)")
-        check(pl4 == ["A lu index.html", "A utilisé 1 outil MCP", "A lancé npm run build", "Modifie landing.css…"], "panel (D4): the same French labels for the steps, never the agent's raw title", str(pl4))
+        pl4 = cdp.js("Array.from(document.querySelectorAll('.cb-thread > .cb-row:not(.cb-earlier) .cb-tx')).map(n=>n.textContent)")
+        check(pl4 == ["A lu index.html", "A utilisé Prendre en charge les annotations", "A lancé npm run build", "Modifie landing.css…"], "panel (D4): the same French labels for the steps, never the agent's raw title (chat compact B, cas 10: a finished tool keeps its name)", str(pl4))
         load("6.7c-modifier-confirmer")
         check(cdp.js("!!document.querySelector('.editor .warn:not([hidden])')"), "edit: changed files are named before resending (edit.confirm)")
 
         # B 1.2 — header gauge, one model menu, readable permission titles
         load("6.10-travaille")
-        check(cdp.js("!document.querySelector('.hd .spin, .hd svg.spin') && document.querySelector('.gauge').hidden"), "header: no spinner in the header while working (« Travaille » stays in the thread)")
+        check(cdp.js("!document.querySelector('.hd .spin, .hd svg.spin') && document.querySelector('.gauge').classList.contains('off') && getComputedStyle(document.querySelector('.gauge')).visibility==='hidden'"), "header: no spinner in the header while working (« Travaille » stays in the thread); no gauge before a measure (its place kept)")
         load("en-tete-jauge")
         g = cdp.js("(()=>{const g=document.querySelector('.gauge');const t=g.querySelector('.tip');return {label:g.getAttribute('aria-label'),high:g.classList.contains('high'),"
-                   "dash:g.querySelector('.arc').getAttribute('stroke-dasharray'),tip:getComputedStyle(t).opacity,text:t.textContent,focus:document.activeElement===g,tab:g.tabIndex}})()")
-        check(g["label"] == "Mémoire du chat : 124 000 tokens sur 200 000" and not g["high"] and g["tab"] == 0 and g["dash"].startswith("23.37"), "header: context gauge at 62 % is neutral, named, focusable", json.dumps(g, ensure_ascii=False)[:200])
-        check(g["focus"] and g["tip"] == "1" and g["text"] == "124k / 200k", "header: the bubble « 124k / 200k » shows on keyboard focus", str(g["tip"]) + " " + g["text"])
+                   "lvl:g.querySelector('.lvl').style.transform,tip:getComputedStyle(t).opacity,text:[t.querySelector('.t1').textContent,t.querySelector('.t2').textContent],focus:document.activeElement===g,tab:g.tabIndex,role:g.getAttribute('role')}})()")
+        check(g["label"] == "Mémoire du chat : 62\u202f%, 124\u00a0000 tokens sur 200\u00a0000. Se r\u00e9sume \u00e0 100\u202f%." and not g["high"] and g["tab"] == 0 and g["role"] == "img" and g["lvl"] == "translateY(3.8px)",
+              "header: context gauge (track A) at 62 % is neutral, named with its percentage, focusable; its level cut at y 6.8", json.dumps(g, ensure_ascii=False)[:240])
+        check(g["focus"] and g["tip"] == "1" and g["text"] == ["Mémoire du chat · 62\u202f%", "124k / 200k · se résume à 100\u202f%"], "header: the two-line bubble shows on keyboard focus", json.dumps(g, ensure_ascii=False)[:240])
         load("jauge-survol")
         def tip(): return cdp.js("[document.querySelector('.gauge').classList.contains('tip-on'), getComputedStyle(document.querySelector('.gauge .tip')).opacity]")
         def hovers(): return cdp.js("window.__posted.filter(m=>m.type==='hover').map(m=>m.active)")
@@ -1753,7 +1754,7 @@ try:
               and on1["keys"] == "Control+Shift+A" and "Sélection" in on1["label"] and cdp.js("!!document.querySelector('.cin')") ,
               "selection switch (B 1.7): pressed while on (accent), a click sends pickElement off then on, aria-pressed follows; the chat stays", json.dumps([on1, off1, on2, sent2], ensure_ascii=False)[:300])
         load("en-tete-jauge-pleine")
-        check(cdp.js("document.querySelector('.gauge').classList.contains('high') && getComputedStyle(document.querySelector('.gauge .arc')).stroke==='rgb(230, 172, 61)'"), "header: above 80 % the ring turns amber (86 %)")
+        check(cdp.js("document.querySelector('.gauge').classList.contains('high') && getComputedStyle(document.querySelector('.gauge .ring')).stroke==='rgb(230, 172, 61)'"), "header: above 80 % the ring turns amber (86 %)")
         load("6.7a-vide")
         check(cdp.js("document.querySelectorAll('.model button').length") == 1, "model menu: the « modèle · effort » chip is a single trigger")
         cdp.js("document.querySelector('.model .m').click()"); time.sleep(.15)
@@ -1798,23 +1799,23 @@ try:
                       "chip:document.querySelector('.model .e').textContent,metas:Array.from(document.querySelectorAll('.turn .meta')).map(m=>m.textContent),w:document.querySelector('.menu').getBoundingClientRect().width}))()")
         check(eff2["rows"] == ["Faible", "Moyen", "Élevé", "X-Élevé", "Max"] and eff2["checked"] == "Moyen" and eff2["chip"] == "Moyen" and round(eff2["w"]) == 214,
               "effort (V1.2): Faible, Moyen, Élevé, X-Élevé, Max in French, no « Default », 214 px sub-menu", json.dumps(eff2, ensure_ascii=False)[:300])
-        check(eff2["metas"] == ["Opus · 4 s", "Opus · Moyen · 4 s"], "effort (V1.2): the turn's header never says « Default » (« Opus · Moyen · 4 s »)", json.dumps(eff2["metas"], ensure_ascii=False))
+        check(eff2["metas"] == ["Opus 5.5 · 4 s", "Opus 5.5 · Moyen · 4 s"], "effort (V1.2): the turn's header never says « Default » (« Opus 5.5 · Moyen · 4 s », chat compact B)", json.dumps(eff2["metas"], ensure_ascii=False))
         load("6.1c-outil-mcp")
         perm = cdp.js("(()=>{const c=document.querySelector('.perm');const d=document.getElementById('perm-details');return {title:document.getElementById('perm-t').textContent,"
-                      "visible:c.innerText,details:d.textContent,open:!d.hidden,step:(()=>{const f=document.querySelector('.steps .fold');if(f)f.click();return document.querySelector('.steps').textContent})(),wait:(document.querySelector('.waiting')||{}).textContent}})()")
+                      "visible:c.innerText,details:d.textContent,open:!d.hidden,step:(document.querySelector('.cb-thread')||{textContent:''}).textContent,wait:(document.querySelector('.cb-wait, .waiting')||{textContent:''}).textContent}})()")
         check(perm["title"] == "Claude veut utiliser l'outil « Lister les annotations » (Annotations du navigateur)", "permission: a raw MCP name becomes a readable title", perm["title"])
         check(perm["open"] and "mcp__browser-annotations-preview__browser_annotations_list" in perm["details"] and '"status": "pending"' in perm["details"]
               and "mcp__" not in perm["title"] and "mcp__" not in perm["step"], "permission: raw name and arguments only in « Détails »; steps rewritten too", perm["step"] + " / " + (perm["wait"] or ""))
         load("6.1d-outil-hote")
         check(cdp.js("document.getElementById('perm-t').textContent") == "Claude veut lire les 3 annotations en attente sur 127.0.0.1:5173", "permission: the host's human title is kept as is")
 
-        # B 1.3 — folded step summaries never invent « fichier »
+        # B 1.3 — never a false « fichier » (chat compact B: a finished turn's chips count real files only)
         load("etapes-annotations")
-        folds = cdp.js("Array.from(document.querySelectorAll('.steps .fold > span:first-child')).map(s=>s.textContent.replace(/\u00a0/g,' '))")
-        check(folds == ["A lu 2 annotations et landing.css, a marqué l'annotation « Bouton de paiement » comme terminée", "A lu 1 annotation",
-                        "A marqué l'annotation « Titre » et l'annotation « Badge » comme terminées"], "steps: host summaries merge by verb, a one-step group shows its title, no false « fichier »", " | ".join(folds))
+        chips = cdp.js("Array.from(document.querySelectorAll('.cb-chip')).map(b=>b.getAttribute('aria-label'))")
+        check(chips == ["1 fichier lu · 2 annotations"], "steps (chat compact B, cas 1a): the host's annotation steps (kind « other », ids in « notesRead ») are no file — the « lus » chip counts landing.css, the annotations apart, each once (the second list read one of the first two again)", json.dumps(chips, ensure_ascii=False))
         load("6.3-termine")
-        check(cdp.js("document.querySelector('.steps .fold > span').textContent") == "A lu 2 fichiers, en a modifié 1", "steps: real file paths still fold to « A lu 2 fichiers, en a modifié 1 » (6.3)")
+        chips = cdp.js("Array.from(document.querySelectorAll('.cb-chip')).map(b=>b.getAttribute('aria-label'))")
+        check(chips == ["1 fichier modifié, 6 lignes ajoutées, 2 retirées", "2 fichiers lus"], "steps (chat compact B): real file paths give « 1 fichier modifié +6 −2 » and « 2 fichiers lus » (6.3)", json.dumps(chips, ensure_ascii=False))
 
         # B 1.4 — folder chip, first-run only when asked
         load("dossier-puce")
@@ -1891,6 +1892,14 @@ try:
         load("6.10-travaille")
         anim = cdp.js("[getComputedStyle(document.querySelector('.working')).animationName]")
         check(anim[0] == "shimmer", "motion: « Travaille… » shimmer runs when motion is allowed", str(anim))
+        # « Réduire les animations » changed while the browser runs: the host sends its hello again (src/chat-host-ui.h
+        # ReducedMotionChanged); the page follows it both ways, on, off, on again (the class and the shimmer it governs)
+        seq = []
+        for on in (True, False, True):
+            cdp.js("window.devHost.send(" + json.dumps({"type": "hello", "locale": "fr", "platform": "windows", "reducedMotion": on}) + ")"); time.sleep(.12)
+            seq.append([cdp.js("document.documentElement.classList.contains('reduce-motion')"), cdp.js("getComputedStyle(document.querySelector('.working')).animationName")])
+        check([c for c, _ in seq] == [True, False, True] and [a for _, a in seq] == ["none", "shimmer", "none"],
+              "motion: the hello sent again when « Réduire les animations » changes sets reduced motion both ways (on, off, on)", str(seq))
 
         # production page alone (no host): loads, no error, no request outside its files
         requests_seen.clear(); cdp.events.clear(); viewport(380, 698)

@@ -150,7 +150,7 @@ function adopt(rootNode) {
 try { sheet = new CSSStyleSheet(); sheet.replaceSync('*,*::before,*::after{' + cursorDecl(true) + '}'); } catch (e) { sheet = null; }
 var MAX_TEXT = 2000, MAX_MSG = 60000;
 var listeners = [], raf = 0, alive = true;
-var px = -1, py = -1, haveMove = false;
+var px = -1, py = -1, haveMove = false, inside = false;   // inside: the pointer is over the page (not left it)
 var cur = null, down = [], frozen = false, shown = false, keyboard = false, seq = 0;
 var off = false;   // V1.4: selection switched off (« pick » false): the page is the page again
 var ctrl = false;  // R31: Ctrl held = the page is the page again, for as long as it is held
@@ -168,19 +168,11 @@ host.setAttribute('aria-hidden', 'true');
 host.style.cssText = 'all:initial;position:absolute;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none;';
 var root = host.attachShadow({ mode: 'closed' });
 var T = 'transform 120ms cubic-bezier(0.2,0,0,1),width 120ms cubic-bezier(0.2,0,0,1),height 120ms cubic-bezier(0.2,0,0,1),opacity 120ms ease-out';
-// The accent rules (frame fill 8 %, edges, label, padding hatches and their labels), rebuilt by the « accent » command.
-function accentCss() {
-  return ':host{--a:' + A + '}.cf,.ct,.bf,.bl{--a:' + A + '}' +
-    '.f{background:rgba(' + A + ',0.08);border-color:rgb(' + A + ')}' +
-    '.l{background:rgb(' + A + ')}' +
-    '.pb{background:repeating-linear-gradient(135deg,rgba(' + A + ',.4) 0 1px,transparent 1px 5px),rgba(' + A + ',.08)}' +
-    '.pl{background:rgb(' + A + ')}' +
-    '.mf{background:rgba(' + A + ',0.08);border:2px solid rgb(' + A + ')}.mt,.mc{background:rgb(' + A + ')}' +   // chat marks (Paper 6.10, 6.11)
-    '.s{' + cursorDecl(false) + '}';   // the iframe shields carry the cursor (its dot is the accent)
-}
-root.innerHTML = '<style>' +
+// The static rules of the layer (the accent ones are accentCss's). Anim J6: the labels the viewport holds have twins in a
+// viewport-fixed layer (see `held`); their classes are the same with a « v » (.lv .blv .plv .glv .mlv): their rules are
+// generated from these (twinCss), never written twice by hand.
+var BASE_CSS = '' +
   '.x{position:fixed;left:0;top:0;transform-origin:0 0;opacity:0;pointer-events:none;will-change:transform,opacity}' +
-  '.on{transition:' + (reduced ? 'opacity 120ms ease-out' : T) + '}' +
   '.mv{transition:opacity 120ms ease-out}' +
   // R27: the hover / selection frame is ONE bordered box, exactly as the conversation frame (.cf) and the bubble's (.bf):
   // same rectangle (frameBox, snapped to device pixels), same border (edgePx), no layer of its own
@@ -197,9 +189,11 @@ root.innerHTML = '<style>' +
   'width:max-content;flex:none}' +
   // iframes case 2 (Paper 26EO-0 / 26EP-0): the name label of an iframe of another site sits inside the frame, its inner corner
   // rounded: 18 high, padding 0 6 (the 12 px line centred), JetBrains Mono 400 10/12, white, normal tracking
-  '.l.xi{font:400 10px/12px "Browser Annotation Mono","JetBrains Mono",ui-monospace,monospace;height:18px;padding:3px 6px;border-radius:0 0 3px 0;letter-spacing:0}' +
+  '.bl.xi,.l.xi{font:400 10px/12px "Browser Annotation Mono","JetBrains Mono",ui-monospace,monospace;height:18px;padding:3px 6px;border-radius:0 0 3px 0;letter-spacing:0}' +
   // R16: the selected element's inspector follows a change of its values softly (same path structure: interpolated)
-  '.pb.sm,.gb.sm,.mb.sm{transition:clip-path 160ms cubic-bezier(.23,1,.32,1)}.pl.sm,.gl.sm,.ml.sm{transition:transform 160ms cubic-bezier(.23,1,.32,1)}' +
+  '.pb.sm,.gb.sm,.mb.sm{transition:clip-path 160ms cubic-bezier(.23,1,.32,1)}.pl.sm,.gl.sm,.ml.sm,.bl.sm{transition:transform 160ms cubic-bezier(.23,1,.32,1)}' +
+  // anim J12: the bubble element's frame follows a value change on the inspector's clock and curve (its labels above)
+  '.bf.sm{transition:transform 160ms cubic-bezier(.23,1,.32,1),width 160ms cubic-bezier(.23,1,.32,1),height 160ms cubic-bezier(.23,1,.32,1)}' +
   '.s{position:fixed;left:0;top:0;width:0;height:0;pointer-events:auto;background:transparent}' +
   '.i,.j{position:fixed;left:0;top:0;width:0;height:0;opacity:0;pointer-events:none}.i.on,.j.on{transition:opacity 120ms ease-out}' +
   '.pb,.gb,.mb,.pl,.gl,.ml{position:fixed;left:0;top:0;box-sizing:border-box}' +
@@ -229,13 +223,31 @@ root.innerHTML = '<style>' +
   '.bx{position:fixed;left:0;top:0;pointer-events:none}' +
   '.bf{box-sizing:border-box;position:absolute;left:0;top:0;border:2px solid rgb(var(--a));background:rgba(var(--a),.08)}' +
   '.bl{position:absolute;left:0;top:0;background:rgb(var(--a))}' +   // R45: the rest is .l's
-  '</style><style class="a"></style><div class="w fw"><div class="x f"></div><div class="i"><div class="pb"></div><div class="mb"></div><div class="gb"></div></div><div class="x l"></div><div class="x l"></div><div class="j"></div></div><div class="w mw"></div>';
+  '.w.vw{position:fixed}.vz{visibility:hidden}';
+function twinCss(c) { return c.replace(/\.(l|bl|pl|gl|ml)(?![\w-])/g, '.$1v'); }
+// The accent rules (frame fill 8 %, edges, label, padding hatches and their labels), rebuilt by the « accent » command.
+function accentCss() {
+  return ':host{--a:' + A + '}.cf,.ct,.bf,.bl,.blv{--a:' + A + '}' +
+    '.f{background:rgba(' + A + ',0.08);border-color:rgb(' + A + ')}' +
+    '.l{background:rgb(' + A + ')}.lv{background:rgb(' + A + ')}' +
+    '.pb{background:repeating-linear-gradient(135deg,rgba(' + A + ',.4) 0 1px,transparent 1px 5px),rgba(' + A + ',.08)}' +
+    '.pl{background:rgb(' + A + ')}.plv{background:rgb(' + A + ')}' +
+    '.mf{background:rgba(' + A + ',0.08);border:2px solid rgb(' + A + ')}.mt,.mc{background:rgb(' + A + ')}' +   // chat marks (Paper 6.10, 6.11)
+    '.s{' + cursorDecl(false) + '}';   // the iframe shields carry the cursor (its dot is the accent)
+}
+root.innerHTML = '<style>' + BASE_CSS + twinCss(BASE_CSS) + '</style><style class="a"></style><style class="m"></style><div class="w fw"><div class="x f"></div><div class="i"><div class="pb"></div><div class="mb"></div><div class="gb"></div></div><div class="x l"></div><div class="x l"></div><div class="j"></div></div><div class="w vw"><div class="x lv vz"></div><div class="x lv vz"></div><div class="j"></div></div><div class="w mw"></div>';
 var accentStyle = root.querySelector('style.a'); accentStyle.textContent = accentCss();
+// Anim J15: the motion rules, rebuilt by the « reduced » command (the setting changed while the mode is on): the frame's
+// glide (reduced: its opacity only, the place jumps).
+function motionCss() { return '.on{transition:' + (reduced ? 'opacity 120ms ease-out' : T) + '}' + (reduced ? '' : '.on.tt{transition:' + T + ',translate 120ms cubic-bezier(0.2,0,0,1)}'); }
+var motionStyle = root.querySelector('style.m'); motionStyle.textContent = motionCss();
 var parts = root.querySelectorAll('.x'), shields = [];
 var fill = parts[0], label = parts[1], label2 = parts[2];   // R27: the frame's box (fill + border); R14: name | size
+label._tw = parts[3]; label2._tw = parts[4];   // anim J6: their twins in the viewport-fixed layer
 var ins = root.querySelector('.i'), insL = root.querySelector('.j'), padEl = root.querySelector('.pb'), gapEl = root.querySelector('.gb'), marEl = root.querySelector('.mb');
 var insPool = { pl: [], gl: [], ml: [] }, insData = null, insEl = null, insTimer = 0, insShown = false, labelBox = [];
 var frameWrap = root.querySelector('.fw'), markWrap = root.querySelector('.mw'), placed = null;
+var viewWrap = root.querySelector('.vw'), insLV = viewWrap.querySelector('.j');   // anim J6: the viewport-fixed layer (twins)
 var cmarks = {}, cmTimer = 0, follow = null, followTimer = 0, followLast = '';   // Mode Commentaire
 (D.documentElement || D).appendChild(host);
 adopt(D);
@@ -431,20 +443,80 @@ function sendSelect(info, selText, ev) {
     if (s0.unique && s0.sel.length <= 1000) post({ op: 'selecting', seq: mine, at: at, selector: s0.sel, rect: { x: r2(r0.x), y: r2(r0.y), width: r2(r0.w), height: r2(r0.h) },
                                               pt: { x: r2(px), y: r2(py) }, vw: innerWidth, vh: innerHeight });   // the viewport the rectangle belongs to   // final pass 1: where the page saw the click (host diagnostics)
   }
-  var m = describe(info, selText);
-  if (JSON.stringify(m).length > MAX_MSG) { m.target.text = m.target.text.slice(0, 400); if (m.target.selectionText) m.target.selectionText = m.target.selectionText.slice(0, 400); }
-  if (JSON.stringify(m).length > MAX_MSG) { m.target.styles = {}; m.target.path = m.target.path.slice(-4); m.target.selector = m.target.selector.slice(-200); }
-  if (JSON.stringify(m).length > MAX_MSG) return;
+  var m = fullSelect(info, selText);
+  if (!m) return;
+  lastSelText = selText;   // anim J3b: a retake describes the same thing
   // V3: nothing changes on screen at the click; the host takes the edges and label over (« handoff »).
   m.seq = mine; settle(); m.mark = geometry(info);   // V3: what the screen shows (nothing changed since the click)
   m.at = at;   // when the user acted (event time on the system clock): the host measures click -> image ready
+  pending = mine; movedEarly = false;   // anim J3b: until its shot is over, a move is told
   post(m);
+  armStill(mine);   // choice B: the copy goes up once the page is still
+}
+function fullSelect(info, selText) {
+  var m = describe(info, selText);
+  if (JSON.stringify(m).length > MAX_MSG) { m.target.text = m.target.text.slice(0, 400); if (m.target.selectionText) m.target.selectionText = m.target.selectionText.slice(0, 400); }
+  if (JSON.stringify(m).length > MAX_MSG) { m.target.styles = {}; m.target.path = m.target.path.slice(-4); m.target.selector = m.target.selector.slice(-200); }
+  return JSON.stringify(m).length > MAX_MSG ? null : m;
+}
+var lastSelText = null;
+// Anim J3b (the lead's decision): the page scrolls or reflows while the host's native copy stands in for the frame (« handoff »):
+// the copy is a picture, it would stay where the frame was. The live frame comes back at once (it follows the page from this
+// frame on) and, once it is painted (two frames), the host is told « moved »: it drops the copy (and fails a shot not yet
+// taken: it could contain the live frame). Before: the copy's edges and labels stayed at the old place for ~200 ms.
+var handed = null;   // the « handoff » serial while the copy stands in for the frame
+var retakeSerial = null, retakeTimer = 0;   // the lead's follow-up: the shot is retaken once the page has settled
+// Anim J3b, measured on the test server (16 Dec): the wheel scroll that follows a click usually starts BEFORE the host's
+// « handoff » reaches the page (the host shows its copy first: 65-134 ms on the UI thread, then the page's main thread may
+// be busy). Such a scroll was not « during the handoff »: nothing was said, and the copy, put up at the old place, stayed
+// for the whole shot (183-535 ms). Now a move between the selection and its handoff is told at once (« moved », early),
+// and the handoff of that selection is answered « moved » instead of « hidden » (the frame is never concealed): the host
+// drops its copy and takes the shot again once the page has settled. `pending`: the selection whose shot is not over.
+var EARLY = P.earlyMoved !== false;   // QA only (BROWSER_ANNOTATIONS_QA_J3B_LATE): the behaviour before, to measure it
+var pending = null, movedEarly = false, firstMoveT = 0;
+// Choice B (measured: putting the copy up blocks the host 70-160 ms, a scroll begun meanwhile is heard only after it): the
+// host puts its copy up only once the page has been still for 120 ms after the selection (« still »). A move in that time
+// is said at once (« moved », early) and the shot is taken after the settle (the retake): no copy over a moving page.
+var stillTimer = 0;
+function armStill(serial) {
+  if (stillTimer) clearTimeout(stillTimer);
+  if (!EARLY) { post({ op: 'still', serial: serial }); return; }   // QA: the behaviour before (no wait)
+  stillTimer = setTimeout(function () { stillTimer = 0; if (alive && pending === serial && !movedEarly) post({ op: 'still', serial: serial }); }, 120);
+}
+function utcNow() { return performance.timeOrigin ? performance.timeOrigin + performance.now() : Date.now(); }
+function copyMoved(ev) {
+  if (retakeSerial !== null) armRetake();   // still moving: the settle starts again
+  var t = ev && ev.timeStamp > 0 && performance.timeOrigin ? performance.timeOrigin + ev.timeStamp : utcNow();
+  if (handed === null) {
+    if (!EARLY || pending === null || movedEarly) return;
+    movedEarly = true; firstMoveT = t; if (stillTimer) { clearTimeout(stillTimer); stillTimer = 0; }
+    post({ op: 'moved', serial: pending, t: t, tp: utcNow(), early: true });   // the frame was never concealed: nothing to paint first
+    retakeSerial = pending; armRetake();
+    return;
+  }
+  var serial = handed; handed = null; conceal(false); firstMoveT = t;
+  requestAnimationFrame(function () { requestAnimationFrame(function () { if (alive) post({ op: 'moved', serial: serial, t: t, tp: utcNow() }); }); });
+  retakeSerial = serial; armRetake();
+}
+// The settle: 150 ms without a scroll or a reflow (the bubble's rule, SettleBubble). Then the same « select » again, flagged
+// « retake », with the same serial and what the screen shows now (the live frame's geometry): the host takes the shot
+// again the usual way (its native copy, then « handoff »: no blink); it fails it only if this one is spoilt too.
+function armRetake() {
+  if (retakeTimer) clearTimeout(retakeTimer);
+  retakeTimer = setTimeout(function () {
+    retakeTimer = 0; var serial = retakeSerial; retakeSerial = null;
+    if (!alive || serial === null || !cur || !frozen) return;
+    var m = fullSelect(cur, lastSelText); if (!m) return;
+    m.seq = serial; m.retake = true; settle(); m.mark = geometry(cur); m.at = Date.now();
+    pending = serial; movedEarly = false;   // its handoff comes next
+    post(m);
+  }, 150);
 }
 // marks: the edges and the label only (the fill stays: it is removed from the image by the host).
 function conceal(on, marksOnly) {
   for (var i = marksOnly ? 1 : 0; i < parts.length; i++) parts[i].style.visibility = on ? 'hidden' : '';
   if (on && marksOnly) fill.classList.add('hb'); else fill.classList.remove('hb');   // R27: the border is the frame's edges
-  ins.style.visibility = insL.style.visibility = on ? 'hidden' : '';
+  ins.style.visibility = insL.style.visibility = insLV.style.visibility = on ? 'hidden' : '';
 }
 // At the click: the frame jumps to its final state (any glide or fade-in ends now, transitions off inline), so the
 // geometry and the fill opacity sent are exactly what the next frame shows (V3: a click within a fade-in left the
@@ -454,7 +526,7 @@ function settle() {
   for (i = 0; i < parts.length; i++) parts[i].style.transition = 'none';
   if (shown) setOpacity(1);
   if (insTimer) { clearTimeout(insTimer); insTimer = 0; }
-  if (insData && insEl === (cur && cur.el)) insFade(true, false); else insFade(false, false);
+  if (insData && insEl === (cur && cur.el)) { drawSpace(insData); insFade(true, false); } else insFade(false, false);   // drawn now if it was waiting
   void getComputedStyle(ins).opacity; void getComputedStyle(insL).opacity;
   for (i = 0; i < parts.length; i++) { var cs = getComputedStyle(parts[i]); void cs.opacity; void cs.transform; }
   for (i = 0; i < parts.length; i++) parts[i].style.transition = '';
@@ -473,8 +545,13 @@ function spaceMark() {
   var gaps = [], labels = [], p = insData.pad;
   for (var i = 0; i < insData.gaps.length && i < 96; i++) { var b = insData.gaps[i]; gaps.push([r2(b.x), r2(b.y), r2(b.w), r2(b.h)]); }
   for (var j = 0; j < insData.labels.length && labels.length < 12; j++) { var l = insData.labels[j]; if (l.w && l.k < 2) labels.push([l.k, r2(l.x), r2(l.y), r2(l.w), 14, l.t]); }   // margins (k 2): the page's only
+  // anim J3: the rest of the inspector as drawn — the children's margin bands and their value labels — so that the native
+  // copy keeps exactly the mark's own pixels from the screen and nothing of the page around them
+  var keep = [];
+  for (var m = 0; m < insData.margins.length && keep.length < 96; m++) { var mb = insData.margins[m]; keep.push([r2(mb.x), r2(mb.y), r2(mb.w), r2(mb.h)]); }
+  for (var n = 0; n < insData.labels.length && keep.length < 128; n++) { var ml = insData.labels[n]; if (ml.w && ml.k === 2) keep.push([r2(ml.x), r2(ml.y), r2(ml.w), 14]); }
   return { pad: p ? [r2(p.ox), r2(p.oy), r2(p.ow), r2(p.oh), r2(p.ix), r2(p.iy), r2(p.iw), r2(p.ih)] : null, radius: p ? r2(p.r) : 0, inner: p ? r2(p.ri) : 0,
-           gaps: gaps, labels: labels, vw: innerWidth, vh: innerHeight };
+           gaps: gaps, labels: labels, keep: keep, vw: innerWidth, vh: innerHeight };
 }
 
 // ---- spacing inspector (V3-B, Paper 5.3)
@@ -568,14 +645,14 @@ function spaceGeometry(info) {
 }
 function pool(kind, i) {
   var list = insPool[kind], d = list[i];
-  if (!d) { d = D.createElement('div'); d.className = kind; insL.appendChild(d); list.push(d); }
-  d.style.display = ''; return d;
+  if (!d) { d = D.createElement('div'); d.className = kind; insL.appendChild(d); list.push(d); d._tw = D.createElement('div'); d._tw.className = kind + 'v vz'; insLV.appendChild(d._tw); }
+  both(d, function (e) { e.style.display = ''; }); return d;
 }
-function trim(kind, n) { var list = insPool[kind]; for (var i = n; i < list.length; i++) list[i].style.display = 'none'; }
+function trim(kind, n) { var list = insPool[kind]; for (var i = n; i < list.length; i++) both(list[i], function (e) { e.style.display = 'none'; }); }
 function f2(v) { return (Math.round(v * 100) / 100).toString(); }
-function rectPath(x, y, w, h, r) {
+function rectPath(x, y, w, h, r, arcs) {
   r = Math.max(0, Math.min(r, w / 2, h / 2));
-  if (!(r > 0.01)) return 'M' + f2(x) + ' ' + f2(y) + 'h' + f2(w) + 'v' + f2(h) + 'h' + f2(-w) + 'z';
+  if (!(r > 0.01)) { if (!arcs) return 'M' + f2(x) + ' ' + f2(y) + 'h' + f2(w) + 'v' + f2(h) + 'h' + f2(-w) + 'z'; r = 0; }   // anim J12: the padding ring always with arcs (radius 0 too): interpolable when a corner gains or loses its radius
   var a = 'a' + f2(r) + ' ' + f2(r) + ' 0 0 1 ';
   return 'M' + f2(x + r) + ' ' + f2(y) + 'h' + f2(w - 2 * r) + a + f2(r) + ' ' + f2(r) + 'v' + f2(h - 2 * r) + a + f2(-r) + ' ' + f2(r) +
          'h' + f2(-(w - 2 * r)) + a + f2(-r) + ' ' + f2(-r) + 'v' + f2(-(h - 2 * r)) + a + f2(r) + ' ' + f2(-r) + 'z';
@@ -607,45 +684,58 @@ function labelPlace(b, lw, obstacles, air) {
   for (var k = 0; k < c.length; k++) {
     var p = { x: Math.max(0, Math.min(c[k].x, innerWidth - lw)), y: Math.max(0, Math.min(c[k].y, innerHeight - lh)), w: lw, h: lh }, ok = true;
     for (var q = 0; q < obstacles.length && ok; q++) if (hits(p, obstacles[q])) ok = false;
-    if (ok) return p;
+    if (ok) { p.c = p.x !== c[k].x || p.y !== c[k].y; return p; }   // c (anim J6): held by the viewport
   }
-  return { x: Math.max(0, Math.min(x, innerWidth - lw)), y: Math.max(0, Math.min(y, innerHeight - lh)), w: lw, h: lh };
+  var px = Math.max(0, Math.min(x, innerWidth - lw)), py = Math.max(0, Math.min(y, innerHeight - lh));
+  return { x: px, y: py, w: lw, h: lh, c: px !== x || py !== y };
 }
 function drawSpace(g) {
   var counts = { pl: 0, gl: 0, ml: 0 };
   if (!g) { layer(padEl, null); layer(gapEl, null); layer(marEl, null); trim('pl', 0); trim('gl', 0); trim('ml', 0); return; }
   var p = g.pad;
-  layer(padEl, p ? rectPath(p.ox, p.oy, p.ow, p.oh, p.r) + (p.iw > 0 && p.ih > 0 ? rectPath(p.ix, p.iy, p.iw, p.ih, p.ri) : '') : null, 'evenodd');
+  layer(padEl, p ? rectPath(p.ox, p.oy, p.ow, p.oh, p.r, true) + (p.iw > 0 && p.ih > 0 ? rectPath(p.ix, p.iy, p.iw, p.ih, p.ri, true) : '') : null, 'evenodd');
   var gd = ''; for (var i = 0; i < g.gaps.length && i < 96; i++) { var b = g.gaps[i]; gd += rectPath(b.x, b.y, b.w, b.h, 0); }
   layer(gapEl, gd || null, 'nonzero');
   var md = ''; for (var m = 0; m < g.margins.length && m < 96; m++) { var mb = g.margins[m]; md += rectPath(mb.x, mb.y, mb.w, mb.h, 0); }
   layer(marEl, md || null, 'nonzero');   // choice B: the children's own margins, flat
+  viewSize(viewWrap);
   var obstacles = labelBox.slice();
   for (var j = 0; j < g.labels.length && j < 12; j++) {
     var l = g.labels[j], lk = l.k === 2 ? 'ml' : l.k ? 'gl' : 'pl', e = pool(lk, counts[lk]++);
-    e.textContent = l.t;
-    var pl = labelPlace(l.b, e.offsetWidth || 20, obstacles, l.k === 2 ? 12 : 4); obstacles.push(pl);
-    e.style.transform = 'translate(' + pl.x.toFixed(2) + 'px,' + pl.y.toFixed(2) + 'px)';
+    txt(e, l.t);
+    var pl = labelPlace(l.b, e.offsetWidth || 20, obstacles, l.k === 2 ? 12 : 4), tv = 'translate(' + pl.x.toFixed(2) + 'px,' + pl.y.toFixed(2) + 'px)'; obstacles.push(pl);
+    both(e, function (x) { x.style.transform = tv; }); held(e, pl.c);
     l.x = pl.x; l.y = pl.y; l.w = pl.w; l.h = 14;
   }
   trim('pl', counts.pl); trim('gl', counts.gl); trim('ml', counts.ml);
 }
-function insFade(on, animate) {
-  for (var i = 0, l = [ins, insL]; i < 2; i++) { if (animate && !reduced) l[i].classList.add('on'); else l[i].classList.remove('on'); l[i].style.opacity = on ? '1' : '0'; }
+// Anim J8: the inspector always fades (reduced motion too: an opacity only, never a half state); `quick`: the 90 ms fade-out
+// of the old values when the target changes (over before the new ones are drawn, 120 ms later).
+function insFade(on, animate, quick) {
+  for (var i = 0, l = [ins, insL, insLV]; i < 3; i++) {
+    if (animate) l[i].classList.add('on'); else l[i].classList.remove('on');
+    l[i].style.transition = animate && quick ? 'opacity 90ms ease-out' : '';
+    l[i].style.opacity = on ? '1' : '0';
+  }
   insShown = on;
 }
-// The inspector follows the frame: same element => updated in place; another element => hidden now, shown when the
-// pointer has rested 120 ms (the frame's glide); nothing at all during a fast movement.
+// The inspector follows the frame: same element => updated in place; another element => the old values fade out where
+// they are (anim J8: never cut), the new ones are drawn and fade in when the pointer has rested 120 ms (the frame's
+// glide); nothing new at all during a fast movement.
 function placeSpace(info, first, g) {
   var el = info ? info.el : null;
   insData = info ? (g === undefined ? spaceGeometry(info) : g) : null;
-  drawSpace(insData);
-  if (!insData) { if (insTimer) { clearTimeout(insTimer); insTimer = 0; } insFade(false, false); insEl = el; return; }
-  if (el === insEl) return;
+  if (el === insEl) {
+    if (insTimer) return;   // still waiting for the rest: drawn then, with the latest values
+    if (insData) { drawSpace(insData); if (!insShown) insFade(true, true); }
+    else if (insShown) insFade(false, true, true);
+    return;
+  }
   insEl = el; if (insTimer) { clearTimeout(insTimer); insTimer = 0; }
-  if (first) { insFade(true, true); return; }   // first appearance: with the frame's own fade
-  insFade(false, false);
-  insTimer = setTimeout(function () { insTimer = 0; if (alive && insData && insEl === el) insFade(true, true); }, reduced ? 0 : 120);
+  if (insData && first) { drawSpace(insData); insFade(true, true); return; }   // first appearance: with the frame's own fade
+  if (insShown) insFade(false, true, true);
+  if (!insData) return;
+  insTimer = setTimeout(function () { insTimer = 0; if (alive && insData && insEl === el) { drawSpace(insData); insFade(true, true); } }, 120);
 }
 
 // ---- glued to the page (V1.2, see the header)
@@ -694,7 +784,19 @@ function frameBox(r) {
 }
 // The same box on any frame element (hover .f, conversation .cf, bubble .bf, chat mark .mf): position, size, border.
 // R45: a label at a point snapped to device pixels (the same text pixels in the hover and the bubble labels).
-function atPx(el, x, y) { el.style.transform = 'translate(' + snap(x).toFixed(6) + 'px,' + snap(y).toFixed(6) + 'px)'; }
+function atPx(el, x, y) { var v = 'translate(' + snap(x).toFixed(6) + 'px,' + snap(y).toFixed(6) + 'px)'; el.style.transform = v; if (el._tw) el._tw.style.transform = v; }
+// Anim J6 (the part kept from the label flip item): a label the viewport holds — clamped to an edge of the window, not to
+// its frame — sat in the document-anchored layer: a scroll moved it with the page for a frame (the compositor scrolls the
+// layer before the next frame puts it back), then it snapped back to the edge. Such a label is now drawn from its twin in a
+// viewport-fixed layer: every write goes to both (same text, classes, place, transitions: a glide runs in both on one
+// clock) and `held` only chooses which one is visible. Same places as before; the flip above / under the frame unchanged.
+function both(el, f) { f(el); if (el._tw) f(el._tw); }
+function txt(el, t) { both(el, function (e) { if (e.textContent !== t) e.textContent = t; }); }
+function cls(el, c, on) { both(el, function (e) { if (on) e.classList.add(c); else e.classList.remove(c); }); }
+function held(el, on) { if (!el._tw) return; if (on) { el.classList.add('vz'); el._tw.classList.remove('vz'); } else { el.classList.remove('vz'); el._tw.classList.add('vz'); } }
+function viewSize(w) {
+  var de = D.documentElement; w.style.width = Math.min(innerWidth, (de && de.clientWidth) || innerWidth) + 'px'; w.style.height = Math.min(innerHeight, (de && de.clientHeight) || innerHeight) + 'px';
+}
 function boxTo(el, fb, viaTransform) {
   if (viaTransform !== false) el.style.transform = 'translate(' + fb.x.toFixed(6) + 'px,' + fb.y.toFixed(6) + 'px)';
   el.style.width = fb.w.toFixed(6) + 'px'; el.style.height = fb.h.toFixed(6) + 'px'; el.style.borderWidth = edgePx().toFixed(6) + 'px';
@@ -703,56 +805,91 @@ function boxTo(el, fb, viaTransform) {
 // the frame's top (24 px above the element); under the frame when there is no room above. R15: 2 px from the sides.
 // `both`: false when the two do not fit side by side: R33, the size label then goes UNDER the name, inside the frame,
 // flush with its inner top-left corner (same style, same corners); under the name when the labels are below the frame.
+// lc / rc (anim J6): the name / size label is held by the viewport (clamped to one of its edges), not by its frame.
 function labelsPlace(fb, lw, rw) {
   var above = fb.y - 20 >= 0, y = above ? fb.y - 20 : Math.min(fb.y + fb.h, innerHeight - 20);
   var lx = Math.max(2, Math.min(fb.x, innerWidth - 2 - lw)), rx = Math.min(innerWidth - 2, fb.x + fb.w) - rw;
-  if (rx >= lx + lw + 2) return { lx: lx, rx: rx, y: y, ry: y, both: true };
+  var yc = !above && y !== fb.y + fb.h, lc = lx !== fb.x || yc;
+  if (rx >= lx + lw + 2) return { lx: lx, rx: rx, y: y, ry: y, both: true, ra: true, lc: lc, rc: fb.x + fb.w > innerWidth - 2 || yc };
   var e = edgeShown(), ix = Math.max(2, Math.min(fb.x + e, innerWidth - 2 - rw));
-  return above ? { lx: lx, rx: ix, y: y, ry: fb.y + e, both: false } : { lx: lx, rx: lx, y: y, ry: Math.min(y + 20, innerHeight - 20), both: false };
+  if (above) return { lx: lx, rx: ix, y: y, ry: fb.y + e, both: false, lc: lc, rc: ix !== fb.x + e };
+  var ry = Math.min(y + 20, innerHeight - 20);
+  return { lx: lx, rx: lx, y: y, ry: ry, both: false, lc: lc, rc: lc || ry !== y + 20 };
 }
 // Iframes case 2 (Paper 26EN-0 / 26EO-0): the name label of an iframe of another site INSIDE the frame, flush with its inner
 // top-left corner (kept in the viewport when the frame's top is out of it); the size label where it always is (flush with
 // the frame's right edge on its top, under the frame when there is no room above: labelsPlace's rules).
+function isXo(el) {   // an iframe whose document this page cannot read (another site): one box
+  if (!el || (el.localName !== 'iframe' && el.localName !== 'frame')) return false;
+  var cd = null; try { cd = el.contentDocument; } catch (e) { cd = null; }
+  return !cd || !cd.documentElement;
+}
 function xoOf(info) { return info && !info.range && info.kind === 'cross-origin' && info.el === info.frame ? info : null; }
 function xoLabelsPlace(fb, lw, rw) {
   var e = edgeShown(), above = fb.y - 20 >= 0;
   var lx = Math.max(2, Math.min(fb.x + e, innerWidth - 2 - lw)), ly = Math.min(Math.max(fb.y + e, 0), innerHeight - 20);
   var rx = Math.min(innerWidth - 2, fb.x + fb.w) - rw, ry = above ? fb.y - 20 : Math.min(fb.y + fb.h, innerHeight - 20);
-  return { lx: lx, y: ly, rx: rx, ry: ry, both: false };
+  return { lx: lx, y: ly, rx: rx, ry: ry, both: false, ra: true, lc: lx !== fb.x + e || ly !== fb.y + e, rc: fb.x + fb.w > innerWidth - 2 || (!above && ry !== fb.y + fb.h) };
+}
+// Anim J7: the size label rides the frame's right edge when it sits there — its width changes at once with its text, its
+// right edge glides with the frame's corner (before: placed by its NEW width from the start, its right edge began off the
+// corner by the change of width); left-anchored inside the frame (R33) or under the name. A switch between the two
+// glides too (« tt »: its offset transitions with the place). Both edges on device pixels (R45: the same text pixels on
+// hover and in the bubble's labels, placed by this same rule).
+var l2ra = null;
+function sizeAt(el, lp, rw, glides) {
+  if (glides) { cls(el, 'tt', l2ra !== null && l2ra !== !!lp.ra); l2ra = !!lp.ra; }
+  var tl = lp.ra ? (-snap(rw)).toFixed(6) + 'px 0px' : '0px 0px'; both(el, function (e) { e.style.translate = tl; });
+  atPx(el, lp.ra ? lp.rx + rw : lp.rx, lp.ry);
 }
 // The value labels keep off the element labels (both boxes, + 2 px of air).
 function labelBoxes(lp, lw, rw) {
   var a = { x: lp.lx - 2, y: lp.y - 2, w: lw + 4, h: 24 }, b = { x: lp.rx - 2, y: lp.ry - 2, w: rw + 4, h: 24 };
   return lp.both ? [{ x: a.x, y: a.y, w: lp.rx + rw - lp.lx + 4, h: 24 }] : [a, b];
 }
-function glide(on) { for (var i = 0; i < parts.length; i++) parts[i].style.transition = on ? '' : 'none'; }
+// `on` true: the 120 ms glide (the .on rule); false: nothing moves softly (an instant swap); 'jump' (anim J1): the place
+// jumps but a running fade goes on from the opacity on screen. Never `none` for a jump: a CSS transition whose property
+// leaves `transition-property` is cancelled and lands on its end at once (a fade-in cut after one frame).
+function glide(on) { for (var i = 0; i < parts.length; i++) parts[i].style.transition = on === 'jump' ? 'opacity 120ms ease-out' : on ? '' : 'none'; }
+var hiddenAt = 0;   // anim J10: when the frame began to fade out (0: not fading)
 
 // ---- drawing
 function place(info) {
   if (follow && follow.draw && !(peek && info === peek)) {   // D1: the bubble's frame (bx) replaces the hover / selection frame
     // final pass 1 (R45): in the same frame, never faded (a fade would show the two 8 % fills on top of each other)
-    if (shown) { glide(false); setOpacity(0); for (var i = 0; i < parts.length; i++) void getComputedStyle(parts[i]).opacity; shown = false; }
-    glide(true); placed = null; return;
+    // bubble 15: a frame still fading out (a peek that ended just before the bubble opened on its element) goes at once too
+    if (shown || hiddenAt) { glide(false); setOpacity(0); for (var i = 0; i < parts.length; i++) void getComputedStyle(parts[i]).opacity; shown = false; }
+    glide(true); placed = null; hiddenAt = 0; return;
   }   // R16: its inspector stays (bxPlace)
-  if (!info) { glide(true); placed = null; if (shown) { setOpacity(0); shown = false; } placeSpace(null, false); return; }
+  if (!info) { glide(true); placed = null; if (shown) { setOpacity(0); shown = false; hiddenAt = performance.now(); } placeSpace(null, false); return; }
   anchor(frameWrap, anchorEl(info));
-  glide(!(shown && placed && placed.el === info.el && placed.range === info.range));   // the same element: it jumps (no lag behind a scroll)
-  placed = { el: info.el, range: info.range };
+  var sameEl = shown && placed && placed.el === info.el && placed.range === info.range;
   var r = rectOf(info);
-  var first = !shown;
-  if (first) moveOnly(true);
+  // anim J10: a frame still fading out is not a first appearance: it glides from where it is, its opacity back up from
+  // the value on screen (a first appearance would make the half-visible frame jump to the new place)
+  var fading = !shown && hiddenAt > 0 && performance.now() - hiddenAt < 120;
+  var first = !shown && !fading;
   // Paper 18QJ-0: the frame goes 4 px out of the element; R15: never closer than 2 px to the window's left / right sides
-  var fb = frameBox(r), x = fb.x, y = fb.y, w = fb.w, h = fb.h;
-  boxTo(fill, fb); void x; void y; void w; void h;   // R27: one bordered box, the conversation frame's rectangle
-  if (cmOn(info.el)) fill.classList.add('nb'); else fill.classList.remove('nb');   // R27: its contour is already there: drawn once
+  var fb = frameBox(r);
   var other = xoOf(info);   // iframes case 2: an iframe of another site — « iframe · autre site », inside the frame
-  var tag = seg(other ? info.frame : info.el);
-  label.textContent = info.range ? 'texte' : other ? XO_LABEL : tag; label2.textContent = Math.round(r.w) + 'x' + Math.round(r.h);   // R14 (Paper writes « 240x44 »)
-  if (other) label.classList.add('xi'); else label.classList.remove('xi');
+  var tag = seg(other ? info.frame : info.el), t1 = info.range ? 'texte' : other ? XO_LABEL : tag, t2 = Math.round(r.w) + 'x' + Math.round(r.h);   // R14 (Paper writes « 240x44 »)
+  txt(label, t1); txt(label2, t2); cls(label, 'xi', !!other);
   var lw = label.offsetWidth || 120, rw = label2.offsetWidth || 60, lp = other ? xoLabelsPlace(fb, lw, rw) : labelsPlace(fb, lw, rw);
-  atPx(label, lp.lx, lp.y); atPx(label2, lp.rx, lp.ry);   // R33: the size label never disappears; R45: device pixels
+  // anim J1: the same element and nothing moved (the pointer moving inside it, a frame with no change): nothing is written,
+  // so a running glide or fade-in goes on to its end; it moved (scroll, resize, reflow): it jumps, the fade goes on
+  var key = [fb.x, fb.y, fb.w, fb.h, edgePx(), lw, rw, lp.lx, lp.y, lp.rx, lp.ry, lp.both].join(',');
+  if (cmOn(info.el)) fill.classList.add('nb'); else fill.classList.remove('nb');   // R27: its contour is already there: drawn once
+  if (sameEl && placed.key === key) { placeSpace(info, false); return; }
+  glide(sameEl ? 'jump' : true);
+  placed = { el: info.el, range: info.range, key: key };
+  if (first) moveOnly(true);
+  boxTo(fill, fb);   // R27: one bordered box, the conversation frame's rectangle
+  atPx(label, lp.lx, lp.y); sizeAt(label2, lp, rw, true);   // R33: the size label never disappears; R45: device pixels
+  viewSize(viewWrap); held(label, lp.lc); held(label2, lp.rc);   // anim J6: the one the viewport holds, from the fixed layer
   labelBox = labelBoxes(lp, lw, rw);
   if (first) { void getComputedStyle(fill).transform; moveOnly(false); setOpacity(1); shown = true; }
+  else if (fading) { setOpacity(1); shown = true; }
+  hiddenAt = 0;
   placeSpace(info, first);
 }
 // Shields over the visible top-level iframes (same and cross origin): their events reach our window
@@ -787,6 +924,7 @@ function xoSync(info, moved) {
 function same(a, b) { return a && b && a.el === b.el && a.range === b.range; }
 function frame() {
   raf = 0; if (!alive) return;
+  watch();   // anim J5: what is drawn now is what the observer watches
   syncShields();
   if (mark) markPlace();
   cmPlaceAll(); followCheck();
@@ -811,7 +949,7 @@ var modsAt = 0;
 function onMove(e) {
   if (e.isTrusted && !e.ctrlKey) { var tn = performance.now(); if (tn - modsAt > 30) { modsAt = tn; post({ op: 'mods' }); } }   // R31: the host reads Ctrl (its keyboard)
   if (xoHold && (e.clientX !== px || e.clientY !== py)) xoHold = false;   // iframes case 2: a real move after a scroll (not the engine's hover update)
-  px = e.clientX; py = e.clientY; if (e.isTrusted && !!e.ctrlKey !== ctrl && !(hostCtrl && !e.ctrlKey)) setCtrl(!!e.ctrlKey); if (idle()) return; haveMove = true; keyboard = false; schedule(); }
+  px = e.clientX; py = e.clientY; inside = true; if (e.isTrusted && !!e.ctrlKey !== ctrl && !(hostCtrl && !e.ctrlKey)) setCtrl(!!e.ctrlKey); if (idle()) return; haveMove = true; keyboard = false; schedule(); }
 // R31: Ctrl held = the page as usual: its own cursors (the sheet is emptied), no hover frame nor inspector, no iframe
 // shields; clicks, scrolling and typing reach the site, nothing is selected. Released = the selection at once. A
 // selected element (note open, bubble) keeps its frame. The Ctrl+... shortcuts are never consumed here (onKey).
@@ -876,9 +1014,10 @@ function onFocus(e) {
   down = []; keyboard = true; place(cur);
 }
 function onScroll() { if (follow) followPost();   // R39: the bubble moves with this very scroll, before any drawing
+  copyMoved(arguments[0]);   // anim J3b: the native copy stands in for the frame (or is about to): the live frame back, the copy dropped
   if (xo) { xoHold = true; xoSync(null, true); }   // iframes case 2: the frame moved under a still pointer: its card goes (back at the next move)
   if (peek || tracking()) { schedule(); return; } if (follow || cmAny()) schedule(); if (off && !mark) return; if (!cur && !mark) return; if (cur && !frozen && px >= 0) haveMove = true; schedule(); }
-function onLeave(e) { if (!idle() && !peek && !e.relatedTarget && !frozen) { haveMove = false; cur = null; place(null); xoSync(null); } }   // iframes case 2: out of the page (onto the card, too)
+function onLeave(e) { if (!e.relatedTarget) inside = false; if (!idle() && !peek && !e.relatedTarget && !frozen) { haveMove = false; cur = null; place(null); xoSync(null); } }   // iframes case 2: out of the page (onto the card, too)
 
 function selectionInfo(text) {
   var sel = null; try { sel = window.getSelection(); } catch (e) {}
@@ -991,9 +1130,14 @@ function servedOf() {
 // above the element) and 6.11 (frame + check tag). `current`: the element selected now (no reload since); otherwise
 // the selector must match exactly one element of the top document, or there is no mark at all.
 var mark = null, markTimer = 0;
+// Anim J9: a chat mark or a conversation frame fades in and out (its .mk rule: opacity 120 ms; reduced motion too) — before
+// it popped: created at opacity 1 in the task that inserted it (a new element has no style to start a transition from),
+// removed at once. Now made visible after a style flush, and removed once faded out.
+function fadeIn(box) { box.style.opacity = '0'; void getComputedStyle(box).opacity; box.style.opacity = '1'; }
+function fadeOut(node, box) { box.style.opacity = '0'; setTimeout(function () { try { node.remove(); } catch (e) {} }, 140); }
 function markClear() {
   if (markTimer) { clearInterval(markTimer); markTimer = 0; }
-  if (mark) { try { mark.box.remove(); } catch (e) {} mark = null; }
+  if (mark) { fadeOut(mark.box, mark.box); mark = null; }
 }
 function markPlace() {
   if (!mark || !alive) return;
@@ -1032,9 +1176,9 @@ function markSet(a) {
     try { ck.innerHTML = '<svg width="12" height="12" viewBox="0 0 256 256"><path d="M232.49,80.49l-128,128a12,12,0,0,1-17,0l-56-56a12,12,0,1,1,17-17L96,183,215.51,63.51a12,12,0,0,1,17,17Z" fill="#fff"/></svg>'; } catch (e) {}
     fr.appendChild(ck);
   }
-  markWrap.appendChild(box);
+  markWrap.appendChild(box); void getComputedStyle(box).opacity;   // anim J9: shown by markPlace with a fade
   mark = { el: el, ox: ox, oy: oy, box: box, frame: fr, tag: tag, state: a.state, anchor: a.current && cur && cur.el === el ? anchorEl(cur) : el };
-  markPlace();
+  markPlace(); watch();   // anim J5: its size followed in the frame it changes
   markTimer = setInterval(markPlace, a.state === 'working' || a.state === 'show' ? 100 : 400);   // follows a layout change (HMR) without a frame loop
   return true;
 }
@@ -1077,9 +1221,9 @@ function cmSet(list) {
     keep[id] = 1;
     var m = cmarks[id];
     if (!m || m.selector !== isel || m.key !== ikey) {
-      if (m) try { m.wrap.remove(); } catch (e) {}
+      if (m) fadeOut(m.wrap, m.box);
       var wrap = D.createElement('div'); wrap.className = 'w';
-      var box = D.createElement('div'); box.className = 'mk'; box.style.opacity = '1';
+      var box = D.createElement('div'); box.className = 'mk';
       var fr = D.createElement('div'); fr.className = 'cf'; var tag = D.createElement('div'); tag.className = 'ct';
       fr.appendChild(tag); box.appendChild(fr); wrap.appendChild(box); root.insertBefore(wrap, markWrap);
       m = cmarks[id] = { id: id, selector: isel, key: ikey, wrap: wrap, box: box, frame: fr, tag: tag, el: null, state: '' };
@@ -1087,8 +1231,19 @@ function cmSet(list) {
     if (m.state !== String(it.state || 'idle') || m.waitLabel !== it.waitLabel) { m.state = String(it.state || 'idle'); m.waitLabel = it.waitLabel; cmTag(m); }
     m.el = null;
     if (cmPlace(m)) found.push(id);
+    if (!m.box.style.opacity) {   // anim J9: a new one fades in …
+      // … unless its element is framed right now (the bubble's frame, the hover / selection frame, even fading): its contour is
+      // already on screen (the same pixels, R27) and the frame on it leaves its own border to the mark (R27: drawn once) —
+      // a mark at opacity 0 left the element without a contour (the chat team's single send at a close, bubble 14:
+      // measured 1 -> 0 -> 0.22 … in page_anim.py). It is there at once; only its tag (new) fades in.
+      if (m.el && ((bx && follow && follow.el === m.el && bx.wrap.style.display !== 'none') || (placed && placed.el === m.el && (shown || hiddenAt)))) {
+        // (its placement just computed its style at opacity 0: without « none » the 120 ms fade would still start)
+        m.box.style.transition = 'none'; m.box.style.opacity = '1'; void getComputedStyle(m.box).opacity; m.box.style.transition = '';
+        m.tag.style.transition = 'opacity 120ms ease-out'; fadeIn(m.tag);
+      } else fadeIn(m.box);
+    }
   }
-  for (var k in cmarks) if (!keep[k]) { try { cmarks[k].wrap.remove(); } catch (e) {} delete cmarks[k]; }
+  for (var k in cmarks) if (!keep[k]) { fadeOut(cmarks[k].wrap, cmarks[k].box); delete cmarks[k]; }
   if (cmTimer) { clearInterval(cmTimer); cmTimer = 0; }
   if (cmAny()) cmTimer = setInterval(cmPlaceAll, 400);   // follows a layout change (HMR) without a frame loop
   schedule();   // R27: a frame over one of these elements draws its contour once
@@ -1102,7 +1257,7 @@ function followPost() {
   var el = follow.el;
   if (!el || !el.isConnected || !follow.chain) {   // removed, or its iframe reloaded / left the page (case 3): looked for again, at each check
     el = follow.el = follow.selector ? cmFind(follow.selector) : follow.key ? keyFind(follow.key) : follow.deep ? deepFind(follow.deep) : null;
-    follow.chain = el ? frameChain(el) : null; if (el && follow.chain) { followWins(follow, true); if (follow.ro) { try { follow.ro.observe(el); } catch (e) {} } }   // lot 4: the element found again is observed too
+    follow.chain = el ? frameChain(el) : null; if (el && follow.chain) { followWins(follow, true); watch(); }   // lot 4: the element found again is observed too
   }
   if (el && !follow.chain) el = null;
   // Review C3: « gone » only once the element has been missing for 500 ms and at least 2 checks (an agent's edit or a hot
@@ -1213,16 +1368,43 @@ function followWins(f, bind) {
 // Lot 4 (monkey « bascule puis clic » #117 #125 #252, compact #75: the bubble away from an element that shrank or grew while
 // the page reflowed): a change of the element's size, or of the document's (content arriving, a hot reload, a style that
 // changes — no scroll, no window resize), is posted to the host in the very frame it happens (a ResizeObserver runs after
-// the layout, before the paint), not at the next 250 ms check. Only while a bubble follows an element.
-function followObserve(f, bind) {
-  if (!f) return;
-  if (f.ro) { try { f.ro.disconnect(); } catch (e) {} f.ro = null; }
-  if (!bind || typeof ResizeObserver !== 'function') return;
-  try {
-    f.ro = new ResizeObserver(function () { if (alive && follow === f) followPost(); });
-    if (f.el) { try { f.ro.observe(f.el); } catch (e) {} }
-    f.ro.observe(D.documentElement); if (D.body) f.ro.observe(D.body);
-  } catch (e) { f.ro = null; }
+// the layout, before the paint), not at the next 250 ms check.
+// Anim J5 / bubble 5: one observer for every frame of the page — the hover / selection frame and its inspector, the
+// bubble's frame and its labels, the conversation frames, the chat mark — and the whole frame step runs in its callback:
+// the place goes to the host first, then everything is drawn, in the same image as the reflow (before: the bubble's frame
+// at the next 250 ms check, the conversation frames at 400 ms, the hover frame only at the next pointer move).
+var ro = null, roEls = [], roSize = typeof WeakMap === 'function' ? new WeakMap() : null;
+try {
+  if (typeof ResizeObserver === 'function') ro = new ResizeObserver(function (list) {
+    if (!alive) return;
+    var moved = false;
+    for (var i = 0; i < list.length; i++) {   // a first observation reports the size it starts with: not a change
+      var t = list[i].target, bs = list[i].borderBoxSize && list[i].borderBoxSize[0], b = list[i].contentRect;
+      var sz = bs ? bs.inlineSize + 'x' + bs.blockSize : b.width + 'x' + b.height, was = roSize ? roSize.get(t) : undefined;
+      if (was !== undefined && was !== sz) moved = true;
+      if (roSize) roSize.set(t, sz);
+    }
+    if (moved) relayout();
+  });
+} catch (e) { ro = null; }
+// The elements whose size moves a frame: the document, the hovered / selected one (its iframe), the bubble's, the marked ones.
+function watch() {
+  if (!ro) return;
+  var want = [D.documentElement, D.body, cur && cur.el, cur && cur.frames && cur.frames[0], follow && follow.el, mark && mark.el, peek && peek.el], next = [];
+  for (var k in cmarks) want.push(cmarks[k].el);
+  for (var i = 0; i < want.length; i++) { var e = want[i]; if (e && e.nodeType === 1 && next.indexOf(e) < 0) next.push(e); }
+  for (var j = 0; j < roEls.length; j++) if (next.indexOf(roEls[j]) < 0) { try { ro.unobserve(roEls[j]); } catch (x) {} }
+  for (var n = 0; n < next.length; n++) if (roEls.indexOf(next[n]) < 0) { try { ro.observe(next[n], { box: 'border-box' }); } catch (x) {} }   // a padding or border change too (the frame is the border box)
+  roEls = next;
+}
+// The frame step now (in the observer's callback: after the layout, before the paint). The element under a still pointer
+// may be another one after a reflow: the hover is hit-tested again.
+function relayout() {
+  if (!alive) return;
+  copyMoved();   // anim J3b: a reflow too
+  if (raf) { cancelAnimationFrame(raf); raf = 0; }
+  if (!frozen && !peek && !idle() && inside && px >= 0) haveMove = true;
+  frame();
 }
 function followCheck() {
   if (!follow) return;
@@ -1233,48 +1415,73 @@ function followCheck() {
 // D1: the frame + two labels of the bubble's element (document-anchored like the marks: glued while scrolling)
 var bx = null;
 function bxPlace(el, r, at) {
-  if (!follow || !follow.draw || !el) { if (bx) { try { bx.wrap.remove(); } catch (e) {} bx = null; } return; }
+  if (!follow || !follow.draw || !el) { if (bx) { try { bx.wrap.remove(); bx.vwrap.remove(); } catch (e) {} bx = null; } return; }
   var ox = at ? at.x : 0, oy = at ? at.y : 0, full = { left: r.left + ox, top: r.top + oy, width: r.width, height: r.height };
   // inside a frame: only what the frame shows of the element is framed (a frame's scroll may hide a part of it, or all of
   // it: then nothing is drawn over the page around the frame)
   var vis = { x: full.left, y: full.top, w: full.width, h: full.height };
   if (at && at.clip) {
     var c = at.clip, cl = Math.max(vis.x, c.x), ct = Math.max(vis.y, c.y), cr = Math.min(vis.x + vis.w, c.x + c.w), cb = Math.min(vis.y + vis.h, c.y + c.h);
-    if (cr - cl < 1 || cb - ct < 1) { if (bx) bx.wrap.style.display = 'none'; if (insEl === el) placeSpace(null, false); return; }
+    if (cr - cl < 1 || cb - ct < 1) { if (bx) bx.wrap.style.display = bx.vwrap.style.display = 'none'; if (insEl === el) placeSpace(null, false); return; }
     vis = { x: cl, y: ct, w: cr - cl, h: cb - ct };
   }
   if (!bx) {
     var wrap = D.createElement('div'); wrap.className = 'w'; var box = D.createElement('div'); box.className = 'bx';
     var fr = D.createElement('div'); fr.className = 'bf'; var l1 = D.createElement('div'); l1.className = 'bl'; var l2 = D.createElement('div'); l2.className = 'bl';
     box.appendChild(fr); box.appendChild(l1); box.appendChild(l2); wrap.appendChild(box); root.insertBefore(wrap, markWrap);
-    bx = { wrap: wrap, box: box, frame: fr, left: l1, right: l2 };
+    var vwr = D.createElement('div'); vwr.className = 'w vw'; var vbox = D.createElement('div'); vbox.className = 'bx';   // anim J6: the twins
+    l1._tw = D.createElement('div'); l1._tw.className = 'blv vz'; l2._tw = D.createElement('div'); l2._tw.className = 'blv vz';
+    vbox.appendChild(l1._tw); vbox.appendChild(l2._tw); vwr.appendChild(vbox); root.insertBefore(vwr, markWrap);
+    bx = { wrap: wrap, box: box, frame: fr, left: l1, right: l2, vwrap: vwr };
   }
-  bx.wrap.style.display = ''; anchor(bx.wrap, el);
+  bx.wrap.style.display = bx.vwrap.style.display = ''; anchor(bx.wrap, el); viewSize(bx.vwrap);
   var fb = frameBox(vis);   // R15: 2 px from the window's sides; R27: the hover frame's box
-  boxTo(bx.frame, fb); if (cmOn(el)) bx.frame.classList.add('nb'); else bx.frame.classList.remove('nb');
-  var t1 = String(follow.draw.label || seg(el)).slice(0, 120), t2 = Math.round(r.width) + 'x' + Math.round(r.height);
-  if (bx.left.textContent !== t1) bx.left.textContent = t1;
-  if (bx.right.textContent !== t2) bx.right.textContent = t2;
-  var lw = bx.left.offsetWidth || 120, rw = bx.right.offsetWidth || 60, lp = labelsPlace(fb, lw, rw);
-  atPx(bx.left, lp.lx, lp.y);
-  atPx(bx.right, lp.rx, lp.ry);   // R33: under the name, inside the frame, when narrow; R45: placed as the hover labels
+  // anim J11: an iframe of another site keeps its hover label when its bubble opens (« iframe · autre site », mono, inside
+  // the frame — iframes case 2); before, the click swapped it for « iframe.x » above the frame, in another font, in one frame
+  var other = isXo(el), t1 = other ? XO_LABEL : String(follow.draw.label || seg(el)).slice(0, 120), t2 = Math.round(r.width) + 'x' + Math.round(r.height);
+  cls(bx.left, 'xi', other); txt(bx.left, t1); txt(bx.right, t2);
+  var lw = bx.left.offsetWidth || 120, rw = bx.right.offsetWidth || 60, lp = other ? xoLabelsPlace(fb, lw, rw) : labelsPlace(fb, lw, rw);
   // R16: the padding and gap of the selected element stay drawn, bubble open. R37: computed in the same frame as the
   // frame and its labels (glued while scrolling); the soft transition only when a VALUE changed (padding, gap, size),
   // never for a move (scroll, window resize), and never while a restyle (R36) is followed frame by frame.
-  if (follow.el && !peek && !(cur && cur.range)) {
+  // Anim J12: decided BEFORE anything is written, for the frame, its two labels and the inspector together (one clock,
+  // one curve: before, the hatches grew for 160 ms inside a frame that had jumped); a change of the inspector's structure
+  // (a band, a value label, a rounded corner more or less: a path that cannot be interpolated) jumps everything together.
+  // Bubble 16: a move (the page or an inner box scrolled: the element moved without changing size) ends a soft update at
+  // once — the hatches no longer slide behind a scroll that starts right after a value change.
+  var spaced = !!(follow.el && !peek && !(cur && cur.range)), info = null, g = null, now = performance.now();
+  if (spaced) {
+    var whole = vis.w >= full.width - 0.5 && vis.h >= full.height - 0.5;   // cut by its frame: no padding / gap drawn out of it
+    info = { el: el, range: null, frame: null, ox: ox, oy: oy, kind: 'main' }; g = whole ? spaceGeometry(info) : null;
+    var key = spaceKey(g, full), sig = spaceSig(g);
+    var resized = innerWidth !== insVW || innerHeight !== insVH; insVW = innerWidth; insVH = innerHeight;
+    var moved = scrollX !== insSX || scrollY !== insSY || (Math.abs(full.width - insW) < .01 && Math.abs(full.height - insH) < .01 && (Math.abs(full.left - insX) > .01 || Math.abs(full.top - insY) > .01));
+    insSX = scrollX; insSY = scrollY; insX = full.left; insY = full.top; insW = full.width; insH = full.height;
+    if (insShown && insEl === el && key !== insKey && !resized && !moved && sig === insSig && !tracking()) smUntil = now + 200;
+    if (resized || moved || sig !== insSig) smUntil = 0;
+    insKey = key; insSig = sig;
+  }
+  smooth(spaced && now < smUntil);
+  boxTo(bx.frame, fb); if (cmOn(el)) bx.frame.classList.add('nb'); else bx.frame.classList.remove('nb');
+  atPx(bx.left, lp.lx, lp.y);
+  sizeAt(bx.right, lp, rw, false);   // R33: under the name, inside the frame, when narrow; R45: placed as the hover labels
+  held(bx.left, lp.lc); held(bx.right, lp.rc);   // anim J6
+  if (spaced) {
     labelBox = labelBoxes(lp, lw, rw);
     anchor(frameWrap, el);
-    var whole = vis.w >= full.width - 0.5 && vis.h >= full.height - 0.5;   // cut by its frame: no padding / gap drawn out of it
-    var info = { el: el, range: null, frame: null, ox: ox, oy: oy, kind: 'main' }, g = whole ? spaceGeometry(info) : null, key = spaceKey(g, full), now = performance.now();
-    var resized = innerWidth !== insVW || innerHeight !== insVH; insVW = innerWidth; insVH = innerHeight;
-    if (insShown && insEl === el && key !== insKey && !resized && !tracking()) smUntil = now + 200;
-    smooth(now < smUntil);
-    insKey = key;
     placeSpace(info, !insShown, g);
   }
 }
 // R37: the inspector's values relative to the element (what a scroll does not change), rounded to 1/4 px.
-var insKey = '', insVW = 0, insVH = 0, smUntil = 0;
+var insKey = '', insVW = 0, insVH = 0, smUntil = 0, insSig = '', insSX = 0, insSY = 0, insX = 0, insY = 0, insW = -1, insH = -1;
+// Anim J12: what the inspector's drawing is made of (its paths' commands, its value labels by band): two drawings with the
+// same structure interpolate, others cannot (the clip-path would jump, a value label would glide across with another value).
+function spaceSig(g) {
+  if (!g) return '';
+  var o = [g.pad ? (g.pad.iw > 0 && g.pad.ih > 0 ? 'P2' : 'P1') : 'P0', g.gaps.length, g.margins.length];
+  for (var i = 0; i < g.labels.length && i < 12; i++) o.push(g.labels[i].k + (g.labels[i].b && g.labels[i].b.side || ''));
+  return o.join('|');
+}
 function spaceKey(g, r) {
   if (!g) return '';
   var q = function (v) { return Math.round(v * 4) / 4; }, out = [q(r.width), q(r.height)], p = g.pad;
@@ -1286,13 +1493,38 @@ function spaceKey(g, r) {
 }
 // R16: soft updates of the selected element's inspector (not for the hover, which jumps to another element)
 function smooth(on) {
-  var l = [padEl, gapEl, marEl].concat(insPool.pl, insPool.gl, insPool.ml);
+  var l = [padEl, gapEl, marEl].concat(insPool.pl, insPool.gl, insPool.ml, bx ? [bx.frame, bx.left, bx.right] : []);   // anim J12: the frame and its labels too
+  for (var t = l.length - 1; t >= 0; t--) if (l[t]._tw) l.push(l[t]._tw);   // anim J6: and their twins
   for (var i = 0; i < l.length; i++) { if (on && !reduced) l[i].classList.add('sm'); else l[i].classList.remove('sm'); }
+}
+// Anim J4 / bubble 6: the bubble closes — its frame and labels become the hover / selection frame in the same image (same
+// box, same labels, opacity 1, no fade, the inspector kept): the mirror of the opening's swap (place(), D1). Before: the
+// frame, its labels and the hatches vanished for a frame, then faded back in on the same element.
+function takeOver(el) {
+  if (!bx || !el || bx.wrap.style.display === 'none') return false;
+  anchor(frameWrap, el);
+  glide(false); moveOnly(false);
+  fill.style.transform = bx.frame.style.transform; fill.style.width = bx.frame.style.width; fill.style.height = bx.frame.style.height; fill.style.borderWidth = bx.frame.style.borderWidth;
+  if (bx.frame.classList.contains('nb')) fill.classList.add('nb'); else fill.classList.remove('nb');
+  txt(label, bx.left.textContent); txt(label2, bx.right.textContent); cls(label, 'xi', bx.left.classList.contains('xi'));
+  var t1 = bx.left.style.transform, t2 = bx.right.style.transform, t3 = bx.right.style.translate;
+  both(label, function (e) { e.style.transform = t1; }); both(label2, function (e) { e.style.transform = t2; e.style.translate = t3; });
+  viewSize(viewWrap); held(label, bx.left.classList.contains('vz')); held(label2, bx.right.classList.contains('vz'));
+  setOpacity(1); for (var i = 0; i < parts.length; i++) void getComputedStyle(parts[i]).opacity;
+  glide(true);
+  shown = true; hiddenAt = 0; placed = { el: el, range: null, key: '' };   // the next placement of this element writes the same values
+  return true;
 }
 function followSet(a) {
   if (followTimer) { clearInterval(followTimer); followTimer = 0; }
-  var drew = follow && follow.draw; followWins(follow, false); followObserve(follow, false); follow = null; followLast = ''; bxPlace(null);
-  if (drew) { smooth(false); placeSpace(null, false); haveMove = px >= 0; schedule(); }   // the hover frame (and its inspector) come back under the pointer
+  var drew = follow && follow.draw, handed = !!(drew && !idle() && !peek && takeOver(follow.el));
+  followWins(follow, false); follow = null; followLast = ''; bxPlace(null);
+  if (drew) {
+    smooth(false);
+    if (!handed) { placeSpace(null, false); haveMove = px >= 0; schedule(); }   // the hover frame (and its inspector) come back under the pointer
+    else if (inside && px >= 0) { haveMove = true; schedule(); }   // from the bubble's frame: the same element, nothing moves; another one, it glides there
+    else { cur = null; haveMove = false; place(null); }   // the pointer is not over the page (on the bubble): the frame fades out from there
+  }
   if (!a) return true;
   var el = null, deep = '';
   if (a.current && cur && cur.el && !cur.range) el = cur.el;   // may be inside same-origin frames: its place is read through them (frameChain)
@@ -1301,7 +1533,7 @@ function followSet(a) {
   if (el && el.ownerDocument !== D && el.getRootNode() === el.ownerDocument) { var sf = selectorFor(el); if (sf.unique) deep = sf.sel; }   // case 3: found again when its iframe reloads
   follow = { el: el, selector: a.selector ? String(a.selector) : '', key: !a.selector && a.key ? String(a.key) : '', deep: deep, chain: el ? frameChain(el) : null, wins: [],
              draw: a.draw && !(cur && cur.range) ? { label: String(a.draw.label || '') } : null };
-  followWins(follow, true); followObserve(follow, true);
+  followWins(follow, true); watch();
   if (follow.draw) place(null);
   followCheck();
   followTimer = setInterval(followCheck, 250);
@@ -1339,35 +1571,57 @@ function onRestyle(e) {
   var ms = 0; try { ms = +(e.detail && e.detail.ms) || 0; } catch (x) {}
   trackUntil = performance.now() + Math.max(0, Math.min(2000, ms)) + 120; smooth(false); smUntil = 0; schedule();
 }
-function teardown() {
+// `fadeMs` (anim J16, the mode's exit): the page is the page again at once (listeners, cursor, shields, timers), and what
+// is drawn — hover frame, inspector, bubble frame, conversation frames, marks — fades out on the band's clock and curve
+// before it leaves (before: cut in one frame while the band slid away; reduced motion: the band's 150 ms fade). 0 / none:
+// at once (a re-injection).
+function teardown(fadeMs) {
   if (!alive) return; alive = false;
+  for (var z = 0; z < shields.length; z++) shields[z].style.cssText = 'display:none';   // the iframes get their own clicks at once
   markClear();
-  if (cmTimer) { clearInterval(cmTimer); cmTimer = 0; } if (followTimer) { clearInterval(followTimer); followTimer = 0; } cmarks = {}; followWins(follow, false); followObserve(follow, false); follow = null; peek = null;
+  if (cmTimer) { clearInterval(cmTimer); cmTimer = 0; } if (followTimer) { clearInterval(followTimer); followTimer = 0; } cmarks = {}; followWins(follow, false); follow = null; peek = null;
+  if (ro) { try { ro.disconnect(); } catch (e) {} ro = null; } roEls = [];
   if (raf) cancelAnimationFrame(raf); raf = 0;
   for (var i = 0; i < listeners.length; i++) { var l = listeners[i]; try { l[0].removeEventListener(l[1], l[2], l[3]); } catch (e) {} }
   listeners = []; cur = null; down = [];
   if (insTimer) { clearTimeout(insTimer); insTimer = 0; }
+  if (retakeTimer) { clearTimeout(retakeTimer); retakeTimer = 0; }
+  if (stillTimer) { clearTimeout(stillTimer); stillTimer = 0; }
   for (var a = 0; a < adopted.length; a++) { try { var rn = adopted[a]; rn.adoptedStyleSheets = rn.adoptedStyleSheets.filter(function (x) { return x !== sheet; }); } catch (e) {} }
   adopted = [];
-  try { host.remove(); } catch (e) {}
-  for (var fi = 0; fi < faces.length; fi++) { try { D.fonts.delete(faces[fi]); } catch (e) {} }
+  var ms = Math.max(0, Math.min(1000, +fadeMs || 0));
+  function gone() {
+    try { host.remove(); } catch (e) {}
+    for (var fi = 0; fi < faces.length; fi++) { try { D.fonts.delete(faces[fi]); } catch (e) {} }   // after the fade: the labels keep their font
+  }
+  if (ms > 0) { host.style.transition = 'opacity ' + ms + 'ms cubic-bezier(0,0,.58,1)'; host.style.opacity = '0'; setTimeout(gone, ms + 20); }
+  else gone();
   try { if (window[KEY] && window[KEY].nonce === NONCE) delete window[KEY]; } catch (e) {}
 }
 function cmd(op, arg) {
   if (!alive) return;
-  if (op === 'exit') { teardown(); return; }
+  if (op === 'exit') { teardown(arg); return; }   // anim J16: arg = the band's slide-out (ms), 0 under reduced motion
   if (op === 'hide') {
     conceal(true);
-    requestAnimationFrame(function () { requestAnimationFrame(function () { if (alive) post({ op: 'hidden', serial: arg }); }); });
+    requestAnimationFrame(function () { requestAnimationFrame(function () {
+      if (!alive) return;
+      // anim J3b bound: the host's forced shot (the page never settled) crops where the element is NOW, not at the click
+      var h = { op: 'hidden', serial: arg };
+      try { if (cur && cur.el && cur.el.isConnected) { var r = rectOf(cur); h.x = r2(r.x); h.y = r2(r.y); h.w = r2(r.w); h.h = r2(r.h); h.vw = innerWidth; h.vh = innerHeight; } } catch (e) {}
+      post(h);
+    }); });
     return;
   }
-  if (op === 'handoff') { conceal(true, true); post({ op: 'hidden', serial: arg }); return; }
+  if (op === 'handoff') {
+    if (EARLY && movedEarly && arg === pending) { post({ op: 'moved', serial: arg, t: firstMoveT, tp: utcNow(), early: true }); return; }   // anim J3b: moved already: never concealed
+    conceal(true, true); handed = arg; post({ op: 'hidden', serial: arg }); return;
+  }
   if (op === 'show') {
-    conceal(false); syncShields();
+    handed = null; pending = null; movedEarly = false; retakeSerial = null; if (retakeTimer) { clearTimeout(retakeTimer); retakeTimer = 0; } conceal(false); syncShields();
     if (arg !== null && arg !== undefined) requestAnimationFrame(function () { requestAnimationFrame(function () { if (alive) post({ op: 'shown', serial: arg }); }); });
     return;
   }
-  if (op === 'resume') { conceal(false); frozen = false; ++seq; haveMove = px >= 0; schedule(); if (!haveMove) place(null); return; }
+  if (op === 'resume') { pending = null; movedEarly = false; retakeSerial = null; if (retakeTimer) { clearTimeout(retakeTimer); retakeTimer = 0; } conceal(false); frozen = false; ++seq; haveMove = px >= 0; schedule(); if (!haveMove) place(null); return; }
   if (op === 'point') { if (!off) selectAtPoint(arg.x, arg.y); return; }
   if (op === 'accent') {   // { accent: 'r,g,b', svg: cursor } — colours only: no move, no transition, no new selection
     var a = rgbList(arg && arg.accent); if (!a) return;
@@ -1375,6 +1629,13 @@ function cmd(op, arg) {
     if (arg.svg) { buildCursor(arg.svg); if (sheet && !idle()) { try { sheet.replaceSync('*,*::before,*::after{' + cursorDecl(true) + '}'); } catch (e) {} } }
     accentStyle.textContent = accentCss();
     return;
+  }
+  if (op === 'reduced') {   // anim J15: « Réduire les animations » (or Windows' switch) changed while the mode is on (the host sends it: #190)
+    var rv = !!arg; if (rv === reduced) return true;
+    reduced = rv; motionStyle.textContent = motionCss();   // a running glide lands on its end at once: the same final state
+    if (reduced) { smooth(false); smUntil = 0; }
+    var sp = root.querySelectorAll('.ms'); for (var si = 0; si < sp.length; si++) { if (reduced) sp[si].classList.remove('spin'); else sp[si].classList.add('spin'); }
+    return true;
   }
   if (op === 'selection') { if (off) return; if (!selectSelection(arg)) post({ op: 'noselection' }); return; }
   if (op === 'pick') {   // V1.4: the selection on (true) or off (false); the chat's marks stay either way

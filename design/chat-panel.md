@@ -3,7 +3,7 @@
 **En bref.** Le panneau de chat est une page web à nous (`assets/chat-panel/`), affichée dans une WebView2 interne à droite de la page. Il ne parle qu'à l'hôte (le navigateur, C4), par messages JSON. Il ne lit ni n'écrit aucun fichier, n'ouvre aucune connexion réseau, et n'exécute aucun texte reçu : tout ce qui vient de l'agent est affiché comme du texte.
 
 - Propriétaire : C2. Consommateur : C4 (`src/chat-host.*`).
-- Version du protocole : **1.9** (`"v": 1`). Ce document est la référence ; une évolution compatible (nouveaux messages ou champs facultatifs) garde `"v": 1` et prend un numéro de révision ici ; une rupture incrémente `v`. Historique en fin de document (§11).
+- Version du protocole : **1.11** (`"v": 1`). Ce document est la référence ; une évolution compatible (nouveaux messages ou champs facultatifs) garde `"v": 1` et prend un numéro de révision ici ; une rupture incrémente `v`. Historique en fin de document (§11).
 
 ---
 
@@ -120,7 +120,7 @@ interface Action { id: Id; label: string; primary?: boolean; }
 | `type` | Champs | Effet dans le panneau |
 |---|---|---|
 | `layout` *(1.8)* | `mode` (`"panel"` / `"bubble"`), `maxWidth?`, `maxHeight?` (px CSS), `side?`, `element?`, `open?`, `inset?` *(1.9)* `{top, right, bottom, left}` | Disposition de la page : panneau à droite (défaut) ou **bulle compacte** du mode Commentaire (§19). Envoyé à l'ouverture et à chaque bascule. En bulle, le panneau répond `bubble.size`. |
-| `hello` | `v`, `locale` (`"fr"`), `platform` (`"windows"`), `reducedMotion?` (bool, si Windows le demande) | Initialise. `reducedMotion` s'ajoute à `prefers-reduced-motion`. |
+| `hello` | `v`, `locale` (`"fr"` / `"en"`), `platform` (`"windows"`), `reducedMotion?` (bool, si Windows le demande), `strings?` *(1.10)* (objet `id → texte` : les mots du tour compact dans la langue du navigateur, ids `chat_cb_*` du catalogue, paires `_one` / `_other`) | Initialise (peut être renvoyé : `reducedMotion` suivi dans les deux sens ; `bubbleShown` : §29). `reducedMotion` s'ajoute à `prefers-reduced-motion`. `strings` : seules les clés `chat_cb_*` de 200 caractères au plus sont gardées ; sans elles, le panneau a ses mots français (§28). |
 | `state` | voir §4.1 | Fusion **par clé de premier niveau** : une clé absente garde sa valeur, `null` l'efface. |
 | `thread.reset` | `conversationId`, `items: Item[]` (§4.2) | Remplace tout le fil (ouverture d'une conversation, nouveau chat = `items: []`). |
 | `thread.append` | `items: Item[]` | Ajoute des éléments déjà terminés (suite d'un historique découpé). |
@@ -289,6 +289,8 @@ Performance : un fil long garde `content-visibility: auto` sur chaque élément 
 
 ## 11. Historique du contrat
 
+- **1.11** (15 déc. 2026, compatible, `"v": 1`) : chat compact B, les 11 cas (§28). `toolCall` / `toolCallUpdate` gagnent `args?` `{command?, pattern?, path?, url?}` (lus par l'hôte dans l'entrée brute de l'outil, 1 000 caractères au plus ; rien d'autre, aucun nombre de résultats ni titre de page) ; un `FileChange` gagne `from?` (créé avec exactement le contenu d'un fichier supprimé par ce tour) et `to?` (le supprimé correspondant) : un déplacement.
+- **1.10** (14 déc. 2026, compatible, `"v": 1`) : chat compact B (§28). `hello.strings` (mots du tour compact, du catalogue du navigateur) ; dans le panneau, le tour en cours montre un fil court des 4 dernières étapes et le tour fini une rangée de pastilles par type à la place de la barre des changements. Rien ne change dans les messages du tour ; la bulle du mode Commentaire n'est pas touchée.
 - **1.9** (18 nov. 2026, compatible, `"v": 1`) : retours du premier test réel du Mode Commentaire (§20). `bubble.size` gagne `overflowTop/Right/Bottom/Left` et `layout` gagne `inset` (menus et infobulles hors de la bulle) ; accusé de réception seulement pour un `layout` d'ouverture ; `Mode.kind` `"edits"` et les 4 modes exacts de Paper ; `conversation.rename` ; plus de dossier dans « + » quand il est sûr ; pas de puce sous le message en bulle ; l'étape en cours à la place du message tant que l'agent n'a rien écrit ; logo du fournisseur dans l'en-tête des réponses ; une demande d'autorisation renvoyée après `thread.reset` réapparaît (une seule fois).
 - **1.8** (18 nov. 2026, compatible, `"v": 1`) : Mode Commentaire. `layout {mode, maxWidth, maxHeight}` (bulle compacte ou panneau) et `bubble.size {width, height}` ; Échap en bulle = `close` sans arrêter l'agent ; `queue.items[].after` (file d'attente entre éléments) ; `HistoryItem.folderName` (nom du dossier plutôt que l'adresse) (§19).
 - **1.7** (18 nov. 2026, compatible, `"v": 1`) : `pickElement` / `pick.state` = interrupteur de la sélection, le chat restant ouvert ; noms de modes en français fournis par l'hôte (§18).
@@ -887,3 +889,90 @@ Défauts vus par le propriétaire (« Ton agent » sur le lot R) et ce qui vaut 
   de l'étape dans le fil (l'hôte l'envoie à la place du titre anglais, avec le type `other` pour que la page l'affiche telle
   quelle) ; les autres titres envoyés par Codex restent tels quels. « Refuser » = `reject_once`
   (Codex : `cancel` / `reject_permissions`) ; avec des mots dans « à la place », l'hôte les envoie ensuite comme suite.
+
+## 28. Révision 1.10 — chat compact B (Paper « 28 · Chat · actions regroupées », planche « Proposition — Chat compact · B »)
+
+Panneau seulement (la bulle du mode Commentaire garde son tour). Valeurs relevées dans Paper : `design/chat-compact-b-paper-values.md` ;
+tests : `tests/chat-panel/compact_b.py`.
+
+- **Pendant le tour** : sous « modèle · effort », un fil court (`.cb-thread`) : les 4 dernières étapes (appels d'outils), avec les
+  phrases de l'agent qui les annoncent (R43 : une phrase suivie d'une action rejoint le fil) et ses réflexions ; avant elles, une
+  ligne « N étapes plus tôt » (N = étapes d'outils repliées, en direct) qui déplie tout le fil. L'étape en cours a son anneau ;
+  « Travaille… N s » reste dessous. Le texte que l'agent écrit sans action derrière reste sous le fil, comme avant.
+- **À la fin du tour** : le fil s'efface ; restent « modèle · effort · durée » (le modèle garde sa version), la réponse (le
+  dernier texte du tour) et une rangée de pastilles par type : fichiers modifiés (+a −b, à la place de la barre « N fichiers
+  modifiés »), fichiers lus, commandes, recherches (icône et nombre, infobulle). Un type vide n'a pas de pastille. Chaque
+  pastille (bouton, `aria-expanded` / `aria-controls`) ouvre sa liste sous la rangée ; une seule liste ouverte ; la pastille
+  ouverte la referme. Liste des modifiés : chaque fichier avec ses +/− (de `turn.end.changes`), un clic ouvre « Changements »
+  sur ce fichier ; « Voir les changements » ouvre la vue entière (où « Tout annuler » reste).
+- **Mouvement** : transform et opacité seulement (FLIP : une mesure avant, une après, chaque élément glisse de son ancienne
+  place ; ce qui part s'efface sur place, hors du flux). Interruptible. Mouvement réduit : rien ne glisse.
+- **Flux** : un fil de centaines d'étapes ne garde que ses lignes visibles dans la page ; une mise à jour par image.
+- Ce que la planche ne dessine pas (listes lus / commandes / recherches, infobulle, fil déplié, erreurs…) est provisoire,
+  listé dans `design/chat-compact-b-paper-values.md`.
+
+### 28.1 Révision 1.11 — les 11 cas de Designer (planches « … B · cas 1a » à « … cas 11 »)
+
+- Listes : lus (nom + dossier, annotations à part sous un filet), commandes (en mono, « échec »), recherches (texte en mono,
+  dossier), pages web (s'ouvrent dans un onglet, `link.open`), outils externes (nom · serveur). Pastille « 2 · 1 échec » : une
+  commande relancée ensuite avec succès ne compte plus. Un déplacement (`from` / `to`) est un des fichiers modifiés, « déplacé ».
+- Étape refusée : une ligne grise « Modification refusée · … » qui compte dans le fil, jamais dans les pastilles. Attente :
+  « Attend votre accord… » à la place de « Travaille… ». Tour arrêté : « Arrêté. X n'a pas été modifié. » en dernier ; carte
+  d'erreur en dernier, « Les N fichiers déjà modifiés sont gardés. ».
+- Noms de fichiers coupés au milieu (l'extension reste), infobulle C5 de Browser (texte entier d'une ligne coupée).
+- Mouvement : ce qui part s'efface dans une couche à part, hors du contenu défilé (`.cb-ghosts`) et suit ce qui est au-dessus ;
+  les glissements s'ajoutent aux entrées en cours (`composite: add`). Test image par image : `tests/chat-panel/compact_b.py`.
+- Cas 12 (sans les données absentes) : « 2 annotations » seul (ni page ni site) ; recherche : le texte cherché et « dans »
+  son dossier (pas de nombre de résultats) ; page web : le domaine en clair (500), le chemin en gris, coupé au milieu du chemin.
+- Cas 13 (échecs et refus) : un échec — croix rouge et « N'a pas pu modifier / lire X » dans le fil (les autres types gardent
+  « (échec) »), « · N échec » dans la pastille de son type (le nombre ne compte que ce qui a eu lieu), ligne marquée
+  « × échec » (64 px) à sa place dans la liste, qui ne s'ouvre pas ; les commandes aussi (décision de Chief). Un refus —
+  ligne grise avec le mot de son type (« Commande / Lecture / Page web / Outil / Déplacement / Suppression / Modification
+  refusé(e) · … », sinon « Étape refusée · » et le titre de l'étape), jamais comptée. Planches : `design/chat-compact-b-evidence/paper/cas/12-*`, `13-*`.
+- Cas 14 (échecs des autres étapes) : ce qui n'a pas eu lieu dit « N'a pas pu chercher « … » / ouvrir <adresse> / utiliser
+  <outil> » ; une commande lancée puis en échec « Échec de <commande> » (jamais « (échec) »). Une commande lancée compte
+  (« 2 · 1 échec ») ; recherches, pages et outils en échec ne comptent pas mais gardent leur ligne marquée. Une pastille qui
+  n'a que des échecs : son icône et « 1 échec » en rouge, sans nombre ni +/− (bulle « Modification en échec · X ») ; ouverte,
+  la ligne en échec seule, sans « Voir les changements ». Liste des commandes : une colonne de 64 px, la croix avant « échec ».
+- Cas 14 · 3 (bulle d'une pastille qui n'a que des échecs) : un échec — le type puis ce qui a échoué (« Commande en échec ·
+  npm run build », « Lecture en échec · config.json », « Page web en échec · web.dev », « Modification / Recherche / Outil en
+  échec · … ») ; plusieurs — le nombre et le type (« 2 pages web en échec »). Sur une ligne comme la bulle du cas 2 : une
+  commande (ou un texte cherché) trop longue coupée à la fin, un fichier ou un outil au milieu ; une page dit son domaine
+  seul (coupé au milieu s'il est trop long). Une pastille qui n'a que des échecs garde les pastilles courtes (icône et nombre,
+  pas les noms en entier du cas 8). La bulle est centrée au pixel près sur la pastille (depuis le bord intérieur du chat). Une commande lancée seule et en échec : la pastille dit « 1 échec ».
+- Étapes coupées par « Arrêter » (décision de Designer, 15 déc. 2026) : jamais un échec. L'hôte marque `stopped` (l'étape
+  tournait) ou `notStarted` (elle n'avait pas commencé) une étape que l'agent dit en échec après la demande d'arrêt ; la page
+  fait de même pour une étape encore en cours (`in_progress` → arrêtée, `pending` → jamais commencée) quand le tour finit
+  « cancelled ». Pas commencée : comptée nulle part. Commande arrêtée : comptée, « 2 · 1 arrêtée » / « 2 arrêtées » en blanc
+  50 % ; liste : ■ (8 × 8, rayon 1, #FFFFFF80, dans la case 12 px de la croix) et « arrêtée ». Lecture, recherche, page, outil,
+  modification arrêtées : comptées nulle part (« Arrêté. X n'a pas été modifié. » reste la seule explication).
+
+## 29. Les 22 sauts d'animation du panneau (audit de Fix, 15 déc. 2026)
+
+Règle de Val : aucune animation ne saute. Corrigé à la cause, sans retirer ni raccourcir d'animation ; preuve image par image
+`tests/chat-panel/sauts_22.py` (chaque saut échoue sur les fichiers d'avant, passe maintenant ; 100 % / 150 %, collé en bas /
+remonté, interrompu à mi-course). Compatible, `"v": 1` ; ajouts au contrat (bulle) :
+- **`hello.bubbleShown`** (bool, hôte → page) : l'hôte envoie **`bubble.shown`** quand il montre la surface (sa région posée : à
+  l'accusé, à la première mesure de l'élément, au délai de sûreté, au retour au premier plan). La page tient alors son entrée
+  à sa première image jusqu'à `bubble.shown` (2,6 s au plus) ; sans `bubbleShown`, comme avant. Une ouverture sur l'élément de
+  la bulle déjà à l'écran ne rejoue pas l'entrée.
+- **`layout.height`** (hôte → page, avec `open: false`) : la hauteur (px CSS) pour laquelle `inset` a été placé. La page dessine
+  une nouvelle hauteur **dans la tâche où elle la demande** (`bubble.size`), non plus à la réponse de l'hôte ; une bulle au-dessus
+  de son élément garde son bas (`inset.top + height`). Les bords de la surface tombent sur les pixels de la région de l'hôte
+  (`px(inset) + lround(taille × k)`, 125 % / 150 %).
+- **`bubble.hidden`** : la page joue sa sortie (120 ms, inerte et `aria-hidden` tout de suite) puis vide le fil ; une ouverture
+  pendant la sortie la termine aussitôt. L'hôte garde sa région 120 ms pour cette sortie (tout de suite en mouvement réduit).
+- `hello` peut être renvoyé : `reducedMotion` est suivi dans les deux sens.
+- Carte d'autorisation : ce qui quitte le dock (champ ou carte) s'efface dans sa couche (`.dock-ghosts`) au-dessus de ce qui
+  arrive ; la demande suivante garde la carte et fond seulement ses mots ; « ↵ » garde sa place (la largeur d'« Autoriser » avec
+  « ↵ », « Refuser » ne bouge jamais) et seul le signe s'efface (120 ms, décision de Designer) ; « Détails »
+  s'ouvre avec son chevron (le texte s'éclaire pendant que la carte grandit, la fermeture refait le même chemin à l'envers) ;
+  de la bulle A à l'élément B, pas de sortie de A ni d'attente : B arrive tout de suite ; le fil collé en bas glisse avec le dock (200 ms) ; barre de préparation et bloc « Ton agent » mis
+  à jour en place (la barre glisse, l'animation d'installation n'est jamais réinsérée, sa fin s'efface sur l'icône fixe).
+- **`bubble.side`** (hôte → page, `{ phase: "out" | "in", side, moved? }`) et **`bubble.sideOut`** (page → hôte) — la bulle
+  change de côté (décision de Designer, 15 déc. 2026 : elle ne passe jamais par-dessus son élément). « out » : la page s'efface
+  sur place (60 ms) puis répond `bubble.sideOut` une fois l'image à 0 dessinée ; l'hôte la garde à son ancien côté (poussée par
+  son élément seulement), la place de l'autre côté (sans glissement), puis « in » : 100 ms de fondu et 4 px de glissement depuis
+  l'élément (au-dessus : vers le haut ; en dessous : vers le bas ; à droite / à gauche : en s'en éloignant), « moved » absent
+  quand la place revient pendant la sortie (elle revient en fondu, sans bouger). Sûreté : 250 ms sans réponse. « Réduire les
+  animations » : l'hôte la place en une fois, rien n'est envoyé. Un déplacement du même côté garde le glissement de 120 ms.

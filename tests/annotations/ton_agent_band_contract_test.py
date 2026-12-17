@@ -99,8 +99,13 @@ calls = []
 for name, text in (('annotation-mode.h', mode), ('chat-host-ui.h', ui), ('chat-host.h', read('chat-host.h')), ('chat-host-turn.h', read('chat-host-turn.h'))):
     for m in re.finditer(r'banner\.SetReminder\(([^;]*?)\);', text):
         calls.append((name, m.group(1).strip()))
-bad = [c for c in calls if not (c[1].startswith('false') or c[1] == 'ReminderWanted()')]
-check(bool(calls) and not bad, 'every SetReminder(...) is false (a window in its place) or ReminderWanted()' + (f' — {bad}' if bad else ''))
+def tied_to_chat(arg):
+    # ReminderWanted() alone, or a conjunction that ends with « && ReminderWanted() » (never with ||): the reminder can only
+    # show when ReminderWanted() is true (the conditions before it only hide it more often); a trailing true / false is the animation flag
+    arg = re.sub(r',\s*(true|false)\s*$', '', arg).strip()
+    return arg == 'ReminderWanted()' or (arg.endswith('&& ReminderWanted()') and '||' not in arg)
+bad = [c for c in calls if not (c[1].startswith('false') or tied_to_chat(c[1]))]
+check(bool(calls) and not bad, 'every SetReminder(...) is false (a window in its place), ReminderWanted(), or a conjunction ending with && ReminderWanted()' + (f' — {bad}' if bad else ''))
 check(bool(re.search(r'AgentStatus::Subscribe\(\[\]\(const AgentStatus::Status&\) \{ SyncReminder\(\); \}\);', mode)), 'the reminder follows every status change (AgentStatus::Subscribe → SyncReminder)')
 sync = body(ui, 'void SyncChromeBits() {')
 check('Ann::SyncReminder();' in sync and 'agents.any()' not in sync, 'the chat panel opening / closing re-applies the rule (Ann::SyncReminder)')
