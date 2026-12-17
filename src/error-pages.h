@@ -107,7 +107,7 @@ inline std::wstring Js(const std::wstring& s) {
 
 namespace ErrorPages {
 enum class Kind { Offline, NameNotResolved, Refused, TimedOut, Reset, Unreachable, Generic, Certificate };
-enum class Action { Retry, Back, Details, Search, NetworkSettings, AutoRetry, Copy };
+enum class Action { Retry, Back, Details, Search, NetworkSettings, AutoRetry, Copy, Protection };   // Protection: Réglages › Confidentialité (QA Adresse 6)
 // Optional richer content. Fonts are data: URIs (main's DataUri of assets\fonts\*.ttf).
 struct Extras {
     std::wstring fontRegular, fontMedium, fontSemiBold, fontMono;   // Inter Display 400 / 500 / 600, JetBrains Mono (only on a page with a sheet)
@@ -120,6 +120,7 @@ struct Extras {
     bool reducedMotion = false;
     std::wstring issuer;        // Certificate: the refused certificate's issuer (shown as text, bounded)
     int certStatus = -1;        // Certificate: the engine's status (cause and code)
+    int webStatus = -1;         // Generic (QA Adresse 6): the WebView2 status, which with `code` gives the reason
 };
 // Server certificate statuses (TLS refused by the engine, never bypassed).
 inline bool IsCertificate(int status) {
@@ -304,12 +305,30 @@ inline Copy CopyFor(Kind kind, const std::wstring& host) {
     default: return {TR(error_generic_title), TR(error_generic_body), TR(downloads_action_retry), TR(error_details)};
     }
 }
+// QA Adresse 6 (Designer 17/12): « Cette page ne s’est pas chargée » says why when the engine's code (or the WebView2
+// status) tells it; the code itself stays in « Détails techniques ». A protection block offers its settings (trying again
+// would change nothing); an unreadable answer names the site, not the page; anything else a neutral sentence.
+enum class GenericCause { Blocked, Denied, Unreadable, Unknown };
+inline GenericCause GenericCauseOf(const std::wstring& code, int status) {
+    if (code == L"ERR_BLOCKED_BY_CLIENT") return GenericCause::Blocked;
+    if (code == L"ERR_ACCESS_DENIED") return GenericCause::Denied;
+    if (code == L"ERR_INVALID_RESPONSE" || code == L"ERR_EMPTY_RESPONSE" || status == COREWEBVIEW2_WEB_ERROR_STATUS_ERROR_HTTP_INVALID_SERVER_RESPONSE) return GenericCause::Unreadable;
+    return GenericCause::Unknown;
+}
+inline Copy GenericCopy(GenericCause cause) {
+    switch (cause) {
+    case GenericCause::Blocked: return {TR(error_blocked_title), TR(error_blocked_body), TR(error_protection_settings), TR(error_details), Action::Protection, Action::Details};
+    case GenericCause::Denied: return {TR(error_denied_title), TR(error_denied_body), TR(downloads_action_retry), TR(error_details)};
+    case GenericCause::Unreadable: return {TR(error_unreadable_title), TR(error_unreadable_body), TR(downloads_action_retry), TR(error_details)};
+    default: return {TR(error_generic_title), TR(error_generic_body), TR(downloads_action_retry), TR(error_details)};
+    }
+}
 // Button order of the action row (Val's decision 2026-11-23, ticket #121, as the boards draw it): the primary
 // action on the left (« Réessayer », « Rechercher », « Réessayer maintenant »), the other one on the right; only
 // « Retour » (certificate pages) stays left of « Réessayer ». Replaces the 2026-11-09 order (« Réessayer » right).
 inline bool PrimaryLast(const Copy& c) { return c.secondaryAction == Action::Back; }
 inline const wchar_t* ActionName(Action a) {
-    switch (a) { case Action::Retry: return L"retry"; case Action::Back: return L"back"; case Action::Details: return L"details"; case Action::Search: return L"search"; case Action::NetworkSettings: return L"network"; case Action::AutoRetry: return L"autoRetry"; case Action::Copy: return L"copy"; }
+    switch (a) { case Action::Retry: return L"retry"; case Action::Back: return L"back"; case Action::Details: return L"details"; case Action::Search: return L"search"; case Action::NetworkSettings: return L"network"; case Action::Protection: return L"protection"; case Action::AutoRetry: return L"autoRetry"; case Action::Copy: return L"copy"; }
     return L"";
 }
 
@@ -450,7 +469,8 @@ inline std::wstring Sheet(const std::wstring& code, const std::vector<std::pair<
 }
 
 inline std::wstring Html(Kind kind, const std::wstring& url, const std::wstring& token, bool retrying, const Extras& extras = {}) {
-    const std::wstring host = HostOf(url); const Copy c = CopyFor(kind, host);
+    const std::wstring host = HostOf(url); const GenericCause cause = GenericCauseOf(extras.code, extras.webStatus);
+    const Copy c = kind == Kind::Generic ? GenericCopy(cause) : CopyFor(kind, host);
     const bool offline = kind == Kind::Offline, details = c.secondaryAction == Action::Details, certificate = kind == Kind::Certificate;
     const bool sheet = details || certificate, restored = offline && extras.restored;
     const int delay = retrying ? 0 : AutoRetryDelay(kind, extras.attempt);
@@ -473,7 +493,7 @@ inline std::wstring Html(Kind kind, const std::wstring& url, const std::wstring&
     if (sheet) h += SheetCss();
     h += extras.reducedMotion ? L".x>*{transition:none!important}" : L"main{animation:in 160ms ease-out}@keyframes in{from{opacity:0;transform:translateY(8px)}}@media (prefers-reduced-motion:reduce){main{animation:none}}";
     // The sentence is escaped first, then the escaped host (in bold) and cause go into it: page text never becomes markup.
-    const std::wstring named = kind == Kind::Generic ? HostPathOf(url) : host;   // the generic page names the page (1SZ1-0)
+    const std::wstring named = kind == Kind::Generic && cause != GenericCause::Unreadable ? HostPathOf(url) : host;   // the generic page names the page (1SZ1-0), an unreadable answer the site (QA Adresse 6)
     auto sentence = [&](const wchar_t* text) { return I18n::FormatText(WebText::Html(text).c_str(), {L"<b>" + WebText::Html(named) + L"</b>", WebText::Html(certificate ? CertificateCause(extras.certStatus) : std::wstring())}); };
     h += std::wstring(L"</style><body") + (restored ? L" class=\"back\"" : L"") + L"><main role=\"main\">";
     // Offline also carries the « Reprise » state (1M20-0: wifi-checkmark, shorter text), shown when the network returns.
@@ -559,7 +579,7 @@ inline std::optional<Action> ParseMessage(const std::wstring& message, const std
     auto m = FlatJson::Parse(message, 512, 2); if (!m || !FlatJson::OnlyKeys(*m, {L"token", L"action"}, {L"token", L"action"})) return std::nullopt;
     if (!FlatJson::SameToken((*m)[L"token"], token)) return std::nullopt;
     const auto& a = (*m)[L"action"];
-    for (Action candidate : {Action::Retry, Action::Back, Action::Details, Action::Search, Action::NetworkSettings, Action::AutoRetry, Action::Copy}) if (a == ActionName(candidate)) return candidate;
+    for (Action candidate : {Action::Retry, Action::Back, Action::Details, Action::Search, Action::NetworkSettings, Action::AutoRetry, Action::Copy, Action::Protection}) if (a == ActionName(candidate)) return candidate;
     return std::nullopt;
 }
 } // namespace ErrorPages

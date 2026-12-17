@@ -65,6 +65,7 @@ std::wstring OriginOf(const std::wstring& uri){ // scheme://host[:port], exact c
 
 // ---------------------------------------------------------------------------------------
 // Geometry handed to the components (screen pixels).
+void ShowSettingsAt(NativeChrome::SettingsUI::View v);   // QA Adresse 6 (main.cpp)
 RECT PageScreenRect(){
     auto c=ContentBox();RECT r{S(c.left),S(c.top),S(c.right),S(c.bottom)};
     if(window)MapWindowPoints(window,nullptr,reinterpret_cast<POINT*>(&r),2);return r;
@@ -781,7 +782,7 @@ bool ShowErrorPage(const std::shared_ptr<Tab>& t,COREWEBVIEW2_WEB_ERROR_STATUS e
     extras.code=certificate?std::wstring(NativeChrome::ErrorPages::CertificateCode(status)):!netCode.empty()&&!forcedCert?netCode:std::wstring(NativeChrome::ErrorPages::Code(status));
     extras.address=NativeChrome::ErrorPages::AddressOf(target);extras.tries=NativeChrome::ErrorPages::TriesText(e.tries,ClockNow());extras.triesCount=e.tries;
     extras.attempt=e.tries-1;   // time-out: 8, 16 then 32 s before the next automatic try, then none
-    extras.restored=e.forcedRestored;extras.certStatus=status;extras.issuer=forcedCert?e.forcedIssuer:e.certIssuer;
+    extras.restored=e.forcedRestored;extras.certStatus=status;extras.webStatus=status;extras.issuer=forcedCert?e.forcedIssuer:e.certIssuer;
     const bool retrying=e.forcedRetrying;e.forced=-1;e.forcedRetrying=e.forcedRestored=false;e.forcedCert=-1;e.forcedIssuer.clear();
     t->uri=target;t->home=false;e.shown=target;e.token=token;e.pending=true;e.kind=(int)kind;e.code=sheet?extras.code:std::wstring();
     const std::wstring html=NativeChrome::ErrorPages::Html(kind,target,token,retrying,extras);
@@ -810,6 +811,9 @@ bool ErrorPageMessage(const std::shared_ptr<Tab>& t,const std::wstring& source,c
     // the search runs the chosen engine on the host the button names; the network page is Windows' own (never in a test run).
     case NativeChrome::ErrorPages::Action::Search:if(e.kind!=(int)NativeChrome::ErrorPages::Kind::NameNotResolved)break;
         {const std::wstring url=ErrorPageSearchUrl(target);Log(L"ERROR PAGE search");Defer([weak,url]{auto tab=weak.lock();if(tab&&!tab->closed)Navigate(tab,url);});}break;
+    // QA Adresse 6: a page the protection blocked: « Réglages de protection » opens Réglages on Confidentialité (its Protection group).
+    case NativeChrome::ErrorPages::Action::Protection:if(e.kind!=(int)NativeChrome::ErrorPages::Kind::Generic)break;
+        Log(L"ERROR PAGE protection settings");Defer([]{ShowSettingsAt(NativeChrome::SettingsUI::View::Privacy);});break;
     case NativeChrome::ErrorPages::Action::NetworkSettings:if(e.kind!=(int)NativeChrome::ErrorPages::Kind::Offline)break;
         Log(L"ERROR PAGE network settings asked for");Defer([]{if(smoke||workspaceTest)return; /* QA: never opens Windows Settings */if((INT_PTR)ShellExecuteW(window,L"open",L"ms-settings:network",nullptr,nullptr,SW_SHOWNORMAL)<=32)Log(L"ERROR PAGE network settings could not open");});break;
     default:break;
