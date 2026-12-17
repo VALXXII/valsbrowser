@@ -113,6 +113,8 @@ public:
     }
     // Screen 2 « Continuer », once the host saved the profile.
     bool ProfileAccepted() { if (screen_ != Screen::Profile) return false; profileApplied_ = true; screen_ = Screen::ImportPick; return true; }
+    // Screen 2 « Continuer sans enregistrer » (QC Fenêtres 21: the host could not write it): on, nothing saved.
+    bool ProfileUnsaved() { if (screen_ != Screen::Profile) return false; screen_ = Screen::ImportPick; return true; }
 
     void SetSourceAvailable(bool available) { source_ = available; }
     void SetCategories(bool bookmarks, bool history) { wantBookmarks_ = bookmarks; wantHistory_ = history; }
