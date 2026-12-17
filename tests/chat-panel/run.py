@@ -1696,7 +1696,7 @@ try:
         pl4 = cdp.js("Array.from(document.querySelectorAll('.cb-thread > .cb-row:not(.cb-earlier) .cb-tx')).map(n=>n.textContent)")
         check(pl4 == ["A lu index.html", "A pris en charge l'annotation « Bouton de paiement »", "A lancé npm run build", "Modifie landing.css…"], "panel (D4): the same French labels for the steps, never the agent's raw title (chat compact B, cas 10: a finished tool keeps its name)", str(pl4))
         load("6.7c-modifier-confirmer")
-        check(cdp.js("!!document.querySelector('.editor .warn:not([hidden])')"), "edit: changed files are named before resending (edit.confirm)")
+        check(cdp.js("!!document.querySelector('.editor .ed-files:not([hidden]) .ed-sw[aria-checked=true]')"), "edit: changed files are said at the editor's opening, before resending (QC chat 13: edit.files, a switch)")
 
         # B 1.2 — header gauge, one model menu, readable permission titles
         load("6.10-travaille")

@@ -388,7 +388,7 @@
     "6.7c-modifier": [st(conv("Bouton de paiement")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", "Le bouton devrait être aligné à droite, et passer en pleine largeur sous 768 px.", null, [])].concat(doneTurn("t1")) },
       click(".um .um-tools .icon-btn")],
     "6.7c-modifier-confirmer": [st(conv("Bouton de paiement")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", "Le bouton devrait être aligné à droite, et passer en pleine largeur sous 768 px.", null, [])].concat(doneTurn("t1")) },
-      click(".um .um-tools .icon-btn"), wait(30), click(".editor .send"), wait(80)],
+      click(".um .um-tools .icon-btn"), wait(80)],
     "6.7d-erreur": [st(conv("Titre de la page")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", "Fais pareil pour le titre de la page.", null, []),
         { type: "turn.start", turnId: "t1", model: "Sonnet 5.5", effort: "Élevé" },
         { type: "toolCall", turnId: "t1", id: "r1", title: "A lu Header.tsx", kind: "read", status: "completed" },
@@ -908,7 +908,8 @@
       case "ready": run(); break;
       case "mention.query": send({ type: "mentions", query: m.query, elements: [EL, EL2], files: [{ path: "Checkout.tsx", dir: "src/pages" }] }); break;
       case "history.open": if (!window.__historyLoaded) send({ type: "history", items: [] }); break;
-      case "message.edit": if (m.restore == null) send({ type: "edit.confirm", messageId: m.messageId, files: ["src/styles/checkout.css"] }); break;
+      // QC chat 13: the files that would go back, said at the editor's opening (a test may set its own); the send waits for the test's answer
+      case "message.editOpen": send({ type: "edit.files", messageId: m.messageId, files: window.__editFiles || ["src/styles/checkout.css"] }); break;
       case "setModel":   // another provider's model: the host starts a new conversation with that agent
         if (m.agentId && m.agentId !== (window.__agentId || "claude-code")) { window.__agentId = m.agentId; send({ type: "state", agentId: m.agentId, model: m.id, conversation: null }); send({ type: "thread.reset", conversationId: "new", items: [] }); }
         else send({ type: "state", model: m.id });

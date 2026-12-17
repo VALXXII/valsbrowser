@@ -268,7 +268,22 @@ SJ::Value PanelStrings() {
         {"chat_busy_queue_one", I::chat_busy_queue_one},
         {"chat_busy_queue_other", I::chat_busy_queue_other},
         {"chat_busy_keep", I::chat_busy_keep},
-        {"chat_busy_stop", I::chat_busy_stop}};
+        {"chat_busy_stop", I::chat_busy_stop},
+        {"chat_edit_switch_one", I::chat_edit_switch_one},
+        {"chat_edit_switch_other", I::chat_edit_switch_other},
+        {"chat_edit_files_one", I::chat_edit_files_one},
+        {"chat_edit_files_other", I::chat_edit_files_other},
+        {"chat_edit_go_back", I::chat_edit_go_back},
+        {"chat_edit_resend", I::chat_edit_resend},
+        {"chat_edit_cancel", I::chat_edit_cancel},
+        {"chat_edit_retry", I::chat_edit_retry},
+        {"chat_edit_fail_locked", I::chat_edit_fail_locked},
+        {"chat_edit_fail_conflict", I::chat_edit_fail_conflict},
+        {"chat_edit_fail_gone", I::chat_edit_fail_gone},
+        {"chat_edit_fail_other", I::chat_edit_fail_other},
+        {"chat_edit_not_sent", I::chat_edit_not_sent},
+        {"chat_edit_remove_image", I::chat_edit_remove_image},
+        {"chat_edit_remove", I::chat_edit_remove}};
     SJ::Value o = SJ::Value::Obj();
     for (const auto& e : ids) o.Set(e.first, Str(T8(e.second)));
     return o;
@@ -427,6 +442,22 @@ std::vector<std::unique_ptr<Acp::Session>> disposed;   // stopped sessions whose
 std::vector<Element> orphanAnnotations;                // annotations of a turn that ended before their write came back
 std::map<std::uint64_t, Element> aiming;                // elements being aimed (by capture serial): image and source still coming
 std::uint64_t turnNavStamp = 0; int rearmTries = 0; std::function<void()> afterTurn; std::function<void(bool)> afterUndo;
+// QC chat 13: what each sent message carried (its elements, its images), kept while its conversation is open so that
+// « Modifier » sends them again (the thread keeps only their names and thumbnails). Past 128 MB the oldest turns' go first.
+struct SentParts { std::vector<Element> elements; std::vector<Attachment> attachments; };
+std::string sentPartsConvo; std::map<std::string, SentParts> sentParts;   // panel turn id -> its parts
+void KeepSentParts(const std::string& turnId, const std::vector<Element>& elements, const std::vector<Attachment>& attachments) {
+    if (sentPartsConvo != convo.data.head.id) { sentParts.clear(); sentPartsConvo = convo.data.head.id; }
+    if (elements.empty() && attachments.empty()) return;
+    sentParts[turnId] = SentParts{elements, attachments};
+    const auto size = [](const SentParts& p) { std::size_t n = 0; for (const auto& a : p.attachments) n += a.base64.size(); for (const auto& e : p.elements) n += e.png.size(); return n; };
+    std::size_t bytes = 0; for (const auto& p : sentParts) bytes += size(p.second);
+    while (bytes > (128u << 20) && sentParts.size() > 1) {   // never the turn just sent
+        auto oldest = sentParts.end(); for (auto it = sentParts.begin(); it != sentParts.end(); ++it) if (it->first != turnId && (oldest == sentParts.end() || atoi(it->first.c_str() + 1) < atoi(oldest->first.c_str() + 1))) oldest = it;
+        if (oldest == sentParts.end()) break;
+        bytes -= size(oldest->second); sentParts.erase(oldest);
+    }
+}
 std::map<std::string, SJ::Value> waitingPermissions, activeStrips;   // what the panel must show again when its WebView is (re)created: cards still waiting, strips still true
 std::map<std::string, std::string> annotationNotes;   // annotation id -> its note, as seen in this session (turns, tool results): the « … » of a step line
 std::map<std::string, ChatTools::TargetFacts> annotationTargets;   // case 15: annotation id -> its element's name and selector (no note: the name; « annotation.show »)
@@ -461,7 +492,7 @@ float InsetDip() { return Shown() && !InFullscreen() && !PageFullscreenActive() 
 void OnHiddenPermission();
 bool ThreadMessage(const char* type, const SJ::Value& msg) {
     static const char* list[] = {"message.user", "turn.start", "message.agentChunk", "thought", "toolCall", "toolCallUpdate", "plan", "permission.request", "permission.cancel",
-                                 "turn.end", "turn.undone", "changes.diff", "edit.confirm", "usage"};
+                                 "turn.end", "turn.undone", "changes.diff", "edit.files", "edit.failed", "usage"};   // QC chat 13: edit.files / edit.failed (edit.confirm is gone)
     for (const char* x : list) if (strcmp(x, type) == 0) return true;
     if (strcmp(type, "error") == 0) { const auto* sc = msg.Get("scope"); return !sc || !sc->IsString() || sc->string != "composer"; }
     return false;

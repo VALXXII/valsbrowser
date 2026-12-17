@@ -822,6 +822,17 @@ check('if (s.state != AgentStatus::State::Error) tonCopy[' in tas_c, 'QC 9: the 
 rt = code('agent-reason-text.h')
 check('ChatReason::Clean(' in rt and 'UserName()' in rt, 'QC 5: the raw cause is cleaned (user name, paths, secrets) before any tooltip')
 
+# QC 13: « Modifier » sends the message's elements and images again (kept per turn while the conversation is open), says
+# before the send which files would go back, and never erases the thread before it can resend (a refusal says why)
+em = block_after(ui, 'void EditMessage(')
+check('KeepSentParts(turn.id, turn.elements, turn.attachments)' in turn and 'void KeepSentParts(' in host_h, 'QC 13: each sent message keeps its parts for « Modifier »')
+check('composerElements[e.id] = std::move(e)' in em and 'composerAttachments[a.id] = std::move(a)' in em and 'StartTurn(text, els, atts)' in em and 'StartTurn(text, {}, {})' not in em,
+      'QC 13: the resend carries the elements and images the editor kept')
+rs = em[em.find('auto resend = '):]
+check(0 <= rs.find('if (turn.active || !Usable())') < rs.find('convo.data.items.erase('), 'QC 13: nothing is erased when the resend cannot start (busy, no folder): it says why instead')
+check(all(x in em for x in ('EditFailed(messageId, "busy"', 'EditFailed(messageId, "parts"', 'EditFailed(messageId, "gone"')) and 'Send("edit.confirm"' not in ui, 'QC 13: every refusal answers the editor (never a silent return)')
+check('if (type == "message.editOpen") { EditOpen(' in ui and 'Send("edit.files"' in block_after(ui, 'void EditOpen('), 'QC 13: the editor\'s opening gets the files that would go back')
+
 ok = all(checks)   # every contract above counts (the checks added after the first total were printed but never failed the run)
 print(f'{sum(checks)} / {len(checks)} host contracts')
 sys.exit(0 if ok else 1)

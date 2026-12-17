@@ -3078,6 +3078,21 @@
     chat_busy_queue_other: "Les {0} suites en file ne seront pas envoyées.",
     chat_busy_keep: "Continuer ici",
     chat_busy_stop: "Arrêter et ouvrir",
+    chat_edit_switch_one: "Renvoyer fait aussi revenir {0} comme avant ce message. Les changements faits après seront perdus, sans retour possible.",
+    chat_edit_switch_other: "Renvoyer fait aussi revenir {0} comme avant ce message. Les changements faits après seront perdus, sans retour possible.",
+    chat_edit_files_one: "{0} fichier",
+    chat_edit_files_other: "{0} fichiers",
+    chat_edit_go_back: "Revenir et renvoyer",
+    chat_edit_resend: "Renvoyer",
+    chat_edit_cancel: "Annuler",
+    chat_edit_retry: "Réessayer",
+    chat_edit_fail_locked: "Rien n’est revenu : {0} est ouvert dans un autre programme ou protégé contre l’écriture. Fermez-le, puis réessayez. Votre message n’est pas parti.",
+    chat_edit_fail_conflict: "Ces fichiers ont changé depuis : {0}. Rien n’est revenu. Coupez l’interrupteur pour renvoyer sans revenir.",
+    chat_edit_fail_gone: "Ce point de reprise n’existe plus. Coupez l’interrupteur pour renvoyer sans revenir.",
+    chat_edit_fail_other: "Rien n’est revenu. Réessayez, ou coupez l’interrupteur pour renvoyer sans revenir. Votre message n’est pas parti.",
+    chat_edit_not_sent: "Votre message n’est pas parti.",
+    chat_edit_remove_image: "Retirer l’image",
+    chat_edit_remove: "Retirer {0}",
   };
   function tr(id, ...args) {
     const s = (L10N.strings && typeof L10N.strings[id] === "string" && L10N.strings[id]) || CB_FR[id] || "";
@@ -4203,6 +4218,7 @@
     if (!S.replay) say(t.cbt ? (changes.length ? trp("chat_cb_done_files_said", changes.length) : notes[m.stopReason] || tr("chat_cb_done_said")) : changes.length ? "Terminé. " + plural(changes.length, "fichier modifié", "fichiers modifiés") + "." : notes[m.stopReason] || "Terminé.");
   }
   function onUndone(m) {
+    if (!m.ok && S.undoWait && S.undoWait.turnId === m.turnId) { const f = S.undoWait.fn; S.undoWait = null; f(m); return; }   // QC chat 13: an edit's restore failed: said in its editor
     const t = S.turns.get(m.turnId);
     if (!t || !t.changesEl) return;
     // QC chat 6: a host that says why (`why`) sends the whole sentence, its cause and what to do — shown as it is
@@ -4239,58 +4255,208 @@
     shout(m.title + ". " + (m.message || ""));
   }
 
-  // edit a sent message (6.7 C)
+  // edit a sent message (6.7 C) — QC chat 13 (Designer, board « Modifier un message, images et éléments gardés »): the
+  // editor shows the message's images and elements as the input does (an image's × always, an element's on hover and
+  // focus) and sends them again. At its opening the host says which files changed since (`edit.files`): a switch, on by
+  // default, says they go back too and what is lost — the button is then « Revenir et renvoyer » (neutral: it loses
+  // changes), off « Renvoyer » (the accent). Sent, it stays open, its buttons in place at 32 % and inactive, until the
+  // answer: the thread redrawn (the message left) or a failure (`edit.failed`, or the restore's own `turn.undone`) — a
+  // red line says why and what to do (its raw cause in the chat's tooltip), « Réessayer » takes the focus; nothing typed,
+  // kept or queued is lost. « Annuler » / Échap keep what was written as a draft: the pencil opens it again as it was,
+  // while the conversation is open. The pencil is not shown while the agent works (the host refuses an edit then).
+  const edDrafts = new Map(); let draftsConv = "";
+  const EASE_UI = "cubic-bezier(0.2, 0, 0, 1)";
+  const edBase = (p) => String(p || "").split(/[\\/]/).filter(Boolean).pop() || String(p || "");
+  const edForm = (n) => (L10N.en ? n === 1 : n === 0 || n === 1) ? "_one" : "_other";
+  // its height glides (160 ms, the chat's entrance curve) when a line comes or goes; reduced: at once
+  function edGrow(ed, change) {
+    const anim = !isReduced() && !S.replay && ed.isConnected && !!ed.animate;
+    const from = anim ? ed.getBoundingClientRect().height : 0;
+    if (ed._grow) ed._grow.cancel();
+    change();
+    if (!anim) { stick(); return; }
+    const to = ed.getBoundingClientRect().height;
+    if (Math.abs(to - from) < 1) return;
+    const a = ed.animate([{ height: from + "px", overflow: "hidden" }, { height: to + "px", overflow: "hidden" }], { duration: 160, easing: CB_EASE });
+    ed._grow = a;
+    a.onfinish = a.oncancel = () => { if (ed._grow === a) ed._grow = null; stick(); };
+    stick();
+  }
+  const edFadeIn = (n) => { if (!S.replay && n.animate) n.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: "ease-out" }); };
+  // the button says what it does: « Réessayer » after a failure that may pass, « Revenir et renvoyer » while the switch is
+  // on, « Renvoyer » otherwise; its label cross-fades (120 ms) and its width glides (120 ms, --ease-ui)
+  function edGoUpdate(E) {
+    const back = !E.retry && E.files.length > 0 && E.restore;
+    const label = tr(E.retry ? "chat_edit_retry" : back ? "chat_edit_go_back" : "chat_edit_resend");
+    const go = E.go, t = go.firstChild;
+    if (t.textContent === label && go.classList.contains("primary") === !back) return;
+    const anim = !S.replay && go.isConnected && !!go.animate && t.textContent !== "";
+    const w0 = anim ? go.getBoundingClientRect().width : 0;
+    t.textContent = label; go.classList.toggle("primary", !back); go.classList.toggle("neutral", back);
+    if (!anim) return;
+    t.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: "ease-out" });
+    const w1 = go.getBoundingClientRect().width;
+    if (!isReduced() && Math.abs(w1 - w0) >= 1) go.animate([{ width: w0 + "px" }, { width: w1 + "px" }], { duration: 120, easing: EASE_UI });
+  }
+  // the images and elements, as in the input: an image's × always shown, an element's on hover and focus
+  function edParts(E) {
+    clear(E.parts);
+    for (const a of E.atts) {
+      const n = h("div", { class: "thumb", "data-att": a.id }, h("img", { src: a.thumb, alt: a.name, style: "width:100%;height:100%;object-fit:cover;border-radius:5px;display:block" }));
+      n.appendChild(h("button", { class: "x", type: "button", "aria-label": tr("chat_edit_remove_image"), onclick: () => edRemove(E, "atts", a.id, n) }, icon("close")));
+      E.parts.appendChild(n);
+    }
+    for (const e of E.els) {
+      const n = chipNode(Object.assign({ picked: true }, e), false);
+      n.appendChild(h("button", { class: "chip-x", type: "button", "aria-label": tr("chat_edit_remove", e.label), onclick: () => edRemove(E, "els", e.id, n) }, icon("close")));
+      E.parts.appendChild(n);
+    }
+    E.parts.hidden = !E.parts.firstChild;
+  }
+  // a part removed fades (120 ms), then its row closes up (120 ms, --ease-ui); the focus goes to the text
+  function edRemove(E, kind, id, node) {
+    if (E.state === "wait") return;
+    E[kind] = E[kind].filter((x) => x.id !== id);
+    E.ta.focus({ preventScroll: true });
+    const done = () => edGrow(E.el, () => { node.remove(); E.parts.hidden = !E.parts.firstChild; });
+    if (isReduced() || S.replay || !node.animate) { done(); return; }
+    node.style.pointerEvents = "none";
+    const w = node.getBoundingClientRect().width;
+    node.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, easing: "ease-out", fill: "forwards" }).onfinish = () => {
+      node.style.overflow = "hidden";
+      node.animate([{ width: w + "px", marginRight: "0px" }, { width: "0px", marginRight: "-6px" }], { duration: 120, easing: EASE_UI, fill: "forwards" }).onfinish = done;
+    };
+  }
+  // the switch line: « Renvoyer fait aussi revenir 3 fichiers comme avant ce message. … sans retour possible. » — the
+  // chat's own switch (« Toujours autoriser »'s), the files' names in the tooltip of the count
+  function edFiles(E) {
+    const n = E.files.length;
+    edGrow(E.el, () => {
+      clear(E.filesEl);
+      E.filesEl.hidden = !n;
+      if (!n) return;
+      const [before, after] = tr("chat_edit_switch" + edForm(n), "\u0000").split("\u0000");
+      const count = h("b", { text: tr("chat_edit_files" + edForm(n), cbNum(n)) });
+      cbTipBind(count, () => E.files.join("\n"));
+      const sw = h("button", { class: "ed-sw", type: "button", role: "switch", "aria-checked": String(E.restore), "aria-description": E.files.map(edBase).join(", "),
+                               onclick: () => { if (E.state === "wait") return; E.restore = !E.restore; E.retry = false; sw.setAttribute("aria-checked", String(E.restore)); edGoUpdate(E); } },
+        h("span", { class: "sw" }, h("i")), h("span", { class: "ed-sw-t" }, before || "", count, after || ""));
+      E.sw = sw;
+      E.filesEl.appendChild(sw);
+    });
+    if (n) edFadeIn(E.filesEl);
+    edGoUpdate(E);
+  }
+  function edWait(E, on) {
+    E.state = on ? "wait" : "idle";
+    E.el.classList.toggle("wait", on);
+    E.ta.readOnly = on;
+    for (const b of E.el.querySelectorAll("button")) b.disabled = on;
+  }
+  // a failure: the red line (why and what to do; a file's name in 500), its raw cause in the tooltip; a restore that can
+  // never pass (the files changed since, the restore point gone) turns the switch off and the button back to « Renvoyer »
+  function edFail(E, text, opts) {
+    edWait(E, false);
+    E.state = "failed";
+    E.retry = !!opts.retry;
+    if (opts.cut && E.sw) { E.restore = false; E.sw.setAttribute("aria-checked", "false"); }
+    const line = h("div", { class: "ed-fail", role: "alert" });
+    const bold = opts.bold && text.indexOf(opts.bold) >= 0 ? opts.bold : "";
+    if (bold) { const i = text.indexOf(bold); line.append(text.slice(0, i), h("b", { text: bold }), text.slice(i + bold.length)); } else line.textContent = text;
+    if (opts.detail) {
+      const did = "ed-d-" + (++edSeq);
+      line.tabIndex = 0; line.setAttribute("aria-describedby", did);
+      line.appendChild(h("span", { class: "sr-only", id: did, text: opts.detail }));
+      cbTipBind(line, () => opts.detail);
+    }
+    edGrow(E.el, () => { E.failEl.replaceWith(line); E.failEl = line; });
+    edFadeIn(line);
+    edGoUpdate(E);
+    E.go.focus({ preventScroll: true });
+    stick();
+  }
+  let edSeq = 0;
+  // the restore's own failure (`turn.undone`, ok false, for the turn after this message), in the editor's words
+  function edUndoFailed(E, m) {
+    const detail = isStr(m.detail, 300) ? m.detail : "", file = isStr(m.file, 260) ? m.file : "";
+    const names = (Array.isArray(m.conflicts) ? m.conflicts : []).filter((c) => isStr(c, 1000)).map(edBase);
+    const listed = names.slice(0, 3).join(", ") + (names.length > 3 ? ", …" : "");
+    if (m.why === "conflict") edFail(E, tr("chat_edit_fail_conflict", listed || file), { cut: true, bold: listed || file, detail });
+    else if (m.why === "gone") edFail(E, tr("chat_edit_fail_gone"), { cut: true, detail });
+    else if (m.why === "locked" && file) edFail(E, tr("chat_edit_fail_locked", file), { retry: true, bold: file, detail });
+    else if (m.why === "partial" && isStr(m.message, 400) && m.message.trim()) edFail(E, m.message.trim() + " " + tr("chat_edit_not_sent"), { retry: true, bold: file, detail });
+    else edFail(E, tr("chat_edit_fail_other"), { retry: true, detail });
+  }
   function startEdit(id) {
     const u = S.users.get(id);
-    if (!u || S.editing) return;
+    if (!u || S.editing || S.st.running) return;
     S.editing = id;
+    const d = edDrafts.get(id);
     const ta = h("textarea", { rows: "1", "aria-label": "Modifier le message" });
-    ta.value = u.text;
-    const warnEl = h("div", { class: "warn", hidden: true, role: "alert" });
-    const cancel = h("button", { class: "btn ghost", type: "button", onclick: () => endEdit() }, "Annuler");
-    const go = h("button", { class: "send ready", type: "button", "aria-label": "Renvoyer le message", onclick: () => submit() }, icon("arrowUp"));
-    const row = h("div", { class: "row" }, cancel, go);
-    const ed = h("div", { class: "editor" + (S.replay ? "" : " pop-in") }, ta, warnEl, row);
+    ta.value = d ? d.text : u.text;
+    const E = { id, ta, parts: h("div", { class: "thumbs ed-parts" }), filesEl: h("div", { class: "ed-files", hidden: true }), failEl: h("div", { class: "ed-fail", hidden: true }),
+                els: d ? d.els.slice() : u.els.slice(), atts: d ? d.atts.slice() : ((u.m && u.m.attachments) || []).filter(validAttachment),
+                files: [], restore: d ? d.restore : true, retry: false, state: "idle", sw: null };
+    E.cancel = h("button", { class: "btn ghost", type: "button", onclick: () => endEdit() }, tr("chat_edit_cancel"));
+    E.go = h("button", { class: "btn primary ed-go", type: "button", onclick: () => submit() }, h("span", { class: "ed-go-t" }));
+    E.row = h("div", { class: "row" }, E.cancel, E.go);
+    E.el = h("div", { class: "editor" + (S.replay ? "" : " pop-in") }, E.parts, ta, E.filesEl, E.failEl, E.row);
+    edParts(E); edGoUpdate(E);
     const fit = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 120) + "px"; };
     ta.addEventListener("input", fit);
     ta.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); endEdit(); }
     });
-    function submit(restore) {
+    function submit() {
       const text = ta.value.trim();
-      if (!text) return;
-      post("message.edit", Object.assign({ messageId: id, text }, restore == null ? {} : { restore }));
-      if (restore != null) endEdit();
-      else u.pendingText = text;
+      if (!text || E.state === "wait" || S.st.running) return;
+      const restore = E.files.length > 0 && E.restore;
+      edWait(E, true);
+      S.undoWait = restore ? { turnId: id.slice(1), fn: (m) => { if (u.editor === E) edUndoFailed(E, m); } } : null;
+      post("message.edit", { messageId: id, text, elements: E.els.map((x) => x.id), attachments: E.atts.map((x) => x.id), restore });
     }
-    u.editor = { el: ed, warn: warnEl, row, submit };
-    u.el.replaceChild(ed, u.row);
-    const under = u.el.querySelector(".um-attach"); if (under) under.hidden = true;
+    E.submit = submit;
+    u.editor = E;
+    u.el.replaceChild(E.el, u.row);
+    const under = u.el.querySelector(".um-attach"); if (under) under.hidden = true;   // its parts are in the editor
     u.el.style.alignItems = "stretch";
     fit(); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+    post("message.editOpen", { messageId: id });
   }
+  const edKeep = (id, E) => edDrafts.set(id, { text: E.ta.value, els: E.els.slice(), atts: E.atts.slice(), restore: E.restore });
+  // « Annuler » / Échap: closed, nothing sent, what was written kept as a draft (never while it waits for the host)
   function endEdit() {
     const u = S.users.get(S.editing);
-    S.editing = null;
+    if (u && u.editor && u.editor.state === "wait") return;
+    const id = S.editing;
+    S.editing = null; S.undoWait = null;
     if (!u || !u.editor) return;
+    edKeep(id, u.editor);
     u.el.replaceChild(u.row, u.editor.el);
     const under = u.el.querySelector(".um-attach"); if (under) under.hidden = false;
     u.el.style.alignItems = "";
     u.editor = null;
     const pencil = u.row.querySelector(".icon-btn"); if (pencil) pencil.focus();
   }
-  function onEditConfirm(m) {
+  // the thread redrawn: an edit that waited has left (its resend redraws the thread); one still open is kept as a draft
+  function edBeforeReset(conv) {
+    if (conv !== draftsConv) { edDrafts.clear(); draftsConv = conv; }
+    const u = S.editing && S.users.get(S.editing);
+    if (u && u.editor) { if (u.editor.state === "wait") edDrafts.delete(S.editing); else edKeep(S.editing, u.editor); }
+    S.undoWait = null;
+  }
+  function onEditFiles(m) {
     const u = S.users.get(m.messageId);
     if (!u || !u.editor) return;
-    const files = (m.files || []).filter((f) => typeof f === "string");
-    clear(u.editor.warn).append("Des fichiers ont changé depuis ce message : ", h("b", { text: files.join(", ") }), ". Les restaurer avant de reprendre ?");
-    u.editor.warn.hidden = false;
-    clear(u.editor.row).append(
-      h("button", { class: "btn ghost", type: "button", onclick: () => endEdit() }, "Annuler"),
-      h("button", { class: "btn", type: "button", onclick: () => u.editor.submit(false) }, "Renvoyer sans restaurer"),
-      h("button", { class: "btn primary", type: "button", onclick: () => u.editor.submit(true) }, "Restaurer et renvoyer"));
-    u.editor.row.lastChild.focus();
+    u.editor.files = (m.files || []).filter((f) => isStr(f, 1000)).slice(0, 40);
+    edFiles(u.editor);
+  }
+  function onEditFailed(m) {
+    const u = S.users.get(m.messageId);
+    if (!u || !u.editor) return;
+    S.undoWait = null;
+    edFail(u.editor, isStr(m.message, 400) && m.message ? m.message : tr("chat_edit_not_sent"), { retry: m.why === "busy" || m.why === "unusable" });
   }
 
   // ---------------------------------------------------------------- first run (6.2) and empty chat (6.7 A)
@@ -4630,7 +4796,7 @@
     "pick.state": (m) => typeof m.active === "boolean", "bubble.shown": () => true, "bubble.side": (m) => m.phase === "out" || m.phase === "in", mentions: (m) => isStr(m.query, 200), commands: (m) => Array.isArray(m.items),
     usage: (m) => Number.isFinite(m.used) && Number.isFinite(m.size) && m.used >= 0 && m.size >= 0,
     layout: (m) => m.mode === "panel" || m.mode === "bubble",
-    "changes.diff": (m) => ID.test(m.turnId) && Array.isArray(m.diffs), "edit.confirm": (m) => ID.test(m.messageId), state: (m) => true, hello: (m) => true, focus: () => true, "copy.done": () => true, "pointer.leave": () => true,
+    "changes.diff": (m) => ID.test(m.turnId) && Array.isArray(m.diffs), "edit.files": (m) => ID.test(m.messageId) && Array.isArray(m.files), "edit.failed": (m) => ID.test(m.messageId), state: (m) => true, hello: (m) => true, focus: () => true, "copy.done": () => true, "pointer.leave": () => true,
   };
 
   // ---------------------------------------------------------------- dispatch
@@ -4653,6 +4819,7 @@
       holdModelLists(m);   // the model menu open: its lists and the chosen model wait for its closing
       if ("folder" in m && m.folder && m.folder.path !== (S.st.folder && S.st.folder.path)) for (const k of Array.from(S.strips.keys())) if (S.strips.get(k).errorId) S.strips.delete(k);   // QC chat 1: a folder chosen
       for (const k of keys) if (k in m) S.st[k] = m[k];
+      app.classList.toggle("turn-on", !!S.st.running);   // QC chat 13: no pencil while the agent works
       S.st.agents = (S.st.agents || []).filter((a) => a && ID.test(a.id) && isStr(a.name, 100));
       if (!S.st.agentId && S.st.agents[0]) S.st.agentId = S.st.agents[0].id;
       renderHeader(); renderComposerBar(); updateView(); renderDock(); refreshWaiting();
@@ -4686,9 +4853,10 @@
       if (opening) ackSoon(); else publishSize();
     },
     "thread.reset"(m) {
+      const conv = isStr(m.conversationId, 128) ? m.conversationId : "";
+      edBeforeReset(conv);   // QC chat 13
       stashDraft();
       resetThread();
-      const conv = isStr(m.conversationId, 128) ? m.conversationId : "";
       // H1's measure (opening < 150 ms): a long conversation draws its last exchanges first — what the bubble shows, at the
       // end — and the older ones right after the first image, put above without moving what is seen
       const gen = ++resetGen;
@@ -4764,7 +4932,7 @@
     "pick.state"(m) { S.picking = m.active; renderComposerBar(); },   // B 1.7: the button's aria-pressed says it (the browser announces the change)
     mentions(m) { S.mentions = { query: m.query, elements: (m.elements || []).filter(validElement), files: (m.files || []).filter((f) => f && isStr(f.path, 1000)) }; if (S.menu && S.menu.combo === "@" && mentionCtx) openMentionMenu(mentionCtx.q, mentionCtx.node, mentionCtx.offset); },
     commands(m) { S.commands = m.items.filter((c) => c && isStr(c.name, 80) && /^[\w-]+$/.test(c.name)); },
-    "edit.confirm": onEditConfirm,
+    "edit.files": onEditFiles, "edit.failed": onEditFailed,   // QC chat 13
     focus() {
       app.classList.remove("b-out");
       // SEC-23: the card, never its « Autoriser ». (Until O10 the card was drawn again — and focused again — by each request

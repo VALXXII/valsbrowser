@@ -389,6 +389,105 @@ try:
         a = cdp.js(ASK)
         check(a and a["anim"][:2] == ["fade", "0.15s"], 12, "reduced motion: a fade only", a and a["anim"])
 
+    # ------------------------------------------------------------ 13. « Modifier » keeps the images, the elements and the text
+    if wanted(13):
+        N = " "
+        PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+        EL1 = {"id": "el-form", "label": "form.checkout", "kind": "block", "selector": "form.checkout"}
+        EL2 = {"id": "el-badge", "label": "span.badge", "kind": "text", "selector": "span.badge"}
+        ASK13 = "Passe ce formulaire en une colonne sous 640 px et harmonise les espacements avec le reste du site"
+        def thread13(text=ASK13):
+            send({"type": "thread.reset", "conversationId": "c1", "items": [
+                {"type": "message.user", "id": "ut1", "text": text, "elements": [EL1, EL2], "attachments": [{"id": "at_1", "name": "capture.png", "thumb": PNG}]},
+                {"type": "turn.start", "turnId": "t1", "model": "Sonnet 5.5", "effort": "Élevé"},
+                {"type": "message.agentChunk", "turnId": "t1", "messageId": "m1", "text": "Les espacements sont écrits en dur. Je les remplace par les variables du thème."},
+                {"type": "turn.end", "turnId": "t1", "stopReason": "end_turn", "durationMs": 38000}]}); sleep(.2)
+        ED = """(()=>{const e=document.querySelector('.editor');if(!e)return null;const g=e.querySelector('.ed-go'),c=e.querySelector('.btn.ghost'),s=e.querySelector('.ed-sw'),f=e.querySelector('.ed-fail:not([hidden])');
+          const st=x=>x?[x.textContent,getComputedStyle(x).backgroundColor,getComputedStyle(x).fontWeight,getComputedStyle(x).opacity,x.disabled]:null;
+          return {text:e.querySelector('textarea').value,thumbs:e.querySelectorAll('.ed-parts .thumb').length,chips:[...e.querySelectorAll('.ed-parts .chip')].map(x=>x.dataset.label),
+            sw:s?[s.textContent,s.getAttribute('aria-checked'),getComputedStyle(s.querySelector('.sw')).backgroundColor,s.getAttribute('role')]:null,go:st(g),cancel:st(c),
+            fail:f?[f.textContent.replace(f.querySelector('.sr-only')?f.querySelector('.sr-only').textContent:'',''),f.getAttribute('role'),getComputedStyle(f).color,f.querySelector('b')?f.querySelector('b').textContent:null]:null,
+            wait:e.classList.contains('wait'),focus:document.activeElement?document.activeElement.textContent:''}})()"""
+        edit_posts = lambda: cdp.js("window.__posted.filter(m=>m.type==='message.edit').map(m=>({text:m.text,elements:m.elements,attachments:m.attachments,restore:m.restore}))")
+        # the pencil is not shown while the agent works
+        load("6.10-travaille")
+        vis = cdp.js("getComputedStyle(document.querySelector('.um .um-tools')).visibility")
+        send({"type": "state", "running": False}); sleep(.3)
+        vis2 = cdp.js("getComputedStyle(document.querySelector('.um .um-tools')).visibility")
+        check(vis == "hidden" and vis2 == "visible", 13, "the pencil is not shown while the agent works (the host refuses an edit then), back when it ends", [vis, vis2])
+        load("6.11-fait")
+        thread13()
+        cdp.js("window.__editFiles=['src/styles/tokens.css','src/Form.module.css','src/components/Field.tsx'];window.__posted.length=0")
+        cdp.js("document.querySelector('.um .um-tools .icon-btn').click()"); sleep(.05)
+        grew = cdp.js("(()=>{const e=document.querySelector('.editor');return e?e.getAnimations().filter(a=>a.effect&&a.effect.getTiming().duration===160).length:0})()")
+        sleep(.3)
+        e = cdp.js(ED)
+        check(e and e["text"] == ASK13 and e["thumbs"] == 1 and e["chips"] == ["form.checkout", "span.badge"], 13, "the editor keeps the message's image and elements (they were hidden and dropped)", e)
+        SW = "Renvoyer fait aussi revenir 3" + N + "fichiers comme avant ce message. Les changements faits après seront perdus, sans retour possible."
+        check(e and e["sw"] == [SW, "true", "rgb(62, 103, 255)", "switch"] and "message.editOpen" in posted(), 13,
+              "at its opening the host says what would go back: the switch line, on by default, ending « sans retour possible »", e and e["sw"])
+        check(e and e["go"][:3] == ["Revenir et renvoyer", "rgba(255, 255, 255, 0.08)", "400"] and e["cancel"][:3] == ["Annuler", "rgba(0, 0, 0, 0)", "500"], 13,
+              "…the button says what it does: « Revenir et renvoyer », neutral (it loses changes); « Annuler » ghost", e and [e["go"], e["cancel"]])
+        check(grew >= 1, 13, "…the editor grows for the switch line in 160 ms", grew)
+        tip = cdp.js("(()=>{const b=document.querySelector('.ed-sw b');b.dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}));return new Promise(r=>setTimeout(()=>{const t=document.getElementById('cb-tip');r(t&&!t.hidden?t.textContent:'')},750))})()")
+        check(tip == "src/styles/tokens.css\nsrc/Form.module.css\nsrc/components/Field.tsx", 13, "…the files' names in the tooltip of « 3 fichiers »", tip)
+        xs = cdp.js("(()=>{const t=document.querySelector('.ed-parts .thumb .x'),c=document.querySelector('.ed-parts .chip .chip-x');return [t.getAttribute('aria-label'),getComputedStyle(t).opacity,c.getAttribute('aria-label'),getComputedStyle(c).opacity]})()")
+        check(xs == ["Retirer l’image", "1", "Retirer form.checkout", "0"], 13, "an image's × always shown, an element's only on hover and focus (as in the input)", xs)
+        cdp.js("document.querySelector('.ed-sw').click()"); sleep(.2)
+        e = cdp.js(ED)
+        check(e and e["sw"][1] == "false" and e["go"][:3] == ["Renvoyer", "rgb(62, 103, 255)", "500"], 13, "switch off: « Renvoyer », in the accent", e and [e["sw"], e["go"]])
+        cdp.js("document.querySelector('.ed-sw').click()"); sleep(.2)
+        cdp.js("[...document.querySelectorAll('.ed-parts .chip')].find(c=>c.dataset.label==='span.badge').querySelector('.chip-x').click()"); sleep(.4)
+        e = cdp.js(ED)
+        check(e and e["chips"] == ["form.checkout"], 13, "an element removed leaves the row (fade, then the row closes)", e and e["chips"])
+        cdp.js("window.__posted.length=0;document.querySelector('.ed-go').click()"); sleep(.1)
+        e = cdp.js(ED)
+        check(edit_posts() == [{"text": ASK13, "elements": ["el-form"], "attachments": ["at_1"], "restore": True}], 13, "« Revenir et renvoyer » sends the text, the elements and the image kept, and the switch", edit_posts())
+        check(e and e["wait"] and e["go"][3] == "0.32" and e["go"][4] and e["cancel"][3] == "0.32", 13, "…the editor stays open, its buttons in place at 32 % and inactive, until the answer", e)
+        cdp.js("document.querySelector('.editor textarea').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))"); sleep(.05)
+        check(cdp.js("!!document.querySelector('.editor')"), 13, "…Échap does not close it while it waits")
+        # the restore fails: the editor keeps it all and says why
+        send({"type": "turn.undone", "turnId": "t1", "ok": False, "why": "locked", "file": "Checkout.tsx", "message": "Rien n'a été annulé…", "detail": "ERROR_SHARING_VIOLATION (32) · src/checkout/Checkout.tsx"}); sleep(.3)
+        e = cdp.js(ED)
+        FAIL = "Rien n’est revenu" + N + ": Checkout.tsx est ouvert dans un autre programme ou protégé contre l’écriture. Fermez-le, puis réessayez. Votre message n’est pas parti."
+        check(e and e["text"] == ASK13 and e["thumbs"] == 1 and e["chips"] == ["form.checkout"] and not e["wait"], 13, "a failed restore: the editor stays open with its text, image and element", e)
+        check(e and e["fail"] == [FAIL, "alert", "rgb(255, 123, 110)", "Checkout.tsx"], 13, "…a red line (alert) says why and what to do, the file in 500", e and e["fail"])
+        check(e and e["go"][:2] == ["Réessayer", "rgb(62, 103, 255)"] and e["focus"] == "Réessayer", 13, "…« Réessayer » in the accent takes the focus", e and [e["go"], e["focus"]])
+        check(cdp.js("!document.querySelector('.cb-conflict')"), 13, "…said in the editor only (not as « Tout annuler »'s note on the turn)")
+        cdp.call("Input.dispatchKeyEvent", type="keyDown", key="Shift", code="ShiftLeft", windowsVirtualKeyCode=16)
+        cdp.call("Input.dispatchKeyEvent", type="keyUp", key="Shift", code="ShiftLeft", windowsVirtualKeyCode=16)
+        dtip = cdp.js("(()=>{document.querySelector('.ed-fail').focus();const t=document.getElementById('cb-tip');return t&&!t.hidden?t.textContent:''})()")
+        check(dtip == "ERROR_SHARING_VIOLATION (32) · src/checkout/Checkout.tsx", 13, "…its raw cause in the chat's tooltip (keyboard focus)", dtip)
+        cdp.js("window.__posted.length=0;document.querySelector('.ed-go').click()"); sleep(.1)
+        check(edit_posts() == [{"text": ASK13, "elements": ["el-form"], "attachments": ["at_1"], "restore": True}], 13, "« Réessayer » does the same again", edit_posts())
+        send({"type": "turn.undone", "turnId": "t1", "ok": False, "why": "conflict", "conflicts": ["src/checkout/Checkout.tsx"], "message": "x"}); sleep(.3)
+        e = cdp.js(ED)
+        check(e and e["fail"] and e["fail"][0] == "Ces fichiers ont changé depuis" + N + ": Checkout.tsx. Rien n’est revenu. Coupez l’interrupteur pour renvoyer sans revenir." and e["sw"][1] == "false" and e["go"][:2] == ["Renvoyer", "rgb(62, 103, 255)"], 13,
+              "the files changed since: no « Réessayer » — the switch off, « Renvoyer » in the accent", e)
+        # « Annuler » keeps a draft; the pencil opens it as it was
+        cdp.js("(()=>{const t=document.querySelector('.editor textarea');t.value='Une colonne sous 640 px';t.dispatchEvent(new Event('input'))})()")
+        cdp.js("document.querySelector('.editor .btn.ghost').click()"); sleep(.1)
+        closed = cdp.js("!document.querySelector('.editor') && document.querySelector('.um .bubble').textContent")
+        cdp.js("document.querySelector('.um .um-tools .icon-btn').click()"); sleep(.3)
+        e = cdp.js(ED)
+        check(closed and e and e["text"] == "Une colonne sous 640 px" and e["chips"] == ["form.checkout"] and e["thumbs"] == 1, 13, "« Annuler » sends nothing and keeps what was written as a draft: the pencil opens it as it was", [closed, e])
+        # the host's own refusal (`edit.failed`)
+        cdp.js("document.querySelector('.ed-go').click()"); sleep(.05)
+        send({"type": "edit.failed", "messageId": "ut1", "why": "busy", "message": "L’agent travaille encore" + N + ": attendez la fin de sa réponse, puis réessayez. Votre message n’est pas parti."}); sleep(.3)
+        e = cdp.js(ED)
+        check(e and e["fail"] and e["fail"][0].startswith("L’agent travaille encore") and e["go"][0] == "Réessayer" and e["text"] == "Une colonne sous 640 px", 13, "a refusal by the host (`edit.failed`) is said the same way, nothing lost", e)
+        # it left: the thread redrawn by its resend; the draft goes with it
+        cdp.js("document.querySelector('.ed-go').click()"); sleep(.05)
+        thread13("Une colonne sous 640 px")
+        cdp.js("document.querySelector('.um .um-tools .icon-btn').click()"); sleep(.3)
+        e = cdp.js(ED)
+        check(e and e["text"] == "Une colonne sous 640 px" and e["chips"] == ["form.checkout", "span.badge"], 13, "sent: the editor closes with the thread redrawn, the old draft is gone", e)
+        load("6.11-fait", reduced=True)
+        thread13()
+        cdp.js("document.querySelector('.um .um-tools .icon-btn').click()"); sleep(.05)
+        grew = cdp.js("(()=>{const e=document.querySelector('.editor');return e?e.getAnimations().filter(a=>a.effect&&a.effect.getTiming().duration===160).length:-1})()")
+        check(grew == 0, 13, "reduced motion: no height glide", grew)
+
     # ------------------------------------------------------------ 5 / 9. a failed install says why; « Installer moi-même » says what it copied
     if wanted(5) or wanted(9):
         A, N = "’", " "

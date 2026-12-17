@@ -995,22 +995,56 @@ void Mentions(const std::string& query) {
         },
         [reply, shared] { reply(std::move(*shared)); });
 }
-void EditMessage(const std::string& messageId, const std::string& text, bool hasRestore, bool restore) {
-    if (turn.active || messageId.size() < 2 || messageId[0] != 'u') return;
-    const std::string turnId = messageId.substr(1); std::size_t index = convo.data.items.size(); std::vector<std::string> files;
+// QC chat 13 (Designer, board « Modifier un message, images et éléments gardés »): the editor says before the send which
+// files would go back (a switch, on by default), sends the message's elements and images again, and stays open until
+// the answer — a failure keeps the text, the parts and the queue (`edit.failed`, or the restore's own `turn.undone`).
+// The files changed since a message: those of the turns after it not already undone. `index`: the message's item.
+std::vector<std::string> EditFiles(const std::string& messageId, std::size_t& index) {
+    index = convo.data.items.size(); std::vector<std::string> files;
     for (std::size_t i = 0; i < convo.data.items.size(); ++i) {
         const auto& item = convo.data.items[i]; const auto* ty = item.Get("type"); if (!ty) continue;
         if (ty->string == "message.user") { const auto* id = item.Get("id"); if (id && id->string == messageId) index = i; }
         if (index < convo.data.items.size() && ty->string == "turn.end") { const auto* un = item.Get("undone"); const auto* ch = item.Get("changes");
             if (!(un && un->IsBool() && un->boolean) && ch && ch->IsArray()) for (const auto& c : ch->items) if (const auto* p = c.Get("path"); p && p->IsString() && files.size() < 40 && std::find(files.begin(), files.end(), p->string) == files.end()) files.push_back(p->string); }
     }
+    return files;
+}
+void EditFailed(const std::string& messageId, const char* why, const std::wstring& message) {
+    SJ::Value m = SJ::Value::Obj(); m.Set("messageId", Str(messageId)); m.Set("why", Str(std::string(why))); m.Set("message", Str(message));
+    Diag(L"edit not sent: " + W(std::string(why)));   // i18n-exempt: log detail
+    Send("edit.failed", std::move(m));
+}
+// The editor opens: the files that would go back (none when nothing can: no snapshot of the turn after it).
+void EditOpen(const std::string& messageId) {
+    if (messageId.size() < 2 || messageId[0] != 'u') return;
+    std::size_t index = 0; auto files = EditFiles(messageId, index);
     if (index >= convo.data.items.size()) return;
-    if (!hasRestore && !files.empty()) { SJ::Value m = SJ::Value::Obj(); m.Set("messageId", Str(messageId)); SJ::Value fs = SJ::Value::Arr(); for (const auto& f : files) fs.Push(Str(f)); m.Set("files", std::move(fs)); Send("edit.confirm", std::move(m)); return; }
-    auto resend = [index, text] {
+    if (!snapshotOfTurn.count(messageId.substr(1))) files.clear();
+    SJ::Value m = SJ::Value::Obj(); m.Set("messageId", Str(messageId)); SJ::Value fs = SJ::Value::Arr(); for (const auto& f : files) fs.Push(Str(f)); m.Set("files", std::move(fs));
+    Send("edit.files", std::move(m));
+}
+void EditMessage(const std::string& messageId, const std::string& text, const std::vector<std::string>& elementIds, const std::vector<std::string>& attachmentIds, bool restore) {
+    if (messageId.size() < 2 || messageId[0] != 'u') return;
+    if (turn.active) { EditFailed(messageId, "busy", TR(chat_edit_fail_busy)); return; }
+    if (!Usable()) { EditFailed(messageId, "unusable", TR(chat_edit_fail_unusable)); return; }
+    const std::string turnId = messageId.substr(1); std::size_t index = 0; EditFiles(messageId, index);
+    if (index >= convo.data.items.size()) { EditFailed(messageId, "gone", TR(chat_edit_fail_message_gone)); return; }
+    // the parts the editor kept, as they were sent (never the thread's names and thumbnails only)
+    SentParts parts; const auto kept = sentPartsConvo == convo.data.head.id ? sentParts.find(turnId) : sentParts.end(); bool missing = false;
+    for (const auto& id : elementIds) { const Element* e = nullptr; if (kept != sentParts.end()) for (const auto& x : kept->second.elements) if (x.id == id) e = &x; if (e) parts.elements.push_back(*e); else missing = true; }
+    for (const auto& id : attachmentIds) { const Attachment* a = nullptr; if (kept != sentParts.end()) for (const auto& x : kept->second.attachments) if (x.id == id) a = &x; if (a) parts.attachments.push_back(*a); else missing = true; }
+    if (missing) { EditFailed(messageId, "parts", TR(chat_edit_fail_parts)); return; }
+    auto resend = [index, text, parts, messageId]() mutable {
+        if (turn.active || !Usable()) { EditFailed(messageId, turn.active ? "busy" : "unusable", turn.active ? TR(chat_edit_fail_busy) : TR(chat_edit_fail_unusable)); return; }   // nothing erased: the editor keeps it all
         if (index < convo.data.items.size()) convo.data.items.erase(convo.data.items.begin() + std::ptrdiff_t(index), convo.data.items.end());
-        RebuildTurnMaps(); SendThread(); StartTurn(text, {}, {});
+        RebuildTurnMaps(); SendThread();
+        std::vector<std::string> els, atts;
+        for (auto& e : parts.elements) { e.annId.clear(); e.annSite.clear(); e.token.clear(); e.closeResolved = false; e.closeSummary.clear(); els.push_back(e.id); composerElements[e.id] = std::move(e); }   // a new request: its own annotation
+        for (auto& a : parts.attachments) { atts.push_back(a.id); composerAttachments[a.id] = std::move(a); }
+        StartTurn(text, els, atts);
     };
-    if (restore && snapshotOfTurn.count(turnId)) { afterUndo = [resend](bool ok) { if (ok) resend(); }; Undo(turnId, ""); } else resend();
+    // a restore that fails says why with its own `turn.undone` (the panel shows it in the editor); nothing is sent then
+    if (restore && snapshotOfTurn.count(turnId)) { afterUndo = [resend](bool ok) mutable { if (ok) resend(); }; Undo(turnId, ""); } else resend();
 }
 void SendTonAgent(); bool TonAgentMessage(const std::string& type, const SJ::Value& v);   // « Ton agent »: the first message's block (src/chat-ton-agent.h)
 void OnPanelMessage(const std::string& json) {
@@ -1183,7 +1217,8 @@ void OnPanelMessage(const std::string& json) {
     if (type == "history.search") { SendHistory(m.Text("query", 200)); return; }
     if (type == "history.select") { const std::string id = m.Id("id"); if (id.empty()) return; if (turn.active) { queue.clear(); afterTurn = [id] { SelectHistory(id); }; StopTurn(); } else SelectHistory(id); return; }
     if (type == "newChat") { if (turn.active) { queue.clear(); afterTurn = [] { NewConversation(); MaybeStartSession(); }; StopTurn(); } else { NewConversation(); MaybeStartSession(); } return; }
-    if (type == "message.edit") { EditMessage(m.Id("messageId"), m.Text("text", 400000), m.Has("restore"), m.Flag("restore")); return; }
+    if (type == "message.edit") { EditMessage(m.Id("messageId"), m.Text("text", 400000), m.Ids("elements", 10), m.Ids("attachments", 10), m.Flag("restore")); return; }   // QC chat 13
+    if (type == "message.editOpen") { EditOpen(m.Id("messageId")); return; }
     if (type == "retry") { const std::string t = m.Id("turnId"); std::string text; for (const auto& item : ShownItems()) { const auto* ty = item.Get("type"); const auto* id = item.Get("id"); const auto* tx = item.Get("text"); if (ty && ty->string == "message.user" && id && id->string == "u" + t && tx && tx->IsString()) text = tx->string; } if (text.empty()) text = LastUserText(); if (!text.empty()) SendOrQueue(text, {}, {}); return; }
     if (type == "error.action" || type == "strip.action") {
         const std::string action = m.Id("actionId");

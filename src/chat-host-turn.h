@@ -1041,6 +1041,7 @@ void StartTurn(const std::string& text, const std::vector<std::string>& elementI
     turn = Turn{}; turn.active = true; turn.id = "t" + std::to_string(++convo.turnSeq); turn.text = text; turn.startedMs = Ann::NowMs();
     for (const auto& id : elementIds) if (auto it = composerElements.find(id); it != composerElements.end()) { turn.elements.push_back(std::move(it->second)); composerElements.erase(it); }
     for (const auto& id : attachmentIds) if (auto it = composerAttachments.find(id); it != composerAttachments.end()) { turn.attachments.push_back(std::move(it->second)); composerAttachments.erase(it); }
+    KeepSentParts(turn.id, turn.elements, turn.attachments);   // QC chat 13: « Modifier » sends them again
     if (auto t = ChatTab()) turn.navStamp = t->navStamp;
     auto& head = convo.data.head; const auto now = BA::SystemNow();
     // the user's own words: the request without the chips' labels (they sit in the text where they were typed)
