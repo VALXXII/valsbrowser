@@ -725,6 +725,7 @@ inline WindowSessions::Adoption AdoptWorkspace(const std::wstring& root, const s
     if (!lock.Held()) { while (!a.live) { a.id = WindowSessions::NewId(); a.live = WindowSessions::Claim(dataDir, a.id); } return a; }
     WindowSessions::MigrateLegacy(dataDir, legacyFile);
     WindowSessions::DropClosedLeftovers(dataDir);
+    if (!WindowSessions::AnyLive(dataDir)) WindowSessions::Closed::DropAll(dataDir);   // « Onglets » 13: kept until the browser closes
     if (!requested.empty()) {
         if (WindowSessions::ValidId(requested) && (a.live = WindowSessions::Claim(dataDir, requested))) { a.id = requested; a.requested = true; }
     } else {

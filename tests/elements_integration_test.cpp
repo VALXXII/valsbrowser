@@ -568,7 +568,7 @@ int main(){
             {
                 auto keep=pages;auto second=std::make_shared<Tab>();second->uri=L"https://exemple.test/b";pages={live,second};privateWindow=true;settings.confirmCloseTabs=true;
                 const bool asked=!CloseWindowAllowed(false,nullptr);run();
-                Expect(asked&&modalOpen&&modalActive.spec.body==L"Les onglets d'une fenêtre privée ne peuvent pas être rouverts."&&modalActive.spec.bodyKeys.empty()&&modalActive.spec.checkLabel.empty(),"F4: private close: no history/Ctrl+Maj+T promise, no check");
+                Expect(asked&&modalOpen&&modalActive.spec.body==L"Les onglets d’une fenêtre privée ne peuvent pas être rouverts."&&modalActive.spec.bodyKeys.empty()&&modalActive.spec.checkLabel.empty(),"F4: private close: no history/Ctrl+Maj+T promise, no check");
                 finish(MD::CancelButton);privateWindow=false;pages=keep;
             }
             // D3 (final, through the interprocess store): a voluntary bookmark change from a private window

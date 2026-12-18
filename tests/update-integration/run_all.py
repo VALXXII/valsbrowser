@@ -421,6 +421,10 @@ def existing_fixtures() -> None:
     tabs_qa_out = ROOT / 'build/tabs-qa'
     tabs_qa_out.mkdir(parents=True, exist_ok=True)
     hosted('tabs_qa_test', [tabs_qa_out])
+    # « Onglets » 20: « En haut » <-> « Panneau latéral » glides (frames, no jump, a turn half way, reduced motion, time per frame).
+    glide_out = ROOT / 'build/layout-glide'
+    glide_out.mkdir(parents=True, exist_ok=True)
+    hosted('layout_glide_test', [ROOT, glide_out])
     # Split view hover frames (Val's « Atelier » boards « Fenêtre »): the pure state machine and geometry, then the host
     # (réduire / fermer through the real split view, the layered windows under a never-shown window, renders).
     fixture('split_frames_test', [*STRICT, 'tests/split-view/split_frames_test.cpp'])

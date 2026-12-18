@@ -937,6 +937,7 @@ HRESULT ClearLocalTracesSelected(const std::vector<bool>& c,std::int64_t since){
     if(on(0)){
         FinishHistoryRemoval();DropHistoryUndo();   // review 11: « Annuler » never brings back erased pages (the icon forgotten first, for a period)
         closedTabs.clear();if(since<=0)ClearSiteIcons();
+        if(!smoke&&!privateWindow)WindowSessions::Closed::Clear(dataDir,since>0?(unsigned long long)since:0);   // « Onglets » 13: the closed windows too
         if(smoke||privateWindow){std::vector<std::wstring> urls;for(auto& v:history.Items())if(since<=0||v.last>=since)urls.push_back(v.url);for(auto& u:urls)history.Remove(u);}
         else{std::vector<std::wstring> gone;report(TraceErase::History(dataDir,HistoryFile(),since,history,historyBase,5000,&gone),L"history");
             // Review F8: a period erase also forgets the favicons of sites no longer in the history.
