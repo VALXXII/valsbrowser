@@ -3,6 +3,10 @@
 // completed exactly once, nothing is granted by default, the sandbox bridge only accepts
 // its own tab, exact source and token, and the sandbox host only loads when the user asked.
 #include "../src/main.cpp"
+// contextToast is the notice stack (src/toast-stack.h): a check that shows one notice and presses its button, or
+// renders it, works on the newest card.
+static NativeChrome::ContextToast::Toast* NewestToast(){const size_t n=contextToast.CountForTest();return n?contextToast.CardForTest(n-1):nullptr;}
+static void ActivateNewest(int hit){if(auto* c=NewestToast())c->ActivateForTest(hit);}
 #include <cstdio>
 #include <cstdlib>
 
@@ -450,12 +454,12 @@ int main(){
                    &&contextToast.Current().message==L"Choix non enregistré"&&contextToast.Current().detail==L"Vos choix pour les sites n’ont pas pu être lus ; rien n’a été modifié."
                    &&contextToast.Current().action==L"Réessayer","not saved: the popover as it was, the notice « Choix non enregistré », the reason and « Réessayer » (Designer 17/12)");
             Expect(count(logText(),"POPUP allowed list: file not read, not saved")==1,"the log says it once");
-            contextToast.ActivateForTest(NativeChrome::ContextToast::Toast::ActionHit);run();
+            ActivateNewest(NativeChrome::ContextToast::Toast::ActionHit);run();
             Expect(contextToast.Visible()&&contextToast.Current().action==L"Réessayer"&&!PopupsAreAllowed(L"https://exemple.test")
                    &&count(logText(),"POPUP allowed list: file not read, not saved")==2,"« Réessayer » failing again: the notice comes back with that failure's reason");
             {   // Another profile shown in this window before « Réessayer » runs (its click goes through Defer): nothing written there.
                 const std::wstring other=L"build/elements-integration/popups-other",mine=dataDir;std::filesystem::remove_all(other,ec);std::filesystem::create_directories(other,ec);
-                dataDir=other;contextToast.ActivateForTest(NativeChrome::ContextToast::Toast::ActionHit);run();dataDir=mine;
+                dataDir=other;ActivateNewest(NativeChrome::ContextToast::Toast::ActionHit);run();dataDir=mine;
                 const std::string log2=logText();
                 Expect(!std::filesystem::exists(other+L"/popups-allowed")&&count(log2,"POPUP allow retry dropped: another profile is shown")==1&&log2.find("exemple")==std::string::npos
                        &&!PopupsAreAllowed(L"https://exemple.test"),"the profile changed before « Réessayer » ran: nothing written in the other profile, logged without the site");
@@ -468,7 +472,7 @@ int main(){
              SiteChoiceNoticeLeaves();Expect(contextToast.Visible(),"another notice stays");contextToast.HideNow();}
             if(allow>=0)originPrompt.Surface().ActivateForTest(MD::Dialog::ButtonHit((size_t)allow));run();   // the notice back for the last step
             std::filesystem::remove(dir+L"/popups-allowed",ec);   // readable again (the empty folder goes)
-            contextToast.ActivateForTest(NativeChrome::ContextToast::Toast::ActionHit);run();
+            ActivateNewest(NativeChrome::ContextToast::Toast::ActionHit);run();
             bool gone=true;for(const auto& b:originPrompt.Surface().CurrentSpec().buttons)gone=gone&&b.id!=OP::Id::AllowTabs;
             Expect(PopupsAreAllowed(L"https://exemple.test")&&!SiteRequest::Has(siteStates[live->serial].g.blocked,SiteRequest::Kind::Popups)&&chip().empty()&&promptOpen&&gone
                    &&originPrompt.Surface().CurrentSpec().rows.size()==1&&originPrompt.Surface().CurrentSpec().rows[0].trailing==L"Autorisés",
@@ -509,7 +513,7 @@ int main(){
                 Expect(asked&&contextToast.Visible()&&contextToast.Current().action.empty()&&contextToast.Current().detail==body+L" "+look,
                        k==0?"data: asked by another site's frame: no button, where to look":k==1?"data: the frame unknown (the engine does not say): no button":"data: a frame of no web origin: no button");
                 const size_t before=count(logText(),"POPUP refused document");
-                contextToast.ActivateForTest(CT::Toast::ActionHit);run();
+                ActivateNewest(CT::Toast::ActionHit);run();
                 Expect(contextToast.Visible()&&count(logText(),"POPUP refused document")==before,"no button: nothing to activate, no save asked, nothing logged");
             }
             Expect(count(logText(),"no button")==3,"the log says the button was left out, without the address");
@@ -529,12 +533,12 @@ int main(){
              Expect(contextToast.Visible()&&contextToast.Current().automationId==L"OtherNotice","another notice on screen: never hidden by the card's tab");contextToast.HideNow();}
             // The save that cannot run (here: a page without its engine; the same path for a page that does not run it):
             // the card comes back without the button, where to look; never silent.
-            ask(pdf,TRUE);contextToast.ActivateForTest(CT::Toast::ActionHit);run();
+            ask(pdf,TRUE);ActivateNewest(CT::Toast::ActionHit);run();
             Expect(contextToast.Visible()&&contextToast.Current().automationId==L"RefusedDocumentToast"&&contextToast.Current().action.empty()&&contextToast.Current().detail==body+L" "+look
                    &&count(logText(),"POPUP refused document not saved: its page is closed")==1,"« Enregistrer le document » that cannot run: the card again, without the button, and the log says why");
             contextToast.HideNow();
             {   // The profile changed before the save ran (its click goes through Defer): nothing, in either profile.
-                const std::wstring mine=dataDir;ask(pdf,TRUE);contextToast.ActivateForTest(CT::Toast::ActionHit);dataDir=dir+L"/other";run();dataDir=mine;
+                const std::wstring mine=dataDir;ask(pdf,TRUE);ActivateNewest(CT::Toast::ActionHit);dataDir=dir+L"/other";run();dataDir=mine;
                 Expect(!contextToast.Visible()&&count(logText(),"POPUP refused document save dropped: another profile is shown")==1,"another profile shown before the save ran: no save, no card in that profile");
             }
             Expect(ask(L"blob:https://pub.autre.test/0b8f",TRUE)&&contextToast.Current().detail==L"Ce document vient d’un autre site que la page : par sécurité, Browser ne l’ouvre pas dans un nouvel onglet. "+look
@@ -1023,7 +1027,7 @@ int main(){
             // The toast surface only exists once created (as the browser does at start): a hidden owner, disposed after the captures.
             HWND qowner=nullptr;const bool qmade=!contextToast.Window();
             if(qmade){qowner=CreateWindowExW(WS_EX_TOOLWINDOW,L"STATIC",L"owner",WS_POPUP,0,0,1200,800,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);Expect(qowner&&contextToast.Create(GetModuleHandleW(nullptr),qowner,qroot),"QC Illisible setup: toast surface created");}
-            auto shot=[&](const std::wstring& name){for(UINT dpi:{96u,192u})Expect(contextToast.RenderForTest(qroot,(std::wstring(qroot)+L"/build/popups/qc-vault-toast-"+name+L"-"+std::to_wstring(dpi)+L".png").c_str(),dpi),"QC Illisible: manager toast rendered");};
+            auto shot=[&](const std::wstring& name){for(UINT dpi:{96u,192u})Expect(NewestToast()&&NewestToast()->RenderForTest(qroot,(std::wstring(qroot)+L"/build/popups/qc-vault-toast-"+name+L"-"+std::to_wstring(dpi)+L".png").c_str(),dpi),"QC Illisible: manager toast rendered");};
             const unsigned n0=vaultNoticesShown;ShowVaultManager(false);shot(L"unreadable-fr");
             Expect(vaultNoticesShown==n0+1&&vaultLastNotice==L"Le fichier des mots de passe ne peut pas être lu. Rien n’a été effacé. Fermez les autres fenêtres de Browser, puis réessayez."&&!passwordDemo.Visible(),"QC Illisible: unreadable file: the reason and what to do, no list");
             Expect(!LoadVault(TR(vault_fill_canceled))&&vaultLastNotice==TR(vault_unreadable),"QC Illisible: filling keeps its own text");
