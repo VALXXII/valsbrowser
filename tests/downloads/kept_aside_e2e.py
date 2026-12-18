@@ -45,6 +45,16 @@ NAME_TAKEN, REMOVED, NOT_KEPT, SAVED_AS = 'rapport-annuel.pdf', 'outil-installat
 ORPHAN = 'facture-mars.pdf'   # a copy aside whose row was lost: brought back at the start (the oldest: out of the popover)
 GONE = 'notes-reunion.docx'   # kept aside, its hidden copy gone before the start (the oldest row: out of the popover's four until step 5b)
 
+# The help text (UIA HelpText) of one element: a notice's sentence after its title, read by screen readers (src/context-toast.h)
+HELP = r'''param([int]$Hwnd, [string]$Id, [string]$Out)
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$r = 'missing'
+try { $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$Hwnd)
+  $e = $root.FindFirst([System.Windows.Automation.TreeScope]::Subtree, (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)))
+  if ($e) { $r = 'help:' + $e.Current.HelpText } } catch { $r = 'error: ' + $_.Exception.Message }
+[System.IO.File]::WriteAllText($Out, $r)
+'''
+
 INVOKE = r'''param([int]$Hwnd, [string]$Id, [string]$Out)
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $r = 'missing'
@@ -78,7 +88,7 @@ def main() -> int:
     work = out / 'work'; work.mkdir()
     uia = work / 'uia.ps1'; uia.write_text(hd.UIA, encoding='utf-8')
     scripts = {}
-    for name, text in (('focus', rm.FOCUS), ('dialog', rm.DIALOG), ('dump', rm.DUMP), ('shot', rm.SHOT), ('invoke', INVOKE)):
+    for name, text in (('focus', rm.FOCUS), ('dialog', rm.DIALOG), ('dump', rm.DUMP), ('shot', rm.SHOT), ('invoke', INVOKE), ('help', HELP)):
         scripts[name] = work / f'{name}.ps1'; scripts[name].write_text(text, encoding='utf-8')
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), rm.Fixture); srv.daemon_threads = True; base = f'http://127.0.0.1:{srv.server_port}'
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -238,6 +248,7 @@ def main() -> int:
             focused, items, still, said, done, *_ = menu_delete('refus')
             toast = dn.wait(lambda: next(iter(visible_of(b.pid, 'LisiereContextToast')), None), 10)
             notice = ps(scripts['dump'], f'-Hwnd {toast}') if toast else 'no notice'
+            notice += '\n' + (ps(scripts['help'], f'-Hwnd {toast} -Id DownloadKeptDeleteFailed') if toast else '')   # the why: the notice's help text
             shot('suppression-refusee')
         finally:
             held.close()
