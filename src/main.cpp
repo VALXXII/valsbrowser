@@ -3177,7 +3177,7 @@ void InjectAudioScript(const std::shared_ptr<Tab>& t,const PopupHost::RequestPtr
 void DownloadNotice(const std::wstring& message,const std::wstring& detail,const wchar_t* automationId,std::function<void()> retry){NativeChrome::ContextToast::Spec s;s.automationId=automationId;s.icon=NativeChrome::ContextToast::Icon::Error;s.error=true;s.durationMs=0;s.message=message;s.detail=detail;if(retry)s.action=TR(print_retry);
     contextToast.Show(s,PageScreenRect(),[retry](bool actioned){if(actioned&&retry)Defer(retry);});Log(L"DOWNLOAD notice: "+message);}
 // The notice of a refused delete belongs to its profile: it leaves when the window shows another one (SwitchWorkspace).
-void DeleteKeptNoticeLeaves(){if(contextToast.Visible()&&contextToast.Current().automationId==L"DownloadKeptDeleteFailed"){contextToast.Hide();Log(L"DOWNLOAD notice left with its profile");}}   // i18n-exempt: UIA id
+void DeleteKeptNoticeLeaves(){if(contextToast.Visible(L"DownloadKeptDeleteFailed"))Log(L"DOWNLOAD notice left with its profile");contextToast.Hide(L"DownloadKeptDeleteFailed");}   // i18n-exempt: UIA id
 #include "tabs-position-icon.h"
 #include "forms-integration.h"   // #121: our list under a page field, our validation bubble (design/security-review-autofill-under-field.md)
 void SyncLatch();

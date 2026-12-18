@@ -508,7 +508,7 @@ void SiteChoiceNotSaved(ListSave why,std::function<void()> retry){
 }
 // A profile switch in this window (profile-workspace.h SwitchWorkspace): the notice of a choice not saved belongs to the
 // profile that leaves (its « Réessayer » would act there); it goes, only if it is the one shown.
-void SiteChoiceNoticeLeaves(){if(contextToast.Visible()&&contextToast.Current().automationId==L"SiteChoiceNotSaved")contextToast.Hide();}
+void SiteChoiceNoticeLeaves(){contextToast.Hide(L"SiteChoiceNotSaved");}   // that card only, wherever it is in the stack (or its queue)
 // « Ne plus bloquer » in the status popover: `requester` (the site the popover was opened about) out of the list; the
 // chip of `tab` (the popover's) leaves if it still shows that site's block (review 1: the tab may be elsewhere by now).
 bool ScreenShareUnblock(const std::wstring& requester,const std::weak_ptr<Tab>& tab){
