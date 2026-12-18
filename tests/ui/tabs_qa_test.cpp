@@ -127,7 +127,7 @@ int wmain(int argc, wchar_t** argv) {
         QaExpect(std::filesystem::exists(sessionFile) && std::filesystem::file_size(sessionFile) > 0, "13: « Effacer en quittant » keeps the session file: that sentence stays true");
         settings.restoreTabs = false;
         QaExpect(CloseWindowNote() == 2 && MD::CloseWindowSpec(12, L"", L"", CloseWindowNote()).body == TR(close_window_cleared_note),
-                 "13: « Effacer en quittant » on, not reopened: « L’historique sera effacé : ces onglets ne pourront pas être rouverts. »");
+                 "13: « Effacer en quittant » on, not reopened: « L’historique sera effacé : impossible de rouvrir ces onglets. »");
         settings.clearOnExit = false;
         QaExpect(CloseWindowNote() == 0 && MD::CloseWindowSpec(12, L"", L"", CloseWindowNote()).body == TR(close_window_history_note),
                  "13: neither: « Vous les retrouverez dans l'historique. »");

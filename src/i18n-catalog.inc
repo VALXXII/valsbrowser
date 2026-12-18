@@ -712,7 +712,7 @@ I18N(clear_item_cookies_note, L"Vous serez déconnecté de la plupart des sites.
 I18N(clear_item_downloads_note, L"Les fichiers restent sur le disque.", L"The files stay on disk.")
 I18N(clear_item_permissions_note, L"Caméra, micro, notifications…", L"Camera, microphone, notifications…")
 I18N(close_window_history_note, L"Vous les retrouverez dans l'historique.", L"You’ll find them in your history.")
-I18N(close_window_cleared_note, L"L’historique sera effacé : ces onglets ne pourront pas être rouverts.", L"Your history will be cleared: these tabs can’t be reopened.")
+I18N(close_window_cleared_note, L"L’historique sera effacé : impossible de rouvrir ces onglets.", L"Your history will be cleared: these tabs can’t be reopened.")
 I18N(key_shift, L"Maj", L"Shift")
 I18N(common_dont_ask_again, L"Ne plus demander", L"Don’t ask again")
 I18N(close_window_download_running, L"Un téléchargement est en cours et sera annulé.", L"A download is in progress and will be canceled.")
