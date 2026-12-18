@@ -172,7 +172,7 @@ try:
         code_btn = cdp.js("!!document.querySelector('[aria-label=\"Copier le code\"]')")
         check(code_btn, 15, "the code block has its « Copier le code » button")
         if code_btn:
-            N = " "
+            N = "\u00a0"   # the catalogue's no-break space before « : »
             FAILED = "Copie impossible" + N + ": une autre application utilise le presse-papiers. Réessayez."
             WB = "document.querySelector('[data-cp=\"code\"]')"
             cdp.js("(b=>{b.dataset.cp='code';b.scrollIntoView({block:'center'})})(document.querySelector('[aria-label=\"Copier le code\"]'))"); sleep(.2)   # room above it for its bubble
@@ -794,7 +794,7 @@ try:
     # of what it took back: shown in the question once; 3. a failed or cancelled « Revenir » leaves no turn marked « Revenu en
     # arrière » for a later « Tout annuler »; 4. the edit's restore with no snapshot left (`edit.failed` restoreGone)
     if wanted("review"):
-        N = " "
+        N = "\u00a0"
         PARTIAL = "Les autres fichiers sont revenus, sauf Cart.tsx" + N + ": Windows a refusé de le remplacer. Fermez-le s'il est ouvert, puis demandez à l'agent de le remettre comme avant."
         GONE = "Ce point de reprise n’existe plus. Coupez l’interrupteur pour renvoyer sans revenir."
         LOCKED = "Rien n’est revenu" + N + ": Checkout.tsx est ouvert dans un autre programme ou protégé contre l’écriture. Fermez-le, puis réessayez."
@@ -939,7 +939,7 @@ try:
         check(a == ["false", [[150, True]]], 9, "a new click: the line changes in place, its words fading in (150 ms), no new opening", a)
 
     check(_cat["agents_action_retry"][1] == _cat["chat_action_retry"][1] == "Try again", 11, "English: one word for « Réessayer » in the chat and Réglages › Agents (« Try again »)", [_cat["agents_action_retry"], _cat["chat_action_retry"]])
-    check(not any("in in " in en for _, en in _cat.values()), 11, "English: no « signing in in »", [k for k, v in _cat.items() if "in in " in v[1]])
+    check(not any(re.search(r"\bin in\b", en) for _, en in _cat.values()), 11, "English: no « signing in in »", [k for k, v in _cat.items() if re.search(r"\bin in\b", v[1])])   # a word, not « again in a moment »
 
 finally:
     try: srv.shutdown()

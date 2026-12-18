@@ -5091,7 +5091,9 @@
       L10N.en = m.locale === "en";
       if (m.strings && typeof m.strings === "object" && !Array.isArray(m.strings)) {
         const out = {};
-        for (const k of Object.keys(m.strings)) if (/^chat_cb_[a-z_]{1,40}$/.test(k) && isStr(m.strings[k], 200)) out[k] = m.strings[k];
+        // every id the host sends (PanelStrings: chat_cb_*, and the quality pass's chat_rw_*, chat_edit_*, chat_mode_*,
+        // agents_action_update…): only chat_cb_* were kept, so an English browser showed the pass's words in French
+        for (const k of Object.keys(m.strings).slice(0, 1000)) if (/^[a-z][a-z0-9_]{1,60}$/.test(k) && isStr(m.strings[k], 400)) out[k] = m.strings[k];
         L10N.strings = out;
       }
     },
