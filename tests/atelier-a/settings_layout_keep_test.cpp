@@ -148,8 +148,12 @@ int wmain(int argc, wchar_t** argv) {
     Expect(chrome.sidebar && !historyDrawer.Open(), "Historique open, the layout changed: it closes as before");
     // Quality review 16/12, « Onglets » 20: with motion, the drawer leaves the usual way first (its exit, not removed in
     // the switch's frame), then the tabs change position. Reduced motion (above): at once, as before.
-    motion.SetReducedMotion(false); historyDrawer.SetReducedMotion(false); Pump(300);
-    ShowHistory(false); Pump(900);
+    // The drawer's Show() takes Windows' « animations in windows » again (Motion::PreferredReducedMotion): on a machine
+    // where they are off (the GitHub runner), its exit would be instant. So motion is set on it AFTER it opened.
+    {   BOOL anim = FALSE; SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &anim, 0);
+        std::printf("     Windows animations in windows (SPI_GETCLIENTAREAANIMATION): %s\n", anim ? "on" : "off"); }
+    motion.SetReducedMotion(false); Pump(300);
+    ShowHistory(false); historyDrawer.SetReducedMotion(false); Pump(900);
     Expect(chrome.sidebar && historyDrawer.Open(), "motion on: Historique open in the side panel");
     SetTabsPosition(TabsPosition::Top);
     Expect(chrome.sidebar && historyDrawer.Visible() && historyDrawer.Closing(), "motion on, « En haut » chosen: the drawer starts its exit, the tabs still in the column");
