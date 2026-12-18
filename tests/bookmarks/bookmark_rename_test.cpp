@@ -164,7 +164,7 @@ int wmain(int argc,wchar_t** argv){setvbuf(stdout,nullptr,_IONBF,0);
     // Own window, shown without activation, off the user's way.
     CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,wc.lpszClassName,L"browser",WS_POPUP|WS_CLIPCHILDREN,-30000,-30000,MulDiv(1180,GetDpiForSystem(),96),MulDiv(815,GetDpiForSystem(),96),nullptr,nullptr,instance,nullptr);
     if(!window||FAILED(chrome.Init(window,base))){std::fputs("FAIL: window\n",stderr);return 1;}
-    motion.SetReducedMotion(true);chrome.SetMotion(&motion);contextMenu.Init(instance,window,base);UpdateFont();CreateBookmarkSurfaces();
+    motion.SetReducedMotion(true);chrome.SetMotion(&motion);contextMenu.Init(instance,window,base);UpdateFont();CreateBookmarkSurfaces();contextToast.Create(instance,window,base);
     auto t=std::make_shared<Tab>();t->title=L"Example";t->uri=L"https://example.com/";t->home=false;pages={t};current=0;
     ShowWindow(window,SW_SHOWNOACTIVATE);Seed();Layout();Update();UpdateWindow(window);PumpAll();
     std::printf("     window DPI %u\n",GetDpiForWindow(window));
