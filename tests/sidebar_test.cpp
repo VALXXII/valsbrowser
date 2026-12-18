@@ -285,6 +285,37 @@ int main() {
         // Thrown (the edge released under 160 with momentum): damping .85 carries the pointer's speed.
         S::Fold th; th.Set(S::Mode::Compact, 0, true, -6.f, .85f); Check(th.ColumnWidth(30) < S::Fold{}.ColumnWidth(30) - 1 || th.ColumnWidth(30) < 240, "a thrown fold moves at the gesture's speed");
     }
+    // ---- « Onglets » 18 (valeurs-onglets-panneau.md): a short window folds the favourites first, the tabs keep 3 whole
+    // rows over their 24 DIP fade (137 from the line, 126 without it); 2 rows from 414, 1 from 368, none under (248, 4 tools).
+    {
+        auto at = [](int bookmarks, float h, int held = -1, int tabs = 8) { auto in = Complete(bookmarks, tabs); in.height = h; in.foldRows = held; return S::Compute(in); };
+        auto wholeRows = [](const S::Layout& L) { int n = 0; for (const auto& t : L.tabs) if (t.top >= L.tabsView.top - .01f && t.bottom <= L.tabsView.bottom - 24 + .01f) ++n; return n; };
+        Check(Near(S::Complete::keepWithLine, 137) && Near(S::Complete::keepWithoutLine, 126), "18: 137 DIP with the line, 126 without");
+        {   const auto L = at(40, 414); Check(L.foldRows == 2 && L.grid.tiles.size() == 10 && !L.toggleOpens && !L.gridToggle.Empty() && !L.line.Empty(), "18: 414 high, 40 bookmarks: 2 rows, « Tous les favoris » unfolds in place");
+            Check(Near(L.tabsView.bottom - L.line.top, 137) && wholeRows(L) == 3, "18: 414: exactly 137 from the line, 3 whole rows over the fade"); }
+        {   const auto L = at(40, 413); Check(L.foldRows == 1 && L.grid.tiles.size() == 5 && L.toggleOpens && Near(L.gridToggle.top, L.grid.view.bottom + 6), "18: 413: 1 row, « Tous les favoris » opens the popover");
+            Check(L.tabsView.bottom - L.line.top >= 137 && wholeRows(L) >= 3, "18: 413: still 3 whole rows"); }
+        {   const auto L = at(40, 368); Check(L.foldRows == 1 && Near(L.tabsView.bottom - L.line.top, 137) && wholeRows(L) == 3, "18: 368: 1 row, exactly 137"); }
+        {   const auto L = at(40, 367); Check(L.foldRows == 0 && L.grid.tiles.empty() && L.toggleOpens && Same(L.gridToggle, 8, 92, 240, 116) && L.line.Empty(), "18: 367: no row of tiles, « Tous les favoris » alone, no line");
+            Check(Near(L.tabs[0].top, 126) && wholeRows(L) >= 3, "18: 367: the first tab where the line was (11 DIP back), 3 whole rows"); }
+        {   const auto L = at(40, 300); Check(L.foldRows == 0 && L.line.Empty() && Near(L.tabs[0].top, 126) && Near(L.tabs[2].bottom, 226), "18: 300 (the window's least): no tiles, the tab rows from 126"); }
+        for (float h = 300; h <= 760; h += 1) {
+            const auto L = at(40, h); const bool ok = L.foldRows == (h >= 414 ? 2 : h >= 368 ? 1 : 0);
+            if (!ok) { Check(false, "18: one set of thresholds, 414 / 368"); break; }
+            if (L.foldRows > 0 && wholeRows(L) < 3) { Check(false, "18: with a row of tiles, never fewer than 3 whole tab rows"); break; }
+        }
+        Check(at(40, 420, 1).foldRows == 1 && at(40, 422, 1).foldRows == 2 && at(40, 413, 2).foldRows == 1 && at(40, 414, 2).foldRows == 2, "18: hysteresis: back to 2 rows only from 422 (8 above), down at 413");
+        Check(at(40, 375, 0).foldRows == 0 && at(40, 376, 0).foldRows == 1 && at(40, 367, 1).foldRows == 0, "18: hysteresis: 1 row back from 376, gone under 368");
+        {   const auto L = at(5, 368); Check(L.foldRows == 1 && L.grid.tiles.size() == 5 && L.gridToggle.Empty() && !L.toggleOpens, "18: 5 bookmarks: their one row from 368, nothing hidden"); }
+        {   const auto L = at(5, 367); Check(L.foldRows == 0 && L.toggleOpens && !L.gridToggle.Empty() && L.line.Empty(), "18: 5 bookmarks under 368: « Tous les favoris (5) » alone"); }
+        {   const auto L = at(8, 413); Check(L.foldRows == 1 && L.grid.tiles.size() == 5 && L.toggleOpens && !L.gridToggle.Empty(), "18: 8 bookmarks on 1 row: the 3 others behind « Tous les favoris »"); }
+        {   const auto L = at(0, 338); Check(L.foldRows == 1 && L.emptyGrid && !L.line.Empty(), "18: no bookmark: the empty tile from 338"); }
+        {   const auto L = at(0, 337); Check(L.foldRows == 0 && !L.emptyGrid && L.gridBlock.Empty() && L.gridToggle.Empty() && L.line.Empty() && Near(L.tabs[0].top, 92), "18: no bookmark under 338: nothing, the tabs under the address"); }
+        {   auto in = Complete(40, 8); in.height = 413; in.gridOpen = true; const auto L = S::Compute(in); Check(!L.gridOpen && L.foldRows == 1, "18: unfolded in a window under 414: folded"); }
+        {   auto in = Complete(40, 8); in.height = 738; in.gridOpen = true; const auto L = S::Compute(in); Check(L.gridOpen && L.foldRows == 2, "18: tall window: unfolds as before"); }
+        {   auto in = Complete(-1, 8); in.height = 300; const auto L = S::Compute(in); Check(L.foldRows == -1 && !L.line.Empty(), "18: no grid (bar hidden): the line stays"); }
+        Check(at(40, 738).foldRows == 2 && Same(at(40, 738).line, 12, 218, 236, 219), "18: a tall window as before (2 rows, the line at 218)");
+    }
     // ---- Hover (400 ms).
     {
         S::Hover v; v.Enter(0);

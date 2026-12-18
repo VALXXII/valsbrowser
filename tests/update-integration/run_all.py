@@ -425,6 +425,11 @@ def existing_fixtures() -> None:
     glide_out = ROOT / 'build/layout-glide'
     glide_out.mkdir(parents=True, exist_ok=True)
     hosted('layout_glide_test', [ROOT, glide_out])
+    # A crash must not lose the open tabs: the session saved while browsing (grouped, never identical, never private, the
+    # close last, the toast once), the write's time on 128 tabs.
+    autosave_out = ROOT / 'build/session-autosave'
+    autosave_out.mkdir(parents=True, exist_ok=True)
+    hosted('session_autosave_test', [ROOT, autosave_out])
     # Split view hover frames (Val's « Atelier » boards « Fenêtre »): the pure state machine and geometry, then the host
     # (réduire / fermer through the real split view, the layered windows under a never-shown window, renders).
     fixture('split_frames_test', [*STRICT, 'tests/split-view/split_frames_test.cpp'])

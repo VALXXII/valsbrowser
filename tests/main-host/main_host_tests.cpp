@@ -68,6 +68,9 @@ namespace Hosted::tabs_qa_test {
 namespace Hosted::layout_glide_test {
 #include "../ui/layout_glide_test.cpp"
 }
+namespace Hosted::session_autosave_test {
+#include "../ui/session_autosave_test.cpp"
+}
 #undef main
 #undef wmain
 
@@ -99,6 +102,7 @@ int wmain(int argc, wchar_t** argv) {
     HOSTED(duplicate_tab_test)
     HOSTED(tabs_qa_test)
     HOSTED(layout_glide_test)
+    HOSTED(session_autosave_test)
     std::fprintf(stderr, "usage: main_host_tests <test> [its arguments]\ntests:%s\n", known.c_str());
     return 2;
 }

@@ -68,6 +68,15 @@ inline constexpr float lineInset = 4, lineAfter = 8, tabRow = 32, tabGap = 2, ta
 inline constexpr float close = 24, closePadRight = 4, closeGlyph = 12;
 // « Outils (tiroirs) » 1Q0B-0: a 1 DIP #FFFFFF0F top border, padding-top 8, buttons 32 high sharing the width, gap 2.
 inline constexpr float toolsLead = 1 + 8, tool = 32, toolGap = 2;
+// « Onglets » 18 (valeurs-onglets-panneau.md, Designer 16/12): in a short window the folded grid shows 2, then 1, then
+// no row of tiles, so that the tabs keep 3 whole rows over the list's 24 DIP fade: 137 from the line above them
+// (1 + 8 + 2 + 3 x 34 - 2 + 2 + 24), 126 without it (no row of tiles: the line goes, its 11 DIP back to the tabs). A row
+// comes back 8 DIP above the height it left at (hysteresis). One set of thresholds whatever the number of bookmarks:
+// a row of tiles is counted with « Tous les favoris (N) » under it (248 wide, 4 tools: 2 rows from 414, 1 from 368).
+inline constexpr int keepRows = 3;
+inline constexpr float listFade = 24, foldHysteresis = 8;
+inline constexpr float keepWithLine = 1 + lineAfter + tabGap + keepRows * (tabRow + tabGap) - tabGap + tabGap + listFade;   // 137
+inline constexpr float keepWithoutLine = keepRows * (tabRow + tabGap) - tabGap + tabGap + listFade;                         // 126
 }
 // Compact column (reference « Favoris · fenêtre étroite » 1WC7-0, Val's retouch, pasted on 02, 03, 10, 11, 12,
 // « compact, 40 »): 40 wide, padding 4, gap 12; items 40 wide (they reach the column's edges).
@@ -203,6 +212,8 @@ inline constexpr float annotateX = 47.5f, annotateY = 239.5f, annotateW = 14, an
 inline constexpr const char* folder = "M216,72H131.31L104,44.69A15.86,15.86,0,0,0,92.69,40H40A16,16,0,0,0,24,56V200.62A15.4,15.4,0,0,0,39.38,216H216.89A15.13,15.13,0,0,0,232,200.89V88A16,16,0,0,0,216,72ZM40,56H92.69l16,16H40Z";
 inline constexpr const char* caretDown = "M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,53.66,90.34L128,164.69l74.34-74.35a8,8,0,0,1,11.32,11.32Z";
 inline constexpr const char* caretUp = "M213.66,165.66a8,8,0,0,1-11.32,0L128,91.31,53.66,165.66a8,8,0,0,1-11.32-11.32l80-80a8,8,0,0,1,11.32,0l80,80A8,8,0,0,1,213.66,165.66Z";
+// « Onglets » 18: « Tous les favoris » opening the popover (Phosphor caret-right, regular).
+inline constexpr const char* caretRight = "M181.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L164.69,128,90.34,53.66a8,8,0,0,1,11.32-11.32l80,80A8,8,0,0,1,181.66,133.66Z";
 inline constexpr const char* more = "M141.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L124.69,128,50.34,53.66A8,8,0,0,1,61.66,42.34l80,80A8,8,0,0,1,141.66,133.66Zm80-11.32-80-80a8,8,0,0,0-11.32,11.32L204.69,128l-74.35,74.34a8,8,0,0,0,11.32,11.32l80-80A8,8,0,0,0,221.66,122.34Z";
 }
 
@@ -312,6 +323,7 @@ struct Input {
     int bookmarks = 0;            // bar bookmarks (0 with `grid`: the empty tile)
     bool gridOpen = false;        // complete: « Tous les favoris » unfolded
     float gridScroll = 0;         // complete, unfolded: the grid's own scroll
+    int foldRows = -1;            // complete: the folded grid's rows shown so far (« Onglets » 18 hysteresis); -1: none yet
     int tabs = 0;                 // tab rows (the « + Nouvel onglet » row comes after them)
     int tools = 4;                // footer buttons
     float scroll = 0;             // tab list scroll (clamped)
@@ -379,6 +391,9 @@ struct Layout {
     // » / « Réduire », empty when everything fits). Compact: `tiles` (up to 5; with `more`, the 5th is « » »).
     Box gridBlock;                // the whole block (tiles + toggle row): empty without a grid
     Grid grid; Box gridToggle; bool gridOpen = false;
+    // « Onglets » 18: the folded grid's rows of tiles shown (2, 1, 0; -1 without a grid), and whether « Tous les
+    // favoris (N) » opens the popover of all the bookmarks (fewer than 2 rows) instead of unfolding in place.
+    int foldRows = -1; bool toggleOpens = false;
     Box manage;                   // complete, unfolded: « Gérer les favoris » (empty otherwise)
     bool emptyGrid = false;       // « Toujours » with no bookmark: one tile (complete: the full row)
     std::vector<Box> tiles; bool more = false;
@@ -426,6 +441,22 @@ inline void PlaceSplit(Layout& L) {
     }
 }
 
+// « Onglets » 18: the folded grid's block with `rows` rows of tiles (counted with « Tous les favoris (N) » under them; none:
+// that row alone; no bookmark: the empty tile or nothing), and the rows the tabs leave it: the most that keep 137 DIP
+// from the line to the tools (126 without it), a row coming back only 8 DIP above where it left (`held`, -1: none).
+inline float FoldBlock(int rows, bool empty) {
+    namespace C = Complete;
+    if (empty) return rows > 0 ? C::tile : 0.f;
+    return rows > 0 ? rows * C::tile + (rows - 1) * C::tileGap + C::tileGap + C::toggleRow : C::toggleRow;
+}
+inline int FoldRows(float shared, int most, bool empty, int held) {
+    namespace C = Complete;
+    for (int rows = most; rows > 0; --rows) {
+        const float need = FoldBlock(rows, empty) + C::gap + C::keepWithLine + (held >= 0 && rows > held ? C::foldHysteresis : 0.f);
+        if (shared >= need) return rows;
+    }
+    return 0;
+}
 inline Layout ComputeHidden(const Input& in);
 inline Layout Compute(const Input& in) {
     if (in.hidden) return ComputeHidden(in);
@@ -483,26 +514,32 @@ inline Layout Compute(const Input& in) {
         const float tw = (r - l - C::toolGap * (tools - 1)) / tools;
         for (int i = 0; i < tools; ++i) { const float x = l + i * (tw + C::toolGap); L.tools.push_back({x, footer + C::toolsLead, x + tw, footer + C::toolsLead + C::tool}); }
         // Grid B: two rows folded; unfolded up to five then scrolling; the toggle row only when it does not all fit.
+        // « Onglets » 18: fewer folded rows in a short window (FoldRows); none: no line above the tabs.
+        bool line = true;
         if (in.grid) {
-            if (in.bookmarks <= 0) { L.emptyGrid = true; L.gridBlock = {l, y, r, y + C::tile}; L.tiles.push_back(L.gridBlock); y = L.gridBlock.bottom + C::gap; }
+            const bool empty = in.bookmarks <= 0; const int n = std::max(0, in.bookmarks), cols = Columns(r - l);
+            const int most = empty ? 1 : std::min(C::foldedRows, (n + cols - 1) / cols);
+            L.foldRows = FoldRows((footer - C::gap) - y, most, empty, in.foldRows); line = L.foldRows > 0;
+            if (empty) { if (L.foldRows > 0) { L.emptyGrid = true; L.gridBlock = {l, y, r, y + C::tile}; L.tiles.push_back(L.gridBlock); y = L.gridBlock.bottom + C::gap; } }
             else {
-                const int n = in.bookmarks, cols = Columns(r - l);
-                const bool folds = n > cols * C::foldedRows;
-                L.gridOpen = folds && in.gridOpen;
-                if (!L.gridOpen) L.grid = MakeGrid(l, y, r - l, std::min(n, cols * C::foldedRows), C::foldedRows, 0);
+                const bool folds = n > cols * C::foldedRows, hides = n > cols * L.foldRows;
+                L.gridOpen = folds && in.gridOpen && L.foldRows == C::foldedRows;
+                L.toggleOpens = hides && L.foldRows < C::foldedRows;
+                if (!L.gridOpen && L.foldRows <= 0) L.grid.view = {l, y, r, y};
+                else if (!L.gridOpen) L.grid = MakeGrid(l, y, r - l, std::min(n, cols * L.foldRows), L.foldRows, 0);
                 else {
                     // The tabs keep at least half of what the grid block and the tabs share.
                     const float shared = (footer - C::gap) - y, maxGrid = shared / 2 - C::tileGap - C::toggleRow - C::tileGap - C::manage;
                     L.grid = MakeGrid(l, y, r - l, n, C::openRows, in.gridScroll, maxGrid);
                 }
                 float bottom = L.grid.view.bottom;
-                if (folds) { L.gridToggle = {l, bottom + C::tileGap, r, bottom + C::tileGap + C::toggleRow}; bottom = L.gridToggle.bottom; }
+                if (folds || hides) { const float t = L.foldRows > 0 || L.gridOpen ? bottom + C::tileGap : bottom; L.gridToggle = {l, t, r, t + C::toggleRow}; bottom = L.gridToggle.bottom; }
                 if (L.gridOpen) { L.manage = {l, bottom + C::tileGap, r, bottom + C::tileGap + C::manage}; bottom = L.manage.bottom; }
                 L.gridBlock = {l, y, r, bottom}; y = bottom + C::gap;
             }
         }
-        L.line = {l + C::lineInset, y, r - C::lineInset, y + 1};
-        L.tabsView = {l, y + 1 + C::lineAfter, r, std::max(y + 1 + C::lineAfter, footer - C::gap)};
+        if (line) { L.line = {l + C::lineInset, y, r - C::lineInset, y + 1}; L.tabsView = {l, y + 1 + C::lineAfter, r, std::max(y + 1 + C::lineAfter, footer - C::gap)}; }
+        else L.tabsView = {l, y - C::tabGap, r, std::max(y - C::tabGap, footer - C::gap)};   // the first row where the line was: its 11 DIP to the tabs
         const float pitch = C::tabRow + C::tabGap, lead = C::tabGap;
         L.split = SplitRows(in.groups, in.tabs); const auto shift = SplitShift(L.split, C::tabGap);   // split view blocks
         L.content = lead + (in.tabs + 1) * pitch - C::tabGap + shift.back();
