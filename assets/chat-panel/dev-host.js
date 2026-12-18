@@ -388,7 +388,7 @@
     "6.7c-modifier": [st(conv("Bouton de paiement")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", "Le bouton devrait être aligné à droite, et passer en pleine largeur sous 768 px.", null, [])].concat(doneTurn("t1")) },
       click(".um .um-tools .icon-btn")],
     "6.7c-modifier-confirmer": [st(conv("Bouton de paiement")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", "Le bouton devrait être aligné à droite, et passer en pleine largeur sous 768 px.", null, [])].concat(doneTurn("t1")) },
-      click(".um .um-tools .icon-btn"), wait(30), click(".editor .send"), wait(80)],
+      click(".um .um-tools .icon-btn"), wait(80)],
     "6.7d-erreur": [st(conv("Titre de la page")), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", "Fais pareil pour le titre de la page.", null, []),
         { type: "turn.start", turnId: "t1", model: "Sonnet 5.5", effort: "Élevé" },
         { type: "toolCall", turnId: "t1", id: "r1", title: "A lu Header.tsx", kind: "read", status: "completed" },
@@ -783,6 +783,15 @@
     signingIn: () => ({ icon: "wifi", ink: "accent", status: "Connexion…", action: { id: "cancel", label: "Annuler", strong: false } }),
     failed: () => ({ icon: "error", ink: "danger", status: "Échec de l'installation", manual: "Installer moi-même ↗", action: { id: "retry", label: "Réessayer", strong: false } }),
     signInFailed: () => ({ icon: "error", ink: "danger", status: "Échec de la connexion", action: { id: "retry", label: "Réessayer", strong: false } }),
+    // QC chat 5 / 9: the reason under the state (the host's catalogue), its raw cause for the tooltip, the copy line
+    network: () => ({ icon: "error", ink: "danger", status: "Échec de l'installation", manual: "Installer moi-même ↗", action: { id: "retry", label: "Réessayer", strong: false },
+                      reason: "Pas d’accès à Internet (ou proxy bloquant). Vérifiez votre réseau, puis réessayez.", detail: "Invoke-RestMethod: The remote name could not be resolved: 'claude.ai'" }),
+    policy: () => ({ icon: "error", ink: "danger", status: "Échec de l'installation", manual: "Installer moi-même ↗", action: { id: "retry", label: "Réessayer", strong: false }, manualFirst: true,
+                     reason: "PowerShell est bloqué par une règle de l’administrateur. Installez Claude Code vous-même, ou demandez au service informatique." }),
+    signInLate: () => ({ icon: "error", ink: "danger", status: "Échec de la connexion", action: { id: "retry", label: "Réessayer", strong: false },
+                         reason: "Connexion au compte non terminée en 15 minutes. Réessayez, puis terminez-la dans la page qui s’ouvre." }),
+    copied: () => Object.assign(TA_ROW.network(), { copy: { ok: true, text: "Commande copiée : collez-la dans PowerShell." } }),
+    refused: () => Object.assign(TA_ROW.network(), { copy: { ok: false, text: "Copie impossible. Copiez la commande depuis la page officielle avec Ctrl+C.", detail: "Clipboard refused: Access is denied. (5)" } }),
   };
   const RAF2 = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));   // the next message in a frame of its own
   const MARK = () => { window.__mark = posted.length; };   // a scenario's checkpoint: what the page posted until then
@@ -797,6 +806,10 @@
     "ta-erreur": [st(TA_AGENTS), { type: "thread.reset", conversationId: "new", items: [] }, ta("failed", "signedOut")],
     "ta-desktop": [st(TA_AGENTS), { type: "thread.reset", conversationId: "new", items: [] }, ta("desktop", "absent")],
     "ta-connexion": [st(TA_AGENTS), { type: "thread.reset", conversationId: "new", items: [] }, ta("old", "signingIn")],
+    "ta-raison": [st(TA_AGENTS), { type: "thread.reset", conversationId: "new", items: [] }, ta("network", "signInLate")],   // QC chat 5
+    "ta-raison-regle": [st(TA_AGENTS), { type: "thread.reset", conversationId: "new", items: [] }, ta("policy", "signedOut")],   // QC chat 5: PowerShell blocked
+    "ta-copie": [st(TA_AGENTS), { type: "thread.reset", conversationId: "new", items: [] }, ta("copied", "signedOut")],   // QC chat 9
+    "ta-copie-refusee": [st(TA_AGENTS), { type: "thread.reset", conversationId: "new", items: [] }, ta("refused", "signedOut")],   // QC chat 9
     "ta-connexion-echec": [st(TA_AGENTS), { type: "thread.reset", conversationId: "new", items: [] }, ta("absent", "signInFailed")],
     "ta-pret": [st(), { type: "thread.reset", conversationId: "new", items: [] }, ta("absent", "signedOut", { show: false })],
     "ta-fil": [st(TA_AGENTS), { type: "thread.reset", conversationId: "c1", items: [userMsg("u1", "Plus grand")] }, ta("absent", "signedOut")],
@@ -895,14 +908,15 @@
       case "ready": run(); break;
       case "mention.query": send({ type: "mentions", query: m.query, elements: [EL, EL2], files: [{ path: "Checkout.tsx", dir: "src/pages" }] }); break;
       case "history.open": if (!window.__historyLoaded) send({ type: "history", items: [] }); break;
-      case "message.edit": if (m.restore == null) send({ type: "edit.confirm", messageId: m.messageId, files: ["src/styles/checkout.css"] }); break;
+      // QC chat 13: the files that would go back, said at the editor's opening (a test may set its own); the send waits for the test's answer
+      case "message.editOpen": send({ type: "edit.files", messageId: m.messageId, files: window.__editFiles || ["src/styles/checkout.css"] }); break;
       case "setModel":   // another provider's model: the host starts a new conversation with that agent
         if (m.agentId && m.agentId !== (window.__agentId || "claude-code")) { window.__agentId = m.agentId; send({ type: "state", agentId: m.agentId, model: m.id, conversation: null }); send({ type: "thread.reset", conversationId: "new", items: [] }); }
         else send({ type: "state", model: m.id });
         break;
       case "setEffort": send({ type: "state", effort: m.id }); break;
       case "setMode": send({ type: "state", mode: m.id }); break;
-      case "copy": send({ type: "copy.done", ok: true }); break;
+      case "copy": if (window.__copyOk !== null) send({ type: "copy.done", ok: window.__copyOk !== false }); break;   // a test sets false (refused) or null (it answers itself)
       case "pickElement": send({ type: "pick.state", active: !!m.active }); break;
       case "setAgent": send({ type: "state", agentId: m.id, model: m.id === "codex" ? "terra" : "sonnet", conversation: null }); send({ type: "thread.reset", conversationId: "new", items: [] }); break;
       case "checkpoint.viewChanges": if (window.__noChangesDiff) break; send({ type: "changes.diff", turnId: m.turnId, diffs: /^c-/.test(window.__scenarioName || "") && window.__scenarioName !== "c-diff-plusieurs-fichiers" ? [C_DIFF] : FULL_DIFFS }); break;

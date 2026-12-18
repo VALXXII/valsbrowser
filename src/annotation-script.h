@@ -1656,6 +1656,11 @@ function cmd(op, arg) {
   if (op === 'cmarks') return cmSet(arg);   // Mode Commentaire: the ids found in this page
   if (op === 'follow') return followSet(arg);
   if (op === 'peek') return peekSet(arg);   // R26: { selector, active }
+  if (op === 'has') {   // chat (Designer 17 Dec 2026): which of these selectors has its element in the page now
+    var hs = [], hl = Array.isArray(arg) ? arg : [];
+    for (var hi = 0; hi < hl.length && hi < 50; hi++) { var he = null; try { he = D.querySelector(String(hl[hi])); } catch (e) {} hs.push(!!he); }   // as « peek » finds it
+    return hs;
+  }
   if (op === 'ctrl') { hostCtrl = !!arg; setCtrl(hostCtrl); return true; }   // final pass 1, R31: Ctrl from the host's keyboard
   if (op === 'xoSelect') return xoSelect(+arg);   // iframes case 2: the card's « Annoter le cadre »
 }
@@ -1710,7 +1715,7 @@ inline std::wstring PageCommand(const std::wstring& nonce, const std::wstring& o
 inline std::wstring PageQuery(const std::wstring& nonce, const std::wstring& what, const std::wstring& argJson = L"null") {
     return L"(function(){try{var h=window[Symbol.for('browser.annotation')];if(h&&h.nonce==='" + nonce + L"'){" +
            (what == L"source" ? std::wstring(L"return JSON.stringify(h.source());") : what == L"sources" ? std::wstring(L"return JSON.stringify(h.sources());") : what == L"served" ? std::wstring(L"return JSON.stringify(h.served?h.served():[]);") :
-            what == L"cmarks" ? L"return JSON.stringify(h.cmd('cmarks'," + argJson + L")||[]);" : L"return JSON.stringify(!!h.cmd('" + what + L"'," + argJson + L"));") +
+            what == L"cmarks" || what == L"has" ? L"return JSON.stringify(h.cmd('" + what + L"'," + argJson + L")||[]);" : L"return JSON.stringify(!!h.cmd('" + what + L"'," + argJson + L"));") +
            L"}}catch(e){}return '';})()";
 }
 }} // namespace NativeChrome::Annotations

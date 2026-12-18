@@ -79,6 +79,12 @@ static void ChatView() {
     Expect(ChatAgentStatus::FailureCause(st(S::NotInstalled, R::TooOld), E::ProcessExited) == E::CliTooOld, "turn failure: CLI too old → « trop ancienne » + Installer");
     Expect(ChatAgentStatus::FailureCause(st(S::Ready), E::ProcessExited) == E::ProcessExited, "turn failure: still ready → « X s'est arrêté » + Réessayer (never the generic card)");
     Expect(ChatAgentStatus::FailureCause(st(S::Error, R::SignInFailed), E::AuthRequired) == E::AuthRequired, "turn failure: a failed sign-in → « pas connecté »");
+    // QC chat 3: the chat's download failed — its cause in words, never « Vérifiez la connexion » for a disk or a damaged file
+    using P = RT::PrepareError; using W = ChatAgentStatus::PrepareWhy;
+    Expect(ChatAgentStatus::WhyPrepareFailed(P::Network) == W::Network, "prepare failed: network → « pas d'accès à Internet »");
+    Expect(ChatAgentStatus::WhyPrepareFailed(P::Disk) == W::Disk, "prepare failed: disk → « plus de place ou accès refusé »");
+    Expect(ChatAgentStatus::WhyPrepareFailed(P::Integrity) == W::Damaged && ChatAgentStatus::WhyPrepareFailed(P::Archive) == W::Damaged, "prepare failed: fingerprint or archive → « téléchargement abîmé »");
+    Expect(ChatAgentStatus::WhyPrepareFailed(P::Refused) == W::Other && ChatAgentStatus::WhyPrepareFailed(P::None) == W::Other, "prepare failed: anything else → its own words, never the network's");
 }
 
 static void Classification() {

@@ -5,6 +5,7 @@
 #include <string>
 
 #include "agent-status.h"
+#include "agent-reason-text.h"   // QC chat 5: why it failed
 #include "annotation-settings.h"
 
 namespace AnnotationSettings {
@@ -30,6 +31,7 @@ inline ChatAgent FromStatus(const AgentStatus::Status& s) {
         // Cancelled (the browser closed during it) is never shown: the next detection says what is there.
         a.state = s.reason == R::Cancelled ? ChatState::Unknown
                 : s.reason == R::SignInFailed || s.reason == R::SignInTimeout ? ChatState::SignInFailed : ChatState::InstallFailed;
+        a.reason = AgentReasonText::Text(s); a.detail = AgentReasonText::Detail(s); a.manualFirst = AgentReasonText::ManualFirst(s);   // QC chat 5
         break;
     default: a.state = ChatState::Unknown; break;
     }

@@ -450,7 +450,7 @@ void NewConversation() {
     DisposeSession(L"new conversation");   // i18n-exempt: log reason
     convo = Convo{}; auto& h = convo.data.head; h.id = NewId("c_"); h.origin = site.origin; h.siteLabel = site.label; h.agentId = agentId; h.folder = folder; h.createdAt = h.updatedAt = BA::SystemNow();
     queue.clear(); RebuildTurnMaps(); doneMarkSelector.clear();   // the composer (text, chips, images) is the user's draft: it stays
-    ClearStrip("auth"); ClearStrip("undo"); waitingPermissions.clear();
+    ClearStrip("auth"); ClearStrip("undo"); ClearStrip("save"); ClearStrip("open"); waitingPermissions.clear();
     SendState(); SendThread(); SendQueue();
 }
 void SendHistory(const std::string& query) {
@@ -469,7 +469,33 @@ void SendHistory(const std::string& query) {
                      o.Set("updatedAt", Str(Iso(h.updatedAt))); o.Set("running", SJ::Value::Bool(turn.active && h.id == convo.data.head.id)); o.Set("current", SJ::Value::Bool(h.id == convo.data.head.id));
                      items.Push(std::move(o));
                  }
-                 SJ::Value m = SJ::Value::Obj(); m.Set("items", std::move(items)); if (!query.empty()) m.Set("query", Str(query)); Send("history", std::move(m));
+                 SJ::Value m = SJ::Value::Obj(); m.Set("items", std::move(items)); if (!query.empty()) m.Set("query", Str(query));
+                 // QC chat 17: the store keeps 200 conversations, all sites together (ChatStore::MaxConversations): the total,
+                 // and from 190 on the next one deleted (the oldest written) — the history's last line says it
+                 m.Set("total", SJ::Value::Int(static_cast<int>(out->size()))); m.Set("max", SJ::Value::Int(static_cast<int>(ChatStore::MaxConversations)));
+                 if (out->size() >= ChatStore::MaxConversations - 10 && !out->empty()) {
+                     const auto& h = out->back(); SJ::Value o = SJ::Value::Obj(); o.Set("id", Str(h.id)); o.Set("title", Str(h.title.empty() ? T8(I18n::Id::chat_title_new) : h.title));
+                     o.Set("siteLabel", Str(h.siteLabel)); o.Set("updatedAt", Str(Iso(h.updatedAt))); o.Set("thisSite", SJ::Value::Bool(h.origin == site.origin)); m.Set("oldest", std::move(o));
+                 }
+                 Send("history", std::move(m));
+             });
+}
+// QC chat 17: « Ouvrir « … » » on the next conversation deleted, of another site: its site in a new tab; the chat prepared
+// for that site within a minute opens it (PrepareChat). Of this site, the panel opens it as a row of the list.
+struct PendingOpen { std::string origin, id; double at = 0; } pendingOpen;
+void SelectHistory(const std::string& id);
+void OpenOldest(const std::string& id) {
+    if (id.empty()) return;
+    auto out = std::make_shared<std::vector<ChatStore::Header>>();
+    Ann::Run([out] { *out = History().List(); },
+             [out, id] {
+                 for (const auto& h : *out) if (h.id == id) {
+                     if (h.origin == site.origin) { if (!turn.active) SelectHistory(id); return; }
+                     if (h.origin.rfind("http://", 0) != 0 && h.origin.rfind("https://", 0) != 0) { Diag(L"the next conversation deleted is of a site that cannot be opened again"); return; }   // i18n-exempt: log detail
+                     pendingOpen = PendingOpen{h.origin, id, Ann::NowMs()};
+                     ::NewTab(W(h.origin));
+                     return;
+                 }
              });
 }
 void ForgetKept(const std::string& id);   // chat-comment.h
@@ -477,8 +503,11 @@ void SelectHistory(const std::string& id) {
     if (id == convo.data.head.id) { SendState(); SendThread(); return; }
     auto out = std::make_shared<ChatStore::Conversation>(); auto ok = std::make_shared<bool>(false);
     Ann::Run([out, ok, id] { *ok = History().Load(id, *out); },
-             [out, ok] {
-                 if (!*ok || out->head.origin != site.origin || turn.active) return;
+             [out, ok, id] {
+                 // QC chat 16: a conversation whose file can no longer be read says so (never a silent closed history)
+                 if (!*ok) { Diag(L"conversation " + W(id) + L" could not be read: its file is missing or damaged"); Strip("open", "neutral", TR(chat_strip_not_opened)); return; }   // i18n-exempt: log detail
+                 if (out->head.origin != site.origin || turn.active) return;
+                 ClearStrip("open"); ClearStrip("save");
                  DisposeSession(L"another conversation"); convo = Convo{}; convo.data = std::move(*out); convo.preambleSent = convo.data.head.promptVersion == ChatPrompt::Version;   // i18n-exempt: log reason
                  ForgetKept(convo.data.head.id);   // a copy kept in memory (opening time) would be an older one from now on
                  if (AgentOf(convo.data.head.agentId)) agentId = convo.data.head.agentId;
@@ -831,6 +860,11 @@ void PrepareChat(const std::shared_ptr<Tab>& t, bool force = false) {
         if (!sessionReady && pendingEffort.empty()) pendingEffort = it->second.effort;   // V1.2: else Medium (ApplyDefaults)   // the model chosen for this site last time (applied when the session starts, if the agent still offers it)
     }
     if (!turn.active && (convo.data.head.id.empty() || convo.data.head.origin != site.origin)) NewConversation();
+    if (!pendingOpen.id.empty() && (Ann::NowMs() - pendingOpen.at > 60000 || pendingOpen.origin == site.origin)) {   // QC chat 17: « Ouvrir « … » »
+        const std::string id = pendingOpen.origin == site.origin && Ann::NowMs() - pendingOpen.at <= 60000 ? pendingOpen.id : std::string();
+        pendingOpen = PendingOpen{};
+        if (!id.empty() && !turn.active) SelectHistory(id);
+    }
     if (post) KillTimer(post, DestroyTimer);
     if (Ann::connect.Visible()) Ann::connect.Close(false);   // the chat was asked for: the « Connecter un agent » modal (MCP) steps back
     DetectAgents([] { MaybeStartSession(); }); DetectFolder(); RefreshAnchored();
@@ -941,7 +975,9 @@ void AddAttachment(const std::string& name, const std::string& mime, std::string
     static const char* allowed[] = {"image/png", "image/jpeg", "image/webp", "image/gif"}; bool ok = false; for (auto* m : allowed) ok = ok || mime == m;
     auto bytes = std::make_shared<std::string>(); auto thumb = std::make_shared<std::string>(); auto data = std::make_shared<std::string>(std::move(base64));
     auto refuse = [] { Problem p; p.title = TR(chat_err_image_title); p.message = TR(chat_err_image); p.retry = false; SendError(p, "", "composer", false); };
-    if (!ok || data->empty() || data->size() > (12u << 20) || composerAttachments.size() >= 10) { refuse(); return; }
+    // QC chat 2: the 11th image says its own reason (10 at most), not the size and kinds of an image
+    if (composerAttachments.size() >= 10) { Problem p; p.title = TR(chat_err_image_title); p.message = TR(chat_err_image_count); p.retry = false; SendError(p, "", "composer", false); return; }
+    if (!ok || data->empty() || data->size() > (12u << 20)) { refuse(); return; }   // 12 MiB of base64 = the 9 MiB of a file
     Ann::Run([bytes, thumb, data] { if (AH::Base64Decode(*data, *bytes)) *thumb = ThumbDataUrl(*bytes, 160, 160); },
              [thumb, data, name, mime, refuse] {
                  if (thumb->empty()) { refuse(); return; }
@@ -957,7 +993,9 @@ void PickImage() {
     DWORD opts = 0; dlg->GetOptions(&opts); dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_NOCHANGEDIR);
     if (SUCCEEDED(dlg->Show(window))) { IShellItem* item = nullptr; if (SUCCEEDED(dlg->GetResult(&item)) && item) { PWSTR p = nullptr; if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p)) && p) { path = p; CoTaskMemFree(p); } item->Release(); } }
     dlg->Release(); if (path.empty()) return;
-    std::string bytes; if (!ChatStore::ReadFile(path, bytes, 9u << 20)) { Problem p; p.title = TR(chat_err_image_title); p.message = TR(chat_err_image); p.retry = false; SendError(p, "", "composer", false); return; }
+    std::string bytes; if (!ChatStore::ReadFile(path, bytes, 9u << 20)) {
+        WIN32_FILE_ATTRIBUTE_DATA fa{}; const bool heavy = GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa) && ((std::uint64_t(fa.nFileSizeHigh) << 32) | fa.nFileSizeLow) > (9u << 20);
+        Problem p; p.title = TR(chat_err_image_title); p.message = heavy ? TR(chat_err_image_heavy) : TR(chat_err_image); p.retry = false; SendError(p, "", "composer", false); return; }   // QC chat 2: too heavy says so
     std::wstring ext = path.substr(path.find_last_of(L'.') + 1); for (auto& c : ext) c = towlower(c);
     AddAttachment(U8(ChatFolder::Name(path)), ext == L"png" ? "image/png" : ext == L"gif" ? "image/gif" : ext == L"webp" ? "image/webp" : "image/jpeg", Base64(bytes));
 }
@@ -988,22 +1026,108 @@ void Mentions(const std::string& query) {
         },
         [reply, shared] { reply(std::move(*shared)); });
 }
-void EditMessage(const std::string& messageId, const std::string& text, bool hasRestore, bool restore) {
-    if (turn.active || messageId.size() < 2 || messageId[0] != 'u') return;
-    const std::string turnId = messageId.substr(1); std::size_t index = convo.data.items.size(); std::vector<std::string> files;
+// QC chat 13 (Designer, board « Modifier un message, images et éléments gardés »): the editor says before the send which
+// files would go back (a switch, on by default), sends the message's elements and images again, and stays open until
+// the answer — a failure keeps the text, the parts and the queue (`edit.failed`, or the restore's own `turn.undone`).
+// The files changed since a message: those of the turns after it not already undone. `index`: the message's item.
+std::vector<std::string> EditFiles(const std::string& messageId, std::size_t& index) {
+    index = convo.data.items.size(); std::vector<std::string> files;
     for (std::size_t i = 0; i < convo.data.items.size(); ++i) {
         const auto& item = convo.data.items[i]; const auto* ty = item.Get("type"); if (!ty) continue;
         if (ty->string == "message.user") { const auto* id = item.Get("id"); if (id && id->string == messageId) index = i; }
         if (index < convo.data.items.size() && ty->string == "turn.end") { const auto* un = item.Get("undone"); const auto* ch = item.Get("changes");
             if (!(un && un->IsBool() && un->boolean) && ch && ch->IsArray()) for (const auto& c : ch->items) if (const auto* p = c.Get("path"); p && p->IsString() && files.size() < 40 && std::find(files.begin(), files.end(), p->string) == files.end()) files.push_back(p->string); }
     }
+    return files;
+}
+void EditFailed(const std::string& messageId, const char* why, const std::wstring& message) {
+    SJ::Value m = SJ::Value::Obj(); m.Set("messageId", Str(messageId)); m.Set("why", Str(std::string(why))); m.Set("message", Str(message));
+    Diag(L"edit not sent: " + W(std::string(why)));   // i18n-exempt: log detail
+    Send("edit.failed", std::move(m));
+}
+// The editor opens: the files that would go back (none when nothing can: no snapshot of the turn after it).
+void EditOpen(const std::string& messageId) {
+    if (messageId.size() < 2 || messageId[0] != 'u') return;
+    std::size_t index = 0; auto files = EditFiles(messageId, index);
     if (index >= convo.data.items.size()) return;
-    if (!hasRestore && !files.empty()) { SJ::Value m = SJ::Value::Obj(); m.Set("messageId", Str(messageId)); SJ::Value fs = SJ::Value::Arr(); for (const auto& f : files) fs.Push(Str(f)); m.Set("files", std::move(fs)); Send("edit.confirm", std::move(m)); return; }
-    auto resend = [index, text] {
+    if (!snapshotOfTurn.count(messageId.substr(1))) files.clear();
+    SJ::Value m = SJ::Value::Obj(); m.Set("messageId", Str(messageId)); SJ::Value fs = SJ::Value::Arr(); for (const auto& f : files) fs.Push(Str(f)); m.Set("files", std::move(fs));
+    Send("edit.files", std::move(m));
+}
+void EditMessage(const std::string& messageId, const std::string& text, const std::vector<std::string>& elementIds, const std::vector<std::string>& attachmentIds, bool restore) {
+    if (messageId.size() < 2 || messageId[0] != 'u') return;
+    if (turn.active) { EditFailed(messageId, "busy", TR(chat_edit_fail_busy)); return; }
+    if (!Usable()) { EditFailed(messageId, "unusable", TR(chat_edit_fail_unusable)); return; }
+    const std::string turnId = messageId.substr(1); std::size_t index = 0; EditFiles(messageId, index);
+    if (index >= convo.data.items.size()) { EditFailed(messageId, "gone", TR(chat_edit_fail_message_gone)); return; }
+    // the parts the editor kept, as they were sent (never the thread's names and thumbnails only)
+    SentParts parts; const auto kept = sentPartsConvo == convo.data.head.id ? sentParts.find(turnId) : sentParts.end(); bool missing = false;
+    for (const auto& id : elementIds) { const Element* e = nullptr; if (kept != sentParts.end()) for (const auto& x : kept->second.elements) if (x.id == id) e = &x; if (e) parts.elements.push_back(*e); else missing = true; }
+    for (const auto& id : attachmentIds) { const Attachment* a = nullptr; if (kept != sentParts.end()) for (const auto& x : kept->second.attachments) if (x.id == id) a = &x; if (a) parts.attachments.push_back(*a); else missing = true; }
+    if (missing) { EditFailed(messageId, "parts", TR(chat_edit_fail_parts)); return; }
+    auto resend = [index, text, parts, messageId]() mutable {
+        if (turn.active || !Usable()) { EditFailed(messageId, turn.active ? "busy" : "unusable", turn.active ? TR(chat_edit_fail_busy) : TR(chat_edit_fail_unusable)); return; }   // nothing erased: the editor keeps it all
         if (index < convo.data.items.size()) convo.data.items.erase(convo.data.items.begin() + std::ptrdiff_t(index), convo.data.items.end());
-        RebuildTurnMaps(); SendThread(); StartTurn(text, {}, {});
+        RebuildTurnMaps(); SendThread();
+        std::vector<std::string> els, atts;
+        for (auto& e : parts.elements) { e.annId.clear(); e.annSite.clear(); e.token.clear(); e.closeResolved = false; e.closeSummary.clear(); els.push_back(e.id); composerElements[e.id] = std::move(e); }   // a new request: its own annotation
+        for (auto& a : parts.attachments) { atts.push_back(a.id); composerAttachments[a.id] = std::move(a); }
+        StartTurn(text, els, atts);
     };
-    if (restore && snapshotOfTurn.count(turnId)) { afterUndo = [resend](bool ok) { if (ok) resend(); }; Undo(turnId, ""); } else resend();
+    // a restore that fails says why with its own `turn.undone` (the panel shows it in the editor); nothing is sent then
+    // asked to put the files back but the turn's snapshot is gone (since the editor opened): said, nothing resent — never a
+    // resend that silently puts nothing back (the panel turns its switch off)
+    if (restore && !snapshotOfTurn.count(turnId)) { EditFailed(messageId, "restoreGone", TR(chat_edit_fail_gone)); return; }
+    if (restore) { afterUndo = [resend](bool ok) mutable { if (ok) resend(); }; Undo(turnId, "", true); } else resend();
+}
+// Designer (17 Dec 2026): the finished-annotations list asks where each element is (`annotation.where`): on the page shown
+// (« here »), gone from it, or on another page (its site and path, no query nor fragment). The host asks again for the
+// last list when the page changes (ScriptReady: a navigation, a reload), and for one row when its click finds nothing.
+// No polling. A page whose script cannot answer leaves its rows clickable (as before).
+std::vector<std::string> annWhereIds;
+std::string PageNoQuery(const std::string& url) { const auto cut = url.find_first_of("?#"); return cut == std::string::npos ? url : url.substr(0, cut); }
+std::string PathOfPage(const std::string& url) {
+    const std::string p = PageNoQuery(url); const auto o = p.find("://"); const auto slash = p.find('/', o == std::string::npos ? 0 : o + 3);
+    return slash == std::string::npos ? std::string("/") : p.substr(slash);
+}
+bool SamePage(const std::string& a, const std::string& b) { const auto o = BA::SiteOrigin(a); return !o.empty() && o == BA::SiteOrigin(b) && PathOfPage(a) == PathOfPage(b); }
+std::string PageLabelOf(const std::string& url) {   // « localhost:5173/checkout »: the site and the path only
+    std::string host = BA::SiteOrigin(url); if (const auto s = host.find("://"); s != std::string::npos) host = host.substr(s + 3);
+    const std::string path = PathOfPage(url);
+    return path == "/" ? host : host + path;
+}
+void AnnWhere(const std::vector<std::string>& ids, bool remember) {
+    if (remember) annWhereIds = ids;
+    auto t = ChatTab(); if (!t || ids.empty()) return;
+    struct Fact { std::string id, selector, url; };
+    auto facts = std::make_shared<std::vector<Fact>>(); for (const auto& id : ids) facts->push_back(Fact{id, "", ""});
+    const std::string page = U8(t->uri);
+    Ann::Run([facts] {
+                std::lock_guard<std::mutex> g(Ann::writeLock);
+                for (auto& f : *facts) { BA::Entry e; if (f.id.rfind("ann_", 0) == 0 && Ann::Store().Find(f.id, e).ok()) { f.selector = e.annotation.target.selector; f.url = e.annotation.source.url; } }
+            }, [facts, page] {
+                auto t = ChatTab(); if (!t || U8(t->uri) != page) return;   // another page meanwhile: its own evaluation answers
+                for (auto& f : *facts) if (f.selector.empty()) if (const auto it = annotationTargets.find(f.id); it != annotationTargets.end()) f.selector = it->second.selector;   // learnt in this session
+                SJ::Value sels = SJ::Value::Arr(); auto asked = std::make_shared<std::vector<std::size_t>>();
+                for (std::size_t i = 0; i < facts->size(); ++i) { const auto& f = (*facts)[i]; if (!f.selector.empty() && (f.url.empty() || SamePage(f.url, page))) { sels.Push(Str(f.selector)); asked->push_back(i); } }
+                auto answer = [facts, page, asked](const std::string& json) {
+                    SJ::Value v; const bool known = !json.empty() && SJ::Parse(json, v) && v.IsArray();
+                    std::vector<char> here(facts->size(), 0);
+                    for (std::size_t k = 0; k < asked->size(); ++k) here[(*asked)[k]] = !known || (k < v.items.size() && v.items[k].IsBool() && v.items[k].boolean);
+                    SJ::Value items = SJ::Value::Arr(); int off = 0;
+                    for (std::size_t i = 0; i < facts->size(); ++i) {
+                        const auto& f = (*facts)[i]; SJ::Value o = SJ::Value::Obj(); o.Set("id", Str(f.id));
+                        if (here[i]) o.Set("at", Str(std::string("here")));
+                        else if (!f.selector.empty() && !f.url.empty() && !SamePage(f.url, page)) { o.Set("at", Str(std::string("other"))); o.Set("page", Str(PageLabelOf(f.url))); ++off; }
+                        else { o.Set("at", Str(std::string("gone"))); ++off; }
+                        items.Push(std::move(o));
+                    }
+                    if (off) Diag(L"annotation.where: " + std::to_wstring(off) + L" of " + std::to_wstring(facts->size()) + L" elements not on the page shown");   // i18n-exempt: log detail
+                    SJ::Value m = SJ::Value::Obj(); m.Set("items", std::move(items)); Send("annotation.where", std::move(m));
+                };
+                if (asked->empty()) { answer("[]"); return; }
+                Query(t, L"has", W(SJ::Serialize(sels)), answer);
+            });
 }
 void SendTonAgent(); bool TonAgentMessage(const std::string& type, const SJ::Value& v);   // « Ton agent »: the first message's block (src/chat-ton-agent.h)
 void OnPanelMessage(const std::string& json) {
@@ -1052,11 +1176,17 @@ void OnPanelMessage(const std::string& json) {
     // message, a list / get result) or else from the annotation store by its id; gone, or on another page: nothing on screen, the log says why.
     if (type == "annotation.show") {
         const std::string id = m.Text("id", 64);
-        const auto show = [](const std::string& selector) {
+        const auto show = [id](const std::string& selector) {
 #if CHAT_HAS_TRANSITION
-            if (auto t = ChatTab()) { Query(t, L"peek", W(AnnotationHost::PeekArg(selector, true)), nullptr); if (post) SetTimer(post, PeekTimer, 1600, nullptr); }
+            // Designer (17 Dec 2026): its element left since the list asked (or the page changed): the row says why
+            auto t = ChatTab(); if (!t) return;
+            SJ::Value one = SJ::Value::Arr(); one.Push(Str(selector));
+            Query(t, L"has", W(SJ::Serialize(one)), [id, selector](const std::string& r) {
+                if (r == "[false]") { Diag(L"annotation.show: its element is not on the page shown"); AnnWhere({id}, false); return; }   // i18n-exempt: log detail
+                if (auto t2 = ChatTab()) { Query(t2, L"peek", W(AnnotationHost::PeekArg(selector, true)), nullptr); if (post) SetTimer(post, PeekTimer, 1600, nullptr); }
+            });
 #else
-            (void)selector;
+            (void)selector; (void)id;
 #endif
         };
         if (const auto it = annotationTargets.find(id); it != annotationTargets.end() && !it->second.selector.empty()) { show(it->second.selector); return; }
@@ -1068,12 +1198,13 @@ void OnPanelMessage(const std::string& json) {
                 BA::Entry e; std::lock_guard<std::mutex> g(Ann::writeLock);
                 if (Ann::Store().Find(id, e).ok()) { found->id = id; found->selector = e.annotation.target.selector; found->name = e.annotation.target.accessibleName; }
             }, [id, found, show] {
-                if (found->selector.empty()) { Diag(L"annotation.show: annotation not in the store, or without a selector"); return; }   // i18n-exempt: log detail
+                if (found->selector.empty()) { Diag(L"annotation.show: annotation not in the store, or without a selector"); AnnWhere({id}, false); return; }   // i18n-exempt: log detail
                 if (annotationTargets.size() < 2000) annotationTargets[id] = *found;
                 show(found->selector);
             });
         return;
     }
+    if (type == "annotation.where") { AnnWhere(m.Ids("ids", 50), true); return; }   // Designer 17 Dec: the finished-annotations list opened
     if (type == "bubble.size") {   // contract B 1.8, + R3 overflow (§20)
         const auto* w = v.Get("width"); const auto* h = v.Get("height"); if (!w || !h || !w->IsNumber() || !h->IsNumber()) return;
         auto edge = [&](const char* k) { const auto* e = v.Get(k); return e && e->IsNumber() && e->number >= 0 && e->number <= 10000 ? int(e->number) : 0; };
@@ -1139,7 +1270,8 @@ void OnPanelMessage(const std::string& json) {
     if (type == "folder.use") { const std::wstring path = W(m.Text("path", 2048)); if (!suggestion.folder.empty() && path == suggestion.folder) SetFolder(path); else Diag(L"folder.use with a path that was not proposed: ignored"); return; }
     if (type == "folder.choose") { ChooseFolder(); return; }
     if (type == "undo.turn") { Undo(m.Id("turnId"), ""); return; }
-    if (type == "checkpoint.restore") { const std::string cp = m.Id("checkpointId"); std::string t; for (const auto& p : checkpointOfTurn) if (p.second == cp) t = p.first; if (!cp.empty()) Undo(t, cp); return; }
+    // QC chat 14: « Revenir » sends its turn too — the answer to a checkpoint the host no longer maps still reaches its question
+    if (type == "checkpoint.restore") { const std::string cp = m.Id("checkpointId"); std::string t; for (const auto& p : checkpointOfTurn) if (p.second == cp) t = p.first; if (t.empty()) t = m.Id("turnId"); if (!cp.empty()) Undo(t, cp, true); return; }
     if (type == "checkpoint.viewChanges") { ViewChanges(m.Id("turnId"), m.Text("path", 1024)); return; }
     if (type == "plan.run") {
         if (turn.active && !turn.planPermission.empty() && session) {   // M: the mode the agent goes to is kept (KeepModeAfterPlan)
@@ -1173,10 +1305,12 @@ void OnPanelMessage(const std::string& json) {
         return;
     }
     if (type == "history.open") { SendHistory(""); return; }
+    if (type == "history.openOldest") { OpenOldest(m.Id("id")); return; }   // QC chat 17
     if (type == "history.search") { SendHistory(m.Text("query", 200)); return; }
     if (type == "history.select") { const std::string id = m.Id("id"); if (id.empty()) return; if (turn.active) { queue.clear(); afterTurn = [id] { SelectHistory(id); }; StopTurn(); } else SelectHistory(id); return; }
     if (type == "newChat") { if (turn.active) { queue.clear(); afterTurn = [] { NewConversation(); MaybeStartSession(); }; StopTurn(); } else { NewConversation(); MaybeStartSession(); } return; }
-    if (type == "message.edit") { EditMessage(m.Id("messageId"), m.Text("text", 400000), m.Has("restore"), m.Flag("restore")); return; }
+    if (type == "message.edit") { EditMessage(m.Id("messageId"), m.Text("text", 400000), m.Ids("elements", 10), m.Ids("attachments", 10), m.Flag("restore")); return; }   // QC chat 13
+    if (type == "message.editOpen") { EditOpen(m.Id("messageId")); return; }
     if (type == "retry") { const std::string t = m.Id("turnId"); std::string text; for (const auto& item : ShownItems()) { const auto* ty = item.Get("type"); const auto* id = item.Get("id"); const auto* tx = item.Get("text"); if (ty && ty->string == "message.user" && id && id->string == "u" + t && tx && tx->IsString()) text = tx->string; } if (text.empty()) text = LastUserText(); if (!text.empty()) SendOrQueue(text, {}, {}); return; }
     if (type == "error.action" || type == "strip.action") {
         const std::string action = m.Id("actionId");
@@ -1193,7 +1327,8 @@ void OnPanelMessage(const std::string& json) {
         SendOrQueue(T8(id == "mobile" ? I18n::Id::chat_prompt_mobile : I18n::Id::chat_prompt_contrast), {}, {});
         return;
     }
-    if (type == "copy") { const bool ok = CopyToClipboard(W(m.Text("text", 400000))); SJ::Value r = SJ::Value::Obj(); r.Set("ok", SJ::Value::Bool(ok)); Send("copy.done", std::move(r)); return; }
+    // the refusal's own code, read where it happened (main.cpp CopyToClipboard)
+    if (type == "copy") { DWORD why = 0; const bool ok = ::CopyToClipboard(W(m.Text("text", 400000)), why); if (!ok) Diag(why ? L"copy: the clipboard refused (error " + std::to_wstring(why) + L")" : std::wstring(L"copy: nothing to copy")); SJ::Value r = SJ::Value::Obj(); r.Set("ok", SJ::Value::Bool(ok)); Send("copy.done", std::move(r)); return; }
     if (type == "link.open") { const std::string url = m.Text("url", 2000); if (url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0) CreateTab(W(url), -1, TR(tab_new), nullptr); else Diag(L"link refused: " + W(ClipUtf8(url, 120))); return; }
     if (type == "file.open") {   // shown in the Explorer (never executed): a file of the project folder only
         std::string rel = m.Text("path", 1024), abs; if (rel.empty() || folder.empty()) return;

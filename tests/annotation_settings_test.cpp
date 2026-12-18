@@ -348,9 +348,9 @@ int wmain(int argc, wchar_t** argv) {
         Check(newSiteSets == 2 && newSite.effort == "high" && Find(dr.SlotsForTest(), Kind::Value, L"Modèle")->value == L"Sonnet 5.5 · Élevé", "effort chosen in the same menu: « Sonnet 5.5 · Élevé »");
         choice = 0; dr.ActivateForTest(NewSitePermissions, true);
         std::vector<std::wstring> modes; for (const auto& it : menu) modes.push_back(it.label);
-        Check(modes == std::vector<std::wstring>{L"Accept edits", L"Auto", L"Demander", L"Planifier"} && menu.size() == 4 && menu[2].checked && menu[1].description == L"Claude handles permission decisions" && menu[2].description == L"Propose chaque modification.",
+        Check(modes == std::vector<std::wstring>{L"Modifier seul", L"Automatique", L"Demander", L"Planifier"} && menu.size() == 4 && menu[2].checked && menu[1].description == L"Claude décide seul des autorisations." && menu[2].description == L"Propose chaque modification.",
               "« Autorisations »: the chat's four lines, in its order, with its words; Demander checked");
-        choice = 2; dr.ActivateForTest(NewSitePermissions, true); Check(newSite.mode == "auto" && Find(dr.SlotsForTest(), Kind::Value, L"Autorisations")->value == L"Auto", "Auto chosen (stored as the line, « auto », for either agent)");
+        choice = 2; dr.ActivateForTest(NewSitePermissions, true); Check(newSite.mode == "auto" && Find(dr.SlotsForTest(), Kind::Value, L"Autorisations")->value == L"Automatique", "Automatique chosen (stored as the line, « auto », for either agent)");
         choice = 0; dr.ActivateForTest(NewSiteAgent, false);
         Check(menu.size() == 2 && menu[0].label == L"Claude Code" && menu[0].checked && menu[1].label == L"Codex" && menu[1].description == L"Pas installé", "« Agent »: Claude Code (checked), Codex with its state");
         choice = 2; dr.ActivateForTest(NewSiteAgent, false);

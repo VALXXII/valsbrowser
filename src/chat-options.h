@@ -127,8 +127,8 @@ inline std::string ShownWhileAsked(const std::string& current, Asked& asked, dou
     return asked.value;
 }
 
-// R4 (Paper 14RK-0, updated by the user): the mode menu has exactly four lines, in this order — « Accept edits » (the
-// agent's file-edits mode: Claude acceptEdits, Codex workspace-write), « Auto » (the mode where the agent decides its
+// R4 (Paper 14RK-0, updated by the user): the mode menu has exactly four lines, in this order — « Modifier seul » (the
+// agent's file-edits mode: Claude acceptEdits, Codex workspace-write), « Automatique » (the mode where the agent decides its
 // permissions itself: Claude auto, Codex agent), « Demander », « Planifier ». The mode that bypasses every permission is
 // never offered (the session's ModeMap::never already drops it); any other mode the adapter adds is not shown either.
 // A line the adapter does not have is simply absent. `kind`: the host's classification ("ask", "auto", "plan", …).

@@ -219,7 +219,7 @@ static void Screens(Fixture& f) {
         f.Setup(); signInFails = true; f.Click(W::CodexRow); Pump(); signInFails = false;
         Expect(AS::Get(X).state == S::Error && AS::Get(X).reason == R::SignInFailed && f.window.TitleForTest() == L"Connectez Codex" && f.window.MarkForTest(X) == L"Connexion échouée",
                "Codex sign-in failed: « Connectez Codex », « Connexion échouée »");
-        Expect(f.window.TroubleForTest() == L"La connexion n'a pas abouti.\nVérifiez votre compte ChatGPT, puis réessayez." && f.window.TileNameForTest(X) == L"Réessayer la connexion à Codex", "Codex sign-in failed: its ChatGPT account, its tile retries");
+        Expect(f.window.TroubleForTest() == L"Connexion au compte non terminée. Vérifiez votre compte ChatGPT, puis réessayez." && f.window.TileNameForTest(X) == L"Réessayer la connexion à Codex", "Codex sign-in failed: its ChatGPT account, its tile retries");
         Expect(f.Shot(L"codex-5-connexion-echouee"), "render: Codex, sign-in failed");
         Pump();
     }
@@ -231,7 +231,7 @@ static void Screens(Fixture& f) {
         Expect(f.window.TitleForTest() == L"Choisissez votre agent" && !f.window.PrimaryEnabledForTest() && f.window.SecondaryForTest() == L"Plus tard" && f.window.ManualOfferedForTest(), "4 Erreur: « Choisissez votre agent », only « Plus tard », « Installer moi-même ↗ »");
         Expect(f.window.MarkForTest(C) == L"Erreur" && f.window.MarkForTest(C, true) == L"Réessayer" && f.window.TileNameForTest(C) == L"Réessayer l'installation de Claude Code" && f.window.TileEnabledForTest(C),
                "4 Erreur: « Erreur »; hovered « Réessayer », its click retries (« Réessayer l'installation de Claude Code »)");
-        Expect(f.window.TroubleForTest() == L"L'installation n'a pas abouti.\nUn antivirus, un proxy d'entreprise ou PowerShell a pu la bloquer." && Near(f.window.CardTopForTest(), 72), "4 Erreur: the board's two lines, the card at 72");
+        Expect(f.window.TroubleForTest() == L"Pas d’accès à Internet (ou proxy bloquant). Vérifiez votre réseau, puis réessayez." && Near(f.window.CardTopForTest(), 72), "4 Erreur (QC chat 5): the network's own sentence under the tiles, the card at 72");
         Expect(f.Shot(L"claude-4-erreur"), "render: Claude Code 4 Erreur (233O-0)");
         f.window.HoverForTest(W::ClaudeRow); Expect(f.Shot(L"claude-4-erreur-survol"), "render: 4 Erreur, the failed tile hovered (« Réessayer » #FF7B6E)"); f.window.HoverForTest(W::None);
         f.Click(W::Manual);
@@ -240,13 +240,15 @@ static void Screens(Fixture& f) {
         f.Setup(); Expect(f.window.TargetForTest() == C && f.window.TileNameForTest(C) == L"Réessayer l'installation de Claude Code", "opened again: the failure is still the target, its tile retries");
         Mode(L"policy"); f.Click(W::ClaudeRow); Expect(AS::Get(C).state == S::Installing, "the failed tile's click (consent): the install again"); Pump();
         Expect(AS::Get(C).state == S::Error && AS::Get(C).reason == R::ExecutionPolicy, "retry: PowerShell's policy → error again");
+        Expect(f.window.TroubleForTest().rfind(L"PowerShell est bloqué par une règle de l’administrateur. Installez Claude Code vous-même", 0) == 0, "QC chat 5: PowerShell blocked — its own sentence (install it yourself)");
+        Expect(f.Shot(L"claude-4-erreur-regle"), "render (QC chat 5): PowerShell blocked, the longer sentence inside the card");
         Mode(L"ok"); f.Click(W::ClaudeRow); Pump();
         Expect(AS::Get(C).state == S::NeedsSignIn && Exists(ClaudeExe(p)), "retry: then it works → installed, to connect");
         signInFails = true; f.Click(W::ClaudeRow); Pump(); signInFails = false;
         Expect(AS::Get(C).state == S::Error && AS::Get(C).reason == R::SignInFailed, "a sign-in that does not finish → error (sign-in)");
         Expect(f.window.TitleForTest() == L"Connectez Claude Code" && f.window.BodyForTest() == L"Connectez-vous une fois avec votre compte Claude,\nla page s'ouvre dans votre navigateur web." && f.window.MarkForTest(C) == L"Connexion échouée",
                "5 Connexion échouée: « Connectez Claude Code », the board's lines, the mark « Connexion échouée »");
-        Expect(f.window.TroubleForTest() == L"La connexion n'a pas abouti.\nVérifiez votre compte Claude payant, puis réessayez." && !f.window.ManualOfferedForTest() && Near(f.window.CardTopForTest(), 72) && !f.window.PrimaryEnabledForTest(),
+        Expect(f.window.TroubleForTest() == L"Connexion au compte non terminée. Vérifiez votre compte Claude payant, puis réessayez." && !f.window.ManualOfferedForTest() && Near(f.window.CardTopForTest(), 72) && !f.window.PrimaryEnabledForTest(),
                "5 Connexion échouée: the card's two lines (the paid account), no link, the card at 72, no action button");
         Expect(f.window.TileNameForTest(C) == L"Réessayer la connexion à Claude Code" && f.window.MarkForTest(C, true) == L"Réessayer", "5 Connexion échouée: its tile retries the sign-in (« Réessayer » hovered)");
         Expect(f.Shot(L"claude-5-connexion-echouee"), "render: Claude Code 5 Connexion échouée (25OI-0)");
