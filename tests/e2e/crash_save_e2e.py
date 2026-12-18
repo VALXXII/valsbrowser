@@ -197,7 +197,10 @@ def main():
 
     # ---- The crash: both processes killed; the next start brings both windows back with their moved pages ------------
     check(kill_ours(), 'both browser processes killed (by process id, our fixture only)')
-    check(sorted(f for f in os.listdir(sessions) if not f.endswith('.tmp')) == ['wcrasha', 'wcrashb'], 'the killed windows leave their two sessions')
+    # session files only: a window's sidecar (<id>.hwnd, src/profiles.h: which window holds which profile) sits beside its
+    # session and is no session; nor is a folder (closed windows)
+    left = sorted(f for f in os.listdir(sessions) if not f.endswith(('.tmp', '.hwnd')) and os.path.isfile(os.path.join(sessions, f)))
+    check(left == ['wcrasha', 'wcrashb'], 'the killed windows leave their two sessions (sidecars aside): %s' % left)
     t1 = time.time(); p, since2 = start(env)
     check(wait(lambda: live('wcrasha') and live('wcrashb'), 45) and wait(lambda: len(windows()) == 2, 20), 'after the crash, the next start brings both windows back')
     check(wait(lambda: every <= requested_since(t1), 40), 'each window loads the pages its tabs had moved to (%d of %d)' % (len(every & requested_since(t1)), len(every)))
