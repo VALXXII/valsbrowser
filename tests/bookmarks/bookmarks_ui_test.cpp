@@ -502,6 +502,8 @@ int wmain(int argc,wchar_t** argv){setvbuf(stdout,nullptr,_IONBF,0);
     CreateWindowExW(0,wc.lpszClassName,L"browser",WS_POPUP|WS_CLIPCHILDREN,40,40,MulDiv(1180,GetDpiForSystem(),96),MulDiv(815,GetDpiForSystem(),96),nullptr,nullptr,instance,nullptr);
     if(!window||FAILED(chrome.Init(window,base))){std::fputs("FAIL: window\n",stderr);return 1;}
     motion.SetReducedMotion(false);chrome.SetMotion(&motion);contextMenu.Init(instance,window,base);UpdateFont();CreateBookmarkSurfaces();
+    // The bookmark cards live in the C8 toast stack (Adresse 17), which only the elements init creates: this fixture makes its own.
+    if(!contextToast.Create(instance,window,base,nullptr)){std::fputs("FAIL: toast stack (no window for the bookmark cards)\n",stderr);return 1;}
     Seed();
     auto t=std::make_shared<Tab>();t->title=L"Le Monde — International";t->uri=L"https://www.lemonde.fr/";t->home=false;pages={t};current=0;
     ShowWindow(window,SW_SHOW);Layout();Update();UpdateWindow(window);
