@@ -113,6 +113,9 @@ int wmain(int argc, wchar_t** argv) {
         s.Show(Failure(L"G2"), page, [](bool) {}); at(T);                        // G2 under the passing card: it glides up
         auto passing = s.CardForTest(2); Check(passing->Current().automationId == L"PageSavedToast", "the passing card on top");
         at(T + fold / 2); const auto mid = lifts();
+        // A card's leave starts on the real clock (Motion::Now(), as on screen): Échap is pressed once the real clock has
+        // reached the fake instant, else the leave would read as long over and G1 as already gone.
+        while (Motion::Now() < T + fold / 2) Sleep(1);
         s.CardForTest(0)->ClockForTest(T + fold / 2); s.CardForTest(0)->KeyForTest(VK_ESCAPE);   // G1 leaves half-way
         at(T + fold / 2); Check(close(mid, lifts(), 3), "a card leaving during a glide: nothing moves at that instant");
         at(T + fold / 2 + Motion::Milliseconds(200));                             // G1 gone: the others come down from where they are

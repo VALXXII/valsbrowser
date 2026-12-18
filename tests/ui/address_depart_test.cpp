@@ -41,8 +41,10 @@ int wmain(int argc, wchar_t** argv) {
     const auto t0 = Motion::Now(); s.ClockForTest(t0);
     s.Depart(1, site, false); s.Show(two, 1, L"Google", left, top, right, dpi);
     Check(s.DepartingForTest() && std::abs(s.GoneForTest(t0) - 32) < .01f && std::abs(height() - AddressUI::Layout::Height(3)) < 1.01f, "the row starts leaving at its full 32: the window has not jumped");
-    float last = 32, worst = 0; bool down = true;
+    float last = 32, worst = 0, at50 = -1, at100 = -1; bool down = true;
     for (int ms = 8; ms <= 160; ms += 8) {
+        // The fade read while the row is still leaving: after 160 ms it is gone and its opacity reads 0 at any time.
+        if (ms == 48) { at50 = s.LeavingAlphaForTest(t0 + Motion::Milliseconds(50)); at100 = s.LeavingAlphaForTest(t0 + Motion::Milliseconds(100)); }
         const auto now = t0 + Motion::Milliseconds(ms); s.ClockForTest(now); s.StepForTest();
         const float g = s.GoneForTest(now); worst = std::max(worst, last - g); down = down && g <= last + .001f; last = g;
         if (ms < 160 && std::abs(height() - (AddressUI::Layout::Height(2) + g)) > 1.01f) { down = false; std::printf("frame %d ms: window %.1f, expected %.1f\n", ms, height(), AddressUI::Layout::Height(2) + g); }
@@ -50,7 +52,8 @@ int wmain(int argc, wchar_t** argv) {
     }
     Check(down, "the height only goes down, the window's bottom follows it frame by frame");
     Check(worst <= 12, "no jump: at most 12 DIP per 8 ms frame (" + std::to_string(worst) + ")");
-    Check(s.LeavingAlphaForTest(t0 + Motion::Milliseconds(100)) == 0 && s.LeavingAlphaForTest(t0 + Motion::Milliseconds(50)) > .45f, "the row fades out in 100 ms");
+    std::printf("opacity at 50 ms %.2f, at 100 ms %.2f\n", at50, at100);
+    Check(at100 == 0 && at50 > .45f, "the row fades out in 100 ms");
     Check(!s.DepartingForTest() && std::abs(height() - AddressUI::Layout::Height(2)) < 1.01f, "after 160 ms: gone, the window at its two rows");
     s.ClockForTest({});
 
