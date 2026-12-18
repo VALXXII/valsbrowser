@@ -184,7 +184,9 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
         Require(FindBar::CounterText(2, 7, FindBar::State::Found, true) == L"2/7" && FindBar::CounterText(2, 7, FindBar::State::Found) == L"2 sur 7", "Adresse 15: short counter « 2/7 »");
         bar.Reposition(pageOf(300)); settle();
         Require(bar.WidthForTest() == 284 && bar.FoldForTest() == 3 && bar.TextAreaForTest() >= 80, "Adresse 15: page 300: short counter, no search glyph, text 80+");
-        Require(bar.FoldOpacityForTest(3, Motion::Now()) == 1 && bar.FoldOpacityForTest(2, Motion::Now()) == 0 && bar.FoldOpacityForTest(4, Motion::Now()) == 0, "Adresse 15: « 2/7 » shown, long counter and glyph gone");
+        // read once the 100 ms fades are over (settle's time), not at this instant: the folds started when the bar narrowed
+        const auto settled = Motion::Now() + Motion::Milliseconds(1000);
+        Require(bar.FoldOpacityForTest(3, settled) == 1 && bar.FoldOpacityForTest(2, settled) == 0 && bar.FoldOpacityForTest(4, settled) == 0, "Adresse 15: « 2/7 » shown, long counter and glyph gone");
         bar.Reposition(pageOf(200)); Require(bar.WidthForTest() == 277, "Adresse 15: 277 at least");
         bar.Reposition(pageOf(436)); settle(); Require(bar.FoldForTest() == 0 && bar.WidthForTest() == 420, "Adresse 15: back in the reverse order");
         // Hysteresis: one step back only when it keeps 80 + 8; a 1 DIP wiggle on the separator never flips.
