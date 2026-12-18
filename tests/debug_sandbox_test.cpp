@@ -191,9 +191,9 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
         bar.Reposition(pageOf(436)); settle(); Require(bar.FoldForTest() == 0 && bar.WidthForTest() == 420, "Adresse 15: back in the reverse order");
         // Hysteresis: one step back only when it keeps 80 + 8; a 1 DIP wiggle on the separator never flips.
         // A sweep may cross more than one fold (where depends on the counter's measured width, so on the fonts); the flicker is a
-        // fold that changes on the 1 DIP step back and forth at one place: that never happens.
-        int wiggleFlips = 0; std::string folds; for (float w = 340; w <= 380; w += 1) { bar.Reposition(pageOf(w)); const int here = bar.FoldForTest(); folds += char('0' + here); bar.Reposition(pageOf(w - 1)); if (bar.FoldForTest() != here) ++wiggleFlips; bar.Reposition(pageOf(w)); if (bar.FoldForTest() != here) ++wiggleFlips; }
-        std::printf("Adresse 15: folds from 340 to 380: %s, flips on the 1 DIP wiggle: %d\n", folds.c_str(), wiggleFlips);
+        // fold that changes on the 1 DIP step back and changes back on the step forth (A, B, A): that never happens.
+        int wiggleFlips = 0; std::string folds; for (float w = 340; w <= 380; w += 1) { bar.Reposition(pageOf(w)); const int here = bar.FoldForTest(); folds += char('0' + here); bar.Reposition(pageOf(w - 1)); const int down = bar.FoldForTest(); bar.Reposition(pageOf(w)); if (down != here && bar.FoldForTest() == here) ++wiggleFlips; }
+        std::printf("Adresse 15: folds from 340 to 380: %s, back-and-forth on the 1 DIP wiggle: %d\n", folds.c_str(), wiggleFlips);
         Require(wiggleFlips == 0, "Adresse 15: no flicker while dragging the separator");
         // « Options »: the app's menu, 6 DIP under the bar, right on the button; the choice toggles the option.
         bar.Reposition(pageOf(360)); settle(); RECT br{}; GetWindowRect(bar.Window(), &br);
