@@ -27,15 +27,24 @@
     return n;
   }
   const SVGNS = "http://www.w3.org/2000/svg";
+  // H1 (QC chat): each icon was parsed again (innerHTML) — the pass's buttons (copy, « Revenir », edit) added icons to every
+  // exchange and a 40-exchange opening went past its 30 ms. Parsed once per name, then cloned.
+  const iconParsed = new Map();
   function icon(name, cls) {
-    const def = window.ChatIcons[name] || window.ChatIcons["k-block"];
-    const s = document.createElementNS(SVGNS, "svg");
-    s.setAttribute("viewBox", def[0]);
-    s.setAttribute("class", "i" + (cls ? " " + cls : ""));
-    s.setAttribute("aria-hidden", "true");
-    s.setAttribute("focusable", "false");
-    s.setAttribute("fill", "currentColor");
-    s.innerHTML = def[1]; // constant strings from icons.js only
+    let t = iconParsed.get(name);
+    if (!t) {
+      const def = window.ChatIcons[name] || window.ChatIcons["k-block"];
+      t = document.createElementNS(SVGNS, "svg");
+      t.setAttribute("viewBox", def[0]);
+      t.setAttribute("class", "i");
+      t.setAttribute("aria-hidden", "true");
+      t.setAttribute("focusable", "false");
+      t.setAttribute("fill", "currentColor");
+      t.innerHTML = def[1]; // constant strings from icons.js only
+      iconParsed.set(name, t);
+    }
+    const s = t.cloneNode(true);
+    if (cls) s.setAttribute("class", "i " + cls);
     return s;
   }
   const agentIcon = (a, cls) => icon(a && (a.icon === "codex" || a.id === "codex") ? "codex" : a && (a.icon === "claude" || /claude/.test(a.id || "")) ? "claude" : "k-icon", cls);
