@@ -10,6 +10,7 @@
 // finale (validée) » 23EO-0): colours and icons apply at once; Tab and arrows move, Enter chooses, Escape folds it.
 // It is also the complete accessible path to every folder: a UIA List whose items
 // carry name, address, level, position and an expand/collapse state.
+// Folders and the picker fold open and shut on the History drawer's section fold (QC Adresse 16), see Fold below.
 // Keyboard: Up/Down rows, Right/Left unfold/fold (or go to the parent), Enter open
 // (Ctrl/Shift: new tab), Delete remove (undo toast), F2 edit, Alt+Up/Down move the
 // row within its folder, Shift+F10 / Menu key: the row's menu, Escape clears the
@@ -99,12 +100,29 @@ private:
     // #138 The picker: the folder it customizes (0: folded), that folder's row, the choice and keyboard stop, the hint's lines.
     Bookmarks::Id picking_ = 0; int pickerRow_ = -1; FolderStyle::Picker::Model picker_; std::vector<std::wstring> hintLines_;
     Tooltip::Tools tip_;   // « Personnaliser » on a folder's palette button (board 23E0-0; the app's C5 tip)
+    // QC Adresse 16: a folder's rows and the « Personnaliser » picker fold on the History drawer's section fold
+    // (DrawerMotion::fold): the block's height glides, its rows fade under its clip and tuck 8 DIP up as they fold, the
+    // chevron turns with it. rows_ stays the logical list (keyboard, UIA, drag and search see a change at once); the paint
+    // and the hit tests use the presented places (shown_), the scroll range and Reveal the settled ones (settled_). A
+    // closing folder keeps its rows as ghosts (drawn, never hit) until they have folded. Interrupted, a fold turns from
+    // where it is; reduced motion: at once. Present() drops settled folds: nothing runs at rest.
+    struct Fold { Lane open; std::vector<Row> ghosts; };
+    std::map<Bookmarks::Id, Fold> folds_;
+    Lane pickerOpen_;   // the live picker's fold (picking_)
+    struct LeavingPicker { Bookmarks::Id id = 0; Lane open; FolderStyle::Picker::Model model; std::vector<std::wstring> hint; } leavingPicker_;   // a picker folding away
+    struct Place { float top = 0, clipTop = -1e6f, clipBottom = 1e6f, opacity = 1; };   // content DIP before scroll; top as drawn
+    struct Presented { std::vector<Place> rows; std::vector<std::pair<Row, Place>> ghosts; Place picker, leaving; int pickerRow = -1, leavingRow = -1; float bottom = 0; };
+    Presented shown_, settled_;
     static constexpr float pickerLeft = Layout::pickerLeft, pickerRight = Layout::pickerRight;
-    float PickerHeight() const { return FolderStyle::Picker::DrawerHeight(hintLines_.size() * FolderStyle::Picker::hintLine); }
-    float PickerTop(float scroll) const { return RowTop(pickerRow_, scroll) + Panel::tile + (Panel::pitch - Panel::tile) / 2; }   // 8 under the tile, 8 above the next
+    static float PickerHeightOf(const std::vector<std::wstring>& hint) { return FolderStyle::Picker::DrawerHeight(hint.size() * FolderStyle::Picker::hintLine); }
+    float PickerHeight() const { return PickerHeightOf(hintLines_); }
+    // 8 under its row's tile, 8 above the next row (as drawn: tucked up while it folds).
+    float PickerTop(float scroll, bool settled = false) const { return (settled ? settled_ : shown_).picker.top - scroll; }
     float StopsLeft() const { return pickerLeft + FolderStyle::Picker::padding; }
-    float StopsTop(float scroll) const { return PickerTop(scroll) + FolderStyle::Picker::padding; }
-    float GridTop(float scroll) const { return StopsTop(scroll) + FolderStyle::Picker::swatch + FolderStyle::Picker::gap; }
+    static float StopsTopAt(float top) { return top + FolderStyle::Picker::padding; }
+    static float GridTopAt(float top) { return StopsTopAt(top) + FolderStyle::Picker::swatch + FolderStyle::Picker::gap; }
+    float StopsTop(float scroll) const { return StopsTopAt(PickerTop(scroll)); }
+    float GridTop(float scroll) const { return GridTopAt(PickerTop(scroll)); }
     float Dpi() const { return static_cast<float>(GetDpiForWindow(hwnd_ ? hwnd_ : owner_)); }
     int Px(float dip) const { return static_cast<int>(std::lround(dip * Dpi() / 96.f)); }
     int OwnerPx(float dip) const { return static_cast<int>(std::lround(dip * GetDpiForWindow(owner_) / 96.f)); }
@@ -112,9 +130,67 @@ private:
     Chrome* surface_ = nullptr; float testHeight_ = 0; int testFocused_ = -1;   // RenderForTest: offscreen target, its height, focus forced
     RECT OwnerClient() const { RECT r{}; GetClientRect(owner_, &r); MapWindowPoints(owner_, nullptr, reinterpret_cast<POINT*>(&r), 2); return r; }
     bool Reduced() const { return motion_.ReducedMotion(); }
-    float RowTop(int i, float scroll) const { return Layout::firstRow + i * Panel::pitch - scroll + (pickerRow_ >= 0 && i > pickerRow_ ? PickerHeight() : 0.f); }
+    float RowTop(int i, float scroll, bool settled = false) const { const auto& p = settled ? settled_ : shown_; return (i >= 0 && i < static_cast<int>(p.rows.size()) ? p.rows[i].top : Layout::firstRow + i * Panel::pitch) - scroll; }
+    const Place& PlaceOf(int i) const { static const Place none; return i >= 0 && i < static_cast<int>(shown_.rows.size()) ? shown_.rows[i] : none; }
     float Indent(const Row& r) const { return r.level * Layout::indent; }
-    float MaxScroll() const { return std::max(0.f, Layout::firstRow + rows_.size() * Panel::pitch + (pickerRow_ >= 0 ? PickerHeight() : 0.f) + Panel::padding - Height()); }
+    float MaxScroll() const { return std::max(0.f, settled_.bottom + Panel::padding - Height()); }
+    // ---- Folds (QC Adresse 16) -------------------------------------------------------
+    float FoldOf(const Row& r, Motion::Time now) const { const auto f = folds_.find(r.id); return f != folds_.end() ? Motion::Clamp(f->second.open.Value(now)) : (r.open ? 1.f : 0.f); }
+    bool Folding(Motion::Time now) const {
+        if (pickerOpen_.Moving(now) || (leavingPicker_.id && leavingPicker_.open.Moving(now))) return true;
+        for (const auto& f : folds_) if (f.second.open.Moving(now)) return true;
+        return false;
+    }
+    // Rows [from, to) (siblings and their subtrees) from `y` (content DIP), drawn `shift` lower, inside the clip, at `opacity`.
+    // A folding block lays its rows at their full pitch under a clip `open` of its height, tucked up by (1 - open) * 8 DIP
+    // (History's DrawerSlots); the rows after it move by its shown height. Returns where the next row goes.
+    float LayRange(Presented& p, int from, int to, float y, float shift, float clipTop, float clipBottom, float opacity, Motion::Time now, bool settled) const {
+        constexpr float travel = DrawerMotion::foldTravel;
+        for (int i = from; i < to;) {
+            const Row& r = rows_[i]; p.rows[i] = Place{y + shift, clipTop, clipBottom, opacity}; y += Panel::pitch;
+            int end = i + 1; while (end < to && rows_[end].level > r.level) ++end;   // its subtree (an open folder's rows)
+            // #138 Its picker, between the row and its rows: the live one, or one folding away.
+            const bool live = picking_ && i == pickerRow_, leaving = !live && leavingPicker_.id && leavingPicker_.id == r.id;
+            if (live || leaving) {
+                const Lane& lane = live ? pickerOpen_ : leavingPicker_.open;
+                const float o = settled ? lane.Target() : Motion::Clamp(lane.Value(now)), height = live ? PickerHeight() : PickerHeightOf(leavingPicker_.hint);
+                const float top = y - (Panel::pitch - Panel::tile) / 2 + shift;
+                (live ? p.picker : p.leaving) = Place{top - (1 - o) * travel, std::max(clipTop, top), std::min(clipBottom, top + o * height), opacity * o};
+                (live ? p.pickerRow : p.leavingRow) = i;
+                y += o * height;
+            }
+            const auto f = r.folder ? folds_.find(r.id) : folds_.end();
+            if (f != folds_.end()) {   // folding: its rows (opening) or its ghosts (closing) under a clip that follows it
+                const float o = settled ? f->second.open.Target() : Motion::Clamp(f->second.open.Value(now));
+                const float top = y + shift, inner = shift - (1 - o) * travel, innerTop = std::max(clipTop, top), alpha = opacity * o;
+                const size_t ghostsFrom = p.ghosts.size(); float bottom = y;
+                if (r.open) bottom = LayRange(p, i + 1, end, y, inner, innerTop, clipBottom, alpha, now, settled);
+                else for (const Row& g : f->second.ghosts) { p.ghosts.push_back({g, Place{bottom + inner, innerTop, clipBottom, alpha}}); bottom += Panel::pitch; }
+                const float cut = std::min(clipBottom, top + o * (bottom - y));
+                for (int k = i + 1; k < end; ++k) p.rows[k].clipBottom = std::min(p.rows[k].clipBottom, cut);
+                for (size_t k = ghostsFrom; k < p.ghosts.size(); ++k) p.ghosts[k].second.clipBottom = std::min(p.ghosts[k].second.clipBottom, cut);
+                if (p.pickerRow > i && p.pickerRow < end) p.picker.clipBottom = std::min(p.picker.clipBottom, cut);
+                if (p.leavingRow > i && p.leavingRow < end) p.leaving.clipBottom = std::min(p.leaving.clipBottom, cut);
+                y += o * (bottom - y);
+            } else if (end > i + 1) y = LayRange(p, i + 1, end, y, shift, clipTop, clipBottom, opacity, now, settled);
+            i = end;
+        }
+        return y;
+    }
+    void Lay(Presented& p, Motion::Time now, bool settled) const {
+        p.rows.assign(rows_.size(), Place{}); p.ghosts.clear(); p.picker = p.leaving = Place{}; p.pickerRow = p.leavingRow = -1;
+        p.bottom = LayRange(p, 0, static_cast<int>(rows_.size()), Layout::firstRow, 0, -1e6f, 1e6f, 1, now, settled);
+    }
+    // Settled folds leave (their ghosts with them), then the list is laid out as shown now and as it will settle.
+    void Present(Motion::Time now) {
+        for (auto it = folds_.begin(); it != folds_.end();) it = it->second.open.Moving(now) ? std::next(it) : folds_.erase(it);
+        if (leavingPicker_.id && !leavingPicker_.open.Moving(now)) leavingPicker_ = {};
+        Lay(settled_, now, true);
+        if (Folding(now)) Lay(shown_, now, false); else shown_ = settled_;
+    }
+    void SettleFolds() { folds_.clear(); leavingPicker_ = {}; pickerOpen_.Snap(pickerOpen_.Target()); scroll_.Snap(scroll_.Target()); Present(Motion::Now()); }
+    // The scroll stays within the (settled) content, gliding on the fold when the content got shorter.
+    void ClampScroll(Motion::Time now) { scroll_.Set(std::clamp(scroll_.Target(), 0.f, MaxScroll()), now, Motion::Milliseconds(0), Reduced() ? Motion::Milliseconds(0) : DrawerMotion::fold, DrawerMotion::foldSpring); }
     static std::wstring Path(const Bookmarks::Store& s, Bookmarks::Id id) {
         std::wstring path; const auto* n = s.Find(id); int guard = 0;
         while (n && n->parent && guard++ < 16) { const auto* p = s.Find(n->parent); if (!p) break; path = path.empty() ? p->title : p->title + L" › " + path; n = p; }
@@ -140,7 +216,7 @@ private:
     }
     void Rebuild() {
         const auto keep = IsRowPart(focus_) && HitIndex(focus_) < static_cast<int>(rows_.size()) ? rows_[HitIndex(focus_)].id : 0;
-        rows_.clear(); if (!store_) return;
+        rows_.clear(); if (!store_) { Present(Motion::Now()); return; }
         if (!AddressBar::Trim(query_).empty()) {
             for (Bookmarks::Id root : {Bookmarks::BarRoot, Bookmarks::OtherRoot}) for (Bookmarks::Id top : store_->Root(root).children) for (Bookmarks::Id id : store_->Subtree(top)) {
                 const auto* n = store_->Find(id); if (!n || !Matches(*n, query_)) continue;
@@ -164,9 +240,10 @@ private:
         // #138 The picker follows its folder's row (and its look, which another window may have changed); gone: folded.
         pickerRow_ = -1;
         if (picking_) { for (size_t i = 0; i < rows_.size(); ++i) if (rows_[i].id == picking_ && rows_[i].folder && rows_[i].level > 0) { pickerRow_ = static_cast<int>(i); break; }
-            if (pickerRow_ < 0) { picking_ = 0; if (IsPickerHit(focus_)) focus_ = SearchHit; if (hooks_.customizing) hooks_.customizing(0); }
+            if (pickerRow_ < 0) { picking_ = 0; pickerOpen_.Snap(0); if (IsPickerHit(focus_)) focus_ = SearchHit; if (hooks_.customizing) hooks_.customizing(0); }
             else { picker_.color = FolderStyle::ColorIndex(rows_[pickerRow_].color); picker_.icon = FolderStyle::IconIndex(rows_[pickerRow_].icon); } }
         if (IsRowPart(focus_) && HitIndex(focus_) >= static_cast<int>(rows_.size())) focus_ = rows_.empty() ? SearchHit : RowHit(static_cast<int>(rows_.size()) - 1);
+        Present(Motion::Now());
     }
     // ---- Geometry of a row's parts -------------------------------------------------
     D2D1_RECT_F Tile(const Row& r, float top) const { const float x = Panel::padding + Indent(r); return {x, top, x + Panel::tile, top + Panel::tile}; }
@@ -181,12 +258,16 @@ private:
         if (in(HistoryView::Layout::Search())) return SearchHit;
         if (y < HistoryView::Layout::viewTop) return 0;
         const float scroll = scroll_.Value(Motion::Now());
-        if (picking_ && pickerRow_ >= 0) {   // #138: the picker's stops; the rest of its block is inert
-            const int stop = FolderStyle::Picker::HitStop(x, y, StopsLeft(), StopsTop(scroll), GridTop(scroll)); if (stop >= 0) return PickerBase + stop;
-            const float top = PickerTop(scroll); if (y >= top && y < top + PickerHeight() && x >= pickerLeft && x < pickerRight) return 0;
+        if (picking_ && pickerRow_ >= 0 && shown_.pickerRow >= 0) {   // #138: the picker's stops (its shown part while it folds); the rest of its block is inert
+            const Place& pk = shown_.picker;
+            if (y >= pk.clipTop - scroll && y < pk.clipBottom - scroll) {
+                const int stop = FolderStyle::Picker::HitStop(x, y, StopsLeft(), StopsTop(scroll), GridTop(scroll)); if (stop >= 0) return PickerBase + stop;
+                if (x >= pickerLeft && x < pickerRight) return 0;
+            }
         }
         for (int i = 0; i < static_cast<int>(rows_.size()); ++i) {
             const float top = RowTop(i, scroll); auto band = Panel::Hover(top); if (y < band.top || y >= band.bottom) continue;
+            const Place& pl = PlaceOf(i); if (pl.opacity <= .002f || y < pl.clipTop - scroll || y >= pl.clipBottom - scroll) continue;   // folded away: not there
             const Row& r = rows_[i]; const int n = Actions(r);
             for (int s = 0; s < n; ++s) { const int slot = n == 1 ? 0 : s; const auto a = Action(top, slot); if (x >= a.left && x < a.right && y >= a.top && y < a.bottom) return RowHit(i) + 1 + s; }
             return RowHit(i);
@@ -206,7 +287,7 @@ private:
     void Reveal(int hit) {
         const bool picker = IsPickerHit(hit) && pickerRow_ >= 0;
         if (!IsRowPart(hit) && !picker) return; auto now = Motion::Now();
-        const float top = picker ? PickerTop(0) : RowTop(HitIndex(hit), 0), bottom = picker ? top + PickerHeight() : top + Panel::tile;
+        const float top = picker ? PickerTop(0, true) : RowTop(HitIndex(hit), 0, true), bottom = picker ? top + PickerHeight() : top + Panel::tile;   // where it settles
         const float scroll = scroll_.Target(), viewTop = HistoryView::Layout::viewTop + 8, viewBottom = Height() - Panel::pitch;
         float target = scroll; if (top - scroll < viewTop) target = top - viewTop; else if (bottom - scroll > viewBottom) target = bottom - viewBottom;
         target = std::clamp(target, 0.f, MaxScroll());
@@ -229,13 +310,22 @@ private:
             hooks_.announce(part == 0 ? Spoken(HitIndex(hit)) : r.folder && part == 2 ? std::wstring(TR(folder_customize)) : r.folder || part == 2 ? std::wstring(TR(common_delete)) : std::wstring(TR(history_open_new_tab)));
         }
     }
-    void SetQuery(std::wstring q) { if (q == query_) return; query_ = std::move(q); if (IsRowPart(focus_)) focus_ = SearchHit; scroll_.Snap(0); Rebuild(); Invalidate(); if (uia_.Listening()) uia_.ChildrenChanged(ListKey); if (hooks_.announce) hooks_.announce(rows_.empty() ? EmptyText() : TRP(bookmarks_results, rows_.size())); }
+    void SetQuery(std::wstring q) { if (q == query_) return; query_ = std::move(q); if (IsRowPart(focus_)) focus_ = SearchHit; scroll_.Snap(0); folds_.clear(); leavingPicker_ = {}; Rebuild(); Invalidate(); if (uia_.Listening()) uia_.ChildrenChanged(ListKey); if (hooks_.announce) hooks_.announce(rows_.empty() ? EmptyText() : TRP(bookmarks_results, rows_.size())); }
     std::wstring EmptyText() const { const auto q = AddressBar::Trim(query_); return q.empty() ? std::wstring(TR(bookmarks_empty)) : TRF(history_no_results, q); }
     void Toggle(int i, int force = -1) {
         if (i < 0 || i >= static_cast<int>(rows_.size()) || !rows_[i].folder || !query_.empty()) return;
-        const auto id = rows_[i].id; const bool open = force < 0 ? !open_.count(id) : force == 1;
+        const auto id = rows_[i].id; const bool open = force < 0 ? !open_.count(id) : force == 1, changed = open != (open_.count(id) > 0);
+        // Adresse 16: closing, the rows it shows now fold away as ghosts; opening, its rows grow out of it (from where a fold left it).
+        std::vector<Row> ghosts;
+        if (changed && !open) { int end = i + 1; while (end < static_cast<int>(rows_.size()) && rows_[end].level > rows_[i].level) ++end; ghosts.assign(rows_.begin() + i + 1, rows_.begin() + end); }
         if (open) open_.insert(id); else open_.erase(id);
-        Rebuild(); scroll_.Snap(std::clamp(scroll_.Target(), 0.f, MaxScroll())); Invalidate();
+        const auto now = Motion::Now();
+        if (changed) {
+            auto f = folds_.find(id); if (f == folds_.end()) { f = folds_.emplace(id, Fold{}).first; f->second.open.Snap(open ? 0.f : 1.f); }
+            f->second.ghosts = std::move(ghosts);
+            f->second.open.Set(open ? 1.f : 0.f, now, Motion::Milliseconds(0), Reduced() ? Motion::Milliseconds(0) : DrawerMotion::fold, DrawerMotion::foldSpring);
+        }
+        Rebuild(); ClampScroll(now); Invalidate(); if (hooks_.schedule) hooks_.schedule(now);
         if (uia_.Listening()) { uia_.ChildrenChanged(ListKey); uia_.Raise(Key(RowHit(i)), UIA_ExpandCollapseExpandCollapseStatePropertyId); }
         if (hooks_.announce) hooks_.announce(open ? TRF(common_section_expanded, rows_[i].title) : TRF(common_section_collapsed, rows_[i].title));
     }
@@ -251,6 +341,10 @@ private:
         if (i < 0 || i >= static_cast<int>(rows_.size()) || !rows_[i].folder || rows_[i].level == 0 || !query_.empty()) return;
         const Row& r = rows_[i]; picking_ = r.id; pickerRow_ = i;
         picker_ = {}; picker_.color = FolderStyle::ColorIndex(r.color); picker_.icon = FolderStyle::IconIndex(r.icon); SyncHint();
+        // Adresse 16: it unfolds under its row (reopened while it folds away: from where it is).
+        const auto now = Motion::Now(); float from = 0; if (leavingPicker_.id == r.id) { from = Motion::Clamp(leavingPicker_.open.Value(now)); leavingPicker_ = {}; }
+        pickerOpen_.Snap(from); pickerOpen_.Set(1, now, Motion::Milliseconds(0), Reduced() ? Motion::Milliseconds(0) : DrawerMotion::fold, DrawerMotion::foldSpring);
+        Present(now); if (hooks_.schedule) hooks_.schedule(now);
         if (hooks_.customizing) hooks_.customizing(r.id);
         if (uia_.Listening()) uia_.ChildrenChanged(ListKey);
         if (keyboard) { keyboard_ = true; picker_.FocusChosen(); SetFocusHit(PickerBase + picker_.focus); }
@@ -258,8 +352,12 @@ private:
     }
     void ClosePicker(bool keyboard) {
         if (!picking_) return; const int row = pickerRow_; const bool inside = IsPickerHit(focus_);
-        picking_ = 0; pickerRow_ = -1; picker_ = {};
-        scroll_.Snap(std::clamp(scroll_.Target(), 0.f, MaxScroll()));
+        // Adresse 16: it folds away under its row as it was (its choice and hint kept for the drawing), never hit again.
+        const auto now = Motion::Now();
+        if (!Reduced() && row >= 0) { leavingPicker_.id = picking_; leavingPicker_.model = picker_; leavingPicker_.hint = hintLines_; leavingPicker_.open = pickerOpen_; leavingPicker_.open.Set(0, now, Motion::Milliseconds(0), DrawerMotion::fold, DrawerMotion::foldSpring); }
+        else leavingPicker_ = {};
+        picking_ = 0; pickerRow_ = -1; picker_ = {}; pickerOpen_.Snap(0);
+        Present(now); ClampScroll(now); if (hooks_.schedule) hooks_.schedule(now);
         if (hooks_.customizing) hooks_.customizing(0);
         if (uia_.Listening()) uia_.ChildrenChanged(ListKey);
         if (inside || keyboard) { if (row >= 0 && row < static_cast<int>(rows_.size())) { if (keyboard) SetFocusHit(RowHit(row) + 2); else focus_ = RowHit(row) + 2; } else focus_ = SearchHit; }
@@ -294,14 +392,21 @@ private:
         if (picker_.Press(k) == FolderStyle::Picker::Outcome::Moved) SetFocusHit(PickerBase + picker_.focus);
         return true;
     }
-    void PaintPicker(Chrome& chrome_, float scroll, bool focused, Motion::Time now) {
-        namespace P = FolderStyle::Picker; const float top = PickerTop(scroll), h = PickerHeight();
+    // `place`: as presented (clipped to its shown part and fading while it folds); `live`: the open one (hover, focus).
+    void PaintPicker(Chrome& chrome_, const Place& place, float scroll, const FolderStyle::Picker::Model& model, const std::vector<std::wstring>& hint, bool live, bool focused, Motion::Time now) {
+        namespace P = FolderStyle::Picker; const float top = place.top - scroll, h = PickerHeightOf(hint), clipTop = place.clipTop - scroll, clipBottom = place.clipBottom - scroll;
+        if (place.opacity <= .002f || clipBottom <= clipTop) return;
+        auto* t = chrome_.RenderTarget(); const bool layered = place.opacity < .998f;
+        t->PushAxisAlignedClip(D2D1::RectF(0, clipTop, Layout::width, clipBottom), D2D1_ANTIALIAS_MODE_ALIASED);
+        if (layered) t->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), place.opacity), nullptr);
         chrome_.FillBox({pickerLeft, top, pickerRight, top + h}, P::cellRadius, Chrome::Rgb(P::surface));   // #1E1E1E, radius 6
-        const int focusStop = focused && keyboard_ && IsPickerHit(focus_) ? focus_ - PickerBase : -1;
-        chrome_.PaintFolderPicker(StopsLeft(), StopsTop(scroll), P::gap, picker_, [&](int stop) { return motion_.Visual(PickerBase + stop, now).hover; }, focusStop);
-        float y = GridTop(scroll) + P::gridHeight + P::gap; chrome_.ink = Chrome::Rgb(P::hint);
-        for (const auto& line : hintLines_) { chrome_.Text(line, {StopsLeft(), y, pickerRight - P::padding, y + P::hintLine}, P::hintSize, 1); y += P::hintLine; }
+        const int focusStop = live && focused && keyboard_ && IsPickerHit(focus_) ? focus_ - PickerBase : -1;
+        chrome_.PaintFolderPicker(StopsLeft(), StopsTopAt(top), P::gap, model, [&](int stop) { return live ? motion_.Visual(PickerBase + stop, now).hover : 0.f; }, focusStop);
+        float y = GridTopAt(top) + P::gridHeight + P::gap; chrome_.ink = Chrome::Rgb(P::hint);
+        for (const auto& line : hint) { chrome_.Text(line, {StopsLeft(), y, pickerRight - P::padding, y + P::hintLine}, P::hintSize, 1); y += P::hintLine; }
         chrome_.ink = D2D1::ColorF(1, 1, 1, 1);
+        if (layered) t->PopLayer();
+        t->PopAxisAlignedClip();
     }
     RECT RowScreen(int i) const { const float top = RowTop(i, scroll_.Value(Motion::Now())); RECT r{Px(Panel::padding - 6), Px(top - 6), Px(Layout::width - Panel::padding + 6), Px(top + Panel::tile + 6)}; MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT*>(&r), 2); return r; }
     void Activate(int hit, bool keyboard, bool newTab = false) {
@@ -364,6 +469,7 @@ private:
         if (!chrome_.RenderTarget()) chrome_.Resize();
         auto* t = chrome_.RenderTarget(); if (!t || !chrome_.SolidBrush()) return;
         const auto now = Motion::Now(); const float c = Design::Surface::canvas, h = Height(), scroll = scroll_.Value(now);
+        Present(now);   // the folds as of this frame (the hit tests use the same places)
         const bool focused = testFocused_ >= 0 ? testFocused_ == 1 : GetFocus() == hwnd_;
         t->BeginDraw(); t->Clear(D2D1::ColorF(c, c, c, 1)); t->SetTransform(D2D1::Matrix3x2F::Translation(OffsetDip(), 0)); chrome_.keyboardModality = keyboard_;
         auto R = [](Design::Box b) { return D2D1_RECT_F{b.left, b.top, b.right, b.bottom}; };
@@ -391,11 +497,12 @@ private:
             chrome_.Text(EmptyText(), {Panel::padding, Layout::firstRow, Layout::width - Panel::padding, Layout::firstRow + 20}, Panel::line, Design::Text::muted, false, false, -.16f);
             if (query_.empty()) chrome_.Text(TR(bookmarks_empty_hint), {Panel::padding, Layout::firstRow + 22, Layout::width - Panel::padding, Layout::firstRow + 42}, 14, Design::Text::disabled);
         }
-        for (int i = 0; i < static_cast<int>(rows_.size()); ++i) {
-            const float top = RowTop(i, scroll); if (top + Panel::tile < HistoryView::Layout::viewTop - 8 || top > h) continue;
-            const Row& r = rows_[i]; const int row = RowHit(i);
-            const auto v = motion_.Visual(row, now);
-            const bool shown = (IsRowPart(hover_) && HitIndex(hover_) == i) || (focused && IsRowPart(focus_) && HitIndex(focus_) == i) || (picking_ && i == pickerRow_);
+        // A row as presented (i < 0: a ghost folding away, never hovered nor focused).
+        auto drawRow = [&](const Row& r, int i, float top) {
+            const bool live = i >= 0; const int row = live ? RowHit(i) : 0;
+            const auto v = live ? motion_.Visual(row, now) : Motion::InteractionVisual{};
+            const bool shown = live && ((IsRowPart(hover_) && HitIndex(hover_) == i) || (focused && IsRowPart(focus_) && HitIndex(focus_) == i) || (picking_ && i == pickerRow_));
+            const float fold = r.folder ? FoldOf(r, now) : 0.f;   // its fold as shown: the folder glyph and the chevron turn with it
             const auto tile = Tile(r, top);
             if (r.level == 0 && r.folder) {
                 // Root sections: a label like the drawers' period headers, folding on the caret.
@@ -403,7 +510,7 @@ private:
             } else {
                 chrome_.Round(tile, Design::Radius::control, Design::Surface::raised);
                 if (r.folder && r.look.styled) chrome_.FolderLook(r.look, tile, FolderStyle::Size::For(FolderStyle::Size::drawer, FolderStyle::Size::drawerPlain, r.look));   // #138 board 245I-0
-                else if (r.folder) chrome_.FolderGlyph(tile, Design::Size::icon, 1, r.open ? 1.f : 0.f, Reduced());
+                else if (r.folder) chrome_.FolderGlyph(tile, Design::Size::icon, 1, fold, Reduced());
                 else if (!chrome_.DrawSiteImage(hooks_.icon && !r.site.empty() ? hooks_.icon(r.site) : nullptr, tile)) chrome_.Icon(r.local ? L"file" : L"favicon", tile, Design::Size::icon, 1);
                 const float textLeft = tile.right + Design::Space::md, textRight = shown ? Action(top, Actions(r) == 2 ? 0 : (r.folder ? 0 : 1)).left - 6 : Layout::width - Panel::padding - (r.folder ? 30 : 0);
                 const float titleOpacity = (Design::Text::muted + (.78f - Design::Text::muted) * std::max(v.hover, shown ? 1.f : 0.f)) * (1 - .25f * v.press);
@@ -413,7 +520,7 @@ private:
             }
             if (r.folder) {   // chevron: points right folded, down open
                 const auto box = Caret(top); D2D1_MATRIX_3X2_F base; t->GetTransform(&base);
-                if (!(shown && Actions(r) >= 1) || r.level == 0) { t->SetTransform(D2D1::Matrix3x2F::Rotation(r.open ? 0.f : -90.f, {(box.left + box.right) / 2, (box.top + box.bottom) / 2}) * base); chrome_.Icon(L"caret", box, 16, query_.empty() ? 1.f : .4f); t->SetTransform(base); }
+                if (!(shown && Actions(r) >= 1) || r.level == 0) { t->SetTransform(D2D1::Matrix3x2F::Rotation(-90.f * (1 - fold), {(box.left + box.right) / 2, (box.top + box.bottom) / 2}) * base); chrome_.Icon(L"caret", box, 16, query_.empty() ? 1.f : .4f); t->SetTransform(base); }
             }
             if (shown) {
                 const int n = Actions(r);
@@ -431,9 +538,22 @@ private:
                     chrome_.DrawButton(r.folder || s == 1 ? L"close" : L"plus", Action(top, slot), Design::ButtonVariant::Ghost, {av.hover, av.press, false, focused && focus_ == hit});
                 }
             }
-            if (focused && focus_ == row) chrome_.FocusRing({tile.left - 6, top - 6, Layout::width - Panel::padding + 6, top + Panel::tile + 6}, Design::Radius::control + 6);
-            if (picking_ && i == pickerRow_) PaintPicker(chrome_, scroll, focused, now);   // #138: unfolded under its row
-        }
+            if (live && focused && focus_ == row) chrome_.FocusRing({tile.left - 6, top - 6, Layout::width - Panel::padding + 6, top + Panel::tile + 6}, Design::Radius::control + 6);
+        };
+        // Under its fold's clip and opacity (History's rows while a section folds).
+        auto folded = [&](const Place& pl, float top, const Row& r, int i) {
+            if (pl.opacity <= .002f || top + Panel::tile < HistoryView::Layout::viewTop - 8 || top > h) return;
+            const bool clipped = pl.clipTop > -1e5f, layered = pl.opacity < .998f;
+            if (clipped) { const float ct = pl.clipTop - scroll, cb = pl.clipBottom - scroll; if (cb <= ct) return; t->PushAxisAlignedClip(D2D1::RectF(0, ct, Layout::width, cb), D2D1_ANTIALIAS_MODE_ALIASED); }
+            if (layered) t->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), pl.opacity), nullptr);
+            drawRow(r, i, top);
+            if (layered) t->PopLayer();
+            if (clipped) t->PopAxisAlignedClip();
+        };
+        for (int i = 0; i < static_cast<int>(rows_.size()); ++i) folded(PlaceOf(i), RowTop(i, scroll), rows_[i], i);
+        for (const auto& ghost : shown_.ghosts) folded(ghost.second, ghost.second.top - scroll, ghost.first, -1);
+        if (picking_ && shown_.pickerRow >= 0) PaintPicker(chrome_, shown_.picker, scroll, picker_, hintLines_, true, focused, now);   // #138: unfolded under its row
+        if (leavingPicker_.id && shown_.leavingRow >= 0) PaintPicker(chrome_, shown_.leaving, scroll, leavingPicker_.model, leavingPicker_.hint, false, focused, now);
         if (dropRow_ >= 0 && dropRow_ < static_cast<int>(rows_.size())) {   // drop feedback (owner's drag): accent tint into a folder, line before/after
             const Row& r = rows_[dropRow_]; const float top = RowTop(dropRow_, scroll); const auto tile = Tile(r, top); const auto a = Design::Accent::Get();
             if (dropMark_ == BookmarkDrag::Mark::Into) chrome_.FillBox({tile.left - 6, top - 6, Layout::width - Panel::padding + 6, top + Panel::tile + 6}, Design::Radius::control + 6, D2D1::ColorF(a.r, a.g, a.b, .18f));
@@ -621,11 +741,11 @@ public:
     const std::wstring& Query() const { return query_; }
     int Focus() const { return focus_; }
     void Invalidate() { if (hwnd_ && visible_) InvalidateRect(hwnd_, nullptr, FALSE); }
-    void SetReducedMotion(bool reduced) { motion_.SetReducedMotion(reduced); Invalidate(); }
+    void SetReducedMotion(bool reduced) { motion_.SetReducedMotion(reduced); if (reduced) SettleFolds(); Invalidate(); }
     void Show(bool keyboard) {
         if (!hwnd_) return;
         motion_.SetReducedMotion(Motion::PreferredReducedMotion()); auto now = Motion::Now();
-        if (!visible_) { slide_.Snap(0); scroll_.Snap(0); query_.clear(); motion_.ClearInteractions(); hover_ = pressed_ = 0; appliedVisible_ = -1; appliedOwner_ = {}; picking_ = 0; pickerRow_ = -1; }
+        if (!visible_) { slide_.Snap(0); scroll_.Snap(0); query_.clear(); motion_.ClearInteractions(); hover_ = pressed_ = 0; appliedVisible_ = -1; appliedOwner_ = {}; picking_ = 0; pickerRow_ = -1; folds_.clear(); leavingPicker_ = {}; pickerOpen_.Snap(0); }
         Rebuild(); focus_ = SearchHit; keyboard_ = keyboard;
         slide_.Set(1, now, Motion::Milliseconds(0), Reduced() ? Motion::Milliseconds(0) : DrawerMotion::enter, DrawerMotion::enterSpring);
         closing_ = false; visible_ = true; ApplyGeometry(now, true);
@@ -639,7 +759,8 @@ public:
     void Hide(bool keyboard, bool animate) {
         if (!visible_ || closing_) { if (visible_ && !animate) Finish(); return; }
         hiddenAt = GetTickCount64(); if (GetCapture() == hwnd_) ReleaseCapture(); motion_.ClearInteractions(); hover_ = pressed_ = 0;
-        if (picking_) { picking_ = 0; pickerRow_ = -1; if (hooks_.customizing) hooks_.customizing(0); }
+        if (picking_) { picking_ = 0; pickerRow_ = -1; pickerOpen_.Snap(0); if (hooks_.customizing) hooks_.customizing(0); }
+        leavingPicker_ = {}; Present(Motion::Now());
         auto now = Motion::Now(); closing_ = true;
         slide_.Set(0, now, Motion::Milliseconds(0), animate && !Reduced() ? DrawerMotion::exit : Motion::Milliseconds(0), DrawerMotion::exitSpring);
         if (!slide_.Moving(now)) Finish();
@@ -657,6 +778,7 @@ public:
             const Row& r = rows_[i]; if (r.id != id) continue; if (r.level == 0) return false;
             const float top = RowTop(i, scroll), lineTop = top - Panel::nameRaise, lineBottom = top + Panel::line - Panel::nameRaise;
             if (lineTop < HistoryView::Layout::viewTop || lineBottom > h) return false;
+            const Place& pl = PlaceOf(i); if (pl.opacity < .998f || lineTop + scroll < pl.clipTop || lineBottom + scroll > pl.clipBottom) return false;   // still folding
             const float left = Tile(r, top).right + Design::Space::md, right = Action(top, Actions(r) == 2 ? 0 : (r.folder ? 0 : 1)).left - 6;
             if (right <= left + 8) return false;
             box = {Px(left), Px(lineTop), Px(right), Px(lineBottom)};
@@ -707,8 +829,12 @@ public:
     const std::vector<std::wstring>& PickerHintForTest() const { return hintLines_; }
     void HoverForTest(int hit) { Interact(hit, 0); }
     void ActivateForTest(int hit, bool keyboard) { Activate(hit, keyboard); }
-    float RowTopForTest(int i) const { return RowTop(i, scroll_.Value(Motion::Now())); }
-    float PickerTopForTest() const { return pickerRow_ >= 0 ? PickerTop(scroll_.Value(Motion::Now())) : -1; }
+    float RowTopForTest(int i) { Present(Motion::Now()); return RowTop(i, scroll_.Value(Motion::Now())); }   // as shown now
+    float PickerTopForTest() { Present(Motion::Now()); return pickerRow_ >= 0 ? PickerTop(scroll_.Value(Motion::Now())) : -1; }
+    bool FoldingForTest() const { return Folding(Motion::Now()); }
+    std::size_t GhostsForTest() { Present(Motion::Now()); return shown_.ghosts.size(); }
+    float ContentBottomForTest(bool settled) { Present(Motion::Now()); return (settled ? settled_ : shown_).bottom; }
+    void SettleForTest() { SettleFolds(); }
     void ScrollForTest(float to) { scroll_.Snap(std::clamp(to, 0.f, MaxScroll())); Invalidate(); }
     // Windowless use (fixtures): the rows built as if it had opened, the window never shown.
     void OpenForTest() { visible_ = true; closing_ = false; Rebuild(); focus_ = SearchHit; }
@@ -723,7 +849,7 @@ public:
     }
     Motion::Wake NextWake(Motion::Time now) const {
         if (!visible_) return {};
-        const bool moving = slide_.Moving(now) || scroll_.Moving(now);
+        const bool moving = slide_.Moving(now) || scroll_.Moving(now) || Folding(now);
         return Motion::Earlier(motion_.NextWake(now), moving ? Motion::Frame() : Motion::Wake{});
     }
     void Frame(Motion::Time now) {

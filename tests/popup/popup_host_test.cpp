@@ -123,6 +123,23 @@ int main() {
                                    L"chrome-extension://id/x", L"devtools://devtools/x", L"view-source:https://a.test/", L"wss://a.test/"})
             CHECK(!PopupHost::ExternalAppWindow(own, true));
     }
+    // QA Fenêtres 17: a document the opener's own site made (window.open(URL.createObjectURL(pdf))) opens; another
+    // origin's, an opaque one, data: and the rest stay refused.
+    {
+        CHECK(PopupHost::WebOrigin(L"https://Shop.Example.com:8443/a?b#c") == L"https://shop.example.com:8443");
+        CHECK(PopupHost::WebOrigin(L"HTTP://user@a.test/x") == L"http://a.test" && PopupHost::WebOrigin(L"blob:https://a.test/1").empty() && PopupHost::WebOrigin(L"about:blank").empty());
+        const std::wstring page = L"https://factures.example.com/compte/123";
+        CHECK(PopupHost::AdmitOwnBlob(L"blob:https://factures.example.com/0b8f2c1e-6a4d-4f7e-9d3a-2b1c5e7f9a10", page, L""));
+        CHECK(PopupHost::AdmitOwnBlob(L"blob:https://factures.example.com/0b8f", page, L"https://factures.example.com/compte/123"));
+        CHECK(PopupHost::AdmitOwnBlob(L"BLOB:https://FACTURES.example.com/0b8f", page, L""));
+        for (const wchar_t* bad : {L"blob:https://ads.other.test/0b8f", L"blob:http://factures.example.com/0b8f", L"blob:https://factures.example.com:444/0b8f",
+                                   L"blob:null/0b8f", L"blob:", L"blob:https://", L"blob:https://factures.example.com.evil.test/1",
+                                   L"data:application/pdf;base64,JVBERi0=", L"file:///C:/x.pdf", L"javascript:1", L"https://factures.example.com/x"})
+            CHECK(!PopupHost::AdmitOwnBlob(bad, page, L""));
+        CHECK(!PopupHost::AdmitOwnBlob(L"blob:https://factures.example.com/0b8f", page, L"https://ads.other.test/frame"));   // asked by another site's frame
+        CHECK(!PopupHost::AdmitOwnBlob(L"blob:https://factures.example.com/0b8f", page, L"about:srcdoc"));                    // a frame of no web origin: refused
+        CHECK(!PopupHost::AdmitOwnBlob(L"blob:https://factures.example.com/0b8f", L"about:blank", L""));                      // an opener of no web origin
+    }
     std::printf("popup_host_test: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

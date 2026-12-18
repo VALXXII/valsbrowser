@@ -44,10 +44,11 @@ static std::shared_ptr<const NativeChrome::FaviconImage> PaperLogo(const std::ws
 }
 struct Fixture {
     std::shared_ptr<const NativeChrome::FaviconImage> logo;
-    UI::Window window; std::wstring root, out; int saved = 0, started = 0; unsigned token = 0; Profiles::Profile savedProfile; I18n::Locale language = I18n::Locale::Fr; bool refuseName = false;
+    UI::Window window; std::wstring root, out; int saved = 0, started = 0; unsigned token = 0; Profiles::Profile savedProfile; I18n::Locale language = I18n::Locale::Fr; bool refuseName = false, tooLong = false; UI::SaveFailure failure = UI::SaveFailure::None;
     void Setup(bool annotation = true) {
         UI::Options o; o.seed = UI::PaperSeed(L"default", L"Alex"); o.annotation = annotation; o.reduced = true;
-        o.hooks.saveProfile = [this](const Profiles::Profile& p) { if (refuseName) return Profiles::NameError::Duplicate; ++saved; savedProfile = p; return Profiles::NameError::None; };
+        o.hooks.saveProfile = [this](const Profiles::Profile& p) { if (refuseName) return Profiles::NameError::Duplicate; if (tooLong) return Profiles::NameError::TooLong; if (failure != UI::SaveFailure::None) return Profiles::NameError::None; ++saved; savedProfile = p; return Profiles::NameError::None; };
+        o.hooks.saveFailure = [this] { return failure; };
         o.hooks.sources = [this] { auto s = FakeSources(); s[0].logo = logo; return s; };
         o.hooks.startImport = [this](unsigned t, const UI::ImportPick&, bool, bool) { ++started; token = t; return true; };
         o.hooks.language = [this](I18n::Locale l) { language = l; };
@@ -115,7 +116,26 @@ int wmain(int argc, wchar_t** argv) {
         Expect(f.window.Flow().screen() == Screen::ImportRunning, "an answer with another token is ignored");
         f.window.ImportFinished(f.token, {true, false, L"Google Chrome est ouvert. Fermez-le, puis réessayez."});
         Expect(f.window.Flow().screen() == Screen::ImportError && f.window.Flow().failedHistory(), "history failed -> board 5.1");
-        Expect(is(box(W::SkipStep), 20, 530, 67, 32) && is(box(W::Primary), 610, 530, 90, 32), "5.1: « Passer », « Réessayer » 90");
+        Expect(is(box(W::Back), 20, 530, 67, 32) && is(box(W::SkipStep), 95, 530, 67, 32) && is(box(W::Primary), 610, 530, 90, 32), "5.1 (QC Fenêtres 20): « Retour » « Passer » as on board 3, « Réessayer » 90");
+        {   // QC Fenêtres 20: Retour from the error state; a lasting cause picks another browser with the main button.
+            Fixture x; x.root = root; x.out = out; x.Setup();
+            auto xbox = [&](int id) { for (const auto& i : x.window.ItemsForTest(probe)) if (i.first == id) return i.second; return D2D1_RECT_F{}; };
+            x.window.ActivateForTest(W::Primary); x.window.ActivateForTest(W::Primary); x.window.ActivateForTest(W::Primary);
+            const UI::ImportPick picked = x.window.PickForTest();
+            x.window.ImportFinished(x.token, {true, false, L"Google Chrome est ouvert. Fermez-le, puis réessayez."});
+            x.window.ActivateForTest(W::Back);
+            Expect(x.window.Flow().screen() == Screen::ImportPick && x.window.FocusForTest() == W::Browser && x.window.PickForTest().browser == picked.browser && x.window.PickForTest().profile == picked.profile && x.started == 1,
+                   "20: Retour on 5.1 -> board 3, its browser list focused, browser and profile as they were, nothing started");
+            x.window.ActivateForTest(W::Primary);
+            UI::ImportOutcome lasting{false, true, L"Format non reconnu."}; lasting.lasting = true;
+            x.window.ImportFinished(x.token, lasting);
+            const auto primary = xbox(W::Primary);
+            Expect(x.window.Flow().screen() == Screen::ImportError && xbox(W::Back).right == 0 && is(xbox(W::SkipStep), 20, 530, 67, 32) && Near(primary.right, 700, .01f) && primary.right - primary.left > 150,
+                   "20: lasting cause: « Passer » … « Choisir un autre navigateur », no Retour");
+            Expect(x.Shot(L"state-5.1-lasting"), "render: board 5.1, lasting cause");
+            x.window.KeyForTest(VK_RETURN);
+            Expect(x.window.Flow().screen() == Screen::ImportPick && x.window.FocusForTest() == W::Browser && x.started == 2, "20: Entrée = « Choisir un autre navigateur »: back on board 3, nothing retried");
+        }
         f.window.ActivateForTest(W::Primary);
         Expect(f.window.Flow().screen() == Screen::ImportRunning && f.started == 2 && !f.window.Flow().askedBookmarks() && f.window.Flow().askedHistory(), "Réessayer asks for the history only");
         f.window.ImportFinished(f.token, {false, true, L""});
@@ -147,6 +167,13 @@ int wmain(int argc, wchar_t** argv) {
         g.refuseName = true; g.window.KeyForTest(VK_RETURN);
         Expect(g.window.Flow().screen() == Screen::Profile && g.saved == 0, "2: a name the host refuses keeps the board (error shown)");
         Expect(g.Shot(L"state-2-name-refused"), "render: board 2 with a refused name");
+        {   // QA 16/12 Fenêtres 22: the screen reader gets the same reason as the screen, also for a too long name.
+            auto help = [&] { for (const auto& n : g.window.UiaNodesForTest()) if (n.key == W::Name) return n.help; return std::wstring(L"<no name field>"); };
+            Expect(help() == TR(profile_name_duplicate), "2: a refused name: the field's help is the reason shown");
+            g.refuseName = false; g.tooLong = true; g.window.KeyForTest(VK_RETURN);
+            Expect(g.window.Flow().screen() == Screen::Profile && help() == TR(profile_name_max), "2: a too long name is read as « 32 caractères au plus. », never as an empty name");
+            g.tooLong = false;
+        }
         g.refuseName = false; g.window.KeyForTest(VK_RETURN); Expect(g.window.Flow().screen() == Screen::ImportPick && g.saved == 1, "2: accepted once the host agrees");
         UI::ImportPick none = g.window.PickForTest(); none.bookmarks = none.history = false; g.window.SetPickForTest(none);
         Expect(!g.window.Flow().CanImport(), "3: nothing checked: Importer disabled");
@@ -162,6 +189,49 @@ int wmain(int argc, wchar_t** argv) {
         Expect(g.Shot(L"state-3-html-file"), "render: board 3, HTML file (no profile select, history unavailable)");
         g.window.ActivateForTest(W::SkipStep); Expect(g.window.Flow().screen() == Screen::Annotation, "3: Passer -> board 6");
         g.window.KeyForTest(VK_ESCAPE); Expect(g.window.Flow().screen() == Screen::Closed && g.window.Flow().ending() == Onboarding::Ending::Skipped, "Échap: straight to the browser");
+        {   // QC Fenêtres 21: a profile the host could not write is said, never passed over as saved.
+            auto sbox = [&](Fixture& x, int id) { for (const auto& i : x.window.ItemsForTest(probe)) if (i.first == id) return i.second; return D2D1_RECT_F{}; };
+            auto spoken = [](Fixture& x, const std::wstring& why) { for (const auto& n : x.window.UiaNodesForTest()) if (n.role == Accessibility::Role::Text && n.name == why) return true; return false; };
+            auto fits = [&](Fixture& x) {   // 2 lines at most between the buttons, French and English
+                const float fr = x.window.SaveFailureLinesForTest(probe); x.window.SetLanguageForTest(I18n::Locale::En);
+                const float en = x.window.SaveFailureLinesForTest(probe); x.window.SetLanguageForTest(I18n::Locale::Fr);
+                std::printf("     reason lines: fr %.2f, en %.2f\n", fr, en); return fr > .9f && fr < 2.01f && en > .9f && en < 2.01f;
+            };
+            Fixture b; b.root = root; b.out = out; b.Setup(); b.window.ActivateForTest(W::Primary);
+            b.failure = UI::SaveFailure::Busy; b.window.ActivateForTest(W::Primary);
+            const auto unsaved = sbox(b, W::Unsaved), retry = sbox(b, W::Primary);
+            Expect(b.window.Flow().screen() == Screen::Profile && b.window.SaveFailureForTest() == UI::SaveFailure::Busy && b.saved == 0 && !b.window.Flow().profileApplied(), "21: another window holds the profiles: still board 2, nothing passed over as saved");
+            Expect(unsaved.left > sbox(b, W::Back).right && unsaved.right < retry.left && Near(retry.right, 700, .01f) && spoken(b, TR(onboarding_profile_busy)), "21 passing: [Retour] [Continuer sans enregistrer] reason … [Réessayer], the reason given to the screen reader");
+            Expect(fits(b), "21 passing: the reason fits between the buttons on 2 lines at most (FR, EN)");
+            Expect(b.Shot(L"state-2-not-saved-busy"), "render: board 2, profile not saved (another window)");
+            b.failure = UI::SaveFailure::None; b.window.ActivateForTest(W::Primary);
+            Expect(b.window.Flow().screen() == Screen::ImportPick && b.saved == 1 && b.window.Flow().profileApplied(), "21 passing: Réessayer saves once the other window let go, then board 3");
+            Fixture u; u.root = root; u.out = out; u.Setup(); u.window.ActivateForTest(W::Primary);
+            u.failure = UI::SaveFailure::Busy; u.window.ActivateForTest(W::Primary); u.window.ActivateForTest(W::Unsaved);
+            Expect(u.window.Flow().screen() == Screen::ImportPick && u.saved == 0 && !u.window.Flow().profileApplied(), "21 passing: « Continuer sans enregistrer » goes on, nothing saved");
+            Fixture c; c.root = root; c.out = out; c.Setup(); c.window.ActivateForTest(W::Primary);
+            c.failure = UI::SaveFailure::Busy; c.window.ActivateForTest(W::Primary); c.window.TypeNameForTest(L"Travail");
+            Expect(c.window.SaveFailureForTest() == UI::SaveFailure::None && sbox(c, W::Unsaved).right == 0, "21: the reason goes when the name changes");
+            Fixture d; d.root = root; d.out = out; d.Setup(); d.window.ActivateForTest(W::Primary);
+            d.failure = UI::SaveFailure::Denied; d.window.ActivateForTest(W::Primary);
+            Expect(d.window.SaveFailureForTest() == UI::SaveFailure::Denied && sbox(d, W::Unsaved).right == 0 && Near(sbox(d, W::Primary).right, 700, .01f) && spoken(d, TR(onboarding_profile_denied)), "21 lasting: [Retour] reason [Continuer sans enregistrer], no Réessayer");
+            Expect(fits(d), "21 lasting: the reason fits between the buttons on 2 lines at most (FR, EN)");
+            Expect(d.Shot(L"state-2-not-saved-denied"), "render: board 2, profile not saved (Windows refused)");
+            d.window.KeyForTest(VK_RETURN);
+            Expect(d.window.Flow().screen() == Screen::ImportPick && d.saved == 0 && !d.window.Flow().profileApplied(), "21 lasting: Entrée = « Continuer sans enregistrer »: board 3, nothing saved");
+        }
+        {   // QC Fenêtres 27: in the name field a first Échap cancels the name being typed, the next one leaves.
+            Fixture e; e.root = root; e.out = out; e.Setup(); e.window.ActivateForTest(W::Primary);
+            e.window.ActivateForTest(W::Name); const std::wstring was = e.window.NameForTest();
+            e.window.KeyForTest(VK_ESCAPE);
+            Expect(e.window.Flow().screen() == Screen::Closed, "27: name unchanged: Échap leaves as before");
+            Fixture f; f.root = root; f.out = out; f.Setup(); f.window.ActivateForTest(W::Primary);
+            f.window.ActivateForTest(W::Name); f.window.TypeNameForTest(L"Brouillon");
+            f.window.KeyForTest(VK_ESCAPE);
+            Expect(f.window.Flow().screen() == Screen::Profile && f.window.NameForTest() == was && f.window.FocusForTest() == W::Name && f.saved == 0, "27: name changed: Échap puts back the name of the focus, the field keeps it, the window stays");
+            f.window.KeyForTest(VK_ESCAPE);
+            Expect(f.window.Flow().screen() == Screen::Closed && f.window.Flow().ending() == Onboarding::Ending::Skipped && f.saved == 0, "27: a second Échap leaves, nothing saved");
+        }
         // The language picker: the process language changes at once, the host is told, an untouched default name follows.
         {
             Fixture l; l.root = root; l.out = out; l.Setup(); l.window.SetDraftForTest(UI::PaperSeed(L"default", Profiles::DefaultName()));
