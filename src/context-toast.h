@@ -63,11 +63,15 @@ struct Spec {
     // button 4 from the top and bottom; `wrap`, a reason too long for its line wraps like a failure's (an information).
     bool line = false, wrap = false;
     bool silent = false;                                 // its owner announces it (once, in its own words): no Notify
+    // QA Fenêtres 17 (« Document non ouvert »): the C8 ✕ on a card, 14 from its top and 12 from its right, on the title's
+    // line; `tip`: a tooltip only (the raw detail), over the card's text or on focus, never read nor drawn.
+    bool cardClose = false; std::wstring tip;
 };
 namespace Layout {
 inline constexpr float inset = 14, radius = 10, statusWidth = 360, cardWidth = 269;
 inline constexpr float cardPad = 16, cardGap = 16, headerGap = 6, cardButton = 32, buttonRadius = 6;
 inline constexpr float padY = 8, padLeft = 12, padRight = 8, briefRight = 16, gap = 10, action = 32, actionPad = 10, close = 24, closeRadius = 3, closeGlyph = 14;
+inline constexpr float cardCloseTop = 14, cardCloseRight = 12;
 inline constexpr float longWidth = 420, narrowest = 160; inline constexpr int maxLines = 3;
 inline constexpr float lineHeight = 40, lineText = 420;   // Adresse 17: the one-line toast, its text at most 420 (then « … » and the tooltip)
 inline constexpr float statusRise = 8, cardRise = 12, statusEnterMs = 160, cardEnterMs = 240, exitMs = 150, reducedMs = 100;
@@ -144,7 +148,7 @@ private:
     int Px(float dip) const { return PopupKit::Px(owner_, dip); }
     bool Stays() const { return long_ && spec_.error; }   // a long failure never closes by itself; a long information keeps its time
     bool HasAction() const { return !spec_.action.empty() && spec_.kind != Kind::Brief; }
-    bool HasClose() const { return spec_.kind == Kind::Status && spec_.closable; }
+    bool HasClose() const { return (spec_.kind == Kind::Status || (spec_.kind == Kind::Card && spec_.cardClose && !spec_.profileCard)) && spec_.closable; }
     PopupKit::Type Title() const { return spec_.kind == Kind::Card ? PopupKit::Type{16, 20, -.16f, true} : PopupKit::Type{14, 20, 0, spec_.kind == Kind::Status}; }
     float ActionWidth() { return std::ceil(PopupKit::Measure(chrome_, spec_.action, 8192, {14, 20, 0, true}, false).width) + 2 * Layout::actionPad; }
     float BodyHeight() { return PopupKit::Measure(chrome_, spec_.detail, Layout::cardWidth - 2 - 2 * Layout::cardPad, {16, 20, .16f}, true).height; }
@@ -204,7 +208,15 @@ private:
         const float right = (HasAction() ? ActionBox().left : HasClose() ? CloseBox().left : width_ - 1 - padRight) - (HasAction() || HasClose() ? gap : 0);
         return {x, 0, right, height_};
     }
-    D2D1_RECT_F CloseBox() const { if (!HasClose()) return {}; const float r = width_ - 1 - Layout::padRight, cy = wide_ ? 1 + Layout::padY + 10 : height_ / 2; return {r - Layout::close, cy - Layout::close / 2, r, cy + Layout::close / 2}; }
+    D2D1_RECT_F CloseBox() const {
+        if (!HasClose()) return {};
+        if (spec_.kind == Kind::Card) { const float r = width_ - 1 - Layout::cardCloseRight, y = 1 + Layout::cardCloseTop; return {r - Layout::close, y, r, y + Layout::close}; }
+        const float r = width_ - 1 - Layout::padRight, cy = wide_ ? 1 + Layout::padY + 10 : height_ / 2; return {r - Layout::close, cy - Layout::close / 2, r, cy + Layout::close / 2};
+    }
+    // The card's title and body (QA Fenêtres 17): where `tip` shows.
+    D2D1_RECT_F CardText() { const float y = 1 + Layout::cardPad; return {1 + Layout::cardPad, y, width_ - 1 - Layout::cardPad, y + 20 + (spec_.detail.empty() ? 0 : Layout::cardGap + BodyHeight())}; }
+    // The pointer at (x, y) shows the text's tooltip: anywhere off the buttons on a status toast, over the text on a card.
+    bool OnText(float x, float y) { return spec_.kind != Kind::Card || PopupKit::Contains(CardText(), x, y); }
     // While the content changes (Fenêtres 12), a button takes a press only once the arriving content is the one the person
     // sees (its opacity at least `pressFrom`) and the button, where it is drawn now, is inside the frame on screen. Before
     // that a press was aimed at the old content: it never triggers the new content's action. Mouse, keyboard and the
@@ -233,7 +245,7 @@ private:
         POINT p = cursorForTest_;
         if (!cursorSet_) { if (!GetCursorPos(&p)) return; ScreenToClient(hwnd_, &p); }
         const float s = 96.f / PopupKit::Dpi(hwnd_); const int hit = HitAt(p.x * s, p.y * s, now);
-        if (hit != hover_) { hover_ = hit; motion_.SetInteraction(hover_, pressed_ == hover_ ? pressed_ : 0, Motion::Now()); HelpTip(!hit); }
+        if (hit != hover_) { hover_ = hit; motion_.SetInteraction(hover_, pressed_ == hover_ ? pressed_ : 0, Motion::Now()); HelpTip(!hit && OnText(p.x * s, p.y * s)); }
     }
     void DrawIcon(D2D1_RECT_F box) {
         Chrome& chrome_ = *surface_;
@@ -315,7 +327,7 @@ private:
         } else if (spec_.kind == Kind::Card) {
             const float x = 1 + cardPad, y = 1 + cardPad;
             float textX = x; if (spec_.icon != Icon::None) { DrawIcon({x, y + 2, x + 16, y + 18}); textX += 16 + headerGap; }
-            PopupKit::DrawText(chrome_, spec_.message, {textX, y, width_ - x, y + 20}, Title(), PopupKit::White(.9f));
+            PopupKit::DrawText(chrome_, spec_.message, {textX, y, HasClose() ? CloseBox().left - headerGap : width_ - x, y + 20}, Title(), PopupKit::White(.9f));
             if (!spec_.detail.empty()) PopupKit::DrawText(chrome_, spec_.detail, {x, y + 20 + cardGap, width_ - x, height_}, {16, 20, .16f}, PopupKit::White(0xB3 / 255.f), true);
             if (HasAction()) {
                 const auto b = ActionBox(); const auto v = motion_.Visual(ActionHit, now); const bool focused = focusShown && focus_ == ActionHit;
@@ -325,6 +337,7 @@ private:
                 PopupKit::DrawText(chrome_, spec_.action, {(b.left + b.right - w) / 2, b.top + 7, (b.left + b.right + w) / 2 + 1, b.bottom}, type, PopupKit::White(focused || lit > .5f ? 1.f : 0xCC / 255.f));
                 if (focused) PopupKit::InsetRing(chrome_, b, buttonRadius);
             }
+            CloseControl(now, focusShown);
         } else if (spec_.kind == Kind::Brief) {
             float x = 1 + padLeft; if (spec_.icon != Icon::None) { DrawIcon({x, 12, x + 16, 28}); x += 16 + gap; }
             PopupKit::DrawText(chrome_, spec_.message, {x, 10, width_, 30}, Title(), PopupKit::White(.9f));
@@ -357,13 +370,18 @@ private:
                 PopupKit::DrawText(chrome_, spec_.action, {b.left + actionPad, b.top + 6, b.right, b.bottom}, {14, 20, 0, true}, PopupKit::White(.9f));
                 if (focusShown && focus_ == ActionHit) PopupKit::InsetRing(chrome_, b, buttonRadius);
             }
-            if (HasClose()) {
-                const auto b = CloseBox(); const auto v = motion_.Visual(CloseHit, now); const float lit = std::max(v.hover, v.press);
-                if (lit > 0) PopupKit::Fill(chrome_, b, closeRadius, PopupKit::Gray(v.press > v.hover ? 0x3E : 0x33, lit));
-                glyphs_.Draw(chrome_, PopupKit::Glyphs::close, b, closeGlyph * Motion::PressScale(v.press, reduced_, true), PopupKit::White(.5f));
-                if (focusShown && focus_ == CloseHit) PopupKit::InsetRing(chrome_, b, closeRadius);
-            }
+            CloseControl(now, focusShown);
         }
+    }
+    // The ✕ (C8): status toasts, and the card that asks for it (cardClose).
+    void CloseControl(Motion::Time now, bool focusShown) {
+        Chrome& chrome_ = *surface_;
+        using namespace Layout;
+        if (!HasClose()) return;
+        const auto b = CloseBox(); const auto v = motion_.Visual(CloseHit, now); const float lit = std::max(v.hover, v.press);
+        if (lit > 0) PopupKit::Fill(chrome_, b, closeRadius, PopupKit::Gray(v.press > v.hover ? 0x3E : 0x33, lit));
+        glyphs_.Draw(chrome_, PopupKit::Glyphs::close, b, closeGlyph * Motion::PressScale(v.press, reduced_, true), PopupKit::White(.5f));
+        if (focusShown && focus_ == CloseHit) PopupKit::InsetRing(chrome_, b, closeRadius);
     }
     POINT Rest() const { return {page_.left + Px(Layout::inset), page_.bottom - Px(Layout::inset + bottomReserve_ + Lift(Clock())) - Px(FrameH())}; }
     float EnterMs() const { return reduced_ ? Layout::reducedMs : spec_.kind == Kind::Card ? Layout::cardEnterMs : Layout::statusEnterMs; }
@@ -382,21 +400,23 @@ private:
     // `help` (or a reason cut with « … ») as the tooltip of the status toast's text lane: the pointer over it (not over a
     // button), or the keyboard focus in the toast.
     std::wstring TipText() const {
+        if (!spec_.tip.empty()) return spec_.tip;
         if (!spec_.help.empty()) return spec_.help;
         if (titleCut_) return spec_.message + (spec_.detail.empty() ? L"" : L". " + spec_.detail);
         return cut_ ? spec_.detail : std::wstring();
     }
     // The ✕'s `closeName` (when closing means more than « Fermer ») as its own tooltip: the pointer over the ✕, or the
-    // keyboard focus on it. It wins over the text lane's tooltip.
-    bool CloseTipWanted() const { return visible_ && !leaving_ && HasClose() && !spec_.closeName.empty() && (hover_ == CloseHit || (keyboard_ && focus_ == CloseHit)); }
+    // keyboard focus on it. It wins over the text lane's tooltip. The card's ✕ (QA Fenêtres 17): « Fermer (Échap) ».
+    bool CloseTipWanted() const { return visible_ && !leaving_ && HasClose() && (!spec_.closeName.empty() || spec_.kind == Kind::Card) && (hover_ == CloseHit || (keyboard_ && focus_ == CloseHit)); }
+    std::wstring CloseTip() const { return !spec_.closeName.empty() ? spec_.closeName : std::wstring(TR(common_close_tip)); }
     void HelpTip(bool over) {
-        const int kind = CloseTipWanted() ? 2 : (over && visible_ && !leaving_ && !TipText().empty() && spec_.kind == Kind::Status) ? 1 : 0;
+        const int kind = CloseTipWanted() ? 2 : (over && visible_ && !leaving_ && !TipText().empty() && (spec_.kind == Kind::Status || (spec_.kind == Kind::Card && !spec_.tip.empty()))) ? 1 : 0;
         if (kind == tipKind_ || !onTip) { tipKind_ = onTip ? kind : 0; helpTip_ = tipKind_ == 1; return; }
         tipKind_ = kind; helpTip_ = kind == 1;
         if (!kind) { onTip(RECT{}, L""); return; }
-        const auto box = kind == 2 ? CloseBox() : StatusLane(); RECT r{Px(box.left), Px(box.top), Px(box.right), Px(box.bottom)}; MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT*>(&r), 2);
+        const auto box = kind == 2 ? CloseBox() : spec_.kind == Kind::Card ? CardText() : StatusLane(); RECT r{Px(box.left), Px(box.top), Px(box.right), Px(box.bottom)}; MapWindowPoints(hwnd_, nullptr, reinterpret_cast<POINT*>(&r), 2);
         tipAbove_ = {}; if (kind == 2) GetWindowRect(hwnd_, &tipAbove_);   // the ✕'s tip goes above the card: under the ✕ it covers the lines
-        onTip(r, kind == 2 ? spec_.closeName : TipText());
+        onTip(r, kind == 2 ? CloseTip() : TipText());
     }
     // Hides whichever tooltip is up (the toast leaves or changes content).
     void HideTip() { if (tipKind_ && onTip) onTip(RECT{}, L""); tipKind_ = 0; helpTip_ = false; tipAbove_ = {}; }
@@ -433,7 +453,7 @@ private:
         case WM_PAINT: { PAINTSTRUCT ps; BeginPaint(h, &ps); Paint(); EndPaint(h, &ps); return 0; }
         case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
         case WM_TIMER: if (w == PopupKit::Pump::TimerId) { KillTimer(h, w); const auto now = Motion::Now(); Frame(now); pump_.Request(NextWake(now)); } return 0;
-        case WM_MOUSEMOVE: { if (!hovered_) { hovered_ = true; Pause(); TRACKMOUSEEVENT t{sizeof(t), TME_LEAVE, h, 0}; TrackMouseEvent(&t); } const int hit = HitAt(GET_X_LPARAM(l) * s, GET_Y_LPARAM(l) * s); if (hit != hover_) { hover_ = hit; Interact(); } HelpTip(!hit); return 0; }
+        case WM_MOUSEMOVE: { if (!hovered_) { hovered_ = true; Pause(); TRACKMOUSEEVENT t{sizeof(t), TME_LEAVE, h, 0}; TrackMouseEvent(&t); } const int hit = HitAt(GET_X_LPARAM(l) * s, GET_Y_LPARAM(l) * s); if (hit != hover_) { hover_ = hit; Interact(); } HelpTip(!hit && OnText(GET_X_LPARAM(l) * s, GET_Y_LPARAM(l) * s)); return 0; }
         case WM_MOUSELEAVE: hovered_ = false; hover_ = 0; HelpTip(false); Interact(); Resume(); return 0;
         case WM_LBUTTONDOWN: { keyboard_ = false; pressed_ = HitAt(GET_X_LPARAM(l) * s, GET_Y_LPARAM(l) * s); if (pressed_) SetCapture(h); Interact(); return 0; }
         case WM_LBUTTONUP: { const int hit = HitAt(GET_X_LPARAM(l) * s, GET_Y_LPARAM(l) * s), was = pressed_; pressed_ = 0; if (GetCapture() == h) ReleaseCapture(); Interact(); if (was && was == hit) Activate(hit); return 0; }
@@ -640,6 +660,8 @@ public:
     D2D1_RECT_F ActionBoxForTest() { return ActionBox(); }
     D2D1_RECT_F CloseBoxForTest() const { return CloseBox(); }
     D2D1_RECT_F LaneForTest() { return StatusLane(); }
+    D2D1_RECT_F CardTextForTest() { return CardText(); }
+    void PointerAtForTest(float x, float y) { SendMessageW(hwnd_, WM_MOUSEMOVE, 0, MAKELPARAM(Px(x), Px(y))); }
     // Fenêtres 12: the frame on screen at `now` (DIP), whether a change is running, its content opacities.
     SIZE FrameDipForTest() const { return {static_cast<LONG>(std::lround(FrameW())), static_cast<LONG>(std::lround(FrameH()))}; }
     bool MorphingForTest() const { return morphing_; }

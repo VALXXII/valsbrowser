@@ -507,8 +507,9 @@ void SiteChoiceNotSaved(ListSave why,std::function<void()> retry){
     contextToast.Show(s,PageScreenRect(),[again,retry](bool acted){if(again&&acted&&!halted)Defer(retry);});
 }
 // A profile switch in this window (profile-workspace.h SwitchWorkspace): the notice of a choice not saved belongs to the
-// profile that leaves (its « Réessayer » would act there); it goes, only if it is the one shown.
-void SiteChoiceNoticeLeaves(){contextToast.Hide(L"SiteChoiceNotSaved");}   // that card only, wherever it is in the stack (or its queue)
+// profile that leaves (its « Réessayer » would act there). So does « Document non ouvert » (QA Fenêtres 17): its page and
+// its « Enregistrer le document » belong to that profile. Each card goes wherever it is in the stack (or its queue).
+void SiteChoiceNoticeLeaves(){contextToast.Hide(L"SiteChoiceNotSaved");contextToast.Hide(L"RefusedDocumentToast");}
 // « Ne plus bloquer » in the status popover: `requester` (the site the popover was opened about) out of the list; the
 // chip of `tab` (the popover's) leaves if it still shows that site's block (review 1: the tab may be elsewhere by now).
 bool ScreenShareUnblock(const std::wstring& requester,const std::weak_ptr<Tab>& tab){
@@ -755,7 +756,75 @@ bool ExternalAppWindowRequested(const std::shared_ptr<Tab>& opener,const std::ws
     AskExternalApp(opener,uri,from,user,nullptr);
     return true;
 }
-
+// QA Fenêtres 17: « Document non ouvert ». The person clicked for a document Browser does not open in a new tab
+// (PopupHost::ClassifyRefused): the card says why, the raw address only in its tooltip (never a file: path). A data:
+// document offers « Enregistrer le document » only when the frame that asked is of the page's own site (review 1: the
+// save runs in the page, which must never receive another site's document); the others say to look for the site's own
+// Download button.
+NativeChrome::ContextToast::Spec RefusedDocumentSpec(PopupHost::RefusedDocument kind,const std::wstring& uri,bool savable){
+    namespace CT=NativeChrome::ContextToast;using RD=PopupHost::RefusedDocument;
+    CT::Spec s;s.kind=CT::Kind::Card;s.automationId=L"RefusedDocumentToast";s.icon=CT::Icon::Info;s.durationMs=6000;s.cardClose=true;
+    s.message=TR(refused_document_title);
+    s.detail=kind==RD::OtherSite?TR(refused_document_other_site):TR(refused_document_body);
+    if(kind==RD::Data&&savable)s.action=TR(refused_document_save);else s.detail+=L" "+std::wstring(TR(refused_document_look));
+    const std::wstring shown=PopupHost::RefusedAddressShown(uri);const long long bytes=PopupHost::DataUriBytes(uri);
+    if(!shown.empty())s.tip=bytes>=0?TRF(refused_document_address_size,shown,NativeChrome::Downloads::Bytes(bytes,0)):TRF(refused_document_address,shown);
+    return s;
+}
+// The card on screen: the tab it is about and that page's site when it was shown.
+struct RefusedDocumentCard{std::weak_ptr<Tab> tab;std::wstring site;} refusedCard;
+bool RefusedDocumentShown(){return contextToast.Visible(L"RefusedDocumentToast");}   // anywhere in the stack
+// Review 2: its tab closes, or its page goes to another site: the card goes by itself (only this card, only for its tab),
+// so « Enregistrer le document » is never offered without a page to save from. Called from ElementsTabClosed and the
+// tab's SourceChanged.
+void RefusedDocumentFollow(const std::shared_ptr<Tab>& t,bool closing){
+    if(!t||!RefusedDocumentShown()||refusedCard.tab.lock()!=t)return;
+    if(!closing&&!t->closed&&PopupHost::WebOrigin(t->uri)==refusedCard.site)return;
+    Log(closing||t->closed?L"POPUP refused document card gone: its tab closed":L"POPUP refused document card gone: its page went to another site");
+    contextToast.Hide(L"RefusedDocumentToast");
+}
+// « Enregistrer le document » could not run (its page closed or went elsewhere in the last instant, or the page did not
+// run the save): the same card again, without the button, with « Cherchez un bouton Télécharger sur le site. »;
+// never in another profile than the one it was asked in.
+void RefusedDocumentNotSaved(const std::shared_ptr<Tab>& t,const std::wstring& uri,const std::wstring& dir,const wchar_t* why){
+    Log(std::wstring(L"POPUP refused document not saved: ")+why);
+    if(halted||dir!=dataDir||WorkspaceParked())return;
+    refusedCard={t,t?PopupHost::WebOrigin(t->uri):std::wstring()};
+    contextToast.Show(RefusedDocumentSpec(PopupHost::RefusedDocument::Data,uri,false),PageScreenRect(),[](bool){});
+}
+// « Enregistrer le document »: the data: document is downloaded by its own page (a link with « download », never added to
+// the page), so the engine's download checks, the download folder and the Téléchargements surface apply as for any
+// file. Only while the page is still on the site that made it: a page gone elsewhere never receives it.
+std::wstring RefusedDocumentSaveScript(const std::wstring& uri){
+    const std::wstring name=PopupHost::DocumentFileName(PopupHost::DataUriMime(uri));
+    return L"(()=>{const a=document.createElement('a');a.href=\""+WebText::Js(uri)+L"\";a.download=\""+WebText::Js(name)+L"\";a.click();return true;})()";
+}
+void SaveRefusedDocument(const std::shared_ptr<Tab>& t,const std::wstring& uri,const std::wstring& site,const std::wstring& dir){
+    if(halted)return;
+    if(dir!=dataDir){Log(L"POPUP refused document save dropped: another profile is shown");return;}
+    if(!t||t->closed||!t->view.p){RefusedDocumentNotSaved(t,uri,dir,L"its page is closed");return;}
+    if(PopupHost::WebOrigin(t->uri)!=site){RefusedDocumentNotSaved(t,uri,dir,L"its page went to another site");return;}
+    auto cb=Callback<ICoreWebView2ExecuteScriptCompletedHandler,HRESULT,LPCWSTR>([weak=std::weak_ptr<Tab>(t),uri,dir](HRESULT e,LPCWSTR result)->HRESULT{
+        if(SUCCEEDED(e)&&result&&wcscmp(result,L"true")==0){Log(L"POPUP refused document save asked of its page: ok");return S_OK;}
+        Defer([weak,uri,dir]{RefusedDocumentNotSaved(weak.lock(),uri,dir,L"the page did not run the save");});return S_OK;});
+    if(FAILED(t->view->ExecuteScript(RefusedDocumentSaveScript(uri).c_str(),cb)))RefusedDocumentNotSaved(t,uri,dir,L"the save could not run in its page");
+    cb->Release();
+}
+// Called for a refused window the person clicked for (IsUserInitiated): without a click, nothing, as before. `from`:
+// the frame that asked (NewWindowRequested's OriginalSourceFrameInfo), empty when the engine does not say.
+void ShowRefusedDocument(const std::shared_ptr<Tab>& opener,const std::wstring& uri,const std::wstring& from){
+    using RD=PopupHost::RefusedDocument;
+    if(halted||!opener||opener->closed||opener->sandbox||IsSandboxUri(opener->uri))return;
+    const RD kind=PopupHost::ClassifyRefused(uri,opener->uri);if(kind==RD::None)return;
+    if(WorkspaceParked()){Log(L"POPUP refused document in a hidden profile: no card");return;}
+    const std::wstring site=PopupHost::WebOrigin(opener->uri),asker=PopupHost::WebOrigin(from);
+    const bool savable=kind==RD::Data&&!asker.empty()&&asker==site;
+    Log(std::wstring(L"POPUP refused document: card (")+(savable?L"data":kind==RD::Data?L"data, asked by a frame of another or an unknown site: no button":kind==RD::OtherSite?L"another site's blob":L"other")+L")");
+    refusedCard={opener,site};
+    contextToast.Show(RefusedDocumentSpec(kind,uri,savable),PageScreenRect(),[weak=std::weak_ptr<Tab>(opener),uri,site,savable,dir=dataDir](bool acted){
+        if(!acted||!savable||halted)return;
+        Defer([weak,uri,site,dir]{SaveRefusedDocument(weak.lock(),uri,site,dir);});});
+}
 // ---------------------------------------------------------------------------------------
 // Find in page (C1/C2): ICoreWebView2Find with the engine's own find bar suppressed.
 struct FindSession { std::weak_ptr<Tab> tab; Com<ICoreWebView2Find> find; EventRegistrationToken activeToken{},countToken{}; bool events=false; std::wstring term; NativeChrome::FindBar::Options options; } findSession;
@@ -1166,6 +1235,9 @@ NativeChrome::ContextToast::Spec WindowLaunchFailedSpec(WindowLaunchFailure why)
     NativeChrome::ContextToast::Spec s;s.automationId=L"WindowLaunchFailedToast";s.icon=NativeChrome::ContextToast::Icon::Error;s.error=true;s.durationMs=0;
     s.message=TR(window_launch_failed);
     s.detail=why==WindowLaunchFailure::Busy?TR(window_launch_failed_busy):why==WindowLaunchFailure::Disk?TR(window_launch_failed_disk):TR(window_launch_failed_refused);
+    // The reason and what to do (Spec::help). Refused: the handover was written before the launch (OpenWindowWith), so its
+    // tabs are kept and the next start reopens them; never said for Busy / Disk, where they live only in this toast.
+    s.help=why==WindowLaunchFailure::Busy?TR(window_launch_failed_busy_help):why==WindowLaunchFailure::Disk?TR(window_launch_failed_disk_help):TR(window_launch_failed_refused_help);
     s.action=TR(downloads_action_retry);return s;
 }
 void ShowWindowLaunchFailed(const std::wstring& id){
@@ -2135,7 +2207,7 @@ bool RegisterSandboxResources(const std::shared_ptr<Tab>& t){
 }
 // A tab is closing (or its renderer died): end everything that waits on it.
 void ElementsTabClosed(const std::shared_ptr<Tab>& t){
-    AbortTabModals(t);AbortTabPrompts(t);
+    AbortTabModals(t);AbortTabPrompts(t);RefusedDocumentFollow(t,true);
     PrintTabClosed(t);
     if(findSession.tab.lock()==t){if(findBar.Visible())findBar.Hide();FindDetach();}
     if(t->pageFullscreen){t->pageFullscreen=false;if(fullscreen.page){const bool was=InFullscreen();fullscreen.page=false;ApplyFullscreen(was);}}

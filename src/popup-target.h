@@ -10,6 +10,7 @@
 //   registry, the deferral completed, then the request arguments/environment released; on failure the target
 //   placeholder is dropped (never a recently-closed entry, never the window's last-tab close).
 // A late controller or script completion arriving after Finish sees `terminal` and only cleans up.
+#include <algorithm>
 #include <functional>
 #include <optional>
 #include <memory>
@@ -135,6 +136,78 @@ inline bool ExternalAppWindow(const std::wstring& uri, bool userInitiated) {
                                L"chrome-extension", L"chrome-untrusted", L"chrome-error", L"devtools", L"edge", L"view-source", L"ws", L"wss"})
         if (scheme == own) return false;
     return true;
+}
+
+// QA Fenêtres 17: a refused window the person clicked for, as the « Document non ouvert » card tells it.
+//   Data: a data: document (its content is in the address): the card offers « Enregistrer le document ».
+//   OtherSite: a blob: made by another site than the page.
+//   Other: file:, javascript:, blob:null, a blob: of the page's site asked by a frame of another site, an internal page.
+//   None: no card (a web address, the blank document, a link toward an application: those have their own paths).
+enum class RefusedDocument { None, Data, OtherSite, Other };
+inline RefusedDocument ClassifyRefused(const std::wstring& uri, const std::wstring& openerPage) {
+    if (StartsNoCase(uri, L"data:")) return RefusedDocument::Data;
+    if (StartsNoCase(uri, L"blob:")) {
+        const std::wstring made = WebOrigin(uri.substr(5));
+        return made.empty() || made == WebOrigin(openerPage) ? RefusedDocument::Other : RefusedDocument::OtherSite;
+    }
+    if (StartsNoCase(uri, L"about:blank")) return RefusedDocument::None;
+    for (const wchar_t* p : {L"file:", L"javascript:", L"filesystem:", L"about:", L"chrome:", L"chrome-untrusted:", L"chrome-error:",
+                             L"chrome-extension:", L"edge:", L"devtools:", L"view-source:"})
+        if (StartsNoCase(uri, p)) return RefusedDocument::Other;
+    return RefusedDocument::None;
+}
+// The refused address as the card's tooltip shows it: its first `most` characters, then « … » when it was longer (never
+// between a surrogate pair), control characters as spaces. Empty for file: (a path on this computer is never shown).
+inline std::wstring RefusedAddressShown(const std::wstring& uri, size_t most = 60) {
+    if (StartsNoCase(uri, L"file:")) return L"";
+    size_t n = std::min(uri.size(), most);
+    if (n < uri.size() && n > 0 && uri[n] >= 0xDC00 && uri[n] <= 0xDFFF) --n;
+    std::wstring shown = uri.substr(0, n);
+    for (auto& c : shown) if (c < 0x20 || c == 0x7F) c = L' ';
+    return n < uri.size() ? shown + L"…" : shown;
+}
+inline int HexDigit(wchar_t c) { return c >= L'0' && c <= L'9' ? c - L'0' : c >= L'a' && c <= L'f' ? c - L'a' + 10 : c >= L'A' && c <= L'F' ? c - L'A' + 10 : -1; }
+// A data: address's media type, lower case, without its parameters (« application/pdf »); « text/plain » when it names
+// none, as the standard reads it; empty when it is not a data: address.
+inline std::wstring DataUriMime(const std::wstring& uri) {
+    if (!StartsNoCase(uri, L"data:")) return L"";
+    const auto comma = uri.find(L',');
+    std::wstring head = uri.substr(5, comma == std::wstring::npos ? std::wstring::npos : comma - 5);
+    head = head.substr(0, head.find(L';'));
+    while (!head.empty() && head.back() == L' ') head.pop_back();
+    while (!head.empty() && head.front() == L' ') head.erase(head.begin());
+    for (auto& c : head) if (c >= L'A' && c <= L'Z') c = wchar_t(c - L'A' + L'a');
+    return head.empty() ? L"text/plain" : head;
+}
+// The size of a data: address's content in bytes (base64 decoded, or percent-decoded as UTF-8); -1 when it is not one.
+inline long long DataUriBytes(const std::wstring& uri) {
+    if (!StartsNoCase(uri, L"data:")) return -1;
+    const auto comma = uri.find(L',');
+    if (comma == std::wstring::npos) return 0;
+    std::wstring head = uri.substr(5, comma - 5);
+    for (auto& c : head) if (c >= L'A' && c <= L'Z') c = wchar_t(c - L'A' + L'a');
+    while (!head.empty() && head.back() == L' ') head.pop_back();
+    const bool base64 = head.size() >= 7 && head.compare(head.size() - 7, 7, L";base64") == 0;
+    long long n = 0;
+    for (size_t i = comma + 1; i < uri.size(); ++i) {
+        wchar_t c = uri[i];
+        if (c == L'%' && i + 2 < uri.size() && HexDigit(uri[i + 1]) >= 0 && HexDigit(uri[i + 2]) >= 0) { c = wchar_t(HexDigit(uri[i + 1]) * 16 + HexDigit(uri[i + 2])); i += 2; if (!base64) { ++n; continue; } }
+        if (base64) { if ((c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'+' || c == L'/' || c == L'-' || c == L'_') ++n; continue; }
+        if (c < 0x80) ++n; else if (c < 0x800) n += 2; else if (c >= 0xD800 && c <= 0xDBFF) { n += 4; if (i + 1 < uri.size()) ++i; } else n += 3;
+    }
+    return base64 ? n * 3 / 4 : n;
+}
+// The name « Enregistrer le document » gives a data: document, from its media type (« document.pdf »); « document »
+// for a type it does not know.
+inline std::wstring DocumentFileName(const std::wstring& mime) {
+    static const struct { const wchar_t* mime; const wchar_t* ext; } known[] = {
+        {L"application/pdf", L"pdf"}, {L"image/png", L"png"}, {L"image/jpeg", L"jpg"}, {L"image/jpg", L"jpg"}, {L"image/gif", L"gif"},
+        {L"image/webp", L"webp"}, {L"image/svg+xml", L"svg"}, {L"text/plain", L"txt"}, {L"text/csv", L"csv"}, {L"text/html", L"html"},
+        {L"application/json", L"json"}, {L"application/zip", L"zip"},
+        {L"application/vnd.openxmlformats-officedocument.wordprocessingml.document", L"docx"},
+        {L"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", L"xlsx"}};
+    for (const auto& k : known) if (mime == k.mime) return std::wstring(L"document.") + k.ext;
+    return L"document";
 }
 
 }  // namespace PopupHost
