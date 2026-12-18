@@ -356,8 +356,8 @@ static void Interactions(){
         if(refused())Capture(refused()->Window(),L"refused-5-undo-limit");
         // 4. Adding at 10 000; « Gérer les favoris » opens the drawer.
         BookmarkAddRefused();Expect(is(TR(bookmark_not_added),TR(bookmark_limit_add),TR(bookmarks_manage)),"Adresse 4.4: « Favori non ajouté », 10 000, « Gérer les favoris »");
-        if(refused()){Capture(refused()->Window(),L"refused-4-add-limit");   // a card that just took new content takes a press once half visible (Fenêtres 12)
-            for(int i=0;i<200&&!refused()->TakesForTest(1,NativeChrome::Motion::Now());++i)Sleep(15);refused()->ActivateForTest(1);}
+        if(refused()){Capture(refused()->Window(),L"refused-4-add-limit");   // a card that just took new content takes a press once half visible and in place (Fenêtres 12): its frames run here
+            for(int i=0;i<200&&!refused()->TakesForTest(1,NativeChrome::Motion::Now());++i){Sleep(15);contextToast.Frame(NativeChrome::Motion::Now());}refused()->ActivateForTest(1);}
         Expect(bookmarksDrawer.Visible(),"Adresse 4.4: « Gérer les favoris » opens the bookmarks drawer");bookmarksDrawer.Hide(false,false);
         // Review 8: a new folder at 10 000 says the real reason (not « 8 niveaux »), with « Gérer les favoris »; the band, the
         // drawer and the edit bubble all create through NewFolder.
