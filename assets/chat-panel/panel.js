@@ -730,8 +730,10 @@
     const m = S.menu;
     closeSub();
     S.menu = null;
-    if (!m.combo && !isReduced() && m.el.isConnected && !S.replay) menuLeave(m.el);
-    else { m.el.remove(); floatDrop(m.el); }
+    // QC chat 8's exit (120 ms) for a menu that was seen; one still waiting for its region (never drawn) goes at once with
+    // what it was replacing (region handshake, dropMenu)
+    if (!m.combo && !isReduced() && m.el.isConnected && !S.replay && !(m.el._tr && !m.el._tr.started)) menuLeave(m.el);
+    else { dropMenu(m.el); floatDrop(m.el); }
     if (m.anchor) m.anchor.setAttribute("aria-expanded", "false");
     if (m.combo) { cin.removeAttribute("aria-activedescendant"); cin.removeAttribute("aria-controls"); }
     releaseModelLists();   // the lists that came while the model menu was open (holdModelLists)
@@ -783,19 +785,20 @@
   // Button-opened menu: focus moves in, arrows move, Enter picks, Escape returns to the trigger.
   function openMenu(anchor, opts) {
     if (S.menu && S.menu.anchor === anchor && !opts.keep) { closeMenu(true); return; }
-    // cv5 R41: another menu already open (not a combo) — it does not leave; the new one grows out of it (morph)
-    const prev = S.menu && !S.menu.combo && S.menu.anchor !== anchor && !isReduced() ? S.menu : null;
+    // cv5 R41: another menu already open (not a combo) — it does not leave; the new one grows out of it (morph; with
+    // « Réduire les animations » the two are swapped in one image)
+    const prev = S.menu && !S.menu.combo && S.menu.anchor !== anchor ? S.menu : null;
     let from = null;
     for (const g of Array.from(leavingMenus)) dropLeaving(g);   // QC chat 8: a menu still leaving goes at once
-    if (prev) { from = ghostMenu(prev.el); closeSub(); S.menu = null; if (prev.anchor) prev.anchor.setAttribute("aria-expanded", "false"); }
+    if (prev) { from = leaveMenu(prev.el); closeSub(); S.menu = null; if (prev.anchor) prev.anchor.setAttribute("aria-expanded", "false"); }
     else closeMenu();
     releaseModelLists();   // the model menu left for another one (morph): what it held applies now
-    const el = h("div", { class: "menu" + (opts.cls ? " " + opts.cls : ""), role: "menu", "aria-label": opts.label, tabindex: "-1" });
+    const el = h("div", { class: "menu await-region" + (opts.cls ? " " + opts.cls : ""), role: "menu", "aria-label": opts.label, tabindex: "-1" });
     S.menu = { el, anchor, opts };
     fillMenu(el, opts.items);
     menuLayer.appendChild(el);
     place(el, anchor, opts.align, opts.width);
-    if (from) morphFrom(from, el);
+    enterMenu(el, from);
     anchor.setAttribute("aria-expanded", "true");
     const items = menuItems();
     (items.find((i) => i.getAttribute("aria-checked") === "true") || items[0] || el).focus({ preventScroll: BUB() });   // bubble: the window grows for the menu, nothing must scroll meanwhile
@@ -812,38 +815,91 @@
   }
   // R41 (cv5): the old menu stays where it was, without its surface, its content fading out; its box stays in the region
   // asked of the host (the union of both) until the end, so no image shows a gap or a flash.
+  // Region handshake (the comment bubble's menus were cut for a few images, mostly on a loaded computer): the host sets its
+  // window's region (what is shown) when it reads the page's `bubble.size` — one message after the page drew, later still
+  // when its UI thread is held up. A menu that opens, or turns into another, now waits unseen (`await-region`: no entrance
+  // played, no click taken) until the host says that region is set (`bubble.region`, see whenRegion); the menu it replaces
+  // stays as it is meanwhile. Then the same movement as before, from its first image. A morph's region (both boxes) is let
+  // go once the morph has ended: nothing is drawn outside the new menu's box then.
   const MORPH_MS = 200;
-  function ghostMenu(oldEl) {
+  const padOf = (el) => (el.classList.contains("models") ? SHADOW.none : SHADOW.menu);   // Paper 17US-0 / 17VU-0: no shadow
+  // The menu on screen leaves for another one: it stays where it is, inert, until the new one takes over (enterStart).
+  // Returns where the new one starts — or, for a menu still waiting for its region (never seen), what IT was replacing.
+  function leaveMenu(oldEl) {
+    const tr = oldEl._tr;
+    if (tr && !tr.started) {   // never drawn: it goes now; the menu still on screen is the one the next starts from
+      regionCancel(tr.wait); oldEl.remove(); floats.delete(oldEl);
+      return tr.from;
+    }
+    if (tr && tr.n && !tr.frozen) freezeMenu(oldEl);   // halfway through its own morph: it stops where it is on screen
     const ar = app.getBoundingClientRect(), r = oldEl.getBoundingClientRect();
-    const box = { x: r.left - ar.left, y: r.top - ar.top, w: r.width, h: r.height, pad: oldEl.classList.contains("models") ? SHADOW.none : SHADOW.menu };
-    oldEl.classList.add("menu-ghost"); oldEl.setAttribute("aria-hidden", "true"); oldEl.removeAttribute("role"); oldEl.inert = true;
+    let l = r.left, t = r.top, rr = r.right, bb = r.bottom;
+    if (!(tr && tr.n) && oldEl.getAnimations().some((a) => { const c = a.effect && a.effect.getComputedTiming(); return c && c.progress !== null && c.progress < 1; })) {
+      // its entrance (scale .97) still plays: it goes on to its own box, where its content also fades out — both are asked
+      const p = oldEl.offsetParent, pr = p ? p.getBoundingClientRect() : { left: 0, top: 0 }, x = pr.left + oldEl.offsetLeft, y = pr.top + oldEl.offsetTop;
+      l = Math.min(l, x); t = Math.min(t, y); rr = Math.max(rr, x + oldEl.offsetWidth); bb = Math.max(bb, y + oldEl.offsetHeight);
+    }
+    const box = { x: l - ar.left, y: t - ar.top, w: rr - l, h: bb - t, pad: padOf(oldEl) };
+    oldEl.setAttribute("aria-hidden", "true"); oldEl.removeAttribute("role"); oldEl.inert = true;
     if (BUB()) floats.set(oldEl, () => box);   // no bubble.size yet: the first one, once the new menu is placed, asks for both
-    setTimeout(() => { oldEl.remove(); floatDrop(oldEl); }, MORPH_MS + 40);   // after the new menu's own end (+20)
-    return { left: r.left, top: r.top, width: r.width, height: r.height };
+    return { el: oldEl, box, left: r.left, top: r.top, width: r.width, height: r.height };
   }
-  // The new menu starts on the old one's box (position, width, height) and moves to its own; its content fades in.
-  function morphFrom(o, el) {
-    const fw = el.style.width;
-    el.classList.add("morph-in");   // first: the menus' entrance (scale .97, opacity 0) must not touch this box nor this surface
-    const n = el.getBoundingClientRect();
-    // the final box, shadow included, stays in the region asked of the host until the transformation is over (with the
-    // old box, kept by its ghost): the region never shrinks under the growing menu
-    const ar = app.getBoundingClientRect();
-    el._morphBox = { x: n.left - ar.left, y: n.top - ar.top, w: n.width, h: n.height, pad: el.classList.contains("models") ? SHADOW.none : SHADOW.menu };
+  // A transforming menu left halfway (a third menu, R41): its box, its size and its content's fade stay what is on screen
+  // now; leaving, its content fades out from there (--ghost-from), never from a jump to full
+  function freezeMenu(el) {
+    const cs = getComputedStyle(el), kids = Array.from(el.children), op = kids.length ? getComputedStyle(kids[0]).opacity : "1";
+    el.style.transition = "none"; el.style.transform = cs.transform; el.style.width = cs.width; el.style.height = cs.height;
+    el.classList.replace("morph-in", "morphed");
+    for (const k of kids) k.style.opacity = op;
+    el.style.setProperty("--ghost-from", op);
+    el._morphBox = null; el._tr.frozen = true;
+  }
+  // A menu closed (Échap, a choice, a click elsewhere): it goes at once, and with it a menu it was replacing that it never
+  // took over from (that one was still on screen as it was)
+  function dropMenu(el) {
+    const tr = el._tr;
+    if (tr) { regionCancel(tr.wait); tr.wait = null; if (!tr.started && tr.from) { tr.from.el.remove(); floats.delete(tr.from.el); } }
+    el.remove();
+  }
+  // The new menu (placed, unseen): alone it plays its entrance; out of another it starts on that one's box (position, width,
+  // height) and moves to its own, its content fading in. Either way once the host's region holds it.
+  function enterMenu(el, from) {
+    const tr = el._tr = { from, wait: null, started: false, frozen: false, timer: 0, n: null, fw: "" };
+    if (from && !isReduced()) {
+      tr.fw = el.style.width;
+      el.classList.add("morph-in");   // first: the menus' entrance (scale .97, opacity 0) must not touch this box nor this surface
+      const n = tr.n = el.getBoundingClientRect(), ar = app.getBoundingClientRect(), pad = padOf(el);
+      // the final box, shadow included, stays in the region asked of the host until the transformation is over (with the
+      // old box, kept by the old menu): the region never shrinks under the growing menu. The old box is asked with the
+      // larger of the two shadows: the new menu starts there with its own (a model menu has none, the others 48 px blur)
+      el._morphBox = { x: n.left - ar.left, y: n.top - ar.top, w: n.width, h: n.height, pad };
+      if (BUB()) { const b = from.box, both = {}; for (const k of SIDES) both[k] = Math.max(b.pad[k], pad[k]); floats.set(from.el, () => Object.assign({}, b, { pad: both })); }
+      el.style.transition = "none"; el.style.overflow = "hidden";
+      el.style.width = from.width + "px"; el.style.height = from.height + "px";
+      const r0 = el.getBoundingClientRect();
+      el.style.transform = "translate(" + (from.left - r0.left) + "px," + (from.top - r0.top) + "px)";
+    }
     if (BUB()) publishSize();
-    el.classList.add("morph-in");
-    el.style.transition = "none"; el.style.overflow = "hidden";
-    el.style.width = o.width + "px"; el.style.height = o.height + "px";
-    const r0 = el.getBoundingClientRect();
-    el.style.transform = "translate(" + (o.left - r0.left) + "px," + (o.top - r0.top) + "px)";
+    tr.wait = whenRegion(() => enterStart(el, tr));
+  }
+  function enterStart(el, tr) {
+    tr.wait = null; tr.started = true;
+    const from = tr.from;
+    if (from && !tr.n) { from.el.remove(); floats.delete(from.el); }   // « Réduire les animations »: swapped in one image
+    else if (from) from.el.classList.add("menu-ghost");   // its surface goes, its content fades out (120 ms)
+    el.classList.remove("await-region");
+    if (!tr.n) { if (from && BUB()) publishSize(); if (el._tr === tr) el._tr = null; return; }
     void el.offsetWidth;
     el.style.transition = "transform " + MORPH_MS + "ms var(--ease-out), width " + MORPH_MS + "ms var(--ease-out), height " + MORPH_MS + "ms var(--ease-out)";
-    el.style.transform = "none"; el.style.width = n.width + "px"; el.style.height = n.height + "px";
-    setTimeout(() => {
-      if (!el.isConnected) return;
-      el.style.transition = ""; el.style.transform = ""; el.style.height = ""; el.style.overflow = ""; el.style.width = fw;
-      el.classList.replace("morph-in", "morphed");   // the menus' entrance stays blocked: removing it replayed the fade from 0
-      el._morphBox = null;
+    el.style.transform = "none"; el.style.width = tr.n.width + "px"; el.style.height = tr.n.height + "px";
+    tr.timer = setTimeout(() => {
+      if (!tr.frozen && el.isConnected) {
+        el.style.transition = ""; el.style.transform = ""; el.style.height = ""; el.style.overflow = ""; el.style.width = tr.fw;
+        el.classList.replace("morph-in", "morphed");   // the menus' entrance stays blocked: removing it replayed the fade from 0
+        el._morphBox = null;
+      }
+      if (el._tr === tr) el._tr = null;
+      from.el.remove(); floatDrop(from.el);   // the region: the new menu's only (the morph has ended, the old content faded out)
     }, MORPH_MS + 20);
   }
   const menuItems = () => S.menu ? Array.from(S.menu.el.querySelectorAll(".mi:not([aria-disabled='true']), .menu .btn, .menu .btn-s, .menu .mm-act")) : [];
@@ -912,7 +968,7 @@
     const sub = S.sub;
     if (!sub) return;
     S.sub = null;
-    sub.el.remove(); floatDrop(sub.el);
+    dropMenu(sub.el); floatDrop(sub.el);
     if (sub.row) sub.row.setAttribute("aria-expanded", "false");
     if (restore && sub.row && sub.row.isConnected) sub.row.focus({ preventScroll: true });
   }
@@ -921,13 +977,13 @@
     clearTimeout(subTimer);
     if (S.sub && S.sub.view === view) { if (focus) subFocus(); return; }
     let from = null;
-    if (S.sub && !isReduced()) {   // R41: Effort ↔ Plus de modèles: the sub-menu transforms
+    if (S.sub) {   // R41: Effort ↔ Plus de modèles: the sub-menu transforms (« Réduire les animations »: swapped in one image)
       const old = S.sub; S.sub = null; clearTimeout(subTimer);
       if (old.row) old.row.setAttribute("aria-expanded", "false");
-      from = ghostMenu(old.el);
-    } else closeSub();
+      from = leaveMenu(old.el);
+    }
     const width = SUB_W;   // Paper 17VU-0 / #128 v2: both sub-menus 214 px
-    const el = h("div", { class: "menu models sub-menu", role: "menu", "aria-label": view === "effort" ? "Effort" : "Plus de modèles", tabindex: "-1" });
+    const el = h("div", { class: "menu models sub-menu await-region", role: "menu", "aria-label": view === "effort" ? "Effort" : "Plus de modèles", tabindex: "-1" });
     fillMenu(el, subItems(view));
     menuLayer.appendChild(el);
     S.sub = { el, view, row };
@@ -947,7 +1003,7 @@
       el.style.setProperty("--origin", "top " + from);
       return { x, y, w: width, h: sh, pad: SHADOW.none };
     });
-    if (from) morphFrom(from, el);
+    enterMenu(el, from);
     reaskOnHint(el);
     el.addEventListener("pointerover", () => clearTimeout(subTimer));
     el.addEventListener("keydown", (e) => {
@@ -1617,6 +1673,28 @@
                    tip: { top: 16, right: 24, bottom: 32, left: 24 } };   // 0 8px 24px #00000080 (send button bubble)
   const floats = new Map();
   let lim = { top: CAP, right: CAP, bottom: CAP, left: CAP };
+  // Region handshake: each `bubble.size` carries a number (`seq`); a host that says so (`hello.regionAck`) answers
+  // `bubble.region {seq}` once the region that size asks for is set on its window. `coverSeq`: the size that holds what
+  // floats now (the last one sent, or the next when it waits for the opening's acknowledgement). whenRegion(fn) runs fn
+  // once that region is set — at once with a host that does not answer, in the panel, or when it is already set; after
+  // REGION_WAIT_MS at the latest (a lost answer must never keep a menu unseen).
+  let regionSeq = 0, regionDone = 0, coverSeq = 0;
+  const regionWaits = [], REGION_WAIT_MS = 1000;
+  function whenRegion(fn) {
+    const seq = coverSeq;
+    if (!BUB() || !S.regionAck || seq <= regionDone) { fn(); return null; }
+    const w = { seq, fn, timer: 0 };
+    w.timer = setTimeout(() => { warn("menu region: no answer from the host after " + REGION_WAIT_MS + " ms, shown anyway"); regionRun(w); }, REGION_WAIT_MS);
+    regionWaits.push(w);
+    return w;
+  }
+  function regionRun(w) { const i = regionWaits.indexOf(w); if (i < 0) return; regionWaits.splice(i, 1); clearTimeout(w.timer); w.fn(); }
+  function regionCancel(w) { const i = w ? regionWaits.indexOf(w) : -1; if (i < 0) return; regionWaits.splice(i, 1); clearTimeout(w.timer); }
+  function regionSet(seq) {
+    if (!(seq > regionDone) || seq > regionSeq) return;   // an answer to a size this page never sent is ignored
+    regionDone = seq;
+    for (const w of regionWaits.slice()) if (w.seq <= regionDone) regionRun(w);
+  }
   function floatSet(el, placer) { floats.set(el, placer); publishSize(); }
   function floatDrop(el) {
     if (!floats.delete(el)) return;
@@ -1699,7 +1777,7 @@
   function ackNow() { if (!ackPending) return; ackPending = false; publishSize(true); }
   function publishSize(force) {
     if (!BUB() || S.fatal) return;
-    if (ackPending && !force) return;   // nothing before the acknowledgement (it carries the final size)
+    if (ackPending && !force) { coverSeq = regionSeq + 1; return; }   // nothing before the acknowledgement (it carries the final size)
     // R47 / plan rule 8: « Refuser » and « Autoriser » are always whole. When the height offered is short, what is around the
     // card gives way, in this order: the row under it, the thread, then the « à la place » field (the host offers 120 px at least).
     {
@@ -1732,6 +1810,7 @@
     if (need.right) m.overflowRight = need.right;
     if (need.bottom) m.overflowBottom = need.bottom;
     if (need.left) m.overflowLeft = need.left;
+    m.seq = coverSeq = ++regionSeq;   // region handshake (whenRegion)
     post("bubble.size", m);
   }
   // Paper 1ANU-0: once the bubble has reached its maximum, the thread scrolls and its top fades.
@@ -5093,7 +5172,7 @@
     "turn.end": (m) => ID.test(m.turnId), "turn.undone": (m) => ID.test(m.turnId),
     error: (m) => ID.test(m.id) && isStr(m.title, 500), strip: (m) => ID.test(m.id), queue: (m) => Array.isArray(m.items),
     history: (m) => Array.isArray(m.items), "element.attached": (m) => validElement(m.element), "attachment.added": (m) => validAttachment(m.attachment),
-    "pick.state": (m) => typeof m.active === "boolean", "bubble.shown": () => true, "bubble.side": (m) => m.phase === "out" || m.phase === "in", mentions: (m) => isStr(m.query, 200), commands: (m) => Array.isArray(m.items),
+    "pick.state": (m) => typeof m.active === "boolean", "bubble.shown": () => true, "bubble.region": (m) => Number.isSafeInteger(m.seq) && m.seq > 0, "bubble.side": (m) => m.phase === "out" || m.phase === "in", mentions: (m) => isStr(m.query, 200), commands: (m) => Array.isArray(m.items),
     usage: (m) => Number.isFinite(m.used) && Number.isFinite(m.size) && m.used >= 0 && m.size >= 0,
     layout: (m) => m.mode === "panel" || m.mode === "bubble",
     "changes.diff": (m) => ID.test(m.turnId) && Array.isArray(m.diffs), "edit.files": (m) => ID.test(m.messageId) && Array.isArray(m.files), "edit.failed": (m) => ID.test(m.messageId), state: (m) => true, hello: (m) => true, focus: () => true, "copy.done": () => true, "pointer.leave": () => true,
@@ -5105,6 +5184,8 @@
       // Saut #18: sent again when « Réduire les animations » changes — the class follows it both ways
       document.documentElement.classList.toggle("reduce-motion", !!m.reducedMotion); app.removeAttribute("aria-busy");
       S.hostShown = m.bubbleShown === true;   // saut #2: this host says when it shows the bubble (`bubble.shown`)
+      S.regionAck = m.regionAck === true;   // region handshake: this host says when the region of a `bubble.size` is set
+      if (!S.regionAck) for (const w of regionWaits.slice()) regionRun(w);
       gaugeSnapNext = true;   // the panel greeted again (reopened): the gauge's next value is drawn at once
       // B 1.10: the browser's own words for the compact turn (src/i18n-catalog.inc, chat_cb_*), in its language
       L10N.en = m.locale === "en";
@@ -5276,6 +5357,7 @@
     },
     // Saut #2: the host shows the surface now (its region set): the entrance starts with what is seen
     "bubble.shown"() { if (BUB()) bShownNow(); },
+    "bubble.region"(m) { regionSet(m.seq); },   // region handshake: the region of that `bubble.size` is set (whenRegion)
     // Bubble changing side (Designer, 15 Dec 2026: it never passes over its element): see bSwap
     "bubble.side"(m) { if (BUB()) bSwap(m.phase, m.side, m.moved === true); },
     "pointer.leave"() { tipHide(); chipHover(null, false); },   // B 1.5: the host saw the cursor leave the panel
