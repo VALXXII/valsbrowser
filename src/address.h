@@ -399,7 +399,8 @@ public:
     std::vector<Visit> TakePage(const std::wstring& url) { std::vector<Visit> out; if (auto* v = Find(url)) { out.push_back(*v); Remove(url); } return out; }
     std::vector<Visit> TakeHost(const std::wstring& host) {
         std::vector<Visit> out; for (const auto& v : items_) { Parts p; if (Split(v.url, p) && ReadableHost(p.host) == host) out.push_back(v); }
-        if (!out.empty()) RemoveHost(host); return out;
+        if (!out.empty()) RemoveHost(host);
+        return out;
     }
     // A taken page put back as it was (visits, last visit, title). Visited again meanwhile: both counts, the latest date.
     void Restore(const Visit& page) {

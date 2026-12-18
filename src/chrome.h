@@ -1321,7 +1321,8 @@ public:
             target->PushAxisAlignedClip(g.clip,D2D1_ANTIALIAS_MODE_ALIASED);target->DrawBitmap(glidePicture,D2D1::RectF(0,0,ClientWidth(),height),std::min(1.f,g.alpha),D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);target->PopAxisAlignedClip();}}
     // The window buttons on the glide: 32 x 32, glyph 14 in the top bar; 32 x 28, glyph 12 in the panel's bar.
     void DrawGlideButtons(int hover,int focus,Motion::Time now){
-        if(glideButtons<0)return;namespace Z=Sidebar::Zone;const float q=std::clamp(glideButtons,0.f,1.f),W=ClientWidth();
+        if(glideButtons<0)return;
+        namespace Z=Sidebar::Zone;const float q=std::clamp(glideButtons,0.f,1.f),W=ClientWidth();
         const float sideBar=sidebarMode==Sidebar::Mode::Compact?Z::compactBar:Z::bar,cy=sideBar/2,right=W-Z::buttonRight;
         const D2D1_RECT_F top[3]={{W-118,4,W-86,36},{W-78,4,W-46,36},{W-38,4,W-6,36}};
         D2D1_RECT_F panel[3];panel[2]={right-Z::buttonW,cy-Z::buttonH/2,right,cy+Z::buttonH/2};
