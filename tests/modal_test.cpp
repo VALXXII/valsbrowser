@@ -585,8 +585,14 @@ int wmain(int argc, wchar_t** argv) {
         w2.Surface().ActivateForTest(Modal::Dialog::AccountHit(0));
         bool reveal = false; std::wstring shown; for (auto& f : w2.Surface().CurrentSpec().fields) if (f.password) { reveal = f.reveal; shown = f.value; }
         Check(!reveal && shown.find(L"NE-DOIT") == std::wstring::npos, "B05 real: detail never shows or reveals a secret");
+        auto noticeNodes = [&] { int n = 0; for (auto& node : w2.Surface().NodesForTest()) n += node.automationId == L"DialogNotice"; return n; };
+        { const auto ds = w2.Surface().CurrentSpec(); Check(ds.notices.size() == 1 && ds.notices[0].text == L"Modifié le 12 novembre 2026" && noticeNodes() == 1, "B05 real: with a date, the detail keeps its « Modifié le … » row"); }
         w2.Surface().ActivateForTest(Modal::Dialog::ButtonHit(0)); w2.Surface().ActivateForTest(Modal::Dialog::ButtonHit(1));
         Check(removeCalls == 1 && w2.Accounts().size() == 1 && said.find(L"n'a pas pu être supprimé") != std::wstring::npos, "B05 real: a removal the vault did not write is said, the row stays");
+        w2.Hide(); w2.Surface().FinishAnimationsForTest();
+        w2.SetReal({{L"sans-date.exemple.test", L"dominique@exemple.test", L"", L"", L"", 8}}, [](std::uint64_t) { return true; });   // an entry with no date
+        w2.Show({0, 0, 900, 700}); w2.Surface().ActivateForTest(Modal::Dialog::AccountHit(0));
+        Check(w2.Surface().CurrentSpec().notices.empty() && noticeNodes() == 0, "B05 real: without a date, no « Modifié » row and no lone « i » above « Identifiant »");
         w2.Hide(); w2.Surface().FinishAnimationsForTest();
         w2.SetReal({}, nullptr); Check(w2.Show({0, 0, 900, 700}) && w2.Surface().CurrentSpec().accountsTitle == L"Aucun mot de passe enregistré par Browser", "B05 real: empty state"); w2.Hide(); w2.Surface().FinishAnimationsForTest();
         {   // Owner decision « option A », user review: plain words (« Edge », never « moteur » / WebView2) and the small-popup
