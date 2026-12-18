@@ -217,7 +217,9 @@ int main(){
         instance=GetModuleHandleW(nullptr);
         window=CreateWindowExW(WS_EX_TOOLWINDOW,L"STATIC",L"owner",WS_POPUP,0,0,1200,800,nullptr,nullptr,instance,nullptr);
         wchar_t cwd[MAX_PATH]{};GetCurrentDirectoryW(MAX_PATH,cwd);
-        OP::Prompt::Hooks ph;ph.revoke=[](int k,const OP::Spec& sp){RevokeSitePermission(k,sp);};Expect(window&&originPrompt.Create(instance,window,cwd,std::move(ph)),"prompt surface created");
+        OP::Prompt::Hooks ph;ph.revoke=[](int k,const OP::Spec& sp){RevokeSitePermission(k,sp);};
+        ph.unblock=[](int,const OP::Spec& s){return ScreenShareUnblock(s.requester,promptActive.tab);};ph.allowTabs=[](const OP::Spec& s){return PopupsAllowFromPrompt(s.site,promptActive.tab);};ph.openTab=OpenRefusedTabShown;   // as CreateElementSurfaces
+        Expect(window&&originPrompt.Create(instance,window,cwd,std::move(ph)),"prompt surface created");
         auto run=[]{for(int i=0;i<6&&!deferredJobs.empty();++i){auto jobs=std::move(deferredJobs);deferredJobs.clear();for(auto& j:jobs)j();}};
         auto chip=[]{return chrome.requestLive?chrome.requestGlyphs:std::vector<const char*>{};};
         using SiteRequest::State;
@@ -324,6 +326,133 @@ int main(){
         ElementsTabClosed(live);run();
         Expect(clip.deferral.completed==1&&clip.state==COREWEBVIEW2_PERMISSION_STATE_DENY&&chip().empty()&&!promptOpen,"tab closed: request denied, chip gone");
         originPrompt.Surface().FinishAnimationsForTest();
+        // QA Fenêtres 18: tabs a page asked for without a click are refused (main.cpp NewWindowRequested): one chip (tabs,
+        // struck through) counting them, the status popover listing the latest addresses, « Toujours autoriser ce site ».
+        {
+            const bool wasPrivate=privateWindow;privateWindow=true;SetPopupsAllowed(L"",false);
+            Expect(BlockedTabShown(L"https://user:secret@www.pub.exemple.test/noel-offre?x=1")==L"pub.exemple.test/noel-offre?x=1"&&BlockedTabShown(L"about:blank").empty()&&BlockedTabShown(L"javascript:x").empty(),
+                   "an address as listed: host and path, never a user name or password; only http(s)");
+            TabOpenRefused(live,L"https://user:secret@pub.exemple.test/noel-offre");run();
+            Expect(chip()==std::vector<const char*>{SiteRequest::Path::tabs}&&chrome.requestState==State::Blocked&&chrome.requestTip==L"Onglet bloqué","first refused tab: the tabs chip, blocked, « Onglet bloqué »");
+            TabOpenRefused(live,L"about:blank");TabOpenRefused(live,L"https://b.exemple.test/2");TabOpenRefused(live,L"https://c.exemple.test/3");TabOpenRefused(live,L"https://d.exemple.test/4");run();
+            Expect(chip()==std::vector<const char*>{SiteRequest::Path::tabs}&&chrome.requestTip==L"5 onglets bloqués"&&siteStates[live->serial].popups.size()==3&&siteStates[live->serial].popupCount==5,
+                   "five refused: still one chip, counted in digits, the 3 latest addresses kept");
+            RequestChipActivated();run();
+            Expect(promptOpen&&promptActive.spec.kind==OP::Kind::SiteStatus&&promptActive.spec.popupCount==5&&promptActive.spec.popups==std::vector<std::wstring>{L"d.exemple.test/4",L"c.exemple.test/3",L"b.exemple.test/2"},
+                   "chip click: the status popover, the addresses as shown, the most recent first");
+            Expect(originPrompt.Surface().CurrentSpec().title==L"exemple.test : onglets bloqués"&&originPrompt.Surface().CurrentSpec().rows[0].sentence==L"Le site a voulu en ouvrir cinq sans que vous cliquiez."
+                   &&originPrompt.Surface().CurrentSpec().addresses.size()==3,"popover: title, the count in words, the list");
+            Expect(promptActive.spec.site==L"https://exemple.test"&&promptActive.spec.popupUris==std::vector<std::wstring>{L"https://d.exemple.test/4",L"https://c.exemple.test/3",L"https://b.exemple.test/2"},
+                   "the popover carries its site and the real addresses behind what it shows");
+            TabOpenRefused(live,L"https://e.exemple.test/5");run();   // the page asks again while the popover is open: the tab's list moves
+            originPrompt.OpenBlockedTab(0);run();
+            Expect(siteStates[live->serial].popups==std::vector<std::wstring>{L"https://e.exemple.test/5",L"https://c.exemple.test/3"}
+                   &&originPrompt.Surface().CurrentSpec().addresses==std::vector<std::wstring>{L"c.exemple.test/3",L"b.exemple.test/2"},
+                   "an address clicked while the list moved: the one shown opens and leaves the tab's list, never the one now at its place");
+            Expect(!OpenRefusedTab(L"javascript:alert(1)",L"https://exemple.test")&&!OpenRefusedTabShown(7,promptActive.spec),"only an http(s) address the popover shows opens");
+            run();
+            Expect(PopupsAllowFromPrompt(L"https://ailleurs.test",promptActive.tab)&&PopupsAreAllowed(L"https://ailleurs.test")&&!PopupsAreAllowed(L"https://exemple.test")
+                   &&SiteRequest::Has(siteStates[live->serial].g.blocked,SiteRequest::Kind::Popups)&&!chip().empty(),"a popover about another site than the tab's now: that site is allowed, this tab's chip stays");
+            SetPopupsAllowed(L"https://ailleurs.test",false);
+            Expect(PopupsAllowFromPrompt(promptActive.spec.site,promptActive.tab)&&PopupsAreAllowed(L"https://exemple.test/")&&!SiteRequest::Has(siteStates[live->serial].g.blocked,SiteRequest::Kind::Popups)&&chip().empty(),
+                   "« Toujours autoriser ce site »: the site in the list, the chip leaves");
+            originPrompt.Abort();run();originPrompt.Surface().FinishAnimationsForTest();ChipFrame(NativeChrome::Motion::Now()+NativeChrome::Motion::Milliseconds(400));
+            SetSitePermission(L"https://exemple.test",BrowserSettings::Permission::Tabs,BrowserSettings::PermissionState::Block);
+            Expect(!PopupsAreAllowed(L"https://exemple.test"),"Réglages « Bloqués »: forgotten (refused without a click again)");
+            SetSitePermission(L"https://exemple.test",BrowserSettings::Permission::Tabs,BrowserSettings::PermissionState::Allow);
+            Expect(PopupsAreAllowed(L"https://exemple.test"),"Réglages « Autorisés »: allowed");
+            SetPopupsAllowed(L"https://autre.exemple.test",true);ResetSitePermissions(L"https://exemple.test");
+            Expect(!PopupsAreAllowed(L"https://exemple.test")&&PopupsAreAllowed(L"https://autre.exemple.test"),"« Retirer les autorisations » of a site: its tabs allowance goes too, another site's stays");
+            // The drawer's « Retirer les autorisations » keeps a copy for « Annuler » (QC Réglages 1): the tabs allowance is in it.
+            Expect(contextToast.Create(instance,window,cwd),"notice surface created (it holds « Annuler »)");
+            SetPopupsAllowed(L"https://exemple.test",true);RemoveSitePermissions(L"https://exemple.test",1);run();
+            Expect(!PopupsAreAllowed(L"https://exemple.test")&&PopupsAreAllowed(L"https://autre.exemple.test")&&permissionsUndo.active
+                   &&permissionsUndo.popups==std::vector<std::wstring>{L"https://exemple.test"},"removed with « Annuler » offered: the tabs allowance goes, kept in the copy");
+            UndoSitePermissions();run();
+            Expect(PopupsAreAllowed(L"https://exemple.test")&&PopupsAreAllowed(L"https://autre.exemple.test")&&!permissionsUndo.active,"« Annuler »: the site may open tabs without a click again");
+            RemoveSitePermissions(L"https://exemple.test",1);run();
+            SetSitePermission(L"https://exemple.test",BrowserSettings::Permission::Tabs,BrowserSettings::PermissionState::Block);UndoSitePermissions();run();
+            Expect(!PopupsAreAllowed(L"https://exemple.test"),"« Annuler » after « Bloqués » set meanwhile: the drawer's choice stays");
+            SetPopupsAllowed(L"https://exemple.test",true);RemoveSitePermissions(L"",2);run();
+            Expect(PopupsAllowed().empty()&&permissionsUndo.popups.size()==2,"« Tout retirer »: every tabs allowance goes, all in the copy");
+            UndoSitePermissions();run();
+            Expect(PopupsAreAllowed(L"https://exemple.test")&&PopupsAreAllowed(L"https://autre.exemple.test"),"« Annuler » after « Tout retirer »: both sites back");
+            contextToast.Dispose();
+            SetPopupsAllowed(L"",false);privateWindow=wasPrivate;siteStates.erase(live->serial);SyncRequestChip();ChipFrame(NativeChrome::Motion::Now()+NativeChrome::Motion::Milliseconds(400));
+        }
+        // QA Fenêtres 18 review 4 and 6: a page calling window.open in a loop, in a real profile folder: the allowed list is
+        // read from memory (no lock, no file read), one log line per power of ten, no site in the log, the window not held.
+        {
+            const std::wstring dir=L"build/elements-integration/popups-loop";std::error_code ec;std::filesystem::remove_all(dir,ec);std::filesystem::create_directories(dir,ec);
+            const auto saved=std::make_tuple(dataDir,logFile,smoke,privateWindow);
+            dataDir=dir;logFile=dir+L"/log.txt";smoke=false;privateWindow=false;popupsAllowedCache=PopupsAllowedCache{};popupsAllowedReads=0;siteStates.erase(live->serial);
+            Expect(SetPopupsAllowed(L"https://autre.exemple.test",true)==ListSave::Saved&&PopupsAreAllowed(L"https://autre.exemple.test"),"another site allowed: written, known at once");
+            const auto t0=std::chrono::steady_clock::now();int refused=0;
+            for(int i=0;i<500;++i)if(!PopupsAreAllowed(OriginOf(live->uri))){TabOpenRefused(live,L"https://pub.exemple.test/"+std::to_wstring(i));++refused;}
+            const long long ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-t0).count();
+            std::printf("     500 refusals: %lld ms, %d file reads\n",ms,popupsAllowedReads);
+            auto logText=[&]{std::ifstream in(std::filesystem::path(dir+L"/log.txt"),std::ios::binary);return std::string((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());};
+            auto count=[](const std::string& s,const std::string& what){size_t n=0;for(size_t p=s.find(what);p!=std::string::npos;p=s.find(what,p+1))++n;return n;};
+            Expect(refused==500&&siteStates[live->serial].popupCount==500&&popupsAllowedReads==0&&ms<1000,"500 window.open without a click: all refused, the list from memory (no file read), under a second");
+            const std::string log=logText();
+            Expect(count(log,"POPUP refused: no click")==3&&count(log,"POPUP allowed list: added one site")==1&&log.find("exemple")==std::string::npos,"the log: the 1st, 10th and 100th refusal only, and never a site");
+            Expect(ProfileStore::WriteAtomic(dir+L"\\popups-allowed","browser-popups-allowed 1\nhttps://exemple.test\n")&&PopupsAreAllowed(L"https://exemple.test")&&PopupsAreAllowed(L"https://exemple.test")&&popupsAllowedReads==1,
+                   "another window wrote the list: read again once, then from memory");
+            // Another window held the profile at this window's first look: refused meanwhile, read again a second later.
+            {
+                popupsAllowedCache=PopupsAllowedCache{};popupsAllowedReads=0;const size_t notRead0=count(logText(),"POPUP allowed list: not read");
+                HANDLE held=CreateEventW(nullptr,TRUE,FALSE,nullptr),release=CreateEventW(nullptr,TRUE,FALSE,nullptr);
+                std::thread other([&]{ProfileStore::Lock l(dataDir);SetEvent(held);WaitForSingleObject(release,10000);});
+                WaitForSingleObject(held,5000);
+                const bool during=PopupsAreAllowed(L"https://exemple.test");
+                SetEvent(release);other.join();
+                const bool soon=PopupsAreAllowed(L"https://exemple.test");const int readsSoon=popupsAllowedReads;
+                Sleep(1100);
+                const bool later=PopupsAreAllowed(L"https://exemple.test");
+                CloseHandle(held);CloseHandle(release);
+                Expect(!during&&!soon&&readsSoon==0&&later&&popupsAllowedReads==1&&count(logText(),"POPUP allowed list: not read")==notRead0+1,
+                       "the profile held at the first look: refused meanwhile, read again a second later (the file untouched), logged once");
+            }
+            // Review 3: « Toujours autoriser ce site » not saved (the file cannot be read): the popover stays as it was, a notice says why.
+            std::filesystem::remove(dir+L"/popups-allowed",ec);std::filesystem::create_directories(dir+L"/popups-allowed",ec);
+            popupsAllowedCache=PopupsAllowedCache{};   // this window knew nothing yet
+            Expect(contextToast.Create(instance,window,cwd),"notice surface created");
+            RequestChipActivated();run();
+            int allow=-1;const auto& buttons=originPrompt.Surface().CurrentSpec().buttons;for(size_t b=0;b<buttons.size();++b)if(buttons[b].id==OP::Id::AllowTabs)allow=(int)b;
+            Expect(promptOpen&&allow>=0,"the status popover with « Toujours autoriser ce site »");
+            if(allow>=0)originPrompt.Surface().ActivateForTest(MD::Dialog::ButtonHit((size_t)allow));run();
+            bool still=false;for(const auto& b:originPrompt.Surface().CurrentSpec().buttons)still=still||b.id==OP::Id::AllowTabs;
+            Expect(still&&promptOpen&&SiteRequest::Has(siteStates[live->serial].g.blocked,SiteRequest::Kind::Popups)&&contextToast.Visible()&&contextToast.Current().error
+                   &&contextToast.Current().message==L"Choix non enregistré"&&contextToast.Current().detail==L"Vos choix pour les sites n’ont pas pu être lus ; rien n’a été modifié."
+                   &&contextToast.Current().action==L"Réessayer","not saved: the popover as it was, the notice « Choix non enregistré », the reason and « Réessayer » (Designer 17/12)");
+            Expect(count(logText(),"POPUP allowed list: file not read, not saved")==1,"the log says it once");
+            contextToast.ActivateForTest(NativeChrome::ContextToast::Toast::ActionHit);run();
+            Expect(contextToast.Visible()&&contextToast.Current().action==L"Réessayer"&&!PopupsAreAllowed(L"https://exemple.test")
+                   &&count(logText(),"POPUP allowed list: file not read, not saved")==2,"« Réessayer » failing again: the notice comes back with that failure's reason");
+            {   // Another profile shown in this window before « Réessayer » runs (its click goes through Defer): nothing written there.
+                const std::wstring other=L"build/elements-integration/popups-other",mine=dataDir;std::filesystem::remove_all(other,ec);std::filesystem::create_directories(other,ec);
+                dataDir=other;contextToast.ActivateForTest(NativeChrome::ContextToast::Toast::ActionHit);run();dataDir=mine;
+                const std::string log2=logText();
+                Expect(!std::filesystem::exists(other+L"/popups-allowed")&&count(log2,"POPUP allow retry dropped: another profile is shown")==1&&log2.find("exemple")==std::string::npos
+                       &&!PopupsAreAllowed(L"https://exemple.test"),"the profile changed before « Réessayer » ran: nothing written in the other profile, logged without the site");
+                std::filesystem::remove_all(other,ec);
+            }
+            if(allow>=0)originPrompt.Surface().ActivateForTest(MD::Dialog::ButtonHit((size_t)allow));run();   // not saved again: the notice is back
+            SiteChoiceNoticeLeaves();
+            Expect(!contextToast.Visible(),"a profile switch (SwitchWorkspace): the notice of a choice not saved goes, its « Réessayer » with it");
+            {NativeChrome::ContextToast::Spec o;o.automationId=L"OtherNotice";o.message=L"Autre notice";contextToast.Show(o,PageScreenRect(),[](bool){});
+             SiteChoiceNoticeLeaves();Expect(contextToast.Visible(),"another notice stays");contextToast.HideNow();}
+            if(allow>=0)originPrompt.Surface().ActivateForTest(MD::Dialog::ButtonHit((size_t)allow));run();   // the notice back for the last step
+            std::filesystem::remove(dir+L"/popups-allowed",ec);   // readable again (the empty folder goes)
+            contextToast.ActivateForTest(NativeChrome::ContextToast::Toast::ActionHit);run();
+            bool gone=true;for(const auto& b:originPrompt.Surface().CurrentSpec().buttons)gone=gone&&b.id!=OP::Id::AllowTabs;
+            Expect(PopupsAreAllowed(L"https://exemple.test")&&!SiteRequest::Has(siteStates[live->serial].g.blocked,SiteRequest::Kind::Popups)&&chip().empty()&&promptOpen&&gone
+                   &&originPrompt.Surface().CurrentSpec().rows.size()==1&&originPrompt.Surface().CurrentSpec().rows[0].trailing==L"Autorisés",
+                   "« Réessayer » passing: the same choice for the same site, the chip gone, the popover still open about it says « Autorisés »");
+            originPrompt.Abort();run();originPrompt.Surface().FinishAnimationsForTest();contextToast.Dispose();
+            std::tie(dataDir,logFile,smoke,privateWindow)=saved;popupsAllowedCache=PopupsAllowedCache{};siteStates.erase(live->serial);SyncRequestChip();ChipFrame(NativeChrome::Motion::Now()+NativeChrome::Motion::Milliseconds(400));
+            std::filesystem::remove_all(dir,ec);
+        }
         // B08 client certificates: the engine's real candidates, one deferral, explicit answers.
         {
             FakeCert good(L"Camille Démo",L"Autorité Démo",(double)time(nullptr)+86400*365),old(L"Ancien poste",L"CA Démo",1000);

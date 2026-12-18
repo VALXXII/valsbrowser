@@ -331,6 +331,7 @@ inline constexpr const char* key = "M160,12A84.09,84.09,0,0,0,79.43,119.53L23.51
 inline constexpr const char* eye = "M251,123.13c-.37-.81-9.13-20.26-28.48-39.61C196.63,57.67,164,44,128,44S59.37,57.67,33.51,83.52C14.16,102.87,5.4,122.32,5,123.13a12.08,12.08,0,0,0,0,9.75c.37.82,9.13,20.26,28.49,39.61C59.37,198.34,92,212,128,212s68.63-13.66,94.48-39.51c19.36-19.35,28.12-38.79,28.49-39.61A12.08,12.08,0,0,0,251,123.13Zm-46.06,33C183.47,177.27,157.59,188,128,188s-55.47-10.73-76.91-31.88A130.36,130.36,0,0,1,29.52,128,130.45,130.45,0,0,1,51.09,99.89C72.54,78.73,98.41,68,128,68s55.46,10.73,76.91,31.89A130.36,130.36,0,0,1,226.48,128,130.45,130.45,0,0,1,204.91,156.12ZM128,84a44,44,0,1,0,44,44A44.05,44.05,0,0,0,128,84Zm0,64a20,20,0,1,1,20-20A20,20,0,0,1,128,148Z";
 // Not exported in Paper's B02 grid (MIDI, screen, certificate, generic): closest Phosphor shapes drawn from the same set.
 inline constexpr const char* screen = SiteRequest::Path::screen;
+inline constexpr const char* tabs = SiteRequest::Path::tabs;   // QA Fenêtres 18 « Onglets » row
 // #121 screen-share confirmation row (Paper p-V-0, 1LPL-0): Phosphor « monitor » (bold), exported verbatim.
 inline constexpr const char* monitor = "M208,36H48A28,28,0,0,0,20,64V176a28,28,0,0,0,28,28H208a28,28,0,0,0,28-28V64A28,28,0,0,0,208,36Zm4,140a4,4,0,0,1-4,4H48a4,4,0,0,1-4-4V64a4,4,0,0,1,4-4H208a4,4,0,0,1,4,4Zm-40,52a12,12,0,0,1-12,12H96a12,12,0,0,1,0-24h64A12,12,0,0,1,172,228Z";
 }}
@@ -381,7 +382,9 @@ struct Notice { const char* glyph = nullptr; std::wstring text; bool boxed = fal
 // to ask again. Its row calls Spec::onButton(Dialog::RowHit(i)) and the dialog stays open.
 // `note` (#121 screen-share confirmation, Paper 1O50-0 / 1O5M-0, the owner's final retouch): a description right
 // under the row (no gap), on the label's column (36), 14/20 regular at 50 %, wrapping; the row block grows with it.
-struct Row { const char* glyph = nullptr; std::wstring label, trailing; int toggle = -1; std::wstring detail, note; };
+// `sentence` (QA Fenêtres 24 / 18, « état du site », Designer's Paper values): a line under the label inside the row
+// (padding 6, label 16/20, 2 gap, 14/18 at 50 % wrapping before the state), the state 14/20 at 50 % on the right.
+struct Row { const char* glyph = nullptr; std::wstring label, trailing; int toggle = -1; std::wstring detail, note, sentence; };
 // B03 fill list: `masked` is the password as dots (tracked 0.08em, Paper EK1-0) unless `plain`;
 // a plain second line (certificate issuer, FW8-0) is ordinary 14 px secondary text, tracking 0.
 struct Account { std::wstring user, masked; bool plain = false, disabled = false; };   // disabled: shown at 32 %, not selectable (expired certificate)
@@ -517,6 +520,13 @@ struct Spec {
     // (« Envoyer ») stays disabled until a valid row is selected and alone transmits the choice.
     bool accountsSelect = false; int accountSelected = -1;
     std::vector<Button> buttons; bool stretchButtons = false, softButtons = false;
+    bool actionsUnderRows = false;                             // QA Fenêtres 24 / 18 (« état du site »): the buttons right under the rows, left-aligned, before the links
+    // QA Fenêtres 18 (Paper « Onglet bloqué, puce », scene 2): addresses listed under the rows, indented 32 (the row
+    // text's column), 28 high, padding 4, radius 4, 14/18 at 70 % on one line ending « … », the external-link glyph 14 at
+    // 50 % 6 after it. Each calls onButton(Dialog::AddressHit(i)) and the dialog stays open. `columnGap` (>= 0): the
+    // gap between the rows, this list and actionsUnderRows buttons (else the dialog's gap); stretchButtons with
+    // actionsUnderRows: the buttons share the column's whole width.
+    std::vector<std::wstring> addresses; float columnGap = -1;
     bool demo = false;                                         // badge « Démonstration »
     // Review F3/V5: no button acts before the dialog has been shown, still and in a foreground window, for
     // `armMs` (credential prompts: 500). A page cannot make a click or Entrée land on it by surprise.
@@ -582,6 +592,8 @@ public:
     static int FieldStop(size_t i) { return 7000 + static_cast<int>(i); }
     static int RowHit(size_t i) { return 9000 + static_cast<int>(i); }
     static bool IsRow(int hit) { return hit >= 9000 && hit < 9100; }
+    static int AddressHit(size_t i) { return 9100 + static_cast<int>(i); }
+    static bool IsAddress(int hit) { return hit >= 9100 && hit < 9200; }
     static int CategoryHit(size_t i) { return 8000 + static_cast<int>(i); }
     static int SourceHit(size_t i) { return 8100 + static_cast<int>(i); }   // index into Spec::sources.items
     static bool IsCategory(int hit) { return hit >= 8000 && hit < 8100; }
@@ -590,7 +602,7 @@ public:
     static constexpr long long NoteTextKey = 9500;                   // UIA text nodes of the notes (not hits)
 private:
     using Kit = DialogKit::Kit;
-    enum class B { Badge, Hero, Head, Message, Select, Segments, Sources, Checks, Field, Notice, Rows, Info, InfoMore, Status, Links, Footnote, Check, Accounts, Danger, Error, Actions, NoteHead, NoteRule, NoteText, NoteSubtitle, NoteHeadRule };
+    enum class B { Badge, Hero, Head, Message, Select, Segments, Sources, Checks, Field, Notice, Rows, Addresses, Info, InfoMore, Status, Links, Footnote, Check, Accounts, Danger, Error, Actions, NoteHead, NoteRule, NoteText, NoteSubtitle, NoteHeadRule };
     struct Block { B type; size_t index; D2D1_RECT_F r; };
     struct Box { int hit = 0; D2D1_RECT_F r{}; };
     HWND hwnd_ = nullptr, scrim_ = nullptr, owner_ = nullptr, restore_ = nullptr; HINSTANCE instance_ = nullptr;
@@ -611,6 +623,14 @@ private:
     int hover_ = 0, pressed_ = 0, focus_ = 0;
     float thumbScale_ = 1; int sourceColumns_ = 2;   // B08 grid: shrinks thumbnails before overflowing
     Motion::Tween fade_; Motion::Time spinStart_{};
+    // QA Fenêtres 24 / 18 (Paper « état du site » after « Ne plus bloquer » / « Toujours autoriser »): Morph() keeps the
+    // frame before the change and its height; the new content fades in over it and the height follows, both 120 ms
+    // ease-out (the popovers' state change), the top fixed. Reduced motion: opacity only, the height at once.
+    ID2D1Bitmap* morphFrom_ = nullptr; float morphHeight_ = 0; Motion::Tween morph_;
+    static constexpr int morphMs = 120;
+    float MorphMix(Motion::Time now) const { return morphFrom_ ? morph_.Value(now) : 1.f; }
+    int MorphHeight(int to) const { if (!morphFrom_ || reduced_) return to; const float k = morph_.Value(Motion::Now()); return static_cast<int>(std::lround(Px(morphHeight_) + (to - Px(morphHeight_)) * k)); }
+    void ReleaseMorph() { if (morphFrom_) { morphFrom_->Release(); morphFrom_ = nullptr; } }
     // « Nouveautés »: measured lines (parallel to the B::NoteText blocks) and the logo player, loaded on
     // the first paint of an open notes dialog and released when it closes (no clock while closed).
     struct NoteLine { size_t section = 0; int item = -1; float width = 0; };   // item -1: the heading
@@ -659,6 +679,7 @@ private:
         if (hit == StatusHit) return spec_.hasStatus && spec_.status.hasButton && !spec_.status.button.disabled;
         if (hit >= 6200 && hit < 6900) { const size_t i = static_cast<size_t>(hit - 6200); return i < spec_.accounts.size() && !spec_.accounts[i].disabled; }
         if (IsRow(hit)) { const size_t i = static_cast<size_t>(hit - 9000); return i < spec_.rows.size() && spec_.rows[i].toggle == 1; }
+        if (IsAddress(hit)) return static_cast<size_t>(hit - 9100) < spec_.addresses.size();
         if (IsSource(hit)) return spec_.sources.shown && static_cast<size_t>(hit - 8100) < spec_.sources.items.size() && spec_.sources.items[static_cast<size_t>(hit - 8100)].category == spec_.sources.category;
         return true;
     }
@@ -718,7 +739,13 @@ private:
     }
     float HeadLeft() const { return Pad() + (spec_.tileGlyph ? 44.f : spec_.headGlyph ? 32.f : 0.f); }
     // A request row: 32 DIP, plus its note (right under it, on the label's 36 DIP column) when it has one.
-    float RowHeight(size_t i) { const auto& row = spec_.rows[i]; return row.note.empty() ? 32.f : 32.f + kit_.Height(row.note, DialogKit::Type::body, ContentWidth() - 36); }
+    float RowHeight(size_t i) {
+        const auto& row = spec_.rows[i];
+        if (!row.sentence.empty()) return 6 + DialogKit::Type::field.line + 2 + kit_.Height(row.sentence, DialogKit::Type::detail, SentenceWidth(row)) + 6;
+        return row.note.empty() ? 32.f : 32.f + kit_.Height(row.note, DialogKit::Type::body, ContentWidth() - 36);
+    }
+    // A sentence row's text column: from 36 (padding 4, glyph lane 24, gap 8) to 8 before the state, 4 from the right.
+    float SentenceWidth(const Row& row) { const float tw = row.trailing.empty() ? 0 : kit_.Width(row.trailing, DialogKit::Type::body); return ContentWidth() - 36 - 4 - (tw > 0 ? tw + 8 : 0); }
     // ---- Popover lanes (B06 rule, generalised 2026-11-09) ----------------------------------
     // A popover's head has a leading lane (32 DIP tile, 24 DIP glyph, or the 24 DIP glyph lane of the
     // request rows, inset 4) and a text column. Secondary lines — the remembering check, notices — put
@@ -977,6 +1004,16 @@ private:
             const auto r = next(B::Rows, 0, h);
             for (size_t i = 0; i < spec_.rows.size(); ++i) if (spec_.rows[i].toggle >= 0) boxes_.push_back({RowHit(i), {left, r.top + tops[i], right, r.top + tops[i] + 32}});
         }
+        const float column = spec_.columnGap >= 0 ? spec_.columnGap : -1;
+        if (!spec_.addresses.empty()) {
+            const auto r = next(B::Addresses, 0, 28.f * spec_.addresses.size(), column);
+            for (size_t i = 0; i < spec_.addresses.size(); ++i) boxes_.push_back({AddressHit(i), {left + 32, r.top + 28 * i, right, r.top + 28 * (i + 1)}});
+        }
+        if (spec_.actionsUnderRows && !spec_.buttons.empty()) {
+            const auto r = next(B::Actions, 0, P::button, column); float x = left;
+            const float shared = (cw - P::buttonGap * (spec_.buttons.size() - 1)) / spec_.buttons.size();
+            for (size_t i = 0; i < spec_.buttons.size(); ++i) { const float w = spec_.stretchButtons ? shared : ButtonWidth(spec_.buttons[i]); boxes_.push_back({ButtonHit(i), {x, r.top, x + w, r.top + P::button}}); x += w + P::buttonGap; }
+        }
         if (spec_.hasSelect) { const auto r = next(B::Select, 0, P::field); boxes_.push_back({SelectHit, {right - 184, r.top, right, r.bottom}}); }
         if (spec_.sources.shown) {
             // Paper FX2-0: #FFFFFF0D track, padding 2, gap 2, segments 28 high.
@@ -1062,7 +1099,7 @@ private:
             const float h = 12 + 40 + 12 + text + (spec_.buttons.empty() ? 0 : 12 + P::button) + 12;
             const auto r = next(B::Danger, 0, h, 12);
             if (!spec_.buttons.empty()) LayoutActions(r.bottom - 12 - P::button, r.left + 12, r.right - 12);
-        } else if (!spec_.buttons.empty()) {
+        } else if (!spec_.buttons.empty() && !spec_.actionsUnderRows) {
             const bool lift = actionsLift && !spec_.appTile && !Anchored() && !spec_.stretchButtons && !spec_.softButtons;
             const auto r = next(B::Actions, 0, (lift && !checkOnActions ? P::actionsTop : 0) + P::button);
             LayoutActions(r.bottom - P::button, left, right);
@@ -1101,7 +1138,7 @@ private:
             if (GetMonitorInfoW(MonitorFromRect(&spec_.anchor, MONITOR_DEFAULTTONEAREST), &mi)) work = mi.rcWork; else work = OwnerClient();
             width_ = spec_.width > 0 ? spec_.width : P::width;
             Fit(std::max(120.f, Dip(work.bottom - spec_.anchor.bottom) - 32));
-            const int w = Px(width_), h = Px(height_);
+            const int w = Px(width_), h = MorphHeight(Px(height_));
             int x = spec_.anchorRight ? spec_.anchor.right - w : spec_.anchor.left - Px(Design::Address::slotInset);
             int y = spec_.anchor.bottom + Px(16) - Px(rise);
             x = std::max<int>(work.left + Px(6), std::min<int>(x, work.right - Px(6) - w));
@@ -1216,6 +1253,8 @@ private:
         for (size_t i = 0; i < spec_.fields.size(); ++i) { o.push_back(FieldStop(i)); if (spec_.fields[i].reveal) o.push_back(RevealHit(i)); }
         if (spec_.hasSelect) o.push_back(SelectHit);
         for (size_t i = 0; i < spec_.rows.size(); ++i) if (spec_.rows[i].toggle == 1) o.push_back(RowHit(i));
+        for (size_t i = 0; i < spec_.addresses.size(); ++i) o.push_back(AddressHit(i));
+        if (spec_.actionsUnderRows) for (size_t i = 0; i < spec_.buttons.size(); ++i) if (!ButtonDisabled(spec_.buttons[i])) o.push_back(ButtonHit(i));   // drawn above the links
         if (spec_.sources.shown) { if (!spec_.sources.categories.empty()) o.push_back(CategoryHit(static_cast<size_t>(spec_.sources.category))); if (const int s = SourceStop()) o.push_back(s); }
         for (size_t i = 0; i < spec_.checks.size(); ++i) if (!spec_.checks[i].disabled) o.push_back(CheckHit(i));
         if (spec_.hasStatus && spec_.status.hasButton && !spec_.status.button.disabled) o.push_back(StatusHit);
@@ -1223,8 +1262,10 @@ private:
         for (size_t i = 0; i < spec_.accounts.size(); ++i) if (!spec_.accounts[i].disabled) o.push_back(AccountHit(i));
         if (!spec_.manageLabel.empty()) o.push_back(ManageHit);
         if (!spec_.checkLabel.empty()) o.push_back(SimpleCheckHit);
-        for (size_t i = 0; i < spec_.buttons.size(); ++i) if (spec_.buttons[i].leading && !ButtonDisabled(spec_.buttons[i])) o.push_back(ButtonHit(i));
-        for (size_t i = 0; i < spec_.buttons.size(); ++i) if (!spec_.buttons[i].leading && !ButtonDisabled(spec_.buttons[i])) o.push_back(ButtonHit(i));
+        if (!spec_.actionsUnderRows) {
+            for (size_t i = 0; i < spec_.buttons.size(); ++i) if (spec_.buttons[i].leading && !ButtonDisabled(spec_.buttons[i])) o.push_back(ButtonHit(i));
+            for (size_t i = 0; i < spec_.buttons.size(); ++i) if (!spec_.buttons[i].leading && !ButtonDisabled(spec_.buttons[i])) o.push_back(ButtonHit(i));
+        }
         if (spec_.closeButton) o.push_back(CloseHit);
         return o;
     }
@@ -1299,7 +1340,7 @@ private:
     }
     void ReleaseLogo() { DropLogoBitmap(); ReleaseAbout(); logo_.Clear(); logoTried_ = logoOk_ = false; logoPixels_.clear(); logoPixels_.shrink_to_fit(); }
     void FinishClosing() {
-        closing_ = false; fade_.Snap(0); ReleaseLogo();
+        closing_ = false; fade_.Snap(0); ReleaseLogo(); ReleaseMorph();
         if (hwnd_) ShowWindow(hwnd_, SW_HIDE);
         if (scrim_) ShowWindow(scrim_, SW_HIDE);
         if (hwnd_) EnableWindow(hwnd_, TRUE);
@@ -1375,7 +1416,7 @@ private:
         else if (hit >= 6900 && hit < 7000) ToggleReveal(static_cast<size_t>(hit - 6900));
         else if (hit == CloseHit) Cancel();
         else if (hit == NotesExpandHit) ExpandNotes();
-        else if (IsRow(hit)) { if (spec_.onButton) spec_.onButton(hit); }
+        else if (IsRow(hit) || IsAddress(hit)) { if (spec_.onButton) spec_.onButton(hit); }
         else if (IsCategory(hit)) SetCategory(hit - 8000, keyboard);
         else if (IsSource(hit)) {
             const size_t i = static_cast<size_t>(hit - 8100);
@@ -1839,6 +1880,12 @@ private:
             if (t->EndDraw() == D2DERR_RECREATE_TARGET && pc_ == &chrome_) { kit_.Release(); DropLogoBitmap(); chrome_.RecreateTarget(); }
             return;
         }
+        const bool morphing = morphFrom_ && pc_ == &chrome_;
+        if (morphing) {   // QA Fenêtres 24 / 18: the content before, whole; the new one fades in over it (same pixels stay put)
+            t->DrawBitmap(morphFrom_, D2D1::RectF(0, 0, morphFrom_->GetSize().width, morphFrom_->GetSize().height));
+            t->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), MorphMix(now)), nullptr);
+            const float c2 = Design::Surface::canvas; t->FillRectangle(D2D1::RectF(0, 0, width_, std::max(height_, morphHeight_)), (pc_->SolidBrush()->SetColor(D2D1::ColorF(c2, c2, c2, 1)), pc_->SolidBrush()));
+        }
         for (const auto& b : blocks_) {
             const float left = b.r.left, right = b.r.right, cw = right - left;
             switch (b.type) {
@@ -1882,6 +1929,14 @@ private:
                         if (Focused(RowHit(i))) kit_.Ring(rr, P::fieldRadius, DialogKit::White(P::ring));
                     }
                     if (row.glyph) kit_.DrawGlyph(row.glyph, {left + 4, ry + 4, left + 28, ry + 28}, 16, DialogKit::White(row.toggle >= 0 ? 0xB3 / 255.f : P::body));
+                    if (!row.sentence.empty()) {   // QA Fenêtres 24 / 18: label, sentence under it, state on the right
+                        const float sw = SentenceWidth(row), tw = row.trailing.empty() ? 0 : kit_.Width(row.trailing, DialogKit::Type::body);
+                        kit_.Text(row.label, DialogKit::Type::field, left + 36, ry + 6, sw, DialogKit::White(1.f));
+                        kit_.Text(row.sentence, DialogKit::Type::detail, left + 36, ry + 6 + DialogKit::Type::field.line + 2, sw, DialogKit::White(P::muted), true);
+                        if (tw > 0) kit_.Text(row.trailing, DialogKit::Type::body, right - 4 - tw, ry + 6, tw + 1, DialogKit::White(P::muted));
+                        ry += RowHeight(i) + 4;
+                        continue;
+                    }
                     const float tw = row.trailing.empty() ? 0 : kit_.Width(row.trailing, DialogKit::Type::detail);
                     const float tail = (tw > 0 ? tw + 16 : 0) + (row.toggle >= 0 ? 28 + 12 : 0);
                     kit_.Text(row.label, DialogKit::Type::field, left + 36, ry + 6, cw - 36 - tail, DialogKit::White(row.toggle == 0 ? P::muted : 1.f));
@@ -2011,6 +2066,16 @@ private:
                 if (spec_.status.hasButton) { const auto v = motion_.Visual(StatusHit, now); const auto& sb = spec_.status.button; kit_.Button(Find(StatusHit), sb.label, ToneOf(sb.role), v.hover, v.press, Focused(StatusHit), sb.disabled || busy_); }
                 break;
             }
+            case B::Addresses:   // QA Fenêtres 18: hover / press like the other popover rows, radius 4
+                for (size_t i = 0; i < spec_.addresses.size(); ++i) {
+                    const auto r = Find(AddressHit(i)); const auto v = motion_.Visual(AddressHit(i), now);
+                    if (v.hover > 0 || v.press > 0) kit_.Fill(r, 4, RowFill(AddressHit(i), now));
+                    const float tw = r.right - r.left - 4 - 6 - 14 - 4;
+                    kit_.Text(spec_.addresses[i], DialogKit::Type::detail, r.left + 4, r.top + 5, tw, DialogKit::White(P::body));
+                    kit_.DrawGlyph(DialogKit::Glyph::external, {r.right - 4 - 14, r.top + 7, r.right - 4, r.top + 21}, 14, DialogKit::White(P::muted));
+                    if (Focused(AddressHit(i))) kit_.Ring(r, 4, DialogKit::White(P::ring));
+                }
+                break;
             case B::Links:
                 for (size_t i = 0; i < spec_.links.size(); ++i) {
                     const auto r = Find(LinkHit(i)); const auto v = motion_.Visual(LinkHit(i), now);
@@ -2091,8 +2156,9 @@ private:
             }
         }
         PaintActions(now);
-        kit_.Ring({0, 0, width_, height_}, P::radius, DialogKit::White(P::border));
-        if (t->EndDraw() == D2DERR_RECREATE_TARGET && pc_ == &chrome_) { kit_.Release(); DropLogoBitmap(); chrome_.RecreateTarget(); }
+        if (morphing) t->PopLayer();
+        kit_.Ring({0, 0, width_, Dip(MorphHeight(Px(height_)))}, P::radius, DialogKit::White(P::border));
+        if (t->EndDraw() == D2DERR_RECREATE_TARGET && pc_ == &chrome_) { kit_.Release(); DropLogoBitmap(); ReleaseMorph(); chrome_.RecreateTarget(); }
     }
     // ---- UI Automation --------------------------------------------------------------------------
     // B07 card for UIA (R1): file, real reason title and full text, from the spec (not the drawn, possibly
@@ -2166,6 +2232,7 @@ private:
             const auto at = add(RowHit(i), spec_.rows[i].label, Find(RowHit(i)), spec_.rows[i].toggle == 1 && !busy_, L"SitePermissionToggle");
             nodes[at].toggle = spec_.rows[i].toggle == 1 ? 2 : 1; nodes[at].help = spec_.rows[i].trailing.empty() ? spec_.rows[i].detail : spec_.rows[i].trailing + L" · " + spec_.rows[i].detail;
         }
+        for (size_t i = 0; i < spec_.addresses.size(); ++i) add(AddressHit(i), spec_.addresses[i], Find(AddressHit(i)), !busy_, L"BlockedTabAddress");
         if (spec_.hasSelect) { const auto at = add(SelectHit, spec_.select.label, Find(SelectHit), !busy_); nodes[at].expand = 1; if (spec_.select.index >= 0 && spec_.select.index < static_cast<int>(spec_.select.options.size())) nodes[at].help = spec_.select.options[static_cast<size_t>(spec_.select.index)]; }
         for (size_t i = 0; i < spec_.checks.size(); ++i) { const auto at = add(CheckHit(i), spec_.checks[i].label, Find(CheckHit(i)), !spec_.checks[i].disabled && !busy_); nodes[at].toggle = spec_.checks[i].value ? 2 : 1; nodes[at].help = spec_.checks[i].detail; }
         if (spec_.hasStatus && spec_.status.hasButton) { const auto at = add(StatusHit, spec_.status.button.label, Find(StatusHit), Enabled(StatusHit)); nodes[at].help = spec_.status.title + L" · " + spec_.status.detail; }
@@ -2273,6 +2340,28 @@ public:
         SetWindowTextW(hwnd_, AccessibleName().c_str()); CreateEdits(); Place(false); FocusStop(InitialStop());
         if (uia_.Listening()) uia_.ChildrenChanged(GroupKey);
     }
+    // QA Fenêtres 24 / 18: Update for an anchored popover whose content changes after an action in it: the new content
+    // cross-fades over the old one and the height follows (see morph_). Without a frame on screen: Update.
+    // A change still on its way (two addresses clicked quickly) is the start of the next one: its height and its mix as
+    // they are on screen at that moment (the snapshot is painted with the change in progress), never its end.
+    void Morph(Spec spec) {
+        if (!open_) return;
+        const float before = morphFrom_ && !reduced_ ? morphHeight_ + (height_ - morphHeight_) * morph_.Value(Motion::Now()) : height_;
+        ID2D1Bitmap* shot = nullptr;
+        auto* target = chrome_.RenderTarget(); ID2D1BitmapRenderTarget* layer = nullptr;
+        if (Anchored() && target && pc_ == &chrome_ && IsWindowVisible(hwnd_) && SUCCEEDED(target->CreateCompatibleRenderTarget(&layer))) {
+            chrome_.Redirect(layer); Paint(); chrome_.Redirect(target);
+            if (FAILED(layer->GetBitmap(&shot))) shot = nullptr;
+            layer->Release();
+        }
+        ReleaseMorph(); morphFrom_ = shot;
+        if (morphFrom_) { morphHeight_ = before; morph_.Snap(0); }   // Update's Place starts from the height on screen
+        Update(std::move(spec));
+        if (!morphFrom_) return;
+        morph_.Set(1, Motion::Now(), Motion::Milliseconds(morphMs), false, Motion::Curve::EaseOut);
+        Place(false); if (hooks_.wake) hooks_.wake();
+    }
+    bool MorphingForTest() const { return morphFrom_ != nullptr; }
     void Abort() { if (open_) Close(Result{}); }
     // Current answers (fields, checks, select, single check) with button = -1, dialog untouched.
     Result Snapshot() const { return Collect(-1); }
@@ -2325,6 +2414,7 @@ public:
         if (!open_ && !closing_) return {};
         Motion::Wake w = motion_.NextWake(now);
         if (fade_.Moving(now) || closing_) w = Motion::Earlier(w, Motion::Frame());
+        if (morphFrom_) w = Motion::Earlier(w, Motion::Frame());
         if (open_ && !reduced_ && (busy_ || (spec_.hasStatus && spec_.status.icon == StatusIcon::Busy))) w = Motion::Earlier(w, Motion::Frame());
         if (LogoAnimating()) w = Motion::Earlier(w, Motion::Frame());   // the « Nouveautés » logo loops only while shown
         if (open_ && NotesOn() && NotesFading(now)) w = Motion::Earlier(w, Motion::Frame());   // N4: the growth and its fades
@@ -2339,6 +2429,7 @@ public:
         if (closing_ && !fade_.Moving(now)) { FinishClosing(); return; }
         if ((open_ || closing_) && fade_.Moving(now)) Place(true);   // exit retraces the 4 DIP entrance, shorter
         else if (open_ && notesGrowing_) { if (notesGrow_.Moving(now) || notesShift_.Moving(now)) { notesClock_ = now; Place(false); notesClock_ = {}; } else ArriveNotes(now); }   // N4
+        if (morphFrom_) { const bool done = !morph_.Moving(now); if (done) ReleaseMorph(); if (open_ && Anchored()) Place(false); }
         ApplyAlpha();
         if (open_ || closing_) InvalidateRect(hwnd_, nullptr, FALSE);
     }
@@ -2384,7 +2475,7 @@ public:
     std::wstring ErrorForTest() const { return error_; }
     bool ClosingForTest() const { return closing_; }
     std::wstring FieldErrorForTest() const { return fieldError_; }
-    void FinishAnimationsForTest() { fade_.Settle(); if (closing_) FinishClosing(); else if (open_) { if (notesGrowing_) ArriveNotes(Motion::Now()); Place(false); ApplyAlpha(); } }
+    void FinishAnimationsForTest() { fade_.Settle(); ReleaseMorph(); if (closing_) FinishClosing(); else if (open_) { if (notesGrowing_) ArriveNotes(Motion::Now()); Place(false); ApplyAlpha(); } }
     // Paint the current content into a PNG (offscreen Direct2D, works on a locked desktop).
     bool RenderForTest(const std::wstring& png, UINT dpi = 0) {
         if (!open_) return false;

@@ -43,6 +43,8 @@ inline constexpr const char *body = "M0 0Z", *sand = "M19.125 7.091V3.75a1.875 1
 namespace Permission {
 inline constexpr int Unknown = 0, Microphone = 1, Camera = 2, Geolocation = 3, Notifications = 4, OtherSensors = 5, ClipboardRead = 6,
     MultipleDownloads = 7, FileReadWrite = 8, Autoplay = 9, LocalFonts = 10, Midi = 11, WindowManagement = 12, PersistentStorage = 13;
+inline constexpr int ScreenCapture = 1001;   // QA Fenêtres 24: Browser's own screen-share block list (SiteRequest::Kind::ScreenCapture)
+inline constexpr int Popups = 1002;          // QA Fenêtres 18: tabs opened without a click, refused (SiteRequest::Kind::Popups)
 }
 struct DemoAccount { std::wstring user, hint; bool disabled = false; };
 struct Spec {
@@ -74,6 +76,15 @@ struct Spec {
     // SiteStatus (B02 « Clic sur la puce », EAC-0): what this page may use. `active` only from a
     // verified in-use source (the sandbox demonstration), `revoked` turned off from this popover.
     std::vector<int> granted, active, blocked, revoked, remembered;
+    std::vector<int> unblocked;          // QA Fenêtres 24: kinds taken out of « Toujours bloquer ce site » from this popover
+                                         // (Popups: allowed by « Toujours autoriser ce site »)
+    // QA Fenêtres 18: the addresses of the tabs refused here, as shown (no user name or password), the most recent first
+    // (at most 3), and how many the page asked for in all. The host keeps the real addresses in the same order.
+    std::vector<std::wstring> popups; int popupCount = 0;
+    // The host's keys for what this popover was opened about (never shown; review 1): `site` the page's origin (the tabs
+    // allowance), `requester` who asked (the screen-share block), `popupUris` the real addresses behind `popups`, same
+    // order. Its actions act on these, whatever the tab shows meanwhile.
+    std::wstring site, requester; std::vector<std::wstring> popupUris;
     // Origin prompts come from pages (or the address-bar chip): pointer unless the host knows better.
     Modal::Spec::Modality modality = Modal::Spec::Modality::Pointer;
 };
@@ -86,7 +97,9 @@ inline std::wstring Noun(int p) {
     case Permission::Notifications: return TR(perm_noun_notifications); case Permission::ClipboardRead: return TR(perm_noun_clipboard); case Permission::Midi: return TR(perm_noun_midi);
     case Permission::MultipleDownloads: return TR(perm_noun_downloads); case Permission::OtherSensors: return TR(perm_noun_sensors);
     case Permission::FileReadWrite: return TR(perm_noun_files); case Permission::Autoplay: return TR(perm_noun_autoplay); case Permission::LocalFonts: return TR(perm_noun_fonts);
-    case Permission::WindowManagement: return TR(perm_noun_windows); case Permission::PersistentStorage: return TR(perm_noun_storage); default: return TR(perm_noun_generic);
+    case Permission::WindowManagement: return TR(perm_noun_windows); case Permission::PersistentStorage: return TR(perm_noun_storage);
+    case Permission::ScreenCapture: return TR(permission_screen_share); case Permission::Popups: return TR(permission_tabs);
+    default: return TR(perm_noun_generic);
     }
 }
 // Single-permission titles. Paper exports: position, notifications, clipboard (B02); the others
@@ -134,15 +147,23 @@ inline const char* Glyph(int p) {
     case Permission::Camera: return DialogKit::Glyph::camera; case Permission::Microphone: return DialogKit::Glyph::microphone;
     case Permission::Geolocation: return DialogKit::Glyph::position; case Permission::Notifications: return DialogKit::Glyph::bell;
     case Permission::ClipboardRead: return DialogKit::Glyph::clipboard; case Permission::MultipleDownloads: return DialogKit::Glyph::download;
-    case Permission::FileReadWrite: return DialogKit::Glyph::file; case Permission::WindowManagement: return DialogKit::Glyph::screen;
-    case Permission::PersistentStorage: return DialogKit::Glyph::storage;
+    case Permission::FileReadWrite: return DialogKit::Glyph::file; case Permission::WindowManagement: case Permission::ScreenCapture: return DialogKit::Glyph::screen;
+    case Permission::PersistentStorage: return DialogKit::Glyph::storage; case Permission::Popups: return DialogKit::Glyph::tabs;
     default: return DialogKit::Glyph::info;
     }
 }
 }
 
 // Button ids inside the dialog (Modal::Dialog ids; mapped back to Action).
-namespace Id { inline constexpr int Cancel = Modal::CancelButton, Accept = Modal::AcceptButton, Never = 10, Later = 11, More = 12, Manage = 13, CopyLink = 14; }
+namespace Id { inline constexpr int Cancel = Modal::CancelButton, Accept = Modal::AcceptButton, Never = 10, Later = 11, More = 12, Manage = 13, CopyLink = 14, Unblock = 15, AllowTabs = 16; }
+// A count inside a sentence: in words up to nine, digits above (Designer's rule, QA Fenêtres 18).
+inline std::wstring CountWords(int n) {
+    switch (n) {
+    case 1: return TR(count_word_1); case 2: return TR(count_word_2); case 3: return TR(count_word_3); case 4: return TR(count_word_4);
+    case 5: return TR(count_word_5); case 6: return TR(count_word_6); case 7: return TR(count_word_7); case 8: return TR(count_word_8);
+    case 9: return TR(count_word_9); default: return std::to_wstring(n);
+    }
+}
 
 // The Modal::Spec for an origin prompt (pure: unit-testable without a window).
 inline Modal::Spec Build(const Spec& s, bool anchored) {
@@ -291,8 +312,14 @@ inline Modal::Spec Build(const Spec& s, bool anchored) {
     case Kind::SiteStatus: {   // B02 EAC-0 / EBA-0: opened from the address-bar chip, never asks anything
         m.automationId = L"SitePermissions"; m.scope = Scope::Anchor; m.width = 340; m.demo = s.demo;
         const bool inUse = !s.active.empty();
-        m.title = inUse ? TRF(site_status_uses, s.origin) : !s.granted.empty() ? TRF(site_status_may_use, s.origin) : TRF(site_status_refused, s.origin);
-        m.subtitle = s.demo ? std::wstring(inUse ? TR(site_status_demo_in_use) : TR(site_status_demo)) : std::wstring(TR(site_status_engine_note));
+        const bool tabsOnly = s.blocked == std::vector<int>{Permission::Popups};   // QA Fenêtres 18: « lemonde.fr : onglets bloqués »
+        m.title = inUse ? TRF(site_status_uses, s.origin) : !s.granted.empty() ? TRF(site_status_may_use, s.origin) : tabsOnly ? TRF(site_status_tabs_blocked, s.origin) : !s.blocked.empty() ? TRF(site_status_refused, s.origin) : s.origin;
+        // QA Fenêtres 24 / 18 (Paper « Partage d'écran bloqué, puce », « Onglet bloqué, puce »): Browser's own lists alone
+        // (screen-share block, tabs without a click) have no engine note.
+        const bool screenOnly = s.granted.empty() && s.active.empty() && s.revoked.empty() && std::all_of(s.blocked.begin(), s.blocked.end(), [](int k) { return k == Permission::ScreenCapture || k == Permission::Popups; });
+        m.subtitle = s.demo ? std::wstring(inUse ? TR(site_status_demo_in_use) : TR(site_status_demo)) : screenOnly ? std::wstring() : std::wstring(TR(site_status_engine_note));
+        // Their board's column is 306 (Designer, QA Fenêtres 18): Paper's 16 inside the 1 px border, as ScreenCapture below.
+        if (!s.demo && screenOnly && (!s.blocked.empty() || !s.unblocked.empty())) m.padding = 17;
         for (int k : s.granted) {
             Row r{Text::Glyph(k), Text::Noun(k), std::find(s.active.begin(), s.active.end(), k) != s.active.end() ? TR(demo_in_progress) : L"", 1};
             const bool kept = std::find(s.remembered.begin(), s.remembered.end(), k) != s.remembered.end();
@@ -300,7 +327,29 @@ inline Modal::Spec Build(const Spec& s, bool anchored) {
             m.rows.push_back(r);
         }
         for (int k : s.revoked) { Row r{Text::Glyph(k), Text::Noun(k), TR(site_status_revoked), 0}; r.detail = TR(site_status_revoked_note); m.rows.push_back(r); }
-        for (int k : s.blocked) m.rows.push_back(Row{Text::Glyph(k), Text::Noun(k), TR(permission_blocked), -1});
+        // Browser's own lists: the sentence is drawn under the row's name (Row::sentence) and read with it (detail).
+        for (int k : s.blocked) {
+            Row r{Text::Glyph(k), Text::Noun(k), k == Permission::Popups ? TR(permission_blocked_plural) : TR(permission_blocked), -1};
+            if (k == Permission::ScreenCapture) r.detail = r.sentence = TR(site_status_always_blocked);
+            if (k == Permission::Popups) r.detail = r.sentence = TRF(site_status_tabs_tried, CountWords(std::max(1, s.popupCount)));
+            m.rows.push_back(r);
+        }
+        for (int k : s.unblocked) {
+            const bool tabs = k == Permission::Popups;
+            Row r{Text::Glyph(k), Text::Noun(k), tabs ? TR(permission_allowed_plural) : TR(site_status_unblocked), -1};
+            r.detail = r.sentence = tabs ? TR(site_status_tabs_allowed_note) : TR(site_status_unblocked_note); m.rows.push_back(r);
+        }
+        const bool screenBlocked = std::find(s.blocked.begin(), s.blocked.end(), Permission::ScreenCapture) != s.blocked.end();
+        const bool tabsBlocked = std::find(s.blocked.begin(), s.blocked.end(), Permission::Popups) != s.blocked.end();
+        if (screenBlocked) {   // « Ne plus bloquer », under its row
+            auto b = button(Id::Unblock, TR(site_status_unblock), Role::Secondary, false, false, false, L"SiteUnblock"); b.closes = false;
+            m.buttons.push_back(b); m.actionsUnderRows = true;
+        }
+        if (tabsBlocked) {   // QA Fenêtres 18 scene 2: the addresses (8 apart in the column), then « Toujours autoriser ce site », 306 wide
+            for (size_t i = 0; i < s.popups.size() && i < 3; ++i) m.addresses.push_back(s.popups[i]);
+            auto b = button(Id::AllowTabs, TR(site_status_tabs_allow), Role::Secondary, false, false, false, L"SiteAllowTabs"); b.closes = false;
+            m.buttons.push_back(b); m.actionsUnderRows = true; m.stretchButtons = true; m.columnGap = 8;
+        }
         m.links = {{Id::Manage, TR(site_status_manage)}};
         break;
     }
@@ -409,6 +458,14 @@ public:
         std::function<bool()> keyboard;   // Modality::Host prompts (the address-bar chip)
         // SiteStatus: a toggle switched off (revoke this kind for this page / site).
         std::function<void(int kind, const Spec&)> revoke;
+        // SiteStatus (QA Fenêtres 24): « Ne plus bloquer »: take the site out of Browser's own block list; false: not done
+        // (the popover stays as it was).
+        std::function<bool(int kind, const Spec&)> unblock;
+        // SiteStatus (QA Fenêtres 18): « Toujours autoriser ce site » (false: not saved, the popover stays as it was), and an
+        // address of the list opened in a new tab (its index in Spec::popups and Spec::popupUris; false: not opened, it stays
+        // listed).
+        std::function<bool(const Spec&)> allowTabs;
+        std::function<bool(size_t index, const Spec&)> openTab;
     };
 private:
     Modal::Dialog dialog_; Hooks hooks_; Spec spec_; std::function<void(Result&)> done_;
@@ -423,6 +480,25 @@ private:
         return m;
     }
     void OnButton(int id) {
+        // QA Fenêtres 24: « Ne plus bloquer »: the row says « Débloqué » and how to share again, the button leaves and the
+        // popover shortens (Dialog::Morph, 120 ms); the focus goes to « Autorisations du site ».
+        if (spec_.kind == Kind::SiteStatus && id == Id::Unblock) {
+            const int k = Permission::ScreenCapture; const Spec before = spec_;
+            if (std::find(spec_.blocked.begin(), spec_.blocked.end(), k) == spec_.blocked.end() || !hooks_.unblock || !hooks_.unblock(k, before)) return;
+            ShowSaved(k, true);
+            return;
+        }
+        // QA Fenêtres 18: « Toujours autoriser ce site »: the row says « Autorisés » and where to change it, the list and the
+        // button leave and the popover shortens (Dialog::Morph, 120 ms); the focus goes to « Autorisations du site ».
+        if (spec_.kind == Kind::SiteStatus && id == Id::AllowTabs) {
+            const int k = Permission::Popups; const Spec before = spec_;
+            if (std::find(spec_.blocked.begin(), spec_.blocked.end(), k) == spec_.blocked.end() || !hooks_.allowTabs || !hooks_.allowTabs(before)) return;
+            ShowSaved(k, true);
+            return;
+        }
+        // QA Fenêtres 18: an address of the list: the host opens it in a new tab, it leaves the list (the popover shortens);
+        // the focus stays in the list (the next address), else goes to the button.
+        if (spec_.kind == Kind::SiteStatus && Modal::Dialog::IsAddress(id)) { OpenBlockedTab(static_cast<size_t>(id - Modal::Dialog::AddressHit(0))); return; }
         if (spec_.kind == Kind::SiteStatus && Modal::Dialog::IsRow(id)) {
             const size_t i = static_cast<size_t>(id - 9000); if (i >= spec_.granted.size()) return;   // rows: granted first
             const int k = spec_.granted[i]; const Spec before = spec_;
@@ -448,7 +524,37 @@ private:
         for (auto& b : m.buttons) if (b.id == Id::Cancel) b.closes = false;
         dialog_.Update(std::move(m));
     }
+    // « Ne plus bloquer » / « Toujours autoriser ce site » saved: the row says « Débloqué » / « Autorisés » and where to
+    // change it, the button (and the list) leave and the popover shortens (Dialog::Morph, 120 ms); `focus`: to « Autorisations
+    // du site » (the button that had it is gone).
+    void ShowSaved(int k, bool focus) {
+        spec_.blocked.erase(std::remove(spec_.blocked.begin(), spec_.blocked.end(), k), spec_.blocked.end()); spec_.unblocked.push_back(k);
+        if (k == Permission::Popups) { spec_.popups.clear(); spec_.popupUris.clear(); }
+        if (dialog_.Visible()) { dialog_.Morph(Content(spec_)); if (focus) dialog_.FocusControl(Modal::Dialog::LinkHit(0)); }
+    }
 public:
+    // The host saved a choice of this popover later (Designer 17/12: the notice's « Réessayer » after a read failure): shown
+    // as if it had passed at once, only while the popover is still open about that site (`site`: Spec::site for Popups,
+    // Spec::requester for ScreenCapture). The focus moves only if it was in the popover.
+    bool ChoiceSaved(int kind, const std::wstring& site) {
+        if (spec_.kind != Kind::SiteStatus || !dialog_.Visible() || site.empty()) return false;
+        if ((kind == Permission::Popups ? spec_.site : spec_.requester) != site) return false;
+        if (std::find(spec_.blocked.begin(), spec_.blocked.end(), kind) == spec_.blocked.end()) return false;
+        const HWND f = GetFocus(), w = dialog_.Window();
+        ShowSaved(kind, f && w && (f == w || IsChild(w, f)));
+        return true;
+    }
+    // QA Fenêtres 18: what a click (or Entrée) on the list's address `i` does.
+    void OpenBlockedTab(size_t i) {
+        if (spec_.kind != Kind::SiteStatus || i >= spec_.popups.size() || !hooks_.openTab || !hooks_.openTab(i, spec_)) return;
+        spec_.popups.erase(spec_.popups.begin() + static_cast<long>(i));
+        if (i < spec_.popupUris.size()) spec_.popupUris.erase(spec_.popupUris.begin() + static_cast<long>(i));
+        if (!dialog_.Visible()) return;
+        dialog_.Morph(Content(spec_));
+        const size_t shown = std::min<size_t>(spec_.popups.size(), 3);
+        int allow = -1; for (size_t b = 0; b < dialog_.CurrentSpec().buttons.size(); ++b) if (dialog_.CurrentSpec().buttons[b].id == Id::AllowTabs) allow = static_cast<int>(b);
+        dialog_.FocusControl(shown ? Modal::Dialog::AddressHit(std::min(i, shown - 1)) : allow >= 0 ? Modal::Dialog::ButtonHit(static_cast<size_t>(allow)) : Modal::Dialog::LinkHit(0));
+    }
     ~Prompt() { Dispose(); }
     bool Create(HINSTANCE instance, HWND owner, const std::wstring& root, Hooks hooks) {
         hooks_ = std::move(hooks);

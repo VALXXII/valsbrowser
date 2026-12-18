@@ -51,6 +51,7 @@ struct Item {
     FolderStyle::Look look;           // #138: a favorites folder's icon and colour, in the same column (wins over `icon`; 18 DIP, plain 16)
     bool folderName = false;          // #138 board 242F-0: a folder's name too long for the row fades over 24 DIP, never « … »
     std::wstring help;                // UI Automation help text (e.g. a bookmark's address)
+    bool nameTip = false;             // QA Fenêtres 14: a favourite's row; a name cut by the row shows whole in a tooltip (a link's with `help`)
     std::vector<Item> children;       // non-empty: a submenu
     std::vector<Segment> segments; SegmentPainter paintSegment;   // Kind::Segmented
     Kind kind = Kind::Command;
@@ -178,6 +179,7 @@ class Menu {
     std::vector<std::unique_ptr<Level>> levels_; int depth_ = 0; // open levels
     int result_ = 0; bool done_ = false, reduced_ = false; Choice choice_; bool keyedChoice_ = false;
     bool outside_ = false; HWND outsideOn_ = nullptr;   // the last Track() was dismissed by a press or an activation elsewhere (on that window; null: another app)
+    int tipLevel_ = -1;                   // QA Fenêtres 14: the level whose row's name tooltip is shown (-1 none)
     std::function<bool(int)> draggable_; POINT pressAt_{}; int drag_ = 0;   // opt-in row drag (bookmark menus only)   // the input that drives the current pick (keyboard vs pointer)
     std::function<void(int)> background_; // middle click on a row: open in the background, menu stays
     bool contextRows_ = false;            // right click on a row returns it with context = true
@@ -209,6 +211,32 @@ class Menu {
         // Under the menu, like the board's tooltip: the target is the segment's column at the menu's bottom edge.
         r.bottom = std::max(r.bottom, w.bottom); onSegment(r, (*l.items)[row].segments[static_cast<size_t>(l.segment)].tip, l.keyboard);
     }
+    // QA Fenêtres 14 (Paper « Nom long dans un menu, infobulle »): whether a row's name overflows the box Paint gives it
+    // (cut with « … », a folder's faded). The same arithmetic as PaintContent.
+    bool NameCut(Level& l, size_t i) {
+        const Item& item = (*l.items)[i]; if (item.separator || item.kind != Kind::Command || item.label.empty()) return false;
+        const float right = RowRight(l); float tail = right - Layout::padRight;
+        if (!item.children.empty() || item.checked) tail -= Layout::trailing + Layout::shortcutGap;
+        if (!item.shortcut.empty()) tail -= KeysWidth(l, item.shortcut) + Layout::shortcutGap;
+        float textLeft = Layout::pad + 1 + Layout::padLeft + (l.icons ? Layout::icon + Layout::iconGap : 0.f);
+        if (item.glyph != Glyph::None || item.siteIcon || !item.icons.empty()) textLeft += Lead(item);
+        const float labelRight = std::max(textLeft + 8, std::min(tail + Layout::shortcutGap - 8, right - Layout::padRight));
+        return l.chrome.TextWidth(Plain(item.label), Layout::text) > labelRight - textLeft + .5f;
+    }
+    // The highlighted row's name tooltip (host-drawn), or none: only a nameTip row whose name is cut. The target is the
+    // menu's width at the row's height where it comes to rest (screen px): the host places the tip beside the menu.
+    void NameTip(int index, int row) {
+        if (!onNameTip || index < 0 || index >= depth_) return;
+        Level& l = *levels_[index];
+        const bool show = row >= 0 && row < static_cast<int>(l.items->size()) && (*l.items)[row].nameTip && (*l.items)[row].enabled && NameCut(l, static_cast<size_t>(row));
+        if (!show) { if (tipLevel_ == index) HideNameTip(); return; }
+        const Item& item = (*l.items)[row]; std::wstring name = Plain(item.label); name.erase(0, std::min(name.size(), name.find_first_not_of(L' ')));   // « Déplacer vers » indents with spaces
+        const float off = l.Scrolls() ? std::clamp(l.scroll.Target(), 0.f, l.MaxScroll()) : 0.f;
+        RECT w{}; GetWindowRect(l.hwnd, &w); OffsetRect(&w, l.final.x - w.left, l.final.y - w.top);   // its resting place, even mid-entrance
+        const RECT r{w.left, w.top + Px(l, l.tops[row] - off), w.right, w.top + Px(l, l.tops[row] - off + l.heights[row])};
+        tipLevel_ = index; onNameTip(r, name, item.folderName ? std::wstring() : item.help, l.keyboard);
+    }
+    void HideNameTip() { if (tipLevel_ < 0) return; tipLevel_ = -1; if (onNameTip) onNameTip(RECT{}, L"", L"", false); }
     Level* LevelOf(HWND hwnd) { for (int i = 0; i < depth_; ++i) if (levels_[i]->hwnd == hwnd) return levels_[i].get(); return nullptr; }
     int IndexOf(HWND hwnd) const { for (int i = 0; i < depth_; ++i) if (levels_[i]->hwnd == hwnd) return i; return -1; }
     float Scale(const Level& l) const { return l.dpi / 96.f; }
@@ -229,6 +257,7 @@ class Menu {
         l.bar.Set(1, now, Motion::Milliseconds(Scrollbar::fadeInMs));
         SetTimer(l.hwnd, BarTimer, static_cast<UINT>(glide.count() + Scrollbar::holdMs), nullptr);
         if (index + 1 < depth_) CloseFrom(index + 1);
+        if (tipLevel_ == index) NameTip(index, l.hover);
         Invalidate(l);
     }
     // The keyboard's row stays whole inside the fades (the first and the last reach the edges).
@@ -443,6 +472,7 @@ class Menu {
         if (l.uia.Listening()) { l.uia.ChildrenChanged(MenuKey); l.uia.Raise(MenuKey, UIA_MenuOpenedEventId); }
     }
     void CloseFrom(int index) {
+        if (tipLevel_ >= index) HideNameTip();
         for (int i = index; i < depth_; ++i) { if (levels_[i]->uia.Listening()) levels_[i]->uia.Raise(MenuKey, UIA_MenuClosedEventId); KillTimer(levels_[i]->hwnd, FrameTimer); KillTimer(levels_[i]->hwnd, SubmenuTimer); KillTimer(levels_[i]->hwnd, BarTimer); ShowWindow(levels_[i]->hwnd, SW_HIDE); levels_[i]->entering = false; }
         if (index < depth_) depth_ = index;
         if (index > 0 && index - 1 < depth_) { levels_[index - 1]->child = -1; Invalidate(*levels_[index - 1]); }
@@ -476,7 +506,7 @@ class Menu {
         if (l.hover == i) return;
         l.hover = i; if (keyboard && i >= 0 && (*l.items)[i].kind == Kind::Segmented) l.segment = ActiveSegment((*l.items)[i]); else if (i < 0 || (*l.items)[i].kind != Kind::Segmented) l.segment = -1;
         if (keyboard) KeepInView(index, i);
-        SegmentTip(l, i); Interact(l); Highlight();
+        SegmentTip(l, i); NameTip(index, i); Interact(l); Highlight();
         if (keyboard && i >= 0 && l.uia.Listening() && l.announced != i) { l.announced = i; l.uia.Raise(RowKey(i), UIA_AutomationFocusChangedEventId); }
         // Hovering another row of a parent closes its open submenu after the same delay.
         KillTimer(l.hwnd, SubmenuTimer);
@@ -809,6 +839,9 @@ public:
     std::function<void(const Item*)> onHighlight;
     // A Segmented row's highlighted segment: show its name under it (screen px; `keyboard`: at once), or hide (empty).
     std::function<void(RECT, const std::wstring&, bool keyboard)> onSegment;
+    // QA Fenêtres 14: a favourite's row whose name is cut: its whole name and `detail` (a link's address) in a tooltip beside
+    // `row` (the menu's width at the row's height, screen px; `keyboard`: at once), or hide (empty name).
+    std::function<void(RECT row, const std::wstring& name, const std::wstring& detail, bool keyboard)> onNameTip;
     bool ignorePointer = false;  // native QA: the real pointer, wherever it is, must not move the highlight
     ~Menu() { Dispose(); }
     void Init(HINSTANCE instance, HWND owner, std::wstring root) {

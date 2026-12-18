@@ -1433,7 +1433,7 @@ public:
         if(!C.addressInColumn){regions.push_back({'B',R(side.back),TR(chrome_tip_back)});regions.push_back({'F',R(side.forward),TR(chrome_tip_forward)});regions.push_back({'R',R(side.reload),navigationLoading?TR(chrome_tip_stop):TR(chrome_tip_reload)});}
         UseAddress(A);
         indicator=IndicatorBox();if(indicator.right>indicator.left)regions.push_back({'I',indicator,address.tip(),false});
-        request=RequestBox();if(request.right>request.left&&requestLive)regions.push_back({'Q',request,requestTip.c_str(),false});
+        request=RequestBox();if(request.right>request.left&&requestLive)regions.push_back({'Q',request,requestTip.c_str()});   // QA Fenêtres 24: a Tab stop
         const bool actions=A.addressInColumn&&!addressEditing;
         regions.push_back({'L',actions?D2D1_RECT_F{A.address.left,A.address.top,A.copy.left-SB::Complete::addressGap/2-(vaultKey?20.f:0.f),A.address.bottom}:R(A.address),TR(chrome_tip_address)});
         if(actions){const float cy=(A.address.top+A.address.bottom)/2,h=Design::Size::compact/2;
@@ -2000,7 +2000,7 @@ public:
         indicator=IndicatorBox();if(indicator.right>indicator.left)regions.push_back({'I',indicator,address.tip(),false});
         // B03 (vault, review §5), #121 C: the key pill right after the padlock, only when the host says so.
         {const auto pill=VaultPillBox();if(pill.right>pill.left)regions.push_back({VaultKeyId,pill,TR(chrome_tip_fill_password)});}
-        request=RequestBox();if(request.right>request.left&&requestLive)regions.push_back({'Q',request,requestTip.c_str(),false});
+        request=RequestBox();if(request.right>request.left&&requestLive)regions.push_back({'Q',request,requestTip.c_str()});
         // Field actions, right to left 8 DIP apart (Paper): star, copy link. Reload/Stop lives
         // only in the standalone toolbar button; the field text runs to 10 DIP before Copy.
         regions.push_back({'L',{bar.left,44,bar.right-64.f,76},TR(chrome_tip_address)});

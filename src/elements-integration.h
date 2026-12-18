@@ -212,7 +212,14 @@ std::wstring RequestChipTip(const OP::Spec& s){return TRF(chip_pending_tip,s.ori
 // ScreenCaptureStarting and IsDocumentPlayingAudio, which is audio OUTPUT), so `active` is only
 // set by the sandbox demonstration, on its own demo state. Cleared on navigation and tab close.
 // `origin`: the tab's top-level document (scope); `requester`: who asked (a frame may differ), used to revoke.
-struct SiteState { std::wstring origin,requester; SiteRequest::Grants g; std::vector<int> remembered; bool demo=false; };
+// QA Fenêtres 18: `popups`, the tabs refused without a click (the latest 3 addresses, real, the most recent first) and
+// `popupCount` how many in all.
+struct SiteState { std::wstring origin,requester; SiteRequest::Grants g; std::vector<int> remembered; bool demo=false; std::vector<std::wstring> popups; int popupCount=0; };
+// An address as the list shows it: host (without « www. ») and path, never a user name or password; "" if not http(s).
+std::wstring BlockedTabShown(const std::wstring& uri){
+    AddressBar::Parts p;if(!AddressBar::Split(uri,p)||(p.scheme!=L"http"&&p.scheme!=L"https")||p.host.empty())return L"";
+    return AddressBar::ReadableHost(p.host)+AddressBar::ReadableRest(p.rest);
+}
 std::map<unsigned,SiteState> siteStates;
 SiteState* SiteStateOf(const std::shared_ptr<Tab>& t){
     if(!t||t->closed)return nullptr;auto it=siteStates.find(t->serial);if(it==siteStates.end())return nullptr;
@@ -237,6 +244,8 @@ ChipTarget ChipFor(){
         c.glyphs=SiteRequest::Glyphs(shown.kinds);c.state=shown.state;
         const std::wstring site=st->demo?std::wstring(L"meet.exemple.test"):OriginLabel(st->requester+L"/");
         c.tip=st->demo?TRF(chip_state_tip_demo,site,Nouns(shown.kinds),SiteRequest::StateLabel(shown.state)):TRF(chip_state_tip,site,Nouns(shown.kinds),SiteRequest::StateLabel(shown.state));
+        if(!st->demo&&shown.state==SiteRequest::State::Blocked&&shown.kinds==std::vector<int>{SiteRequest::Kind::ScreenCapture})c.tip=TR(chip_screen_blocked_tip);   // QA Fenêtres 24
+        if(!st->demo&&shown.state==SiteRequest::State::Blocked&&shown.kinds==std::vector<int>{SiteRequest::Kind::Popups})c.tip=TRP(chip_tabs_blocked,std::max(1,st->popupCount));   // QA Fenêtres 18
     }
     return c;
 }
@@ -385,6 +394,12 @@ void ShowSiteStatus(const std::shared_ptr<Tab>& t){
     auto* st=SiteStateOf(t);if(!st)return;
     OP::Spec s;s.kind=OP::Kind::SiteStatus;s.demo=st->demo;s.modality=MD::Spec::Modality::Host;s.origin=st->demo?std::wstring(L"meet.exemple.test"):OriginLabel(st->requester+L"/");
     s.granted=st->g.granted;s.active=st->g.active;s.blocked=st->g.blocked;s.remembered=st->remembered;
+    if(!st->demo){s.site=st->origin;s.requester=st->requester;}   // what its actions act on (review 1)
+    if(!st->demo&&SiteRequest::Has(s.blocked,SiteRequest::Kind::ScreenCapture)&&!ScreenShareIsBlocked(st->requester)){SiteRequest::Remove(s.blocked,SiteRequest::Kind::ScreenCapture);SiteRequest::Remove(st->g.blocked,SiteRequest::Kind::ScreenCapture);}   // unblocked meanwhile (Réglages)
+    if(!st->demo&&SiteRequest::Has(s.blocked,SiteRequest::Kind::Popups)){   // QA Fenêtres 18: the addresses as shown, the count
+        if(PopupsAreAllowed(st->origin)){SiteRequest::Remove(s.blocked,SiteRequest::Kind::Popups);SiteRequest::Remove(st->g.blocked,SiteRequest::Kind::Popups);st->popups.clear();}   // allowed meanwhile (Réglages)
+        else{for(const auto& u:st->popups)s.popups.push_back(BlockedTabShown(u));s.popupUris=st->popups;s.popupCount=st->popupCount;}
+    }
     Log(L"PERMISSION status popover");
     AskPrompt(std::move(s),t,[](OP::Result& r){if(r.action==OP::Action::Manage)Defer([]{settingsDrawer.ShowSites();});});
 }
@@ -470,6 +485,98 @@ bool ScreenCaptureWaiting(const std::shared_ptr<Tab>& t){
     for(auto& q:promptQueue)if(q.spec.kind==OP::Kind::ScreenCapture&&q.tab.lock()==t)return true;
     return promptOpen&&promptActive.spec.kind==OP::Kind::ScreenCapture&&promptActive.tab.lock()==t;
 }
+// QA Fenêtres 24 (Paper « Partage d'écran bloqué, puce »): a request refused by « Toujours bloquer ce site » shows the
+// chip (screen, struck through) while the tab stays on the site, and is announced (politely) the first time.
+void ScreenShareRefused(const std::shared_ptr<Tab>& t,const std::wstring& key){
+    if(!t||t->closed||halted)return;
+    auto* before=SiteStateOf(t);const bool shown=before&&SiteRequest::Has(before->g.blocked,SiteRequest::Kind::ScreenCapture);
+    RecordSiteAnswer(t,key,{SiteRequest::Kind::ScreenCapture},false,false,false);
+    if(t!=Active())return;
+    SyncRequestChip();RefreshRequestChip();
+    if(!shown&&accessibility.Listening()){const std::wstring text=TRF(screen_share_blocked_announce,OriginLabel(key+L"/"));accessibility.Notify('I',text.c_str(),L"ScreenShareBlocked" /* i18n-exempt: UIA activity id */);}
+}
+// Review 3: a choice of the status popover that could not be saved: the popover stays as it was, this notice says why
+// (another window holds the profile, the file could not be read, the disk refused the write) and what to do. Designer
+// 17/12: a read failure offers « Réessayer » (`retry`: the same choice for the same site; failing again brings the notice
+// back with that failure's reason); the two others keep the Réglages texts, without a button.
+void SiteChoiceNotSaved(ListSave why,std::function<void()> retry){
+    namespace CT=NativeChrome::ContextToast;CT::Spec s;s.automationId=L"SiteChoiceNotSaved";s.icon=CT::Icon::Error;s.error=true;s.message=TR(site_choice_not_saved);
+    s.detail=why==ListSave::Busy?TR(settings_emails_busy):why==ListSave::ReadFailed?TR(site_list_read_failed):TR(settings_emails_write_failed);
+    const bool again=why==ListSave::ReadFailed&&retry;
+    if(again){s.action=TR(profile_undo_retry);s.durationMs=0;s.closable=true;}   // as the profile that could not be restored
+    contextToast.Show(s,PageScreenRect(),[again,retry](bool acted){if(again&&acted&&!halted)Defer(retry);});
+}
+// A profile switch in this window (profile-workspace.h SwitchWorkspace): the notice of a choice not saved belongs to the
+// profile that leaves (its « Réessayer » would act there); it goes, only if it is the one shown.
+void SiteChoiceNoticeLeaves(){if(contextToast.Visible()&&contextToast.Current().automationId==L"SiteChoiceNotSaved")contextToast.Hide();}
+// « Ne plus bloquer » in the status popover: `requester` (the site the popover was opened about) out of the list; the
+// chip of `tab` (the popover's) leaves if it still shows that site's block (review 1: the tab may be elsewhere by now).
+bool ScreenShareUnblock(const std::wstring& requester,const std::weak_ptr<Tab>& tab){
+    if(requester.empty())return false;
+    const ListSave saved=SetScreenShareBlocked(requester,false);
+    if(saved!=ListSave::Saved){
+        Log(L"SCREEN CAPTURE unblock not saved: the site stays blocked");
+        SiteChoiceNotSaved(saved,[requester,tab,dir=dataDir]{   // the profile may change between the click and its Defer
+            if(dataDir!=dir){Log(L"SCREEN CAPTURE unblock retry dropped: another profile is shown");return;}
+            if(ScreenShareUnblock(requester,tab))originPrompt.ChoiceSaved(OP::Permission::ScreenCapture,requester);});
+        return false;}
+    auto t=tab.lock();auto* st=SiteStateOf(t);
+    if(st&&!st->demo&&st->requester==requester){SiteRequest::Remove(st->g.blocked,SiteRequest::Kind::ScreenCapture);SyncRequestChip();RefreshRequestChip();}
+    return true;
+}
+// QA Fenêtres 18 (Paper « Onglet bloqué, puce »): a tab the page asked for without a click was refused (main.cpp
+// NewWindowRequested). One chip (tabs, struck through) for all of them while the tab stays on this document, its tooltip
+// counting them; the status popover lists the latest 3 http(s) addresses. Announced (politely) for the first one only.
+// No toast: an ad network can open ten.
+void TabOpenRefused(const std::shared_ptr<Tab>& t,const std::wstring& uri){
+    if(!t||t->closed||halted)return;
+    const std::wstring key=OriginOf(t->uri);
+    // Who asked for the other kinds stays (a frame's screen-share block is unblocked for that frame's site).
+    const auto* was=SiteStateOf(t);const std::wstring asker=was?was->requester:std::wstring();
+    RecordSiteAnswer(t,key,{SiteRequest::Kind::Popups},false,false,false);
+    auto* st=SiteStateOf(t);if(!st)return;
+    if(!asker.empty())st->requester=asker;
+    const bool first=st->popupCount==0;const int n=++st->popupCount;
+    if(!BlockedTabShown(uri).empty())NativeChrome::PopupAllows::Remember(st->popups,uri);
+    // Review 4: a page calling window.open in a loop: the first refusal logged, then 10, 100, 1000… (no site named).
+    {int p=n;while(p%10==0&&p>1)p/=10;if(p==1)Log(L"POPUP refused: no click ("+std::to_wstring(n)+L" for this page)");}
+    if(t!=Active())return;
+    // The chip is laid out again only when it looks different (it appears, its glyphs or state change); a new count
+    // changes its tooltip's text alone.
+    const auto glyphs=chipMotion.glyphs;const auto state=chipMotion.state;const bool leaving=chipMotion.leaving;
+    SyncRequestChip();
+    if(chipMotion.glyphs!=glyphs||chipMotion.state!=state||chipMotion.leaving!=leaving)RefreshRequestChip();
+    if(first&&accessibility.Listening()){const std::wstring text=TRF(tab_blocked_announce,OriginLabel(key+L"/"));accessibility.Notify('I',text.c_str(),L"TabBlocked" /* i18n-exempt: UIA activity id */);}
+}
+// « Toujours autoriser ce site » in the status popover: `site` (the page the popover was opened about) into the list; the
+// chip of `tab` (the popover's) leaves if it still shows that site (review 1: the tab may be elsewhere by now). Not saved:
+// the notice says why.
+bool PopupsAllowFromPrompt(const std::wstring& site,const std::weak_ptr<Tab>& tab){
+    if(site.empty())return false;
+    const ListSave saved=SetPopupsAllowed(site,true);
+    if(saved!=ListSave::Saved){
+        Log(L"POPUP allow not saved: the site stays refused without a click");
+        SiteChoiceNotSaved(saved,[site,tab,dir=dataDir]{   // the profile may change between the click and its Defer
+            if(dataDir!=dir){Log(L"POPUP allow retry dropped: another profile is shown");return;}
+            if(PopupsAllowFromPrompt(site,tab))originPrompt.ChoiceSaved(OP::Permission::Popups,site);});
+        return false;}
+    auto t=tab.lock();auto* st=SiteStateOf(t);
+    if(st&&!st->demo&&st->origin==site){SiteRequest::Remove(st->g.blocked,SiteRequest::Kind::Popups);st->popups.clear();SyncRequestChip();RefreshRequestChip();}
+    return true;
+}
+// An address of the list: the one the person saw (`uri`, never an index into the tab's list, which moves while the page
+// keeps asking: review 1) opens in a new tab (a click is a person's choice: the admission of a link, http(s) only) and
+// leaves the tab's list if the tab still shows `site`.
+bool OpenRefusedTab(const std::wstring& uri,const std::wstring& site){
+    if(BlockedTabShown(uri).empty())return false;
+    auto t=promptActive.tab.lock();auto* st=SiteStateOf(t);
+    if(st&&!st->demo&&st->origin==site)st->popups.erase(std::remove(st->popups.begin(),st->popups.end(),uri),st->popups.end());
+    Log(L"POPUP refused tab opened from the status popover");
+    Defer([uri]{NewTab(uri,-1,TR(tab_new));});
+    return true;
+}
+// The popover's address `i` (Spec::popupUris, the real address behind what it shows).
+bool OpenRefusedTabShown(size_t i,const OP::Spec& s){return i<s.popupUris.size()&&OpenRefusedTab(s.popupUris[i],s.site);}
 HRESULT ScreenCaptureStarting(const std::shared_ptr<Tab>& t,ICoreWebView2ScreenCaptureStartingEventArgs* a){
     if(!a)return S_OK;
     a->put_Cancel(TRUE);   // refused unless « Choisir… » says otherwise, whatever ends this request
@@ -477,7 +584,7 @@ HRESULT ScreenCaptureStarting(const std::shared_ptr<Tab>& t,ICoreWebView2ScreenC
     std::wstring source;{Com<ICoreWebView2FrameInfo> f;LPWSTR s=nullptr;if(SUCCEEDED(a->get_OriginalSourceFrameInfo(&f.p))&&f.p&&SUCCEEDED(f->get_Source(&s))&&s){source=s;CoTaskMemFree(s);}}
     if(source.empty())source=t->uri;
     const std::wstring key=OriginOf(source);
-    if(ScreenShareIsBlocked(key)){Log(L"SCREEN CAPTURE refused: always blocked for "+key);return S_OK;}
+    if(ScreenShareIsBlocked(key)){Log(L"SCREEN CAPTURE refused: always blocked for "+key);ScreenShareRefused(t,key);return S_OK;}
     if(ScreenCaptureWaiting(t)){Log(L"SCREEN CAPTURE refused: a request of this tab is already waiting "+key);return S_OK;}
     ICoreWebView2Deferral* raw=nullptr;if(FAILED(a->GetDeferral(&raw))||!raw){Log(L"SCREEN CAPTURE refused: no deferral");return S_OK;}
     auto deferral=std::make_shared<DeferralGuard>(raw);ComRef<ICoreWebView2ScreenCaptureStartingEventArgs> args(a);
@@ -2132,6 +2239,9 @@ void CreateElementSurfaces(){
     ph.menu=[](const std::vector<NativeChrome::ContextMenu::Item>& items,RECT anchor,bool keyboard){return contextMenu.Track(items,{anchor.right,anchor.bottom},&anchor,keyboard,motion.ReducedMotion(),true);};
     ph.download=[](OP::Prompt::Command c,const OP::Spec& s){PromptDownloadCommand(c,s);};
     ph.revoke=[](int kind,const OP::Spec& s){RevokeSitePermission(kind,s);};
+    ph.unblock=[](int,const OP::Spec& s){return ScreenShareUnblock(s.requester,promptActive.tab);};
+    ph.allowTabs=[](const OP::Spec& s){return PopupsAllowFromPrompt(s.site,promptActive.tab);};
+    ph.openTab=OpenRefusedTabShown;
     if(!originPrompt.Create(instance,window,root,std::move(ph)))Log(L"PROMPT unavailable");
     NativeChrome::FindBar::Hooks fh;
     fh.query=[](const std::wstring& s,const NativeChrome::FindBar::Options& o){FindQuery(s,o);};

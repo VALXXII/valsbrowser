@@ -370,7 +370,7 @@ int wmain(int argc, wchar_t** argv) {
         Tombstone t2; const bool ok = Delete(root, reg, DefaultId, t2, error); CloseHandle(f);
         Check(!ok && error == L"in-use" && ReadFile(root + L"\\history") == "h" && fs::exists(root + L"\\profile\\Default\\Cookies") && reg.Find(DefaultId), "multi-entry set-aside interrupted by a locked file: every moved entry rolled back");
     }
-    { // Deleting the default profile takes ALL its stores: kept-downloads, screen-share-blocked, external-apps-allowed,
+    { // Deleting the default profile takes ALL its stores: kept-downloads, screen-share-blocked, external-apps-allowed, popups-allowed,
       // bookmark-imports, form-entries and form-entries-engine too (they stayed at the root before), with their side files,
       // and Undo brings them back byte for byte. A kept download (« Conserver », src/kept-downloads.h: our name, a hard
       // link of the user's file, and its note) never makes the delete fail and is never erased: the final erase gives
@@ -378,6 +378,7 @@ int wmain(int argc, wchar_t** argv) {
         const auto root = Case(L"default-delete-stores");
         const std::wstring dl = root + L"\\dl", kept = root + L"\\kept-downloads", name = kept + L"\\123-7-report.pdf";
         WriteFile(root + L"\\history", "h"); WriteFile(root + L"\\screen-share-blocked", "https://a.example\n"); WriteFile(root + L"\\external-apps-allowed", "https://b.example mailto\n");
+        WriteFile(root + L"\\popups-allowed", "browser-popups-allowed 1\nhttps://c.example\n");
         WriteFile(root + L"\\bookmark-imports", "browser-bookmark-imports 1\n"); WriteFile(root + L"\\bookmark-imports.tmp4242", "half");
         WriteFile(root + L"\\form-entries", "browser-form-entries 1\nperson@example.com\n"); WriteFile(root + L"\\form-entries.tmp4242", "half"); WriteFile(root + L"\\form-entries-engine", "done\n");
         WriteFile(dl + L"\\report.pdf", "report bytes"); fs::create_directories(kept);
@@ -389,10 +390,10 @@ int wmain(int argc, wchar_t** argv) {
             return m; };
         auto Files = [](const std::wstring& dir) { std::set<std::wstring> s; std::error_code ec; for (const auto& e : fs::recursive_directory_iterator(dir, ec)) if (e.is_regular_file()) s.insert(fs::relative(e.path(), dir).wstring()); return s; };
         const auto before = Mine(Snapshot(root));
-        const char* stores[] = {"screen-share-blocked", "external-apps-allowed", "bookmark-imports", "bookmark-imports.tmp4242", "form-entries", "form-entries.tmp4242", "form-entries-engine", "history"};
+        const char* stores[] = {"screen-share-blocked", "external-apps-allowed", "popups-allowed", "bookmark-imports", "bookmark-imports.tmp4242", "form-entries", "form-entries.tmp4242", "form-entries-engine", "history"};
         auto Gone = [&] { bool g = true; for (const char* s : stores) g = g && !fs::exists(root + L"\\" + std::wstring(s, s + std::strlen(s))); return g; };
         Tombstone t; std::wstring error;
-        Check(Delete(root, reg, DefaultId, t, error) && Gone() && !fs::exists(kept), "default delete: kept-downloads, screen-share-blocked, external-apps-allowed, bookmark-imports, form-entries, form-entries-engine (and side files) move with the rest");
+        Check(Delete(root, reg, DefaultId, t, error) && Gone() && !fs::exists(kept), "default delete: kept-downloads, screen-share-blocked, external-apps-allowed, popups-allowed, bookmark-imports, form-entries, form-entries-engine (and side files) move with the rest");
         Check(ReadFile(dl + L"\\report.pdf") == "report bytes", "default delete: the downloaded file itself is untouched");
         Check(Undo(root, reg, t) && Mine(Snapshot(root)) == before, "default delete undone: every store (and the kept file) back byte for byte");
         // A program holds the kept file (an antivirus scanning it): the folder cannot move, the delete still succeeds.

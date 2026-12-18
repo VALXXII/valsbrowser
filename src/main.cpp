@@ -85,6 +85,7 @@
 #endif
 #include "profile-store.h"
 #include "screen-share-blocks.h"
+#include "popup-allows.h"
 #include "external-app-grants.h"   // « Toujours autoriser ce site à ouvrir les liens … »: Browser's own per-profile list
 #include "window-sessions.h"
 #include "trace-erase.h"
@@ -2815,16 +2816,20 @@ std::vector<std::wstring> ScreenShareBlocked(){
     return NativeChrome::ScreenShareBlocks::Parse(bytes);
 }
 bool ScreenShareIsBlocked(const std::wstring& origin){return NativeChrome::ScreenShareBlocks::Contains(ScreenShareBlocked(),origin);}
+// Why a change to one of Browser's own site lists was not saved (QA Fenêtres 18 / 24, review 3): the status popover then
+// stays as it was and a notice says why (elements-integration.h SiteChoiceNotSaved).
+enum class ListSave{Saved,Busy,ReadFailed,WriteFailed};
 // Adds (blocked) or removes `origin`; empty origin with !blocked: every site.
-void SetScreenShareBlocked(const std::wstring& origin,bool blocked){
+ListSave SetScreenShareBlocked(const std::wstring& origin,bool blocked){
     namespace SB=NativeChrome::ScreenShareBlocks;
-    if(privateWindow){if(origin.empty()&&!blocked)screenShareBlockedPrivate.clear();else SB::Set(screenShareBlockedPrivate,origin,blocked);return;}
-    if(smoke||dataDir.empty())return;
-    ProfileStore::Lock lock(dataDir);if(!lock.Held()){Log(L"SCREEN CAPTURE block list: profile busy, not saved");return;}
-    std::string bytes;if(!ProfileStore::ReadAll(ScreenShareBlocksFile(),bytes))return;
+    if(privateWindow){if(origin.empty()&&!blocked)screenShareBlockedPrivate.clear();else SB::Set(screenShareBlockedPrivate,origin,blocked);return ListSave::Saved;}
+    if(smoke||dataDir.empty())return ListSave::Saved;
+    ProfileStore::Lock lock(dataDir);if(!lock.Held()){Log(L"SCREEN CAPTURE block list: profile busy, not saved");return ListSave::Busy;}
+    std::string bytes;if(!ProfileStore::ReadAll(ScreenShareBlocksFile(),bytes)){Log(L"SCREEN CAPTURE block list: file not read, not saved");return ListSave::ReadFailed;}
     auto list=SB::Parse(bytes);const bool changed=origin.empty()&&!blocked?(list.clear(),true):SB::Set(list,origin,blocked);
-    if(changed&&!ProfileStore::WriteAtomic(ScreenShareBlocksFile(),SB::Serialize(list)))Log(L"SCREEN CAPTURE block list: write failed");
+    if(changed&&!ProfileStore::WriteAtomic(ScreenShareBlocksFile(),SB::Serialize(list))){Log(L"SCREEN CAPTURE block list: write failed");return ListSave::WriteFailed;}
     if(changed)Log(std::wstring(L"SCREEN CAPTURE block list: ")+(blocked?L"added ":L"removed ")+(origin.empty()?std::wstring(L"every site"):origin));
+    return ListSave::Saved;
 }
 // « Toujours autoriser ce site à ouvrir les liens … » (src/external-app-grants.h): this profile's file, read and written
 // under the profile lock, like the screen-share blocks. A private window keeps its pairs for its session only.
@@ -2847,6 +2852,43 @@ void SetExternalAppAllowed(const std::wstring& origin,const std::wstring& scheme
     if(changed&&!ProfileStore::WriteAtomic(ExternalAppsFile(),EG::Serialize(list)))Log(L"EXTERNAL allowed list: write failed");
     if(changed)Log(allow?L"EXTERNAL allowed list: added "+origin+L" "+scheme:L"EXTERNAL allowed list: removed "+(origin.empty()?std::wstring(L"every site"):origin));
 }
+// QA Fenêtres 18 « Toujours autoriser ce site » (src/popup-allows.h): the sites whose tabs opened without a click are not
+// refused; this profile's file, read and written under the profile lock. A private window keeps it for its session only.
+std::vector<std::wstring> popupsAllowedPrivate;
+std::wstring PopupsAllowedFile(){return dataDir+L"\\popups-allowed";}   // NativeChrome::PopupAllows::FileName
+// Review 4: the list stays in memory and is read again only when its file changed (another window wrote it) or the
+// profile did: a page calling window.open in a loop costs one look at the file's stamp per call, no lock and no read.
+// A read that failed (another window held the profile a moment, the file unreadable) is tried again at the next call once
+// a second has passed, so an allowed site is not refused for the whole session; the lock is awaited 200 ms at most here
+// (a page's window.open never holds the window for the 5 s of a save).
+struct PopupsAllowedCache{std::wstring path;ProfileStore::Stamp stamp;std::vector<std::wstring> list;bool valid=false,failed=false;ULONGLONG failedAt=0;} popupsAllowedCache;
+int popupsAllowedReads=0;   // file reads (tests)
+std::vector<std::wstring> PopupsAllowed(){
+    if(privateWindow)return popupsAllowedPrivate;
+    if(smoke||dataDir.empty())return {};
+    auto& c=popupsAllowedCache;const std::wstring path=PopupsAllowedFile();const auto stamp=ProfileStore::StampOf(path);
+    if(c.valid&&c.path==path&&c.stamp==stamp&&!(c.failed&&GetTickCount64()-c.failedAt>=1000))return c.list;
+    std::string bytes;bool read=false;{ProfileStore::Lock lock(dataDir,200);read=lock.Held()&&ProfileStore::ReadAll(path,bytes);}
+    if(!read){   // what this window knew stays meanwhile
+        if(!c.failed)Log(L"POPUP allowed list: not read (profile busy or file unreadable)");   // once, not per window.open
+        if(c.path!=path)c.list.clear();c.path=path;c.stamp=stamp;c.valid=c.failed=true;c.failedAt=GetTickCount64();return c.list;}
+    ++popupsAllowedReads;c.path=path;c.stamp=stamp;c.list=NativeChrome::PopupAllows::Parse(bytes);c.valid=true;c.failed=false;return c.list;
+}
+bool PopupsAreAllowed(const std::wstring& origin){return NativeChrome::PopupAllows::Contains(PopupsAllowed(),origin);}
+// Adds (allowed) or removes `origin`; empty origin with !allowed: every site. The log never names the site (QC Réglages 4).
+ListSave SetPopupsAllowed(const std::wstring& origin,bool allowed){
+    namespace PA=NativeChrome::PopupAllows;
+    if(privateWindow){if(origin.empty()&&!allowed)popupsAllowedPrivate.clear();else PA::Set(popupsAllowedPrivate,origin,allowed);return ListSave::Saved;}
+    if(smoke||dataDir.empty())return ListSave::Saved;
+    ProfileStore::Lock lock(dataDir);if(!lock.Held()){Log(L"POPUP allowed list: profile busy, not saved");return ListSave::Busy;}
+    const std::wstring path=PopupsAllowedFile();
+    std::string bytes;if(!ProfileStore::ReadAll(path,bytes)){Log(L"POPUP allowed list: file not read, not saved");return ListSave::ReadFailed;}
+    auto list=PA::Parse(bytes);const bool changed=origin.empty()&&!allowed?(list.clear(),true):PA::Set(list,origin,allowed);
+    if(changed&&!ProfileStore::WriteAtomic(path,PA::Serialize(list))){Log(L"POPUP allowed list: write failed");popupsAllowedCache.valid=false;return ListSave::WriteFailed;}
+    popupsAllowedCache.path=path;popupsAllowedCache.stamp=ProfileStore::StampOf(path);popupsAllowedCache.list=list;popupsAllowedCache.valid=true;popupsAllowedCache.failed=false;
+    if(changed)Log(std::wstring(L"POPUP allowed list: ")+(allowed?L"added one site":origin.empty()?L"removed every site":L"removed one site"));
+    return ListSave::Saved;
+}
 // SETTINGS(permissions): the panel's Autorisations views. Load is asynchronous (engine call);
 // `done` runs on the UI thread with the sites that have at least one non-default permission.
 void LoadSitePermissions(std::function<void(std::vector<BrowserSettings::Site>)> done){
@@ -2867,6 +2909,8 @@ void LoadSitePermissions(std::function<void(std::vector<BrowserSettings::Site>)>
         NativeChrome::ScreenShareBlocks::MergeInto(sites,ScreenShareBlocked(),SitePermission{Permission::ScreenShare,PermissionState::Block});
         // Application links allowed by « Toujours autoriser ce site à ouvrir les liens … »: one row per site, every scheme.
         NativeChrome::ScreenShareBlocks::MergeInto(sites,NativeChrome::ExternalAppGrants::Origins(ExternalAppsAllowed()),SitePermission{Permission::ExternalApp,PermissionState::Allow});
+        // Tabs without a click allowed by « Toujours autoriser ce site » (QA Fenêtres 18).
+        NativeChrome::ScreenShareBlocks::MergeInto(sites,PopupsAllowed(),SitePermission{Permission::Tabs,PermissionState::Allow});
         done(std::move(sites));});
 }
 // QC Réglages 1: « Tout retirer » / « Retirer les autorisations » remove at once (no camera left to a site 10 more seconds;
@@ -2875,6 +2919,7 @@ void LoadSitePermissions(std::function<void(std::vector<BrowserSettings::Site>)>
 // question) wins over the copy.
 struct PermissionsUndo{bool active=false,undone=false;unsigned ticket=0;std::wstring origin;std::vector<EnginePermission> engine;
     std::vector<std::wstring> screenShare;std::vector<NativeChrome::ExternalAppGrants::Grant> apps;
+    std::vector<std::wstring> popups;   // QA Fenêtres 18: sites allowed to open tabs without a click
     std::vector<std::pair<std::wstring,int>> touched;};   // (origin, BrowserSettings::Permission) set from the drawer meanwhile
 PermissionsUndo permissionsUndo;unsigned permissionsUndoTicket=0;
 bool PermissionTouched(const PermissionsUndo& u,const std::wstring& origin,BrowserSettings::Permission kind){
@@ -2888,6 +2933,7 @@ void SetSitePermission(const std::wstring& origin,BrowserSettings::Permission ki
     if(permissionsUndo.active)permissionsUndo.touched.push_back({origin,(int)kind});   // QC Réglages 1: « Annuler » leaves it as set now
     if(kind==Permission::ScreenShare){SetScreenShareBlocked(origin,state==PermissionState::Block);return;}   // #121: Browser's own list, Block or nothing
     if(kind==Permission::ExternalApp){if(state!=PermissionState::Allow)SetExternalAppAllowed(origin,L"",false);return;}   // Browser's own list, Allow or nothing
+    if(kind==Permission::Tabs){SetPopupsAllowed(origin,state==PermissionState::Allow);return;}   // QA Fenêtres 18: Browser's own list, Allow or nothing
     const auto engineState=state==PermissionState::Allow?COREWEBVIEW2_PERMISSION_STATE_ALLOW:state==PermissionState::Block?COREWEBVIEW2_PERMISSION_STATE_DENY:COREWEBVIEW2_PERMISSION_STATE_DEFAULT;
     if(kind!=Permission::Other){
         const auto k=kind==Permission::Camera?COREWEBVIEW2_PERMISSION_KIND_CAMERA:kind==Permission::Microphone?COREWEBVIEW2_PERMISSION_KIND_MICROPHONE:kind==Permission::Location?COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION:kind==Permission::Notifications?COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS:COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ;
@@ -2906,6 +2952,7 @@ void ResetSitePermissions(const std::wstring& origin){
     if(halted)return;
     SetScreenShareBlocked(origin,false);   // #121: « Toujours bloquer ce site » goes with the site's other permissions
     SetExternalAppAllowed(origin,L"",false);   // and « Toujours autoriser ce site à ouvrir les liens … » too
+    SetPopupsAllowed(origin,false);   // and « Toujours autoriser ce site » for tabs without a click (QA Fenêtres 18)
     ++permissionWrites;
     QueryPermissions([origin](std::vector<EnginePermission> raw){
         Com<ICoreWebView2Profile4> profile;
@@ -2921,8 +2968,9 @@ void RemoveSitePermissions(const std::wstring& origin,std::size_t sites){
     PermissionsUndo u;u.active=true;u.ticket=++permissionsUndoTicket;u.origin=origin;
     for(auto& b:ScreenShareBlocked())if(origin.empty()||b==o)u.screenShare.push_back(b);
     for(auto& g:ExternalAppsAllowed())if(origin.empty()||g.origin==o)u.apps.push_back(g);
+    for(auto& p:PopupsAllowed())if(origin.empty()||p==o)u.popups.push_back(p);
     permissionsUndo=std::move(u);const unsigned ticket=permissionsUndo.ticket;
-    SetScreenShareBlocked(origin,false);SetExternalAppAllowed(origin,L"",false);
+    SetScreenShareBlocked(origin,false);SetExternalAppAllowed(origin,L"",false);SetPopupsAllowed(origin,false);
     ++permissionWrites;
     QueryPermissions([origin,ticket,sites](std::vector<EnginePermission> raw){
         Com<ICoreWebView2Profile4> profile;const bool ok=PermissionProfile(profile);
@@ -2942,6 +2990,7 @@ void RestoreSitePermissions(unsigned ticket){
     auto u=std::make_shared<PermissionsUndo>(std::move(permissionsUndo));permissionsUndo=PermissionsUndo{};
     for(auto& b:u->screenShare)if(!PermissionTouched(*u,b,Permission::ScreenShare))SetScreenShareBlocked(b,true);
     for(auto& g:u->apps)if(!PermissionTouched(*u,g.origin,Permission::ExternalApp))SetExternalAppAllowed(g.origin,g.scheme,true);
+    for(auto& p:u->popups)if(!PermissionTouched(*u,p,Permission::Tabs))SetPopupsAllowed(p,true);
     ++permissionWrites;
     QueryPermissions([u](std::vector<EnginePermission> now){
         Com<ICoreWebView2Profile4> profile;std::size_t n=0;
@@ -3816,11 +3865,14 @@ void PopupAssign(const PopupHost::RequestPtr& r){
 }
 void CreateTab(std::wstring uri,int index,std::wstring title,const PopupHost::RequestPtr& popup);
 // NewWindowRequested: always handled by the host (never the engine's own unmanaged window). Admitted: HTTP(S) as
-// before, and the exact blank document; refused otherwise (the page gets null). IsUserInitiated is recorded only.
+// before, and the exact blank document; refused otherwise (the page gets null). QA Fenêtres 18: without a click
+// (IsUserInitiated false) it is refused too, unless the opener's site is in « Toujours autoriser ce site » (popup-allows.h);
+// the tab's chip says so (TabOpenRefused). The engine itself lets these through (WebView2 raises the event for them).
 HRESULT NewWindowRequested(const std::shared_ptr<Tab>& opener,ICoreWebView2NewWindowRequestedEventArgs* a){
     if(halted||!a)return S_OK;a->put_Handled(TRUE);
     LPWSTR raw=nullptr;if(!Check(a->get_Uri(&raw),L"NewWindow get_Uri")||!raw)return S_OK;std::wstring uri=raw;CoTaskMemFree(raw);
-    BOOL user=FALSE;if(FAILED(a->get_IsUserInitiated(&user)))user=FALSE;
+    BOOL user=FALSE;const bool userKnown=SUCCEEDED(a->get_IsUserInitiated(&user));if(!userKnown)user=FALSE;
+    if(!userKnown)Log(L"POPUP click unknown (IsUserInitiated failed): not refused, as before QA Fenêtres 18");
     if(!PopupHost::AdmitInitialUri(uri,IsSandboxUri)){
         // A link toward an application (figma://… in a new tab): no window, the « Ouvrir l'application ? » question
         // instead, as Chrome and Edge ask it (PopupHost::ExternalAppWindow). The frame that opened it, when known.
@@ -3833,6 +3885,7 @@ HRESULT NewWindowRequested(const std::shared_ptr<Tab>& opener,ICoreWebView2NewWi
     if(!opener||opener->closed||!environment.p)return S_OK;
     // The debug sandbox (an internal page) never gets a linked web window: its previous behaviour, an unlinked tab.
     if(opener->sandbox||IsSandboxUri(opener->uri)){if(uri!=L"about:blank")NewTab(uri);Log(L"POPUP from the debug sandbox: unlinked tab");return S_OK;}
+    if(userKnown&&!user&&!PopupsAreAllowed(OriginOf(opener->uri))){TabOpenRefused(opener,uri);return S_OK;}   // logged there (the first, then a count)
     if(pages.size()>=128){if(WorkspaceParked())Log(L"TABS limit reached in a hidden profile");else ShowTabLimitToast(uri);return S_OK;}
     ICoreWebView2Deferral* deferral=nullptr;if(FAILED(a->GetDeferral(&deferral))||!deferral){Log(L"POPUP refused: no deferral");return S_OK;}
     auto com=std::make_shared<PopupCom>();com->deferral.deferral=deferral;com->args=ComRef<ICoreWebView2NewWindowRequestedEventArgs>(a);com->env.set(environment.p);
@@ -5033,20 +5086,24 @@ std::vector<CM::Item> BookmarkFolderItems(BM::Id folder,int depth=0){
     for(BM::Id id:f->children){const auto* n=bookmarks.Find(id);if(!n)continue;
         if(n->kind==BM::Kind::Folder){CM::Item sub;sub.id=MenuId(MenuOpen,id);sub.label=NativeUI::EscapeMenuText(n->title.empty()?std::wstring(TR(bookmarks_unnamed_folder)):n->title);sub.icon=L"folder-closed";sub.look=FolderStyle::Resolve(n->icon,n->color);sub.folderName=true;sub.help=FolderSummary(id);
             if(depth<(int)BM::Store::MaxDepth)sub.children=BookmarkFolderItems(id,depth+1);if(sub.children.empty())sub.children.push_back(CM::Command(0,TR(bookmarks_menu_empty),L"",false));items.push_back(sub);}
-        else{auto item=CM::Command(MenuId(MenuOpen,id),NativeUI::EscapeMenuText(BM::DisplayTitle(*n)));item.image=SiteIcon(AddressBar::SiteOf(n->url));item.icon=L"favicon";item.help=ReadableUrl(n->url);items.push_back(item);}}
+        else{auto item=CM::Command(MenuId(MenuOpen,id),NativeUI::EscapeMenuText(BM::DisplayTitle(*n)));item.image=SiteIcon(AddressBar::SiteOf(n->url));item.icon=L"favicon";item.help=ReadableUrl(n->url);item.nameTip=true;items.push_back(item);}}
     if(f->children.empty()){items.push_back(CM::Command(0,TR(bookmarks_menu_empty),L"",false));}
     auto t=Active();if(f->children.empty()&&t&&!t->home&&BM::Admissible(t->uri)){auto add=CM::Command(MenuId(MenuAddHere,folder),TR(bookmark_add_here));add.icon=L"star";items.push_back(add);}
     return items;
 }
 void BookmarkContextMenu(BM::Id id,POINT at,const RECT* anchor,bool keyboard);
+// QA Fenêtres 14: a favourite's name cut in a bookmark menu, whole in the C5 tip beside the menu (its address under it).
+void MenuNameTip(RECT row,const std::wstring& name,const std::wstring& detail,bool keyboard){
+    if(name.empty()){if(chromeTip.Window())chromeTip.Hide();return;}
+    NativeChrome::Tooltip::Content c{name,L"",detail};c.menuName=true;if(keyboard)chromeTip.Show(c,row);else chromeTip.Hover(c,row);}
 // Runs a bookmark menu (folder, overflow) under `region`; handles the gesture it returns.
 void RunBookmarkMenu(const std::vector<CM::Item>& items,int region,bool keyboard){
     RECT anchor=RegionScreen(region);chrome.bandOpen=region;InvalidateChrome();UpdateWindow(window);
     if(accessibility.Listening())accessibility.Raise(AccessibleBandItemKey(region),UIA_ExpandCollapseExpandCollapseStatePropertyId);
-    POINT p{anchor.left,anchor.bottom};
+    POINT p{anchor.left,anchor.bottom};contextMenu.onNameTip=MenuNameTip;
     const auto choice=contextMenu.TrackChoice(items,p,&anchor,keyboard,motion.ReducedMotion(),false,[](int v){if(MenuKindOf(v)==MenuOpen){auto* n=bookmarks.Find(MenuBookmark(v));if(n&&n->kind==BM::Kind::Link)OpenBookmarkUrl(n->url,1);}},
         [](int v){return MenuKindOf(v)==MenuOpen&&!BM::Store::IsRoot(MenuBookmark(v))&&bookmarks.Find(MenuBookmark(v))!=nullptr;});   // opt-in drag: bookmark rows only
-    chrome.bandOpen=0;InvalidateChrome();
+    contextMenu.onNameTip=nullptr;ChromeTipHide();chrome.bandOpen=0;InvalidateChrome();
     if(choice.drag){StartOuterDrag(MenuBookmark(choice.drag),1);return;}
     if(keyboard&&region){SetFocus(window);keyboardFocus=region;keyboardModality=true;InvalidateChrome();}
     if(!choice.id)return;
@@ -5064,7 +5121,7 @@ void OverflowMenu(bool keyboard){
     std::vector<CM::Item> items;const auto& bar=bookmarks.Root(BM::BarRoot).children;
     for(size_t i=(size_t)chrome.band.visible;i<bar.size();++i){const auto* n=bookmarks.Find(bar[i]);if(!n)continue;
         if(n->kind==BM::Kind::Folder){CM::Item sub;sub.id=MenuId(MenuOpen,n->id);sub.label=NativeUI::EscapeMenuText(n->title.empty()?std::wstring(TR(bookmarks_unnamed_folder)):n->title);sub.icon=L"folder-closed";sub.look=FolderStyle::Resolve(n->icon,n->color);sub.folderName=true;sub.help=FolderSummary(n->id);sub.children=BookmarkFolderItems(n->id,1);items.push_back(sub);}
-        else{auto item=CM::Command(MenuId(MenuOpen,n->id),NativeUI::EscapeMenuText(BM::DisplayTitle(*n)));item.image=SiteIcon(AddressBar::SiteOf(n->url));item.icon=L"favicon";item.help=ReadableUrl(n->url);items.push_back(item);}}
+        else{auto item=CM::Command(MenuId(MenuOpen,n->id),NativeUI::EscapeMenuText(BM::DisplayTitle(*n)));item.image=SiteIcon(AddressBar::SiteOf(n->url));item.icon=L"favicon";item.help=ReadableUrl(n->url);item.nameTip=true;items.push_back(item);}}
     if(!bookmarks.Root(BM::OtherRoot).children.empty()){if(!items.empty())items.push_back(CM::Separator());CM::Item other;other.id=MenuId(MenuOpen,BM::OtherRoot);other.label=TR(bookmarks_other_root);other.icon=L"folder-closed";other.children=BookmarkFolderItems(BM::OtherRoot,1);items.push_back(other);}
     if(!items.empty())items.push_back(CM::Separator());
     auto manage=CM::Command(MenuId(MenuManage,0),TR(bookmarks_manage),TR(key_ctrl_shift_o));manage.icon=L"star";items.push_back(manage);
@@ -5116,7 +5173,7 @@ void ShiftBookmark(BM::Id id,int delta){
 std::vector<CM::Item> MoveToItems(BM::Id id){
     std::vector<CM::Item> items;const auto* n=bookmarks.Find(id);
     for(auto& [folder,depth,name]:FolderChoices(n&&n->kind==BM::Kind::Folder?id:0)){auto item=CM::Command(MenuId(MenuMoveTo,folder),std::wstring((size_t)depth*2,L' ')+NativeUI::EscapeMenuText(name),L"",n&&folder!=n->parent,n&&folder==n->parent);item.icon=L"folder-closed";
-        if(const auto* f=bookmarks.Find(folder))item.look=FolderStyle::Resolve(f->icon,f->color);item.folderName=true;items.push_back(item);}   // #138 board 2469-0
+        if(const auto* f=bookmarks.Find(folder))item.look=FolderStyle::Resolve(f->icon,f->color);item.folderName=true;item.nameTip=true;items.push_back(item);}   // #138 board 2469-0
     return items;
 }
 // #138 A folder's look from a picker (the drawer's or the popover): applied and saved at once, undone by Ctrl+Z like a
@@ -5190,7 +5247,7 @@ void BookmarkContextMenu(BM::Id id,POINT at,const RECT* anchor,bool keyboard){
     const int region=[&]{for(int i=0;i<chrome.band.visible&&i<(int)chrome.bandItems.size();++i)if(chrome.bandItems[i].id==id)return NativeChrome::BookmarkBase+i;return 0;}();
     if(region){chrome.bandOpen=region;InvalidateChrome();UpdateWindow(window);}
     bookmarksDrawer.holding_=bookmarksDrawer.Visible();
-    const int cmd=contextMenu.Track(items,at,anchor,keyboard,motion.ReducedMotion());
+    contextMenu.onNameTip=MenuNameTip;const int cmd=contextMenu.Track(items,at,anchor,keyboard,motion.ReducedMotion());contextMenu.onNameTip=nullptr;ChromeTipHide();
     bookmarksDrawer.holding_=false;chrome.bandOpen=0;InvalidateChrome();
     if(!bookmarks.Find(id))return;
     const RECT edit=region?RegionScreen(region):anchor?*anchor:RECT{at.x,at.y,at.x,at.y};
@@ -5873,7 +5930,7 @@ std::vector<Accessibility::Node> AccessibleNodes(){
     if(auto* r=region('I')){Node n;n.key='I';n.parent=AccessibleToolbar;n.name=chrome.address.tip();n.automationId=L"SiteSecurity";n.bounds=screen(r->rect);n.focusable=false;nodes.push_back(std::move(n));}
     // B01 pending-request chip, right after the security indicator: invoking it focuses the open popover.
     if(auto* r=region(NativeChrome::Chrome::VaultKeyId)){Node n;n.key=NativeChrome::Chrome::VaultKeyId;n.parent=AccessibleToolbar;n.name=TR(chrome_tip_fill_password);n.automationId=L"VaultFill";n.bounds=screen(r->rect);nodes.push_back(std::move(n));}
-    if(auto* r=region('Q')){Node n;n.key='Q';n.parent=AccessibleToolbar;n.name=chrome.requestTip;n.automationId=L"SitePermissionRequest";n.bounds=screen(r->rect);n.focusable=false;nodes.push_back(std::move(n));}
+    if(auto* r=region('Q')){Node n;n.key='Q';n.parent=AccessibleToolbar;n.name=chrome.requestTip;n.automationId=L"SitePermissionRequest";n.bounds=screen(r->rect);n.focusable=true;nodes.push_back(std::move(n));}
     // While the real EDIT is open it stands for the address itself (named through
     // AccessibleHost().label), with its own value, text and caret.
     if(auto* r=region('L');r&&!AddressOpen()){

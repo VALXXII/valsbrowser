@@ -261,7 +261,11 @@ inline constexpr float border = 0x0F / 255.f, label = 0xE6 / 255.f, keyPlate = 0
 // `label` names the action, `shortcut` (optional) its keys (« Ctrl+R »), `detail` an optional
 // second line (« Clic droit ou maintien pour l'historique ») or, for a truncated tab, the
 // domain line. A label longer than one line wraps (tab title variant, 320 DIP max).
-struct Content { std::wstring label, shortcut, detail; bool operator==(const Content& o) const { return label == o.label && shortcut == o.shortcut && detail == o.detail; } };
+// `menuName` (QA Fenêtres 14, Paper « Nom long dans un menu, infobulle »): a favourite's name cut in a menu. The tip stands
+// beside the menu (TooltipPlacement::Beside), the name wraps on 3 lines at most then « … », the address (`detail`) breaks
+// anywhere on 2 lines at most with « … » in its middle (its start and its end stay), padding 6 / 8, 2 between them; no
+// fade under reduced motion.
+struct Content { std::wstring label, shortcut, detail; bool menuName = false; bool operator==(const Content& o) const { return label == o.label && shortcut == o.shortcut && detail == o.detail && menuName == o.menuName; } };
 struct Hooks { std::function<void()> wake; };
 
 class Tip {
@@ -271,6 +275,49 @@ class Tip {
     float width_ = 0, height_ = 0, offset_ = Layout::offset;
     bool Multi() const { return !content_.detail.empty() || wrapped_; }
     bool wrapped_ = false;
+    // QA Fenêtres 14: what a menuName tip shows (cut to its line limits) and its line counts.
+    std::wstring shownLabel_, shownDetail_; int labelLines_ = 0, detailLines_ = 0;
+    static constexpr int nameLines = 3, addressLines = 2; static constexpr size_t addressEnd = 20;   // the address's end kept whole
+    static constexpr float sideRoom = Layout::maxWidth + Layout::offset + TooltipPlacement::marginDip;
+    // DirectWrite lines of `text` in `width` (`breakAll`: anywhere, CSS break-all; else between words).
+    IDWriteTextLayout* Layout14(Chrome& chrome, const std::wstring& text, float width, bool breakAll, EmojiText::Style* emoji = nullptr) {
+        auto* layout = PopupKit::MakeLayout(chrome, text, width, PopupKit::Type{Layout::textSize, Layout::line}, true, DWRITE_TEXT_ALIGNMENT_LEADING, emoji);
+        if (layout && breakAll) layout->SetWordWrapping(static_cast<DWRITE_WORD_WRAPPING>(4));   // DWRITE_WORD_WRAPPING_CHARACTER
+        return layout;
+    }
+    DWRITE_TEXT_METRICS Lines(const std::wstring& text, float width, bool breakAll) {
+        DWRITE_TEXT_METRICS m{}; auto* layout = Layout14(chrome_, text, width, breakAll); if (layout) { layout->GetMetrics(&m); layout->Release(); } return m;
+    }
+    static size_t Whole(const std::wstring& s, size_t n) { return n > 0 && n < s.size() && IS_LOW_SURROGATE(s[n]) ? n - 1 : n; }   // never half an emoji
+    // The longest start of `text` (+ `end`) that fits `lines` lines once « … » joins them.
+    std::wstring Cut(const std::wstring& text, const std::wstring& end, float width, int lines, bool breakAll) {
+        size_t lo = 0, hi = text.size() - end.size();
+        while (lo < hi) { const size_t mid = Whole(text, (lo + hi + 1) / 2); if (mid <= lo) break; std::wstring t = text.substr(0, mid); while (!t.empty() && t.back() == L' ') t.pop_back(); if (static_cast<int>(Lines(t + L"\u2026" + end, width, breakAll).lineCount) <= lines) lo = mid; else hi = mid - 1; }
+        std::wstring t = text.substr(0, Whole(text, lo)); while (!t.empty() && t.back() == L' ') t.pop_back(); return t + L"\u2026" + end;
+    }
+    void MeasureMenuName() {
+        using namespace Layout; const float inner = maxWidth - 2 - 2 * padX;
+        shownLabel_ = content_.label; auto m = Lines(shownLabel_, inner, false);
+        if (static_cast<int>(m.lineCount) > nameLines) { shownLabel_ = Cut(content_.label, L"", inner, nameLines, false); m = Lines(shownLabel_, inner, false); }
+        labelLines_ = std::max(1, static_cast<int>(m.lineCount)); float w = m.widthIncludingTrailingWhitespace;
+        shownDetail_ = content_.detail; detailLines_ = 0;
+        if (!shownDetail_.empty()) {
+            auto d = Lines(shownDetail_, inner, true);
+            if (static_cast<int>(d.lineCount) > addressLines) { const size_t keep = Whole(content_.detail, content_.detail.size() - std::min(addressEnd, content_.detail.size() / 3)); shownDetail_ = Cut(content_.detail, content_.detail.substr(keep), inner, addressLines, true); d = Lines(shownDetail_, inner, true); }
+            detailLines_ = std::max(1, static_cast<int>(d.lineCount)); w = std::max(w, d.widthIncludingTrailingWhitespace);
+        }
+        width_ = std::ceil(std::min(inner, w) + 2 * padX + 2);
+        height_ = 2 + 2 * padY + labelLines_ * line + (detailLines_ ? titleGap + detailLines_ * line : 0);
+    }
+    void PaintMenuName(Chrome& chrome) {
+        using namespace Layout; const float left = 1 + padX, right = width_ - 1 - padX; float y = 1 + padY;
+        PopupKit::DrawText(chrome, shownLabel_, {left, y, right, height_}, PopupKit::Type{textSize, line}, PopupKit::White(label), true);
+        if (shownDetail_.empty()) return;
+        y += labelLines_ * line + titleGap;
+        auto* t = chrome.RenderTarget(); auto* b = chrome.SolidBrush(); EmojiText::Style emoji;
+        auto* layout = Layout14(chrome, shownDetail_, right - left, true, &emoji); if (!t || !b || !layout) { if (layout) layout->Release(); return; }
+        EmojiText::Draw(t, D2D1::Point2F(left, y), layout, b, PopupKit::White(detail), emoji); layout->Release();
+    }
     void SetBounds(const RECT* b) { hasBounds_ = b != nullptr; if (b) bounds_ = *b; }
     // Optional: the tip goes above this rect (screen px) when there is room, centred on the target; else as usual.
     // Only the notice's ✕ asks for it (its tip would cover the notice's lines); every other caller passes none.
@@ -299,6 +346,7 @@ class Tip {
         }
     }
     void Measure() {
+        if (content_.menuName) { MeasureMenuName(); return; }
         using namespace Layout; PopupKit::Type text{textSize, line};
         const float key = KeyWidth(), labelW = PopupKit::Measure(chrome_, content_.label, 8192, text, false).width;
         const float single = 1 + padX + labelW + (key ? gap + key + padKey : padX) + 1;
@@ -319,7 +367,8 @@ class Tip {
         t->BeginDraw(); t->Clear(PopupKit::Gray(0x17)); PopupKit::Fill(chrome_, {0, 0, width_, height_}, radius, PopupKit::Hex(surface));
         PopupKit::Type text{textSize, line};
         const float key = KeyWidth();
-        if (!Multi()) {
+        if (content_.menuName) PaintMenuName(chrome_);
+        else if (!Multi()) {
             const float right = width_ - 1 - (key ? padKey : padX);
             PopupKit::DrawText(chrome_, content_.label, {1 + padX, 4, right - (key ? key + gap : 0), 24}, text, PopupKit::White(label));
             if (key) DrawCaps(chrome_, right - key, 4);
@@ -342,11 +391,13 @@ class Tip {
         const RECT area = TooltipPlacement::Bounds(PopupKit::WorkArea(target_), hasBounds_ ? &bounds_ : nullptr);
         const int gap = PopupKit::Px(owner_, offset_), margin = PopupKit::Px(owner_, TooltipPlacement::marginDip);
         TooltipPlacement::Result over;
-        const POINT p = hasAbove_ && TooltipPlacement::PlaceAbove(target_, above_, size, area, gap, margin, over) ? over.at : TooltipPlacement::Place(target_, size, area, gap, margin).at;
+        const POINT p = content_.menuName ? TooltipPlacement::Beside(target_, size, area, PopupKit::Px(owner_, Layout::offset), margin, PopupKit::Px(owner_, sideRoom)).at
+                      : hasAbove_ && TooltipPlacement::PlaceAbove(target_, above_, size, area, gap, margin, over) ? over.at : TooltipPlacement::Place(target_, size, area, gap, margin).at;
         SetWindowPos(hwnd_, HWND_TOP, p.x, p.y, size.cx, size.cy, SWP_NOACTIVATE);
         chrome_.Resize();
     }
     void Appear(bool fade) {
+        if (content_.menuName && reduced_) fade = false;   // QA Fenêtres 14: no fade under reduced motion
         pending_ = false; hiding_ = false; Measure(); Place();
         const auto now = Motion::Now();
         if (!shown_) { alpha_.Snap(0); PopupKit::SetAlpha(hwnd_, fade ? 0.f : 1.f); ShowWindow(hwnd_, SW_SHOWNOACTIVATE); }
@@ -406,6 +457,7 @@ public:
     // Pointer left before the delay, a click, Échap, a menu opening: never shows / fades out.
     void Hide() {
         pending_ = false; if (!hwnd_ || !shown_ || hiding_) return;
+        if (content_.menuName && reduced_) { HideNow(); return; }
         hiding_ = true; hiddenTick_ = GetTickCount64(); alpha_.Set(0, Motion::Now(), Motion::Milliseconds(Layout::fadeMs));
         pump_.Request(NextWake(Motion::Now()));
     }
@@ -435,6 +487,8 @@ public:
     // A tip's look for `content` without showing it (fixtures): measured, then drawn offscreen.
     bool RenderContentForTest(const std::wstring& root, const Content& content, const wchar_t* png, UINT dpi = 96) { content_ = content; Measure(); return RenderForTest(root, png, dpi); }
     float WidthForTest() const { return width_; }
+    const std::wstring& ShownLabelForTest() const { return shownLabel_; }    // QA Fenêtres 14: a menuName tip's cut text
+    const std::wstring& ShownDetailForTest() const { return shownDetail_; }
 };
 
 // A button's own tooltip never shows over the menu it opened (owner's capture 2026-11-25: « Téléchargements » over the
