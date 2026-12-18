@@ -730,9 +730,10 @@
     const m = S.menu;
     closeSub();
     S.menu = null;
-    // QC chat 8's exit (120 ms) for a menu that was seen; one still waiting for its region (never drawn) goes at once with
-    // what it was replacing (region handshake, dropMenu)
-    if (!m.combo && !isReduced() && m.el.isConnected && !S.replay && !(m.el._tr && !m.el._tr.started)) menuLeave(m.el);
+    // QC chat 8's exit (120 ms) for a menu that was seen and settled; one still in its transition (waiting for its region,
+    // never drawn, or halfway through a morph out of another menu, whose region the morph owns) goes at once with what it
+    // was replacing, as before (region handshake, dropMenu)
+    if (!m.combo && !isReduced() && m.el.isConnected && !S.replay && !m.el._tr) menuLeave(m.el);
     else { dropMenu(m.el); floatDrop(m.el); }
     if (m.anchor) m.anchor.setAttribute("aria-expanded", "false");
     if (m.combo) { cin.removeAttribute("aria-activedescendant"); cin.removeAttribute("aria-controls"); }
