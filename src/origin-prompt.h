@@ -124,8 +124,9 @@ inline std::wstring Subtitle(int p) {
     case Permission::LocalFonts: return TR(perm_sub_fonts);
     case Permission::WindowManagement: return TR(perm_sub_windows);
     case Permission::PersistentStorage: return TR(perm_sub_storage);
+    // QA 16/12 Adresse 20: no « moteur », no code (the kind is in the log): what the person can do, and where to undo it.
     case Permission::Unknown: return TR(perm_sub_unknown);
-    default: return TRF(perm_sub_unrecognized, std::to_wstring(p));   // a newer engine kind: never guessed
+    default: return TR(perm_sub_unknown);   // a newer engine kind: never guessed
     }
 }
 inline const char* Glyph(int p) {
@@ -172,7 +173,7 @@ inline Modal::Spec Build(const Spec& s, bool anchored) {
         // Popover title role 16/20 Medium (user override of Paper's 20/24 SemiBold, as B06).
         m.automationId = L"HttpAuthentication"; m.scope = Scope::Page; m.title = TR(auth_title);
         m.subtitle = TRF(auth_subtitle, s.origin);
-        if (!s.detail.empty()) m.subtitle += L" « " + s.detail + L" »";   // the site's words, quoted (B06 note)
+        if (!s.detail.empty()) m.subtitle += L" " + TRF(auth_site_words, s.detail);   // the site's words, quoted (B06 note); QA Adresse 14: “ ” in English
         if (s.insecure) m.notices.push_back({DialogKit::Glyph::lockOpen, TR(auth_insecure), true});
         Field user; user.label = TR(auth_user); user.value = s.user; user.automationId = L"AuthUser"; user.maxLength = 1024;
         Field pass; pass.label = TR(settings_passwords_singular); pass.password = true; pass.automationId = L"AuthPassword"; pass.maxLength = 1024;
@@ -196,8 +197,11 @@ inline Modal::Spec Build(const Spec& s, bool anchored) {
             m.title = s.app.empty() ? std::wstring(TR(external_title)) : TRF(external_title_app, s.app);
             m.subtitle = TRF(external_subtitle, s.origin);
             if (!scheme.empty()) { m.checkLabel = TRF(external_always, scheme); m.originCheck = true; m.checkInHeadLane = true; }
-            const std::wstring short_ = s.app.empty() ? std::wstring(TR(downloads_action_open)) : TRF(external_open_app, s.app.substr(0, s.app.find(L' ')));
-            m.buttons = {button(Id::Cancel, TR(common_cancel), Role::Secondary, false, true, false, L"ExternalCancel"), button(Id::Accept, short_, Role::Primary, true, false, true, L"ExternalOpen")};
+            // QA 16/12 Adresse 19 (Designer 17/12): the application's whole name (« Ouvrir Microsoft Teams », was « Ouvrir Microsoft »);
+            // the button grows up to 240 (212 of text), never past « Annuler » and its gap, then the name ends in « … » (tooltip: whole).
+            const std::wstring open = s.app.empty() ? std::wstring(TR(downloads_action_open)) : TRF(external_open_app, s.app);
+            m.buttons = {button(Id::Cancel, TR(common_cancel), Role::Secondary, false, true, false, L"ExternalCancel"), button(Id::Accept, open, Role::Primary, true, false, true, L"ExternalOpen")};
+            m.buttons.back().maxWidth = 240;
         }
         break;
     }

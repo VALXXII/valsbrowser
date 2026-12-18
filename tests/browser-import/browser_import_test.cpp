@@ -300,6 +300,14 @@ int main(int argc, char** argv) {
         OK(hat.failure == Failure::None && deepest(hat.roots) == std::make_pair(Bound::nesting, std::wstring(L"https://bottom.example/")));
         OK(ParseHtmlBookmarks(html(static_cast<int>(Bound::nesting))).failure == Failure::TooDeep);
         OK(FailureText(Failure::TooDeep, chromeDefault) == L"dossiers imbriqués trop profondément, rien n'a été importé.");
+        // QA 16/12 Adresse 7: every failure gives its reason and what to do next (was « format non reconnu. », « lecture impossible. »).
+        { Source file; file.browser = Browser::HtmlFile;
+          OK(FailureText(Failure::Malformed, file) == L"ce n'est pas un fichier de favoris HTML. Exportez vos favoris en HTML depuis votre navigateur, puis choisissez ce fichier.");
+          OK(FailureText(Failure::TooLarge, file) == L"fichier trop volumineux (32 Mo au maximum), rien n'a été importé." && Bound::htmlBytes == 32ull << 20);
+          OK(FailureText(Failure::Unreadable, file) == L"le fichier n'a pas pu être lu, rien n'a été importé. Copiez-le sur ce PC, puis réessayez.");
+          OK(FailureText(Failure::Malformed, chromeDefault) == L"données de Chrome abîmées ou d'un format inconnu, rien n'a été importé. Exportez vos favoris en HTML depuis Chrome, puis importez ce fichier.");
+          OK(FailureText(Failure::TooLarge, chromeDefault) == L"trop de données dans Chrome, rien n'a été importé. Videz une partie de son historique ou de ses favoris, puis réessayez.");
+          OK(FailureText(Failure::Unreadable, chromeDefault) == L"les données n'ont pas pu être lues, rien n'a été importé. Réessayez."); }
         // Damaged entries are counted and shown, not only logged.
         Counts u; u.imported = 2; u.unreadable = 1; OK(CountsText(u) == L"2 importés · 1 entrée illisible" && u.Left());
         OK(Empty(temp));

@@ -1533,13 +1533,14 @@ inline std::wstring FailureText(Failure f, const Source& s) {
     switch (f) {
     case Failure::Missing: return TR(import_failure_missing);
     case Failure::Busy: return s.browser == Browser::HtmlFile ? std::wstring(TR(import_failure_file_busy)) : TRF(import_failure_busy, BrandName(s.browser));
-    case Failure::Malformed: return TR(import_failure_malformed);
-    case Failure::TooLarge: return TR(import_failure_too_large);
+    // QA 16/12 Adresse 7: the reason and what to do next, for a chosen file and for a browser's own data.
+    case Failure::Malformed: return s.browser == Browser::HtmlFile ? std::wstring(TR(import_failure_malformed)) : TRF(import_failure_malformed_browser, BrandName(s.browser));
+    case Failure::TooLarge: return s.browser == Browser::HtmlFile ? std::wstring(TR(import_failure_too_large)) : TRF(import_failure_too_large_browser, BrandName(s.browser));
     case Failure::TooDeep: return TR(import_failure_too_deep);
     case Failure::Unsupported: return TR(import_failure_unsupported);
     case Failure::NoDatabase: return TR(import_failure_no_database);
     case Failure::Ambiguous: return TR(import_failure_ambiguous);
-    case Failure::Unreadable: return TR(import_failure_unreadable);
+    case Failure::Unreadable: return s.browser == Browser::HtmlFile ? TR(import_failure_unreadable_file) : TR(import_failure_unreadable);
     default: return L"";
     }
 }

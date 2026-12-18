@@ -332,7 +332,7 @@ constexpr wchar_t PrintProgressToastId[]=L"PrintProgressToast",PrintErrorToastId
 // i.e. 116.6° of the turn; the engine reports no progress, so the arc is the board's, fixed.
 constexpr float PrintToastArc=116.57f/360.f;
 NativeChrome::ContextToast::Spec PrintProgressSpec(const std::wstring& printer){
-    namespace CT=NativeChrome::ContextToast;CT::Spec s;s.automationId=PrintProgressToastId;s.icon=CT::Icon::Progress;s.progress=PrintToastArc;
+    namespace CT=NativeChrome::ContextToast;CT::Spec s;s.automationId=PrintProgressToastId;s.subject=L"print";s.icon=CT::Icon::Progress;s.progress=PrintToastArc;
     s.message=TR(print_printing);s.detail=printer;s.action=TR(common_cancel);s.durationMs=0;s.closable=false;return s;
 }
 // State 8 always says why (QA Fenêtres 6): the printer offline (the board's line), Windows refusing the job (the engine's
@@ -343,7 +343,7 @@ PrintFailure PrintFailureOf(COREWEBVIEW2_PRINT_STATUS status,bool tabGone){
     return status==COREWEBVIEW2_PRINT_STATUS_PRINTER_UNAVAILABLE?PrintFailure::Offline:PrintFailure::Windows;
 }
 NativeChrome::ContextToast::Spec PrintErrorSpec(PrintFailure why){
-    namespace CT=NativeChrome::ContextToast;CT::Spec s;s.automationId=PrintErrorToastId;s.icon=CT::Icon::Error;s.error=true;
+    namespace CT=NativeChrome::ContextToast;CT::Spec s;s.automationId=PrintErrorToastId;s.subject=L"print";s.icon=CT::Icon::Error;s.error=true;
     s.message=TR(print_failed);s.detail=why==PrintFailure::Offline?TR(print_offline):why==PrintFailure::TabClosed?TR(print_failed_tab_closed):TR(print_failed_windows);
     s.action=why==PrintFailure::TabClosed?std::wstring():std::wstring(TR(print_retry));s.durationMs=0;s.closable=true;return s;
 }
@@ -357,8 +357,8 @@ void PrintJobCancel(const std::shared_ptr<PrintJob>& job){
 void PrintJobEnded(const std::shared_ptr<PrintJob>& job,HRESULT hr,COREWEBVIEW2_PRINT_STATUS status){
     job->done=true;
     if(job->cancelled){const int n=PrintSpool::CancelJobs(job->printer,job->title,job->startedUtc);Log(L"PRINT cancelled job ended; "+std::to_wstring(n)+L" job(s) deleted from the printer queue");return;}
-    const bool ours=contextToast.Visible()&&contextToast.Current().automationId==PrintProgressToastId;
-    if(SUCCEEDED(hr)&&status==COREWEBVIEW2_PRINT_STATUS_SUCCEEDED){Log(L"PRINT job sent to the printer");if(ours)contextToast.Hide();return;}
+    // Sent: the progress card goes, on screen or still in the queue (Hide touches that id only).
+    if(SUCCEEDED(hr)&&status==COREWEBVIEW2_PRINT_STATUS_SUCCEEDED){Log(L"PRINT job sent to the printer");contextToast.Hide(PrintProgressToastId);return;}
     Log(L"PRINT job failed hr="+HrText(hr)+L" status="+std::to_wstring((int)status));
     const auto tab=job->tab.lock();
     contextToast.Show(PrintErrorSpec(PrintFailureOf(status,!tab||tab->closed)),PageScreenRect(),[job](bool retry){if(!retry||halted)return;auto again=std::make_shared<PrintJob>(*job);again->cancelled=again->done=false;PrintJobStart(again);});

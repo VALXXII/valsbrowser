@@ -19,7 +19,7 @@
 #include "find-bar.h"
 #include "error-pages.h"
 #include "crash-page.h"
-#include "context-toast.h"
+#include "toast-stack.h"   // context-toast.h, in a stack (Fenêtres 5)
 #include "tooltip.h"
 #include "side-tip-window.h"   // #143 · Infobulle B of the side column's tabs and favourites
 NativeChrome::SideTip::Window sideTip;   // #143 · Infobulle B (wired with the chrome's tooltip, below)
@@ -65,14 +65,12 @@ std::wstring OriginOf(const std::wstring& uri){ // scheme://host[:port], exact c
 
 // ---------------------------------------------------------------------------------------
 // Geometry handed to the components (screen pixels).
+void ShowSettingsAt(NativeChrome::SettingsUI::View v);   // QA Adresse 6 (main.cpp)
 RECT PageScreenRect(){
     auto c=ContentBox();RECT r{S(c.left),S(c.top),S(c.right),S(c.bottom)};
     if(window)MapWindowPoints(window,nullptr,reinterpret_cast<POINT*>(&r),2);return r;
 }
 RECT WindowScreenRect(){RECT r{};if(window)GetWindowRect(window,&r);return r;}
-// The find bar hangs 8 DIP inside the page's top-right corner; in Mode Focus it keeps clear of the floating panel while
-// the panel is on screen (it follows the slide: FocusApply), so it never covers the toolbar.
-RECT FindBarArea(){RECT r=PageScreenRect();const RECT p=FocusPanelPixels();if(!IsRectEmpty(&p)&&window){POINT b{0,p.bottom};ClientToScreen(window,&b);r.top=std::min(r.bottom,std::max(r.top,b.y));}return r;}
 RECT OriginAnchorRect(){
     FocusAnchor(L"permission prompt"); // i18n-exempt: log tag. Mode Focus: the permission prompt hangs from the address field: the panel at rest
     auto i=chrome.indicator;if(i.right<=i.left||i.bottom<=i.top)i=chrome.AddressSlot();
@@ -82,7 +80,7 @@ RECT OriginAnchorRect(){
 // ---------------------------------------------------------------------------------------
 // Components (created in CreateElementSurfaces, disposed before CoUninitialize).
 MD::Dialog modal; MD::Dialog notesCard; /* « Nouveautés »: its own bottom-right card, outside the modal queue (never holds a question back) */ OP::Prompt originPrompt; NativeChrome::FindBar::Bar findBar;
-NativeChrome::ContextToast::Toast contextToast; NativeChrome::FullscreenHint::Hint fullscreenHint;
+NativeChrome::ToastStack::Stack contextToast; NativeChrome::FullscreenHint::Hint fullscreenHint;
 NativeChrome::PasswordDemo::Window passwordDemo; NativeChrome::ShortcutsPanel::Panel shortcutsPanel; NativeChrome::Tooltip::Tip sandboxTip; NativeChrome::Tooltip::Tip chromeTip;
 void RequestElementFrame(){ScheduleMotion(NativeChrome::Motion::Now());}
 
@@ -662,6 +660,25 @@ void FindPublish(){
     findBar.SetResult(count>0?std::max(1,(int)active):0,count,count>0?FS::Found:FS::NoMatch);
     {static std::wstring last;std::wstring line=L"FIND "+std::to_wstring(active)+L"/"+std::to_wstring(count);if(line!=last){last=line;Log(line);}}
 }
+// QA Adresse 15 (Designer 17/12): the bar sits on the page it searches, the one that got Ctrl+F, not across a split view.
+// `s` still shown beside the active page (same split group, not a rail).
+bool FindShownBeside(const std::shared_ptr<Tab>& s){
+    if(!s||s->closed)return false;if(s==Active())return true;
+    const auto v=CurrentSplit();if(!v.group||s->group!=v.group)return false;
+    const int m=(int)(std::find(v.members.begin(),v.members.end(),s)-v.members.begin());const int k=v.a.SlotOf(m);return k>=0&&!v.a.slots[k].rail;
+}
+std::shared_ptr<Tab> FindTarget(){const auto s=findSession.tab.lock();return findBar.Visible()&&s&&FindShownBeside(s)?s:Active();}
+// The find bar hangs 8 DIP inside the page's top-right corner; in Mode Focus it keeps clear of the floating panel while
+// the panel is on screen (it follows the slide: FocusApply), so it never covers the toolbar.
+RECT FindPageArea(const std::shared_ptr<Tab>& t){
+    RECT r=PageScreenRect();
+    const auto v=CurrentSplit();
+    if(t&&v.group&&t->group==v.group){const int m=(int)(std::find(v.members.begin(),v.members.end(),t)-v.members.begin());const int k=v.a.SlotOf(m);
+        if(k>=0&&!v.a.slots[k].rail){r=PixelRect(v.a.slots[k].box);if(window)MapWindowPoints(window,nullptr,reinterpret_cast<POINT*>(&r),2);}}
+    const RECT p=FocusPanelPixels();if(!IsRectEmpty(&p)&&window){POINT b{0,p.bottom};ClientToScreen(window,&b);r.top=std::min(r.bottom,std::max(r.top,b.y));}
+    return r;
+}
+RECT FindBarArea(){return FindPageArea(FindTarget());}
 void FindDetach(){
     if(findSession.find.p&&findSession.events){findSession.find->remove_ActiveMatchIndexChanged(findSession.activeToken);findSession.find->remove_MatchCountChanged(findSession.countToken);}
     findSession=FindSession{};
@@ -683,7 +700,7 @@ bool FindAttach(const std::shared_ptr<Tab>& t){
 }
 void FindQuery(const std::wstring& term,const NativeChrome::FindBar::Options& options){
     using FS=NativeChrome::FindBar::State;
-    auto t=Active();if(!FindAttach(t)){findBar.SetResult(0,0,FS::Unavailable);return;}
+    auto t=FindTarget();if(!FindAttach(t)){findBar.SetResult(0,0,FS::Unavailable);return;}
     findSession.term=term;findSession.options=options;
     if(term.empty()){FindStop();findBar.SetResult(0,0,FS::Idle);return;}
     Com<ICoreWebView2Environment15> env;Com<ICoreWebView2FindOptions> o;
@@ -701,7 +718,14 @@ void FindQuery(const std::wstring& term,const NativeChrome::FindBar::Options& op
 void OpenFindBar(){
     auto t=Active();if(!t||!t->view.p||!PageShown(*t)||halted)return;
     if(!findBar.Window()){FindInPage();return;} // component unavailable: engine find
-    findBar.Show(FindBarArea(),findSession.tab.lock()==t?findSession.term:L"");findBar.Focus();
+    // QA Adresse 15: Ctrl+F in the other page of a split view: the bar leaves its page and enters this one, the text kept.
+    if(const auto s=findSession.tab.lock();findBar.Visible()&&s&&s!=t&&FindShownBeside(s)){
+        const std::wstring term=findBar.Text();FindAttach(t);findBar.Move(FindPageArea(t));findBar.Focus();
+        if(!term.empty())FindQuery(term,findBar.CurrentOptions());return;
+    }
+    const bool same=findSession.tab.lock()==t;const std::wstring seed=same?findSession.term:L"";
+    FindAttach(t);   // the bar belongs to this page from now on (a click in the other page of a split leaves it here)
+    findBar.Show(FindPageArea(t),seed);findBar.Focus();
     if(findSession.tab.lock()==t&&!findSession.term.empty())FindQuery(findSession.term,findSession.options);
 }
 void CloseFindBar(bool focusPage){
@@ -709,10 +733,15 @@ void CloseFindBar(bool focusPage){
     if(focusPage)FocusPage();
 }
 void FindStep(bool next){
-    if(!findBar.Visible()||findSession.tab.lock()!=Active()){OpenFindBar();return;}
+    if(!findBar.Visible()||findSession.tab.lock()!=FindTarget()){OpenFindBar();return;}
     if(findSession.find.p&&!findSession.term.empty()){if(next)findSession.find->FindNext();else findSession.find->FindPrevious();}
 }
-void FindTabChanged(){if(findBar.Visible()&&findSession.tab.lock()!=Active())CloseFindBar(false);}
+void FindTabChanged(){
+    if(!findBar.Visible())return;
+    // QA Adresse 15: a click in the other page of the split view leaves the bar, its search and highlights on their page.
+    const auto s=findSession.tab.lock();if(s&&s!=Active()&&FindShownBeside(s)){findBar.Reposition(FindBarArea());return;}
+    if(s!=Active())CloseFindBar(false);
+}
 
 // ---------------------------------------------------------------------------------------
 // Network error pages (C3/C4): our document replaces the engine's error page, the
@@ -781,7 +810,7 @@ bool ShowErrorPage(const std::shared_ptr<Tab>& t,COREWEBVIEW2_WEB_ERROR_STATUS e
     extras.code=certificate?std::wstring(NativeChrome::ErrorPages::CertificateCode(status)):!netCode.empty()&&!forcedCert?netCode:std::wstring(NativeChrome::ErrorPages::Code(status));
     extras.address=NativeChrome::ErrorPages::AddressOf(target);extras.tries=NativeChrome::ErrorPages::TriesText(e.tries,ClockNow());extras.triesCount=e.tries;
     extras.attempt=e.tries-1;   // time-out: 8, 16 then 32 s before the next automatic try, then none
-    extras.restored=e.forcedRestored;extras.certStatus=status;extras.issuer=forcedCert?e.forcedIssuer:e.certIssuer;
+    extras.restored=e.forcedRestored;extras.certStatus=status;extras.webStatus=status;extras.issuer=forcedCert?e.forcedIssuer:e.certIssuer;
     const bool retrying=e.forcedRetrying;e.forced=-1;e.forcedRetrying=e.forcedRestored=false;e.forcedCert=-1;e.forcedIssuer.clear();
     t->uri=target;t->home=false;e.shown=target;e.token=token;e.pending=true;e.kind=(int)kind;e.code=sheet?extras.code:std::wstring();
     const std::wstring html=NativeChrome::ErrorPages::Html(kind,target,token,retrying,extras);
@@ -789,6 +818,8 @@ bool ShowErrorPage(const std::shared_ptr<Tab>& t,COREWEBVIEW2_WEB_ERROR_STATUS e
     if(FAILED(t->view->NavigateToString(html.c_str()))){e=ErrorPageState{};return false;}
     return true;
 }
+// The error page's « Rechercher « hôte » »: the chosen engine on exactly the host the button shows.
+std::wstring ErrorPageSearchUrl(const std::wstring& target){return BrowserSettings::SearchUrl(settings.engine,AddressBar::PercentEncode(NativeChrome::ErrorPages::HostOf(target)),settings.customSearch);}
 bool ErrorPageMessage(const std::shared_ptr<Tab>& t,const std::wstring& source,const std::wstring& message){
     auto& e=t->errorPage;if(e.shown.empty()||e.pending||t->uri!=e.shown)return false;
     if(source!=L"about:blank"&&source.rfind(L"data:",0)!=0)return false;
@@ -804,6 +835,15 @@ bool ErrorPageMessage(const std::shared_ptr<Tab>& t,const std::wstring& source,c
     // The sheet's copy button: the code this page shows (kept by the host, never taken from the page).
     // « Copié » on the button (1.5 s) only once the clipboard holds the code: the page is told « copied ».
     case NativeChrome::ErrorPages::Action::Copy:if(!e.code.empty()&&CopyToClipboard(e.code)){Log(L"ERROR PAGE code copied");accessibility.Notify('C',TR(error_code_copied),L"ErrorCodeCopied");if(t->view.p)t->view->PostWebMessageAsString(L"copied");}break;
+    // « Rechercher « lemonde.frr » » (introuvable) and « Paramètres réseau » (hors ligne) were never wired (QA 16/12, Adresse 1):
+    // the search runs the chosen engine on the host the button names; the network page is Windows' own (never in a test run).
+    case NativeChrome::ErrorPages::Action::Search:if(e.kind!=(int)NativeChrome::ErrorPages::Kind::NameNotResolved)break;
+        {const std::wstring url=ErrorPageSearchUrl(target);Log(L"ERROR PAGE search");Defer([weak,url]{auto tab=weak.lock();if(tab&&!tab->closed)Navigate(tab,url);});}break;
+    // QA Adresse 6: a page the protection blocked: « Réglages de protection » opens Réglages on Confidentialité (its Protection group).
+    case NativeChrome::ErrorPages::Action::Protection:if(e.kind!=(int)NativeChrome::ErrorPages::Kind::Generic)break;
+        Log(L"ERROR PAGE protection settings");Defer([]{ShowSettingsAt(NativeChrome::SettingsUI::View::Privacy);});break;
+    case NativeChrome::ErrorPages::Action::NetworkSettings:if(e.kind!=(int)NativeChrome::ErrorPages::Kind::Offline)break;
+        Log(L"ERROR PAGE network settings asked for");Defer([]{if(smoke||workspaceTest)return; /* QA: never opens Windows Settings */if((INT_PTR)ShellExecuteW(window,L"open",L"ms-settings:network",nullptr,nullptr,SW_SHOWNORMAL)<=32)Log(L"ERROR PAGE network settings could not open");});break;
     default:break;
     }
     return true;
@@ -895,6 +935,7 @@ HRESULT ClearLocalTracesSelected(const std::vector<bool>& c,std::int64_t since){
     HRESULT result=S_OK;
     auto report=[&](TraceErase::Outcome o,const wchar_t* what){if(o==TraceErase::Outcome::Done)return;result=o==TraceErase::Outcome::Busy?HRESULT_FROM_WIN32(ERROR_LOCK_VIOLATION):o==TraceErase::Outcome::UnknownFormat?HRESULT_FROM_WIN32(ERROR_FILE_INVALID):HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);   /* one code per cause: ClearDataFailureText */Log(std::wstring(L"CLEAR ")+what+(o==TraceErase::Outcome::Busy?L": profile busy, NOT erased":o==TraceErase::Outcome::UnknownFormat?L": unknown file format, NOT erased (left untouched)":L": write failed, NOT erased"));};
     if(on(0)){
+        FinishHistoryRemoval();DropHistoryUndo();   // review 11: « Annuler » never brings back erased pages (the icon forgotten first, for a period)
         closedTabs.clear();if(since<=0)ClearSiteIcons();
         if(smoke||privateWindow){std::vector<std::wstring> urls;for(auto& v:history.Items())if(since<=0||v.last>=since)urls.push_back(v.url);for(auto& u:urls)history.Remove(u);}
         else{std::vector<std::wstring> gone;report(TraceErase::History(dataDir,HistoryFile(),since,history,historyBase,5000,&gone),L"history");
@@ -2006,7 +2047,7 @@ bool ElementSurfaceKey(UINT key,bool ctrl,bool alt,bool shift,int& cmd){
         return true;
     }
     if(PrintSurfaceFocus(f))return true;   // our print window keeps its keys (#121)
-    return InWindow(shortcutsPanel.Window(),f)||InWindow(modal.Window(),f)||InWindow(notesCard.Window(),f)||InWindow(originPrompt.Window(),f)||InWindow(passwordDemo.Window(),f)||InWindow(contextToast.Window(),f);
+    return InWindow(shortcutsPanel.Window(),f)||InWindow(modal.Window(),f)||InWindow(notesCard.Window(),f)||InWindow(originPrompt.Window(),f)||InWindow(passwordDemo.Window(),f)||contextToast.Owns(f);
 }
 void ElementsTabChanged(){ModalTabChanged();PromptTabChanged();FindTabChanged();FullscreenTabChanged();RefreshRequestChip();PrintTabChanged();}
 void RepositionElementSurfaces(){
@@ -2096,10 +2137,15 @@ void CreateElementSurfaces(){
     fh.next=[]{if(findSession.find.p&&!findSession.term.empty())findSession.find->FindNext();};
     fh.previous=[]{if(findSession.find.p&&!findSession.term.empty())findSession.find->FindPrevious();};
     fh.close=[]{CloseFindBar(true);};fh.wake=[]{RequestElementFrame();};
+    // QA Adresse 15: « Options » (Aa and ab folded) opens the app's context menu, 6 DIP under the bar, right-aligned, options checked.
+    fh.options=[](const NativeChrome::FindBar::Options& o,RECT anchor,int top,bool keyboard){
+        std::vector<CM::Item> items{CM::Command(1,TR(find_match_case),L"Alt+C",true,o.matchCase),CM::Command(2,TR(find_whole_word),L"Alt+W",true,o.wholeWord)};
+        return contextMenu.Track(items,{anchor.right,top},&anchor,keyboard,motion.ReducedMotion(),true);};
     if(!findBar.Create(instance,window,root,std::move(fh)))Log(L"FIND bar unavailable: engine find kept");
     if(!contextToast.Create(instance,window,root,[]{RequestElementFrame();}))Log(L"TOAST unavailable");
+    contextToast.onAnnounce=[](const std::wstring& text){Log(L"TOAST "+text);accessibility.Notify('C',text.c_str(),L"ToastWaiting" /* i18n-exempt: UIA activity id */);};   // Fenêtres 5: a 4th waits
     // Spec::help, or a reason cut with « … » (long error, Designer 17/12): the C5 tooltip; at once under the keyboard focus.
-    contextToast.onTip=[](RECT r,const std::wstring& text){if(!chromeTip.Window())return;if(text.empty()){chromeTip.Hide();return;}RECT bounds=NativeChrome::TooltipPlacement::VisibleRect(window);const RECT above=contextToast.TipAbove();const RECT* over=IsRectEmpty(&above)?nullptr:&above;if(contextToast.HasFocus())chromeTip.Show(TipContent(text.c_str()),r,&bounds,over);else chromeTip.Hover(TipContent(text.c_str()),r,&bounds,over);};   // the ✕'s tip above the notice (TipAbove)
+    contextToast.SetTip([](RECT r,const std::wstring& text){if(!chromeTip.Window())return;if(text.empty()){chromeTip.Hide();return;}RECT bounds=NativeChrome::TooltipPlacement::VisibleRect(window);const RECT above=contextToast.TipAbove();const RECT* over=IsRectEmpty(&above)?nullptr:&above;if(contextToast.HasFocus())chromeTip.Show(TipContent(text.c_str()),r,&bounds,over);else chromeTip.Hover(TipContent(text.c_str()),r,&bounds,over);});   // the ✕'s tip above the notice (TipAbove)
     if(!fullscreenHint.Create(instance,window,root,[]{RequestElementFrame();}))Log(L"FULLSCREEN hint unavailable");
     fullscreenHint.SetActions([]{if(fullscreen.browser&&!fullscreen.page)ToggleBrowserFullscreen();},[]{FocusPage();});
     NativeChrome::PasswordDemo::Window::Hooks pd;pd.wake=[]{RequestElementFrame();};pd.announce=[](const std::wstring& s){Log(L"PASSWORDS demo "+s);};

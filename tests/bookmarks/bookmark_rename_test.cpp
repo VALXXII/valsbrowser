@@ -301,8 +301,14 @@ int wmain(int argc,wchar_t** argv){setvbuf(stdout,nullptr,_IONBF,0);
       F2OnBand(game);Type(folderRename.Edit(),L"Jamais écrit");KeyTo(folderRename.Edit(),VK_RETURN,L'\r');
       std::ifstream logIn{fs::path(logFile)};std::string log((std::istreambuf_iterator<char>(logIn)),{});
       Expect(bookmarksSaveFailed&&bookmarks.Find(game)->title==L"Jamais écrit","save failed: the name stays in memory, the retry toast is up");
-      Expect(log.find(Utf8(std::wstring(L"BOOKMARKS ")+TR(bookmark_saved)))==std::string::npos&&log.find(Utf8(std::wstring(L"BOOKMARKS ")+TR(bookmark_save_failed)))!=std::string::npos,"never announced « saved » when the file was not written");
-      bookmarkToast.HideNow();smoke=true;dataDir.clear();bookmarksSaveFailed=false;bookmarks.Rename(game,L"Game");BookmarksChanged(); }
+      Expect(log.find(Utf8(std::wstring(L"BOOKMARKS ")+TR(bookmark_saved)))==std::string::npos&&log.find(Utf8(std::wstring(L"BOOKMARKS ")+BookmarkSaveFailedSaid(ProfileStore::Result::UnknownFormat)))!=std::string::npos,"never announced « saved » when the file was not written; the cause is said");
+      // QA 16/12 Adresse 5 / Adresse 17: a file of a newer version is never overwritten: the C8 failure says why and offers
+      // « Rechercher une mise à jour » (when this build can check), never « Réessayer »; it stays.
+      {const auto* c=contextToast.Showing(L"BookmarkSaveFailedToast");
+       Expect(c&&c->Current().message==TR(bookmark_save_failed_title)&&c->Current().detail==TR(bookmark_save_newer)&&c->Current().icon==NativeChrome::ContextToast::Icon::Error&&c->Current().durationMs==0
+              &&c->Current().action==(UpdateCheckAvailable()?std::wstring(TR(settings_check_updates)):std::wstring()),"newer file: the toast names the cause, « Rechercher une mise à jour », no useless retry");}
+      Expect(BookmarkSaveFailedText(ProfileStore::Result::Busy)==TR(bookmark_save_busy)&&BookmarkSaveFailedText(ProfileStore::Result::Failed)==TR(bookmark_save_failed),"one text per cause");
+      contextToast.HideNow();smoke=true;dataDir.clear();bookmarksSaveFailed=false;bookmarks.Rename(game,L"Game");BookmarksChanged(); }
 
     // ---- 8. The real editor over the band at 96 and 144 DPI, wide / narrow, long name ---------------
     for(UINT dpi:{96u,144u}){const std::wstring d=std::to_wstring(dpi);
@@ -311,7 +317,7 @@ int wmain(int argc,wchar_t** argv){setvbuf(stdout,nullptr,_IONBF,0);
         DpiComposite(dpi,1180,L"Jeux vidéo et émulateurs rétro des années 90",L"long-"+d);}
 
     std::printf("     foreground requests from production code (dropped by the fixture shim): %d\n",foregroundRequests);
-    folderRename.Cancel();bookmarkPopover.Hide();bookmarkToast.HideNow();DestroyWindow(window);
+    folderRename.Cancel();bookmarkPopover.Hide();contextToast.HideNow();DestroyWindow(window);
     if(failures){std::fprintf(stderr,"%d folder rename check(s) failed\n",failures);return 1;}
     std::puts("PASS: folder rename in place on the band and the drawer (F2, menu, new folder), Enter/Escape/empty/blur/Tab, shortcuts kept, undo, lifecycle, fallbacks, persistence, save failure, 96/144 DPI captures");
     return 0;

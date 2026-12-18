@@ -200,6 +200,16 @@ int main(){
         Expect(ErrorPageMessage(ep,L"about:blank",act(L"autoRetry"))&&deferredJobs.empty(),"no automatic retry from a page without a countdown");
         Expect(!ErrorPageMessage(ep,L"https://evil.test/",act(L"retry"))&&deferredJobs.empty(),"an error page message from a site is ignored");
         deferredJobs.clear();
+        // QA 16/12 Adresse 1: « Rechercher « hôte » » and « Paramètres réseau » did nothing (default: break).
+        Expect(ErrorPageMessage(ep,L"about:blank",act(L"search"))&&deferredJobs.empty(),"no search from a page that does not offer it");
+        ep->errorPage.kind=(int)NativeChrome::ErrorPages::Kind::NameNotResolved;ep->uri=ep->errorPage.shown=L"https://www.lemonde.frr/planete/";
+        Expect(ErrorPageMessage(ep,L"about:blank",act(L"search"))&&deferredJobs.size()==1,"introuvable: « Rechercher » navigates");
+        Expect(ErrorPageSearchUrl(ep->uri)==BrowserSettings::SearchUrl(settings.engine,L"lemonde.frr",settings.customSearch),"the search is the host the button names, with the chosen engine");
+        deferredJobs.clear();
+        Expect(ErrorPageMessage(ep,L"about:blank",act(L"network"))&&deferredJobs.empty(),"no network settings from a page that does not offer it");
+        ep->errorPage.kind=(int)NativeChrome::ErrorPages::Kind::Offline;   // the queued job is dropped, never run: it would open Windows Settings
+        Expect(ErrorPageMessage(ep,L"about:blank",act(L"network"))&&deferredJobs.size()==1,"hors ligne: « Paramètres réseau » acts");
+        deferredJobs.clear();
     }
     // B01 address-bar chip on the real prompt surface: follows the open permission popover of the
     // active tab and nothing else (merge, answer, navigation, tab switch / close, address editing).
@@ -295,11 +305,11 @@ int main(){
             Expect(bell2.deferral.completed==1&&bell2.state==COREWEBVIEW2_PERMISSION_STATE_DENY,"kind 4: Bloquer denies once (remember policy unchanged)");
             ElementsNavigationStarting(live);run();originPrompt.Surface().FinishAnimationsForTest();
             PermissionArgs none(COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION);PermissionRequested(live,&none);run();
-            Expect(originPrompt.Surface().CurrentSpec().subtitle==L"Le moteur ne précise pas de quoi il s'agit.","kind 0: says the engine gave no type");
+            Expect(originPrompt.Surface().CurrentSpec().subtitle==L"Ce navigateur ne sait pas ce que le site demande. Dans le doute, bloquez : vous pourrez changer d'avis dans Réglages.","kind 0: says what is unknown and what to do (QA Adresse 20)");
             originPrompt.Abort();run();Expect(none.deferral.completed==1&&none.state==COREWEBVIEW2_PERMISSION_STATE_DENY,"kind 0: dismissed once");
             originPrompt.Surface().FinishAnimationsForTest();
             PermissionArgs later((COREWEBVIEW2_PERMISSION_KIND)14);PermissionRequested(live,&later);run();
-            Expect(originPrompt.Surface().CurrentSpec().subtitle==L"Type non reconnu par ce navigateur (code moteur 14).","kind 14 (future SDK): named by its code, not guessed");
+            Expect(originPrompt.Surface().CurrentSpec().subtitle==L"Ce navigateur ne sait pas ce que le site demande. Dans le doute, bloquez : vous pourrez changer d'avis dans Réglages.","kind 14 (future SDK): not guessed, no engine code shown (QA Adresse 20)");
             originPrompt.Abort();run();Expect(later.deferral.completed==1,"kind 14: dismissed once");
             originPrompt.Surface().FinishAnimationsForTest();siteStates.erase(live->serial);SyncRequestChip();ChipFrame(NativeChrome::Motion::Now()+NativeChrome::Motion::Milliseconds(400));
         }

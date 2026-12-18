@@ -112,7 +112,7 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
     HWND foreground = GetForegroundWindow();
 
     // Exact Paper glyphs parse and stay inside the 256 view box.
-    for (const char* path : {PopupKit::Glyphs::search, PopupKit::Glyphs::caretUp, PopupKit::Glyphs::caretDown, PopupKit::Glyphs::close, PopupKit::Glyphs::info, PopupKit::Glyphs::checkCircle, PopupKit::Glyphs::warningCircle, PopupKit::Glyphs::link, PopupKit::Glyphs::cornersIn}) {
+    for (const char* path : {PopupKit::Glyphs::search, PopupKit::Glyphs::caretUp, PopupKit::Glyphs::caretDown, PopupKit::Glyphs::close, PopupKit::Glyphs::info, PopupKit::Glyphs::checkCircle, PopupKit::Glyphs::warningCircle, PopupKit::Glyphs::link, PopupKit::Glyphs::cornersIn, PopupKit::Glyphs::slidersHorizontal}) {
         ID2D1Factory* f = nullptr; D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &f); Require(f != nullptr, "d2d factory");
         auto* g = PopupKit::ParsePath(f, path); Require(g != nullptr, "glyph parses");
         D2D1_RECT_F b{}; g->GetBounds(nullptr, &b); Require(b.left >= 8 && b.top >= 8 && b.right <= 248 && b.bottom <= 248 && b.right - b.left > 100, "glyph bounds in the Phosphor box");
@@ -159,6 +159,53 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
         bar.Show(page, L""); Require(bar.Visible() && !bar.LeavingForTest() && !(GetWindowLongPtrW(bar.Window(), GWL_EXSTYLE) & WS_EX_TRANSPARENT), "reopened during its exit: shown again, takes the pointer");
         bar.KeyForTest(VK_ESCAPE); bar.Frame(Motion::Now() + Motion::Milliseconds(1000));
         Require(!bar.LeavingForTest() && !IsWindowVisible(bar.Window()) && !bar.NextWake(Motion::Now()).delay, "the exit ends hidden, no timer left at rest");
+        bar.Dispose();
+    }
+    // --- QA Adresse 15: the find bar in a narrow page / split view (Designer 17/12).
+    {
+        FindBar::Options last; int menus = 0; int answer = FindBar::Bar::CaseHit; RECT menuAnchor{}; int menuTop = 0;
+        FindBar::Hooks hooks; hooks.query = [&](const std::wstring&, const FindBar::Options& o) { last = o; };
+        hooks.options = [&](const FindBar::Options&, RECT anchor, int top, bool) { ++menus; menuAnchor = anchor; menuTop = top; return answer; };
+        FindBar::Bar bar; Require(bar.Create(instance, owner, root, hooks), "narrow find bar created");
+        auto pageOf = [&](float dip) { RECT r = page; r.right = r.left + static_cast<LONG>(std::lround(dip * scale)); return r; };
+        auto settle = [&] { bar.Frame(Motion::Now() + Motion::Milliseconds(1000)); };
+        bar.Show(pageOf(436), L"oxyde"); bar.SetResult(2, 7, FindBar::State::Found); settle();
+        Require(bar.WidthForTest() == 420 && bar.FoldForTest() == 0 && bar.FieldRightForTest(Motion::Now()) == 242, "Adresse 15: wide page: 420, all shown, field to 242 (Paper)");
+        Require(bar.ShownForTest(FindBar::Bar::CaseHit) && bar.ShownForTest(FindBar::Bar::WordHit) && !bar.ShownForTest(FindBar::Bar::OptionsHit), "Adresse 15: Aa and ab, no Options");
+        bar.Reposition(pageOf(360)); const auto t0 = Motion::Now();
+        Require(bar.WidthForTest() == 344 && bar.FoldForTest() == 1, "Adresse 15: page 360: bar 344, Aa and ab fold into Options");
+        Require(bar.TextAreaForTest() >= 80, "Adresse 15: the text keeps 80 DIP");
+        Require(!bar.ShownForTest(FindBar::Bar::CaseHit) && bar.ShownForTest(FindBar::Bar::OptionsHit), "Adresse 15: Options in ab's place");
+        const auto ob = bar.HitBoxForTest(FindBar::Bar::OptionsHit); Require(ob.left == 344 - 142 && ob.right - ob.left == 32, "Adresse 15: Options 32 x 32, ab's place from the right");
+        const float mid = bar.FieldRightForTest(t0 + Motion::Milliseconds(40)); Require(mid != 198, "Adresse 15: the field's width follows the spring (no jump)");
+        const float fade = bar.FoldOpacityForTest(1, t0 + Motion::Milliseconds(50)); Require(fade > 0 && fade < 1, "Adresse 15: Options appears over 100 ms");
+        Require(bar.FoldOpacityForTest(0, t0 + Motion::Milliseconds(100)) == 0 && bar.FoldOpacityForTest(1, t0 + Motion::Milliseconds(100)) == 1, "Adresse 15: fades done at 100 ms");
+        settle(); Require(bar.FieldRightForTest(Motion::Now()) == 198, "Adresse 15: field to 198 once folded");
+        Require(FindBar::CounterText(2, 7, FindBar::State::Found, true) == L"2/7" && FindBar::CounterText(2, 7, FindBar::State::Found) == L"2 sur 7", "Adresse 15: short counter « 2/7 »");
+        bar.Reposition(pageOf(300)); settle();
+        Require(bar.WidthForTest() == 284 && bar.FoldForTest() == 3 && bar.TextAreaForTest() >= 80, "Adresse 15: page 300: short counter, no search glyph, text 80+");
+        Require(bar.FoldOpacityForTest(3, Motion::Now()) == 1 && bar.FoldOpacityForTest(2, Motion::Now()) == 0 && bar.FoldOpacityForTest(4, Motion::Now()) == 0, "Adresse 15: « 2/7 » shown, long counter and glyph gone");
+        bar.Reposition(pageOf(200)); Require(bar.WidthForTest() == 277, "Adresse 15: 277 at least");
+        bar.Reposition(pageOf(436)); settle(); Require(bar.FoldForTest() == 0 && bar.WidthForTest() == 420, "Adresse 15: back in the reverse order");
+        // Hysteresis: one step back only when it keeps 80 + 8; a 1 DIP wiggle on the separator never flips.
+        int wiggleFold = -1, flips = 0; for (float w = 340; w <= 380; w += 1) { bar.Reposition(pageOf(w)); if (wiggleFold >= 0 && bar.FoldForTest() != wiggleFold) ++flips; wiggleFold = bar.FoldForTest(); bar.Reposition(pageOf(w - 1)); if (bar.FoldForTest() != wiggleFold) ++flips; bar.Reposition(pageOf(w)); wiggleFold = bar.FoldForTest(); }
+        Require(flips <= 1, "Adresse 15: no flicker while dragging the separator");
+        // « Options »: the app's menu, 6 DIP under the bar, right on the button; the choice toggles the option.
+        bar.Reposition(pageOf(360)); settle(); RECT br{}; GetWindowRect(bar.Window(), &br);
+        bar.ActivateForTest(FindBar::Bar::OptionsHit);
+        Require(menus == 1 && menuTop == br.bottom + static_cast<LONG>(std::lround(6 * scale)) && menuAnchor.right > menuAnchor.left, "Adresse 15: Options opens the menu 6 DIP under the bar");
+        Require(last.matchCase && !last.wholeWord, "Adresse 15: the chosen option toggles and re-queries");
+        bar.PaintForTest(); Require(bar.RenderForTest(root, (root + L"/build/sandbox/render_find_bar_narrow.png").c_str(), 192), "Adresse 15: narrow bar renders (PNG)");
+        answer = 0; bar.ActivateForTest(FindBar::Bar::OptionsHit); Require(menus == 2 && last.matchCase, "Adresse 15: menu dismissed: nothing changes");
+        // Ctrl+F in the other page of a split view: the 150 ms exit (click-through), then the entry there.
+        RECT other = pageOf(360); OffsetRect(&other, static_cast<LONG>(std::lround(400 * scale)), 0);
+        bar.Move(other); Require(bar.MovingForTest() && bar.Visible() && (GetWindowLongPtrW(bar.Window(), GWL_EXSTYLE) & WS_EX_TRANSPARENT), "Adresse 15: leaving its page, click-through");
+        bar.Frame(Motion::Now() + Motion::Milliseconds(200)); bar.Frame(Motion::Now() + Motion::Milliseconds(1000));
+        RECT mr{}; GetWindowRect(bar.Window(), &mr);
+        Require(!bar.MovingForTest() && mr.right == other.right - static_cast<LONG>(std::lround(8 * scale)) && !(GetWindowLongPtrW(bar.Window(), GWL_EXSTYLE) & WS_EX_TRANSPARENT), "Adresse 15: enters the other page, takes the pointer again");
+        // Reduced motion: no spring, 100 ms fades only.
+        bar.SetReducedMotion(true); bar.Reposition(pageOf(436)); settle(); bar.Reposition(pageOf(360));
+        Require(bar.FieldRightForTest(Motion::Now()) == 198, "Adresse 15: reduced motion: the field's width at once");
         bar.Dispose();
     }
     // --- Context toast (A7 / C8 / C9): callback exactly once on every path.
@@ -229,6 +276,8 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
         ContextToast::Toast t; Require(t.Create(instance, owner, root), "long error toast created");
         RECT tipAt{}; std::wstring tip; int tips = 0; t.onTip = [&](RECT r, const std::wstring& text) { tipAt = r; tip = text; ++tips; };
         const std::wstring ev = root + L"/build/sandbox/toast-lines"; CreateDirectoryW((root + L"/build").c_str(), nullptr); CreateDirectoryW((root + L"/build/sandbox").c_str(), nullptr); CreateDirectoryW(ev.c_str(), nullptr);
+        Require(ContextToast::Ellipsis(L"dans un instant.") == L"dans un instant\u2026" && ContextToast::Ellipsis(L"vérifiez le câble, ") == L"vérifiez le câble\u2026"
+                && ContextToast::Ellipsis(L"Attention\u00A0:") == L"Attention\u2026", "B1: the punctuation before « … » goes (« instant… », not « instant.… »)");
         auto spec = [](const std::wstring& detail, bool button) { ContextToast::Spec s; s.automationId = L"LongErrorToast"; s.icon = ContextToast::Icon::Error; s.error = true; s.durationMs = 6000;
             s.message = TR(toast_save_failed); s.detail = detail; if (button) s.action = TR(downloads_action_retry); return s; };
         const std::wstring words[2] = {L"L’imprimante est hors ligne ou ne répond plus. Allumez-la, vérifiez le câble et le papier, puis réessayez dans un instant",
@@ -260,11 +309,12 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
                     const auto close = t.CloseBoxForTest(), lane = t.LaneForTest();
                     Require(close.top == 7 && close.bottom == 31 && lane.top == 9, "✕ (top 7) on the title's line, the text from the top");
                     Require(std::abs(close.left - 10 - lane.right) < .01f && std::abs(lane.left - (1 + 12 + 16 + 10)) < .01f, "text from the icon + 10 to the ✕ - 10");
-                    if (button) { const auto a = t.ActionBoxForTest(); Require(std::abs(a.right - lane.right) < .01f && std::abs(a.top - (lane.bottom + 8)) < .01f && a.bottom - a.top == 32 && std::abs(a.bottom + 8 + 1 - sz.cy) < .01f, "the button under the text, on the lane's right edge, 8 above and 8 below"); }
+                    if (button) { const auto a = t.ActionBoxForTest(); Require(std::abs(a.left - lane.left) < .01f && a.right <= lane.right + .01f && std::abs(a.top - (lane.bottom + 8)) < .01f && a.bottom - a.top == 32 && std::abs(a.bottom + 8 + 1 - sz.cy) < .01f, "the button under the text, aligned on it (Adresse 4 / 17 boards), 8 above and 8 below"); }
                     if (lines > reached) {
                         reached = std::min(lines, 4);
                         if (lines > 3) {
                             Require(t.CutForTest() && t.ShownForTest().size() > 1 && t.ShownForTest().back() == L'…' && t.ShownForTest().size() <= d.size() + 1, "past 3 lines: cut with « … »");
+                            Require(std::wstring_view(L" .,;:!?").find(t.ShownForTest()[t.ShownForTest().size() - 2]) == std::wstring_view::npos, "no space or punctuation before « … »");
                             Require(t.TipForTest() == d, "the whole reason as tooltip");
                             tips = 0; t.HoverTextForTest(true); Require(tips == 1 && tip == d && tipAt.right > tipAt.left, "pointer over the text: the whole reason in the tooltip");
                             t.HoverTextForTest(false); Require(tips == 2 && tip.empty(), "pointer away: the tooltip goes");
@@ -363,6 +413,31 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
         t.SetReducedMotion(true); t.Show(ContextToast::BriefSpec(L"Lien copié", ContextToast::Icon::Link), page, [](bool) {});
         Require(t.FrameDipForTest().cx == t.SizeDip().cx && t.FrameDipForTest().cy == 40, "reduced motion: the new size at once");
         t.SetReducedMotion(false);
+        t.Dispose();
+    }
+    // Adresse 17 (Designer 17/12): the bookmarks' toast in the C8 system. One line: 40 high at its text's width, the C8 button
+    // 4 from the top and bottom, the ✕; its text at most 420, then « … » and the tooltip. An information wraps its reason at 420
+    // and keeps its 6 s; a failure's button under the text, aligned on it.
+    {
+        ContextToast::Toast t; Require(t.Create(instance, owner, root), "bookmark line toast created");
+        ContextToast::Spec s; s.automationId = L"BookmarkUndoToast"; s.icon = ContextToast::Icon::Trash; s.line = true; s.durationMs = 6000;
+        s.message = L"Dossier « Projet Lisière » supprimé (6 favoris)"; s.action = TR(common_undo);
+        t.Show(s, page, [](bool) {}); auto sz = t.SizeDip(); const auto a = t.ActionBoxForTest(), c = t.CloseBoxForTest(), lane = t.LaneForTest();
+        Require(sz.cy == 40 && !t.TitleCutForTest() && std::abs(t.StatusLaneWidthForTest() - std::ceil(t.MessageWidthForTest())) < 1.01f, "one line: 40 high, at its text's width (the board: 459 for this one)");
+        Require(a.top == 4 && a.bottom == 36 && std::abs(c.left - 10 - a.right) < .01f && std::abs(a.left - 10 - lane.right) < .01f && std::abs(lane.left - (1 + 12 + 16 + 10)) < .01f, "the C8 button 4 from the top and bottom, then the ✕");
+        Require(t.Current().durationMs == 6000, "a removal keeps its 6 s");
+        s.message = L"Dossier « " + std::wstring(80, L'x') + L" » supprimé (6 favoris)"; t.Show(s, page, [](bool) {});
+        Require(t.TitleCutForTest() && !t.TipForTest().empty(), "a text over 420: « … » and the whole text as tooltip");
+        RECT narrow = page; narrow.right = narrow.left + static_cast<LONG>(std::lround(360 * scale)); t.Show(s, narrow, [](bool) {});
+        Require(t.SizeDip().cx <= 332, "a 360 page: the page less 2 x 14");
+        ContextToast::Spec i; i.automationId = L"BookmarkNoticeToast"; i.icon = ContextToast::Icon::Info; i.wrap = true; i.durationMs = 6000;
+        i.message = L"Rien n’a été déplacé"; i.detail = L"Ce favori a changé dans une autre fenêtre. Refaites le déplacement.";
+        t.Show(i, page, [](bool) {}); sz = t.SizeDip();
+        Require(sz.cx == 420 && t.LinesForTest() == 2 && sz.cy == 2 + 8 + 20 + 40 + 8 && t.Current().durationMs == 6000, "an information: its reason on 2 lines at 420, 78 high, gone after 6 s");
+        ContextToast::Spec e = i; e.icon = ContextToast::Icon::Error; e.error = true; e.wrap = false; e.message = L"Favoris non enregistrés sur le disque";
+        e.detail = L"Une autre fenêtre bloque le profil. Réessayez dans un instant."; e.action = TR(downloads_action_retry);
+        t.Show(e, page, [](bool) {}); sz = t.SizeDip(); const auto b = t.ActionBoxForTest(), l2 = t.LaneForTest();
+        Require(sz.cx == 420 && sz.cy == 118 && std::abs(b.left - l2.left) < .01f && t.Current().durationMs == 0, "a failure: 420 x 118, the button under the text aligned on it, stays");
         t.Dispose();
     }
     // --- QA toasts 17/12: a press while the notice changes size (Fenêtres 12). A press counts once the arriving content is

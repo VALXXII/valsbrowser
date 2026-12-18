@@ -78,9 +78,14 @@ int main() {
     auto restored = ErrorPages::Html(Kind::Offline, L"https://lemonde.fr", token, true, back);
     Require(Has(restored, L"Connexion rétablie") && Has(restored, L"Rechargement…") && Has(restored, L"aria-disabled=\"true\""), "reprise state");
     // #121 « Reprise » (1M20-0): wifi-checkmark in the accent, the shorter text; the live page turns to it on « online ».
-    Require(Has(restored, L"<body class=\"back\">") && Has(restored, L"id=\"wc\"") && Has(restored, L"#7A95FF") && Has(restored, L"#1C2452") && Has(restored, L"Vérifiez le Wi-Fi ou le câble.</p>"), "reprise: accent icon and shorter text shown");
-    Require(Has(offline, L"<body><main") && Has(offline, L".back .off,body:not(.back) .on{display:none}") && Has(offline, L"classList.add(\"back\")") && Has(offline, L"const BACK=\"Connexion rétablie\""), "offline: the page turns to the reprise state when the network returns");
-    Require(Has(offline, L"id=\"wo\"") && Has(offline, L"#4A1E1A") && Has(offline, L"<div class=\"icon off\">"), "offline: wifi-off glass icon, dark glass part");
+    Require(Has(restored, L"<body class=\"back\">") && Has(restored, L"id=\"wc\"") && Has(restored, L"#7A95FF") && Has(restored, L"#1C2452") && Has(restored, L"<p class=\"on\">Rechargement de <b>lemonde.fr</b>…</p>"), "reprise: accent icon and shorter text shown");
+    // QA 16/12 Adresse 13 (Designer's texts for 1M20-0): « De nouveau en ligne », « Rechargement de lemonde.fr… » on one line, cross-faded
+    // in the same grid cell as the offline texts (no height jump), the faded one hidden from screen readers, none with reduced motion.
+    Require(Has(restored, L"<title>De nouveau en ligne</title>") && Has(restored, L"<h1 class=\"x\"><span class=\"off\">Vous êtes hors ligne</span><span class=\"on\">De nouveau en ligne</span></h1>") && !Has(restored, L"aucun réseau. Vérifiez le Wi-Fi ou le câble.</p>"), "reprise: the approved title and text, never « aucun réseau » once back");
+    Require(Has(restored, L".x>*{grid-area:1/1;") && Has(restored, L"transition:opacity 160ms ease-out,visibility 0s 160ms") && Has(restored, L".x>p.on{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"), "reprise: cross-fade in place, one line");
+    { ErrorPages::Extras still; still.reducedMotion = true; Require(Has(ErrorPages::Html(Kind::Offline, L"https://lemonde.fr", token, false, still), L".x>*{transition:none!important}"), "reprise: no cross-fade with reduced motion"); }
+    Require(Has(offline, L"<body><main") && Has(offline, L".back .x>.off,body:not(.back) .x>.on{opacity:0;visibility:hidden;") && Has(offline, L"classList.add(\"back\");document.title=BACK_TITLE") && Has(offline, L"const BACK=\"Connexion rétablie\""), "offline: the page turns to the reprise state when the network returns");
+    Require(Has(offline, L"id=\"wo\"") && Has(offline, L"#4A1E1A") && Has(offline, L"<div class=\"icon x\"><span class=\"off\">"), "offline: wifi-off glass icon, dark glass part");
     auto dns = ErrorPages::Html(Kind::NameNotResolved, L"https://lemond.fr/", token, false);
     Require(Has(dns, L"Ce site est introuvable") && Has(dns, L"Rechercher « lemond.fr »") && Has(dns, L"data-action=\"search\"") && !Has(dns, L"Nouvel essai"), "DNS: search, never auto retry");
     ErrorPages::Extras ex; ex.code = L"ERR_CONNECTION_REFUSED"; ex.address = ErrorPages::AddressOf(L"http://localhost:3000"); ex.tries = ErrorPages::TriesText(2, L"14:32");
@@ -100,12 +105,33 @@ int main() {
         Require(delay == (attempt == 0 ? 8 : attempt == 1 ? 16 : attempt == 2 ? 32 : 0), "8, 16, 32 s then stop");
         Require(Has(page, L"Nouvel essai dans " + std::to_wstring(delay) + L" s") == (delay != 0), "countdown shown only while retries remain");
     }
+    {   // QA 16/12 Adresse 8: the countdown is never a live region (read every second); one polite status says it once, then
+        // « Rechargement… »; the bar glides over the whole wait (one linear transition), steps only with reduced motion.
+        const auto page = ErrorPages::Html(Kind::TimedOut, L"https://impots.gouv.fr", token, false);
+        Require(Has(page, L"<div class=\"retry\"><span id=\"count\">") && !Has(page, L"class=\"retry\" role=") && Has(page, L"<span class=\"sr\" id=\"say\" role=\"status\" aria-live=\"polite\"></span>"), "countdown: not live, one separate status");
+        Require(Has(page, L"Y.textContent=RELOADING;send(\"autoRetry\")") && Has(page, L"Y.textContent=RETRY_IN.replace(\"{0}\",total)"), "status: said at the start and when the retry goes, never each second");
+        Require(Has(page, L"F.style.transition=\"width \"+total+\"s linear\"") && Has(page, L",reduce=false||matchMedia") && !Has(page, L"setTimeout(tick,1000)}"), "bar: one linear glide over the wait, seconds from the clock");
+        ErrorPages::Extras reduced; reduced.reducedMotion = true;
+        Require(Has(ErrorPages::Html(Kind::TimedOut, L"https://impots.gouv.fr", token, false, reduced), L",reduce=true||matchMedia"), "reduced motion: no glide");
+    }
     // Board « compléments » 1SYN-0: the three remaining pages have their glass icon and the boards' texts.
     {
         const auto reset = ErrorPages::Html(Kind::Reset, L"https://lemonde.fr/", token, false), unreachable = ErrorPages::Html(Kind::Unreachable, L"http://intranet.local/", token, false), generic = ErrorPages::Html(Kind::Generic, L"https://exemple.fr/rapport?x=1#y", token, false);
         Require(Has(reset, L"id=\"pd0\"") && Has(reset, L"<b>lemonde.fr</b> a coupé la connexion pendant le chargement. Réessayez ; si ça recommence, vérifiez votre réseau."), "reset: plug-disconnected and the board's text");
         Require(Has(unreachable, L"id=\"co0\"") && Has(unreachable, L"Impossible d’atteindre <b>intranet.local</b> depuis ce réseau. Vérifiez que vous êtes sur le bon réseau ou connecté au VPN."), "unreachable: cloud-off and the board's text");
-        Require(Has(generic, L"id=\"de0\"") && Has(generic, L"<h1>Cette page ne s’est pas chargée</h1>") && Has(generic, L"Le chargement de <b>exemple.fr/rapport</b> a échoué. Réessayez dans un instant."), "generic: document-error, the page named (host + path, no query)");
+        Require(Has(generic, L"id=\"de0\"") && Has(generic, L"<h1>Cette page ne s’est pas chargée</h1>") && Has(generic, L"Le chargement s’est arrêté avant d’afficher <b>exemple.fr/rapport</b>, sans raison connue. Réessayez ; si ça recommence, le code est dans Détails techniques."), "generic: document-error, the page named (host + path, no query), a neutral sentence (QA Adresse 6)");
+        // QA Adresse 6 (Designer 17/12): the reason follows the engine's code (or the WebView2 status); the code stays in the sheet.
+        auto with = [&](const std::wstring& code, int status) { ErrorPages::Extras x; x.code = code; x.webStatus = status; return ErrorPages::Html(Kind::Generic, L"https://exemple.fr/rapport", token, false, x); };
+        const auto blocked = with(L"ERR_BLOCKED_BY_CLIENT", 0), denied = with(L"ERR_ACCESS_DENIED", 0), invalid = with(L"ERR_INVALID_RESPONSE", 0), empty = with(L"ERR_EMPTY_RESPONSE", 0),
+                   status = with(L"ERR_FAILED", COREWEBVIEW2_WEB_ERROR_STATUS_ERROR_HTTP_INVALID_SERVER_RESPONSE), failed = with(L"ERR_FAILED", 0);
+        Require(Has(blocked, L"<h1>Browser a bloqué cette page</h1>") && Has(blocked, L"L’anti-pistage ou le bloqueur de publicités a empêché <b>exemple.fr/rapport</b> de se charger.") && Has(blocked, L"data-action=\"protection\"") && Has(blocked, L">Réglages de protection<") && !Has(blocked, L"data-action=\"retry\""), "blocked by the protection: its settings, no useless retry");
+        Require(Has(denied, L"<h1>L’accès à cette page a été refusé</h1>") && Has(denied, L"empêche d’ouvrir <b>exemple.fr/rapport</b>. Si l’antivirus est le vôtre") && Has(denied, L"data-action=\"retry\""), "access denied: who refuses and what to do");
+        for (const auto* p : {&invalid, &empty, &status}) Require(Has(*p, L"<h1>Le site a envoyé une réponse illisible</h1>") && Has(*p, L"<b>exemple.fr</b> a répondu, mais sa page est vide ou mal formée."), "unreadable answer (two codes and the status): the site named, not the page");
+        Require(Has(failed, L"sans raison connue") && Has(blocked, L"ERR_BLOCKED_BY_CLIENT") && !Has(blocked, L"Browser a bloqué cette page (ERR"), "the fallback for the rest; the code in the sheet, never in the sentence");
+        Require(ErrorPages::ParseMessage(L"{\"token\":\"" + token + L"\",\"action\":\"protection\"}", token) == ErrorPages::Action::Protection, "« Réglages de protection » is an allowed action");
+        I18n::SetForProcess(I18n::Locale::En);
+        Require(Has(with(L"ERR_BLOCKED_BY_CLIENT", 0), L"Tracking prevention or the ad blocker stopped <b>exemple.fr/rapport</b> from loading.") && Has(with(L"ERR_INVALID_RESPONSE", 0), L"<b>exemple.fr</b> answered, but its page is empty or malformed."), "EN texts");
+        I18n::SetForProcess(I18n::Locale::Fr);
         Require(ErrorPages::HostPathOf(L"https://www.exemple.fr/") == L"exemple.fr" && ErrorPages::HostPathOf(L"https://exemple.fr/a/b/") == L"exemple.fr/a/b", "HostPathOf: no www, no trailing slash");
         for (const auto* p : {&reset, &unreachable, &generic}) Require(Has(*p, L"#4A1E1A") && Has(*p, L"data-action=\"details\""), "remaining pages: dark glass part, technical details");
     }

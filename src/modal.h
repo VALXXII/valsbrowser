@@ -55,6 +55,7 @@
 #include "context-menu.h"
 #include "site-request.h"
 #include "about-icons.h"
+#include "tooltip.h"   // QA Adresse 19: the whole label of a button cut with « … »
 
 namespace NativeChrome {
 // ---------------------------------------------------------------------------------------
@@ -254,7 +255,8 @@ public:
     }
     // Dialog buttons (A1 « Boutons de dialogue »): role, hover/press 0..1, focus, disabled.
     enum class Tone { Primary, Secondary, Danger, Quiet };
-    void Button(D2D1_RECT_F r, const std::wstring& label, Tone tone, float hover, float press, bool focus, bool disabled) {
+    // `room` > 0: the label is cut with « … » to that width (a capped button, QA Adresse 19); 0: the whole label.
+    void Button(D2D1_RECT_F r, const std::wstring& label, Tone tone, float hover, float press, bool focus, bool disabled, float room = 0) {
         auto* t = Target(); if (!t) return;
         if (disabled) hover = press = 0;
         D2D1_COLOR_F fill{}, ink = White(1); float ringAlpha = Paper::ring;
@@ -269,8 +271,8 @@ public:
         if (disabled && SUCCEEDED(t->CreateLayer(nullptr, &layer))) t->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), Paper::disabled), layer);
         if (fill.a > 0) Fill(r, Paper::buttonRadius, fill);
         if (focus && !disabled) Ring(r, Paper::buttonRadius, White(ringAlpha));
-        const float w = Width(label, Type::button);
-        Text(label, Type::button, (r.left + r.right - w) / 2, (r.top + r.bottom - Type::button.line) / 2, w + 2, ink);
+        const float w = room > 0 ? std::min(Width(label, Type::button), room) : Width(label, Type::button);
+        Text(label, Type::button, (r.left + r.right - w) / 2, (r.top + r.bottom - Type::button.line) / 2, room > 0 ? w : w + 2, ink);
         if (layer) { t->PopLayer(); layer->Release(); }
     }
     float ButtonWidth(const std::wstring& label) { return std::max(Paper::buttonMin, Width(label, Type::button) + 2 * Paper::buttonPad); }
@@ -351,6 +353,8 @@ struct Button {
     bool isDefault = false, isCancel = false, disabled = false, initialFocus = false;
     bool closes = true;            // false: Spec::onButton(id), the dialog stays open
     bool leading = false;          // placed at the start of the row (B04 « Jamais pour ce site »)
+    float maxWidth = 0;            // > 0: at most this wide (DIP) and never past the row's other buttons; the label ends in « … »
+                                   // and its tooltip gives it whole (QA Adresse 19, Designer 17/12: « Ouvrir Microsoft Teams », 240)
     std::wstring automationId;
 };
 struct Field {
@@ -591,7 +595,7 @@ private:
     struct Box { int hit = 0; D2D1_RECT_F r{}; };
     HWND hwnd_ = nullptr, scrim_ = nullptr, owner_ = nullptr, restore_ = nullptr; HINSTANCE instance_ = nullptr;
     int scrimRadius_ = 0; SIZE scrimSize_{};   // the veil's current rounded region (Spec::scrimBottomRadius)
-    Chrome chrome_; Kit kit_; Motion::State motion_; Hooks hooks_; Accessibility::Bridge uia_;
+    Chrome chrome_; Kit kit_; Motion::State motion_; Hooks hooks_; Accessibility::Bridge uia_; Tooltip::Tools tips_;
     Chrome* pc_ = &chrome_;   // paint target (the window, or an offscreen bitmap for RenderForTest)
     std::wstring root_;
     Spec spec_; std::function<void(const Result&)> done_; RECT area_{};
@@ -775,7 +779,19 @@ private:
         if (spec_.closeButton) h = std::max(h, 24.f);
         return h;
     }
-    float ButtonWidth(const Button& b) { return spec_.softButtons ? kit_.Width(b.label, DialogKit::Type::button) + 28 : kit_.ButtonWidth(b.label); }
+    float NaturalButtonWidth(const Button& b) { return spec_.softButtons ? kit_.Width(b.label, DialogKit::Type::button) + 28 : kit_.ButtonWidth(b.label); }
+    float ButtonWidth(const Button& b) {
+        const float w = NaturalButtonWidth(b); if (b.maxWidth <= 0 || b.leading) return w;
+        float others = 0; for (const auto& o : spec_.buttons) if (&o != &b && !o.leading) others += NaturalButtonWidth(o) + P::buttonGap;
+        return std::max(0.f, std::min({w, b.maxWidth, ContentWidth() - others}));
+    }
+    bool ButtonCut(const Button& b) { return b.maxWidth > 0 && ButtonWidth(b) + .5f < NaturalButtonWidth(b); }
+    float ButtonTextRoom(const Button& b) { return ButtonCut(b) ? ButtonWidth(b) - (spec_.softButtons ? 28 : 2 * P::buttonPad) : 0; }
+    // The tooltips of the buttons whose label is cut (client px), rebuilt with the layout.
+    void RefreshButtonTips() {
+        if (!tips_) return; tips_.Clear();
+        for (size_t i = 0; i < spec_.buttons.size(); ++i) if (ButtonCut(spec_.buttons[i])) { const auto r = Find(ButtonHit(i)); tips_.Add(static_cast<UINT_PTR>(i + 1), {Px(r.left), Px(r.top), Px(r.right), Px(r.bottom)}, spec_.buttons[i].label); }
+    }
     void LayoutActions(float top, float left, float right) {
         if (spec_.stretchButtons) {
             const float n = static_cast<float>(spec_.buttons.size()), w = (right - left - P::buttonGap * (n - 1)) / std::max(1.f, n);
@@ -1056,6 +1072,7 @@ private:
             }
         }
         height_ = y + Pad();
+        RefreshButtonTips();
     }
     // Fit into the available height: the message viewport shrinks first (min 3 lines).
     void Fit(float available) {
@@ -1545,7 +1562,7 @@ private:
                 kit_.Text(b.label, DialogKit::Type::button, r.left + 4, r.top + 7, r.right - r.left, b.role == Role::Danger ? DialogKit::Mix(DialogKit::Danger(), DialogKit::Rgb(P::dangerLift), v.hover) : DialogKit::White(P::quietText + (1 - P::quietText) * v.hover));
                 continue;
             }
-            kit_.Button(r, b.label, ToneOf(b.role), v.hover, v.press, Focused(ButtonHit(i)), ButtonDisabled(b));
+            kit_.Button(r, b.label, ToneOf(b.role), v.hover, v.press, Focused(ButtonHit(i)), ButtonDisabled(b), ButtonTextRoom(b));
         }
         if (busy_ && !spec_.buttons.empty()) {
             float leftmost = 1e9f, top = 0; for (size_t i = 0; i < spec_.buttons.size(); ++i) { const auto r = Find(ButtonHit(i)); leftmost = std::min(leftmost, r.left); top = r.top; }
@@ -2193,6 +2210,7 @@ public:
         };
         uia_.Attach(std::move(host));
         root_ = root;
+        tips_.Create(instance, hwnd_, root);
         return SUCCEEDED(chrome_.Init(hwnd_, root));
     }
     void Dispose() {
@@ -2200,7 +2218,7 @@ public:
         // A list still tracking (Dispose from inside its loop) is only dismissed: its Track() is on the stack.
         if (choosing_) { if (hostMenu_) { if (hooks_.dismiss) hooks_.dismiss(); } else if (menu_) menu_->Cancel(); }
         else if (menu_) menu_->Dispose();   // its windows go with hwnd_ (their owner) below
-        uia_.Detach(); DestroyEdits(); ReleaseLogo(); kit_.Release(); chrome_.Dispose();
+        uia_.Detach(); tips_.Dispose(); DestroyEdits(); ReleaseLogo(); kit_.Release(); chrome_.Dispose();
         if (font_) DeleteObject(font_);
         font_ = nullptr;
         if (hwnd_ && IsWindow(hwnd_)) DestroyWindow(hwnd_);
@@ -2360,6 +2378,8 @@ public:
     int ColumnsForTest() const { return sourceColumns_; }
     float HeightForTest() const { return height_; }
     float WidthForTest() const { return width_; }
+    size_t CutButtonTipsForTest() const { return tips_.CountForTest(); }
+    std::wstring CutButtonTipForTest(size_t i) const { const auto* t = tips_.ToolForTest(static_cast<UINT_PTR>(i + 1)); return t ? t->text : L""; }
     bool BusyForTest() const { return busy_; }
     std::wstring ErrorForTest() const { return error_; }
     bool ClosingForTest() const { return closing_; }

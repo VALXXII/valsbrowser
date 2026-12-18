@@ -107,7 +107,7 @@ inline std::wstring Js(const std::wstring& s) {
 
 namespace ErrorPages {
 enum class Kind { Offline, NameNotResolved, Refused, TimedOut, Reset, Unreachable, Generic, Certificate };
-enum class Action { Retry, Back, Details, Search, NetworkSettings, AutoRetry, Copy };
+enum class Action { Retry, Back, Details, Search, NetworkSettings, AutoRetry, Copy, Protection };   // Protection: Réglages › Confidentialité (QA Adresse 6)
 // Optional richer content. Fonts are data: URIs (main's DataUri of assets\fonts\*.ttf).
 struct Extras {
     std::wstring fontRegular, fontMedium, fontSemiBold, fontMono;   // Inter Display 400 / 500 / 600, JetBrains Mono (only on a page with a sheet)
@@ -120,6 +120,7 @@ struct Extras {
     bool reducedMotion = false;
     std::wstring issuer;        // Certificate: the refused certificate's issuer (shown as text, bounded)
     int certStatus = -1;        // Certificate: the engine's status (cause and code)
+    int webStatus = -1;         // Generic (QA Adresse 6): the WebView2 status, which with `code` gives the reason
 };
 // Server certificate statuses (TLS refused by the engine, never bypassed).
 inline bool IsCertificate(int status) {
@@ -304,12 +305,30 @@ inline Copy CopyFor(Kind kind, const std::wstring& host) {
     default: return {TR(error_generic_title), TR(error_generic_body), TR(downloads_action_retry), TR(error_details)};
     }
 }
+// QA Adresse 6 (Designer 17/12): « Cette page ne s’est pas chargée » says why when the engine's code (or the WebView2
+// status) tells it; the code itself stays in « Détails techniques ». A protection block offers its settings (trying again
+// would change nothing); an unreadable answer names the site, not the page; anything else a neutral sentence.
+enum class GenericCause { Blocked, Denied, Unreadable, Unknown };
+inline GenericCause GenericCauseOf(const std::wstring& code, int status) {
+    if (code == L"ERR_BLOCKED_BY_CLIENT") return GenericCause::Blocked;
+    if (code == L"ERR_ACCESS_DENIED") return GenericCause::Denied;
+    if (code == L"ERR_INVALID_RESPONSE" || code == L"ERR_EMPTY_RESPONSE" || status == COREWEBVIEW2_WEB_ERROR_STATUS_ERROR_HTTP_INVALID_SERVER_RESPONSE) return GenericCause::Unreadable;
+    return GenericCause::Unknown;
+}
+inline Copy GenericCopy(GenericCause cause) {
+    switch (cause) {
+    case GenericCause::Blocked: return {TR(error_blocked_title), TR(error_blocked_body), TR(error_protection_settings), TR(error_details), Action::Protection, Action::Details};
+    case GenericCause::Denied: return {TR(error_denied_title), TR(error_denied_body), TR(downloads_action_retry), TR(error_details)};
+    case GenericCause::Unreadable: return {TR(error_unreadable_title), TR(error_unreadable_body), TR(downloads_action_retry), TR(error_details)};
+    default: return {TR(error_generic_title), TR(error_generic_body), TR(downloads_action_retry), TR(error_details)};
+    }
+}
 // Button order of the action row (Val's decision 2026-11-23, ticket #121, as the boards draw it): the primary
 // action on the left (« Réessayer », « Rechercher », « Réessayer maintenant »), the other one on the right; only
 // « Retour » (certificate pages) stays left of « Réessayer ». Replaces the 2026-11-09 order (« Réessayer » right).
 inline bool PrimaryLast(const Copy& c) { return c.secondaryAction == Action::Back; }
 inline const wchar_t* ActionName(Action a) {
-    switch (a) { case Action::Retry: return L"retry"; case Action::Back: return L"back"; case Action::Details: return L"details"; case Action::Search: return L"search"; case Action::NetworkSettings: return L"network"; case Action::AutoRetry: return L"autoRetry"; case Action::Copy: return L"copy"; }
+    switch (a) { case Action::Retry: return L"retry"; case Action::Back: return L"back"; case Action::Details: return L"details"; case Action::Search: return L"search"; case Action::NetworkSettings: return L"network"; case Action::Protection: return L"protection"; case Action::AutoRetry: return L"autoRetry"; case Action::Copy: return L"copy"; }
     return L"";
 }
 
@@ -450,32 +469,39 @@ inline std::wstring Sheet(const std::wstring& code, const std::vector<std::pair<
 }
 
 inline std::wstring Html(Kind kind, const std::wstring& url, const std::wstring& token, bool retrying, const Extras& extras = {}) {
-    const std::wstring host = HostOf(url); const Copy c = CopyFor(kind, host);
+    const std::wstring host = HostOf(url); const GenericCause cause = GenericCauseOf(extras.code, extras.webStatus);
+    const Copy c = kind == Kind::Generic ? GenericCopy(cause) : CopyFor(kind, host);
     const bool offline = kind == Kind::Offline, details = c.secondaryAction == Action::Details, certificate = kind == Kind::Certificate;
     const bool sheet = details || certificate, restored = offline && extras.restored;
     const int delay = retrying ? 0 : AutoRetryDelay(kind, extras.attempt);
-    std::wstring h = Head(c.title, extras, sheet);
+    std::wstring h = Head(restored ? std::wstring(TR(error_online_title)) : c.title, extras, sheet);
     h += LR"CSS(button:focus-visible{outline:none;box-shadow:inset 0 0 0 1px #FFFFFF80}
 .status{display:flex;align-items:center;gap:8px;padding-top:24px;font-size:14px;line-height:20px;color:#FFFFFF80}
 .status i{width:6px;height:6px;border-radius:3px;background:#FFFFFF66;flex:none}
 .back .status{color:#FFFFFFB3}.back .status i{background:#3E67FF}
-.back .off,body:not(.back) .on{display:none}
+/* QA 16/12 Adresse 13 (Designer, 1M20-0 texts): « De nouveau en ligne » cross-fades over « Vous êtes hors ligne » in the same
+   place (both kept in one grid cell: no height jump), the hidden one out of the accessibility tree once faded. */
+.x{display:grid;justify-items:center;align-items:start}.x>*{grid-area:1/1;max-width:100%;min-width:0;transition:opacity 160ms ease-out,visibility 0s}
+.back .x>.off,body:not(.back) .x>.on{opacity:0;visibility:hidden;transition:opacity 160ms ease-out,visibility 0s 160ms}
+.x>p.on{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (prefers-reduced-motion:reduce){.x>*{transition:none!important}}
 .retry{display:flex;flex-direction:column;align-items:center;gap:8px;padding-top:24px;font-size:14px;line-height:20px;color:#FFFFFF80;font-feature-settings:"tnum"}
 .sheet:not([hidden])~.retry{display:none}
 .track{width:120px;height:2px;border-radius:1px;background:#FFFFFF14;overflow:hidden}.fill{height:2px;border-radius:1px;background:#FFFFFF80;width:0}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 )CSS";
     if (sheet) h += SheetCss();
-    h += extras.reducedMotion ? L"" : L"main{animation:in 160ms ease-out}@keyframes in{from{opacity:0;transform:translateY(8px)}}@media (prefers-reduced-motion:reduce){main{animation:none}}";
+    h += extras.reducedMotion ? L".x>*{transition:none!important}" : L"main{animation:in 160ms ease-out}@keyframes in{from{opacity:0;transform:translateY(8px)}}@media (prefers-reduced-motion:reduce){main{animation:none}}";
     // The sentence is escaped first, then the escaped host (in bold) and cause go into it: page text never becomes markup.
-    const std::wstring named = kind == Kind::Generic ? HostPathOf(url) : host;   // the generic page names the page (1SZ1-0)
+    const std::wstring named = kind == Kind::Generic && cause != GenericCause::Unreadable ? HostPathOf(url) : host;   // the generic page names the page (1SZ1-0), an unreadable answer the site (QA Adresse 6)
     auto sentence = [&](const wchar_t* text) { return I18n::FormatText(WebText::Html(text).c_str(), {L"<b>" + WebText::Html(named) + L"</b>", WebText::Html(certificate ? CertificateCause(extras.certStatus) : std::wstring())}); };
     h += std::wstring(L"</style><body") + (restored ? L" class=\"back\"" : L"") + L"><main role=\"main\">";
     // Offline also carries the « Reprise » state (1M20-0: wifi-checkmark, shorter text), shown when the network returns.
-    if (offline) h += std::wstring(L"<div class=\"icon off\">") + IconWifiOff() + L"</div><div class=\"icon on\">" + IconWifiCheck() + L"</div>";   // i18n-exempt: CSS classes
+    if (offline) h += std::wstring(L"<div class=\"icon x\"><span class=\"off\">") + IconWifiOff() + L"</span><span class=\"on\">" + IconWifiCheck() + L"</span></div>";   // i18n-exempt: CSS classes
     else if (const wchar_t* icon = IconFor(kind)) h += std::wstring(L"<div class=\"icon\">") + icon + L"</div>";
-    h += L"<div class=\"text\"><h1>" + WebText::Html(c.title) + L"</h1>";
-    if (offline) h += L"<p class=\"off\">" + sentence(c.body.c_str()) + L"</p><p class=\"on\">" + sentence(TR(error_offline_body_restored)) + L"</p>";
-    else h += L"<p>" + sentence(c.body.c_str()) + L"</p>";
+    if (offline) h += L"<div class=\"text\"><h1 class=\"x\"><span class=\"off\">" + WebText::Html(c.title) + L"</span><span class=\"on\">" + WebText::Html(TR(error_online_title)) + L"</span></h1>"
+        L"<div class=\"x\"><p class=\"off\">" + sentence(c.body.c_str()) + L"</p><p class=\"on\">" + sentence(TR(error_offline_body_restored)) + L"</p></div>";
+    else h += L"<div class=\"text\"><h1>" + WebText::Html(c.title) + L"</h1><p>" + sentence(c.body.c_str()) + L"</p>";
     h += L"</div>";
     const std::wstring primaryLabel = retrying ? std::wstring(TR(error_reloading)) : c.primary;
     // One row for every variant, in DOM order so Tab follows what is seen (PrimaryLast). Labels never wrap
@@ -494,12 +520,14 @@ inline std::wstring Html(Kind kind, const std::wstring& url, const std::wstring&
         h += Sheet(CertificateCode(extras.certStatus), {{TR(error_sheet_issuer), issuer}}, false);
     }
     if (offline) h += L"<div class=\"status\" role=\"status\" aria-live=\"polite\"><i></i><span id=\"st\">" + WebText::Html(restored ? TR(error_connection_back) : TR(error_waiting_network)) + L"</span></div>";
-    if (delay) h += L"<div class=\"retry\" role=\"status\" aria-live=\"polite\"><span id=\"count\">" + WebText::Html(TRF(error_retry_in, std::to_wstring(delay))) + L"</span><div class=\"track\" aria-hidden=\"true\"><div class=\"fill\" id=\"fill\"></div></div></div>";
+    // QA 16/12 Adresse 8: the countdown is not a live region (it was read every second); a separate polite status says
+    // it once at the start, then « Rechargement… » when the automatic retry goes.
+    if (delay) h += L"<div class=\"retry\"><span id=\"count\">" + WebText::Html(TRF(error_retry_in, std::to_wstring(delay))) + L"</span><div class=\"track\" aria-hidden=\"true\"><div class=\"fill\" id=\"fill\"></div></div></div><span class=\"sr\" id=\"say\" role=\"status\" aria-live=\"polite\"></span>";
     h += L"</main><script>\"use strict\";const T=\"" + WebText::Js(token) + L"\";let busy=" + (retrying ? L"true" : L"false") + L";";
     // Texts the script writes itself, from the catalog (escaped for a JS string), only where the page uses them.
     h += L"const RELOADING=\"" + WebText::Js(TR(error_reloading)) + L"\";";
     if (delay) h += L"const RETRY_IN=\"" + WebText::Js(TR(error_retry_in)) + L"\",ESSAI=\"" + WebText::Js(essayPrefix.empty() ? std::wstring() : essayPrefix + TR(error_retry_in_inline)) + L"\";";
-    if (offline) h += L"const BACK=\"" + WebText::Js(TR(error_connection_back)) + L"\";";
+    if (offline) h += L"const BACK=\"" + WebText::Js(TR(error_connection_back)) + L"\",BACK_TITLE=\"" + WebText::Js(TR(error_online_title)) + L"\";";
     h += LR"JS(const send=a=>{try{window.chrome.webview.postMessage(JSON.stringify({token:T,action:a}))}catch(e){}};
 const P=document.getElementById("primary"),S=document.getElementById("secondary"),D=document.getElementById("details");
 const reload=a=>{if(busy)return;busy=true;if(P.dataset.action==="retry"){P.textContent=RELOADING;P.setAttribute("aria-disabled","true")}send(a)};
@@ -514,10 +542,17 @@ try{window.chrome.webview.addEventListener("message",e=>{if(e.data!=="copied")re
 addEventListener("keydown",e=>{if(e.key==="Escape")for(const t of document.querySelectorAll(".tip"))t.classList.add("hid")});
 addEventListener("keydown",e=>{if(e.key==="F5"||((e.ctrlKey||e.metaKey)&&(e.key==="r"||e.key==="R"))){e.preventDefault();reload("retry")}});
 )JS";
-    if (offline) h += LR"JS(addEventListener("online",()=>{document.body.classList.add("back");document.getElementById("st").textContent=BACK;reload("retry")});)JS";
+    if (offline) h += LR"JS(addEventListener("online",()=>{document.body.classList.add("back");document.title=BACK_TITLE;document.getElementById("st").textContent=BACK;reload("retry")});)JS";
     if (delay) {
-        h += L"{const total=" + std::to_wstring(delay) + L";let left=total;const C=document.getElementById(\"count\"),F=document.getElementById(\"fill\");";
-        h += LR"JS(const E=document.getElementById("essai");const tick=()=>{F.style.width=((total-left)/total*120)+"px";C.textContent=RETRY_IN.replace("{0}",left);if(E&&ESSAI)E.textContent=ESSAI.replace("{0}",left);if(left<=0){if(!busy){busy=true;send("autoRetry")}return}left--;setTimeout(tick,1000)};tick()})JS";
+        // The bar glides over the whole wait (one linear transition from where it is); the seconds come from the clock,
+        // not from a chain of timers. Reduced motion: no glide, the bar steps with the seconds.
+        h += L"{const total=" + std::to_wstring(delay) + L",reduce=" + (extras.reducedMotion ? L"true" : L"false") + L"||matchMedia(\"(prefers-reduced-motion: reduce)\").matches;const C=document.getElementById(\"count\"),F=document.getElementById(\"fill\"),Y=document.getElementById(\"say\");";
+        h += LR"JS(const E=document.getElementById("essai"),t0=performance.now();let shown=-1;
+if(!reduce)requestAnimationFrame(()=>requestAnimationFrame(()=>{F.style.transition="width "+total+"s linear";F.style.width="120px"}));
+const tick=()=>{const gone=performance.now()-t0,left=Math.max(0,total-Math.floor(gone/1000));if(reduce)F.style.width=((total-left)/total*120)+"px";
+ if(left!==shown){shown=left;C.textContent=RETRY_IN.replace("{0}",left);if(E&&ESSAI)E.textContent=ESSAI.replace("{0}",left)}
+ if(left<=0){if(!busy){busy=true;Y.textContent=RELOADING;send("autoRetry")}return}setTimeout(tick,1000-gone%1000+5)};
+tick();setTimeout(()=>{if(!busy)Y.textContent=RETRY_IN.replace("{0}",total)},400)})JS";
     }
     h += L"</script></html>";
     return h;
@@ -544,7 +579,7 @@ inline std::optional<Action> ParseMessage(const std::wstring& message, const std
     auto m = FlatJson::Parse(message, 512, 2); if (!m || !FlatJson::OnlyKeys(*m, {L"token", L"action"}, {L"token", L"action"})) return std::nullopt;
     if (!FlatJson::SameToken((*m)[L"token"], token)) return std::nullopt;
     const auto& a = (*m)[L"action"];
-    for (Action candidate : {Action::Retry, Action::Back, Action::Details, Action::Search, Action::NetworkSettings, Action::AutoRetry, Action::Copy}) if (a == ActionName(candidate)) return candidate;
+    for (Action candidate : {Action::Retry, Action::Back, Action::Details, Action::Search, Action::NetworkSettings, Action::AutoRetry, Action::Copy, Action::Protection}) if (a == ActionName(candidate)) return candidate;
     return std::nullopt;
 }
 } // namespace ErrorPages

@@ -40,7 +40,6 @@
 #include "bookmarks.h"
 #include "bookmark-popover.h"
 #include "folder-picker.h"
-#include "bookmark-toast.h"
 #include "bookmarks-panel.h"
 #include "bookmark-drag.h"
 #include "caption-press.h"   // « Agrandir » acts on the release over it (QA Fenêtres 13)
@@ -220,6 +219,7 @@ struct ErrorPageState { std::wstring shown,token; bool pending=false; int kind=0
     int forcedCert=-1; std::wstring forcedIssuer; /* sandbox: a certificate case to show (status, example issuer) */ };
 struct Tab { unsigned serial=NextTabSerial(); Com<ICoreWebView2Controller> controller; Com<ICoreWebView2> view; Com<ICoreWebView2_15> faviconView; NativeChrome::FaviconState favicon; NativeChrome::Loading::State loading; std::wstring title=TR(tab_new),uri; bool closed=false,home=true,refreshing=false,certificateError=false;
     ULONGLONG hiddenAt=GetTickCount64(); bool sleeping=false; HttpsOnlyState https; bool holed=false; /* #127: window region cut under the column over the page */ // hiddenAt: when it last stopped being shown
+    AddressBar::Draft addressDraft;   // QA 16/12 Adresse 2: the address field's unsent text, kept with its tab
     // Split view: group id (0 = none), relative size, use order (rails collapse the least
     // recent), on screen now, first navigation done (until then the controller stays hidden).
     int group=0; float weight=1; std::uint64_t usedAt=0; bool shown=false,revealed=false; RECT placed{}; int placedVisible=-1; HWND host=nullptr; /* its WebView host window, once known (switch transition capture allowlist) */
@@ -330,7 +330,8 @@ constexpr int BookmarkBarCommand=3030,BookmarksDrawerCommand=3031,BookmarkUndoCo
 constexpr long long AccessibleBandKey=0x10003;
 constexpr long long AccessibleToolbarKey=0x10001; // = AccessibleToolbar (declared with the UIA tree below)
 extern Accessibility::Bridge accessibility;
-NativeChrome::BookmarkPopover::Popover bookmarkPopover; NativeChrome::BookmarkToast::Toast bookmarkToast; NativeChrome::BookmarksUI::Drawer bookmarksDrawer;
+NativeChrome::BookmarkPopover::Popover bookmarkPopover; NativeChrome::BookmarksUI::Drawer bookmarksDrawer;
+void SyncToastReserve(); bool BookmarkToastWindow(HWND f);   // Adresse 17: the bookmarks' toasts are cards of the page's stack (src/toast-stack.h)
 NativeChrome::FolderPicker::Popover folderPicker;   // #138 « Personnaliser… » outside the drawer
 // Panneau latéral (#127): section « Panneau latéral » below (src/sidebar.h, Chrome::BuildSidebar / PaintSidebar).
 constexpr int SidebarToggleCommand=NativeChrome::Chrome::SidebarToggleId;int forcedLayout=-1;BrowserSettings::TabsPosition LayoutInEffect();void LogLayout();std::wstring LayoutLine();int TabLayoutArg(const wchar_t* args);bool SidebarEdgeDown(float x);void SidebarEdgeMove(float x);void SidebarEdgeUp(bool commit);void SidebarEdgeLook(int state);bool SidebarEdgeKey(WPARAM key);void SidebarEdgeReset();bool SidebarEdgeDragging();void ApplyLayout();float DrawerReserveDip();void SyncDrawerReserve();void SetTabsPosition(BrowserSettings::TabsPosition p);void SidebarPopover(bool open);bool AnnotationButtonDimmed();RECT RegionScreen(int id);bool ColumnPopoverAt(int id,float gap,POINT& bottomLeft);void UpdateFont();void SidebarPrepare();void ToggleSidebar();void SidebarHoles();bool SidebarDragMove(POINT point);void SidebarDragEnd(bool commit);
@@ -463,7 +464,13 @@ bool Check(HRESULT hr,const wchar_t* op){if(FAILED(hr)){Fail(op,hr);return false
 // A refused per-tab operation (find, reload, favicon, interstitial): logged, never the loss of the engine.
 bool CheckTab(HRESULT hr,const wchar_t* op){if(FAILED(hr)){wchar_t code[32];swprintf(code,32,L"0x%08lX",(unsigned long)hr);Log(std::wstring(L"WEBVIEW2 refused ")+op+L" "+code);return false;}return !halted;}
 std::shared_ptr<Tab> Active(){return current>=0&&current<(int)pages.size()?pages[current]:nullptr;}
-void FocusAddress(){if(InFullscreen())return; /* no address field over a fullscreen page */editing=true;SideFocusForAddress(); /* #127 Focus: the column at once, with its field */FocusAnchor(L"address field"); /* Mode Focus: the panel at once, at rest (the field sits there); i18n-exempt: log tag */ShowWindow(address,SW_SHOW);SetFocus(address);SendMessageW(address,EM_SETSEL,0,-1);InvalidateRect(window,nullptr,FALSE);}
+unsigned addressTabSerial=0;   // QA Adresse 2: the tab the open field was opened for (its typed text belongs to it, never to a neighbour)
+void FocusAddress(){if(InFullscreen())return; /* no address field over a fullscreen page */editing=true;if(auto t=Active())addressTabSerial=t->serial;SideFocusForAddress(); /* #127 Focus: the column at once, with its field */FocusAnchor(L"address field"); /* Mode Focus: the panel at once, at rest (the field sits there); i18n-exempt: log tag */ShowWindow(address,SW_SHOW);SetFocus(address);SendMessageW(address,EM_SETSEL,0,-1);InvalidateRect(window,nullptr,FALSE);}
+// QA 16/12 Adresse 2: the field's unsent text stays with its tab (AddressBar::Draft); it comes back with the keyboard
+// when the field had it on leaving for another tab, the bar or another application.
+bool addressLeftForApp=false;   // the field lost the keyboard to another application: given back on reactivation
+void KeepAddressDraft(bool refocus){auto t=Active();if(!t||!editing||!address||t->serial!=addressTabSerial)return; /* a closed or moved tab: nothing kept for another one */const int n=GetWindowTextLengthW(address);std::wstring s(n+1,0);GetWindowTextW(address,s.data(),n+1);s.resize(n);DWORD a=0,b=0;SendMessageW(address,EM_GETSEL,(WPARAM)&a,(LPARAM)&b);t->addressDraft=AddressBar::DraftOf(s,t->home?std::wstring():t->uri,a,b,refocus);}
+bool RestoreAddressDraft(){auto t=Active();if(!t||!t->addressDraft.kept||!t->addressDraft.refocus||editing||!address||InFullscreen())return false;const auto d=t->addressDraft;SetWindowTextW(address,d.text.c_str());FocusAddress();SendMessageW(address,EM_SETSEL,d.selStart,d.selEnd);return true;}
 std::vector<std::wstring> Titles(){std::vector<std::wstring> titles;for(auto& t:pages)titles.push_back(t->title);return titles;}
 std::shared_ptr<const NativeChrome::FaviconImage> SiteIcon(const std::wstring& site);
 // What the field reads: the active tab's address and security outside editing; while
@@ -481,7 +488,7 @@ void BuildChrome(){if(WorkspaceParked())return; /* a hidden profile's event: the
 void LockTabWidth(){chrome.lockedTab=chrome.strip.tab;}
 void UnlockTabWidth(){if(chrome.lockedTab<=0)return;chrome.lockedTab=0;chrome.animateTabLayout=true;BuildChrome();RefreshTools();InvalidateChrome();}
 void FocusPage(){
-    keyboardFocus=0;editing=false;ShowWindow(address,SW_HIDE);SetFocus(window);
+    KeepAddressDraft(false); /* QA Adresse 2: F6 or a command leaving the field keeps its typed text */keyboardFocus=0;editing=false;ShowWindow(address,SW_HIDE);SetFocus(window);
     auto t=Active();if(t&&t->controller.p&&PageShown(*t)&&!halted)Check(t->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC),L"MoveFocus page");
     InvalidateChrome();
 }
@@ -492,7 +499,7 @@ void ToggleChromeFocus(bool back=false){
     if(InFullscreen()&&!UpdateToastHasFocus()&&FullscreenExitFocus())return;   // F11: the hint's « Quitter le plein écran » (QA Fenêtres 1)
     if(UpdateToastHasFocus()||InFullscreen()){FocusPage();return;}   // fullscreen: no chrome to cycle through
     auto panels=ShownPanels();
-    if(GetFocus()==window||GetFocus()==address){editing=false;if(!back&&FocusUpdateToast()){keyboardFocus=0;InvalidateChrome();return;}if(!back&&FocusContextToast()){keyboardFocus=0;InvalidateChrome();return;}if(panels.size()>1){Select(back?panels.back():panels.front());}FocusPage();if(panels.size()>1)SplitFramesFlash(); /* split view: the frames show on the pane the keyboard lands on */return;}
+    if(GetFocus()==window||GetFocus()==address){KeepAddressDraft(false);editing=false;if(!back&&FocusUpdateToast()){keyboardFocus=0;InvalidateChrome();return;}if(!back&&FocusContextToast()){keyboardFocus=0;InvalidateChrome();return;}if(panels.size()>1){Select(back?panels.back():panels.front());}FocusPage();if(panels.size()>1)SplitFramesFlash(); /* split view: the frames show on the pane the keyboard lands on */return;}
     if(panels.size()>1){auto it=std::find(panels.begin(),panels.end(),current);if(it!=panels.end()){const int k=(int)(it-panels.begin())+(back?-1:1);if(k>=0&&k<(int)panels.size()){Select(panels[k]);SplitFramesFlash();return;}}}
     SetFocus(window);auto order=chrome.FocusOrder();keyboardFocus=order.empty()?0:order.front();FocusAnchor(L"F6");InvalidateChrome();
 }
@@ -529,7 +536,7 @@ void Layout(){if(WorkspaceParked())return; /* a hidden profile's event: the wind
     // The page (and a split view's panels, see ContentBox) starts right under the chrome:
     // 81 DIP, 121 with the bookmarks band, no top padding (Paper c-v7q0dg). Mode Focus: 4 DIP, the panel floats over it.
     // The update card: under the chrome, and beside the side column (its fold moves it), clear of the drawers.
-    SetUpdateToastTop(ChromeBottomDip());SyncUpdateToastSides();bookmarkToast.Reposition();
+    SetUpdateToastTop(ChromeBottomDip());SyncUpdateToastSides();SyncToastReserve();
     ApplyPages();SyncResizeGrips(); // the resize border's grips above the pages and the chat (src/resize-border.h)
     RefreshTools();InvalidateRect(window,nullptr,FALSE);
 }
@@ -543,7 +550,7 @@ void Update(){if(WorkspaceParked())return; /* a hidden profile's event: the wind
     }
     if(CrashPageOn(t)&&!t->crash.ownPage)canGoBack=t->crash.entryBefore;   // Back from our page skips the crashed entry
     chrome.SetEnabled('B',canGoBack!=FALSE);chrome.SetEnabled('F',canGoForward!=FALSE);
-    chrome.SetEnabled('C',!t->home&&!t->uri.empty());AnnotationSyncChrome();if(!editing)SetWindowTextW(address,t->home?L"":t->uri.c_str());NativeUI::SetTextIfChanged(window,privateWindow?TRF(window_title_private,t->title):TRF(window_title,t->title)); /* only a new title reaches Windows: Update runs on every address, history and load event */RefreshTools(); /* builds the chrome (PERF-07: no second BuildChrome) */InvalidateRect(window,nullptr,FALSE);
+    chrome.SetEnabled('C',!t->home&&!t->uri.empty());AnnotationSyncChrome();if(!editing)SetWindowTextW(address,AddressBar::FieldText(t->addressDraft,t->home?std::wstring():t->uri).c_str()); /* QA Adresse 2: a kept draft, never rewritten by a page event */NativeUI::SetTextIfChanged(window,privateWindow?TRF(window_title_private,t->title):TRF(window_title,t->title)); /* only a new title reaches Windows: Update runs on every address, history and load event */RefreshTools(); /* builds the chrome (PERF-07: no second BuildChrome) */InvalidateRect(window,nullptr,FALSE);
     ScrollbarRefresh(NativeChrome::Motion::Now()); // home <-> page hides or restores the handle
 }
 // Tab / profile switch transition (src/content-transition.h; functions defined before profile-workspace.h).
@@ -553,7 +560,7 @@ void BeginContentTransition(ContentTransition::Kind kind);void RevealContentTran
 // Internal selections that complete a profile switch (its session restored when its engine is ready, the tab chosen
 // in another profile's preview) keep the profile transition; only another selection cancels it.
 int keepContentTransition=0; unsigned selectedSerial=0; /* the tab Select showed last (indices shift on close / move) */ struct KeepContentTransition{KeepContentTransition(){++keepContentTransition;}~KeepContentTransition(){--keepContentTransition;}};
-void Select(int n){if(n<0||n>=(int)pages.size()||halted)return;if(WorkspaceParked()){current=n;pages[n]->usedAt=++useClock;return;}if(pages[n]->serial!=selectedSerial&&!keepContentTransition)CancelContentTransition(L"tab selected");selectedSerial=pages[n]->serial; /* a tab switch is immediate: no blur, no capture; a profile transition still on screen never covers the chosen tab */editing=false;ShowWindow(address,SW_HIDE);current=n;ClearChromeMotion();motion.SelectTab((int)pages[n]->serial,NativeChrome::Motion::Now());ScheduleMotion(NativeChrome::Motion::Now());pages[n]->usedAt=++useClock;ApplyPages();Update();auto t=Active();TabShown(t);if(t->controller.p&&PageShown(*t))Check(t->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC),L"MoveFocus");ElementsTabChanged();AnnotationTabChanged();}
+void Select(int n){if(n<0||n>=(int)pages.size()||halted)return;if(WorkspaceParked()){current=n;pages[n]->usedAt=++useClock;return;}if(pages[n]->serial!=selectedSerial&&!keepContentTransition)CancelContentTransition(L"tab selected");selectedSerial=pages[n]->serial; /* a tab switch is immediate: no blur, no capture; a profile transition still on screen never covers the chosen tab */KeepAddressDraft(true); /* QA Adresse 2: the text typed in the tab we leave stays with it */const bool other=n!=current;editing=false;ShowWindow(address,SW_HIDE);current=n;ClearChromeMotion();motion.SelectTab((int)pages[n]->serial,NativeChrome::Motion::Now());ScheduleMotion(NativeChrome::Motion::Now());pages[n]->usedAt=++useClock;ApplyPages();Update();auto t=Active();TabShown(t);const bool draft=other&&t->addressDraft.kept&&t->addressDraft.refocus&&!InFullscreen(); /* back to a tab left while typing: the field and its text, not the page */if(!draft&&t->controller.p&&PageShown(*t))Check(t->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC),L"MoveFocus");ElementsTabChanged();AnnotationTabChanged();if(draft)RestoreAddressDraft();}
 // Move shared pointers, preserving the active WebView and its asynchronous callbacks.
 void MoveTab(int from,int to){
     if(halted||from<0||to<0||from>=(int)pages.size()||to>=(int)pages.size()||from==to)return;
@@ -1366,18 +1373,43 @@ std::wstring SuggestionTarget(const AddressBar::Suggestion& row){
 void OpenSuggestion(int index){
     const auto rows=suggestions.Data().rows;if(index<0||index>=(int)rows.size()||halted)return;
     const auto target=SuggestionTarget(rows[index]);
-    HideSuggestions();editing=false;ShowWindow(address,SW_HIDE);Navigate(Active(),target);FocusPage();
+    HideSuggestions();if(auto a=Active())a->addressDraft={}; /* sent: nothing kept */editing=false;ShowWindow(address,SW_HIDE);Navigate(Active(),target);FocusPage();
 }
-void RemoveSuggestion(int index){
-    const auto rows=suggestions.Data().rows;if(index<0||index>=(int)rows.size()||rows[index].kind!=AddressBar::Kind::Site)return;
-    const auto& row=rows[index];if(row.popular||!(row.host?history.RemoveHost(row.text):history.Remove(row.url)))return;
-    SaveHistory();Log(L"HISTORY removed "+(row.host?row.text:row.url));   // SEC-05 (review): a page row's text has no scheme, so the release log's redaction would keep it whole
-    if(!history.HasSite(row.site)&&!BookmarkedSite(row.site))ForgetSiteIcon(row.site);
-    // Recompute from what was typed, without completing it again.
+// QA Adresse 3 (Designer 17/12): a page or a whole site taken out of history (the suggestions' ×, Maj+Suppr, the History
+// panel) comes with « Annuler » for 6 s, a card of the page's stack: undo puts back the pages, visits, dates and the icon.
+// The file is written at once (a crash, or a card paused or queued, never brings a removed page back; undo saves again);
+// only forgetting the icon waits for the card to go (or the window to close, or the profile to leave).
+struct HistoryUndo{std::vector<AddressBar::Visit> pages;std::wstring site,profile;unsigned gen=0;bool active=false;} historyUndo;
+void RefreshSuggestionsFromTyped(int active,bool announce);
+void DropHistoryUndo();   // after the page's toasts (elements-integration.h)
+void FinishHistoryRemoval(){
+    if(!historyUndo.active)return;historyUndo.active=false;const auto site=historyUndo.site;historyUndo.pages.clear();
+    if(historyUndo.profile!=dataDir)return;   // another profile now: it forgot the icon when it left
+    if(!site.empty()&&!history.HasSite(site)&&!BookmarkedSite(site))ForgetSiteIcon(site);
+}
+void UndoHistoryRemoval(unsigned gen){
+    if(!historyUndo.active||historyUndo.gen!=gen||historyUndo.profile!=dataDir)return;
+    for(const auto& v:historyUndo.pages)history.Restore(v);
+    historyUndo.active=false;historyUndo.pages.clear();SaveHistory();Log(L"HISTORY removal undone");
+    if(suggestions.Visible())RefreshSuggestionsFromTyped(suggestions.Active(),false);
+    if(!WorkspaceParked())historyDrawer.Changed();
+    accessibility.Notify('C',TR(history_removal_undone),L"History" /* i18n-exempt: UIA activity id */);
+}
+void TookFromHistory(std::vector<AddressBar::Visit> pages,const std::wstring& host);   // after the page's toasts (elements-integration.h)
+// Recompute from what was typed, without completing it again.
+void RefreshSuggestionsFromTyped(int active,bool announce){
     SetAddressText(addressTyped,(int)addressTyped.size(),(int)addressTyped.size());
     auto data=AddressBar::Suggest(addressTyped,history,false,&popularSites);
     if(data.rows.empty()){HideSuggestions();return;}
-    const int active=std::min(index,(int)data.rows.size()-1);PlaceSuggestions(std::move(data),active);AnnounceSuggestion();
+    active=std::min(active,(int)data.rows.size()-1);PlaceSuggestions(std::move(data),active);if(announce)AnnounceSuggestion();
+}
+void RemoveSuggestion(int index){
+    const auto rows=suggestions.Data().rows;if(index<0||index>=(int)rows.size()||rows[index].kind!=AddressBar::Kind::Site)return;
+    const auto& row=rows[index];if(row.popular)return;
+    auto pages=row.host?history.TakeHost(row.text):history.TakePage(row.url);if(pages.empty())return;
+    TookFromHistory(std::move(pages),row.host?row.text:L"");   // SEC-05 (review): the log names the host, or the page's url
+    suggestions.Depart(index,row,motion.ReducedMotion());
+    RefreshSuggestionsFromTyped(index,false);
 }
 void CreateSuggestions(){
     NativeChrome::AddressUI::Hooks hooks;
@@ -1503,7 +1535,7 @@ int Key(UINT key){
         if(shift&&key=='D'&&AnnotationChatShortcut())return ChatCommand; // Ctrl+Maj+D: « Demander à l'agent » (chat intégré; starts the mode if needed)
         if(shift&&key=='O')return BookmarksDrawerCommand;
         // Ctrl+Z undoes a bookmark change only from the chrome, the toast or the Favoris drawer, never in a text field or the page.
-        if(!shift&&key=='Z'){HWND f=GetFocus();return f&&(f==window||f==bookmarkToast.Window()||f==bookmarksDrawer.Window())?BookmarkUndoCommand:0;}
+        if(!shift&&key=='Z'){HWND f=GetFocus();return f&&(f==window||BookmarkToastWindow(f)||f==bookmarksDrawer.Window())?BookmarkUndoCommand:0;}
         if(shift&&key=='T')return 'U';
         if(shift&&key=='K')return DuplicateTabCommand; // Ctrl+Maj+K: « Dupliquer l’onglet » (as in Edge)
         if(shift&&key=='N')return 'P'; // Ctrl+Maj+N: nouvelle fenêtre privée
@@ -2623,6 +2655,7 @@ bool WipeLocalTraceFiles(){
 }
 void FormsWipe();   // src/forms-integration.h: the e-mails typed and sent (#121 P13), erased with the engine's form data
 void ClearLocalTraces(){
+    DropHistoryUndo();   // review 11: « Annuler » never brings back pages erased since
     FormsWipe();closedTabs.clear();history.Clear();ClearSiteIcons();if(!WorkspaceParked())historyDrawer.Changed();
     downloads.erase(std::remove_if(downloads.begin(),downloads.end(),[](const DL::Item& d){return d.state!=DL::State::InProgress&&d.state!=DL::State::Paused;}),downloads.end());
     PruneDownloadOps();   // this profile's operations only
@@ -3363,10 +3396,11 @@ void CreateSettingsPanel(){
     hooks.resetSites=ResetSitePermissions;
     hooks.removePermissions=RemoveSitePermissions;hooks.undoPermissions=UndoSitePermissions;   // QC Réglages 1
     hooks.focusToast=[]{   // F6 from the drawer: only to a notice the drawer raised (permissions, e-mails), never to another one
-        if(!contextToast.Visible())return false;const std::wstring& id=contextToast.Current().automationId;
-        const bool ours=(id==L"PermissionsRemovedToast"&&permissionsUndo.active&&!permissionsUndo.undone)||id==L"EmailsRemovedToast"||id==L"EmailsRestoreFailedToast"||id==L"EmailsRemoveFailedToast"||id==L"EmailsStartEmptyFailedToast";
-        return ours&&contextToast.Focus();};
-    hooks.keepOpenFor=[](HWND h){return h&&h==contextToast.Window();};
+        // The window's notices are a stack (Fenêtres 5): the drawer's own card, wherever it sits in it.
+        if(permissionsUndo.active&&!permissionsUndo.undone&&contextToast.Focus(L"PermissionsRemovedToast"))return true;
+        for(const wchar_t* id:{L"EmailsRemovedToast",L"EmailsRestoreFailedToast",L"EmailsRemoveFailedToast",L"EmailsStartEmptyFailedToast"})if(contextToast.Focus(id))return true;
+        return false;};
+    hooks.keepOpenFor=[](HWND h){return h&&contextToast.Owns(h);};   // any card of the stack
     if(!privateWindow){   // QC Réglages 3: a private window keeps no e-mail, and shows none
         hooks.emails=[](std::vector<std::wstring>& out){return FormsDrawerList(out);};
         hooks.removeEmails=[](const std::vector<std::wstring>& values){return FormsDrawerRemove(values);};
@@ -3444,10 +3478,25 @@ void OpenFromHistory(const std::wstring& url,bool newTab){
     if(newTab||!t||!t->view.p){if(pages.size()<128)NewTab(url);return;}
     Navigate(t,url);FocusPage();
 }
+void TookFromHistory(std::vector<AddressBar::Visit> pages,const std::wstring& host){
+    if(pages.empty())return;
+    FinishHistoryRemoval();   // the one before is final now
+    const std::wstring site=AddressBar::SiteOf(pages.front().url);const size_t n=pages.size();
+    historyUndo.pages=std::move(pages);historyUndo.site=site;historyUndo.profile=dataDir;historyUndo.active=true;const unsigned gen=++historyUndo.gen;
+    SaveHistory();   // review 10: on disk at once
+    Log(L"HISTORY removed "+(host.empty()?historyUndo.pages.front().url:host)+L" ("+std::to_wstring(n)+L")");   // i18n-exempt: log
+    namespace CT=NativeChrome::ContextToast;CT::Spec s;s.automationId=L"HistoryUndoToast";s.subject=L"history";s.icon=CT::Icon::Trash;s.line=true;s.durationMs=6000;
+    s.message=host.empty()?std::wstring(TR(history_page_removed)):TRP(history_site_removed,n,host);s.action=TR(common_undo);
+    contextToast.SetBottomReserve(UpdateToastHeight());
+    contextToast.Show(std::move(s),PageScreenRect(),[gen](bool acted){if(acted)UndoHistoryRemoval(gen);else if(historyUndo.gen==gen)FinishHistoryRemoval();});
+    accessibility.Notify('C',(host.empty()?std::wstring(TR(history_page_removed_said)):TRP(history_site_removed_said,n,host)).c_str(),L"History" /* i18n-exempt: UIA activity id */);
+}
+// Review 11 / 12: the browsing data cleared, or the profile leaving this window: « Annuler » can no longer bring anything
+// back; its card goes (the icon was forgotten before, by FinishHistoryRemoval, in the profile it belongs to).
+void DropHistoryUndo(){historyUndo.active=false;historyUndo.pages.clear();++historyUndo.gen;contextToast.Hide(L"HistoryUndoToast");}
 void RemoveFromHistory(const std::wstring& url){
-    if(!history.Remove(url))return;
-    SaveHistory();Log(L"HISTORY removed "+url);
-    const auto site=AddressBar::SiteOf(url);if(!site.empty()&&!history.HasSite(site)&&!BookmarkedSite(site))ForgetSiteIcon(site);
+    auto pages=history.TakePage(url);if(pages.empty())return;
+    TookFromHistory(std::move(pages),L"");   // QA Adresse 3: the same « Annuler » as the suggestions'
     if(!WorkspaceParked())historyDrawer.Changed();
 }
 void CreateHistoryPanel(){
@@ -3837,7 +3886,7 @@ void CreateTab(std::wstring uri,int index,std::wstring title,const PopupHost::Re
         if(!Check(t->view->QueryInterface(faviconInterface,(void**)&t->faviconView.p),L"QueryInterface favicon"))return S_OK;
         auto faviconChanged=Callback<ICoreWebView2FaviconChangedEventHandler,ICoreWebView2*,IUnknown*>([weak](ICoreWebView2*,IUnknown*)->HRESULT{auto tab=weak.lock();if(tab&&!tab->closed&&!halted)RequestFavicon(tab);return S_OK;});
         HRESULT faviconResult=t->faviconView->add_FaviconChanged(faviconChanged,&token);faviconChanged->Release();if(!Check(faviconResult,L"add_FaviconChanged"))return S_OK;
-        auto starting=Callback<ICoreWebView2NavigationStartingEventHandler,ICoreWebView2*,ICoreWebView2NavigationStartingEventArgs*>([weak](ICoreWebView2*,ICoreWebView2NavigationStartingEventArgs* args)->HRESULT{auto tab=weak.lock();if(!tab||tab->closed||halted)return S_OK;tab->certificateError=false;AnnotationNavigation(tab);++tab->navStamp;SetTabStatus(tab,L"");LPWSTR uri=nullptr;if(!Check(args->get_Uri(&uri),L"NavigationStarting get_Uri"))return S_OK;UINT64 navigationId=0;if(!Check(args->get_NavigationId(&navigationId),L"NavigationStarting id")){CoTaskMemFree(uri);return S_OK;}if(SandboxNavigationStarting(tab,args,uri?uri:L"")){CoTaskMemFree(uri);return S_OK;}if(CrashPageNavigationStarting(tab,args,uri?uri:L"")){CoTaskMemFree(uri);return S_OK;}ElementsNavigationStarting(tab);VaultNavigationStarting(tab,navigationId,uri?uri:L"");tab->navInFlight=navigationId;ErrorPageNavigationStarting(tab,uri?uri:L"",navigationId);tab->downloadNav.Starting(navigationId,uri?uri:L"",GetTickCount64());if(HttpsNavigationStarting(tab,args,uri?uri:L"",navigationId)){CoTaskMemFree(uri);return S_OK;}if(uri&&wcscmp(uri,L"about:blank")!=0)tab->loading.Start(navigationId,NativeChrome::Motion::Now());else tab->loading.Clear();if(tab==Active()){RefreshTools();ScheduleMotion(NativeChrome::Motion::Now());}tab->favicon.Navigation(uri?uri:L"");CoTaskMemFree(uri);InvalidateChrome();return S_OK;});
+        auto starting=Callback<ICoreWebView2NavigationStartingEventHandler,ICoreWebView2*,ICoreWebView2NavigationStartingEventArgs*>([weak](ICoreWebView2*,ICoreWebView2NavigationStartingEventArgs* args)->HRESULT{auto tab=weak.lock();if(!tab||tab->closed||halted)return S_OK;tab->certificateError=false;{BOOL redirected=FALSE;if(FAILED(args->get_IsRedirected(&redirected))||!redirected)tab->addressDraft={};} /* QA Adresse 2: a new navigation of the tab replaces its unsent text */AnnotationNavigation(tab);++tab->navStamp;SetTabStatus(tab,L"");LPWSTR uri=nullptr;if(!Check(args->get_Uri(&uri),L"NavigationStarting get_Uri"))return S_OK;UINT64 navigationId=0;if(!Check(args->get_NavigationId(&navigationId),L"NavigationStarting id")){CoTaskMemFree(uri);return S_OK;}if(SandboxNavigationStarting(tab,args,uri?uri:L"")){CoTaskMemFree(uri);return S_OK;}if(CrashPageNavigationStarting(tab,args,uri?uri:L"")){CoTaskMemFree(uri);return S_OK;}ElementsNavigationStarting(tab);VaultNavigationStarting(tab,navigationId,uri?uri:L"");tab->navInFlight=navigationId;ErrorPageNavigationStarting(tab,uri?uri:L"",navigationId);tab->downloadNav.Starting(navigationId,uri?uri:L"",GetTickCount64());if(HttpsNavigationStarting(tab,args,uri?uri:L"",navigationId)){CoTaskMemFree(uri);return S_OK;}if(uri&&wcscmp(uri,L"about:blank")!=0)tab->loading.Start(navigationId,NativeChrome::Motion::Now());else tab->loading.Clear();if(tab==Active()){RefreshTools();ScheduleMotion(NativeChrome::Motion::Now());}tab->favicon.Navigation(uri?uri:L"");CoTaskMemFree(uri);InvalidateChrome();return S_OK;});
         HRESULT startingResult=t->view->add_NavigationStarting(starting,&token);starting->Release();if(!Check(startingResult,L"add_NavigationStarting favicon"))return S_OK;
         auto source=Callback<ICoreWebView2SourceChangedEventHandler,ICoreWebView2*,ICoreWebView2SourceChangedEventArgs*>([weak](ICoreWebView2* v,ICoreWebView2SourceChangedEventArgs*)->HRESULT{if(halted)return S_OK;auto t=weak.lock();if(!t||t->closed)return S_OK;LPWSTR s=nullptr;AnnotationNavigation(t);++t->navStamp;if(Check(v->get_Source(&s),L"get_Source")&&s){t->uri=s;CoTaskMemFree(s);/* our own pages (error, HTTPS-only) report about:blank or data: in EVERY tab, a script-opened one included: the real address comes back regardless of blankIsHome, which only decides « home » */const bool hostPage=t->uri==L"about:blank"||t->uri.rfind(L"data:",0)==0;t->home=t->uri==L"about:blank"&&t->blankIsHome;if(!t->https.shown.empty()&&hostPage){t->uri=t->https.shown;t->home=false;}if(!t->errorPage.shown.empty()&&hostPage){t->uri=t->errorPage.shown;t->home=false;}}t->loading.Committed(NativeChrome::Motion::Now());AudioSiteChanged(t);if(t==Active()){Update();ScheduleMotion(NativeChrome::Motion::Now());}return S_OK;});
         HRESULT result=t->view->add_SourceChanged(source,&token);source->Release();if(!Check(result,L"add_SourceChanged"))return S_OK;
@@ -4590,7 +4639,7 @@ void ShowPageMenu(){
 // replace); a damaged file is copied aside before any rewrite, and the last file
 // read cleanly is kept as bookmarks.bak. Smoke runs neither read nor write it.
 namespace BM=Bookmarks;
-BM::Store bookmarks; BM::Id lastFolder=BM::BarRoot; bool bookmarksSaveFailed=false;
+BM::Store bookmarks; BM::Id lastFolder=BM::BarRoot; bool bookmarksSaveFailed=false; ProfileStore::Result bookmarksSaveCause=ProfileStore::Result::Failed; /* QA Adresse 5: why the last save failed */
 // What this process last read from or wrote to the shared file: the base of its next three-way
 // merge (src/profile-store.h). Another window's changes arrive with every commit and on activation.
 BM::Store bookmarksBase;
@@ -4609,6 +4658,40 @@ struct BookmarkUndo { std::vector<BookmarkStep> steps; std::wstring done; };
 std::vector<BookmarkUndo> bookmarkUndo;
 std::wstring BookmarksFile(){return dataDir+L"\\bookmarks";}
 void AnnounceBookmark(const std::wstring& text){Log(L"BOOKMARKS "+text);accessibility.Notify('K',text.c_str(),L"Bookmarks" /* i18n-exempt: UIA activity id */);}
+// QA 16/12 Adresse 5: the failed-save toast says why, and offers « Réessayer » only where trying again can work
+// (a file of a newer version is never overwritten: « OK »).
+std::wstring BookmarkSaveFailedText(ProfileStore::Result r){return r==ProfileStore::Result::Busy?TR(bookmark_save_busy):r==ProfileStore::Result::UnknownFormat?TR(bookmark_save_newer):TR(bookmark_save_failed);}
+std::wstring BookmarkSaveFailedSaid(ProfileStore::Result r){return TRF(bookmark_failure_said,TR(bookmark_save_failed_title),BookmarkSaveFailedText(r));}
+// ---- The bookmarks' toasts (Adresse 4 / 17, Designer 17/12): cards of the page's stack, all of one subject (the newest takes
+// the previous one's place on the Fenêtres 12 spring), an icon per type: removal trash, success check, information i, failure
+// warning; the C8 button and ✕. A failure stays until ✕, Échap, its button or the next change that works.
+const wchar_t* const BookmarkUndoToastId=L"BookmarkUndoToast";const wchar_t* const BookmarkNoticeToastId=L"BookmarkNoticeToast";
+const wchar_t* const BookmarkRefusedToastId=L"BookmarkRefusedToast";const wchar_t* const BookmarkSaveToastId=L"BookmarkSaveFailedToast";
+void SyncToastReserve(){contextToast.SetBottomReserve(UpdateToastHeight());}
+bool BookmarkToastWindow(HWND f){if(!f)return false;for(auto id:{BookmarkUndoToastId,BookmarkNoticeToastId,BookmarkRefusedToastId,BookmarkSaveToastId})if(contextToast.WindowOf(id)==f)return true;return false;}
+// Minimized: at once (no frame runs while minimised: a fade would end in view when the window comes back).
+void HideBookmarkToasts(){for(auto id:{BookmarkUndoToastId,BookmarkNoticeToastId,BookmarkRefusedToastId,BookmarkSaveToastId})contextToast.HideNow(id);}
+// Review 7: a failure may take the place of the passing bookmark card; a passing card never replaces a failure (it goes
+// above it, as any passing card); two different failures coexist (« Favoris non enregistrés » and « Dossier non changé »).
+void ShowBookmarkCard(NativeChrome::ContextToast::Spec s,std::function<void(bool)> done=[](bool){}){
+    std::wstring in;if(s.error&&s.durationMs==0)for(auto id:{BookmarkUndoToastId,BookmarkNoticeToastId})if(contextToast.Showing(id)){in=id;break;}
+    SyncToastReserve();contextToast.Show(std::move(s),PageScreenRect(),std::move(done),in);}
+// A failure: the title, the reason and what to do (read aloud as one sentence by the toast), an optional button.
+void ShowBookmarkRefused(const std::wstring& title,const std::wstring& reason,const std::wstring& action=L"",std::function<void()> act=nullptr){
+    namespace CT=NativeChrome::ContextToast;CT::Spec s;s.automationId=BookmarkRefusedToastId;s.icon=CT::Icon::Error;s.error=true;s.durationMs=0;s.message=title;s.detail=reason;s.action=action;
+    Log(L"BOOKMARKS "+TRF(bookmark_failure_said,title,reason));ShowBookmarkCard(std::move(s),[act=std::move(act)](bool acted){if(acted&&act)act();});}
+// « Gérer les favoris »: the bookmarks drawer (keyboard focus in it when the toast had it).
+void ShowBookmarksDrawer(bool keyboard);
+void ManageBookmarksFromToast(){ShowBookmarksDrawer(contextToast.HasFocus());}
+// Adresse 4, failure 4: the star or a tab dropped on the favourites at 10 000 (any other cause: said, as before).
+void BookmarkAddRefused(){if(!bookmarks.HasRoom())ShowBookmarkRefused(TR(bookmark_not_added),TR(bookmark_limit_add),TR(bookmarks_manage),ManageBookmarksFromToast);else AnnounceBookmark(TR(bookmark_add_failed));}
+void ShowBookmarkSaveFailed(ProfileStore::Result r,std::function<void()> retry){
+    bookmarksSaveCause=r;namespace CT=NativeChrome::ContextToast;CT::Spec s;s.automationId=BookmarkSaveToastId;s.icon=CT::Icon::Error;s.error=true;s.durationMs=0;
+    s.message=TR(bookmark_save_failed_title);s.detail=BookmarkSaveFailedText(r);
+    // A file of a newer version is never overwritten: « Rechercher une mise à jour » (the Settings' button), never a retry that cannot work.
+    const bool newer=r==ProfileStore::Result::UnknownFormat;if(!newer)s.action=TR(bookmark_try_again);else if(UpdateCheckAvailable())s.action=TR(settings_check_updates);
+    ShowBookmarkCard(std::move(s),[newer,retry=std::move(retry)](bool acted){if(!acted)return;if(newer)CheckForUpdates();else if(retry)retry();});
+}
 void SaveBookmarks(){
     if(smoke)return;
     // Transaction under the profile lock: this window's changes (base → mine) replayed onto the file as
@@ -4622,12 +4705,12 @@ void SaveBookmarks(){
     const bool ok=r==ProfileStore::Result::Written||r==ProfileStore::Result::Unchanged;
     if(!remap.empty()){bookmarkUndo.clear();Log(L"BOOKMARKS new ids remapped (another window used them)");}
     if(ok&&bookmarks!=before){if(!bookmarks.Find(lastFolder))lastFolder=BM::BarRoot;Defer([]{BookmarksChanged();});Log(L"BOOKMARKS merged with another window's changes");}
-    if(ok){if(bookmarksSaveFailed){bookmarksSaveFailed=false;Log(L"BOOKMARKS saved again");}return;}
+    if(ok){if(bookmarksSaveFailed){bookmarksSaveFailed=false;Log(L"BOOKMARKS saved again");contextToast.Hide(BookmarkSaveToastId);}return;}
     if(r==ProfileStore::Result::Busy)Log(L"BOOKMARKS profile busy (lock timeout)");
     if(r==ProfileStore::Result::UnknownFormat)Log(L"BOOKMARKS file of an unknown format: not overwritten");
     // The data stays in memory; a sticky toast offers to try again.
     Log(L"BOOKMARKS save failed");bookmarksSaveFailed=true;
-    if(bookmarkToast.Window())bookmarkToast.Show(TR(bookmark_save_failed),[]{SaveBookmarks();},motion.ReducedMotion(),TR(downloads_action_retry),true);
+    ShowBookmarkSaveFailed(r,[]{SaveBookmarks();});
 }
 std::wstring TimeStamp(){SYSTEMTIME t;GetLocalTime(&t);wchar_t s[32];swprintf(s,32,L"%04u%02u%02u-%02u%02u%02u",t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond);return s;}
 void LoadBookmarks(){
@@ -4687,7 +4770,8 @@ void BookmarksChanged(){
     SyncFolderRename();
     if(const unsigned f=folderPicker.Folder()){const auto* n=bookmarks.Find(f);if(n&&n->kind==BM::Kind::Folder)folderPicker.Sync(BM::DisplayTitle(*n),n->icon,n->color);else folderPicker.Close(false);}   // #138
 }
-void PushUndo(std::vector<BookmarkStep> steps,std::wstring done){if(steps.empty())return;if(bookmarkUndo.size()==16)bookmarkUndo.erase(bookmarkUndo.begin());bookmarkUndo.push_back({std::move(steps),std::move(done)});}
+void PushUndo(std::vector<BookmarkStep> steps,std::wstring done){if(steps.empty())return;contextToast.Hide(BookmarkRefusedToastId);   /* Adresse 4: a change that works closes the refusal */
+    if(bookmarkUndo.size()==16)bookmarkUndo.erase(bookmarkUndo.begin());bookmarkUndo.push_back({std::move(steps),std::move(done)});}
 std::wstring UniqueFolderName(BM::Id parent){
     std::wstring name=TR(bookmark_new_folder_name);int n=1;const auto* p=bookmarks.Find(parent);if(!p)return name;
     for(bool clash=true;clash&&n<1000;){clash=false;for(BM::Id c:p->children){auto* x=bookmarks.Find(c);if(x&&x->kind==BM::Kind::Folder&&x->title==name){clash=true;name=TRF(bookmark_new_folder_numbered,TR(bookmark_new_folder_name),std::to_wstring(++n));break;}}}
@@ -4697,12 +4781,17 @@ std::wstring UniqueFolderName(BM::Id parent){
 // interprocess transaction as a normal window (no history, session or usage trace comes with it).
 BM::Id NewFolder(BM::Id parent,size_t index=BM::End){
     const BM::Id id=bookmarks.AddFolder(parent,index,UniqueFolderName(parent),NativeChrome::DownloadsUI::UnixNowMs());
-    if(!id){AnnounceBookmark(TR(bookmark_too_deep));return 0;}
+    if(!id){   // Adresse 4, failure 1: the real reason (8 levels, or 10 000 bookmarks with « Gérer les favoris »)
+        if(!bookmarks.HasRoom())ShowBookmarkRefused(TR(bookmark_folder_not_created),TR(bookmark_limit_add),TR(bookmarks_manage),ManageBookmarksFromToast);
+        else ShowBookmarkRefused(TR(bookmark_folder_not_created),TR(bookmark_depth_create));
+        return 0;}
     PushUndo({{BookmarkStep::Created,id}},TR(bookmark_undo_folder_created));SaveBookmarks();BookmarksChanged();AnnounceBookmark(TRF(bookmark_folder_created,bookmarks.Find(id)->title));return id;
 }
-void ShowBookmarkToast(const std::wstring& text){
-    bookmarkToast.SetBottomReserve(UpdateToastHeight());
-    bookmarkToast.Show(text,[]{PostMessageW(window,Shortcut,BookmarkUndoCommand,0);},motion.ReducedMotion());
+// A change with its undo, on one line: a removal (trash) or a success (check, the profile's ink); « Annuler » = Ctrl+Z.
+void ShowBookmarkToast(const std::wstring& text,bool success=false){
+    namespace CT=NativeChrome::ContextToast;CT::Spec s;s.automationId=BookmarkUndoToastId;s.icon=success?CT::Icon::Success:CT::Icon::Trash;s.line=true;s.durationMs=6000;
+    s.message=text;s.action=TR(common_undo);
+    ShowBookmarkCard(std::move(s),[](bool acted){if(acted)PostMessageW(window,Shortcut,BookmarkUndoCommand,0);});
 }
 void RemoveBookmark(BM::Id id){
     const auto* n=bookmarks.Find(id);if(!n||BM::Store::IsRoot(id))return;
@@ -4710,12 +4799,18 @@ void RemoveBookmark(BM::Id id){
     auto removed=bookmarks.Remove(id);if(!removed)return;
     BookmarkStep step;step.kind=BookmarkStep::Removed;step.id=id;step.removed=std::move(*removed);
     PushUndo({std::move(step)},folder?TR(bookmark_undo_folder_restored):TR(bookmark_undo_restored));SaveBookmarks();BookmarksChanged();
-    const std::wstring text=folder?(links?TRP(bookmark_folder_deleted_links,links,title):TRF(bookmark_folder_deleted,title)):std::wstring(TR(bookmark_deleted));
-    ShowBookmarkToast(text);AnnounceBookmark(TRF(bookmark_announce_undo_hint,text));
+    const auto sentence=[links](const std::wstring& name){return links?TRP(bookmark_folder_deleted_links,links,name):TRF(bookmark_folder_deleted,name);};
+    const std::wstring text=folder?sentence(title):std::wstring(TR(bookmark_deleted));
+    ShowBookmarkToast(folder?contextToast.Fit(sentence,title):text);AnnounceBookmark(TRF(bookmark_announce_undo_hint,text)); /* QA Adresse 18: the name shortens, never « supprimé (24 favoris) »; the reader hears it whole */
 }
 // Replays the newest entry backwards. Restoring a subtree whose folder is gone lands in "Autres favoris".
 void UndoBookmark(){
     if(bookmarkUndo.empty()){AnnounceBookmark(TR(bookmark_nothing_to_undo));return;}
+    // Adresse 4, failure 5: a restore that cannot happen changes nothing. Past the limit the step stays (« refaites Ctrl+Z »
+    // must be true); ids another window took: it never will, the step goes.
+    {size_t adding=0;bool taken=false;for(const auto& s:bookmarkUndo.back().steps)if(s.kind==BookmarkStep::Removed){adding+=s.removed.subtree.size();for(const auto& x:s.removed.subtree)if(bookmarks.Find(x.id))taken=true;}
+     if(taken){bookmarkUndo.pop_back();ShowBookmarkRefused(TR(bookmark_undo_failed),TR(bookmark_undo_changed));return;}
+     if(adding&&bookmarks.Size()+adding>BM::Store::Limit){ShowBookmarkRefused(TR(bookmark_undo_failed),TR(bookmark_limit_undo),TR(bookmarks_manage),ManageBookmarksFromToast);return;}}
     auto entry=std::move(bookmarkUndo.back());bookmarkUndo.pop_back();std::wstring note=entry.done;
     for(auto it=entry.steps.rbegin();it!=entry.steps.rend();++it){auto& s=*it;
         switch(s.kind){
@@ -4726,7 +4821,7 @@ void UndoBookmark(){
         case BookmarkStep::Readdressed:bookmarks.SetUrl(s.id,s.text);break;
         case BookmarkStep::Restyled:bookmarks.SetStyle(s.id,s.icon,s.color);break;
         }}
-    SaveBookmarks();BookmarksChanged();bookmarkToast.Dismiss();AnnounceBookmark(note);
+    SaveBookmarks();BookmarksChanged();contextToast.Hide(BookmarkUndoToastId);AnnounceBookmark(note);
 }
 std::vector<std::tuple<unsigned,int,std::wstring>> FolderChoices(BM::Id exclude){
     std::vector<std::tuple<unsigned,int,std::wstring>> out;
@@ -4783,7 +4878,7 @@ void CommitFolderRename(BM::Id id,const std::wstring& typed,const std::wstring& 
     if(title==old||!bookmarks.Rename(id,title))return;
     PushUndo({{BookmarkStep::Renamed,id,0,0,old}},TR(bookmark_undo_edit));SaveBookmarks();BookmarksChanged();
     // Never « saved » when the file was not written: the sticky retry toast is already showing.
-    AnnounceBookmark(bookmarksSaveFailed?TR(bookmark_save_failed):TR(bookmark_saved));
+    AnnounceBookmark(bookmarksSaveFailed?BookmarkSaveFailedSaid(bookmarksSaveCause):TR(bookmark_saved));
 }
 void FolderRenameDone(BM::Id id,bool committed,const std::wstring& text){
     const auto state=folderRenameState;folderRenameState={};MarkFolderRename();
@@ -4854,21 +4949,30 @@ void BookmarkStar(bool keyboard){
     if(!bookmarks.Find(lastFolder)||bookmarks.Find(lastFolder)->kind!=BM::Kind::Folder)lastFolder=BM::BarRoot;
     std::wstring title=t->title==TR(tab_new)?L"":t->title;
     const BM::Id id=bookmarks.Add(lastFolder,BM::End,title,t->uri,NativeChrome::DownloadsUI::UnixNowMs());
-    if(!id){AnnounceBookmark(TR(bookmark_add_failed));return;}
+    if(!id){BookmarkAddRefused();return;}
     PushUndo({{BookmarkStep::Created,id}},TR(bookmark_undo_add));SaveBookmarks();BookmarksChanged();
     AnnounceBookmark(TRF(bookmark_added_to,bookmarks.Find(lastFolder)->title));
     EditBookmark(id,star,alignRight,keyboard,true,keyboard?'K':0);
+}
+// Adresse 4, failure 3: the rest of the edit is saved; « Changer de dossier » reopens the bubble on it, the focus on Dossier.
+void BookmarkFolderRefused(BM::Id id){
+    ShowBookmarkRefused(TR(bookmark_folder_not_changed),TR(bookmark_depth_edit),TR(bookmark_change_folder),[id]{
+        if(!bookmarks.Find(id))return;bool alignRight=true;const RECT star=StarAnchor(alignRight);EditBookmark(id,star,alignRight,true);bookmarkPopover.FocusFolder();});
 }
 void CommitBookmark(unsigned id,const std::wstring& title,const std::wstring& url,unsigned parent){
     const auto* n=bookmarks.Find(id);if(!n)return;std::vector<BookmarkStep> steps;
     const std::wstring oldTitle=n->title,oldUrl=n->url;const BM::Id oldParent=n->parent;const size_t oldIndex=bookmarks.IndexOf(id);
     if(title!=oldTitle&&bookmarks.Rename(id,title))steps.push_back({BookmarkStep::Renamed,id,0,0,oldTitle});
     if(!url.empty()&&url!=oldUrl&&bookmarks.SetUrl(id,url))steps.push_back({BookmarkStep::Readdressed,id,0,0,oldUrl});
-    if(parent&&parent!=oldParent){if(bookmarks.Move(id,parent,BM::End)){steps.push_back({BookmarkStep::Moved,id,oldParent,oldIndex});lastFolder=parent;}else AnnounceBookmark(TR(bookmark_too_deep));}
+    bool refused=false;
+    if(parent&&parent!=oldParent){if(bookmarks.Move(id,parent,BM::End)){steps.push_back({BookmarkStep::Moved,id,oldParent,oldIndex});lastFolder=parent;}else refused=true;}
     else if(parent)lastFolder=parent;
-    if(steps.empty())return;
-    PushUndo(std::move(steps),TR(bookmark_undo_edit));SaveBookmarks();BookmarksChanged();AnnounceBookmark(TR(bookmark_saved));
+    if(!steps.empty()){PushUndo(std::move(steps),TR(bookmark_undo_edit));SaveBookmarks();BookmarksChanged();if(!refused)AnnounceBookmark(TR(bookmark_saved));}
+    if(refused)BookmarkFolderRefused(id);   // Adresse 4, failure 3: after the save (which closes an older refusal); it is what is read
 }
+// QA 16/12 Adresse 9: the edit bubble closed by a click elsewhere with an invalid address: the rest is saved, the old address kept.
+void ShowBookmarkNotice(const std::wstring& title,const std::wstring& reason=L"");
+void BookmarkAddressKept(){if(bookmarksSaveFailed)AnnounceBookmark(TR(bookmark_address_kept));else ShowBookmarkNotice(TR(bookmark_address_kept));}   /* a failed save keeps its own toast */
 void PopoverClosed(bool keyboard){
     bookmarksDrawer.holding_=false;
     if(bookmarksDrawer.Visible()){SetForegroundWindow(bookmarksDrawer.Window());SetFocus(bookmarksDrawer.Window());return;}
@@ -4968,9 +5072,16 @@ BM::Id DuplicateBookmark(BM::Id id){
     }
     PushUndo({{BookmarkStep::Created,copy}},TR(bookmark_undo_copy));SaveBookmarks();BookmarksChanged();AnnounceBookmark(TR(bookmark_copy_inserted));return copy;
 }
+// Adresse 4, failure 2: a move refused by the 8 levels (or a folder into itself, which the lists already prevent).
+void BookmarkMoveRefused(BM::Id id,BM::Id parent){
+    const auto* n=bookmarks.Find(id);const bool folder=n&&n->kind==BM::Kind::Folder;bool inside=false;
+    if(folder)for(BM::Id x:bookmarks.Subtree(id))if(x==parent)inside=true;
+    if(!bookmarks.Find(parent)){AnnounceBookmark(TR(bookmark_move_failed));return;}   // the place is gone: not a depth refusal
+    ShowBookmarkRefused(folder?TR(bookmark_folder_not_moved):TR(bookmark_not_moved),inside?TR(bookmark_into_itself):TR(bookmark_depth_move));
+}
 void MoveBookmarkTo(BM::Id id,BM::Id parent){
     const auto* n=bookmarks.Find(id);if(!n)return;const BM::Id oldParent=n->parent;const size_t oldIndex=bookmarks.IndexOf(id);
-    if(!bookmarks.Move(id,parent,BM::End)){AnnounceBookmark(TR(bookmark_move_failed));return;}
+    if(!bookmarks.Move(id,parent,BM::End)){BookmarkMoveRefused(id,parent);return;}   // Adresse 4, failure 2
     PushUndo({{BookmarkStep::Moved,id,oldParent,oldIndex}},TR(bookmark_undo_move));SaveBookmarks();BookmarksChanged();AnnounceBookmark(TRF(bookmark_moved_into,bookmarks.Find(parent)->title));
 }
 // One step within its folder (Ctrl+Maj+←/→ on the band, Alt+↑/↓ in the drawer).
@@ -5021,14 +5132,14 @@ void PromoteToBar(BM::Id id){
     const auto* f=bookmarks.Find(id);if(smoke||!f||f->kind!=BM::Kind::Folder||BM::Store::IsRoot(id)||f->children.empty())return;
     const auto r=BookmarkPromote::Commit(dataDir,BookmarksFile(),bookmarksBase,bookmarks,id,[](const BM::Store& s,BM::Id folder){return ImportOwnedFolder(s,folder);});
     if(!r.remap.empty())bookmarkUndo.clear();
-    if(!r.Saved()){Log(L"BOOKMARKS promote to bar: save failed, nothing changed");if(bookmarkToast.Window())bookmarkToast.Show(TR(bookmark_save_failed),[id]{PromoteToBar(id);},motion.ReducedMotion(),TR(downloads_action_retry),true);return;}
+    if(!r.Saved()){Log(L"BOOKMARKS promote to bar: save failed, nothing changed");ShowBookmarkSaveFailed(r.store,[id]{PromoteToBar(id);});return;}
     BookmarksChanged();
-    if(r.refused){Log(L"BOOKMARKS promote to bar: the folder changed in another window, nothing moved");const std::wstring t=TR(bookmark_promote_folder_changed);if(bookmarkToast.Window()){bookmarkToast.SetBottomReserve(UpdateToastHeight());bookmarkToast.Show(t,[]{},motion.ReducedMotion(),TR(common_ok));}AnnounceBookmark(t);return;}
+    if(r.refused){Log(L"BOOKMARKS promote to bar: the folder changed in another window, nothing moved");ShowBookmarkNotice(TR(bookmark_nothing_moved),TR(bookmark_promote_folder_changed));return;}
     if(r.moved.empty())return;
     std::vector<BookmarkStep> steps;for(const auto& m:r.moved)steps.push_back({BookmarkStep::Moved,m.id,m.parent,m.index});   // committed ids (after remap)
     if(r.removed){BookmarkStep st;st.kind=BookmarkStep::Removed;st.id=r.folder;st.removed=*r.removed;steps.push_back(std::move(st));}   // undone first: the folder comes back before its children
     PushUndo(std::move(steps),TR(bookmark_undo_move));
-    const std::wstring text=TRP(bookmark_promoted_to_bar,r.moved.size());ShowBookmarkToast(text);AnnounceBookmark(TRF(bookmark_announce_undo_hint,text));
+    const std::wstring text=TRP(bookmark_promoted_to_bar,r.moved.size());ShowBookmarkToast(text,true);AnnounceBookmark(TRF(bookmark_announce_undo_hint,text));
 }
 namespace BookmarkMenu{enum{OpenTab=1,OpenAll,Edit,Duplicate,Copy,Delete,NewFolderItem,AddHere,ToggleBar,Promote,Customize};}
 // The rows of a bookmark's own menu (tests read them: #138 « Personnaliser… » under « Renommer… », folders only).
@@ -5111,16 +5222,14 @@ void CreateBookmarkSurfaces(){
     p.newFolder=[](unsigned parent)->unsigned{return NewFolder(parent);};
     p.folders=[](unsigned id){const auto* n=bookmarks.Find(id);return FolderChoices(n&&n->kind==BM::Kind::Folder?id:0);};
     p.choose=[](const std::vector<CM::Item>& items,RECT anchor,bool keyboard){return contextMenu.Track(items,{anchor.left,anchor.bottom},&anchor,keyboard,motion.ReducedMotion());};
-    p.closed=PopoverClosed;p.announce=AnnounceBookmark;
+    p.closed=PopoverClosed;p.announce=AnnounceBookmark;p.addressKept=BookmarkAddressKept;   // QA Adresse 9
     p.look=[](unsigned id){const auto* n=bookmarks.Find(id);return n&&n->kind==BM::Kind::Folder?FolderStyle::Resolve(n->icon,n->color):FolderStyle::Look{};};   // #138
     if(!bookmarkPopover.Create(instance,window,base,std::move(p)))Log(L"BOOKMARKS popover unavailable");
-    if(!bookmarkToast.Create(instance,window,base))Log(L"BOOKMARKS toast unavailable");
     NativeChrome::FolderPicker::Hooks fp;   // #138 the picker as a popover
     fp.restyle=[](unsigned id,const std::string& icon,const std::string& color){return RestyleFolder(id,icon,color);};
     fp.closed=[](bool keyboard){CustomizeVisit(0);chrome.bandOpen=0;InvalidateChrome();PopoverClosed(keyboard);};
     fp.announce=AnnounceBookmark;
     if(!folderPicker.Create(instance,window,base,std::move(fp)))Log(L"BOOKMARKS folder picker unavailable");
-    bookmarkToast.returnFocus_=[]{FocusPage();};
     NativeChrome::BookmarksUI::Drawer::Hooks d;
     d.schedule=[](NativeChrome::Motion::Time now){ScheduleMotion(now);};
     d.open=[](const std::wstring& url,bool newTab){bookmarksDrawer.Hide(false,true);OpenBookmarkUrl(url,newTab?2:0);};
@@ -5145,9 +5254,11 @@ void CreateBookmarkSurfaces(){
 // written gets its undo step and « déplacé » announcement, from the committed ids; a failed write keeps the sticky
 // retry (which re-checks the same identities and profile); an item or place that changed elsewhere moves nothing and
 // says so.
-void ShowBookmarkNotice(const std::wstring& text){
-    if(bookmarkToast.Window()){bookmarkToast.SetBottomReserve(UpdateToastHeight());bookmarkToast.Show(text,[]{},motion.ReducedMotion(),TR(common_ok));}
-    AnnounceBookmark(text);
+// Adresse 17: an information (i, white 50 %), its reason on two lines, no button (nothing to repair), gone after 6 s.
+// A single sentence (« Adresse non valide : l'ancienne est gardée ») stays on one line.
+void ShowBookmarkNotice(const std::wstring& title,const std::wstring& reason){
+    namespace CT=NativeChrome::ContextToast;CT::Spec s;s.automationId=BookmarkNoticeToastId;s.icon=CT::Icon::Info;s.durationMs=6000;s.message=title;s.detail=reason;s.wrap=true;s.line=reason.empty();
+    Log(L"BOOKMARKS "+(reason.empty()?title:TRF(bookmark_failure_said,title,reason)));ShowBookmarkCard(std::move(s));
 }
 void CommitBookmarkDrop(const BookmarkMove::Request& q,Workspace* owner){
     if(WorkspaceNow()!=owner||WorkspaceParked()){Log(L"BOOKMARKS drag cancelled: the profile changed");return;}
@@ -5157,16 +5268,16 @@ void CommitBookmarkDrop(const BookmarkMove::Request& q,Workspace* owner){
     if(!r.remap.empty()){bookmarkUndo.clear();Log(L"BOOKMARKS new ids remapped (another window used them)");}
     if(r.outcome==BookmarkMove::Outcome::SaveFailed){
         Log(L"BOOKMARKS drag drop not saved");bookmarksSaveFailed=true;
-        if(bookmarkToast.Window()){bookmarkToast.SetBottomReserve(UpdateToastHeight());bookmarkToast.Show(TR(bookmark_save_failed),[q,owner]{CommitBookmarkDrop(q,owner);},motion.ReducedMotion(),TR(downloads_action_retry),true);}
-        AnnounceBookmark(TR(bookmark_save_failed));return;
+        ShowBookmarkSaveFailed(r.store,[q,owner]{CommitBookmarkDrop(q,owner);});
+        Log(L"BOOKMARKS "+BookmarkSaveFailedSaid(r.store));return;   /* the toast reads it */
     }
     if(bookmarksSaveFailed){bookmarksSaveFailed=false;Log(L"BOOKMARKS saved again");}
     if(!bookmarks.Find(lastFolder))lastFolder=BM::BarRoot;
     BookmarksChanged();
     switch(r.outcome){
-    case BookmarkMove::Outcome::Gone:Log(L"BOOKMARKS drag cancelled: the item changed in another window");ShowBookmarkNotice(TR(bookmark_drop_gone));return;
-    case BookmarkMove::Outcome::TargetChanged:Log(L"BOOKMARKS drag cancelled: the place changed in another window");ShowBookmarkNotice(TR(bookmark_drop_target_changed));return;
-    case BookmarkMove::Outcome::Refused:AnnounceBookmark(TR(bookmark_too_deep));return;
+    case BookmarkMove::Outcome::Gone:Log(L"BOOKMARKS drag cancelled: the item changed in another window");ShowBookmarkNotice(TR(bookmark_nothing_moved),TR(bookmark_drop_gone));return;
+    case BookmarkMove::Outcome::TargetChanged:Log(L"BOOKMARKS drag cancelled: the place changed in another window");ShowBookmarkNotice(TR(bookmark_nothing_moved),TR(bookmark_drop_target_changed));return;
+    case BookmarkMove::Outcome::Refused:{ShowBookmarkRefused(q.source.kind==BM::Kind::Folder?TR(bookmark_folder_not_moved):TR(bookmark_not_moved),TR(bookmark_depth_move));return;}   // Adresse 4, failure 2
     case BookmarkMove::Outcome::Unchanged:Log(L"BOOKMARKS drag dropped where it was");return;
     default:break;
     }
@@ -5318,7 +5429,7 @@ void CommitFavoriteDrag(){
     if(!t)return;
     if(!target.valid){if(target.duplicate!=-1)AnnounceBookmark(TRF(bookmark_already_in,FavoriteFolderName(target.parent!=BM::NoId?target.parent:BM::BarRoot)));FavoriteFlyHome();return;}
     const BM::Id id=bookmarks.Add(target.parent,target.index,FavoriteTitle(t),t->uri,NativeChrome::DownloadsUI::UnixNowMs());
-    if(!id){AnnounceBookmark(TR(bookmark_add_failed));FavoriteFlyHome();return;}
+    if(!id){BookmarkAddRefused();FavoriteFlyHome();return;}
     tabDrag.favorite=false;tabDrag.fav={};chrome.bandTab={};chrome.gridTab={};chrome.bandDropInto=-1;chrome.liftedIndex=-1;   // the tab shows again in its place at once
     PushUndo({{BookmarkStep::Created,id}},TR(bookmark_undo_add));SaveBookmarks();BookmarksChanged();
     AnnounceBookmark(TRF(bookmark_added_to,FavoriteFolderName(target.parent)));Log(L"BOOKMARKS tab dropped on the favorites");
@@ -5412,8 +5523,8 @@ bool SmokeBookmarks(){
     const BM::Id folder=NewFolder(BM::BarRoot);if(!folder)return fail(L"new folder");
     MoveBookmarkTo(id,folder);if(bookmarks.CountLinks(folder)!=1||chrome.bandItems.size()!=1||!chrome.bandItems[0].folder)return fail(L"move into folder");
     const size_t index=bookmarks.IndexOf(folder);RemoveBookmark(folder);
-    if(bookmarks.Find(folder)||bookmarks.Find(id)||!bookmarkToast.Visible())return fail(L"removing a folder must be immediate, with the undo toast");
-    UndoBookmark();if(!bookmarks.Find(folder)||bookmarks.IndexOf(folder)!=index||bookmarks.Find(id)->parent!=folder||bookmarkToast.Visible())return fail(L"undo must restore the folder, same ids and place, and close the toast");
+    if(bookmarks.Find(folder)||bookmarks.Find(id)||!contextToast.Visible(BookmarkUndoToastId))return fail(L"removing a folder must be immediate, with the undo toast");
+    UndoBookmark();if(!bookmarks.Find(folder)||bookmarks.IndexOf(folder)!=index||bookmarks.Find(id)->parent!=folder||contextToast.Visible(BookmarkUndoToastId))return fail(L"undo must restore the folder, same ids and place, and close the toast");
     const BM::Id copy=DuplicateBookmark(folder);if(!copy||bookmarks.IndexOf(copy)!=index+1||bookmarks.CountLinks(copy)!=1)return fail(L"duplicate goes right after the original, with its contents");
     for(int i=0;i<40;++i)bookmarks.Add(BM::BarRoot,BM::End,L"Exemple "+std::to_wstring(i),L"https://example.com/"+std::to_wstring(i),0);
     BookmarksChanged();if(!chrome.band.overflow||chrome.band.visible>=(int)chrome.bandItems.size()||chrome.band.visible<1)return fail(L"overflow » expected with 42 items");
@@ -5423,7 +5534,7 @@ bool SmokeBookmarks(){
     bookmarksDrawer.KeyForTest(VK_ESCAPE);if(!bookmarksDrawer.Query().empty()||!bookmarksDrawer.Visible())return fail(L"Escape clears the search first");
     bookmarksDrawer.Hide(false,false);if(bookmarksDrawer.Visible())return fail(L"drawer close");
     while(!bookmarks.Root(BM::BarRoot).children.empty())bookmarks.Remove(bookmarks.Root(BM::BarRoot).children.front());
-    bookmarkUndo.clear();bookmarkToast.HideNow();t->uri=savedUri;t->home=savedHome;BookmarksChanged();
+    bookmarkUndo.clear();contextToast.HideNow();t->uri=savedUri;t->home=savedHome;BookmarksChanged();
     if(chrome.bandShown||chrome.ContentTop()!=81||top()!=S(81))return fail(L"an empty bar must disappear (auto)");
     Log(L"SMOKE bookmarks: Ctrl+D saves at once (band shown, page 81 -> 121 DIP), popover Escape keeps it, invalid address stays red until valid, edit + undo, folder move, delete + undo toast, duplicate, overflow at 42 items, drawer search");
     return true;
@@ -5881,14 +5992,14 @@ LRESULT CALLBACK AddressProc(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PT
     if(msg==WM_CONTEXTMENU){AddressContextMenu(l);return 0;}
     if(msg==WM_SETFOCUS){const LRESULT r=DefSubclassProc(h,msg,w,l);static NativeUI::AccentCaret caret;const auto a=NativeChrome::Design::Accent::Get();
         const COLORREF field=NativeChrome::Design::NativeGray(NativeChrome::Design::Surface::raised);caret.Apply(h,field,NativeUI::AccentCaret::Mix(field,RGB(std::lround(a.r*255),std::lround(a.g*255),std::lround(a.b*255)),NativeChrome::Design::Accent::caretOpacity),std::max(1,S(1)),S(18));return r;}
-    if(msg==WM_KILLFOCUS&&!contextMenu.Open()){HideSuggestions();editing=false;ShowWindow(h,SW_HIDE);InvalidateRect(window,nullptr,FALSE);}
+    if(msg==WM_KILLFOCUS&&!contextMenu.Open()){const HWND to=(HWND)w;const bool app=!to||GetAncestor(to,GA_ROOTOWNER)!=window; /* QA Adresse 2: the typed text stays; Alt+Tab or the bar gives the keyboard back later, the page does not */if(editing)addressLeftForApp=app;KeepAddressDraft(app||to==window);HideSuggestions();editing=false;ShowWindow(h,SW_HIDE);InvalidateRect(window,nullptr,FALSE);}
     if(msg==WM_KEYDOWN&&(w==VK_BACK||w==VK_DELETE))addressDeleting=true;
     if(msg==WM_KEYDOWN&&(w==VK_UP||w==VK_DOWN)&&suggestions.Visible()&&!addressKeys.composing){MoveSuggestion(w==VK_UP?-1:1);return 0;}
     if(msg==WM_KEYDOWN&&w==VK_DELETE&&GetKeyState(VK_SHIFT)<0&&suggestions.Visible()){const int a=suggestions.Active();if(a>=0&&a<(int)suggestions.Data().rows.size()&&suggestions.Data().rows[a].kind==AddressBar::Kind::Site&&!suggestions.Data().rows[a].popular){RemoveSuggestion(a);return 0;}}
-    if(msg==WM_KEYDOWN&&w==VK_ESCAPE&&addressKeys.HandleKey(VK_ESCAPE)){if(EscapeSuggestions())return 0;editing=false;ShowWindow(h,SW_HIDE);FocusPage();Update();return 0;}
+    if(msg==WM_KEYDOWN&&w==VK_ESCAPE&&addressKeys.HandleKey(VK_ESCAPE)){if(EscapeSuggestions())return 0;if(auto a=Active())a->addressDraft={}; /* Échap: back to the page's address */editing=false;ShowWindow(h,SW_HIDE);FocusPage();Update();return 0;}
     if(msg==WM_KEYDOWN&&w==VK_RETURN&&addressKeys.HandleKey(VK_RETURN)&&suggestions.Visible()){OpenSuggestion(suggestions.Active());return 0;}
-    if(msg==WM_KEYDOWN&&w==VK_RETURN&&addressKeys.returnHandled){int n=GetWindowTextLengthW(h);std::wstring s(n+1,0);GetWindowTextW(h,s.data(),n+1);s.resize(n);editing=false;ShowWindow(h,SW_HIDE);{const auto d=Destination(s);if(IsSandboxUri(d))OpenSandbox(Active());else Navigate(Active(),d);}FocusPage();return 0;}
-    if(msg==WM_KEYDOWN&&w==VK_TAB&&addressKeys.HandleKey(VK_TAB)){editing=false;ShowWindow(h,SW_HIDE);SetFocus(window);keyboardFocus=chrome.Enabled('C')?'C':chrome.Enabled('K')?'K':'Y';keyboardModality=true;InvalidateRect(window,nullptr,FALSE);SyncAccessibility();return 0;}
+    if(msg==WM_KEYDOWN&&w==VK_RETURN&&addressKeys.returnHandled){int n=GetWindowTextLengthW(h);std::wstring s(n+1,0);GetWindowTextW(h,s.data(),n+1);s.resize(n);if(auto a=Active())a->addressDraft={}; /* sent: nothing kept */editing=false;ShowWindow(h,SW_HIDE);{const auto d=Destination(s);if(IsSandboxUri(d))OpenSandbox(Active());else Navigate(Active(),d);}FocusPage();return 0;}
+    if(msg==WM_KEYDOWN&&w==VK_TAB&&addressKeys.HandleKey(VK_TAB)){KeepAddressDraft(true); /* QA Adresse 2: Tab to the bar keeps the typed text */editing=false;ShowWindow(h,SW_HIDE);SetFocus(window);keyboardFocus=chrome.Enabled('C')?'C':chrome.Enabled('K')?'K':'Y';keyboardModality=true;InvalidateRect(window,nullptr,FALSE);SyncAccessibility();return 0;}
     return DefSubclassProc(h,msg,w,l);
 }
 // ---- Panneau latéral (#127, variante A finale) ----------------------------------------------------------------
@@ -5947,7 +6058,7 @@ void ApplyLayout(){
     for(auto& t:pages)if(t&&t->holed){if(t->host&&IsWindow(t->host))SetWindowRgn(t->host,nullptr,TRUE);t->holed=false;}
     chrome.sidebar=want;sidebarReady=false;sidebarShownTab=-1;chrome.ResetTabMotion();   // the other layout starts settled
     if(window){HideSuggestions();chrome.latched=0;CloseDownloadSurfaces(false);audioPanel.Close(false);if(!keepSettingsAcrossLayout)settingsDrawer.Hide(false,false);historyDrawer.Hide(false,false);bookmarksDrawer.Hide(false,false);
-        Layout();bookmarkToast.Reposition();RepositionElementSurfaces();}
+        Layout();RepositionElementSurfaces();}
     Log(want?L"LAYOUT side panel":L"LAYOUT top bar");
 }
 // The compact « » » popover (grid B « compact, 40 »): every bookmark in a card at the column's right, over the page
@@ -5962,7 +6073,6 @@ void SidebarPrepare(){
     // Drawers start under the window bar: 40 in the complete layout, 25 in the compact one (Paper 07 / 11); in Focus at the
     // page's top (4, under the annotation banner when it is there).
     V::DrawerTopValue()=!chrome.sidebar?V::top:chrome.sideHidden?std::max(chrome.annotationBand,SBar::Zone::inset):(SidebarEffective()==SBar::Mode::Compact?SBar::Zone::compactDrawerTop:SBar::Zone::drawerTop);
-    if(window){bookmarkToast.pageLeftPx=chrome.sidebar?S(DrawerReserveDip()>0?std::max(chrome.SidebarZoneLeft(),chrome.side.drawerDock+DrawerReserveDip()+SBar::Zone::inset):chrome.SidebarZoneLeft()):0; /* #143: after a drawer docked against the panel */bookmarkToast.pageBottomPx=chrome.sidebar?S(SBar::Zone::inset):0;}
     if(!chrome.sidebar){chrome.sidebarResizable=false;chrome.sidebarEdge=0;LogLayout();return;}const double now=SidebarNowMs();const auto mode=SidebarEffective();
     // The complete width: the profile's « side-width », or the edge being dragged.
     if(!SidebarEdgeDragging()){const auto mnow=NativeChrome::Motion::Now();const float saved=SBar::Resize::Clamp((float)settings.sideWidth);
@@ -6427,7 +6537,7 @@ case WM_DPICHANGED:{contentTransition.Cancel();auto r=(RECT*)l;const RECT m=InFu
     LayoutUpdateToast();
 #endif
     return 0;}
-case WM_SIZE:if(fullscreenTraceAt){RECT r{};GetWindowRect(h,&r);FullscreenStep(L"window "+RectText(r)+(w==SIZE_MAXIMIZED?L" maximized":w==SIZE_MINIMIZED?L" minimized":L" normal"));}HideSuggestions();FormsHideAll();motionMinimized=w==SIZE_MINIMIZED;contentTransition.Cancel(); /* resize / minimise / maximise */AnnotationWindowState();if(!motionMinimized){Layout();audioPanel.OwnerChanged();downloadDrawer.Reposition();settingsDrawer.Reposition();historyDrawer.Reposition();bookmarksDrawer.Reposition();bookmarkToast.Reposition();RepositionElementSurfaces();}else{CloseDownloadSurfaces(false);audioPanel.Close(false);settingsDrawer.Hide(false,false);historyDrawer.Hide(false,false);bookmarksDrawer.Hide(false,false);bookmarkPopover.Hide();bookmarkToast.HideNow();}ScheduleMotion(NativeChrome::Motion::Now()); /* i18n-exempt: fullscreen log trace */
+case WM_SIZE:if(fullscreenTraceAt){RECT r{};GetWindowRect(h,&r);FullscreenStep(L"window "+RectText(r)+(w==SIZE_MAXIMIZED?L" maximized":w==SIZE_MINIMIZED?L" minimized":L" normal"));}HideSuggestions();FormsHideAll();motionMinimized=w==SIZE_MINIMIZED;contentTransition.Cancel(); /* resize / minimise / maximise */AnnotationWindowState();if(!motionMinimized){Layout();audioPanel.OwnerChanged();downloadDrawer.Reposition();settingsDrawer.Reposition();historyDrawer.Reposition();bookmarksDrawer.Reposition();RepositionElementSurfaces();}else{CloseDownloadSurfaces(false);audioPanel.Close(false);settingsDrawer.Hide(false,false);historyDrawer.Hide(false,false);bookmarksDrawer.Hide(false,false);bookmarkPopover.Hide();HideBookmarkToasts();}ScheduleMotion(NativeChrome::Motion::Now()); /* i18n-exempt: fullscreen log trace */
 #ifdef BROWSER_UPDATES
     // Minimised: the toast stops its clock/timer (zero wakes); otherwise SetOwnerVisible(true)
     // re-lays the card out (bottom-left anchor, drawer reserve kept).
@@ -6435,7 +6545,7 @@ case WM_SIZE:if(fullscreenTraceAt){RECT r{};GetWindowRect(h,&r);FullscreenStep(L
 #endif
     return 0;
 case WM_PARENTNOTIFY:{const UINT e=LOWORD(w);if(e==WM_LBUTTONDOWN||e==WM_RBUTTONDOWN||e==WM_MBUTTONDOWN||e==WM_XBUTTONDOWN||e==0x0246 /* WM_POINTERDOWN */){ContentTransitionInput(L"click");if(chrome.sidebarPopover)SidebarPopover(false);}break;}
-case WM_MOVE:contentTransition.Cancel();RepositionElementSurfaces();HideSuggestions();FormsHideAll();SyncStatusBubble();audioPanel.OwnerChanged();downloadDrawer.Reposition();settingsDrawer.Reposition();historyDrawer.Reposition();bookmarksDrawer.Reposition();bookmarkToast.Reposition();AnnotationOwnerMoved();if(bookmarkPopover.Visible())bookmarkPopover.Hide();
+case WM_MOVE:contentTransition.Cancel();RepositionElementSurfaces();HideSuggestions();FormsHideAll();SyncStatusBubble();audioPanel.OwnerChanged();downloadDrawer.Reposition();settingsDrawer.Reposition();historyDrawer.Reposition();bookmarksDrawer.Reposition();AnnotationOwnerMoved();if(bookmarkPopover.Visible())bookmarkPopover.Hide();
 #ifdef BROWSER_UPDATES
     LayoutUpdateToast();
 #endif
@@ -6479,7 +6589,7 @@ case WM_COPYDATA:if(const int answer=ProfileCopyDataMessage(l))return answer;bre
 case WM_DROPFILES:{HDROP drop=(HDROP)w;const UINT n=DragQueryFileW(drop,0xFFFFFFFF,nullptr,0);int opened=0;
     for(UINT i=0;i<n&&i<32;++i){const UINT len=DragQueryFileW(drop,i,nullptr,0);if(!len)continue;std::wstring path(len+1,L'\0');DragQueryFileW(drop,i,path.data(),len+1);path.resize(len);NewTab(AddressBar::FileUrlFromPath(path));++opened;}
     DragFinish(drop);if(opened){Select((int)pages.size()-1);Log(L"OPEN dropped files: "+std::to_wstring(opened));}return 0;}
-case WM_ACTIVATE:if(LOWORD(w)!=WA_INACTIVE){vaultKeyShownAt=GetTickCount64();PublishProfileWindow();settingsDrawer.RefreshDefaultBrowser();}   /* review N6: the key re-arms when the window is activated */
+case WM_ACTIVATE:if(LOWORD(w)!=WA_INACTIVE){vaultKeyShownAt=GetTickCount64();PublishProfileWindow();settingsDrawer.RefreshDefaultBrowser();if(addressLeftForApp&&!HIWORD(w)){addressLeftForApp=false;Defer([]{if(GetForegroundWindow()==window&&GetAsyncKeyState(VK_LBUTTON)>=0&&GetAsyncKeyState(VK_RBUTTON)>=0)RestoreAddressDraft();}); /* back by a click: the click decides */} /* QA Adresse 2: back from Alt+Tab, the field and its text */}   /* review N6: the key re-arms when the window is activated */
     SplitFramesEvaluate(); /* split view hover frames: they leave with the window's activation, the pointer poll starts again with it */
     if(chrome.floating)FocusEvaluate(); /* Mode Focus: the pointer poll runs while the window is in front (or the panel still shows) */if(chrome.sideHidden)SideFocusEvaluate(); /* #127: the same for the column's left band */
     if(LOWORD(w)==WA_INACTIVE){FormsHideAll();CancelTabDrag(true);if(GetCapture()==h)ReleaseCapture();UpdateInteraction(0,0);}else if(!smoke&&!halted)Defer([]{if(!bandDrag.active)SaveBookmarks();if(sessionReady){SaveHistory();SaveDownloads();if(!WorkspaceParked())historyDrawer.Changed();DownloadsChanged();}}); /* pick up the other windows' changes, a wipe included (S5) */return 0;
@@ -7605,5 +7715,5 @@ int WINAPI wWinMain(HINSTANCE hi,HINSTANCE,LPWSTR args,int show){
      SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",nullptr);}
     StartWorkspaces();
     StartEngine(); // loader, probe, environment; a failure opens the recovery dialog
-    MSG msg;while(GetMessageW(&msg,nullptr,0,0)>0){if(motionLab.Window()&&IsDialogMessageW(motionLab.Window(),&msg))continue;if(msg.message==WM_KEYDOWN||msg.message==WM_SYSKEYDOWN){int cmd=Key((UINT)msg.wParam);if(cmd){keyboardModality=true;Command(cmd);SyncAccessibility();continue;}}TranslateMessage(&msg);DispatchMessageW(&msg);}KeepsAfterEngine();StopEngineStart();engineStart.reset();environment.set(nullptr);if(loader)FreeLibrary(loader);RunPendingRelaunch();suggestions.Dispose();downloadPanel.Dispose();downloadDrawer.Dispose();settingsDrawer.Dispose();historyDrawer.Dispose();bookmarkPopover.Dispose();bookmarkToast.Dispose();bookmarksDrawer.Dispose();contextMenu.Dispose();splitOverlay.Dispose();splitFrames.Dispose();statusBubble.Dispose();motionLab.Dispose();chrome.Dispose();DeleteObject(font);DeleteObject(paper);for(auto name:NativeChrome::FontFiles)RemoveFontResourceExW((base+L"\\assets\\fonts\\"+name).c_str(),FR_PRIVATE,nullptr);CoUninitialize();return halted?2:0;
+    MSG msg;while(GetMessageW(&msg,nullptr,0,0)>0){if(motionLab.Window()&&IsDialogMessageW(motionLab.Window(),&msg))continue;if(msg.message==WM_KEYDOWN||msg.message==WM_SYSKEYDOWN){int cmd=Key((UINT)msg.wParam);if(cmd){keyboardModality=true;Command(cmd);SyncAccessibility();continue;}}TranslateMessage(&msg);DispatchMessageW(&msg);}KeepsAfterEngine();StopEngineStart();engineStart.reset();environment.set(nullptr);if(loader)FreeLibrary(loader);RunPendingRelaunch();suggestions.Dispose();downloadPanel.Dispose();downloadDrawer.Dispose();settingsDrawer.Dispose();historyDrawer.Dispose();FinishHistoryRemoval();bookmarkPopover.Dispose();bookmarksDrawer.Dispose();contextMenu.Dispose();splitOverlay.Dispose();splitFrames.Dispose();statusBubble.Dispose();motionLab.Dispose();chrome.Dispose();DeleteObject(font);DeleteObject(paper);for(auto name:NativeChrome::FontFiles)RemoveFontResourceExW((base+L"\\assets\\fonts\\"+name).c_str(),FR_PRIVATE,nullptr);CoUninitialize();return halted?2:0;
 }
