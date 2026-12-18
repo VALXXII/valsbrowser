@@ -715,7 +715,7 @@ def j_e2(j):
     F.real_click_chat('button.m'); time.sleep(0.6); F.real_click_chat(text='Opus 5.5'); time.sleep(0.8); F.close_menus()
     F.real_click_chat('button.tb.mode'); time.sleep(0.6); F.real_click_chat(text='Modifier seul'); time.sleep(0.6); F.close_menus()
     st = F.chat_state('bubble'); j.inv.m.model, j.inv.m.mode = st.get('model'), st.get('mode')
-    j.step('Opus 5.5 and « Modifier seul » (acceptEdits) chosen in A', 'Opus' in (st.get('model') or '') and 'Accept' in (st.get('mode') or ''), st)
+    j.step('Opus 5.5 and « Modifier seul » (acceptEdits) chosen in A', 'Opus' in (st.get('model') or '') and 'Modifier seul' in (st.get('mode') or ''), st)   # the French word since QC chat (« Accept edits » before)
     j.send('a.btn-primary', 'reply', token='jetonE2a'); j.close()
     j.open_on('div.hero-visual', 'B (new)')
     seen = set(); t0 = time.time()
