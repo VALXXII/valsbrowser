@@ -189,14 +189,15 @@ static void ControllerInstalledButNotDetected() {
     // No disabled install button left behind: the Microsoft page becomes the main action, and the
     // body no longer invites to install from here.
     CHECK(f.last.manualPrimary && f.last.diagnosis.body.find(L"reste introuvable") != std::wstring::npos);
-    CHECK(f.last.diagnosis.body.find(L"Vous pouvez l'installer") == std::wstring::npos && f.last.note.find(L"code 0") != std::wstring::npos);
+    CHECK(f.last.diagnosis.body.find(L"Vous pouvez l'installer") == std::wstring::npos && f.last.note.find(L"a terminé") != std::wstring::npos);
     CHECK(!c.Install() && f.installs == 1);   // no repair loop
     // An « already installed » non-zero exit with nothing found: shown as is, no loop either.
     Fake g; g.probe = Missing();
     WR::Controller d(g.Hooks());
     d.Attempt(); d.Install(); d.Progress(WR::Phase::Installing);
     d.InstallFinished(Finished(0x80040c01));
-    CHECK(g.last.note.find(L"0x80040C01") != std::wstring::npos && !g.last.canInstall);
+    CHECK(g.last.note.find(L"erreur") != std::wstring::npos && g.last.note.find(L"page Microsoft WebView2") != std::wstring::npos &&
+          g.last.note.find(L"0x") == std::wstring::npos && !g.last.canInstall);   // the reason and the next step, never the code
     // A non-zero exit but the runtime IS found afterwards: detection wins.
     Fake h; h.probe = Missing();
     WR::Controller e(h.Hooks());
@@ -379,6 +380,15 @@ static void Messages() {
     CHECK(WR::InstallMessage(r).find(L"continue en arrière-plan") != std::wstring::npos);
     r.outcome = O::DownloadTimeout;
     CHECK(WR::InstallMessage(r).find(L"5 minutes") != std::wstring::npos);
+    // Every failure ends with what to do next, and no code (QA 16/12 Téléchargements 13).
+    for (O o : {O::Http, O::Rejected, O::TooLarge, O::Storage, O::Trust, O::Publisher, O::Unexpected, O::Launch, O::Timeout}) {
+        WR::InstallReport x; x.outcome = o; x.code = o == O::Http ? 503 : 0x800B0100;
+        const auto m = WR::InstallMessage(x);
+        CHECK(m.find(L"réessayez") != std::wstring::npos || m.find(L"Réessayez") != std::wstring::npos);
+        CHECK(m.find(L"0x") == std::wstring::npos && m.find(L"503") == std::wstring::npos);
+    }
+    { WR::InstallReport x; x.outcome = O::Finished; x.code = 0x80040c01;
+      CHECK(WR::InstallMessage(x).find(L"page Microsoft WebView2") != std::wstring::npos && WR::InstallMessage(x).find(L"0x") == std::wstring::npos); }
     // The status line says what Quitter really does in each phase.
     Fake f; f.probe = Missing();
     WR::Controller c(f.Hooks());

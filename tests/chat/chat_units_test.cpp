@@ -1260,7 +1260,7 @@ static void TestReason() {
              "Bad \x07 bell", "Bad \x1b]0;title\x07 escape", "Hidden \xE2\x80\xAE reversed", "Zero\xE2\x80\x8Bwidth", "Bad \xC3 utf-8", "Overlong \xC0\xAF",
              "-----BEGIN RSA PRIVATE KEY-----", "ssh-rsa AAAAB3NzaC1yc2E",
              // the coordinator's review (16 Dec 2026): what got through the first version
-             "ENOENT:/home/val/x", "file:/home/x", "open:/mnt/c/Users/x", "path:C:foo", "C:secret.txt", "cannot read /root", "/etc: denied",
+             "ENOENT:/home/jdupont/x", "file:/home/x", "open:/mnt/c/Users/x", "path:C:foo", "C:secret.txt", "cannot read /root", "/etc: denied",
              "Line\xE2\x80\xA8" "separator", "Para\xE2\x80\xA9" "separator", "soft\xC2\xAD" "hyphen", "mongolian\xE1\xA0\x8E" "separator",
              "tag\xF3\xA0\x81\x81" "char", "mot de passe incorrect", "bad passphrase", "pwd mismatch", "jeton expir\xC3\xA9",
              "cl\xC3\xA9 priv\xC3\xA9" "e absente", "Cl\xC3\xA9 API refus\xC3\xA9" "e", "Invalid key 8f3a9c2b1d4e77a0", "bad \xF5\x80\x80\x80 byte", "bad \xFF byte", "This line is much too long to be a short reason: it goes on and on about what the "

@@ -114,9 +114,10 @@ inline Adoption Adopt(const std::wstring& dataDir, const std::wstring& legacyFil
     return a;
 }
 // Hands URLs to a new window: written durably before any launch, so a failed or crashed launch
-// leaves them as an orphan session (restored at the next start), never lost.
-inline bool WriteHandover(const std::wstring& dataDir, const std::wstring& id, const std::string& sessionText) {
-    ProfileStore::Lock lock(dataDir, 10000); if (!lock.Held()) return false;
+// leaves them as an orphan session (restored at the next start), never lost. `busy`: set when the
+// profile lock was not had (another window writing): the failure says so (QA Fenêtres 9).
+inline bool WriteHandover(const std::wstring& dataDir, const std::wstring& id, const std::string& sessionText, bool* busy = nullptr) {
+    ProfileStore::Lock lock(dataDir, 10000); if (!lock.Held()) { if (busy) *busy = true; return false; }
     std::error_code ec; std::filesystem::create_directories(Dir(dataDir), ec);
     return ProfileStore::WriteAtomic(File(dataDir, id), sessionText);
 }
