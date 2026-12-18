@@ -273,6 +273,12 @@ svg.i { display: block; flex-shrink: 0; }
 .cb-say .cb-tx { white-space: pre-wrap; flex: 1 1 0%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .cb-p { color: var(--plus); } .cb-m { color: var(--minus); }
 .cb-tx .fail-tag { color: var(--danger); }
+/* a failed step's « Échec · {raison} » (Designer's text; provisional place, not drawn): a line of its own under the words,
+   aligned with them (12 marker + 8 gap), one line cut with « … », the failure's red; the row grows by one line */
+.cb-row.cb-fail { flex-wrap: wrap; row-gap: 0; }
+.cb-row.cb-fail > .cb-tx { flex: 1 1 0%; }   /* its words stay on the marker's line and shrink there (the name cut in its middle) */
+.cb-row .cb-why { flex: 0 0 100%; box-sizing: border-box; padding-left: 20px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre;
+  font-size: 12px; line-height: 16px; color: #FF8A80; }
 /* « 8 étapes plus tôt »: #FFFFFF66, the chevron 11 px at 45 % turned 180° (folded), 0° (unfolded, cas 3) */
 .cb-earlier { align-self: flex-start; color: #FFFFFF66; border-radius: 4px; transition: color 120ms ease; }
 .cb-earlier .cb-chev { width: 11px; height: 11px; opacity: .45; flex-shrink: 0; transform: rotate(180deg); transition: transform 150ms var(--ease-out), opacity 120ms ease; }
@@ -326,7 +332,7 @@ svg.i { display: block; flex-shrink: 0; }
 .cb-state svg { width: 12px; height: 12px; opacity: .5; color: #FFFFFF; }
 /* cas 13 (and Chief: the commands too): a failed row — its name #FFFFFF80, its folder #FFFFFF4D, a red cross (#FF7B6E) and
    « échec » (#FF8A80, 12/16) 4 px apart, right-aligned in 64 px (the +/− columns' place); it opens nothing */
-.cb-state.cb-fstate { width: 64px; gap: 4px; color: #FF8A80; }
+.cb-state.cb-fstate { width: auto; min-width: 64px; gap: 4px; color: #FF8A80; }   /* the short reason (« × accès refusé »): its whole words; the name is cut first */
 .cb-state.cb-fstate svg { opacity: 1; color: var(--danger); }
 .cb-failed .cb-fn, .cb-failed > .cb-nm { color: #FFFFFF80; }
 .cb-failed .cb-dir { color: #FFFFFF4D; }
@@ -340,6 +346,17 @@ svg.i { display: block; flex-shrink: 0; }
 /* cas 10: a page (opens in a tab) */
 .cb-page .cb-out { width: 11px; height: 11px; opacity: .45; flex-shrink: 0; color: #FFFFFF; }
 .cb-rule { height: 1px; flex-shrink: 0; background: #FFFFFF0F; }
+/* cas 15 (Designer, 17 Dec 2026): the chip of finished annotations — « · 1 non traitée » 12/16 400 #FFFFFF80; its list: a done row
+   28 px (check 12 px at 50 %, the note 13/18 #FFFFFFCC cut with « … »), a rule 4 px above and under, then the rows given back:
+   padding 5 8, aligned at the top, the arrow in an 18 px box, the note then « non traitée · raison » 12/16 #FFFFFF66, 2 px apart, never cut */
+.cb-chip .cb-left { color: #FFFFFF80; font-weight: 400; }
+.cb-ann .cb-annic { display: flex; align-items: center; height: 18px; flex-shrink: 0; }
+.cb-ann .cb-annic svg { width: 12px; height: 12px; opacity: .5; color: #FFFFFF; }
+.cb-file.cb-annleft { height: auto; align-items: flex-start; padding: 5px 8px; }
+.cb-anntx { display: flex; flex-direction: column; gap: 2px; flex: 1 1 0%; min-width: 0; }
+.cb-anntx > .cb-fn { flex: none; }
+.cb-annwhy { color: #FFFFFF66; font-size: 12px; line-height: 16px; white-space: normal; overflow-wrap: anywhere; }
+.cb-rule.cb-annrule { margin: 4px 0; }
 .cb-view { display: flex; align-items: center; gap: 6px; width: 100%; height: 32px; padding: 0 8px; flex-shrink: 0; border-radius: 4px; text-align: left; }
 .cb-view > span { flex: 1 1 0%; min-width: 0; color: #BFBFBF; font-size: 13px; font-weight: 500; line-height: 16px; transition: color 120ms ease; }
 .cb-view .cb-chev { width: 11px; height: 11px; opacity: .45; flex-shrink: 0; transform: rotate(270deg); transition: opacity 120ms ease; }
@@ -686,10 +703,17 @@ svg.i { display: block; flex-shrink: 0; }
 .chg-fh .cv { width: 11px; height: 11px; opacity: .45; flex-shrink: 0; transform: rotate(-90deg); transition: transform 150ms var(--ease-out); }
 .chg-fh[aria-expanded="true"] .cv { transform: none; }
 .chg-fh .p { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; font-family: var(--mono); font-size: 12px; line-height: 16px; color: var(--w90); }
+/* a path: the folder is cut first (its end « … »), the file name stays whole — cut in its middle only if it alone is wider */
+.p.pp { display: flex; }
+.p.pp > .pd { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.p.pp > .pn { flex: 0 0 auto; white-space: pre; }   /* a name wider than the row is cut in its middle by cbFit (extension kept) */
+.p.pp > .pd:has(+ .pn.cb-cut) { display: none; }   /* the name itself cut: its folder goes (no scrap of a letter before it) */
 @media (hover: hover) { .chg-fh:hover { background: var(--fill6); } }
 .tag { display: inline-flex; align-items: center; height: 16px; padding: 0 5px; border-radius: 4px; background: var(--fill8); color: var(--w70); font-family: "Inter Display", system-ui, sans-serif; font-size: 10px; font-weight: 500; line-height: 12px; white-space: pre; flex-shrink: 0; }
 .chg-body { padding: 0 6px 6px; }
 .chg-empty { padding: 8px 6px 4px; color: var(--w50); font-size: 12px; line-height: 16px; }
+/* « Ouvrir le fichier » under the no-preview line (not drawn: provisional place, the chat's small button) */
+.chg-empty .chg-open { margin-top: 8px; }
 .udiff { background: #0E0E0E; border-radius: 6px; padding: 6px 0; font-family: var(--mono); font-size: 12px; line-height: 18px; color: var(--w70); }
 .ul { display: grid; grid-template-columns: 30px 30px 14px minmax(0, 1fr); padding-right: 8px; }
 .ul .ln { color: var(--w40); text-align: right; padding-right: 6px; user-select: none; font-variant-numeric: tabular-nums; }

@@ -34,7 +34,7 @@
 namespace NativeChrome {
 template<class T> void Drop(T*& p){if(p){p->Release();p=nullptr;}}
 // SemiBold: the onboarding boards (Paper p-R-0) set their titles and buttons in weight 600.
-const wchar_t* FontFiles[]={L"InterDisplay-Regular.ttf",L"InterDisplay-Medium.ttf",L"InterDisplay-SemiBold.ttf"};
+inline const wchar_t* FontFiles[]={L"InterDisplay-Regular.ttf",L"InterDisplay-Medium.ttf",L"InterDisplay-SemiBold.ttf"};
 struct FontEnumerator final:IDWriteFontFileEnumerator {
     LONG refs=1; IDWriteFactory* factory; std::wstring folder; int index=-1; IDWriteFontFile* file=nullptr;
     FontEnumerator(IDWriteFactory* f,std::wstring p):factory(f),folder(std::move(p)){factory->AddRef();}
@@ -335,6 +335,12 @@ public:
     }
     void ClearFaviconBitmaps(){for(auto& item:faviconBitmaps)Drop(item.second);faviconBitmaps.clear();}
     std::vector<bool> sleeping; // per tab (set with the favicons): suspended background tabs draw dimmed
+    std::set<unsigned> dozing;  // tabs drawn asleep, until their selection fade ends (Motion::TabSleep, QC Onglets 6)
+    // A tab's sleep dimming (1 asleep, 0 none) on the selection's fade `emphasis` (closed tabs' keys pruned).
+    float SleepDim(int n,int selected,float emphasis){
+        if(dozing.size()>tabKeys.size())for(auto it=dozing.begin();it!=dozing.end();)it=std::find(tabKeys.begin(),tabKeys.end(),*it)==tabKeys.end()?dozing.erase(it):std::next(it);
+        return Motion::TabSleep::Dim(dozing,TabKey(n),n<(int)sleeping.size()&&sleeping[n],n==selected,Motion::Clamp(emphasis));
+    }
     // Keeps the GPU copy of every image this chrome still draws (tabs, closing-tab ghosts, bookmarks bar,
     // the field's suggestion icon): each is uploaded once per target, not on every paint.
     void SetFavicons(std::vector<std::shared_ptr<const FaviconImage>> images){favicons=std::move(images);
@@ -444,15 +450,20 @@ public:
     void SettleTabs(){tabMotion.Settle();sideMotion.Settle();selTop.Settle();selBottom.Settle();selLeft.Settle();selRight.Settle();}
     void SetTabsReducedMotion(bool reduced){tabMotion.SetReducedMotion(reduced);sideMotion.SetReducedMotion(reduced);}
     void ResetTabMotion(){tabMotion.Reset();sideMotion.Reset();sideFrame={};sideSnapshots.clear();selPlateKey=0;splitMarks.clear();splitMarksPrimed=false;menuOutlines.clear();sideKeysSeen.clear();}   // a layout switch: no stale open / close
-    void SyncSideMotion(int count,Motion::Time now){
+    // Onglets 19: the selected tab changed (Ctrl+Tab, Ctrl+1…9, the tab list) and the list scrolled to show it: the scroll
+    // glides on the model's reflow spring, as the selection plate slides; the wheel and resizes still follow at once.
+    unsigned stripSelKey=0,sideSelKey=0;
+    bool SelectionMoved(unsigned& shown,int count,int selected,bool dragging){const unsigned key=selected>=0&&TabKeysValid(count)?TabKey(selected):0;const bool moved=key&&shown&&key!=shown&&!dragging;shown=key;return moved;}
+    void SyncSideMotion(int count,Motion::Time now,int selected=-1){
         const auto m=Sidebar::Rows(side.mode);const float pitch=m.row+m.gap;
+        const bool follow=SelectionMoved(sideSelKey,count,selected,sidebarDrag>=0);
         // The model's content is the rows alone: its view leaves out the lead and « + Nouvel onglet », so its scroll range
         // is the column's (Layout::maxScroll).
         const float view=side.tabsView.Height()-m.lead-m.row;
         if(!TabKeysValid(count)){sideFrame={};sideFrame.tab=m.row;sideFrame.scroll=side.scroll;sideFrame.view=view;for(int i=0;i<count;i++){Motion::TabItem it;it.key=TabKey(i);it.index=i;it.slot=pitch*i;sideFrame.items.push_back(it);}sideFrame.content=pitch*count;return;}
         sideMotion.SetParams(ColumnTabMotion());
         if(sideMotion.ReducedMotion()!=motion->ReducedMotion())sideMotion.SetReducedMotion(motion->ReducedMotion());
-        if(sideMotion.Sync(tabKeys,{m.row,side.scroll,view,true},m.gap,now,false))   /* overflow: the model honours the list's own view */tabMotionStarted=true;
+        if(sideMotion.Sync(tabKeys,{m.row,side.scroll,view,true},m.gap,now,follow))   /* overflow: the model honours the list's own view */tabMotionStarted=true;
         sideFrame=sideMotion.Sample(now);
         // §4: the tabs present before and after in another order (not a drop: RowDropped throws that row itself) start from
         // their former slot (opening / closing shift indices, not this order: the model slides those).
@@ -474,7 +485,8 @@ public:
     // Presented surface of live tab n (split separators, menu outline, drag grab), falling back to the layout.
     Design::Box ShownTab(int n)const{for(auto& it:tabFrame.items)if(it.index==n)return ShownSurface(it);return strip.Surface(n);}
     float ShownTabLeft(int n)const{return ShownTab(n).left;}
-    void SyncTabMotion(int count,Motion::Time now){
+    void SyncTabMotion(int count,Motion::Time now,int selected=-1){
+        const bool follow=SelectionMoved(stripSelKey,count,selected,dragIndex>=0);
         if(!TabKeysValid(count)){
             tabFrame={};tabFrame.tab=strip.tab;tabFrame.scroll=strip.scroll;tabFrame.view=strip.view;tabFrame.content=strip.Content();
             for(int i=0;i<count;i++){Motion::TabItem it;it.key=TabKey(i);it.index=i;it.slot=strip.Pitch()*i;tabFrame.items.push_back(it);}
@@ -482,7 +494,7 @@ public:
         }
         tabMotion.SetParams(TopBarTabMotion());
         if(tabMotion.ReducedMotion()!=motion->ReducedMotion())tabMotion.SetReducedMotion(motion->ReducedMotion());
-        if(tabMotion.Sync(tabKeys,{strip.tab,strip.scroll,strip.view,strip.Overflow()},Design::Space::tabGap,now,animateTabLayout))tabMotionStarted=true;
+        if(tabMotion.Sync(tabKeys,{strip.tab,strip.scroll,strip.view,strip.Overflow()},Design::Space::tabGap,now,animateTabLayout||follow))tabMotionStarted=true;
         animateTabLayout=false;tabFrame=tabMotion.Sample(now);
     }
     // ---- Closing tab blur-out --------------------------------------------------------
@@ -1326,7 +1338,7 @@ public:
     void BuildSidebar(int count,int selected,const std::vector<std::wstring>* titles,Motion::Time now=Motion::Now()){
         namespace SB=Sidebar;
         sideTools.clear();if(annotateShown)sideTools.push_back('N');if(audioShown)sideTools.push_back('V');sideTools.push_back('Y');sideTools.push_back('D');sideTools.push_back('S');
-        side=SB::Compute(SideInput(sidebarMode,count,sidebarColumn));sidebarScroll=side.scroll;   /* the page's edge is always the presented width (the host's ContentBox): one value */if(side.gridOpen||!side.grid.Scrolls())sidebarGridScroll=side.grid.scroll;SyncSideMotion(count,now);
+        side=SB::Compute(SideInput(sidebarMode,count,sidebarColumn));sidebarScroll=side.scroll;   /* the page's edge is always the presented width (the host's ContentBox): one value */if(side.gridOpen||!side.grid.Scrolls())sidebarGridScroll=side.grid.scroll;SyncSideMotion(count,now,selected);
         if(sidebarOverlay){sideOver=SB::Compute(SideInput(SB::Mode::Complete,count,side.column,true));sideOver.scroll=side.scroll;}
         // The compact « » » popover: all the bookmarks, its tiles first (it covers the column's right and the page).
         if(sidebarPopover&&!sidebarOverlay&&side.more&&side.mode==SB::Mode::Compact&&!side.tiles.empty()){sidePop=SB::ComputePopover(side.column,side.tiles.back(),(int)bandItems.size(),sidebarPopoverScroll,height);sidebarPopoverScroll=sidePop.grid.scroll;
@@ -1460,13 +1472,14 @@ public:
         alpha*=content;
         const Sidebar::Box rb{row.left,row.top,row.right,row.bottom};
         const auto fav=Sidebar::FaviconIn(rb,L.mode);
-        const bool asleep=!active&&i<(int)sleeping.size()&&sleeping[i];
-        DrawFavicon(i,R(fav),(asleep?.4f:1.f)*alpha);
+        const float dim=SleepDim(i,selected,emphasis);   // asleep: dimmed on the selection's fade (Onglets 6), never switched at its middle
+        DrawFavicon(i,R(fav),Motion::TabSleep::Favicon(dim)*alpha);
         if(focus==TabBase+i)FocusRing(row,Design::Radius::control);
         if(!full){if(shown)target->PopAxisAlignedClip();return fill;}   // compact: the icon alone
         const bool closeShown=h>0||focus==CloseBase+i;
         const auto t=Sidebar::TitleIn(rb,closeShown);
-        const float rest=h>0?K::titleRest+(K::titleHover-K::titleRest)*h:asleep?.32f:K::titleRest;
+        // A sleeping row's title rests at 32 % and its hover rises from there (Onglets 5: it no longer jumps to the awake rest first).
+        const float restBase=Motion::TabSleep::Title(K::titleRest,dim),rest=restBase+(K::titleHover-restBase)*h;
         const float o=(rest+(K::titleActive-rest)*emphasis)*labels*alpha;
         FadedText(title,R(t),Design::Type::label.size,o,false,active,0);
         if(closeShown){const auto cb=R(Sidebar::CloseIn(rb));const float press=motion?motion->Visual(CloseBase+i,now).press:0;
@@ -1854,7 +1867,7 @@ public:
         // Private window: reserve the chip and its 6 DIP row gap before any tab computation (capacity,
         // scroll, drag, hit tests and focus all go through TS::Left()).
         TS::leading=privateChip?Design::PrivateChip::Width(TextWidth(Design::PrivateChip::label(),14,true))+Design::Space::tabGap:0;
-        strip=TS::Layout(width,count,selected,scroll,lockedTab);scroll=strip.scroll;SyncTabMotion(count,now);
+        strip=TS::Layout(width,count,selected,scroll,lockedTab);scroll=strip.scroll;SyncTabMotion(count,now,selected);
         brandTip=profileButton.shown?(profileButton.privateWindow?std::wstring(TR(chrome_tip_private_window)):TRF(chrome_tip_profile,profileButton.name)):TRF(chrome_tip_tab_list,std::to_wstring(count));
         auto brand=Design::Brand::Region();regions.push_back({900,{brand.left,brand.top,brand.right,brand.bottom},brandTip.c_str()});
         if(privateChip){const auto c=PrivateChipRect();regions.push_back({PrivateChipId,{c.left,c.top,c.right,c.bottom},nullptr});}
@@ -1949,16 +1962,17 @@ public:
                 if(emphasis>0||tabHover>0||n==dragIndex||group==visibleTabGroup){FillShape(tab,rl,rr,fill);filled=true;}
                 StrokeShape({tab.left+.5f,tab.top+.5f,tab.right-.5f,tab.bottom-.5f},std::max(0.f,rl-.5f),std::max(0.f,rr-.5f),1,Design::Focus::pointerOpacity);}
             else if(emphasis>0||tabHover>0||n==dragIndex){Color(fill);target->FillRoundedRectangle(D2D1::RoundedRect(tab,radius,radius),brush);filled=true;}
-            // Sleeping (never the selected tab): favicon at 40%, title at 32% instead of muted.
-            const bool asleep=n!=selected&&n<(int)sleeping.size()&&sleeping[n];
+            // Sleeping (never the selected tab): favicon at 40%, title at 32% instead of muted. The title (muted -> secondary)
+            // and the dimming follow the surface's selection fade (Onglets 6), not the selection itself.
+            const float dim=SleepDim(n,selected,emphasis),selectedness=Motion::Clamp(emphasis),titleRest=Motion::TabSleep::Title(Design::Text::muted,dim);
             if(keyed){auto& snap=tabSnapshots[item.key];if(n<(int)titles.size())snap.title=titles[n];snap.favicon=n<(int)favicons.size()?favicons[n]:nullptr;snap.fill=filled?fill:Design::Surface::canvas;snap.selected=n==selected;}
             if(focus==TabBase+n)FocusRing(tab,radius);
             if(partial)target->PushAxisAlignedClip(tab,D2D1_ANTIALIAS_MODE_ALIASED);
             const float a=item.opacity;
             // Narrow selected tab: the close glyph cross-fades in over the favicon it replaces.
             const float closeShown=closable?(focus==CloseBase+n?1.f:tabHover):0.f;
-            DrawFavicon(n,{favicon.left,favicon.top,favicon.right,favicon.bottom},(strip.SwapsClose(n,selected)?1-closeShown:1)*(asleep?.4f:1)*a);
-            if(strip.Titled()&&title.right-title.left>=Design::Size::icon)Text(titles[n],{title.left,title.top,title.right,title.bottom},Design::Type::label.size,(n==selected?Design::Text::secondary:asleep?.32f:Design::Text::muted)*a,false,Design::Type::label.medium,Design::Type::label.tracking);
+            DrawFavicon(n,{favicon.left,favicon.top,favicon.right,favicon.bottom},(strip.SwapsClose(n,selected)?1-closeShown:1)*Motion::TabSleep::Favicon(dim)*a);
+            if(strip.Titled()&&title.right-title.left>=Design::Size::icon)Text(titles[n],{title.left,title.top,title.right,title.bottom},Design::Type::label.size,(titleRest+(Design::Text::secondary-titleRest)*selectedness)*a,false,Design::Type::label.medium,Design::Type::label.tracking);
             // Paper v2: with the close showing, the title dissolves into the tab surface over 20 DIP
             // and the close sits on solid surface; at rest the title keeps the full width and its « … ».
             const float titleVeil=strip.Titled()&&strip.HasClose()&&closable?std::min(1.f,closeShown):0.f;

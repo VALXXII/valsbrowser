@@ -132,10 +132,30 @@ int wmain(int argc, wchar_t** argv) {
         Expect(settings.tabsPosition == TabsPosition::Top && !chrome.sidebar && settingsDrawer.Open() && settingsDrawer.CurrentViewForTest() == NativeChrome::SettingsUI::View::Tabs && settingsDrawer.FocusForTest() == hit,
                "Réglages › Onglets « En haut »: the drawer stays on Onglets, focused, in the top bar");
         Docked("Réglages › Onglets, top bar"); }
+    // Quality review 16/12, « Onglets » 8: Affichage › « Mode Focus »'s note names the edge that brings the bars back, and
+    // follows a layout change made while the drawer is open.
+    {   namespace SU = NativeChrome::SettingsUI;
+        auto note = [] { std::wstring all; for (const auto& s : settingsDrawer.SlotsForTest()) if (s.hit == SU::FocusModeHit) for (const auto& l : s.lines) all += (all.empty() ? L"" : L" ") + l; return all; };
+        settingsDrawer.Hide(false, false); Pump(300); ShowSettings(); Pump(700);
+        settingsDrawer.ActivateForTest(SU::CatDisplay, true); Pump(700);
+        Expect(settingsDrawer.CurrentViewForTest() == SU::View::Display && note().find(L"haut de la fenêtre") != std::wstring::npos, "Mode Focus note, tabs at the top: « … du haut de la fenêtre … »");
+        SetTabsPosition(TabsPosition::Side); Pump(400);
+        Expect(chrome.sidebar && settingsDrawer.Open() && note().find(L"bord gauche de la fenêtre") != std::wstring::npos, "Mode Focus note, side panel: « … du bord gauche de la fenêtre … »");
+        SetTabsPosition(TabsPosition::Top); Pump(400); }
     // The other drawers still close on a layout change (the rule is Réglages' own).
     settingsDrawer.Hide(false, false); Pump(300); ShowHistory(false); Pump(700);
     SetTabsPosition(TabsPosition::Side); Pump(500);
     Expect(chrome.sidebar && !historyDrawer.Open(), "Historique open, the layout changed: it closes as before");
+    // Quality review 16/12, « Onglets » 20: with motion, the drawer leaves the usual way first (its exit, not removed in
+    // the switch's frame), then the tabs change position. Reduced motion (above): at once, as before.
+    motion.SetReducedMotion(false); historyDrawer.SetReducedMotion(false); Pump(300);
+    ShowHistory(false); Pump(900);
+    Expect(chrome.sidebar && historyDrawer.Open(), "motion on: Historique open in the side panel");
+    SetTabsPosition(TabsPosition::Top);
+    Expect(chrome.sidebar && historyDrawer.Visible() && historyDrawer.Closing(), "motion on, « En haut » chosen: the drawer starts its exit, the tabs still in the column");
+    Pump(900);
+    Expect(!chrome.sidebar && !historyDrawer.Visible() && settings.tabsPosition == TabsPosition::Top, "motion on: once the drawer is gone, the tabs are at the top");
+    motion.SetReducedMotion(true); historyDrawer.SetReducedMotion(true);
     std::printf("%s: %d checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);
     std::fflush(stdout); TerminateProcess(GetCurrentProcess(), failures ? 1 : 0); return failures ? 1 : 0;
 }

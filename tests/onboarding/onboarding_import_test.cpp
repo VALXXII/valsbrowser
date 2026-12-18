@@ -69,7 +69,7 @@ int wmain(int argc, wchar_t** argv) {
         HANDLE h = CreateFileW(held.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
         Expect(h != INVALID_HANDLE_VALUE, "fixture: the source History is held");
         const auto first = run(true, true);
-        Expect(first.bookmarksSaved && !first.historySaved, "source in use: the bookmarks are saved, the history is not");
+        Expect(first.bookmarksSaved && !first.historySaved && !first.lasting, "source in use: the bookmarks are saved, the history is not (a passing cause)");
         Expect(first.detail == L"Google Chrome est ouvert. Fermez-le, puis réessayez.", "the reason is the board's sentence, with the browser's name");
         const std::string b = Slurp(files.bookmarks);
         Expect(Count(b, "home.example") >= 1 && Count(b, "docs.example") >= 1 && b.find("javascript:") == std::string::npos, "the bookmarks are in the profile file (script addresses left out)");
@@ -120,6 +120,12 @@ int wmain(int argc, wchar_t** argv) {
         BI::Source gone = *source; gone.dir += L"-gone"; BI::Options o; o.bookmarks = true;
         const auto missing = OI::Commit(files, gone, name, o, BI::Read(gone, o), 1763500000000LL, nullptr, nullptr);
         Expect(!missing.bookmarksSaved && !missing.detail.empty() && iswupper(missing.detail[0]), "a source that disappeared: not saved, with a sentence saying why");
+        Expect(!missing.lasting, "QC Fenêtres 20: a missing file is a passing cause (Retour and Réessayer)");
+        for (BI::Failure f : {BI::Failure::Malformed, BI::Failure::Unsupported}) {
+            BI::ReadResult bad; bad.bookmarks.failure = f;
+            const auto lasting = OI::Commit(files, *source, name, o, bad, 1763500000000LL, nullptr, nullptr);
+            Expect(!lasting.bookmarksSaved && lasting.lasting && !lasting.detail.empty(), "QC Fenêtres 20: format not recognised / version not supported is a lasting cause (another browser)");
+        }
         I18n::SetForProcess(I18n::Locale::En);
         HANDLE h = CreateFileW((source->dir + L"\\History").c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
         const auto busy = run(false, true); CloseHandle(h);
