@@ -6,7 +6,9 @@
 // contextToast is the notice stack (src/toast-stack.h): a check that shows one notice and presses its button, or
 // renders it, works on the newest card.
 static NativeChrome::ContextToast::Toast* NewestToast(){const size_t n=contextToast.CountForTest();return n?contextToast.CardForTest(n-1):nullptr;}
-static void ActivateNewest(int hit){if(auto* c=NewestToast())c->ActivateForTest(hit);}
+// A notice whose content changes in place takes a press only once the new content is half visible (src/context-toast.h,
+// Takes): the press waits for that, up to 3 s, as a person's would.
+static void ActivateNewest(int hit){auto* c=NewestToast();if(!c)return;for(int i=0;i<200&&!c->TakesForTest(hit,NativeChrome::Motion::Now());++i)Sleep(15);c->ActivateForTest(hit);}
 #include <cstdio>
 #include <cstdlib>
 
