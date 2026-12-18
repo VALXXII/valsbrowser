@@ -27,7 +27,7 @@
     return n;
   }
   const SVGNS = "http://www.w3.org/2000/svg";
-  // H1 (QC chat): each icon was parsed again (innerHTML) — the pass's buttons (copy, « Revenir », edit) added icons to every
+  // H1 (QC chat): each icon was parsed again from its markup — the pass's buttons (copy, « Revenir », edit) added icons to every
   // exchange and a 40-exchange opening went past its 30 ms. Parsed once per name, then cloned.
   const iconParsed = new Map();
   function icon(name, cls) {
