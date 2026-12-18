@@ -118,11 +118,12 @@
   // the agent does not have is not shown; anything else (the adapter's « bypass every permission », unknown modes) never is.
   // `kind` comes from the host; before 1.9 acceptEdits came as « auto » — its id still tells it apart.
   const MODE_ROWS = [
-    // the owner, 17 Dec 2026: these two in the browser's language (Designer's French words; English unchanged)
+    // the owner, 17 Dec 2026: these two in the browser's language (Designer's French words; English unchanged); the review
+    // of 18 Dec: all four in the browser's language — an English menu had « Demander » and « Planifier » in French
     { kind: "edits", label: () => tr("chat_mode_edits"), desc: () => tr("chat_mode_edits_desc"), icon: "chevronsUp" },
     { kind: "auto", label: () => tr("chat_mode_auto"), desc: () => tr("chat_mode_auto_desc", curAgentName().replace(/ Code$/, "")), icon: "bolt" },
-    { kind: "ask", label: "Demander", desc: () => "Propose chaque modification.", icon: "shield" },
-    { kind: "plan", label: "Planifier", desc: () => "Propose un plan, ne touche à aucun fichier.", icon: "list" },
+    { kind: "ask", label: () => tr("chat_mode_ask"), desc: () => tr("chat_mode_ask_desc"), icon: "shield" },
+    { kind: "plan", label: () => tr("chat_mode_plan"), desc: () => tr("chat_mode_plan_desc"), icon: "list" },
   ];
   const modeKind = (m) => (m.kind === "edits" || (m.kind === "auto" && /accept|edit|workspace/i.test(String(m.id))) ? "edits"
     : ["auto", "ask", "plan"].includes(m.kind) ? m.kind : "other");
@@ -696,12 +697,17 @@
   // The foot keeps one line: when it does not fit, the mode's chevron goes first; then the model name is cut (CSS
   // ellipsis), never the effort nor the provider's logo (V1.2).
   const FIT = ["fit-chev"];
+  const NAME_MIN = 28;   // px: about three letters and « … » at 12 px
   function fitFoot() {
     if (!foot.isConnected || !foot.clientWidth) return;
     foot.classList.remove(...FIT);
     foot.classList.add("measure");
     for (const c of FIT) { if (foot.scrollWidth <= foot.clientWidth) break; foot.classList.add(c); }
     foot.classList.remove("measure");
+    // QC chat (review of 18 Dec): a model name left less room than its start and its « … » goes whole — the logo alone,
+    // the name stays in the button's accessible name — never one cut letter (« Modifier seul » in a 320 px panel)
+    foot.classList.remove("fit-noname");
+    if (modelName.scrollWidth > modelName.clientWidth + 0.5 && modelName.clientWidth < NAME_MIN) foot.classList.add("fit-noname");
   }
   if (window.ResizeObserver) new ResizeObserver(() => fitFoot()).observe(composer);
 
@@ -3132,6 +3138,10 @@
     chat_mode_edits_desc: "Modifie les fichiers sans demander.",
     chat_mode_auto: "Automatique",
     chat_mode_auto_desc: "{0} décide seul des autorisations.",
+    chat_mode_ask: "Demander",
+    chat_mode_ask_desc: "Propose chaque modification.",
+    chat_mode_plan: "Planifier",
+    chat_mode_plan_desc: "Propose un plan, ne touche à aucun fichier.",
   };
   function tr(id, ...args) {
     const s = (L10N.strings && typeof L10N.strings[id] === "string" && L10N.strings[id]) || CB_FR[id] || "";

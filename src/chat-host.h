@@ -312,7 +312,11 @@ SJ::Value PanelStrings() {
         {"chat_mode_edits", I::chat_mode_edits},
         {"chat_mode_edits_desc", I::chat_mode_edits_desc},
         {"chat_mode_auto", I::chat_mode_auto},
-        {"chat_mode_auto_desc", I::chat_mode_auto_desc}};
+        {"chat_mode_auto_desc", I::chat_mode_auto_desc},
+        {"chat_mode_ask", I::chat_mode_ask},
+        {"chat_mode_ask_desc", I::chat_mode_ask_desc},
+        {"chat_mode_plan", I::chat_mode_plan},
+        {"chat_mode_plan_desc", I::chat_mode_plan_desc}};
     SJ::Value o = SJ::Value::Obj();
     for (const auto& e : ids) o.Set(e.first, Str(T8(e.second)));
     return o;

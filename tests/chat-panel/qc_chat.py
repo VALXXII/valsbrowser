@@ -764,23 +764,36 @@ try:
     # ------------------------------------------------------------ mode. the owner, 17 Dec 2026: « Accept edits » and « Auto » in French when Browser is
     if wanted("mode"):
         ROWS_JS = "[...document.querySelectorAll('.menu.modes .mi')].map(b=>b.innerText.split('\\n').map(s=>s.trim()).filter(Boolean))"
-        FR = [["Modifier seul", "Modifie les fichiers sans demander."], ["Automatique", "Claude décide seul des autorisations."], ["Demander", "Propose chaque modification."], ["Planifier", "Propose un plan, ne touche à aucun fichier."]]
-        EN = [["Accept edits", "Automatically accept all file edits"], ["Auto", "Claude handles permission decisions"]]
+        # the review of 18 Dec: the whole menu in the browser's language — the catalog's words, as the host sends them (PanelStrings)
+        def rows_of(lang):
+            k = 0 if lang == "fr" else 1
+            return [[_cat[f"chat_mode_{m}"][k], _cat[f"chat_mode_{m}_desc"][k].replace("{0}", "Claude")] for m in ("edits", "auto", "ask", "plan")]
+        FR, EN = rows_of("fr"), rows_of("en")
+        words = lambda rows: {w.lower() for r in rows for t in r for w in re.findall(r"[^\W\d_]+", t)}
+        only_fr, only_en = words(FR) - words(EN), words(EN) - words(FR)   # « plan », « Claude »: both languages
         chosen = {}
         for lang in ("fr", "en"):
             load("6.7a-vide")
             if lang == "en":
-                send({"type": "hello", "locale": "en", "platform": "windows", "strings": {"chat_mode_edits": "Accept edits", "chat_mode_edits_desc": "Automatically accept all file edits", "chat_mode_auto": "Auto", "chat_mode_auto_desc": "{0} handles permission decisions"}}); sleep(.1)
+                send({"type": "hello", "locale": "en", "platform": "windows", "strings": {a: _cat[a][1] for a, _ in QC_IDS if a in _cat}})
             cdp.js("document.querySelector('.tb.mode').click()"); sleep(.3)
             rows = cdp.js(ROWS_JS)
-            if lang == "fr": check(rows == FR, "mode", "French: « Modifier seul », « Automatique » and their descriptions; « Demander », « Planifier » unchanged", rows)
-            else: check(rows and rows[:2] == EN, "mode", "English: « Accept edits », « Auto » unchanged, to the letter", rows)
+            seen = words(rows or [])
+            if lang == "fr":
+                check(rows == FR, "mode", "French: « Modifier seul », « Automatique », « Demander », « Planifier » and their descriptions, the catalog's words", rows)
+                check(rows and not (seen & only_en), "mode", "French menu: no English word", sorted(seen & only_en))
+            else:
+                check(rows == EN, "mode", "English: « Accept edits », « Auto », « Ask », « Plan » and their descriptions, the catalog's words", rows)
+                check(rows and not (seen & only_fr) and not re.search(r"[àâçéèêëîïôûùüœ«»]", json.dumps(rows, ensure_ascii=False)), "mode", "English menu: no French word, no French letter", sorted(seen & only_fr))
             cdp.js("window.__posted.length=0;[...document.querySelectorAll('.menu.modes .mi')][0].click()"); sleep(.2)
             chosen[lang] = cdp.js("window.__posted.filter(m=>m.type==='setMode').map(m=>m.id)")
         check(chosen["fr"] == chosen["en"] == ["acceptEdits"], "mode", "the mode sent is the same in both languages (its id, never the label)", chosen)
         FIT = """(()=>{const b=document.querySelector('.tb.mode'),l=b.querySelector('.lbl'),f=b.closest('.foot'),F=f.getBoundingClientRect(),kids=[...f.children].filter(x=>!x.hidden&&x.offsetWidth);
           const R=kids.map(x=>x.getBoundingClientRect());let overlap=false;for(let i=1;i<R.length;i++)if(R[i].left<R[i-1].right-.5)overlap=true;
-          return {label:l?l.textContent:null,cut:l?l.scrollWidth>l.clientWidth+.5:null,inside:R.every(r=>r.left>=F.left-.5&&r.right<=F.right+.5),overlap,aria:b.getAttribute('aria-label')}})()"""
+          const n=document.querySelector('.model .mn'),lg=document.querySelector('.model .m svg');
+          return {label:l?l.textContent:null,cut:l?l.scrollWidth>l.clientWidth+.5:null,inside:R.every(r=>r.left>=F.left-.5&&r.right<=F.right+.5),overlap,aria:b.getAttribute('aria-label'),
+                  name:{shown:!!(n&&n.offsetWidth),w:n?n.clientWidth:0,cut:n?n.scrollWidth>n.clientWidth+.5:false},logo:!!(lg&&lg.getBoundingClientRect().width),
+                  modelAria:(document.querySelector('.model .m')||{getAttribute:()=>''}).getAttribute('aria-label')}})()"""
         for w in (320, 380):
             for kind, mid, word in (("edits", "acceptEdits", "Modifier seul"), ("auto", "auto", "Automatique")):
                 load("6.7a-vide", w=w)
@@ -788,6 +801,11 @@ try:
                 f = cdp.js(FIT)
                 check(f and f["label"] == word and not f["cut"] and f["inside"] and not f["overlap"] and f["aria"] == "Mode : " + word, "mode",
                       f"panel {w} px: the field button reads « {word} », whole, inside the bar, nothing overlaps", f)
+                # the review of 18 Dec: the model's name whole, or cut with a readable start and « … », or gone (the logo alone,
+                # the name still in the button's accessible name) — never one cut letter
+                nm = (f or {}).get("name") or {}
+                check(f and f["logo"] and (not nm.get("shown") or not nm.get("cut") or nm.get("w", 0) >= 28) and "Sonnet" in (f.get("modelAria") or ""), "mode",
+                      f"panel {w} px, « {word} »: the model's name whole, « … » after a readable start, or the logo alone — never a cut letter", nm)
 
     # ------------------------------------------------------------ review. the coordinator's review of 17 Dec (QC 13 / 14)
     # 1. a partial restore undid the turns: no « Réessayer » (it could only fail); 2. the failure may come for another turn

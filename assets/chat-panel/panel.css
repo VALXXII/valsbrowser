@@ -755,6 +755,7 @@ button.cb-file.cb-annoff:active { transform: none; }
 /* the foot on one line (V1.2): no folder chip; the mode's chevron goes first, then the model name is cut, never the effort */
 .foot.measure * { flex-shrink: 0 !important; }
 .foot.fit-chev .mode .cv { display: none; }
+.foot.fit-noname .model .mn { display: none; }
 .model .mn { flex-shrink: 1; }
 /* model menu (V1.2, Paper 17US-0 / 17VU-0): rows 6/10, radius 8, 13/18 500; chosen row #FFFFFF0F with the blue check */
 .menu.models .mi { padding: 6px 10px; }
