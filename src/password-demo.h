@@ -73,7 +73,8 @@ private:
         Modal::Field user; user.label = L"Identifiant"; user.value = a.user; user.automationId = L"PasswordDemoUser";
         Modal::Field pass; pass.label = L"Mot de passe"; pass.value = real_ ? std::wstring(12, L'\x2022') : a.password; pass.password = true; pass.reveal = !real_; pass.automationId = L"PasswordDemoPassword";   // real: never decrypted here
         s.fields = {user, pass};
-        s.notices.push_back({DialogKit::Glyph::info, real_ ? a.modified : L"Utilisé sur " + a.page + L" · " + a.modified, false});   // real: no usage trace is kept
+        const std::wstring when = real_ ? a.modified : L"Utilisé sur " + a.page + L" · " + a.modified;   // real: no usage trace is kept
+        if (!when.empty()) s.notices.push_back({DialogKit::Glyph::info, when, false});   // no date: no row (never a lone « i »)
         if (confirm) {   // Paper F7Q-0: confirmation inside the panel, no modal; focus on « Supprimer »
             s.danger = {L"Supprimer ce mot de passe ?", L"", a.user + L" sur " + a.site + L". Votre compte n'est pas supprimé.", true};
             Modal::Button keep = Modal::Make(KeepButton, L"Annuler", Modal::Role::Secondary, false, false, false, L"PasswordDemoKeep"); keep.closes = false;
