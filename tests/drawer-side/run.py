@@ -19,6 +19,7 @@ import ctypes, ctypes.wintypes as W, os, subprocess, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')   # -I ignores PYTHONIOENCODING: a redirected run printed the « ✕ » of a check's name into cp1252 and failed
 OUT = ROOT / 'build' / 'drawer-side'
 TOOLS = Path(os.environ.get('W64DEVKIT_BIN') or ROOT / 'tools' / 'w64devkit' / 'bin')
 WV2_INCLUDE = Path(os.environ.get('WEBVIEW2_INCLUDE') or ROOT / 'deps' / 'webview2' / 'build' / 'native' / 'include')
