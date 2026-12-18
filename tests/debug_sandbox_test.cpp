@@ -201,6 +201,9 @@ static void NativeTests(HINSTANCE instance, const std::wstring& root) {
         Require(menus == 1 && menuTop == br.bottom + static_cast<LONG>(std::lround(6 * scale)) && menuAnchor.right > menuAnchor.left, "Adresse 15: Options opens the menu 6 DIP under the bar");
         Require(last.matchCase && !last.wholeWord, "Adresse 15: the chosen option toggles and re-queries");
         bar.PaintForTest(); Require(bar.RenderForTest(root, (root + L"/build/sandbox/render_find_bar_narrow.png").c_str(), 192), "Adresse 15: narrow bar renders (PNG)");
+        // the page answers the re-query as the browser's would (« 2 sur 7 » again): without it the counter stays empty and, where
+        // it measures narrow, the bar has room to unfold (Aa, ab back, no Options)
+        bar.SetResult(2, 7, FindBar::State::Found); settle(); Require(bar.FoldForTest() >= 1, "Adresse 15: the answer back: Options again");
         answer = 0; bar.ActivateForTest(FindBar::Bar::OptionsHit); Require(menus == 2 && last.matchCase, "Adresse 15: menu dismissed: nothing changes");
         // Ctrl+F in the other page of a split view: the 150 ms exit (click-through), then the entry there.
         RECT other = pageOf(360); OffsetRect(&other, static_cast<LONG>(std::lround(400 * scale)), 0);
