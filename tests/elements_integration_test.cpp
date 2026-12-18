@@ -773,6 +773,26 @@ int main(){
           settings.passwords=false;Expect(!VaultEngineOfferDue(),"option A: no offer while « Mots de passe » is off");settings.passwords=true;
           { std::ofstream bad(std::filesystem::path(mdir+L"\\passwords"),std::ios::binary);bad<<"pas un coffre\n"; }
           Expect(!VaultEngineOfferDue(),"option A: no offer while the vault is unreadable");
+          // QC Réglages « Illisible »: the manager row's toast says why and what to do (Designer's words), for the causes ReadVault
+          // already tells apart (busy / unreadable); saving and filling keep their own texts. Fictitious vault, temporary folder.
+          { wchar_t qroot[MAX_PATH]{};GetCurrentDirectoryW(MAX_PATH,qroot);std::filesystem::create_directories(std::wstring(qroot)+L"/build/popups",mec);
+            // The toast surface only exists once created (as the browser does at start): a hidden owner, disposed after the captures.
+            HWND qowner=nullptr;const bool qmade=!contextToast.Window();
+            if(qmade){qowner=CreateWindowExW(WS_EX_TOOLWINDOW,L"STATIC",L"owner",WS_POPUP,0,0,1200,800,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);Expect(qowner&&contextToast.Create(GetModuleHandleW(nullptr),qowner,qroot),"QC Illisible setup: toast surface created");}
+            auto shot=[&](const std::wstring& name){for(UINT dpi:{96u,192u})Expect(contextToast.RenderForTest(qroot,(std::wstring(qroot)+L"/build/popups/qc-vault-toast-"+name+L"-"+std::to_wstring(dpi)+L".png").c_str(),dpi),"QC Illisible: manager toast rendered");};
+            const unsigned n0=vaultNoticesShown;ShowVaultManager(false);shot(L"unreadable-fr");
+            Expect(vaultNoticesShown==n0+1&&vaultLastNotice==L"Le fichier des mots de passe ne peut pas être lu. Rien n’a été effacé. Fermez les autres fenêtres de Browser, puis réessayez."&&!passwordDemo.Visible(),"QC Illisible: unreadable file: the reason and what to do, no list");
+            Expect(!LoadVault(TR(vault_fill_canceled))&&vaultLastNotice==TR(vault_unreadable),"QC Illisible: filling keeps its own text");
+            I18n::SetForProcess(I18n::Locale::En);ShowVaultManager(false);shot(L"unreadable-en");
+            Expect(vaultLastNotice==L"The password file can’t be read. Nothing was deleted. Close other Browser windows, then try again."&&std::wstring(TR(settings_vault_unreadable))==L"Can’t be read","QC Illisible: English toast and row value");
+            I18n::SetForProcess(I18n::Locale::Fr);
+            const std::wstring vd=VaultDir();HANDLE got=CreateEventW(nullptr,TRUE,FALSE,nullptr),release=CreateEventW(nullptr,TRUE,FALSE,nullptr);
+            std::thread holder([&]{ProfileStore::Lock other(vd,0);if(other.Held())SetEvent(got);WaitForSingleObject(release,15000);});   // another holder of the profile lock
+            Expect(WaitForSingleObject(got,5000)==WAIT_OBJECT_0,"QC Illisible setup: the profile lock is held by another thread");
+            ShowVaultManager(false);shot(L"busy-fr");Expect(vaultLastNotice==L"Le fichier des mots de passe est utilisé par une autre fenêtre de Browser. Fermez-la, puis réessayez.","QC Illisible: busy profile: which window and what to do");
+            I18n::SetForProcess(I18n::Locale::En);ShowVaultManager(false);shot(L"busy-en");Expect(vaultLastNotice==L"The password file is in use by another Browser window. Close it, then try again.","QC Illisible: busy, in English");
+            I18n::SetForProcess(I18n::Locale::Fr);SetEvent(release);holder.join();CloseHandle(got);CloseHandle(release);
+            if(qmade){contextToast.Dispose();if(qowner)DestroyWindow(qowner);} }
           std::filesystem::remove(mdir+L"\\passwords",mec);
           Vault::ActiveFlag()=false;Expect(!VaultEngineOfferDue(),"option A: no offer while the vault is inactive");Vault::ActiveFlag()=true;
           Expect(VaultEngineOfferDue(),"option A: the offer is back once everything allows it");

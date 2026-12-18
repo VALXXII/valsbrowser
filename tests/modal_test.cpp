@@ -588,12 +588,55 @@ int wmain(int argc, wchar_t** argv) {
         auto noticeNodes = [&] { int n = 0; for (auto& node : w2.Surface().NodesForTest()) n += node.automationId == L"DialogNotice"; return n; };
         { const auto ds = w2.Surface().CurrentSpec(); Check(ds.notices.size() == 1 && ds.notices[0].text == L"Modifié le 12 novembre 2026" && noticeNodes() == 1, "B05 real: with a date, the detail keeps its « Modifié le … » row"); }
         w2.Surface().ActivateForTest(Modal::Dialog::ButtonHit(0)); w2.Surface().ActivateForTest(Modal::Dialog::ButtonHit(1));
-        Check(removeCalls == 1 && w2.Accounts().size() == 1 && said.find(L"n'a pas pu être supprimé") != std::wstring::npos, "B05 real: a removal the vault did not write is said, the row stays");
+        // QC Réglages 16: said in the sheet's red line (announced once, by the window), with its cause and what to do; no second announcement.
+        Check(removeCalls == 1 && w2.Accounts().size() == 1 && said.empty() && w2.CurrentView() == NativeChrome::PasswordDemo::Demo::View::Detail
+              && w2.Surface().ErrorForTest() == L"Le mot de passe n’a pas été supprimé : le fichier n’a pas pu être écrit. Fermez les autres fenêtres de Browser, puis réessayez.", "B05 real: a removal the vault did not write is said, the row stays");
         w2.Hide(); w2.Surface().FinishAnimationsForTest();
         w2.SetReal({{L"sans-date.exemple.test", L"dominique@exemple.test", L"", L"", L"", 8}}, [](std::uint64_t) { return true; });   // an entry with no date
         w2.Show({0, 0, 900, 700}); w2.Surface().ActivateForTest(Modal::Dialog::AccountHit(0));
         Check(w2.Surface().CurrentSpec().notices.empty() && noticeNodes() == 0, "B05 real: without a date, no « Modifié » row and no lone « i » above « Identifiant »");
         w2.Hide(); w2.Surface().FinishAnimationsForTest();
+        {   // QC Réglages 16: each result the host's removal already returns gets its own reason, French and English; the row stays.
+            using D = NativeChrome::PasswordDemo::Demo; D::Removal next = D::Removal::NotWritten; said.clear();
+            w2.SetReal({{L"compte.exemple.test", L"camille@exemple.test", L"", L"", L"", 9}}, [&](std::uint64_t) -> D::RemoveResult { return next; });
+            auto attempt = [&](D::Removal why, const std::wstring& shot) {
+                next = why; w2.Show({0, 0, 900, 700}); w2.Surface().ArmNowForTest(); w2.Surface().FinishAnimationsForTest();
+                w2.Surface().ActivateForTest(Modal::Dialog::AccountHit(0)); w2.Surface().ActivateForTest(Modal::Dialog::ButtonHit(0)); w2.Surface().ActivateForTest(Modal::Dialog::ButtonHit(1));
+                w2.Surface().FinishAnimationsForTest(); const std::wstring e = w2.CurrentView() == D::View::Detail && w2.Accounts().size() == 1 ? w2.Surface().ErrorForTest() : L"(row gone or view changed)";
+                if (!shot.empty()) for (UINT dpi : {96u, 192u}) Check(w2.Surface().RenderForTest(root + L"/build/popups/qc-vault-" + shot + L"-" + std::to_wstring(dpi) + L".png", dpi), "QC 16: failed removal rendered");
+                w2.Hide(); w2.Surface().FinishAnimationsForTest(); return e; };
+            for (auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {
+                I18n::SetForProcess(lang); const bool en = lang == I18n::Locale::En; const std::wstring tag = en ? L"en" : L"fr";
+                Check(attempt(D::Removal::NotWritten, L"delete-failed-" + tag) == (en ? L"The password wasn’t deleted: the file couldn’t be written. Close other Browser windows, then try again." : L"Le mot de passe n’a pas été supprimé : le fichier n’a pas pu être écrit. Fermez les autres fenêtres de Browser, puis réessayez."), "QC 16: not written (busy, read or write error)");
+                Check(attempt(D::Removal::Gone, L"") == (en ? L"This account is no longer saved (it was deleted, maybe in another window)." : L"Ce compte n'est plus enregistré (il a été supprimé, peut-être dans une autre fenêtre)."), "QC 16: deleted meanwhile in another window");
+                Check(attempt(D::Removal::Unreadable, L"") == (en ? L"The password file can’t be read. Nothing was deleted. Close other Browser windows, then try again." : L"Le fichier des mots de passe ne peut pas être lu. Rien n’a été effacé. Fermez les autres fenêtres de Browser, puis réessayez."), "QC 16: file from another version or not ours");
+                Check(said.empty(), "QC 16: no second announcement through the host");
+            }
+            I18n::SetForProcess(I18n::Locale::Fr);
+            attempt(D::Removal::Removed, L""); Check(w2.Accounts().empty(), "QC 16: a removal that happened still removes the row");
+        }
+        {   // QC Réglages 22: the empty list says how it fills (« Mots de passe » on) or why it does not (off), 4 under its title,
+            // wrapping in the title's lane; the window grows by that line; read by screen readers; private window unchanged.
+            auto hintNode = [&]() { for (auto& n : w2.Surface().NodesForTest()) if (n.automationId == L"DialogAccountsHint") return n.name; return std::wstring(); };
+            w2.SetReal({}, nullptr); w2.SetSavingOffered(true); w2.SetReadOnly(true); w2.Show({0, 0, 900, 700}); w2.Surface().FinishAnimationsForTest();
+            const float bare = w2.Surface().HeightForTest();
+            Check(w2.Surface().CurrentSpec().accountsHint.empty() && hintNode().empty(), "QC 22: private window: unchanged, no line");
+            w2.Hide(); w2.Surface().FinishAnimationsForTest(); w2.SetReadOnly(false);
+            for (auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {
+                I18n::SetForProcess(lang); const bool en = lang == I18n::Locale::En; const std::wstring tag = en ? L"en" : L"fr";
+                for (bool on : {true, false}) {
+                    w2.SetSavingOffered(on); w2.Show({0, 0, 900, 700}); w2.Surface().FinishAnimationsForTest();
+                    const std::wstring want = on ? (en ? L"Sign in to a site: Browser will offer to save its password." : L"Connectez-vous à un site : Browser proposera d’enregistrer son mot de passe.")
+                                                 : (en ? L"Password saving is off. Turn it on in Settings › Privacy › Passwords so Browser can offer it." : L"L’enregistrement des mots de passe est éteint. Allumez-le dans Réglages › Confidentialité › Mots de passe pour que Browser le propose.");
+                    Check(w2.Surface().CurrentSpec().accountsHint == want && w2.Surface().CurrentSpec().accountsTitle == (en ? L"No passwords saved by Browser" : L"Aucun mot de passe enregistré par Browser"), "QC 22: empty list line, in the window's language");
+                    Check(w2.Surface().HeightForTest() >= bare + 4 + 18 - .5f, "QC 22: the window makes room for the line (4 + at least one 18 DIP line)");
+                    Check(hintNode().find(want) != std::wstring::npos, "QC 22: the line is read (UIA text, with the title)");
+                    for (UINT dpi : {96u, 192u}) Check(w2.Surface().RenderForTest(root + L"/build/popups/qc-vault-empty-" + (on ? L"on-" : L"off-") + tag + L"-" + std::to_wstring(dpi) + L".png", dpi), "QC 22: empty list rendered");
+                    w2.Hide(); w2.Surface().FinishAnimationsForTest();
+                }
+            }
+            I18n::SetForProcess(I18n::Locale::Fr); w2.SetSavingOffered(true);
+        }
         w2.SetReal({}, nullptr); Check(w2.Show({0, 0, 900, 700}) && w2.Surface().CurrentSpec().accountsTitle == L"Aucun mot de passe enregistré par Browser", "B05 real: empty state"); w2.Hide(); w2.Surface().FinishAnimationsForTest();
         {   // Owner decision « option A », user review: plain words (« Edge », never « moteur » / WebView2) and the small-popup
             // family (A10 « Récupération WebView2 », PUX-0): the offer is the family's 32 DIP link row (label + chevron) right
@@ -645,6 +688,48 @@ int wmain(int argc, wchar_t** argv) {
             w2.Hide(); w2.Surface().FinishAnimationsForTest();
         }
         w2.SetDemo(); Check(!w2.Real() && w2.Accounts().size() == NativeChrome::PasswordDemo::SampleAccounts().size(), "B05: back to the fictitious demonstration for the sandbox");
+        {   // QC Réglages 15: every text of the manager (list, detail, confirmation, announcements) comes from the catalogue:
+            // French word for word as before, English with no French left. Fictitious account, no secret.
+            using D = NativeChrome::PasswordDemo::Demo;
+            auto texts = [](const Modal::Spec& s) { std::vector<std::wstring> t{s.title, s.subtitle, s.accountsTitle, s.danger.title, s.danger.subtitle, s.danger.text};
+                for (auto& f : s.fields) t.push_back(f.label); for (auto& n : s.notices) t.push_back(n.text); for (auto& b : s.buttons) t.push_back(b.label); for (auto& l : s.links) t.push_back(l.label); return t; };
+            auto french = [](const std::wstring& t) { for (const wchar_t* w : {L"é", L"è", L"à", L"ç", L"«", L"»", L" sur ", L"Supprimer", L"Retour", L"Annuler", L"Identifiant", L"Mots de passe", L"Enregistr", L"Modifié", L"Utilisé", L"Lecture seule", L"Démonstration", L"Aucun"}) if (t.find(w) != std::wstring::npos) return true; return false; };
+            std::wstring heard; D::Hooks h15; h15.announce = [&](const std::wstring& t0) { heard = t0; };
+            for (auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {
+                I18n::SetForProcess(lang); const bool en = lang == I18n::Locale::En; std::vector<std::wstring> seen;
+                NativeChrome::PasswordDemo::Window m; Check(m.Create(hi, owner, root, h15), "QC 15: surface created");
+                m.SetReal({{L"compte.exemple.test", L"camille@exemple.test", L"", L"", L"", 41}, {L"autre.exemple.test", L"dominique@exemple.test", L"", L"", L"", 42}}, [](std::uint64_t) { return true; });
+                Check(m.Show({0, 0, 900, 700}), "QC 15: shown"); m.Surface().ArmNowForTest();
+                const Modal::Spec list = m.Surface().CurrentSpec(); for (auto& t : texts(list)) seen.push_back(t);
+                auto shot = [&](const std::wstring& name) { m.Surface().FinishAnimationsForTest(); for (UINT dpi : {96u, 192u}) Check(m.Surface().RenderForTest(root + L"/build/popups/qc-vault-" + name + L"-" + (en ? L"en" : L"fr") + L"-" + std::to_wstring(dpi) + L".png", dpi), "QC 15: rendered"); };
+                shot(L"list");
+                Check(list.title == (en ? L"Passwords" : L"Mots de passe") && list.accountsTitle == (en ? L"Saved · 2" : L"Enregistrés · 2"), "QC 15: list title and « Enregistrés · {0} » in the window's language");
+                m.Surface().ActivateForTest(Modal::Dialog::AccountHit(0)); const Modal::Spec detail = m.Surface().CurrentSpec(); for (auto& t : texts(detail)) seen.push_back(t);
+                Check(detail.fields.size() == 2 && detail.fields[0].label == (en ? L"Username" : L"Identifiant") && detail.fields[1].label == (en ? L"Password" : L"Mot de passe")
+                      && detail.buttons.size() == 2 && detail.buttons[0].label == (en ? L"Delete this password…" : L"Supprimer ce mot de passe…") && detail.buttons[1].label == (en ? L"Back" : L"Retour"), "QC 15: detail labels and buttons");
+                m.Surface().ActivateForTest(Modal::Dialog::ButtonHit(0)); const Modal::Spec confirm = m.Surface().CurrentSpec(); for (auto& t : texts(confirm)) seen.push_back(t);
+                Check(confirm.danger.title == (en ? L"Delete this password?" : L"Supprimer ce mot de passe ?")
+                      && confirm.danger.text == (en ? L"camille@exemple.test on compte.exemple.test. Your account isn’t deleted." : L"camille@exemple.test sur compte.exemple.test. Votre compte n'est pas supprimé.")
+                      && confirm.buttons.size() == 2 && confirm.buttons[0].label == (en ? L"Cancel" : L"Annuler") && confirm.buttons[1].label == (en ? L"Delete" : L"Supprimer") && confirm.buttons[1].initialFocus, "QC 15: confirmation, one message with its two values; focus unchanged (point 21 untouched)");
+                m.Surface().ActivateForTest(Modal::Dialog::ButtonHit(1));
+                Check(heard == (en ? L"Password deleted: camille@exemple.test on compte.exemple.test" : L"Mot de passe supprimé : camille@exemple.test sur compte.exemple.test"), "QC 15: removal announced as one message");
+                m.Hide(); m.Surface().FinishAnimationsForTest();
+                m.SetReadOnly(true); m.Show({0, 0, 900, 700}); m.Surface().ArmNowForTest(); for (auto& t : texts(m.Surface().CurrentSpec())) seen.push_back(t); shot(L"private-list");
+                Check(m.Surface().CurrentSpec().subtitle == (en ? L"Read-only in a private window: nothing can be changed here." : L"Lecture seule dans une fenêtre privée : rien ne peut être modifié ici."), "QC 15: private window subtitle");
+                m.Surface().ActivateForTest(Modal::Dialog::AccountHit(0)); for (auto& t : texts(m.Surface().CurrentSpec())) seen.push_back(t); shot(L"private-detail");
+                m.Hide(); m.Surface().FinishAnimationsForTest(); m.SetReadOnly(false);
+                m.SetReal({}, nullptr); m.Show({0, 0, 900, 700}); for (auto& t : texts(m.Surface().CurrentSpec())) seen.push_back(t);
+                Check(m.Surface().CurrentSpec().accountsTitle == (en ? L"No passwords saved by Browser" : L"Aucun mot de passe enregistré par Browser"), "QC 15: empty list title");
+                m.Hide(); m.Surface().FinishAnimationsForTest();
+                m.SetDemo(); m.Show({0, 0, 900, 700}); m.Surface().ArmNowForTest(); for (auto& t : texts(m.Surface().CurrentSpec())) seen.push_back(t);
+                m.Surface().ActivateForTest(Modal::Dialog::AccountHit(0)); for (auto& t : texts(m.Surface().CurrentSpec())) seen.push_back(t);
+                Check(m.Surface().CurrentSpec().notices.size() == 1 && m.Surface().CurrentSpec().notices[0].text == (en ? L"Used on github.com/login · Modified March 12, 2026" : L"Utilisé sur github.com/login · Modifié le 12 mars 2026"), "QC 15: demonstration detail line");
+                m.Hide(); m.Surface().FinishAnimationsForTest();
+                if (en) { std::wstring left; for (auto& t : seen) if (french(t)) left += L" « " + t + L" »"; Check(left.empty(), "QC 15: no French left in the English manager"); if (!left.empty()) std::printf("  French left:%ls\n", left.c_str()); }
+                m.Dispose();
+            }
+            I18n::SetForProcess(I18n::Locale::Fr);
+        }
         w.Dispose(); w2.Dispose();
     }
     {   // B04 save (DEMONSTRATION surface): identifier required; « Jamais pour ce site ».

@@ -1619,7 +1619,7 @@ bool VaultChoiceStillValid(const std::shared_ptr<Tab>& t,const std::wstring& ori
 #endif
     if(t!=Active()||!foreground||!t->errorPage.shown.empty()||!t->https.shown.empty()){VaultNotice(TR(vault_fill_canceled),Vault::RefusalText(Vault::Refusal::Stale));return false;}
     const auto refusal=Vault::CanFill(atAction,VaultTargetNow(t,false),origin);
-    if(refusal!=Vault::Refusal::None){Log(std::wstring(L"VAULT fill refused: ")+Vault::RefusalText(refusal));VaultNotice(L"Remplissage annulé",Vault::RefusalText(refusal));return false;}   // F5: said, not only logged
+    if(refusal!=Vault::Refusal::None){Log(std::wstring(L"VAULT fill refused: ")+Vault::RefusalText(refusal));VaultNotice(TR(vault_fill_canceled),Vault::RefusalText(refusal));return false;}   // F5: said, not only logged
     return true;
 }
 // The account the person chose (B03 from the key, or our list under the field, #121): every guard at choice (§5), then
@@ -1709,14 +1709,18 @@ std::wstring VaultModified(std::int64_t ms){if(ms<=0)return L"";FILETIME ft;ULAR
 std::pair<bool,std::size_t> VaultInfo(){if(!Vault::Active())return {false,0};const auto c=VaultCached();return {true,c.first?c.second:SIZE_MAX};}   // drawn often: never blocks
 void ShowVaultManager(bool keyboard){
     if(!Vault::Active()||passwordDemo.Visible())return;   // review N8: never re-populated while shown
-    if(!LoadVault(TR(vault_unavailable)))return;   // F11: fresh read, read-only in private
+    // F11: fresh read, read-only in private (the same read as LoadVault). QC Réglages « Illisible »: the reason this row's
+    // toast gives is told by ReadVault's own result (busy, or unreadable: rien n'est écrit en lisant); saving and filling keep theirs.
+    if(const auto load=ReadVault(1000);load!=VaultLoad::Ok){VaultNotice(TR(vault_unavailable),load==VaultLoad::Busy?TR(vault_file_busy):TR(vault_file_unreadable));return;}
     keyboardModality=keyboard;std::vector<NativeChrome::PasswordDemo::Account> rows;std::vector<std::uint64_t> ids;
     for(const auto& e:vault.Entries()){std::wstring host=e.origin.substr(e.origin.find(L"://")+3);NativeChrome::PasswordDemo::Account a{host,e.user,L"",L"",VaultModified(e.updated)};a.id=e.id;rows.push_back(a);ids.push_back(e.id);}
-    passwordDemo.SetReal(std::move(rows),[](std::uint64_t id)->bool{   // review F1: the row's own vault id, never a shifting index
-        if(!vault.Remove(id))return false;
+    using Removal=NativeChrome::PasswordDemo::Demo::Removal;   // QC Réglages 16: the results below, passed up as they are (display only)
+    passwordDemo.SetReal(std::move(rows),[](std::uint64_t id)->NativeChrome::PasswordDemo::Demo::RemoveResult{   // review F1: the row's own vault id, never a shifting index
+        if(!vault.Remove(id))return Removal::Gone;   // no longer in this window's copy: deleted meanwhile in another window
         const auto r=Vault::Commit(VaultDir(),VaultFile(),vaultBase,vault);
-        if(r!=ProfileStore::Result::Written&&r!=ProfileStore::Result::Unchanged){Log(L"VAULT removal NOT written");vault=vaultBase;return false;}   // back to what the file holds
-        return true;});
+        if(r!=ProfileStore::Result::Written&&r!=ProfileStore::Result::Unchanged){Log(L"VAULT removal NOT written");vault=vaultBase;return r==ProfileStore::Result::UnknownFormat?Removal::Unreadable:Removal::NotWritten;}   // back to what the file holds
+        return Removal::Removed;});
+    passwordDemo.SetSavingOffered(settings.passwords);   // QC Réglages 22: the empty list says how it fills (display only)
     passwordDemo.SetReadOnly(privateWindow);   // §6: no removal from a private window (Vault::Commit refuses anyway)
     passwordDemo.SetEngineOffer(!privateWindow&&VaultEngineOfferDue(),[]{AskVaultEngineDelete();});   // option A: Edge's old passwords
     if(vaultEngineJustDeleted){vaultEngineJustDeleted=false;passwordDemo.EngineDeleted();}   // said once, in the list that comes back
