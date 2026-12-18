@@ -1142,7 +1142,8 @@ void CompleteTurn(const std::string& stopReason, const CS::TurnSummary* summary,
         std::string failWhy;
         if (failedEnd) {
             const std::wstring title = !turn.problem.title.empty() ? turn.problem.title : ChatAgentStatus::Rechecked(turn.failure.code) ? std::wstring() : ProblemFor(turn.failure, agentId).title;
-            if (!title.empty() && title != std::wstring(TR(chat_err_generic_title))) failWhy = ChatReason::Clean(U8(title), ThisUserName(), ChatReason::NoteReasonChars);
+            // the review of 18 Dec: nor the agent's refusal with no cause of its own (« Claude Code a renvoyé une erreur »: ProblemFor's default)
+            if (!title.empty() && title != std::wstring(TR(chat_err_generic_title)) && title != ProblemFor(Acp::Error{}, agentId).title) failWhy = ChatReason::Clean(U8(title), ThisUserName(), ChatReason::NoteReasonChars);
         }
         const std::string stopped = U8(std::wstring(TR(chat_ann_turn_stopped)));   // « tour arrêté » (Designer's row)
         const std::string endWhy = outcome == End::Stopped ? stopped : failWhy;
@@ -1271,9 +1272,11 @@ void SendUndoFailed(const std::string& panelTurn, const UndoWhy& w, const CS::Re
     Send("turn.undone", std::move(m));
 }
 // `once` (an edit's restore, a « Revenir »): a failure is answered once, to the turn that asked — a partial restore names
-// the turns it did undo, which may not hold that turn, and the panel shows the failure in its editor or its question
-void Undo(const std::string& panelTurn, const std::string& checkpoint, bool once = false) {
-    auto fail = [&](const char* kind) { UndoWhy w; w.kind = kind; Diag(L"undo refused: " + W(std::string(kind))); SendUndoFailed(panelTurn, w, nullptr); if (auto next = std::move(afterUndo)) { afterUndo = nullptr; next(false); } };   // i18n-exempt: log detail
+// the turns it did undo, which may not hold that turn, and the panel shows the failure in its editor or its question.
+// `then` (an edit's resend): told this undo's own result — the review of 18 Dec: never a global one another undo's refusal
+// could take (the files back, the message never resent)
+void Undo(const std::string& panelTurn, const std::string& checkpoint, bool once = false, std::function<void(bool)> then = nullptr) {
+    auto fail = [&](const char* kind) { UndoWhy w; w.kind = kind; Diag(L"undo refused: " + W(std::string(kind))); SendUndoFailed(panelTurn, w, nullptr); if (then) then(false); };   // i18n-exempt: log detail
     if (turn.active) { fail("busy"); return; }
     if (folder.empty()) { fail("gone"); return; }
     std::string snapshotTurn; if (checkpoint.empty()) { auto it = snapshotOfTurn.find(panelTurn); if (it == snapshotOfTurn.end()) { fail("gone"); return; } snapshotTurn = it->second; }
@@ -1282,7 +1285,7 @@ void Undo(const std::string& panelTurn, const std::string& checkpoint, bool once
             *out = store->Open(dir); if (out->status != CS::Status::Ok && out->status != CS::Status::Conflict) return;
             *out = checkpoint.empty() ? store->UndoTurn(snapshotTurn) : store->Restore(checkpoint);
         },
-        [out, panelTurn, checkpoint, once] {
+        [out, panelTurn, checkpoint, once, then] {
             Diag(std::wstring(checkpoint.empty() ? L"undo turn: " : L"restore checkpoint: ") + W(CS::StatusName(out->status)) + L", " + std::to_wstring(out->restored.size()) + L" file(s) put back" + (out->detail.empty() ? L"" : L" — " + W(out->detail)));
             // every panel turn whose snapshot turn was undone
             std::vector<std::string> turns; for (const auto& id : out->undoneTurns) for (const auto& p : snapshotOfTurn) if (p.second == id) turns.push_back(p.first);
@@ -1297,7 +1300,7 @@ void Undo(const std::string& panelTurn, const std::string& checkpoint, bool once
                 Send("turn.undone", std::move(m));
             }
             if (ok) { SaveConvo(); doneMarkSelector.clear(); ApplyMark("clear", ""); if (auto t = ChatTab()) turnNavStamp = t->navStamp; AfterTurnPage(out->restored); }
-            if (auto next = std::move(afterUndo)) { afterUndo = nullptr; next(ok); }
+            if (then) then(ok);
         });
 }
 // M7 (review R): the checkpoint of a turn of the conversation SHOWN — aside, its own turns (their ids are the engine's too)

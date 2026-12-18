@@ -2213,6 +2213,10 @@ I18N(chat_edit_fail_busy, L"L’agent travaille encore : attendez la fin de sa 
 I18N(chat_edit_fail_unusable, L"Ce chat n’a pas de dossier de projet pour ce site : choisissez-en un, puis réessayez. Votre message n’est pas parti.", L"This chat has no project folder for this site: choose one, then try again. Your message wasn’t sent.")
 I18N(chat_edit_fail_message_gone, L"Ce message n’est plus dans la conversation : copiez votre texte, puis écrivez-le dans le champ de saisie. Votre message n’est pas parti.", L"This message is no longer in the conversation: copy your text, then write it in the input. Your message wasn’t sent.")
 I18N(chat_edit_fail_parts, L"Les images et éléments de ce message ne sont plus disponibles depuis la réouverture de la conversation. Retirez-les pour renvoyer le texte seul. Votre message n’est pas parti.", L"This message’s images and elements are no longer available since the conversation was reopened. Remove them to resend the text alone. Your message wasn’t sent.")
+I18N(chat_edit_fail_not_local, L"Le chat ne fonctionne que sur vos sites locaux (localhost) : ouvrez votre projet local dans cet onglet, puis réessayez. Votre message n’est pas parti.", L"Chat only works on your local sites (localhost): open your local project in this tab, then try again. Your message wasn’t sent.")
+I18N(chat_edit_fail_damaged, L"Rien n’est revenu : la copie gardée de ce tour est abîmée. Coupez l’interrupteur pour renvoyer sans revenir.", L"Nothing went back: the copy kept for this turn is damaged. Turn off the switch to resend without going back.")
+I18N(chat_edit_fail_store_busy, L"Rien n’est revenu : un autre chat utilise les copies de ce dossier. Réessayez dans un instant. Votre message n’est pas parti.", L"Nothing went back: another chat is using this folder’s copies. Try again in a moment. Your message wasn’t sent.")
+I18N(chat_edit_fail_store, L"Rien n’est revenu : les copies de Browser n’ont pas pu être lues ou écrites. Réessayez ; si ça recommence, redémarrez Browser. Votre message n’est pas parti.", L"Nothing went back: Browser’s copies could not be read or written. Try again; if it happens again, restart Browser. Your message wasn’t sent.")
 // QC chat 14 (Designer): « Revenir » asks first, then says what went back
 I18N(chat_rw_go, L"Revenir", L"Go back")
 I18N(chat_rw_label, L"Revenir avant ce message", L"Go back to before this message")
@@ -2232,6 +2236,10 @@ I18N(chat_rw_fail_locked, L"Rien n’est revenu : {0} est ouvert dans un autre 
 I18N(chat_rw_fail_conflict, L"Ces fichiers ont changé depuis : {0}. Rien n’est revenu.", L"These files changed since then: {0}. Nothing went back.")
 I18N(chat_rw_fail_gone, L"Ce point de reprise n’existe plus. Rien n’est revenu.", L"This restore point no longer exists. Nothing went back.")
 I18N(chat_rw_fail_misc, L"Rien n’est revenu. Réessayez.", L"Nothing went back. Try again.")
+I18N(chat_rw_fail_damaged, L"Rien n’est revenu : la copie gardée de ce tour est abîmée. Demandez à l’agent de revenir en arrière.", L"Nothing went back: the copy kept for this turn is damaged. Ask the agent to go back.")
+I18N(chat_rw_fail_store_busy, L"Rien n’est revenu : un autre chat utilise les copies de ce dossier. Réessayez dans un instant.", L"Nothing went back: another chat is using this folder’s copies. Try again in a moment.")
+I18N(chat_rw_fail_store, L"Rien n’est revenu : les copies de Browser n’ont pas pu être lues ou écrites. Réessayez ; si ça recommence, redémarrez Browser.", L"Nothing went back: Browser’s copies could not be read or written. Try again; if it happens again, restart Browser.")
+I18N(chat_rw_fail_busy, L"L’agent travaille encore : attendez la fin de sa réponse, puis réessayez.", L"The agent is still working: wait for its answer to end, then try again.")
 // QC chat 17 (Designer): the history's last line says the store keeps 200 conversations, all sites together
 I18N(chat_hist_limit, L"Browser garde vos {0} dernières conversations, tous sites confondus. Au-delà, les plus anciennes sont effacées.", L"Browser keeps your {0} most recent conversations, across all sites. Beyond that, the oldest are deleted.")
 I18N(chat_hist_limit_count, L"{0} conversations sur {1}", L"{0} of {1} conversations")

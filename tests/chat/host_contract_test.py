@@ -785,7 +785,7 @@ uw = block_after(turn, 'UndoWhy UndoWhyOf(')
 check('first(CS::ConflictReason::InUse)' in uw and 'w.kind = "locked"' in uw and 'w.kind = "partial"' in uw and 'ChatReason::Clean(w.detail, ThisUserName(), 200)' in uw,
       'QC 6: a locked / read-only file and a partial restore have their own kind; the technical words are cleaned')
 und = block_after(turn, 'void Undo(const std::string& panelTurn')
-check('SendUndoFailed(t, why, out.get())' in und and 'chat_err_undo' not in und and 'next(false)' in und[:und.find('Ann::Run(')],
+check('SendUndoFailed(t, why, out.get())' in und and 'chat_err_undo' not in und and 'then(false)' in und[:und.find('Ann::Run(')],
       'QC 6: every failure goes out with its kind and sentence; an early refusal answers the waiting resend (false)')
 us = block_after(turn, 'std::wstring UndoSentence(')
 check(all(x in us for x in ('TRF(chat_undo_locked, f)', 'TR(chat_undo_damaged)', 'TRF(chat_undo_partial, f)', 'TR(chat_undo_store_busy)')), 'QC 6: one sentence per cause')
@@ -836,8 +836,8 @@ check('if (type == "message.editOpen") { EditOpen(' in ui and 'Send("edit.files"
 # turns it undid); a « Revenir » whose checkpoint the host no longer maps still answers its turn; asked to restore with no
 # snapshot left, the edit says so (never a resend that silently puts nothing back); the copy's log has the refusal's own code
 check('if (!ok && once) turns.assign(1, panelTurn);' in und and und.find('if (!ok && once)') < und.find('for (const auto& t : turns)'), 'review 17 Dec: a failed edit restore or « Revenir » is answered once, to its own turn')
-check('Undo(turnId, "", true)' in em and 'Undo(t, cp, true)' in ui and 'if (t.empty()) t = m.Id("turnId");' in ui, 'review 17 Dec: the edit and « Revenir » ask for that single answer; « Revenir » names its turn')
-check(0 <= em.find('if (restore && !snapshotOfTurn.count(turnId)) { EditFailed(messageId, "restoreGone", TR(chat_edit_fail_gone)); return; }') < em.find('if (restore) { afterUndo'), 'review 17 Dec: no snapshot left for the edit\'s restore: « edit.failed » with the « gone » sentence, nothing resent')
+check('Undo(turnId, "", true, ' in em and 'Undo(t, cp, true)' in ui and 'if (t.empty()) t = m.Id("turnId");' in ui, 'review 17 Dec: the edit and « Revenir » ask for that single answer; « Revenir » names its turn')
+check(0 <= em.find('if (restore && !snapshotOfTurn.count(turnId)) { EditFailed(messageId, "restoreGone", TR(chat_edit_fail_gone)); return; }') < em.find('if (restore) Undo(turnId'), 'review 17 Dec: no snapshot left for the edit\'s restore: « edit.failed » with the « gone » sentence, nothing resent')
 mc = (SRC / 'main.cpp').read_text(encoding='utf-8');   # read as it is (its raw strings are not for code())
 cb = block_after(mc, 'bool CopyToClipboard(const std::wstring& text,DWORD& why){')
 check('if(!OpenClipboard(window)){why=GetLastError();return false;}' in cb and 'if(!done)why=GetLastError();' in cb and 'bool CopyToClipboard(const std::wstring& text){DWORD why=0;return CopyToClipboard(text,why);}' in mc
@@ -863,6 +863,21 @@ check('AnnWhere(annWhereIds, false)' in block_after(comment, 'void ScriptReady()
 shw = block_after(ui, 'if (type == "annotation.show") {')
 check(shw.find('L"has"') >= 0 and shw.find('L"has"') < shw.find('L"peek"') and 'AnnWhere({id}, false)' in shw, 'Designer 17 Dec: a click whose element left meanwhile switches its row (never nothing)')
 check("if (op === 'has')" in page_js and 'what == L"has"' in page_js, 'Designer 17 Dec: the page script answers which elements are on the page (`has`)')
+
+# the review of 18 Dec (PR 224): 2. a site that is not local is not « no project folder »; 3. « Installer moi-même » reads
+# its refusal's own code; 4. a failed annotation row never repeats the agent's causeless refusal; 5. each undo carries its
+# own continuation; 6. the finished-annotations list's ids are forgotten with their conversation
+check(em.count('if (!site.local) EditFailed(messageId, "notLocal", TR(chat_edit_fail_not_local))') == 2 and em.count('EditFailed(messageId, "unusable", TR(chat_edit_fail_unusable))') == 2,
+      'review 18 Dec: « Modifier » on a site that is not local says so (never « no project folder »), before and at the resend')
+check('::CopyToClipboard(m.command, code)' in im and 'GetLastError()' not in im, 'review 18 Dec: « Installer moi-même » reads the clipboard refusal\'s own code (never after CloseClipboard)')
+check('title != ProblemFor(Acp::Error{}, agentId).title' in ct and 'default: p.title = TRF(chat_err_agent_title, name);' in host_h,
+      'review 18 Dec: a failed annotation row never repeats « … a renvoyé une erreur » (ProblemFor\'s default title)')
+und18 = block_after(turn, 'void Undo(const std::string& panelTurn')
+check(all('afterUndo' not in x for x in (turn, ui, host_h, comment)) and 'std::function<void(bool)> then = nullptr' in turn and 'if (then) then(false);' in und18
+      and '[out, panelTurn, checkpoint, once, then]' in und18 and 'if (then) then(ok);' in und18 and 'Undo(turnId, "", true, [resend](bool ok) mutable { if (ok) resend(); })' in em,
+      'review 18 Dec: an edit\'s resend waits for its own undo only (another undo\'s refusal cannot take it)')
+check('annWhereIds.clear()' in block_after(ui, 'void NewConversation() {') and 'annWhereIds.clear()' in block_after(ui, 'void SelectHistory(const std::string& id) {'),
+      'review 18 Dec: the finished-annotations list is forgotten with its conversation (no asking at each page load)')
 
 ok = all(checks)   # every contract above counts (the checks added after the first total were printed but never failed the run)
 print(f'{sum(checks)} / {len(checks)} host contracts')
