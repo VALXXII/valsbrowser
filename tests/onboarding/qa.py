@@ -23,6 +23,9 @@ Scenarios
   firstrun no switch at all: an installed layout (<LOCALAPPDATA>\\browser\\versions\\<v>\\browser.exe, data in
            <root>\\data) with no data shows the window by itself, once; a portable folder never does;
            BROWSER_NO_ONBOARDING=1 keeps an automated install out of it.
+  small    QC Fenêtres 23 on a test machine with a large screen: BROWSER_TEST_WORK_AREA (test mode only) shrinks the work
+           area to 1024 × 552 DIP: the real window is 720 × 520, the header and footer stay, the middle scrolls (wheel),
+           the name field is cut by the bands; at 752 × 612 it just fits (nothing scrolls); a larger value is ignored.
 """
 import argparse
 import ctypes
@@ -754,6 +757,89 @@ def scenario_debug(app, work, evidence):
         run.stop()
 
 
+WM_MOUSEWHEEL = 0x20A
+
+
+def wheel(ui, notches, x_dip, y_dip):
+    """One wheel turn over the window at (x, y) in its own DIP (the message carries screen pixels)."""
+    left, top, _, _ = ui.rect()
+    sx, sy = left + int(round(x_dip * ui.scale)), top + int(round(y_dip * ui.scale))
+    user32.PostMessageW(ui.hwnd, WM_MOUSEWHEEL, (ctypes.c_uint16(120 * notches).value << 16), ((sy & 0xFFFF) << 16) | (sx & 0xFFFF))
+
+
+def work_area():
+    r = wt.RECT()
+    user32.SystemParametersInfoW(0x30, 0, ctypes.byref(r), 0)   # SPI_GETWORKAREA (the primary monitor)
+    return r.left, r.top, r.right, r.bottom
+
+
+def scenario_small(app, work, evidence):
+    """QC Fenêtres 23: the real window fitted to a smaller work area (the same sizing code as a small screen)."""
+    wl, wtop, wr, wb = work_area()
+    # 1024 × 552 DIP: 720 × 520, the middle scrolls by 60.
+    run = Run(app, work, 'small', evidence)
+    run.env['BROWSER_TEST_WORK_AREA'] = '1024x552'
+    try:
+        if not run.start():
+            return
+        s = run.ui.scale
+        left, top, right, bottom = run.ui.rect()
+        check(abs((right - left) - 720 * s) <= 1 and abs((bottom - top) - 520 * s) <= 1, 'small: 1024 × 552 DIP of work area: the window is 720 × 520 (%d × %d px)' % (right - left, bottom - top))
+        check(left - wl >= 0 and right <= wl + 1024 * s + 1 and top - wtop >= 16 * s - 1 and bottom <= wtop + 552 * s - 16 * s + 1, 'small: centred in that area with 16 of margin (%d, %d)' % (left - wl, top - wtop))
+        check('ONBOARDING test work area 1024x552 DIP' in run.log() and 'middle scrolls 60' in run.log(), 'small: log: the test work area and the fit (the middle scrolls by 60)')
+        run.ui.key(VK_RETURN); time.sleep(1.2)   # board 2
+        two = run.shot('2-bottom')
+        # The name field, where the window draws it: board y 465 – 497, the middle 60 up.
+        run.ui.click(60, 421); time.sleep(.5)
+        edits = [h for h in windows_child(run.ui.hwnd) if True]
+        edit = None
+        for h in edits:
+            name = ctypes.create_unicode_buffer(32); user32.GetClassNameW(h, name, 32)
+            if name.value.lower() == 'edit' and user32.IsWindowVisible(h):
+                edit = h
+        er = wt.RECT()
+        if edit:
+            user32.GetWindowRect(edit, ctypes.byref(er))
+        check(edit is not None and abs((er.top - top) - (465 + 6 - 60) * s) <= 2, 'small: the name field\'s edit box sits where the field is drawn (60 up)')
+        wheel(run.ui, 1, 360, 200); time.sleep(.5)
+        box = wt.RECT(); kind = ctypes.windll.user32.GetWindowRgnBox(edit, ctypes.byref(box)) if edit else 0
+        check(edit is not None and kind != 0 and box.bottom - box.top < (er.bottom - er.top), 'small: scrolled up, the edit box is cut by the footer (region %d px of %d)' % (box.bottom - box.top, er.bottom - er.top))
+        up = run.shot('2-scrolled')
+        middle, header, footer = differ(two, up, (0, 60, 700, 440)), differ(two, up, (0, 0, 720, 44)), differ(two, up, (0, 460, 720, 520))
+        if middle is not None:
+            check(middle > 2 and header < .5 and footer < .5, 'small: the wheel scrolls the middle only (middle %.1f, header %.2f, footer %.2f)' % (middle, header, footer))
+        run.ui.key(VK_ESCAPE); time.sleep(.3)   # the field's first Échap (nothing changed: leaves) — window closes
+    finally:
+        run.stop()
+    # 752 × 612 DIP: the window just fits (720 × 580), nothing scrolls.
+    run = Run(app, work, 'fits', evidence)
+    run.env['BROWSER_TEST_WORK_AREA'] = '752x612'
+    try:
+        if not run.start():
+            return
+        s = run.ui.scale
+        left, top, right, bottom = run.ui.rect()
+        check(abs((right - left) - 720 * s) <= 1 and abs((bottom - top) - 580 * s) <= 1 and 'middle scrolls 0' in run.log(), 'fits: 752 × 612: the window is 720 × 580, nothing to scroll')
+        run.ui.key(VK_RETURN); time.sleep(1.2)
+        a = run.shot('2'); wheel(run.ui, 1, 360, 200); time.sleep(.5); b = run.shot('2-wheel')
+        d = differ(a, b, (0, 0, 720, 580))
+        if d is not None:
+            check(d < .5, 'fits: the wheel moves nothing (%.2f)' % d)
+    finally:
+        run.stop()
+    # Larger than the real screen: ignored, with a log line.
+    run = Run(app, work, 'larger', evidence)
+    run.env['BROWSER_TEST_WORK_AREA'] = '%dx%d' % (int((wr - wl) / 1 + 500), int((wb - wtop) + 500))
+    try:
+        if not run.start():
+            return
+        s = run.ui.scale
+        left, top, right, bottom = run.ui.rect()
+        check('ONBOARDING test work area ignored' in run.log() and abs((bottom - top) - 580 * s) <= 1, 'larger: a work area larger than the real one is ignored, with a log line')
+    finally:
+        run.stop()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument('--app', default='build/onboarding-app')
@@ -765,7 +851,7 @@ def main() -> int:
     if not (app / 'browser.exe').exists():
         raise SystemExit('no build at %s (python tools/release/build.py --out %s --channel dev)' % (app, args.app))
     work.mkdir(parents=True, exist_ok=True)
-    scenarios = {'full': scenario_full, 'error': scenario_error, 'skip': scenario_skip, 'english': scenario_english, 'firstrun': scenario_firstrun, 'debug': scenario_debug}
+    scenarios = {'full': scenario_full, 'error': scenario_error, 'skip': scenario_skip, 'english': scenario_english, 'firstrun': scenario_firstrun, 'debug': scenario_debug, 'small': scenario_small}
     try:
         for name in args.only.split(','):
             scenarios[name.strip()](app, work, evidence)
