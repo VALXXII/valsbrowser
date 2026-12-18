@@ -345,7 +345,8 @@ static void Interactions(){
         // 3. The edit bubble: the name saved, the folder refused; « Changer de dossier » reopens the bubble, the keyboard on Dossier.
         CommitBookmark(box,L"Boîte renommée",L"",deep);
         Expect(bookmarks.Find(box)->title==L"Boîte renommée"&&bookmarks.Find(box)->parent==BM::BarRoot&&is(TR(bookmark_folder_not_changed),TR(bookmark_depth_edit),TR(bookmark_change_folder)),"Adresse 4.3: « Dossier non changé », the name and address saved, « Changer de dossier »");
-        if(refused()){Capture(refused()->Window(),L"refused-3-edit-depth");refused()->ActivateForTest(1);}
+        if(refused()){Capture(refused()->Window(),L"refused-3-edit-depth");   // as below: the card takes the press once in place
+            for(int i=0;i<200&&!refused()->TakesForTest(1,NativeChrome::Motion::Now());++i){Sleep(15);contextToast.Frame(NativeChrome::Motion::Now());}refused()->ActivateForTest(1);}
         Expect(bookmarkPopover.Visible()&&GetFocus()==bookmarkPopover.Window(),"Adresse 4.3: « Changer de dossier » reopens the bubble, the focus on the Dossier menu");
         bookmarkPopover.Hide();
         // 5 (before 4: it needs the room). Ctrl+Z past 10 000: nothing changes, the step stays, « refaites Ctrl+Z » is true.
