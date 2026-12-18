@@ -36,6 +36,8 @@ int main() {
         Expect(blocked == TRF(a11y_status_and_prefix, L"setup.exe", TR(download_blocked_dangerous)), "blocked: « setup.exe, Bloqué · fichier dangereux », no « Échec » added");
         Item n = Running(L"C:\\dl\\vide.bin"); A::Observe(n); n.state = State::Failed; n.reason.clear();
         Expect(A::Observe(n) == TRF(a11y_status_and_prefix, L"vide.bin", TR(downloads_failed)), "failed without a reason: « vide.bin, Échec », never doubled");
+        Item k = Running(L"C:\\dl\\rapport-annuel.pdf"); k.held = true; A::Observe(k); k.held = false; k.state = State::Failed; k.reason = KeptReason(false); k.kept = L"C:\\p\\kept-downloads\\aside\\1-1-rapport-annuel.pdf";
+        Expect(A::Observe(k).empty(), "N1: a keep kept aside: not said here (its own sentence, « … n’a pas pu être placé ; il est gardé à part »)");
         Item r = Running(L"C:\\dl\\scan.exe"); A::Observe(r); r.state = State::Failed; r.reason = ReasonCode(I18n::Id::download_removed_during_check);
         Expect(A::Observe(r) == TRF(a11y_status_and_prefix, L"scan.exe", TR(download_removed_during_check)), "removed during the scan: read as its row");
         // Waiting for a decision, then kept: both said once.

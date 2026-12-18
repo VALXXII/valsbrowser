@@ -1817,6 +1817,7 @@ DL::Item* FindDownload(int id){for(auto& item:downloads)if(item.id==id)return &i
 // Interprocess transaction (src/profile-store.h + DL::MergeHistory): another window's finished
 // downloads and removals are kept; this window's live rows are untouched.
 std::vector<DL::Item> downloadsBase;
+void VetKeptCopies(std::vector<DL::Item>& rows,const wchar_t* where);   // src/download-kept.h
 void SaveDownloads(){
     if(smoke||privateWindow)return;
     ProfileStore::Lock lock(dataDir);if(!lock.Held()){Log(L"DOWNLOADS profile busy");return;}
@@ -1825,6 +1826,7 @@ void SaveDownloads(){
     int ignored=0;std::istringstream in(bytes);const auto theirs=DL::ReadHistory(in,ignored);
     if(!bytes.empty()&&ProfileStore::RecordLines(bytes)!=theirs.size()){Log(L"DOWNLOADS file damaged: not rewritten");return;} // S3: never rewrite from a partial read
     auto merged=DL::MergeHistory(downloadsBase,downloads,theirs,nextDownloadId);
+    VetKeptCopies(merged,L"merge");   // N1 review 5 (src/download-kept.h)
     std::ostringstream out;DL::WriteHistory(out,merged);
     if(out.str()!=bytes&&!ProfileStore::WriteAtomic(downloadsFile,out.str())){Log(L"DOWNLOADS save failed");return;}
     const bool others=merged.size()!=downloads.size();
@@ -1839,6 +1841,7 @@ void LoadDownloads(){
     if(smoke||privateWindow)return; // review P3: a private window lists only its own downloads
     const auto path=std::filesystem::path(downloadsFile);
     {std::string bytes;{ProfileStore::Lock lock(dataDir);ProfileStore::ReadAll(downloadsFile,bytes);}std::istringstream in(bytes);downloads=DL::ReadHistory(in,nextDownloadId);downloadsBase=downloads;}
+    VetKeptCopies(downloads,L"start");   // N1 review 5: a copy path from the file is used only inside this profile's kept-downloads
     WIN32_FILE_ATTRIBUTE_DATA history{};const bool known=GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&history)!=0;
     bool migrated=false;
     for(auto& item:downloads){
@@ -2054,7 +2057,7 @@ void WatchRemovedDuringCheck(int id){
 //   5. at exit before the end: the engine's end awaited (5 s at most), the file given back if it removed it then; the
 //      engine still up: our name stays for the next start's sweep. Never a second name beside the download.
 // SmartScreen still checks the file when it is opened. A keep that cannot be made (no hard link, no copy) ends as
-// « Échec · Erreur de fichier » with « Retirer ».
+// « Non conservé · copie ratée »; one whose file cannot be placed is kept aside (src/download-kept.h, QA N1).
 std::wstring UniqueDownloadPath(const std::wstring& folder,const std::wstring& suggested);
 // One « Conserver » until our own name is gone. copying: our name is a copy being made (0 running, 1 made, else
 // 0x10000 + the error); cancelled: the engine was let go (cancelAt); marked: its zone mark was there then; seen: a
@@ -2077,10 +2080,12 @@ bool KeptByUs(int id){return keepJobs.count(id)>0;}   // a « Conserver » of ou
 std::int64_t KeepTestMs(const wchar_t* name,std::int64_t fallback){wchar_t v[32]{};if(GetEnvironmentVariableW(name,v,32)&&*v)return _wtoi64(v);return fallback;}
 bool KeepTestSaveRemoves(){wchar_t v[16]{};return GetEnvironmentVariableW(L"BROWSER_TEST_KEEP_SAVE",v,16)&&std::wstring(v)==L"remove";}
 bool KeepTestNoCancel(){wchar_t v[8]{};return GetEnvironmentVariableW(L"BROWSER_TEST_KEEP_NO_CANCEL",v,8)&&std::wstring(v)==L"1";}   // the engine never let go: a stop meanwhile leaves its download held
+bool KeepTestNoGiveBack(){wchar_t v[8]{};return GetEnvironmentVariableW(L"BROWSER_TEST_KEEP_GIVE_BACK",v,8)&&std::wstring(v)==L"fail";}   // N1: the file removed by the final pass cannot be put back (kept aside)
 #else
 #define KeepTestMs(name,fallback) (fallback)   /* the hooks' names are not even in a release binary */
 inline bool KeepTestSaveRemoves(){return false;}
 inline bool KeepTestNoCancel(){return false;}
+inline bool KeepTestNoGiveBack(){return false;}
 #endif
 // What is at a kept file's path (DL::Keep::At): a name whose removal is pending is still listed but cannot be opened.
 DL::Keep::At KeepPathState(const std::wstring& path){
@@ -2112,11 +2117,7 @@ std::wstring KeepBackupPath(int id,const std::wstring& path){
     const auto folder=dataDir+L"\\kept-downloads";CreateDirectoryW(folder.c_str(),nullptr);
     return folder+L"\\"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(id)+L"-"+DL::FileName(path);
 }
-// The row after a keep that could not be made (logged by the caller): « Échec · Erreur de fichier », with « Retirer ».
-void KeepFailed(DL::Item* item){
-    item->held=false;item->endTime=0;item->state=DL::State::Failed;item->canResume=false;item->reason=DL::ReasonCode(I18n::Id::download_error_file);
-    SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);
-}
+void KeepAside(int id,const std::wstring& path,const std::wstring& backup,bool removed);void KeepNotKept(DL::Item* item,unsigned long error);   // src/download-kept.h (N1)
 // Windows attachment services on a kept file (what the engine does for every finished download): zone mark and
 // antivirus scan, off the UI thread. done: 1 saved, 2 refused (the file may be gone).
 void QuarantineKeptFile(const std::wstring& path,const std::wstring& uri,std::shared_ptr<std::atomic<int>> done,std::shared_ptr<std::atomic<long>> result){
@@ -2152,9 +2153,9 @@ void KeepSettled(int id,KeepJob& k){
     if(!there&&r!=1&&VirusVerdict(hr)){
         if(item){item->state=DL::State::Failed;item->canResume=false;item->reason=DL::ReasonCode(I18n::Id::download_blocked_dangerous);SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);}
     }else if(!there){
-        const bool back=PutKeptFileBack(k.backup,k.at);
+        const bool back=!KeepTestNoGiveBack()&&PutKeptFileBack(k.backup,k.at);
         Log(back?L"DOWNLOAD kept file given back: attachment services removed it without a verdict":L"DOWNLOAD keep failed: attachment services removed the file and it could not be given back");
-        if(!back){if(item)KeepFailed(item);Log(L"DOWNLOAD the kept file stays in the profile's folder "+k.backup);return;}   // the bytes are never dropped
+        if(!back){Log(L"DOWNLOAD the kept file stays in the profile's folder "+k.backup);KeepAside(id,k.at,k.backup,true);return;}   // the bytes are never dropped: kept aside (N1, KEEP_REMOVED)
     }
     DropKeptName(k.backup);
 }
@@ -2187,7 +2188,7 @@ void WatchKept(int id){
         case KeptDownloads::Watch::Settle:
             if(KeptFileIsOurs(k.path,k.backup)){SettleKept(id,k,k.path);return;}
             {const auto other=KeepAnotherName(k.path,k.backup);if(!other.empty()){SettleKept(id,k,other);return;}}
-            Log(L"DOWNLOAD kept leftover stays in the profile's folder: "+k.backup);keepJobs.erase(job);return;
+            Log(L"DOWNLOAD kept leftover stays in the profile's folder: "+k.backup);{const auto path=k.path,backup=k.backup;keepJobs.erase(job);KeepAside(id,path,backup,false);}return;   // N1: its row kept aside
         case KeptDownloads::Watch::Wait:break;
         }
         ++k.looks;DeferAfter(DL::Keep::LookAfterMs(k.looks),[id]{WatchKept(id);});return;
@@ -2202,8 +2203,8 @@ void WatchKept(int id){
         std::wstring at=k.path;
         if(!KeptFileIsOurs(k.path,k.backup)){   // something else took the path: the kept file takes a name of its own
             at=KeepAnotherName(k.path,k.backup);
-            if(auto* item=FindDownload(id)){if(at.empty()){Log(L"DOWNLOAD keep failed: the kept file stays in the profile's folder "+k.backup);KeepFailed(item);}else{item->path=at;SaveDownloads();DownloadsChanged();}}
-            if(at.empty()){keepJobs.erase(job);return;}
+            if(at.empty()){Log(L"DOWNLOAD keep failed: the kept file stays in the profile's folder "+k.backup);const auto path=k.path,backup=k.backup;keepJobs.erase(job);KeepAside(id,path,backup,false);return;}   // N1: kept aside (KEEP_NAME_TAKEN)
+            if(auto* item=FindDownload(id)){item->path=at;SaveDownloads();DownloadsChanged();}
         }
         SettleKept(id,k,at);return;}
     }
@@ -2270,10 +2271,10 @@ void KeepCopied(int id){
     job->second.copying.reset();
     if(r==1){WaitEnginePass(id);return;}
     // Nothing can hold the kept bytes: the engine is let go (it removes its file) and the row says so, with « Retirer ».
-    Log(L"DOWNLOAD keep failed: the held file could not be kept ("+std::to_wstring(r-0x10000)+L")");
+    Log(L"DOWNLOAD keep failed: the held file could not be kept ("+std::to_wstring(r-0x10000)+L")");const unsigned long copyError=(unsigned long)(r-0x10000);
     KeptDownloads::Abandon(job->second.backup);keepJobs.erase(job);   // never made: its note goes, whatever stands at our name
     auto found=downloadOps.find(id);if(found!=downloadOps.end()){auto entry=found->second;downloadOps.erase(found);if(entry->op.p)entry->op->Cancel();}
-    if(auto* item=FindDownload(id))KeepFailed(item);
+    if(auto* item=FindDownload(id)){KeepNotKept(item,copyError);SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);}   // N1: « Non conservé · copie ratée »
 }
 // The window closes before a keep's end (step 5): a copy being made ends first (bounded); a final pass under way ends
 // (bounded); a file given back after the engine's removal (its pass over, the same file as our name) stays where it is and
@@ -2285,7 +2286,7 @@ ULONGLONG keepsClosedAt=0;   // when the window closed with a keep waiting for t
 void KeepsAtExit(){
     if(keepJobs.empty())return;
     for(auto& [id,k]:keepJobs){
-        if(k.copying){for(int i=0;i<600&&!k.copying->load();++i)Sleep(DL::Keep::StepMs);if(k.copying->load()!=1){KeptDownloads::Abandon(k.backup);Log(L"DOWNLOAD keep at exit: the copy could not be made");continue;}}
+        if(k.copying){for(int i=0;i<600&&!k.copying->load();++i)Sleep(DL::Keep::StepMs);if(const long r=k.copying->load();r!=1){KeptDownloads::Abandon(k.backup);Log(L"DOWNLOAD keep at exit: the copy could not be made");KeepNotKept(FindDownload(id),r?(unsigned long)(r-0x10000):0);continue;}}   // N1: the row says it before the list is saved
         if(!k.settling){
             if(k.adopted||!(k.cancelled&&k.seen&&k.marked&&KeptDownloads::SameFileId(k.path,k.backup))){   // the engine may still remove its file
                 if(auto* item=FindDownload(id)){item->state=DL::State::Completed;item->missing=false;item->held=false;}
@@ -2349,6 +2350,7 @@ void KeepsAfterEngine(){
 // At the start (once per process, this profile's data folder): what a killed browser left in kept-downloads goes back
 // to the user (src/kept-downloads.h). A live window of ours (same executable) keeps its own keep untouched.
 std::wstring EffectiveDownloadFolder();
+void AdoptKeptOrphans();   // src/download-kept.h
 void SweepKeptDownloads(){
     // Once per process and data folder. Two processes of the same start (a window restoring another window's session, as
     // after a crash) each sweep: a leftover goes to the one whose claim (a rename) succeeds.
@@ -2412,8 +2414,8 @@ std::wstring UniqueDownloadPath(const std::wstring& folder,const std::wstring& s
 }
 // Save dialog for one download: false = the user cancelled. A dialog that cannot
 // open keeps the engine's path rather than losing the download. start: the folder it opens on (default: the downloads').
-bool AskDownloadPath(std::wstring& path,const std::wstring& start=L"");
-bool AskDownloadPath(std::wstring& path,const std::wstring& start){
+bool AskDownloadPath(std::wstring& path,const std::wstring& start=L"",bool* chosen=nullptr);   // chosen: a place was picked (N1)
+bool AskDownloadPath(std::wstring& path,const std::wstring& start,bool* chosen){
     namespace fs=std::filesystem;const auto file=fs::path(path).filename().wstring(),ext=fs::path(path).extension().wstring();
     IFileSaveDialog* dialog=nullptr;if(FAILED(CoCreateInstance(CLSID_FileSaveDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&dialog)))||!dialog){Log(L"DOWNLOADS save dialog unavailable");return true;}
     FILEOPENDIALOGOPTIONS options=0;dialog->GetOptions(&options);dialog->SetOptions(options|FOS_FORCEFILESYSTEM|FOS_OVERWRITEPROMPT|FOS_PATHMUSTEXIST|FOS_NOREADONLYRETURN);
@@ -2426,7 +2428,7 @@ bool AskDownloadPath(std::wstring& path,const std::wstring& start){
     bool keep=true;const HRESULT hr=dialog->Show(window);
     if(hr==HRESULT_FROM_WIN32(ERROR_CANCELLED))keep=false;
     else if(FAILED(hr))Log(L"DOWNLOADS save dialog failed hr="+std::to_wstring((unsigned long)hr));
-    else{IShellItem* item=nullptr;PWSTR chosen=nullptr;if(SUCCEEDED(dialog->GetResult(&item))&&item&&SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH,&chosen))&&chosen)path=chosen;else Log(L"DOWNLOADS save dialog result unavailable");CoTaskMemFree(chosen);if(item)item->Release();}
+    else{IShellItem* item=nullptr;PWSTR picked=nullptr;if(SUCCEEDED(dialog->GetResult(&item))&&item&&SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH,&picked))&&picked){path=picked;if(chosen)*chosen=true;}else Log(L"DOWNLOADS save dialog result unavailable");CoTaskMemFree(picked);if(item)item->Release();}
     dialog->Release();return keep;
 }
 void TrackDownload(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab=0,std::shared_ptr<Com<ICoreWebView2Controller>> view=nullptr,int retryOf=0);
@@ -2498,6 +2500,7 @@ void TrackDownload(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab,std
     SyncDownload(id);
 }
 #include "download-retry.h"
+#include "download-kept.h"
 void DownloadAction(int id,DL::Action action){
     auto* item=FindDownload(id);if(!item)return;
     auto found=downloadOps.find(id);auto entry=found==downloadOps.end()?nullptr:found->second;auto* op=entry?entry->op.p:nullptr;
@@ -2505,6 +2508,8 @@ void DownloadAction(int id,DL::Action action){
     // Pause / Resume / Cancel need the row's live operation. Without it (never expected), the row is not left offering
     // a dead action: it becomes a non-resumable failure (« Remove »), logged.
     case DL::Action::RetryElsewhere:Defer([id]{RetryElsewhere(id);});break;   // the save dialog from the message loop, never inside the click
+    case DL::Action::SaveAs:Defer([id]{SaveKeptAs(id);});break;               // N1: a kept-aside row's hidden copy, where the person wants
+    case DL::Action::DeleteCopy:Defer([id]{AskDeleteKeptCopy(id);});break;
     case DL::Action::Pause:case DL::Action::Resume:case DL::Action::Retry:case DL::Action::Cancel:
         if(action==DL::Action::Retry&&!(op&&item->canResume)){StartRetry(id,L"");break;}   // QA 16/12 Téléchargements 1: from its address
         if(action==DL::Action::Cancel&&item->retrying){CancelRetry(id);break;}   // the site has not answered yet: back to « Annulé »
@@ -2535,6 +2540,7 @@ void CreateDownloadPanel(){
     // The toolbar button stays latched while either surface is (still) open.
     hooks.closed=[](bool keyboard){SyncLatch();SyncUpdateToastReserve();if(keyboard&&!halted)FocusPage();};
     hooks.viewAll=[](){ShowDownloadDrawer();};
+    hooks.rowMenu=DownloadRowMenu;   // N1: a kept-aside row's menu
     auto drawerHooks=hooks;
     if(!downloadPanel.Create(instance,window,base,&downloads,std::move(hooks)))Log(L"DOWNLOADS panel unavailable");
     if(!downloadDrawer.Create(instance,window,base,&downloads,std::move(drawerHooks)))Log(L"DOWNLOADS drawer unavailable");
@@ -2645,12 +2651,15 @@ std::wstring HrText(HRESULT hr){wchar_t code[16];swprintf(code,16,L"0x%08lX",(un
 // wipe up at their next activation or save (review S5): their old entries never come back, since a
 // merge only re-adds visits made after their base.
 // Returns true only when both files really are wiped (a busy lock or a failed write is reported).
+void KeepOthersKeptAside(std::vector<DL::Item>& keep);
 bool WipeLocalTraceFiles(){
     if(smoke||privateWindow)return true;
     ProfileStore::Lock lock(dataDir);if(!lock.Held()){Log(L"CLEAR profile busy: files not wiped");return false;}
     bool ok=true;
     {std::ostringstream o;AddressBar::History{}.Write(o);if(ProfileStore::WriteAtomic(HistoryFile(),o.str())){historyBase=AddressBar::History{};TraceErase::DropDamagedBackups(HistoryFile());}else{ok=false;Log(L"CLEAR history wipe failed");}}
-    {std::vector<DL::Item> keep;for(const auto& d:downloads)if(!DL::Persistent(d))keep.push_back(d);std::ostringstream o;DL::WriteHistory(o,keep);if(ProfileStore::WriteAtomic(downloadsFile,o.str())){downloadsBase.clear();TraceErase::DropDamagedBackups(downloadsFile);}else{ok=false;Log(L"CLEAR downloads wipe failed");}}
+    {std::vector<DL::Item> keep;for(const auto& d:downloads)if(!DL::Persistent(d)||DL::KeptAside(d))keep.push_back(d);
+     KeepOthersKeptAside(keep);   // N1 review 1b: kept-aside rows stay, another window's too (src/download-kept.h)
+     std::ostringstream o;DL::WriteHistory(o,keep);if(ProfileStore::WriteAtomic(downloadsFile,o.str())){downloads=keep;downloadsBase.clear();for(const auto& d:keep)if(DL::Persistent(d))downloadsBase.push_back(d);TraceErase::DropDamagedBackups(downloadsFile);}else{ok=false;Log(L"CLEAR downloads wipe failed");}}
     // The browsing log goes too (audit SEC-05); a window appending at that instant keeps it a moment: said in the log, not a failure.
     {bool erased=true;{std::lock_guard<std::mutex> guard(logLock);if(!logFile.empty())erased=LogPrivacy::Erase(logFile);}if(!erased)Log(L"CLEAR log file busy: not deleted");}
     return ok;
@@ -2659,7 +2668,8 @@ void FormsWipe();   // src/forms-integration.h: the e-mails typed and sent (#121
 void ClearLocalTraces(){
     DropHistoryUndo();   // review 11: « Annuler » never brings back pages erased since
     FormsWipe();closedTabs.clear();if(!smoke&&!privateWindow)WindowSessions::Closed::Clear(dataDir,0);history.Clear();ClearSiteIcons();if(!WorkspaceParked())historyDrawer.Changed();
-    downloads.erase(std::remove_if(downloads.begin(),downloads.end(),[](const DL::Item& d){return d.state!=DL::State::InProgress&&d.state!=DL::State::Paused;}),downloads.end());
+    downloads.erase(std::remove_if(downloads.begin(),downloads.end(),[](const DL::Item& d){return d.state!=DL::State::InProgress&&d.state!=DL::State::Paused&&!DL::KeptAside(d);}),downloads.end());
+    DL::ForgetKeptSources(downloads,0);   // N1 review 1b: a kept-aside row stays until saved or its copy deleted; its address goes
     PruneDownloadOps();   // this profile's operations only
     if(!WipeLocalTraceFiles())Log(L"CLEAR local traces: NOT fully erased on disk");DownloadsChanged();
 }
@@ -3113,6 +3123,12 @@ ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler* PopupScriptBar
 const std::wstring& PopupQa();
 void InjectAudioScript(const std::shared_ptr<Tab>& t,const PopupHost::RequestPtr& popup); // audio-integration.h
 #include "elements-integration.h"
+// N1 review 3 (src/download-kept.h): a downloads failure the person must see: the error notice, until closed.
+// retry: its « Réessayer » (print_retry, the catalog's « Réessayer » / « Try again ») and what it does.
+void DownloadNotice(const std::wstring& message,const std::wstring& detail,const wchar_t* automationId,std::function<void()> retry){NativeChrome::ContextToast::Spec s;s.automationId=automationId;s.icon=NativeChrome::ContextToast::Icon::Error;s.error=true;s.durationMs=0;s.message=message;s.detail=detail;if(retry)s.action=TR(print_retry);
+    contextToast.Show(s,PageScreenRect(),[retry](bool actioned){if(actioned&&retry)Defer(retry);});Log(L"DOWNLOAD notice: "+message);}
+// The notice of a refused delete belongs to its profile: it leaves when the window shows another one (SwitchWorkspace).
+void DeleteKeptNoticeLeaves(){if(contextToast.Visible()&&contextToast.Current().automationId==L"DownloadKeptDeleteFailed"){contextToast.Hide();Log(L"DOWNLOAD notice left with its profile");}}   // i18n-exempt: UIA id
 #include "tabs-position-icon.h"
 #include "forms-integration.h"   // #121: our list under a page field, our validation bubble (design/security-review-autofill-under-field.md)
 void SyncLatch();
@@ -7709,7 +7725,7 @@ int WINAPI wWinMain(HINSTANCE hi,HINSTANCE,LPWSTR args,int show){
 #ifdef BROWSER_E2E_VAULT_ACTIVE
     Log(L"E2E VAULT ACTIVE: product path, vault forced active, every foreground condition in force (test build only)");   /* review R-5 host marker, absent from dev/release (tests/e2e/product_markers.ps1) */
 #endif
-    INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_TAB_CLASSES|ICC_STANDARD_CLASSES};InitCommonControlsEx(&cc);for(auto name:NativeChrome::FontFiles)AddFontResourceExW((base+L"\\assets\\fonts\\"+name).c_str(),FR_PRIVATE,nullptr);RunOnboarding(onboardingReason);/* first-run window: returns when the person is done, then the normal start */paper=CreateSolidBrush(BG);WNDCLASSEXW wc{sizeof(wc)};wc.hInstance=hi;wc.lpfnWndProc=WndProc;wc.lpszClassName=L"LisiereBrowser";wc.hCursor=LoadCursor(nullptr,IDC_ARROW);{const UINT dpi=GetDpiForSystem();/* channel app icon (src/app-icon.rc), picked from its multi-size ICO at the system DPI for the title bar/Alt+Tab and the taskbar */wc.hIcon=(HICON)LoadImageW(hi,MAKEINTRESOURCEW(101),IMAGE_ICON,GetSystemMetricsForDpi(SM_CXICON,dpi),GetSystemMetricsForDpi(SM_CYICON,dpi),LR_DEFAULTCOLOR);wc.hIconSm=(HICON)LoadImageW(hi,MAKEINTRESOURCEW(101),IMAGE_ICON,GetSystemMetricsForDpi(SM_CXSMICON,dpi),GetSystemMetricsForDpi(SM_CYSMICON,dpi),LR_DEFAULTCOLOR);}wc.hbrBackground=paper;RegisterClassExW(&wc);window=CreateWindowW(wc.lpszClassName,privateWindow?TR(window_title_private_bare):L"Browser",WS_POPUP|WS_CAPTION/* Windows' minimize / restore / maximize animations (no caption is drawn: WM_NCCALCSIZE gives the whole window to the client) */|WS_THICKFRAME|WS_MINIMIZEBOX|WS_MAXIMIZEBOX|WS_SYSMENU|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,MulDiv(1180,GetDpiForSystem(),96),MulDiv(815,GetDpiForSystem(),96),nullptr,nullptr,hi,nullptr);StampTaskbarIdentity();DragAcceptFiles(window,TRUE);NativeUI::ConfigureFullClientFrame(window);NativeUI::RoundNatively(window);if(const HRESULT gfx=chrome.Init(window,base);FAILED(gfx)){wchar_t code[16];swprintf(code,16,L"0x%08lX",(unsigned long)gfx);Log(std::wstring(L"STARTUP graphics failed at ")+chrome.initStep+L": hr="+code+L" (assets "+base+L"\\assets)");MessageBoxW(window,TR(startup_graphics_failed),L"Browser",MB_OK|MB_ICONERROR);return 3;}   /* the step and the HRESULT in the log (startup_graphics_failed) */splitOverlay.Init(hi,window,chrome.Factory(),chrome.WriteFactory(),chrome.FontCollection());SplitFramesInit(hi);statusBubble.Init(hi,window,chrome.Factory(),chrome.WriteFactory(),chrome.FontCollection());LoadSettings();AdBlockPrepare();ClaimWindowSession();LoadAudioVolumes();motion.SetReducedMotion(ReducedMotionPreferred());NativeChrome::Design::Accent::Set(settings.accent);ProfilesStarted(args);AnnotationStartup();ChatAgentsStartup(); /* #125: notes of a private window that did not close normally */LoadDownloads();SweepKeptDownloads();LoadHistory();LoadBookmarks();CreateDownloadPanel();CreateAudioPanel();CreateSuggestions();CreateSettingsPanel();CreateHistoryPanel();CreateBookmarkSurfaces();CreateElementSurfaces();CreateFormsSurfaces();FormsEngineImport(); /* #121 P13: once, before the engine starts (it holds its file while it runs) */contextMenu.Init(instance,window,base);profileMenu.Init(instance,window,base);profileDialog.Init(instance,window,base);profileDeleteDialog.Init(instance,window,base);frameClockReady=frameClock.Start(window,FrameMessage);motion.EnablePolish();chrome.animateSelection=true;chrome.SetMotion(&motion);UpdateFont();Layout();ReopenedWindowPlace(show);OnboardingShowBrowser(show);/* plain ShowWindow + UpdateWindow, or the scale-in after a completed onboarding */OnboardingAfterStart();if(motionLabMode){motionLab.changed=[]{ApplyMotionTuning();InvalidateChrome();};motionLab.replay=MotionLabReplay;if(motionLab.Create(hi,window,base+L"\\motion-tuning.ini")){ApplyMotionTuning();motionLab.Show();}}if(smoke)SetTimer(window,1,splitTest?180000:60000,nullptr);
+    INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_TAB_CLASSES|ICC_STANDARD_CLASSES};InitCommonControlsEx(&cc);for(auto name:NativeChrome::FontFiles)AddFontResourceExW((base+L"\\assets\\fonts\\"+name).c_str(),FR_PRIVATE,nullptr);RunOnboarding(onboardingReason);/* first-run window: returns when the person is done, then the normal start */paper=CreateSolidBrush(BG);WNDCLASSEXW wc{sizeof(wc)};wc.hInstance=hi;wc.lpfnWndProc=WndProc;wc.lpszClassName=L"LisiereBrowser";wc.hCursor=LoadCursor(nullptr,IDC_ARROW);{const UINT dpi=GetDpiForSystem();/* channel app icon (src/app-icon.rc), picked from its multi-size ICO at the system DPI for the title bar/Alt+Tab and the taskbar */wc.hIcon=(HICON)LoadImageW(hi,MAKEINTRESOURCEW(101),IMAGE_ICON,GetSystemMetricsForDpi(SM_CXICON,dpi),GetSystemMetricsForDpi(SM_CYICON,dpi),LR_DEFAULTCOLOR);wc.hIconSm=(HICON)LoadImageW(hi,MAKEINTRESOURCEW(101),IMAGE_ICON,GetSystemMetricsForDpi(SM_CXSMICON,dpi),GetSystemMetricsForDpi(SM_CYSMICON,dpi),LR_DEFAULTCOLOR);}wc.hbrBackground=paper;RegisterClassExW(&wc);window=CreateWindowW(wc.lpszClassName,privateWindow?TR(window_title_private_bare):L"Browser",WS_POPUP|WS_CAPTION/* Windows' minimize / restore / maximize animations (no caption is drawn: WM_NCCALCSIZE gives the whole window to the client) */|WS_THICKFRAME|WS_MINIMIZEBOX|WS_MAXIMIZEBOX|WS_SYSMENU|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,MulDiv(1180,GetDpiForSystem(),96),MulDiv(815,GetDpiForSystem(),96),nullptr,nullptr,hi,nullptr);StampTaskbarIdentity();DragAcceptFiles(window,TRUE);NativeUI::ConfigureFullClientFrame(window);NativeUI::RoundNatively(window);if(const HRESULT gfx=chrome.Init(window,base);FAILED(gfx)){wchar_t code[16];swprintf(code,16,L"0x%08lX",(unsigned long)gfx);Log(std::wstring(L"STARTUP graphics failed at ")+chrome.initStep+L": hr="+code+L" (assets "+base+L"\\assets)");MessageBoxW(window,TR(startup_graphics_failed),L"Browser",MB_OK|MB_ICONERROR);return 3;}   /* the step and the HRESULT in the log (startup_graphics_failed) */splitOverlay.Init(hi,window,chrome.Factory(),chrome.WriteFactory(),chrome.FontCollection());SplitFramesInit(hi);statusBubble.Init(hi,window,chrome.Factory(),chrome.WriteFactory(),chrome.FontCollection());LoadSettings();AdBlockPrepare();ClaimWindowSession();LoadAudioVolumes();motion.SetReducedMotion(ReducedMotionPreferred());NativeChrome::Design::Accent::Set(settings.accent);ProfilesStarted(args);AnnotationStartup();ChatAgentsStartup(); /* #125: notes of a private window that did not close normally */LoadDownloads();SweepKeptDownloads();AdoptKeptOrphans(); /* N1 review 1c: a hidden copy without a row gets it back */LoadHistory();LoadBookmarks();CreateDownloadPanel();CreateAudioPanel();CreateSuggestions();CreateSettingsPanel();CreateHistoryPanel();CreateBookmarkSurfaces();CreateElementSurfaces();CreateFormsSurfaces();FormsEngineImport(); /* #121 P13: once, before the engine starts (it holds its file while it runs) */contextMenu.Init(instance,window,base);profileMenu.Init(instance,window,base);profileDialog.Init(instance,window,base);profileDeleteDialog.Init(instance,window,base);frameClockReady=frameClock.Start(window,FrameMessage);motion.EnablePolish();chrome.animateSelection=true;chrome.SetMotion(&motion);UpdateFont();Layout();ReopenedWindowPlace(show);OnboardingShowBrowser(show);/* plain ShowWindow + UpdateWindow, or the scale-in after a completed onboarding */OnboardingAfterStart();if(motionLabMode){motionLab.changed=[]{ApplyMotionTuning();InvalidateChrome();};motionLab.replay=MotionLabReplay;if(motionLab.Create(hi,window,base+L"\\motion-tuning.ini")){ApplyMotionTuning();motionLab.Show();}}if(smoke)SetTimer(window,1,splitTest?180000:60000,nullptr);
 #ifdef BROWSER_UPDATES
     StartUpdates(); // never blocks: the delayed startup check runs on the engine's thread
 #endif
