@@ -258,7 +258,7 @@ public:
     size_t CountForTest() const { return order_.size(); }
     size_t WaitingForTest() const { return waiting_.size(); }
     ContextToast::Toast* CardForTest(size_t i) const { return i < order_.size() ? order_[i] : nullptr; }
-    const Pill& PillForTest() const { return pill_; }
+    const class Pill& PillForTest() const { return pill_; }
 };
 } // namespace ToastStack
 } // namespace NativeChrome

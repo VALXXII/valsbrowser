@@ -797,7 +797,7 @@ void RefusedDocumentNotSaved(const std::shared_ptr<Tab>& t,const std::wstring& u
 // file. Only while the page is still on the site that made it: a page gone elsewhere never receives it.
 std::wstring RefusedDocumentSaveScript(const std::wstring& uri){
     const std::wstring name=PopupHost::DocumentFileName(PopupHost::DataUriMime(uri));
-    return L"(()=>{const a=document.createElement('a');a.href=\""+WebText::Js(uri)+L"\";a.download=\""+WebText::Js(name)+L"\";a.click();return true;})()";
+    return L"(()=>{const a=document.createElement('a');a.href=\""+NativeChrome::WebText::Js(uri)+L"\";a.download=\""+NativeChrome::WebText::Js(name)+L"\";a.click();return true;})()";
 }
 void SaveRefusedDocument(const std::shared_ptr<Tab>& t,const std::wstring& uri,const std::wstring& site,const std::wstring& dir){
     if(halted)return;
