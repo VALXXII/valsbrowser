@@ -233,7 +233,7 @@ static void Client(){
         float h0=0;bool folding=false;OnUi([&]{h0=bookmarkPopover.HeightForTest();});Expect(std::fabs(h0-closedH)<.01f,"popover: no help, closed height");
         OnUi([]{bookmarkPopover.SetUrlForTest(L"lemonde..fr/international");bookmarkPopover.CommitForTest();SendMessageW(bookmarkPopover.UrlEdit(),EM_SETSEL,-1,-1);});
         OnUi([&]{folding=bookmarkPopover.FoldingForTest();h0=bookmarkPopover.HeightForTest();});
-        const bool still=NativeChrome::Motion::PreferredReducedMotion();Expect(still?(!folding&&std::fabs(h0-openH)<.01f):(folding&&h0<openH-1),"QC Adresse 10: the help unfolds (the height glides, not at once; reduced motion: at once)");
+        const bool still=motion.ReducedMotion();/* what the popover was given (main.cpp: motion.ReducedMotion()), not Windows' setting: off on the GitHub runner */Expect(still?(!folding&&std::fabs(h0-openH)<.01f):(folding&&h0<openH-1),"QC Adresse 10: the help unfolds (the height glides, not at once; reduced motion: at once)");
         Expect(WaitFor([]{bool f=true;OnUi([&]{f=bookmarkPopover.FoldingForTest();});return !f;}),"the help settles");
         {RECT pr{};OnUi([&]{bookmarkPopover.FrameForTest();h0=bookmarkPopover.HeightForTest();GetWindowRect(bookmarkPopover.Window(),&pr);});
             Expect(std::fabs(h0-openH)<.01f&&std::abs((pr.bottom-pr.top)-S(openH))<=1,"settled: the full height, window included");}
