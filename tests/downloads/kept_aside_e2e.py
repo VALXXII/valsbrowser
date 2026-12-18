@@ -111,6 +111,17 @@ def main() -> int:
     def visible_of(pid, cls):
         return desk.run(lambda: [h for h in hd.windows_of(pid, cls) if u32.IsWindowVisible(h)]) or []
 
+    def reopen(b):
+        # the popover again, as a person would: the toolbar's « Téléchargements » button. A second download from the same page
+        # no longer does it: the engine first asks « download multiple files? » (src/download-navigation.h), nothing opens.
+        shown = next(iter(visible_of(b.pid, 'LisiereDownloads')), None)
+        if shown:
+            return shown
+        h = next(iter(visible_of(b.pid, 'LisiereBrowser')), None)
+        if h:
+            ps(scripts['invoke'], f'-Hwnd {h} -Id Downloads')
+        return dn.wait(lambda: next(iter(visible_of(b.pid, 'LisiereDownloads')), None), 15)
+
     def rows(b):
         return [l.split('\t') for l in b.model().splitlines()[1:] if l]
 
@@ -218,8 +229,8 @@ def main() -> int:
         check('delete_question_asks_and_cancel_keeps_everything', f'Supprimer la copie de {REMOVED} ?' in said
               and 'DialogCancel|Annuler' in said and 'DialogDelete|Supprimer' in said and done.startswith('invoked') and copies[REMOVED].exists()
               and any(r[3].endswith(REMOVED) for r in rows(b)), question=said, answer=done)
-        # the popover went when the question took the focus: shown again by a new download
-        dn.ev(op, f"location.href='{base}/small.bin'"); dn.wait(lambda: b.popover(), 20); time.sleep(1.5)
+        # the popover went when the question took the focus: shown again from the toolbar
+        reopen(b); time.sleep(1.5)
         # review 3: a program holds the copy (opened without delete sharing): « Supprimer » is refused; the error notice says
         # why and what to do, the copy and the row stay
         held = open(copies[REMOVED], 'rb')
@@ -279,7 +290,7 @@ def main() -> int:
               and any('kept aside, saved: attachment services check it' in l for l in b.log().splitlines()),
               invoked=invoked, answer=[l for l in answer.splitlines() if not l.startswith('el:')][:6], row=row, copy_left=copies[NAME_TAKEN].exists())
         # ---- 5b. review 2: the hidden copy is gone: no dialog, the row says it (now the first « Enregistrer sous… »)
-        dn.ev(op, f"location.href='{base}/small.bin'"); pop = dn.wait(lambda: b.popover(), 20); time.sleep(1.5)
+        pop = reopen(b) or b.popover(); time.sleep(1.5)
         tree = ps(scripts['dump'], f'-Hwnd {pop}') if pop else 'no popover'; lines = tree.splitlines()
         gone_before = named(GONE)
         invoked = b.uia(uia, 'DownloadSaveAs')
