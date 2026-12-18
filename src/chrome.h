@@ -1336,7 +1336,8 @@ public:
         ID2D1RenderTarget* keep=SwapTarget(layer);layer->BeginDraw();layer->Clear(D2D1::ColorF(Design::Surface::canvas,Design::Surface::canvas,Design::Surface::canvas));
         if(sidebar)PaintSidebar(titles,selected,false,0,0,now);else DrawChrome(titles,selected,false,0,0,nullptr,now,true);
         const HRESULT hr=layer->EndDraw();SwapTarget(keep);glideButtons=buttons;
-        if(SUCCEEDED(hr))layer->GetBitmap(&glidePicture);layer->Release();return glidePicture!=nullptr;}
+        if(SUCCEEDED(hr))layer->GetBitmap(&glidePicture);
+        layer->Release();return glidePicture!=nullptr;}
     float sidebarScroll=0;                               // tab list scroll
     int sidebarDrag=-1;float sidebarDragY=0,sidebarDragTopAtDrop=0;int sidebarInsert=-1;   // tab dragged in the list: its row, pointer top, drop slot
     std::vector<std::wstring> sideDetails;               // host: per tab, the tooltip's second line (domain)
