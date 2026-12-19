@@ -280,6 +280,10 @@ SJ::Value PanelStrings() {
         {"chat_edit_fail_conflict", I::chat_edit_fail_conflict},
         {"chat_edit_fail_gone", I::chat_edit_fail_gone},
         {"chat_edit_fail_misc", I::chat_edit_fail_misc},
+        {"chat_edit_fail_busy", I::chat_edit_fail_busy},
+        {"chat_edit_fail_damaged", I::chat_edit_fail_damaged},
+        {"chat_edit_fail_store_busy", I::chat_edit_fail_store_busy},
+        {"chat_edit_fail_store", I::chat_edit_fail_store},
         {"chat_edit_not_sent", I::chat_edit_not_sent},
         {"chat_edit_remove_image", I::chat_edit_remove_image},
         {"chat_edit_remove", I::chat_edit_remove},
@@ -301,6 +305,10 @@ SJ::Value PanelStrings() {
         {"chat_rw_fail_conflict", I::chat_rw_fail_conflict},
         {"chat_rw_fail_gone", I::chat_rw_fail_gone},
         {"chat_rw_fail_misc", I::chat_rw_fail_misc},
+        {"chat_rw_fail_damaged", I::chat_rw_fail_damaged},
+        {"chat_rw_fail_store_busy", I::chat_rw_fail_store_busy},
+        {"chat_rw_fail_store", I::chat_rw_fail_store},
+        {"chat_rw_fail_busy", I::chat_rw_fail_busy},
         {"chat_hist_limit", I::chat_hist_limit},
         {"chat_hist_limit_count", I::chat_hist_limit_count},
         {"chat_hist_limit_near", I::chat_hist_limit_near},
@@ -473,7 +481,8 @@ std::string modeAwaited; bool modeRefused = false;   // SEC-13: the mode last as
 std::vector<std::unique_ptr<Acp::Session>> disposed;   // stopped sessions whose threads may still be ending (Shutdown waits for them)
 std::vector<Element> orphanAnnotations;                // annotations of a turn that ended before their write came back
 std::map<std::uint64_t, Element> aiming;                // elements being aimed (by capture serial): image and source still coming
-std::uint64_t turnNavStamp = 0; int rearmTries = 0; std::function<void()> afterTurn; std::function<void(bool)> afterUndo;
+std::uint64_t turnNavStamp = 0; int rearmTries = 0; std::function<void()> afterTurn;
+std::vector<std::string> annWhereIds;   // the finished-annotations list last asked (AnnWhere, chat-host-ui.h): forgotten with its conversation or when it closes
 // QC chat 13: what each sent message carried (its elements, its images), kept while its conversation is open so that
 // « Modifier » sends them again (the thread keeps only their names and thumbnails). Past 128 MB the oldest turns' go first.
 struct SentParts { std::vector<Element> elements; std::vector<Attachment> attachments; };

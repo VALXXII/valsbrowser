@@ -3186,6 +3186,10 @@
     chat_edit_fail_conflict: "Ces fichiers ont changé depuis : {0}. Rien n’est revenu. Coupez l’interrupteur pour renvoyer sans revenir.",
     chat_edit_fail_gone: "Ce point de reprise n’existe plus. Coupez l’interrupteur pour renvoyer sans revenir.",
     chat_edit_fail_misc: "Rien n’est revenu. Réessayez, ou coupez l’interrupteur pour renvoyer sans revenir. Votre message n’est pas parti.",
+    chat_edit_fail_busy: "L’agent travaille encore : attendez la fin de sa réponse, puis réessayez. Votre message n’est pas parti.",
+    chat_edit_fail_damaged: "Rien n’est revenu : la copie gardée de ce tour est abîmée. Coupez l’interrupteur pour renvoyer sans revenir.",
+    chat_edit_fail_store_busy: "Rien n’est revenu : un autre chat utilise les copies de ce dossier. Réessayez dans un instant. Votre message n’est pas parti.",
+    chat_edit_fail_store: "Rien n’est revenu : les copies de Browser n’ont pas pu être lues ou écrites. Réessayez ; si ça recommence, redémarrez Browser. Votre message n’est pas parti.",
     chat_edit_not_sent: "Votre message n’est pas parti.",
     chat_edit_remove_image: "Retirer l’image",
     chat_edit_remove: "Retirer {0}",
@@ -3207,6 +3211,10 @@
     chat_rw_fail_conflict: "Ces fichiers ont changé depuis : {0}. Rien n’est revenu.",
     chat_rw_fail_gone: "Ce point de reprise n’existe plus. Rien n’est revenu.",
     chat_rw_fail_misc: "Rien n’est revenu. Réessayez.",
+    chat_rw_fail_damaged: "Rien n’est revenu : la copie gardée de ce tour est abîmée. Demandez à l’agent de revenir en arrière.",
+    chat_rw_fail_store_busy: "Rien n’est revenu : un autre chat utilise les copies de ce dossier. Réessayez dans un instant.",
+    chat_rw_fail_store: "Rien n’est revenu : les copies de Browser n’ont pas pu être lues ou écrites. Réessayez ; si ça recommence, redémarrez Browser.",
+    chat_rw_fail_busy: "L’agent travaille encore : attendez la fin de sa réponse, puis réessayez.",
     chat_hist_limit: "Browser garde vos {0} dernières conversations, tous sites confondus. Au-delà, les plus anciennes sont effacées.",
     chat_hist_limit_count: "{0} conversations sur {1}",
     chat_hist_limit_near: "{0}, tous sites confondus. La prochaine effacée sera « {1} » ({2}, {3}). Pour la garder, ouvrez‑la et envoyez‑lui un message : elle redevient récente.",
@@ -3996,6 +4004,7 @@
       if (listEl) { const old = listEl; listEl = null; gone = ghostOut(old, t.el, 140); }
       if (was) { const c = chips.get(was); c.b.setAttribute("aria-expanded", "false"); c.b.removeAttribute("aria-controls"); c.b.classList.remove("cb-on"); }
       openKey = was === key ? null : key;
+      if (was === "ann" && openKey !== "ann") post("annotation.where", { ids: [] });   // the review of 18 Dec: closed, the host stops following its elements
       if (openKey) {
         const c = chips.get(openKey);
         listEl = listFor(c);
@@ -4607,6 +4616,12 @@
     // a partial restore undid the turns: trying again could only answer « this restore point no longer exists » — the
     // switch goes off, the button resends (the sentence says what to do)
     else if (m.why === "partial" && isStr(m.message, 400) && m.message.trim()) edFail(E, m.message.trim() + " " + tr("chat_edit_not_sent"), { cut: true, bold: file, detail });
+    // the review of 18 Dec: each other cause its own sentence — a damaged copy would be read again (the switch goes off);
+    // another chat on the copies, the agent still working, Browser's copies unreadable: trying again can work
+    else if (m.why === "damaged") edFail(E, tr("chat_edit_fail_damaged"), { cut: true, detail });
+    else if (m.why === "storeBusy") edFail(E, tr("chat_edit_fail_store_busy"), { retry: true, detail });
+    else if (m.why === "busy") edFail(E, tr("chat_edit_fail_busy"), { retry: true, detail });
+    else if (m.why === "store") edFail(E, tr("chat_edit_fail_store"), { retry: true, detail });
     else edFail(E, tr("chat_edit_fail_misc"), { retry: true, detail });
   }
   function startEdit(id) {
@@ -4782,6 +4797,11 @@
     else if (m.why === "gone") { text = tr("chat_rw_fail_gone"); retry = false; }
     else if (m.why === "locked" && file) { text = tr("chat_rw_fail_locked", file); bold = file; }
     else if (m.why === "partial" && isStr(m.message, 400) && m.message.trim()) { text = m.message.trim(); bold = file; retry = false; }   // the turns are undone: a retry could only fail
+    // the review of 18 Dec: each other cause its own sentence — a damaged copy would be read again: no « Réessayer »
+    else if (m.why === "damaged") { text = tr("chat_rw_fail_damaged"); retry = false; }
+    else if (m.why === "storeBusy") text = tr("chat_rw_fail_store_busy");
+    else if (m.why === "busy") text = tr("chat_rw_fail_busy");
+    else if (m.why === "store") text = tr("chat_rw_fail_store");
     else text = tr("chat_rw_fail_misc");
     const line = h("div", { class: "ed-fail", role: "alert" });
     if (bold && text.indexOf(bold) >= 0) { const i = text.indexOf(bold); line.append(text.slice(0, i), h("b", { text: bold }), text.slice(i + bold.length)); } else line.textContent = text;
@@ -4807,7 +4827,7 @@
     const u = S.users.get(m.messageId);
     if (!u || !u.editor) return;
     S.undoWait = null;
-    edFail(u.editor, isStr(m.message, 400) && m.message ? m.message : tr("chat_edit_not_sent"), { retry: m.why === "busy" || m.why === "unusable", cut: m.why === "restoreGone" });   // no snapshot any more: the switch goes off
+    edFail(u.editor, isStr(m.message, 400) && m.message ? m.message : tr("chat_edit_not_sent"), { retry: m.why === "busy" || m.why === "unusable" || m.why === "notLocal", cut: m.why === "restoreGone" });   // no snapshot any more: the switch goes off
   }
 
   // ---------------------------------------------------------------- first run (6.2) and empty chat (6.7 A)
