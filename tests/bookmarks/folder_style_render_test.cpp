@@ -173,15 +173,15 @@ int wmain(int argc, wchar_t** argv) {
         drawer.FocusForTest(BookmarksUI::RowHit(veille) + 2, true); drawer.KeyForTest(VK_RETURN);
         Check(drawer.Picking() == demo.veille && drawer.PickerForTest().focus == P::Model::SwatchOf(5), "Enter on the palette: the picker unfolds, focus on the chosen colour (orange)");
         drawer.KeyForTest(VK_TAB); Check(drawer.PickerForTest().focus == P::Model::CellOf(0), "Tab: the grid, on the chosen icon (newspaper: the plain folder)");
-        for (int i = 0; i < 4; ++i) drawer.KeyForTest(VK_RIGHT);
-        Check(drawer.PickerForTest().focus == P::Model::CellOf(4) && drawer.Focus() == BookmarksUI::PickerBase + P::Model::CellOf(4), "arrows: briefcase");
+        drawer.KeyForTest(VK_RIGHT);
+        Check(drawer.PickerForTest().focus == P::Model::CellOf(1) && drawer.Focus() == BookmarksUI::PickerBase + P::Model::CellOf(1), "an arrow: briefcase, second as drawn (a2TAL case 4)");
         Check(drawer.PickerHintForTest().size() == 2, "hint: two lines (board 23RD-0)");
         drawer.SettleForTest(); drawer.ScrollForTest(0); Check(drawer.RenderForTest(root, file(L"2-selecteur-clavier" + sfx).c_str(), dpi, 470, true), "2 drawer, picker open, keyboard focus");   // the picker's fold settled (QC Adresse 16)
         if (dpi == 192) {
             const float pt = drawer.PickerTopForTest(); const float left = BookmarksUI::Layout::pickerLeft + P::padding, stops = pt + P::padding, grid = stops + P::swatch + P::gap;
-            const auto chosen = P::Stop(P::Model::CellOf(0), left, stops, grid, P::drawerGrid), focus = P::Stop(P::Model::CellOf(4), left, stops, grid, P::drawerGrid);
+            const auto chosen = P::Stop(P::Model::CellOf(0), left, stops, grid, P::drawerGrid), focus = P::Stop(P::Model::CellOf(1), left, stops, grid, P::drawerGrid);
             const auto last = P::Stop(P::count - 1, left, stops, grid, P::drawerGrid);
-            Check(last.right <= BookmarksUI::Layout::pickerRight - P::padding && last.right > BookmarksUI::Layout::pickerRight - P::padding - 1, "the grid's six columns fit inside the drawer's picker (cells of 35)");
+            Check(last.right <= BookmarksUI::Layout::pickerRight - P::padding && last.right > BookmarksUI::Layout::pickerRight - P::padding - 1, "the grid's six columns fill the drawer's picker (a2TAL 6 D: cells of 35)");
             Check(Near(PngPixel(file(L"2-selecteur-clavier@2x"), static_cast<int>((BookmarksUI::Layout::pickerRight - 3) * k), static_cast<int>((last.top + 3) * k)), 0x1E1E1E, 1), "nothing drawn past the last column (the picker's right padding)");
             Check(Near(PngPixel(file(L"2-selecteur-clavier@2x"), static_cast<int>((chosen.left + 3) * k), static_cast<int>((chosen.top + 13) * k)), 0x482F27, 3), "chosen cell: orange 20 % over #1E1E1E = #482F27 (a2TAL: #242D4B for bleu)");
             const D2D1_RECT_F other{focus.left + 6, focus.top + 6, focus.right - 6, focus.bottom - 6};
@@ -207,7 +207,7 @@ int wmain(int argc, wchar_t** argv) {
         drawer.ActivateForTest(BookmarksUI::RowHit(divers) + 2, false);
         drawer.ActivateForTest(BookmarksUI::PickerBase + P::Model::SwatchOf(1), false);   // vert
         Check(s.Find(demo.divers)->color == "vert" && s.Find(demo.divers)->icon.empty() && drawer.Rows()[divers].look.tint == GlassIcons::Vert, "click on vert: Divers is green at once (drawer row follows)");
-        drawer.ActivateForTest(BookmarksUI::PickerBase + P::Model::CellOf(7), false);     // globe
+        drawer.ActivateForTest(BookmarksUI::PickerBase + P::Model::CellOf(6), false);     // globe
         Check(s.Find(demo.divers)->icon == "globe" && drawer.Picking() == demo.divers, "click on globe: applied, the picker stays");
         Check(!said.empty() && said.back() == TRF(folder_announce_icon, TR(folder_icon_globe)), "announced: « Icône : Monde »");
         drawer.ActivateForTest(BookmarksUI::PickerBase + P::Model::SwatchOf(FolderStyle::greyColor), false);

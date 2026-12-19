@@ -37,18 +37,18 @@ inline constexpr int greyColor = colorCount - 1;   // the default
 
 // The 12 choices in the picker's order (a2TAL case 4: the plain folder first, a2Q3T's ten variants, Éclair last).
 struct Icon { const char* key; I18n::Text label; const GlassIcons::Icon* glass; };
-inline constexpr Icon icons[] = {
+inline constexpr Icon icons[] = {   // the picker's order as drawn (a2TAL case 4 and 6 D): two rows of six
     {"folder", {I18n::Id::folder_icon_folder}, &GlassIcons::folder},
-    {"cloud", {I18n::Id::folder_icon_cloud}, &GlassIcons::folderCloud},
-    {"clock", {I18n::Id::folder_icon_clock}, &GlassIcons::folderClock},
-    {"heart", {I18n::Id::folder_icon_heart}, &GlassIcons::folderHeart},
     {"briefcase", {I18n::Id::folder_icon_briefcase}, &GlassIcons::folderBriefcase},
     {"code", {I18n::Id::folder_icon_code}, &GlassIcons::folderCode},
     {"star", {I18n::Id::folder_icon_star}, &GlassIcons::folderStar},
+    {"heart", {I18n::Id::folder_icon_heart}, &GlassIcons::folderHeart},
+    {"clock", {I18n::Id::folder_icon_clock}, &GlassIcons::folderClock},
     {"globe", {I18n::Id::folder_icon_globe}, &GlassIcons::folderGlobe},
-    {"music-notes", {I18n::Id::folder_icon_music_notes}, &GlassIcons::folderMusic},
     {"image", {I18n::Id::folder_icon_image}, &GlassIcons::folderImage},
+    {"music-notes", {I18n::Id::folder_icon_music_notes}, &GlassIcons::folderMusic},
     {"people", {I18n::Id::folder_icon_people}, &GlassIcons::folderPeople},
+    {"cloud", {I18n::Id::folder_icon_cloud}, &GlassIcons::folderCloud},
     {"lightning", {I18n::Id::folder_icon_lightning}, &GlassIcons::folderLightning},
 };
 inline constexpr int iconCount = static_cast<int>(sizeof(icons) / sizeof(icons[0]));
@@ -116,9 +116,8 @@ inline constexpr std::uint32_t popoverBorder = 0x2E2E2E, headerTileFill = 0x2020
 inline constexpr float gridWidth = columns * cell + (columns - 1) * cellGap;     // 260
 inline constexpr float gridHeight = rows * cell + (rows - 1) * cellGap;          // 84
 inline constexpr float gridInset = (usable - gridWidth) / 2;                     // 4: centred under the swatches' left edge
-// A grid's cells: the popover's as drawn (a2TAL 6 B); the drawer's picker is not drawn and is narrower (its box 250,
-// 230 inside the padding: bookmarks-panel.h), too narrow for 260. Provisional: the same 6 x 2 and gap 4, the cells
-// fitted to 230 (35) and the icon to 24 (28 x 35 / 40, rounded down), from the swatches' left edge.
+// A grid's cells: the popover's (a2TAL 6 B: 40, icon 28, centred in 268); the drawer's (a2TAL 6 D: its box 250, 230
+// inside the padding) the same 6 x 2 and gap 4 in cells of 35 filling the 230, the icon 24.
 struct Grid { float cell, icon, inset; constexpr float Width() const { return columns * cell + (columns - 1) * cellGap; } constexpr float Height() const { return rows * cell + (rows - 1) * cellGap; } };
 inline constexpr Grid popoverGrid{cell, icon, gridInset};
 inline constexpr float drawerUsable = 230;

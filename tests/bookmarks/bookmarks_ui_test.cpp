@@ -362,8 +362,8 @@ static void Customize(){
     int region=0;for(int i=0;i<chrome.band.visible&&i<(int)chrome.bandItems.size();++i)if(chrome.bandItems[i].id==veille)region=NativeChrome::BookmarkBase+i;
     CustomizeFolder(veille,RenameBand,region,RegionScreen(region),true);
     Expect(folderPicker.Visible()&&folderPicker.Folder()==veille&&chrome.bandOpen==region,"band: « Personnaliser… » opens the popover under Veille");
-    folderPicker.KeyForTest(VK_TAB);folderPicker.KeyForTest(VK_RIGHT);folderPicker.KeyForTest(VK_RETURN);   // grid: plain folder → cloud
-    Expect(bookmarks.Find(veille)->icon=="cloud",(std::string("popover keyboard: Tab, →, Entrée → cloud (got ")+bookmarks.Find(veille)->icon+")").c_str());
+    folderPicker.KeyForTest(VK_TAB);folderPicker.KeyForTest(VK_RIGHT);folderPicker.KeyForTest(VK_RETURN);   // grid: plain folder → briefcase (a2TAL case 4 order)
+    Expect(bookmarks.Find(veille)->icon=="briefcase",(std::string("popover keyboard: Tab, →, Entrée → briefcase (got ")+bookmarks.Find(veille)->icon+")").c_str());
     folderPicker.ChooseForTest(FolderStyle::Picker::Model::SwatchOf(1));Expect(bookmarks.Find(veille)->color=="vert","popover click: vert");
     folderPicker.KeyForTest(VK_ESCAPE);Expect(!folderPicker.Visible()&&chrome.bandOpen==0,"Escape closes the popover");
     // The drawer: its row's look, the palette button, « Personnaliser… » from its row's menu unfolds the drawer's picker.

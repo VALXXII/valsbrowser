@@ -28,7 +28,7 @@ int main() {
     // ---- 12 glass folders in the picker's order; the first is the plain folder ----------------------------------------
     {
         CHECK(iconCount == 12 && Picker::cells == 12 && Picker::columns == 6 && Picker::rows == 2);
-        const char* order[] = {"folder", "cloud", "clock", "heart", "briefcase", "code", "star", "globe", "music-notes", "image", "people", "lightning"};
+        const char* order[] = {"folder", "briefcase", "code", "star", "heart", "clock", "globe", "image", "music-notes", "people", "cloud", "lightning"};   // a2TAL case 4 / 6 D
         std::set<const GlassIcons::Icon*> glass;
         for (int i = 0; i < iconCount; ++i) {
             CHECK(!std::strcmp(icons[i].key, order[i]) && icons[i].glass && glass.insert(icons[i].glass).second);
@@ -38,7 +38,7 @@ int main() {
         // Earlier emblems: no glass variant → the plain folder; « camera » → the image variant (stored keys are kept).
         for (const char* old : {"house", "book-open", "shopping-cart", "airplane", "game-controller", "graduation-cap", "palette", "film-strip",
                                 "newspaper", "chat-circle", "coffee", "lightbulb", "rocket", "leaf", "paw-print"}) CHECK(IconIndex(old) == 0);
-        CHECK(IconIndex("camera") == 9);
+        CHECK(IconIndex("camera") == 7);
         CHECK(PalettePath() && !std::strncmp(PalettePath(), "M200.77,53.89", 13));
     }
     // ---- Resolve: every folder is a glass folder in a tint -------------------------------------------------------------
@@ -59,7 +59,7 @@ int main() {
         CHECK(Picker::cell == 40 && Picker::cellGap == 4 && Picker::cellRadius == 6 && Picker::icon == 28);
         CHECK(Picker::gridWidth == 260 && Picker::gridHeight == 84 && Picker::gridInset == 4 && Picker::swatchesWidth == 7 * 24 + 6 * 8);
         CHECK(Picker::PopoverHeight() == 1 + 10 + 32 + 8 + 24 + 8 + 84 + 10 + 1 && Picker::DrawerHeight(32) == 10 + 24 + 10 + 74 + 10 + 32 + 10);
-        // The drawer's grid (not drawn, provisional): 6 x 2 cells of 35, 4 apart, filling its 230 from the left; the icon 24.
+        // The drawer's grid (a2TAL 6 D): 6 x 2 cells of 35, 4 apart, filling its 230 from the left; the icon 24.
         CHECK(Picker::drawerGrid.cell == 35 && Picker::drawerGrid.icon == 24 && Picker::drawerGrid.inset == 0 && Picker::drawerGrid.Width() == Picker::drawerUsable && Picker::drawerGrid.Height() == 74);
         CHECK(Picker::popoverGrid.Width() == Picker::gridWidth && Picker::popoverGrid.Height() == Picker::gridHeight);
         const auto d0 = Picker::Stop(Picker::swatches, 100, 50, 84, Picker::drawerGrid), dLast = Picker::Stop(Picker::count - 1, 100, 50, 84, Picker::drawerGrid);
