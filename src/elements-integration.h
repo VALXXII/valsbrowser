@@ -1304,6 +1304,7 @@ void ShowAboutDialog(){ShowAboutDialog(-1);}
 // `activate`: take the keyboard (opened by hand from À propos); the automatic card leaves it to the page.
 // `shown` runs only once the card is really on screen. One card at a time: a new request replaces it.
 std::wstring ReleaseNotesLogo(){return base+L"\\assets\\lottie\\logo-spin.json";}
+unsigned long ReleaseNotesFeteInk();   // src/profiles-integration.h: this window's profile ink, #RRGGBB
 void ShowReleaseNotes(bool mini,std::function<void()> shown,bool activate,ReleaseNotes::Content card){
     const auto& history=ReleaseNotes::History();
     const ReleaseNotes::Content content=!card.Empty()?std::move(card):ReleaseNotes::Latest(history);
@@ -1318,6 +1319,9 @@ void ShowReleaseNotes(bool mini,std::function<void()> shown,bool activate,Releas
     spec.onShown=[mini,shown]{Log(std::wstring(L"RELEASE NOTES shown ")+(mini?L"mini":L"full"));if(shown)shown();};
     spec.onButton=[](int id){if(id==MD::Dialog::NotesExpandHit)Log(L"RELEASE NOTES expanded (Voir tout)");};
     spec.activate=activate;
+    // « fête des icônes » A: the notes gather the version that brought the glass icons; the icons in this window's profile
+    // colour (a private window, or no profile: the grey « Personnel » look).
+    spec.notes.fete=content.fete==ReleaseNotes::FeteGlassIcons;spec.notes.feteInk=ReleaseNotesFeteInk();
     if(halted||!notesCard.Window())return;
     if(notesCard.Visible())notesCard.Abort();
     if(!notesCard.Show(std::move(spec),PageScreenRect(),[](const MD::Result&){Log(L"RELEASE NOTES closed");}))Log(L"RELEASE NOTES show failed");

@@ -62,6 +62,11 @@ inline int CompareVersions(const std::string& a, const std::string& b) {
 // One line of notes, French and English; one version's notes as generated (null-terminated lists).
 struct Line { const wchar_t* fr = nullptr; const wchar_t* en = nullptr; };
 struct RawEntry { const char* version; const char* id; const Line* added; const Line* fixed; };
+// A version whose notes carry a « fete » (release-notes/notes.json, tools/release/release_notes.py FETES).
+struct RawFete { const char* version; const char* fete; };
+// « icones-verre » (Paper « 09 · Cartes · Mise à jour & Nouveautés », « Nouveautés · fête des icônes », A): the card that
+// gathers that version shows the house, star folder and heart folder glass icons in the profile's colour (src/modal.h).
+inline constexpr const char* FeteGlassIcons = "icones-verre";
 
 } // namespace ReleaseNotes
 #if defined(BROWSER_HAS_BUILD_INFO) && defined(__has_include)
@@ -78,11 +83,12 @@ inline constexpr std::size_t DisplayLines = 10;
 inline constexpr const char* LegacyId = "2026-11-comment-tooltips-download-selectall-typing";
 inline constexpr const char* LegacyVersion = "0.3.646";
 
-struct Entry { std::string version, id; std::vector<Line> added, fixed; };   // id: « notes-<hash> » of its text
+struct Entry { std::string version, id, fete; std::vector<Line> added, fixed; };   // id: « notes-<hash> » of its text; fete: its « fete » or ""
 // What one card shows. `id`: the version it brings the user up to (written as « seen » once shown).
 // `since`: the version whose notes were seen last ("" unknown); `versions`: how many versions the lines come from.
+// `fete`: the « fete » of one of those versions (the newest that has one), "" none.
 struct Content {
-    std::string id, since;
+    std::string id, since, fete;
     std::vector<Line> added, fixed;   // « Ajouts » / « Corrections »; an empty one is not drawn
     int versions = 0;
     bool Empty() const { return !ValidId(id) || (added.empty() && fixed.empty()); }
@@ -91,11 +97,12 @@ struct Content {
 namespace Detail {
 inline void Append(std::vector<Line>& out, const Line* lines) { for (; lines && lines->fr && lines->en; ++lines) out.push_back(*lines); }
 }
-inline std::vector<Entry> FromRaw(const RawEntry* raw) {
+inline std::vector<Entry> FromRaw(const RawEntry* raw, const RawFete* fetes = nullptr) {
     std::vector<Entry> out;
     for (; raw && raw->version; ++raw) {
         if (!ValidVersion(raw->version)) continue;
         Entry e; e.version = raw->version; e.id = raw->id ? raw->id : "";
+        for (const RawFete* f = fetes; f && f->version; ++f) if (f->fete && e.version == f->version) e.fete = f->fete;
         Detail::Append(e.added, raw->added); Detail::Append(e.fixed, raw->fixed);
         if (!e.added.empty() || !e.fixed.empty()) out.push_back(std::move(e));
     }
@@ -105,7 +112,9 @@ inline std::vector<Entry> FromRaw(const RawEntry* raw) {
 // Every version of this build that brought notes, newest first (empty when the build has none).
 inline const std::vector<Entry>& History() {
     static const std::vector<Entry> history = [] {
-#ifdef BROWSER_RELEASE_NOTES_HISTORY
+#if defined(BROWSER_RELEASE_NOTES_HISTORY) && defined(BROWSER_RELEASE_NOTES_FETES)
+        return FromRaw(Data::kEntries, Data::kFetes);
+#elif defined(BROWSER_RELEASE_NOTES_HISTORY)
         return FromRaw(Data::kEntries);
 #else
         return std::vector<Entry>{};
@@ -128,6 +137,7 @@ inline Content Unseen(const std::vector<Entry>& history, const std::string& afte
     for (const auto& e : history) {
         if (!ValidVersion(e.version) || CompareVersions(e.version, upTo) > 0 || (!after.empty() && CompareVersions(e.version, after) <= 0)) continue;
         ++c.versions;
+        if (c.fete.empty()) c.fete = e.fete;   // newest first: the newest version's « fete »
         for (const auto& l : e.added) take(c.added, l);
         for (const auto& l : e.fixed) take(c.fixed, l);
     }

@@ -409,6 +409,10 @@ struct SourcePicker {
 struct NoteSection { bool fixed = false; std::wstring title; std::vector<std::wstring> items; };
 struct Notes {
     std::vector<NoteSection> sections; std::wstring logo, showAll, spoken, subtitle; bool collapsed = false;
+    // « fête des icônes » A: the notes gather the version that brought the glass icons (src/release-notes.h
+    // FeteGlassIcons): three glass icons in the head, in the colours of `feteInk` (the window's profile ink, the rule of
+    // src/icon-tint.h ForProfile; #B3B3B3 = the grey « Personnel »). Decorative: no hit, no UIA node, no focus stop.
+    bool fete = false; unsigned long feteInk = 0xB3B3B3;
     bool Shown() const { return !sections.empty(); }
 };
 namespace NotesPaper {
@@ -437,6 +441,16 @@ inline constexpr const char* added = "M80 60.5A67.5 67.5 0 1 0 147.5 128 67.575 
 inline constexpr const char* fixed = "M110.306 59.694a7.5 7.5 0 0 1 0 10.625l-35 35a7.5 7.5 0 0 1-10.625 0l-15-15a7.5 7.5 0 1 1 10.625-10.625L70 89.375l29.694-29.7A7.5 7.5 0 0 1 110.306 59.694ZM147.5 80A67.5 67.5 0 1 1 80 12.5 67.575 67.575 0 0 1 147.5 80Zm-15 0a52.5 52.5 0 1 0-52.5 52.5A52.556 52.556 90 0 0 132.5 80Z";   // 0 0 160
 inline constexpr const char* plus = "M64 14C67.314 14 70 16.686 70 20L70 58L108 58C111.314 58 114 60.686 114 64C114 67.313 111.314 70 108 70L70 70L70 108C70 111.313 67.314 114 64 114C60.686 114 58 111.313 58 108L58 70L20 70C16.686 70 14 67.313 14 64C14 60.686 16.686 58 20 58L58 58L58 20C58 16.686 60.686 14 64 14Z";   // 0 0 128
 inline constexpr const char* check = "M116.245 40.245l-64 64a6 6 0 0 1-8.5 0l-28-28a6 6 0 1 1 8.5-8.5L48 91.5 107.755 31.755a6 6 0 0 1 8.5 8.5Z";   // 0 0 128
+// « Nouveautés · fête des icônes » A (Paper 09 · Cartes, « Trio d'icônes (apparaît en cascade) »): house, star folder,
+// heart folder (glass, 18 DIP, gap 4: a row 62 x 22, the icons centred in its 22), absolute right 44 / top 16 in the
+// padding box like the close (right 10.4 / top 10.8): 9.6 DIP left of the close's 24 box. The title's box then stops 6
+// before the row (x 230 in the 343 card, 207 in the 320 one). Motion, once, only when the Mini appears: after the card's
+// 150 ms, each icon 60 ms after the previous one, 180 ms, opacity 0 -> 1, size 90 % -> 100 % (about its centre: Paper
+// is silent, the icon's own centre), a 2 DIP rise, the card's curve (0, 0, .58, 1): all still at 450 ms. The Full view,
+// À propos, a reopening and reduced motion: the icons are there at once.
+inline constexpr float feteIcon = 18, feteGap = 4, feteRow = 22, feteRight = 44 + 1 /* border */, feteTop = 16 + 1, feteTitleGap = 6;
+inline constexpr float feteFrom = .9f, feteRise = 2;
+inline constexpr int feteDelayMs = 150, feteStaggerMs = 60, feteMs = 180, feteCount = 3;
 // The logo's still pose (146I-0, 13 x 12.25 centred in the slot): used only when the Lottie cannot play.
 inline constexpr const char* logoPoster = "M48.001 250.363L48.049 240.981C48.051 240.535 48.43 240.178 48.89 240.19L59.287 240.226C61.157 240.272 61.667 242.743 59.96 243.484L54.486 245.391C54.03 245.589 53.645 245.909 53.375 246.314 53.342 246.363 53.316 246.416 53.293 246.47L51.265 251.246C50.347 252.733 47.992 252.096 48.001 250.363Z";   // 48 239.883 13 x 12.26
 }
@@ -642,6 +656,10 @@ private:
     Motion::Spring notesGrow_{.25f}, notesShift_{.05f}; bool notesGrowing_ = false; float notesTarget_ = 0, notesMiniButtonTop_ = 0;
     Motion::Time notesExpandAt_{}, notesArriveAt_{}, notesClock_{};   // notesClock_: the frame's instant while it places
     Lottie::Asset logo_; bool logoTried_ = false, logoOk_ = false; Motion::Time logoStart_{};
+    // « fête des icônes »: whether this opening plays the cascade (the first Mini of the process), its clock (the card's
+    // opening), a fixed instant for the renders of the tests (ms after the opening; < 0 = the real clock).
+    bool feteAnimates_ = false; Motion::Time feteStart_{}; double feteAtForTest_ = -1;
+    static bool& FetePlayed() { static bool played = false; return played; }
     std::vector<uint32_t> logoPixels_;
     // One bitmap for the looping logo, refilled per frame; owned by `logoTarget_` (held, so a new target never shares its address).
     ID2D1Bitmap* logoBitmap_ = nullptr; ID2D1RenderTarget* logoTarget_ = nullptr; unsigned logoSide_ = 0;
@@ -1661,6 +1679,38 @@ private:
         t->DrawBitmap(logoBitmap_, {x, y, x + s, y + s}, NotesPaper::logoInk, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
         return true;
     }
+    // « fête des icônes »: the row's left edge (card coordinates), each icon's box, its progress (0 hidden .. 1 in place).
+    float FeteLeft() const { namespace N = NotesPaper; return width_ - N::feteRight - (N::feteCount * N::feteIcon + (N::feteCount - 1) * N::feteGap); }
+    D2D1_RECT_F FeteBox(int i) const {
+        namespace N = NotesPaper; const float x = FeteLeft() + i * (N::feteIcon + N::feteGap), y = N::feteTop + (N::feteRow - N::feteIcon) / 2;
+        return {x, y, x + N::feteIcon, y + N::feteIcon};
+    }
+    double FeteElapsedMs(Motion::Time now) const { return feteAtForTest_ >= 0 ? feteAtForTest_ : std::chrono::duration<double, std::milli>(now - feteStart_).count(); }
+    float FeteProgress(int i, Motion::Time now) const {
+        namespace N = NotesPaper;
+        if (!feteAnimates_ || reduced_) return 1;
+        const double t = (FeteElapsedMs(now) - (N::feteDelayMs + N::feteStaggerMs * i)) / N::feteMs;
+        return Motion::Eased(static_cast<float>(std::clamp(t, 0.0, 1.0)), Motion::Curve::EaseOut);
+    }
+    bool FeteMoving(Motion::Time now) const {
+        namespace N = NotesPaper;
+        return NotesOn() && spec_.notes.fete && feteAnimates_ && !reduced_ && feteAtForTest_ < 0 && FeteElapsedMs(now) < N::feteDelayMs + N::feteStaggerMs * (N::feteCount - 1) + N::feteMs;
+    }
+    // Opacity and transform only: each icon keeps its box from the first frame (nothing beside it moves).
+    void PaintFete(Motion::Time now) {
+        namespace N = NotesPaper;
+        auto* t = pc_->RenderTarget(); if (!t) return;
+        const auto palette = IconTint::ForProfile(static_cast<std::uint32_t>(spec_.notes.feteInk & 0xFFFFFF));
+        const GlassIcons::Icon* icons[N::feteCount] = {&GlassIcons::house, &GlassIcons::folderStar, &GlassIcons::folderHeart};
+        for (int i = 0; i < N::feteCount; ++i) {
+            const float p = FeteProgress(i, now); if (p <= 0) continue;
+            const auto r = FeteBox(i); const float scale = N::feteFrom + (1 - N::feteFrom) * p, rise = N::feteRise * (1 - p);
+            D2D1_MATRIX_3X2_F old; t->GetTransform(&old);
+            t->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale, D2D1::Point2F((r.left + r.right) / 2, (r.top + r.bottom) / 2)) * D2D1::Matrix3x2F::Translation(0, rise) * old);
+            pc_->glassIcons.Draw(t, *icons[i], palette, r.left, r.top, N::feteIcon, p);
+            t->SetTransform(old);
+        }
+    }
     void PaintNotes(Motion::Time now) {
         namespace N = NotesPaper;
         auto* t = pc_->RenderTarget(); const bool mini = spec_.notes.collapsed;
@@ -1668,7 +1718,9 @@ private:
         for (const auto& b : blocks_) if (b.type == B::NoteHead) {
             const D2D1_RECT_F slot{b.r.left, b.r.top, b.r.left + N::logo, b.r.top + N::logo};
             if (!DrawLogo(slot, LogoProgress(now))) kit_.DrawGlyph(N::logoPoster, slot, 13, DialogKit::White(N::logoInk), 48, 13, 239.883f);
-            kit_.Text(spec_.title, N::titleStyle, b.r.left + N::indent, b.r.top, b.r.right - b.r.left - N::indent - (N::close + 8), DialogKit::White(N::title));
+            const float titleLeft = b.r.left + N::indent, titleRight = spec_.notes.fete ? FeteLeft() - N::feteTitleGap : b.r.right - (N::close + 8);
+            kit_.Text(spec_.title, N::titleStyle, titleLeft, b.r.top, titleRight - titleLeft, DialogKit::White(N::title));
+            if (spec_.notes.fete) PaintFete(now);
         }
         const float subIn = NotesFade(now, notesExpandAt_);   // N4: 120 ms in from the click (1 for a card opened Full)
         for (const auto& b : blocks_) {   // 26KS-0 / 26KU-0: fixed under the title, never scrolled
@@ -2304,6 +2356,8 @@ private:
         hiddenForTest_ = !visible;
         spec_ = std::move(spec); done_ = std::move(done); area_ = area; ++generation_;
         ReleaseLogo(); logoStart_ = Motion::Now();
+        feteStart_ = logoStart_; feteAnimates_ = NotesOn() && spec_.notes.fete && spec_.notes.collapsed && !FetePlayed();
+        if (feteAnimates_) FetePlayed() = true;   // a later card of this process (À propos, another Mini) shows them at once
         busy_ = submitted_ = false; error_.clear(); fieldError_.clear(); busyLabel_.clear(); scroll_ = 0; notesBarShown_ = false; notesGrowing_ = false; notesExpandAt_ = notesArriveAt_ = {}; hover_ = pressed_ = 0; focus_ = clicked_ = 0; motion_.ClearInteractions();
         keyboard_ = OpenedFromKeyboard(); open_ = true; spinStart_ = Motion::Now(); armedFrom_ = GetTickCount64() + static_cast<ULONGLONG>(spec_.armMs); foregroundForTest_ = false;
         HWND f = GetFocus(); restore_ = f && f != hwnd_ && !IsChild(hwnd_, f) ? f : nullptr;
@@ -2417,6 +2471,7 @@ public:
         if (morphFrom_) w = Motion::Earlier(w, Motion::Frame());
         if (open_ && !reduced_ && (busy_ || (spec_.hasStatus && spec_.status.icon == StatusIcon::Busy))) w = Motion::Earlier(w, Motion::Frame());
         if (LogoAnimating()) w = Motion::Earlier(w, Motion::Frame());   // the « Nouveautés » logo loops only while shown
+        if (open_ && FeteMoving(now)) w = Motion::Earlier(w, Motion::Frame());   // « fête des icônes »: about 450 ms, once
         if (open_ && NotesOn() && NotesFading(now)) w = Motion::Earlier(w, Motion::Frame());   // N4: the growth and its fades
         if (open_ && NotesBarAlpha(now) > 0) {   // the notes' scroll bar: a deadline for its hold, frames for its fade
             const auto hold = notesBarAt_ + Motion::Milliseconds(NotesPaper::barHoldMs);
@@ -2495,6 +2550,14 @@ public:
     bool LogoLoadedForTest() const { return logoOk_; }
     bool LogoAnimatingForTest() const { return LogoAnimating(); }
     size_t LogoBytesForTest() const { return logo_.CacheBytes() + logoPixels_.capacity() * 4; }
+    // « fête des icônes »: the icons' boxes, whether this opening plays the cascade, a fixed instant (ms after the opening;
+    // < 0 = the real clock) for reproducible frames, and a new process's « not played yet ».
+    D2D1_RECT_F FeteBoxForTest(int i) const { return FeteBox(i); }
+    bool FeteAnimatesForTest() const { return feteAnimates_; }
+    bool FeteMovingForTest() const { return FeteMoving(Motion::Now()); }
+    float FeteProgressForTest(int i) const { return FeteProgress(i, Motion::Now()); }
+    void FeteAtForTest(double ms) { feteAtForTest_ = ms; }
+    static void FeteNotPlayedForTest() { FetePlayed() = false; }
     void LogoAtForTest(double seconds) { logoStart_ = Motion::Now() - std::chrono::duration_cast<Motion::Clock::duration>(std::chrono::duration<double>(seconds)); }
     float ScrollMaxForTest() const { return std::max(0.f, messageFull_ - messageHeight_); }
     D2D1_RECT_F NoteSubtitleForTest() const { for (auto& b : blocks_) if (b.type == B::NoteSubtitle) return b.r; return {}; }

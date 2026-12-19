@@ -32,6 +32,11 @@ LANGS = ('fr', 'en')
 MAX_ITEMS = 10      # per section in the file
 DISPLAY_LINES = 10  # per section on a card gathering several versions (src/release-notes.h DisplayLines, Paper 26KJ-0)
 MAX_CHARS = 80      # per line and language: two lines of the 343 DIP card (≈ 70 recommended)
+# Optional « fete » key: a small celebration in the card of the release that brings a feature (Paper « 09 · Cartes ·
+# Mise à jour & Nouveautés », « Nouveautés · fête des icônes », variant A). Set only in that release's notes.json;
+# the card shows it whenever that version is among the versions it gathers (src/release-notes.h Content::fete).
+FETE = 'fete'
+FETES = ('icones-verre',)   # the glass icons: house, star folder, heart folder in the profile's colour
 
 
 def check(data) -> list[str]:
@@ -40,8 +45,13 @@ def check(data) -> list[str]:
     if not isinstance(data, dict):
         return ['le fichier doit être un objet JSON { "ajouts": [...], "corrections": [...] }']
     for key in data:
-        if key not in SECTIONS:
-            errors.append(f'clé inconnue « {key} » (seules « ajouts » et « corrections » existent)')
+        if key not in SECTIONS and key != FETE:
+            errors.append(f'clé inconnue « {key} » (seules « ajouts », « corrections » et « {FETE} » existent)')
+    if FETE in data:
+        if data[FETE] not in FETES:
+            errors.append(f'« {FETE} » : valeur inconnue {json.dumps(data[FETE], ensure_ascii=False)} (possibles : {", ".join(FETES)})')
+        elif not any(isinstance(data.get(s), list) and data[s] for s in SECTIONS):
+            errors.append(f'« {FETE} » sans aucune ligne : la carte ne s’ouvre pas sans notes (ajoutez la ligne qui annonce la nouveauté)')
     for section in SECTIONS:
         items = data.get(section)
         if not isinstance(items, list):
@@ -73,7 +83,8 @@ def check(data) -> list[str]:
 
 
 def parse(text: str, where: str) -> dict:
-    """{'ajouts': [(fr, en), …], 'corrections': [(fr, en), …]} of a notes.json text. SystemExit on any problem."""
+    """{'ajouts': [(fr, en), …], 'corrections': [(fr, en), …], 'fete': '' or one of FETES} of a notes.json text.
+    SystemExit on any problem."""
     try:
         data = json.loads(text)
     except json.JSONDecodeError as e:
@@ -81,7 +92,7 @@ def parse(text: str, where: str) -> dict:
     errors = check(data)
     if errors:
         raise SystemExit(f'{where}: notes refusées :\n  - ' + '\n  - '.join(errors))
-    return {s: [(i['fr'], i['en']) for i in data[s]] for s in SECTIONS}
+    return {**{s: [(i['fr'], i['en']) for i in data[s]] for s in SECTIONS}, FETE: data.get(FETE, '')}
 
 
 def load(path: Path = NOTES) -> dict:
@@ -156,10 +167,11 @@ def history(root: Path = ROOT, head: str = 'HEAD', build: int | None = None, wor
 def select(entries: list[dict], after: int | None, upto: int, cap: int = DISPLAY_LINES) -> dict:
     """What the card shows (mirror of ReleaseNotes::Unseen): every entry with after < build <= upto (after None:
     all), newest first, lines de-duplicated on their French text, at most `cap` per section (0: no cap)."""
-    out = {s: [] for s in SECTIONS}
+    out = {**{s: [] for s in SECTIONS}, FETE: ''}
     for e in sorted(entries, key=lambda e: e['build'], reverse=True):
         if e['build'] > upto or (after is not None and e['build'] <= after):
             continue
+        out[FETE] = out[FETE] or e['notes'].get(FETE, '')
         for s in SECTIONS:
             for pair in e['notes'][s]:
                 if all(pair[0] != p[0] for s2 in SECTIONS for p in out[s2]) and (not cap or len(out[s]) < cap):
@@ -193,8 +205,11 @@ def header(entries: list[dict]) -> str:
             pairs = ' '.join(f'{{{wide_literal(fr)}, {wide_literal(en)}}},' for fr, en in e['notes'][section])
             lines.append(f'inline const Line k{name}{k}[] = {{{pairs} {{nullptr, nullptr}}}};')
         rows.append(f'    {{"{e["version"]}", "{e["id"]}", kAdded{k}, kFixed{k}}},')
+    # The versions whose notes carry a « fete » (src/release-notes.h RawFete), apart: kEntries keeps its shape.
+    fetes = [f'    {{"{e["version"]}", "{e["notes"][FETE]}"}},' for e in entries if e['notes'].get(FETE) in FETES]
+    lines += ['inline const RawFete kFetes[] = {', *fetes, '    {nullptr, nullptr},', '};']
     lines += ['inline const RawEntry kEntries[] = {', *rows, '    {nullptr, nullptr, nullptr, nullptr},', '};',
-              '} // namespace ReleaseNotes::Data', '#define BROWSER_RELEASE_NOTES_HISTORY 1', '']
+              '} // namespace ReleaseNotes::Data', '#define BROWSER_RELEASE_NOTES_HISTORY 1', '#define BROWSER_RELEASE_NOTES_FETES 1', '']
     return '\n'.join(lines)
 
 
@@ -225,12 +240,15 @@ def main() -> int:
             print(title)
             for fr, en in notes[section]:
                 print(f'  + {fr}  ({len(fr)})\n    {en}  ({len(en)})')
+    if notes[FETE]:
+        print(f'Fête : {notes[FETE]} (la carte de cette sortie la montre)')
     entries = history()
     print('\nVersions avec des notes, la plus récente d’abord (ajouts + corrections) :')
     for e in entries:
         counts = ' + '.join(str(len(e['notes'][s])) for s in SECTIONS)
         where = e['commit'][:10] if e['commit'] else 'pas encore commitée : prochaine sortie'
-        print(f'  {e["version"]:>10}  {counts:7}  {where}')
+        fete = f'  fête {e["notes"][FETE]}' if e['notes'].get(FETE) else ''
+        print(f'  {e["version"]:>10}  {counts:7}  {where}{fete}')
     print(f'OK : {sum(len(notes[s]) for s in SECTIONS)} lignes pour la prochaine sortie')
     return 0
 
