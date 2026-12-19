@@ -791,9 +791,9 @@ try:
               "bubble (menu, R3): the model menu (300 px, #128 v2) opens above its button, out of the bubble, whole (nothing cut, nothing scrolled); the surface keeps its 84 px", json.dumps(g)[:300])
         check(g["ask"]["height"] == 84 and g["ask"].get("overflowTop", 0) >= g["aTop"] - g["mTop"] and g["aTop"] == g["inset"]["top"] and g["shadow"] == "none" and g["gap"] == "1px",
               "bubble (menu, R3): `bubble.size` keeps the height and asks `overflowTop`; the surface is drawn at the granted inset; Paper #128 v2 (265R-0, the old 17US-0): no shadow, rows 1 px apart", json.dumps(g["ask"]) + " " + json.dumps(g["inset"]))
-        key("Escape")
+        key("Escape"); time.sleep(.2)   # QC chat 8: the region keeps the leaving menu's box for its 120 ms exit
         last = sizes()[-1]; lastm = of("bubble.size")[-1]
-        check(cdp.js("!document.querySelector('.menu')") and last == [305, 84] and not any(k.startswith("overflow") for k in lastm) and "close" not in posted() and cdp.js("Math.round(document.getElementById('app').getBoundingClientRect().top)") == cdp.js("window.__inset.top"),
+        check(cdp.js("!document.querySelector('.menu:not(.menu-out)')") and last == [305, 84] and not any(k.startswith("overflow") for k in lastm) and "close" not in posted() and cdp.js("Math.round(document.getElementById('app').getBoundingClientRect().top)") == cdp.js("window.__inset.top"),
               "bubble (menu): Échap closes the menu only; the window shrinks back to the surface (no overflow)", json.dumps(lastm))
         load("c-menu-refuse")
         g = cdp.js(geo_js)
@@ -816,7 +816,7 @@ try:
         key("Escape")
         check(cdp.js("!document.querySelector('.sub-menu') && !!document.querySelector('.menu.models')") and "close" not in posted(), "sub-menu: Échap closes the sub-menu only")
         key("ArrowRight"); key("ArrowDown"); key("Enter")
-        check(cdp.js("!document.querySelector('.menu')") and any(x.startswith("setEffort") for x in posted()), "sub-menu: Entrée on a level sets it and closes both menus", str(posted()[-2:]))
+        check(cdp.js("!document.querySelector('.menu:not(.menu-out)')") and any(x.startswith("setEffort") for x in posted()), "sub-menu: Entrée on a level sets it and closes both menus", str(posted()[-2:]))
         load("c-menu-modele")
         c = center(".menu .mi[data-key=effort]"); move(*c); time.sleep(.4)
         hv = cdp.js("[!!document.querySelector('.sub-menu'), document.activeElement.closest('.sub-menu')?1:0]")
@@ -850,7 +850,7 @@ try:
         cdp.js("Array.from(document.querySelectorAll('.menu .mi')).find(b=>b.querySelector('.lb').textContent==='Modèle par défaut').click()"); time.sleep(.1)   # #128: Codex's row
         cdp.js("document.getElementById('composer-input').focus()"); cdp.call("Input.insertText", text="Le bouton en pleine largeur"); key("Enter"); time.sleep(.15)
         sent = [(m["type"], m.get("id") or m.get("text")) for m in cdp.js("window.__posted")[n0:] if m["type"] in ("setAgent", "setModel", "send")]
-        check(sent == [("setAgent", "codex"), ("send", "Le bouton en pleine largeur")] and cdp.js("!document.querySelector('.menu')"),
+        check(sent == [("setAgent", "codex"), ("send", "Le bouton en pleine largeur")] and cdp.js("!document.querySelector('.menu:not(.menu-out)')"),
               "#129: the provider chosen in the bubble is told to the host (setAgent) before this comment is sent; the menu closes", str(sent))
         load("c-menu-modele-fil-long")
         g = cdp.js(geo_js); t = cdp.js(top_js)
@@ -862,8 +862,8 @@ try:
           icons:Array.from(m.querySelectorAll('.mi .lead')).map(i=>{const r=i.getBoundingClientRect(),cs=getComputedStyle(i);return [Math.round(r.width),cs.color,cs.opacity]}),
           checked:(m.querySelector('.mi[aria-checked=true] .lb')||{}).textContent,w:Math.round(m.getBoundingClientRect().width),shadow:getComputedStyle(m).boxShadow,gap:getComputedStyle(m).rowGap,
           rowH:Math.round(m.querySelector('.mi').getBoundingClientRect().height)}})()""")
-        check(mm["rows"] == [["Accept edits", "Automatically accept all file edits"], ["Auto", "Claude handles permission decisions"], ["Demander", "Propose chaque modification."], ["Planifier", "Propose un plan, ne touche à aucun fichier."]],
-              "modes (R4, Paper 14RK-0): exactly Accept edits, Auto, Demander, Planifier with Paper's words, in that order", json.dumps(mm["rows"], ensure_ascii=False))
+        check(mm["rows"] == [["Modifier seul", "Modifie les fichiers sans demander."], ["Automatique", "Claude décide seul des autorisations."], ["Demander", "Propose chaque modification."], ["Planifier", "Propose un plan, ne touche à aucun fichier."]],
+              "modes (R4, Paper 14RK-0; French words of 17 Dec): exactly Modifier seul, Automatique, Demander, Planifier, in that order", json.dumps(mm["rows"], ensure_ascii=False))
         check(mm["icons"] == [[16, "rgb(62, 103, 255)", "1"], [16, "rgb(62, 103, 255)", "1"], [15, "rgb(255, 255, 255)", "0.85"], [15, "rgb(255, 255, 255)", "0.85"]] and mm["checked"] == "Demander" and mm["w"] == 290
               and mm["shadow"] == "rgba(0, 0, 0, 0.5) 0px 16px 48px 0px" and mm["gap"] == "2px" and mm["rowH"] == 51,
               "modes (R4, Paper 14RK-0): double chevron and bolt 16 px #3E67FF, shield and list 15 px white 85 %, 290 px, shadow 0 16 48, rows 51 px, 2 px apart", json.dumps(mm)[:300])
@@ -872,7 +872,7 @@ try:
         check(up == [12, True, True] and sizes()[-1][1] == 84, "bubble (above its element): content sits on the bottom edge, the menu opens upward out of the bubble", f"{up} {sizes()[-1]}")
         load("c-menu-plus")
         pl = cdp.js("Array.from(document.querySelectorAll('.menu .mi .lb')).map(n=>n.textContent)")
-        check(any(x.startswith("attachImage") for x in posted()) and cdp.js("!document.querySelector('.menu')"), "« + » (R22): its only action at once — the image picker (attachImage), no menu")
+        check(any(x.startswith("attachImage") for x in posted()) and cdp.js("!document.querySelector('.menu:not(.menu-out)')"), "« + » (R22): its only action at once — the image picker (attachImage), no menu")
         load("c-menu-plus-incertain")
         pl2 = cdp.js("Array.from(document.querySelectorAll('.menu .mi .lb')).map(n=>n.textContent)")
         check(pl == [] and pl2 == ["Joindre une image", "Choisir le dossier…"], "« + » (R5, R22): with a folder found for sure, « + » opens no menu; when the browser is not sure, « Joindre une image » and « Choisir le dossier… »", f"{pl} / {pl2}")
@@ -1038,7 +1038,7 @@ try:
         click(".model .m")
         chk = cdp.js("(document.querySelector('.menu .mi[aria-checked=true] .lb')||{}).textContent")
         cdp.js("Array.from(document.querySelectorAll('.menu .mi')).find(b=>b.textContent.startsWith('Opus 5.5')).click()"); time.sleep(.1)
-        r42 = cdp.js("[window.__posted.filter(m=>m.type==='setModel').map(m=>m.id+'@'+m.agentId), !!document.querySelector('.menu'), document.querySelector('.model .mn').textContent, window.__posted.some(m=>m.type==='setAgent')]")
+        r42 = cdp.js("[window.__posted.filter(m=>m.type==='setModel').map(m=>m.id+'@'+m.agentId), !!document.querySelector('.menu:not(.menu-out)'), document.querySelector('.model .mn').textContent, window.__posted.some(m=>m.type==='setAgent')]")
         check(chk == "Sonnet 5.5" and r42 == [["opus@claude-code"], False, "Opus 5.5", False], "bubble (R42): a model of the same provider applies at once (compared by id, the state having been sent again), no box, no agent change", f"{chk} {r42}")
         host({"type": "model.switch", "agentId": "claude-code", "model": "Opus 5.5", "modelId": "opus", "effort": "Moyen", "effortId": "medium"})
         host({"type": "model.switch", "agentId": "codex", "agentName": "Codex"})
@@ -1620,7 +1620,7 @@ try:
         load("6.7a-vide"); cdp.js("document.getElementById('composer-input').focus()"); key("/", "Slash", 2)
         check(cdp.js("!!document.querySelector('.menu[role=menu]')") and "Sonnet" in active(), "keyboard: Ctrl+/ opens the model menu on the current model", active())
         key("ArrowDown"); a1 = active(); key("Escape")
-        check(a1.startswith("Haiku") and cdp.js("!document.querySelector('.menu')") and active().startswith("Modèle"), "keyboard: arrows move, Échap closes and returns to the trigger", a1 + " / " + active())
+        check(a1.startswith("Haiku") and cdp.js("!document.querySelector('.menu:not(.menu-out)')") and active().startswith("Modèle"), "keyboard: arrows move, Échap closes and returns to the trigger", a1 + " / " + active())
 
         load("6.7a-vide"); cdp.js("document.getElementById('composer-input').focus()"); key("Tab", "Tab", 8)
         check(any(p.startswith("setMode:plan") for p in posted()), "keyboard: Maj+Tab switches to the next of the 4 modes (Demander → Planifier)", str(posted()[-3:]))
@@ -1642,7 +1642,7 @@ try:
         for _ in range(16): key("Tab"); order.append(active())
         check(order[:3] == ["Nouveau chat", "Historique", "Fermer le chat"] and "Message à l'agent" in order, "keyboard: Tab order header → content → input → tools (a new chat's title is not a stop: nothing to rename)", " | ".join(order)[:300])
 
-        load("6.7b-historique"); key("Escape")
+        load("6.7b-historique"); key("Escape"); time.sleep(.2)   # QC chat 8: the history leaves in 120 ms
         check(cdp.js("document.getElementById('history').hidden") and active() == "Historique", "keyboard: Échap closes the history and returns to its button", active())
 
         # B 1.9 (R11): the title does not open the history; a double-click renames it in place
@@ -1696,7 +1696,7 @@ try:
         pl4 = cdp.js("Array.from(document.querySelectorAll('.cb-thread > .cb-row:not(.cb-earlier) .cb-tx')).map(n=>n.textContent)")
         check(pl4 == ["A lu index.html", "A pris en charge l'annotation « Bouton de paiement »", "A lancé npm run build", "Modifie landing.css…"], "panel (D4): the same French labels for the steps, never the agent's raw title (chat compact B, cas 10: a finished tool keeps its name)", str(pl4))
         load("6.7c-modifier-confirmer")
-        check(cdp.js("!!document.querySelector('.editor .warn:not([hidden])')"), "edit: changed files are named before resending (edit.confirm)")
+        check(cdp.js("!!document.querySelector('.editor .ed-files:not([hidden]) .ed-sw[aria-checked=true]')"), "edit: changed files are said at the editor's opening, before resending (QC chat 13: edit.files, a switch)")
 
         # B 1.2 — header gauge, one model menu, readable permission titles
         load("6.10-travaille")
@@ -1767,7 +1767,7 @@ try:
         key("ArrowLeft")
         check(eff[0] == "Effort" and eff[1].startswith("Élevé") and eff[2] == 1 and cdp.js("document.activeElement.dataset.key") == "effort", "model menu: → opens Effort inside the same menu, ← returns to its row", str(eff))
         cdp.js("Array.from(document.querySelectorAll('.menu .mi')).find(b=>b.textContent==='6.1 Terra').click()"); time.sleep(.1)
-        check(not cdp.js("!!document.querySelector('.menu .mwarn')") and cdp.js("!document.querySelector('.menu')"), "model menu (R42): another provider's model applies at once, no « Changer d'agent » box, the menu closes")
+        check(not cdp.js("!!document.querySelector('.menu .mwarn')") and cdp.js("!document.querySelector('.menu:not(.menu-out)')"), "model menu (R42): another provider's model applies at once, no « Changer d'agent » box, the menu closes")
         sent = cdp.js("window.__posted.filter(m=>m.type==='setModel').map(m=>m.id+'@'+m.agentId)")
         check(sent[-1:] == ["terra@codex"] and cdp.js("document.querySelector('.model .mn').textContent") == "6.1 Terra" and cdp.js("!!document.querySelector('.model .mw svg')"),
               "model menu (V1.2): confirmed, the agent changes with that model; the button shows the provider's logo and the model", str(sent))
@@ -1883,6 +1883,22 @@ try:
                       "window.ChatMarkdown.inline(d,t,{});const a=[...d.querySelectorAll('a.md-link')].map(x=>x.textContent);return {ok:true,links:a,text:d.textContent}}catch(e){return {ok:false,err:String(e)}}})()")
         check(bare["ok"] and "http://127.0.0.1:5183/checkout" in bare["links"] and "http://a.test/x" in bare["links"] and "file:///C:/site/index.html" in bare["text"],
               "markdown: a bare address (http://, file:///) and a link whose label is an address render once, no endless recursion", json.dumps(bare))
+        # QC chat 19: sub-lists (2+ spaces), « \| » in a cell, a row longer than the header, and deep nesting that stops at 6 levels
+        md19 = cdp.js("(()=>{try{const d=document.createElement('div');new window.ChatMarkdown.Doc(d,{}).set("
+                      "'- un\\n  - sous un\\n  - sous deux\\n- deux\\n\\t1. a\\n\\t2. b\\n\\nfin\\n\\n| a | b |\\n|---|---|\\n| `x\\\\|y` | z | en plus |');"
+                      "const top=d.querySelector('ul.md-list');const lis=[...top.children];"
+                      "const deep=document.createElement('div');let s='';for(let k=0;k<40;k++)s+=' '.repeat(2*k)+'- n'+k+'\\n';new window.ChatMarkdown.Doc(deep,{}).set(s);"
+                      "return {ok:true,top:lis.length,sub:lis[0]&&lis[0].querySelectorAll(':scope > .md-sub > ul > li').length,"
+                      "ol:lis[1]&&lis[1].querySelectorAll(':scope > .md-sub > ol > li').length,raw:top.textContent.includes('- sous')||top.textContent.includes('1. a'),"
+                      "head:d.querySelectorAll('.md-table th').length,cells:[...d.querySelectorAll('.md-table td')].map(x=>x.textContent),"
+                      "code:(d.querySelector('.md-table td code')||{}).textContent,deepLists:deep.querySelectorAll('ul').length,deepText:deep.textContent.includes('n39')}"
+                      "}catch(e){return {ok:false,err:String(e)}}})()")
+        check(md19["ok"] and md19["top"] == 2 and md19["sub"] == 2 and md19["ol"] == 2 and not md19["raw"],
+              "markdown (QC 19): points indented 2 spaces or a tab are a sub-list, no « - » or « 1. » left as text", json.dumps(md19))
+        check(md19["ok"] and md19["cells"] == ["x|y", "z", "en plus"] and md19["code"] == "x|y" and md19["head"] == 3,
+              "markdown (QC 19): « \\| » in a cell stays one cell, a row longer than the header keeps its last cell", json.dumps(md19))
+        check(md19["ok"] and md19["deepLists"] == 7 and md19["deepText"],
+              "markdown (QC 19): 40 nested levels stop nesting at 7 lists and keep every point's text", json.dumps(md19))
         cdp.js("document.querySelector('.md-link').click()")
         check(any(p.startswith("link.open") for p in posted()) and cdp.js("location.pathname").endswith("dev.html"), "markdown: a link asks the host and never navigates")
 

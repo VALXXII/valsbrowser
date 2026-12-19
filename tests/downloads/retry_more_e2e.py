@@ -301,7 +301,7 @@ def main() -> int:
             time.sleep(1.2)
             shot = out / 'tooltip-disque-plein.png'
             ps(scripts['shot'], '', shot)   # the whole screen: the popover and its tooltip
-            check('tooltip_disk_full_captured', focused.startswith('focused:') and 'Disque plein' in focused and shot.exists() and shot.stat().st_size > 10000,
+            check('tooltip_disk_full_captured', focused.startswith('focused:') and 'Disque plein' in focused and 'disque C.' in focused and ':.' not in focused and shot.exists() and shot.stat().st_size > 10000,
                   focused=focused, shot=str(shot))
         finally:
             finish(b)

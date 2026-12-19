@@ -50,6 +50,9 @@ namespace Hosted::shortcuts_test {
 namespace Hosted::bookmarks_ui_test {
 #include "../bookmarks/bookmarks_ui_test.cpp"
 }
+namespace Hosted::history_undo_test {
+#include "../ui/history_undo_test.cpp"
+}
 namespace Hosted::settings_layout_keep_test {
 #include "../atelier-a/settings_layout_keep_test.cpp"
 }
@@ -61,6 +64,12 @@ namespace Hosted::duplicate_tab_test {
 }
 namespace Hosted::tabs_qa_test {
 #include "../ui/tabs_qa_test.cpp"
+}
+namespace Hosted::layout_glide_test {
+#include "../ui/layout_glide_test.cpp"
+}
+namespace Hosted::session_autosave_test {
+#include "../ui/session_autosave_test.cpp"
 }
 #undef main
 #undef wmain
@@ -87,10 +96,13 @@ int wmain(int argc, wchar_t** argv) {
     HOSTED(navigation_errors_test)
     HOSTED(shortcuts_test)
     HOSTED(bookmarks_ui_test)
+    HOSTED(history_undo_test)
     HOSTED(settings_layout_keep_test)
     HOSTED(new_tab_test)
     HOSTED(duplicate_tab_test)
     HOSTED(tabs_qa_test)
+    HOSTED(layout_glide_test)
+    HOSTED(session_autosave_test)
     std::fprintf(stderr, "usage: main_host_tests <test> [its arguments]\ntests:%s\n", known.c_str());
     return 2;
 }

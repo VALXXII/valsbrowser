@@ -8,9 +8,11 @@
 #include <functional>
 #include "context-toast.h"
 namespace ProfileUndoRetry {
-class Notice {
+// `Host`: one toast (ContextToast::Toast) or the window's stack (ToastStack::Stack): Show, Replacing, Window.
+template <class Host = NativeChrome::ContextToast::Toast>
+class Basic {
 public:
-    NativeChrome::ContextToast::Toast* toast = nullptr;
+    Host* toast = nullptr;
     std::function<RECT()> page;
     std::function<void()> retry, release, parked;   // « Réessayer » / given up / parked (the owner starts its poll)
     // Offers the notice (announced: a new failure). Its ✕ is named for what it does.
@@ -40,4 +42,5 @@ private:
         });
     }
 };
+using Notice = Basic<>;
 } // namespace ProfileUndoRetry

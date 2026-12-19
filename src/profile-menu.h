@@ -57,18 +57,21 @@ struct Profile {
 };
 // `privateWindow`: the menu of a private window — tab list and « Nouvelle fenêtre privée » only (no profile
 // rows: a private window belongs to no profile and never reads or writes the registry).
-struct Model { int tabCount = 0; std::vector<Profile> profiles; bool privateWindow = false; };
+// Quality review 16/12, « Onglets » 13: `reopenRow` shows « Rouvrir la fenêtre fermée » under the tab list; `closed`
+// is the profile's newest closed window (its tabs: the row's preview; none: the row greyed, without a preview).
+struct Model { int tabCount = 0; std::vector<Profile> profiles; bool privateWindow = false, reopenRow = false; Profile closed; };
 
-enum class Action { None, TabList, Switch, Create, Private, Manage, OpenTab, RowMenu, NewWindow };
+enum class Action { None, TabList, Switch, Create, Private, Manage, OpenTab, RowMenu, NewWindow, ReopenWindow };
 // RowMenu: right-click / Maj+F10 / Menu key on a profile row — its context menu (« Ouvrir dans une nouvelle
 // fenêtre »), never the switch; `at` is where it opens (screen pixels). NewWindow: that context action
 // invoked directly (UI Automation: each profile row's « Ouvrir dans une nouvelle fenêtre » child button).
+// ReopenWindow: the newest closed window, `tab` the preview's tab to show first (-1: its own active tab).
 struct Choice { Action action = Action::None; std::wstring profile, session; int tab = -1; bool keyboard = false; POINT at{}; };
 
 namespace Layout {
 inline constexpr float width = 248, previewWidth = 288, pad = 4, row = 32, previewRow = 28, separator = 9;
 inline constexpr float radius = 12, rowRadius = 8, padX = 8, gap = 8, glyph = 16, countLane = 36, checkLane = 16, countIcon = 14, countGap = 4;
-inline constexpr float tile = 16, tileRadius = 4, previewGap = 4;
+inline constexpr float tile = 16, tileRadius = 4, previewGap = 4, chevron = 12;
 inline constexpr int maxPreview = 6;
 inline constexpr UINT openDelayMs = 400, closeDelayMs = 300;
 // Paper P05: menu in opacity + 6 DIP down 180 ms, out the same path 150 ms; preview in/out opacity + 4 DIP
@@ -110,7 +113,7 @@ inline std::wstring Initial(const Tab& t) {
 class Menu {
 public:
     // Row kinds of the menu, in order (built from the model).
-    enum class Kind { TabList, Separator, Profile, Create, Private, Manage };
+    enum class Kind { TabList, Reopen, Separator, Profile, Create, Private, Manage };
     struct Row { Kind kind; int profile = -1; float top = 0, height = 0; };
 private:
     struct Surface {
@@ -134,14 +137,20 @@ private:
     float Scale(const Surface& s) const { return s.dpi / 96.f; }
     int Px(const Surface& s, float dip) const { return static_cast<int>(std::lround(dip * Scale(s))); }
     const Profile* ProfileAt(int row) const { return row >= 0 && row < static_cast<int>(rows_.size()) && rows_[row].kind == Kind::Profile && model_ ? &model_->profiles[rows_[row].profile] : nullptr; }
-    static bool Selectable(const Row& r) { return r.kind != Kind::Separator; }
-    int PreviewCount() const { const Profile* p = ProfileAt(previewRow_); return p ? std::min<int>(Layout::maxPreview, static_cast<int>(p->tabs.size())) : 0; }
-    bool PreviewHasOverflow() const { const Profile* p = ProfileAt(previewRow_); return p && !OverflowLine(*p, PreviewCount()).empty(); }
+    // The tabs a row previews: a profile's open tabs, or the closed window's (« Rouvrir la fenêtre fermée »).
+    const Profile* TabsAt(int row) const {
+        if (row >= 0 && row < static_cast<int>(rows_.size()) && rows_[row].kind == Kind::Reopen && model_) return model_->closed.tabs.empty() ? nullptr : &model_->closed;
+        return ProfileAt(row);
+    }
+    bool ReopenEnabled() const { return model_ && !model_->closed.tabs.empty(); }
+    bool Selectable(const Row& r) const { return r.kind != Kind::Separator && (r.kind != Kind::Reopen || ReopenEnabled()); }   // greyed: no hover, no focus
+    int PreviewCount() const { const Profile* p = TabsAt(previewRow_); return p ? std::min<int>(Layout::maxPreview, static_cast<int>(p->tabs.size())) : 0; }
+    bool PreviewHasOverflow() const { const Profile* p = TabsAt(previewRow_); return p && !OverflowLine(*p, PreviewCount()).empty(); }
 
     void Build() {
         rows_.clear(); mode_ = Scroll::None; float y = Layout::pad + 1;
         auto add = [&](Kind k, int profile = -1) { Row r{k, profile, y, k == Kind::Separator ? Layout::separator : Layout::row}; y += r.height; rows_.push_back(r); };
-        add(Kind::TabList); add(Kind::Separator);
+        add(Kind::TabList); if (model_->reopenRow && !model_->privateWindow) add(Kind::Reopen); add(Kind::Separator);
         if (model_->privateWindow) { add(Kind::Private); menu_.width = Layout::width; menu_.height = y + Layout::pad + 1; return; }
         for (int i = 0; i < static_cast<int>(model_->profiles.size()); ++i) add(Kind::Profile, i);
         // « Nouvelle fenêtre privée »: next to « Nouveau profil… », apart from the identity rows (no profile,
@@ -226,6 +235,7 @@ private:
     std::wstring Label(const Row& r) const {
         switch (r.kind) {
         case Kind::TabList: return TRF(profile_menu_tab_list, std::to_wstring(model_ ? model_->tabCount : 0));
+        case Kind::Reopen: return TR(cmd_reopen_window);
         case Kind::Profile: return model_->profiles[r.profile].name;
         case Kind::Create: return TR(profile_menu_new);
         case Kind::Private: return TR(a11y_new_private_window);
@@ -294,7 +304,7 @@ private:
     }
     void OpenPreview(int row, bool keyboard) {
         KillTimer(menu_.hwnd, OpenTimer); KillTimer(menu_.hwnd, CloseTimer); pendingRow_ = -1;
-        const Profile* p = ProfileAt(row);
+        const Profile* p = TabsAt(row);
         if (!p || p->tabs.empty()) { ClosePreview(); return; }        // « Sans fenêtre · Sans aperçu »
         if (previewShown_ && previewRow_ == row) return;
         Create(preview_); if (!preview_.hwnd) return;
@@ -335,7 +345,7 @@ private:
         if (keyboard && i >= 0 && menu_.uia.Listening()) menu_.uia.Raise(RowKey(i), UIA_AutomationFocusChangedEventId);
         KillTimer(menu_.hwnd, OpenTimer);
         if (keyboard) { ClosePreview(); return; }                    // → opens it from the keyboard
-        if (ProfileAt(i) && !ProfileAt(i)->tabs.empty() && i != previewRow_) { pendingRow_ = i; SetTimer(menu_.hwnd, OpenTimer, Layout::openDelayMs, nullptr); }
+        if (TabsAt(i) && !TabsAt(i)->tabs.empty() && i != previewRow_) { pendingRow_ = i; SetTimer(menu_.hwnd, OpenTimer, Layout::openDelayMs, nullptr); }
         if (previewShown_ && i != previewRow_) SetTimer(menu_.hwnd, CloseTimer, Layout::closeDelayMs, nullptr);
         else KillTimer(menu_.hwnd, CloseTimer);
     }
@@ -348,6 +358,7 @@ private:
         for (size_t i = 0; i < rows_.size(); ++i) { if (mode_ == Scroll::Zone && rows_[i].kind == Kind::Profile) continue; const float t = RowY(static_cast<int>(i)); if (y >= t && y < t + rows_[i].height) return Selectable(rows_[i]) ? static_cast<int>(i) : -1; }
         return -1;
     }
+    bool IsReopen(int row) const { return row >= 0 && row < static_cast<int>(rows_.size()) && rows_[row].kind == Kind::Reopen; }
     int HitPreview(float y) const { const int i = static_cast<int>(std::floor((y - Layout::pad - 1) / Layout::previewRow)); return i >= 0 && i < PreviewCount() ? i : -1; }
     void Move(int step, bool fromStart = false) {
         const int n = static_cast<int>(rows_.size()); int i = fromStart ? (step > 0 ? -1 : n) : menu_.hover;
@@ -362,6 +373,7 @@ private:
         if (i < 0 || i >= static_cast<int>(rows_.size())) return; const Row& r = rows_[i]; Choice c;
         switch (r.kind) {
         case Kind::TabList: c.action = Action::TabList; break;
+        case Kind::Reopen: if (!ReopenEnabled()) return; c.action = Action::ReopenWindow; break;
         case Kind::Profile: c.action = Action::Switch; c.profile = model_->profiles[r.profile].id; break;
         case Kind::Create: c.action = Action::Create; break;
         case Kind::Private: c.action = Action::Private; break;
@@ -380,8 +392,8 @@ private:
     }
     POINT RowAnchor(int i) const { RECT r{}; GetWindowRect(menu_.hwnd, &r); const float k = menu_.dpi / 96.f; return {r.left + static_cast<LONG>((Layout::pad + Layout::padX) * k), r.top + static_cast<LONG>((RowY(i) + rows_[i].height) * k)}; }
     void ActivateTab(int i) {
-        const Profile* p = ProfileAt(previewRow_); if (!p || i < 0 || i >= PreviewCount()) return;
-        Choice c; c.action = Action::OpenTab; c.profile = p->id; c.session = p->tabs[i].session; c.tab = p->tabs[i].index; Finish(c);
+        const Profile* p = TabsAt(previewRow_); if (!p || i < 0 || i >= PreviewCount()) return;
+        Choice c; c.action = IsReopen(previewRow_) ? Action::ReopenWindow : Action::OpenTab; c.profile = p->id; c.session = p->tabs[i].session; c.tab = p->tabs[i].index; Finish(c);
     }
     bool Key(WPARAM key) {
         keyed_ = true;
@@ -404,7 +416,7 @@ private:
         case VK_HOME: case VK_PRIOR: Move(1, true); return true;
         case VK_END: case VK_NEXT: Move(-1, true); return true;
         case VK_TAB: Move(GetKeyState(VK_SHIFT) < 0 ? -1 : 1); return true;
-        case VK_RIGHT: if (const Profile* p = ProfileAt(menu_.hover)) if (!p->tabs.empty()) { OpenPreview(menu_.hover, true); if (previewShown_) MovePreview(1, true); } return true;
+        case VK_RIGHT: if (const Profile* p = TabsAt(menu_.hover)) if (!p->tabs.empty()) { OpenPreview(menu_.hover, true); if (previewShown_) MovePreview(1, true); } return true;
         case VK_RETURN: case VK_SPACE: if (menu_.hover >= 0) Activate(menu_.hover); return true;
         case VK_APPS: if (ProfileAt(menu_.hover)) RowMenu(menu_.hover, RowAnchor(menu_.hover)); return true;
         case VK_F10: if (GetKeyState(VK_SHIFT) < 0 && ProfileAt(menu_.hover)) { RowMenu(menu_.hover, RowAnchor(menu_.hover)); return true; } Finish({}); return true;
@@ -450,10 +462,16 @@ private:
             }
             const float cy = (box.top + box.bottom) / 2; float x = box.left + Layout::padX;
             const D2D1_RECT_F gbox{x, cy - Layout::glyph / 2, x + Layout::glyph, cy + Layout::glyph / 2};
-            const char* path = r.kind == Kind::TabList ? ProfileIcons::Bold::tabs : r.kind == Kind::Create ? ProfileIcons::Bold::plus : r.kind == Kind::Private ? Design::PrivateChip::eyeSlash : r.kind == Kind::Manage ? ProfileIcons::Bold::gear : ProfileIcons::Fill(p->icon.c_str());
-            Glyph(c, path, gbox, Layout::glyph, p ? D2D1::ColorF(p->ink.r, p->ink.g, p->ink.b, 1) : PopupKit::White(.7f));
+            const float dim = r.kind == Kind::Reopen && !ReopenEnabled() ? Design::Text::disabled : 1.f;   // greyed at 32 %, its chevron too
+            const char* path = r.kind == Kind::TabList ? ProfileIcons::Bold::tabs : r.kind == Kind::Reopen ? ContextGlyph::clockCounterClockwise : r.kind == Kind::Create ? ProfileIcons::Bold::plus : r.kind == Kind::Private ? Design::PrivateChip::eyeSlash : r.kind == Kind::Manage ? ProfileIcons::Bold::gear : ProfileIcons::Fill(p->icon.c_str());
+            Glyph(c, path, gbox, Layout::glyph, p ? D2D1::ColorF(p->ink.r, p->ink.g, p->ink.b, 1) : PopupKit::White(.7f * dim));
             x = gbox.right + Layout::gap;
             float tail = box.right - (scrolls && zoned ? Layout::scrollPadX : Layout::padX);   // room for the bar
+            if (r.kind == Kind::Reopen) {   // the chevron of « Avec un autre site »: the row opens a preview
+                const D2D1_RECT_F chevron{tail - Layout::chevron, cy - Layout::chevron / 2, tail, cy + Layout::chevron / 2};
+                Glyph(c, ContextGlyph::caretRight, chevron, Layout::chevron, PopupKit::White(.5f * dim));
+                tail = chevron.left - Layout::gap;
+            }
             if (p) {
                 const D2D1_RECT_F check{tail - Layout::checkLane, cy - 8, tail, cy + 8};
                 if (p->current) Glyph(c, ContextGlyph::check, check, 14, PopupKit::White(.75f));
@@ -469,7 +487,7 @@ private:
                 }
                 tail = lane.left - Layout::gap;
             }
-            PopupKit::DrawText(c, Label(r), {x, cy - 10, tail, cy + 10}, label, PopupKit::White(.9f + .1f * h));
+            PopupKit::DrawText(c, Label(r), {x, cy - 10, tail, cy + 10}, label, PopupKit::White((.9f + .1f * h) * dim));
         }
         if (scrolls) {   // fades where content remains, then the bar
             const float s = ScrollNow(), max = MaxScroll();
@@ -485,7 +503,7 @@ private:
     }
     void PaintPreview(Chrome& c, Motion::Time now) {
         auto* t = c.RenderTarget(); const float k = Design::Surface::canvas; t->Clear(D2D1::ColorF(k, k, k, 1));
-        const Profile* p = ProfileAt(previewRow_); if (!p) return;
+        const Profile* p = TabsAt(previewRow_); if (!p) return;
         const float left = Layout::pad + 1, right = preview_.width - Layout::pad - 1; const int n = PreviewCount();
         PopupKit::Type title{14, 18};
         for (int i = 0; i < n; ++i) {
@@ -514,7 +532,12 @@ private:
         PopupKit::Outline(c, preview_.width, preview_.height, Layout::radius, PopupKit::White(Layout::border / 255.f));
     }
     // Bold check from the shared vocabulary (Paper XPA-0 = Phosphor check bold).
-    struct ContextGlyph { static constexpr const char* check = "M232.49,80.49l-128,128a12,12,0,0,1-17,0l-56-56a12,12,0,1,1,17-17L96,183,215.51,63.51a12,12,0,0,1,17,17Z"; };
+    // Phosphor Bold clock-counter-clockwise (the Historique icon, assets/icons/history.svg) and caret-right.
+    struct ContextGlyph {
+        static constexpr const char* check = "M232.49,80.49l-128,128a12,12,0,0,1-17,0l-56-56a12,12,0,1,1,17-17L96,183,215.51,63.51a12,12,0,0,1,17,17Z";
+        static constexpr const char* clockCounterClockwise = "M140,80v41.21l34.17,20.5a12,12,0,1,1-12.34,20.58l-40-24A12,12,0,0,1,116,128V80a12,12,0,0,1,24,0ZM128,28A99.38,99.38,0,0,0,57.24,57.34c-4.69,4.74-9,9.37-13.24,14V64a12,12,0,0,0-24,0v40a12,12,0,0,0,12,12H72a12,12,0,0,0,0-24H57.77C63,86,68.37,80.22,74.26,74.26a76,76,0,1,1,1.58,109,12,12,0,0,0-16.48,17.46A100,100,0,1,0,128,28Z";
+        static constexpr const char* caretRight = "M184.49,136.49l-80,80a12,12,0,0,1-17-17L159,128,87.51,56.49a12,12,0,1,1,17-17l80,80A12,12,0,0,1,184.49,136.49Z";
+    };
 
     // ---- window procedure ----------------------------------------------------------------------
     static LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM w, LPARAM lp) {
@@ -597,13 +620,22 @@ public:
         std::vector<Accessibility::Node> nodes; if (!model_) return nodes;
         RECT window{}; if (menu_.hwnd) GetWindowRect(menu_.hwnd, &window); const float k = (menu_.dpi ? menu_.dpi : 96) / 96.f;   // no window: the test tree
         Accessibility::Node m; m.key = MenuKey; m.role = Accessibility::Role::Menu; m.name = TR(settings_profiles); m.automationId = L"ProfileMenu"; m.focusable = false; m.bounds = window; nodes.push_back(m);
-        int count = 0, profiles = 0; for (const auto& r : rows_) { if (Selectable(r)) ++count; if (r.kind == Kind::Profile) ++profiles; }
+        int count = 0, profiles = 0; for (const auto& r : rows_) { if (r.kind != Kind::Separator) ++count; if (r.kind == Kind::Profile) ++profiles; }
         int position = 0, profilePosition = 0;
         for (size_t i = 0; i < rows_.size(); ++i) {
-            const Row& r = rows_[i]; if (!Selectable(r)) continue;
+            const Row& r = rows_[i]; if (r.kind == Kind::Separator) continue;
             Accessibility::Node n; n.key = RowKey(static_cast<int>(i)); n.parent = MenuKey; n.role = Accessibility::Role::MenuItem; n.position = ++position; n.count = count;
             n.name = r.kind == Kind::Profile ? ProfileRowName(model_->profiles[r.profile], ++profilePosition, profiles) : Label(r);
             if (r.kind == Kind::TabList) n.automationId = L"ProfileMenuTabList";
+            else if (r.kind == Kind::Reopen) {
+                n.automationId = L"ProfileMenuReopenWindow"; n.enabled = ReopenEnabled();
+                if (const Profile* c = TabsAt(static_cast<int>(i))) {   // the preview, as the row's description
+                    std::wstring help; const int shown = std::min<int>(Layout::maxPreview, static_cast<int>(c->tabs.size()));
+                    for (int t = 0; t < shown; ++t) help += (t ? L" ; " : L"") + c->tabs[t].title;
+                    const auto more = OverflowLine(*c, shown); if (!more.empty()) help += L" ; " + more;
+                    n.help = help;
+                }
+            }
             else if (r.kind == Kind::Create) n.automationId = L"ProfileMenuCreate";
             else if (r.kind == Kind::Private) { n.automationId = L"ProfileMenuPrivate"; n.accelerator = TR(key_ctrl_shift_n); n.help = TR(profile_menu_private_help); }
             else if (r.kind == Kind::Manage) n.automationId = L"ProfileMenuManage";
@@ -631,9 +663,9 @@ public:
         return nodes;
     }
     std::vector<Accessibility::Node> PreviewNodes() const {
-        std::vector<Accessibility::Node> nodes; const Profile* p = ProfileAt(previewRow_); if (!preview_.hwnd || !p) return nodes;
+        std::vector<Accessibility::Node> nodes; const Profile* p = TabsAt(previewRow_); if (!preview_.hwnd || !p) return nodes;
         RECT window{}; GetWindowRect(preview_.hwnd, &window); const float k = preview_.dpi / 96.f;
-        Accessibility::Node m; m.key = MenuKey; m.role = Accessibility::Role::Menu; m.name = TRF(profile_tabs_of, p->name); m.automationId = L"ProfileTabPreview"; m.focusable = false; m.bounds = window; nodes.push_back(m);
+        Accessibility::Node m; m.key = MenuKey; m.role = Accessibility::Role::Menu; m.name = IsReopen(previewRow_) ? std::wstring(TR(closed_window_tabs_of)) : TRF(profile_tabs_of, p->name); m.automationId = L"ProfileTabPreview"; m.focusable = false; m.bounds = window; nodes.push_back(m);
         const int n = PreviewCount();
         for (int i = 0; i < n; ++i) {
             Accessibility::Node t; t.key = RowKey(i); t.parent = MenuKey; t.role = Accessibility::Role::MenuItem; t.position = i + 1; t.count = n;

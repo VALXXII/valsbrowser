@@ -212,6 +212,7 @@ svg.i { display: block; flex-shrink: 0; }
 .md-h1 { font-size: 16px; line-height: 22px; letter-spacing: -0.01em; }
 .md-list { padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
 .md-list li::marker { color: var(--w50); }
+.md-sub { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }   /* QC chat 19: a sub-list keeps the list's 4 px rhythm */
 .md-quote { border-left: 2px solid var(--line2); padding-left: 10px; color: var(--w70); }
 .md-code { font-family: var(--mono); font-size: 12.5px; background: var(--fill8); border-radius: 4px; padding: 1px 4px; }
 .md-link { color: var(--accent-ink); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent-ink) 40%, transparent); text-underline-offset: 2px; cursor: pointer; }
@@ -353,6 +354,10 @@ svg.i { display: block; flex-shrink: 0; }
 .cb-ann .cb-annic { display: flex; align-items: center; height: 18px; flex-shrink: 0; }
 .cb-ann .cb-annic svg { width: 12px; height: 12px; opacity: .5; color: #FFFFFF; }
 .cb-file.cb-annleft { height: auto; align-items: flex-start; padding: 5px 8px; }
+/* Designer 17 Dec 2026: its element is not on the page shown — not clickable: normal cursor, no hover fill */
+.cb-file.cb-annoff { cursor: default; }
+@media (hover: hover) { button.cb-file.cb-annoff:hover { background: none; } button.cb-file.cb-annoff:hover .cb-fn { color: #FFFFFFCC; } }
+button.cb-file.cb-annoff:active { transform: none; }
 .cb-anntx { display: flex; flex-direction: column; gap: 2px; flex: 1 1 0%; min-width: 0; }
 .cb-anntx > .cb-fn { flex: none; }
 .cb-annwhy { color: #FFFFFF66; font-size: 12px; line-height: 16px; white-space: normal; overflow-wrap: anywhere; }
@@ -482,6 +487,20 @@ svg.i { display: block; flex-shrink: 0; }
 @media (hover: hover) { .tas-btn:not(.strong):hover { background: var(--hover); } .tas-btn.strong:hover { filter: brightness(1.08); } }
 .tas-link { color: #E6E6E6; font-size: 13px; font-weight: 500; line-height: 17px; text-decoration: underline 1px; text-underline-position: from-font; border-radius: 4px; }
 @media (hover: hover) { .tas-link:hover { color: #FFFFFF; } }
+/* QC chat 5 / 9 (Designer, boards « Raison d'un échec d'installation » and « Installer moi-même, copie visible »): a failed
+   row is aligned at the top; under its state the reason (.tas-rn), the actions on their own line (padding-top 6: the
+   button then the link 12 apart, or two buttons 8 apart), then the copy line (padding-top 6, gap 4, its 14 px icon 1.5 px
+   down on the first line, the note's 13/17 #8C8C8C) */
+.tas-row.fail { align-items: flex-start; }
+.tas-fail { display: flex; flex-direction: column; align-items: stretch; gap: 2px; align-self: stretch; }
+.tas-why { border-radius: 4px; }
+.tas-acts { display: flex; align-items: center; gap: 12px; padding-top: 6px; }
+.tas-acts.two { gap: 8px; }
+.tas-copy { display: flex; align-items: flex-start; gap: 4px; padding-top: 6px; font-size: 13px; line-height: 17px; color: #8C8C8C; }
+.tas-copy .tas-cp-i { width: 14px; height: 14px; flex-shrink: 0; margin-top: 1.5px; }
+.tas-copy.ok .tas-cp-i { color: #2FD1D9; }
+.tas-copy.bad .tas-cp-i { color: #FF7B6E; }
+.tas-cp-t { border-radius: 4px; }
 .bub .tas { min-height: 0; padding: 0; flex: 0 0 auto; }
 
 /* new steps pill */
@@ -583,8 +602,11 @@ svg.i { display: block; flex-shrink: 0; }
 .diff .more-l { padding: 0 10px; color: var(--w40); font-family: inherit; }
 .instead { height: 32px; border-radius: 6px; background: var(--fill4); border: 0; padding: 0 10px; font-size: 13px; line-height: 16px; color: #FFFFFF; width: 100%; }
 .instead::placeholder { color: var(--w40); }
-.perm-ft { display: flex; align-items: center; gap: 8px; padding-left: 2px; }
-.always { flex: 1; display: flex; align-items: center; gap: 6px; color: var(--w70); font-size: 12px; line-height: 16px; white-space: pre; border-radius: 6px; align-self: stretch; }
+/* QC chat 20 (Designer, board « Carte d'autorisation à 320 px »): under a 300 px footer « Refuser » and « Autoriser » go
+   together under the switch, on the right — they never part; the switch keeps its line */
+.perm-ft { display: flex; align-items: center; gap: 8px; padding-left: 2px; flex-wrap: wrap; row-gap: 8px; }
+.perm-acts { display: flex; gap: 8px; flex: 1 0 auto; justify-content: flex-end; }
+.always { flex: 1 0 auto; min-height: 28px; display: flex; align-items: center; gap: 6px; color: var(--w70); font-size: 12px; line-height: 16px; white-space: pre; border-radius: 6px; align-self: stretch; }
 /* off: white 12 % — #3A3A3A on the card (Paper, the permission card's boards of 24 Nov 2026; the white knob carries the control's boundary and state: 16.5:1 on the card) */
 .sw { width: 28px; height: 16px; border-radius: 8px; padding: 2px; background: rgb(255 255 255 / 12%); display: flex; justify-content: flex-start; flex-shrink: 0; transition: background-color 150ms ease; }
 .sw i { width: 12px; height: 12px; border-radius: 6px; background: #FFFFFF; transition: transform 150ms var(--ease-ui); }
@@ -733,6 +755,7 @@ svg.i { display: block; flex-shrink: 0; }
 /* the foot on one line (V1.2): no folder chip; the mode's chevron goes first, then the model name is cut, never the effort */
 .foot.measure * { flex-shrink: 0 !important; }
 .foot.fit-chev .mode .cv { display: none; }
+.foot.fit-noname .model .mn { display: none; }
 .model .mn { flex-shrink: 1; }
 /* model menu (V1.2, Paper 17US-0 / 17VU-0): rows 6/10, radius 8, 13/18 500; chosen row #FFFFFF0F with the blue check */
 .menu.models .mi { padding: 6px 10px; }
@@ -960,7 +983,7 @@ button.bt-st[aria-describedby="b-tip"] { background: #FFFFFF1A; border-radius: 4
 .bperm-in .instead::placeholder { color: var(--w40); line-height: 16px; }
 .bperm-in .instead:focus-visible { outline: none; }
 .bperm-in:focus-within { box-shadow: inset 0 0 0 1px #FFFFFF33; }
-.bperm-ft { display: flex; align-items: center; gap: 8px; }
+.bperm-ft { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; row-gap: 8px; }   /* QC chat 20: the same rule */
 .bperm .always { flex: 0 0 auto; margin-right: auto; align-self: center; height: 28px; }   /* 26HY-0: the room left of the buttons is empty, not the switch */
 .bperm .sw { background: rgb(255 255 255 / 15%); }   /* 26I1-0, off: #FFFFFF26 */
 .bperm .btn { padding: 0 10px; }
@@ -1054,10 +1077,21 @@ button.bt-st.run::before { content: ""; position: absolute; inset: -1px 0; }
 /* the menus' entrance (`:root:not(.reduce-motion) .menu`, opacity from 0) must never play on a transforming menu: its surface
    stays opaque from the first image — only the content cross-fades (H1's measure: translucent at +42..+83 ms otherwise) */
 .menu.menu-ghost, :root:not(.reduce-motion) .menu.menu-ghost { background: transparent; border-color: transparent; box-shadow: none; animation: none; pointer-events: none; z-index: 9; }
-.menu.menu-ghost > * { animation: fade-out 120ms ease-out both; }
+.menu.menu-ghost > * { animation: ghost-out 120ms ease-out both; }
+@keyframes ghost-out { from { opacity: var(--ghost-from, 1); } to { opacity: 0; } }   /* a menu left halfway fades out from where it was */
 .menu.morph-in, :root:not(.reduce-motion) .menu.morph-in,
 .menu.morphed, :root:not(.reduce-motion) .menu.morphed { animation: none; opacity: 1; }
 .menu.morph-in > * { animation: fade 200ms var(--ease-out) both; }
+/* QC chat 8 (Designer, board « Sorties des menus, historique, autorisation »): exits in 120 ms CSS ease-out (0, 0, 0.58, 1) —
+   at 60 ms 68 % of the way: the menu's entrance and the history's, backwards. The page adds them only with motion on. */
+.menu.menu-out, :root:not(.reduce-motion) .menu.menu-out { animation: menu-out 120ms ease-out both; pointer-events: none; }
+@keyframes menu-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: scale(0.97) translateY(4px); } }
+.history.h-out, :root:not(.reduce-motion) .history.h-out { animation: h-out 120ms ease-out both; pointer-events: none; }
+@keyframes h-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-6px); } }
+/* region handshake (panel.js whenRegion): a menu that opens or turns into another waits unseen — no entrance played yet, no
+   click taken — until the bubble's window region holds it; the menu it replaces stays as it is meanwhile */
+.menu.await-region, :root:not(.reduce-motion) .menu.await-region { opacity: 0 !important; animation: none !important; pointer-events: none !important; }
+.menu.await-region > * { animation: none !important; }
 @keyframes fade-out { from { opacity: 1; } to { opacity: 0; } }
 /* cv5 R40: the resize handle of the diff « en grand » */
 .b-grip { display: none; }
@@ -1089,3 +1123,100 @@ button.bt-st.run::before { content: ""; position: absolute; inset: -1px 0; }
 /* M2 / F4 (review): a bubble the host closed is gone at once — no fade, nothing drawn */
 :root.bub #app.b-gone { opacity: 0 !important; transition: none !important; animation: none !important; visibility: hidden; }
 
+/* QC chat 12 (Designer, board « Nouveau chat pendant le travail »): the question asked while the agent works — the menus'
+   surface (#242424, 1 px #FFFFFF1A, radius 12, shadow 0 16 48 #00000080), the panel's width less 8 a side, 4 under what was
+   clicked; 12 inside, 10 between (title and body 4); title 13/18 500 white, body 13/18 white 80 %; buttons 28 high, radius 6,
+   8 a side, 8 apart, at the right: « Continuer ici » in the profile's accent (500), « Arrêter et ouvrir » #FFFFFF14 (400).
+   In like the menus (150 ms, scale .97, 4 px up), out in a fade (120 ms ease-out); reduced: fades only. The button or the row
+   it hangs from stays pressed (#FFFFFF0F, the row #FFFFFF14). */
+.ask { position: absolute; z-index: 12; background: var(--menu); border: 1px solid #FFFFFF1A; border-radius: 12px; box-shadow: #00000080 0 16px 48px;
+  padding: 12px; display: flex; flex-direction: column; gap: 10px; pointer-events: auto; transform-origin: var(--origin, top center); animation: fade 150ms ease-out both; }
+@media (prefers-reduced-motion: no-preference) { :root:not(.reduce-motion) .ask { animation: menu-in 150ms var(--ease-out) both; } }
+.ask .ask-tx { display: flex; flex-direction: column; gap: 4px; }
+.ask .ask-t { color: #FFFFFF; font-size: 13px; font-weight: 500; line-height: 18px; }
+.ask .ask-b { color: var(--w80); font-size: 13px; line-height: 18px; }
+.ask .ask-ft { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.ask .btn { padding: 0 8px; }
+.ask .btn.primary { background: var(--ta-accent, var(--accent)); }
+.ask .btn.neutral { background: var(--fill8); font-weight: 400; }
+.ask.ask-out, :root:not(.reduce-motion) .ask.ask-out { animation: fade-out 120ms ease-out both; pointer-events: none; }
+.hd-btn.ask-on { background: var(--fill6); }
+.hrow.ask-on { background: var(--fill8); }
+/* QC chat 13 (Designer, board « Modifier un message, images et éléments gardés »): the editor (#1F1F1F, radius 16, 12 inside,
+   10 between) shows the message's images and elements as the input does — the same row (wrap, 6 apart, 4 on top), an
+   image 40×26 with its × always shown, an element's × on hover and focus; then the text, the switch line (13/18 white
+   70 %, the count white 500, the chat's switch in the profile's accent), the red line (#FF7B6E 13/18, a name in 500), one
+   row of buttons at the right, 8 apart: « Annuler » ghost (white 80 %, 500, 10 a side), « Revenir et renvoyer » neutral
+   #FFFFFF14 400, « Renvoyer » / « Réessayer » in the accent. Waiting: the buttons in place at 32 %. No pencil while the
+   agent works (its fade, 120 ms). */
+.editor .ed-parts { padding-top: 4px; }
+.editor .chip { position: relative; }
+.editor .chip .chip-x { display: flex; position: absolute; right: -5px; top: -5px; width: 14px; height: 14px; border-radius: 7px; background: #3A3A3A; border: 1px solid var(--composer);
+  align-items: center; justify-content: center; opacity: 0; transition: opacity 120ms ease; }
+.editor .chip .chip-x svg { width: 8px; height: 8px; }
+.editor .chip .chip-x::before { content: ""; position: absolute; inset: -5px; }
+.editor .chip:hover .chip-x, .editor .chip:focus-within .chip-x { opacity: 1; }
+.ed-files { display: flex; }
+.ed-sw { display: flex; align-items: flex-start; gap: 8px; text-align: left; color: var(--w70); font-size: 13px; font-weight: 400; line-height: 18px; border-radius: 6px; }
+.ed-sw .sw { margin-top: 1px; }
+.ed-sw b { color: #FFFFFF; font-weight: 500; }
+.ed-sw[aria-checked="true"] .sw { background: var(--ta-accent, var(--accent)); }
+.ed-sw[aria-checked="true"] .sw i { transform: translateX(12px); }
+.ed-fail { color: var(--danger); font-size: 13px; line-height: 18px; border-radius: 4px; }
+.ed-fail b { font-weight: 500; }
+.editor .btn.primary { background: var(--ta-accent, var(--accent)); }
+.editor .btn.neutral { background: var(--fill8); font-weight: 400; }
+.editor .ed-go { overflow: hidden; transition: background-color 120ms ease; }
+.editor.wait .row .btn { opacity: .32; }
+.editor .ed-go:disabled { opacity: .32; cursor: default; }   /* nothing to send: no text, no image, no element */
+#app.turn-on .um-tools { opacity: 0; visibility: hidden; transition: opacity 120ms ease, visibility 0s linear 120ms; }
+/* QC chat 14 (Designer, board « « Revenir » demande d'abord »): « Revenir » under the bubble, left of the elements, 6 apart —
+   20 high, 6 a side, radius 4, 12/16 500, its icon 12; white 80 % on the message's hover or focus (120 ms, as the pencil),
+   #FFFFFF14 and white when hovered or pressed; not while the agent works. The question in the thread under the message:
+   the input's surface (#1F1F1F, 1 px #FFFFFF1A, radius 16, 12 inside, 10 between), title 13/18 500 white, body 13/18 white
+   80 % with the names white 500; « Annuler » the accent, « Revenir » #FFFFFF14 400. Done: a line 13/18 white 50 % with
+   the icon at 60 %. */
+.um-attach { align-items: center; }
+.um-attach .rewind { position: static; height: 20px; padding: 0 6px; gap: 4px; border-radius: 4px; background: none; color: var(--w80); font-size: 12px; font-weight: 500; line-height: 16px;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease; }
+.um:focus-within .rewind, .rewind.rw-on { opacity: 1; }
+@media (hover: hover) { .um-attach .rewind:hover { background: var(--fill8); color: #FFFFFF; } }
+.um-attach .rewind:active, .um-attach .rewind.rw-on { background: var(--fill8); color: #FFFFFF; }
+#app.turn-on .rewind { opacity: 0; visibility: hidden; transition: opacity 120ms ease, visibility 0s linear 120ms; }
+.rw-ask { background: var(--composer); border: 1px solid #FFFFFF1A; border-radius: 16px; padding: 12px; display: flex; flex-direction: column; gap: 10px; align-self: stretch; flex-shrink: 0; }
+.rw-ask .rw-tx { display: flex; flex-direction: column; gap: 4px; }
+.rw-ask .rw-t { color: #FFFFFF; font-size: 13px; font-weight: 500; line-height: 18px; }
+.rw-ask .rw-b { color: var(--w80); font-size: 13px; line-height: 18px; }
+.rw-ask .rw-b b { color: #FFFFFF; font-weight: 500; }
+.rw-ask .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.rw-ask .btn.primary { background: var(--ta-accent, var(--accent)); }
+.rw-ask .btn.neutral { background: var(--fill8); font-weight: 400; }
+.rw-ask .btn { overflow: hidden; transition: background-color 120ms ease; }
+.rw-ask.wait .row .btn { opacity: .32; }
+.rw-done { display: flex; align-items: center; gap: 4px; color: var(--w50); font-size: 13px; line-height: 18px; }
+.rw-done svg { width: 12px; height: 12px; opacity: .6; flex-shrink: 0; }
+/* QC chat 17 (Designer, board « Limite des 200 conversations »): the history's last line — 12 8 4, 12/16, white 50 %; near
+   the limit white, the count in 500, 8 above its button (24 high, 8 a side, radius 6, #292929, 13 500, never wider than
+   the panel: the title cut by « … » on one line). */
+.hlimit { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px 8px 4px; color: var(--w50); font-size: 12px; line-height: 16px; }
+.hlimit p { margin: 0; }
+.hlimit.near { color: #FFFFFF; }
+.hlimit b { font-weight: 500; }
+.hl-open { display: flex; align-items: center; max-width: 100%; min-width: 0; height: 24px; padding: 0 8px; border-radius: 6px; background: var(--raised); color: #FFFFFF;
+  font-size: 13px; font-weight: 500; line-height: 16px; white-space: pre; }
+.hl-open > span { flex-shrink: 0; }
+.hl-open > .hl-t { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Designer 17 Dec 2026: « Copier » (an icon alone, or with its word) — copied = a check (same size, same colour) for 1.5 s,
+   120 ms cross-fade; the icon-only one keeps its white 60 % on the pair (100 % on hover) */
+.cp-btn .cp-ic { display: grid; font-style: normal; }
+.cp-btn .cp-ic > svg { grid-area: 1 / 1; opacity: 1; transition: opacity 120ms ease-out; }
+.cp-btn .cp-ic > svg + svg { opacity: 0; }
+.cp-btn.done .cp-ic > svg:first-child { opacity: 0; }
+.cp-btn.done .cp-ic > svg + svg { opacity: 1; }
+.icon-btn.cp-btn .cp-ic { opacity: .6; }
+@media (hover: hover) { .icon-btn.cp-btn:hover .cp-ic { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .cp-btn .cp-ic > svg { transition: none; } }
+:root.reduce-motion .cp-btn .cp-ic > svg { transition: none; }
+/* with its word: the button keeps the width of the longer of « Copier » / « Copié » (the other word under it, hidden) */
+.cp-btn .cp-w { display: inline-grid; }
+.cp-btn .cp-w::after { content: attr(data-w); visibility: hidden; height: 0; overflow: visible; }

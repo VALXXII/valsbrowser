@@ -374,6 +374,10 @@ def existing_fixtures() -> None:
     bookmarks_evidence = ROOT / 'build/bookmarks-ui-qa'
     bookmarks_evidence.mkdir(parents=True, exist_ok=True)
     hosted('bookmarks_ui_test', [ROOT, bookmarks_evidence])
+    history_undo_out = OUT / 'history-undo'; history_undo_out.mkdir(parents=True, exist_ok=True)
+    hosted('history_undo_test', [ROOT, history_undo_out])   # QA Adresse 3 review 10-12: a throwaway data folder
+    fixture('address_depart_test', [*LOOSE, '-municode', '-Isrc', *TVG, 'tests/ui/address_depart_test.cpp', 'src/native-lottie.cpp', THORVG, *UI_LIBS], [ROOT])
+    fixture('toast_stack_test', [*LOOSE, '-municode', '-Isrc', *TVG, 'tests/ui/toast_stack_test.cpp', 'src/native-lottie.cpp', THORVG, *UI_LIBS], [ROOT])   # Fenêtres 5
     fixture('geometry_test', [*STRICT, 'tests/design-system/geometry_test.cpp'])
     fixture('motion_test', [*STRICT, '-pedantic', 'tests/motion/motion_test.cpp', '-luser32'])
     fixture('polish_test', [*STRICT, 'tests/motion/polish_test.cpp', '-luser32'])
@@ -393,6 +397,9 @@ def existing_fixtures() -> None:
     # « Toujours autoriser ce site à ouvrir les liens … » of « Ouvrir une application ? » (src/external-app-grants.h): the
     # per-profile site + scheme pairs, the question skipped for the page's own site only, the Réglages row that forgets them
     fixture('external_app_grants_test', [*STRICT, 'tests/external_app_grants_test.cpp'])
+    # QA Fenêtres 18 « Toujours autoriser ce site » for tabs opened without a click (src/popup-allows.h): the per-profile
+    # list, the latest addresses the status popover lists, the Réglages « Onglets » row
+    fixture('popup_allows_test', [*STRICT, 'tests/popup_allows_test.cpp'])
     # A navigation the engine turned into a download is never an error page (src/download-navigation.h; real engine:
     # tests/downloads/download_navigation_e2e.py)
     fixture('download_navigation_test', [*STRICT, 'tests/download_navigation_test.cpp'])
@@ -417,6 +424,15 @@ def existing_fixtures() -> None:
     tabs_qa_out = ROOT / 'build/tabs-qa'
     tabs_qa_out.mkdir(parents=True, exist_ok=True)
     hosted('tabs_qa_test', [tabs_qa_out])
+    # « Onglets » 20: « En haut » <-> « Panneau latéral » glides (frames, no jump, a turn half way, reduced motion, time per frame).
+    glide_out = ROOT / 'build/layout-glide'
+    glide_out.mkdir(parents=True, exist_ok=True)
+    hosted('layout_glide_test', [ROOT, glide_out])
+    # A crash must not lose the open tabs: the session saved while browsing (grouped, never identical, never private, the
+    # close last, the toast once), the write's time on 128 tabs.
+    autosave_out = ROOT / 'build/session-autosave'
+    autosave_out.mkdir(parents=True, exist_ok=True)
+    hosted('session_autosave_test', [ROOT, autosave_out])
     # Split view hover frames (Val's « Atelier » boards « Fenêtre »): the pure state machine and geometry, then the host
     # (réduire / fermer through the real split view, the layered windows under a never-shown window, renders).
     fixture('split_frames_test', [*STRICT, 'tests/split-view/split_frames_test.cpp'])
@@ -434,6 +450,11 @@ def existing_fixtures() -> None:
     menu_scroll_evidence.mkdir(parents=True, exist_ok=True)
     fixture('context_menu_scroll_test', [*LOOSE, '-municode', *TVG, 'tests/ui/context_menu_scroll_test.cpp', 'src/native-lottie.cpp', THORVG, *UI_LIBS, '-lshell32', '-loleaut32'],
             [ROOT, menu_scroll_evidence])
+    # QA Fenêtres 14: a favourite's name cut in a menu, whole in the C5 tip beside it.
+    menu_tip_evidence = ROOT / 'build/menu-name-tip-qa'
+    menu_tip_evidence.mkdir(parents=True, exist_ok=True)
+    fixture('menu_name_tip_test', [*LOOSE, '-municode', *TVG, 'tests/ui/menu_name_tip_test.cpp', 'src/native-lottie.cpp', THORVG, *UI_LIBS, '-lshell32', '-loleaut32'],
+            [ROOT, menu_tip_evidence])
     # Suggestions popup and Favoris drawer redraw at the DPI of the monitor they land on (SKIP with a single DPI, as on CI).
     fixture('address_popup_dpi_test', [*LOOSE, '-Werror', '-municode', *TVG, WV2, 'tests/ui/address_popup_dpi_test.cpp', 'src/native-lottie.cpp', THORVG, *UI_LIBS, '-lshell32', '-loleaut32', '-lmsimg32', '-lshcore'], [ROOT])
     fixture('select_all_test', [*STRICT, 'tests/ui/select_all_test.cpp', '-luser32', '-lcomctl32', '-ldwmapi', '-lgdi32'])

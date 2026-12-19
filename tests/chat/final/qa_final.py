@@ -561,7 +561,7 @@ STATE_JS = ("(function(){var a=document.getElementById('app')||document.body;var
             "var vis=function(e){if(!e)return null;var q=e.getBoundingClientRect();return [q.left,q.top,q.right,q.bottom]};"
             "var btns=pm?Array.prototype.slice.call(pm.querySelectorAll('button')).filter(function(b){return /Refuser|Autoriser/.test(b.textContent)}).map(function(b){var q=b.getBoundingClientRect();"
             "var op=1,e=b;while(e&&e!==document.body){op*=+getComputedStyle(e).opacity;e=e.parentElement}return {t:b.textContent.trim(),r:[q.left,q.top,q.right,q.bottom],op:op}}):[];"
-            "var menus=Array.prototype.slice.call(document.querySelectorAll('.menu:not(.menu-ghost)')).filter(function(m){return !m.hidden&&getComputedStyle(m).display!=='none'}).length;"
+            "var menus=Array.prototype.slice.call(document.querySelectorAll('.menu:not(.menu-ghost):not(.menu-out)')).filter(function(m){return !m.hidden&&getComputedStyle(m).display!=='none'}).length;"
             "return {app:[r.left,r.top,r.right,r.bottom],dpr:devicePixelRatio,w:innerWidth,h:innerHeight,"
             "scroller:s?{sh:s.scrollHeight,ch:s.clientHeight,st:s.scrollTop}:null,"
             "mode:mo?mo.getAttribute('aria-label'):null,model:md?md.getAttribute('aria-label'):null,"

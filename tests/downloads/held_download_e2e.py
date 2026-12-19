@@ -45,8 +45,13 @@ Expected (« Conserver », src/main.cpp KeepHeldDownload / WaitEnginePass / Watc
   - keep-held-second-window: the same with a second window of the same profile keeping the engine up: the first window
                      exits after the 5 s bound with our name and its note left; the second closed and the browser started
                      again: the file whole at its path, nothing of ours left in the end;
-  - keep-blocked:    our name cannot be made (a folder sits at it): « Échec · Erreur de fichier » with « Retirer », no dead
-                     « Conserver », the engine's held file deleted, the folder left alone, nothing else left;
+  - keep-blocked:    our name cannot be made (a folder sits at it): « Non conservé · copie ratée » (QA N1, code
+                     @download_not_kept#KEEP_COPY_FAILED with the Windows code) with « Retirer », no dead « Conserver », the
+                     engine's held file deleted, the folder left alone, nothing else left;
+  - keep-aside-removed (QA N1): the final pass removes the kept file without a verdict and it cannot be put back (test hooks
+                     BROWSER_TEST_KEEP_SAVE=remove, BROWSER_TEST_KEEP_GIVE_BACK=fail): the row « Gardé à part · retiré »
+                     (@download_kept_removed#KEEP_REMOVED) with « Enregistrer sous… » only, its hidden copy whole in
+                     <app>/kept-downloads/aside (in the list file), nothing of ours left at kept-downloads' own level;
   - discard:         UIA Invoke on « Supprimer » → the file is gone and the row with it;
   - control:         a plain .bin completes as before and is never held.
   - card-slow-check: an .exe while the reputation service never answers (SmartScreen hosts on a silent local socket in this
@@ -289,7 +294,7 @@ def sealed_env(app: Path, extra_args: str, cdp_port: int, extra_env=None) -> dic
 
 
 class Browser:
-    def __init__(self, app: Path, base: str, downloads: Path, desk: Desk, extra_args='', extra_env=None):
+    def __init__(self, app: Path, base: str, downloads: Path, desk: Desk, extra_args='', extra_env=None, browser_args=''):
         self.app, self.desk, self.port = app, desk, dn.free_port()
         self.http = dn.urllib.request.build_opener(dn.urllib.request.ProxyHandler({}))
         (app / 'session').write_text(f'browser-session-2\n0\n1\n"{base}/page"\n0\n', encoding='utf-8', newline='\n')
@@ -297,7 +302,8 @@ class Browser:
                                       f'download-folder={downloads}\nask-where-to-save=0\n', encoding='utf-8', newline='\n')
         self.job = Job(); self.sockets = []
         self.env = sealed_env(app, extra_args, self.port, extra_env)
-        self.pi = desk.start(str(app / 'browser.exe'), None, str(app), dn.launch_guard(self.env), self.job, resume=False)
+        cmdline = f'"{app / "browser.exe"}" {browser_args}' if browser_args else None   # the browser's own switches (--workspace-test)
+        self.pi = desk.start(str(app / 'browser.exe'), cmdline, str(app), dn.launch_guard(self.env), self.job, resume=False)
         self.pid = self.pi.dwProcessId
         self.guards = [dn.AgentQuietWatch(self.pid, log=app / 'prototype.log', work=app).start()]   # before it runs
         k32.ResumeThread(self.pi.hThread)
@@ -381,7 +387,7 @@ def main() -> int:
     keeps = ['keep'] + [f'keep-r{n}' for n in range(2, a.repeat + 1)]
     kills = ['keep-then-kill'] + [f'keep-then-kill-r{n}' for n in range(2, a.kill_repeat + 1)]
     helds = ['keep-held-then-kill'] + [f'keep-held-then-kill-r{n}' for n in range(2, a.kill_repeat + 1)]
-    for tag in keeps + kills + helds + ['keep-held-then-close', 'keep-held-second-window', 'keep-name-held', 'keep-name-held-exit', 'keep-again', 'keep-late-removal', 'keep-read', 'keep-then-discard', 'keep-then-close', 'keep-then-restart', 'keep-insecure', 'keep-blocked',
+    for tag in keeps + kills + helds + ['keep-held-then-close', 'keep-held-second-window', 'keep-name-held', 'keep-name-held-exit', 'keep-again', 'keep-late-removal', 'keep-read', 'keep-then-discard', 'keep-then-close', 'keep-then-restart', 'keep-insecure', 'keep-blocked', 'keep-aside-removed',
                         'keep-early-cancel', 'keep-save-removes', 'discard']:
         FILES[tag + '.exe'] = (fresh_exe(work, tag.replace('-', '_')), f'held-{tag}.exe')
     FILES['keep-early-cancel.exe'] = (FILES['keep-early-cancel.exe'][0] + os.urandom(150 << 20), 'held-keep-early-cancel.exe')   # a long scan
@@ -848,7 +854,9 @@ def main() -> int:
                 time.sleep(1.5)
                 card_after = b.uia(uia, 'DownloadKeep', True)
                 engine_file = target.exists()
-                check('keep-blocked: a keep that cannot succeed ends clearly', bool(held) and r.startswith('invoked') and bool(settled) and card_after == 'missing',
+                row = row_of(b, target.name).split('\t')
+                check('keep-blocked: a keep that cannot succeed ends clearly', bool(held) and r.startswith('invoked') and bool(settled) and card_after == 'missing'
+                      and len(row) > 5 and row[5].startswith('@download_not_kept#KEEP_COPY_FAILED ('),
                       held=bool(held), invoke=r, history_row=row_of(b, target.name)[:140], keep_button_after=card_after,
                       held_file_still_there=engine_file, folder=sorted(p.name for p in downloads.iterdir()), log=lines(b, mark))
             finally:
@@ -857,6 +865,28 @@ def main() -> int:
             check('keep-blocked: nothing left once the browser exits', not target.exists() and all(p.is_dir() for p in blockers)
                   and not list(downloads.iterdir()) and ours == [blockers[0].name],
                   folder=sorted(p.name for p in downloads.iterdir()), kept_downloads=ours, engine_processes_left_after_25s=left)
+        if not only or 'keep-aside-removed' in only:
+            name = 'keep-aside-removed'
+            b, op, downloads = launch(name, extra_env={'BROWSER_TEST_KEEP_SAVE': 'remove', 'BROWSER_TEST_KEEP_GIVE_BACK': 'fail', 'BROWSER_TEST_KEEP_GUARD_MS': '3000'})
+            target = downloads / f'held-{name}.exe'; size = len(FILES[name + '.exe'][0]); kept_dir = b.app / 'kept-downloads'; copy = None
+            try:
+                mark = len(b.log()); dn.ev(op, f"location.href='{base}/{name}.exe'")
+                held = dn.wait(lambda: 'DOWNLOAD held by the engine' in b.log()[mark:], 40)
+                r = b.uia(uia, 'DownloadKeep') if held else 'not held'
+                aside = dn.wait(lambda: 'DOWNLOAD kept aside (KEEP_REMOVED)' in b.log()[mark:], 120)
+                time.sleep(1.5)
+                row = row_of(b, target.name).split('\t')
+                copy = Path(row[7]) if len(row) > 7 else None
+                save_as = b.uia(uia, 'DownloadSaveAs', True); remove = b.uia(uia, 'DownloadRemove', True)
+                check(f'{name}: the file removed and not put back is kept aside, its copy whole and known', bool(held) and r.startswith('invoked') and bool(aside)
+                      and row[0] == 'F' and len(row) > 5 and row[5] == '@download_kept_removed#KEEP_REMOVED' and copy is not None and copy.parent == kept_dir / 'aside'
+                      and copy.exists() and copy.stat().st_size == size and save_as in ('found', 'no popover') and remove in ('missing', 'no popover'),
+                      held=bool(held), invoke=r, row=row[:1] + row[5:], copy_size=copy.stat().st_size if copy and copy.exists() else None, save_as=save_as, remove=remove, log=lines(b, mark))
+            finally:
+                b.close()
+            top = sorted(p.name for p in kept_dir.iterdir() if p.is_file()) if kept_dir.exists() else []
+            check(f'{name}: after exit the copy still in « aside », nothing of ours at kept-downloads\' own level', not top and copy is not None and copy.exists(),
+                  top_level=top, aside=sorted(p.name for p in (kept_dir / 'aside').iterdir()) if (kept_dir / 'aside').exists() else [])
         if not only or 'discard' in only:
             b, op, downloads = launch('discard'); target = downloads / 'held-discard.exe'
             try:

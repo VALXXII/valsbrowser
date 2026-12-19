@@ -160,6 +160,7 @@ std::wstring ProfileName(const std::wstring& id){const auto* p=profileRegistry.F
 
 // ---- the menu ------------------------------------------------------------------------------------
 std::wstring SiteHost(const std::wstring& url){std::wstring h=url;const auto s=h.find(L"://");if(s!=std::wstring::npos)h=h.substr(s+3);const auto e=h.find_first_of(L"/?#:");if(e!=std::wstring::npos)h=h.substr(0,e);return h;}
+void ClosedWindowMenu(PM::Model& m);bool ReopenClosedWindow(int tab,bool onlyIfNewest);   // « Onglets » 13 (src/tabs-integration.h)
 PM::Model ProfileMenuModel(){
     PM::Model m;m.tabCount=(int)pages.size();
     for(const auto& p:profileRegistry.items){
@@ -176,6 +177,7 @@ PM::Model ProfileMenuModel(){
         if(row.current&&std::none_of(live.begin(),live.end(),[](const Profiles::WindowInfo& w){return w.sessionId==windowId;})){row.windows=std::max(row.windows,1);}
         m.profiles.push_back(std::move(row));
     }
+    ClosedWindowMenu(m);
     return m;
 }
 RECT ProfileButtonScreen(){FocusAnchor(L"profile menu"); /* i18n-exempt: log tag. Mode Focus: the profile menu (Ctrl+Maj+M too) opens under the panel at rest */if(chrome.sidebar){const RECT c=RegionScreen(900);if(c.right>c.left)return c;} /* the side layouts: the column's profile button (in Focus, the column back at rest) */const auto p=NativeChrome::Design::ProfileButton::Plate();RECT r=ChromePx({p.left,p.top,p.right,p.bottom});MapWindowPoints(window,nullptr,(POINT*)&r,2);return r;}
@@ -226,6 +228,7 @@ void ProfileMenuOpen(bool keyboard){
     case PM::Action::OpenTab:OpenTabIn(choice.profile,choice.session,choice.tab);break;
     case PM::Action::RowMenu:ProfileRowMenu(choice.profile,choice.at,choice.keyboard);break;
     case PM::Action::NewWindow:OpenProfileInNewWindow(choice.profile);break;   // the row's context action through UI Automation
+    case PM::Action::ReopenWindow:ReopenClosedWindow(choice.tab,false);break;   // « Rouvrir la fenêtre fermée » (src/tabs-integration.h)
     default:if(keyboard){keyboardFocus=900;SetFocus(window);InvalidateChrome();}break;
     }
 }
@@ -291,7 +294,7 @@ void ShowProfileSettings(){if(!profilesEnabled)return;if(!smoke)profileRegistry=
 // place only parks it: it comes back once that notice has gone (profile-undo-retry.h, polled by ProfileUndoTick).
 struct PendingDelete{bool active=false,retry=false;Profiles::Tombstone tomb;ULONGLONG until=0;int windows=0;};
 PendingDelete profileUndo;
-ProfileUndoRetry::Notice undoRetry;
+ProfileUndoRetry::Basic<NativeChrome::ToastStack::Stack> undoRetry;   // the window's notices are a stack (Fenêtres 5)
 ProfileTakeOver::Gate takeover;   // a delete this window accepted to take over (see ReserveTakeOver)
 std::wstring pendingDeleteId;ULONGLONG pendingDeleteDeadline=0;bool pendingDeleteKeyboard=false;
 // `regError`: the registry's own reason when `key` is « read-only » (QC Réglages 6: the real cause, the key in the log).
@@ -366,9 +369,11 @@ void ProfileUndoTick(){
     // « Réessayer » offered: no countdown, never hidden by a tick; parked behind another notice, it comes back once that one has gone.
     if(profileUndo.retry){if(!undoRetry.Tick())KillTimer(window,ProfileUndoTimerId);return;}
     if(!profileUndo.active){KillTimer(window,ProfileUndoTimerId);return;}
-    const bool held=contextToast.Window()&&(GetFocus()==contextToast.Window()||[]{POINT p;GetCursorPos(&p);RECT r{};GetWindowRect(contextToast.Window(),&r);return PtInRect(&r,p)!=FALSE;}());
+    // Review 6: the countdown holds while its card waits in the queue (behind 3 cards: nobody can see « Annuler »). With no
+    // card at all (closed with Échap, or never shown) it runs on and finalises, as before.
+    const HWND card=contextToast.WindowOf(L"ProfileDeletedToast");const bool held=contextToast.Queued(L"ProfileDeletedToast")||(card&&(GetFocus()==card||[card]{POINT p;GetCursorPos(&p);RECT r{};GetWindowRect(card,&r);return PtInRect(&r,p)!=FALSE;}()));
     if(held){profileUndo.until+=250;return;}
-    if(GetTickCount64()>=profileUndo.until){contextToast.Hide();FinalizeProfileDelete();return;}
+    if(GetTickCount64()>=profileUndo.until){contextToast.Hide(L"ProfileDeletedToast");FinalizeProfileDelete();return;}
     static int lastShown=-1;const auto spec=DeletedToastSpec();const int left=(int)((profileUndo.until-GetTickCount64()+999)/1000);
     if(left!=lastShown){lastShown=left;if(contextToast.Visible())contextToast.Update(spec);}
 }
@@ -423,7 +428,7 @@ void AskDeleteProfile(const std::wstring& id,bool keyboard){
     if(!profilesEnabled||smoke||profileDeleteDialog.Open())return;
     // One undo at a time, never finalised behind the user's back: a second delete waits (review L4).
     // The pending notice is never replaced: it takes the focus (its countdown pauses) so « Annuler » is right there (« Réessayer » too: checked before any other notice).
-    if(profileUndo.active){Log(L"PROFILES delete refused while an undo is pending");if(contextToast.Visible())contextToast.Focus();return;}
+    if(profileUndo.active){Log(L"PROFILES delete refused while an undo is pending");contextToast.Focus(profileUndo.retry?L"ProfileUndoFailedToast":L"ProfileDeletedToast");return;}
     profileRegistry=Profiles::Load(profileRoot);const Profiles::Profile* p=profileRegistry.Find(id);if(!p)return;
     if(profileRegistry.items.size()<2){ErrorNotice(TR(profile_minimum_required),TR(profile_minimum_required_body));return;}
     if(profileRegistry.readOnly){Log(L"PROFILES read-only: "+profileRegistry.error);ErrorNotice(TR(profiles_read_only),DeleteErrorText(L"read-only",profileRegistry.error));return;}

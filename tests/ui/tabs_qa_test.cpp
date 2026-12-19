@@ -6,6 +6,8 @@
 //   8   Ctrl+Maj+F is said (on / off), and « Mode Focus »'s note follows the tabs' position;
 //   9   a session or volumes save that fails shows the error toast with « Réessayer », which saves again;
 //   10  « Rouvrir l'onglet fermé » at 128 tabs: the limit toast, the menus' row active (Fenêtres 26);
+//   13  the close question's cases; a window closed among others is set aside (5 at most, until the browser closes,
+//       never a private window, erased with the history) and Ctrl+Maj+T / the menus / the profile menu reopen it;
 //   15  a refused split view drop: the reason is the last thing said.
 // Points 12, 21: tests/i18n_test.cpp; 13: tests/modal_test.cpp; 14: tests/session_test.cpp; 20 and the note of 8 in
 // the real Réglages drawer: tests/atelier-a/settings_layout_keep_test.cpp.
@@ -20,6 +22,7 @@ static int qaFailures = 0, qaChecks = 0;
 static void QaExpect(bool ok, const char* what) { ++qaChecks; std::printf("%s %s\n", ok ? "ok  " : "FAIL", what); if (!ok) ++qaFailures; }
 static std::shared_ptr<Tab> QaTab(const wchar_t* name) { auto t = std::make_shared<Tab>(); t->title = name; t->home = false; t->uri = std::wstring(L"https://") + name + L".test/"; t->revealed = true; return t; }
 static bool QaEnabled(const std::vector<CM::Item>& items, int id) { for (const auto& i : items) if (i.id == id) return i.enabled; return false; }
+static const CM::Item* QaItem(const std::vector<CM::Item>& items, int id) { for (const auto& i : items) if (i.id == id) return &i; return nullptr; }
 
 int wmain(int argc, wchar_t** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
@@ -130,8 +133,74 @@ int wmain(int argc, wchar_t** argv) {
                  "13: « Effacer en quittant » on, not reopened: « L’historique sera effacé : impossible de rouvrir ces onglets. »");
         settings.clearOnExit = false;
         QaExpect(CloseWindowNote() == 0 && MD::CloseWindowSpec(12, L"", L"", CloseWindowNote()).body == TR(close_window_history_note),
-                 "13: neither: « Vous les retrouverez dans l'historique. »");
+                 "13: neither: « Ils ne seront pas rouverts au prochain démarrage. Les pages restent dans l’Historique. »");
         settings.restoreTabs = restore; settings.clearOnExit = clear;
+    }
+
+    // 13 (lot 2). One window closed among others: set aside, then reopened by Ctrl+Maj+T, the menus, the profile menu.
+    {   namespace MD = NativeChrome::Modal; namespace WS = WindowSessions; namespace CW = WindowSessions::Closed; namespace PM = NativeChrome::ProfileMenu;
+        const std::wstring savedData = dataDir; dataDir = out + L"\\closed-windows"; std::filesystem::remove_all(dataDir); std::filesystem::create_directories(WS::Dir(dataDir));
+        auto session = [&](const std::wstring& id) { std::ofstream f{std::filesystem::path(WS::File(dataDir, id))}; f << "browser-session-2\n0\n1\n\"https://kept.test/\"\n0\n"; };
+        windowId = L"wself"; HANDLE self = WS::Claim(dataDir, windowId); session(windowId);
+        HANDLE other = WS::Claim(dataDir, L"wother"); session(L"wother");
+        const auto spec = MD::CloseWindowSpec(12, L"", L"", CloseWindowNote());
+        QaExpect(CloseWindowNote() == 3 && spec.body == TR(close_window_reopen_keys) && spec.bodyKeys.size() == 3 && spec.bodyKeys[1] == TR(key_shift) && spec.bodyKeys[2] == L"T",
+                 "13: another window stays open: « Vous pourrez rouvrir la fenêtre avec Ctrl Maj T »");
+        auto a = QaTab(L"Alpha"), b = QaTab(L"Beta"), c = QaTab(L"Gamma"); b->title = L"Beta « 2 »"; pages = {a, b, c}; current = 1; ApplyPages(); sessionReady = true; closedTabs.clear();
+        const std::string text = ClosedWindowText();
+        privateWindow = true; QaExpect(ClosedWindowText().empty(), "13: a private window is never set aside"); privateWindow = false;
+        QaExpect(!text.empty() && WS::Release(dataDir, windowId, false, self, text) && !std::filesystem::exists(WS::File(dataDir, L"wself")), "13: the closing window leaves the open ones");
+        auto list = CW::List(dataDir);
+        QaExpect(list.size() == 1 && list[0].state.urls.size() == 3 && list[0].state.active == 1 && list[0].titles.size() == 3 && list[0].titles[1] == L"Beta « 2 »" && list[0].place.right > list[0].place.left,
+                 "13: set aside with its 3 tabs, the active one, their titles and its place");
+        QaExpect(WS::List(dataDir).size() == 1 && WS::Orphans(dataDir).empty(), "13: never brought back as an orphan at the next start");
+        // This process is now the other window.
+        windowId = L"wother"; pages = {QaTab(L"Delta")}; current = 0; ApplyPages();
+        {   const auto items = EmptyAreaMenuItems(); const CM::Item* row = QaItem(items, EmptyReopen);
+            QaExpect(row && row->label == TR(cmd_reopen_window) && row->second == TRP(closed_window_tabs, 3) && row->help == row->second && row->enabled, "13: the menus' row: « Rouvrir la fenêtre fermée  3 onglets »"); }
+        closedTabs.push_back({L"https://later.test/", L"Later", 0, CW::NowMs() + 60000});
+        {   const auto items = EmptyAreaMenuItems(); const CM::Item* row = QaItem(items, EmptyReopen);
+            QaExpect(row && row->label == TR(cmd_reopen_tab) && row->second.empty(), "13: a tab closed after it: the row (and Ctrl+Maj+T) reopen the tab first"); }
+        {   PM::Model m = ProfileMenuModel(); QaExpect(m.reopenRow && m.closed.tabs.size() == 3 && m.closed.tabs[1].title == L"Beta « 2 »", "13: the profile menu's row previews the closed window's tabs"); }
+        closedTabs.clear();
+        std::wstring launched, extra; reopenLaunchForTest = [&](const std::wstring& id, const std::wstring& e) { launched = id; extra = e; return true; };
+        tabsSaid = {};
+        QaExpect(ReopenClosedWindow(-1, true) && CW::List(dataDir).empty(), "13: Ctrl+Maj+T reopens it (taken out of the closed windows)");
+        {   std::string handed; ProfileStore::ReadAll(WS::File(dataDir, launched), handed); std::istringstream in(handed); const auto st = BrowserSession::Read(in);
+            QaExpect(st.urls.size() == 3 && st.active == 1 && st.urls[2] == "https://Gamma.test/" && extra.find(L" --reopened 3") != std::wstring::npos && extra.find(L" --window-place at") != std::wstring::npos,
+                     "13: handed to a new window: the same 3 tabs, the same active tab, its count and place"); }
+        QaExpect(!ReopenClosedWindow(-1, true), "13: nothing left: Ctrl+Maj+T reopens tabs as before");
+        {   PM::Model m = ProfileMenuModel(); PM::Menu menu; const auto nodes = menu.TestMenuNodes(m); bool greyed = false;
+            for (const auto& n : nodes) if (n.automationId == L"ProfileMenuReopenWindow") greyed = !n.enabled && n.name == TR(cmd_reopen_window);
+            QaExpect(m.reopenRow && m.closed.tabs.empty() && greyed, "13: nothing to reopen: the profile menu's row stays, greyed (UIA IsEnabled false)"); }
+        {   PM::Model m; m.privateWindow = true; ClosedWindowMenu(m); QaExpect(!m.reopenRow, "13: a private window's menu has no closed window"); }
+        // The preview's tab: the window comes back with that tab active.
+        BrowserSession::State three; three.urls = {"https://a.test/", "https://b.test/", "https://c.test/"}; three.active = 0;
+        { ProfileStore::Lock lock(dataDir, 10000); CW::Put(dataDir, L"wprev", CW::Text(CW::NowMs(), {}, false, {"A", "B", "C"}, three)); }
+        QaExpect(ReopenClosedWindow(2, false) && extra.find(L"--window-place") == std::wstring::npos, "13: the profile menu's preview: reopened, no place known: Windows' usual place");
+        {   std::string handed; ProfileStore::ReadAll(WS::File(dataDir, launched), handed); std::istringstream in(handed); QaExpect(BrowserSession::Read(in).active == 2, "13: with the chosen tab active"); }
+        // At most 5, the newest; « Effacer les données › Historique » for a period; the last window; a crash.
+        { ProfileStore::Lock lock(dataDir, 10000); for (int i = 0; i < 7; ++i) CW::Put(dataDir, L"wk" + std::to_wstring(i), CW::Text(1000 + i, {}, false, {"T"}, three)); }
+        list = CW::List(dataDir);
+        QaExpect(list.size() == 5 && list.front().id == L"wk6" && list.back().id == L"wk2", "13: the newest 5 closed windows only");
+        {   std::vector<bool> what(8, false); what[0] = true; ClearLocalTracesSelected(what, 1005); }
+        list = CW::List(dataDir); QaExpect(list.size() == 3 && list.front().id == L"wk4", "13: « Effacer les données › Historique » for a period: the windows closed in it go");
+        WS::Release(dataDir, L"wother", false, other);
+        QaExpect(CW::List(dataDir).empty() && std::filesystem::exists(WS::File(dataDir, L"wother")), "13: the last window closes: its session kept for the next start, the closed windows dropped");
+        { ProfileStore::Lock lock(dataDir, 10000); CW::Put(dataDir, L"wcrash", CW::Text(5, {}, false, {"T"}, three)); }
+        {   auto adopted = WS::Adopt(dataDir, L"", L"", true); QaExpect(CW::List(dataDir).empty(), "13: the first window after a crash: no closed window from before");
+            if (adopted.live) CloseHandle(adopted.live); for (HANDLE r : adopted.reservations) if (r) CloseHandle(r); }
+        // The reopened window's own start: its count and place, then forgotten (an update's relaunch is not a reopening).
+        {   wchar_t line[] = L"--profile p1 --restore-window w1 --reopened 3 --window-place at-1910,20,-1110,620,1 --side-panel";
+            reopenedTabs = 0; reopenedPlace = {}; reopenedMaximized = false; ReopenedWindowArgs(line);
+            QaExpect(reopenedTabs == 3 && reopenedPlace.left == -1910 && reopenedPlace.right == -1110 && reopenedPlace.bottom == 620 && reopenedMaximized && !wcsstr(line, L"--reopened") && !wcsstr(line, L"--window-place") && !wcsstr(line, L" 3 ") && wcsstr(line, L"--restore-window w1") && wcsstr(line, L"--side-panel"),
+                     "13: the reopened window reads --reopened and --window-place, then blanks them");
+            {   const auto parsed = LaunchArgs::Parse({L"--restore-window", L"w1", L"--reopened", L"3", L"--window-place", L"at-1910,20,-1110,620,1"});
+                QaExpect(parsed.target.empty() && parsed.switches.find(L"--window-place at-1910") != std::wstring::npos, "13: their values are never read as a link to open"); }
+            pages = {a, b, c}; current = 1; tabsSaid = {}; ReopenedWindowAnnounce();
+            QaExpect(tabsSaid.activity == L"WindowReopened" && tabsSaid.text == TRP(window_reopened, 3), "13: « Fenêtre rouverte, 3 onglets »");
+            tabsSaid = {}; ReopenedWindowAnnounce(); QaExpect(tabsSaid.text.empty(), "13: said once"); }
+        reopenLaunchForTest = nullptr; windowId.clear(); dataDir = savedData; closedTabs.clear();
     }
 
     // 15. A refused split view drop: the reason is said, not covered by « Glisser annulé ».

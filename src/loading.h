@@ -16,6 +16,9 @@ class State {
 public:
     void Start(uint64_t id,Motion::Time now) {
         if(active_&&!complete_&&(id==id_||waiting_)){id_=id;waiting_=false;return;} // redirects keep their progress; a waited navigation goes on with its bar
+        // QA 16/12 Adresse 12: another navigation during a load (a second link clicked) goes on from where the bar is,
+        // never back to zero; it moves forward again with its own milestones.
+        if(active_&&!complete_){const float at=Fraction(now);id_=id;waiting_=false;from_=at;target_=std::max(.15f,at);changed_=now;return;}
         id_=id;active_=true;complete_=false;waiting_=false;from_=0;target_=.15f;changed_=now;
     }
     // A navigation that waits before it starts (restored tabs while the ad blocker is replaced): its bar shows at once,
@@ -24,7 +27,7 @@ public:
         if(active_&&!complete_)return;
         id_=0;active_=true;complete_=false;waiting_=true;from_=0;target_=.15f;changed_=now;
     }
-    void Committed(Motion::Time now) { if(!active_||complete_)return;from_=Fraction(now);target_=.65f;changed_=now; }
+    void Committed(Motion::Time now) { if(!active_||complete_)return;from_=Fraction(now);target_=std::max(.65f,from_);changed_=now; }   // never backwards
     void Finish(uint64_t id,Motion::Time now) {
         if(!active_||complete_||id!=id_)return;
         from_=Fraction(now);target_=1;changed_=finished_=now;complete_=true;

@@ -27,15 +27,24 @@
     return n;
   }
   const SVGNS = "http://www.w3.org/2000/svg";
+  // H1 (QC chat): each icon was parsed again from its markup — the pass's buttons (copy, « Revenir », edit) added icons to every
+  // exchange and a 40-exchange opening went past its 30 ms. Parsed once per name, then cloned.
+  const iconParsed = new Map();
   function icon(name, cls) {
-    const def = window.ChatIcons[name] || window.ChatIcons["k-block"];
-    const s = document.createElementNS(SVGNS, "svg");
-    s.setAttribute("viewBox", def[0]);
-    s.setAttribute("class", "i" + (cls ? " " + cls : ""));
-    s.setAttribute("aria-hidden", "true");
-    s.setAttribute("focusable", "false");
-    s.setAttribute("fill", "currentColor");
-    s.innerHTML = def[1]; // constant strings from icons.js only
+    let t = iconParsed.get(name);
+    if (!t) {
+      const def = window.ChatIcons[name] || window.ChatIcons["k-block"];
+      t = document.createElementNS(SVGNS, "svg");
+      t.setAttribute("viewBox", def[0]);
+      t.setAttribute("class", "i");
+      t.setAttribute("aria-hidden", "true");
+      t.setAttribute("focusable", "false");
+      t.setAttribute("fill", "currentColor");
+      t.innerHTML = def[1]; // constant strings from icons.js only
+      iconParsed.set(name, t);
+    }
+    const s = t.cloneNode(true);
+    if (cls) s.setAttribute("class", "i " + cls);
     return s;
   }
   const agentIcon = (a, cls) => icon(a && (a.icon === "codex" || a.id === "codex") ? "codex" : a && (a.icon === "claude" || /claude/.test(a.id || "")) ? "claude" : "k-icon", cls);
@@ -64,7 +73,7 @@
     users: new Map(), turns: new Map(), tools: new Map(),
     lastUser: null, lastTurn: null, lastAt: 0,
     perms: [], queue: [], queueOpen: false, queueMore: "", strips: new Map(), history: null, historyOpen: false, commands: [],
-    picking: false, menu: null, atBottom: true, newCount: 0,
+    picking: false, menu: null, atBottom: true, newCount: 0, newMsg: false,
     cEls: new Map(), cAtt: new Map(), editing: null, replay: false, fatal: false,
     planPending: null,
     // B 1.8 — comment mode: the page as a compact bubble next to the element (Paper 18NS-0 … 19IO-0)
@@ -109,17 +118,19 @@
   // the agent does not have is not shown; anything else (the adapter's « bypass every permission », unknown modes) never is.
   // `kind` comes from the host; before 1.9 acceptEdits came as « auto » — its id still tells it apart.
   const MODE_ROWS = [
-    { kind: "edits", label: "Accept edits", desc: () => "Automatically accept all file edits", icon: "chevronsUp" },
-    { kind: "auto", label: "Auto", desc: () => curAgentName().replace(/ Code$/, "") + " handles permission decisions", icon: "bolt" },
-    { kind: "ask", label: "Demander", desc: () => "Propose chaque modification.", icon: "shield" },
-    { kind: "plan", label: "Planifier", desc: () => "Propose un plan, ne touche à aucun fichier.", icon: "list" },
+    // the owner, 17 Dec 2026: these two in the browser's language (Designer's French words; English unchanged); the review
+    // of 18 Dec: all four in the browser's language — an English menu had « Demander » and « Planifier » in French
+    { kind: "edits", label: () => tr("chat_mode_edits"), desc: () => tr("chat_mode_edits_desc"), icon: "chevronsUp" },
+    { kind: "auto", label: () => tr("chat_mode_auto"), desc: () => tr("chat_mode_auto_desc", curAgentName().replace(/ Code$/, "")), icon: "bolt" },
+    { kind: "ask", label: () => tr("chat_mode_ask"), desc: () => tr("chat_mode_ask_desc"), icon: "shield" },
+    { kind: "plan", label: () => tr("chat_mode_plan"), desc: () => tr("chat_mode_plan_desc"), icon: "list" },
   ];
   const modeKind = (m) => (m.kind === "edits" || (m.kind === "auto" && /accept|edit|workspace/i.test(String(m.id))) ? "edits"
     : ["auto", "ask", "plan"].includes(m.kind) ? m.kind : "other");
   function shownModes() {
     const all = (S.st.modes || []).filter((m) => m && ID.test(String(m.id)));
     const out = [];
-    for (const row of MODE_ROWS) { const m = all.find((x) => modeKind(x) === row.kind); if (m) out.push({ id: m.id, kind: row.kind, label: row.label, desc: row.desc(), icon: row.icon }); }
+    for (const row of MODE_ROWS) { const m = all.find((x) => modeKind(x) === row.kind); if (m) out.push({ id: m.id, kind: row.kind, label: typeof row.label === "function" ? row.label() : row.label, desc: row.desc(), icon: row.icon }); }
     return out;
   }
   const curMode = () => shownModes().find((m) => m.id === S.st.mode) || null;
@@ -243,7 +254,7 @@
                                onclick: () => toggleHistory() }, icon("history"));
   const hd = h("header", { class: "hd" },
     h("div", { class: "hd-main" }, hdLogo, h("div", { class: "hd-titles" }, hdSource, h("div", { class: "hd-row" }, hdTitle, gauge))),
-    h("button", { class: "hd-btn", type: "button", "aria-label": "Nouveau chat", onclick: () => post("newChat") }, icon("plus")),
+    h("button", { class: "hd-btn", type: "button", "aria-label": "Nouveau chat", onclick: (e) => askWhileWorking(e.currentTarget, null, () => post("newChat")) }, icon("plus")),   // QC chat 12
     histBtn,
     h("button", { class: "hd-btn", type: "button", "aria-label": "Fermer le chat", onclick: () => post("close") }, icon("close")));
   hdSource.style.cssText = "background:none;border:0;padding:0;text-align:left;font:inherit;font-size:12px;line-height:16px;color:#FFFFFF80;align-self:flex-start;max-width:100%";
@@ -307,10 +318,18 @@
   gripEl.addEventListener("pointercancel", gripEnd);
   document.body.appendChild(menuLayer);
 
+  // QC chat 21: during the smooth scroll to the end (the pill), the scroll events half-way said « not at the end »: text
+  // arriving then left the thread behind and the pill came back. While it glides down it stays « at the end »; a move up
+  // (wheel, keys, bar) ends the glide, and so does its end.
+  let glideEnd = false, glideTop = 0, glideTimer = 0;
+  const glideStop = () => { glideEnd = false; clearTimeout(glideTimer); };
+  scroller.addEventListener("scrollend", () => { if (glideEnd) { glideStop(); S.atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 24; } });
   scroller.addEventListener("scroll", () => {
     const at = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 24;
-    S.atBottom = at;
-    if (at && S.newCount) { S.newCount = 0; newSteps.hidden = true; }
+    if (glideEnd && (at || scroller.scrollTop < glideTop)) glideStop();
+    glideTop = scroller.scrollTop;
+    S.atBottom = at || glideEnd;
+    if (at && S.newCount) { S.newCount = 0; S.newMsg = false; newSteps.hidden = true; }
     bFade(); noteLog();
   }, { passive: true });
   // The end of the thread's own content: never the brief overflow of a row sliding below it (a FLIP transform). Glued to
@@ -349,15 +368,22 @@
     scrollQueued = true;
     requestAnimationFrame(() => { scrollQueued = false; if (S.atBottom) scroller.scrollTop = logEnd(); });
   }
-  function noteNew(n) {
+  function noteNew(n, kind) {
     if (S.replay || S.atBottom) return;
     S.newCount += n;
-    newSteps.lastChild.textContent = S.newCount > 1 ? S.newCount + " nouvelles étapes" : "1 nouvelle étape";
+    if (kind === "message") S.newMsg = true;   // QC chat 21: an answer's end or an error is a message, not « 1 nouvelle étape »
+    newSteps.lastChild.textContent = S.newMsg ? tr("chat_new_message") : S.newCount > 1 ? S.newCount + " nouvelles étapes" : "1 nouvelle étape";
     newSteps.hidden = false;
   }
   function scrollToEnd(smooth) {
-    S.atBottom = true; S.newCount = 0; newSteps.hidden = true;
-    scroller.scrollTo({ top: scroller.scrollHeight, behavior: smooth && !isReduced() ? "smooth" : "auto" });
+    S.atBottom = true; S.newCount = 0; S.newMsg = false; newSteps.hidden = true;
+    const glide = smooth && !isReduced();
+    glideStop();
+    if (glide && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight >= 24) {
+      glideEnd = true; glideTop = scroller.scrollTop;
+      glideTimer = setTimeout(glideStop, 1500);   // a glide that never says its end (no scrollend) never keeps the thread glued
+    }
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: glide ? "smooth" : "auto" });
   }
 
   // ---------------------------------------------------------------- announcements
@@ -564,13 +590,14 @@
     clear(thumbs);
     for (const a of S.cAtt.values()) {
       thumbs.appendChild(h("div", { class: "thumb" }, h("img", { src: a.thumb, alt: a.name, style: "width:100%;height:100%;object-fit:cover;border-radius:5px;display:block" }),
-        h("button", { class: "x", type: "button", "aria-label": "Retirer l'image " + a.name, onclick: () => { S.cAtt.delete(a.id); post("attachment.remove", { id: a.id }); renderThumbs(); updateSend(); } }, icon("close"))));
+        h("button", { class: "x", type: "button", "aria-label": "Retirer l'image " + a.name, onclick: () => { S.cAtt.delete(a.id); post("attachment.remove", { id: a.id }); clearComposerErrors(); renderThumbs(); updateSend(); } }, icon("close"))));
     }
     thumbs.hidden = S.cAtt.size === 0;
   }
 
   cin.addEventListener("input", (e) => {
     if (errGhost() && !e.isComposing && hasContent()) errGhostEnd();   // H1 monkey #29: written after an error — the input comes back
+    if (!e.isComposing && hasContent()) clearComposerErrors();   // QC chat 1: a word typed after a refused image or folder
     if (!composerText().trim() && !cin.querySelector(".chip")) clear(cin);
     syncChips(); detectTrigger();
   });
@@ -582,7 +609,7 @@
     const dt = e.clipboardData;
     const file = dt && Array.from(dt.files || []).find((f) => /^image\/(png|jpeg|webp|gif)$/.test(f.type));
     if (file) {
-      if (file.size > 9 * 1024 * 1024) { shout("Image trop lourde : 9 Mo au plus."); return; }
+      if (file.size > 9 * 1024 * 1024) { composerRefusal(tr("chat_err_image_heavy")); return; }   // QC chat 2: shown like the host's refusals, not only said
       const fr = new FileReader();
       fr.onload = () => { const s = String(fr.result); post("attachImage", { source: "paste", name: file.name || "image", mime: file.type, data: s.slice(s.indexOf(",") + 1) }); };
       fr.readAsDataURL(file);
@@ -670,25 +697,46 @@
   // The foot keeps one line: when it does not fit, the mode's chevron goes first; then the model name is cut (CSS
   // ellipsis), never the effort nor the provider's logo (V1.2).
   const FIT = ["fit-chev"];
+  const NAME_MIN = 28;   // px: about three letters and « … » at 12 px
   function fitFoot() {
     if (!foot.isConnected || !foot.clientWidth) return;
     foot.classList.remove(...FIT);
     foot.classList.add("measure");
     for (const c of FIT) { if (foot.scrollWidth <= foot.clientWidth) break; foot.classList.add(c); }
     foot.classList.remove("measure");
+    // QC chat (review of 18 Dec): a model name left less room than its start and its « … » goes whole — the logo alone,
+    // the name stays in the button's accessible name — never one cut letter (« Modifier seul » in a 320 px panel)
+    foot.classList.remove("fit-noname");
+    if (modelName.scrollWidth > modelName.clientWidth + 0.5 && modelName.clientWidth < NAME_MIN) foot.classList.add("fit-noname");
   }
   if (window.ResizeObserver) new ResizeObserver(() => fitFoot()).observe(composer);
 
   // ---------------------------------------------------------------- menus
+  // QC chat 8 (Designer, board « Sorties des menus, historique, autorisation »): a button's menu (Modèle, Mode, « + ») no
+  // longer leaves in one image — it fades out in 120 ms CSS ease-out, scale(0.97) translateY(4px) toward its --origin (its
+  // entrance played backwards). From the first image it is gone for everything else: S.menu = null, aria-expanded false,
+  // the focus back on its button; the copy that leaves is inert, aria-hidden and lets the pointer through. Another menu
+  // opened meanwhile removes it at once. In the bubble the region asked of the host keeps its box until the end
+  // (floatDrop then). Reduced motion: removed at once.
+  const leavingMenus = new Set();
+  function dropLeaving(el) { if (!leavingMenus.delete(el)) return; clearTimeout(el._leaveTimer); el.remove(); floatDrop(el); }
+  function menuLeave(el) {
+    el.classList.add("menu-out"); el.setAttribute("aria-hidden", "true"); el.removeAttribute("role"); el.inert = true;
+    leavingMenus.add(el);
+    el._leaveTimer = setTimeout(() => dropLeaving(el), 140);   // 120 ms + one image (animationend is not waited for: a hidden page never sends it)
+  }
   function closeMenu(restore) {
     if (!S.menu) return;
     const m = S.menu;
     closeSub();
     S.menu = null;
-    m.el.remove();
+    // QC chat 8's exit (120 ms) for a menu that was seen and settled; one still in its transition (waiting for its region,
+    // never drawn, or halfway through a morph out of another menu, whose region the morph owns) goes at once with what it
+    // was replacing, as before (region handshake, dropMenu)
+    if (!m.combo && !isReduced() && m.el.isConnected && !S.replay && !m.el._tr) menuLeave(m.el);
+    else { dropMenu(m.el); floatDrop(m.el); }
     if (m.anchor) m.anchor.setAttribute("aria-expanded", "false");
     if (m.combo) { cin.removeAttribute("aria-activedescendant"); cin.removeAttribute("aria-controls"); }
-    floatDrop(m.el);
     releaseModelLists();   // the lists that came while the model menu was open (holdModelLists)
     if (restore && m.anchor) m.anchor.focus();
   }
@@ -738,18 +786,20 @@
   // Button-opened menu: focus moves in, arrows move, Enter picks, Escape returns to the trigger.
   function openMenu(anchor, opts) {
     if (S.menu && S.menu.anchor === anchor && !opts.keep) { closeMenu(true); return; }
-    // cv5 R41: another menu already open (not a combo) — it does not leave; the new one grows out of it (morph)
-    const prev = S.menu && !S.menu.combo && S.menu.anchor !== anchor && !isReduced() ? S.menu : null;
+    // cv5 R41: another menu already open (not a combo) — it does not leave; the new one grows out of it (morph; with
+    // « Réduire les animations » the two are swapped in one image)
+    const prev = S.menu && !S.menu.combo && S.menu.anchor !== anchor ? S.menu : null;
     let from = null;
-    if (prev) { from = ghostMenu(prev.el); closeSub(); S.menu = null; if (prev.anchor) prev.anchor.setAttribute("aria-expanded", "false"); }
+    for (const g of Array.from(leavingMenus)) dropLeaving(g);   // QC chat 8: a menu still leaving goes at once
+    if (prev) { from = leaveMenu(prev.el); closeSub(); S.menu = null; if (prev.anchor) prev.anchor.setAttribute("aria-expanded", "false"); }
     else closeMenu();
     releaseModelLists();   // the model menu left for another one (morph): what it held applies now
-    const el = h("div", { class: "menu" + (opts.cls ? " " + opts.cls : ""), role: "menu", "aria-label": opts.label, tabindex: "-1" });
+    const el = h("div", { class: "menu await-region" + (opts.cls ? " " + opts.cls : ""), role: "menu", "aria-label": opts.label, tabindex: "-1" });
     S.menu = { el, anchor, opts };
     fillMenu(el, opts.items);
     menuLayer.appendChild(el);
     place(el, anchor, opts.align, opts.width);
-    if (from) morphFrom(from, el);
+    enterMenu(el, from);
     anchor.setAttribute("aria-expanded", "true");
     const items = menuItems();
     (items.find((i) => i.getAttribute("aria-checked") === "true") || items[0] || el).focus({ preventScroll: BUB() });   // bubble: the window grows for the menu, nothing must scroll meanwhile
@@ -766,38 +816,91 @@
   }
   // R41 (cv5): the old menu stays where it was, without its surface, its content fading out; its box stays in the region
   // asked of the host (the union of both) until the end, so no image shows a gap or a flash.
+  // Region handshake (the comment bubble's menus were cut for a few images, mostly on a loaded computer): the host sets its
+  // window's region (what is shown) when it reads the page's `bubble.size` — one message after the page drew, later still
+  // when its UI thread is held up. A menu that opens, or turns into another, now waits unseen (`await-region`: no entrance
+  // played, no click taken) until the host says that region is set (`bubble.region`, see whenRegion); the menu it replaces
+  // stays as it is meanwhile. Then the same movement as before, from its first image. A morph's region (both boxes) is let
+  // go once the morph has ended: nothing is drawn outside the new menu's box then.
   const MORPH_MS = 200;
-  function ghostMenu(oldEl) {
+  const padOf = (el) => (el.classList.contains("models") ? SHADOW.none : SHADOW.menu);   // Paper 17US-0 / 17VU-0: no shadow
+  // The menu on screen leaves for another one: it stays where it is, inert, until the new one takes over (enterStart).
+  // Returns where the new one starts — or, for a menu still waiting for its region (never seen), what IT was replacing.
+  function leaveMenu(oldEl) {
+    const tr = oldEl._tr;
+    if (tr && !tr.started) {   // never drawn: it goes now; the menu still on screen is the one the next starts from
+      regionCancel(tr.wait); oldEl.remove(); floats.delete(oldEl);
+      return tr.from;
+    }
+    if (tr && tr.n && !tr.frozen) freezeMenu(oldEl);   // halfway through its own morph: it stops where it is on screen
     const ar = app.getBoundingClientRect(), r = oldEl.getBoundingClientRect();
-    const box = { x: r.left - ar.left, y: r.top - ar.top, w: r.width, h: r.height, pad: oldEl.classList.contains("models") ? SHADOW.none : SHADOW.menu };
-    oldEl.classList.add("menu-ghost"); oldEl.setAttribute("aria-hidden", "true"); oldEl.removeAttribute("role"); oldEl.inert = true;
+    let l = r.left, t = r.top, rr = r.right, bb = r.bottom;
+    if (!(tr && tr.n) && oldEl.getAnimations().some((a) => { const c = a.effect && a.effect.getComputedTiming(); return c && c.progress !== null && c.progress < 1; })) {
+      // its entrance (scale .97) still plays: it goes on to its own box, where its content also fades out — both are asked
+      const p = oldEl.offsetParent, pr = p ? p.getBoundingClientRect() : { left: 0, top: 0 }, x = pr.left + oldEl.offsetLeft, y = pr.top + oldEl.offsetTop;
+      l = Math.min(l, x); t = Math.min(t, y); rr = Math.max(rr, x + oldEl.offsetWidth); bb = Math.max(bb, y + oldEl.offsetHeight);
+    }
+    const box = { x: l - ar.left, y: t - ar.top, w: rr - l, h: bb - t, pad: padOf(oldEl) };
+    oldEl.setAttribute("aria-hidden", "true"); oldEl.removeAttribute("role"); oldEl.inert = true;
     if (BUB()) floats.set(oldEl, () => box);   // no bubble.size yet: the first one, once the new menu is placed, asks for both
-    setTimeout(() => { oldEl.remove(); floatDrop(oldEl); }, MORPH_MS + 40);   // after the new menu's own end (+20)
-    return { left: r.left, top: r.top, width: r.width, height: r.height };
+    return { el: oldEl, box, left: r.left, top: r.top, width: r.width, height: r.height };
   }
-  // The new menu starts on the old one's box (position, width, height) and moves to its own; its content fades in.
-  function morphFrom(o, el) {
-    const fw = el.style.width;
-    el.classList.add("morph-in");   // first: the menus' entrance (scale .97, opacity 0) must not touch this box nor this surface
-    const n = el.getBoundingClientRect();
-    // the final box, shadow included, stays in the region asked of the host until the transformation is over (with the
-    // old box, kept by its ghost): the region never shrinks under the growing menu
-    const ar = app.getBoundingClientRect();
-    el._morphBox = { x: n.left - ar.left, y: n.top - ar.top, w: n.width, h: n.height, pad: el.classList.contains("models") ? SHADOW.none : SHADOW.menu };
+  // A transforming menu left halfway (a third menu, R41): its box, its size and its content's fade stay what is on screen
+  // now; leaving, its content fades out from there (--ghost-from), never from a jump to full
+  function freezeMenu(el) {
+    const cs = getComputedStyle(el), kids = Array.from(el.children), op = kids.length ? getComputedStyle(kids[0]).opacity : "1";
+    el.style.transition = "none"; el.style.transform = cs.transform; el.style.width = cs.width; el.style.height = cs.height;
+    el.classList.replace("morph-in", "morphed");
+    for (const k of kids) k.style.opacity = op;
+    el.style.setProperty("--ghost-from", op);
+    el._morphBox = null; el._tr.frozen = true;
+  }
+  // A menu closed (Échap, a choice, a click elsewhere): it goes at once, and with it a menu it was replacing that it never
+  // took over from (that one was still on screen as it was)
+  function dropMenu(el) {
+    const tr = el._tr;
+    if (tr) { regionCancel(tr.wait); tr.wait = null; if (!tr.started && tr.from) { tr.from.el.remove(); floats.delete(tr.from.el); } }
+    el.remove();
+  }
+  // The new menu (placed, unseen): alone it plays its entrance; out of another it starts on that one's box (position, width,
+  // height) and moves to its own, its content fading in. Either way once the host's region holds it.
+  function enterMenu(el, from) {
+    const tr = el._tr = { from, wait: null, started: false, frozen: false, timer: 0, n: null, fw: "" };
+    if (from && !isReduced()) {
+      tr.fw = el.style.width;
+      el.classList.add("morph-in");   // first: the menus' entrance (scale .97, opacity 0) must not touch this box nor this surface
+      const n = tr.n = el.getBoundingClientRect(), ar = app.getBoundingClientRect(), pad = padOf(el);
+      // the final box, shadow included, stays in the region asked of the host until the transformation is over (with the
+      // old box, kept by the old menu): the region never shrinks under the growing menu. The old box is asked with the
+      // larger of the two shadows: the new menu starts there with its own (a model menu has none, the others 48 px blur)
+      el._morphBox = { x: n.left - ar.left, y: n.top - ar.top, w: n.width, h: n.height, pad };
+      if (BUB()) { const b = from.box, both = {}; for (const k of SIDES) both[k] = Math.max(b.pad[k], pad[k]); floats.set(from.el, () => Object.assign({}, b, { pad: both })); }
+      el.style.transition = "none"; el.style.overflow = "hidden";
+      el.style.width = from.width + "px"; el.style.height = from.height + "px";
+      const r0 = el.getBoundingClientRect();
+      el.style.transform = "translate(" + (from.left - r0.left) + "px," + (from.top - r0.top) + "px)";
+    }
     if (BUB()) publishSize();
-    el.classList.add("morph-in");
-    el.style.transition = "none"; el.style.overflow = "hidden";
-    el.style.width = o.width + "px"; el.style.height = o.height + "px";
-    const r0 = el.getBoundingClientRect();
-    el.style.transform = "translate(" + (o.left - r0.left) + "px," + (o.top - r0.top) + "px)";
+    tr.wait = whenRegion(() => enterStart(el, tr));
+  }
+  function enterStart(el, tr) {
+    tr.wait = null; tr.started = true;
+    const from = tr.from;
+    if (from && !tr.n) { from.el.remove(); floats.delete(from.el); }   // « Réduire les animations »: swapped in one image
+    else if (from) from.el.classList.add("menu-ghost");   // its surface goes, its content fades out (120 ms)
+    el.classList.remove("await-region");
+    if (!tr.n) { if (from && BUB()) publishSize(); if (el._tr === tr) el._tr = null; return; }
     void el.offsetWidth;
     el.style.transition = "transform " + MORPH_MS + "ms var(--ease-out), width " + MORPH_MS + "ms var(--ease-out), height " + MORPH_MS + "ms var(--ease-out)";
-    el.style.transform = "none"; el.style.width = n.width + "px"; el.style.height = n.height + "px";
-    setTimeout(() => {
-      if (!el.isConnected) return;
-      el.style.transition = ""; el.style.transform = ""; el.style.height = ""; el.style.overflow = ""; el.style.width = fw;
-      el.classList.replace("morph-in", "morphed");   // the menus' entrance stays blocked: removing it replayed the fade from 0
-      el._morphBox = null;
+    el.style.transform = "none"; el.style.width = tr.n.width + "px"; el.style.height = tr.n.height + "px";
+    tr.timer = setTimeout(() => {
+      if (!tr.frozen && el.isConnected) {
+        el.style.transition = ""; el.style.transform = ""; el.style.height = ""; el.style.overflow = ""; el.style.width = tr.fw;
+        el.classList.replace("morph-in", "morphed");   // the menus' entrance stays blocked: removing it replayed the fade from 0
+        el._morphBox = null;
+      }
+      if (el._tr === tr) el._tr = null;
+      from.el.remove(); floatDrop(from.el);   // the region: the new menu's only (the morph has ended, the old content faded out)
     }, MORPH_MS + 20);
   }
   const menuItems = () => S.menu ? Array.from(S.menu.el.querySelectorAll(".mi:not([aria-disabled='true']), .menu .btn, .menu .btn-s, .menu .mm-act")) : [];
@@ -866,7 +969,7 @@
     const sub = S.sub;
     if (!sub) return;
     S.sub = null;
-    sub.el.remove(); floatDrop(sub.el);
+    dropMenu(sub.el); floatDrop(sub.el);
     if (sub.row) sub.row.setAttribute("aria-expanded", "false");
     if (restore && sub.row && sub.row.isConnected) sub.row.focus({ preventScroll: true });
   }
@@ -875,13 +978,13 @@
     clearTimeout(subTimer);
     if (S.sub && S.sub.view === view) { if (focus) subFocus(); return; }
     let from = null;
-    if (S.sub && !isReduced()) {   // R41: Effort ↔ Plus de modèles: the sub-menu transforms
+    if (S.sub) {   // R41: Effort ↔ Plus de modèles: the sub-menu transforms (« Réduire les animations »: swapped in one image)
       const old = S.sub; S.sub = null; clearTimeout(subTimer);
       if (old.row) old.row.setAttribute("aria-expanded", "false");
-      from = ghostMenu(old.el);
-    } else closeSub();
+      from = leaveMenu(old.el);
+    }
     const width = SUB_W;   // Paper 17VU-0 / #128 v2: both sub-menus 214 px
-    const el = h("div", { class: "menu models sub-menu", role: "menu", "aria-label": view === "effort" ? "Effort" : "Plus de modèles", tabindex: "-1" });
+    const el = h("div", { class: "menu models sub-menu await-region", role: "menu", "aria-label": view === "effort" ? "Effort" : "Plus de modèles", tabindex: "-1" });
     fillMenu(el, subItems(view));
     menuLayer.appendChild(el);
     S.sub = { el, view, row };
@@ -901,7 +1004,7 @@
       el.style.setProperty("--origin", "top " + from);
       return { x, y, w: width, h: sh, pad: SHADOW.none };
     });
-    if (from) morphFrom(from, el);
+    enterMenu(el, from);
     reaskOnHint(el);
     el.addEventListener("pointerover", () => clearTimeout(subTimer));
     el.addEventListener("keydown", (e) => {
@@ -1116,7 +1219,7 @@
   function agentAction(a) {
     if (a.status === "notConnected") return { label: "Se connecter", run: () => post("agent.connect", { agentId: a.id, methodId: a.authMethods && a.authMethods[0] ? a.authMethods[0].id : undefined }) };
     if (a.status === "notInstalled") return { label: "Installer", run: () => post("agents.setup.open") };   // « Ton agent »: the screen, where the click is the consent
-    if (a.status === "error") return { label: "Réessayer", run: () => post("agent.prepare", { agentId: a.id }) };
+    if (a.status === "error") return { label: a.update === true ? tr("agents_action_update") : "Réessayer", run: () => post("agent.prepare", { agentId: a.id }) };   // QC chat 11: too old → « Mettre à jour » (the screen it opens says it)
     return null;
   }
   const statusText = (a) => a.detail || ({ ready: "Installé", starting: "Démarrage…", preparing: "Préparation…", notInstalled: "Pas installé", notConnected: "Pas connecté", error: "Erreur" })[a.status] || "";
@@ -1232,21 +1335,43 @@
     if (a && S.st.folder && !(tasShown() && !log.firstChild)) {   // « Ton agent »: the block (empty chat) already says it
       if (a.status === "notConnected") out.push({ id: "agent", tone: "danger", text: typeof a.notice === "string" && a.notice && a.notice.length <= 200 ? a.notice : a.name + " n'est pas connecté.", action: { id: "connect", label: "Se connecter" } });
       else if (a.status === "notInstalled") out.push({ id: "agent", tone: "neutral", text: a.name + " n'est pas installé sur cet ordinateur.", action: { id: "prepare", label: "Installer" } });
-      else if (a.status === "preparing") out.push({ id: "agent", tone: "neutral", text: (a.detail || "Préparation de " + a.name + "…"), progress: a.progress });
-      else if (a.status === "error") out.push({ id: "agent", tone: "danger", text: a.detail || a.name + " n'a pas pu démarrer.", action: { id: "prepare", label: "Réessayer" } });
+      // QC chat 18: « Connexion… » (a sign-in page left open in a tab) can be cancelled from here too, as in the block
+      else if (a.status === "preparing") out.push({ id: "agent", tone: "neutral", text: (a.detail || "Préparation de " + a.name + "…"), progress: a.progress, action: a.signingIn === true ? { id: "cancel", label: tr("ton_agent_row_cancel") } : undefined });
+      else if (a.status === "error") out.push({ id: "agent", tone: "danger", text: a.detail || a.name + " n'a pas pu démarrer.", action: { id: "prepare", label: agentAction(a).label } });
     }
     return out;
   }
-  function activeStrip() {
+  function allStrips() {
     let all = Array.from(S.strips.values()).concat(derivedStrips());
     // bubble: the waiting message already says « Commencera après le travail en cours sur … » under itself (queue.after);
     // the host's strip that says the same thing (`wait`) would repeat it
     if (BUB() && S.queue.some((q) => q.after)) all = all.filter((s) => s.id !== "wait");
+    return all;
+  }
+  function activeStrip() {
+    const all = allStrips();
     return all.find((s) => s.tone === "danger") || all[0] || null;
   }
-  const hasDangerStrip = () => { const s = activeStrip(); return !!(s && s.tone === "danger"); };
+  // QC chat 1: a refusal of the input (an image, a folder: `error` scope composer, `errorId`) says why above it but never
+  // locks it — only what stops a message from leaving (an agent not connected, a broken agent) greys the input
+  const hasDangerStrip = () => allStrips().some((s) => s.tone === "danger" && !s.errorId);
+  // …and it goes at the next action: an image added or removed, a folder chosen, a word typed, another conversation
+  function clearComposerErrors() {
+    let gone = false;
+    for (const k of Array.from(S.strips.keys())) if (S.strips.get(k).errorId) { S.strips.delete(k); gone = true; }
+    if (gone) renderDock(true);
+    return gone;
+  }
+  // QC chat 2: a refusal the page makes itself (a pasted image over 9 Mo) shows as the host's do — the last one only
+  function composerRefusal(text, id, action) {
+    for (const k of Array.from(S.strips.keys())) if (S.strips.get(k).errorId) S.strips.delete(k);
+    const errorId = id || "page";
+    S.strips.set("err:" + errorId, { id: "err:" + errorId, errorId, tone: "danger", text, action });
+    renderDock(true);
+  }
   function stripAction(s) {
     if (s.id === "folder") { post("folder.choose"); return; }
+    if (s.id === "agent" && s.action && s.action.id === "cancel") { const a = curAgent(); if (a) post("agents.setup.act", { agentId: a.id, action: "cancel" }); return; }   // QC chat 18
     if (s.id === "agent") { const a = curAgent(); const act = a && agentAction(a); if (act) act.run(); return; }
     if (s.errorId) post("error.action", { errorId: s.errorId, actionId: s.action.id });
     else post("strip.action", { stripId: s.id, actionId: s.action.id });
@@ -1312,25 +1437,32 @@
     const p = S.perms[0];
     const s = activeStrip();
     const key = JSON.stringify([p && p.requestId, S.perms.length, dockStrip(s), S.queue, S.st.disabledReason]);
-    if (!force && key === lastDockKey) { composer.classList.toggle("disabled", !!(S.st.disabledReason || (s && s.tone === "danger"))); updateSend(); stripProgress(s); return; }
+    if (!force && key === lastDockKey) { composer.classList.toggle("disabled", !!(S.st.disabledReason || hasDangerStrip())); updateSend(); stripProgress(s); return; }
     lastDockKey = key;
     if (p && permKept(p)) { dockShown = "p:" + p.requestId; return; }
     const hadFocusInComposer = composer.contains(document.activeElement);
     const ho = dockHandOver(p ? "p:" + p.requestId : "c");
     clear(dock);
+    if (cbTipFor && !cbTipFor.isConnected) cbTipHide();   // QC chat 10: a waiting message's bubble never outlives its row
     dock.className = "dock"; ruleEl.hidden = true;
     if (p) { dock.appendChild(permCard(p, hadFocusInComposer, ho === "swap")); return; }
     for (const q of S.queue) {
+      // QC chat 10: a waiting message cut by « … » shows its whole text in the chat's bubble (C5) — on hover of the text, and
+      // on keyboard focus of « Envoyer maintenant » (what will leave is read before it leaves); only when it is cut
+      const tx = h("span", { class: "tx", text: q.text });
+      const now = h("button", { class: "btn-s", type: "button", onclick: () => post("queue.sendNow", { id: q.id }) }, "Envoyer maintenant");
+      const whole = q.text.length > 800 ? q.text.slice(0, 799) + "…" : q.text;
+      const cutOnly = () => (tx.scrollWidth - tx.clientWidth > 0.5 || /\n/.test(q.text.trim()) ? whole : "");
+      cbTipBind(tx, cutOnly); cbTipBind(now, cutOnly);
       dock.appendChild(h("div", { class: "queue", role: "group", "aria-label": "Suite en file" },
-        h("span", { class: "tag", text: "En file" }), h("span", { class: "tx", text: q.text }),
-        h("button", { class: "btn-s", type: "button", onclick: () => post("queue.sendNow", { id: q.id }) }, "Envoyer maintenant"),
+        h("span", { class: "tag", text: "En file" }), tx, now,
         h("button", { class: "icon-btn", type: "button", "aria-label": "Retirer de la file", onclick: () => post("queue.remove", { id: q.id }) }, icon("close"))));
     }
     const stack = h("div", { class: "stack" });
     if (s) stack.appendChild(stripNode(s));
     stack.appendChild(composer);
     if (ho) dockIn(stack);
-    composer.classList.toggle("disabled", !!(S.st.disabledReason || (s && s.tone === "danger")));
+    composer.classList.toggle("disabled", !!(S.st.disabledReason || hasDangerStrip()));
     cin.setAttribute("contenteditable", S.st.disabledReason ? "false" : "true");
     cin.setAttribute("aria-disabled", S.st.disabledReason ? "true" : "false");
     dock.append(stack, sendHint, keysRow);
@@ -1431,7 +1563,7 @@
       h("div", { id: "perm-d" }, p.diff ? diffView(p.diff) : null, p.command ? h("pre", { class: "cmd", text: p.command }) : null),
       p.details ? detailsBlock(p.details) : null,
       reject ? instead : null,
-      h("div", { class: "perm-ft" }, sw, reject ? refuse : null, allow));   // F10: no refuse option, no « Refuser »
+      h("div", { class: "perm-ft" }, sw, h("div", { class: "perm-acts" }, reject ? refuse : null, allow)));   // F10: no refuse option, no « Refuser »; QC chat 20: one group
     card.__shownAt = p.shownAt || (p.shownAt = performance.now()); card.__req = p.requestId;
     card.addEventListener("keydown", (e) => {
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (!e.repeat) refuse.click(); }   // O10: a held Échap refuses this card only
@@ -1542,6 +1674,28 @@
                    tip: { top: 16, right: 24, bottom: 32, left: 24 } };   // 0 8px 24px #00000080 (send button bubble)
   const floats = new Map();
   let lim = { top: CAP, right: CAP, bottom: CAP, left: CAP };
+  // Region handshake: each `bubble.size` carries a number (`seq`); a host that says so (`hello.regionAck`) answers
+  // `bubble.region {seq}` once the region that size asks for is set on its window. `coverSeq`: the size that holds what
+  // floats now (the last one sent, or the next when it waits for the opening's acknowledgement). whenRegion(fn) runs fn
+  // once that region is set — at once with a host that does not answer, in the panel, or when it is already set; after
+  // REGION_WAIT_MS at the latest (a lost answer must never keep a menu unseen).
+  let regionSeq = 0, regionDone = 0, coverSeq = 0;
+  const regionWaits = [], REGION_WAIT_MS = 1000;
+  function whenRegion(fn) {
+    const seq = coverSeq;
+    if (!BUB() || !S.regionAck || seq <= regionDone) { fn(); return null; }
+    const w = { seq, fn, timer: 0 };
+    w.timer = setTimeout(() => { warn("menu region: no answer from the host after " + REGION_WAIT_MS + " ms, shown anyway"); regionRun(w); }, REGION_WAIT_MS);
+    regionWaits.push(w);
+    return w;
+  }
+  function regionRun(w) { const i = regionWaits.indexOf(w); if (i < 0) return; regionWaits.splice(i, 1); clearTimeout(w.timer); w.fn(); }
+  function regionCancel(w) { const i = w ? regionWaits.indexOf(w) : -1; if (i < 0) return; regionWaits.splice(i, 1); clearTimeout(w.timer); }
+  function regionSet(seq) {
+    if (!(seq > regionDone) || seq > regionSeq) return;   // an answer to a size this page never sent is ignored
+    regionDone = seq;
+    for (const w of regionWaits.slice()) if (w.seq <= regionDone) regionRun(w);
+  }
   function floatSet(el, placer) { floats.set(el, placer); publishSize(); }
   function floatDrop(el) {
     if (!floats.delete(el)) return;
@@ -1624,7 +1778,7 @@
   function ackNow() { if (!ackPending) return; ackPending = false; publishSize(true); }
   function publishSize(force) {
     if (!BUB() || S.fatal) return;
-    if (ackPending && !force) return;   // nothing before the acknowledgement (it carries the final size)
+    if (ackPending && !force) { coverSeq = regionSeq + 1; return; }   // nothing before the acknowledgement (it carries the final size)
     // R47 / plan rule 8: « Refuser » and « Autoriser » are always whole. When the height offered is short, what is around the
     // card gives way, in this order: the row under it, the thread, then the « à la place » field (the host offers 120 px at least).
     {
@@ -1657,6 +1811,7 @@
     if (need.right) m.overflowRight = need.right;
     if (need.bottom) m.overflowBottom = need.bottom;
     if (need.left) m.overflowLeft = need.left;
+    m.seq = coverSeq = ++regionSeq;   // region handshake (whenRegion)
     post("bubble.size", m);
   }
   // Paper 1ANU-0: once the bubble has reached its maximum, the thread scrolls and its top fades.
@@ -1729,8 +1884,9 @@
     S.usage = null; S.usageWarned = false; renderGauge();
     S.queueOpen = false;
     clear(log); S.users.clear(); S.turns.clear(); S.tools.clear(); S.perms = []; S.lastUser = null; S.lastTurn = null; S.lastAt = 0; S.planPending = null; S.editing = null;
-    S.atBottom = true; S.newCount = 0; newSteps.hidden = true;
+    S.atBottom = true; S.newCount = 0; S.newMsg = false; newSteps.hidden = true;
     S.berr = null; closeView(true); bTipHide();
+    for (const k of Array.from(S.strips.keys())) if (S.strips.get(k).errorId) S.strips.delete(k);   // QC chat 1: another conversation
     tick();
   }
   function applyLayout(changed) {
@@ -1850,7 +2006,7 @@
   function renderDockB(force) {
     const p = S.perms[0], s = activeStrip(), running = !!S.st.running, none = !log.firstChild;
     const err = !running && !p ? S.berr : null;
-    const off = !!(S.st.disabledReason || (s && s.tone === "danger"));
+    const off = !!(S.st.disabledReason || hasDangerStrip());
     const key = dockKeyB();
     if (!force && key === lastDockKey) { composer.classList.toggle("disabled", off); updateSend(); stripProgress(s); return; }
     lastDockKey = key;
@@ -1944,7 +2100,7 @@
     });
     const card = h("div", { class: "bperm" + (S.replay || p.shown ? "" : swap ? " perm-swap" : " pop-in"), role: "alertdialog", "aria-modal": "false", "aria-labelledby": "perm-t", tabindex: "-1" },
       h("div", { class: "bperm-rows" }, file, reject ? h("label", { class: "bperm-in" }, icon("pencilFill", "ic"), instead) : null),
-      h("div", { class: "bperm-ft" }, sw, reject ? refuse : null, allow));   // F10
+      h("div", { class: "bperm-ft" }, sw, h("div", { class: "perm-acts" }, reject ? refuse : null, allow)));   // F10; QC chat 20: one group
     card.__shownAt = p.shownAt || (p.shownAt = performance.now()); card.__req = p.requestId;   // SEC-23: armed from its first appearance (a redraw of the same request does not re-arm)
     card.addEventListener("keydown", (e) => {
       if ((e.key === "Enter" || e.key === " ") && e.repeat && e.target !== instead) e.preventDefault();   // SEC-23: a held key answers nothing
@@ -2387,7 +2543,7 @@
     const first = (m.actions || []).find((a) => a && ID.test(a.id) && isStr(a.label, 40));
     S.berr = { id: m.id, turnId: retryId, action: first || null };
     bStatus(t); stick(); renderDock(true);
-    noteNew(1);
+    noteNew(1, "message");
     shout("Une erreur est apparue. " + plainText);
   }
 
@@ -3002,6 +3158,70 @@
     chat_cb_gauge_name: "Mémoire du chat · {0} %", chat_cb_gauge_detail: "{0} / {1} · se résume à 100 %", chat_cb_gauge_full: "{0} / {1} · résumé en cours",
     chat_cb_gauge_label_detail: "Mémoire du chat : {0} %, {1} tokens sur {2}. Se résume à 100 %.", chat_cb_gauge_label_full: "Mémoire du chat : {0} %, {1} tokens sur {2}. Résumé en cours.",
     chat_cb_gauge_warn: "Mémoire du chat presque pleine : elle se résumera bientôt.",
+    // quality pass of 16 Dec, zone Chat (the catalog's French; tests/chat-panel/qc_chat.py checks they match)
+    chat_err_image_heavy: "Image trop lourde : 9 Mo au plus. Choisissez une image plus légère.",
+    agents_action_update: "Mettre à jour",
+    chat_copy_failed_said: "Copie impossible : une autre application utilise le presse-papiers. Réessayez.",
+    ton_agent_row_cancel: "Annuler",
+    chat_new_message: "Nouveau message",
+    chat_busy_title: "{0} travaille encore",
+    chat_busy_new: "Ouvrir un nouveau chat arrête son travail.",
+    chat_busy_open: "Ouvrir « {0} » arrête son travail.",
+    chat_busy_kept: "Cette conversation reste dans l’historique.",
+    chat_busy_kept_one: "Cette conversation reste dans l’historique, avec le fichier déjà modifié.",
+    chat_busy_kept_other: "Cette conversation reste dans l’historique, avec les {0} fichiers déjà modifiés.",
+    chat_busy_queue_one: "La suite en file ne sera pas envoyée.",
+    chat_busy_queue_other: "Les {0} suites en file ne seront pas envoyées.",
+    chat_busy_keep: "Continuer ici",
+    chat_busy_stop: "Arrêter et ouvrir",
+    chat_edit_switch_one: "Renvoyer fait aussi revenir {0} comme avant ce message. Les changements faits après seront perdus, sans retour possible.",
+    chat_edit_switch_other: "Renvoyer fait aussi revenir {0} comme avant ce message. Les changements faits après seront perdus, sans retour possible.",
+    chat_edit_files_one: "{0} fichier",
+    chat_edit_files_other: "{0} fichiers",
+    chat_edit_go_back: "Revenir et renvoyer",
+    chat_edit_resend: "Renvoyer",
+    chat_edit_cancel: "Annuler",
+    chat_edit_retry: "Réessayer",
+    chat_edit_fail_locked: "Rien n’est revenu : {0} est ouvert dans un autre programme ou protégé contre l’écriture. Fermez-le, puis réessayez. Votre message n’est pas parti.",
+    chat_edit_fail_conflict: "Ces fichiers ont changé depuis : {0}. Rien n’est revenu. Coupez l’interrupteur pour renvoyer sans revenir.",
+    chat_edit_fail_gone: "Ce point de reprise n’existe plus. Coupez l’interrupteur pour renvoyer sans revenir.",
+    chat_edit_fail_misc: "Rien n’est revenu. Réessayez, ou coupez l’interrupteur pour renvoyer sans revenir. Votre message n’est pas parti.",
+    chat_edit_not_sent: "Votre message n’est pas parti.",
+    chat_edit_remove_image: "Retirer l’image",
+    chat_edit_remove: "Retirer {0}",
+    chat_rw_go: "Revenir",
+    chat_rw_label: "Revenir avant ce message",
+    chat_rw_title: "Revenir avant ce message ?",
+    chat_rw_files_one: "{0} fichier reviendra comme avant : {1}.",
+    chat_rw_files_other: "{0} fichiers reviendront comme avant : {1}.",
+    chat_rw_more_one: "et {0} autre",
+    chat_rw_more_other: "et {0} autres",
+    chat_rw_turns_one: "Les changements du tour suivant seront perdus, sans retour possible.",
+    chat_rw_turns_other: "Les changements des {0} tours suivants seront perdus, sans retour possible.",
+    chat_rw_nothing: "Aucun fichier n’a changé depuis ce message.",
+    chat_rw_done_one: "{0} fichier revenu comme avant ce message",
+    chat_rw_done_other: "{0} fichiers revenus comme avant ce message",
+    chat_rw_done_none: "Revenu avant ce message",
+    chat_rw_undone: "Revenu en arrière",
+    chat_rw_fail_locked: "Rien n’est revenu : {0} est ouvert dans un autre programme ou protégé contre l’écriture. Fermez-le, puis réessayez.",
+    chat_rw_fail_conflict: "Ces fichiers ont changé depuis : {0}. Rien n’est revenu.",
+    chat_rw_fail_gone: "Ce point de reprise n’existe plus. Rien n’est revenu.",
+    chat_rw_fail_misc: "Rien n’est revenu. Réessayez.",
+    chat_hist_limit: "Browser garde vos {0} dernières conversations, tous sites confondus. Au-delà, les plus anciennes sont effacées.",
+    chat_hist_limit_count: "{0} conversations sur {1}",
+    chat_hist_limit_near: "{0}, tous sites confondus. La prochaine effacée sera « {1} » ({2}, {3}). Pour la garder, ouvrez‑la et envoyez‑lui un message : elle redevient récente.",
+    chat_hist_open: "Ouvrir « {0} »",
+    chat_busy_finished: "L’agent a terminé.",
+    chat_cb_ann_gone: "Cet élément n’est plus sur la page.",
+    chat_cb_ann_other_page: "Cet élément est sur une autre page : {0}",
+    chat_mode_edits: "Modifier seul",
+    chat_mode_edits_desc: "Modifie les fichiers sans demander.",
+    chat_mode_auto: "Automatique",
+    chat_mode_auto_desc: "{0} décide seul des autorisations.",
+    chat_mode_ask: "Demander",
+    chat_mode_ask_desc: "Propose chaque modification.",
+    chat_mode_plan: "Planifier",
+    chat_mode_plan_desc: "Propose un plan, ne touche à aucun fichier.",
   };
   function tr(id, ...args) {
     const s = (L10N.strings && typeof L10N.strings[id] === "string" && L10N.strings[id]) || CB_FR[id] || "";
@@ -3204,7 +3424,7 @@
     let x = r.left - ox + r.width / 2 - tw / 2;
     x = Math.max(8, Math.min(x, W - 8 - tw));
     let y = r.bottom - oy + 4;
-    if (y + th > H - 8) y = r.top - oy - 4 - th;
+    if ((el._cbAbove && el._cbAbove() && r.top - oy - 4 - th >= 8) || y + th > H - 8) y = r.top - oy - 4 - th;   // a refused copy's bubble: above its button (Designer, 17 Dec)
     cbTipEl.style.left = Math.round(x) + "px"; cbTipEl.style.top = Math.round(y) + "px";
   }
   function cbTipShow(el, now) {
@@ -3223,11 +3443,11 @@
   function cbTipBind(el, text) {
     el._cbTip = text;
     el.addEventListener("pointerenter", (e) => { if (e.pointerType !== "touch") cbTipShow(el, false); });
-    el.addEventListener("pointerleave", () => { if (cbTipFor === el || cbTipTimer) cbTipHide(); });
+    el.addEventListener("pointerleave", () => { if ((cbTipFor === el || cbTipTimer) && !(el._cbHold && el._cbHold())) cbTipHide(); });   // a refused copy's bubble holds 4 s
     el.addEventListener("pointerdown", cbTipHide);
     el.addEventListener("click", cbTipHide);
     el.addEventListener("focus", () => { if (el.matches(":focus-visible")) cbTipShow(el, true); });
-    el.addEventListener("blur", () => { if (cbTipFor === el || cbTipTimer) cbTipHide(); });
+    el.addEventListener("blur", () => { if ((cbTipFor === el || cbTipTimer) && !(el._cbHold && el._cbHold())) cbTipHide(); });
     el.addEventListener("keydown", (e) => { if (e.key === "Escape" && (cbTipFor === el || cbTipTimer)) { e.stopPropagation(); e.preventDefault(); cbTipHide(); } });
   }
   window.addEventListener("blur", cbTipHide);
@@ -3576,10 +3796,46 @@
     const say = (key) => { const s = tr(key, why); return /[?!]$/.test(why) ? s.split(why + ".").join(why) : s; };
     const sub = left ? (why ? say("chat_cb_ann_" + k + "_why") : tr("chat_cb_ann_" + k)) : "";
     const nt = h("span", { class: "cb-fn", text: note });
-    const b = h("button", Object.assign({ class: "cb-file cb-ann" + (left ? " cb-annleft" : ""), type: "button", onclick: () => post("annotation.show", { id: r.id }) }, left ? { "aria-label": note + ", " + sub } : {}),
+    const b = h("button", Object.assign({ class: "cb-file cb-ann" + (left ? " cb-annleft" : ""), type: "button", onclick: (e) => { if (!annOff(r.id)) { annShown = e.currentTarget; post("annotation.show", { id: r.id }); } } }, left ? { "aria-label": note + ", " + sub } : {}),
       h("span", { class: "cb-annic" }, icon(left ? "arrowUUpLeft" : "check")), left ? h("span", { class: "cb-anntx" }, nt, h("span", { class: "cb-annwhy", text: sub })) : nt);
-    cbTipBind(b, left ? () => (why ? say("chat_cb_ann_" + k + "_tip_why") : tr("chat_cb_ann_" + k + "_tip")) : () => (nt.scrollWidth - nt.clientWidth > 0.5 ? note : ""));
+    const tip = left ? () => (why ? say("chat_cb_ann_" + k + "_tip_why") : tr("chat_cb_ann_" + k + "_tip")) : () => (nt.scrollWidth - nt.clientWidth > 0.5 ? note : "");
+    cbTipBind(b, () => (annOff(r.id) ? failTipFit(annWhyTip(annWhere.get(r.id))) : tip()));
+    b._ann = { id: r.id, name: left ? note + ", " + sub : "" };
+    annRows.add(b); annRowSet(b);
     return b;
+  }
+  // Designer (17 Dec 2026): a row whose element is not on the page shown is no longer clickable (normal cursor, no hover
+  // fill); its C5 bubble says why — « Cet élément n’est plus sur la page. », or « … est sur une autre page : {site/path} »
+  // (the page cut in the middle with « … » when long) — and its name says it too, after its own. The host answers
+  // `annotation.where` when the list opens and again when the page changes (navigation, reload); a click whose element
+  // left meanwhile gets the same answer and the row switches.
+  const annWhere = new Map(), annRows = new Set(); let annShown = null;
+  const annOff = (id) => { const w = annWhere.get(id); return !!w && w.at !== "here"; };
+  function annWhyTip(w) {
+    if (w.at !== "other") return { text: tr("chat_cb_ann_gone") };
+    const [before, after] = tr("chat_cb_ann_other_page", "\u0000").split("\u0000");
+    return { before, what: w.page, after: after || "", plain: true };
+  }
+  function annRowSet(b) {
+    const w = annWhere.get(b._ann.id), off = annOff(b._ann.id);
+    b.classList.toggle("cb-annoff", off);
+    if (off) b.setAttribute("aria-disabled", "true"); else b.removeAttribute("aria-disabled");
+    const own = b._ann.name || b.querySelector(".cb-fn").textContent;
+    if (off) b.setAttribute("aria-label", own + ", " + failTipText(annWhyTip(w)));
+    else if (b._ann.name) b.setAttribute("aria-label", b._ann.name); else b.removeAttribute("aria-label");
+  }
+  function onAnnWhere(m) {
+    if (!Array.isArray(m.items)) return;
+    for (const it of m.items.slice(0, 50)) {
+      if (!it || typeof it.id !== "string" || it.id.length > 64 || !["here", "gone", "other"].includes(it.at)) continue;
+      annWhere.set(it.id, { at: it.at, page: typeof it.page === "string" ? it.page.slice(0, 300) : "" });
+    }
+    for (const b of annRows) {
+      if (!b.isConnected) { annRows.delete(b); continue; }
+      annRowSet(b);
+      if (cbTipFor === b || (b === annShown && annOff(b._ann.id))) cbTipShow(b, true);   // its bubble follows; the row just clicked says at once why nothing showed
+    }
+    annShown = null;
   }
   function cbChips(t, changes) {
     const groups = cbGroups(t, changes);
@@ -3723,6 +3979,8 @@
         for (const r of g.rows) L.append(annRow(r, false));
         if (g.rows.length && g.left.length) L.append(h("div", { class: "cb-rule cb-annrule", "aria-hidden": "true" }));
         for (const r of g.left) L.append(annRow(r, true));
+        const ids = g.rows.concat(g.left).map((r) => r.id).filter((id) => typeof id === "string" && id).slice(0, 50);
+        if (ids.length) post("annotation.where", { ids });   // Designer 17 Dec: where each element is, now
       } else if (g.key === "mcp") {   // cas 10: the tool's name, its server in grey
         for (const r of g.rows) { const rw = folderRow(r.name, r.server, r.failed ? failState(r) : null); if (r.failed) rw.classList.add("cb-failed"); cbTipBind(rw, failTipFor(r, cutText(rw, r.name + " · " + r.server))); L.append(rw); }
       }
@@ -3758,7 +4016,9 @@
         if (openKey === "mod") toggle("mod");
         undoneState = state;
         c.b.classList.add("undone"); c.b.setAttribute("aria-disabled", "true"); c.b.removeAttribute("aria-expanded"); c.b.removeAttribute("aria-label");
-        clear(c.b).append(icon("undo", "cb-ic"), h("span", { class: "cb-lb", text: tr("chat_cb_undone") }));
+        const w0 = state.back && !S.replay && c.b.animate ? c.b.getBoundingClientRect().width : 0;
+        clear(c.b).append(icon("undo", "cb-ic"), h("span", { class: "cb-lb", text: tr(state.back ? "chat_rw_undone" : "chat_cb_undone") }));   // QC chat 14: « Revenir »'s own word
+        if (w0) { c.b.lastChild.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: "ease-out" }); const w1 = c.b.getBoundingClientRect().width; if (!isReduced() && Math.abs(w1 - w0) >= 1) c.b.animate([{ width: w0 + "px" }, { width: w1 + "px" }], { duration: 120, easing: EASE_UI }); }
         return;
       }
       const nc = state.conflicts ? state.conflicts.length : 0;   // one sentence per number (« a » / « ont »), never glued from pieces
@@ -3884,20 +4144,69 @@
     shout(title + (BUB() ? ". Autoriser avec Entrée." : shown && shown.__enter ? (esc ? ". Autoriser avec Entrée, refuser avec Échap." : ". Autoriser avec Entrée.") : esc ? ". Refuser avec Échap." : "."));
   }
 
+  // Designer (17 Dec 2026, item 325): a « Copier » with its word (a code block, a file of the changes view) — copied: the
+  // word becomes « Copié » for 1.5 s and the icon the check, as the icon-only one; refused: the same bubble as the icon-only
+  // one. The button keeps the width of the longer of its two words (the other one sits under it, hidden): nothing moves.
   function copyButton(get, label) {
-    const word = BUB() ? "Copier" : tr("chat_cb_copy");
-    const b = h("button", { class: "btn-s", type: "button", "aria-label": label || word }, icon("copy"), h("span", { text: word }));
-    b.addEventListener("click", () => { lastCopy = b; post("copy", { text: get() }); });
+    const word = BUB() ? "Copier" : tr("chat_cb_copy"), done = BUB() ? "Copié" : tr("chat_cb_copied");
+    const w = h("span", { class: "cp-w", text: word, "data-w": done });
+    const b = h("button", { class: "btn-s cp-btn", type: "button", "aria-label": label || word }, h("i", { class: "cp-ic" }, icon("copy"), icon("check")), w);
+    copyWire(b, label || word, get, { el: w, word, done });
     return b;
   }
   let lastCopy = null;
+  // Designer (17 Dec 2026), an icon-only « Copier »: copied = the icon becomes a check (same size, same colour) for 1.5 s,
+  // 120 ms cross-fade (none under reduced motion), its bubble and its name « Copié » meanwhile; refused = the icon stays,
+  // nothing turns red, its C5 bubble shows by itself for 4 s (or as long as the pointer or the focus stays on it) with the
+  // reason and what to do; the screen reader hears the same sentence, once
+  function iconCopy(label, get) {
+    const b = h("button", { class: "icon-btn cp-btn", type: "button", "aria-label": label }, h("i", { class: "cp-ic" }, icon("copy"), icon("check")));
+    copyWire(b, label, get, null);
+    return b;
+  }
+  // the two share this: `word` (its span and its two words) for a button with a word, null for an icon alone; a second
+  // click in either state starts again from it; a button removed meanwhile is left alone (its timer stops there)
+  function copyWire(b, label, get, word) {
+    const C = b._cp = { label, word, state: "", timer: 0, until: 0 };
+    cbTipBind(b, () => (C.state === "fail" ? tr("chat_copy_failed_said") : word ? "" : C.state === "done" ? tr("chat_cb_copied") : label));
+    b.addEventListener("click", () => { lastCopy = b; post("copy", { text: get() }); });
+    const over = () => b.matches(":hover") || (document.activeElement === b && b.matches(":focus-visible"));
+    const leave = () => { if (C.state === "fail" && Date.now() >= C.until && !over()) copyReset(b); };
+    b.addEventListener("pointerleave", () => setTimeout(leave, 0)); b.addEventListener("blur", () => setTimeout(leave, 0));
+    C.over = over; b._cbHold = () => C.state === "fail" && Date.now() < C.until; b._cbAbove = () => C.state === "fail";
+  }
+  function copyReset(b) {
+    const C = b._cp; clearTimeout(C.timer); C.timer = 0;
+    const was = C.state; C.state = ""; b.classList.remove("done"); b.setAttribute("aria-label", C.label);
+    if (C.word) { C.word.el.textContent = C.word.word; C.word.el.dataset.w = C.word.done; }
+    if (cbTipFor === b) { if (!b.isConnected || (was === "fail" && !C.over())) cbTipHide(); else cbTipShow(b, true); }
+  }
+  function copyDone(b, ok) {
+    const C = b._cp; clearTimeout(C.timer); C.timer = 0;
+    if (!b.isConnected) { C.state = ""; return; }   // removed meanwhile (the thread or the view redrawn): nothing to show
+    if (ok) {
+      C.state = "done"; b.classList.add("done"); b.setAttribute("aria-label", C.word ? C.word.done : tr("chat_cb_copied"));
+      if (C.word) { C.word.el.textContent = C.word.done; C.word.el.dataset.w = C.word.word; }
+      if (cbTipFor === b) cbTipShow(b, true);
+      say(BUB() ? "Copié." : tr("chat_cb_copied_said"));
+      C.timer = setTimeout(() => copyReset(b), 1500);
+      return;
+    }
+    if (C.state === "done") copyReset(b);
+    C.state = "fail"; C.until = Date.now() + 4000;
+    cbTipShow(b, true);
+    say(tr("chat_copy_failed_said"));
+    C.timer = setTimeout(() => { C.timer = 0; if (!b.isConnected || !C.over()) copyReset(b); }, 4000);   // else: it goes when the pointer or the focus leaves
+  }
   function onCopyDone(m) {
     const b = lastCopy;
-    if (!b || !m.ok) return;
+    if (!b) return;
+    if (b._cp) { copyDone(b, !!m.ok); return; }
+    // QC chat 15: the bubble's own « Copier » (bCopy): a copy the clipboard refused is said, with its reason and what to do
+    if (!m.ok) { say(tr("chat_copy_failed_said")); return; }
     const span = b.querySelector("span");
-    const cb = !BUB();
-    if (span) { span.textContent = cb ? tr("chat_cb_copied") : "Copié"; setTimeout(() => { span.textContent = cb ? tr("chat_cb_copy") : "Copier"; }, 1500); }
-    say(cb ? tr("chat_cb_copied_said") : "Copié.");
+    if (span) { span.textContent = "Copié"; setTimeout(() => { span.textContent = "Copier"; }, 1500); }
+    say("Copié.");
   }
 
   // ---------------------------------------------------------------- changes view (checkpoint.viewChanges → changes.diff)
@@ -4107,32 +4416,36 @@
     closeFollows(t);
     if (t.b) bStatus(t);   // « S'est arrêté », or « Historique » (Paper 1AE7-0, 1AWI-0): no hover actions, no « Revenir » in the bubble
     else if (m.stopReason !== "error") t.el.appendChild(h("div", { class: "actions" },
-      h("button", { class: "icon-btn", type: "button", "aria-label": "Copier la réponse", onclick: (e) => { lastCopy = null; post("copy", { text: copyText }); } }, icon("copy")),
+      iconCopy("Copier la réponse", () => copyText),   // QC chat 15: its answer is said too; Designer 17 Dec: the check, or the bubble that says why
       h("button", { class: "icon-btn", type: "button", "aria-label": "Relancer", onclick: () => post("retry", { turnId: t.id }) }, icon("history"))));
-    if (!t.b && m.checkpointId && ID.test(m.checkpointId)) {
-      const u = S.users.get(t.userId);
-      if (u && !u.bubble.querySelector(".rewind")) u.bubble.appendChild(h("button", { class: "rewind", type: "button",
-        "aria-label": "Revenir à avant ce message", onclick: () => post("checkpoint.restore", { checkpointId: m.checkpointId }) }, icon("undo"), "Revenir"));
-    }
+    if (!t.b && m.checkpointId && ID.test(m.checkpointId)) rwButton(t, m.checkpointId);   // QC chat 14: it asks first
     t.el.classList.remove("live");
     if (t.cbt) holdLive(t);
     refreshWaiting();
     renderDock(true);
     placeholder();
-    noteNew(1);
+    noteNew(1, "message");
     stick();
     if (!S.replay) say(t.cbt ? (changes.length ? trp("chat_cb_done_files_said", changes.length) : notes[m.stopReason] || tr("chat_cb_done_said")) : changes.length ? "Terminé. " + plural(changes.length, "fichier modifié", "fichiers modifiés") + "." : notes[m.stopReason] || "Terminé.");
   }
   function onUndone(m) {
+    // QC chat 13 / 14: an edit's restore or a « Revenir » failed: said in its editor or its question, once — from any turn
+    // of what it took back (a partial restore is answered for the turns it did undo, not always the one asked)
+    if (!m.ok && S.undoWait && S.undoWait.turns.has(m.turnId)) { const f = S.undoWait.fn; S.undoWait = null; f(m); return; }
+    const back = m.ok && rwBack.has(m.turnId);   // QC chat 14: « Revenir » done — its own line says it (no « Modifications annulées. » per turn)
+    if (back) rwDone(m.turnId);
     const t = S.turns.get(m.turnId);
     if (!t || !t.changesEl) return;
-    t.changesEl._render(m.ok ? { undone: true } : { conflicts: m.conflicts && m.conflicts.length ? m.conflicts : null, message: m.conflicts && m.conflicts.length ? null : t.cbt ? (cbReason(m.message) ? tr("chat_cb_undo_failed_reason", cbReason(m.message)) : tr("chat_cb_undo_failed")) : m.message || "L'annulation n'a pas abouti." });
-    say(t.cbt ? tr(m.ok ? "chat_cb_undone_said" : "chat_cb_not_undone_said") : m.ok ? "Modifications annulées." : "Rien n'a été annulé.");
+    // QC chat 6: a host that says why (`why`) sends the whole sentence, its cause and what to do — shown as it is
+    const said = isStr(m.why, 40) && isStr(m.message, 400) && m.message.trim() ? m.message : "";
+    t.changesEl._render(m.ok ? { undone: true, back } : { conflicts: m.conflicts && m.conflicts.length ? m.conflicts : null, message: m.conflicts && m.conflicts.length ? null : said ? said : t.cbt ? (cbReason(m.message) ? tr("chat_cb_undo_failed_reason", cbReason(m.message)) : tr("chat_cb_undo_failed")) : m.message || "L'annulation n'a pas abouti." });
+    if (!back) say(t.cbt ? tr(m.ok ? "chat_cb_undone_said" : "chat_cb_not_undone_said") : m.ok ? "Modifications annulées." : "Rien n'a été annulé.");
   }
 
   function onError(m) {
     outboxEnd();
     if (m.scope === "composer") {
+      for (const k of Array.from(S.strips.keys())) if (S.strips.get(k).errorId) S.strips.delete(k);   // QC chat 1: the last refusal only
       S.strips.set("err:" + m.id, { id: "err:" + m.id, errorId: m.id, tone: "danger", text: m.message || m.title, action: (m.actions || [])[0] });
       renderDock(true);
       shout(m.title + ". " + (m.message || ""));
@@ -4153,62 +4466,348 @@
     const t = m.turnId && S.turns.get(m.turnId);
     if (t) { if (t.running) addSeg(t, { kind: "error", el: card, render() {} }); else t.el.appendChild(card); stick(); }
     else add(card);
-    noteNew(1);
+    noteNew(1, "message");
     shout(m.title + ". " + (m.message || ""));
   }
 
-  // edit a sent message (6.7 C)
+  // edit a sent message (6.7 C) — QC chat 13 (Designer, board « Modifier un message, images et éléments gardés »): the
+  // editor shows the message's images and elements as the input does (an image's × always, an element's on hover and
+  // focus) and sends them again. At its opening the host says which files changed since (`edit.files`): a switch, on by
+  // default, says they go back too and what is lost — the button is then « Revenir et renvoyer » (neutral: it loses
+  // changes), off « Renvoyer » (the accent). Sent, it stays open, its buttons in place at 32 % and inactive, until the
+  // answer: the thread redrawn (the message left) or a failure (`edit.failed`, or the restore's own `turn.undone`) — a
+  // red line says why and what to do (its raw cause in the chat's tooltip), « Réessayer » takes the focus; nothing typed,
+  // kept or queued is lost. « Annuler » / Échap keep what was written as a draft: the pencil opens it again as it was,
+  // while the conversation is open. The pencil is not shown while the agent works (the host refuses an edit then).
+  const edDrafts = new Map(); let draftsConv = "";
+  const EASE_UI = "cubic-bezier(0.2, 0, 0, 1)";
+  const edBase = (p) => String(p || "").split(/[\\/]/).filter(Boolean).pop() || String(p || "");
+  const edForm = (n) => (L10N.en ? n === 1 : n === 0 || n === 1) ? "_one" : "_other";
+  // its height glides (160 ms, the chat's entrance curve) when a line comes or goes; reduced: at once
+  function edGrow(ed, change) {
+    const anim = !isReduced() && !S.replay && ed.isConnected && !!ed.animate;
+    const from = anim ? ed.getBoundingClientRect().height : 0;
+    if (ed._grow) ed._grow.cancel();
+    change();
+    if (!anim) { stick(); return; }
+    const to = ed.getBoundingClientRect().height;
+    if (Math.abs(to - from) < 1) return;
+    const a = ed.animate([{ height: from + "px", overflow: "hidden" }, { height: to + "px", overflow: "hidden" }], { duration: 160, easing: CB_EASE });
+    ed._grow = a;
+    a.onfinish = a.oncancel = () => { if (ed._grow === a) ed._grow = null; stick(); };
+    stick();
+  }
+  const edFadeIn = (n) => { if (!S.replay && n.animate) n.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: "ease-out" }); };
+  // the button says what it does: « Réessayer » after a failure that may pass, « Revenir et renvoyer » while the switch is
+  // on, « Renvoyer » otherwise; its label cross-fades (120 ms) and its width glides (120 ms, --ease-ui)
+  function edGoUpdate(E) {
+    const back = !E.retry && E.files.length > 0 && E.restore;
+    const label = tr(E.retry ? "chat_edit_retry" : back ? "chat_edit_go_back" : "chat_edit_resend");
+    const go = E.go, t = go.firstChild;
+    if (t.textContent === label && go.classList.contains("primary") === !back) return;
+    const anim = !S.replay && go.isConnected && !!go.animate && t.textContent !== "";
+    const w0 = anim ? go.getBoundingClientRect().width : 0;
+    t.textContent = label; go.classList.toggle("primary", !back); go.classList.toggle("neutral", back);
+    if (!anim) return;
+    t.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: "ease-out" });
+    const w1 = go.getBoundingClientRect().width;
+    if (!isReduced() && Math.abs(w1 - w0) >= 1) go.animate([{ width: w0 + "px" }, { width: w1 + "px" }], { duration: 120, easing: EASE_UI });
+  }
+  // the images and elements, as in the input: an image's × always shown, an element's on hover and focus
+  function edParts(E) {
+    clear(E.parts);
+    for (const a of E.atts) {
+      const n = h("div", { class: "thumb", "data-att": a.id }, h("img", { src: a.thumb, alt: a.name, style: "width:100%;height:100%;object-fit:cover;border-radius:5px;display:block" }));
+      n.appendChild(h("button", { class: "x", type: "button", "aria-label": tr("chat_edit_remove_image"), onclick: () => edRemove(E, "atts", a.id, n) }, icon("close")));
+      E.parts.appendChild(n);
+    }
+    for (const e of E.els) {
+      const n = chipNode(Object.assign({ picked: true }, e), false);
+      n.appendChild(h("button", { class: "chip-x", type: "button", "aria-label": tr("chat_edit_remove", e.label), onclick: () => edRemove(E, "els", e.id, n) }, icon("close")));
+      E.parts.appendChild(n);
+    }
+    E.parts.hidden = !E.parts.firstChild;
+  }
+  // a part removed fades (120 ms), then its row closes up (120 ms, --ease-ui); the focus goes to the text
+  function edRemove(E, kind, id, node) {
+    if (E.state === "wait") return;
+    E[kind] = E[kind].filter((x) => x.id !== id);
+    edCan(E);
+    E.ta.focus({ preventScroll: true });
+    const done = () => edGrow(E.el, () => { node.remove(); E.parts.hidden = !E.parts.firstChild; });
+    if (isReduced() || S.replay || !node.animate) { done(); return; }
+    node.style.pointerEvents = "none";
+    const w = node.getBoundingClientRect().width;
+    node.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, easing: "ease-out", fill: "forwards" }).onfinish = () => {
+      node.style.overflow = "hidden";
+      node.animate([{ width: w + "px", marginRight: "0px" }, { width: "0px", marginRight: "-6px" }], { duration: 120, easing: EASE_UI, fill: "forwards" }).onfinish = done;
+    };
+  }
+  // the switch line: « Renvoyer fait aussi revenir 3 fichiers comme avant ce message. … sans retour possible. » — the
+  // chat's own switch (« Toujours autoriser »'s), the files' names in the tooltip of the count
+  function edFiles(E) {
+    const n = E.files.length;
+    edGrow(E.el, () => {
+      clear(E.filesEl);
+      E.filesEl.hidden = !n;
+      if (!n) return;
+      const [before, after] = tr("chat_edit_switch" + edForm(n), "\u0000").split("\u0000");
+      const count = h("b", { text: tr("chat_edit_files" + edForm(n), cbNum(n)) });
+      cbTipBind(count, () => E.files.join("\n"));
+      const sw = h("button", { class: "ed-sw", type: "button", role: "switch", "aria-checked": String(E.restore), "aria-description": E.files.map(edBase).join(", "),
+                               onclick: () => { if (E.state === "wait") return; E.restore = !E.restore; E.retry = false; sw.setAttribute("aria-checked", String(E.restore)); edGoUpdate(E); } },
+        h("span", { class: "sw" }, h("i")), h("span", { class: "ed-sw-t" }, before || "", count, after || ""));
+      E.sw = sw;
+      E.filesEl.appendChild(sw);
+    });
+    if (n) edFadeIn(E.filesEl);
+    edGoUpdate(E);
+  }
+  function edWait(E, on) {
+    E.state = on ? "wait" : "idle";
+    E.el.classList.toggle("wait", on);
+    E.ta.readOnly = on;
+    for (const b of E.el.querySelectorAll("button")) b.disabled = on;
+    if (!on) edCan(E);
+  }
+  // « Renvoyer » sends a text, or an image or an element alone (as the input does); with none of them it is disabled
+  const edHas = (E) => !!E.ta.value.trim() || E.els.length > 0 || E.atts.length > 0;
+  function edCan(E) { if (E.state !== "wait") E.go.disabled = !edHas(E); }
+  // a failure: the red line (why and what to do; a file's name in 500), its raw cause in the tooltip; a restore that can
+  // never pass (the files changed since, the restore point gone) turns the switch off and the button back to « Renvoyer »
+  function edFail(E, text, opts) {
+    edWait(E, false);
+    E.state = "failed";
+    E.retry = !!opts.retry;
+    if (opts.cut && E.sw) { E.restore = false; E.sw.setAttribute("aria-checked", "false"); }
+    const line = h("div", { class: "ed-fail", role: "alert" });
+    const bold = opts.bold && text.indexOf(opts.bold) >= 0 ? opts.bold : "";
+    if (bold) { const i = text.indexOf(bold); line.append(text.slice(0, i), h("b", { text: bold }), text.slice(i + bold.length)); } else line.textContent = text;
+    if (opts.detail) {
+      const did = "ed-d-" + (++edSeq);
+      line.tabIndex = 0; line.setAttribute("aria-describedby", did);
+      line.appendChild(h("span", { class: "sr-only", id: did, text: opts.detail }));
+      cbTipBind(line, () => opts.detail);
+    }
+    edGrow(E.el, () => { E.failEl.replaceWith(line); E.failEl = line; });
+    edFadeIn(line);
+    edGoUpdate(E);
+    E.go.focus({ preventScroll: true });
+    stick();
+  }
+  let edSeq = 0;
+  // the restore's own failure (`turn.undone`, ok false, for the turn after this message), in the editor's words
+  function edUndoFailed(E, m) {
+    const detail = isStr(m.detail, 300) ? m.detail : "", file = isStr(m.file, 260) ? m.file : "";
+    const names = (Array.isArray(m.conflicts) ? m.conflicts : []).filter((c) => isStr(c, 1000)).map(edBase);
+    const listed = names.slice(0, 3).join(", ") + (names.length > 3 ? ", …" : "");
+    if (m.why === "conflict") edFail(E, tr("chat_edit_fail_conflict", listed || file), { cut: true, bold: listed || file, detail });
+    else if (m.why === "gone") edFail(E, tr("chat_edit_fail_gone"), { cut: true, detail });
+    else if (m.why === "locked" && file) edFail(E, tr("chat_edit_fail_locked", file), { retry: true, bold: file, detail });
+    // a partial restore undid the turns: trying again could only answer « this restore point no longer exists » — the
+    // switch goes off, the button resends (the sentence says what to do)
+    else if (m.why === "partial" && isStr(m.message, 400) && m.message.trim()) edFail(E, m.message.trim() + " " + tr("chat_edit_not_sent"), { cut: true, bold: file, detail });
+    else edFail(E, tr("chat_edit_fail_misc"), { retry: true, detail });
+  }
   function startEdit(id) {
     const u = S.users.get(id);
-    if (!u || S.editing) return;
+    if (!u || S.editing || S.st.running) return;
     S.editing = id;
+    const d = edDrafts.get(id);
     const ta = h("textarea", { rows: "1", "aria-label": "Modifier le message" });
-    ta.value = u.text;
-    const warnEl = h("div", { class: "warn", hidden: true, role: "alert" });
-    const cancel = h("button", { class: "btn ghost", type: "button", onclick: () => endEdit() }, "Annuler");
-    const go = h("button", { class: "send ready", type: "button", "aria-label": "Renvoyer le message", onclick: () => submit() }, icon("arrowUp"));
-    const row = h("div", { class: "row" }, cancel, go);
-    const ed = h("div", { class: "editor" + (S.replay ? "" : " pop-in") }, ta, warnEl, row);
+    ta.value = d ? d.text : u.text;
+    const E = { id, ta, parts: h("div", { class: "thumbs ed-parts" }), filesEl: h("div", { class: "ed-files", hidden: true }), failEl: h("div", { class: "ed-fail", hidden: true }),
+                els: d ? d.els.slice() : u.els.slice(), atts: d ? d.atts.slice() : ((u.m && u.m.attachments) || []).filter(validAttachment),
+                files: [], restore: d ? d.restore : true, retry: false, state: "idle", sw: null };
+    E.cancel = h("button", { class: "btn ghost", type: "button", onclick: () => endEdit() }, tr("chat_edit_cancel"));
+    E.go = h("button", { class: "btn primary ed-go", type: "button", onclick: () => submit() }, h("span", { class: "ed-go-t" }));
+    E.row = h("div", { class: "row" }, E.cancel, E.go);
+    E.el = h("div", { class: "editor" + (S.replay ? "" : " pop-in") }, E.parts, ta, E.filesEl, E.failEl, E.row);
+    edParts(E); edGoUpdate(E); edCan(E);
     const fit = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 120) + "px"; };
-    ta.addEventListener("input", fit);
+    ta.addEventListener("input", fit); ta.addEventListener("input", () => edCan(E));
     ta.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); endEdit(); }
     });
-    function submit(restore) {
+    function submit() {
       const text = ta.value.trim();
-      if (!text) return;
-      post("message.edit", Object.assign({ messageId: id, text }, restore == null ? {} : { restore }));
-      if (restore != null) endEdit();
-      else u.pendingText = text;
+      if (!edHas(E) || E.state === "wait" || S.st.running) return;   // an image alone goes, as from the input
+      const restore = E.files.length > 0 && E.restore;
+      edWait(E, true);
+      S.undoWait = restore ? { turns: new Set([id.slice(1)]), fn: (m) => { if (u.editor === E) edUndoFailed(E, m); } } : null;
+      post("message.edit", { messageId: id, text, elements: E.els.map((x) => x.id), attachments: E.atts.map((x) => x.id), restore });
     }
-    u.editor = { el: ed, warn: warnEl, row, submit };
-    u.el.replaceChild(ed, u.row);
-    const under = u.el.querySelector(".um-attach"); if (under) under.hidden = true;
+    E.submit = submit;
+    u.editor = E;
+    u.el.replaceChild(E.el, u.row);
+    const under = u.el.querySelector(".um-attach"); if (under) under.hidden = true;   // its parts are in the editor
     u.el.style.alignItems = "stretch";
     fit(); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+    post("message.editOpen", { messageId: id });
   }
+  const edKeep = (id, E) => edDrafts.set(id, { text: E.ta.value, els: E.els.slice(), atts: E.atts.slice(), restore: E.restore });
+  // « Annuler » / Échap: closed, nothing sent, what was written kept as a draft (never while it waits for the host)
   function endEdit() {
     const u = S.users.get(S.editing);
-    S.editing = null;
+    if (u && u.editor && u.editor.state === "wait") return;
+    const id = S.editing;
+    S.editing = null; S.undoWait = null;
     if (!u || !u.editor) return;
+    edKeep(id, u.editor);
     u.el.replaceChild(u.row, u.editor.el);
     const under = u.el.querySelector(".um-attach"); if (under) under.hidden = false;
     u.el.style.alignItems = "";
     u.editor = null;
     const pencil = u.row.querySelector(".icon-btn"); if (pencil) pencil.focus();
   }
-  function onEditConfirm(m) {
+  // the thread redrawn: an edit that waited has left (its resend redraws the thread); one still open is kept as a draft
+  function edBeforeReset(conv) {
+    if (conv !== draftsConv) { edDrafts.clear(); draftsConv = conv; }
+    const u = S.editing && S.users.get(S.editing);
+    if (u && u.editor) { if (u.editor.state === "wait") edDrafts.delete(S.editing); else edKeep(S.editing, u.editor); }
+    S.undoWait = null; rwAsk = null; rwBack.clear();   // QC chat 14: its question goes with the thread
+  }
+  // QC chat 14 (Designer, board « « Revenir » demande d'abord »): « Revenir » sits under the bubble, left of the elements
+  // (shown on the message's hover or focus, never while the agent works); its click asks first, in the thread under the
+  // message: how many files go back (3 names at most, the rest in the tooltip) and how many turns' changes are lost, « sans
+  // retour possible ». « Annuler » is the safe choice (the accent, the focus); « Revenir » (neutral) answers only after
+  // 600 ms, as the permission card. Done: the question leaves, « 5 fichiers revenus comme avant ce message » (a status), the
+  // lost turns' chips say « Revenu en arrière », « Revenir » leaves this message. Failed: nothing moved, the question stays
+  // with a red line (why, what to do, the raw cause in the tooltip) and « Réessayer » when trying again may pass.
+  let rwAsk = null; const rwBack = new Set();
+  function rwButton(t, cp) {
+    const u = S.users.get(t.userId);
+    if (!u || u.el.querySelector(".rewind")) return;
+    let under = u.el.querySelector(".um-attach");
+    if (!under) { under = h("div", { class: "um-attach" }); u.el.appendChild(under); }
+    const btn = h("button", { class: "rewind", type: "button", "aria-label": tr("chat_rw_label"), "aria-haspopup": "dialog", onclick: () => rwOpen(u, t, cp, btn) }, icon("undo"), h("span", { text: tr("chat_rw_go") }));
+    under.insertBefore(btn, under.firstChild);
+  }
+  // a button's label changes: a cross-fade (120 ms), its width glides (120 ms, --ease-ui)
+  function btnSwap(btn, label, primary) {
+    const t = btn.firstChild;
+    if (t.textContent === label && btn.classList.contains("primary") === primary) return;
+    const anim = !S.replay && btn.isConnected && !!btn.animate && t.textContent !== "";
+    const w0 = anim ? btn.getBoundingClientRect().width : 0;
+    t.textContent = label; btn.classList.toggle("primary", primary); btn.classList.toggle("neutral", !primary);
+    if (!anim) return;
+    t.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: "ease-out" });
+    const w1 = btn.getBoundingClientRect().width;
+    if (!isReduced() && Math.abs(w1 - w0) >= 1) btn.animate([{ width: w0 + "px" }, { width: w1 + "px" }], { duration: 120, easing: EASE_UI });
+  }
+  function rwOpen(u, t, cp, btn) {
+    if (S.st.running || (rwAsk && rwAsk.state === "wait")) return;
+    if (rwAsk) { const same = rwAsk.btn === btn; rwClose(false); if (same) { btn.focus(); return; } }   // one question at a time
+    const all = Array.from(S.turns.values()), from = all.indexOf(t);
+    const turns = all.slice(Math.max(0, from)).filter((x) => x.changes && x.changes.length && !(x.changesEl && x.changesEl.querySelector(".undone")));
+    const files = []; for (const x of turns) for (const c of x.changes) if (!files.includes(c.path)) files.push(c.path);
+    const n = files.length, k = turns.length, q = ++edSeq;
+    const body = h("div", { class: "rw-b", id: "rw-b-" + q });
+    if (n) {
+      const [before, after] = tr("chat_rw_files" + edForm(n), cbNum(n), "\u0000").split("\u0000");
+      body.append(before);
+      files.slice(0, 3).map(edBase).forEach((f, j) => { if (j) body.append(", "); body.append(h("b", { text: f })); });
+      if (n > 3) { const more = h("span", { class: "rw-more", text: " " + tr("chat_rw_more" + edForm(n - 3), cbNum(n - 3)) }); cbTipBind(more, () => files.join("\n")); body.append(more); }
+      body.append(after || "");
+    }
+    if (k) body.append((n ? " " : "") + tr("chat_rw_turns" + edForm(k), cbNum(k)));
+    if (!n && !k) body.append(tr("chat_rw_nothing"));
+    const cancel = h("button", { class: "btn primary rw-cancel", type: "button", onclick: () => rwClose(true) }, h("span", { text: tr("chat_edit_cancel") }));
+    const go = h("button", { class: "btn neutral rw-go", type: "button", onclick: () => rwGo() }, h("span", { text: tr("chat_rw_go") }));
+    const el = h("div", { class: "rw-ask" + (S.replay ? "" : " pop-in"), role: "alertdialog", "aria-labelledby": "rw-t-" + q, "aria-describedby": "rw-b-" + q, "aria-description": files.join(", ") || null },
+      h("div", { class: "rw-tx" }, h("div", { class: "rw-t", id: "rw-t-" + q, text: tr("chat_rw_title") }), body),
+      h("div", { class: "row" }, cancel, go));
+    el.__shownAt = performance.now();
+    el.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); rwClose(true); } });
+    rwAsk = { el, u, t, cp, btn, cancel, go, n, turns, state: "idle", failEl: null };
+    btn.classList.add("rw-on"); btn.setAttribute("aria-expanded", "true");
+    u.el.after(el);
+    cancel.focus({ preventScroll: true });
+    stick();
+  }
+  function rwWait(on) {
+    const a = rwAsk; if (!a) return;
+    a.state = on ? "wait" : "idle";
+    a.el.classList.toggle("wait", on);
+    for (const x of a.el.querySelectorAll("button")) x.disabled = on;
+  }
+  function rwGo() {
+    const a = rwAsk;
+    if (!a || a.state === "wait" || performance.now() - (a.el.__shownAt || 0) < 600) return;   // a click that came with the question does not take files back
+    rwWait(true);
+    rwBack.clear(); for (const x of a.turns) rwBack.add(x.id); rwBack.add(a.t.id);
+    S.undoWait = { turns: new Set(rwBack), fn: (m) => { if (rwAsk === a) rwFail(m); } };
+    post("checkpoint.restore", { checkpointId: a.cp, turnId: a.t.id });   // its turn: the host answers a failure to it even when it does not know the checkpoint
+  }
+  // « Annuler », Échap (the focus back on « Revenir »), or done: it fades (120 ms) while the thread closes up (160 ms)
+  function rwClose(back) {
+    const a = rwAsk; if (!a || (a.state === "wait" && back)) return;
+    rwAsk = null; S.undoWait = null;
+    if (a.state !== "done") rwBack.clear();   // cancelled or failed: a later « Tout annuler » of these turns says its own result
+    a.btn.classList.remove("rw-on"); a.btn.removeAttribute("aria-expanded");
+    const el = a.el; el.inert = true; el.removeAttribute("role");
+    if (S.replay || !el.animate || !el.isConnected) el.remove();
+    else {
+      el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, easing: "ease-out", fill: "forwards" });
+      const hgt = el.getBoundingClientRect().height;
+      const done = () => { el.remove(); stick(); };
+      if (isReduced()) setTimeout(done, 120);
+      else { el.style.overflow = "hidden"; el.animate([{ height: hgt + "px", marginBottom: "0px" }, { height: "0px", marginBottom: -(parseFloat(getComputedStyle(log).rowGap) || 0) + "px" }], { duration: 160, easing: CB_EASE, fill: "forwards" }).onfinish = done; }
+    }
+    if (back && a.btn.isConnected) a.btn.focus({ preventScroll: true });
+  }
+  // done (the first `turn.undone` ok of its turns): the line under the bubble, « Revenir » leaves this message
+  function rwDone(turnId) {
+    const a = rwAsk;
+    if (!a || a.state !== "wait" || !rwBack.has(turnId)) return;
+    a.state = "done";
+    rwClose(false);
+    const line = h("div", { class: "rw-done", role: "status" }, icon("undo"), h("span", { text: a.n ? tr("chat_rw_done" + edForm(a.n), cbNum(a.n)) : tr("chat_rw_done_none") }));
+    a.u.el.appendChild(line); edFadeIn(line);
+    const b = a.btn;
+    if (S.replay || !b.animate) b.remove(); else { b.inert = true; b.animate([{ opacity: getComputedStyle(b).opacity }, { opacity: 0 }], { duration: 120, easing: "ease-out", fill: "forwards" }).onfinish = () => b.remove(); }
+    if (document.activeElement === document.body || !document.activeElement || a.el.contains(document.activeElement)) cin.focus({ preventScroll: true });
+    stick();
+  }
+  function rwFail(m) {
+    const a = rwAsk; if (!a) return;
+    rwWait(false);
+    a.state = "failed"; rwBack.clear();   // nothing of it is « Revenu en arrière »: a later « Tout annuler » says its own result
+    const detail = isStr(m.detail, 300) ? m.detail : "", file = isStr(m.file, 260) ? m.file : "";
+    const names = (Array.isArray(m.conflicts) ? m.conflicts : []).filter((c) => isStr(c, 1000)).map(edBase);
+    const listed = names.slice(0, 3).join(", ") + (names.length > 3 ? ", …" : "");
+    let text, bold = "", retry = true;
+    if (m.why === "conflict") { text = tr("chat_rw_fail_conflict", listed || file); bold = listed || file; retry = false; }
+    else if (m.why === "gone") { text = tr("chat_rw_fail_gone"); retry = false; }
+    else if (m.why === "locked" && file) { text = tr("chat_rw_fail_locked", file); bold = file; }
+    else if (m.why === "partial" && isStr(m.message, 400) && m.message.trim()) { text = m.message.trim(); bold = file; retry = false; }   // the turns are undone: a retry could only fail
+    else text = tr("chat_rw_fail_misc");
+    const line = h("div", { class: "ed-fail", role: "alert" });
+    if (bold && text.indexOf(bold) >= 0) { const i = text.indexOf(bold); line.append(text.slice(0, i), h("b", { text: bold }), text.slice(i + bold.length)); } else line.textContent = text;
+    if (detail) { const did = "rw-d-" + (++edSeq); line.tabIndex = 0; line.setAttribute("aria-describedby", did); line.appendChild(h("span", { class: "sr-only", id: did, text: detail })); cbTipBind(line, () => detail); }
+    edGrow(a.el, () => { if (a.failEl) a.failEl.replaceWith(line); else a.el.querySelector(".row").before(line); a.failEl = line; });
+    edFadeIn(line);
+    if (retry) {
+      btnSwap(a.go, tr("chat_edit_retry"), true); a.cancel.classList.replace("primary", "ghost");
+      a.go.focus({ preventScroll: true });
+    } else {
+      a.go.remove(); a.cancel.classList.replace("ghost", "primary");
+      a.cancel.focus({ preventScroll: true });
+    }
+    stick();
+  }
+  function onEditFiles(m) {
     const u = S.users.get(m.messageId);
     if (!u || !u.editor) return;
-    const files = (m.files || []).filter((f) => typeof f === "string");
-    clear(u.editor.warn).append("Des fichiers ont changé depuis ce message : ", h("b", { text: files.join(", ") }), ". Les restaurer avant de reprendre ?");
-    u.editor.warn.hidden = false;
-    clear(u.editor.row).append(
-      h("button", { class: "btn ghost", type: "button", onclick: () => endEdit() }, "Annuler"),
-      h("button", { class: "btn", type: "button", onclick: () => u.editor.submit(false) }, "Renvoyer sans restaurer"),
-      h("button", { class: "btn primary", type: "button", onclick: () => u.editor.submit(true) }, "Restaurer et renvoyer"));
-    u.editor.row.lastChild.focus();
+    u.editor.files = (m.files || []).filter((f) => isStr(f, 1000)).slice(0, 40);
+    edFiles(u.editor);
+  }
+  function onEditFailed(m) {
+    const u = S.users.get(m.messageId);
+    if (!u || !u.editor) return;
+    S.undoWait = null;
+    edFail(u.editor, isStr(m.message, 400) && m.message ? m.message : tr("chat_edit_not_sent"), { retry: m.why === "busy" || m.why === "unusable", cut: m.why === "restoreGone" });   // no snapshot any more: the switch goes off
   }
 
   // ---------------------------------------------------------------- first run (6.2) and empty chat (6.7 A)
@@ -4270,14 +4869,109 @@
   }
 
   // ---------------------------------------------------------------- history (6.7 B)
-  let histTimer = 0;
+  let histTimer = 0, histLeave = 0;
+  // QC chat 8: the history leaves as it came, backwards — opacity 1 → 0, translateY(0 → −6px), 120 ms CSS ease-out; hidden
+  // only at the end. Meanwhile it is inert and lets the pointer through, aria-expanded is false and the focus is back on its
+  // button at once. Opened again meanwhile: the entrance starts from the opacity it had. Reduced motion: hidden at once.
+  // QC chat 12 (Designer, board « Nouveau chat pendant le travail »): while the agent works, « + » (the header's, the
+  // history's « Nouveau ») and another conversation of the history ask first — a stopped turn does not resume and its
+  // queue is thrown away. The question hangs 4 under what was clicked, the panel's width less 8 a side; it says what
+  // stops, what stays (the files already changed in this turn) and what is lost (the queue). « Continuer ici » is the safe
+  // choice, in the profile's accent, with the focus; Échap or a click outside is « Continuer ici », the focus back on the
+  // button. Only « Arrêter et ouvrir » posts `newChat` / `history.select`. No turn: it opens at once, as before.
+  let busyAsk = null, busySeq = 0;
+  const cbUpperFirst = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);   // « l'agent travaille encore » starts a title
+  function busyFiles() {   // the files changed so far in the running turn (as its chips count them: a failed or cut change is none)
+    const t = S.lastTurn && S.turns.get(S.lastTurn);
+    if (!t || !t.running) return 0;
+    const paths = new Set();
+    for (const s of t.segs || []) if (s.kind === "steps") for (const x of s.tools) {
+      if (!["edit", "delete", "move"].includes(x.kind) || x.refused || x.notStarted || isRunning(x) || x.stopped || x.status === "failed") continue;
+      const p = (x.locations || []).map((l) => l && l.path).find((q) => typeof q === "string" && q); if (p) paths.add(p);
+    }
+    return paths.size;
+  }
+  // its place: under its button or row (over it when the panel has no room under), redrawn with the history's list
+  function busyPlace() {
+    const a = busyAsk; if (!a) return;
+    const at = a.sel ? historyEl.querySelector(a.sel) : a.anchor;
+    if (!at || !at.isConnected || (a.inHistory && (!S.historyOpen || historyEl.hidden))) { busyClose(false); return; }
+    if (at !== a.anchor) { a.anchor.classList.remove("ask-on"); a.anchor = at; at.classList.add("ask-on"); }
+    const ar = app.getBoundingClientRect(), r = at.getBoundingClientRect();
+    a.el.style.left = (ar.left + 8) + "px"; a.el.style.width = Math.max(0, ar.width - 16) + "px";
+    const hgt = a.el.offsetHeight, under = r.bottom + 4;
+    const top = under + hgt <= ar.bottom - 8 || r.top - 4 - hgt < ar.top + 8 ? under : r.top - 4 - hgt;
+    a.el.style.top = top + "px";
+    a.el.style.setProperty("--origin", top === under ? "top center" : "bottom center");
+  }
+  function busyClose(back) {
+    const a = busyAsk; if (!a) return;
+    busyAsk = null;
+    a.anchor.classList.remove("ask-on");
+    document.removeEventListener("pointerdown", a.outside, true);
+    if (a.inHistory) historyEl.removeEventListener("scroll", busyPlace);
+    window.removeEventListener("resize", busyPlace);
+    const el = a.el;
+    el.classList.add("ask-out"); el.inert = true; el.removeAttribute("role"); el.setAttribute("aria-hidden", "true");
+    setTimeout(() => el.remove(), 140);   // 120 ms + one image (a hidden page never sends animationend)
+    const at = a.sel && !a.anchor.isConnected ? historyEl.querySelector(a.sel) : a.anchor;   // its row drawn again meanwhile
+    if (back && at && at.isConnected) at.focus({ preventScroll: true });
+  }
+  function askWhileWorking(anchor, title, go, same) {
+    if (same && S.st.running) { toggleHistory(false); return; }   // the conversation already open: back to it (the host would stop the turn to open it again)
+    if (!S.st.running || same) { go(); return; }
+    if (busyAsk) { const was = busyAsk.anchor; busyClose(true); if (was === anchor) return; }
+    closeMenu();
+    const files = busyFiles(), queued = S.queue.length, n = ++busySeq;
+    const body = [title ? tr("chat_busy_open", title) : tr("chat_busy_new"),
+      files === 0 ? tr("chat_busy_kept") : files === 1 ? tr("chat_busy_kept_one") : tr("chat_busy_kept_other", cbNum(files))];
+    if (queued) body.push(queued === 1 ? tr("chat_busy_queue_one") : tr("chat_busy_queue_other", cbNum(queued)));
+    const keep = h("button", { class: "btn primary", type: "button", onclick: () => busyClose(true) }, tr("chat_busy_keep"));
+    const stop = h("button", { class: "btn neutral", type: "button", onclick: () => { busyClose(false); go(); } }, tr("chat_busy_stop"));
+    const el = h("div", { class: "ask", role: "alertdialog", "aria-modal": "true", "aria-labelledby": "ask-t-" + n, "aria-describedby": "ask-b-" + n },
+      h("div", { class: "ask-tx" }, h("div", { class: "ask-t", id: "ask-t-" + n, text: tr("chat_busy_title", cbUpperFirst(curAgentName())) }), h("div", { class: "ask-b", id: "ask-b-" + n, text: body.join(" ") })),
+      h("div", { class: "ask-ft" }, keep, stop));
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); busyClose(true); }
+      else if (e.key === "Tab") { e.preventDefault(); (document.activeElement === keep ? stop : keep).focus(); }   // Tab stays in the question
+    });
+    const inHistory = historyEl.contains(anchor);
+    const sel = !inHistory ? "" : anchor.dataset.hid ? '.hrow[data-hid="' + anchor.dataset.hid + '"]' : anchor.dataset.hlid ? '.hl-open[data-hlid="' + anchor.dataset.hlid + '"]' : anchor.classList.contains("h-new") ? ".h-new" : "";
+    busyAsk = { el, anchor, inHistory, sel };
+    busyAsk.outside = (e) => { if (busyAsk && !el.contains(e.target) && !busyAsk.anchor.contains(e.target)) busyClose(true); };   // its own button: its click closes it
+    document.addEventListener("pointerdown", busyAsk.outside, true);
+    if (inHistory) historyEl.addEventListener("scroll", busyPlace);
+    window.addEventListener("resize", busyPlace);
+    anchor.classList.add("ask-on");
+    menuLayer.appendChild(el);
+    busyPlace();
+    keep.focus({ preventScroll: true });
+  }
   function toggleHistory(force) {
     const open = force != null ? force : !S.historyOpen;
+    const was = S.historyOpen;
     S.historyOpen = open;
     histBtn.setAttribute("aria-expanded", String(open));
-    historyEl.hidden = !open;
-    if (open) { closeMenu(); post("history.open"); renderHistory(); const i = historyEl.querySelector("input"); if (i) i.focus(); }
-    else histBtn.focus();
+    clearTimeout(histLeave);
+    if (open) {
+      const leaving = historyEl.classList.contains("h-out");
+      const from = leaving ? parseFloat(getComputedStyle(historyEl).opacity) : null;
+      historyEl.classList.remove("h-out"); historyEl.inert = false; historyEl.hidden = false;
+      if (leaving && !isReduced() && historyEl.animate) {
+        historyEl.style.animation = "none";   // the CSS entrance would start from 0 again
+        historyEl.animate([{ opacity: from, transform: "translateY(" + (-6 * (1 - from)) + "px)" }, { opacity: 1, transform: "none" }], { duration: 180, easing: "cubic-bezier(0.23, 1, 0.32, 1)" });
+      }
+      closeMenu(); post("history.open"); renderHistory(); const i = historyEl.querySelector("input"); if (i) i.focus();
+      return;
+    }
+    if (busyAsk && busyAsk.inHistory) busyClose(false);   // QC chat 12: its question goes with the history
+    const end = () => { historyEl.hidden = true; historyEl.classList.remove("h-out"); historyEl.inert = false; historyEl.style.animation = ""; };
+    if (was && !historyEl.hidden && !isReduced() && !S.replay) {
+      if (historyEl.getAnimations) for (const a of historyEl.getAnimations()) if (!(window.CSSAnimation && a instanceof CSSAnimation)) a.cancel();   // a re-entry still running
+      historyEl.style.animation = ""; historyEl.classList.add("h-out"); historyEl.inert = true;
+      histLeave = setTimeout(end, 140);
+    } else end();
+    histBtn.focus();
   }
   function relTime(iso) {
     const t = Date.parse(iso); if (!t) return "";
@@ -4298,7 +4992,7 @@
     input.value = q;
     input.addEventListener("input", () => { clearTimeout(histTimer); histTimer = setTimeout(() => post("history.search", { query: input.value }), 120); renderHistoryList(); });
     historyEl.appendChild(h("div", { class: "search" }, icon("search"), input,
-      h("button", { class: "btn-s", type: "button", onclick: () => { toggleHistory(false); post("newChat"); } }, icon("plus"), "Nouveau")));
+      h("button", { class: "btn-s h-new", type: "button", onclick: (e) => askWhileWorking(e.currentTarget, null, () => { toggleHistory(false); post("newChat"); }) }, icon("plus"), "Nouveau")));   // QC chat 12
     historyEl.appendChild(h("div", { class: "hlist", role: "group", "aria-label": "Conversations", style: "display:flex;flex-direction:column;gap:4px" }));
     historyEl.addEventListener("keydown", histKeys);
     renderHistoryList();
@@ -4317,12 +5011,14 @@
     const list = historyEl.querySelector(".hlist");
     if (!list) return;
     clear(list);
-    const q = (historyEl.querySelector("input").value || "").toLowerCase();
+    const input = historyEl.querySelector("input"); input.removeAttribute("aria-describedby");   // QC chat 17: set again with its line
+    const q = (input.value || "").toLowerCase();
     const items = ((S.history && S.history.items) || []).filter((it) => !q || (it.title + " " + (it.subtitle || "") + " " + (it.siteLabel || "")).toLowerCase().includes(q));
     if (!S.history) { list.appendChild(h("div", { class: "hnone", text: "Chargement…" })); return; }
     if (!items.length) { list.appendChild(h("div", { class: "hnone", role: "status", text: q ? "Aucune conversation ne contient « " + q + " »." : "Aucune conversation pour l'instant." })); return; }
     const mine = items.filter((i) => i.thisSite), others = items.filter((i) => !i.thisSite);
-    const row = (it, other) => h("button", { class: "hrow", type: "button", "aria-current": it.current ? "true" : null, onclick: () => { post("history.select", { id: it.id }); toggleHistory(false); } },
+    const row = (it, other) => h("button", { class: "hrow", type: "button", "data-hid": it.id, "aria-current": it.current ? "true" : null,
+      onclick: (e) => askWhileWorking(e.currentTarget, it.title, () => { post("history.select", { id: it.id }); toggleHistory(false); }, !!it.current) },   // QC chat 12
       agentIcon({ icon: it.agentIcon, id: it.agentIcon }),
       h("span", { class: "grow" }, h("span", { class: "t", text: it.title }), h("span", { class: "s", title: other && it.siteLabel ? it.siteLabel : null, text: other ? [isStr(it.folderName, 200) && it.folderName || it.siteLabel, it.subtitle].filter(Boolean).join(" · ") : it.subtitle || "" })),
       it.running ? h("span", { class: "live" }, h("i"), "En cours") : h("span", { class: "when", text: relTime(it.updatedAt) }));
@@ -4330,6 +5026,33 @@
     const here = folderName(S.st.folder) || (S.st.site ? S.st.site.label : "");
     if (mine.length) { list.appendChild(h("div", { class: "hsec", text: "Ce site" + (here ? " · " + here : "") })); mine.forEach((i) => list.appendChild(row(i, false))); }
     if (others.length) { list.appendChild(h("div", { class: "hsec" + (mine.length ? " next" : ""), text: "Autres sites" })); others.forEach((i) => list.appendChild(row(i, true))); }
+    if (!q) list.appendChild(histLimit(input));   // QC chat 17: not during a search
+    busyPlace();   // QC chat 12: the question follows its row, redrawn (« En cours » changes while the agent works)
+  }
+
+  // QC chat 17 (Designer, board « Limite des 200 conversations »): the store keeps the 200 most recent conversations, all
+  // sites together; the history's last line says so (12/16, white 50 %, 12 8 4, it scrolls with the list). From 190 on:
+  // white, the count in 500, the next one deleted (its site, its date), how to keep it, and a button that opens it (24
+  // high, #292929, 13 500; a long title cut by « … » on one line, whole in the tooltip). Near the limit it also describes
+  // the search field. No motion of its own: it comes with the list.
+  function histLimit(input) {
+    const H = S.history, max = H.max || 200, total = H.total, o = H.oldest;
+    const el = h("div", { class: "hlimit", id: "hlimit" });
+    if (!o || total == null || total < max - 10) { el.textContent = tr("chat_hist_limit", cbNum(max)); return el; }
+    el.classList.add("near");
+    const t = Date.parse(o.updatedAt);
+    const when = t ? new Intl.DateTimeFormat(L10N.en ? "en-US" : "fr-FR", { day: "numeric", month: "short" }).format(new Date(t)) : "";
+    const [a, z] = tr("chat_hist_limit_near", "\u0000", o.title, o.siteLabel, when).split("\u0000");
+    const p = h("p", null, a, h("b", { text: tr("chat_hist_limit_count", cbNum(total), cbNum(max)) }), z || "");
+    const [x, y] = tr("chat_hist_open", "\u0000").split("\u0000");
+    const tl = h("span", { class: "hl-t", text: o.title });
+    const btn = h("button", { class: "hl-open", type: "button", "data-hlid": o.id, "aria-label": tr("chat_hist_open", o.title),
+      onclick: () => o.thisSite ? askWhileWorking(btn, o.title, () => { post("history.select", { id: o.id }); toggleHistory(false); }, false)
+                                : (post("history.openOldest", { id: o.id }), toggleHistory(false)) }, h("span", { text: x }), tl, h("span", { text: y || "" }));
+    cbTipBind(btn, () => (tl.scrollWidth > tl.clientWidth + 0.5 ? o.title : ""));
+    el.append(p, btn);
+    input.setAttribute("aria-describedby", "hlimit");
+    return el;
   }
 
   // ---------------------------------------------------------------- header
@@ -4450,10 +5173,10 @@
     "turn.end": (m) => ID.test(m.turnId), "turn.undone": (m) => ID.test(m.turnId),
     error: (m) => ID.test(m.id) && isStr(m.title, 500), strip: (m) => ID.test(m.id), queue: (m) => Array.isArray(m.items),
     history: (m) => Array.isArray(m.items), "element.attached": (m) => validElement(m.element), "attachment.added": (m) => validAttachment(m.attachment),
-    "pick.state": (m) => typeof m.active === "boolean", "bubble.shown": () => true, "bubble.side": (m) => m.phase === "out" || m.phase === "in", mentions: (m) => isStr(m.query, 200), commands: (m) => Array.isArray(m.items),
+    "pick.state": (m) => typeof m.active === "boolean", "bubble.shown": () => true, "bubble.region": (m) => Number.isSafeInteger(m.seq) && m.seq > 0, "bubble.side": (m) => m.phase === "out" || m.phase === "in", mentions: (m) => isStr(m.query, 200), commands: (m) => Array.isArray(m.items),
     usage: (m) => Number.isFinite(m.used) && Number.isFinite(m.size) && m.used >= 0 && m.size >= 0,
     layout: (m) => m.mode === "panel" || m.mode === "bubble",
-    "changes.diff": (m) => ID.test(m.turnId) && Array.isArray(m.diffs), "edit.confirm": (m) => ID.test(m.messageId), state: (m) => true, hello: (m) => true, focus: () => true, "copy.done": () => true, "pointer.leave": () => true,
+    "changes.diff": (m) => ID.test(m.turnId) && Array.isArray(m.diffs), "edit.files": (m) => ID.test(m.messageId) && Array.isArray(m.files), "edit.failed": (m) => ID.test(m.messageId), state: (m) => true, hello: (m) => true, focus: () => true, "copy.done": () => true, "pointer.leave": () => true,
   };
 
   // ---------------------------------------------------------------- dispatch
@@ -4462,23 +5185,34 @@
       // Saut #18: sent again when « Réduire les animations » changes — the class follows it both ways
       document.documentElement.classList.toggle("reduce-motion", !!m.reducedMotion); app.removeAttribute("aria-busy");
       S.hostShown = m.bubbleShown === true;   // saut #2: this host says when it shows the bubble (`bubble.shown`)
+      S.regionAck = m.regionAck === true;   // region handshake: this host says when the region of a `bubble.size` is set
+      if (!S.regionAck) for (const w of regionWaits.slice()) regionRun(w);
       gaugeSnapNext = true;   // the panel greeted again (reopened): the gauge's next value is drawn at once
       // B 1.10: the browser's own words for the compact turn (src/i18n-catalog.inc, chat_cb_*), in its language
       L10N.en = m.locale === "en";
       if (m.strings && typeof m.strings === "object" && !Array.isArray(m.strings)) {
         const out = {};
-        for (const k of Object.keys(m.strings)) if (/^chat_cb_[a-z_]{1,40}$/.test(k) && isStr(m.strings[k], 200)) out[k] = m.strings[k];
+        // every id the host sends (PanelStrings: chat_cb_*, and the quality pass's chat_rw_*, chat_edit_*, chat_mode_*,
+        // agents_action_update…): only chat_cb_* were kept, so an English browser showed the pass's words in French
+        for (const k of Object.keys(m.strings).slice(0, 1000)) if (/^[a-z][a-z0-9_]{1,60}$/.test(k) && isStr(m.strings[k], 400)) out[k] = m.strings[k];
         L10N.strings = out;
       }
     },
     state(m) {
       const keys = ["site", "folder", "folderSuggestion", "askFolder", "agents", "agentId", "model", "efforts", "effort", "modes", "mode", "conversation", "running", "suggestions", "capabilities", "disabledReason"];
       holdModelLists(m);   // the model menu open: its lists and the chosen model wait for its closing
+      if ("folder" in m && m.folder && m.folder.path !== (S.st.folder && S.st.folder.path)) for (const k of Array.from(S.strips.keys())) if (S.strips.get(k).errorId) S.strips.delete(k);   // QC chat 1: a folder chosen
       for (const k of keys) if (k in m) S.st[k] = m[k];
+      app.classList.toggle("turn-on", !!S.st.running);   // QC chat 13: no pencil while the agent works
+      if (S.st.running && rwAsk && rwAsk.state !== "wait") rwClose(false);   // QC chat 14: nor a « Revenir » question
       S.st.agents = (S.st.agents || []).filter((a) => a && ID.test(a.id) && isStr(a.name, 100));
       if (!S.st.agentId && S.st.agents[0]) S.st.agentId = S.st.agents[0].id;
       renderHeader(); renderComposerBar(); updateView(); renderDock(); refreshWaiting();
       if (S.historyOpen) renderHistoryList();
+      // Designer (17 Dec 2026): the agent finished while « … travaille encore » was asked: it closes with its drawn exit, what
+      // was asked does not start, nothing on screen; « L’agent a terminé. » politely, the focus back on its button (after the
+      // history is drawn again: its row is a new one)
+      if (!S.st.running && busyAsk) { busyClose(true); say(tr("chat_busy_finished")); }
       refreshModelMenu();   // #128 v2: an open model menu follows what is not held (a provider's state), never a new list
     },
     // B 1.8: the page's layout — the panel on the right (default) or the comment-mode bubble. Sent at each opening and switch.
@@ -4508,9 +5242,10 @@
       if (opening) ackSoon(); else publishSize();
     },
     "thread.reset"(m) {
+      const conv = isStr(m.conversationId, 128) ? m.conversationId : "";
+      edBeforeReset(conv);   // QC chat 13
       stashDraft();
       resetThread();
-      const conv = isStr(m.conversationId, 128) ? m.conversationId : "";
       // H1's measure (opening < 150 ms): a long conversation draws its last exchanges first — what the bubble shows, at the
       // end — and the older ones right after the first image, put above without moving what is seen
       const gen = ++resetGen;
@@ -4573,7 +5308,12 @@
       for (const q of S.queue) outboxEnd(q.text);
       renderDock();
     },
-    history(m) { S.history = { items: m.items.filter((i) => i && ID.test(i.id) && isStr(i.title, 300)), query: m.query }; if (S.historyOpen) renderHistoryList(); },
+    history(m) {
+      const o = m.oldest && ID.test(m.oldest.id) && isStr(m.oldest.title, 300) ? { id: m.oldest.id, title: m.oldest.title, siteLabel: isStr(m.oldest.siteLabel, 300) ? m.oldest.siteLabel : "", updatedAt: isStr(m.oldest.updatedAt, 40) ? m.oldest.updatedAt : "", thisSite: m.oldest.thisSite === true } : null;
+      S.history = { items: m.items.filter((i) => i && ID.test(i.id) && isStr(i.title, 300)), query: m.query,
+                    total: Number.isInteger(m.total) && m.total >= 0 ? m.total : null, max: Number.isInteger(m.max) && m.max > 0 ? m.max : 200, oldest: o };   // QC chat 17
+      if (S.historyOpen) renderHistoryList();
+    },
     "element.attached"(m) {
       if (BUB()) return;   // cv4 R35 / R7: the bubble's element is implicit — a chip never lands in a bubble
       if (S.cEls.has(m.element.id)) return;
@@ -4582,11 +5322,11 @@
       S.picking = false; renderComposerBar();
       say("Élément " + m.element.label + " ajouté.");
     },
-    "attachment.added"(m) { S.cAtt.set(m.attachment.id, m.attachment); renderThumbs(); updateSend(); say("Image " + m.attachment.name + " jointe."); },
+    "attachment.added"(m) { S.cAtt.set(m.attachment.id, m.attachment); clearComposerErrors(); renderThumbs(); updateSend(); say("Image " + m.attachment.name + " jointe."); },
     "pick.state"(m) { S.picking = m.active; renderComposerBar(); },   // B 1.7: the button's aria-pressed says it (the browser announces the change)
     mentions(m) { S.mentions = { query: m.query, elements: (m.elements || []).filter(validElement), files: (m.files || []).filter((f) => f && isStr(f.path, 1000)) }; if (S.menu && S.menu.combo === "@" && mentionCtx) openMentionMenu(mentionCtx.q, mentionCtx.node, mentionCtx.offset); },
     commands(m) { S.commands = m.items.filter((c) => c && isStr(c.name, 80) && /^[\w-]+$/.test(c.name)); },
-    "edit.confirm": onEditConfirm,
+    "edit.files": onEditFiles, "edit.failed": onEditFailed,   // QC chat 13
     focus() {
       app.classList.remove("b-out");
       // SEC-23: the card, never its « Autoriser ». (Until O10 the card was drawn again — and focused again — by each request
@@ -4596,7 +5336,7 @@
       else if (BUB() && S.st.running) app.focus({ preventScroll: true });   // no input during a turn (after an error the input is out of sight but takes what is written: H1 monkey #29)
       else cin.focus();
     },
-    "copy.done": onCopyDone, "changes.diff": onChangesDiff,
+    "copy.done": onCopyDone, "annotation.where": onAnnWhere, "changes.diff": onChangesDiff,
     usage(m) { S.usage = m.size > 0 ? { used: Math.min(m.used, m.size), size: m.size } : null; renderGauge(true); },
     // M2 / F4 (review): a real closing decided by the host (click elsewhere, element gone, mode switch, Échap): the surface goes at
     // once (no animation), inert and hidden from screen readers; the draft is put aside and the thread emptied, so the next
@@ -4618,6 +5358,7 @@
     },
     // Saut #2: the host shows the surface now (its region set): the entrance starts with what is seen
     "bubble.shown"() { if (BUB()) bShownNow(); },
+    "bubble.region"(m) { regionSet(m.seq); },   // region handshake: the region of that `bubble.size` is set (whenRegion)
     // Bubble changing side (Designer, 15 Dec 2026: it never passes over its element): see bSwap
     "bubble.side"(m) { if (BUB()) bSwap(m.phase, m.side, m.moved === true); },
     "pointer.leave"() { tipHide(); chipHover(null, false); },   // B 1.5: the host saw the cursor leave the panel
@@ -4650,8 +5391,10 @@
     for (const r of m.rows) {
       if (!r || !["claude", "codex"].includes(r.id) || !isStr(r.name, 60) || !TA_INKS.includes(r.ink) || !isStr(r.status, 200)) return null;
       const a = r.action && TA_ACTS.includes(r.action.id) && isStr(r.action.label, 60) ? { id: r.action.id, label: r.action.label, strong: !!r.action.strong } : null;
+      const cp = r.copy && typeof r.copy.ok === "boolean" && isStr(r.copy.text, 200) ? { ok: r.copy.ok, text: r.copy.text, detail: isStr(r.copy.detail, 300) ? r.copy.detail : "" } : null;   // QC chat 9
       rows.push({ id: r.id, name: r.name, icon: TA_ICONS.includes(r.icon) ? r.icon : "", ink: r.ink, status: r.status, animate: r.animate === true,
-                  note: isStr(r.note, 300) ? r.note : "", manual: isStr(r.manual, 80) ? r.manual : "", action: a });
+                  note: isStr(r.note, 300) ? r.note : "", manual: isStr(r.manual, 80) ? r.manual : "", action: a,
+                  reason: isStr(r.reason, 400) ? r.reason : "", detail: isStr(r.detail, 300) ? r.detail : "", manualFirst: r.manualFirst === true, copy: cp });   // QC chat 5
     }
     return { show: m.show, title: m.title, body: m.body, note: m.note, accent: /^#[0-9A-Fa-f]{6}$/.test(m.accent || "") ? m.accent : "", hint: isStr(m.hint, 200) ? m.hint : "", rows };
   }
@@ -4685,7 +5428,52 @@
   // Its rows are now updated in place: the morph never leaves the page while it plays.
   // Cards #11: an install that ends cut from the morph to the still icon in one image; the morph now fades out over the
   // still icon (150 ms, its own colour kept), as the tutorial's ending fades into the error icon.
+  // QC chat 5 / 9 (Designer, boards « Raison d'un échec d'installation » and « Installer moi-même, copie visible »): a failed
+  // row (its « Réessayer ») says why under its state — the note's 13/17 #8C8C8C, the whole column wide — then its actions on
+  // a line of their own (padding-top 6): « Réessayer » (neutral) and the « Installer moi-même ↗ » link 12 apart, or, when
+  // trying again cannot help (PowerShell blocked), « Installer moi-même ↗ » as the strong button and « Réessayer » 8 apart;
+  // then, once « Installer moi-même » was clicked, the copy line (✓ #2FD1D9 / ✕ #FF7B6E, 14 px, and its words). The row is
+  // aligned at the top. The reason's raw cause is in the C5 tooltip (600 ms hover, at once on keyboard focus); none
+  // without a cause. The block enters and leaves with its height and opacity, 150 ms (0.23, 1, 0.32, 1).
+  const tasFailed = (r) => !!(r.action && r.action.id === "retry");
+  function tasFail(r) {
+    const kids = [];
+    if (r.reason) {
+      const rn = h("span", { class: "tas-rn tas-why", text: r.reason });
+      if (r.detail) {
+        const d = h("span", { class: "sr-only", id: "tas-d-" + r.id, text: r.detail });
+        rn.tabIndex = 0; rn.setAttribute("aria-describedby", d.id); cbTipBind(rn, () => r.detail);
+        kids.push(rn, d);
+      } else kids.push(rn);
+    }
+    const retry = h("button", { class: "tas-btn", type: "button", "data-tas": r.id, "aria-label": r.action.label + " " + r.name,
+                                onclick: () => post("agents.setup.act", { agentId: r.id, action: r.action.id }) }, r.action.label);
+    const mine = () => post("agents.setup.manual", { agentId: r.id });
+    const acts = !r.manual ? [retry]
+      : r.manualFirst ? [h("button", { class: "tas-btn strong", type: "button", "data-tas": "manual-" + r.id, onclick: mine }, r.manual), retry]
+      : [retry, h("button", { class: "tas-link", type: "button", "data-tas": "manual-" + r.id, onclick: mine }, r.manual)];
+    kids.push(h("div", { class: "tas-acts" + (r.manual && r.manualFirst ? " two" : "") }, acts));
+    if (r.copy) kids.push(tasCopyLine(r.copy));
+    return h("div", { class: "tas-fail" }, kids);
+  }
+  function tasCopyLine(c) {
+    const tx = h("span", { class: "tas-cp-t", text: c.text });
+    const line = h("div", { class: "tas-copy " + (c.ok ? "ok" : "bad"), "data-ok": String(c.ok) }, icon(c.ok ? "check" : "x", "tas-cp-i"), tx);
+    if (!c.ok && c.detail) { tx.tabIndex = 0; cbTipBind(tx, () => c.detail); }
+    return line;
+  }
+  // height 0 ↔ its content, opacity 0 ↔ 1, the 2 px gap above it too (as the chat's detailsBlock); reduced motion: at once
+  function tasGrow(el, opening, done) {
+    if (S.replay || isReduced() || !el.animate || !el.isConnected) { if (done) done(); return; }
+    const hgt = el.getBoundingClientRect().height;
+    el.style.overflow = "hidden";
+    const a = el.animate([{ height: "0px", opacity: 0, marginTop: "-2px" }, { height: hgt + "px", opacity: 1, marginTop: "0px" }],
+                         { duration: 150, easing: CB_EASE, fill: opening ? "none" : "forwards", direction: opening ? "normal" : "reverse" });
+    a.onfinish = () => { el.style.overflow = ""; if (done) done(); };
+  }
   function tasRowKids(r, ic) {
+    if (tasFailed(r)) return [h("span", { class: "tas-logo" }, icon(r.id, "tas-l")),
+      h("span", { class: "tas-tx" }, h("span", { class: "tas-nm", text: r.name }), h("span", { class: "tas-st " + r.ink }, ic, h("span", { text: r.status })), tasFail(r)), null];
     return [h("span", { class: "tas-logo" }, icon(r.id, "tas-l")),
       h("span", { class: "tas-tx" }, h("span", { class: "tas-nm", text: r.name }),
         h("span", { class: "tas-st " + r.ink }, ic, h("span", { text: r.status })),
@@ -4711,7 +5499,7 @@
     const same = !!card && Array.from(card.children).map((n) => n.dataset.row).join() === t.rows.map((r) => r.id).join();
     if (!same) {
       clear(tasEl);
-      const rows = t.rows.map((r) => h("div", { class: "tas-row", role: "listitem", "data-row": r.id, "data-st": r.icon + "|" + r.animate + "|" + r.ink }, tasRowKids(r, stateIcon(r))));
+      const rows = t.rows.map((r) => h("div", { class: "tas-row" + (tasFailed(r) ? " fail" : ""), role: "listitem", "data-row": r.id, "data-st": r.icon + "|" + r.animate + "|" + r.ink }, tasRowKids(r, stateIcon(r))));
       tasEl.append(h("h2", { class: "tas-h", id: "tas-h", text: t.title }), h("p", { class: "tas-sub", text: t.body }), h("div", { class: "tas-card", role: "list" }, rows));
       tasEl.setAttribute("aria-labelledby", "tas-h");   // only once its title is there (the audit: no label pointing at nothing)
       tasEl.append(h("p", { class: "tas-note", text: t.note }));
@@ -4733,7 +5521,26 @@
           row.dataset.st = key;
         }
         for (const cls of ["tas-rn", "tas-link"]) { const n = tx.querySelector(":scope > ." + cls); if (n) n.remove(); }
-        for (const n of Array.from(fresh[1].children).slice(2)) tx.appendChild(n);
+        // QC chat 5 / 9: the failure's block — kept in place while the row stays failed (only the copy line comes, or its
+        // words change with a 150 ms fade); it grows in when the row fails, out when it no longer does
+        const oldFail = tx.querySelector(":scope > .tas-fail:not(.gone)"), newFail = fresh[1].querySelector(":scope > .tas-fail");
+        row.classList.toggle("fail", !!newFail);
+        if (oldFail && newFail) {
+          const oldCopy = oldFail.querySelector(":scope > .tas-copy"), newCopy = newFail.querySelector(":scope > .tas-copy");
+          if (oldCopy && !newCopy) oldCopy.remove();
+          for (const n of Array.from(oldFail.children)) if (!n.classList.contains("tas-copy")) n.remove();
+          const keepCopy = oldFail.querySelector(":scope > .tas-copy");
+          for (const n of Array.from(newFail.children)) { if (n.classList.contains("tas-copy")) continue; keepCopy ? oldFail.insertBefore(n, keepCopy) : oldFail.appendChild(n); }
+          if (newCopy && !oldCopy) { oldFail.appendChild(newCopy); tasGrow(newCopy, true); }
+          else if (newCopy && oldCopy && (oldCopy.dataset.ok !== newCopy.dataset.ok || oldCopy.textContent !== newCopy.textContent)) {
+            oldCopy.replaceWith(newCopy);
+            if (!S.replay && !isReduced() && newCopy.animate) newCopy.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: "ease-out" });
+          }
+        } else {
+          if (oldFail) { oldFail.classList.add("gone"); oldFail.setAttribute("aria-hidden", "true"); oldFail.inert = true; tasGrow(oldFail, false, () => oldFail.remove()); }
+          for (const n of Array.from(fresh[1].children).slice(2)) tx.appendChild(n);
+          if (newFail && !oldFail) tasGrow(newFail, true);
+        }
         const btn = row.querySelector(":scope > .tas-btn"); if (btn) btn.remove();
         if (fresh[2]) row.appendChild(fresh[2]);
       });
@@ -4751,6 +5558,7 @@
     // keys back to the input when they were on it or nowhere: Entrée sends what waited there.
     const keysOnBlock = tasEl.contains(document.activeElement) || document.activeElement === document.body || !document.activeElement;
     TA = validTa(m);
+    if (TA && TA.accent) document.documentElement.style.setProperty("--ta-accent", TA.accent);   // QC chat 12-14: the profile's accent for the whole panel's questions
     if (shownBefore || tasShown()) { updateView(); renderDock(); } else updateSend();
     if (shownBefore && !tasShown() && keysOnBlock && cin.isConnected) {
       cin.focus({ preventScroll: true }); const s = window.getSelection(); if (s) { s.selectAllChildren(cin); s.collapseToEnd(); }

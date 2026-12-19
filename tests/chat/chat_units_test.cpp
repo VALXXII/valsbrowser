@@ -296,6 +296,19 @@ static void TestStore(const std::wstring& root) {
     Check(!h.Load("../projects", back) && !h.Load("absent", back), "an id cannot name another file");
     Check(h.Remove("c_two") && h.List().size() == 1 && !h.Load("c_two", back), "conversation removed");
     CS::Conversation bad; bad.head.id = "has space"; Check(!h.Save(bad), "an invalid id is never written");
+    {   // QC chat 16: a save that fails says why — too large (over MaxFileBytes), never written; a file that cannot be written
+        using SE = CS::History::SaveError; SE why = SE::None;
+        CS::Conversation big = c; big.head.id = "c_big"; big.head.updatedAt = 50; big.items.clear();
+        SJ::Value huge = SJ::Value::Obj(); huge.Set("type", SJ::Value::Str("message.user")); huge.Set("text", SJ::Value::Str(std::string(3u << 20, 'x')));
+        for (int i = 0; i < 9; ++i) big.items.push_back(huge);
+        Check(!h.Save(big, &why) && why == SE::TooLarge && !h.Load("c_big", back), "QC 16: a conversation over 24 MB is not written and says « too large »");
+        CS::Conversation locked = c; locked.head.id = "c_locked"; locked.head.updatedAt = 60;
+        CreateDirectoryW((root + L"\\annotations-chat\\conversations\\c_locked.json").c_str(), nullptr);   // a folder where its file must go
+        Check(!h.Save(locked, &why) && why == SE::File, "QC 16: a file that cannot be written says « file »");
+        RemoveDirectoryW((root + L"\\annotations-chat\\conversations\\c_locked.json").c_str());
+        Check(h.Save(locked, &why) && why == SE::None, "QC 16: …and the next save that works says none");
+        h.Remove("c_locked");
+    }
     for (int i = 0; i < int(CS::MaxConversations) + 5; ++i) { CS::Conversation x; x.head.id = "c_n" + std::to_string(i); x.head.origin = "http://localhost:1"; x.head.updatedAt = 1000 + i; x.items.push_back(item); h.Save(x); }
     const auto capped = h.List();
     Check(capped.size() == CS::MaxConversations && capped[0].id == "c_n" + std::to_string(CS::MaxConversations + 4), "the history is bounded: the oldest conversations go");

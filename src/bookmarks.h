@@ -426,6 +426,8 @@ public:
         return r;
     }
 
+    // Room for one more user node (also read by main.cpp's refusal notices).
+    bool HasRoom() const { return Size() < Limit && next_ != std::numeric_limits<Id>::max(); }
     bool operator==(const Store& o) const { return nodes_ == o.nodes_; }
     bool operator!=(const Store& o) const { return !(*this == o); }
 
@@ -435,7 +437,6 @@ private:
 
     Node* Mutable(Id id) { auto it = nodes_.find(id); return it == nodes_.end() ? nullptr : &it->second; }
     bool CanHold(Id parent) const { const Node* p = Find(parent); return p && p->kind == Kind::Folder; }
-    bool HasRoom() const { return Size() < Limit && next_ != std::numeric_limits<Id>::max(); }
     static std::wstring Clip(std::wstring title) {
         if (title.size() > TitleMax) {
             std::size_t cut = TitleMax;

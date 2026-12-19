@@ -369,7 +369,7 @@ public:
     IDWriteFontCollection* FontCollection()const{return fonts;}
     IWICImagingFactory* Imaging()const{return wic;}
     ID2D1RenderTarget* SwapTarget(ID2D1RenderTarget* next){auto old=target;target=next;return old;}
-    void RecreateTarget(){DropGhostLayer();DropFade();ClearFaviconBitmaps();Drop(lottieBitmap);DropDownloadIcon();DropAudioIcon();DropRipple();lottieSide=0;for(auto& b:bitmaps)Drop(b.second);bitmaps.clear();Drop(brush);Drop(target);hwndTarget=nullptr;Resize();}
+    void RecreateTarget(){Drop(glidePicture);DropGhostLayer();DropFade();ClearFaviconBitmaps();Drop(lottieBitmap);DropDownloadIcon();DropAudioIcon();DropRipple();lottieSide=0;for(auto& b:bitmaps)Drop(b.second);bitmaps.clear();Drop(brush);Drop(target);hwndTarget=nullptr;Resize();}
     float TextWidth(const std::wstring& value,float size,bool medium=false,bool tabular=false,float tracking=0){if(value.empty())return 0;IDWriteTextLayout* layout=nullptr;TextMeasure m;if(FAILED(CachedTextLayout(value,{0,0,4096,32},size,tabular,medium,tracking,&layout,m)))return 0;DWRITE_TEXT_METRICS metrics{};layout->GetMetrics(&metrics);Drop(layout);return metrics.widthIncludingTrailingWhitespace;}
     // Toolbar button drawn in its hover state while the popover it opened is shown.
     int latched=0;
@@ -446,7 +446,7 @@ public:
         for(auto& e:menuOutlines){if(e.second.Moving(now))return true;}return false;}
     static constexpr float selectionResponse=.25f;
     bool PlateMoving(Motion::Time now)const{return selTop.Moving(now)||selBottom.Moving(now)||selLeft.Moving(now)||selRight.Moving(now);}
-    Motion::Wake TabsNextWake(Motion::Time now)const{auto w=Motion::Earlier(tabMotion.NextWake(now),sideMotion.NextWake(now));return PlateMoving(now)||ReorderMoving(now)||SplitMarksMoving(now)?Motion::Earlier(w,Motion::Frame()):w;}
+    Motion::Wake TabsNextWake(Motion::Time now)const{auto w=Motion::Earlier(tabMotion.NextWake(now),sideMotion.NextWake(now));return PlateMoving(now)||ReorderMoving(now)||SplitMarksMoving(now)||GridFoldMoving(now)||SidePopMoving(now)?Motion::Earlier(w,Motion::Frame()):w;}
     void SettleTabs(){tabMotion.Settle();sideMotion.Settle();selTop.Settle();selBottom.Settle();selLeft.Settle();selRight.Settle();}
     void SetTabsReducedMotion(bool reduced){tabMotion.SetReducedMotion(reduced);sideMotion.SetReducedMotion(reduced);}
     void ResetTabMotion(){tabMotion.Reset();sideMotion.Reset();sideFrame={};sideSnapshots.clear();selPlateKey=0;splitMarks.clear();splitMarksPrimed=false;menuOutlines.clear();sideKeysSeen.clear();}   // a layout switch: no stale open / close
@@ -902,7 +902,7 @@ public:
     std::wstring AnnotateHelp() const { return Enabled('N')&&!annotateOff ? std::wstring(TR(a11y_annotate_help)) : std::wstring(AnnotateTip()); }
     std::function<void(ID2D1RenderTarget*,ID2D1Factory*,ID2D1SolidColorBrush*,D2D1_RECT_F,Motion::InteractionVisual,bool focus)> paintAnnotate;
     float AnnotateRight()const{return (audioShown?AudioLeft:97.f)+6;}   // from the right edge: 6 DIP left of Audio/History
-    float ContentTop()const{if(sidebar&&!contentOnly)return side.bar+annotationBand;   /* #127: 40 over the complete column, 32 over the compact one */return Design::Vertical::ContentTop(bandShown)+annotationBand;}
+    float ContentTop()const{if(glideTop>=0&&!contentOnly)return glideTop;   /* « Onglets » 20: on the layouts' glide */if(sidebar&&!contentOnly)return side.bar+annotationBand;   /* #127: 40 over the complete column, 32 over the compact one */return Design::Vertical::ContentTop(bandShown)+annotationBand;}
     D2D1_RECT_F BandRect(int i)const{if(sidebar){if(sidebarPopover&&i>=0&&i<(int)sidePop.grid.tiles.size())return R(sidePop.grid.tiles[i]);const auto& L=SideColumn();if(i>=0&&i<SideBookmarkTiles(L))return R(SideBookmarkTile(L,i));return {};}if(i<0||i>=(int)band.left.size())return {};return {band.left[i],BookmarksBar::Layout::top,band.left[i]+band.width[i],BookmarksBar::Layout::bottom};}
     // The title's box inside band item i (DIP): after the 16 DIP icon and its gap, before the folder
     // chevron; the in-place rename editor sits exactly here (design/bookmark-inline-rename-plan.md).
@@ -1230,7 +1230,7 @@ public:
         const D2D1_RECT_F line{0,bar.top,0,bar.bottom};
         if(editing){if(!DrawSiteImage(editFavicon,slot)){if(!editIcon&&address.security==Security::Local)PathGlyph(A::monitorPath,slot,sidebar?addressGlyph:A::localIcon,D2D1::ColorF(1,1,1,addressGlyphOpacity));else Icon(editIcon?editIcon:address.icon(),slot,addressGlyph,addressGlyphOpacity);}return;}
         if(address.security==Security::Empty){Icon(L"search",slot,addressGlyph,addressGlyphOpacity);
-            Text(TR(chrome_address_placeholder),{bar.left+addressTextInset,line.top,right,line.bottom},addressFont,Design::Text::address,false,Design::Type::address.medium,AddressTracking());return;}
+            Text(TR(chrome_address_placeholder),{bar.left+addressTextInset,line.top,right,line.bottom},addressFont,Design::Text::address*layoutTexts,false,Design::Type::address.medium,AddressTracking());return;}
         const bool danger=address.security==Security::CertificateError;
         float x=bar.left+addressTextInset;
         if(address.security==Security::Local){
@@ -1271,7 +1271,7 @@ public:
         bool hostSeen=false;
         for(auto& run:address.runs){if(x>=right)break;if(addressHostOnly){if(run.tone==Tone::Primary)hostSeen=true;else if(hostSeen)break;}
             const float w=TextWidth(run.text,addressFont,Design::Type::address.medium,false,AddressTracking());
-            const float opacity=run.tone==Tone::Primary?A::primary:run.tone==Tone::Danger?1.f:A::secondary;
+            const float opacity=(run.tone==Tone::Primary?A::primary:run.tone==Tone::Danger?1.f:A::secondary)*layoutTexts;
             if(run.tone==Tone::Danger)ink=DangerColor();
             Text(run.text,{x,line.top,x+w+1,line.bottom},addressFont,opacity,false,Design::Type::address.medium,AddressTracking());
             if(run.strike){auto m=MeasureText(L"x",{x,line.top,x+w+1,line.bottom},addressFont);const float y=std::round(m.originY+m.baseline-addressFont*.27f);
@@ -1301,6 +1301,44 @@ public:
     Motion::Time edgeHoverAt{};
     float EdgeAlpha(Motion::Time now)const{if(sidebarEdge==2)return 1;if(sidebarEdge!=1)return 0;const double ms=std::chrono::duration<double,std::milli>(now-edgeHoverAt).count()-150;return (float)std::clamp(ms/120,0.0,1.0);}
     float sidebarTitles=1;                               // titles and labels (fold animation)
+    // Quality review 16/12, « Onglets » 20: « En haut » <-> « Panneau latéral » glides (the host: src/tabs-integration.h).
+    // layoutTexts: the tab titles of the top bar and the address text, faded out then in; glideTop >= 0: the page's top
+    // on the spring; glideLeft >= 0: its left in the top bar's layout; glideButtons >= 0: the window buttons between
+    // their top bar (0) and side panel (1) boxes and glyphs, drawn by Paint over the rest (the layouts skip theirs). The
+    // leaving layout is one picture (CaptureGlidePicture, without the window buttons): pieces of it under the live side
+    // layout (glideUnder: the top bar, cut at the bar's height) or over the live top bar (glideOver: the column, cut at
+    // its presented width); liveAlpha / liveClip: the live top bar fading in under its height.
+    float layoutTexts=1,glideTop=-1,glideLeft=-1,glideButtons=-1,liveAlpha=1,liveClip=-1;
+    struct GlidePiece{D2D1_RECT_F clip;float alpha;};ID2D1Bitmap* glidePicture=nullptr;std::vector<GlidePiece> glideUnder,glideOver,liveSide;   // liveSide: the live side layout's pieces (the column cut at p, its bar fading in)
+    void ReleaseGlidePicture(){Drop(glidePicture);glideUnder.clear();glideOver.clear();liveSide.clear();}
+    template<class F> void InGlidePieces(const std::vector<GlidePiece>& pieces,F paint){
+        for(const auto& g:pieces){if(g.alpha<=.002f||g.clip.right<=g.clip.left||g.clip.bottom<=g.clip.top)continue;ID2D1Layer* l=nullptr;
+            if(g.alpha<1&&SUCCEEDED(target->CreateLayer(nullptr,&l)))target->PushLayer(D2D1::LayerParameters(g.clip,nullptr,D2D1_ANTIALIAS_MODE_ALIASED,D2D1::IdentityMatrix(),g.alpha),l);else target->PushAxisAlignedClip(g.clip,D2D1_ANTIALIAS_MODE_ALIASED);
+            paint();if(l){target->PopLayer();Drop(l);}else target->PopAxisAlignedClip();}}
+    void DrawGlidePieces(const std::vector<GlidePiece>& pieces){
+        if(!glidePicture)return;
+        for(const auto& g:pieces){if(g.alpha<=.002f||g.clip.right<=g.clip.left||g.clip.bottom<=g.clip.top)continue;
+            target->PushAxisAlignedClip(g.clip,D2D1_ANTIALIAS_MODE_ALIASED);target->DrawBitmap(glidePicture,D2D1::RectF(0,0,ClientWidth(),height),std::min(1.f,g.alpha),D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);target->PopAxisAlignedClip();}}
+    // The window buttons on the glide: 32 x 32, glyph 14 in the top bar; 32 x 28, glyph 12 in the panel's bar.
+    void DrawGlideButtons(int hover,int focus,Motion::Time now){
+        if(glideButtons<0)return;
+        namespace Z=Sidebar::Zone;const float q=std::clamp(glideButtons,0.f,1.f),W=ClientWidth();
+        const float sideBar=sidebarMode==Sidebar::Mode::Compact?Z::compactBar:Z::bar,cy=sideBar/2,right=W-Z::buttonRight;
+        const D2D1_RECT_F top[3]={{W-118,4,W-86,36},{W-78,4,W-46,36},{W-38,4,W-6,36}};
+        D2D1_RECT_F panel[3];panel[2]={right-Z::buttonW,cy-Z::buttonH/2,right,cy+Z::buttonH/2};
+        panel[1]={panel[2].left-Z::buttonGap-Z::buttonW,panel[2].top,panel[2].left-Z::buttonGap,panel[2].bottom};panel[0]={panel[1].left-Z::buttonGap-Z::buttonW,panel[2].top,panel[1].left-Z::buttonGap,panel[2].bottom};
+        auto mix=[q](float a,float b){return a+(b-a)*q;};const int ids[3]={'m','M','X'};
+        for(int i=0;i<3;++i)DrawWindowGlyph(ids[i],{mix(top[i].left,panel[i].left),mix(top[i].top,panel[i].top),mix(top[i].right,panel[i].right),mix(top[i].bottom,panel[i].bottom)},hover,focus,now,mix(14,Z::glyph));}
+    // The leaving layout, as it is on screen (its texts already faded), into glidePicture.
+    bool CaptureGlidePicture(const std::vector<std::wstring>& titles,int selected,Motion::Time now,bool withButtons=false){
+        ReleaseGlidePicture();if(!target||!brush||contentOnly||floating)return false;
+        ID2D1BitmapRenderTarget* layer=nullptr;if(FAILED(target->CreateCompatibleRenderTarget(D2D1::SizeF(ClientWidth(),height),&layer))||!layer)return false;
+        const float buttons=glideButtons;glideButtons=withButtons?-1.f:0.f;   // the window buttons glide on their own (in the reduced motion cross-fade, in the picture)
+        ID2D1RenderTarget* keep=SwapTarget(layer);layer->BeginDraw();layer->Clear(D2D1::ColorF(Design::Surface::canvas,Design::Surface::canvas,Design::Surface::canvas));
+        if(sidebar)PaintSidebar(titles,selected,false,0,0,now);else DrawChrome(titles,selected,false,0,0,nullptr,now,true);
+        const HRESULT hr=layer->EndDraw();SwapTarget(keep);glideButtons=buttons;
+        if(SUCCEEDED(hr))layer->GetBitmap(&glidePicture);
+        layer->Release();return glidePicture!=nullptr;}
     float sidebarScroll=0;                               // tab list scroll
     int sidebarDrag=-1;float sidebarDragY=0,sidebarDragTopAtDrop=0;int sidebarInsert=-1;   // tab dragged in the list: its row, pointer top, drop slot
     std::vector<std::wstring> sideDetails;               // host: per tab, the tooltip's second line (domain)
@@ -1324,10 +1362,45 @@ public:
     bool sidebarGridOpen=false,sidebarPopover=false;float sidebarGridScroll=0,sidebarPopoverScroll=0;float sidebarReserve=0;
     float sidebarDockAt=-1;   // #143: the host's drawer dock off the column's edge (Sidebar::Input::dockAt), -1 none
     Sidebar::PopoverLayout sidePop;
+    // « Onglets » 18 (valeurs-onglets-panneau.md): the complete grid's folded rows follow the window's height
+    // (Sidebar::FoldRows; `sideFoldRows` its hysteresis). A row that leaves fades out in 80 ms, one that comes back fades in
+    // over 120 ms (Sidebar::Timing titlesOutMs / titlesInMs; the line over the tabs and « Tous les favoris » with them);
+    // « Tous les favoris » and the tab list glide to their places on the rows' springs (.30 s down, .22 s up) from where
+    // they are shown. Reduced motion: 100 ms fades, nothing glides. Hit regions stay on the laid-out places.
+    int sideFoldRows=-1;
+    struct GridFold{Sidebar::Layout from;Motion::Time at{};float outMs=80,inMs=120;int keep=0,freshFrom=1<<30;bool active=false,leavingToggle=false,leavingLine=false,leavingEmpty=false,freshToggle=false,freshLine=false,freshEmpty=false;std::wstring tip;Motion::Spring toggleShift{.05f},listShift{.05f};} gridFold;
+    const Sidebar::Grid* gridFadeOf=nullptr;int gridFadeFrom=0;float gridFadeAlpha=1;
+    // The « Tous les favoris » popover (compact « » », and the complete column's row under 2 rows of tiles): it appears as
+    // the panel's tooltip does (opacity and 4 DIP out from the column on a .18 s spring without bounce) and fades out in
+    // 100 ms; reduced motion: 100 ms fades only. `sidePopLeaving`: the closed popover while it fades (the page keeps its
+    // hole until then: PopoverOnScreen).
+    static constexpr double sidePopInResponse=.18,sidePopOutMs=100,sidePopReducedMs=100;static constexpr float sidePopSlide=4;
+    Sidebar::PopoverLayout sidePopLeaving;Motion::Time sidePopOpenedAt{},sidePopLeftAt{};Motion::Spring sidePopShow{.001f};bool sidePopWasOpen=false,sidePopJustLeft=false;
+    static double MsSince(Motion::Time at,Motion::Time now){return std::chrono::duration<double,std::milli>(now-at).count();}
+    float GridFoldOut(Motion::Time now)const{return gridFold.active?1-(float)std::clamp(MsSince(gridFold.at,now)/gridFold.outMs,0.,1.):0.f;}
+    float GridFoldIn(Motion::Time now)const{return gridFold.active?(float)std::clamp(MsSince(gridFold.at,now)/gridFold.inMs,0.,1.):1.f;}
+    bool GridFoldMoving(Motion::Time now)const{return (gridFold.active&&MsSince(gridFold.at,now)<std::max(gridFold.outMs,gridFold.inMs))||gridFold.toggleShift.Moving(now)||gridFold.listShift.Moving(now);}
+    bool SidePopMoving(Motion::Time now)const{if(sidebarPopover&&!sidePop.box.Empty())return !motion||motion->ReducedMotion()?MsSince(sidePopOpenedAt,now)<sidePopReducedMs:sidePopShow.Moving(now);return !sidePopLeaving.box.Empty()&&MsSince(sidePopLeftAt,now)<sidePopOutMs;}
+    Sidebar::Box PopoverOnScreen()const{return sidebarPopover&&!sidePop.box.Empty()?sidePop.box:sidePopLeaving.box;}
+    template<class F> void WithOpacity(float a,F&& paint){if(a>=.999f){paint();return;}if(a<=.001f)return;ID2D1Layer* l=nullptr;if(FAILED(target->CreateLayer(nullptr,&l))||!l){paint();return;}
+        target->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(),nullptr,D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,D2D1::IdentityMatrix(),a),l);paint();target->PopLayer();l->Release();}
+    void GridFoldSync(const Sidebar::Layout& was,Motion::Time now){namespace SB=Sidebar;auto& f=gridFold;
+        if(f.active&&MsSince(f.at,now)>=std::max(f.outMs,f.inMs)){f.active=false;f.from={};}
+        if(!motion||was.mode!=SB::Mode::Complete||side.mode!=SB::Mode::Complete||was.hidden||side.hidden||was.foldRows<0||side.foldRows<0||was.foldRows==side.foldRows||sideMorphing||std::fabs(was.footerLine.top-side.footerLine.top)<.01f)return;   // only the window's height (not a bookmark added or removed)
+        const bool reduced=!motion||motion->ReducedMotion();
+        f.from=was;f.at=now;f.active=true;f.outMs=reduced?(float)sidePopReducedMs:(float)SB::Timing::titlesOutMs;f.inMs=reduced?(float)sidePopReducedMs:(float)SB::Timing::titlesInMs;
+        f.keep=(int)side.grid.tiles.size();f.freshFrom=(int)was.grid.tiles.size();f.tip=gridToggleTip;
+        f.leavingToggle=!was.gridToggle.Empty()&&side.gridToggle.Empty();f.freshToggle=was.gridToggle.Empty()&&!side.gridToggle.Empty();
+        f.leavingLine=!was.line.Empty()&&side.line.Empty();f.freshLine=was.line.Empty()&&!side.line.Empty();
+        f.leavingEmpty=was.emptyGrid&&!side.emptyGrid;f.freshEmpty=!was.emptyGrid&&side.emptyGrid;
+        const float k=side.foldRows>was.foldRows?.30f:.22f;
+        auto glide=[&](Motion::Spring& sp,float from,float to){if(reduced){sp.Snap(0);return;}sp.Snap(sp.Value(now)+from-to);sp.Set(0,now,k);};
+        if(!was.gridToggle.Empty()&&!side.gridToggle.Empty())glide(f.toggleShift,was.gridToggle.top,side.gridToggle.top);else f.toggleShift.Snap(0);
+        glide(f.listShift,was.tabsView.top,side.tabsView.top);}
     static constexpr int SidebarGridToggleId=908,SidebarMoreId='O',SidebarManageId=910;   // 910: « Gérer les favoris » (grid or popover foot)   // « » » keeps the band overflow's id (its tile, its keyboard stop)
     Sidebar::Input SideInput(Sidebar::Mode m,int count,float zoneLeft=-1,bool compactZone=false)const{Sidebar::Input in;in.mode=m;in.zoneLeft=zoneLeft;in.width=width;in.height=height;
         if(compactZone){in.zoneSet=true;in.zoneMode=Sidebar::Mode::Compact;}
-        in.grid=bandShown;in.bookmarks=(int)bandItems.size();in.gridOpen=sidebarGridOpen;in.gridScroll=sidebarGridScroll;in.tabs=count;in.tools=(int)std::max<size_t>(1,sideTools.size());in.scroll=sidebarScroll;in.band=annotationBand;in.reserve=sidebarReserve;in.dockAt=sidebarDockAt;in.hidden=sideHidden;in.top=sideHidden?std::max(0.f,annotationBand):0.f;in.panel=sidebarWidth;in.groups=tabGroups;return in;}
+        in.grid=bandShown;in.bookmarks=(int)bandItems.size();in.gridOpen=sidebarGridOpen;in.gridScroll=sidebarGridScroll;in.tabs=count;in.tools=(int)std::max<size_t>(1,sideTools.size());in.scroll=sidebarScroll;in.foldRows=sideFoldRows;in.band=annotationBand;in.reserve=sidebarReserve;in.dockAt=sidebarDockAt;in.hidden=sideHidden;in.top=sideHidden?std::max(0.f,annotationBand):0.f;in.panel=sidebarWidth;in.groups=tabGroups;return in;}
     // Visible bookmark tiles of the column (index i = bandItems[i]): complete, the grid's at its scroll; compact, the first
     // four (five when they all fit).
     int SideBookmarkTiles(const Sidebar::Layout& L)const{if(L.emptyGrid)return 0;if(L.mode==Sidebar::Mode::Complete)return (int)L.grid.tiles.size();return L.more?(int)L.tiles.size()-1:(int)L.tiles.size();}
@@ -1338,16 +1411,21 @@ public:
     void BuildSidebar(int count,int selected,const std::vector<std::wstring>* titles,Motion::Time now=Motion::Now()){
         namespace SB=Sidebar;
         sideTools.clear();if(annotateShown)sideTools.push_back('N');if(audioShown)sideTools.push_back('V');sideTools.push_back('Y');sideTools.push_back('D');sideTools.push_back('S');
-        side=SB::Compute(SideInput(sidebarMode,count,sidebarColumn));sidebarScroll=side.scroll;   /* the page's edge is always the presented width (the host's ContentBox): one value */if(side.gridOpen||!side.grid.Scrolls())sidebarGridScroll=side.grid.scroll;SyncSideMotion(count,now,selected);
+        const SB::Layout was=side;side=SB::Compute(SideInput(sidebarMode,count,sidebarColumn));sidebarScroll=side.scroll;   /* the page's edge is always the presented width (the host's ContentBox): one value */if(side.gridOpen||!side.grid.Scrolls())sidebarGridScroll=side.grid.scroll;SyncSideMotion(count,now,selected);
+        GridFoldSync(was,now);sideFoldRows=side.mode==SB::Mode::Complete&&!side.hidden?side.foldRows:-1;
+        if(sidebarGridOpen&&side.foldRows>=0&&side.foldRows<SB::Complete::foldedRows){sidebarGridOpen=false;sidebarGridScroll=0;}   // « Onglets » 18: unfolded in a window grown short: it folds, and stays folded
         if(sidebarOverlay){sideOver=SB::Compute(SideInput(SB::Mode::Complete,count,side.column,true));sideOver.scroll=side.scroll;}
         // The compact « » » popover: all the bookmarks, its tiles first (it covers the column's right and the page).
-        if(sidebarPopover&&!sidebarOverlay&&side.more&&side.mode==SB::Mode::Compact&&!side.tiles.empty()){sidePop=SB::ComputePopover(side.column,side.tiles.back(),(int)bandItems.size(),sidebarPopoverScroll,height);sidebarPopoverScroll=sidePop.grid.scroll;
+        // « Onglets » 18: also the complete column's « Tous les favoris » under 2 rows of tiles (its top on the row's).
+        const bool popFull=side.mode==SB::Mode::Complete&&side.toggleOpens&&!side.gridToggle.Empty()&&!side.hidden;
+        if(sidebarPopover&&!sidebarOverlay&&((side.more&&side.mode==SB::Mode::Compact&&!side.tiles.empty())||popFull)){sidePop=SB::ComputePopover(side.column,popFull?side.gridToggle:side.tiles.back(),(int)bandItems.size(),sidebarPopoverScroll,height);sidebarPopoverScroll=sidePop.grid.scroll;
+            if(!sidePopWasOpen){sidePopWasOpen=true;sidePopOpenedAt=now;sidePopLeaving={};sidePopShow.Snap(0);sidePopShow.Set(1,now,(float)sidePopInResponse);}
             for(int i=0;i<(int)sidePop.grid.tiles.size()&&i<(int)bandItems.size()&&i<BookmarkLimit;++i){auto t=sidePop.grid.tiles[i];if(t.bottom<=sidePop.grid.view.top||t.top>=sidePop.grid.view.bottom)continue;t.top=std::max(t.top,sidePop.grid.view.top);t.bottom=std::min(t.bottom,sidePop.grid.view.bottom);regions.push_back({BookmarkBase+i,R(t),bandItems[i].SideTip(),false});}
             regions.push_back({SidebarManageId,R(sidePop.manage),nullptr});}
-        else{sidebarPopover=false;sidePop={};}
+        else{if(sidePopWasOpen&&!sidePop.box.Empty()){sidePopLeaving=sidePop;sidePopLeftAt=now;sidePopJustLeft=true;}sidePopWasOpen=false;sidebarPopover=false;sidePop={};}
         const auto& C=SideColumn();const bool full=C.mode==SB::Mode::Complete;
         tips.reserve(count);for(int i=0;i<count;i++){const std::wstring title=titles&&i<(int)titles->size()?(*titles)[i]:L"";std::wstring t=title.empty()?std::wstring(i<(int)sideHome.size()&&sideHome[i]?TR(tab_new):TR(chrome_tab_untitled_tip)):title;
-            const std::wstring d=i<(int)sideDetails.size()?sideDetails[i]:L"";if(!full)t+=L"\n"+(d.empty()?std::wstring(TR(sidebar_middle_click_close)):TRF(sidebar_tab_detail,d));tips.push_back(t);}
+            tips.push_back(t);}   /* the side column's tab rows show Infobulle B (src/side-tip.h), not this tip */
         // Column (the one over the page first: it wins the hit test where it covers the compact column).
         brandTip=profileButton.shown?(profileButton.privateWindow?std::wstring(TR(chrome_tip_private_window)):TRF(chrome_tip_profile,profileButton.name)):TRF(chrome_tip_tab_list,std::to_wstring(count));
         regions.push_back({900,R(C.profile),brandTip.c_str()});
@@ -1357,7 +1435,7 @@ public:
         if(!C.addressInColumn){regions.push_back({'B',R(side.back),TR(chrome_tip_back)});regions.push_back({'F',R(side.forward),TR(chrome_tip_forward)});regions.push_back({'R',R(side.reload),navigationLoading?TR(chrome_tip_stop):TR(chrome_tip_reload)});}
         UseAddress(A);
         indicator=IndicatorBox();if(indicator.right>indicator.left)regions.push_back({'I',indicator,address.tip(),false});
-        request=RequestBox();if(request.right>request.left&&requestLive)regions.push_back({'Q',request,requestTip.c_str(),false});
+        request=RequestBox();if(request.right>request.left&&requestLive)regions.push_back({'Q',request,requestTip.c_str()});   // QA Fenêtres 24: a Tab stop
         const bool actions=A.addressInColumn&&!addressEditing;
         regions.push_back({'L',actions?D2D1_RECT_F{A.address.left,A.address.top,A.copy.left-SB::Complete::addressGap/2-(vaultKey?20.f:0.f),A.address.bottom}:R(A.address),TR(chrome_tip_address)});
         if(actions){const float cy=(A.address.top+A.address.bottom)/2,h=Design::Size::compact/2;
@@ -1369,7 +1447,7 @@ public:
         // viewport and its toggle row; the compact tiles and « » ». The band's keyboard stop is the first tile.
         {band={};const int shown=SideBookmarkTiles(C);band.visible=std::min(shown,(int)bandItems.size());
             const Sidebar::Box clip=full?C.grid.view:C.gridBlock;
-            for(int i=0;i<band.visible&&i<BookmarkLimit;++i){if(sidebarPopover&&!full)break;auto t=SideBookmarkTile(C,i);if(t.bottom<=clip.top||t.top>=clip.bottom)continue;t.top=std::max(t.top,clip.top);t.bottom=std::min(t.bottom,clip.bottom);
+            for(int i=0;i<band.visible&&i<BookmarkLimit;++i){if(sidebarPopover&&(!full||C.toggleOpens))break;auto t=SideBookmarkTile(C,i);if(t.bottom<=clip.top||t.top>=clip.bottom)continue;t.top=std::max(t.top,clip.top);t.bottom=std::min(t.bottom,clip.bottom);
                 regions.push_back({BookmarkBase+i,R(t),bandItems[i].SideTip(),i==bandRover||(bandRover<0&&i==0)});}
             if(!full&&C.more){band.overflow=true;band.overflowLeft=C.tiles.back().left;regions.push_back({SidebarMoreId,R(C.tiles.back()),TR(sidebar_all_bookmarks_tip),bandRover<0&&band.visible==0});}
             if(full&&!C.manage.Empty())regions.push_back({SidebarManageId,R(C.manage),nullptr});   // the row says what it does: no tooltip
@@ -1414,14 +1492,14 @@ public:
     void SideGlyph(const char* d,D2D1_RECT_F box,float size,float alpha){PathGlyph(d,box,size,D2D1::ColorF(1,1,1,alpha));}
     float Hovered(int id,int hover,Motion::Time now){return motion?motion->Visual(id,now).hover:(hover==id?1.f:0.f);}
     // Window buttons (01 1Q00-0): glyph 12, stroke 1.8 / 24, white 70 %; hover keeps the app's plates (close warms red).
-    void DrawWindowGlyph(int id,D2D1_RECT_F box,int hover,int focus,Motion::Time now){
+    void DrawWindowGlyph(int id,D2D1_RECT_F box,int hover,int focus,Motion::Time now,float glyphSize=Sidebar::Zone::glyph){
         namespace Z=Sidebar::Zone;auto v=motion?motion->Visual(id,now):Motion::InteractionVisual{hover==id?1.f:0.f,0};
         const float h=std::clamp(v.hover,0.f,1.f),p=std::clamp(v.press,0.f,1.f);
         D2D1_COLOR_F ink=D2D1::ColorF(1,1,1,Z::glyphAlpha);
         if(id=='X'){if(h>0||p>0)FillBox(box,Design::Radius::control,D2D1::ColorF(250/255.f,106/255.f,89/255.f,.30f*h+.12f*p));ink=D2D1::ColorF(1,1+(208/255.f-1)*h,1+(200/255.f-1)*h,Z::glyphAlpha+(.95f-Z::glyphAlpha)*h);}
         else if(h>0||p>0)White(box,Design::Radius::control,Sidebar::Look::toolHover*(h+p));
         if(focus==id)FocusRing(box,Design::Radius::control);
-        const float cx=(box.left+box.right)/2,cy=(box.top+box.bottom)/2,s=Z::glyph/24,w=Z::glyphStroke;   // 24-unit glyph scaled to 12
+        const float cx=(box.left+box.right)/2,cy=(box.top+box.bottom)/2,s=glyphSize/24,w=1.8f*glyphSize/24;   // 24-unit glyph scaled to 12 (14 in the top bar: « Onglets » 20)
         brush->SetColor(ink);ID2D1StrokeStyle* round=nullptr;D2D1_STROKE_STYLE_PROPERTIES sp{};sp.startCap=sp.endCap=D2D1_CAP_STYLE_ROUND;factory->CreateStrokeStyle(sp,nullptr,0,&round);
         auto at=[&](float x,float y){return D2D1::Point2F(cx+(x-12)*s,cy+(y-12)*s);};
         if(id=='m')target->DrawLine(at(4,12),at(20,12),brush,w,round);
@@ -1598,8 +1676,12 @@ public:
         if(full)PaintSideAddress(L,editing,hover,focus,now,labels);
         // Grid B.
         PaintSideGrid(L,hover,focus,now,labels);
+        const bool folding=&L==&side&&full;   // « Onglets » 18: what left fades out, the list glides from where it was shown
+        if(folding)PaintGridFoldGhosts(now,labels);
+        const float listDy=folding?gridFold.listShift.Value(now):0.f;D2D1_MATRIX_3X2_F listBase{};
+        if(listDy!=0){target->GetTransform(&listBase);target->SetTransform(D2D1::Matrix3x2F::Translation(0,listDy)*listBase);}
         // Tabs.
-        Color(1,K::line);target->FillRectangle(R(L.line),brush);
+        Color(1,K::line*(folding&&gridFold.freshLine?GridFoldIn(now):1.f));target->FillRectangle(R(L.line),brush);
         target->PushAxisAlignedClip({L.tabsView.left-Sidebar::Split::frameW,L.tabsView.top,L.tabsView.right+Sidebar::Split::frameW,L.tabsView.bottom},D2D1_ANTIALIAS_MODE_ALIASED);   // the split frame's outline sits 1 DIP outside the rows
         const int n=std::min((int)titles.size(),(int)L.tabs.size());
         const bool moving=!overlay&&sidebarDrag<0&&&L==&side&&!sideFrame.items.empty();
@@ -1650,6 +1732,7 @@ public:
         // List fades (answer 4): 24 DIP of canvas over rows scrolled out at the top / bottom.
         if(L.scroll>.5f)DrawVerticalFade(L.tabsView.left,L.tabsView.top,L.tabsView.right,L.tabsView.top+Design::TabStrip::fade,overlay);
         if(L.scroll<L.maxScroll-.5f)DrawVerticalFade(L.tabsView.left,L.tabsView.bottom,L.tabsView.right,L.tabsView.bottom-Design::TabStrip::fade,overlay);
+        if(listDy!=0)target->SetTransform(listBase);
         // Drag (05): the place it leaves stays hollow (30 %), an accent line marks where it lands, the row follows the pointer.
         // Atelier B: drawn after the list's clip and its fades (inside the column's): lifted, it is never cut by the list's
         // edges nor veiled by its fades when it goes up towards the favorites (or down to the tools).
@@ -1681,7 +1764,9 @@ public:
     // `at` (atelier B): the tiles' presented places while a tab opens a place in the grid (clipped to the view like them).
     void DrawGridView(const Sidebar::Grid& g,float rest,int hover,int focus,Motion::Time now,const std::vector<Sidebar::Box>* at=nullptr){namespace C=Sidebar::Complete;
         target->PushAxisAlignedClip(R(g.view),D2D1_ANTIALIAS_MODE_ALIASED);
-        for(int i=0;i<(int)g.tiles.size();++i){const auto& t=at&&i<(int)at->size()?(*at)[i]:g.tiles[i];if(t.bottom<=g.view.top||t.top>=g.view.bottom)continue;DrawBookmarkTile(i,at&&i<(int)at->size()?R(t):Morph(BookmarkBase+i,t,now),rest,hover,focus,now);}
+        for(int i=0;i<(int)g.tiles.size();++i){const auto& t=at&&i<(int)at->size()?(*at)[i]:g.tiles[i];if(t.bottom<=g.view.top||t.top>=g.view.bottom)continue;
+            auto tile=[&]{DrawBookmarkTile(i,at&&i<(int)at->size()?R(t):Morph(BookmarkBase+i,t,now),rest,hover,focus,now);};
+            if(&g==gridFadeOf&&i>=gridFadeFrom)WithOpacity(gridFadeAlpha,tile);else tile();}   // « Onglets » 18: a row coming back fades in
         if(at&&gridSlotKnown)DrawGridPlace(now);
         if(g.Scrolls()&&g.scroll<g.maxScroll-.5f)DrawVerticalFade(g.view.left,g.view.bottom,g.view.right,g.view.bottom-C::fade,false);
         target->PopAxisAlignedClip();
@@ -1696,10 +1781,26 @@ public:
         if(L.gridBlock.Empty())return;
         std::vector<Sidebar::Box> at;const bool column=&L==&side||&L==&sideOver;if(column)GridTabFrame(L,now,at);
         const bool full=L.mode==Sidebar::Mode::Complete;const auto accent=Design::Accent::Get();
-        PaintSideGridTiles(L,hover,focus,now,labels,at.empty()?nullptr:&at);
+        WithOpacity(&L==&side&&gridFold.freshEmpty?GridFoldIn(now):1.f,[&]{PaintSideGridTiles(L,hover,focus,now,labels,at.empty()?nullptr:&at);});
         if(L.emptyGrid&&column&&gridSlotKnown)DrawGridPlace(now);   // « Toujours » with no bookmark: the place is the empty tile
         if(gridTab.on&&gridTab.toOverflow){const Sidebar::Box o=full?L.gridToggle:L.more?L.tiles.back():Sidebar::Box{};if(!o.Empty())FillBox(R(o),full?Design::Radius::control:Design::Radius::r8,D2D1::ColorF(accent.r,accent.g,accent.b,.18f));}   // it goes behind « Tous les favoris » / « » »
     }
+    // « Tous les favoris (N) » ⌄ / « Réduire » ⌃; « Onglets » 18, opening the popover: caret-right 12; open: #FFFFFF1F
+    // (moreOpen), text and caret white; at rest #FFFFFF80 without a fill.
+    void PaintGridToggle(const Sidebar::Layout& L,D2D1_RECT_F r,const std::wstring& tip,int hover,int focus,Motion::Time now,float labels){namespace SB=Sidebar;namespace K=SB::Look;namespace C=SB::Complete;
+        const bool open=L.toggleOpens&&sidebarPopover&&&L==&side;const float hv=Hovered(SidebarGridToggleId,hover,now);
+        if(open)White(r,Design::Radius::control,K::moreOpen);else if(hv>0)White(r,Design::Radius::control,K::toolHover*hv);if(focus==SidebarGridToggleId)FocusRing(r,Design::Radius::control);
+        const D2D1_RECT_F caret{r.right-C::togglePad-C::toggleGlyph,r.top,r.right-C::togglePad,r.bottom};const float ink=(open?1.f:K::toggleText)*labels;
+        FadedText(tip,{r.left+C::togglePad,r.top,caret.left-C::togglePad,r.bottom},C::toggleFont,ink,false,false,0);
+        SideGlyph(L.toggleOpens?SB::Glyph::caretRight:L.gridOpen?SB::Glyph::caretUp:SB::Glyph::caretDown,caret,C::toggleGlyph,ink);}
+    // « Onglets » 18: what a fold took away (tiles of the rows gone, « Tous les favoris », the line, the empty tile), fading
+    // out at the place it was shown.
+    void PaintGridFoldGhosts(Motion::Time now,float labels){auto& f=gridFold;if(!f.active)return;const float a=GridFoldOut(now);if(a<=.001f)return;namespace K=Sidebar::Look;
+        WithOpacity(a,[&]{
+            for(int i=f.keep;i<(int)f.from.grid.tiles.size()&&i<(int)bandItems.size();++i){const auto& t=f.from.grid.tiles[i];if(t.bottom<=f.from.grid.view.top||t.top>=f.from.grid.view.bottom)continue;DrawBookmarkTile(i,R(t),K::tileRest,0,0,now);}
+            if(f.leavingEmpty&&!f.from.tiles.empty())PaintSideGridTiles(f.from,0,0,now,labels,nullptr);
+            if(f.leavingToggle)PaintGridToggle(f.from,R(f.from.gridToggle),f.tip,0,0,now,labels);
+            if(f.leavingLine){Color(1,K::line);target->FillRectangle(R(f.from.line),brush);}});}
     void PaintSideGridTiles(const Sidebar::Layout& L,int hover,int focus,Motion::Time now,float labels,const std::vector<Sidebar::Box>* at){
         namespace SB=Sidebar;namespace K=SB::Look;namespace C=SB::Complete;const bool full=L.mode==SB::Mode::Complete;
         if(L.emptyGrid){const auto box=R(L.tiles.front());const float hv=Hovered('E',hover,now);White(box,Design::Radius::r8,(full?K::tileRest:K::compactTile)+(K::tileHover-(full?K::tileRest:K::compactTile))*hv);if(focus=='E')FocusRing(box,Design::Radius::r8);
@@ -1710,12 +1811,12 @@ public:
             Text(TR(chrome_bookmarks_add_page),{box.left+30,box.top,std::min(box.right,box.left+30+tw+2),box.bottom},Design::Type::label.size,(Design::Text::secondary+.5f*hv)*labels,false,true,Design::Type::label.tracking);
             float x=box.left+30+tw+16;for(const wchar_t* key:{L"Ctrl",L"D"}){const float w=TextWidth(key,14,false,true)+12;if(x+w>box.right-4)break;FillBox({x,cy-10,x+w,cy+10},4,D2D1::ColorF(1,1,1,.06f*labels));keycap=true;Text(key,{x+5,cy-10,x+w,cy+10},14,Design::Text::disabled*labels,true);keycap=false;x+=w+2;}
             return;}
-        if(full){DrawGridView(L.grid,K::tileRest,hover,focus,now,at);
-            if(!L.gridToggle.Empty()){   // « Tous les favoris (N) » ⌄ / « Réduire » ⌃ (1WKW-0 / 1WRD-0)
-                const auto r=R(L.gridToggle);const float hv=Hovered(SidebarGridToggleId,hover,now);if(hv>0)White(r,Design::Radius::control,K::toolHover*hv);if(focus==SidebarGridToggleId)FocusRing(r,Design::Radius::control);
-                const D2D1_RECT_F caret{r.right-C::togglePad-C::toggleGlyph,r.top,r.right-C::togglePad,r.bottom};
-                FadedText(gridToggleTip,{r.left+C::togglePad,r.top,caret.left-C::togglePad,r.bottom},C::toggleFont,K::toggleText*labels,false,false,0);
-                SideGlyph(L.gridOpen?SB::Glyph::caretUp:SB::Glyph::caretDown,caret,C::toggleGlyph,K::toggleText*labels);}
+        if(full){const bool live=&L==&side;gridFadeOf=live&&gridFold.active?&L.grid:nullptr;gridFadeFrom=gridFold.freshFrom;gridFadeAlpha=GridFoldIn(now);
+            DrawGridView(L.grid,K::tileRest,hover,focus,now,at);gridFadeOf=nullptr;
+            if(!L.gridToggle.Empty()){   // « Tous les favoris (N) » ⌄ / « Réduire » ⌃ (1WKW-0 / 1WRD-0); « Onglets » 18: › opening the popover
+                const float tdy=live?gridFold.toggleShift.Value(now):0.f;D2D1_MATRIX_3X2_F base{};if(tdy!=0){target->GetTransform(&base);target->SetTransform(D2D1::Matrix3x2F::Translation(0,tdy)*base);}
+                WithOpacity(live&&gridFold.freshToggle?GridFoldIn(now):1.f,[&]{PaintGridToggle(L,R(L.gridToggle),gridToggleTip,hover,focus,now,labels);});
+                if(tdy!=0)target->SetTransform(base);}
             if(!L.manage.Empty())PaintManageRow(R(L.manage),false,hover,focus,now,labels);
             return;}
         // Compact: the first tiles, then « » » (#FFFFFF0A, caret-double-right 70 %; open: #FFFFFF1F, white).
@@ -1729,10 +1830,18 @@ public:
         if(L.more){const auto t=R(L.tiles.back());const float hv=Hovered(SidebarMoreId,hover,now);const bool open=sidebarPopover;
             White(t,Design::Radius::r8,open?K::moreOpen:K::moreRest+(K::tileHover-K::moreRest)*hv);if(focus==SidebarMoreId)FocusRing(t,Design::Radius::r8);SideGlyph(SB::Glyph::more,t,Design::Size::icon,open?1.f:K::glyph);}}
     // The compact popover (« compact, 40 » 1WSC-0): canvas card, 1 DIP #FFFFFF0F border, radius 8, the unfolded grid.
-    void PaintSidePopover(int hover,int focus,Motion::Time now){namespace P=Sidebar::Popover;if(!sidebarPopover||sidePop.box.Empty())return;
-        const auto b=R(sidePop.box);Round(b,P::radius,Design::Surface::canvas);Color(1,P::borderAlpha);target->DrawRoundedRectangle(D2D1::RoundedRect({b.left+.5f,b.top+.5f,b.right-.5f,b.bottom-.5f},P::radius-.5f,P::radius-.5f),brush,P::border);
-        DrawGridView(sidePop.grid,Sidebar::Look::tileRest,hover,focus,now);
-        FillBox(R(sidePop.divider),0,D2D1::ColorF(0x26/255.f,0x26/255.f,0x26/255.f,1));PaintManageRow(R(sidePop.manage),true,hover,focus,now,1);}
+    void PaintSidePopover(int hover,int focus,Motion::Time now){const bool reduced=!motion||motion->ReducedMotion();
+        if(!motion){sidePopLeaving={};if(sidebarPopover&&!sidePop.box.Empty())DrawSidePopover(sidePop,hover,focus,now);return;}   // a still render (no motion state): settled
+        if(!sidebarPopover||sidePop.box.Empty()){if(sidePopLeaving.box.Empty())return;const double ms=MsSince(sidePopLeftAt,now);if(ms>=sidePopOutMs){sidePopLeaving={};return;}
+            WithOpacity(1-(float)(ms/sidePopOutMs),[&]{DrawSidePopover(sidePopLeaving,0,0,now);});return;}
+        const float p=reduced?(float)std::clamp(MsSince(sidePopOpenedAt,now)/sidePopReducedMs,0.,1.):std::clamp(sidePopShow.Value(now),0.f,1.f);
+        const float dx=reduced?0.f:-sidePopSlide*(1-p);D2D1_MATRIX_3X2_F base{};if(dx!=0){target->GetTransform(&base);target->SetTransform(D2D1::Matrix3x2F::Translation(dx,0)*base);}
+        WithOpacity(p,[&]{DrawSidePopover(sidePop,hover,focus,now);});
+        if(dx!=0)target->SetTransform(base);}
+    void DrawSidePopover(const Sidebar::PopoverLayout& pop,int hover,int focus,Motion::Time now){namespace P=Sidebar::Popover;
+        const auto b=R(pop.box);Round(b,P::radius,Design::Surface::canvas);Color(1,P::borderAlpha);target->DrawRoundedRectangle(D2D1::RoundedRect({b.left+.5f,b.top+.5f,b.right-.5f,b.bottom-.5f},P::radius-.5f,P::radius-.5f),brush,P::border);
+        DrawGridView(pop.grid,Sidebar::Look::tileRest,hover,focus,now);
+        FillBox(R(pop.divider),0,D2D1::ColorF(0x26/255.f,0x26/255.f,0x26/255.f,1));PaintManageRow(R(pop.manage),true,hover,focus,now,1);}
     // « Gérer les favoris  Ctrl+Maj+O » (1Z8Y-0 under the unfolded grid; 1Z2S-0 at the popover's foot): #242424, radius 6,
     // folder #B3B3B3, label #E6E6E6 (popover: white), the shortcut #808080 on the right; solid Paper colours over #242424.
     // Hover: the tools' white 4 % (Paper draws no hover for it).
@@ -1842,7 +1951,7 @@ public:
             PaintSidePopover(hover,focus,now);DrawChatFrame();DrawSplit();return;}   // Mode Focus (src/sidebar.h FocusSide)
         // Window bar: compact navigation + address (02 1Q3F-0), window buttons.
         if(!side.addressInColumn){for(int id:{'B','F','R'}){const auto& b=id=='B'?side.back:id=='F'?side.forward:side.reload;PaintSideButton(id,Morph(id,b,now),sidebarOverlay?0:hover,sidebarOverlay?0:focus,now,1,side.navPlates);}PaintSideAddress(side,editing&&!sidebarOverlay,hover,focus,now,1);}
-        for(int id:{'m','M','X'})DrawWindowGlyph(id,id=='m'?R(side.minimize):id=='M'?R(side.maximize):R(side.close),hover,focus,now);
+        if(glideButtons<0)for(int id:{'m','M','X'})DrawWindowGlyph(id,id=='m'?R(side.minimize):id=='M'?R(side.maximize):R(side.close),hover,focus,now);
         // Under the page windows: the canvas around the page's rounded corners is the window's own. The docked column's paint
         // stops at the page's edge (Sidebar::Complete::minimumLayout): laid out wider than shown (it folds / unfolds) or its
         // pieces gliding, its last 12 DIP fade into the canvas instead of being cut by the page (Val 25 nov., #143).
@@ -1893,7 +2002,7 @@ public:
         indicator=IndicatorBox();if(indicator.right>indicator.left)regions.push_back({'I',indicator,address.tip(),false});
         // B03 (vault, review §5), #121 C: the key pill right after the padlock, only when the host says so.
         {const auto pill=VaultPillBox();if(pill.right>pill.left)regions.push_back({VaultKeyId,pill,TR(chrome_tip_fill_password)});}
-        request=RequestBox();if(request.right>request.left&&requestLive)regions.push_back({'Q',request,requestTip.c_str(),false});
+        request=RequestBox();if(request.right>request.left&&requestLive)regions.push_back({'Q',request,requestTip.c_str()});
         // Field actions, right to left 8 DIP apart (Paper): star, copy link. Reload/Stop lives
         // only in the standalone toolbar button; the field text runs to 10 DIP before Copy.
         regions.push_back({'L',{bar.left,44,bar.right-64.f,76},TR(chrome_tip_address)});
@@ -1972,7 +2081,7 @@ public:
             // Narrow selected tab: the close glyph cross-fades in over the favicon it replaces.
             const float closeShown=closable?(focus==CloseBase+n?1.f:tabHover):0.f;
             DrawFavicon(n,{favicon.left,favicon.top,favicon.right,favicon.bottom},(strip.SwapsClose(n,selected)?1-closeShown:1)*Motion::TabSleep::Favicon(dim)*a);
-            if(strip.Titled()&&title.right-title.left>=Design::Size::icon)Text(titles[n],{title.left,title.top,title.right,title.bottom},Design::Type::label.size,(titleRest+(Design::Text::secondary-titleRest)*selectedness)*a,false,Design::Type::label.medium,Design::Type::label.tracking);
+            if(strip.Titled()&&title.right-title.left>=Design::Size::icon)Text(titles[n],{title.left,title.top,title.right,title.bottom},Design::Type::label.size,(titleRest+(Design::Text::secondary-titleRest)*selectedness)*a*layoutTexts,false,Design::Type::label.medium,Design::Type::label.tracking);
             // Paper v2: with the close showing, the title dissolves into the tab surface over 20 DIP
             // and the close sits on solid surface; at rest the title keeps the full width and its « … ».
             const float titleVeil=strip.Titled()&&strip.HasClose()&&closable?std::min(1.f,closeShown):0.f;
@@ -1992,7 +2101,10 @@ public:
     std::wstring AssetsReport(){std::wstring s=L"bitmaps="+std::to_wstring(bitmaps.size())+L" fonts="+std::to_wstring(fonts?fonts->GetFontFamilyCount():0)+L" missing=";for(auto& b:bitmaps)if(!b.second)s+=b.first+L";";return s;}
     // `dirty`: client DIP.
     void Paint(const std::vector<std::wstring>& titles,int selected,const std::wstring& uri,bool editing,int hover,int focus,const D2D1_RECT_F* dirty=nullptr,Motion::Time now=Motion::Now()){(void)uri;/* the field reads `address`, set by the host */if(!target||!brush)return;++textPass;Build((int)titles.size(),selected,&titles,now);target->BeginDraw();target->PushAxisAlignedClip(dirty?*dirty:D2D1::RectF(0,0,ClientWidth(),height),D2D1_ANTIALIAS_MODE_ALIASED);target->Clear(D2D1::ColorF(Design::Surface::canvas,Design::Surface::canvas,Design::Surface::canvas));
-        if(!contentOnly){if(floating){DrawSplit();DrawChatFrame();if(panelLive)DrawPanel(titles,selected,editing,hover,focus,dirty,now);}else if(sidebar)PaintSidebar(titles,selected,editing,hover,focus,now);else DrawChrome(titles,selected,editing,hover,focus,dirty,now,true);}
+        if(!contentOnly){if(floating){DrawSplit();DrawChatFrame();if(panelLive)DrawPanel(titles,selected,editing,hover,focus,dirty,now);}
+            else if(sidebar){DrawGlidePieces(glideUnder);if(liveSide.empty())PaintSidebar(titles,selected,editing,hover,focus,now);else InGlidePieces(liveSide,[&]{PaintSidebar(titles,selected,editing,hover,focus,now);});DrawGlidePieces(glideOver);DrawGlideButtons(hover,focus,now);}
+            else{ID2D1Layer* live=nullptr;if((liveAlpha<1||liveClip>=0)&&SUCCEEDED(target->CreateLayer(nullptr,&live)))target->PushLayer(D2D1::LayerParameters(liveClip>=0?D2D1::RectF(0,0,ClientWidth(),liveClip):D2D1::InfiniteRect(),nullptr,D2D1_ANTIALIAS_MODE_ALIASED,D2D1::IdentityMatrix(),std::clamp(liveAlpha,0.f,1.f)),live);
+                DrawChrome(titles,selected,editing,hover,focus,dirty,now,true);if(live){target->PopLayer();Drop(live);}DrawGlidePieces(glideOver);DrawGlideButtons(hover,focus,now);}}
         target->PopAxisAlignedClip();HRESULT hr=target->EndDraw();if(hr==D2DERR_RECREATE_TARGET)RecreateTarget(); /* every target resource, the Lottie bitmap included */
     }
     // The chat card's 1 DIP #262626 ring (Mode Focus, Paper 203J-0: radius 6; the side panel layouts, Paper 1YJQ-0: 8), on
@@ -2099,6 +2211,7 @@ public:
         auto visible=[&](D2D1_RECT_F b){return !dirty||(b.right+4>dirty->left&&b.left-4<dirty->right&&b.bottom+4>dirty->top&&b.top-4<dirty->bottom);};
         DrawTabs(titles,selected,hover,focus,visible,now);
         for(auto& r:regions){int id=r.id;auto box=r.rect;if(IsClose(id)||IsTab(id)||!visible(box))continue;
+            if(glideButtons>=0&&(id=='m'||id=='M'||id=='X'))continue;   // « Onglets » 20: they glide (DrawGlideButtons)
             if(id==PrivateChipId){DrawPrivateChip();continue;}
             if(id==VaultKeyId){DrawVaultKey(box,motion?motion->Visual(id,now).hover:(hover==id?1.f:0.f),focus==VaultKeyId);continue;}
             if(id==900){if(profileButton.shown){DrawProfileButton(hover,focus,now);continue;}auto glyph=Design::Brand::Glyph();Icon(L"brand-flower",{glyph.left,glyph.top,glyph.right,glyph.bottom},Design::Brand::size,Design::Brand::opacity);if(focus==900)FocusRing(box,Design::Radius::control);continue;}if(id=='L'||id=='I'||id=='Q')continue;

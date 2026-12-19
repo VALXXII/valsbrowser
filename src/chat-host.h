@@ -46,6 +46,7 @@
 #include "acp-client.h"
 #include "agent-runtime.h"
 #include "agent-status.h"   // « Ton agent »: the agents' one status (design/ton-agent-interface.md)
+#include "agent-reason-text.h"   // QC chat 5: why an agent's install or sign-in failed (one sentence per cause)
 #include "chat-agent-status.h"
 #include "ton-agent-entry.h"   // OpenTonAgent: the chat's « Installer » / « Mettre à jour » of a missing agent open the screen
 #include "change-snapshots.h"
@@ -251,7 +252,71 @@ SJ::Value PanelStrings() {
         {"chat_cb_tag_deleted", I::chat_cb_tag_deleted},
         {"chat_cb_gauge_name", I::chat_cb_gauge_name}, {"chat_cb_gauge_detail", I::chat_cb_gauge_detail},
         {"chat_cb_gauge_full", I::chat_cb_gauge_full}, {"chat_cb_gauge_label_detail", I::chat_cb_gauge_label_detail}, {"chat_cb_gauge_label_full", I::chat_cb_gauge_label_full},
-        {"chat_cb_gauge_warn", I::chat_cb_gauge_warn}};
+        {"chat_cb_gauge_warn", I::chat_cb_gauge_warn},
+        // quality pass of 16 Dec, zone Chat (tests/chat-panel/qc_chat.py)
+        {"chat_err_image_heavy", I::chat_err_image_heavy},
+        {"agents_action_update", I::agents_action_update},
+        {"chat_copy_failed_said", I::chat_copy_failed_said},
+        {"ton_agent_row_cancel", I::ton_agent_row_cancel},
+        {"chat_new_message", I::chat_new_message},
+        {"chat_busy_title", I::chat_busy_title},
+        {"chat_busy_new", I::chat_busy_new},
+        {"chat_busy_open", I::chat_busy_open},
+        {"chat_busy_kept", I::chat_busy_kept},
+        {"chat_busy_kept_one", I::chat_busy_kept_one},
+        {"chat_busy_kept_other", I::chat_busy_kept_other},
+        {"chat_busy_queue_one", I::chat_busy_queue_one},
+        {"chat_busy_queue_other", I::chat_busy_queue_other},
+        {"chat_busy_keep", I::chat_busy_keep},
+        {"chat_busy_stop", I::chat_busy_stop},
+        {"chat_edit_switch_one", I::chat_edit_switch_one},
+        {"chat_edit_switch_other", I::chat_edit_switch_other},
+        {"chat_edit_files_one", I::chat_edit_files_one},
+        {"chat_edit_files_other", I::chat_edit_files_other},
+        {"chat_edit_go_back", I::chat_edit_go_back},
+        {"chat_edit_resend", I::chat_edit_resend},
+        {"chat_edit_cancel", I::chat_edit_cancel},
+        {"chat_edit_retry", I::chat_edit_retry},
+        {"chat_edit_fail_locked", I::chat_edit_fail_locked},
+        {"chat_edit_fail_conflict", I::chat_edit_fail_conflict},
+        {"chat_edit_fail_gone", I::chat_edit_fail_gone},
+        {"chat_edit_fail_misc", I::chat_edit_fail_misc},
+        {"chat_edit_not_sent", I::chat_edit_not_sent},
+        {"chat_edit_remove_image", I::chat_edit_remove_image},
+        {"chat_edit_remove", I::chat_edit_remove},
+        {"chat_rw_go", I::chat_rw_go},
+        {"chat_rw_label", I::chat_rw_label},
+        {"chat_rw_title", I::chat_rw_title},
+        {"chat_rw_files_one", I::chat_rw_files_one},
+        {"chat_rw_files_other", I::chat_rw_files_other},
+        {"chat_rw_more_one", I::chat_rw_more_one},
+        {"chat_rw_more_other", I::chat_rw_more_other},
+        {"chat_rw_turns_one", I::chat_rw_turns_one},
+        {"chat_rw_turns_other", I::chat_rw_turns_other},
+        {"chat_rw_nothing", I::chat_rw_nothing},
+        {"chat_rw_done_one", I::chat_rw_done_one},
+        {"chat_rw_done_other", I::chat_rw_done_other},
+        {"chat_rw_done_none", I::chat_rw_done_none},
+        {"chat_rw_undone", I::chat_rw_undone},
+        {"chat_rw_fail_locked", I::chat_rw_fail_locked},
+        {"chat_rw_fail_conflict", I::chat_rw_fail_conflict},
+        {"chat_rw_fail_gone", I::chat_rw_fail_gone},
+        {"chat_rw_fail_misc", I::chat_rw_fail_misc},
+        {"chat_hist_limit", I::chat_hist_limit},
+        {"chat_hist_limit_count", I::chat_hist_limit_count},
+        {"chat_hist_limit_near", I::chat_hist_limit_near},
+        {"chat_hist_open", I::chat_hist_open},
+        {"chat_busy_finished", I::chat_busy_finished},
+        {"chat_cb_ann_gone", I::chat_cb_ann_gone},
+        {"chat_cb_ann_other_page", I::chat_cb_ann_other_page},
+        {"chat_mode_edits", I::chat_mode_edits},
+        {"chat_mode_edits_desc", I::chat_mode_edits_desc},
+        {"chat_mode_auto", I::chat_mode_auto},
+        {"chat_mode_auto_desc", I::chat_mode_auto_desc},
+        {"chat_mode_ask", I::chat_mode_ask},
+        {"chat_mode_ask_desc", I::chat_mode_ask_desc},
+        {"chat_mode_plan", I::chat_mode_plan},
+        {"chat_mode_plan_desc", I::chat_mode_plan_desc}};
     SJ::Value o = SJ::Value::Obj();
     for (const auto& e : ids) o.Set(e.first, Str(T8(e.second)));
     return o;
@@ -324,6 +389,7 @@ Acp::Resolver AgentResolver(AgentRuntime::Environment env, AgentRuntime::Agent r
 struct AgentInfo {   // what the panel shows for one agent (state.agents)
     std::string status = "starting"; std::wstring detail; double progress = -1; bool cli = false, prepared = false, known = false;
     bool signedIn = false;   // seen signed in since Browser started (a detection said so, or a session was ready): « plus connecté » is true only then
+    AgentRuntime::PrepareError prepareError = AgentRuntime::PrepareError::None;   // QC chat 3: why its last download failed (the card's words)
     std::vector<Acp::AuthMethod> auth; std::vector<Acp::ConfigOption> options; Acp::ModeState modes; Acp::Capabilities caps; std::vector<Acp::Command> commands;
 };
 std::map<std::string, AgentInfo> agentInfo;
@@ -409,6 +475,22 @@ std::vector<std::unique_ptr<Acp::Session>> disposed;   // stopped sessions whose
 std::vector<Element> orphanAnnotations;                // annotations of a turn that ended before their write came back
 std::map<std::uint64_t, Element> aiming;                // elements being aimed (by capture serial): image and source still coming
 std::uint64_t turnNavStamp = 0; int rearmTries = 0; std::function<void()> afterTurn; std::function<void(bool)> afterUndo;
+// QC chat 13: what each sent message carried (its elements, its images), kept while its conversation is open so that
+// « Modifier » sends them again (the thread keeps only their names and thumbnails). Past 128 MB the oldest turns' go first.
+struct SentParts { std::vector<Element> elements; std::vector<Attachment> attachments; };
+std::string sentPartsConvo; std::map<std::string, SentParts> sentParts;   // panel turn id -> its parts
+void KeepSentParts(const std::string& turnId, const std::vector<Element>& elements, const std::vector<Attachment>& attachments) {
+    if (sentPartsConvo != convo.data.head.id) { sentParts.clear(); sentPartsConvo = convo.data.head.id; }
+    if (elements.empty() && attachments.empty()) return;
+    sentParts[turnId] = SentParts{elements, attachments};
+    const auto size = [](const SentParts& p) { std::size_t n = 0; for (const auto& a : p.attachments) n += a.base64.size(); for (const auto& e : p.elements) n += e.png.size(); return n; };
+    std::size_t bytes = 0; for (const auto& p : sentParts) bytes += size(p.second);
+    while (bytes > (128u << 20) && sentParts.size() > 1) {   // never the turn just sent
+        auto oldest = sentParts.end(); for (auto it = sentParts.begin(); it != sentParts.end(); ++it) if (it->first != turnId && (oldest == sentParts.end() || atoi(it->first.c_str() + 1) < atoi(oldest->first.c_str() + 1))) oldest = it;
+        if (oldest == sentParts.end()) break;
+        bytes -= size(oldest->second); sentParts.erase(oldest);
+    }
+}
 std::map<std::string, SJ::Value> waitingPermissions, activeStrips;   // what the panel must show again when its WebView is (re)created: cards still waiting, strips still true
 std::map<std::string, std::string> annotationNotes;   // annotation id -> its note, as seen in this session (turns, tool results): the « … » of a step line
 std::map<std::string, ChatTools::TargetFacts> annotationTargets;   // case 15: annotation id -> its element's name and selector (no note: the name; « annotation.show »)
@@ -443,7 +525,7 @@ float InsetDip() { return Shown() && !InFullscreen() && !PageFullscreenActive() 
 void OnHiddenPermission();
 bool ThreadMessage(const char* type, const SJ::Value& msg) {
     static const char* list[] = {"message.user", "turn.start", "message.agentChunk", "thought", "toolCall", "toolCallUpdate", "plan", "permission.request", "permission.cancel",
-                                 "turn.end", "turn.undone", "changes.diff", "edit.confirm", "usage"};
+                                 "turn.end", "turn.undone", "changes.diff", "edit.files", "edit.failed", "usage"};   // QC chat 13: edit.files / edit.failed (edit.confirm is gone)
     for (const char* x : list) if (strcmp(x, type) == 0) return true;
     if (strcmp(type, "error") == 0) { const auto* sc = msg.Get("scope"); return !sc || !sc->IsString() || sc->string != "composer"; }
     return false;
@@ -499,8 +581,8 @@ ModeView ModesOf(const std::string& agent, const AgentInfo& info) {
         m.list.push_back({PlanOptionId, c.name.empty() ? c.value : c.name, c.description, "plan"}); if (o.currentValue == m.map.planOn) m.current = PlanOptionId; }
     return m;
 }
-// R4 (Paper 14RK-0, updated by the user): exactly four lines, in this order, named to the letter — « Accept edits »
-// (Claude acceptEdits, Codex workspace-write), « Auto » (Claude auto, Codex agent: the agent decides its permissions),
+// R4 (Paper 14RK-0, updated by the user): exactly four lines, in this order, named to the letter — « Modifier seul »
+// (Claude acceptEdits, Codex workspace-write), « Automatique » (Claude auto, Codex agent: the agent decides its permissions),
 // « Demander », « Planifier » (ChatOptions::PaperModes). The mode that bypasses every permission is never offered
 // (ModeMap::never), nor any other mode of the adapter. The page gets the kinds "edits", "auto", "ask", "plan".
 void NameMode(ModeEntry& m, const ModeView& v) {
@@ -553,6 +635,8 @@ void SendState() {
         const auto& info = agentInfo[def.id]; SJ::Value a = SJ::Value::Obj();
         a.Set("id", Str(std::string(def.id))); a.Set("name", Str(std::string(def.name))); a.Set("icon", Str(std::string(def.icon))); a.Set("status", Str(info.status));
         if (!info.detail.empty()) a.Set("detail", Str(info.detail));
+        if (info.status == "error" && info.detail == TR(chat_agent_too_old)) a.Set("update", SJ::Value::Bool(true));   // QC chat 11: its button says « Mettre à jour »
+        if (info.status == "preparing" && AgentStatus::Get(def.rt).state == AgentStatus::State::SigningIn) a.Set("signingIn", SJ::Value::Bool(true));   // QC chat 18: its strip can cancel
         // owner decision (24 Nov 2026): never signed in reads « Claude Code n'est pas connecté. »; « Vous n'êtes plus connecté à … » only when it was
         if (info.status == "notConnected") a.Set("notice", Str(info.signedIn ? TRF(chat_agent_signed_out, W(std::string(def.name))) : TRF(chat_agent_never_signed_in, W(std::string(def.name)))));
         if (info.progress >= 0) a.Set("progress", SJ::Value::Num(std::clamp(info.progress, 0.0, 1.0)));
@@ -660,7 +744,16 @@ void SaveConvo() {
     auto copy = std::make_shared<ChatStore::Conversation>(convo.data);
     bool SentConvo(const Convo& c); convo.data.head.sent = SentConvo(convo); copy->head.sent = convo.data.head.sent;   // R32: kept with it
     void NoteAnchored(const ChatStore::Header& h); NoteAnchored(convo.data.head);   // Mode Commentaire: its element's frame + icon
-    Ann::Run([copy] { if (!History().Save(*copy)) OutputDebugStringW(L"chat: conversation not saved\n"); }, nullptr);
+    // QC chat 16: a save that fails is said — in the log with its cause, and on a neutral strip while it is this
+    // conversation (gone at the next save that works, or at another conversation)
+    using SE = ChatStore::History::SaveError; auto why = std::make_shared<SE>(SE::None);
+    Ann::Run([copy, why] { History().Save(*copy, why.get()); },
+             [why, id = copy->head.id] {
+                 if (*why == SE::None) { if (activeStrips.count("save") && convo.data.head.id == id) ClearStrip("save"); return; }
+                 Diag(L"conversation " + W(id) + L" not saved: " + (*why == SE::TooLarge ? L"over 24 MB" : *why == SE::Index ? L"the history index could not be written" : L"its file could not be written"));   // i18n-exempt: log detail
+                 if (convo.data.head.id != id) return;
+                 Strip("save", "neutral", *why == SE::TooLarge ? TR(chat_strip_not_saved_large) : TR(chat_strip_not_saved_disk));
+             });
 }
 
 // ---------------------------------------------------------------- errors (codes -> catalog text)
@@ -669,17 +762,26 @@ Problem ProblemFor(const Acp::Error& e, const std::string& agent) {
     switch (e.code) {
     case Acp::ErrorCode::NotInstalled: p.title = TRF(chat_err_not_installed_title, name); p.message = TRF(chat_err_not_installed, name); p.install = true; p.retry = false; break;
     case Acp::ErrorCode::CliTooOld: p.title = TRF(chat_err_too_old_title, name); p.message = TRF(chat_err_too_old, name); p.install = true; p.retry = false; break;
-    case Acp::ErrorCode::NeedsPrepare: p.title = TR(chat_err_prepare_title); p.message = TR(chat_err_prepare); break;
+    case Acp::ErrorCode::NeedsPrepare: {   // QC chat 3: the download's real cause — a disk or a damaged file never says « Vérifiez la connexion »
+        using PW = ChatAgentStatus::PrepareWhy; const PW why = ChatAgentStatus::WhyPrepareFailed(agentInfo[agent].prepareError);
+        p.title = TR(chat_err_prepare_title);
+        p.message = why == PW::Disk ? TR(chat_err_prepare_disk) : why == PW::Damaged ? TR(chat_err_prepare_damaged) : why == PW::Other ? TR(chat_err_prepare_misc) : TR(chat_err_prepare);
+        break; }
     case Acp::ErrorCode::AuthRequired: p.title = TRF(chat_err_auth_title, name); p.message = TR(chat_err_auth); p.connect = true; p.retry = false; break;
     case Acp::ErrorCode::ProcessExited: case Acp::ErrorCode::SpawnFailed: p.title = TRF(chat_err_exited_title, name); p.message = TR(chat_err_exited); break;
     case Acp::ErrorCode::Timeout: p.title = TRF(chat_err_timeout_title, name); p.message = TR(chat_err_timeout); break;
     case Acp::ErrorCode::ContextTooLong: p.title = TR(chat_err_context_title); p.message = TR(chat_err_context); p.newChat = true; p.retry = false; break;
     case Acp::ErrorCode::UsageLimit: p.title = TR(chat_err_usage_title); p.message = TRF(chat_err_usage, name); break;
-    case Acp::ErrorCode::Overloaded: case Acp::ErrorCode::RateLimited: case Acp::ErrorCode::ServerError: case Acp::ErrorCode::Network: p.title = TRF(chat_err_service_title, name); p.message = TR(chat_err_service); break;
-    default: p.title = TR(chat_err_generic_title); p.message = TR(chat_err_generic); break;
+    case Acp::ErrorCode::Overloaded: case Acp::ErrorCode::RateLimited: case Acp::ErrorCode::ServerError: p.title = TRF(chat_err_service_title, name); p.message = TR(chat_err_service); break;
+    case Acp::ErrorCode::Network: p.title = TRF(chat_err_network_title, name); p.message = TR(chat_err_network); break;   // QC chat 4: the connection, not the agent's service
+    // QC chat 7: never « Quelque chose n'a pas fonctionné » — a session that could not start, else the agent's own refusal
+    case Acp::ErrorCode::Protocol: case Acp::ErrorCode::NotReady: p.title = TRF(chat_err_start_title, name); p.message = TR(chat_err_start); break;
+    default: p.title = TRF(chat_err_agent_title, name); p.message = TR(chat_err_generic); break;
     }
     return p;
 }
+// QC chat 7: the agent refused the mode the browser asked (SEC-13): its own card, with what to do
+Problem ModeProblem() { Problem p; p.title = TRF(chat_err_mode_title, W(Agent().name)); p.message = TR(chat_err_mode); return p; }
 // `turnId`: the turn the card belongs to when it is sent after that turn ended (« Ton agent »: a failure re-checked first).
 void SendError(const Problem& p, const std::string& detail, const char* scope = "thread", bool keep = true, const std::string& turnId = "") {
     SJ::Value m = SJ::Value::Obj(); m.Set("id", Str(NewId("err_"))); m.Set("scope", Str(std::string(scope))); m.Set("title", Str(p.title)); m.Set("message", Str(p.message));

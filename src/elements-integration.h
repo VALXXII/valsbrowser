@@ -19,7 +19,7 @@
 #include "find-bar.h"
 #include "error-pages.h"
 #include "crash-page.h"
-#include "context-toast.h"
+#include "toast-stack.h"   // context-toast.h, in a stack (Fenêtres 5)
 #include "tooltip.h"
 #include "side-tip-window.h"   // #143 · Infobulle B of the side column's tabs and favourites
 NativeChrome::SideTip::Window sideTip;   // #143 · Infobulle B (wired with the chrome's tooltip, below)
@@ -65,14 +65,12 @@ std::wstring OriginOf(const std::wstring& uri){ // scheme://host[:port], exact c
 
 // ---------------------------------------------------------------------------------------
 // Geometry handed to the components (screen pixels).
+void ShowSettingsAt(NativeChrome::SettingsUI::View v);   // QA Adresse 6 (main.cpp)
 RECT PageScreenRect(){
     auto c=ContentBox();RECT r{S(c.left),S(c.top),S(c.right),S(c.bottom)};
     if(window)MapWindowPoints(window,nullptr,reinterpret_cast<POINT*>(&r),2);return r;
 }
 RECT WindowScreenRect(){RECT r{};if(window)GetWindowRect(window,&r);return r;}
-// The find bar hangs 8 DIP inside the page's top-right corner; in Mode Focus it keeps clear of the floating panel while
-// the panel is on screen (it follows the slide: FocusApply), so it never covers the toolbar.
-RECT FindBarArea(){RECT r=PageScreenRect();const RECT p=FocusPanelPixels();if(!IsRectEmpty(&p)&&window){POINT b{0,p.bottom};ClientToScreen(window,&b);r.top=std::min(r.bottom,std::max(r.top,b.y));}return r;}
 RECT OriginAnchorRect(){
     FocusAnchor(L"permission prompt"); // i18n-exempt: log tag. Mode Focus: the permission prompt hangs from the address field: the panel at rest
     auto i=chrome.indicator;if(i.right<=i.left||i.bottom<=i.top)i=chrome.AddressSlot();
@@ -82,7 +80,7 @@ RECT OriginAnchorRect(){
 // ---------------------------------------------------------------------------------------
 // Components (created in CreateElementSurfaces, disposed before CoUninitialize).
 MD::Dialog modal; MD::Dialog notesCard; /* « Nouveautés »: its own bottom-right card, outside the modal queue (never holds a question back) */ OP::Prompt originPrompt; NativeChrome::FindBar::Bar findBar;
-NativeChrome::ContextToast::Toast contextToast; NativeChrome::FullscreenHint::Hint fullscreenHint;
+NativeChrome::ToastStack::Stack contextToast; NativeChrome::FullscreenHint::Hint fullscreenHint;
 NativeChrome::PasswordDemo::Window passwordDemo; NativeChrome::ShortcutsPanel::Panel shortcutsPanel; NativeChrome::Tooltip::Tip sandboxTip; NativeChrome::Tooltip::Tip chromeTip;
 void RequestElementFrame(){ScheduleMotion(NativeChrome::Motion::Now());}
 
@@ -214,7 +212,14 @@ std::wstring RequestChipTip(const OP::Spec& s){return TRF(chip_pending_tip,s.ori
 // ScreenCaptureStarting and IsDocumentPlayingAudio, which is audio OUTPUT), so `active` is only
 // set by the sandbox demonstration, on its own demo state. Cleared on navigation and tab close.
 // `origin`: the tab's top-level document (scope); `requester`: who asked (a frame may differ), used to revoke.
-struct SiteState { std::wstring origin,requester; SiteRequest::Grants g; std::vector<int> remembered; bool demo=false; };
+// QA Fenêtres 18: `popups`, the tabs refused without a click (the latest 3 addresses, real, the most recent first) and
+// `popupCount` how many in all.
+struct SiteState { std::wstring origin,requester; SiteRequest::Grants g; std::vector<int> remembered; bool demo=false; std::vector<std::wstring> popups; int popupCount=0; };
+// An address as the list shows it: host (without « www. ») and path, never a user name or password; "" if not http(s).
+std::wstring BlockedTabShown(const std::wstring& uri){
+    AddressBar::Parts p;if(!AddressBar::Split(uri,p)||(p.scheme!=L"http"&&p.scheme!=L"https")||p.host.empty())return L"";
+    return AddressBar::ReadableHost(p.host)+AddressBar::ReadableRest(p.rest);
+}
 std::map<unsigned,SiteState> siteStates;
 SiteState* SiteStateOf(const std::shared_ptr<Tab>& t){
     if(!t||t->closed)return nullptr;auto it=siteStates.find(t->serial);if(it==siteStates.end())return nullptr;
@@ -239,6 +244,8 @@ ChipTarget ChipFor(){
         c.glyphs=SiteRequest::Glyphs(shown.kinds);c.state=shown.state;
         const std::wstring site=st->demo?std::wstring(L"meet.exemple.test"):OriginLabel(st->requester+L"/");
         c.tip=st->demo?TRF(chip_state_tip_demo,site,Nouns(shown.kinds),SiteRequest::StateLabel(shown.state)):TRF(chip_state_tip,site,Nouns(shown.kinds),SiteRequest::StateLabel(shown.state));
+        if(!st->demo&&shown.state==SiteRequest::State::Blocked&&shown.kinds==std::vector<int>{SiteRequest::Kind::ScreenCapture})c.tip=TR(chip_screen_blocked_tip);   // QA Fenêtres 24
+        if(!st->demo&&shown.state==SiteRequest::State::Blocked&&shown.kinds==std::vector<int>{SiteRequest::Kind::Popups})c.tip=TRP(chip_tabs_blocked,std::max(1,st->popupCount));   // QA Fenêtres 18
     }
     return c;
 }
@@ -387,6 +394,12 @@ void ShowSiteStatus(const std::shared_ptr<Tab>& t){
     auto* st=SiteStateOf(t);if(!st)return;
     OP::Spec s;s.kind=OP::Kind::SiteStatus;s.demo=st->demo;s.modality=MD::Spec::Modality::Host;s.origin=st->demo?std::wstring(L"meet.exemple.test"):OriginLabel(st->requester+L"/");
     s.granted=st->g.granted;s.active=st->g.active;s.blocked=st->g.blocked;s.remembered=st->remembered;
+    if(!st->demo){s.site=st->origin;s.requester=st->requester;}   // what its actions act on (review 1)
+    if(!st->demo&&SiteRequest::Has(s.blocked,SiteRequest::Kind::ScreenCapture)&&!ScreenShareIsBlocked(st->requester)){SiteRequest::Remove(s.blocked,SiteRequest::Kind::ScreenCapture);SiteRequest::Remove(st->g.blocked,SiteRequest::Kind::ScreenCapture);}   // unblocked meanwhile (Réglages)
+    if(!st->demo&&SiteRequest::Has(s.blocked,SiteRequest::Kind::Popups)){   // QA Fenêtres 18: the addresses as shown, the count
+        if(PopupsAreAllowed(st->origin)){SiteRequest::Remove(s.blocked,SiteRequest::Kind::Popups);SiteRequest::Remove(st->g.blocked,SiteRequest::Kind::Popups);st->popups.clear();}   // allowed meanwhile (Réglages)
+        else{for(const auto& u:st->popups)s.popups.push_back(BlockedTabShown(u));s.popupUris=st->popups;s.popupCount=st->popupCount;}
+    }
     Log(L"PERMISSION status popover");
     AskPrompt(std::move(s),t,[](OP::Result& r){if(r.action==OP::Action::Manage)Defer([]{settingsDrawer.ShowSites();});});
 }
@@ -472,6 +485,99 @@ bool ScreenCaptureWaiting(const std::shared_ptr<Tab>& t){
     for(auto& q:promptQueue)if(q.spec.kind==OP::Kind::ScreenCapture&&q.tab.lock()==t)return true;
     return promptOpen&&promptActive.spec.kind==OP::Kind::ScreenCapture&&promptActive.tab.lock()==t;
 }
+// QA Fenêtres 24 (Paper « Partage d'écran bloqué, puce »): a request refused by « Toujours bloquer ce site » shows the
+// chip (screen, struck through) while the tab stays on the site, and is announced (politely) the first time.
+void ScreenShareRefused(const std::shared_ptr<Tab>& t,const std::wstring& key){
+    if(!t||t->closed||halted)return;
+    auto* before=SiteStateOf(t);const bool shown=before&&SiteRequest::Has(before->g.blocked,SiteRequest::Kind::ScreenCapture);
+    RecordSiteAnswer(t,key,{SiteRequest::Kind::ScreenCapture},false,false,false);
+    if(t!=Active())return;
+    SyncRequestChip();RefreshRequestChip();
+    if(!shown&&accessibility.Listening()){const std::wstring text=TRF(screen_share_blocked_announce,OriginLabel(key+L"/"));accessibility.Notify('I',text.c_str(),L"ScreenShareBlocked" /* i18n-exempt: UIA activity id */);}
+}
+// Review 3: a choice of the status popover that could not be saved: the popover stays as it was, this notice says why
+// (another window holds the profile, the file could not be read, the disk refused the write) and what to do. Designer
+// 17/12: a read failure offers « Réessayer » (`retry`: the same choice for the same site; failing again brings the notice
+// back with that failure's reason); the two others keep the Réglages texts, without a button.
+void SiteChoiceNotSaved(ListSave why,std::function<void()> retry){
+    namespace CT=NativeChrome::ContextToast;CT::Spec s;s.automationId=L"SiteChoiceNotSaved";s.icon=CT::Icon::Error;s.error=true;s.message=TR(site_choice_not_saved);
+    s.detail=why==ListSave::Busy?TR(settings_emails_busy):why==ListSave::ReadFailed?TR(site_list_read_failed):TR(settings_emails_write_failed);
+    const bool again=why==ListSave::ReadFailed&&retry;
+    if(again){s.action=TR(profile_undo_retry);s.durationMs=0;s.closable=true;}   // as the profile that could not be restored
+    contextToast.Show(s,PageScreenRect(),[again,retry](bool acted){if(again&&acted&&!halted)Defer(retry);});
+}
+// A profile switch in this window (profile-workspace.h SwitchWorkspace): the notice of a choice not saved belongs to the
+// profile that leaves (its « Réessayer » would act there). So does « Document non ouvert » (QA Fenêtres 17): its page and
+// its « Enregistrer le document » belong to that profile. Each card goes wherever it is in the stack (or its queue).
+void SiteChoiceNoticeLeaves(){contextToast.Hide(L"SiteChoiceNotSaved");contextToast.Hide(L"RefusedDocumentToast");}
+// « Ne plus bloquer » in the status popover: `requester` (the site the popover was opened about) out of the list; the
+// chip of `tab` (the popover's) leaves if it still shows that site's block (review 1: the tab may be elsewhere by now).
+bool ScreenShareUnblock(const std::wstring& requester,const std::weak_ptr<Tab>& tab){
+    if(requester.empty())return false;
+    const ListSave saved=SetScreenShareBlocked(requester,false);
+    if(saved!=ListSave::Saved){
+        Log(L"SCREEN CAPTURE unblock not saved: the site stays blocked");
+        SiteChoiceNotSaved(saved,[requester,tab,dir=dataDir]{   // the profile may change between the click and its Defer
+            if(dataDir!=dir){Log(L"SCREEN CAPTURE unblock retry dropped: another profile is shown");return;}
+            if(ScreenShareUnblock(requester,tab))originPrompt.ChoiceSaved(OP::Permission::ScreenCapture,requester);});
+        return false;}
+    auto t=tab.lock();auto* st=SiteStateOf(t);
+    if(st&&!st->demo&&st->requester==requester){SiteRequest::Remove(st->g.blocked,SiteRequest::Kind::ScreenCapture);SyncRequestChip();RefreshRequestChip();}
+    return true;
+}
+// QA Fenêtres 18 (Paper « Onglet bloqué, puce »): a tab the page asked for without a click was refused (main.cpp
+// NewWindowRequested). One chip (tabs, struck through) for all of them while the tab stays on this document, its tooltip
+// counting them; the status popover lists the latest 3 http(s) addresses. Announced (politely) for the first one only.
+// No toast: an ad network can open ten.
+void TabOpenRefused(const std::shared_ptr<Tab>& t,const std::wstring& uri){
+    if(!t||t->closed||halted)return;
+    const std::wstring key=OriginOf(t->uri);
+    // Who asked for the other kinds stays (a frame's screen-share block is unblocked for that frame's site).
+    const auto* was=SiteStateOf(t);const std::wstring asker=was?was->requester:std::wstring();
+    RecordSiteAnswer(t,key,{SiteRequest::Kind::Popups},false,false,false);
+    auto* st=SiteStateOf(t);if(!st)return;
+    if(!asker.empty())st->requester=asker;
+    const bool first=st->popupCount==0;const int n=++st->popupCount;
+    if(!BlockedTabShown(uri).empty())NativeChrome::PopupAllows::Remember(st->popups,uri);
+    // Review 4: a page calling window.open in a loop: the first refusal logged, then 10, 100, 1000… (no site named).
+    {int p=n;while(p%10==0&&p>1)p/=10;if(p==1)Log(L"POPUP refused: no click ("+std::to_wstring(n)+L" for this page)");}
+    if(t!=Active())return;
+    // The chip is laid out again only when it looks different (it appears, its glyphs or state change); a new count
+    // changes its tooltip's text alone.
+    const auto glyphs=chipMotion.glyphs;const auto state=chipMotion.state;const bool leaving=chipMotion.leaving;
+    SyncRequestChip();
+    if(chipMotion.glyphs!=glyphs||chipMotion.state!=state||chipMotion.leaving!=leaving)RefreshRequestChip();
+    if(first&&accessibility.Listening()){const std::wstring text=TRF(tab_blocked_announce,OriginLabel(key+L"/"));accessibility.Notify('I',text.c_str(),L"TabBlocked" /* i18n-exempt: UIA activity id */);}
+}
+// « Toujours autoriser ce site » in the status popover: `site` (the page the popover was opened about) into the list; the
+// chip of `tab` (the popover's) leaves if it still shows that site (review 1: the tab may be elsewhere by now). Not saved:
+// the notice says why.
+bool PopupsAllowFromPrompt(const std::wstring& site,const std::weak_ptr<Tab>& tab){
+    if(site.empty())return false;
+    const ListSave saved=SetPopupsAllowed(site,true);
+    if(saved!=ListSave::Saved){
+        Log(L"POPUP allow not saved: the site stays refused without a click");
+        SiteChoiceNotSaved(saved,[site,tab,dir=dataDir]{   // the profile may change between the click and its Defer
+            if(dataDir!=dir){Log(L"POPUP allow retry dropped: another profile is shown");return;}
+            if(PopupsAllowFromPrompt(site,tab))originPrompt.ChoiceSaved(OP::Permission::Popups,site);});
+        return false;}
+    auto t=tab.lock();auto* st=SiteStateOf(t);
+    if(st&&!st->demo&&st->origin==site){SiteRequest::Remove(st->g.blocked,SiteRequest::Kind::Popups);st->popups.clear();SyncRequestChip();RefreshRequestChip();}
+    return true;
+}
+// An address of the list: the one the person saw (`uri`, never an index into the tab's list, which moves while the page
+// keeps asking: review 1) opens in a new tab (a click is a person's choice: the admission of a link, http(s) only) and
+// leaves the tab's list if the tab still shows `site`.
+bool OpenRefusedTab(const std::wstring& uri,const std::wstring& site){
+    if(BlockedTabShown(uri).empty())return false;
+    auto t=promptActive.tab.lock();auto* st=SiteStateOf(t);
+    if(st&&!st->demo&&st->origin==site)st->popups.erase(std::remove(st->popups.begin(),st->popups.end(),uri),st->popups.end());
+    Log(L"POPUP refused tab opened from the status popover");
+    Defer([uri]{NewTab(uri,-1,TR(tab_new));});
+    return true;
+}
+// The popover's address `i` (Spec::popupUris, the real address behind what it shows).
+bool OpenRefusedTabShown(size_t i,const OP::Spec& s){return i<s.popupUris.size()&&OpenRefusedTab(s.popupUris[i],s.site);}
 HRESULT ScreenCaptureStarting(const std::shared_ptr<Tab>& t,ICoreWebView2ScreenCaptureStartingEventArgs* a){
     if(!a)return S_OK;
     a->put_Cancel(TRUE);   // refused unless « Choisir… » says otherwise, whatever ends this request
@@ -479,7 +585,7 @@ HRESULT ScreenCaptureStarting(const std::shared_ptr<Tab>& t,ICoreWebView2ScreenC
     std::wstring source;{Com<ICoreWebView2FrameInfo> f;LPWSTR s=nullptr;if(SUCCEEDED(a->get_OriginalSourceFrameInfo(&f.p))&&f.p&&SUCCEEDED(f->get_Source(&s))&&s){source=s;CoTaskMemFree(s);}}
     if(source.empty())source=t->uri;
     const std::wstring key=OriginOf(source);
-    if(ScreenShareIsBlocked(key)){Log(L"SCREEN CAPTURE refused: always blocked for "+key);return S_OK;}
+    if(ScreenShareIsBlocked(key)){Log(L"SCREEN CAPTURE refused: always blocked for "+key);ScreenShareRefused(t,key);return S_OK;}
     if(ScreenCaptureWaiting(t)){Log(L"SCREEN CAPTURE refused: a request of this tab is already waiting "+key);return S_OK;}
     ICoreWebView2Deferral* raw=nullptr;if(FAILED(a->GetDeferral(&raw))||!raw){Log(L"SCREEN CAPTURE refused: no deferral");return S_OK;}
     auto deferral=std::make_shared<DeferralGuard>(raw);ComRef<ICoreWebView2ScreenCaptureStartingEventArgs> args(a);
@@ -650,7 +756,75 @@ bool ExternalAppWindowRequested(const std::shared_ptr<Tab>& opener,const std::ws
     AskExternalApp(opener,uri,from,user,nullptr);
     return true;
 }
-
+// QA Fenêtres 17: « Document non ouvert ». The person clicked for a document Browser does not open in a new tab
+// (PopupHost::ClassifyRefused): the card says why, the raw address only in its tooltip (never a file: path). A data:
+// document offers « Enregistrer le document » only when the frame that asked is of the page's own site (review 1: the
+// save runs in the page, which must never receive another site's document); the others say to look for the site's own
+// Download button.
+NativeChrome::ContextToast::Spec RefusedDocumentSpec(PopupHost::RefusedDocument kind,const std::wstring& uri,bool savable){
+    namespace CT=NativeChrome::ContextToast;using RD=PopupHost::RefusedDocument;
+    CT::Spec s;s.kind=CT::Kind::Card;s.automationId=L"RefusedDocumentToast";s.icon=CT::Icon::Info;s.durationMs=6000;s.cardClose=true;
+    s.message=TR(refused_document_title);
+    s.detail=kind==RD::OtherSite?TR(refused_document_other_site):TR(refused_document_body);
+    if(kind==RD::Data&&savable)s.action=TR(refused_document_save);else s.detail+=L" "+std::wstring(TR(refused_document_look));
+    const std::wstring shown=PopupHost::RefusedAddressShown(uri);const long long bytes=PopupHost::DataUriBytes(uri);
+    if(!shown.empty())s.tip=bytes>=0?TRF(refused_document_address_size,shown,NativeChrome::Downloads::Bytes(bytes,0)):TRF(refused_document_address,shown);
+    return s;
+}
+// The card on screen: the tab it is about and that page's site when it was shown.
+struct RefusedDocumentCard{std::weak_ptr<Tab> tab;std::wstring site;} refusedCard;
+bool RefusedDocumentShown(){return contextToast.Visible(L"RefusedDocumentToast");}   // anywhere in the stack
+// Review 2: its tab closes, or its page goes to another site: the card goes by itself (only this card, only for its tab),
+// so « Enregistrer le document » is never offered without a page to save from. Called from ElementsTabClosed and the
+// tab's SourceChanged.
+void RefusedDocumentFollow(const std::shared_ptr<Tab>& t,bool closing){
+    if(!t||!RefusedDocumentShown()||refusedCard.tab.lock()!=t)return;
+    if(!closing&&!t->closed&&PopupHost::WebOrigin(t->uri)==refusedCard.site)return;
+    Log(closing||t->closed?L"POPUP refused document card gone: its tab closed":L"POPUP refused document card gone: its page went to another site");
+    contextToast.Hide(L"RefusedDocumentToast");
+}
+// « Enregistrer le document » could not run (its page closed or went elsewhere in the last instant, or the page did not
+// run the save): the same card again, without the button, with « Cherchez un bouton Télécharger sur le site. »;
+// never in another profile than the one it was asked in.
+void RefusedDocumentNotSaved(const std::shared_ptr<Tab>& t,const std::wstring& uri,const std::wstring& dir,const wchar_t* why){
+    Log(std::wstring(L"POPUP refused document not saved: ")+why);
+    if(halted||dir!=dataDir||WorkspaceParked())return;
+    refusedCard={t,t?PopupHost::WebOrigin(t->uri):std::wstring()};
+    contextToast.Show(RefusedDocumentSpec(PopupHost::RefusedDocument::Data,uri,false),PageScreenRect(),[](bool){});
+}
+// « Enregistrer le document »: the data: document is downloaded by its own page (a link with « download », never added to
+// the page), so the engine's download checks, the download folder and the Téléchargements surface apply as for any
+// file. Only while the page is still on the site that made it: a page gone elsewhere never receives it.
+std::wstring RefusedDocumentSaveScript(const std::wstring& uri){
+    const std::wstring name=PopupHost::DocumentFileName(PopupHost::DataUriMime(uri));
+    return L"(()=>{const a=document.createElement('a');a.href=\""+NativeChrome::WebText::Js(uri)+L"\";a.download=\""+NativeChrome::WebText::Js(name)+L"\";a.click();return true;})()";
+}
+void SaveRefusedDocument(const std::shared_ptr<Tab>& t,const std::wstring& uri,const std::wstring& site,const std::wstring& dir){
+    if(halted)return;
+    if(dir!=dataDir){Log(L"POPUP refused document save dropped: another profile is shown");return;}
+    if(!t||t->closed||!t->view.p){RefusedDocumentNotSaved(t,uri,dir,L"its page is closed");return;}
+    if(PopupHost::WebOrigin(t->uri)!=site){RefusedDocumentNotSaved(t,uri,dir,L"its page went to another site");return;}
+    auto cb=Callback<ICoreWebView2ExecuteScriptCompletedHandler,HRESULT,LPCWSTR>([weak=std::weak_ptr<Tab>(t),uri,dir](HRESULT e,LPCWSTR result)->HRESULT{
+        if(SUCCEEDED(e)&&result&&wcscmp(result,L"true")==0){Log(L"POPUP refused document save asked of its page: ok");return S_OK;}
+        Defer([weak,uri,dir]{RefusedDocumentNotSaved(weak.lock(),uri,dir,L"the page did not run the save");});return S_OK;});
+    if(FAILED(t->view->ExecuteScript(RefusedDocumentSaveScript(uri).c_str(),cb)))RefusedDocumentNotSaved(t,uri,dir,L"the save could not run in its page");
+    cb->Release();
+}
+// Called for a refused window the person clicked for (IsUserInitiated): without a click, nothing, as before. `from`:
+// the frame that asked (NewWindowRequested's OriginalSourceFrameInfo), empty when the engine does not say.
+void ShowRefusedDocument(const std::shared_ptr<Tab>& opener,const std::wstring& uri,const std::wstring& from){
+    using RD=PopupHost::RefusedDocument;
+    if(halted||!opener||opener->closed||opener->sandbox||IsSandboxUri(opener->uri))return;
+    const RD kind=PopupHost::ClassifyRefused(uri,opener->uri);if(kind==RD::None)return;
+    if(WorkspaceParked()){Log(L"POPUP refused document in a hidden profile: no card");return;}
+    const std::wstring site=PopupHost::WebOrigin(opener->uri),asker=PopupHost::WebOrigin(from);
+    const bool savable=kind==RD::Data&&!asker.empty()&&asker==site;
+    Log(std::wstring(L"POPUP refused document: card (")+(savable?L"data":kind==RD::Data?L"data, asked by a frame of another or an unknown site: no button":kind==RD::OtherSite?L"another site's blob":L"other")+L")");
+    refusedCard={opener,site};
+    contextToast.Show(RefusedDocumentSpec(kind,uri,savable),PageScreenRect(),[weak=std::weak_ptr<Tab>(opener),uri,site,savable,dir=dataDir](bool acted){
+        if(!acted||!savable||halted)return;
+        Defer([weak,uri,site,dir]{SaveRefusedDocument(weak.lock(),uri,site,dir);});});
+}
 // ---------------------------------------------------------------------------------------
 // Find in page (C1/C2): ICoreWebView2Find with the engine's own find bar suppressed.
 struct FindSession { std::weak_ptr<Tab> tab; Com<ICoreWebView2Find> find; EventRegistrationToken activeToken{},countToken{}; bool events=false; std::wstring term; NativeChrome::FindBar::Options options; } findSession;
@@ -662,6 +836,25 @@ void FindPublish(){
     findBar.SetResult(count>0?std::max(1,(int)active):0,count,count>0?FS::Found:FS::NoMatch);
     {static std::wstring last;std::wstring line=L"FIND "+std::to_wstring(active)+L"/"+std::to_wstring(count);if(line!=last){last=line;Log(line);}}
 }
+// QA Adresse 15 (Designer 17/12): the bar sits on the page it searches, the one that got Ctrl+F, not across a split view.
+// `s` still shown beside the active page (same split group, not a rail).
+bool FindShownBeside(const std::shared_ptr<Tab>& s){
+    if(!s||s->closed)return false;if(s==Active())return true;
+    const auto v=CurrentSplit();if(!v.group||s->group!=v.group)return false;
+    const int m=(int)(std::find(v.members.begin(),v.members.end(),s)-v.members.begin());const int k=v.a.SlotOf(m);return k>=0&&!v.a.slots[k].rail;
+}
+std::shared_ptr<Tab> FindTarget(){const auto s=findSession.tab.lock();return findBar.Visible()&&s&&FindShownBeside(s)?s:Active();}
+// The find bar hangs 8 DIP inside the page's top-right corner; in Mode Focus it keeps clear of the floating panel while
+// the panel is on screen (it follows the slide: FocusApply), so it never covers the toolbar.
+RECT FindPageArea(const std::shared_ptr<Tab>& t){
+    RECT r=PageScreenRect();
+    const auto v=CurrentSplit();
+    if(t&&v.group&&t->group==v.group){const int m=(int)(std::find(v.members.begin(),v.members.end(),t)-v.members.begin());const int k=v.a.SlotOf(m);
+        if(k>=0&&!v.a.slots[k].rail){r=PixelRect(v.a.slots[k].box);if(window)MapWindowPoints(window,nullptr,reinterpret_cast<POINT*>(&r),2);}}
+    const RECT p=FocusPanelPixels();if(!IsRectEmpty(&p)&&window){POINT b{0,p.bottom};ClientToScreen(window,&b);r.top=std::min(r.bottom,std::max(r.top,b.y));}
+    return r;
+}
+RECT FindBarArea(){return FindPageArea(FindTarget());}
 void FindDetach(){
     if(findSession.find.p&&findSession.events){findSession.find->remove_ActiveMatchIndexChanged(findSession.activeToken);findSession.find->remove_MatchCountChanged(findSession.countToken);}
     findSession=FindSession{};
@@ -683,7 +876,7 @@ bool FindAttach(const std::shared_ptr<Tab>& t){
 }
 void FindQuery(const std::wstring& term,const NativeChrome::FindBar::Options& options){
     using FS=NativeChrome::FindBar::State;
-    auto t=Active();if(!FindAttach(t)){findBar.SetResult(0,0,FS::Unavailable);return;}
+    auto t=FindTarget();if(!FindAttach(t)){findBar.SetResult(0,0,FS::Unavailable);return;}
     findSession.term=term;findSession.options=options;
     if(term.empty()){FindStop();findBar.SetResult(0,0,FS::Idle);return;}
     Com<ICoreWebView2Environment15> env;Com<ICoreWebView2FindOptions> o;
@@ -701,7 +894,14 @@ void FindQuery(const std::wstring& term,const NativeChrome::FindBar::Options& op
 void OpenFindBar(){
     auto t=Active();if(!t||!t->view.p||!PageShown(*t)||halted)return;
     if(!findBar.Window()){FindInPage();return;} // component unavailable: engine find
-    findBar.Show(FindBarArea(),findSession.tab.lock()==t?findSession.term:L"");findBar.Focus();
+    // QA Adresse 15: Ctrl+F in the other page of a split view: the bar leaves its page and enters this one, the text kept.
+    if(const auto s=findSession.tab.lock();findBar.Visible()&&s&&s!=t&&FindShownBeside(s)){
+        const std::wstring term=findBar.Text();FindAttach(t);findBar.Move(FindPageArea(t));findBar.Focus();
+        if(!term.empty())FindQuery(term,findBar.CurrentOptions());return;
+    }
+    const bool same=findSession.tab.lock()==t;const std::wstring seed=same?findSession.term:L"";
+    FindAttach(t);   // the bar belongs to this page from now on (a click in the other page of a split leaves it here)
+    findBar.Show(FindPageArea(t),seed);findBar.Focus();
     if(findSession.tab.lock()==t&&!findSession.term.empty())FindQuery(findSession.term,findSession.options);
 }
 void CloseFindBar(bool focusPage){
@@ -709,10 +909,15 @@ void CloseFindBar(bool focusPage){
     if(focusPage)FocusPage();
 }
 void FindStep(bool next){
-    if(!findBar.Visible()||findSession.tab.lock()!=Active()){OpenFindBar();return;}
+    if(!findBar.Visible()||findSession.tab.lock()!=FindTarget()){OpenFindBar();return;}
     if(findSession.find.p&&!findSession.term.empty()){if(next)findSession.find->FindNext();else findSession.find->FindPrevious();}
 }
-void FindTabChanged(){if(findBar.Visible()&&findSession.tab.lock()!=Active())CloseFindBar(false);}
+void FindTabChanged(){
+    if(!findBar.Visible())return;
+    // QA Adresse 15: a click in the other page of the split view leaves the bar, its search and highlights on their page.
+    const auto s=findSession.tab.lock();if(s&&s!=Active()&&FindShownBeside(s)){findBar.Reposition(FindBarArea());return;}
+    if(s!=Active())CloseFindBar(false);
+}
 
 // ---------------------------------------------------------------------------------------
 // Network error pages (C3/C4): our document replaces the engine's error page, the
@@ -781,7 +986,7 @@ bool ShowErrorPage(const std::shared_ptr<Tab>& t,COREWEBVIEW2_WEB_ERROR_STATUS e
     extras.code=certificate?std::wstring(NativeChrome::ErrorPages::CertificateCode(status)):!netCode.empty()&&!forcedCert?netCode:std::wstring(NativeChrome::ErrorPages::Code(status));
     extras.address=NativeChrome::ErrorPages::AddressOf(target);extras.tries=NativeChrome::ErrorPages::TriesText(e.tries,ClockNow());extras.triesCount=e.tries;
     extras.attempt=e.tries-1;   // time-out: 8, 16 then 32 s before the next automatic try, then none
-    extras.restored=e.forcedRestored;extras.certStatus=status;extras.issuer=forcedCert?e.forcedIssuer:e.certIssuer;
+    extras.restored=e.forcedRestored;extras.certStatus=status;extras.webStatus=status;extras.issuer=forcedCert?e.forcedIssuer:e.certIssuer;
     const bool retrying=e.forcedRetrying;e.forced=-1;e.forcedRetrying=e.forcedRestored=false;e.forcedCert=-1;e.forcedIssuer.clear();
     t->uri=target;t->home=false;e.shown=target;e.token=token;e.pending=true;e.kind=(int)kind;e.code=sheet?extras.code:std::wstring();
     const std::wstring html=NativeChrome::ErrorPages::Html(kind,target,token,retrying,extras);
@@ -789,6 +994,8 @@ bool ShowErrorPage(const std::shared_ptr<Tab>& t,COREWEBVIEW2_WEB_ERROR_STATUS e
     if(FAILED(t->view->NavigateToString(html.c_str()))){e=ErrorPageState{};return false;}
     return true;
 }
+// The error page's « Rechercher « hôte » »: the chosen engine on exactly the host the button shows.
+std::wstring ErrorPageSearchUrl(const std::wstring& target){return BrowserSettings::SearchUrl(settings.engine,AddressBar::PercentEncode(NativeChrome::ErrorPages::HostOf(target)),settings.customSearch);}
 bool ErrorPageMessage(const std::shared_ptr<Tab>& t,const std::wstring& source,const std::wstring& message){
     auto& e=t->errorPage;if(e.shown.empty()||e.pending||t->uri!=e.shown)return false;
     if(source!=L"about:blank"&&source.rfind(L"data:",0)!=0)return false;
@@ -804,6 +1011,15 @@ bool ErrorPageMessage(const std::shared_ptr<Tab>& t,const std::wstring& source,c
     // The sheet's copy button: the code this page shows (kept by the host, never taken from the page).
     // « Copié » on the button (1.5 s) only once the clipboard holds the code: the page is told « copied ».
     case NativeChrome::ErrorPages::Action::Copy:if(!e.code.empty()&&CopyToClipboard(e.code)){Log(L"ERROR PAGE code copied");accessibility.Notify('C',TR(error_code_copied),L"ErrorCodeCopied");if(t->view.p)t->view->PostWebMessageAsString(L"copied");}break;
+    // « Rechercher « lemonde.frr » » (introuvable) and « Paramètres réseau » (hors ligne) were never wired (QA 16/12, Adresse 1):
+    // the search runs the chosen engine on the host the button names; the network page is Windows' own (never in a test run).
+    case NativeChrome::ErrorPages::Action::Search:if(e.kind!=(int)NativeChrome::ErrorPages::Kind::NameNotResolved)break;
+        {const std::wstring url=ErrorPageSearchUrl(target);Log(L"ERROR PAGE search");Defer([weak,url]{auto tab=weak.lock();if(tab&&!tab->closed)Navigate(tab,url);});}break;
+    // QA Adresse 6: a page the protection blocked: « Réglages de protection » opens Réglages on Confidentialité (its Protection group).
+    case NativeChrome::ErrorPages::Action::Protection:if(e.kind!=(int)NativeChrome::ErrorPages::Kind::Generic)break;
+        Log(L"ERROR PAGE protection settings");Defer([]{ShowSettingsAt(NativeChrome::SettingsUI::View::Privacy);});break;
+    case NativeChrome::ErrorPages::Action::NetworkSettings:if(e.kind!=(int)NativeChrome::ErrorPages::Kind::Offline)break;
+        Log(L"ERROR PAGE network settings asked for");Defer([]{if(smoke||workspaceTest)return; /* QA: never opens Windows Settings */if((INT_PTR)ShellExecuteW(window,L"open",L"ms-settings:network",nullptr,nullptr,SW_SHOWNORMAL)<=32)Log(L"ERROR PAGE network settings could not open");});break;
     default:break;
     }
     return true;
@@ -895,7 +1111,9 @@ HRESULT ClearLocalTracesSelected(const std::vector<bool>& c,std::int64_t since){
     HRESULT result=S_OK;
     auto report=[&](TraceErase::Outcome o,const wchar_t* what){if(o==TraceErase::Outcome::Done)return;result=o==TraceErase::Outcome::Busy?HRESULT_FROM_WIN32(ERROR_LOCK_VIOLATION):o==TraceErase::Outcome::UnknownFormat?HRESULT_FROM_WIN32(ERROR_FILE_INVALID):HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);   /* one code per cause: ClearDataFailureText */Log(std::wstring(L"CLEAR ")+what+(o==TraceErase::Outcome::Busy?L": profile busy, NOT erased":o==TraceErase::Outcome::UnknownFormat?L": unknown file format, NOT erased (left untouched)":L": write failed, NOT erased"));};
     if(on(0)){
+        FinishHistoryRemoval();DropHistoryUndo();   // review 11: « Annuler » never brings back erased pages (the icon forgotten first, for a period)
         closedTabs.clear();if(since<=0)ClearSiteIcons();
+        if(!smoke&&!privateWindow)WindowSessions::Closed::Clear(dataDir,since>0?(unsigned long long)since:0);   // « Onglets » 13: the closed windows too
         if(smoke||privateWindow){std::vector<std::wstring> urls;for(auto& v:history.Items())if(since<=0||v.last>=since)urls.push_back(v.url);for(auto& u:urls)history.Remove(u);}
         else{std::vector<std::wstring> gone;report(TraceErase::History(dataDir,HistoryFile(),since,history,historyBase,5000,&gone),L"history");
             // Review F8: a period erase also forgets the favicons of sites no longer in the history.
@@ -903,7 +1121,7 @@ HRESULT ClearLocalTracesSelected(const std::vector<bool>& c,std::int64_t since){
         if(!WorkspaceParked())historyDrawer.Changed();
     }
     if(on(3)){
-        if(smoke||privateWindow)downloads.erase(std::remove_if(downloads.begin(),downloads.end(),[since](const DL::Item& d){return DL::Persistent(d)&&(since<=0||d.started>=since||d.started==0);}),downloads.end());
+        if(smoke||privateWindow)DL::EraseFinished(downloads,since);   // N1 review 1b: kept-aside rows stay
         else report(TraceErase::Downloads(dataDir,downloadsFile,since,downloads,downloadsBase,nextDownloadId),L"downloads");
         PruneDownloadOps();   // this profile's operations only (a parked profile's live downloads keep theirs)
         DownloadsChanged();
@@ -1017,6 +1235,9 @@ NativeChrome::ContextToast::Spec WindowLaunchFailedSpec(WindowLaunchFailure why)
     NativeChrome::ContextToast::Spec s;s.automationId=L"WindowLaunchFailedToast";s.icon=NativeChrome::ContextToast::Icon::Error;s.error=true;s.durationMs=0;
     s.message=TR(window_launch_failed);
     s.detail=why==WindowLaunchFailure::Busy?TR(window_launch_failed_busy):why==WindowLaunchFailure::Disk?TR(window_launch_failed_disk):TR(window_launch_failed_refused);
+    // The reason and what to do (Spec::help). Refused: the handover was written before the launch (OpenWindowWith), so its
+    // tabs are kept and the next start reopens them; never said for Busy / Disk, where they live only in this toast.
+    s.help=why==WindowLaunchFailure::Busy?TR(window_launch_failed_busy_help):why==WindowLaunchFailure::Disk?TR(window_launch_failed_disk_help):TR(window_launch_failed_refused_help);
     s.action=TR(downloads_action_retry);return s;
 }
 void ShowWindowLaunchFailed(const std::wstring& id){
@@ -1619,7 +1840,7 @@ bool VaultChoiceStillValid(const std::shared_ptr<Tab>& t,const std::wstring& ori
 #endif
     if(t!=Active()||!foreground||!t->errorPage.shown.empty()||!t->https.shown.empty()){VaultNotice(TR(vault_fill_canceled),Vault::RefusalText(Vault::Refusal::Stale));return false;}
     const auto refusal=Vault::CanFill(atAction,VaultTargetNow(t,false),origin);
-    if(refusal!=Vault::Refusal::None){Log(std::wstring(L"VAULT fill refused: ")+Vault::RefusalText(refusal));VaultNotice(L"Remplissage annulé",Vault::RefusalText(refusal));return false;}   // F5: said, not only logged
+    if(refusal!=Vault::Refusal::None){Log(std::wstring(L"VAULT fill refused: ")+Vault::RefusalText(refusal));VaultNotice(TR(vault_fill_canceled),Vault::RefusalText(refusal));return false;}   // F5: said, not only logged
     return true;
 }
 // The account the person chose (B03 from the key, or our list under the field, #121): every guard at choice (§5), then
@@ -1709,14 +1930,18 @@ std::wstring VaultModified(std::int64_t ms){if(ms<=0)return L"";FILETIME ft;ULAR
 std::pair<bool,std::size_t> VaultInfo(){if(!Vault::Active())return {false,0};const auto c=VaultCached();return {true,c.first?c.second:SIZE_MAX};}   // drawn often: never blocks
 void ShowVaultManager(bool keyboard){
     if(!Vault::Active()||passwordDemo.Visible())return;   // review N8: never re-populated while shown
-    if(!LoadVault(TR(vault_unavailable)))return;   // F11: fresh read, read-only in private
+    // F11: fresh read, read-only in private (the same read as LoadVault). QC Réglages « Illisible »: the reason this row's
+    // toast gives is told by ReadVault's own result (busy, or unreadable: rien n'est écrit en lisant); saving and filling keep theirs.
+    if(const auto load=ReadVault(1000);load!=VaultLoad::Ok){VaultNotice(TR(vault_unavailable),load==VaultLoad::Busy?TR(vault_file_busy):TR(vault_file_unreadable));return;}
     keyboardModality=keyboard;std::vector<NativeChrome::PasswordDemo::Account> rows;std::vector<std::uint64_t> ids;
     for(const auto& e:vault.Entries()){std::wstring host=e.origin.substr(e.origin.find(L"://")+3);NativeChrome::PasswordDemo::Account a{host,e.user,L"",L"",VaultModified(e.updated)};a.id=e.id;rows.push_back(a);ids.push_back(e.id);}
-    passwordDemo.SetReal(std::move(rows),[](std::uint64_t id)->bool{   // review F1: the row's own vault id, never a shifting index
-        if(!vault.Remove(id))return false;
+    using Removal=NativeChrome::PasswordDemo::Demo::Removal;   // QC Réglages 16: the results below, passed up as they are (display only)
+    passwordDemo.SetReal(std::move(rows),[](std::uint64_t id)->NativeChrome::PasswordDemo::Demo::RemoveResult{   // review F1: the row's own vault id, never a shifting index
+        if(!vault.Remove(id))return Removal::Gone;   // no longer in this window's copy: deleted meanwhile in another window
         const auto r=Vault::Commit(VaultDir(),VaultFile(),vaultBase,vault);
-        if(r!=ProfileStore::Result::Written&&r!=ProfileStore::Result::Unchanged){Log(L"VAULT removal NOT written");vault=vaultBase;return false;}   // back to what the file holds
-        return true;});
+        if(r!=ProfileStore::Result::Written&&r!=ProfileStore::Result::Unchanged){Log(L"VAULT removal NOT written");vault=vaultBase;return r==ProfileStore::Result::UnknownFormat?Removal::Unreadable:Removal::NotWritten;}   // back to what the file holds
+        return Removal::Removed;});
+    passwordDemo.SetSavingOffered(settings.passwords);   // QC Réglages 22: the empty list says how it fills (display only)
     passwordDemo.SetReadOnly(privateWindow);   // §6: no removal from a private window (Vault::Commit refuses anyway)
     passwordDemo.SetEngineOffer(!privateWindow&&VaultEngineOfferDue(),[]{AskVaultEngineDelete();});   // option A: Edge's old passwords
     if(vaultEngineJustDeleted){vaultEngineJustDeleted=false;passwordDemo.EngineDeleted();}   // said once, in the list that comes back
@@ -1982,7 +2207,7 @@ bool RegisterSandboxResources(const std::shared_ptr<Tab>& t){
 }
 // A tab is closing (or its renderer died): end everything that waits on it.
 void ElementsTabClosed(const std::shared_ptr<Tab>& t){
-    AbortTabModals(t);AbortTabPrompts(t);
+    AbortTabModals(t);AbortTabPrompts(t);RefusedDocumentFollow(t,true);
     PrintTabClosed(t);
     if(findSession.tab.lock()==t){if(findBar.Visible())findBar.Hide();FindDetach();}
     if(t->pageFullscreen){t->pageFullscreen=false;if(fullscreen.page){const bool was=InFullscreen();fullscreen.page=false;ApplyFullscreen(was);}}
@@ -2002,7 +2227,7 @@ bool ElementSurfaceKey(UINT key,bool ctrl,bool alt,bool shift,int& cmd){
         return true;
     }
     if(PrintSurfaceFocus(f))return true;   // our print window keeps its keys (#121)
-    return InWindow(shortcutsPanel.Window(),f)||InWindow(modal.Window(),f)||InWindow(notesCard.Window(),f)||InWindow(originPrompt.Window(),f)||InWindow(passwordDemo.Window(),f)||InWindow(contextToast.Window(),f);
+    return InWindow(shortcutsPanel.Window(),f)||InWindow(modal.Window(),f)||InWindow(notesCard.Window(),f)||InWindow(originPrompt.Window(),f)||InWindow(passwordDemo.Window(),f)||contextToast.Owns(f);
 }
 void ElementsTabChanged(){ModalTabChanged();PromptTabChanged();FindTabChanged();FullscreenTabChanged();RefreshRequestChip();PrintTabChanged();}
 void RepositionElementSurfaces(){
@@ -2086,16 +2311,24 @@ void CreateElementSurfaces(){
     ph.menu=[](const std::vector<NativeChrome::ContextMenu::Item>& items,RECT anchor,bool keyboard){return contextMenu.Track(items,{anchor.right,anchor.bottom},&anchor,keyboard,motion.ReducedMotion(),true);};
     ph.download=[](OP::Prompt::Command c,const OP::Spec& s){PromptDownloadCommand(c,s);};
     ph.revoke=[](int kind,const OP::Spec& s){RevokeSitePermission(kind,s);};
+    ph.unblock=[](int,const OP::Spec& s){return ScreenShareUnblock(s.requester,promptActive.tab);};
+    ph.allowTabs=[](const OP::Spec& s){return PopupsAllowFromPrompt(s.site,promptActive.tab);};
+    ph.openTab=OpenRefusedTabShown;
     if(!originPrompt.Create(instance,window,root,std::move(ph)))Log(L"PROMPT unavailable");
     NativeChrome::FindBar::Hooks fh;
     fh.query=[](const std::wstring& s,const NativeChrome::FindBar::Options& o){FindQuery(s,o);};
     fh.next=[]{if(findSession.find.p&&!findSession.term.empty())findSession.find->FindNext();};
     fh.previous=[]{if(findSession.find.p&&!findSession.term.empty())findSession.find->FindPrevious();};
     fh.close=[]{CloseFindBar(true);};fh.wake=[]{RequestElementFrame();};
+    // QA Adresse 15: « Options » (Aa and ab folded) opens the app's context menu, 6 DIP under the bar, right-aligned, options checked.
+    fh.options=[](const NativeChrome::FindBar::Options& o,RECT anchor,int top,bool keyboard){
+        std::vector<CM::Item> items{CM::Command(1,TR(find_match_case),L"Alt+C",true,o.matchCase),CM::Command(2,TR(find_whole_word),L"Alt+W",true,o.wholeWord)};
+        return contextMenu.Track(items,{anchor.right,top},&anchor,keyboard,motion.ReducedMotion(),true);};
     if(!findBar.Create(instance,window,root,std::move(fh)))Log(L"FIND bar unavailable: engine find kept");
     if(!contextToast.Create(instance,window,root,[]{RequestElementFrame();}))Log(L"TOAST unavailable");
+    contextToast.onAnnounce=[](const std::wstring& text){Log(L"TOAST "+text);accessibility.Notify('C',text.c_str(),L"ToastWaiting" /* i18n-exempt: UIA activity id */);};   // Fenêtres 5: a 4th waits
     // Spec::help, or a reason cut with « … » (long error, Designer 17/12): the C5 tooltip; at once under the keyboard focus.
-    contextToast.onTip=[](RECT r,const std::wstring& text){if(!chromeTip.Window())return;if(text.empty()){chromeTip.Hide();return;}RECT bounds=NativeChrome::TooltipPlacement::VisibleRect(window);const RECT above=contextToast.TipAbove();const RECT* over=IsRectEmpty(&above)?nullptr:&above;if(contextToast.HasFocus())chromeTip.Show(TipContent(text.c_str()),r,&bounds,over);else chromeTip.Hover(TipContent(text.c_str()),r,&bounds,over);};   // the ✕'s tip above the notice (TipAbove)
+    contextToast.SetTip([](RECT r,const std::wstring& text){if(!chromeTip.Window())return;if(text.empty()){chromeTip.Hide();return;}RECT bounds=NativeChrome::TooltipPlacement::VisibleRect(window);const RECT above=contextToast.TipAbove();const RECT* over=IsRectEmpty(&above)?nullptr:&above;if(contextToast.HasFocus())chromeTip.Show(TipContent(text.c_str()),r,&bounds,over);else chromeTip.Hover(TipContent(text.c_str()),r,&bounds,over);});   // the ✕'s tip above the notice (TipAbove)
     if(!fullscreenHint.Create(instance,window,root,[]{RequestElementFrame();}))Log(L"FULLSCREEN hint unavailable");
     fullscreenHint.SetActions([]{if(fullscreen.browser&&!fullscreen.page)ToggleBrowserFullscreen();},[]{FocusPage();});
     NativeChrome::PasswordDemo::Window::Hooks pd;pd.wake=[]{RequestElementFrame();};pd.announce=[](const std::wstring& s){Log(L"PASSWORDS demo "+s);};
@@ -2307,8 +2540,12 @@ float SideColumnRight(){return chrome.SideColumn().column;}
 bool SideTipItem(const NativeChrome::Region& r){return chrome.sidebar&&(NativeChrome::IsTab(r.id)||NativeChrome::IsBookmark(r.id))&&r.rect.right<=SideColumnRight()+.5f;}
 // `atOnce`: the keyboard (no delay, as in the compact column).
 void SideTipHover(const NativeChrome::Region& r,bool atOnce=false){
-    const bool compact=atOnce||chrome.SideColumn().mode==NativeChrome::Sidebar::Mode::Compact;
-    sideTip.Hover(r.id,{r.rect.left,r.rect.top,r.rect.right,r.rect.bottom},SideTipContent(r.id),compact,SideTipPanelLeft);}
+    const bool column=chrome.SideColumn().mode==NativeChrome::Sidebar::Mode::Compact,compact=atOnce||column;
+    auto content=SideTipContent(r.id);
+    // « Onglets » 17 A: in the compact column (no close button), a tab hovered with the pointer says how to close it;
+    // not on keyboard focus (Ctrl+W and the Menu key), not on favourites, not in the complete column (its ✕ shows).
+    if(column&&!atOnce&&NativeChrome::IsTab(r.id))content.hint=TR(sidebar_tab_close_hint);
+    sideTip.Hover(r.id,{r.rect.left,r.rect.top,r.rect.right,r.rect.bottom},content,compact,SideTipPanelLeft);}
 bool ChromeTipMenuOpen(int id){
     if(!id)return false;
     if(id==chrome.latched||id==chrome.bandOpen)return true;
