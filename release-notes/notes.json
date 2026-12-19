@@ -1,74 +1,9 @@
 {
-  "ajouts": [
-    {
-      "fr": "Une fenêtre fermée parmi d’autres se rouvre avec Ctrl+Maj+T.",
-      "en": "A window closed among others reopens with Ctrl+Shift+T."
-    },
-    {
-      "fr": "Onglets : passer d’en haut au panneau latéral se fait en douceur.",
-      "en": "Tabs: moving them between the top and the side panel is now smooth."
-    },
-    {
-      "fr": "Historique : une page ou un site retiré revient avec « Annuler ».",
-      "en": "History: a removed page or site comes back with “Undo”."
-    },
-    {
-      "fr": "Les notifications s’empilent en bas à gauche, jusqu’à trois.",
-      "en": "Notifications stack at the bottom left, up to three."
-    },
-    {
-      "fr": "Un onglet ouvert sans clic est bloqué, avec « Toujours autoriser ce site ».",
-      "en": "A tab opened without a click is blocked, with “Always allow this site”."
-    },
-    {
-      "fr": "Mots de passe : la liste vide explique comment elle se remplit.",
-      "en": "Passwords: an empty list explains how it fills up."
-    },
-    {
-      "fr": "Chat : la connexion à l’agent peut être annulée.",
-      "en": "Chat: connecting to the agent can be canceled."
-    }
-  ],
+  "ajouts": [],
   "corrections": [
     {
-      "fr": "Un plantage ne perd plus les onglets ouverts.",
-      "en": "A crash no longer loses your open tabs."
-    },
-    {
-      "fr": "Mots de passe : la fenêtre est en anglais quand Browser l’est.",
-      "en": "Passwords: the window is in English when Browser is."
-    },
-    {
-      "fr": "Mots de passe : une suppression qui échoue dit pourquoi et quoi faire.",
-      "en": "Passwords: a deletion that fails says why and what to do."
-    },
-    {
-      "fr": "Mots de passe : plus de ligne vide dans un compte sans date.",
-      "en": "Passwords: no more empty line on an account without a date."
-    },
-    {
-      "fr": "Chat : chaque erreur dit sa cause et quoi faire, jamais un message vague.",
-      "en": "Chat: each error says its cause and what to do, never a vague message."
-    },
-    {
-      "fr": "Chat : modifier un message garde ses images ; « Copier » affiche « Copié ».",
-      "en": "Chat: editing a message keeps its images; “Copy” shows “Copied”."
-    },
-    {
-      "fr": "Bulle de commentaire : ses menus ne sont plus coupés à l’ouverture.",
-      "en": "Comment bubble: its menus are no longer cut off as they open."
-    },
-    {
-      "fr": "Pages d’erreur et demandes inconnues disent pourquoi, en clair.",
-      "en": "Error pages and unknown requests say why, in plain words."
-    },
-    {
-      "fr": "Un document refusé par le site dit pourquoi et peut être enregistré.",
-      "en": "A document the site refused says why and can be saved."
-    },
-    {
-      "fr": "Premier lancement : tout tient aussi sur un petit écran.",
-      "en": "First start: everything also fits on a small screen."
+      "fr": "L’infobulle d’un onglet ne montre plus que le titre et le site.",
+      "en": "A tab’s tooltip now shows only its title and site."
     }
   ]
 }
