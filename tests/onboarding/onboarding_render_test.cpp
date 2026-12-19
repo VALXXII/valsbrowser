@@ -509,7 +509,7 @@ int wmain(int argc, wchar_t** argv) {
                 s.RenderTarget()->BeginDraw(); s.RenderTarget()->Clear(D2D1::ColorF(blend(PP::selectedFill), 1)); s.GlassProfileGlyph(ProfileIcons::Fill(L"briefcase"), {0, 0, 32, 32}, size, K::Col(ink)); s.RenderTarget()->EndDraw();
                 if (SUCCEEDED(s.SavePng(f.c_str()))) w = InkWidth(ReadPng(f), 0, 0, 64, 64, blend(PP::selectedFill)); }
             s.Dispose(); return w; };
-        const int w20 = alone(PP::glassGlyph), w16 = alone(16), got = InkWidth(a, L + 4, T + 4, R - 4, B - 4, blend(PP::selectedFill));
+        const int w20 = alone(PP::glassGlyph), w16 = alone(16), got = InkWidth(a, L + 8, T + 8, R - 8, B - 8, blend(PP::selectedFill));   // 4 DIP in: clear of the cell's rounded corners
         { char what[200]; std::snprintf(what, sizeof what, "QC accueil: the glass icon at %.0f (%d px wide at 2x; alone at 20: %d, at 16: %d)", PP::glassGlyph, got, w20, w16);
           Expect(w20 > w16 + 4 && std::abs(got - w20) <= 1, what); }
     }
