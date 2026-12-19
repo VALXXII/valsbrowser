@@ -68,11 +68,16 @@ int main() {
         CHECK(Picker::popoverWidth - 2 * Picker::padding == Picker::usable);
         const auto s0 = Picker::Stop(0, 100, 50, 84), s6 = Picker::Stop(6, 100, 50, 84);
         CHECK(s0.left == 100 && s0.right == 124 && s0.top == 50 && s6.left == 100 + 6 * 32 && s6.bottom == 74);
-        const auto c0 = Picker::Stop(Picker::swatches, 100, 50, 84), c9 = Picker::Stop(Picker::swatches + 9, 100, 50, 84), last = Picker::Stop(Picker::count - 1, 100, 50, 84);
+        const Picker::Grid centred{Picker::cell, Picker::icon, Picker::gridInset};   // the grid centred in 268 from x = 100
+        const auto c0 = Picker::Stop(Picker::swatches, 100, 50, 84, centred), c9 = Picker::Stop(Picker::swatches + 9, 100, 50, 84, centred), last = Picker::Stop(Picker::count - 1, 100, 50, 84, centred);
         CHECK(c0.left == 104 && c0.top == 84 && c0.right == 144 && c9.left == 104 + 3 * 44 && c9.top == 128 && last.left == 104 + 5 * 44 && last.bottom == 84 + 84);
-        CHECK(last.right + Picker::gridInset == 100 + Picker::usable);   // centred
-        CHECK(Picker::HitStop(101, 51, 100, 50, 84) == 0 && Picker::HitStop(237, 129, 100, 50, 84) == Picker::swatches + 9);
-        CHECK(Picker::HitStop(145, 90, 100, 50, 84) == -1 && Picker::HitStop(102, 90, 100, 50, 84) == -1 && Picker::HitStop(99, 51, 100, 50, 84) == -1);   // gaps
+        CHECK(last.right + Picker::gridInset == 100 + Picker::usable);   // centred in the usable 268 of a borderless box
+        // The popover: from its outer edge, 14 | 260 | 14 (a2TAL 6 B), content from border + padding = 11.
+        const float in = Picker::border + Picker::padding;
+        const auto p0 = Picker::Stop(Picker::swatches, in, 50, 84, Picker::popoverGrid), pLast = Picker::Stop(Picker::count - 1, in, 50, 84, Picker::popoverGrid);
+        CHECK(Picker::popoverGrid.inset == 3 && p0.left == 14 && Picker::popoverWidth - pLast.right == 14);
+        CHECK(Picker::HitStop(101, 51, 100, 50, 84, centred) == 0 && Picker::HitStop(237, 129, 100, 50, 84, centred) == Picker::swatches + 9);
+        CHECK(Picker::HitStop(145, 90, 100, 50, 84, centred) == -1 && Picker::HitStop(102, 90, 100, 50, 84, centred) == -1 && Picker::HitStop(99, 51, 100, 50, 84, centred) == -1);   // gaps
     }
     // ---- Keyboard model (board 2) -----------------------------------------------------------------------------------
     {

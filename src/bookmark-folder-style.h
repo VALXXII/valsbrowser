@@ -119,7 +119,10 @@ inline constexpr float gridInset = (usable - gridWidth) / 2;                    
 // A grid's cells: the popover's (a2TAL 6 B: 40, icon 28, centred in 268); the drawer's (a2TAL 6 D: its box 250, 230
 // inside the padding) the same 6 x 2 and gap 4 in cells of 35 filling the 230, the icon 24.
 struct Grid { float cell, icon, inset; constexpr float Width() const { return columns * cell + (columns - 1) * cellGap; } constexpr float Height() const { return rows * cell + (rows - 1) * cellGap; } };
-inline constexpr Grid popoverGrid{cell, icon, gridInset};
+// In the popover the grid is centred between its outer edges, 14 | 260 | 14 in 288 (Paper's 1 DIP border takes no
+// room: 23SD-0's rows start 10 in). Ours does (content from 11), so from the swatches' left edge the inset is 3.
+inline constexpr float popoverGridLeft = (popoverWidth - gridWidth) / 2;            // 14 from the outer edge
+inline constexpr Grid popoverGrid{cell, icon, popoverGridLeft - border - padding};   // 3
 inline constexpr float drawerUsable = 230;
 inline constexpr Grid drawerGrid{(drawerUsable - (columns - 1) * cellGap) / columns, 24, 0};
 inline constexpr float swatchesWidth = swatches * swatch + (swatches - 1) * swatchGap;

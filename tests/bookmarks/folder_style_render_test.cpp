@@ -260,6 +260,11 @@ int wmain(int argc, wchar_t** argv) {
         for (UINT dpi : {96u, 192u}) Check(pop.RenderForTest(root, file(dpi == 96 ? L"3-popover" : L"3-popover@2x").c_str(), dpi, false), "3 popover");
         {   const float k = 2; const D2D1_RECT_F tile{FolderPicker::Layout::inset, FolderPicker::Layout::headerTop, FolderPicker::Layout::inset + 32, FolderPicker::Layout::headerTop + 32};
             Check(HuePixels(file(L"3-popover@2x"), tile, k, orange) > 40, "popover header: Veille's glass folder in orange (23SG-0)");
+            const auto c0 = P::Stop(P::Model::CellOf(0), FolderPicker::Layout::inset, FolderPicker::Layout::stopsTop, FolderPicker::Layout::gridTop);
+            const auto cl = P::Stop(P::count - 1, FolderPicker::Layout::inset, FolderPicker::Layout::stopsTop, FolderPicker::Layout::gridTop);
+            Check(c0.left == 14 && FolderPicker::Layout::width - cl.right == 14, "popover grid: 14 | 260 | 14 from the outer edges (a2TAL 6 B)");
+            Check(Near(PngPixel(file(L"3-popover@2x"), static_cast<int>((c0.left + 3) * k), static_cast<int>((c0.top + 13) * k)), 0x482F27, 3) &&
+                  Near(PngPixel(file(L"3-popover@2x"), static_cast<int>((c0.left - 1) * k), static_cast<int>((c0.top + 13) * k)), 0x1E1E1E, 1), "popover: the chosen cell starts 14 from the outer edge");
             Check(Near(PngPixel(file(L"3-popover@2x"), 2, 100), 0x1E1E1E, 1) && Near(PngPixel(file(L"3-popover@2x"), 0, 100), 0x2E2E2E, 6), "popover: #1E1E1E, 1 DIP #2E2E2E border (23SD-0)");
             Check(std::fabs(FolderPicker::Layout::Height() - 178) < .01f && FolderPicker::Layout::width == 288, "popover 288 x 178 (grid 6 x 2 of 40, a2TAL 6 B)");
         }
