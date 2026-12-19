@@ -4,6 +4,10 @@
     {
       "fr": "L’infobulle d’un onglet ne montre plus que le titre et le site.",
       "en": "A tab’s tooltip now shows only its title and site."
+    },
+    {
+      "fr": "Échap ferme l’écran « Ton agent » et laisse la bulle ouverte.",
+      "en": "Esc closes the “Ton agent” screen and keeps the bubble open."
     }
   ]
 }

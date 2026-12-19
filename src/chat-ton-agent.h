@@ -24,6 +24,7 @@ void OpenTonAgent(TonAgentFrom from);
 namespace Chat {
 
 std::unique_ptr<NativeChrome::AnnotationOnboardingUI::Window> tonAgentWindow;   // the screen alone
+HWND TonAgentHandle() { return tonAgentWindow && tonAgentWindow->Visible() ? tonAgentWindow->Handle() : nullptr; }   // AnnotationSurfaceFocus: it keeps its keys
 int tonAgentListener = 0;
 
 const char* TonAgentId(AgentStatus::Agent a) { return a == AgentStatus::Agent::Codex ? "codex" : "claude"; }

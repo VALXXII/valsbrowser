@@ -139,6 +139,7 @@ void OnSelection(const std::shared_ptr<Tab>& t, std::uint64_t serial, bool captu
 void SelectionChanged();                                 // V1.4: the selection was switched on / off (the aim button's state)
 void OnAnchor(const AnnotationHost::Envelope& e);        // Mode Commentaire: the bubble's element moved (or is gone)
 bool BubbleOpen();                                       // … its bubble is open (review M4: Escape closes it first)
+HWND TonAgentHandle();                                   // « Ton agent » opened alone (src/chat-ton-agent.h): its window, or none
 void CloseBubble(bool focusPage);
 void SwitchLayout(bool comment);                         // the band's switch (Paper 1AYP-0)
 void ScriptReady();                                      // the mode's page script is in the page
@@ -1365,7 +1366,7 @@ bool AnnotationBandSliding() { return Ann::bandSliding; }   // R25: the page and
 bool AnnotationSurfaceFocus() {
     if (!Ann::uiReady) return false;
     HWND f = GetFocus(); if (!f) return false;
-    for (HWND w : {Ann::connect.Window(), Ann::onboarding ? Ann::onboarding->Handle() : HWND(nullptr), Ann::localCard.Window(), Ann::banner.Window(), Ann::xoHelp.Window()})   // iframes case 2: the « En savoir plus » panel keeps its keys (Échap closes it)
+    for (HWND w : {Ann::connect.Window(), Ann::onboarding ? Ann::onboarding->Handle() : HWND(nullptr), Ann::localCard.Window(), Ann::banner.Window(), Ann::xoHelp.Window(), Chat::TonAgentHandle()})   // iframes case 2: the « En savoir plus » panel keeps its keys (Échap closes it); « Ton agent » opened from the bubble too (Échap closes it, not the bubble behind)
         if (w && (f == w || IsChild(w, f))) return true;
     return false;
 }
