@@ -3,7 +3,9 @@
 // (a2PF9 the picker in the 7 tints, a2TAL the rule's examples), plus checks:
 //  - the « Icône » picker: every cell, chosen or not, draws its icon in the profile's colour (a2PF9), the chosen cell
 //    keeps its plate; a grey profile (« Personnel », or an intensity under 5 %) draws no hue at all;
-//  - the profile button (18 DIP, a2PF9 / a2SSI) and the profile menu's rows in the profile's colour.
+//  - the profile button (18 DIP, a2PF9 / a2SSI) and the profile menu's rows in the profile's colour;
+//  - a profile with an old icon (Famille, Diplôme, Pinceau, Vélo, Poignée de main, QC 20/12): no cell chosen; with the
+//    keyboard on the grid the focus frame sits on the first cell, and nothing is chosen or saved by that.
 // Usage: glass_icons_render_test.exe <repo root> <output dir>
 #ifndef UNICODE
 #define UNICODE
@@ -149,6 +151,39 @@ int wmain(int argc, wchar_t** argv) {
         }
         b.Dispose();
         PM::Profile row; row.id = std::wstring(L"p") + k.name; row.name = k.name; row.icon = p.icon; row.ink = PE::Color(ink); row.windows = 1; model.profiles.push_back(row);
+    }
+    {   // QC 20/12: an old icon is not in the grid. Mouse state: no cell chosen, no frame. Keyboard on the grid: the focus
+        // frame on the first cell (focus only: the icon stays the old one, nothing chosen). Arrows keep today's behaviour.
+        for (const wchar_t* old : {L"users-three", L"graduation-cap", L"paint-brush", L"bicycle", L"handshake"}) {
+            Profiles::Profile p; p.id = L"p"; p.name = L"Famille"; p.icon = old; int hue = 0; float chroma = 0; ProfileColor::FromHex(L"#6FD087", hue, chroma); p.hue = hue; p.intensity = chroma;
+            const int index = ProfileIcons::IndexOf(old); Expect(index >= ProfileIcons::count, "old icon: not one of the 10 offered");
+            for (int state = 0; state < 2; ++state) {
+                PE::Editor e2; e2.SetWidth(368); e2.SetValue(p);
+                if (state == 1) e2.TestFocus(PE::Icons);   // the keyboard on the grid (Tab from the name)
+                const float top = e2.IconsTop() - PE::Layout::label - PE::Layout::labelGap - 6, h2 = PE::Layout::label + PE::Layout::labelGap + 2 * PE::Layout::cell + PE::Layout::cellGap + 16;
+                const std::wstring f2 = out + L"\\reglages-ancienne-icone-" + old + (state ? L"-focus-clavier" : L"-souris") + L"@2x.png";
+                NativeChrome::Chrome s2;
+                if (SUCCEEDED(s2.InitOffscreen(root, 192, 368, h2))) {
+                    s2.RenderTarget()->BeginDraw(); s2.RenderTarget()->Clear(D2D1::ColorF(0x17 / 255.f, 0x17 / 255.f, 0x17 / 255.f)); e2.Paint(s2, {0, -top}); s2.RenderTarget()->EndDraw();
+                    Expect(SUCCEEDED(s2.SavePng(f2.c_str())), "old icon: picker crop renders");
+                    auto cell = [&](int i) { auto r = e2.Cell(i); r.top -= top; r.bottom -= top; return r; };
+                    auto mid = [](D2D1_RECT_F r) { return (r.top + r.bottom) / 2; };
+                    bool noFill = true; for (int i = 0; i < ProfileIcons::count; ++i) noFill = noFill && Near(PixelAt(f2, cell(i).left + 1, mid(cell(i)), 2), 0x171717, 2);
+                    Expect(noFill, "old icon: no cell chosen (no tinted cell)");
+                    const std::uint32_t first = PixelAt(f2, cell(0).left - 3, mid(cell(0)), 2), sixth = PixelAt(f2, cell(5).left - 3, mid(cell(5)), 2), last = PixelAt(f2, cell(9).right + 3, mid(cell(9)), 2);
+                    if (state == 0) Expect(Near(first, 0x171717, 1) && Near(sixth, 0x171717, 1), "old icon, mouse: no frame anywhere");
+                    else {
+                        Expect(((first >> 16) & 255) > 0x50 && ((first >> 16) & 255) == ((first >> 8) & 255), "old icon, keyboard: the light 2 DIP focus frame around the first cell");
+                        Expect(Near(sixth, 0x171717, 1) && Near(last, 0x171717, 1), "old icon, keyboard: only the first cell has the frame");
+                    }
+                    Expect(e2.Value().icon == old, "old icon: the focus frame chooses nothing, the old icon stays");
+                    int selected = 0; for (const auto& n : e2.Nodes(0, 0, RECT{})) if (n.automationId == L"ProfileIcon" && n.selected) ++selected;
+                    Expect(selected == 0, "old icon: the screen reader is told no icon is chosen (unchanged)");
+                }
+                s2.Dispose();
+                if (state == 1) { e2.Key(VK_RIGHT); Expect(e2.Value().icon == ProfileIcons::all[(index + 1) % ProfileIcons::count].key, "old icon: the arrows keep today's behaviour"); }
+            }
+        }
     }
     model.profiles.front().current = true;
     PM::Menu menu; Expect(menu.RenderForTest(model, root, -1, -1, false, (out + L"\\menu-profils.png").c_str(), nullptr), "profile menu renders (every row's glass icon)");

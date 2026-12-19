@@ -46,8 +46,8 @@ namespace ProfileEditor {
 
 namespace Layout {
 inline constexpr float label = 20, labelGap = 8, field = 32, help = 18, fieldPad = 10;
-inline constexpr float cell = 32, cellGap = 4, cellRadius = 8, glyph = 16, glassGlyph = 20; inline constexpr int columns = 5;   // glassGlyph: the picker's glass icon (a2PF9); 2 x 5 (owner, 19/12)
-inline constexpr float selectedFill = .20f;   // the chosen cell: the profile's colour at 20 %, as the folder picker's chosen cell
+inline constexpr float cell = ProfileIcons::Picker::cell, cellGap = 4, cellRadius = ProfileIcons::Picker::cellRadius, glyph = 16, glassGlyph = ProfileIcons::Picker::glassGlyph; inline constexpr int columns = 5;   // glassGlyph: the picker's glass icon (a2PF9); 2 x 5 (owner, 19/12)
+inline constexpr float selectedFill = ProfileIcons::Picker::selectedFill;   // the chosen cell: the profile's colour at 20 %, as the folder picker's chosen cell
 inline constexpr float sliderRow = 24, rowGap = 8, track = 12, trackRadius = 6, valueLane = 36, laneGap = 8;
 inline constexpr float thumbW = 4, thumbH = 20, dragW = 6, dragH = 24, focusRing = 3;
 inline constexpr float previewTop = 4, plate = 32, chipW = 40, hexW = 96;
@@ -423,11 +423,14 @@ public:
         const float iy = NameBlock() + Gap();
         PopupKit::DrawText(c, TR(profile_icon), {0, iy, width_, iy + Layout::label}, PopupKit::Type{14, 20}, PopupKit::White(.7f * opacity));
         const int selected = IconIndex();
+        // An old icon (Famille, Diplôme, Pinceau, Vélo, Poignée de main) is not in the grid: no cell is chosen, and the
+        // keyboard focus frame then sits on the first cell (focus only: nothing is chosen or saved until a key or a click).
+        const int ringed = selected >= 0 && selected < ProfileIcons::count ? selected : 0;
         for (int i = 0; i < ProfileIcons::count; ++i) {
             const auto r = Cell(i); const bool on = i == selected;
             if (on) PopupKit::Fill(c, r, Layout::cellRadius, Color(ink, Layout::selectedFill * opacity));   // no ring (owner, 19/12)
             else if (hover_ == Icons && hoverCell_ == i) PopupKit::Fill(c, r, Layout::cellRadius, PopupKit::White(.06f * opacity));
-            if (on && focus_ == Icons && keyboard_) Ring(c, {r.left - 2, r.top - 2, r.right + 2, r.bottom + 2}, Layout::cellRadius + 2, .5f * opacity, 2, false);
+            if (i == ringed && focus_ == Icons && keyboard_) Ring(c, {r.left - 2, r.top - 2, r.right + 2, r.bottom + 2}, Layout::cellRadius + 2, .5f * opacity, 2, false);
             if (!c.GlassProfileGlyph(ProfileIcons::all[i].fill, r, Layout::glassGlyph, Color(ink, opacity)))   // a2PF9: every icon in the profile's colour
                 glyphs_.Draw(c, ProfileIcons::all[i].fill, r, Layout::glyph, on ? Color(ink, opacity) : PopupKit::White(.7f * opacity));
         }

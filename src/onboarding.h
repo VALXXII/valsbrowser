@@ -70,7 +70,7 @@ inline constexpr float headerTop = 11, langLeft = 13, closeLeft = 679, control =
 inline constexpr float titleCentre = 360, titleTop = 17.4f;
 // Board 2 (1C5U-0: the row overflows its box by 17, centred: starts at 23.5).
 inline constexpr float rowLeft = 23.5f, labelTop = 441, fieldTop = 465, fieldW = 83, fieldH = 32;
-inline constexpr float stripLeft = 131.5f, stripW = 140, cell = 32, cellPitch = 36, stripFade = 53;
+inline constexpr float stripLeft = 131.5f, stripW = 140, cell = ProfileIcons::Picker::cell, cellPitch = 36, stripFade = 53;
 inline constexpr float laneLabel = 296.5f, track = 370.5f, trackW = 282, trackH = 10, thumbW = 4, thumbH = 20, valueLeft = 660.5f, valueW = 36;
 inline constexpr float hueRow = 445, intensityRow = 473, row = 24;
 // Boards 3 – 5.1.
@@ -971,12 +971,15 @@ private:
         for (int slot = 0; slot < ProfileIcons::count; ++slot) {
             const auto r = Cell(slot); if (r.right <= strip.left || r.left >= strip.right) continue;
             const bool on = slot == selected;
-            if (on) { K::Fill(*c_, r, 8, K::Col(ProfileColor::Over(ink, .16), alpha)); K::Border(*c_, r, 8, 1, K::Col(ink, alpha)); }
-            else if (glow_[IconBase + slot] > 0) K::Fill(*c_, r, 8, PopupKit::White(.06f * glow_[IconBase + slot] * alpha));
+            // The Settings picker's cell (owner's retouch 19/12, ProfileIcons::Picker): chosen = the ink at 20 %, no frame;
+            // the glass icon at 20; the light ring (2 inside the cell: the strip clips anything outside) only for keyboard focus.
+            namespace PP = ProfileIcons::Picker;
+            if (on) K::Fill(*c_, r, PP::cellRadius, K::Col(ink, PP::selectedFill * alpha));
+            else if (glow_[IconBase + slot] > 0) K::Fill(*c_, r, PP::cellRadius, PopupKit::White(.06f * glow_[IconBase + slot] * alpha));
             const char* fill = ProfileIcons::all[IconOrder()[static_cast<std::size_t>(slot)]].fill;
-            if (!c_->GlassProfileGlyph(fill, r, 16, K::Col(ink, alpha)))   // every icon in the profile's colour, as the editor's picker
+            if (!c_->GlassProfileGlyph(fill, r, PP::glassGlyph, K::Col(ink, alpha)))   // every icon in the profile's colour, as the editor's picker
                 glyphs_.Fill(*c_, fill, Box(r.left + 8, r.top + 8, 16, 16), 256, on ? K::Col(ink, alpha) : K::Col(K::Token::secondary, alpha));
-            if (on && focus_ == Icons && keyboard_) K::Border(*c_, r, 8, 2, PopupKit::White(.5f * alpha));
+            if (on && focus_ == Icons && keyboard_) K::Border(*c_, r, PP::cellRadius, 2, PopupKit::White(.5f * alpha));
         }
         // 1C6H-0: linear-gradient(in oklab 89.68deg, #17171700 19.92%, #171717 80.09%), 53 wide; mirrored once scrolled.
         const K::Rgb8 canvas = K::FromHex(K::Token::canvas);

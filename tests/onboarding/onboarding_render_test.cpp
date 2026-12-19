@@ -10,8 +10,11 @@
 #include <windows.h>
 #include <dwmapi.h>
 #include <wincodec.h>
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 #include "../../src/onboarding.h"
@@ -41,6 +44,28 @@ static std::shared_ptr<const NativeChrome::FaviconImage> PaperLogo(const std::ws
     }
     if (wic) wic->Release();
     return out->width ? out : nullptr;
+}
+// A PNG as 0xRRGGBB pixels (device pixels).
+struct Png { UINT w = 0, h = 0; std::vector<std::uint32_t> px; std::uint32_t At(int x, int y) const { return x >= 0 && y >= 0 && static_cast<UINT>(x) < w && static_cast<UINT>(y) < h ? px[static_cast<std::size_t>(y) * w + x] : 0xFFFFFFFF; } };
+static Png ReadPng(const std::wstring& path) {
+    Png out; IWICImagingFactory* f = nullptr; IWICBitmapDecoder* d = nullptr; IWICBitmapFrameDecode* fr = nullptr; IWICFormatConverter* c = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f))) && SUCCEEDED(f->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &d)) &&
+        SUCCEEDED(d->GetFrame(0, &fr)) && SUCCEEDED(f->CreateFormatConverter(&c)) && SUCCEEDED(c->Initialize(fr, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)) && SUCCEEDED(c->GetSize(&out.w, &out.h))) {
+        std::vector<BYTE> raw(static_cast<std::size_t>(out.w) * out.h * 4);
+        if (SUCCEEDED(c->CopyPixels(nullptr, out.w * 4, static_cast<UINT>(raw.size()), raw.data()))) { out.px.resize(static_cast<std::size_t>(out.w) * out.h); for (std::size_t i = 0; i < out.px.size(); ++i) out.px[i] = static_cast<std::uint32_t>(raw[i * 4 + 2]) << 16 | static_cast<std::uint32_t>(raw[i * 4 + 1]) << 8 | raw[i * 4]; }
+        else out.w = out.h = 0;
+    }
+    if (c) c->Release(); if (fr) fr->Release(); if (d) d->Release(); if (f) f->Release(); return out;
+}
+static bool NearRgb(std::uint32_t a, std::uint32_t b, int tol) {
+    for (int sh : {16, 8, 0}) if (std::abs(static_cast<int>((a >> sh) & 255) - static_cast<int>((b >> sh) & 255)) > tol) return false;
+    return true;
+}
+// Width in device pixels of what differs from `fill` (by more than 24 on a channel) inside `box` (device pixels).
+static int InkWidth(const Png& img, int l, int t, int r, int b, std::uint32_t fill) {
+    int lo = 1 << 30, hi = -1;
+    for (int y = t; y < b; ++y) for (int x = l; x < r; ++x) if (!NearRgb(img.At(x, y), fill, 24)) { lo = std::min(lo, x); hi = std::max(hi, x); }
+    return hi < 0 ? 0 : hi - lo + 1;
 }
 struct Fixture {
     std::shared_ptr<const NativeChrome::FaviconImage> logo;
@@ -456,6 +481,37 @@ int wmain(int argc, wchar_t** argv) {
         Fixture z; z.root = root; z.out = out; z.Setup(); z.window.ActivateForTest(W::Primary);
         z.failure = UI::SaveFailure::Denied; z.window.ActivateForTest(W::Primary);
         Expect(z.window.FooterRowForTest(probe) == 0 && z.window.OverflowForTest() == 0, "23: at full size the reason keeps its place between the buttons, nothing scrolls");
+    }
+    // ---- QC 20/12: the icon strip's cell is the Settings picker's (owner's retouch 19/12, ProfileIcons::Picker) ----
+    {
+        namespace PP = ProfileIcons::Picker; using W = UI::Window;
+        Profiles::Profile p = UI::PaperSeed(L"default", L"Alex"); p.icon = L"briefcase";   // the strip's first icon: slot 0, no scroll
+        const auto ink = K::Ink(p); const std::uint32_t inkRgb = static_cast<std::uint32_t>(ink.r) << 16 | static_cast<std::uint32_t>(ink.g) << 8 | ink.b;
+        Fixture m; m.root = root; m.out = out; m.Setup(); m.window.ActivateForTest(W::Primary); m.window.SetDraftForTest(p);   // the mouse: no keyboard focus
+        Fixture k; k.root = root; k.out = out; k.Setup(); k.window.KeyForTest(VK_RETURN); k.window.SetDraftForTest(p);
+        k.window.KeyForTest(VK_TAB); k.window.KeyForTest(VK_TAB);
+        Expect(k.window.FocusForTest() == W::Icons && k.window.Draft().icon == L"briefcase", "QC accueil: Tab reaches the icon strip, the icon unchanged");
+        D2D1_RECT_F r{}; for (const auto& i : m.window.ItemsForTest(probe)) if (i.first == W::IconBase) r = i.second;
+        const std::wstring mouse = out + L"\\accueil-selecteur-souris@192.png", keys = out + L"\\accueil-selecteur-clavier@192.png";
+        Expect(m.window.RenderForTest(192, mouse.c_str()) && k.window.RenderForTest(192, keys.c_str()), "QC accueil: board 2 renders at 2x, mouse and keyboard");
+        const Png a = ReadPng(mouse), b = ReadPng(keys);
+        const int L = static_cast<int>(r.left * 2), T = static_cast<int>(r.top * 2), R = static_cast<int>(r.right * 2), B = static_cast<int>(r.bottom * 2), Y = (T + B) / 2;
+        const std::uint32_t bg = a.At(L - 4, Y);
+        auto blend = [&](float t) { std::uint32_t o = 0; for (int sh : {16, 8, 0}) { const int from = static_cast<int>((bg >> sh) & 255), to = static_cast<int>((inkRgb >> sh) & 255); o |= static_cast<std::uint32_t>(static_cast<int>(from + (to - from) * t + .5f)) << sh; } return o; };
+        { char what[220]; std::snprintf(what, sizeof what, "QC accueil, mouse: the chosen cell = the ink at %d %% up to its edge, no frame (edge %06X, inside %06X, want %06X)", static_cast<int>(PP::selectedFill * 100 + .5f), a.At(L, Y), a.At(L + 2, Y), blend(PP::selectedFill));
+          Expect(a.w > 0 && NearRgb(a.At(L, Y), blend(PP::selectedFill), 3) && NearRgb(a.At(L + 2, Y), blend(PP::selectedFill), 3) && NearRgb(a.At(L + 6, Y), blend(PP::selectedFill), 3), what); }
+        Expect(NearRgb(a.At(L - 2, Y), bg, 2) && NearRgb(b.At(L - 2, Y), bg, 2), "QC accueil: nothing drawn around the cell, mouse or keyboard");
+        { const std::uint32_t ring = b.At(L + 1, Y), fill = blend(PP::selectedFill); bool lighter = true; for (int sh : {16, 8, 0}) lighter = lighter && static_cast<int>((ring >> sh) & 255) > static_cast<int>((fill >> sh) & 255) + 0x30;
+          Expect(b.w > 0 && lighter && NearRgb(b.At(L + 6, Y), fill, 3), "QC accueil, keyboard: the light ring inside the chosen cell, the 20 % fill within it"); }
+        // The icon at 20: the same glass icon drawn alone at 20 and at 16 (same painter) gives the reference widths.
+        auto alone = [&](float size) { NativeChrome::Chrome s; int w = 0;
+            if (SUCCEEDED(s.InitOffscreen(root, 192, 32, 32))) { const std::wstring f = out + L"\\accueil-icone-" + std::to_wstring(static_cast<int>(size)) + L"@192.png";
+                s.RenderTarget()->BeginDraw(); s.RenderTarget()->Clear(D2D1::ColorF(blend(PP::selectedFill), 1)); s.GlassProfileGlyph(ProfileIcons::Fill(L"briefcase"), {0, 0, 32, 32}, size, K::Col(ink)); s.RenderTarget()->EndDraw();
+                if (SUCCEEDED(s.SavePng(f.c_str()))) w = InkWidth(ReadPng(f), 0, 0, 64, 64, blend(PP::selectedFill)); }
+            s.Dispose(); return w; };
+        const int w20 = alone(PP::glassGlyph), w16 = alone(16), got = InkWidth(a, L + 4, T + 4, R - 4, B - 4, blend(PP::selectedFill));
+        { char what[200]; std::snprintf(what, sizeof what, "QC accueil: the glass icon at %.0f (%d px wide at 2x; alone at 20: %d, at 16: %d)", PP::glassGlyph, got, w20, w16);
+          Expect(w20 > w16 + 4 && std::abs(got - w20) <= 1, what); }
     }
     {
         I18n::SetForProcess(I18n::Locale::En);

@@ -37,6 +37,10 @@ inline constexpr Icon all[] = {
 };
 inline constexpr int total = static_cast<int>(sizeof(all) / sizeof(all[0]));
 inline constexpr int count = 10;   // offered: all[0 .. count-1]
+// The « Icône » picker's cell, wherever it is drawn (Settings src/profile-editor.h, onboarding src/onboarding.h; owner's
+// retouch of 19/12): a 32 cell, radius 8, the glass icon at 20, the chosen cell = the profile's ink at 20 % (as the
+// folder picker's chosen cell, Paper 06 · Favoris) and no frame; a light ring only for keyboard focus.
+namespace Picker { inline constexpr float cell = 32, cellRadius = 8, glassGlyph = 20, selectedFill = .20f; }
 static_assert(total == count + 5, "10 offered + 5 legacy");
 // Index in `all` (offered or legacy). Unknown keys fall back to the house (the default « Personnel » icon).
 inline int IndexOf(const wchar_t* key) { if (key) for (int i = 0; i < total; ++i) if (!std::wcscmp(all[i].key, key)) return i; return 0; }
