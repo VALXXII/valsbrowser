@@ -4,8 +4,10 @@
 //  - the « Icône » picker: every cell, chosen or not, draws its icon in the profile's colour (a2PF9), the chosen cell
 //    keeps its plate; a grey profile (« Personnel », or an intensity under 5 %) draws no hue at all;
 //  - the profile button (18 DIP, a2PF9 / a2SSI) and the profile menu's rows in the profile's colour;
-//  - a profile with an old icon (Famille, Diplôme, Pinceau, Vélo, Poignée de main, QC 20/12): no cell chosen; with the
-//    keyboard on the grid the focus frame sits on the first cell, and nothing is chosen or saved by that.
+//  - a profile with an old icon (Famille, Diplôme, Pinceau, Vélo, Poignée de main; Paper 06 · Favoris « Cas non dessinés »
+//    F, choice A): its own cell left of the grid, chosen, the 1 x 68 rule 8 from it and 8 from the grid, the grid in place;
+//    another icon chosen and saved at once, the old cell kept to come back to it, gone at the next display; the arrows
+//    and the spoken name of the card; never in the creation window (a new profile starts from an offered icon).
 // Usage: glass_icons_render_test.exe <repo root> <output dir>
 #ifndef UNICODE
 #define UNICODE
@@ -152,38 +154,88 @@ int wmain(int argc, wchar_t** argv) {
         b.Dispose();
         PM::Profile row; row.id = std::wstring(L"p") + k.name; row.name = k.name; row.icon = p.icon; row.ink = PE::Color(ink); row.windows = 1; model.profiles.push_back(row);
     }
-    {   // QC 20/12: an old icon is not in the grid. Mouse state: no cell chosen, no frame. Keyboard on the grid: the focus
-        // frame on the first cell (focus only: the icon stays the old one, nothing chosen). Arrows keep today's behaviour.
-        for (const wchar_t* old : {L"users-three", L"graduation-cap", L"paint-brush", L"bicycle", L"handshake"}) {
-            Profiles::Profile p; p.id = L"p"; p.name = L"Famille"; p.icon = old; int hue = 0; float chroma = 0; ProfileColor::FromHex(L"#6FD087", hue, chroma); p.hue = hue; p.intensity = chroma;
-            const int index = ProfileIcons::IndexOf(old); Expect(index >= ProfileIcons::count, "old icon: not one of the 10 offered");
-            for (int state = 0; state < 2; ++state) {
-                PE::Editor e2; e2.SetWidth(368); e2.SetValue(p);
-                if (state == 1) e2.TestFocus(PE::Icons);   // the keyboard on the grid (Tab from the name)
-                const float top = e2.IconsTop() - PE::Layout::label - PE::Layout::labelGap - 6, h2 = PE::Layout::label + PE::Layout::labelGap + 2 * PE::Layout::cell + PE::Layout::cellGap + 16;
-                const std::wstring f2 = out + L"\\reglages-ancienne-icone-" + old + (state ? L"-focus-clavier" : L"-souris") + L"@2x.png";
-                NativeChrome::Chrome s2;
-                if (SUCCEEDED(s2.InitOffscreen(root, 192, 368, h2))) {
-                    s2.RenderTarget()->BeginDraw(); s2.RenderTarget()->Clear(D2D1::ColorF(0x17 / 255.f, 0x17 / 255.f, 0x17 / 255.f)); e2.Paint(s2, {0, -top}); s2.RenderTarget()->EndDraw();
-                    Expect(SUCCEEDED(s2.SavePng(f2.c_str())), "old icon: picker crop renders");
-                    auto cell = [&](int i) { auto r = e2.Cell(i); r.top -= top; r.bottom -= top; return r; };
-                    auto mid = [](D2D1_RECT_F r) { return (r.top + r.bottom) / 2; };
-                    bool noFill = true; for (int i = 0; i < ProfileIcons::count; ++i) noFill = noFill && Near(PixelAt(f2, cell(i).left + 1, mid(cell(i)), 2), 0x171717, 2);
-                    Expect(noFill, "old icon: no cell chosen (no tinted cell)");
-                    const std::uint32_t first = PixelAt(f2, cell(0).left - 3, mid(cell(0)), 2), sixth = PixelAt(f2, cell(5).left - 3, mid(cell(5)), 2), last = PixelAt(f2, cell(9).right + 3, mid(cell(9)), 2);
-                    if (state == 0) Expect(Near(first, 0x171717, 1) && Near(sixth, 0x171717, 1), "old icon, mouse: no frame anywhere");
-                    else {
-                        Expect(((first >> 16) & 255) > 0x50 && ((first >> 16) & 255) == ((first >> 8) & 255), "old icon, keyboard: the light 2 DIP focus frame around the first cell");
-                        Expect(Near(sixth, 0x171717, 1) && Near(last, 0x171717, 1), "old icon, keyboard: only the first cell has the frame");
-                    }
-                    Expect(e2.Value().icon == old, "old icon: the focus frame chooses nothing, the old icon stays");
-                    int selected = 0; for (const auto& n : e2.Nodes(0, 0, RECT{})) if (n.automationId == L"ProfileIcon" && n.selected) ++selected;
-                    Expect(selected == 0, "old icon: the screen reader is told no icon is chosen (unchanged)");
-                }
-                s2.Dispose();
-                if (state == 1) { e2.Key(VK_RIGHT); Expect(e2.Value().icon == ProfileIcons::all[(index + 1) % ProfileIcons::count].key, "old icon: the arrows keep today's behaviour"); }
+    {   // F · A: an old icon keeps its own cell for the display that started with it.
+        int hue = 0; float chroma = 0; Expect(ProfileColor::FromHex(L"#6FD087", hue, chroma), "old icon: colour code read");
+        auto profile = [&](const wchar_t* icon) { Profiles::Profile p; p.id = L"famille"; p.name = L"Famille"; p.icon = icon; p.hue = hue; p.intensity = chroma; return p; };
+        const auto ink = PE::InkOf(profile(L"house")); const std::uint32_t bg = 0x171717u;
+        auto blend = [&](std::uint32_t to, float a) { std::uint32_t o = 0; for (int sh : {16, 8, 0}) { const int f = static_cast<int>((bg >> sh) & 255), e = static_cast<int>((to >> sh) & 255); o |= static_cast<std::uint32_t>(static_cast<int>(f + (e - f) * a + .5f)) << sh; } return o; };
+        const std::uint32_t inkRgb = static_cast<std::uint32_t>(ink.r) << 16 | static_cast<std::uint32_t>(ink.g) << 8 | ink.b, chosen = blend(inkRgb, PE::Layout::selectedFill), rule = blend(0xFFFFFF, PE::Layout::oldRuleInk);
+        // The editor's « Icône » block, cropped at 2x; returns the file (empty when it could not render).
+        auto shoot = [&](PE::Editor& e, const std::wstring& name, float& top) {
+            top = e.IconsTop() - PE::Layout::label - PE::Layout::labelGap - 6; const float h2 = PE::Layout::label + PE::Layout::labelGap + 2 * PE::Layout::cell + PE::Layout::cellGap + 16;
+            const std::wstring f = out + L"\\ancienne-icone-" + name + L"@2x.png"; NativeChrome::Chrome s; bool ok = false;
+            if (SUCCEEDED(s.InitOffscreen(root, 192, 368, h2))) { s.RenderTarget()->BeginDraw(); s.RenderTarget()->Clear(D2D1::ColorF(0x17 / 255.f, 0x17 / 255.f, 0x17 / 255.f)); e.Paint(s, {0, -top}); s.RenderTarget()->EndDraw(); ok = SUCCEEDED(s.SavePng(f.c_str())); }
+            s.Dispose(); Expect(ok, "old icon: the picker renders"); return ok ? f : std::wstring(); };
+        auto items = [](PE::Editor& e) { int n = 0; for (const auto& x : e.Nodes(0, 0, RECT{})) if (x.automationId == L"ProfileIcon") ++n; return n; };
+        const wchar_t* labels[] = {L"Famille", L"Études", L"Pinceau", L"Vélo", L"Poignée de main"};   // the catalogue's names (Paper's card says « Diplôme » for the graduation cap)
+        I18n::SetForProcess(I18n::Locale::Fr);
+        int which = 0;
+        for (const wchar_t* oldKey : {L"users-three", L"graduation-cap", L"paint-brush", L"bicycle", L"handshake"}) {
+            const int old = ProfileIcons::IndexOf(oldKey); const std::wstring tag = oldKey; const bool shots = which < 2;
+            Expect(old >= ProfileIcons::count && !ProfileIcons::Offered(oldKey), "old icon: not one of the 10 offered");
+            PE::Editor e; e.SetWidth(368); int saves = 0; std::wstring saved;
+            PE::Editor::Hooks h; h.changed = [&](const Profiles::Profile& v, PE::Stop) { ++saves; saved = v.icon; }; e.TestAttach(h, PE::Style::Drawer);
+            e.Display(profile(oldKey));
+            // Geometry: 32 at x 47 (368 wide: grid at 96), the rule 1 x 68 at 87, 8 from the cell and 8 from the grid; the grid in place.
+            const auto oc = e.OldCell(), orl = e.OldRule();
+            Expect(e.OldIndex() == old && e.GridLeft() == 96 && e.Cell(0).left == 96 && oc.left == 47 && oc.right - oc.left == 32 && oc.top == e.IconsTop() && oc.bottom - oc.top == 32,
+                   "old icon: its own cell of 32 left of the grid (x 47), on the first row; the grid stays at 96");
+            Expect(orl.left == 87 && orl.right - orl.left == 1 && orl.top == e.IconsTop() && orl.bottom - orl.top == 68 && orl.left - oc.right == 8 && e.GridLeft() - orl.right == 8,
+                   "old icon: the rule 1 x 68, 8 from the cell and 8 from the grid");
+            {   const auto nodes = e.Nodes(0, 0, RECT{}); int n = 0, sel = 0; bool firstOld = false, housePos = false;
+                for (const auto& x : nodes) if (x.automationId == L"ProfileIcon") { ++n; if (x.selected) ++sel;
+                    if (n == 1) firstOld = x.name == std::wstring(labels[which]) + L", ancienne icône, plus proposée" && x.selected && x.position == 1 && x.count == 11;
+                    if (x.name == I18n::T(ProfileIcons::all[0].label.id)) housePos = x.position == 2 && x.count == 11; }
+                char what[200]; std::snprintf(what, sizeof what, "old icon: spoken « %ls, ancienne icône, plus proposée », first of 11, chosen; the grid follows", labels[which]);
+                Expect(n == 11 && sel == 1 && firstOld && housePos, what); }
+            float top = 0;
+            if (shots) {
+                const std::wstring f = shoot(e, tag + L"-souris", top); const float my = e.IconsTop() - top + 16;
+                Expect(Near(PixelAt(f, oc.left + 1, my, 2), chosen, 3), "old icon, mouse: its cell chosen (the ink at 20 %)");
+                Expect(Near(PixelAt(f, orl.left + .5f, e.IconsTop() - top + 34, 2), rule, 2), "old icon: the rule in white at 10 %");
+                Expect(Near(PixelAt(f, oc.right + 4, my, 2), bg, 1) && Near(PixelAt(f, orl.right + 4, my, 2), bg, 1), "old icon: nothing between the cell, the rule and the grid");
+                bool grid = true; for (int i = 0; i < ProfileIcons::count; ++i) { const auto r = e.Cell(i); grid = grid && Near(PixelAt(f, r.left + 1, (r.top + r.bottom) / 2 - top, 2), bg, 2); }
+                Expect(grid, "old icon: no grid cell chosen");
             }
+            // Keyboard: the ring on the old cell; the arrows of the card. Every move chooses and saves.
+            e.TestFocus(PE::Icons);
+            if (shots) { const std::wstring f = shoot(e, tag + L"-clavier", top); const float my = e.IconsTop() - top + 16;
+                const std::uint32_t ring = PixelAt(f, oc.left - 3, my, 2), firstCell = PixelAt(f, e.Cell(0).left - 3, my, 2);
+                Expect(((ring >> 16) & 255) > 0x50 && Near(firstCell, bg, 1), "old icon, keyboard: the focus ring on the old cell, as on the others (not on the first grid cell)"); }
+            for (WPARAM k : {VK_LEFT, VK_UP, VK_DOWN}) e.Key(k);
+            Expect(e.Value().icon == oldKey && saves == 0, "old icon: ← ↑ ↓ from the old cell do nothing");
+            e.Key(VK_RIGHT); Expect(e.Value().icon == L"house" && saves == 1 && saved == L"house", "old icon: → from the old cell chooses and saves the house");
+            e.Key(VK_LEFT); Expect(e.Value().icon == oldKey && saves == 2 && saved == oldKey, "old icon: ← from the house comes back to the old icon (saved, its key unchanged)");
+            { const auto leaf = e.Cell(5); e.PointerDown((leaf.left + leaf.right) / 2, (leaf.top + leaf.bottom) / 2); e.Key(VK_LEFT); }
+            Expect(e.Value().icon == L"leaf" && saves == 3, "old icon: ← from the leaf (2nd row's start) does nothing");
+            // A click elsewhere: chosen and saved at once; the old cell stays for this display (one click takes it back).
+            { const auto house = e.Cell(0); e.PointerDown((house.left + house.right) / 2, (house.top + house.bottom) / 2); }
+            Expect(e.Value().icon == L"house" && saves == 4 && saved == L"house" && e.OldIndex() == old, "old icon: a click on the house chooses and saves it, the old cell stays");
+            e.TestFocus(PE::None);
+            if (shots) { const std::wstring f = shoot(e, tag + L"-apres-clic", top); const float my = e.IconsTop() - top + 16;
+                Expect(Near(PixelAt(f, oc.left + 1, my, 2), bg, 2) && Near(PixelAt(f, e.Cell(0).left + 1, my, 2), chosen, 3) && Near(PixelAt(f, orl.left + .5f, my, 2), rule, 2), "old icon after a click: the house chosen, the old cell and its rule still there"); }
+            e.SetValue(profile(L"house"));
+            Expect(e.OldIndex() == old && items(e) == 11, "old icon: a refresh of the same profile keeps the old cell");
+            { const auto o = e.OldCell(); e.PointerDown((o.left + o.right) / 2, (o.top + o.bottom) / 2); }
+            Expect(e.Value().icon == oldKey && saves == 5 && saved == oldKey, "old icon: a click on the old cell takes it back (saved)");
+            e.Key(VK_RIGHT); e.Display(profile(L"house"));   // the next display: the icon is no longer the old one
+            Expect(e.OldIndex() < 0 && items(e) == 10, "old icon: gone at the next display once the icon has changed");
+            if (shots) { const std::wstring f = shoot(e, tag + L"-reaffiche", top); const float my = e.IconsTop() - top + 16;
+                Expect(Near(PixelAt(f, oc.left + 1, my, 2), bg, 1) && Near(PixelAt(f, orl.left + .5f, my, 2), bg, 1) && Near(PixelAt(f, e.Cell(0).left + 1, my, 2), chosen, 3), "old icon, next display: no old cell, no rule, the grid in place"); }
+            e.Display(profile(oldKey)); Expect(e.OldIndex() == old, "old icon: still the old icon at the next display: the cell is there again");
+            ++which;
         }
+        {   I18n::SetForProcess(I18n::Locale::En); PE::Editor e; e.SetWidth(368); e.Display(profile(L"users-three")); bool en = false;
+            for (const auto& x : e.Nodes(0, 0, RECT{})) if (x.automationId == L"ProfileIcon" && x.position == 1) en = x.name == L"Family, old icon, no longer offered";
+            Expect(en, "old icon EN: « Family, old icon, no longer offered »"); I18n::SetForProcess(I18n::Locale::Fr); }
+        {   PE::Editor e; e.SetWidth(368); e.Display(profile(L"heart"));
+            Expect(e.OldIndex() < 0 && items(e) == 10, "no old icon: no extra cell, the grid alone");
+            PE::Editor narrow; narrow.SetWidth(292); narrow.Display(profile(L"users-three"));
+            Expect(narrow.GridLeft() == 58 && narrow.OldCell().left == 9, "old icon in the drawer's 292: the cell at x 9, the grid in place"); }
+        {   Profiles::Registry reg; Expect(ProfileIcons::Offered(Profiles::FirstUnusedIcon(reg).c_str()), "creation window: a new profile starts from an offered icon");
+            for (const wchar_t* k : {L"users-three", L"graduation-cap", L"paint-brush", L"bicycle", L"handshake"}) { Profiles::Profile p; p.id = k; p.icon = k; reg.items.push_back(p); }
+            for (int i = 0; i < ProfileIcons::count; ++i) { Profiles::Profile p; p.id = std::wstring(L"o") + std::to_wstring(i); p.icon = ProfileIcons::all[i].key; reg.items.push_back(p); }
+            Expect(ProfileIcons::Offered(Profiles::FirstUnusedIcon(reg).c_str()), "creation window: even with every icon in use, never an old one (the old cell never shows there)"); }
     }
     model.profiles.front().current = true;
     PM::Menu menu; Expect(menu.RenderForTest(model, root, -1, -1, false, (out + L"\\menu-profils.png").c_str(), nullptr), "profile menu renders (every row's glass icon)");

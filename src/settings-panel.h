@@ -2687,7 +2687,7 @@ private:
     }
     void OpenProfile(int index) {
         if (index < 0 || index >= static_cast<int>(profiles_.size()) || !hooks_.profile) { profileIndex_ = -1; return; }
-        profileIndex_ = index; profileId_ = profiles_[index].id; editor_.SetValue(hooks_.profile(profileId_));
+        profileIndex_ = index; profileId_ = profiles_[index].id; editor_.Display(hooks_.profile(profileId_));   // a new display (F · A: an old icon gets its cell)
     }
     D2D1_POINT_2F EditorOrigin() const {
         for (const auto& s : Slots(View::Profile, Motion::Now())) if (s.kind == Kind::Editor) return {Layout::textLeft, s.top};
