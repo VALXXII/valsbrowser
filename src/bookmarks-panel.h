@@ -333,10 +333,10 @@ private:
     static std::wstring StopName(int stop) {
         namespace P = FolderStyle::Picker;
         if (stop < 0 || stop >= P::count) return L"";
-        if (stop < P::swatches) return stop == 0 ? std::wstring(TR(folder_color_none)) : std::wstring(FolderStyle::colors[stop - 1].label);
+        if (stop < P::swatches) return std::wstring(FolderStyle::colors[stop].label);
         return std::wstring(FolderStyle::icons[stop - P::swatches].label);
     }
-    void SyncHint() { hintLines_ = chrome_.WrapWords(picker_.color < 0 ? TR(folder_picker_hint_none) : TR(folder_picker_hint_keys), pickerRight - FolderStyle::Picker::padding - StopsLeft(), FolderStyle::Picker::hintSize); }
+    void SyncHint() { hintLines_ = chrome_.WrapWords(TR(folder_picker_hint_keys), pickerRight - FolderStyle::Picker::padding - StopsLeft(), FolderStyle::Picker::hintSize); }
     void OpenPicker(int i, bool keyboard) {
         if (i < 0 || i >= static_cast<int>(rows_.size()) || !rows_[i].folder || rows_[i].level == 0 || !query_.empty()) return;
         const Row& r = rows_[i]; picking_ = r.id; pickerRow_ = i;
@@ -509,7 +509,7 @@ private:
                 chrome_.Text(r.title, {tile.left, top + 4, Layout::width - 60, top + 24}, Panel::line, Design::Text::muted, false, true, -.16f);
             } else {
                 chrome_.Round(tile, Design::Radius::control, Design::Surface::raised);
-                if (r.folder && r.look.styled) chrome_.FolderLook(r.look, tile, FolderStyle::Size::For(FolderStyle::Size::drawer, FolderStyle::Size::drawerPlain, r.look));   // #138 board 245I-0
+                if (r.folder && r.look.styled) chrome_.FolderLook(r.look, tile, FolderStyle::Size::drawer);   // #138 board 245I-0
                 else if (r.folder) chrome_.FolderGlyph(tile, Design::Size::icon, 1, fold, Reduced());
                 else if (!chrome_.DrawSiteImage(hooks_.icon && !r.site.empty() ? hooks_.icon(r.site) : nullptr, tile)) chrome_.Icon(r.local ? L"file" : L"favicon", tile, Design::Size::icon, 1);
                 const float textLeft = tile.right + Design::Space::md, textRight = shown ? Action(top, Actions(r) == 2 ? 0 : (r.folder ? 0 : 1)).left - 6 : Layout::width - Panel::padding - (r.folder ? 30 : 0);
@@ -648,8 +648,8 @@ private:
                 for (int s = 0; s < P::count; ++s) {
                     const auto b = P::Stop(s, StopsLeft(), StopsTop(scroll), GridTop(scroll)); const bool swatch = s < P::swatches;
                     Accessibility::Node c; c.key = PickerKeyOf(s); c.parent = g.key; c.role = Accessibility::Role::Button; c.name = StopName(s);
-                    c.help = swatch ? TR(folder_picker_colors) : TR(folder_picker_icons); c.selected = swatch ? s - 1 == picker_.color : s - P::swatches == picker_.icon;
-                    c.automationId = swatch ? L"FolderPicker.Color." + std::wstring(s == 0 ? L"none" : FolderStyle::WideKey(FolderStyle::colors[s - 1].key)) : L"FolderPicker.Icon." + FolderStyle::WideKey(FolderStyle::icons[s - P::swatches].key);
+                    c.help = swatch ? TR(folder_picker_colors) : TR(folder_picker_icons); c.selected = swatch ? s == picker_.color : s - P::swatches == picker_.icon;
+                    c.automationId = swatch ? L"FolderPicker.Color." + FolderStyle::WideKey(FolderStyle::colors[s].key) : L"FolderPicker.Icon." + FolderStyle::WideKey(FolderStyle::icons[s - P::swatches].key);
                     c.position = swatch ? s + 1 : s - P::swatches + 1; c.count = swatch ? P::swatches : P::cells; c.bounds = screen({b.left, b.top, b.right, b.bottom}); nodes.push_back(c);
                 }
             }

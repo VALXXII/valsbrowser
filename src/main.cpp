@@ -4987,8 +4987,9 @@ std::vector<CM::Item> MoveToItems(BM::Id id){
 // rename (no toast: a rename has none). One undo step per visit of a picker: the look the folder had when it opened.
 BM::Id restyleVisit=0;size_t restyleVisitDepth=0;
 void CustomizeVisit(BM::Id id){restyleVisit=id;restyleVisitDepth=0;}
-bool RestyleFolder(BM::Id id,const std::string& icon,const std::string& color){
+bool RestyleFolder(BM::Id id,const std::string& chosenIcon,const std::string& chosenColor){
     const auto* n=bookmarks.Find(id);if(!n||n->kind!=BM::Kind::Folder||BM::Store::IsRoot(id))return false;
+    const std::string icon=FolderStyle::KeptIcon(chosenIcon,n->icon),color=FolderStyle::KeptColor(chosenColor,n->color);   // a part drawn as before keeps its stored key
     if(n->icon==icon&&n->color==color)return true;
     const std::string oldIcon=n->icon,oldColor=n->color;
     if(!bookmarks.SetStyle(id,icon,color))return false;

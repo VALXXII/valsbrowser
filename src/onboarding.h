@@ -102,11 +102,12 @@ struct Options {
 };
 struct Result { Onboarding::Ending ending = Onboarding::Ending::Skipped; bool annotate = false, profileSaved = false, handedOff = false; };   // handedOff: the stage is playing the window's exit, the browser takes its turn on it
 
-// The strip shows the icons in the board's order (briefcase, house, heart, graduation cap), then the others.
+// The strip shows the icons in the board's order (briefcase, house, heart; the graduation cap is no longer offered,
+// a2TAL), then the others.
 inline const std::vector<int>& IconOrder() {
     static const std::vector<int> order = [] {
         std::vector<int> v;
-        for (const wchar_t* key : {L"briefcase", L"house", L"heart", L"graduation-cap"}) v.push_back(ProfileIcons::IndexOf(key));
+        for (const wchar_t* key : {L"briefcase", L"house", L"heart"}) v.push_back(ProfileIcons::IndexOf(key));
         for (int i = 0; i < ProfileIcons::count; ++i) if (std::find(v.begin(), v.end(), i) == v.end()) v.push_back(i);
         return v;
     }();
@@ -718,7 +719,8 @@ private:
         K::Fill(*c_, {plate.left - k, plate.top - k, plate.right + k, plate.bottom + k}, 0, K::Col(K::Token::canvas, alpha));
         K::Fill(*c_, plate, 8 * k, K::Col(ProfileColor::Over(ink, .153), alpha));
         const float g = 16 * k, gx = (plate.left + plate.right - g) / 2, gy = (plate.top + plate.bottom - g) / 2;
-        glyphs_.Fill(*c_, ProfileIcons::Fill(draft_.icon.c_str()), Box(gx, gy, g, g), 256, K::Col(ink, alpha));
+        if (!c_->GlassProfileGlyph(ProfileIcons::Fill(draft_.icon.c_str()), plate, Design::ProfileButton::glassGlyph * k, K::Col(ink, alpha)))   // as the chrome's button
+            glyphs_.Fill(*c_, ProfileIcons::Fill(draft_.icon.c_str()), Box(gx, gy, g, g), 256, K::Col(ink, alpha));
     }
     // The mock's tab title. In the Paper picture the bottom of the « y » of « By Val.S » is cut (the screenshot
     // was taken from a build whose tab titles were clipped to a short box); the title is drawn again as text, in
@@ -867,7 +869,9 @@ private:
             const bool on = slot == selected;
             if (on) { K::Fill(*c_, r, 8, K::Col(ProfileColor::Over(ink, .16), alpha)); K::Border(*c_, r, 8, 1, K::Col(ink, alpha)); }
             else if (glow_[IconBase + slot] > 0) K::Fill(*c_, r, 8, PopupKit::White(.06f * glow_[IconBase + slot] * alpha));
-            glyphs_.Fill(*c_, ProfileIcons::all[IconOrder()[static_cast<std::size_t>(slot)]].fill, Box(r.left + 8, r.top + 8, 16, 16), 256, on ? K::Col(ink, alpha) : K::Col(K::Token::secondary, alpha));
+            const char* fill = ProfileIcons::all[IconOrder()[static_cast<std::size_t>(slot)]].fill;
+            if (!c_->GlassProfileGlyph(fill, r, 16, K::Col(ink, alpha)))   // every icon in the profile's colour, as the editor's picker
+                glyphs_.Fill(*c_, fill, Box(r.left + 8, r.top + 8, 16, 16), 256, on ? K::Col(ink, alpha) : K::Col(K::Token::secondary, alpha));
             if (on && focus_ == Icons && keyboard_) K::Border(*c_, r, 8, 2, PopupKit::White(.5f * alpha));
         }
         // 1C6H-0: linear-gradient(in oklab 89.68deg, #17171700 19.92%, #171717 80.09%), 53 wide; mirrored once scrolled.

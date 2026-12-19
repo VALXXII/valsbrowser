@@ -634,7 +634,7 @@ class Menu {
             float textLeft = left + Layout::padLeft; const float cy = titleTop + Layout::line / 2;
             if (l.icons) {
                 const D2D1_RECT_F box{textLeft, titleTop + (Layout::line - Layout::icon) / 2, textLeft + Layout::icon, titleTop + (Layout::line + Layout::icon) / 2};
-                if (item.look.styled) l.chrome.FolderLook(item.look, box, FolderStyle::Size::For(FolderStyle::Size::menu, FolderStyle::Size::menuPlain, item.look), dim);   // #138 board 246B-0
+                if (item.look.styled) l.chrome.FolderLook(item.look, box, FolderStyle::Size::menu, dim);   // #138 board 246B-0
                 else if (!(item.image && l.chrome.DrawSiteImage(item.image, box, dim)) && !item.icon.empty()) {
                     // Glyphs ship at 50%: a second pass at 80% lands on Paper's 70% (.5 + .8 x .5 x .5).
                     l.chrome.Icon(item.icon.c_str(), box, Layout::icon, dim); l.chrome.Icon(item.icon.c_str(), box, Layout::icon, .8f * dim);

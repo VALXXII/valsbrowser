@@ -451,7 +451,8 @@ private:
             const float cy = (box.top + box.bottom) / 2; float x = box.left + Layout::padX;
             const D2D1_RECT_F gbox{x, cy - Layout::glyph / 2, x + Layout::glyph, cy + Layout::glyph / 2};
             const char* path = r.kind == Kind::TabList ? ProfileIcons::Bold::tabs : r.kind == Kind::Create ? ProfileIcons::Bold::plus : r.kind == Kind::Private ? Design::PrivateChip::eyeSlash : r.kind == Kind::Manage ? ProfileIcons::Bold::gear : ProfileIcons::Fill(p->icon.c_str());
-            Glyph(c, path, gbox, Layout::glyph, p ? D2D1::ColorF(p->ink.r, p->ink.g, p->ink.b, 1) : PopupKit::White(.7f));
+            if (!p || !c.GlassProfileGlyph(path, gbox, Layout::glyph, D2D1::ColorF(p->ink.r, p->ink.g, p->ink.b, 1)))   // the profile's glass icon in its colour
+                Glyph(c, path, gbox, Layout::glyph, p ? D2D1::ColorF(p->ink.r, p->ink.g, p->ink.b, 1) : PopupKit::White(.7f));
             x = gbox.right + Layout::gap;
             float tail = box.right - (scrolls && zoned ? Layout::scrollPadX : Layout::padX);   // room for the bar
             if (p) {

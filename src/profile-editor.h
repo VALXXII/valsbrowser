@@ -46,7 +46,7 @@ namespace ProfileEditor {
 
 namespace Layout {
 inline constexpr float label = 20, labelGap = 8, field = 32, help = 18, fieldPad = 10;
-inline constexpr float cell = 32, cellGap = 4, cellRadius = 8, glyph = 16; inline constexpr int columns = 6;
+inline constexpr float cell = 32, cellGap = 4, cellRadius = 8, glyph = 16, glassGlyph = 20; inline constexpr int columns = 6;   // glassGlyph: the picker's glass icon (a2PF9)
 inline constexpr float sliderRow = 24, rowGap = 8, track = 12, trackRadius = 6, valueLane = 36, laneGap = 8;
 inline constexpr float thumbW = 4, thumbH = 20, dragW = 6, dragH = 24, focusRing = 3;
 inline constexpr float previewTop = 4, plate = 32, chipW = 40, hexW = 96;
@@ -425,7 +425,8 @@ public:
             if (on) { PopupKit::Fill(c, r, Layout::cellRadius, Color(ink, .16f * opacity)); Ring(c, r, Layout::cellRadius, opacity, 1.5f, true); }
             else if (hover_ == Icons && hoverCell_ == i) PopupKit::Fill(c, r, Layout::cellRadius, PopupKit::White(.06f * opacity));
             if (on && focus_ == Icons && keyboard_) Ring(c, {r.left - 2, r.top - 2, r.right + 2, r.bottom + 2}, Layout::cellRadius + 2, .5f * opacity, 2, false);
-            glyphs_.Draw(c, ProfileIcons::all[i].fill, r, Layout::glyph, on ? Color(ink, opacity) : PopupKit::White(.7f * opacity));
+            if (!c.GlassProfileGlyph(ProfileIcons::all[i].fill, r, Layout::glassGlyph, Color(ink, opacity)))   // a2PF9: every icon in the profile's colour
+                glyphs_.Draw(c, ProfileIcons::all[i].fill, r, Layout::glyph, on ? Color(ink, opacity) : PopupKit::White(.7f * opacity));
         }
         // Colour
         Slider(c, Hue, opacity); Slider(c, Intensity, opacity);
@@ -435,7 +436,7 @@ public:
         }
         const auto plate = Plate(), chip = Chip(), hex = HexField();
         PopupKit::Fill(c, plate, 8, Color(ink, .10f * opacity));
-        glyphs_.Draw(c, ProfileIcons::Fill(value_.icon.c_str()), plate, Layout::glyph, Color(ink, opacity));
+        if (!c.GlassProfileGlyph(ProfileIcons::Fill(value_.icon.c_str()), plate, Layout::glyph, Color(ink, opacity))) glyphs_.Draw(c, ProfileIcons::Fill(value_.icon.c_str()), plate, Layout::glyph, Color(ink, opacity));
         PopupKit::Fill(c, chip, 8, Color(FillOf(value_), opacity));
         PopupKit::DrawText(c, L"Aa", {chip.left, chip.top + 7, chip.right, chip.bottom}, PopupKit::Type{14, 18, 0, true}, PopupKit::White(opacity), false, DWRITE_TEXT_ALIGNMENT_CENTER);
         PopupKit::Fill(c, hex, 8, PopupKit::White((.08f + (hover_ == Hex && focus_ != Hex ? .02f : 0)) * (1 - hexErr) * opacity));

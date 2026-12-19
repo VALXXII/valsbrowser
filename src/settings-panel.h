@@ -1715,7 +1715,7 @@ private:
         Lead(s, v.hover);
         Label16(s.text, tr.labelLeft, s.top + 6, tr.labelRight, .7f + .3f * v.hover);
         if (!s.value.empty()) pc_->Text(s.value, {chevron.left - 8 - w - 1, s.top + 6, chevron.left - 8 + 1, s.top + 26}, 14, .5f + .2f * v.hover, counted, false, counted ? 0.f : -.14f);
-        if (s.valueGlyph) { const float x = chevron.left - 8 - w - 6 - 16; pc_->PathGlyph(s.valueGlyph, {x, s.top + 8, x + 16, s.top + 24}, 16, D2D1::ColorF(s.ink.r, s.ink.g, s.ink.b, 1)); }
+        if (s.valueGlyph) { const float x = chevron.left - 8 - w - 6 - 16; const D2D1_RECT_F g{x, s.top + 8, x + 16, s.top + 24}; const auto ink = D2D1::ColorF(s.ink.r, s.ink.g, s.ink.b, 1); if (!pc_->GlassProfileGlyph(s.valueGlyph, g, 16, ink)) pc_->PathGlyph(s.valueGlyph, g, 16, ink); }
         D2D1_MATRIX_3X2_F base; t->GetTransform(&base);
         t->SetTransform(D2D1::Matrix3x2F::Rotation(-90, {(chevron.left + chevron.right) / 2, (chevron.top + chevron.bottom) / 2}) * base);
         pc_->Icon(L"caret", R(chevron), 14, .5f + .3f * v.hover);
@@ -1769,7 +1769,7 @@ private:
         if (lit > 0 || v.press > 0) Fill(row, Design::Radius::r8, s.ink.r, s.ink.g, s.ink.b, .10f * lit + .06f * v.press);
         if (focus_ == s.hit) pc_->FocusRing(R(row), Design::Radius::r8);
         const float cy = s.top + s.height / 2;
-        if (s.path) pc_->PathGlyph(s.path, {Layout::textLeft, cy - 8, Layout::textLeft + 16, cy + 8}, 16, D2D1::ColorF(s.ink.r, s.ink.g, s.ink.b, 1));
+        if (s.path) { const D2D1_RECT_F g{Layout::textLeft, cy - 8, Layout::textLeft + 16, cy + 8}; const auto ink = D2D1::ColorF(s.ink.r, s.ink.g, s.ink.b, 1); if (!pc_->GlassProfileGlyph(s.path, g, 16, ink)) pc_->PathGlyph(s.path, g, 16, ink); }
         const Design::Box chevron{Layout::rowRight - 4 - 24, cy - 12, Layout::rowRight - 4, cy + 12};
         const Design::Box check{chevron.left - 8 - 16, cy - 8, chevron.left - 8, cy + 8};
         Label16(s.text, Layout::textLeft + 16 + 8, cy - 10, check.left - 8, s.current ? 1.f : .7f + .3f * v.hover);

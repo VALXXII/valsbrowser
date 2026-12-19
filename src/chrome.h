@@ -23,6 +23,9 @@
 #include "bookmarks-bar.h"
 #include "bookmark-folder-style.h"
 #include "svg-path.h"
+#include "glass-icon-painter.h"
+#include "icon-tint.h"
+#include "profile-icons.h"
 #include "site-request.h"
 #include "sidebar.h"
 #include "emoji-text.h"
@@ -369,7 +372,7 @@ public:
     IDWriteFontCollection* FontCollection()const{return fonts;}
     IWICImagingFactory* Imaging()const{return wic;}
     ID2D1RenderTarget* SwapTarget(ID2D1RenderTarget* next){auto old=target;target=next;return old;}
-    void RecreateTarget(){DropGhostLayer();DropFade();ClearFaviconBitmaps();Drop(lottieBitmap);DropDownloadIcon();DropAudioIcon();DropRipple();lottieSide=0;for(auto& b:bitmaps)Drop(b.second);bitmaps.clear();Drop(brush);Drop(target);hwndTarget=nullptr;Resize();}
+    void RecreateTarget(){glassIcons.Release();DropGhostLayer();DropFade();ClearFaviconBitmaps();Drop(lottieBitmap);DropDownloadIcon();DropAudioIcon();DropRipple();lottieSide=0;for(auto& b:bitmaps)Drop(b.second);bitmaps.clear();Drop(brush);Drop(target);hwndTarget=nullptr;Resize();}
     float TextWidth(const std::wstring& value,float size,bool medium=false,bool tabular=false,float tracking=0){if(value.empty())return 0;IDWriteTextLayout* layout=nullptr;TextMeasure m;if(FAILED(CachedTextLayout(value,{0,0,4096,32},size,tabular,medium,tracking,&layout,m)))return 0;DWRITE_TEXT_METRICS metrics{};layout->GetMetrics(&metrics);Drop(layout);return metrics.widthIncludingTrailingWhitespace;}
     // Toolbar button drawn in its hover state while the popover it opened is shown.
     int latched=0;
@@ -603,7 +606,7 @@ public:
         target->FillRectangle(D2D1::RectF(std::min(edge,inner),Design::TabStrip::regionTop,std::max(edge,inner),Design::TabStrip::regionBottom),fadeBrush);
     }
     ~Chrome(){Dispose();}
-    void Dispose(){if(hwnd&&!followDpiGone&&IsWindow(hwnd))RemoveWindowSubclass(hwnd,FollowDpiProc,reinterpret_cast<UINT_PTR>(this));followDpiGone=true;ClearTextCache();if(eyeSlash){eyeSlash->Release();eyeSlash=nullptr;}DropGhostLayer();DropFade();Drop(lottieBitmap);DropDownloadIcon();DropAudioIcon();audioMeter.Clear();audioSide=0;DropRipple();dlTrack.Clear();dlFill.Clear();dlArrow.Clear();dlCut.Clear();dlSide=0;lottieSide=0;lottie.Clear();copyLottie.Clear();refreshLottie.Clear();ClearFaviconBitmaps();favicons.clear();for(auto& b:bitmaps)Drop(b.second);bitmaps.clear();Drop(brush);Drop(target);hwndTarget=nullptr;Drop(surface);Drop(wic);Drop(fonts);if(write&&fontLoader)write->UnregisterFontCollectionLoader(fontLoader);Drop(fontLoader);Drop(write);DropPathGlyphs();Drop(factory);}
+    void Dispose(){if(hwnd&&!followDpiGone&&IsWindow(hwnd))RemoveWindowSubclass(hwnd,FollowDpiProc,reinterpret_cast<UINT_PTR>(this));followDpiGone=true;glassIcons.Release();ClearTextCache();if(eyeSlash){eyeSlash->Release();eyeSlash=nullptr;}DropGhostLayer();DropFade();Drop(lottieBitmap);DropDownloadIcon();DropAudioIcon();audioMeter.Clear();audioSide=0;DropRipple();dlTrack.Clear();dlFill.Clear();dlArrow.Clear();dlCut.Clear();dlSide=0;lottieSide=0;lottie.Clear();copyLottie.Clear();refreshLottie.Clear();ClearFaviconBitmaps();favicons.clear();for(auto& b:bitmaps)Drop(b.second);bitmaps.clear();Drop(brush);Drop(target);hwndTarget=nullptr;Drop(surface);Drop(wic);Drop(fonts);if(write&&fontLoader)write->UnregisterFontCollectionLoader(fontLoader);Drop(fontLoader);Drop(write);DropPathGlyphs();Drop(factory);}
     // i18n-exempt-begin: start-up step names, written to the log only (startup_graphics_failed)
     // The step InitResources / Resize last attempted (the host logs it with the HRESULT when the start fails).
     const wchar_t* initStep=L"";
@@ -931,7 +934,7 @@ public:
         if(dragged||v.hover>0||v.press>0)Round(box,Design::Radius::control,surface);
         if(focus==id)FocusRing(box,Design::Radius::control);
         const float cy=(box.top+box.bottom)/2;const D2D1_RECT_F icon{box.left+L::itemPad,cy-8,box.left+L::itemPad+16,cy+8};
-        if(item.folder&&item.look.styled)FolderLook(item.look,icon,FolderStyle::Size::For(FolderStyle::Size::bar,FolderStyle::Size::barPlain,item.look));   // #138 board 243X-0
+        if(item.folder&&item.look.styled)FolderLook(item.look,icon,FolderStyle::Size::bar);   // #138 board 243X-0
         else if(item.folder)Icon(L"folder-closed",icon,16,1);
         else if(!DrawSiteImage(item.image,icon))Icon(item.local?L"file":L"favicon",icon,16,1);
         const float emphasis=std::max(v.hover,id==bandOpen?1.f:0.f);
@@ -1058,45 +1061,44 @@ public:
         if(!g)return;
         D2D1_MATRIX_3X2_F old;target->GetTransform(&old);const float k=size/256,x=(box.left+box.right-size)/2,y=(box.top+box.bottom-size)/2;
         target->SetTransform(D2D1::Matrix3x2F::Scale(k,k)*D2D1::Matrix3x2F::Translation(x,y)*old);brush->SetColor(color);target->FillGeometry(g,brush);target->SetTransform(old);}
-    // #138 A favorites folder's look (src/bookmark-folder-style.h): the Phosphor folder filled with its colour, the emblem
-    // inside at translate(78,92) scale(0.39) of the 256 box in the darker shade; `size` DIP centred in `box`.
+    // Jiggicons glass icons (src/glass-icons.h): profile identity icons and favorites folders. Device resources, released
+    // with the target.
+    GlassIcons::Painter glassIcons;
+    // A profile identity glyph (a ProfileIcons `fill`) in the profile's `ink`: its glass icon at `glassSize` in the
+    // colours recalculated from the ink (src/icon-tint.h), at the ink's alpha. false: no glass icon for it (« Famille »,
+    // another glyph): the caller draws the flat glyph as before.
+    bool GlassProfileGlyph(const char* d,D2D1_RECT_F box,float glassSize,D2D1_COLOR_F ink,ID2D1RenderTarget* on=nullptr,bool transient=false){
+        const auto* icon=ProfileIcons::GlassOf(d);auto* t=on?on:target;if(!icon||!t)return false;
+        glassIcons.Draw(t,*icon,IconTint::ForProfile(ink.r,ink.g,ink.b),box,glassSize,ink.a,transient);return true;}
+    // #138 A favorites folder's look (src/bookmark-folder-style.h): its Jiggicons glass folder in its tint, `size` DIP
+    // centred in `box`, at `alpha`.
     static D2D1_COLOR_F Rgb(std::uint32_t c,float a=1){return D2D1::ColorF(((c>>16)&0xFF)/255.f,((c>>8)&0xFF)/255.f,(c&0xFF)/255.f,a);}
     void FolderLook(const FolderStyle::Look& look,D2D1_RECT_F box,float size,float alpha=1){
-        if(!target||!brush||!factory||!look.styled)return;
-        PathGlyph(FolderStyle::folderPath,box,size,Rgb(look.folder,alpha));
-        if(!look.emblemPath)return;
-        auto& g=pathGlyphs[look.emblemPath];if(!g)g=DialogKit::SvgGeometry(factory,look.emblemPath);if(!g)return;
-        D2D1_MATRIX_3X2_F old;target->GetTransform(&old);const float k=size/256,x=(box.left+box.right-size)/2,y=(box.top+box.bottom-size)/2;
-        target->SetTransform(D2D1::Matrix3x2F::Scale(FolderStyle::emblemScale,FolderStyle::emblemScale)*D2D1::Matrix3x2F::Translation(FolderStyle::emblemX,FolderStyle::emblemY)*D2D1::Matrix3x2F::Scale(k,k)*D2D1::Matrix3x2F::Translation(x,y)*old);
-        brush->SetColor(Rgb(look.emblem,alpha));target->FillGeometry(g,brush);target->SetTransform(old);}
-    // #138 The picker's swatches and grid (board 23F4-0 in the drawer, 23SD-0 in the popover), the swatches' row from
-    // (x, y), the grid `gap` under it, on its #1E1E1E surface. `hover(i)`: stop i's hover (0..1, the app's ghost hover
-    // #333333: the board draws none); `focus`: the keyboard stop with its 2 DIP #E6E6E6 ring (23OW-0), -1 none.
-    //  - Swatch 24 (« Sans couleur » first: #2A2A2A dot, 1 DIP inset #3A3A3A, the 1.5 #8C8C8C slash of a 20 box at 18);
-    //    the chosen one: a 1.5 DIP inset white ring round its 18 DIP dot (23FK-0).
-    //  - Cell 26, radius 6: the grey folder (#8C8C8C, emblem #3B3B3B; the plain folder at 16, the others 18); the chosen
-    //    one in the folder's colours on that colour at 20 % with a 1 DIP inset ring of it (23OC-0, none: 23XI-0).
+        if(!target||!look.styled||!look.glass)return;
+        glassIcons.Draw(target,*look.glass,IconTint::Of(look.tint),box,size,alpha);}
+    // #138 The picker's swatches and grid (board 23F4-0 in the drawer, 23SD-0 in the popover; grid a2TAL section 6 B),
+    // the swatches' row from (x, y), the grid `gap` under it, on its #1E1E1E surface. `hover(i)`: stop i's hover (0..1,
+    // the app's ghost hover #333333: the board draws none); `focus`: the keyboard stop with its 2 DIP #E6E6E6 ring
+    // (23OW-0), -1 none.
+    //  - Swatch 24: the colour's 18 DIP dot; the chosen one: a 1.5 DIP inset white ring round it (23FK-0).
+    //  - Cell 40, radius 6, 6 x 2 centred: each glass folder at 28 in the folder's colour; the chosen one on that colour
+    //    at 20 % with a 1 DIP inset ring of it (a2TAL: #242D4B and #3E67FF for bleu).
     void PaintFolderPicker(float x,float y,float gap,const FolderStyle::Picker::Model& m,const std::function<float(int)>& hover,int focus){
         namespace P=FolderStyle::Picker;namespace FS=FolderStyle;if(!target||!brush||!factory)return;const float gridTop=y+P::swatch+gap;
+        const int color=m.color>=0&&m.color<FS::colorCount?m.color:FS::greyColor;const auto tint=IconTint::Of(FS::colors[color].tint);
         for(int i=0;i<P::count;++i){const auto b=P::Stop(i,x,y,gridTop);const D2D1_RECT_F r{b.left,b.top,b.right,b.bottom};const float cx=(r.left+r.right)/2,cy=(r.top+r.bottom)/2;
             const float hv=hover?std::clamp(hover(i),0.f,1.f):0.f;
-            if(i<P::swatches){const int color=i-1;const bool chosen=color==m.color;
+            if(i<P::swatches){const bool chosen=i==color;
                 if(hv>0&&!chosen){brush->SetColor(D2D1::ColorF(Design::Surface::hover,Design::Surface::hover,Design::Surface::hover,hv));target->FillEllipse(D2D1::Ellipse({cx,cy},P::swatch/2,P::swatch/2),brush);}
                 if(chosen){brush->SetColor(D2D1::ColorF(1,1,1,1));target->DrawEllipse(D2D1::Ellipse({cx,cy},P::swatch/2-P::selectedRing/2,P::swatch/2-P::selectedRing/2),brush,P::selectedRing);}
-                const float d=P::swatchDot/2;
-                if(color<0){brush->SetColor(Rgb(P::noneDot));target->FillEllipse(D2D1::Ellipse({cx,cy},d,d),brush);
-                    brush->SetColor(Rgb(P::noneRing));target->DrawEllipse(D2D1::Ellipse({cx,cy},d-.5f,d-.5f),brush,1);
-                    ID2D1StrokeStyle* round=nullptr;D2D1_STROKE_STYLE_PROPERTIES sp{};sp.startCap=sp.endCap=D2D1_CAP_STYLE_ROUND;factory->CreateStrokeStyle(sp,nullptr,0,&round);
-                    const float k=P::swatchDot/20,l=cx-d,t=cy-d;brush->SetColor(Rgb(P::noneSlash));target->DrawLine({l+5*k,t+15*k},{l+15*k,t+5*k},brush,1.5f*k,round);Drop(round);}
-                else{brush->SetColor(Rgb(FS::colors[color].folder));target->FillEllipse(D2D1::Ellipse({cx,cy},d,d),brush);}
+                const float d=P::swatchDot/2;brush->SetColor(Rgb(FS::colors[i].dot));target->FillEllipse(D2D1::Ellipse({cx,cy},d,d),brush);
                 if(focus==i){brush->SetColor(Rgb(P::focusColor));target->DrawEllipse(D2D1::Ellipse({cx,cy},P::swatch/2+P::focusRing/2,P::swatch/2+P::focusRing/2),brush,P::focusRing);}
                 continue;}
-            const int icon=i-P::swatches;const bool chosen=icon==m.icon;FS::Look look;look.styled=true;look.emblemPath=icon>0?FS::icons[icon].emblem:nullptr;
-            if(chosen){look.folder=m.color>=0?FS::colors[m.color].folder:FS::noneFolder;look.emblem=m.color>=0?FS::colors[m.color].emblem:FS::noneEmblem;
-                const auto c=Rgb(look.folder);FillBox(r,P::cellRadius,D2D1::ColorF(c.r,c.g,c.b,P::selectedFill));
+            const int icon=i-P::swatches;const bool chosen=icon==m.icon;
+            if(chosen){const auto c=Rgb(FS::colors[color].dot);FillBox(r,P::cellRadius,D2D1::ColorF(c.r,c.g,c.b,P::selectedFill));
                 brush->SetColor(c);target->DrawRoundedRectangle(D2D1::RoundedRect({r.left+P::cellRing/2,r.top+P::cellRing/2,r.right-P::cellRing/2,r.bottom-P::cellRing/2},P::cellRadius-P::cellRing/2,P::cellRadius-P::cellRing/2),brush,P::cellRing);}
-            else{look.folder=P::restGlyph;look.emblem=P::restEmblem;if(hv>0)FillBox(r,P::cellRadius,D2D1::ColorF(Design::Surface::hover,Design::Surface::hover,Design::Surface::hover,hv));}
-            FolderLook(look,r,icon>0?FS::Size::cell:FS::Size::cellPlain);
+            else if(hv>0)FillBox(r,P::cellRadius,D2D1::ColorF(Design::Surface::hover,Design::Surface::hover,Design::Surface::hover,hv));
+            glassIcons.Draw(target,*FS::icons[icon].glass,tint,r,P::icon);
             if(focus==i){brush->SetColor(Rgb(P::focusColor));target->DrawRoundedRectangle(D2D1::RoundedRect({r.left-P::focusRing/2,r.top-P::focusRing/2,r.right+P::focusRing/2,r.bottom+P::focusRing/2},P::cellRadius+P::focusRing/2,P::cellRadius+P::focusRing/2),brush,P::focusRing);}
         }}
     // Greedy word wrap of `text` at `size` into lines no wider than `width` (the picker's hint, 12/16).
@@ -1177,17 +1179,20 @@ public:
         b.name=name;b.glyph=glyph;b.ink=ink;b.shown=true;
     }
     bool ProfileButtonAnimating(Motion::Time now){auto& b=profileButton;if(b.animating&&ProfileButtonProgress(now)>=1){b.animating=false;b.fromGlyph=nullptr;}return b.animating;}
-    // One glyph at a pose of the swap: opacity, scale about the plate centre, Gaussian blur (DIP).
-    void DrawSwapGlyph(const char* d,D2D1_RECT_F plate,float size,D2D1_COLOR_F color,float opacity,float scale,float blur){
-        if(!d||opacity<=.002f){return;}color.a*=opacity;const float s=size*scale;
-        if(blur<.05f){PathGlyph(d,plate,s,color);return;}
+    // One glyph at a pose of the swap: opacity, scale about the plate centre, Gaussian blur (DIP). A glass profile icon
+    // (ProfileIcons::GlassOf) is drawn at `glassSize` instead of `size`, through the same blur.
+    void DrawSwapGlyph(const char* d,D2D1_RECT_F plate,float size,D2D1_COLOR_F color,float opacity,float scale,float blur,float glassSize=0){
+        if(!d||opacity<=.002f){return;}color.a*=opacity;const bool glass=glassSize>0&&ProfileIcons::GlassOf(d);const float base=glass?glassSize:size,s=base*scale;
+        if(blur<.05f){if(!glass||!GlassProfileGlyph(d,plate,s,color))PathGlyph(d,plate,s,color);return;}
         ID2D1DeviceContext* dc=nullptr;ID2D1Effect* fx=nullptr;ID2D1BitmapRenderTarget* layer=nullptr;
         static const CLSID gaussian={0x1feb6d69,0x2fe6,0x4ac9,{0x8c,0x58,0x1d,0x7f,0x93,0xe7,0xa6,0xa5}};
-        const float extent=size+4*blur*2;
+        const float extent=base+4*blur*2;
         if(SUCCEEDED(target->QueryInterface(__uuidof(ID2D1DeviceContext),reinterpret_cast<void**>(&dc)))&&SUCCEEDED(dc->CreateEffect(gaussian,&fx))&&SUCCEEDED(target->CreateCompatibleRenderTarget(D2D1::SizeF(extent,extent),&layer))){
-            ID2D1RenderTarget* keep=target;target=layer;layer->BeginDraw();layer->Clear(D2D1::ColorF(0,0,0,0));
-            ID2D1SolidColorBrush* own=nullptr;layer->CreateSolidColorBrush(color,&own);ID2D1SolidColorBrush* keepBrush=brush;if(own)brush=own;
-            PathGlyph(d,{0,0,extent,extent},s,color);brush=keepBrush;if(own)own->Release();target=keep;
+            layer->BeginDraw();layer->Clear(D2D1::ColorF(0,0,0,0));
+            if(glass)GlassProfileGlyph(d,{0,0,extent,extent},s,color,layer,true);
+            else{ID2D1RenderTarget* keep=target;target=layer;
+                ID2D1SolidColorBrush* own=nullptr;layer->CreateSolidColorBrush(color,&own);ID2D1SolidColorBrush* keepBrush=brush;if(own)brush=own;
+                PathGlyph(d,{0,0,extent,extent},s,color);brush=keepBrush;if(own)own->Release();target=keep;}
             ID2D1Bitmap* bitmap=nullptr;
             if(SUCCEEDED(layer->EndDraw())&&SUCCEEDED(layer->GetBitmap(&bitmap))&&bitmap){
                 fx->SetInput(0,bitmap);const float deviation=blur/2;fx->SetValue(0,D2D1_PROPERTY_TYPE_FLOAT,reinterpret_cast<const BYTE*>(&deviation),sizeof(deviation));
@@ -1195,7 +1200,7 @@ public:
                 if(out){const D2D1_POINT_2F at{(plate.left+plate.right-extent)/2,(plate.top+plate.bottom-extent)/2};dc->DrawImage(out,&at,nullptr,D2D1_INTERPOLATION_MODE_LINEAR,D2D1_COMPOSITE_MODE_SOURCE_OVER);out->Release();}
                 fx->SetInput(0,nullptr);bitmap->Release();
             }
-        }else PathGlyph(d,plate,s,color);
+        }else if(!glass||!GlassProfileGlyph(d,plate,s,color))PathGlyph(d,plate,s,color);
         if(layer){layer->Release();}if(fx){fx->Release();}if(dc){dc->Release();}
     }
     float profileRest=Design::ProfileButton::rest;
@@ -1209,9 +1214,9 @@ public:
         const auto& b=profileButton;
         if(b.animating&&b.iconChange&&b.fromGlyph){
             const float t=Motion::Eased(ProfileButtonProgress(now),Motion::Curve::Icon);
-            if(reduced){DrawSwapGlyph(b.fromGlyph,plate,PB::glyph*k,ink,1-t,1,0);DrawSwapGlyph(b.glyph,plate,PB::glyph*k,ink,t,1,0);}
-            else{DrawSwapGlyph(b.fromGlyph,plate,PB::glyph*k,ink,1-t,1-.75f*t,4*t);DrawSwapGlyph(b.glyph,plate,PB::glyph*k,ink,t,.25f+.75f*t,4*(1-t));}
-        }else if(b.glyph)PathGlyph(b.glyph,plate,PB::glyph*k,ink);
+            if(reduced){DrawSwapGlyph(b.fromGlyph,plate,PB::glyph*k,ink,1-t,1,0,PB::glassGlyph*k);DrawSwapGlyph(b.glyph,plate,PB::glyph*k,ink,t,1,0,PB::glassGlyph*k);}
+            else{DrawSwapGlyph(b.fromGlyph,plate,PB::glyph*k,ink,1-t,1-.75f*t,4*t,PB::glassGlyph*k);DrawSwapGlyph(b.glyph,plate,PB::glyph*k,ink,t,.25f+.75f*t,4*(1-t),PB::glassGlyph*k);}
+        }else if(b.glyph&&!GlassProfileGlyph(b.glyph,plate,PB::glassGlyph*k,ink))PathGlyph(b.glyph,plate,PB::glyph*k,ink);
         if(focus==900)FocusRing({p.left,p.top,p.right,p.bottom},PB::radius);}
     // A9 « Privée » chip: drawn only, never hovered/focused/clicked (region kept for UIA bounds).
     static constexpr int PrivateChipId=905; bool privateChip=false; ID2D1PathGeometry* eyeSlash=nullptr;
@@ -1673,7 +1678,7 @@ public:
         float hv=Hovered(id,hover,now);if(id==bandOpen||(gridTab.on&&i==gridTab.duplicate))hv=1;White(t,Design::Radius::r8,rest+(K::tileHover-rest)*std::clamp(hv,0.f,1.f));if(focus==id)FocusRing(t,Design::Radius::r8);
         if(i<0||i>=(int)bandItems.size()){return;}const auto& item=bandItems[i];const float cx=(t.left+t.right)/2,cy=(t.top+t.bottom)/2;
         if(i==bandDropInto){const auto a=Design::Accent::Get();FillBox(t,Design::Radius::r8,D2D1::ColorF(a.r,a.g,a.b,.18f));}   // a drag would file it here (the bar's look)
-        if(item.folder&&item.look.styled)FolderLook(item.look,t,FolderStyle::Size::For(FolderStyle::Size::tile,FolderStyle::Size::tilePlain,item.look));   // #138 boards 2437-0 / 244U-0
+        if(item.folder&&item.look.styled)FolderLook(item.look,t,FolderStyle::Size::tile);   // #138 boards 2437-0 / 244U-0
         else if(item.folder)SideGlyph(Sidebar::Glyph::folder,t,Design::Size::icon,K::glyph);
         else if(!DrawSiteImage(item.image,{cx-9,cy-9,cx+9,cy+9}))Icon(item.local?L"file":L"favicon",t,Design::Size::icon,1);
         if(i==bandDrag){const float c=Design::Surface::canvas;FillBox(t,Design::Radius::r8,D2D1::ColorF(c,c,c,1-K::origin));}}   // the dragged tile stays, dimmed (the tab drag's origin look)

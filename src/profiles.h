@@ -48,10 +48,16 @@ inline constexpr std::size_t MaxNameLength = 32;     // user-perceived character
 inline constexpr DWORD UndoMilliseconds = 10000;     // Paper P04: « Vous pourrez annuler pendant 10 secondes »
 inline constexpr const char* Header = "browser-profiles 1";
 inline constexpr const wchar_t* WindowClass = L"LisiereBrowser";
-// The 12 Phosphor Fill identity icons (Paper P02/P03), in picker order.
+// The 10 offered identity icons (src/profile-icons.h, Jiggicons glass), in suggestion order: a new profile gets the
+// first one no profile uses (briefcase, then house as before, then the picker's order).
 inline const std::vector<std::wstring>& Icons() {
-    static const std::vector<std::wstring> icons{L"briefcase", L"house", L"users-three", L"heart", L"graduation-cap", L"game-controller",
-                                                 L"code", L"paint-brush", L"airplane-tilt", L"leaf", L"bicycle", L"handshake"};
+    static const std::vector<std::wstring> icons{L"briefcase", L"house", L"game-controller", L"code", L"heart", L"leaf",
+                                                 L"airplane-tilt", L"beach-ball", L"compass", L"square-multiple"};
+    return icons;
+}
+// Icons of the earlier picker no longer offered: a profile that has one keeps it (still read, written, drawn).
+inline const std::vector<std::wstring>& LegacyIcons() {
+    static const std::vector<std::wstring> icons{L"users-three", L"graduation-cap", L"paint-brush", L"bicycle", L"handshake"};
     return icons;
 }
 
@@ -130,7 +136,7 @@ inline bool ParseInt(const std::string& s, int lo, int hi, int& out) {
     for (char c : s) if (c < '0' || c > '9') return false;
     const int v = std::stoi(s); if (v < lo || v > hi) return false; out = v; return true;
 }
-inline bool IconKnown(const std::wstring& icon) { const auto& i = Icons(); return std::find(i.begin(), i.end(), icon) != i.end(); }
+inline bool IconKnown(const std::wstring& icon) { const auto& i = Icons(); const auto& l = LegacyIcons(); return std::find(i.begin(), i.end(), icon) != i.end() || std::find(l.begin(), l.end(), icon) != l.end(); }
 inline std::wstring Lower(std::wstring s) { for (auto& c : s) c = static_cast<wchar_t>(towlower(c)); return s; }
 inline bool StartsWithI(const std::wstring& s, const std::wstring& prefix) { return s.size() >= prefix.size() && Lower(s.substr(0, prefix.size())) == Lower(prefix); }
 inline std::wstring Full(const std::wstring& p) {
@@ -208,7 +214,7 @@ inline bool Detail::ValidId(const std::wstring& id) {
     return true;
 }
 inline bool ValidId(const std::wstring& id) { return Detail::ValidId(id); }
-// One of the 12 identity icons of Icons() (public form of the registry's own validation).
+// One of the identity icons of Icons() or LegacyIcons() (public form of the registry's own validation).
 inline bool IconKnown(const std::wstring& icon) { return Detail::IconKnown(icon); }
 
 // ---- Paths ----------------------------------------------------------------------------------

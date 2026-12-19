@@ -334,7 +334,7 @@ class Popover {
             if (focus_ == FolderHit && GetFocus() == hwnd_) chrome_.FocusRing(box, Design::Radius::control);
             const float cy = (box.top + box.bottom) / 2;
             const auto look = hooks_.look ? hooks_.look(parent_) : FolderStyle::Look{}; const D2D1_RECT_F icon{box.left + 10, cy - 8, box.left + 26, cy + 8};
-            if (look.styled) chrome_.FolderLook(look, icon, FolderStyle::Size::For(FolderStyle::Size::menu, FolderStyle::Size::menuPlain, look)); else chrome_.Icon(L"folder-closed", icon, 16, 1);   // #138
+            if (look.styled) chrome_.FolderLook(look, icon, FolderStyle::Size::menu); else chrome_.Icon(L"folder-closed", icon, 16, 1);   // #138
             chrome_.Text(parentName_, {box.left + 34, box.top, box.right - 34, box.bottom}, 14, 1, false, true, -.28f);
             chrome_.Icon(L"caret", {box.right - 26, cy - 8, box.right - 10, cy + 8}, 16, 1);
         }

@@ -157,9 +157,9 @@ int wmain(int argc, wchar_t** argv) {
         Fixture g; g.root = root; g.out = out; g.Setup();
         g.window.KeyForTest(VK_RETURN); Expect(g.window.Flow().screen() == Screen::Profile, "Entrée with no focus = the main button");
         g.window.KeyForTest(VK_TAB); g.window.KeyForTest(VK_TAB); Expect(g.window.FocusForTest() == W::Icons, "2: Tab: name, then the icon strip");
-        g.window.KeyForTest(VK_RIGHT); Expect(g.window.Draft().icon == L"graduation-cap", "2: Right on the strip selects the next icon (board order)");
+        g.window.KeyForTest(VK_RIGHT); Expect(g.window.Draft().icon == L"game-controller", "2: Right on the strip selects the next icon (board order)");
         g.window.KeyForTest(VK_HOME); Expect(g.window.Draft().icon == L"briefcase", "2: Début = first icon");
-        g.window.KeyForTest(VK_END); Expect(g.window.Draft().icon == L"handshake", "2: Fin = last icon (the strip scrolls to it)");
+        g.window.KeyForTest(VK_END); Expect(g.window.Draft().icon == L"square-multiple", "2: Fin = last icon (the strip scrolls to it)");
         g.window.KeyForTest(VK_TAB); g.window.KeyForTest(VK_LEFT); Expect(g.window.Draft().hue == 199, "2: Left on Teinte: one degree");
         g.window.KeyForTest(VK_HOME); g.window.KeyForTest(VK_LEFT); Expect(g.window.Draft().hue == 359, "2: the hue wraps from the keyboard");
         g.window.KeyForTest(VK_TAB); g.window.KeyForTest(VK_HOME); Expect(K::IntensityPercent(g.window.Draft()) == 0 && g.window.Draft().neutral, "2: Intensité at 0 = the neutral profile");
