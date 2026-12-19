@@ -1083,10 +1083,10 @@ public:
     //  - Swatch 24: the colour's 18 DIP dot; the chosen one: a 1.5 DIP inset white ring round it (23FK-0).
     //  - Cell 40, radius 6, 6 x 2 centred: each glass folder at 28 in the folder's colour; the chosen one on that colour
     //    at 20 % with a 1 DIP inset ring of it (a2TAL: #242D4B and #3E67FF for bleu).
-    void PaintFolderPicker(float x,float y,float gap,const FolderStyle::Picker::Model& m,const std::function<float(int)>& hover,int focus){
+    void PaintFolderPicker(float x,float y,float gap,const FolderStyle::Picker::Model& m,const std::function<float(int)>& hover,int focus,const FolderStyle::Picker::Grid& grid=FolderStyle::Picker::popoverGrid){
         namespace P=FolderStyle::Picker;namespace FS=FolderStyle;if(!target||!brush||!factory)return;const float gridTop=y+P::swatch+gap;
         const int color=m.color>=0&&m.color<FS::colorCount?m.color:FS::greyColor;const auto tint=IconTint::Of(FS::colors[color].tint);
-        for(int i=0;i<P::count;++i){const auto b=P::Stop(i,x,y,gridTop);const D2D1_RECT_F r{b.left,b.top,b.right,b.bottom};const float cx=(r.left+r.right)/2,cy=(r.top+r.bottom)/2;
+        for(int i=0;i<P::count;++i){const auto b=P::Stop(i,x,y,gridTop,grid);const D2D1_RECT_F r{b.left,b.top,b.right,b.bottom};const float cx=(r.left+r.right)/2,cy=(r.top+r.bottom)/2;
             const float hv=hover?std::clamp(hover(i),0.f,1.f):0.f;
             if(i<P::swatches){const bool chosen=i==color;
                 if(hv>0&&!chosen){brush->SetColor(D2D1::ColorF(Design::Surface::hover,Design::Surface::hover,Design::Surface::hover,hv));target->FillEllipse(D2D1::Ellipse({cx,cy},P::swatch/2,P::swatch/2),brush);}
@@ -1098,7 +1098,7 @@ public:
             if(chosen){const auto c=Rgb(FS::colors[color].dot);FillBox(r,P::cellRadius,D2D1::ColorF(c.r,c.g,c.b,P::selectedFill));
                 brush->SetColor(c);target->DrawRoundedRectangle(D2D1::RoundedRect({r.left+P::cellRing/2,r.top+P::cellRing/2,r.right-P::cellRing/2,r.bottom-P::cellRing/2},P::cellRadius-P::cellRing/2,P::cellRadius-P::cellRing/2),brush,P::cellRing);}
             else if(hv>0)FillBox(r,P::cellRadius,D2D1::ColorF(Design::Surface::hover,Design::Surface::hover,Design::Surface::hover,hv));
-            glassIcons.Draw(target,*FS::icons[icon].glass,tint,r,P::icon);
+            glassIcons.Draw(target,*FS::icons[icon].glass,tint,r,grid.icon);
             if(focus==i){brush->SetColor(Rgb(P::focusColor));target->DrawRoundedRectangle(D2D1::RoundedRect({r.left-P::focusRing/2,r.top-P::focusRing/2,r.right+P::focusRing/2,r.bottom+P::focusRing/2},P::cellRadius+P::focusRing/2,P::cellRadius+P::focusRing/2),brush,P::focusRing);}
         }}
     // Greedy word wrap of `text` at `size` into lines no wider than `width` (the picker's hint, 12/16).

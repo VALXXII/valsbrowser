@@ -116,21 +116,28 @@ inline constexpr std::uint32_t popoverBorder = 0x2E2E2E, headerTileFill = 0x2020
 inline constexpr float gridWidth = columns * cell + (columns - 1) * cellGap;     // 260
 inline constexpr float gridHeight = rows * cell + (rows - 1) * cellGap;          // 84
 inline constexpr float gridInset = (usable - gridWidth) / 2;                     // 4: centred under the swatches' left edge
+// A grid's cells: the popover's as drawn (a2TAL 6 B); the drawer's picker is not drawn and is narrower (its box 250,
+// 230 inside the padding: bookmarks-panel.h), too narrow for 260. Provisional: the same 6 x 2 and gap 4, the cells
+// fitted to 230 (35) and the icon to 24 (28 x 35 / 40, rounded down), from the swatches' left edge.
+struct Grid { float cell, icon, inset; constexpr float Width() const { return columns * cell + (columns - 1) * cellGap; } constexpr float Height() const { return rows * cell + (rows - 1) * cellGap; } };
+inline constexpr Grid popoverGrid{cell, icon, gridInset};
+inline constexpr float drawerUsable = 230;
+inline constexpr Grid drawerGrid{(drawerUsable - (columns - 1) * cellGap) / columns, 24, 0};
 inline constexpr float swatchesWidth = swatches * swatch + (swatches - 1) * swatchGap;
 inline constexpr float PopoverHeight() { return border + padding + headerTile + popoverGap + swatch + popoverGap + gridHeight + padding + border; }
 // Inside the drawer: swatches, grid and hint under each other, 10 apart, 10 of padding.
-inline constexpr float DrawerHeight(float hintHeight) { return padding + swatch + gap + gridHeight + gap + hintHeight + padding; }
+inline constexpr float DrawerHeight(float hintHeight) { return padding + swatch + gap + drawerGrid.Height() + gap + hintHeight + padding; }
 
 struct Box { float left = 0, top = 0, right = 0, bottom = 0; };
-// Focus stop `index` relative to the swatches' row top-left `x`, `y` and the grid's top `gridTop`.
-inline Box Stop(int index, float x, float y, float gridTop) {
+// Focus stop `index` relative to the swatches' row top-left `x`, `y` and the grid's top `gridTop`, in grid `g`.
+inline Box Stop(int index, float x, float y, float gridTop, const Grid& g = popoverGrid) {
     if (index < swatches) { const float l = x + index * (swatch + swatchGap); return {l, y, l + swatch, y + swatch}; }
     const int c = index - swatches, col = c % columns, row = c / columns;
-    const float l = x + gridInset + col * (cell + cellGap), t = gridTop + row * (cell + cellGap);
-    return {l, t, l + cell, t + cell};
+    const float l = x + g.inset + col * (g.cell + cellGap), t = gridTop + row * (g.cell + cellGap);
+    return {l, t, l + g.cell, t + g.cell};
 }
-inline int HitStop(float px, float py, float x, float y, float gridTop) {
-    for (int i = 0; i < count; ++i) { const Box b = Stop(i, x, y, gridTop); if (px >= b.left && px < b.right && py >= b.top && py < b.bottom) return i; }
+inline int HitStop(float px, float py, float x, float y, float gridTop, const Grid& g = popoverGrid) {
+    for (int i = 0; i < count; ++i) { const Box b = Stop(i, x, y, gridTop, g); if (px >= b.left && px < b.right && py >= b.top && py < b.bottom) return i; }
     return -1;
 }
 

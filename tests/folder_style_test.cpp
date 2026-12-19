@@ -58,7 +58,13 @@ int main() {
     {
         CHECK(Picker::cell == 40 && Picker::cellGap == 4 && Picker::cellRadius == 6 && Picker::icon == 28);
         CHECK(Picker::gridWidth == 260 && Picker::gridHeight == 84 && Picker::gridInset == 4 && Picker::swatchesWidth == 7 * 24 + 6 * 8);
-        CHECK(Picker::PopoverHeight() == 1 + 10 + 32 + 8 + 24 + 8 + 84 + 10 + 1 && Picker::DrawerHeight(32) == 10 + 24 + 10 + 84 + 10 + 32 + 10);
+        CHECK(Picker::PopoverHeight() == 1 + 10 + 32 + 8 + 24 + 8 + 84 + 10 + 1 && Picker::DrawerHeight(32) == 10 + 24 + 10 + 74 + 10 + 32 + 10);
+        // The drawer's grid (not drawn, provisional): 6 x 2 cells of 35, 4 apart, filling its 230 from the left; the icon 24.
+        CHECK(Picker::drawerGrid.cell == 35 && Picker::drawerGrid.icon == 24 && Picker::drawerGrid.inset == 0 && Picker::drawerGrid.Width() == Picker::drawerUsable && Picker::drawerGrid.Height() == 74);
+        CHECK(Picker::popoverGrid.Width() == Picker::gridWidth && Picker::popoverGrid.Height() == Picker::gridHeight);
+        const auto d0 = Picker::Stop(Picker::swatches, 100, 50, 84, Picker::drawerGrid), dLast = Picker::Stop(Picker::count - 1, 100, 50, 84, Picker::drawerGrid);
+        CHECK(d0.left == 100 && d0.right == 135 && dLast.right == 100 + Picker::drawerUsable && dLast.bottom == 84 + 74);
+        CHECK(Picker::HitStop(134, 85, 100, 50, 84, Picker::drawerGrid) == Picker::swatches && Picker::HitStop(136, 85, 100, 50, 84, Picker::drawerGrid) == -1);
         CHECK(Picker::popoverWidth - 2 * Picker::padding == Picker::usable);
         const auto s0 = Picker::Stop(0, 100, 50, 84), s6 = Picker::Stop(6, 100, 50, 84);
         CHECK(s0.left == 100 && s0.right == 124 && s0.top == 50 && s6.left == 100 + 6 * 32 && s6.bottom == 74);

@@ -179,13 +179,16 @@ int wmain(int argc, wchar_t** argv) {
         drawer.SettleForTest(); drawer.ScrollForTest(0); Check(drawer.RenderForTest(root, file(L"2-selecteur-clavier" + sfx).c_str(), dpi, 470, true), "2 drawer, picker open, keyboard focus");   // the picker's fold settled (QC Adresse 16)
         if (dpi == 192) {
             const float pt = drawer.PickerTopForTest(); const float left = BookmarksUI::Layout::pickerLeft + P::padding, stops = pt + P::padding, grid = stops + P::swatch + P::gap;
-            const auto chosen = P::Stop(P::Model::CellOf(0), left, stops, grid), focus = P::Stop(P::Model::CellOf(4), left, stops, grid);
+            const auto chosen = P::Stop(P::Model::CellOf(0), left, stops, grid, P::drawerGrid), focus = P::Stop(P::Model::CellOf(4), left, stops, grid, P::drawerGrid);
+            const auto last = P::Stop(P::count - 1, left, stops, grid, P::drawerGrid);
+            Check(last.right <= BookmarksUI::Layout::pickerRight - P::padding && last.right > BookmarksUI::Layout::pickerRight - P::padding - 1, "the grid's six columns fit inside the drawer's picker (cells of 35)");
+            Check(Near(PngPixel(file(L"2-selecteur-clavier@2x"), static_cast<int>((BookmarksUI::Layout::pickerRight - 3) * k), static_cast<int>((last.top + 3) * k)), 0x1E1E1E, 1), "nothing drawn past the last column (the picker's right padding)");
             Check(Near(PngPixel(file(L"2-selecteur-clavier@2x"), static_cast<int>((chosen.left + 3) * k), static_cast<int>((chosen.top + 13) * k)), 0x482F27, 3), "chosen cell: orange 20 % over #1E1E1E = #482F27 (a2TAL: #242D4B for bleu)");
             const D2D1_RECT_F other{focus.left + 6, focus.top + 6, focus.right - 6, focus.bottom - 6};
             Check(HuePixels(file(L"2-selecteur-clavier@2x"), other, k, orange) > 100, "an unchosen cell: its glass folder in the folder's colour too (a2TAL)");
             Check(Near(PngPixel(file(L"2-selecteur-clavier@2x"), static_cast<int>((focus.left - 1) * k), static_cast<int>((focus.top + 13) * k)), 0xE6E6E6, 16), "focus ring: 2 DIP #E6E6E6 outside the cell (23OW-0)");
             Check(Near(PngPixel(file(L"2-selecteur-clavier@2x"), static_cast<int>((left - 6) * k), static_cast<int>((stops + 2) * k)), 0x1E1E1E, 1), "picker surface #1E1E1E (23F4-0)");
-            const auto ring = P::Stop(P::Model::SwatchOf(5), left, stops, grid);
+            const auto ring = P::Stop(P::Model::SwatchOf(5), left, stops, grid, P::drawerGrid);
             Check(Near(PngPixel(file(L"2-selecteur-clavier@2x"), static_cast<int>(((ring.left + ring.right) / 2) * k), static_cast<int>((ring.top + .75f) * k)), 0xFFFFFF, 40), "chosen swatch: its 1.5 DIP white ring (23FK-0)");
         }
         drawer.KeyForTest(VK_ESCAPE);

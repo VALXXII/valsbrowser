@@ -40,8 +40,9 @@ using Downloads::Lane;
 namespace Layout {
 inline constexpr float width = Panel::width, indent = 16, firstRow = HistoryView::Layout::viewTop + 12; // 96
 // #138 The folder picker spans the board's row box, 9..259 (250 = 268 less the board drawer's 1 border and 8 padding a
-// side), whatever the level's indent: its 8 x 26 grid and its hint's line breaks need that width (board 23F4-0).
+// side), whatever the level's indent: its 6 x 2 grid (FolderStyle::Picker::drawerGrid) and its hint's line breaks need that width (board 23F4-0).
 inline constexpr float pickerLeft = 9, pickerRight = width - 9;
+static_assert(pickerRight - pickerLeft - 2 * FolderStyle::Picker::padding == FolderStyle::Picker::drawerUsable, "the drawer's picker grid fits its box");
 inline constexpr float top = Downloads::DrawerLayout::top;
 // The rows' action icons: the « × » / « + » bitmaps ship white at alpha 128 (assets/icons/close-*.png), drawn at full
 // opacity; a folder's palette glyph (#138, a path) is filled the same white at that alpha so it matches them.
@@ -261,7 +262,7 @@ private:
         if (picking_ && pickerRow_ >= 0 && shown_.pickerRow >= 0) {   // #138: the picker's stops (its shown part while it folds); the rest of its block is inert
             const Place& pk = shown_.picker;
             if (y >= pk.clipTop - scroll && y < pk.clipBottom - scroll) {
-                const int stop = FolderStyle::Picker::HitStop(x, y, StopsLeft(), StopsTop(scroll), GridTop(scroll)); if (stop >= 0) return PickerBase + stop;
+                const int stop = FolderStyle::Picker::HitStop(x, y, StopsLeft(), StopsTop(scroll), GridTop(scroll), FolderStyle::Picker::drawerGrid); if (stop >= 0) return PickerBase + stop;
                 if (x >= pickerLeft && x < pickerRight) return 0;
             }
         }
@@ -401,8 +402,8 @@ private:
         if (layered) t->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), place.opacity), nullptr);
         chrome_.FillBox({pickerLeft, top, pickerRight, top + h}, P::cellRadius, Chrome::Rgb(P::surface));   // #1E1E1E, radius 6
         const int focusStop = live && focused && keyboard_ && IsPickerHit(focus_) ? focus_ - PickerBase : -1;
-        chrome_.PaintFolderPicker(StopsLeft(), StopsTopAt(top), P::gap, model, [&](int stop) { return live ? motion_.Visual(PickerBase + stop, now).hover : 0.f; }, focusStop);
-        float y = GridTopAt(top) + P::gridHeight + P::gap; chrome_.ink = Chrome::Rgb(P::hint);
+        chrome_.PaintFolderPicker(StopsLeft(), StopsTopAt(top), P::gap, model, [&](int stop) { return live ? motion_.Visual(PickerBase + stop, now).hover : 0.f; }, focusStop, P::drawerGrid);
+        float y = GridTopAt(top) + P::drawerGrid.Height() + P::gap; chrome_.ink = Chrome::Rgb(P::hint);
         for (const auto& line : hint) { chrome_.Text(line, {StopsLeft(), y, pickerRight - P::padding, y + P::hintLine}, P::hintSize, 1); y += P::hintLine; }
         chrome_.ink = D2D1::ColorF(1, 1, 1, 1);
         if (layered) t->PopLayer();
@@ -646,7 +647,7 @@ private:
                 Accessibility::Node g; g.key = PickerKeyOf(-1); g.parent = ListKey; g.role = Accessibility::Role::Group; g.name = TRF(folder_customize_named, r.title); g.help = TR(folder_picker_hint_keys);
                 g.automationId = L"FolderPicker"; g.focusable = false; g.bounds = screen({pickerLeft, ptop, pickerRight, ptop + PickerHeight()}); nodes.push_back(g);
                 for (int s = 0; s < P::count; ++s) {
-                    const auto b = P::Stop(s, StopsLeft(), StopsTop(scroll), GridTop(scroll)); const bool swatch = s < P::swatches;
+                    const auto b = P::Stop(s, StopsLeft(), StopsTop(scroll), GridTop(scroll), P::drawerGrid); const bool swatch = s < P::swatches;
                     Accessibility::Node c; c.key = PickerKeyOf(s); c.parent = g.key; c.role = Accessibility::Role::Button; c.name = StopName(s);
                     c.help = swatch ? TR(folder_picker_colors) : TR(folder_picker_icons); c.selected = swatch ? s == picker_.color : s - P::swatches == picker_.icon;
                     c.automationId = swatch ? L"FolderPicker.Color." + FolderStyle::WideKey(FolderStyle::colors[s].key) : L"FolderPicker.Icon." + FolderStyle::WideKey(FolderStyle::icons[s - P::swatches].key);
