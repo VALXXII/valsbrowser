@@ -63,12 +63,15 @@ static std::vector<Item> Tree(){
 static void Release(std::vector<Item>& items){for(auto& i:items)i.element->Release();items.clear();}
 static IUIAutomationElement* Find(std::vector<Item>& items,const std::wstring& name){for(auto& i:items)if(i.name==name)return i.element;return nullptr;}
 
+// The listeners live on the heap and go with their last reference: UIA's own worker threads may still hold one and call it
+// after its Remove...EventHandler and after Client() returned (a stack object was then read from a finished thread's stack:
+// 0xC0000005 inside combase at random, as bookmarks_ui_test, PR 230).
 struct FocusHandler final:IUIAutomationFocusChangedEventHandler {
     std::atomic<long> refs{1};std::atomic<int> count{0};CRITICAL_SECTION lock;std::wstring last;
-    FocusHandler(){InitializeCriticalSection(&lock);}
+    FocusHandler(){InitializeCriticalSection(&lock);}~FocusHandler(){DeleteCriticalSection(&lock);}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out)override{if(iid==__uuidof(IUnknown)||iid==__uuidof(IUIAutomationFocusChangedEventHandler)){*out=this;AddRef();return S_OK;}*out=nullptr;return E_NOINTERFACE;}
     ULONG STDMETHODCALLTYPE AddRef()override{return ++refs;}
-    ULONG STDMETHODCALLTYPE Release()override{return --refs;}
+    ULONG STDMETHODCALLTYPE Release()override{const long r=--refs;if(!r)delete this;return r;}
     HRESULT STDMETHODCALLTYPE HandleFocusChangedEvent(IUIAutomationElement* e)override{
         auto name=Name(e);EnterCriticalSection(&lock);last=name;LeaveCriticalSection(&lock);++count;return S_OK;
     }
@@ -76,10 +79,10 @@ struct FocusHandler final:IUIAutomationFocusChangedEventHandler {
 };
 struct NotificationHandler final:IUIAutomationNotificationEventHandler {
     std::atomic<long> refs{1};CRITICAL_SECTION lock;std::wstring text;
-    NotificationHandler(){InitializeCriticalSection(&lock);}
+    NotificationHandler(){InitializeCriticalSection(&lock);}~NotificationHandler(){DeleteCriticalSection(&lock);}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** out)override{if(iid==__uuidof(IUnknown)||iid==__uuidof(IUIAutomationNotificationEventHandler)){*out=this;AddRef();return S_OK;}*out=nullptr;return E_NOINTERFACE;}
     ULONG STDMETHODCALLTYPE AddRef()override{return ++refs;}
-    ULONG STDMETHODCALLTYPE Release()override{return --refs;}
+    ULONG STDMETHODCALLTYPE Release()override{const long r=--refs;if(!r)delete this;return r;}
     HRESULT STDMETHODCALLTYPE HandleNotificationEvent(IUIAutomationElement*,NotificationKind,NotificationProcessing,BSTR display,BSTR)override{
         EnterCriticalSection(&lock);text=display?display:L"";LeaveCriticalSection(&lock);return S_OK;
     }
@@ -153,27 +156,27 @@ static void Client(){
     Release(items);
 
     // 4. Keyboard focus in the chrome raises focus events with the control's name.
-    FocusHandler focus;uia->AddFocusChangedEventHandler(nullptr,&focus);
+    FocusHandler* focus=new FocusHandler;uia->AddFocusChangedEventHandler(nullptr,focus);
     OnUi([]{SetFocus(window);keyboardFocus=0;WndProc(window,WM_KEYDOWN,VK_TAB,0);});
-    Expect(WaitFor([&]{return focus.Last()==L"Liste des onglets";}),"Tab announces « Liste des onglets »");
+    Expect(WaitFor([&]{return focus->Last()==L"Liste des onglets";}),"Tab announces « Liste des onglets »");
     OnUi([]{WndProc(window,WM_KEYDOWN,VK_TAB,0);});
-    Expect(WaitFor([&]{return focus.Last()==L"Accueil";}),"next Tab announces the first tab");
+    Expect(WaitFor([&]{return focus->Last()==L"Accueil";}),"next Tab announces the first tab");
     {IUIAutomationElement* focused=nullptr;bool has=false;
         IUIAutomationElement* root=nullptr;uia->ElementFromHandle(window,&root);
         IUIAutomationCondition* condition=nullptr;VARIANT v;v.vt=VT_BOOL;v.boolVal=VARIANT_TRUE;uia->CreatePropertyCondition(UIA_HasKeyboardFocusPropertyId,v,&condition);
         if(root&&condition&&SUCCEEDED(root->FindFirst(TreeScope_Descendants,condition,&focused))&&focused){has=Name(focused)==L"Accueil";focused->Release();}
         if(condition)condition->Release();if(root)root->Release();
         Expect(has,"HasKeyboardFocus is set on the focused tab");}
-    uia->RemoveFocusChangedEventHandler(&focus);
+    uia->RemoveFocusChangedEventHandler(focus);focus->Release();   // ours; UIA's references keep it alive while its threads use it
 
     // 5. "Lien copié" is spoken after a successful copy.
     IUIAutomation5* uia5=nullptr;
     if(SUCCEEDED(uia->QueryInterface(__uuidof(IUIAutomation5),(void**)&uia5))&&uia5){
-        NotificationHandler note;IUIAutomationElement* root=nullptr;uia->ElementFromHandle(window,&root);
-        uia5->AddNotificationEventHandler(root,TreeScope_Subtree,nullptr,&note);
+        NotificationHandler* note=new NotificationHandler;IUIAutomationElement* root=nullptr;uia->ElementFromHandle(window,&root);
+        uia5->AddNotificationEventHandler(root,TreeScope_Subtree,nullptr,note);
         OnUi([]{AnnounceCopied();});
-        Expect(WaitFor([&]{return note.Text()==L"Lien copié";}),"copy confirmation notification « Lien copié »");
-        uia5->RemoveNotificationEventHandler(root,&note);root->Release();uia5->Release();
+        Expect(WaitFor([&]{return note->Text()==L"Lien copié";}),"copy confirmation notification « Lien copié »");
+        uia5->RemoveNotificationEventHandler(root,note);note->Release();root->Release();uia5->Release();
     }else std::puts("skip notification check (IUIAutomation5 unavailable)");
 
     // 6. While editing, the real EDIT (value, text, caret) carries the address label

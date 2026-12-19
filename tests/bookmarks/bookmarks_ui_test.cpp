@@ -147,19 +147,22 @@ static int Toggle(IUIAutomationElement* e){IUIAutomationTogglePattern* p=nullptr
 static int IntProp(IUIAutomationElement* e,PROPERTYID id){VARIANT v;VariantInit(&v);int r=0;if(SUCCEEDED(e->GetCurrentPropertyValue(id,&v))&&v.vt==VT_I4)r=v.lVal;VariantClear(&v);return r;}
 static bool Offscreen(IUIAutomationElement* e){BOOL b=FALSE;e->get_CurrentIsOffscreen(&b);return b!=FALSE;}
 struct NotificationHandler final:IUIAutomationNotificationEventHandler{
-    std::atomic<long> refs{1};CRITICAL_SECTION lock;std::vector<std::wstring> texts;NotificationHandler(){InitializeCriticalSection(&lock);}
+    std::atomic<long> refs{1};CRITICAL_SECTION lock;std::vector<std::wstring> texts;NotificationHandler(){InitializeCriticalSection(&lock);}~NotificationHandler(){DeleteCriticalSection(&lock);}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** o)override{if(iid==__uuidof(IUnknown)||iid==__uuidof(IUIAutomationNotificationEventHandler)){*o=this;AddRef();return S_OK;}*o=nullptr;return E_NOINTERFACE;}
-    ULONG STDMETHODCALLTYPE AddRef()override{return ++refs;}ULONG STDMETHODCALLTYPE Release()override{return --refs;}
+    ULONG STDMETHODCALLTYPE AddRef()override{return ++refs;}ULONG STDMETHODCALLTYPE Release()override{const long r=--refs;if(!r)delete this;return r;}
     HRESULT STDMETHODCALLTYPE HandleNotificationEvent(IUIAutomationElement*,NotificationKind,NotificationProcessing,BSTR d,BSTR)override{EnterCriticalSection(&lock);texts.push_back(d?d:L"");LeaveCriticalSection(&lock);return S_OK;}
     bool Has(const std::wstring& s){EnterCriticalSection(&lock);bool f=false;for(auto& t:texts)if(t.find(s)!=std::wstring::npos)f=true;LeaveCriticalSection(&lock);return f;}
 };
 
+// The listener lives on the heap and goes with its last reference: UIA's own worker threads may still hold it and call it
+// after RemoveNotificationEventHandler and after Client() returned (a stack object there was read from a finished thread's
+// stack: 0xC0000005 inside combase, later in Interactions, at random).
 static void Client(){
     CoInitializeEx(nullptr,COINIT_MULTITHREADED);
     if(FAILED(CoCreateInstance(ClsidUIAutomation8,nullptr,CLSCTX_INPROC_SERVER,__uuidof(IUIAutomation),(void**)&uia))){Expect(false,"UIA client");PostThreadMessageW(uiThread,WM_QUIT,0,0);return;}
-    IUIAutomation5* uia5=nullptr;uia->QueryInterface(__uuidof(IUIAutomation5),(void**)&uia5);NotificationHandler note;IUIAutomationElement* root=nullptr;uia->ElementFromHandle(window,&root);
+    IUIAutomation5* uia5=nullptr;uia->QueryInterface(__uuidof(IUIAutomation5),(void**)&uia5);NotificationHandler* note=new NotificationHandler;IUIAutomationElement* root=nullptr;uia->ElementFromHandle(window,&root);
     // Register before exercising the controls: UIA installs remote event listeners asynchronously.
-    if(uia5&&root)Expect(SUCCEEDED(uia5->AddNotificationEventHandler(root,TreeScope_Subtree,nullptr,&note)),"notification listener registered");
+    if(uia5&&root)Expect(SUCCEEDED(uia5->AddNotificationEventHandler(root,TreeScope_Subtree,nullptr,note)),"notification listener registered");
 
     // 1. The band and the star.
     auto items=Tree(window);
@@ -269,7 +272,7 @@ static void Client(){
 
     // 7. Notifications reach screen readers.
     OnUi([]{RemoveBookmark(demoPaper);});
-    Expect(WaitFor([&]{return note.Has(L"Favori supprimé");}),"removal announced « Favori supprimé. Ctrl+Z pour annuler »");
+    Expect(WaitFor([&]{return note->Has(L"Favori supprimé");}),"removal announced « Favori supprimé. Ctrl+Z pour annuler »");
     OnUi([]{
         HWND toast=contextToast.WindowOf(L"BookmarkUndoToast");
         HRGN outline=CreateRectRgn(0,0,0,0);const int shape=GetWindowRgn(toast,outline);DeleteObject(outline);
@@ -277,7 +280,7 @@ static void Client(){
         Expect(NativeUI::IsShadowless(toast)&&shape!=ERROR,"toast HWND is shadowless: region-rounded, never DWM-rounded (DWM rounding casts a shadow)");
         Capture(toast,L"toast-undo");Capture(window,L"window-toast");UndoBookmark();
     });
-    Expect(WaitFor([&]{return note.Has(L"Favori restauré");}),"undo announced « Favori restauré »");
+    Expect(WaitFor([&]{return note->Has(L"Favori restauré");}),"undo announced « Favori restauré »");
     // Text fit: a long folder name ends in an ellipsis inside the toast's 420 DIP text lane (FR and EN),
     // never cut mid-letter by the lane's clip.
     for(auto lang:{I18n::Locale::Fr,I18n::Locale::En})OnUi([&]{
@@ -299,7 +302,8 @@ static void Client(){
         if(card)Capture(card->Window(),lang==I18n::Locale::En?L"toast-long-folder-count-en":L"toast-long-folder-count-fr");contextToast.HideNow();
         I18n::SetForProcess(I18n::Locale::Fr);
     });
-    if(uia5&&root)uia5->RemoveNotificationEventHandler(root,&note);
+    if(uia5&&root)uia5->RemoveNotificationEventHandler(root,note);
+    note->Release();   // ours; UIA's references keep it alive while its threads still use it
     if(root)root->Release();if(uia5)uia5->Release();uia->Release();uia=nullptr;CoUninitialize();
     PostThreadMessageW(uiThread,WM_QUIT,0,0);
 }
