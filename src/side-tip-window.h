@@ -9,12 +9,12 @@
 #include <memory>
 
 namespace NativeChrome { namespace SideTip {
-// What one item's tip says: its title (up to 3 lines), its site's icon and address (none: the title alone), and in the
-// compact column a tab's hint line (« Onglets » 17 A; empty: none). `shown` / `lines`: the title as laid out (Evaluate).
+// What one item's tip says: its title (up to 3 lines), its site's icon and address (none: the title alone).
+// `shown` / `lines`: the title as laid out (Evaluate).
 struct Content {
-    std::wstring title, address, hint; std::shared_ptr<const FaviconImage> icon; bool local = false;
+    std::wstring title, address; std::shared_ptr<const FaviconImage> icon; bool local = false;
     std::wstring shown; int lines = 1;
-    bool operator==(const Content& o) const { return title == o.title && address == o.address && hint == o.hint && icon == o.icon && local == o.local; }
+    bool operator==(const Content& o) const { return title == o.title && address == o.address && icon == o.icon && local == o.local; }
 };
 // The title in at most `maxLines` lines of `width`: as it is when it fits, else cut at the end of the last line with
 // « … » (U+2026) in its place, the cut moved back until the whole fits.
@@ -70,7 +70,6 @@ class Window {
             PopupKit::DrawText(c, content.address, {left + Look::icon + Look::iconGap, y, right, y + Look::line}, type, PopupKit::Hex(Look::addressRgb));
             y += Look::line;
         }
-        if (!content.hint.empty()) { y += Look::lineGap; PopupKit::DrawText(c, content.hint, {left, y, right, y + Look::line}, type, PopupKit::Hex(Look::hintRgb)); }
         if (layer) t->PopLayer();
     }
     // One frame into the offscreen surface, then onto the screen.
@@ -119,12 +118,11 @@ class Window {
         KillTimer(hwnd_, DelayTimer);
         if (!due) { const double left = gate_.Remaining(ms, delay); if (left >= 0) SetTimer(hwnd_, DelayTimer, static_cast<UINT>(std::max(1.0, std::ceil(left))), nullptr); return; }
         if (!Ready()) return;
-        Content c = pending_.content; const bool address = !c.address.empty(), hint = !c.hint.empty(); const PopupKit::Type type{Look::text, Look::line};
+        Content c = pending_.content; const bool address = !c.address.empty(); const PopupKit::Type type{Look::text, Look::line};
         const float tw = PopupKit::Measure(*chrome_, c.title, 8192, type, false).width, aw = address ? PopupKit::Measure(*chrome_, c.address, 8192, type, false).width : 0.f;
-        const float hw = hint ? PopupKit::Measure(*chrome_, c.hint, 8192, type, false).width : 0.f;
         c.shown = tw > Look::textWidth ? ClampTitle(*chrome_, c.title, Look::textWidth, type, Look::maxTitleLines, c.lines) : c.title; if (tw <= Look::textWidth) c.lines = 1;
         RECT cl{}; GetClientRect(owner_, &cl); const float k = 96.f / std::max(1u, dpi_);
-        target_ = Place(pending_.anchor, Look::Width(tw, aw, address, hw), Look::Height(c.lines, address, hint), cl.right * k, cl.bottom * k, pending_.panelLeft);
+        target_ = Place(pending_.anchor, Look::Width(tw, aw, address), Look::Height(c.lines, address), cl.right * k, cl.bottom * k, pending_.panelLeft);
         if (pending_.item != motion_.Item()) previous_ = current_;
         current_ = c;
         motion_.Show(pending_.item, target_, pending_.panelLeft, now, reduced_);
