@@ -336,9 +336,12 @@ static void Customize(){
     auto under=[](BM::Id id){const auto items=BookmarkMenuItems(id);for(size_t i=0;i+1<items.size();++i)if(items[i].label==TR(cmd_rename)&&items[i+1].label==TR(cmd_customize_folder))return true;return false;};
     auto any=[](BM::Id id){for(const auto& it:BookmarkMenuItems(id))if(it.label==TR(cmd_customize_folder))return true;return false;};
     Expect(under(veille)&&under(projet)&&!any(lemonde)&&!any(demoPaper),"right click: « Personnaliser… » under « Renommer… » on a folder, never on a link");
+    bookmarks.SetStyle(veille,"newspaper","ambre");   // stored by an earlier build: an emblem now drawn as the plain folder
+    Expect(RestyleFolder(veille,"","rose")&&bookmarks.Find(veille)->icon=="newspaper"&&bookmarks.Find(veille)->color=="rose","only the colour changed: the earlier emblem key « newspaper » (drawn plain) is kept");
+    UndoBookmark();Expect(bookmarks.Find(veille)->icon=="newspaper"&&bookmarks.Find(veille)->color=="ambre","Ctrl+Z gives the earlier look back, key included");
+    bookmarks.SetStyle(veille,"","");
     const size_t undo=bookmarkUndo.size();CustomizeVisit(veille);
     Expect(RestyleFolder(veille,"newspaper","ambre")&&RestyleFolder(veille,"","rose"),"a picker's choices apply at once");
-    Expect(bookmarks.Find(veille)->icon=="newspaper"&&bookmarks.Find(veille)->color=="rose","only the colour changed: the earlier emblem key « newspaper » (drawn plain) is kept");
     Expect(RestyleFolder(veille,"star","ambre")&&bookmarks.Find(veille)->icon=="star","a new icon replaces it");
     Expect(bookmarks.Find(veille)->icon=="star"&&bookmarks.Find(veille)->color=="ambre"&&bookmarkUndo.size()==undo+1,"one undo step for a whole visit of the picker");
     CustomizeVisit(0);
