@@ -66,6 +66,11 @@ LAST = CARD['corrections'][-1] if CARD['corrections'] else CARD['ajouts'][-1]   
 NOTES = BUILD_VERSION
 OLD_FIXED_ID = '2026-11-comment-tooltips-download-selectall-typing'   # the constant every build carried up to 0.3.840
 SEEN = f'browser-release-notes 1\nseen={NOTES}\n'
+# A card whose notes carry a « fete » (release-notes/README.md, « La fête d'une sortie ») marks it played in the same write
+# as « seen », the first time it is shown (src/release-notes.h MarkSeen): the state is then exactly seen + played=<that fete>.
+# Without a fete it stays exactly seen=<version>.
+FETE_SHOWN = CARD.get('fete', '') or ''
+SHOWN = SEEN + (f'played={FETE_SHOWN}\n' if FETE_SHOWN else '')
 
 
 def check(ok, what):
@@ -320,7 +325,11 @@ def scenario_update(name, lang, previous, expect, data=None):
         check(expect['last'] in u.get('help', '') and expect['last'] in u.get('texts', ''), f'{name}: every item reachable through UIA (the hidden part of the Mini included)')
         check(u.get('showall') == expect['showall'] and u.get('close') == expect['close'], f'{name}: UIA buttons {expect["showall"]!r} and {expect["close"]!r}')
         check(int(u.get('offscreen', '0')) >= 3, f'{name}: items under the fade reported offscreen ({u.get("offscreen")})')
-        check(read(state) == SEEN, f'{name}: read state recorded once the dialog was shown ({read(state)!r})')
+        got = read(state)
+        why = (f'seen=<this version> and played={FETE_SHOWN}, because these notes carry the « {FETE_SHOWN} » celebration' if FETE_SHOWN
+               else 'seen=<this version> only, because these notes carry no celebration')
+        check(got == SHOWN, f'{name}: read state recorded once the dialog was shown ({got!r})' + ('' if got == SHOWN else
+              f' — expected {SHOWN!r}: {why}. Look at src/release-notes.h MarkSeen (the « played » line is written with « seen »)'))
         a = shoot(f'{name}-mini-{dpi}', d, dpi); time.sleep(0.45); b = capture(d)
         if a and surface_ok(b):
             logo_a, logo_b = region(a, (17, 17, 37, 37), dpi), region(b, (17, 17, 37, 37), dpi)
