@@ -12,8 +12,8 @@
 //   one conversation per element   the conversation's header keeps the element (selector, label, page, source). Every
 //             element of the page that has one carries a frame + the mark (Paper 18IJ-0), during and after the work; a
 //             click on it opens its bubble again. Found again after a reload by its selector.
-//   gone      an element that is no longer in the page: its conversation is listed in the launcher's history (bottom
-//             right), which in this mode lists only those; a click there opens it in a bubble at the bottom right.
+//   gone      an element that is no longer in the page: its conversation is found in the chat's history, in Panneau
+//             (lot R, decision B: no entry of its own in Commentaire).
 //   one turn at a time   while the agent works on element A, the bubble of element B can be opened and written in: the
 //             message waits in the queue (« Commencera après le travail en cours sur A ») and starts by itself when A's
 //             turn ends. The conversation shown (B, « aside ») is then not the engine's (A): A's thread messages are not
@@ -204,6 +204,7 @@ void SendLayout(bool openNow) {
 }
 // R39 (Q: the page's scroll reached the host 85 ms late at worst): is the UI thread held up? While a bubble is open a
 // small thread posts a beat every 10 ms; a beat handled more than 40 ms late is logged with the last thing the chat ran.
+// O11: a diagnostic of the TEST mode only (UiWatchWanted) — the published browser starts no such thread.
 // R18: the click's early opening (its « selecting »), and the opening time by phase
 struct EarlyOpen { bool on = false; std::int64_t seq = -1; std::string conv; double at = 0; double clickLag = -1; } early;
 struct UiWatch { std::atomic<HWND> to{nullptr}; std::atomic<bool> started{false}; double worst = 0, since = 0; } uiWatch;
@@ -211,8 +212,12 @@ const char* uiLast = "-";
 // opening time: a part of the opening that holds the UI thread more than 8 ms is logged (by name)
 struct UiSlow { const char* what; double t0; UiSlow(const char* w) : what(w), t0(Ann::NowMs()) { uiLast = w; }
     ~UiSlow() { const double d = Ann::NowMs() - t0; if (d > 8 && bubble.open) Diag(L"UI thread: " + W(std::string(what)) + L" took " + Ann::Ms(d) + L" ms"); } };   // i18n-exempt: log detail
+// O11: only under BROWSER_ANNOTATIONS_TEST (the QA reads « UI thread held up »). BROWSER_CHAT_UI_WATCH=0 turns it off there
+// too: the idle measure of what the published browser does (tests/chat/chat_qa_idle_bubble.py).
+bool UiWatchWanted() { static const bool on = TestMode() && Ann::EnvVar(L"BROWSER_CHAT_UI_WATCH") != L"0"; return on; }
 void UiWatchStart() {
-    if (uiWatch.started.exchange(true)) return;
+    if (!UiWatchWanted() || uiWatch.started.exchange(true)) return;
+    Diag(L"UI thread watch started (test mode only)");   // i18n-exempt: log detail
     std::thread([] {
         for (;;) {
             Sleep(10);

@@ -2,8 +2,8 @@
   "ajouts": [],
   "corrections": [
     {
-      "fr": "L’infobulle d’un onglet ne montre plus que le titre et le site.",
-      "en": "A tab’s tooltip now shows only its title and site."
+      "fr": "Mode Annotation : une bulle ouverte ne lance plus de tâche de fond inutile.",
+      "en": "Annotation mode: an open bubble no longer runs a needless background task."
     }
   ]
 }

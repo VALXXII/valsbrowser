@@ -5,9 +5,6 @@
 //  - Modal: opacity + scale 0.96 -> 1 about its centre, 200 ms cubic-bezier(0.23, 1, 0.32, 1);
 //    exit by the same path, shorter: 150 ms, scale -> 0.98, opacity -> 0. Veil 0 -> 1 in 200 ms.
 //    The « Reste sur cet ordinateur » pill follows 60 ms later (opacity + 4 DIP).
-//  - Note panel: 180 ms, same curve, from the target side; its pill follows 60 ms later.
-//  - Launcher cards and the history panel are born from the launcher (origin bottom-right),
-//    200 ms in, 150 ms out by the same path. History detail: slides from the right (cross-fade).
 //  - Button states (En cours -> Connecté) cross-fade on a 0.3 s critical spring (no bounce).
 //  - Manual fold: height + opacity 200 ms cubic-bezier(0.77, 0, 0.175, 1); keyboard = instant.
 //  - Press 0.96 over 150 ms ease-out (120 ms on the connect buttons), never when disabled.

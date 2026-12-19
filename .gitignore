@@ -7,3 +7,5 @@ __pycache__/
 *.py[cod]
 /assets/extensions/
 .mcp.json
+# A real trial's record (tests/chat/chat_qa_real_agents.py) stays under build/ on the owner's PC: never in this published repository
+/tests/chat/real-trials/

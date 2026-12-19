@@ -13,7 +13,6 @@
 //   open      mode Annotation only: band button « Demander à l'agent », Ctrl+Maj+D (also starts the mode), or
 //             « Demander à l'agent » in the note panel of a selection. The page SHRINKS by the panel's width (ContentBox),
 //             the panel slides in from the right (220 ms, the band's curve), out in 160 ms; reduced motion: no slide.
-//             The annotation launcher hides while the panel is open.
 //   sites     local only (src/chat-local.h); elsewhere the panel opens disabled, with the reason.
 //   folder    a site is linked to its project folder once (detected: the process listening on the site's port ->
 //             its working folder; else the Windows folder picker), remembered per origin (src/chat-store.h).
@@ -382,7 +381,7 @@ Acp::Resolver AgentResolver(AgentRuntime::Environment env, AgentRuntime::Agent r
     return [inner](const Acp::ResolveContext& c) {
         Acp::Resolution r = inner(c);
         if (r.error.Ok()) Diag(L"agent launch (test): \"" + r.launch.exe + L"\"");   // i18n-exempt: log detail
-        else Diag(L"agent launch refused (test): " + W(r.error.detail));            // i18n-exempt: log detail
+        else Diag(L"agent launch refused (test): code=" + W(Acp::ErrorCodeName(r.error.code)) + (r.error.detail.empty() ? L"" : L" " + W(r.error.detail)));   // i18n-exempt: log detail (the agent guard reads the code: tests/agent-guard)
         return r;
     };
 }

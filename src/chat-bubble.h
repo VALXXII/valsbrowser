@@ -122,8 +122,8 @@ inline Side FlipSide(Side side, int h, int cap, int roomBelow, int roomAbove) {
 // The room of an element's sides, as Place() counts it (rule 9): from 12 px (`gap`) off the element to `margin` off the page area.
 inline int RoomBelow(const Rect& element, const Rect& area, int gap, int margin) { return (area.bottom - margin) - (element.bottom + gap); }
 inline int RoomAbove(const Rect& element, const Rect& area, int gap, int margin) { return (element.top - gap) - (area.top + margin); }
-// R2: an element carries its frame + icon (Paper 18IJ-0) only once a message left its bubble — sent, waiting in the
-// queue, or kept as an annotation (Ctrl+Entrée). A click on an element then closing its bubble leaves nothing on it.
+// R2: an element carries its frame + icon (Paper 18IJ-0) only once a message left its bubble — sent, or waiting in the
+// queue. A click on an element then closing its bubble leaves nothing on it.
 inline bool SentItem(const std::string& type) { return type == "message.user"; }
 template <class Types> bool Sent(const Types& itemTypes, bool queued) { if (queued) return true; for (const auto& t : itemTypes) if (SentItem(t)) return true; return false; }
 // R6: a click on an element that has a conversation. Its conversation opens in the bubble when it is in memory or can be
@@ -227,9 +227,6 @@ inline Framed FrameBubble(const Rect& surface, int maxH, bool bottomFixed, const
 // left and right edges. The size label says the element's real size, « 520x44 » (a small x, as Paper writes it).
 inline std::string SizeLabel(double w, double h) { auto r = [](double v) { return std::to_string(long(v < 0 ? 0 : v + .5)); }; return r(w) + "x" + r(h); }
 inline constexpr int FrameOutset = 4, LabelRise = 24, LabelHeight = 20;
-// D3 (brief rule 6): in Mode Commentaire the launcher (bottom right) only serves the conversations whose element is
-// gone from the page: shown only when there is one, counting only those. `onPage`: the ids whose element is here.
-template <class Ids, class Set> int GoneCount(const Ids& anchoredIds, const Set& onPage) { int n = 0; for (const auto& id : anchoredIds) if (!onPage.count(id)) ++n; return n; }
 // D1 after a reload (the agent's edit reloads the page): the page script starts empty. What the host gives it again:
 // the conversations' marks (Mode Commentaire), and, while the bubble is open, its element to follow and draw (frame +
 // labels, no hover frame).

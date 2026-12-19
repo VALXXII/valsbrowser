@@ -3,9 +3,12 @@
 //   <exe>.version   text printed by `--version` ("2.1.325 (Claude Code)"); without it: exit 1, nothing printed
 //   <exe>.login     "0" or "1": exit code of `auth status` / `login status`; `auth login` / `login` write "0" (signed in)
 //   <exe>.signin    "hang": `auth login` / `login` never finish (a sign-in the person leaves open)
+//   <exe>.linger    a number of ms (at most 10000) to wait before doing anything: the agent guard of a test browser reads
+//                   this process's path while it runs and proves it is the test's own copy (tests/agent-guard/agent_guard.py)
 // Every call appends its arguments to <exe>.calls.
 #include <windows.h>
 
+#include <cstdlib>
 #include <string>
 
 namespace {
@@ -25,6 +28,8 @@ int wmain(int argc, wchar_t** argv) {
     wchar_t self[4096];
     const DWORD n = GetModuleFileNameW(nullptr, self, 4096);
     const std::wstring exe(self, n);
+    const int linger = std::atoi(Read(exe + L".linger").c_str());
+    if (linger > 0) Sleep(DWORD(linger < 10000 ? linger : 10000));
     std::string line;
     for (int i = 1; i < argc; ++i) {
         const std::wstring a = argv[i];

@@ -1069,10 +1069,6 @@ static void TestBubble() {
     // R20: 320 px
     // D1: the open bubble's element — frame 4 px out, labels 24 px above, the real size as « 520x44 »
     Check(SizeLabel(520, 44) == "520x44" && SizeLabel(239.6, 43.5) == "240x44" && FrameOutset == 4 && LabelRise == 24 && LabelHeight == 20, "D1: Paper's frame (4 px out) and size label (520x44)");
-    // D3: the launcher only for the conversations whose element is gone
-    {   const std::vector<std::string> ids = {"c_a", "c_b", "c_c"}; std::set<std::string> here = {"c_a", "c_b", "c_c"};
-        Check(GoneCount(ids, here) == 0, "D3: every element is in the page: no launcher");
-        here.erase("c_b"); Check(GoneCount(ids, here) == 1, "D3: one element gone: the launcher counts that one only"); }
     // D1 after a reload: the page script starts empty; the host gives it the marks and the open bubble's element again
     {   const auto a = OnScriptIn(true, true), b = OnScriptIn(true, false), c = OnScriptIn(false, true);
         Check(a.marks && a.follow && b.marks && !b.follow && !c.marks && !c.follow, "D1: after the script comes in, marks (Commentaire) and the open bubble's element are given back");

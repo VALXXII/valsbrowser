@@ -111,8 +111,7 @@
         "-I",
         "tests/chat-panel/permission_keys_o10.py"
       ],
-      "timeout": 900,
-      "pendingMerge": "VALXXII/annotation-lot2"
+      "timeout": 900
     },
     {
       "id": "first-launch-page",
@@ -123,8 +122,7 @@
         "-I",
         "tests/chat-panel/first_launch_o8.py"
       ],
-      "timeout": 600,
-      "pendingMerge": "VALXXII/annotation-lot2"
+      "timeout": 600
     },
     {
       "id": "page-v4",
@@ -243,16 +241,37 @@
       "timeout": 300
     },
     {
-      "id": "real-trial-records",
-      "title": "O9 : comptes rendus des deux essais réels (Claude Code, Codex) — toutes les étapes passées, aucune configuration réelle modifiée",
+      "id": "o11-watch",
+      "title": "O11 : le fil de surveillance de la bulle ne démarre qu'en mode test (contrat)",
       "part": "day",
       "cmd": [
         "{python}",
         "-I",
-        "tests/chat/real_trial_record_test.py"
+        "tests/chat/o11_watch_contract_test.py"
       ],
-      "timeout": 300,
-      "pendingMerge": "VALXXII/annotation-lot5"
+      "timeout": 120
+    },
+    {
+      "id": "narrator-page",
+      "title": "Narrateur : ce que la bulle et le panneau donnent à un lecteur d'écran (arbre d'accessibilité, sans tête)",
+      "part": "day",
+      "cmd": [
+        "{python}",
+        "-I",
+        "tests/chat-panel/narrator.py"
+      ],
+      "timeout": 900
+    },
+    {
+      "id": "real-trial-guard",
+      "title": "Gardes des essais avec un vrai agent (environnement, copie de test, empreintes, autorisations)",
+      "part": "day",
+      "cmd": [
+        "{python}",
+        "-I",
+        "tests/chat/real_trial_guard_test.py"
+      ],
+      "timeout": 600
     },
     {
       "id": "smoke",
@@ -312,8 +331,7 @@
         "{python}",
         "tests/chat/chat_qa_narrator.py"
       ],
-      "timeout": 900,
-      "pendingMerge": "VALXXII/annotation-lot5"
+      "timeout": 900
     },
     {
       "id": "chat-v1",
@@ -447,8 +465,7 @@
         "--journey",
         "absent"
       ],
-      "timeout": 900,
-      "pendingMerge": "VALXXII/annotation-lot2"
+      "timeout": 900
     },
     {
       "id": "first-launch-non-connecte",
@@ -461,8 +478,7 @@
         "--journey",
         "non-connecte"
       ],
-      "timeout": 1200,
-      "pendingMerge": "VALXXII/annotation-lot2"
+      "timeout": 1200
     },
     {
       "id": "first-launch-node",
@@ -475,8 +491,7 @@
         "--journey",
         "node"
       ],
-      "timeout": 1200,
-      "pendingMerge": "VALXXII/annotation-lot2"
+      "timeout": 1200
     },
     {
       "id": "first-launch-liste",
@@ -490,8 +505,7 @@
         "liste"
       ],
       "timeout": 1200,
-      "after": "first-launch-node (it reuses what that journey downloaded: build/o8-cache)",
-      "pendingMerge": "VALXXII/annotation-lot2"
+      "after": "first-launch-node (it reuses what that journey downloaded: build/o8-cache)"
     },
     {
       "id": "permission-keys-bulle",
@@ -504,8 +518,7 @@
         "--journey",
         "bulle"
       ],
-      "timeout": 900,
-      "pendingMerge": "VALXXII/annotation-lot2"
+      "timeout": 900
     },
     {
       "id": "permission-keys-panneau",
@@ -518,8 +531,7 @@
         "--journey",
         "panneau"
       ],
-      "timeout": 900,
-      "pendingMerge": "VALXXII/annotation-lot2"
+      "timeout": 900
     },
     {
       "id": "permission-circuit-bulle",
@@ -533,7 +545,6 @@
         "bulle"
       ],
       "timeout": 900,
-      "pendingMerge": "VALXXII/annotation-lot2",
       "needs": [
         "tests/chat/lot2_desktop.py"
       ]
@@ -550,7 +561,6 @@
         "panneau"
       ],
       "timeout": 900,
-      "pendingMerge": "VALXXII/annotation-lot2",
       "needs": [
         "tests/chat/lot2_desktop.py"
       ]
@@ -611,8 +621,7 @@
         "{python}",
         "tests/chat/chat_qa_idle_bubble.py"
       ],
-      "timeout": 900,
-      "pendingMerge": "VALXXII/annotation-lot5"
+      "timeout": 900
     },
     {
       "id": "journeys",
