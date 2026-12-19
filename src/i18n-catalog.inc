@@ -1785,7 +1785,7 @@ I18N(profile_icon_airplane_tilt, L"Voyage", L"Travel")
 I18N(profile_icon_leaf, L"Nature", L"Nature")  // same: same word in both languages
 I18N(profile_icon_bicycle, L"Vélo", L"Bike")
 I18N(profile_icon_handshake, L"Poignée de main", L"Handshake")
-I18N(profile_icon_old, L"{0}, ancienne icône, plus proposée", L"{0}, old icon, no longer offered")   // spoken name of an old icon's own cell (Paper 06 · Favoris, F · A)
+I18N(profile_icon_old, L"{0}, ancienne icône, plus proposée", L"{0}, old icon, no longer offered")
 I18N(profile_icon_beach_ball, L"Ballon de plage", L"Beach ball")
 I18N(profile_icon_compass, L"Boussole", L"Compass")
 I18N(profile_icon_square_multiple, L"Carrés", L"Squares")
