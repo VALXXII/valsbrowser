@@ -40,6 +40,20 @@ static Hues HuesIn(const std::wstring& path, D2D1_RECT_F box, float k) {
     if (h.count) { h.hue = std::atan2(sy, sx) * 180 / 3.14159265358979; if (h.hue < 0) h.hue += 360; }
     if (c) c->Release(); if (fr) fr->Release(); if (d) d->Release(); if (f) f->Release(); return h;
 }
+// One pixel of a PNG (0xRRGGBB), at DIP (x, y) scaled by k.
+static std::uint32_t PixelAt(const std::wstring& path, float x, float y, float k) {
+    IWICImagingFactory* f = nullptr; IWICBitmapDecoder* d = nullptr; IWICBitmapFrameDecode* fr = nullptr; IWICFormatConverter* c = nullptr; std::uint32_t out = 0xFFFFFFFF;
+    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f))) && SUCCEEDED(f->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &d)) &&
+        SUCCEEDED(d->GetFrame(0, &fr)) && SUCCEEDED(f->CreateFormatConverter(&c)) && SUCCEEDED(c->Initialize(fr, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom))) {
+        BYTE px[4] = {}; WICRect r{static_cast<int>(x * k), static_cast<int>(y * k), 1, 1};
+        if (SUCCEEDED(c->CopyPixels(&r, 4, 4, px))) out = static_cast<std::uint32_t>(px[2]) << 16 | static_cast<std::uint32_t>(px[1]) << 8 | px[0];
+    }
+    if (c) c->Release(); if (fr) fr->Release(); if (d) d->Release(); if (f) f->Release(); return out;
+}
+static bool Near(std::uint32_t a, std::uint32_t b, int tol) {
+    for (int sh : {16, 8, 0}) if (std::abs(static_cast<int>((a >> sh) & 255) - static_cast<int>((b >> sh) & 255)) > tol) return false;
+    return true;
+}
 static double HueOf(ProfileColor::Rgb8 c) {
     const double r = c.r / 255.0, g = c.g / 255.0, b = c.b / 255.0, hi = std::max({r, g, b}), lo = std::min({r, g, b}), span = hi - lo;
     if (span <= 0) return -1;
@@ -65,8 +79,9 @@ int wmain(int argc, wchar_t** argv) {
         {L"libre-violet-285", nullptr, 285, .10f, false, L"heart"}, {L"libre-faible-30-intensite-3", nullptr, 30, .005f, false, L"house"},
         {L"libre-ambre-55", nullptr, 55, .14f, false, L"briefcase"},
     };
-    PM::Model model; model.tabCount = 1;
+    PM::Model model; model.tabCount = 1; int caseIndex = 0;
     for (const auto& k : cases) {
+        const bool tint = caseIndex++ < 7;   // the 7 tints: the picker's states, cropped, for the owner (19/12)
         Profiles::Profile p; p.id = L"p"; p.name = k.name; p.icon = k.icon; p.hue = k.hue; p.intensity = k.intensity; p.neutral = k.neutral;
         if (k.hex) { int hue = 0; float chroma = 0; Expect(ProfileColor::FromHex(k.hex, hue, chroma), "colour code read"); p.hue = hue; p.intensity = chroma; p.neutral = chroma <= 0; }
         const auto ink = PE::InkOf(p); const double inkHue = HueOf(ink);
@@ -90,6 +105,39 @@ int wmain(int argc, wchar_t** argv) {
             else Expect(coloured == cells && worst <= 20, "every icon of the picker in the profile's colour, chosen or not (a2PF9)");
         }
         c.Dispose();
+        if (tint) {   // The « Icône » picker (owner, 19/12): 2 x 5 centred; chosen = the ink at 20 %, no ring; the light ring only for keyboard focus.
+            const float top = ed.IconsTop() - PE::Layout::label - PE::Layout::labelGap - 6, h2 = PE::Layout::label + PE::Layout::labelGap + 2 * PE::Layout::cell + PE::Layout::cellGap + 16;
+            const int chosen = ProfileIcons::IndexOf(p.icon.c_str()), other = (chosen + 2) % ProfileIcons::count;
+            const auto bg = 0x171717u; auto blend = [&](float a) { const int r = static_cast<int>(0x17 + (ink.r - 0x17) * a + .5f), g = static_cast<int>(0x17 + (ink.g - 0x17) * a + .5f), b = static_cast<int>(0x17 + (ink.b - 0x17) * a + .5f); return static_cast<std::uint32_t>(r << 16 | g << 8 | b); };
+            for (int state = 0; state < 3; ++state) {
+                PE::Editor e2; e2.SetWidth(368); e2.SetValue(p);
+                if (state == 1) e2.TestFocus(PE::Icons);   // keyboard focus on the chosen icon (a radio group: focus = choice)
+                if (state == 2) { const auto o = e2.Cell(other); e2.PointerMove((o.left + o.right) / 2, (o.top + o.bottom) / 2); }   // the pointer over another icon
+                const wchar_t* tag = state == 0 ? L"choisi" : state == 1 ? L"choisi-focus-clavier" : L"survol-autre";
+                const std::wstring f2 = out + L"\\selecteur-" + k.name + L"-" + tag + L"@2x.png";
+                NativeChrome::Chrome s2;
+                if (SUCCEEDED(s2.InitOffscreen(root, 192, 368, h2))) {
+                    s2.RenderTarget()->BeginDraw(); s2.RenderTarget()->Clear(D2D1::ColorF(0x17 / 255.f, 0x17 / 255.f, 0x17 / 255.f)); e2.Paint(s2, {0, -top}); s2.RenderTarget()->EndDraw();
+                    Expect(SUCCEEDED(s2.SavePng(f2.c_str())), "picker crop renders");
+                    auto cell = [&](int i) { auto r = e2.Cell(i); r.top -= top; r.bottom -= top; return r; };
+                    const auto r = cell(chosen), o = cell(other);
+                    const std::uint32_t inside = PixelAt(f2, r.left + 1, (r.top + r.bottom) / 2, 2), edge = PixelAt(f2, r.left + .25f, (r.top + r.bottom) / 2, 2), outside = PixelAt(f2, r.left - 1, (r.top + r.bottom) / 2, 2);
+                    if (state == 0) {
+                        Expect(Near(inside, blend(.20f), 3) && Near(edge, blend(.20f), 3), "chosen: the ink at 20 % up to its edge, no ring");
+                        Expect(Near(outside, bg, 1), "chosen without focus: nothing around the cell");
+                        Expect(r.left == 96 && cell(4).right == 368 - 96 && cell(5).left == r.left - (chosen % 5) * 36, "2 x 5 centred in 368 (96 | 176 | 96)");
+                    } else if (state == 1) {
+                        Expect(Near(inside, blend(.20f), 3), "chosen with keyboard focus: the same 20 % fill");
+                        Expect(((outside >> 16) & 255) > 0x50 && ((outside >> 16) & 255) == ((outside >> 8) & 255), "chosen with keyboard focus: the light 2 DIP ring outside the cell");
+                    } else {
+                        const std::uint32_t hover = PixelAt(f2, o.left + 1, (o.top + o.bottom) / 2, 2);
+                        Expect(Near(hover, 0x262626, 2), "another icon under the pointer: the white 6 % hover, unchanged");
+                        Expect(Near(PixelAt(f2, r.left + 1, (r.top + r.bottom) / 2, 2), blend(.20f), 3), "the chosen cell keeps its fill meanwhile");
+                    }
+                }
+                s2.Dispose();
+            }
+        }
         // The profile button, 44 x 44 at 2x (its 18 DIP glass icon on the plate).
         NativeChrome::Chrome b;
         if (SUCCEEDED(b.InitOffscreen(root, 192, 44, 44))) {

@@ -8,8 +8,8 @@
 // EDIT children of the host (name, hex) and its UI Automation nodes.
 //
 //   label 14/20 · gap 8 · field h32 r8 #FFFFFF14 pad 10 (16/20 text) · gap 8 · help 14/18 #FFFFFF80
-//   icon grid 6 × 2 cells 32 r8 gap 4 (212 wide); glyph 16 #FFFFFFB3; selected: ink 16 % + inset
-//     1.5 px white, glyph in ink; keyboard focus: + 2 px #FFFFFF80 outside
+//   icon grid 5 × 2 cells 32 r8 gap 4 (176 wide), centred in the block's width (owner, 19/12); glass glyph 20 in
+//     ink; selected: ink 20 % fill, no ring (owner, 19/12); keyboard focus: + 2 px #FFFFFF80 outside
 //   colour rows h24 gap 8: track (flex) 12 high r6 at y 6 + value lane 36 (13/16 Medium tnum 50 %)
 //     thumb: vertical bar 4 × 20 r2 white, 1 px black 32 % edge; dragging 6 × 24 + shadow;
 //     keyboard focus: a 3 px #FFFFFF80 ring
@@ -46,14 +46,16 @@ namespace ProfileEditor {
 
 namespace Layout {
 inline constexpr float label = 20, labelGap = 8, field = 32, help = 18, fieldPad = 10;
-inline constexpr float cell = 32, cellGap = 4, cellRadius = 8, glyph = 16, glassGlyph = 20; inline constexpr int columns = 6;   // glassGlyph: the picker's glass icon (a2PF9)
+inline constexpr float cell = 32, cellGap = 4, cellRadius = 8, glyph = 16, glassGlyph = 20; inline constexpr int columns = 5;   // glassGlyph: the picker's glass icon (a2PF9); 2 x 5 (owner, 19/12)
+inline constexpr float selectedFill = .20f;   // the chosen cell: the profile's colour at 20 %, as the folder picker's chosen cell
 inline constexpr float sliderRow = 24, rowGap = 8, track = 12, trackRadius = 6, valueLane = 36, laneGap = 8;
 inline constexpr float thumbW = 4, thumbH = 20, dragW = 6, dragH = 24, focusRing = 3;
 inline constexpr float previewTop = 4, plate = 32, chipW = 40, hexW = 96;
 inline constexpr float errorIcon = 16, errorGap = 6, errorMin = 36, hexErrorGap = 8;   // QC Réglages 9
-inline constexpr float GridWidth() { return columns * cell + (columns - 1) * cellGap; } // 212
+inline constexpr float GridWidth() { return columns * cell + (columns - 1) * cellGap; } // 176
 }
-static_assert(Layout::GridWidth() == 212, "Paper icon grid: 6 × 32 + 5 × 4");
+static_assert(Layout::GridWidth() == 176, "icon grid: 5 × 32 + 4 × 4 (owner, 19/12)");
+static_assert(ProfileIcons::count == 2 * Layout::columns, "two full rows");
 
 inline D2D1_COLOR_F Color(ProfileColor::Rgb8 c, float a = 1) { return D2D1::ColorF(c.r / 255.f, c.g / 255.f, c.b / 255.f, a); }
 inline ProfileColor::Rgb8 InkOf(const Profiles::Profile& p) { return p.neutral ? ProfileColor::Neutral() : ProfileColor::Ink(p.hue, p.intensity); }
@@ -137,7 +139,8 @@ public:
     bool Moving(Motion::Time now) const { return errorFade_.Moving(now) || hexSpace_.Moving(now) || hexReveal_.Moving(now); }
     D2D1_RECT_F NameField() const { const float y = Layout::label + Layout::labelGap; return {0, y, width_, y + Layout::field}; }
     float IconsTop() const { return NameBlock() + Gap() + Layout::label + Layout::labelGap; }
-    D2D1_RECT_F Cell(int i) const { const int c = i % Layout::columns, r = i / Layout::columns; const float x = c * (Layout::cell + Layout::cellGap), y = IconsTop() + r * (Layout::cell + Layout::cellGap); return {x, y, x + Layout::cell, y + Layout::cell}; }
+    float GridLeft() const { return std::round(std::max(0.f, width_ - Layout::GridWidth()) / 2); }   // centred, on a whole DIP
+    D2D1_RECT_F Cell(int i) const { const int c = i % Layout::columns, r = i / Layout::columns; const float x = GridLeft() + c * (Layout::cell + Layout::cellGap), y = IconsTop() + r * (Layout::cell + Layout::cellGap); return {x, y, x + Layout::cell, y + Layout::cell}; }
     float ColorTop() const { return NameBlock() + Gap() + IconBlock() + Gap(); }
     D2D1_RECT_F Lane(int which) const { const float y = ColorTop() + (which == Hue ? 0 : Layout::sliderRow + Layout::rowGap); return {0, y, width_ - Layout::valueLane - Layout::laneGap, y + Layout::sliderRow}; }
     D2D1_RECT_F Track(int which) const { auto l = Lane(which); const float y = l.top + (Layout::sliderRow - Layout::track) / 2; return {l.left, y, l.right, y + Layout::track}; }
@@ -422,7 +425,7 @@ public:
         const int selected = IconIndex();
         for (int i = 0; i < ProfileIcons::count; ++i) {
             const auto r = Cell(i); const bool on = i == selected;
-            if (on) { PopupKit::Fill(c, r, Layout::cellRadius, Color(ink, .16f * opacity)); Ring(c, r, Layout::cellRadius, opacity, 1.5f, true); }
+            if (on) PopupKit::Fill(c, r, Layout::cellRadius, Color(ink, Layout::selectedFill * opacity));   // no ring (owner, 19/12)
             else if (hover_ == Icons && hoverCell_ == i) PopupKit::Fill(c, r, Layout::cellRadius, PopupKit::White(.06f * opacity));
             if (on && focus_ == Icons && keyboard_) Ring(c, {r.left - 2, r.top - 2, r.right + 2, r.bottom + 2}, Layout::cellRadius + 2, .5f * opacity, 2, false);
             if (!c.GlassProfileGlyph(ProfileIcons::all[i].fill, r, Layout::glassGlyph, Color(ink, opacity)))   // a2PF9: every icon in the profile's colour
@@ -515,7 +518,7 @@ public:
         auto bounds = [&](D2D1_RECT_F r) { return RECT{hostScreen.left + static_cast<LONG>((origin_.x + r.left) * scale_), hostScreen.top + static_cast<LONG>((origin_.y + r.top) * scale_), hostScreen.left + static_cast<LONG>((origin_.x + r.right) * scale_), hostScreen.top + static_cast<LONG>((origin_.y + r.bottom) * scale_)}; };
         Accessibility::Node name; name.key = base + Name; name.parent = parent; name.role = Accessibility::Role::Edit; name.name = TR(bookmark_field_name); name.help = showError_ ? NameErrorText(error_) : style_ == Style::Drawer ? TR(profile_name_max_drawer) : TR(profile_name_max); name.value = NameText(); name.automationId = L"ProfileName"; name.bounds = bounds(NameField()); out.push_back(name);
         Accessibility::Node grid; grid.key = base + Icons; grid.parent = parent; grid.role = Accessibility::Role::List; grid.name = TR(profile_icon); grid.automationId = L"ProfileIcons"; grid.focusable = false;
-        grid.bounds = bounds({0, IconsTop(), Layout::GridWidth(), IconsTop() + 2 * Layout::cell + Layout::cellGap}); out.push_back(grid);
+        grid.bounds = bounds({GridLeft(), IconsTop(), GridLeft() + Layout::GridWidth(), IconsTop() + 2 * Layout::cell + Layout::cellGap}); out.push_back(grid);
         const int sel = IconIndex();
         for (int i = 0; i < ProfileIcons::count; ++i) {
             Accessibility::Node n; n.key = base + 100 + i; n.parent = base + Icons; n.role = Accessibility::Role::ListItem; n.name = I18n::T(ProfileIcons::all[i].label.id); n.selected = i == sel; n.position = i + 1; n.count = ProfileIcons::count; n.automationId = L"ProfileIcon"; n.bounds = bounds(Cell(i)); out.push_back(n);
