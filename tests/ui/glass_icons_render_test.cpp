@@ -121,11 +121,11 @@ int wmain(int argc, wchar_t** argv) {
                     Expect(SUCCEEDED(s2.SavePng(f2.c_str())), "picker crop renders");
                     auto cell = [&](int i) { auto r = e2.Cell(i); r.top -= top; r.bottom -= top; return r; };
                     const auto r = cell(chosen), o = cell(other);
-                    const std::uint32_t inside = PixelAt(f2, r.left + 1, (r.top + r.bottom) / 2, 2), edge = PixelAt(f2, r.left + .25f, (r.top + r.bottom) / 2, 2), outside = PixelAt(f2, r.left - 1, (r.top + r.bottom) / 2, 2);
+                    const std::uint32_t inside = PixelAt(f2, r.left + 1, (r.top + r.bottom) / 2, 2), edge = PixelAt(f2, r.left + .25f, (r.top + r.bottom) / 2, 2), outside = PixelAt(f2, r.left - 3, (r.top + r.bottom) / 2, 2);   // the focus ring: 2 DIP, 2 to 4 DIP outside the cell (as before)
                     if (state == 0) {
                         Expect(Near(inside, blend(.20f), 3) && Near(edge, blend(.20f), 3), "chosen: the ink at 20 % up to its edge, no ring");
                         Expect(Near(outside, bg, 1), "chosen without focus: nothing around the cell");
-                        Expect(r.left == 96 && cell(4).right == 368 - 96 && cell(5).left == r.left - (chosen % 5) * 36, "2 x 5 centred in 368 (96 | 176 | 96)");
+                        Expect(cell(0).left == 96 && cell(4).right == 368 - 96 && cell(5).left == cell(0).left && cell(9).right == cell(4).right, "2 x 5 centred in 368 (96 | 176 | 96), both rows on the same columns");
                     } else if (state == 1) {
                         Expect(Near(inside, blend(.20f), 3), "chosen with keyboard focus: the same 20 % fill");
                         Expect(((outside >> 16) & 255) > 0x50 && ((outside >> 16) & 255) == ((outside >> 8) & 255), "chosen with keyboard focus: the light 2 DIP ring outside the cell");
