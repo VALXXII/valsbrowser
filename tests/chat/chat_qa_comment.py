@@ -12,7 +12,7 @@ mouse pointer is not used: clicks through CDP, keys posted to our windows. One r
   3  one conversation per element: frame + icon (Paper 18IJ-0) during and after the work; Échap closes, the agent goes on;
      a click on the element opens the same conversation again
   4  another element while the agent works: its message waits, its frame says « En attente », it starts by itself
-  5  the element is gone (another page): the conversation is in the launcher's history, and opens from there
+  5  the element is gone (another page): the mode stays, no frame there (its conversation is in the chat's history, Panneau)
   6  switching to the panel loses nothing
 """
 from __future__ import annotations
@@ -208,7 +208,7 @@ def run_main():
         step('4 · when the first turn ends, the waiting one starts by itself', nxt is not None and started is not None and (other is None or nxt.group(1) == other.group(2)), nxt.group(0)[5:] if nxt else '')
         logged(r'CHAT turn t\d+ ended', m8, 25); time.sleep(1.5)
 
-        # ---- 5: the elements are gone (another page): the launcher's history lists their conversations
+        # ---- 5: the elements are gone (another page): no frame there (lot R: their conversations are in the chat's history)
         if bubble_window():
             C.panel("(function(){var t=document.querySelector('[contenteditable=true]');if(t)t.focus();return 1})()"); C.key_panel('Escape', 'Escape', 27); time.sleep(0.4)
         m9 = mark()

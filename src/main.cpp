@@ -1524,7 +1524,7 @@ int Key(UINT key){
     const bool newTabKey=ctrl&&!alt&&!shift&&key=='T';
     if(BookmarkPopoverFocus())return newTabKey?'T':0;
     if(FolderRenameFocus())return newTabKey?'T':0; // the in-place folder name keeps every other key (text undo, Ctrl+W, F5…)
-    if(AnnotationSurfaceFocus()&&!BannerLetsShortcutThrough(GetFocus(),AnnotationBannerWindow(),key,ctrl,alt))return 0; // the note popover, onboarding, launcher and band keep their keys (the band: not the browser's shortcuts)
+    if(AnnotationSurfaceFocus()&&!BannerLetsShortcutThrough(GetFocus(),AnnotationBannerWindow(),key,ctrl,alt))return 0; // the onboarding windows and the band keep their keys (the band: not the browser's shortcuts)
     // Modal, prompt and find bar fields keep their keys (Ctrl+W must not close the tab under a dialog).
     {int cmd=0;if(ElementSurfaceKey(key,ctrl,alt,shift,cmd))return cmd;}
     if(motionLabMode&&ctrl&&alt&&shift&&key=='M')return MotionLabCommand;

@@ -64,3 +64,20 @@ connexion d'un agent en console visible et les vrais téléchargements de Node.j
 
 `tests/update-integration/run_all.py` (installateur : fenêtres réelles, tournée de nuit à part),
 `test-password-vault.ps1`, `tests/landing/`.
+
+**Les essais avec un vrai agent (O9)** ne font jamais partie de ce test : ils utilisent le compte du propriétaire, une
+seule demande par agent, dans un créneau qu'il accorde. `tests/chat/chat_qa_real_agents.py` (son en-tête dit la demande,
+la modification attendue, les contrôles et les empreintes) :
+
+```
+python tests/chat/chat_qa_real_agents.py --plan                        # ce qu'un essai utiliserait ici, rien n'est lancé
+python tests/chat/chat_qa_real_agents.py --agent claude --rehearsal    # les mêmes étapes avec le faux agent, sans compte
+python tests/chat/chat_qa_real_agents.py --agent claude --real         # l'unique demande réelle à Claude Code
+python tests/chat/chat_qa_real_agents.py --agent codex  --real         # l'unique demande réelle à Codex
+```
+
+Ce test-ci ne garde que leurs gardes (`real-trial-guard`) : aucun vrai agent n'y est lancé. Le compte rendu d'un essai
+reste sous `build/` et n'entre jamais dans le dépôt, qui est publié (`tests/chat/real-trials/` est dans `.gitignore`) ;
+la ligne O9 du tableau de couverture reste donc une lacune prévue. Les deux suites en vraie fenêtre du lot 5 sont dans la liste de
+nuit : `o11-idle-bubble` (`tests/chat/chat_qa_idle_bubble.py`, processeur au repos avec une bulle ouverte) et
+`narrator-window` (`tests/chat/chat_qa_narrator.py` ; `--with-narrator` lance le vrai Narrateur, qui parle).

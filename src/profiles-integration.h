@@ -80,7 +80,7 @@ constexpr UINT_PTR ProfileAnimTimerId=0x5049; constexpr float AccentFadeMs=120;
 struct AccentTween{bool active=false;NativeChrome::Design::Rgb fromFill{},toFill{},fromInk{},toInk{},fromSelection{},toSelection{};ULONGLONG start=0;} accentTween;
 NativeChrome::Design::Rgb RgbOf(unsigned long v){return {((v>>16)&255)/255.f,((v>>8)&255)/255.f,(v&255)/255.f};}
 NativeChrome::Design::Rgb Mix(NativeChrome::Design::Rgb a,NativeChrome::Design::Rgb b,float t){return {a.r+(b.r-a.r)*t,a.g+(b.g-a.g)*t,a.b+(b.b-a.b)*t};}
-// The annotation mode's surfaces (band, note, launcher, history, connect modal, page frame) follow the accent too:
+// The annotation mode's surfaces (band, connect modal, page frame) follow the accent too:
 // AnnotationAccentChanged (annotation-mode.h) at each change and at each step of the fade, no clock of its own.
 void AnnotationAccentChanged();
 // The address field's selection run (Accent::Selection) repaints with the accent, same steps, no clock of its own.

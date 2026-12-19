@@ -130,6 +130,10 @@ class Browser:
         self.url = self.base + 'landing.html'
         self.pid = 0; self.hproc = None; self.job = None; self.session_job = new_job(); self.server = None
         self.guard = None   # the agent guard's watch of the browser this launch started (tests/agent-guard, layer 3)
+        # The test's fake CLIs (tests/acp/fake_cli.cpp copied as claude.exe / codex.exe into self.home) and the compiled
+        # fake-cli.exe they are copies of: proven by the guard before the launch (agent_guard.prove_fake_clis), the only
+        # claude.exe / codex.exe its watch lets run. A copy that is not declared here is stopped like a real CLI.
+        self.fake_clis = []; self.fake_cli_source = None
         self.hdesk = None; self.desk_name = None; self._q = None
         # the helpers of tests/chat read these module values at call time (as tests/chat/chat_qa_uia_offscreen.py does)
         C.SRC, C.TOOLS, C.APP, C.WORK, C.SITE, C.AGENTS, C.LOG = self.src, self.tools, self.app, self.work, self.site, self.work / 'agent-configs', self.app / 'prototype.log'
@@ -215,6 +219,7 @@ class Browser:
         full = G.secure_env(full, work=self.work, exe=self.app / 'browser.exe', fake=self.tools / G.FAKE_NAME if named else None, agent=named)
         G.check_marker(self.work)   # a previous launch of this suite was stopped by the guard: stop here
         if fresh:
+            self.fake_clis = []   # the home is made again: nothing of the previous launch is declared any more
             shutil.rmtree(self.app, ignore_errors=True)
             shutil.copytree(self.src, self.app)
             shutil.rmtree(self.home, ignore_errors=True)
@@ -238,12 +243,14 @@ class Browser:
                 k32.AssignProcessToJobObject(self.session_job, h); k32.CloseHandle(h)
         assert full.get('BROWSER_ANNOTATIONS_TEST') == '1' and pathlib.Path(full['BROWSER_ANNOTATIONS_CONNECT_ROOT']).resolve().is_relative_to(ROOT / 'build'), 'unsafe environment'
         assert pathlib.Path(full['USERPROFILE']).resolve().is_relative_to(ROOT / 'build'), 'the test browser must not see the real user folders'
+        # the fake CLIs installed by prepare() (or kept from the previous launch), proven BEFORE anything starts
+        proofs = G.prove_fake_clis(self.fake_clis, source=self.fake_cli_source, work=self.work)
         self.job = new_job()
         self.pid, self.hproc = self.spawn([self.app / 'browser.exe'], self.app, full)
         (self.app / 'qa.pid').write_text(str(self.pid))
         # layer 3: watched until it ends — an agent that is not the fake one (a process under it, a launch line in its log)
         # ends THIS browser's process tree (by process id) and stops the run
-        self.guard = G.watch(self.pid, full, log=self.app / 'prototype.log', work=self.work)
+        self.guard = G.watch(self.pid, full, log=self.app / 'prototype.log', work=self.work, fake_clis=proofs)
         # Ready = the browser itself says the landing page is loaded (« NAVIGATION OK ») and its log has gone quiet (the
         # content blocker of a new profile is installed). The page is the browser's own restore of the session: it is
         # WAITED for, never asked again. A Page.navigate sent here after 10 s (first version of this harness) replaced the
@@ -293,7 +300,14 @@ class Browser:
         self.pid, self.hproc, self.job = 0, None, None
         guard, self.guard = self.guard, None
         if guard:   # the guard's verdict on this launch: AgentGuardError if it caught an agent that is not the fake one
-            guard.stop(); guard.check()
+            guard.stop()
+            try:   # every process the watch saw under this browser (proof of what ran: the fake CLI, the fake agent, no node.exe)
+                with open(self.out / 'guard-seen.jsonl', 'a', encoding='utf-8') as f:
+                    f.write(json.dumps({'browserPid': guard.pid, 'at': time.strftime('%Y-%m-%d %H:%M:%S'),
+                                        'processes': sorted({(n, i or '') for n, i in guard.seen.values()})}, ensure_ascii=False) + '\n')
+            except OSError:
+                pass
+            guard.check()
         return clean
 
     def close(self):
