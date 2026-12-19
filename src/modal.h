@@ -412,7 +412,9 @@ struct Notes {
     // « fête des icônes » A: the notes gather the version that brought the glass icons (src/release-notes.h
     // FeteGlassIcons): three glass icons in the head, in the colours of `feteInk` (the window's profile ink, the rule of
     // src/icon-tint.h ForProfile; #B3B3B3 = the grey « Personnel »). Decorative: no hit, no UIA node, no focus stop.
-    bool fete = false; unsigned long feteInk = 0xB3B3B3;
+    // `feteCascade`: the Mini plays the cascade (the host's « played » marker, saved with « seen », says it never played:
+    // ReleaseNotes::FeteCascade); else, and always in the Full view, the icons are there at once.
+    bool fete = false, feteCascade = false; unsigned long feteInk = 0xB3B3B3;
     bool Shown() const { return !sections.empty(); }
 };
 namespace NotesPaper {
@@ -442,13 +444,14 @@ inline constexpr const char* fixed = "M110.306 59.694a7.5 7.5 0 0 1 0 10.625l-35
 inline constexpr const char* plus = "M64 14C67.314 14 70 16.686 70 20L70 58L108 58C111.314 58 114 60.686 114 64C114 67.313 111.314 70 108 70L70 70L70 108C70 111.313 67.314 114 64 114C60.686 114 58 111.313 58 108L58 70L20 70C16.686 70 14 67.313 14 64C14 60.686 16.686 58 20 58L58 58L58 20C58 16.686 60.686 14 64 14Z";   // 0 0 128
 inline constexpr const char* check = "M116.245 40.245l-64 64a6 6 0 0 1-8.5 0l-28-28a6 6 0 1 1 8.5-8.5L48 91.5 107.755 31.755a6 6 0 0 1 8.5 8.5Z";   // 0 0 128
 // « Nouveautés · fête des icônes » A (Paper 09 · Cartes, « Trio d'icônes (apparaît en cascade) »): house, star folder,
-// heart folder (glass, 18 DIP, gap 4: a row 62 x 22, the icons centred in its 22), absolute right 44 / top 16 in the
-// padding box like the close (right 10.4 / top 10.8): 9.6 DIP left of the close's 24 box. The title's box then stops 6
-// before the row (x 230 in the 343 card, 207 in the 320 one). Motion, once, only when the Mini appears: after the card's
+// heart folder (glass, 18 DIP, gap 4: a row 62 x 22, the icons centred in its 22), top 16 in the padding box, ending 8
+// before the close's 24 box (its hover zone, Paper « à 8 du carré de la croix »): x 237.6 .. 299.6 in the 343 card (43.4
+// from its outer right edge), 214.6 .. 276.6 in the 320 one. The title's box then stops 6 before the row (x 231.6 /
+// 208.6). Motion, once ever (feteCascade), only when the Mini appears: after the card's
 // 150 ms, each icon 60 ms after the previous one, 180 ms, opacity 0 -> 1, size 90 % -> 100 % (about its centre: Paper
 // is silent, the icon's own centre), a 2 DIP rise, the card's curve (0, 0, .58, 1): all still at 450 ms. The Full view,
 // À propos, a reopening and reduced motion: the icons are there at once.
-inline constexpr float feteIcon = 18, feteGap = 4, feteRow = 22, feteRight = 44 + 1 /* border */, feteTop = 16 + 1, feteTitleGap = 6;
+inline constexpr float feteIcon = 18, feteGap = 4, feteRow = 22, feteCloseGap = 8, feteTop = 16 + 1, feteTitleGap = 6;
 inline constexpr float feteFrom = .9f, feteRise = 2;
 inline constexpr int feteDelayMs = 150, feteStaggerMs = 60, feteMs = 180, feteCount = 3;
 // The logo's still pose (146I-0, 13 x 12.25 centred in the slot): used only when the Lottie cannot play.
@@ -659,7 +662,6 @@ private:
     // « fête des icônes »: whether this opening plays the cascade (the first Mini of the process), its clock (the card's
     // opening), a fixed instant for the renders of the tests (ms after the opening; < 0 = the real clock).
     bool feteAnimates_ = false; Motion::Time feteStart_{}; double feteAtForTest_ = -1;
-    static bool& FetePlayed() { static bool played = false; return played; }
     std::vector<uint32_t> logoPixels_;
     // One bitmap for the looping logo, refilled per frame; owned by `logoTarget_` (held, so a new target never shares its address).
     ID2D1Bitmap* logoBitmap_ = nullptr; ID2D1RenderTarget* logoTarget_ = nullptr; unsigned logoSide_ = 0;
@@ -1680,7 +1682,7 @@ private:
         return true;
     }
     // « fête des icônes »: the row's left edge (card coordinates), each icon's box, its progress (0 hidden .. 1 in place).
-    float FeteLeft() const { namespace N = NotesPaper; return width_ - N::feteRight - (N::feteCount * N::feteIcon + (N::feteCount - 1) * N::feteGap); }
+    float FeteLeft() const { namespace N = NotesPaper; return width_ - N::closeRight - N::close - N::feteCloseGap - (N::feteCount * N::feteIcon + (N::feteCount - 1) * N::feteGap); }
     D2D1_RECT_F FeteBox(int i) const {
         namespace N = NotesPaper; const float x = FeteLeft() + i * (N::feteIcon + N::feteGap), y = N::feteTop + (N::feteRow - N::feteIcon) / 2;
         return {x, y, x + N::feteIcon, y + N::feteIcon};
@@ -2356,8 +2358,7 @@ private:
         hiddenForTest_ = !visible;
         spec_ = std::move(spec); done_ = std::move(done); area_ = area; ++generation_;
         ReleaseLogo(); logoStart_ = Motion::Now();
-        feteStart_ = logoStart_; feteAnimates_ = NotesOn() && spec_.notes.fete && spec_.notes.collapsed && !FetePlayed();
-        if (feteAnimates_) FetePlayed() = true;   // a later card of this process (À propos, another Mini) shows them at once
+        feteStart_ = logoStart_; feteAnimates_ = NotesOn() && spec_.notes.fete && spec_.notes.feteCascade && spec_.notes.collapsed;
         busy_ = submitted_ = false; error_.clear(); fieldError_.clear(); busyLabel_.clear(); scroll_ = 0; notesBarShown_ = false; notesGrowing_ = false; notesExpandAt_ = notesArriveAt_ = {}; hover_ = pressed_ = 0; focus_ = clicked_ = 0; motion_.ClearInteractions();
         keyboard_ = OpenedFromKeyboard(); open_ = true; spinStart_ = Motion::Now(); armedFrom_ = GetTickCount64() + static_cast<ULONGLONG>(spec_.armMs); foregroundForTest_ = false;
         HWND f = GetFocus(); restore_ = f && f != hwnd_ && !IsChild(hwnd_, f) ? f : nullptr;
@@ -2557,7 +2558,6 @@ public:
     bool FeteMovingForTest() const { return FeteMoving(Motion::Now()); }
     float FeteProgressForTest(int i) const { return FeteProgress(i, Motion::Now()); }
     void FeteAtForTest(double ms) { feteAtForTest_ = ms; }
-    static void FeteNotPlayedForTest() { FetePlayed() = false; }
     void LogoAtForTest(double seconds) { logoStart_ = Motion::Now() - std::chrono::duration_cast<Motion::Clock::duration>(std::chrono::duration<double>(seconds)); }
     float ScrollMaxForTest() const { return std::max(0.f, messageFull_ - messageHeight_); }
     D2D1_RECT_F NoteSubtitleForTest() const { for (auto& b : blocks_) if (b.type == B::NoteSubtitle) return b.r; return {}; }

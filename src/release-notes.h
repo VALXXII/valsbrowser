@@ -15,6 +15,9 @@
 //     LegacyId (= the notes shown at 0.3.646). Written atomically only once the card has REALLY been shown
 //     (or silently at a first install). An unreadable, future or damaged file is never overwritten and never
 //     triggers the card.
+//     « played=<fete> » lines (after « seen », in the same file and the same atomic write) record that a « fete »
+//     (FeteGlassIcons) has had its one appearance: its cascade then never plays again, even after a restart. Same
+//     scope as « seen »: the global data root, so once per installation, not per profile.
 //   * Automatic Mini, once: only in the process the update helper launched after a successful update
 //     (UpdateCore engine view == Installed at start, once per install) AND <installRoot>\previous records a
 //     different installed version or a portable copy, AND at least one version newer than the one last seen
@@ -190,7 +193,7 @@ inline constexpr const wchar_t* FileName = L"release-notes";
 inline constexpr const char* Header = "browser-release-notes 1";
 inline constexpr const char* HeaderFamily = "browser-release-notes ";
 enum class Status { Ok, Missing, Unreadable, UnknownVersion, Invalid };
-struct State { std::string seen; Status status = Status::Missing; };
+struct State { std::string seen; Status status = Status::Missing; std::vector<std::string> played; };   // played: the « fete » already shown
 inline const char* StatusText(Status s) {
     switch (s) {
     case Status::Ok: return "ok"; case Status::Missing: return "missing"; case Status::Unreadable: return "unreadable";
@@ -209,6 +212,15 @@ inline std::vector<std::string> Lines(const std::string& bytes) {
     return out;
 }
 }
+// A « fete » name as the generator writes it (release-notes/README.md): lower-case letters, digits and dashes.
+inline bool ValidFete(const std::string& fete) {
+    if (fete.empty() || fete.size() > 64) return false;
+    for (char c : fete) if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) return false;
+    return true;
+}
+inline bool Played(const State& state, const std::string& fete) {
+    return !fete.empty() && std::find(state.played.begin(), state.played.end(), fete) != state.played.end();
+}
 inline State Parse(const std::string& bytes) {
     State r;
     if (bytes.empty()) return r;   // Missing
@@ -219,11 +231,17 @@ inline State Parse(const std::string& bytes) {
         const auto& l = lines[i];
         if (l.empty()) continue;
         if (l.rfind("seen=", 0) == 0 && ValidId(l.substr(5)) && r.status != Status::Ok) { r.seen = l.substr(5); r.status = Status::Ok; }
-        else { r.seen.clear(); r.status = Status::Invalid; return r; }   // a second « seen » or anything else: not ours to guess
+        else if (l.rfind("played=", 0) == 0 && ValidFete(l.substr(7))) { if (!Played(r, l.substr(7))) r.played.push_back(l.substr(7)); }
+        else { r.seen.clear(); r.played.clear(); r.status = Status::Invalid; return r; }   // a second « seen » or anything else: not ours to guess
     }
+    if (r.status != Status::Ok) r.played.clear();   // « played » without « seen »: not a file we wrote
     return r;
 }
-inline std::string Format(const std::string& id) { return std::string(Header) + "\nseen=" + id + "\n"; }
+inline std::string Format(const std::string& id, const std::vector<std::string>& played = {}) {
+    std::string s = std::string(Header) + "\nseen=" + id + "\n";
+    for (const auto& f : played) s += "played=" + f + "\n";
+    return s;
+}
 inline std::wstring PathIn(const std::wstring& dataRoot) { return dataRoot + L"\\" + FileName; }
 inline State Load(const std::wstring& dataRoot) {
     std::string bytes;
@@ -231,13 +249,20 @@ inline State Load(const std::wstring& dataRoot) {
     return Parse(bytes);
 }
 // Writes only over a missing or our-own-format file: an unreadable, damaged or future file is kept.
-inline bool MarkSeen(const std::wstring& dataRoot, const std::string& id) {
-    if (!ValidId(id)) return false;
+// `fete`: the card showed that « fete » (Content::fete): recorded as played in the same write, the ones already
+// played kept. False when nothing could be written (the caller only logs it: the card stays as it is).
+inline bool MarkSeen(const std::wstring& dataRoot, const std::string& id, const std::string& fete = "") {
+    if (!ValidId(id) || (!fete.empty() && !ValidFete(fete))) return false;
     const State now = Load(dataRoot);
     if (now.status != Status::Ok && now.status != Status::Missing) return false;
-    if (now.status == Status::Ok && now.seen == id) return true;
-    return ProfileStore::WriteAtomic(PathIn(dataRoot), Format(id));
+    std::vector<std::string> played = now.played;
+    if (!fete.empty() && !Played(now, fete)) played.push_back(fete);
+    if (now.status == Status::Ok && now.seen == id && played.size() == now.played.size()) return true;
+    return ProfileStore::WriteAtomic(PathIn(dataRoot), Format(id, played));
 }
+// The automatic Mini plays the « fete » cascade only when the card has one and the read state does not record it as
+// played yet (« once » = once ever; À propos and the Full view never play it).
+inline bool FeteCascade(const Content& card, const State& state) { return !card.fete.empty() && !Played(state, card.fete); }
 
 // ---- <installRoot>\previous (written by the update helper; read only here) ----------------------
 struct Previous { enum class Kind { None, Installed, Portable, Invalid } kind = Kind::None; std::string version; };

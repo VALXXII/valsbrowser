@@ -1273,7 +1273,7 @@ std::wstring ReleaseNotesUrl(const std::wstring& version){
 bool AboutOpen(){return modalOpen&&modalActive.spec.kind==MD::Kind::About&&!modalActive.spec.demo;}
 // The update engine notified: an open « À propos » shows the new state at once.
 void RefreshAboutStatus(){if(AboutOpen())modal.SetStatus(AboutStatusNow());}
-void ShowReleaseNotes(bool mini,std::function<void()> shown=nullptr,bool activate=true,ReleaseNotes::Content card={});
+void ShowReleaseNotes(bool mini,std::function<void()> shown=nullptr,bool activate=true,ReleaseNotes::Content card={},bool feteCascade=false);
 void ShowAboutDialog(int demoState){
     auto spec=MD::AboutSpec(RunningVersion(),demoState<0?MD::AboutUpToDate:demoState);
     if(demoState>=0)spec.demo=true;
@@ -1303,9 +1303,10 @@ void ShowAboutDialog(){ShowAboutDialog(-1);}
 // `mini`: the automatic Mini after an update (« Voir tout » expands it in place); else the Full view.
 // `activate`: take the keyboard (opened by hand from À propos); the automatic card leaves it to the page.
 // `shown` runs only once the card is really on screen. One card at a time: a new request replaces it.
+// `feteCascade`: the Mini plays the « fete » cascade (ReleaseNotes::FeteCascade: never played before); else the icons at once.
 std::wstring ReleaseNotesLogo(){return base+L"\\assets\\lottie\\logo-spin.json";}
 unsigned long ReleaseNotesFeteInk();   // src/profiles-integration.h: this window's profile ink, #RRGGBB
-void ShowReleaseNotes(bool mini,std::function<void()> shown,bool activate,ReleaseNotes::Content card){
+void ShowReleaseNotes(bool mini,std::function<void()> shown,bool activate,ReleaseNotes::Content card,bool feteCascade){
     const auto& history=ReleaseNotes::History();
     const ReleaseNotes::Content content=!card.Empty()?std::move(card):ReleaseNotes::Latest(history);
     if(content.Empty()){
@@ -1322,6 +1323,7 @@ void ShowReleaseNotes(bool mini,std::function<void()> shown,bool activate,Releas
     // « fête des icônes » A: the notes gather the version that brought the glass icons; the icons in this window's profile
     // colour (a private window, or no profile: the grey « Personnel » look).
     spec.notes.fete=content.fete==ReleaseNotes::FeteGlassIcons;spec.notes.feteInk=ReleaseNotesFeteInk();
+    spec.notes.feteCascade=mini&&spec.notes.fete&&feteCascade;   // once ever: the « played » marker saved with « seen »
     if(halted||!notesCard.Window())return;
     if(notesCard.Visible())notesCard.Abort();
     if(!notesCard.Show(std::move(spec),PageScreenRect(),[](const MD::Result&){Log(L"RELEASE NOTES closed");}))Log(L"RELEASE NOTES show failed");
@@ -1339,11 +1341,14 @@ bool ReleaseNotesAtStartup(bool startupInstalled,const std::wstring& installRoot
     const auto& history=ReleaseNotes::History();ReleaseNotes::Content card;
     const auto decision=ReleaseNotes::Decide(startupInstalled,previous,current,state,history,&card);
     if(!startupInstalled)return false; // ordinary launch, other window, dev build: nothing read, nothing logged
+    const bool cascade=ReleaseNotes::FeteCascade(card,state);
     {const char* d=ReleaseNotes::DecisionText(decision);const char* st=ReleaseNotes::StatusText(state.status);const std::string seen=ReleaseNotes::SeenVersion(state,history);
-     Log(L"RELEASE NOTES startup: "+std::wstring(d,d+std::strlen(d))+L" (state "+std::wstring(st,st+std::strlen(st))+L") seen "+std::wstring(state.seen.begin(),state.seen.end())+L" = version "+(seen.empty()?std::wstring(L"unknown"):std::wstring(seen.begin(),seen.end()))+L", "+std::to_wstring(history.size())+L" version(s) with notes, card "+std::to_wstring(card.added.size())+L"+"+std::to_wstring(card.fixed.size()));}
+     Log(L"RELEASE NOTES startup: "+std::wstring(d,d+std::strlen(d))+L" (state "+std::wstring(st,st+std::strlen(st))+L") seen "+std::wstring(state.seen.begin(),state.seen.end())+L" = version "+(seen.empty()?std::wstring(L"unknown"):std::wstring(seen.begin(),seen.end()))+L", "+std::to_wstring(history.size())+L" version(s) with notes, card "+std::to_wstring(card.added.size())+L"+"+std::to_wstring(card.fixed.size())+(card.fete.empty()?L"":cascade?L", fete plays":L", fete already played"));}
     if(decision==ReleaseNotes::Decision::Baseline){const bool ok=ReleaseNotes::MarkSeen(dataRoot,current);Log(ok?L"RELEASE NOTES baseline recorded (first install)":L"RELEASE NOTES baseline NOT recorded");return false;}
     if(decision!=ReleaseNotes::Decision::Show)return false;
-    Defer([dataRoot,card]{const std::string upTo=card.id;ShowReleaseNotes(true,[dataRoot,upTo]{const bool ok=ReleaseNotes::MarkSeen(dataRoot,upTo);Log(ok?L"RELEASE NOTES seen recorded":L"RELEASE NOTES seen NOT recorded (kept as it was)");},false,card);});
+    // « seen » and, when the card has a « fete », its « played » marker: one write, once the card is really on screen (with
+    // reduced motion too: the icons were shown, the cascade never plays later). A failed write is only logged.
+    Defer([dataRoot,card,cascade]{const std::string upTo=card.id,fete=card.fete;ShowReleaseNotes(true,[dataRoot,upTo,fete]{const bool ok=ReleaseNotes::MarkSeen(dataRoot,upTo,fete);Log(ok?(fete.empty()?L"RELEASE NOTES seen recorded":L"RELEASE NOTES seen recorded, fete marked as played"):L"RELEASE NOTES seen NOT recorded (kept as it was)");},false,card,cascade);});
     return true;
 }
 void ShowPrivateDialog(bool future){AskModal(MD::PrivateSpec(future),nullptr,[future](const MD::Result& r){if(r.button==MD::PrivateClearDataButton)AskClearBrowsingData(future,nullptr);});}

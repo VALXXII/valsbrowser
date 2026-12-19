@@ -18,11 +18,13 @@
 //     versions, the fixed head and its rule, at most 480 high, body scrolling to 40 above the bottom under the 48 fade,
 //     the thin bar only while scrolling, « Voir les N nouveautés » / « Voir la nouveauté », FR / EN, UIA.
 //  G. « fête des icônes » A (Paper 09 · Cartes, « Nouveautés · fête des icônes »): the notes' « fete » marker reaches
-//     the card only for the version that carries it (also in a catch-up); three glass icons of 18, gap 4, right 44 /
-//     top 16 in the padding box, the title's box stopping 6 before them; nothing else moves (head, close, body, height,
-//     focus order, UIA); the cascade (150 ms, then 180 ms each, 60 ms apart) at its start, middle and end, once per
-//     process and only for the Mini; reduced motion; green, violet and grey profiles; widths 343 and 320; English;
-//     a long title; a card without the marker. Renders at 2x in <out>\fete-*.png.
+//     the card only for the version that carries it (also in a catch-up); three glass icons of 18, gap 4, top 16 in
+//     the padding box, ending 8 before the close's 24 box, the title's box stopping 6 before them; nothing else moves
+//     (head, close, body, height, focus order, UIA); the cascade (150 ms, then 180 ms each, 60 ms apart) at its start,
+//     middle and end, only for the Mini and once ever: the « played » marker saved with « seen » (model, disk, the
+//     first Mini saving it, after a restart the Mini, À propos, Voir tout and a catch-up with the icons at once,
+//     reduced motion saving it too, a failed write leaving the card as it is); green, violet and grey profiles; widths
+//     343 and 320; English; a long title; a card without the marker. Renders at 2x in <out>\fete-*.png.
 // Usage: release_notes_test.exe <repo root> <output dir>
 #include <windows.h>
 #include <wincodec.h>
@@ -551,9 +553,40 @@ int wmain(int argc, wchar_t** argv) {
             Check(RN::Unseen(H, "0.3.950", "0.3.990").fete.empty() && RN::Unseen(H, "", "0.3.900").fete.empty() && RN::Latest(H).fete.empty(), "fête: later and earlier versions keep today's card");
             Check(RN::Latest(std::vector<RN::Entry>(H.begin() + 1, H.end())).fete == RN::FeteGlassIcons, "fête: À propos (the latest notes) shows it while that version is the latest");
         }
+        {   // « Once » = once ever: the « played » marker in the read state, beside « seen ».
+            const auto withMarker = RN::Parse("browser-release-notes 1\r\nseen=0.3.950\r\nplayed=icones-verre\r\n");
+            Check(withMarker.status == RN::Status::Ok && withMarker.seen == "0.3.950" && RN::Played(withMarker, RN::FeteGlassIcons), "fête state: « played=icones-verre » read beside « seen » (CRLF too)");
+            Check(RN::Format("0.3.950", {"icones-verre"}) == "browser-release-notes 1\nseen=0.3.950\nplayed=icones-verre\n" && RN::Format("0.3.950") == "browser-release-notes 1\nseen=0.3.950\n", "fête state: written after « seen »; without it, today's file byte for byte");
+            const auto old = RN::Parse("browser-release-notes 1\nseen=0.3.900\n");
+            Check(old.status == RN::Status::Ok && !RN::Played(old, RN::FeteGlassIcons), "fête state: a file of an earlier build: never played");
+            const auto twice = RN::Parse("browser-release-notes 1\nplayed=icones-verre\nseen=0.3.950\nplayed=icones-verre\n");
+            Check(twice.status == RN::Status::Ok && twice.played.size() == 1, "fête state: any order, a repeated marker counted once");
+            Check(RN::Parse("browser-release-notes 1\nplayed=icones-verre\n").status == RN::Status::Invalid && RN::Parse("browser-release-notes 1\nplayed=icones-verre\n").played.empty(), "fête state NEGATIVE: a marker without « seen » is not our file");
+            Check(RN::Parse("browser-release-notes 1\nseen=0.3.950\nplayed=Icônes verre\n").status == RN::Status::Invalid && !RN::ValidFete("") && !RN::ValidFete("A") && RN::ValidFete("icones-verre"), "fête state NEGATIVE: a malformed marker = a damaged file");
+            RN::Content card; card.id = "0.3.950"; card.fete = RN::FeteGlassIcons; RN::Content plain; plain.id = "0.3.990";
+            Check(RN::FeteCascade(card, RN::State{}) && RN::FeteCascade(card, old) && !RN::FeteCascade(card, withMarker) && !RN::FeteCascade(plain, RN::State{}), "fête state: the cascade only for a card with the fête never played");
+            const std::wstring sd = out + L"\\fete-state"; std::filesystem::remove_all(std::filesystem::path(sd)); std::filesystem::create_directories(std::filesystem::path(sd));
+            const std::wstring sf = RN::PathIn(sd);
+            Check(RN::MarkSeen(sd, "0.3.950", RN::FeteGlassIcons) && Bytes(sf) == "browser-release-notes 1\nseen=0.3.950\nplayed=icones-verre\n", "fête disk: the first card saves « seen » and « played » in one write, in the same file");
+            Check(!RN::FeteCascade(card, RN::Load(sd)), "fête disk: after a restart the read state says played: no cascade");
+            Check(RN::MarkSeen(sd, "0.3.990") && Bytes(sf) == "browser-release-notes 1\nseen=0.3.990\nplayed=icones-verre\n", "fête disk: a later card (no fête) keeps the marker");
+            Check(RN::MarkSeen(sd, "0.3.990", RN::FeteGlassIcons) && Bytes(sf) == "browser-release-notes 1\nseen=0.3.990\nplayed=icones-verre\n", "fête disk: saving it again changes nothing");
+            const std::string future = "browser-release-notes 2\nseen=0.3.990\n"; Put(sf, future);
+            Check(!RN::MarkSeen(sd, "0.3.995", RN::FeteGlassIcons) && Bytes(sf) == future, "fête disk NEGATIVE: a future file is never overwritten for the marker");
+            Check(!RN::MarkSeen(sd + L"\\missing-folder", "0.3.950", RN::FeteGlassIcons) && !std::filesystem::exists(std::filesystem::path(sd + L"\\missing-folder")), "fête disk: a failed write is reported (false), no folder created");
+            Check(!RN::MarkSeen(sd, "0.3.995", "Pas un nom"), "fête disk NEGATIVE: a malformed fête name is never written");
+        }
         I18n::SetForProcess(I18n::Locale::Fr);
         const unsigned long green = 0x6FD087, violet = 0xB49BFF, grey = 0xB3B3B3;   // --color-profile-vert, the lightened violet, « Personnel »
-        auto fete = [&](bool mini, unsigned long ink) { auto sp = NotesSpec(root, mini); sp.notes.fete = true; sp.notes.feteInk = ink; return sp; };
+        auto fete = [&](bool mini, unsigned long ink, bool cascade = false) { auto sp = NotesSpec(root, mini); sp.notes.fete = true; sp.notes.feteInk = ink; sp.notes.feteCascade = cascade; return sp; };
+        // The host's « seen » write (ReleaseNotesAtStartup): « seen » and « played » once the card is on screen.
+        RN::Content feteCard = Sample(); feteCard.id = "0.3.950"; feteCard.fete = RN::FeteGlassIcons;
+        const std::wstring stateDir = out + L"\\fete-state-card"; std::filesystem::remove_all(std::filesystem::path(stateDir)); std::filesystem::create_directories(std::filesystem::path(stateDir));
+        int saves = 0; bool saved = false;
+        auto hostFete = [&](const std::wstring& dir, bool reduced) {
+            auto sp = fete(true, green, RN::FeteCascade(feteCard, RN::Load(dir))); (void)reduced;
+            sp.onShown = [&, dir] { ++saves; saved = RN::MarkSeen(dir, feteCard.id, feteCard.fete); };
+            return sp; };
         auto render = [&](const std::wstring& name) { const std::wstring png = out + L"\\fete-" + name + L".png"; d.LogoAtForTest(0); Check(d.RenderForTest(png, 192), ("fête: render " + std::string(name.begin(), name.end())).c_str()); return Load(png); };
         // Mean colour of the icon's bright pixels (the glass body), 2x image.
         struct Mean { double r = 0, g = 0, b = 0; int n = 0; };
@@ -561,7 +594,7 @@ int wmain(int argc, wchar_t** argv) {
             for (UINT y = static_cast<UINT>(dip.top * 2); y < std::min<UINT>(img.h, static_cast<UINT>(dip.bottom * 2)); ++y) for (UINT x = static_cast<UINT>(dip.left * 2); x < std::min<UINT>(img.w, static_cast<UINT>(dip.right * 2)); ++x) {
                 const int bl = img.At(x, y, 0), gr = img.At(x, y, 1), rd = img.At(x, y, 2); if (std::max({bl, gr, rd}) < 0x50) continue; m.r += rd; m.g += gr; m.b += bl; ++m.n; }
             if (m.n) { m.r /= m.n; m.g /= m.n; m.b /= m.n; } return m; };
-        const D2D1_RECT_F trio{236, 17, 298, 39};
+        const D2D1_RECT_F trio{237.6f, 17, 299.6f, 39};
 
         // Today's card (no marker): nothing in the free room; its layout is the reference for « nothing moves ».
         d.Show(NotesSpec(root, true), area, [](const Modal::Result&) {}); d.FinishAnimationsForTest();
@@ -570,13 +603,14 @@ int wmain(int argc, wchar_t** argv) {
         d.Abort(); d.FinishAnimationsForTest();
 
         // The first Mini with the marker: the cascade, frames at its start, middle and end.
-        D::FeteNotPlayedForTest();
-        d.Show(fete(true, green), area, [](const Modal::Result&) {});
+        saves = 0; saved = false;
+        d.Show(hostFete(stateDir, false), area, [](const Modal::Result&) {});
         Check(d.FeteAnimatesForTest() && d.FeteMovingForTest() && d.NextWake(Motion::Now()).frames, "fête: the first Mini plays the cascade (frames requested)");
+        Check(saves == 1 && saved && RN::Played(RN::Load(stateDir), RN::FeteGlassIcons) && RN::Load(stateDir).seen == "0.3.950", "fête: the first Mini, on screen, saves the « played » marker with « seen »");
         d.FinishAnimationsForTest();   // the card's own 150 ms; the icons keep their own clock (fixed below)
-        bool boxes = true; for (int i = 0; i < 3; ++i) { const auto r = d.FeteBoxForTest(i); boxes = boxes && std::fabs(r.left - (236 + 22 * i)) < .01f && std::fabs(r.right - r.left - 18) < .01f && std::fabs(r.top - 19) < .01f && std::fabs(r.bottom - 37) < .01f; }
-        Check(boxes, "fête: icons of 18 at x 236 / 258 / 280, y 19 (a 62 x 22 row, right 44 / top 16 in the padding box)");
-        Check(std::fabs(plainClose.left - d.BoxForTest(D::CloseHit).left) < .01f && std::fabs(d.BoxForTest(D::CloseHit).left - d.FeteBoxForTest(2).right - 9.6f) < .01f, "fête: the close does not move, 9.6 DIP right of the row");
+        bool boxes = true; for (int i = 0; i < 3; ++i) { const auto r = d.FeteBoxForTest(i); boxes = boxes && std::fabs(r.left - (237.6f + 22 * i)) < .01f && std::fabs(r.right - r.left - 18) < .01f && std::fabs(r.top - 19) < .01f && std::fabs(r.bottom - 37) < .01f; }
+        Check(boxes, "fête: icons of 18 at x 237.6 / 259.6 / 281.6, y 19 (a 62 x 22 row ending at 299.6, 43.4 from the right edge; top 16 in the padding box)");
+        Check(std::fabs(plainClose.left - d.BoxForTest(D::CloseHit).left) < .01f && std::fabs(plainClose.left - 307.6f) < .01f && std::fabs(d.BoxForTest(D::CloseHit).left - d.FeteBoxForTest(2).right - 8) < .01f, "fête: the close does not move (its 24 box at 307.6), the row ends 8 before it");
         { const auto bl = d.NoteBlocksForTest(); bool same = bl.size() == plainBlocks.size(); for (size_t i = 0; same && i < bl.size(); ++i) same = std::fabs(bl[i].top - plainBlocks[i].top) < .01f && std::fabs(bl[i].bottom - plainBlocks[i].bottom) < .01f;
           Check(same && std::fabs(d.HeightForTest() - 218) < .01f, "fête: the body and the 218 card are where they were (nothing jumps)"); }
         Check(d.OrderForTest() == plainOrder && d.NodesForTest().size() == plainNodes, "fête: decorative: the same focus order and the same UIA nodes");
@@ -589,30 +623,47 @@ int wmain(int argc, wchar_t** argv) {
         d.FeteAtForTest(450);
         const auto end = render(L"vert-343-fin");
         Check(d.FeteProgressForTest(0) == 1 && d.FeteProgressForTest(2) == 1, "fête: end (450 ms): every icon in place");
-        { const auto m = meanIn(end, {236, 19, 254, 37}); char what[200]; std::snprintf(what, sizeof what, "fête green: the house in the profile's green (mean %.0f %.0f %.0f over %d px)", m.r, m.g, m.b, m.n);
+        { const auto m = meanIn(end, {237.6f, 19, 255.6f, 37}); char what[200]; std::snprintf(what, sizeof what, "fête green: the house in the profile's green (mean %.0f %.0f %.0f over %d px)", m.r, m.g, m.b, m.n);
           Check(m.n > 200 && m.g > m.r + 30 && m.g > m.b + 30, what); }
         for (int i = 0; i < 3; ++i) Check(InkIn(end, 2, d.FeteBoxForTest(i)).count > 150, "fête: each icon drawn in its box");
-        Check(InkIn(end, 2, {43, 17, 236, 37}).r <= 230 && InkIn(end, 2, {43, 17, 160, 37}).count > 50, "fête: the title in place, its box ending 6 before the row (x 230)");
+        Check(InkIn(end, 2, {43, 17, 237.6f, 37}).r <= 231.6f && InkIn(end, 2, {43, 17, 160, 37}).count > 50, "fête: the title in place, its box ending 6 before the row (x 231.6)");
         d.FeteAtForTest(-1); Pump(520);
         Check(!d.FeteMovingForTest() && d.FeteProgressForTest(2) == 1, "fête: still after about 450 ms, nothing moves any more");
         // Mini -> Full: the icons stay, no replay.
         d.ActivateForTest(D::NotesExpandHit); d.FinishAnimationsForTest();
         Check(!d.FeteMovingForTest() && d.FeteProgressForTest(0) == 1 && InkIn(render(L"vert-343-grande"), 2, trio).count > 300, "fête: Voir tout keeps the icons, no new cascade");
         d.Abort(); d.FinishAnimationsForTest();
-        // Once per process: the next Mini and À propos (Full) show them at once.
-        d.Show(fete(true, green), area, [](const Modal::Result&) {}); d.FinishAnimationsForTest();
-        Check(!d.FeteAnimatesForTest() && d.FeteProgressForTest(0) == 1 && !d.FeteMovingForTest(), "fête: a second Mini in the same process: the icons at once");
+        // Once ever: after a restart (the read state saved above) the Mini, Voir tout, À propos and a catch-up show them at once.
+        d.Show(hostFete(stateDir, false), area, [](const Modal::Result&) {}); d.FinishAnimationsForTest(); d.FeteAtForTest(0);
+        { const auto img = render(L"vert-343-apres-redemarrage");
+          Check(!d.FeteAnimatesForTest() && d.FeteProgressForTest(0) == 1 && d.FeteProgressForTest(2) == 1 && !d.FeteMovingForTest() && InkIn(img, 2, trio).count == InkIn(end, 2, trio).count, "fête after a restart: the Mini shows the icons at once (the saved marker), as at the end of the cascade"); }
+        d.FeteAtForTest(-1); d.ActivateForTest(D::NotesExpandHit); d.FinishAnimationsForTest();
+        Check(!d.FeteMovingForTest() && d.FeteProgressForTest(0) == 1 && InkIn(render(L"vert-343-apres-redemarrage-grande"), 2, trio).count > 300, "fête after a restart: Voir tout keeps the icons at once");
         d.Abort(); d.FinishAnimationsForTest();
-        D::FeteNotPlayedForTest();
-        d.Show(fete(false, green), area, [](const Modal::Result&) {}); d.FinishAnimationsForTest();
-        Check(!d.FeteAnimatesForTest() && d.FeteProgressForTest(0) == 1, "fête: the Full view (À propos): the icons at once, no cascade");
+        d.Show(fete(false, green, true), area, [](const Modal::Result&) {}); d.FinishAnimationsForTest();
+        Check(!d.FeteAnimatesForTest() && d.FeteProgressForTest(0) == 1, "fête: the Full view (À propos) never plays the cascade, the icons at once");
         d.Abort(); d.FinishAnimationsForTest();
-        // Reduced motion: there at once.
-        D::FeteNotPlayedForTest(); d.SetReducedMotion(true);
-        d.Show(fete(true, green), area, [](const Modal::Result&) {}); d.FinishAnimationsForTest(); d.FeteAtForTest(0);
+        { std::vector<Modal::NoteSection> sections; const auto notes = RN::Sections(Sample()); for (const auto& s : notes) sections.push_back({s.kind == RN::Kind::Fixed, s.title, s.items});
+          auto sp = Modal::ReleaseNotesSpec(std::move(sections), RN::Spoken(notes), root + L"\\assets\\lottie\\logo-spin.json", true, L"Depuis la version 0.3.900");
+          sp.notes.fete = true; sp.notes.feteInk = green; sp.notes.feteCascade = RN::FeteCascade(feteCard, RN::Load(stateDir));
+          d.Show(sp, area, [](const Modal::Result&) {}); d.FinishAnimationsForTest();
+          Check(!sp.notes.feteCascade && !d.FeteAnimatesForTest() && d.FeteProgressForTest(0) == 1 && !d.FeteMovingForTest(), "fête after a restart: a catch-up Mini gathering that version shows the icons at once"); }
+        d.Abort(); d.FinishAnimationsForTest();
+        // Reduced motion at the first appearance: there at once, and the marker saved all the same (never played later).
+        const std::wstring reducedDir = out + L"\\fete-state-reduced"; std::filesystem::remove_all(std::filesystem::path(reducedDir)); std::filesystem::create_directories(std::filesystem::path(reducedDir));
+        d.SetReducedMotion(true); saves = 0; saved = false;
+        d.Show(hostFete(reducedDir, true), area, [](const Modal::Result&) {}); d.FinishAnimationsForTest(); d.FeteAtForTest(0);
         { const auto img = render(L"vert-343-mouvement-reduit");
-          Check(d.FeteProgressForTest(0) == 1 && d.FeteProgressForTest(2) == 1 && !d.FeteMovingForTest() && InkIn(img, 2, trio).count == InkIn(end, 2, trio).count, "fête reduced motion: the icons there at once, as at the end of the cascade"); }
-        d.Abort(); d.FinishAnimationsForTest(); d.SetReducedMotion(false);
+          Check(d.FeteProgressForTest(0) == 1 && d.FeteProgressForTest(2) == 1 && !d.FeteMovingForTest() && InkIn(img, 2, trio).count == InkIn(end, 2, trio).count, "fête reduced motion: the icons there at once, as at the end of the cascade");
+          Check(saves == 1 && saved && !RN::FeteCascade(feteCard, RN::Load(reducedDir)), "fête reduced motion: the marker saved at the first appearance too (it never plays later)"); }
+        d.Abort(); d.FinishAnimationsForTest(); d.SetReducedMotion(false); d.FeteAtForTest(-1);
+        // A write that fails (no such folder): the card opens and draws as usual; the cascade simply stays to play.
+        saves = 0; saved = true;
+        d.Show(hostFete(out + L"\\fete-state-missing\\nowhere", false), area, [](const Modal::Result&) {});
+        Check(saves == 1 && !saved && d.Visible() && d.FeteAnimatesForTest(), "fête: a failed « seen » write leaves the card open, the cascade playing");
+        d.FinishAnimationsForTest(); d.FeteAtForTest(450);
+        Check(InkIn(render(L"vert-343-ecriture-ratee"), 2, trio).count == InkIn(end, 2, trio).count && d.HeightForTest() > 217, "fête: after the failed write the card and its icons are drawn whole");
+        d.Abort(); d.FinishAnimationsForTest(); d.FeteAtForTest(-1);
 
         // Colours and widths: green, violet, grey at 343 and 320; English; a long title.
         auto still = [&](const Modal::Spec& sp, const RECT& at) { d.Show(sp, at, [](const Modal::Result&) {}); d.FinishAnimationsForTest(); d.FeteAtForTest(450); };
@@ -620,7 +671,7 @@ int wmain(int argc, wchar_t** argv) {
         for (int w : {343, 320}) {
             const bool slim = w == 320; const RECT& at = slim ? narrow : area;
             if (slim) SetWindowPos(owner, nullptr, 100, 100, 348, 700, SWP_NOZORDER | SWP_NOACTIVATE);
-            const float left = slim ? 213.f : 236.f; const D2D1_RECT_F row{left, 17, left + 62, 39};
+            const float left = slim ? 214.6f : 237.6f; const D2D1_RECT_F row{left, 17, left + 62, 39};   // 8 before the close's box (284.6 / 307.6)
             for (auto ink : {green, violet, grey}) {
                 const std::wstring tint = ink == green ? L"vert" : ink == violet ? L"violet" : L"gris";
                 still(fete(true, ink), at);
@@ -629,9 +680,9 @@ int wmain(int argc, wchar_t** argv) {
                 const bool hue = ink == green ? m.g > m.r + 30 && m.g > m.b + 30 && mf.g > mf.r + 30
                                : ink == violet ? m.b > m.g + 30 && m.r > m.g && mf.b > mf.g + 30
                                : std::fabs(m.r - m.g) < 10 && std::fabs(m.g - m.b) < 10 && std::fabs(mf.r - mf.b) < 10;
-                char what[260]; std::snprintf(what, sizeof what, "fête %ls %d: width %.0f, row at x %.0f, house mean %.0f %.0f %.0f, star folder %.0f %.0f %.0f, title ink to x %.1f",
+                char what[260]; std::snprintf(what, sizeof what, "fête %ls %d: width %.0f, row at x %.1f, house mean %.0f %.0f %.0f, star folder %.0f %.0f %.0f, title ink to x %.1f",
                     tint.c_str(), w, d.WidthForTest(), d.FeteBoxForTest(0).left, m.r, m.g, m.b, mf.r, mf.g, mf.b, InkIn(img, 2, {43, 17, left, 37}).r);
-                Check(std::fabs(d.WidthForTest() - w) < .01f && std::fabs(d.FeteBoxForTest(0).left - left) < .01f && std::fabs(d.BoxForTest(D::CloseHit).left - d.FeteBoxForTest(2).right - 9.6f) < .01f
+                Check(std::fabs(d.WidthForTest() - w) < .01f && std::fabs(d.FeteBoxForTest(0).left - left) < .01f && std::fabs(d.BoxForTest(D::CloseHit).left - d.FeteBoxForTest(2).right - 8) < .01f
                       && hue && InkIn(img, 2, row).count > 600 && InkIn(img, 2, {43, 17, left, 37}).r <= left - 6, what);
                 d.Abort(); d.FinishAnimationsForTest();
             }
@@ -642,12 +693,12 @@ int wmain(int argc, wchar_t** argv) {
             I18n::SetForProcess(I18n::Locale::Fr);
             { auto sp = fete(true, green); sp.title = L"Nouveautés de la grande version du mois de décembre"; still(sp, at);
               const auto img = render(L"vert-" + std::to_wstring(w) + L"-titre-long");
-              char what[200]; std::snprintf(what, sizeof what, "fête: a long title stops 6 before the icons (ink to x %.1f, row from %.0f), the icons whole", InkIn(img, 2, {43, 17, 343, 37}).r, left);
+              char what[200]; std::snprintf(what, sizeof what, "fête: a long title stops 6 before the icons (ink to x %.1f, row from %.1f), the icons whole", InkIn(img, 2, {43, 17, 343, 37}).r, left);
               Check(InkIn(img, 2, {left - 6, 17, left, 39}).count == 0 && InkIn(img, 2, row).count > 600, what); }
             d.Abort(); d.FinishAnimationsForTest();
             if (slim) SetWindowPos(owner, nullptr, 100, 100, 1000, 700, SWP_NOZORDER | SWP_NOACTIVATE);
         }
-        d.FeteAtForTest(-1); D::FeteNotPlayedForTest();
+        d.FeteAtForTest(-1);
     }
     d.Dispose(); DestroyWindow(owner); CoUninitialize();
     std::printf("%d checks, %d failures\n", checks, failures);

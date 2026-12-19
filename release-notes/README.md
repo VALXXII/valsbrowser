@@ -54,7 +54,7 @@ Une sortie peut ajouter une petite fête dans sa carte. Une seule existe pour l'
 }
 ```
 
-- `"fete": "icones-verre"` : trois petites icônes en verre (maison, dossier étoile, dossier cœur) dans la couleur du profil, à droite du titre. Elles arrivent l'une après l'autre la première fois que la petite carte s'ouvre (maquette Paper « 09 · Cartes · Mise à jour & Nouveautés », « Nouveautés · fête des icônes », A).
+- `"fete": "icones-verre"` : trois petites icônes en verre (maison, dossier étoile, dossier cœur) dans la couleur du profil, à droite du titre. Elles arrivent l'une après l'autre la première fois que la petite carte s'ouvre, une seule fois pour de bon : le navigateur le note à côté de « déjà vu » (ligne `played=icones-verre` du fichier `release-notes` des données), et ensuite, même après un redémarrage, elles sont là tout de suite (maquette Paper « 09 · Cartes · Mise à jour & Nouveautés », « Nouveautés · fête des icônes », A).
 - **Mettez-la seulement dans les notes de la sortie qui apporte les icônes en verre.** La carte la montre tant qu'elle réunit cette version (aussi quand elle rattrape plusieurs versions). Les sorties suivantes retrouvent la carte habituelle sans rien faire.
 - Une autre valeur, ou une fête sans aucune ligne de notes, est refusée par `python tools/release/release_notes.py` et par le build.
 - Comme le reste des notes : ne l'ajoutez pas après coup à une version déjà sortie.
