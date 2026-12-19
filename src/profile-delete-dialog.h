@@ -118,7 +118,7 @@ class Dialog {
         t->BeginDraw(); t->Clear(D2D1::ColorF(k, k, k, 1));
         const float L = Layout::pad, R = Layout::width - Layout::pad;
         // Title: identity glyph in the profile ink, then the question.
-        if (spec_.glyph) glyphs_.Draw(chrome_, spec_.glyph, {L, L + 2, L + 16, L + 18}, 16, spec_.ink);
+        if (spec_.glyph && !chrome_.GlassProfileGlyph(spec_.glyph, {L, L + 2, L + 16, L + 18}, 16, spec_.ink)) glyphs_.Draw(chrome_, spec_.glyph, {L, L + 2, L + 16, L + 18}, 16, spec_.ink);
         PopupKit::DrawText(chrome_, Title(), {L + 24, L, R, L + 20}, PopupKit::Type{16, 20, -.16f, true}, PopupKit::White(1));
         // Consequences, between hairlines.
         float y = BlockTop(); const auto hair = PopupKit::White(Layout::hairline / 255.f);

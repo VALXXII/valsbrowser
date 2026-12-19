@@ -271,6 +271,7 @@ static_assert(Brand::centerX==22&&Brand::centerY==22,"brand flower centred at 22
 // keyboard focus keeps 10 % and adds the 1 DIP white 50 % ring. Private windows keep the flower.
 namespace ProfileButton {
 inline constexpr float size=Size::control, left=6, top=TabStrip::top, radius=Radius::r8, glyph=Size::icon;
+inline constexpr float glassGlyph=18;   // a Jiggicons glass identity icon (Paper a2PF9 / a2SSI: 18 in the bar and the compact column)
 inline constexpr float rest=.10f, hover=.16f, pressed=.22f, pressScale=.96f;
 inline constexpr Box Plate(){return {left,top,left+size,top+size};}
 }

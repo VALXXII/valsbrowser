@@ -1,12 +1,12 @@
 // #138 A favorites folder's icon and colour, drawn by the production painters off screen (no window is ever shown,
-// no WebView2, no profile: demo data only), for the side-by-side with the Paper board « Dossiers de favoris · C finale
-// (validée) » (design/138-folders-evidence, tools composed by tests/bookmarks/folder_style_compose.py), plus checks:
-//  - the 6 board states: 1 a folder hovered in the Favoris drawer (palette button, « Personnaliser » tip), 2 its picker
-//    unfolded with the keyboard focus, 3 right click (the menu's « Personnaliser… », the popover), 4 no colour, 5 long
-//    names (bar, drawer, « Déplacer vers », grid tip), 6 the folder everywhere (side grid, top bar, compact column,
-//    drawer, « Déplacer vers »);
-//  - pixels: each place draws the folder in its colour and the emblem in its darker shade, at the board's size; the
-//    chosen cell, the 2 DIP #E6E6E6 focus ring; a long name fades out over 24 DIP (never « … »);
+// no WebView2, no profile: demo data only), for the side-by-side with the Paper boards (« 06 · Favoris »: a2Q3T
+// Jiggicons glass folders, a2SSI compact, a2TAL undrawn cases and picker grid), plus checks:
+//  - the states: 1 a folder hovered in the Favoris drawer (palette button, « Personnaliser » tip), 2 its picker
+//    unfolded with the keyboard focus, 3 right click (the menu's « Personnaliser… », the popover), 4 a folder never
+//    customised (grey), 5 long names (bar, drawer, « Déplacer vers », grid tip), 6 the folder everywhere (side grid,
+//    top bar, compact column, drawer, « Déplacer vers »);
+//  - pixels: each place draws the glass folder in its colour's tint (hue of its saturated pixels); the chosen cell,
+//    the 2 DIP #E6E6E6 focus ring; a long name fades out over 24 DIP (never « … »);
 //  - the drawer's picker driven like a person would: palette button, Tab / arrows / Enter / Escape, clicks, the store.
 #ifndef UNICODE
 #define UNICODE
@@ -58,15 +58,26 @@ static unsigned Brightest(const std::wstring& path, D2D1_RECT_F box, float k) {
     }
     if (c) c->Release(); if (fr) fr->Release(); if (d) d->Release(); if (f) f->Release(); return best;
 }
-// The point of a glyph `size` DIP centred in `box` at 256-box coordinates (gx, gy), in device pixels at `k` = dpi / 96.
-struct Pt { int x, y; };
-static Pt GlyphPoint(D2D1_RECT_F box, float size, float gx, float gy, float k) {
-    const float x = (box.left + box.right - size) / 2 + gx / 256 * size, y = (box.top + box.bottom - size) / 2 + gy / 256 * size;
-    return {static_cast<int>(x * k), static_cast<int>(y * k)};
+// How many clearly coloured pixels (HSV saturation > .35, value > .3) inside `box` (DIP) of a PNG at `k` have a hue
+// within `tolerance` degrees of `hue`: a glass folder's tint (orange 14, vert 135, cyan 189, bleu 220, violet 255,
+// rose 326); -1 for any hue (a grey folder has none).
+static int HuePixels(const std::wstring& path, D2D1_RECT_F box, float k, double hue, double tolerance = 12) {
+    IWICImagingFactory* f = nullptr; IWICBitmapDecoder* d = nullptr; IWICBitmapFrameDecode* fr = nullptr; IWICFormatConverter* c = nullptr; int count = 0;
+    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f))) && SUCCEEDED(f->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &d)) &&
+        SUCCEEDED(d->GetFrame(0, &fr)) && SUCCEEDED(f->CreateFormatConverter(&c)) && SUCCEEDED(c->Initialize(fr, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom))) {
+        const int x0 = std::max(0, static_cast<int>(box.left * k)), y0 = std::max(0, static_cast<int>(box.top * k)), x1 = static_cast<int>(box.right * k), y1 = static_cast<int>(box.bottom * k);
+        if (x1 > x0 && y1 > y0) { std::vector<BYTE> px(static_cast<size_t>(x1 - x0) * (y1 - y0) * 4); WICRect r{x0, y0, x1 - x0, y1 - y0};
+            if (SUCCEEDED(c->CopyPixels(&r, (x1 - x0) * 4, static_cast<UINT>(px.size()), px.data()))) for (size_t i = 0; i < px.size(); i += 4) {
+                const double b = px[i] / 255.0, g = px[i + 1] / 255.0, rd = px[i + 2] / 255.0, hi = std::max({rd, g, b}), lo = std::min({rd, g, b}), span = hi - lo;
+                if (hi <= .3 || span / hi <= .35) continue;
+                double h = hi == rd ? 60 * std::fmod((g - b) / span + 6, 6.0) : hi == g ? 60 * ((b - rd) / span + 2) : 60 * ((rd - g) / span + 4);
+                const double off = std::fabs(std::fmod(h - hue + 540, 360.0) - 180);
+                if (hue < 0 || off <= tolerance) ++count;
+            } }
+    }
+    if (c) c->Release(); if (fr) fr->Release(); if (d) d->Release(); if (f) f->Release(); return count;
 }
-// Inside the folder's body, left of the emblem (256 box) / inside the newspaper emblem's page (its own 256 box, mapped).
-static constexpr float bodyX = 50, bodyY = 196;
-static constexpr float paperX = 78 + .39f * 210, paperY = 92 + .39f * 80;
+static constexpr double orange = 14, vert = 135;
 
 struct Demo { BM::Store s; BM::Id travail = 0, lisiere = 0, veille = 0, cuisine = 0, divers = 0, lectures = 0, recettes = 0; };
 static Demo MakeDemo() {
@@ -77,12 +88,12 @@ static Demo MakeDemo() {
         return f;
     };
     d.travail = folder(BM::BarRoot, L"Travail", "briefcase", "vert", 14);
-    d.lisiere = folder(BM::BarRoot, L"Projet Lisière", "palette", "violet", 6);
-    d.veille = folder(BM::BarRoot, L"Veille", "newspaper", "ambre", 23);
-    d.cuisine = folder(BM::BarRoot, L"Cuisine", "coffee", "rose", 9);
+    d.lisiere = folder(BM::BarRoot, L"Projet Lisière", "code", "violet", 6);
+    d.veille = folder(BM::BarRoot, L"Veille", "newspaper", "ambre", 23);   // an earlier look: the plain folder, orange
+    d.cuisine = folder(BM::BarRoot, L"Cuisine", "heart", "rose", 9);
     d.divers = folder(BM::BarRoot, L"Divers", "", "", 4);
     d.lectures = folder(BM::OtherRoot, L"Lectures", "book-open", "", 12);
-    d.recettes = folder(BM::OtherRoot, L"Recettes de grand-mère et carnets de voyage", "book-open", "cyan", 31);
+    d.recettes = folder(BM::OtherRoot, L"Recettes de grand-mère et carnets de voyage", "globe", "cyan", 31);
     d.s.Add(BM::BarRoot, BM::End, L"Le Monde", L"https://www.lemonde.fr/", t++);
     return d;
 }
@@ -128,7 +139,7 @@ int wmain(int argc, wchar_t** argv) {
     drawer.OpenForTest();
     auto rowOf = [&](BM::Id id) { const auto& rows = drawer.Rows(); for (int i = 0; i < static_cast<int>(rows.size()); ++i) if (rows[i].id == id) return i; return -1; };
     const int veille = rowOf(demo.veille), divers = rowOf(demo.divers);
-    Check(veille > 0 && divers > 0 && drawer.Rows()[veille].look.styled && !drawer.Rows()[divers].look.styled, "drawer rows carry their folder's look (Divers: none)");
+    Check(veille > 0 && divers > 0 && drawer.Rows()[veille].look.tint == GlassIcons::Orange && drawer.Rows()[divers].look.tint == GlassIcons::Gris, "drawer rows carry their folder's look (Divers: grey)");
     {   // The palette button is the folder row's second action, named « Personnaliser »; links keep « + » and « × ».
         bool found = false; for (const auto& n : drawer.AccessibleNodesForTest()) if (n.automationId == L"BookmarkCustomize." + std::to_wstring(demo.veille)) found = n.name == TR(folder_customize) && n.expand == 1;
         Check(found, "UIA: a folder row's « Personnaliser » button (collapsed)");
@@ -140,9 +151,8 @@ int wmain(int argc, wchar_t** argv) {
         Check(drawer.RenderForTest(root, file(L"1-tiroir-survol" + sfx).c_str(), dpi, 300, false), "1 drawer, Veille hovered");
         if (dpi == 192) {
             const float top = drawer.RowTopForTest(veille); const D2D1_RECT_F tile{Downloads::Panel::padding + BookmarksUI::Layout::indent, top, Downloads::Panel::padding + BookmarksUI::Layout::indent + 32, top + 32};
-            const auto body = GlyphPoint(tile, 18, bodyX, bodyY, k), emblem = GlyphPoint(tile, 18, paperX, paperY, k);
-            Check(Near(PngPixel(file(L"1-tiroir-survol@2x"), body.x, body.y), 0xE6AC3D), "drawer: Veille's folder in ambre #E6AC3D (18 DIP, board 245I-0)");
-            Check(Near(PngPixel(file(L"1-tiroir-survol@2x"), emblem.x, emblem.y), 0x61481A, 10), "drawer: its newspaper emblem in #61481A");
+            const int tinted = HuePixels(file(L"1-tiroir-survol@2x"), tile, k, orange), any = HuePixels(file(L"1-tiroir-survol@2x"), tile, k, -1);
+            Check(tinted > 40 && tinted * 10 >= any * 9, "drawer: Veille's glass folder in orange (« ambre » stored, 20 DIP, a2Q3T)");
             const auto b = Downloads::Panel::ActionBox(top, 1);
             Check(Near(PngPixel(file(L"1-tiroir-survol@2x"), static_cast<int>((b.left + 2) * k), static_cast<int>((b.top + 2) * k)), 0x333333, 2), "palette button hovered: #333333 (board 23DD-0)");
             // Owner's retouch (2026-11-26, capture 47): the palette glyph is the « × »'s colour (the row icons' white at 128),
@@ -159,31 +169,36 @@ int wmain(int argc, wchar_t** argv) {
             Check(std::abs(static_cast<int>(paletteHovered) - (0x33 + (255 - 0x33) * 128 / 255)) <= 4, "hovered: white at 128 / 255 over #333333 (the row icons' bitmaps)");
         }
         drawer.HoverForTest(0);
-        // 2 · The picker unfolded from the keyboard; focus moved to « rocket » (board 23OW-0).
+        // 2 · The picker unfolded from the keyboard; focus moved to « briefcase » (board 23OW-0, grid a2TAL 6 B).
         drawer.FocusForTest(BookmarksUI::RowHit(veille) + 2, true); drawer.KeyForTest(VK_RETURN);
-        Check(drawer.Picking() == demo.veille && drawer.PickerForTest().focus == P::Model::SwatchOf(5), "Enter on the palette: the picker unfolds, focus on the chosen colour (ambre)");
-        drawer.KeyForTest(VK_TAB); Check(drawer.PickerForTest().focus == P::Model::CellOf(15), "Tab: the grid, on the chosen icon (newspaper)");
-        for (int i = 0; i < 4; ++i) drawer.KeyForTest(VK_RIGHT);
-        Check(drawer.PickerForTest().focus == P::Model::CellOf(19) && drawer.Focus() == BookmarksUI::PickerBase + P::Model::CellOf(19), "arrows: rocket");
+        Check(drawer.Picking() == demo.veille && drawer.PickerForTest().focus == P::Model::SwatchOf(5), "Enter on the palette: the picker unfolds, focus on the chosen colour (orange)");
+        drawer.KeyForTest(VK_TAB); Check(drawer.PickerForTest().focus == P::Model::CellOf(0), "Tab: the grid, on the chosen icon (newspaper: the plain folder)");
+        drawer.KeyForTest(VK_RIGHT);
+        Check(drawer.PickerForTest().focus == P::Model::CellOf(1) && drawer.Focus() == BookmarksUI::PickerBase + P::Model::CellOf(1), "an arrow: briefcase, second as drawn (a2TAL case 4)");
         Check(drawer.PickerHintForTest().size() == 2, "hint: two lines (board 23RD-0)");
         drawer.SettleForTest(); drawer.ScrollForTest(0); Check(drawer.RenderForTest(root, file(L"2-selecteur-clavier" + sfx).c_str(), dpi, 470, true), "2 drawer, picker open, keyboard focus");   // the picker's fold settled (QC Adresse 16)
         if (dpi == 192) {
             const float pt = drawer.PickerTopForTest(); const float left = BookmarksUI::Layout::pickerLeft + P::padding, stops = pt + P::padding, grid = stops + P::swatch + P::gap;
-            const auto chosen = P::Stop(P::Model::CellOf(15), left, stops, grid), focus = P::Stop(P::Model::CellOf(19), left, stops, grid);
-            Check(Near(PngPixel(file(L"2-selecteur-clavier@2x"), static_cast<int>((chosen.left + 3) * k), static_cast<int>((chosen.top + 13) * k)), 0x463A24, 3), "chosen cell: ambre 20 % over #1E1E1E = #463A24 (23OC-0)");
+            const auto chosen = P::Stop(P::Model::CellOf(0), left, stops, grid, P::drawerGrid), focus = P::Stop(P::Model::CellOf(1), left, stops, grid, P::drawerGrid);
+            const auto last = P::Stop(P::count - 1, left, stops, grid, P::drawerGrid);
+            Check(last.right <= BookmarksUI::Layout::pickerRight - P::padding && last.right > BookmarksUI::Layout::pickerRight - P::padding - 1, "the grid's six columns fill the drawer's picker (a2TAL 6 D: cells of 35)");
+            Check(Near(PngPixel(file(L"2-selecteur-clavier@2x"), static_cast<int>((BookmarksUI::Layout::pickerRight - 3) * k), static_cast<int>((last.top + 3) * k)), 0x1E1E1E, 1), "nothing drawn past the last column (the picker's right padding)");
+            Check(Near(PngPixel(file(L"2-selecteur-clavier@2x"), static_cast<int>((chosen.left + 3) * k), static_cast<int>((chosen.top + 13) * k)), 0x482F27, 3), "chosen cell: orange 20 % over #1E1E1E = #482F27 (a2TAL: #242D4B for bleu)");
+            const D2D1_RECT_F other{focus.left + 6, focus.top + 6, focus.right - 6, focus.bottom - 6};
+            Check(HuePixels(file(L"2-selecteur-clavier@2x"), other, k, orange) > 100, "an unchosen cell: its glass folder in the folder's colour too (a2TAL)");
             Check(Near(PngPixel(file(L"2-selecteur-clavier@2x"), static_cast<int>((focus.left - 1) * k), static_cast<int>((focus.top + 13) * k)), 0xE6E6E6, 16), "focus ring: 2 DIP #E6E6E6 outside the cell (23OW-0)");
             Check(Near(PngPixel(file(L"2-selecteur-clavier@2x"), static_cast<int>((left - 6) * k), static_cast<int>((stops + 2) * k)), 0x1E1E1E, 1), "picker surface #1E1E1E (23F4-0)");
-            const auto ring = P::Stop(P::Model::SwatchOf(5), left, stops, grid);
+            const auto ring = P::Stop(P::Model::SwatchOf(5), left, stops, grid, P::drawerGrid);
             Check(Near(PngPixel(file(L"2-selecteur-clavier@2x"), static_cast<int>(((ring.left + ring.right) / 2) * k), static_cast<int>((ring.top + .75f) * k)), 0xFFFFFF, 40), "chosen swatch: its 1.5 DIP white ring (23FK-0)");
         }
         drawer.KeyForTest(VK_ESCAPE);
         Check(drawer.Picking() == 0 && drawer.Focus() == BookmarksUI::RowHit(veille) + 2, "Escape folds the picker, focus back on the palette button");
-        // 4 · No colour (Divers), opened with the pointer: the explanation instead of the keys.
+        // 4 · Never customised (Divers), opened with the pointer: grey chosen (owner: no « Sans couleur » any more).
         drawer.ActivateForTest(BookmarksUI::RowHit(divers) + 2, false);
-        Check(drawer.Picking() == demo.divers && drawer.PickerForTest().color == -1 && drawer.PickerForTest().icon == 0 && drawer.PickerForTest().focus == -1, "click on Divers' palette: picker on « Sans couleur », no keyboard focus");
+        Check(drawer.Picking() == demo.divers && drawer.PickerForTest().color == FolderStyle::greyColor && drawer.PickerForTest().icon == 0 && drawer.PickerForTest().focus == -1, "click on Divers' palette: picker on grey, no keyboard focus");
         std::wstring hint; for (const auto& l : drawer.PickerHintForTest()) hint += (hint.empty() ? L"" : L" ") + l;
-        Check(hint.find(L"Sans couleur ni ic") == 0 || hint.find(L"No color") == 0, "no colour: the board 4 explanation (240T-0)");
-        drawer.SettleForTest(); drawer.ScrollForTest(0); Check(drawer.RenderForTest(root, file(L"4-sans-couleur" + sfx).c_str(), dpi, 600, false), "4 drawer, no colour");
+        Check(hint == TR(folder_picker_hint_keys), "never customised: the keys' hint, as every folder");
+        drawer.SettleForTest(); drawer.ScrollForTest(0); Check(drawer.RenderForTest(root, file(L"4-gris" + sfx).c_str(), dpi, 600, false), "4 drawer, a folder never customised (grey)");
         drawer.ActivateForTest(BookmarksUI::RowHit(divers) + 2, false);
         Check(drawer.Picking() == 0, "the palette button again folds it");
     }
@@ -191,13 +206,13 @@ int wmain(int argc, wchar_t** argv) {
         said.clear(); const int before = visits;
         drawer.ActivateForTest(BookmarksUI::RowHit(divers) + 2, false);
         drawer.ActivateForTest(BookmarksUI::PickerBase + P::Model::SwatchOf(1), false);   // vert
-        Check(s.Find(demo.divers)->color == "vert" && s.Find(demo.divers)->icon.empty() && drawer.Rows()[divers].look.styled, "click on vert: Divers is green at once (drawer row follows)");
-        drawer.ActivateForTest(BookmarksUI::PickerBase + P::Model::CellOf(20), false);    // globe
+        Check(s.Find(demo.divers)->color == "vert" && s.Find(demo.divers)->icon.empty() && drawer.Rows()[divers].look.tint == GlassIcons::Vert, "click on vert: Divers is green at once (drawer row follows)");
+        drawer.ActivateForTest(BookmarksUI::PickerBase + P::Model::CellOf(6), false);     // globe
         Check(s.Find(demo.divers)->icon == "globe" && drawer.Picking() == demo.divers, "click on globe: applied, the picker stays");
         Check(!said.empty() && said.back() == TRF(folder_announce_icon, TR(folder_icon_globe)), "announced: « Icône : Monde »");
-        drawer.ActivateForTest(BookmarksUI::PickerBase + P::Model::SwatchOf(-1), false);
+        drawer.ActivateForTest(BookmarksUI::PickerBase + P::Model::SwatchOf(FolderStyle::greyColor), false);
         drawer.ActivateForTest(BookmarksUI::PickerBase + P::Model::CellOf(0), false);
-        Check(s.Find(demo.divers)->color.empty() && s.Find(demo.divers)->icon.empty() && !drawer.Rows()[divers].look.styled, "back to « Sans couleur » + the plain folder: the grey folder");
+        Check(s.Find(demo.divers)->color == "gris" && s.Find(demo.divers)->icon.empty() && drawer.Rows()[divers].look.tint == GlassIcons::Gris && drawer.Rows()[divers].look.glass == &GlassIcons::folder, "back to grey + the plain folder: the grey folder");
         Check(visits == before + 1 && visiting == demo.divers, "one visit while it stays open");
         drawer.KeyForTest(VK_ESCAPE); Check(visiting == 0 && drawer.Picking() == 0, "Escape ends the visit");
         // Delete on a folder row still removes (its first action), not the palette.
@@ -238,20 +253,25 @@ int wmain(int argc, wchar_t** argv) {
     // ---- The popover (right click → « Personnaliser… ») and the folder's menu (board 3) ---------------------------
     {
         FolderPicker::Popover pop; FolderPicker::Hooks ph; std::string lastIcon, lastColor;
-        ph.restyle = [&](unsigned id, const std::string& icon, const std::string& color) { lastIcon = icon; lastColor = color; return s.SetStyle(id, icon, color); };
+        ph.restyle = [&](unsigned id, const std::string& icon, const std::string& color) {   // as main.cpp's RestyleFolder: a part drawn as before keeps its key
+            lastIcon = icon; lastColor = color; const auto* n = s.Find(id); return n && s.SetStyle(id, FolderStyle::KeptIcon(icon, n->icon), FolderStyle::KeptColor(color, n->color)); };
         Check(pop.Create(instance, owner, root, ph), "popover created (never shown)");
         pop.OpenForTest(demo.veille, L"Veille", "newspaper", "ambre", false);
         for (UINT dpi : {96u, 192u}) Check(pop.RenderForTest(root, file(dpi == 96 ? L"3-popover" : L"3-popover@2x").c_str(), dpi, false), "3 popover");
         {   const float k = 2; const D2D1_RECT_F tile{FolderPicker::Layout::inset, FolderPicker::Layout::headerTop, FolderPicker::Layout::inset + 32, FolderPicker::Layout::headerTop + 32};
-            const auto body = GlyphPoint(tile, 18, bodyX, bodyY, k);
-            Check(Near(PngPixel(file(L"3-popover@2x"), body.x, body.y), 0xE6AC3D), "popover header: Veille's folder in ambre (23SG-0)");
+            Check(HuePixels(file(L"3-popover@2x"), tile, k, orange) > 40, "popover header: Veille's glass folder in orange (23SG-0)");
+            const auto c0 = P::Stop(P::Model::CellOf(0), FolderPicker::Layout::inset, FolderPicker::Layout::stopsTop, FolderPicker::Layout::gridTop);
+            const auto cl = P::Stop(P::count - 1, FolderPicker::Layout::inset, FolderPicker::Layout::stopsTop, FolderPicker::Layout::gridTop);
+            Check(c0.left == 14 && FolderPicker::Layout::width - cl.right == 14, "popover grid: 14 | 260 | 14 from the outer edges (a2TAL 6 B)");
+            Check(Near(PngPixel(file(L"3-popover@2x"), static_cast<int>((c0.left + 3) * k), static_cast<int>((c0.top + 13) * k)), 0x482F27, 3) &&
+                  Near(PngPixel(file(L"3-popover@2x"), static_cast<int>((c0.left - 1) * k), static_cast<int>((c0.top + 13) * k)), 0x1E1E1E, 1), "popover: the chosen cell starts 14 from the outer edge");
             Check(Near(PngPixel(file(L"3-popover@2x"), 2, 100), 0x1E1E1E, 1) && Near(PngPixel(file(L"3-popover@2x"), 0, 100), 0x2E2E2E, 6), "popover: #1E1E1E, 1 DIP #2E2E2E border (23SD-0)");
-            Check(std::fabs(FolderPicker::Layout::Height() - 180) < .01f && FolderPicker::Layout::width == 288, "popover 288 x 180");
+            Check(std::fabs(FolderPicker::Layout::Height() - 178) < .01f && FolderPicker::Layout::width == 288, "popover 288 x 178 (grid 6 x 2 of 40, a2TAL 6 B)");
         }
         pop.KeyForTest(VK_RIGHT); Check(pop.ModelForTest().focus == P::Model::SwatchOf(5), "popover keyboard: the first arrow focuses the chosen colour");
         pop.KeyForTest(VK_LEFT); pop.KeyForTest(VK_RETURN);
-        Check(lastColor == "rose" && s.Find(demo.veille)->color == "rose" && lastIcon == "newspaper", "popover: Left + Enter → rose, applied at once");
-        pop.ChooseForTest(P::Model::SwatchOf(5)); Check(s.Find(demo.veille)->color == "ambre", "popover click: back to ambre");
+        Check(lastColor == "rose" && s.Find(demo.veille)->color == "rose" && lastIcon.empty() && s.Find(demo.veille)->icon == "newspaper", "popover: Left + Enter → rose, applied at once; the stored « newspaper » stays");
+        pop.ChooseForTest(P::Model::SwatchOf(5)); Check(s.Find(demo.veille)->color == "ambre", "popover click: back to orange (key « ambre »)");
         int closed = 0; (void)closed;
         CM::Menu menu;
         const size_t links = s.CountLinks(demo.veille);
@@ -267,7 +287,7 @@ int wmain(int argc, wchar_t** argv) {
     auto chromeShot = [&](const std::wstring& name, UINT dpi, bool side, Sidebar::Mode mode, int hoverIndex, const std::vector<Chrome::BandItem>& items, std::wstring* tip = nullptr) {
         Chrome c; Motion::State m(false); c.SetMotion(&m);
         Check(SUCCEEDED(c.InitOffscreen(root, dpi, side ? 1178.f : 1180.f, side ? 738.f : 121.f)), "offscreen chrome");
-        c.sidebar = side; c.keyboardModality = false; c.bandShown = true; c.bandItems = items; c.address = AddressBar::Describe(L"https://www.lemonde.fr/", false);
+        c.sidebar = side; c.keyboardModality = false; c.bandShown = true; c.bandItems = items; c.SetProfileButton(L"Travail", ProfileIcons::Fill(L"briefcase"), D2D1::ColorF(0x6F / 255.f, 0xD0 / 255.f, 0x87 / 255.f), false);   // its glass icon (a2SSI) c.address = AddressBar::Describe(L"https://www.lemonde.fr/", false);
         if (side) { c.sidebarMode = mode; if (mode == Sidebar::Mode::Compact) { c.sidebarColumn = Sidebar::Compact::width; c.sidebarTitles = 0; } else { c.sidebarWidth = c.sidebarColumn = 232; } }
         const int hover = hoverIndex >= 0 ? BookmarkBase + hoverIndex : 0;
         if (hover) m.SetInteraction(hover, 0, Motion::Now() - std::chrono::milliseconds(500));
@@ -289,14 +309,14 @@ int wmain(int argc, wchar_t** argv) {
         if (dpi == 192) {
             Chrome c; Motion::State m(false); c.SetMotion(&m); c.InitOffscreen(root, dpi, 1180, 121); c.bandShown = true; c.bandItems = bar; c.Paint({L"x"}, 0, L"", false, 0, 0);
             const auto b0 = c.BandRect(0); const float cy = (b0.top + b0.bottom) / 2; const D2D1_RECT_F icon{b0.left + BookmarksBar::Layout::itemPad, cy - 8, b0.left + BookmarksBar::Layout::itemPad + 16, cy + 8};
-            Check(Near(PngPixel(file(L"6-barre@2x"), GlyphPoint(icon, 16, bodyX, bodyY, k).x, GlyphPoint(icon, 16, bodyX, bodyY, k).y), 0x6FD087), "top bar: Travail's folder in vert #6FD087 (16 DIP, 243X-0)");
+            Check(HuePixels(file(L"6-barre@2x"), icon, k, vert, 15) > 30, "top bar: Travail's glass folder in vert (16 DIP, a2TAL)");
         }
         chromeShot(L"6-grille" + sfx, dpi, true, Sidebar::Mode::Complete, -1, bar);
         chromeShot(L"6-colonne" + sfx, dpi, true, Sidebar::Mode::Compact, -1, bar);
         if (dpi == 192) {
             Chrome c; Motion::State m(false); c.SetMotion(&m); c.InitOffscreen(root, dpi, 1178, 738); c.sidebar = true; c.bandShown = true; c.bandItems = bar; c.sidebarWidth = c.sidebarColumn = 232; c.Paint({L"x"}, 0, L"", false, 0, 0);
-            const auto t = c.BandRect(2); const auto body = GlyphPoint(t, 20, bodyX, bodyY, k), emblem = GlyphPoint(t, 20, paperX, paperY, k);
-            Check(Near(PngPixel(file(L"6-grille@2x"), body.x, body.y), 0xE6AC3D) && Near(PngPixel(file(L"6-grille@2x"), emblem.x, emblem.y), 0x61481A, 10), "side grid: Veille 20 DIP, ambre with its #61481A emblem (243H-0)");
+            const auto t = c.BandRect(2);
+            Check(HuePixels(file(L"6-grille@2x"), t, k, orange) > 40, "side grid: Veille's glass folder in orange (18 DIP, a2SSI)");
         }
     }
     // The drawer's « 6 » and long-name states, and the menus.
@@ -319,8 +339,7 @@ int wmain(int argc, wchar_t** argv) {
         auto moveSix = MoveTo(six, six.Find(demo.travail)->children.front());
         Check(menu.RenderForTest(moveSix, root, 96, file(L"6-deplacer-vers").c_str(), 2) && menu.RenderForTest(moveSix, root, 192, file(L"6-deplacer-vers@2x").c_str(), 2), "6 « Déplacer vers »");
         {   // The menu's folder rows: the 18 DIP glyph in the leading column — sampled on Veille (Travail is dimmed: the current folder).
-            bool amber = false; for (int y = 0; y < 300 && !amber; ++y) for (int x = 0; x < 70 && !amber; ++x) amber = Near(PngPixel(file(L"6-deplacer-vers@2x"), x, y), 0xE6AC3D, 3);
-            Check(amber, "« Déplacer vers »: Veille's folder in ambre (246N-0)");
+            Check(HuePixels(file(L"6-deplacer-vers@2x"), {0, 0, 35, 150}, 2, orange) > 40, "« Déplacer vers »: Veille's glass folder in orange (246N-0)");
         }
         float w = 0; Check(menu.RenderForTest(moveSix, root, 96, file(L"5-deplacer-vers").c_str(), -1, &w) && menu.RenderForTest(moveSix, root, 192, file(L"5-deplacer-vers@2x").c_str()), "5 « Déplacer vers » (long name)");
         Check(w <= CM::Layout::maxWidth, "the menu stays within its 440 DIP");

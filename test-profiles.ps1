@@ -31,6 +31,12 @@ if ($LASTEXITCODE -ne 0) { throw 'Profile colour test compilation failed.' }
 & "$out\profile_color_test.exe"
 if ($LASTEXITCODE -ne 0) { throw 'Profile colour checks failed.' }
 
+# Jiggicons glass icons (src/glass-icons.h, src/icon-tint.h): tables, the designer's colour rule against Paper, stored keys.
+& $gxx -std=c++17 -Wall -Wextra -Werror -pedantic -static tests/glass_icons_test.cpp -o "$out\glass_icons_test.exe"
+if ($LASTEXITCODE -ne 0) { throw 'Glass icons test compilation failed.' }
+& "$out\glass_icons_test.exe"
+if ($LASTEXITCODE -ne 0) { throw 'Glass icons checks failed.' }
+
 & $gxx -std=c++17 -O1 -Wall -Wextra -Werror -static -municode tests/profiles_test.cpp -o "$out\profiles_test.exe"
 if ($LASTEXITCODE -ne 0) { throw 'Profiles test compilation failed.' }
 & "$out\profiles_test.exe"
