@@ -44,6 +44,8 @@ EL = 'h1.hero-title'
 SCREEN = 'BrowserAnnotationOnboarding'   # the « Ton agent » screen's window class (src/annotation-onboarding.h)
 VK_TAB, VK_RETURN, VK_SHIFT, VK_CONTROL, VK_ESCAPE = 0x09, 0x0D, 0x10, 0x11, 0x1B
 u32 = ctypes.WinDLL('user32', use_last_error=True)
+u32.SetForegroundWindow.argtypes = [W.HWND]; u32.GetForegroundWindow.restype = W.HWND
+u32.GetWindowThreadProcessId.argtypes = [W.HWND, ctypes.c_void_p]; u32.GetClassNameW.argtypes = [W.HWND, W.LPWSTR, ctypes.c_int]
 SPI_GET, SPI_SET = 0x1042, 0x1043
 
 
@@ -59,6 +61,12 @@ def press(vk, ctrl=False, shift=False):
     """A key for the window that holds the keyboard. Real window: a real key press (keybd_event, to whatever is in front);
     hidden desktop: WM_KEYDOWN / WM_KEYUP posted to the focus window, the modifiers set in its thread's key state."""
     if REAL:
+        def front_pid():
+            pid = W.DWORD(0); u32.GetWindowThreadProcessId(u32.GetForegroundWindow(), ctypes.byref(pid)); return pid.value
+        if front_pid() != B.pid:   # the screen gone, Windows may give the foreground back to another program: the browser's window again
+            bring_front(B.main_window()); time.sleep(0.3)
+        if front_pid() != B.pid:   # never a real key to another program's window
+            R.step(f'real key {vk:#x}: the window in front is the test browser\'s', False, front_class()); return
         mods = ([VK_CONTROL] if ctrl else []) + ([VK_SHIFT] if shift else [])
         for v in mods + [vk]:
             u32.keybd_event(v, 0, 0, 0); time.sleep(0.03)
@@ -67,6 +75,22 @@ def press(vk, ctrl=False, shift=False):
         return
     h, _ = B.focus_window()
     B.post_key(vk, ctrl=ctrl, shift=shift, target=h or B.main_window())
+
+
+def front_class():
+    buf = ctypes.create_unicode_buffer(128); u32.GetClassNameW(u32.GetForegroundWindow(), buf, 128); return buf.value
+
+
+def bring_front(h):
+    """Real window: the test starts from a background job, so the browser cannot take the foreground by itself (the
+    server's terminal stays in front). An Alt tap (a real input of this process) lets SetForegroundWindow pass."""
+    VK_MENU = 0x12
+    for _ in range(3):
+        u32.keybd_event(VK_MENU, 0, 0, 0); u32.keybd_event(VK_MENU, 0, 2, 0)
+        u32.SetForegroundWindow(h); time.sleep(0.4)
+        if u32.GetForegroundWindow() == h:
+            return True
+    return False
 
 
 def bubble_open():
@@ -87,8 +111,11 @@ def open_screen(label):
     R.step(f'{label}: « Installer » of the model menu opens the « Ton agent » screen, which holds the keyboard', ok and focus == SCREEN,
            {'focus': focus, 'log': [l for l in D.log_since(m).splitlines() if 'TON AGENT' in l][-3:]})
     if REAL:
-        fg = u32.GetForegroundWindow(); buf = ctypes.create_unicode_buffer(128); u32.GetClassNameW(fg, buf, 128)
-        R.step(f'{label}: the screen is the window in front (real key presses go to it)', buf.value == SCREEN, buf.value)
+        scr = B.window(SCREEN)
+        if scr and u32.GetForegroundWindow() != scr:
+            bring_front(scr); time.sleep(0.3)
+        R.step(f'{label}: the screen is the window in front (real key presses go to it)', front_class() == SCREEN and B.focus_window()[1] == SCREEN,
+               {'front': front_class(), 'focus': B.focus_window()[1]})
     return ok and focus == SCREEN
 
 
