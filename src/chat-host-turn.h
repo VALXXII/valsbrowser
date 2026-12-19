@@ -189,6 +189,11 @@ void DetectAgents(std::function<void()> then = nullptr) {
 void StartSession();
 // Downloads the private Node and the adapter (pinned fingerprints), with the progress in the panel, then starts.
 std::shared_ptr<std::atomic<bool>> prepareCancel;
+// QC chat 3: the strip's words for a failed download — the step and its cause, the strip's « Réessayer » is the next step
+std::wstring PrepareFailedText(AgentRuntime::PrepareError e) {
+    using PW = ChatAgentStatus::PrepareWhy; const PW why = ChatAgentStatus::WhyPrepareFailed(e);
+    return TRF(chat_agent_prepare_failed, why == PW::Network ? TR(chat_agent_why_network) : why == PW::Disk ? TR(chat_agent_why_disk) : why == PW::Damaged ? TR(chat_agent_why_damaged) : TR(chat_agent_why_misc));
+}
 void PrepareAgent(const std::string& id, std::function<void(bool)> then) {
     const auto* def = AgentOf(id); if (!def || preparing) { if (then) then(false); return; }
     // « Ton agent » (Val's decision via Fix, 24/11): without a usable CLI — missing, too old, Claude Desktop only, a failed
@@ -241,7 +246,7 @@ void PrepareAgent(const std::string& id, std::function<void(bool)> then) {
                 if (const auto* def = AgentOf(id)) { AgentStatus::Status s = AgentStatus::Get(def->rt); s.runtimeReady = ok; ApplyStatus(id, s); AgentStatus::Refresh(def->rt); }
                 a.prepared = ok;
             }
-            else { a.status = "error"; a.detail = TR(chat_agent_unavailable);
+            else { a.status = "error"; a.prepareError = shared->result.error; a.detail = PrepareFailedText(shared->result.error);   // QC chat 3: « Préparation échouée : <cause> », never « Indisponible »
                 if (!turn.active) { Acp::Error e; e.code = Acp::ErrorCode::NeedsPrepare; SendError(ProblemFor(e, id), std::string(AgentRuntime::PrepareErrorName(shared->result.error)) + " " + shared->result.detail); } }   // a waiting turn says it itself
             SendState(); if (then) then(ok);
         });
@@ -430,7 +435,7 @@ void OnStarted(const Acp::StartResult& r) {
         Strip("auth", "danger", TRF(chat_strip_disconnected, W(Agent().name)), "connect", TR(chat_action_connect));
         break;
     case Acp::StartState::NotInstalled: info.status = "notInstalled"; info.detail = TR(chat_agent_not_installed); break;
-    default: info.status = "error"; info.detail = r.error.code == Acp::ErrorCode::CliTooOld ? TR(chat_agent_too_old) : TR(chat_agent_unavailable); break;
+    default: info.status = "error"; info.detail = r.error.code == Acp::ErrorCode::CliTooOld ? TR(chat_agent_too_old) : TRF(chat_agent_unavailable, W(Agent().name)); break;   // QC chat 3: « X n'a pas pu démarrer », never « Indisponible »
     }
     // not ready: no process is left. The object is kept after AuthRequired only (Session::Authenticate starts from it).
     if (session && r.state != Acp::StartState::AuthRequired) { session->Dispose(); disposed.push_back(std::move(session)); session.reset(); }
@@ -969,7 +974,7 @@ bool PromptModeReady() {
     const std::string want = WantedMode(mv);
     if (turn.modeFixed || want.empty()) {
         Diag(L"prompt refused: the session stays in « " + W(mv.current) + L" » (" + (modeRefused ? L"mode change refused" : L"a mode that asks for nothing") + L")");   // i18n-exempt: log detail
-        turn.modeWait = false; Acp::Error e; e.code = Acp::ErrorCode::Protocol; e.detail = "session/set_mode"; turn.failure = e; FinishTurn("error"); return false;
+        turn.modeWait = false; Acp::Error e; e.code = Acp::ErrorCode::Protocol; e.detail = "session/set_mode"; turn.failure = e; turn.problem = ModeProblem(); FinishTurn("error"); return false;
     }
     turn.modeFixed = turn.modeWait = true; SetAgentMode(want); return false;
 }
@@ -987,7 +992,7 @@ void ModeRefused(const Acp::Event& e) {
     const auto mv = ModesOf(agentId, agentInfo[agentId]);
     if (modeAwaited.empty() || (e.request == "set_config_option" && !mv.viaOption && mv.map.planOption.empty())) return;   // a model or an effort, not the mode
     modeAwaited.clear(); modeRefused = true;
-    if (turn.active && turn.modeWait && !turn.promptSent) { turn.modeWait = false; Diag(L"prompt refused: the mode was not applied"); turn.failure = e.error; if (turn.failure.Ok()) turn.failure.code = Acp::ErrorCode::Protocol; FinishTurn("error"); }   // i18n-exempt: log detail
+    if (turn.active && turn.modeWait && !turn.promptSent) { turn.modeWait = false; Diag(L"prompt refused: the mode was not applied"); turn.failure = e.error; if (turn.failure.Ok()) turn.failure.code = Acp::ErrorCode::Protocol; turn.problem = ModeProblem(); FinishTurn("error"); }   // i18n-exempt: log detail
 }
 void SendPrompt() {
     if (!turn.active || !session || !sessionReady) return;
@@ -1024,7 +1029,7 @@ void BeginSnapshotThenPrompt() {
                  if (!turn.active || turn.id != turnId) { if (out->r.ok()) { auto s = Snapshots(); Ann::Run([s] { const std::vector<std::string> none; s->EndTurn(nullptr, nullptr, &none); }, nullptr); } return; }
                  Diag(L"snapshot before the turn: " + W(CS::StatusName(out->r.status)) + L", " + std::to_wstring(out->stats.files) + L" files, " + Ann::Ms(out->stats.milliseconds) + L" ms" + (out->r.detail.empty() ? L"" : L" — " + W(out->r.detail)));
                  turn.snapshot = out->r.ok(); turn.snapshotTurn = out->id;
-                 if (out->r.status == CS::Status::TurnOpen) { Problem p; p.title = TR(chat_err_generic_title); p.message = TR(chat_strip_other_window); turn.problem = p; FinishTurn("error"); return; }
+                 if (out->r.status == CS::Status::TurnOpen) { Problem p; p.title = TR(chat_err_folder_busy_title); p.message = TR(chat_strip_other_window); turn.problem = p; FinishTurn("error"); return; }
                  if (!turn.snapshot) Strip("undo", "neutral", TR(chat_strip_no_undo)); else ClearStrip("undo");
                  if (turn.cancelled) { FinishTurn("cancelled"); return; }
                  SendPrompt();
@@ -1036,6 +1041,7 @@ void StartTurn(const std::string& text, const std::vector<std::string>& elementI
     turn = Turn{}; turn.active = true; turn.id = "t" + std::to_string(++convo.turnSeq); turn.text = text; turn.startedMs = Ann::NowMs();
     for (const auto& id : elementIds) if (auto it = composerElements.find(id); it != composerElements.end()) { turn.elements.push_back(std::move(it->second)); composerElements.erase(it); }
     for (const auto& id : attachmentIds) if (auto it = composerAttachments.find(id); it != composerAttachments.end()) { turn.attachments.push_back(std::move(it->second)); composerAttachments.erase(it); }
+    KeepSentParts(turn.id, turn.elements, turn.attachments);   // QC chat 13: « Modifier » sends them again
     if (auto t = ChatTab()) turn.navStamp = t->navStamp;
     auto& head = convo.data.head; const auto now = BA::SystemNow();
     // the user's own words: the request without the chips' labels (they sit in the text where they were typed)
@@ -1220,28 +1226,74 @@ void ProcessQueue() {
 }
 
 // ---------------------------------------------------------------- undo (contract C)
-void Undo(const std::string& panelTurn, const std::string& checkpoint) {
-    auto fail = [&](I18n::Id why) { SJ::Value m = SJ::Value::Obj(); m.Set("turnId", Str(panelTurn)); m.Set("ok", SJ::Value::Bool(false)); m.Set("message", Str(T8(why))); Send("turn.undone", std::move(m)); };
-    if (turn.active) { fail(I18n::Id::chat_undo_busy); return; }
-    if (folder.empty()) { fail(I18n::Id::chat_undo_gone); return; }
-    std::string snapshotTurn; if (checkpoint.empty()) { auto it = snapshotOfTurn.find(panelTurn); if (it == snapshotOfTurn.end()) { fail(I18n::Id::chat_undo_gone); return; } snapshotTurn = it->second; }
+// QC chat 6 (and 13, 14): why an undo or a « Revenir » did not go through, in words the person can act on — its kind, the
+// first file concerned (its NAME only: no path on screen) and the store's technical words (cleaned: the tooltip of 13 / 14,
+// the log). A file held open or read-only is not « changed since » (the store refuses it before touching anything: InUse).
+struct UndoWhy { std::string kind, file, detail; };
+UndoWhy UndoWhyOf(const CS::Result& r) {
+    UndoWhy w; const auto name = [](const std::string& p) { const auto at = p.find_last_of("/\\"); return at == std::string::npos ? p : p.substr(at + 1); };
+    const auto first = [&](CS::ConflictReason why) -> const CS::Conflict* { for (const auto& c : r.conflicts) if (c.reason == why) return &c; return nullptr; };
+    switch (r.status) {
+    case CS::Status::Conflict:
+        if (const auto* c = first(CS::ConflictReason::InUse)) { w.kind = "locked"; w.file = name(c->path); w.detail = std::string(CS::ConflictReasonName(c->reason)) + " · " + c->path; }
+        else if (const auto* l = first(CS::ConflictReason::SnapshotLost)) { w.kind = "damaged"; w.file = name(l->path); w.detail = std::string(CS::ConflictReasonName(l->reason)) + " · " + l->path; }
+        else { w.kind = "conflict"; if (!r.conflicts.empty()) { w.file = name(r.conflicts.front().path); w.detail = std::string(CS::ConflictReasonName(r.conflicts.front().reason)) + " · " + r.conflicts.front().path; } }
+        break;
+    case CS::Status::Partial: w.kind = "partial"; if (!r.failed.empty()) w.file = name(r.failed.front()); break;   // the others went back: the turns are undone
+    case CS::Status::NotFound: case CS::Status::AlreadyUndone: w.kind = "gone"; break;
+    case CS::Status::TurnOpen: w.kind = "busy"; break;
+    case CS::Status::Busy: w.kind = "storeBusy"; break;
+    case CS::Status::Corrupt: w.kind = "damaged"; break;
+    default: w.kind = "store"; break;   // IoError, NoProject, InvalidProject: Browser's own copies could not be read or written
+    }
+    if (w.detail.empty()) w.detail = r.detail;
+    w.detail = ChatReason::Clean(w.detail, ThisUserName(), 200);   // never a user's folder, a secret, markup
+    return w;
+}
+// The sentence of « Tout annuler » for each kind: the cause, then what to do (the Revenir surfaces word their own, 13 / 14)
+std::wstring UndoSentence(const UndoWhy& w) {
+    const std::wstring f = W(w.file);
+    if (w.kind == "locked") return TRF(chat_undo_locked, f);
+    if (w.kind == "damaged") return TR(chat_undo_damaged);
+    if (w.kind == "partial") return TRF(chat_undo_partial, f);
+    if (w.kind == "gone") return TR(chat_undo_gone);
+    if (w.kind == "busy") return TR(chat_undo_busy);
+    if (w.kind == "storeBusy") return TR(chat_undo_store_busy);
+    if (w.kind == "conflict") return TR(chat_undo_conflict);
+    return TR(chat_err_undo);
+}
+void SendUndoFailed(const std::string& panelTurn, const UndoWhy& w, const CS::Result* r) {
+    SJ::Value m = SJ::Value::Obj(); m.Set("turnId", Str(panelTurn)); m.Set("ok", SJ::Value::Bool(false));
+    if (w.kind == "conflict" && r) { SJ::Value cs = SJ::Value::Arr(); for (const auto& c : r->conflicts) { if (cs.items.size() >= 30) break; cs.Push(Str(c.path)); } m.Set("conflicts", std::move(cs)); }
+    m.Set("message", Str(UndoSentence(w))); m.Set("why", Str(w.kind));
+    if (!w.file.empty()) m.Set("file", Str(w.file));
+    if (!w.detail.empty()) m.Set("detail", Str(w.detail));
+    Send("turn.undone", std::move(m));
+}
+// `once` (an edit's restore, a « Revenir »): a failure is answered once, to the turn that asked — a partial restore names
+// the turns it did undo, which may not hold that turn, and the panel shows the failure in its editor or its question
+void Undo(const std::string& panelTurn, const std::string& checkpoint, bool once = false) {
+    auto fail = [&](const char* kind) { UndoWhy w; w.kind = kind; Diag(L"undo refused: " + W(std::string(kind))); SendUndoFailed(panelTurn, w, nullptr); if (auto next = std::move(afterUndo)) { afterUndo = nullptr; next(false); } };   // i18n-exempt: log detail
+    if (turn.active) { fail("busy"); return; }
+    if (folder.empty()) { fail("gone"); return; }
+    std::string snapshotTurn; if (checkpoint.empty()) { auto it = snapshotOfTurn.find(panelTurn); if (it == snapshotOfTurn.end()) { fail("gone"); return; } snapshotTurn = it->second; }
     auto out = std::make_shared<CS::Result>(); auto store = Snapshots(); const std::wstring dir = folder;
     Ann::Run([out, store, dir, snapshotTurn, checkpoint] {
             *out = store->Open(dir); if (out->status != CS::Status::Ok && out->status != CS::Status::Conflict) return;
             *out = checkpoint.empty() ? store->UndoTurn(snapshotTurn) : store->Restore(checkpoint);
         },
-        [out, panelTurn, checkpoint] {
+        [out, panelTurn, checkpoint, once] {
             Diag(std::wstring(checkpoint.empty() ? L"undo turn: " : L"restore checkpoint: ") + W(CS::StatusName(out->status)) + L", " + std::to_wstring(out->restored.size()) + L" file(s) put back" + (out->detail.empty() ? L"" : L" — " + W(out->detail)));
             // every panel turn whose snapshot turn was undone
             std::vector<std::string> turns; for (const auto& id : out->undoneTurns) for (const auto& p : snapshotOfTurn) if (p.second == id) turns.push_back(p.first);
             if (turns.empty() && !panelTurn.empty()) turns.push_back(panelTurn);
             const bool ok = out->ok();
+            const UndoWhy why = ok ? UndoWhy{} : UndoWhyOf(*out);
+            if (!ok && once) turns.assign(1, panelTurn);
             for (const auto& t : turns) {
+                if (!ok) { SendUndoFailed(t, why, out.get()); continue; }   // QC chat 6: its cause and what to do
                 SJ::Value m = SJ::Value::Obj(); m.Set("turnId", Str(t)); m.Set("ok", SJ::Value::Bool(ok));
-                if (!ok) {
-                    if (out->status == CS::Status::Conflict) { SJ::Value cs = SJ::Value::Arr(); for (const auto& c : out->conflicts) { if (cs.items.size() >= 30) break; cs.Push(Str(c.path)); } m.Set("conflicts", std::move(cs)); m.Set("message", Str(T8(I18n::Id::chat_undo_conflict))); }
-                    else m.Set("message", Str(T8(out->status == CS::Status::NotFound || out->status == CS::Status::AlreadyUndone ? I18n::Id::chat_undo_gone : out->status == CS::Status::TurnOpen ? I18n::Id::chat_undo_busy : I18n::Id::chat_err_undo)));
-                } else for (auto& item : convo.data.items) { const auto* ty = item.Get("type"); const auto* id = item.Get("turnId"); if (ty && ty->string == "turn.end" && id && id->string == t) { item.Set("undoable", SJ::Value::Bool(false)); item.Set("undone", SJ::Value::Bool(true)); } }
+                for (auto& item : convo.data.items) { const auto* ty = item.Get("type"); const auto* id = item.Get("turnId"); if (ty && ty->string == "turn.end" && id && id->string == t) { item.Set("undoable", SJ::Value::Bool(false)); item.Set("undone", SJ::Value::Bool(true)); } }
                 Send("turn.undone", std::move(m));
             }
             if (ok) { SaveConvo(); doneMarkSelector.clear(); ApplyMark("clear", ""); if (auto t = ChatTab()) turnNavStamp = t->navStamp; AfterTurnPage(out->restored); }

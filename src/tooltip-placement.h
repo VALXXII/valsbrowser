@@ -39,6 +39,17 @@ inline Result Place(RECT anchor, SIZE size, RECT bounds, int gap, int margin) {
     return r;
 }
 
+// QA Fenêtres 14 (Paper « Nom long dans un menu, infobulle »): a menu row's tip stands beside the menu, `gap` px to its
+// right with its top on the row's top; on the left when the right has less than `room` px (the widest tip + gap + margin);
+// then kept `margin` px inside `bounds`. `anchor`: the menu's left and right edges at the row's top and bottom.
+inline Result Beside(RECT anchor, SIZE size, RECT bounds, int gap, int margin, int room) {
+    Result r;
+    LONG x = bounds.right - anchor.right >= room ? anchor.right + gap : anchor.left - gap - size.cx;
+    x = std::max<LONG>(bounds.left + margin, std::min<LONG>(x, bounds.right - margin - size.cx));
+    const LONG y = std::max<LONG>(bounds.top + margin, std::min<LONG>(anchor.top, bounds.bottom - margin - size.cy));
+    r.at = {x, y}; r.arrowX = 0; return r;
+}
+
 // Above `over` (the card the anchor sits in), centred on `anchor` and kept inside `bounds` as Place does, `gap` over the
 // card's top. False when there is no room above: the caller then places the tip as usual (Place).
 inline bool PlaceAbove(RECT anchor, RECT over, SIZE size, RECT bounds, int gap, int margin, Result& r) {

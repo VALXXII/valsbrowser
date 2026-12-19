@@ -20,6 +20,14 @@ int main() {
     Check(Near(ST::Look::Height(true), 56) && Near(ST::Look::Height(false), 34), "box: 56 high with the address line, 34 with the title alone (1 + 6 + 20 + 2 + 20 + 6 + 1)");
     Check(Near(ST::Look::Width(150, 80, true), 168) && Near(ST::Look::Width(40, 120, true), 158), "box: 2 + 16 + the longer line (the address line: 14 + 6 + its text)");
     Check(Near(ST::Look::Width(900, 0, false), 300), "box: 300 at most (an ellipsis beyond)");
+    // « Onglets » 16 / 17 A: the title on up to 3 lines, the address line, the compact column's hint line.
+    Check(Near(ST::Look::Height(1, true, false), 56) && Near(ST::Look::Height(2, true, false), 76) && Near(ST::Look::Height(3, true, false), 96), "16: complete column, 1 / 2 / 3 title lines with the address: 56 / 76 / 96");
+    Check(Near(ST::Look::Height(1, true, true), 78) && Near(ST::Look::Height(2, true, true), 98) && Near(ST::Look::Height(3, true, true), 118), "17 A: compact column, with the hint line: 78 / 98 / 118");
+    Check(Near(ST::Look::Height(1, false, true), 56) && Near(ST::Look::Height(1, false, false), 34), "17 A: no address: the hint right under the title (56), the title alone 34");
+    Check(Near(ST::Look::Height(9, true, true), 118) && Near(ST::Look::maxHeight, 118), "16: never more than 3 title lines; the offscreen surface fits the highest box");
+    Check(Near(ST::Look::Height(1, false, false), ST::Look::Height(false)) && Near(ST::Look::Height(1, true, false), ST::Look::Height(true)), "unchanged for a one-line title without the hint");
+    Check(Near(ST::Look::Width(80, 60, true, 236), 254) && Near(ST::Look::Width(80, 60, true, 0), 98), "17 A: the box is as wide as the hint when it is the longest line");
+    Check(Near(ST::Look::textWidth, 282), "16: the title wraps in 282 (300 - 2 - 16)");
     Check(ST::Look::surfaceRgb == 0x171717 && ST::Look::borderRgb == 0x2B2B2B && ST::Look::titleRgb == 0xE8E8E8 && ST::Look::addressRgb == 0x8B8B8B && Near(ST::Look::radius, 6), "box: #171717, 1 px #2B2B2B, radius 6, title #E8E8E8, address #8B8B8B");
     // ---- place ----
     {   const ST::Box plate{4, 110, 36, 142};   // the compact column's 32 plate (Paper 26PL-0)

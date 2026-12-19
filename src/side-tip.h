@@ -19,9 +19,22 @@ inline constexpr float border = 1, padX = 8, padY = 6, lineGap = 2, line = 20, t
 inline constexpr unsigned surfaceRgb = 0x171717, borderRgb = 0x2B2B2B, titleRgb = 0xE8E8E8, addressRgb = 0x8B8B8B;
 // 34 high with the title only (no address: a new tab, a folder), 56 with both lines.
 inline constexpr float Height(bool address) { return 2 * border + 2 * padY + line + (address ? lineGap + line : 0); }
-// From the lines' measured text widths (DIP): the longer one, capped at 300 (beyond: an ellipsis).
-inline float Width(float title, float address, bool hasAddress) {
-    const float inner = std::max(title, hasAddress ? icon + iconGap + address : 0.f);
+// Quality review 16/12, « Onglets » 16 / 17 A (Designer's boards, valeurs-onglets-panneau.md): the title wraps at its
+// spaces (a word longer than the line is cut where it must), 3 lines at most, the 3rd ending with « … » beyond; under the
+// address, in the compact column only, the hint line « Clic milieu ou clic droit › Fermer » (14/20 #8B8B8B, no icon,
+// aligned on the title). 2 + 12 + 20 per title line, + 22 for the address, + 22 for the hint: 56 / 76 / 96 in the
+// complete column, 78 / 98 / 118 in the compact one.
+inline constexpr int maxTitleLines = 3;
+inline constexpr unsigned hintRgb = addressRgb;
+inline constexpr float textWidth = maxWidth - 2 * border - 2 * padX;   // 282: where the title is measured and wraps
+inline constexpr float Height(int titleLines, bool address, bool hint) {
+    return 2 * border + 2 * padY + line * (titleLines < 1 ? 1 : titleLines > maxTitleLines ? maxTitleLines : titleLines) + (address ? lineGap + line : 0) + (hint ? lineGap + line : 0);
+}
+inline constexpr float maxHeight = 2 * border + 2 * padY + line * maxTitleLines + 2 * (lineGap + line);
+// From the lines' measured text widths (DIP): the longer one, capped at 300 (beyond: an ellipsis). A title that wraps
+// is wider than 282: the box takes 300.
+inline float Width(float title, float address, bool hasAddress, float hint = 0) {
+    const float inner = std::max({title, hasAddress ? icon + iconGap + address : 0.f, hint});
     return std::min(maxWidth, std::ceil(2 * border + 2 * padX + inner));
 }
 }

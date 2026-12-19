@@ -245,9 +245,9 @@ try:
     key("Enter")
     check(menu() and labels(menu())[0] == "‹Plus de modèles" and active() == "Opus 5", "panel: Entrée on « Plus de modèles » opens its list again", active())
     key("Escape")
-    check(cdp.js("!document.querySelector('.menu')") and cdp.js("document.activeElement === document.querySelector('.model .m')"), "panel: Échap closes the menu (as before), the focus back on its button")
+    check(cdp.js("!document.querySelector('.menu:not(.menu-out)')") and cdp.js("document.activeElement === document.querySelector('.model .m')"), "panel: Échap closes the menu (as before), the focus back on its button")
     load("128-panneau-plus"); click_row("GPT-5.4")
-    check(posted(["setModel", "setAgent"])[-1:] == [{"type": "setModel", "id": "gpt-5.4", "agentId": "codex"}] and cdp.js("!document.querySelector('.menu')"),
+    check(posted(["setModel", "setAgent"])[-1:] == [{"type": "setModel", "id": "gpt-5.4", "agentId": "codex"}] and cdp.js("!document.querySelector('.menu:not(.menu-out)')"),
           "panel: a model chosen in « Plus de modèles » is told to the host (setModel), the menu closes", posted(["setModel", "setAgent"])[-1:])
 
     # ---------------------------------------------------------------- the « latest » rule, for any agent (nothing written per model)
@@ -255,11 +255,11 @@ try:
         cdp.js("window.devHost.send({type:'state',agents:[{id:'claude-code',name:'Claude Code',icon:'claude',status:'ready',models:" + json.dumps(models_a) + "},"
                "{id:'codex',name:'Codex',icon:'codex',status:'ready',models:" + json.dumps(models_b or [{"id": "x", "label": "X 1"}]) + "}],agentId:'claude-code',model:" + json.dumps(models_a[0]["id"]) + "})")
         time.sleep(.1)
-        if cdp.js("!!document.querySelector('.menu')"): key("Escape")
+        if cdp.js("!!document.querySelector('.menu:not(.menu-out)')"): key("Escape")
         cdp.js("document.querySelector('.model .m').click()"); time.sleep(.15); first = labels(menu())
         cdp.js("document.querySelector('.menu .mi[data-key=more]')&&document.querySelector('.menu .mi[data-key=more]').click()"); time.sleep(.15)
         more = labels(menu()) if menu() and menu()["label"] == "Plus de modèles" else []
-        if cdp.js("!!document.querySelector('.menu')"): key("Escape")
+        if cdp.js("!!document.querySelector('.menu:not(.menu-out)')"): key("Escape")
         return first, more
     load("128-panneau")
     f1, m1 = rule([{"id": "a", "label": "Opus 5.5"}, {"id": "b", "label": "Opus 5.5 (1M context)"}, {"id": "c", "label": "Opus Plan"}, {"id": "d", "label": "Sonnet 5.5", "isDefault": True},
@@ -294,7 +294,7 @@ try:
     check(active().startswith("GPT-5.5") and next(r for r in menu()["rows"] if r.get("t") == "GPT-5.5")["hint"], "panel: keyboard focus on Codex's model shows the hint too", active())
     n0 = len(posted(["setModel", "setAgent", "newChat"])); click_row("Opus 5.5")
     sent = posted(["setModel", "setAgent", "newChat"])[n0:]
-    check(sent == [{"type": "setModel", "id": "opus", "agentId": "claude-code"}] and cdp.js("document.querySelectorAll('.um').length") == 1 and cdp.js("!document.querySelector('.menu')"),
+    check(sent == [{"type": "setModel", "id": "opus", "agentId": "claude-code"}] and cdp.js("document.querySelectorAll('.um').length") == 1 and cdp.js("!document.querySelector('.menu:not(.menu-out)')"),
           "panel: another Claude Code model — setModel to the same agent, the chat stays, menu closed", sent)
     cdp.js("document.querySelector('.model .m').click()"); time.sleep(.15)
     n0 = len(posted(["setModel", "setAgent", "newChat"])); click_row("GPT-5.5"); time.sleep(.2)
@@ -320,11 +320,11 @@ try:
     check(render_ok(r3, 400), "render: Codex not connected, the size and pixels of the Paper board (268E-0, 300 × 337)", r3)
     load("128-codex-non-connecte")
     n0 = len(posted(["setModel", "setAgent"])); cdp.js(row_el("GPT-5.5") + ".click()"); time.sleep(.1)
-    check(posted(["setModel", "setAgent"])[n0:] == [] and cdp.js("!!document.querySelector('.menu')"), "not connected: a click on a greyed model does nothing")
+    check(posted(["setModel", "setAgent"])[n0:] == [] and cdp.js("!!document.querySelector('.menu:not(.menu-out)')"), "not connected: a click on a greyed model does nothing")
     cdp.js(row_el("Haiku 5.5") + ".focus()"); key("ArrowDown"); a1 = active(); key("ArrowDown"); a2 = active(); key("ArrowDown"); a3 = active()
     check([a1, a2, a3] == ["Connecter Codex", "Plus de modèles", "Effort"], "not connected: arrows go Haiku → Connecter → Plus de modèles → Effort (greyed models skipped)", [a1, a2, a3])
     n0 = len(posted(["agent.connect"])); cdp.js("document.querySelector('.mm-act').click()"); time.sleep(.1)
-    check(posted(["agent.connect"])[n0:] == [{"type": "agent.connect", "agentId": "codex", "methodId": "chatgpt"}] and cdp.js("!document.querySelector('.menu')"),
+    check(posted(["agent.connect"])[n0:] == [{"type": "agent.connect", "agentId": "codex", "methodId": "chatgpt"}] and cdp.js("!document.querySelector('.menu:not(.menu-out)')"),
           "not connected: Connecter = the existing sign-in flow (agent.connect), the menu closes", posted(["agent.connect"])[n0:])
     # « Ton agent » (worker B): « Installer » opens the « Ton agent » screen (its strong button is the install's consent)
     for scen, word, act, msg, sent in (("128-codex-pas-installe", "Codex · pas installé", "Installer", "agents.setup.open", {"type": "agents.setup.open"}),
@@ -387,11 +387,11 @@ try:
     key("Escape")
     check(not cdp.js("!!document.querySelector('.sub-menu')") and cdp.js("!!document.querySelector('.menu.models')"), "bubble: Échap closes the sub-menu only")
     key("Escape")
-    check(cdp.js("!document.querySelector('.menu')") and cdp.js("document.activeElement === document.querySelector('.model .m')"), "bubble: Échap again closes the menu, the focus back on its button")
+    check(cdp.js("!document.querySelector('.menu:not(.menu-out)')") and cdp.js("document.activeElement === document.querySelector('.model .m')"), "bubble: Échap again closes the menu, the focus back on its button")
     load("c-128-bulle"); c = hover("Plus de modèles"); time.sleep(.3)
     hv = cdp.js("[!!document.querySelector('.sub-menu'), document.activeElement && document.activeElement.closest('.sub-menu') ? 1 : 0]")
     cdp.call("Input.dispatchMouseEvent", type="mousePressed", x=5, y=5, button="left", clickCount=1); cdp.call("Input.dispatchMouseEvent", type="mouseReleased", x=5, y=5, button="left", clickCount=1); time.sleep(.2)
-    check(c and hv == [True, 0] and cdp.js("!document.querySelector('.menu')"), "bubble: hovering « Plus de modèles » opens it (the focus stays); a click outside closes both", hv)
+    check(c and hv == [True, 0] and cdp.js("!document.querySelector('.menu:not(.menu-out)')"), "bubble: hovering « Plus de modèles » opens it (the focus stays); a click outside closes both", hv)
     load("c-128-bulle-effort")
     sb = cdp.js("(()=>{const s=document.querySelector('.menu.sub-menu');if(!s)return null;const m=document.querySelector('.menu.models:not(.sub-menu)').getBoundingClientRect(),r=s.getBoundingClientRect();return {rows:Array.from(s.querySelectorAll('.mi .lb')).map(n=>n.textContent),gap:Math.round(r.left-m.right),top:Math.round(r.top-m.top),w:r.width}})()")
     check(sb and sb["rows"] == ["Faible", "Moyen", "Élevé", "X-Élevé", "Max"] and sb["gap"] == 4 and sb["top"] == 0 and sb["w"] == 214,

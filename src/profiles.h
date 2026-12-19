@@ -233,7 +233,7 @@ inline Paths ResolvePaths(const std::wstring& root, const std::wstring& id) {
 // in src (checked by tests/profiles_test.cpp).
 inline const std::vector<std::wstring>& DefaultEntries() {
     static const std::vector<std::wstring> e{L"profile", L"session", L"sessions", L"history", L"bookmarks", L"settings", L"downloads", L"passwords", L"vault-engine-migration", L"site-volumes", L"adblock", L"favicons", L"engine-args",
-                                             L"kept-downloads", L"screen-share-blocked", L"external-apps-allowed", L"bookmark-imports", L"form-entries",
+                                             L"kept-downloads", L"screen-share-blocked", L"external-apps-allowed", L"popups-allowed", L"bookmark-imports", L"form-entries",
                                              L"form-entries-engine"};
     return e;
 }
@@ -731,6 +731,7 @@ inline WindowSessions::Adoption AdoptWorkspace(const std::wstring& root, const s
     if (!lock.Held()) { while (!a.live) { a.id = WindowSessions::NewId(); a.live = WindowSessions::Claim(dataDir, a.id); } return a; }
     WindowSessions::MigrateLegacy(dataDir, legacyFile);
     WindowSessions::DropClosedLeftovers(dataDir);
+    if (!WindowSessions::AnyLive(dataDir)) WindowSessions::Closed::DropAll(dataDir);   // « Onglets » 13: kept until the browser closes
     if (!requested.empty()) {
         if (WindowSessions::ValidId(requested) && (a.live = WindowSessions::Claim(dataDir, requested))) { a.id = requested; a.requested = true; }
     } else {

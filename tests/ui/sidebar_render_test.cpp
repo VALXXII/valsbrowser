@@ -104,6 +104,27 @@ int wmain(int argc, wchar_t** argv) {
         c.sidebarMode = Sidebar::Mode::Compact; c.sidebarColumn = Sidebar::Compact::width; c.sidebarPopover = true; c.Paint(titles, 0, L"", false, 0, 0);
         Check(c.sidebarPopover && !c.sidePop.manage.Empty() && c.Hit((c.sidePop.manage.left + c.sidePop.manage.right) / 2, (c.sidePop.manage.top + c.sidePop.manage.bottom) / 2) == Chrome::SidebarManageId, "compact: the row at the popover's foot");
     }
+    // « Onglets » 18 (valeurs-onglets-panneau.md): a short window (900 wide), 40 bookmarks, 8 tabs: 2 rows of tiles at 420,
+    // 1 at 380, none at 300 (« Tous les favoris (40) » alone, no line, its popover from the row), 3 whole tab rows over
+    // the list's fade whenever a row of tiles is there.
+    for (int h : {420, 380, 300, -300}) {
+        const bool pop = h < 0; const int high = pop ? -h : h;
+        Chrome c; Check(SUCCEEDED(c.InitOffscreen(root, 96, 900, high)), "offscreen chrome (18)");
+        c.sidebar = true; c.bandShown = true; c.address = AddressBar::Describe(L"https://lemonde.fr/planete", false); bookmarksN(c, 40);
+        std::vector<std::wstring> t(titles); std::vector<std::shared_ptr<const FaviconImage>> f(icons);
+        while (t.size() < 8) { t.push_back(L"Onglet " + std::to_wstring(t.size() + 1)); f.push_back(icons[t.size() % 5]); }
+        c.SetFavicons(f); c.sideHome.assign(8, false); c.sideDetails.assign(8, L"");
+        c.Paint(t, 0, L"https://lemonde.fr/planete", false, 0, 0);
+        if (pop) { c.sidebarPopover = true; c.Paint(t, 0, L"https://lemonde.fr/planete", false, 0, 0); }
+        const auto& L = c.side; int whole = 0; for (const auto& r : L.tabs) if (r.bottom <= L.tabsView.bottom - 24 + .01f) ++whole;
+        const int rows = high >= 414 ? 2 : high >= 368 ? 1 : 0;
+        Check(L.foldRows == rows && (int)L.grid.tiles.size() == rows * 5, "18: rows of tiles for the height (2 from 414, 1 from 368)");
+        Check(rows == 0 ? L.line.Empty() && L.toggleOpens : !L.line.Empty() && whole >= 3, "18: 3 whole tab rows over the fade with a row of tiles; none: no line");
+        Check(!L.gridToggle.Empty() && L.toggleOpens == (rows < 2), "18: « Tous les favoris (40) » always there, opening the popover under 2 rows");
+        if (pop) Check(c.sidebarPopover && !c.sidePop.box.Empty() && std::fabs(c.sidePop.box.left - (L.column + 4)) < .01f && c.sidePop.box.bottom <= high - 4 + .01f && c.Hit((L.gridToggle.left + L.gridToggle.right) / 2, (L.gridToggle.top + L.gridToggle.bottom) / 2) == Chrome::SidebarGridToggleId,
+                       "18: the popover 4 right of the column, kept 4 from the window's edge; the row still a target");
+        Check(SUCCEEDED(c.SavePng((out + L"\\onglets-18-" + std::to_wstring(high) + (pop ? L"-bulle" : L"") + L".png").c_str())), "snapshot (18)");
+    }
     shot(L"glisser-dossier", [&](Chrome& c) { withFolders(c, 20); c.bandDrag = 0; c.bandDropInto = 2; });
     // Resize (Paper « Redimensionner · 1 bord survolé », « 2 pendant le glisser » at 300, « 4 sous le minimum » compact).
     shot(L"redim-1-survol", [&](Chrome& c) { bookmarksN(c, 10); c.sidebarResizable = true; c.sidebarEdge = 1; });

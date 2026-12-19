@@ -1,74 +1,74 @@
 {
   "ajouts": [
     {
-      "fr": "Plein écran : la souris en haut ramène la pastille et un bouton pour sortir.",
-      "en": "Full screen: the mouse at the top brings back the hint and an exit button."
+      "fr": "Une fenêtre fermée parmi d’autres se rouvre avec Ctrl+Maj+T.",
+      "en": "A window closed among others reopens with Ctrl+Shift+T."
     },
     {
-      "fr": "Téléchargements : « Réessayer » relance un fichier annulé ou en échec.",
-      "en": "Downloads: “Retry” starts a canceled or failed file again."
+      "fr": "Onglets : passer d’en haut au panneau latéral se fait en douceur.",
+      "en": "Tabs: moving them between the top and the side panel is now smooth."
     },
     {
-      "fr": "Chat : une pastille sous la réponse liste les annotations traitées.",
-      "en": "Chat: a chip under the reply lists the annotations it handled."
+      "fr": "Historique : une page ou un site retiré revient avec « Annuler ».",
+      "en": "History: a removed page or site comes back with “Undo”."
     },
     {
-      "fr": "Carte de mise à jour : une croix la masque, le téléchargement continue.",
-      "en": "Update card: a close button hides it, the download goes on."
+      "fr": "Les notifications s’empilent en bas à gauche, jusqu’à trois.",
+      "en": "Notifications stack at the bottom left, up to three."
     },
     {
-      "fr": "Un document créé par le site (facture, relevé) s’ouvre dans un onglet.",
-      "en": "A document made by the site (invoice, statement) opens in a tab."
+      "fr": "Un onglet ouvert sans clic est bloqué, avec « Toujours autoriser ce site ».",
+      "en": "A tab opened without a click is blocked, with “Always allow this site”."
     },
     {
-      "fr": "Réglages : « Adresses e-mail » liste les adresses gardées et les retire.",
-      "en": "Settings: “Email addresses” lists the saved addresses and removes them."
+      "fr": "Mots de passe : la liste vide explique comment elle se remplit.",
+      "en": "Passwords: an empty list explains how it fills up."
     },
     {
-      "fr": "Réglages : « Annuler » ou Ctrl+Z remet une autorisation ou un e-mail retiré.",
-      "en": "Settings: “Undo” or Ctrl+Z brings back a removed permission or email."
+      "fr": "Chat : la connexion à l’agent peut être annulée.",
+      "en": "Chat: connecting to the agent can be canceled."
     }
   ],
   "corrections": [
     {
-      "fr": "Fermer la fenêtre prévient aussi pour un téléchargement en pause.",
-      "en": "Closing the window now also warns about a paused download."
+      "fr": "Un plantage ne perd plus les onglets ouverts.",
+      "en": "A crash no longer loses your open tabs."
     },
     {
-      "fr": "Téléchargements : un échec dit sa raison en bref, le détail au survol.",
-      "en": "Downloads: a failure gives its reason in a few words, details on hover."
+      "fr": "Mots de passe : la fenêtre est en anglais quand Browser l’est.",
+      "en": "Passwords: the window is in English when Browser is."
     },
     {
-      "fr": "Un échec dit pourquoi : mise à jour, impression, PDF, effacement, réglages.",
-      "en": "Failures say why: updates, printing, PDF, clearing data, settings."
+      "fr": "Mots de passe : une suppression qui échoue dit pourquoi et quoi faire.",
+      "en": "Passwords: a deletion that fails says why and what to do."
     },
     {
-      "fr": "Un menu plus haut que l’écran reste à l’écran et défile.",
-      "en": "A menu taller than the screen stays on screen and scrolls."
+      "fr": "Mots de passe : plus de ligne vide dans un compte sans date.",
+      "en": "Passwords: no more empty line on an account without a date."
     },
     {
-      "fr": "Profils : supprimer Personnel n’oublie plus de réglages derrière lui.",
-      "en": "Profiles: deleting the default profile no longer leaves settings behind."
+      "fr": "Chat : chaque erreur dit sa cause et quoi faire, jamais un message vague.",
+      "en": "Chat: each error says its cause and what to do, never a vague message."
     },
     {
-      "fr": "Animations sans saut : téléchargements, recherche dans la page, favoris.",
-      "en": "Smoother animations: downloads, find in page, bookmarks."
+      "fr": "Chat : modifier un message garde ses images ; « Copier » affiche « Copié ».",
+      "en": "Chat: editing a message keeps its images; “Copy” shows “Copied”."
     },
     {
-      "fr": "Lecteur d’écran : fin d’un téléchargement et carte de mise à jour annoncées.",
-      "en": "Screen readers: the end of a download and the update card are announced."
+      "fr": "Bulle de commentaire : ses menus ne sont plus coupés à l’ouverture.",
+      "en": "Comment bubble: its menus are no longer cut off as they open."
     },
     {
-      "fr": "Onglets : le clavier ne se perd plus ; un échec d’enregistrement s’affiche.",
-      "en": "Tabs: the keyboard focus is no longer lost, and a failed save now shows."
+      "fr": "Pages d’erreur et demandes inconnues disent pourquoi, en clair.",
+      "en": "Error pages and unknown requests say why, in plain words."
     },
     {
-      "fr": "La croix de la fenêtre pendant une alerte de site n’est plus ignorée.",
-      "en": "The window’s close button is no longer ignored during a site alert."
+      "fr": "Un document refusé par le site dit pourquoi et peut être enregistré.",
+      "en": "A document the site refused says why and can be saved."
     },
     {
-      "fr": "Notifications : une erreur longue tient sur plusieurs lignes, sans disparaître.",
-      "en": "Notifications: a long error wraps over several lines and stays on screen."
+      "fr": "Premier lancement : tout tient aussi sur un petit écran.",
+      "en": "First start: everything also fits on a small screen."
     }
   ]
 }

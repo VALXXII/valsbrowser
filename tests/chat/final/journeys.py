@@ -449,7 +449,7 @@ def j_shape(j):
     j.step('R13/R28 · the model button: model · effort, never « Claude Code »', st.get('model') and '·' in st['model'] and 'Claude Code' not in st['model'], st.get('model'))
     F.real_click_chat('button.tb.mode'); time.sleep(0.6)
     rows = F.chat("Array.from(document.querySelectorAll('.menu .mi')).map(function(b){return b.innerText.replace(/\\n+/g,' | ')})") or []
-    want = ['Accept edits | Automatically accept all file edits', 'Auto | Claude handles permission decisions', 'Demander | Propose chaque modification.', 'Planifier | Propose un plan, ne touche à aucun fichier.']
+    want = ['Modifier seul | Modifie les fichiers sans demander.', 'Automatique | Claude décide seul des autorisations.', 'Demander | Propose chaque modification.', 'Planifier | Propose un plan, ne touche à aucun fichier.']
     j.step('R4 · the mode menu: 4 lines, this order, these words', [r.strip() for r in rows] == want, rows)
     j.R.capture('menu-mode'); F.close_menus()
     plus = F.chat("document.body.innerText.indexOf('Choisir un autre dossier')<0")
@@ -548,7 +548,7 @@ def j_details(j):
         F.real_click_chat(sel); time.sleep(0.6)
         s1 = F.bubble_surface(); sc1 = (F.chat_state('bubble').get('scroller') or {}).get('st'); g1 = V4.fast_grab(top) if top else None
         # the menu opens above its button and covers the top of the thread on purpose (P): its box and shadow are left out
-        mb = F.chat("(function(){var m=document.querySelector('.menu:not(.menu-ghost)');if(!m)return null;var r=m.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom,devicePixelRatio]})()")
+        mb = F.chat("(function(){var m=document.querySelector('.menu:not(.menu-ghost):not(.menu-out)');if(!m)return null;var r=m.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom,devicePixelRatio]})()")
         wr = F.V3.win_rect(F.bubble_hwnd())
         mask = (int(wr[0] + (mb[0] - 48) * mb[4]), int(wr[1] + (mb[1] - 48) * mb[4]), int(wr[0] + (mb[2] + 48) * mb[4]), int(wr[1] + (mb[3] + 48) * mb[4])) if mb else None
         diff = 0
@@ -713,9 +713,9 @@ def j_c3(j):
 def j_e2(j):
     j.open_on('a.btn-primary', 'A')
     F.real_click_chat('button.m'); time.sleep(0.6); F.real_click_chat(text='Opus 5.5'); time.sleep(0.8); F.close_menus()
-    F.real_click_chat('button.tb.mode'); time.sleep(0.6); F.real_click_chat(text='Accept edits'); time.sleep(0.6); F.close_menus()
+    F.real_click_chat('button.tb.mode'); time.sleep(0.6); F.real_click_chat(text='Modifier seul'); time.sleep(0.6); F.close_menus()
     st = F.chat_state('bubble'); j.inv.m.model, j.inv.m.mode = st.get('model'), st.get('mode')
-    j.step('Opus 5.5 and « Accept edits » chosen in A', 'Opus' in (st.get('model') or '') and 'Accept' in (st.get('mode') or ''), st)
+    j.step('Opus 5.5 and « Modifier seul » (acceptEdits) chosen in A', 'Opus' in (st.get('model') or '') and 'Modifier seul' in (st.get('mode') or ''), st)   # the French word since QC chat (« Accept edits » before)
     j.send('a.btn-primary', 'reply', token='jetonE2a'); j.close()
     j.open_on('div.hero-visual', 'B (new)')
     seen = set(); t0 = time.time()
@@ -733,12 +733,12 @@ def j_e2(j):
 def j_e3(j):
     j.open_on('a.btn-primary', 'A'); m = F.log_mark(); F.type_and_send('vrai-lent jetonE3a', 'bubble'); j.inv.m.conv['a.btn-primary'] = 'jetonE3a'; time.sleep(0.8)
     j.open_on('div.hero-visual', 'B while A works')
-    F.real_click_chat('button.tb.mode'); time.sleep(0.6); F.real_click_chat(text='Accept edits'); time.sleep(0.6); F.close_menus()
+    F.real_click_chat('button.tb.mode'); time.sleep(0.6); F.real_click_chat(text='Modifier seul'); time.sleep(0.6); F.close_menus()
     j.inv.m.mode = F.chat_state('bubble').get('mode')
     time.sleep(0.5); sa = _sid_of('jetonE3a')
     flog = F.FLOG.read_text(encoding='utf-8', errors='replace') if F.FLOG.exists() else ''
     leaked = [l for l in flog.splitlines() if sa and sa in l and 'acceptEdits' in l]
-    j.step('E3 · « Accept edits » chosen in B is not sent to A\'s session', sa and not leaked, leaked[:3])
+    j.step('E3 · « Modifier seul » (acceptEdits) chosen in B is not sent to A\'s session', sa and not leaked, leaked[:3])
     F.wait_log(r'CHAT turn t\d+ ended', m, 20); j.check('E3')
 
 

@@ -275,7 +275,10 @@ bool SwitchWorkspace(const std::wstring& id) {
     BringToGlobals(activeWorkspace); ++workspaceSwitches;
     // Leave: the on-screen state is saved and hidden; page-scoped surfaces close.
     CancelTabDrag(); CloseFindBar(false); CloseDownloadSurfaces(false); settingsDrawer.Hide(false, false); historyDrawer.Hide(false, false); bookmarksDrawer.Hide(false, false);
+    FinishHistoryRemoval(); DropHistoryUndo();   // review 12: the history « Annuler » belongs to the profile that leaves (its icon forgotten there)
     CloseVaultSurfaces();   // review N-2: the password list and the Edge deletion dialog belong to the profile that leaves
+    DeleteKeptNoticeLeaves();   // QA N1: the notice of a refused « Supprimer la copie… » belongs to the profile that leaves
+    SiteChoiceNoticeLeaves();   // QA Fenêtres 18: « Choix non enregistré » and its « Réessayer » too
     editing = false; ShowWindow(address, SW_HIDE); hover = pressed = keyboardFocus = 0;
     BeginContentTransition(ContentTransition::Kind::Profile);   // snapshot of the outgoing profile's page, before it is hidden
     SaveSession(); PublishProfileWindow(true); HidePages();   // the profile left on screen stays this window's, cached
@@ -287,7 +290,7 @@ bool SwitchWorkspace(const std::wstring& id) {
         const auto paths = Profiles::ResolvePaths(profileRoot, id);
         dataDir = paths.dataDir; profileDir = paths.profileDir; sessionFile = paths.sessionFile; downloadsFile = paths.downloadsFile; settingsFile = paths.settingsFile; profileId = id;
         std::error_code ec; std::filesystem::create_directories(std::filesystem::path(dataDir), ec);
-        LoadSettings(); LoadAudioVolumes(); LoadDownloads(); LoadHistory(); LoadBookmarks();
+        LoadSettings(); LoadAudioVolumes(); LoadDownloads(); AdoptKeptOrphans(); LoadHistory(); LoadBookmarks();   // N1 review 1c
         if (!target->slotSession.empty()) {   // a cached slot of this window set (restart): its claimed session
             windowId = target->slotSession; windowLive = target->slotLive; windowForced = true; sessionFile = WindowSessions::File(dataDir, windowId); target->slotLive = nullptr;
         } else { windowRequested.clear(); claimingInWindow = true; ClaimWindowSession(); claimingInWindow = false; }

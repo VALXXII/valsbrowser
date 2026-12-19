@@ -8,6 +8,8 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <utility>
+#include <vector>
 
 using namespace NativeChrome;
 using ErrorPages::Kind;
@@ -58,6 +60,11 @@ int wmain(int argc, wchar_t** argv) {
     Write(L"reset", ErrorPages::Html(Kind::Reset, L"https://lemonde.fr/", token, false, x));
     Write(L"unreachable", ErrorPages::Html(Kind::Unreachable, L"http://intranet.local/", token, false, x));
     Write(L"generic", ErrorPages::Html(Kind::Generic, L"https://exemple.fr/rapport", token, false, x));
+    // QA Adresse 6 (Designer 17/12): the generic page's reasons (blocked, denied, unreadable; the fallback above).
+    for (const auto& [name, code] : std::vector<std::pair<std::wstring, std::wstring>>{{L"generic-blocked", L"ERR_BLOCKED_BY_CLIENT"}, {L"generic-denied", L"ERR_ACCESS_DENIED"}, {L"generic-unreadable", L"ERR_INVALID_RESPONSE"}}) {
+        ErrorPages::Extras g = x; g.code = code; g.address = ErrorPages::AddressOf(L"https://exemple.fr/rapport"); g.tries = ErrorPages::TriesText(1, L"14:32");
+        Write(name.c_str(), ErrorPages::Html(Kind::Generic, L"https://exemple.fr/rapport", token, false, g));
+    }
     ErrorPages::Extras back = x; back.restored = true;
     Write(L"restored", ErrorPages::Html(Kind::Offline, L"https://www.lemonde.fr/planete/", token, true, back));
     struct Cert { const wchar_t* name; int status; const wchar_t* host; const wchar_t* issuer; };

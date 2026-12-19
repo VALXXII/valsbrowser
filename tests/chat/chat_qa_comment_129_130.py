@@ -115,8 +115,8 @@ def region(h):
 
 def menu_check(label, expect_rows=None):
     h = bubble(); rb = region(h); pg = CC.page_widget()
-    m = rect_of("document.querySelector('.menu:not(.menu-ghost)')")
-    rows = C.panel("Array.from(document.querySelectorAll('.menu:not(.menu-ghost) .mi .lb')).map(function(n){return n.textContent})") or []
+    m = rect_of("document.querySelector('.menu:not(.menu-ghost):not(.menu-out)')")
+    rows = C.panel("Array.from(document.querySelectorAll('.menu:not(.menu-ghost):not(.menu-out) .mi .lb')).map(function(n){return n.textContent})") or []
     sm = to_screen(h, m) if h and m else None
     top, roots = on_top(h, sm) if sm else (False, [])
     d = {'rows': rows, 'menu': sm, 'region': rb, 'page': pg, 'roots': roots, 'bubble': h}
@@ -160,7 +160,7 @@ def run_main():
         report['measures']['rowsBeforeModels'] = rows
         capture('129-menu-avant-modeles')
         C.key_panel('Escape', 'Escape', 27); time.sleep(0.4)
-        step('#129 · Échap closes the menu only (the bubble stays)', not C.panel("!!document.querySelector('.menu:not(.menu-ghost)')") and bubble() and u32.IsWindowVisible(bubble()))
+        step('#129 · Échap closes the menu only (the bubble stays)', not C.panel("!!document.querySelector('.menu:not(.menu-ghost):not(.menu-out)')") and bubble() and u32.IsWindowVisible(bubble()))
 
         # ---------------------------------------------------------------- #129: the models known, a choice made in the bubble
         time.sleep(11)   # --new-delay 10000 (counted from the bubble's opening, R13): the session's lists are there now

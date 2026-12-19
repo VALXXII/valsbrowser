@@ -9,7 +9,9 @@
 //
 // Motion: none. The list is opened, retargeted and dismissed dozens of times a
 // day from the keyboard, so it appears and updates instantly (Raycast-style);
-// row hover and the active row change without transition.
+// row hover and the active row change without transition. One exception (QA Adresse 3, Designer 17/12): a row taken
+// out of history leaves: it fades in 100 ms (Reveal::fade) while its height goes 32 -> 0 in 160 ms on Curves::emphasized
+// (DrawerMotion::scroll); the rows under it and the window's bottom follow, nothing jumps. Reduced motion: at once.
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
@@ -51,20 +53,29 @@ class Suggestions {
     bool hoverRemove_ = false, pressRemove_ = false, tracking_ = false, visible_ = false;
     UINT dpi_ = 96;
     float width_ = 0; // DIP width of the last paint (hit tests use the same geometry)
+    AddressBar::Suggestion leaving_; int leavingAt_ = -1; Motion::Time leftAt_{}, clock_{}; int left_ = 0, top_ = 0, right_ = 0;
+    static constexpr UINT_PTR DepartTimer = 1;
+    Motion::Time Clock() const { return clock_ == Motion::Time{} ? Motion::Now() : clock_; }
+    float Since(Motion::Time now) const { return static_cast<float>(std::chrono::duration<double, std::milli>(now - leftAt_).count()); }
+    // The height the leaving row still takes, and its opacity.
+    float Gone(Motion::Time now) const { if (leavingAt_ < 0) return 0; return Layout::row * (1 - Downloads::Curves::emphasized.At(Since(now) / static_cast<float>(Downloads::DrawerMotion::scroll.count()))); }
+    float LeavingAlpha(Motion::Time now) const { return leavingAt_ < 0 ? 0.f : 1 - Motion::Clamp(Since(now) / static_cast<float>(Downloads::Reveal::fade.count())); }
+    float Below(int i, Motion::Time now) const { return leavingAt_ >= 0 && i >= leavingAt_ ? Gone(now) : 0; }
 
     int Px(float dip) const { return static_cast<int>(std::lround(dip * dpi_ / 96.f)); }
     float Width() const { RECT r{}; if (hwnd_ && GetClientRect(hwnd_, &r) && r.right > 0) return r.right * 96.f / dpi_; return width_; }
-    D2D1_RECT_F Row(int i) const { const float top = Layout::pad + Layout::row * i; return {Layout::pad, top, Width() - Layout::pad, top + Layout::row}; }
+    D2D1_RECT_F Row(int i) const { const float top = Layout::pad + Layout::row * i + Below(i, Clock()); return {Layout::pad, top, Width() - Layout::pad, top + Layout::row}; }
     bool Removable(int i) const { return i >= 0 && i < static_cast<int>(data_.rows.size()) && data_.rows[i].kind == AddressBar::Kind::Site && !data_.rows[i].popular; }
     D2D1_RECT_F RemoveBox(int i) const { auto r = Row(i); return {r.right - Layout::removeInset - Layout::remove, r.top + Layout::removeInset, r.right - Layout::removeInset, r.bottom - Layout::removeInset}; }
-    int HitRow(float y) const { const int i = static_cast<int>(std::floor((y - Layout::pad) / Layout::row)); return y >= Layout::pad && i >= 0 && i < static_cast<int>(data_.rows.size()) ? i : -1; }
+    int HitRow(float y) const { if (leavingAt_ >= 0) return -1;   /* 160 ms: the rows are moving */
+        const int i = static_cast<int>(std::floor((y - Layout::pad) / Layout::row)); return y >= Layout::pad && i >= 0 && i < static_cast<int>(data_.rows.size()) ? i : -1; }
     static bool Inside(D2D1_RECT_F r, float x, float y) { return x >= r.left && x < r.right && y >= r.top && y < r.bottom; }
 
 public:
     static const wchar_t* IconFor(const AddressBar::Suggestion& row) { return row.kind == AddressBar::Kind::Search ? L"search" : L"favicon"; }
     std::wstring Note(const AddressBar::Suggestion& row) const {
         switch (row.kind) {
-        case AddressBar::Kind::Site: return row.title;
+        case AddressBar::Kind::Site: return row.host && row.pages > 0 ? TRP(history_pages_count, row.pages) : row.title;   // QA Adresse 3: « gitlab.com · 12 pages »
         case AddressBar::Kind::Address: return TR(suggest_open_address);
         default: return TRF(suggest_search_with, engine_);
         }
@@ -112,13 +123,25 @@ public:
         active_ = std::clamp(active, 0, static_cast<int>(data_.rows.size()) - 1);
         if (!same) { hover_ = -1; hoverRemove_ = false; }
         if (hover_ >= static_cast<int>(data_.rows.size())) hover_ = -1;
-        SetWindowPos(hwnd_, HWND_TOP, left, top + Px(Layout::anchorGap), right - left, Px(Layout::Height(data_.rows.size())), SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        left_ = left; top_ = top + Px(Layout::anchorGap); right_ = right;
+        SetWindowPos(hwnd_, HWND_TOP, left_, top_, right_ - left_, Px(Layout::Height(data_.rows.size()) + Gone(Clock())), SWP_NOACTIVATE | SWP_SHOWWINDOW);
         // Painted now, at its new size, before the keystroke that changed it returns: a list shown or
         // grown and left for a later WM_PAINT shows its previous rows (or nothing) meanwhile.
         visible_ = true; RefreshTip(); InvalidateRect(hwnd_, nullptr, FALSE); UpdateWindow(hwnd_);
     }
+    // QA Adresse 3: row `at` (`row`) was taken out; called just before Show() with the rows left.
+    void Depart(int at, AddressBar::Suggestion row, bool reduced) {
+        if (!hwnd_ || reduced || !visible_) { leavingAt_ = -1; return; }
+        leaving_ = std::move(row); leavingAt_ = at; leftAt_ = Clock(); hover_ = -1; hoverRemove_ = false; SetTimer(hwnd_, DepartTimer, 10, nullptr);
+    }
+    bool DepartingForTest() const { return leavingAt_ >= 0; }
+    float GoneForTest(Motion::Time now) const { return Gone(now); }
+    float LeavingAlphaForTest(Motion::Time now) const { return LeavingAlpha(now); }
+    void ClockForTest(Motion::Time t) { clock_ = t; }
+    void StepForTest() { Step(); }
     void Hide() {
         if (!hwnd_ || !visible_) return;
+        if (leavingAt_ >= 0) { KillTimer(hwnd_, DepartTimer); leavingAt_ = -1; }
         visible_ = false; hover_ = pressed_ = -1; hoverRemove_ = pressRemove_ = false;
         if (GetCapture() == hwnd_) ReleaseCapture();
         ShowWindow(hwnd_, SW_HIDE);
@@ -131,11 +154,9 @@ public:
         auto* target = c.RenderTarget(); auto* brush = c.SolidBrush();
         const float canvas = Design::Surface::canvas;
         target->Clear(D2D1::ColorF(canvas, canvas, canvas));
-        for (int i = 0; i < static_cast<int>(data_.rows.size()); ++i) {
-            const auto& row = data_.rows[i];
-            const float top = Layout::pad + Layout::row * i;
+        const auto now = Clock();
+        auto drawRow = [&](int i, const AddressBar::Suggestion& row, float top, bool isActive, bool isHover) {
             const D2D1_RECT_F r{Layout::pad, top, width - Layout::pad, top + Layout::row};
-            const bool isActive = i == active_, isHover = i == hover_;
             if (isActive || isHover) {
                 brush->SetColor(D2D1::ColorF(1, 1, 1, isActive ? Layout::active : Layout::hover));
                 target->FillRoundedRectangle(D2D1::RoundedRect(r, Design::Radius::control, Design::Radius::control), brush);
@@ -179,6 +200,17 @@ public:
                 target->FillRoundedRectangle(D2D1::RoundedRect(box, Design::Radius::button, Design::Radius::button), brush);
                 c.Icon(L"detail-close", box, Design::Size::windowIcon * (pressRemove_ ? .96f : 1.f), .7f);
             }
+        };
+        for (int i = 0; i < static_cast<int>(data_.rows.size()); ++i) drawRow(i, data_.rows[i], Layout::pad + Layout::row * i + Below(i, now), i == active_, i == hover_);
+        // The row leaving: in its place, cut to the height it still takes, fading (no background: the active one moved on).
+        if (leavingAt_ >= 0) {
+            const float top = Layout::pad + Layout::row * leavingAt_, gone = Gone(now), alpha = LeavingAlpha(now);
+            ID2D1Layer* layer = nullptr;
+            if (gone > 0 && alpha > 0 && SUCCEEDED(target->CreateLayer(nullptr, &layer))) {
+                target->PushLayer(D2D1::LayerParameters(D2D1::RectF(0, top, width, top + gone), nullptr, D2D1_ANTIALIAS_MODE_ALIASED, D2D1::IdentityMatrix(), alpha), layer);
+                drawRow(-1, leaving_, top, false, false);
+                target->PopLayer(); layer->Release();
+            }
         }
         // Hairline (Paper border 2 % white over the canvas), on the region's rounded outline.
         const auto size = target->GetSize(); const float px = size.width / std::max(1.f, static_cast<float>(target->GetPixelSize().width));
@@ -203,7 +235,15 @@ private:
         tip_.Clear();
         if (!Removable(hover_)) return;
         const auto b = RemoveBox(hover_);
-        tip_.Add(1, {Px(b.left), Px(b.top), Px(b.right), Px(b.bottom)}, TR(suggest_remove_tip));
+        const auto& row = data_.rows[hover_];   // QA Adresse 3: a site row says what goes: « Retirer les 12 pages de gitlab.com (Maj+Suppr) »
+        tip_.Add(1, {Px(b.left), Px(b.top), Px(b.right), Px(b.bottom)}, row.host && row.pages > 0 ? TRP(suggest_remove_site_tip, row.pages, row.text) : std::wstring(TR(suggest_remove_tip)));
+    }
+    void Step() {
+        const auto now = Clock();
+        if (leavingAt_ >= 0 && Since(now) >= static_cast<float>(Downloads::DrawerMotion::scroll.count())) { leavingAt_ = -1; if (hwnd_) KillTimer(hwnd_, DepartTimer); }
+        if (!hwnd_ || !visible_) return;
+        SetWindowPos(hwnd_, nullptr, left_, top_, right_ - left_, Px(Layout::Height(data_.rows.size()) + Gone(now)), SWP_NOACTIVATE | SWP_NOZORDER);
+        InvalidateRect(hwnd_, nullptr, FALSE); UpdateWindow(hwnd_);
     }
     void Pointer(float x, float y) {
         const int row = HitRow(y);
@@ -225,6 +265,7 @@ private:
         switch (msg) {
         case WM_MOUSEACTIVATE: return MA_NOACTIVATE; // the EDIT keeps focus
         case WM_ERASEBKGND: return 1;
+        case WM_TIMER: if (w == DepartTimer) Step(); return 0;
         case WM_PAINT: { PAINTSTRUCT ps; BeginPaint(h, &ps); Paint(); EndPaint(h, &ps); return 0; }
         case WM_SIZE: chrome_.Resize(); InvalidateRect(h, nullptr, FALSE); return 0;
         // Shown on a monitor at another DPI: the move sizes the window first (WM_SIZE still reads the old DPI), then

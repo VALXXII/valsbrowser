@@ -4,6 +4,7 @@
 // busy locks the controls, secrets are wiped, focus is restored, presets carry Paper's text.
 // Usage: modal_test.exe <repo root>
 #include <windows.h>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -259,15 +260,28 @@ int wmain(int argc, wchar_t** argv) {
         Check(calls3 == 1, "dispose while open: done once");
     }
     {   // A6 presets (Paper text) and the download variant turns destructive.
-        auto a = Modal::CloseWindowSpec(12);
+        auto a = Modal::CloseWindowSpec(12, L"", L"", 3);   // another window of the profile stays open (EY9-0)
         Check(a.title == L"Fermer 12 onglets ?" && a.checkLabel == L"Ne plus demander" && a.buttons[1].role == Modal::Role::Primary, "close window: Paper text");
         auto b = Modal::CloseWindowSpec(3, L"orca-windows-setup.exe", L"50.4/200.0MB");
         Check(b.checkLabel.empty() && b.buttons[1].role == Modal::Role::Danger && b.infos.size() == 1, "close window + download: destructive, no check");
         // A6 420 (Paper EY9-0, comment c-npdt3g): width, caps after the body, check on the actions row.
         Check(a.width == 420 && b.width == 420 && Modal::ClearDataSpec().width == 0, "close window: 420 DIP for this confirmation only");
-        // Quality review 16/12, « Onglets » 13: no Ctrl+Maj+T promise (it never reopens a closed window's tabs): the
-        // history, or the next start for the profile's last window with « Rouvrir les onglets » on.
-        Check(a.body == L"Vous les retrouverez dans l'historique." && a.bodyKeys.empty() && a.checkInActions, "close window: no Ctrl Maj T promise, the history");
+        // Quality review 16/12, « Onglets » 13: the body says what really happens. Another window open: Ctrl+Maj+T reopens
+        // this one; the profile's last window: the next start with « Rouvrir les onglets » on, else not reopened.
+        Check(a.body == L"Vous pourrez rouvrir la fenêtre avec" && a.bodyKeys.size() == 3 && a.bodyKeys[0] == L"Ctrl" && a.bodyKeys[1] == L"Maj" && a.bodyKeys[2] == L"T" && a.checkInActions, "close window, another window open: « Vous pourrez rouvrir la fenêtre avec Ctrl Maj T »");
+        {   const auto off = Modal::CloseWindowSpec(12);
+            Check(off.body == L"Ils ne seront pas rouverts au prochain démarrage. Les pages restent dans l’Historique." && off.bodyKeys.empty(), "close window, last window, not reopened: the pages stay in the history");
+            for (auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {
+                const std::wstring tag = lang == I18n::Locale::Fr ? L"fr" : L"en";
+                I18n::SetForProcess(lang); d.Show(Modal::CloseWindowSpec(12), Area(), [](const Modal::Result&) {});
+                const float h = d.HeightForTest(); std::printf("     close window, not reopened (%ls): %.1f DIP high\n", tag.c_str(), h);
+                Check(h > 126 + 8 && h <= 126 + 28, (std::string("close window, not reopened: two body lines, nothing cut (") + (lang == I18n::Locale::Fr ? "fr" : "en") + ")").c_str());
+                d.RenderForTest(root + L"/build/popups/a6-close-not-reopened-" + tag + L".png", 96); d.KeyForTest(VK_ESCAPE); d.FinishAnimationsForTest();
+                d.Show(Modal::CloseWindowSpec(12, L"", L"", 3), Area(), [](const Modal::Result&) {});
+                Check(d.HeightForTest() <= 126 + 0.5f && d.HeightForTest() >= 124 - 0.5f, (std::string("close window, another window open: one line, caps inline (") + (lang == I18n::Locale::Fr ? "fr" : "en") + ")").c_str());
+                d.RenderForTest(root + L"/build/popups/a6-close-reopen-keys-" + tag + L".png", 96); d.KeyForTest(VK_ESCAPE); d.FinishAnimationsForTest();
+            }
+            I18n::SetForProcess(I18n::Locale::Fr); }
         {   const auto last = Modal::CloseWindowSpec(12, L"", L"", true);
             Check(last.body == L"Les onglets seront rouverts au prochain démarrage." && last.bodyKeys.empty() && last.checkLabel == a.checkLabel, "close window: last window, reopened at the next start"); }
         {   const auto cleared = Modal::CloseWindowSpec(12, L"", L"", 2);
@@ -423,9 +437,9 @@ int wmain(int argc, wchar_t** argv) {
         Check(st.subtitle == L"Protège les données locales du site quand le navigateur libère de l'espace. Les mots de passe sont gérés séparément." && !has(st.title, L"notification") && !has(st.subtitle, L"otification"), "permission kinds: 13 never described as notifications");
         Check(st.checkLabel == L"Mémoriser pour ce site" && st.notices.empty(), "permission kinds: 13 keeps the remember check (policy unchanged)");
         auto unknown = OriginPrompt::Build(spec({OPP::Unknown}, L"exemple.fr"), true);
-        Check(unknown.title == L"exemple.fr demande une autorisation" && unknown.subtitle == L"Le moteur ne précise pas de quoi il s'agit." && unknown.headGlyph == DialogKit::Glyph::info, "permission kinds: 0 says the engine gave no type");
+        Check(unknown.title == L"exemple.fr demande une autorisation" && unknown.subtitle == L"Ce navigateur ne sait pas ce que le site demande. Dans le doute, bloquez : vous pourrez changer d'avis dans Réglages." && unknown.headGlyph == DialogKit::Glyph::info, "permission kinds: 0 says what is unknown and what to do (QA Adresse 20)");
         auto future = OriginPrompt::Build(spec({14}), true);
-        Check(future.title == L"x.com demande une autorisation" && future.subtitle == L"Type non reconnu par ce navigateur (code moteur 14).", "permission kinds: a future kind is named by its engine code, not guessed");
+        Check(future.title == L"x.com demande une autorisation" && future.subtitle == L"Ce navigateur ne sait pas ce que le site demande. Dans le doute, bloquez : vous pourrez changer d'avis dans Réglages." && future.subtitle.find(L"moteur") == std::wstring::npos, "permission kinds: a future kind is not guessed, no engine code (QA Adresse 20)");
         auto notif = OriginPrompt::Build(spec({Notifications}, L"lemonde.fr"), true);
         Check(notif.title == L"lemonde.fr veut vous envoyer des notifications" && notif.subtitle == L"Le site pourra afficher des alertes en dehors de la page." && !has(notif.subtitle, L"onglet fermé"), "notifications: Paper title and subtitle, no unproven promise");
         Check(notif.notices.empty() && notif.checkLabel.empty(), "notifications: no note and no check (Paper B02)");
@@ -473,6 +487,12 @@ int wmain(int argc, wchar_t** argv) {
         Check(S.RenderForTest(root + L"/build/popups/perm-unknown-144.png", 144), "unknown kind render");
         p.Abort(); S.FinishAnimationsForTest(); Check(calls == 5, "every request answered exactly once");
     }
+    {   // QA 16/12 Adresse 14: the site's own words are quoted « » in French and “ ” in English (never « » in English).
+        OriginPrompt::Spec a; a.kind = OriginPrompt::Kind::BasicAuth; a.origin = L"intranet.exemple.test"; a.detail = L"Zone protégée";
+        Check(OriginPrompt::Build(a, true).subtitle == L"intranet.exemple.test demande un identifiant. « Zone protégée »", "auth: the site's words in « » (French)");
+        I18n::SetForProcess(I18n::Locale::En); const auto en = OriginPrompt::Build(a, true); I18n::SetForProcess(I18n::Locale::Fr);
+        Check(en.subtitle == L"intranet.exemple.test is asking you to sign in. “Zone protégée”", "auth: the site's words in “ ” (English)");
+    }
     {   // B06 HTTP auth: Submit returns the credentials once; the EDIT buffer is wiped; refusal.
         OriginPrompt::Spec s; s.kind = OriginPrompt::Kind::BasicAuth; s.origin = L"imprimante-bureau"; s.user = L"admin"; s.insecure = true;
         int calls = 0; std::wstring user, password; bool wipedAfter = false; OriginPrompt::Result* seen = nullptr;
@@ -496,7 +516,12 @@ int wmain(int argc, wchar_t** argv) {
         Check(m.checkLabel.empty() && m.buttons[0].isDefault && m.buttons[0].label == L"Annuler", "external app (third party): Annuler default, no remember");
         s.frame.clear(); s.app = L"Zoom Workplace"; s.detail = L"zoommtg://zoom.us/join";
         m = OriginPrompt::Build(s, true);
-        Check(m.title == L"Ouvrir Zoom Workplace ?" && m.checkLabel == L"Toujours autoriser ce site à ouvrir les liens zoommtg" && m.buttons[1].label == L"Ouvrir Zoom", "external app (known): Paper text");
+        Check(m.title == L"Ouvrir Zoom Workplace ?" && m.checkLabel == L"Toujours autoriser ce site à ouvrir les liens zoommtg" && m.buttons[1].label == L"Ouvrir Zoom Workplace" && m.buttons[1].maxWidth == 240, "external app (known): the whole name in the button, at most 240 (QA Adresse 19, Designer 17/12)");
+        s.app = L"Microsoft Teams"; m = OriginPrompt::Build(s, true);
+        Check(m.buttons[1].label == L"Ouvrir Microsoft Teams", "external app: « Ouvrir Microsoft Teams », never « Ouvrir Microsoft »");
+        I18n::SetForProcess(I18n::Locale::En); m = OriginPrompt::Build(s, true); I18n::SetForProcess(I18n::Locale::Fr);
+        Check(m.buttons[1].label == L"Open Microsoft Teams", "external app (English): « Open Microsoft Teams »");
+        s.app = L"Zoom Workplace";
         int calls = 0; OriginPrompt::Result got;
         p.Show(s, {}, [&](OriginPrompt::Result& r) { ++calls; got = r; });
         Check(m.armMs == 500, "SEC-22 external app: armed 500 ms");
@@ -585,9 +610,58 @@ int wmain(int argc, wchar_t** argv) {
         w2.Surface().ActivateForTest(Modal::Dialog::AccountHit(0));
         bool reveal = false; std::wstring shown; for (auto& f : w2.Surface().CurrentSpec().fields) if (f.password) { reveal = f.reveal; shown = f.value; }
         Check(!reveal && shown.find(L"NE-DOIT") == std::wstring::npos, "B05 real: detail never shows or reveals a secret");
+        auto noticeNodes = [&] { int n = 0; for (auto& node : w2.Surface().NodesForTest()) n += node.automationId == L"DialogNotice"; return n; };
+        { const auto ds = w2.Surface().CurrentSpec(); Check(ds.notices.size() == 1 && ds.notices[0].text == L"Modifié le 12 novembre 2026" && noticeNodes() == 1, "B05 real: with a date, the detail keeps its « Modifié le … » row"); }
         w2.Surface().ActivateForTest(Modal::Dialog::ButtonHit(0)); w2.Surface().ActivateForTest(Modal::Dialog::ButtonHit(1));
-        Check(removeCalls == 1 && w2.Accounts().size() == 1 && said.find(L"n'a pas pu être supprimé") != std::wstring::npos, "B05 real: a removal the vault did not write is said, the row stays");
+        // QC Réglages 16: said in the sheet's red line (announced once, by the window), with its cause and what to do; no second announcement.
+        Check(removeCalls == 1 && w2.Accounts().size() == 1 && said.empty() && w2.CurrentView() == NativeChrome::PasswordDemo::Demo::View::Detail
+              && w2.Surface().ErrorForTest() == L"Le mot de passe n’a pas été supprimé : le fichier n’a pas pu être écrit. Fermez les autres fenêtres de Browser, puis réessayez.", "B05 real: a removal the vault did not write is said, the row stays");
         w2.Hide(); w2.Surface().FinishAnimationsForTest();
+        w2.SetReal({{L"sans-date.exemple.test", L"dominique@exemple.test", L"", L"", L"", 8}}, [](std::uint64_t) { return true; });   // an entry with no date
+        w2.Show({0, 0, 900, 700}); w2.Surface().ActivateForTest(Modal::Dialog::AccountHit(0));
+        Check(w2.Surface().CurrentSpec().notices.empty() && noticeNodes() == 0, "B05 real: without a date, no « Modifié » row and no lone « i » above « Identifiant »");
+        w2.Hide(); w2.Surface().FinishAnimationsForTest();
+        {   // QC Réglages 16: each result the host's removal already returns gets its own reason, French and English; the row stays.
+            using D = NativeChrome::PasswordDemo::Demo; D::Removal next = D::Removal::NotWritten; said.clear();
+            w2.SetReal({{L"compte.exemple.test", L"camille@exemple.test", L"", L"", L"", 9}}, [&](std::uint64_t) -> D::RemoveResult { return next; });
+            auto attempt = [&](D::Removal why, const std::wstring& shot) {
+                next = why; w2.Show({0, 0, 900, 700}); w2.Surface().ArmNowForTest(); w2.Surface().FinishAnimationsForTest();
+                w2.Surface().ActivateForTest(Modal::Dialog::AccountHit(0)); w2.Surface().ActivateForTest(Modal::Dialog::ButtonHit(0)); w2.Surface().ActivateForTest(Modal::Dialog::ButtonHit(1));
+                w2.Surface().FinishAnimationsForTest(); const std::wstring e = w2.CurrentView() == D::View::Detail && w2.Accounts().size() == 1 ? w2.Surface().ErrorForTest() : L"(row gone or view changed)";
+                if (!shot.empty()) for (UINT dpi : {96u, 192u}) Check(w2.Surface().RenderForTest(root + L"/build/popups/qc-vault-" + shot + L"-" + std::to_wstring(dpi) + L".png", dpi), "QC 16: failed removal rendered");
+                w2.Hide(); w2.Surface().FinishAnimationsForTest(); return e; };
+            for (auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {
+                I18n::SetForProcess(lang); const bool en = lang == I18n::Locale::En; const std::wstring tag = en ? L"en" : L"fr";
+                Check(attempt(D::Removal::NotWritten, L"delete-failed-" + tag) == (en ? L"The password wasn’t deleted: the file couldn’t be written. Close other Browser windows, then try again." : L"Le mot de passe n’a pas été supprimé : le fichier n’a pas pu être écrit. Fermez les autres fenêtres de Browser, puis réessayez."), "QC 16: not written (busy, read or write error)");
+                Check(attempt(D::Removal::Gone, L"") == (en ? L"This account is no longer saved (it was deleted, maybe in another window)." : L"Ce compte n'est plus enregistré (il a été supprimé, peut-être dans une autre fenêtre)."), "QC 16: deleted meanwhile in another window");
+                Check(attempt(D::Removal::Unreadable, L"") == (en ? L"The password file can’t be read. Nothing was deleted. Close other Browser windows, then try again." : L"Le fichier des mots de passe ne peut pas être lu. Rien n’a été effacé. Fermez les autres fenêtres de Browser, puis réessayez."), "QC 16: file from another version or not ours");
+                Check(said.empty(), "QC 16: no second announcement through the host");
+            }
+            I18n::SetForProcess(I18n::Locale::Fr);
+            attempt(D::Removal::Removed, L""); Check(w2.Accounts().empty(), "QC 16: a removal that happened still removes the row");
+        }
+        {   // QC Réglages 22: the empty list says how it fills (« Mots de passe » on) or why it does not (off), 4 under its title,
+            // wrapping in the title's lane; the window grows by that line; read by screen readers; private window unchanged.
+            auto hintNode = [&]() { for (auto& n : w2.Surface().NodesForTest()) if (n.automationId == L"DialogAccountsHint") return n.name; return std::wstring(); };
+            w2.SetReal({}, nullptr); w2.SetSavingOffered(true); w2.SetReadOnly(true); w2.Show({0, 0, 900, 700}); w2.Surface().FinishAnimationsForTest();
+            const float bare = w2.Surface().HeightForTest();
+            Check(w2.Surface().CurrentSpec().accountsHint.empty() && hintNode().empty(), "QC 22: private window: unchanged, no line");
+            w2.Hide(); w2.Surface().FinishAnimationsForTest(); w2.SetReadOnly(false);
+            for (auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {
+                I18n::SetForProcess(lang); const bool en = lang == I18n::Locale::En; const std::wstring tag = en ? L"en" : L"fr";
+                for (bool on : {true, false}) {
+                    w2.SetSavingOffered(on); w2.Show({0, 0, 900, 700}); w2.Surface().FinishAnimationsForTest();
+                    const std::wstring want = on ? (en ? L"Sign in to a site: Browser will offer to save its password." : L"Connectez-vous à un site : Browser proposera d’enregistrer son mot de passe.")
+                                                 : (en ? L"Password saving is off. Turn it on in Settings › Privacy › Passwords so Browser can offer it." : L"L’enregistrement des mots de passe est éteint. Allumez-le dans Réglages › Confidentialité › Mots de passe pour que Browser le propose.");
+                    Check(w2.Surface().CurrentSpec().accountsHint == want && w2.Surface().CurrentSpec().accountsTitle == (en ? L"No passwords saved by Browser" : L"Aucun mot de passe enregistré par Browser"), "QC 22: empty list line, in the window's language");
+                    Check(w2.Surface().HeightForTest() >= bare + 4 + 18 - .5f, "QC 22: the window makes room for the line (4 + at least one 18 DIP line)");
+                    Check(hintNode().find(want) != std::wstring::npos, "QC 22: the line is read (UIA text, with the title)");
+                    for (UINT dpi : {96u, 192u}) Check(w2.Surface().RenderForTest(root + L"/build/popups/qc-vault-empty-" + (on ? L"on-" : L"off-") + tag + L"-" + std::to_wstring(dpi) + L".png", dpi), "QC 22: empty list rendered");
+                    w2.Hide(); w2.Surface().FinishAnimationsForTest();
+                }
+            }
+            I18n::SetForProcess(I18n::Locale::Fr); w2.SetSavingOffered(true);
+        }
         w2.SetReal({}, nullptr); Check(w2.Show({0, 0, 900, 700}) && w2.Surface().CurrentSpec().accountsTitle == L"Aucun mot de passe enregistré par Browser", "B05 real: empty state"); w2.Hide(); w2.Surface().FinishAnimationsForTest();
         {   // Owner decision « option A », user review: plain words (« Edge », never « moteur » / WebView2) and the small-popup
             // family (A10 « Récupération WebView2 », PUX-0): the offer is the family's 32 DIP link row (label + chevron) right
@@ -639,6 +713,48 @@ int wmain(int argc, wchar_t** argv) {
             w2.Hide(); w2.Surface().FinishAnimationsForTest();
         }
         w2.SetDemo(); Check(!w2.Real() && w2.Accounts().size() == NativeChrome::PasswordDemo::SampleAccounts().size(), "B05: back to the fictitious demonstration for the sandbox");
+        {   // QC Réglages 15: every text of the manager (list, detail, confirmation, announcements) comes from the catalogue:
+            // French word for word as before, English with no French left. Fictitious account, no secret.
+            using D = NativeChrome::PasswordDemo::Demo;
+            auto texts = [](const Modal::Spec& s) { std::vector<std::wstring> t{s.title, s.subtitle, s.accountsTitle, s.danger.title, s.danger.subtitle, s.danger.text};
+                for (auto& f : s.fields) t.push_back(f.label); for (auto& n : s.notices) t.push_back(n.text); for (auto& b : s.buttons) t.push_back(b.label); for (auto& l : s.links) t.push_back(l.label); return t; };
+            auto french = [](const std::wstring& t) { for (const wchar_t* w : {L"é", L"è", L"à", L"ç", L"«", L"»", L" sur ", L"Supprimer", L"Retour", L"Annuler", L"Identifiant", L"Mots de passe", L"Enregistr", L"Modifié", L"Utilisé", L"Lecture seule", L"Démonstration", L"Aucun"}) if (t.find(w) != std::wstring::npos) return true; return false; };
+            std::wstring heard; D::Hooks h15; h15.announce = [&](const std::wstring& t0) { heard = t0; };
+            for (auto lang : {I18n::Locale::Fr, I18n::Locale::En}) {
+                I18n::SetForProcess(lang); const bool en = lang == I18n::Locale::En; std::vector<std::wstring> seen;
+                NativeChrome::PasswordDemo::Window m; Check(m.Create(hi, owner, root, h15), "QC 15: surface created");
+                m.SetReal({{L"compte.exemple.test", L"camille@exemple.test", L"", L"", L"", 41}, {L"autre.exemple.test", L"dominique@exemple.test", L"", L"", L"", 42}}, [](std::uint64_t) { return true; });
+                Check(m.Show({0, 0, 900, 700}), "QC 15: shown"); m.Surface().ArmNowForTest();
+                const Modal::Spec list = m.Surface().CurrentSpec(); for (auto& t : texts(list)) seen.push_back(t);
+                auto shot = [&](const std::wstring& name) { m.Surface().FinishAnimationsForTest(); for (UINT dpi : {96u, 192u}) Check(m.Surface().RenderForTest(root + L"/build/popups/qc-vault-" + name + L"-" + (en ? L"en" : L"fr") + L"-" + std::to_wstring(dpi) + L".png", dpi), "QC 15: rendered"); };
+                shot(L"list");
+                Check(list.title == (en ? L"Passwords" : L"Mots de passe") && list.accountsTitle == (en ? L"Saved · 2" : L"Enregistrés · 2"), "QC 15: list title and « Enregistrés · {0} » in the window's language");
+                m.Surface().ActivateForTest(Modal::Dialog::AccountHit(0)); const Modal::Spec detail = m.Surface().CurrentSpec(); for (auto& t : texts(detail)) seen.push_back(t);
+                Check(detail.fields.size() == 2 && detail.fields[0].label == (en ? L"Username" : L"Identifiant") && detail.fields[1].label == (en ? L"Password" : L"Mot de passe")
+                      && detail.buttons.size() == 2 && detail.buttons[0].label == (en ? L"Delete this password…" : L"Supprimer ce mot de passe…") && detail.buttons[1].label == (en ? L"Back" : L"Retour"), "QC 15: detail labels and buttons");
+                m.Surface().ActivateForTest(Modal::Dialog::ButtonHit(0)); const Modal::Spec confirm = m.Surface().CurrentSpec(); for (auto& t : texts(confirm)) seen.push_back(t);
+                Check(confirm.danger.title == (en ? L"Delete this password?" : L"Supprimer ce mot de passe ?")
+                      && confirm.danger.text == (en ? L"camille@exemple.test on compte.exemple.test. Your account isn’t deleted." : L"camille@exemple.test sur compte.exemple.test. Votre compte n'est pas supprimé.")
+                      && confirm.buttons.size() == 2 && confirm.buttons[0].label == (en ? L"Cancel" : L"Annuler") && confirm.buttons[1].label == (en ? L"Delete" : L"Supprimer") && confirm.buttons[1].initialFocus, "QC 15: confirmation, one message with its two values; focus unchanged (point 21 untouched)");
+                m.Surface().ActivateForTest(Modal::Dialog::ButtonHit(1));
+                Check(heard == (en ? L"Password deleted: camille@exemple.test on compte.exemple.test" : L"Mot de passe supprimé : camille@exemple.test sur compte.exemple.test"), "QC 15: removal announced as one message");
+                m.Hide(); m.Surface().FinishAnimationsForTest();
+                m.SetReadOnly(true); m.Show({0, 0, 900, 700}); m.Surface().ArmNowForTest(); for (auto& t : texts(m.Surface().CurrentSpec())) seen.push_back(t); shot(L"private-list");
+                Check(m.Surface().CurrentSpec().subtitle == (en ? L"Read-only in a private window: nothing can be changed here." : L"Lecture seule dans une fenêtre privée : rien ne peut être modifié ici."), "QC 15: private window subtitle");
+                m.Surface().ActivateForTest(Modal::Dialog::AccountHit(0)); for (auto& t : texts(m.Surface().CurrentSpec())) seen.push_back(t); shot(L"private-detail");
+                m.Hide(); m.Surface().FinishAnimationsForTest(); m.SetReadOnly(false);
+                m.SetReal({}, nullptr); m.Show({0, 0, 900, 700}); for (auto& t : texts(m.Surface().CurrentSpec())) seen.push_back(t);
+                Check(m.Surface().CurrentSpec().accountsTitle == (en ? L"No passwords saved by Browser" : L"Aucun mot de passe enregistré par Browser"), "QC 15: empty list title");
+                m.Hide(); m.Surface().FinishAnimationsForTest();
+                m.SetDemo(); m.Show({0, 0, 900, 700}); m.Surface().ArmNowForTest(); for (auto& t : texts(m.Surface().CurrentSpec())) seen.push_back(t);
+                m.Surface().ActivateForTest(Modal::Dialog::AccountHit(0)); for (auto& t : texts(m.Surface().CurrentSpec())) seen.push_back(t);
+                Check(m.Surface().CurrentSpec().notices.size() == 1 && m.Surface().CurrentSpec().notices[0].text == (en ? L"Used on github.com/login · Modified March 12, 2026" : L"Utilisé sur github.com/login · Modifié le 12 mars 2026"), "QC 15: demonstration detail line");
+                m.Hide(); m.Surface().FinishAnimationsForTest();
+                if (en) { std::wstring left; for (auto& t : seen) if (french(t)) left += L" « " + t + L" »"; Check(left.empty(), "QC 15: no French left in the English manager"); if (!left.empty()) std::printf("  French left:%ls\n", left.c_str()); }
+                m.Dispose();
+            }
+            I18n::SetForProcess(I18n::Locale::Fr);
+        }
         w.Dispose(); w2.Dispose();
     }
     {   // B04 save (DEMONSTRATION surface): identifier required; « Jamais pour ce site ».
@@ -792,6 +908,122 @@ int wmain(int argc, wchar_t** argv) {
         Check(calls == 1 && revoked.size() == 1, "status: Échap closes, nothing else revoked");
         q.Surface().FinishAnimationsForTest(); q.Dispose();
     }
+    {   // QA Fenêtres 24 (Paper « Partage d'écran bloqué, puce »): Browser's own screen-share block in the status popover.
+        namespace Pm = OriginPrompt::Permission;
+        OriginPrompt::Spec s; s.kind = OriginPrompt::Kind::SiteStatus; s.origin = L"meet.google.com"; s.blocked = {Pm::ScreenCapture};
+        auto m = OriginPrompt::Build(s, true);
+        Check(m.title == L"meet.google.com : acc\u00e8s refus\u00e9" && m.subtitle.empty() && m.rows.size() == 1 && m.rows[0].label == L"Partage d'\u00e9cran" && m.rows[0].trailing == L"Bloqu\u00e9"
+              && m.rows[0].detail == L"Vous avez choisi \u00ab Toujours bloquer ce site \u00bb." && m.rows[0].glyph == DialogKit::Glyph::screen, "screen-share block: title, the row and its reason, no engine note");
+        Check(m.rows[0].sentence == m.rows[0].detail && m.padding == 17, "screen-share block: the reason is drawn under the row (not only read), column 306 inside the border");
+        Check(m.buttons.size() == 1 && m.buttons[0].id == OriginPrompt::Id::Unblock && m.buttons[0].label == L"Ne plus bloquer" && !m.buttons[0].closes && m.actionsUnderRows && m.links.size() == 1,
+              "screen-share block: \u00ab Ne plus bloquer \u00bb under the row (the popover stays), then \u00ab Autorisations du site \u00bb");
+        OriginPrompt::Prompt q; int asked = 0; bool allow = false; OriginPrompt::Prompt::Hooks h; h.unblock = [&](int k, const OriginPrompt::Spec&) { ++asked; return allow && k == Pm::ScreenCapture; };
+        Check(q.Create(hi, owner, root, std::move(h)), "screen-share block: prompt");
+        auto box = [&] { RECT r{}; GetWindowRect(q.Surface().Window(), &r); return r; };
+        int calls = 0; q.Show(s, {200, 150, 224, 174}, [&](OriginPrompt::Result&) { ++calls; }); q.Surface().FinishAnimationsForTest();
+        q.Surface().RenderForTest(root + L"/build/qa-alignment/screen-share-blocked-96.png", 96); q.Surface().RenderForTest(root + L"/build/qa-alignment/screen-share-blocked-144.png", 144);
+        const RECT before = box(); const float k = GetDpiForWindow(q.Surface().Window()) / 96.f;
+        q.Surface().ActivateForTest(Modal::Dialog::ButtonHit(0));
+        Check(asked == 1 && calls == 0 && q.Visible() && q.Surface().CurrentSpec().buttons.size() == 1 && !q.Surface().MorphingForTest(), "Ne plus bloquer, the list not changed: the popover stays as it was");
+        allow = true; q.Surface().ActivateForTest(Modal::Dialog::ButtonHit(0));
+        const auto& after = q.Surface().CurrentSpec();
+        Check(asked == 2 && calls == 0 && q.Visible() && after.buttons.empty() && after.title == L"meet.google.com" && after.rows.size() == 1 && after.rows[0].trailing == L"D\u00e9bloqu\u00e9"
+              && after.rows[0].detail == L"Relancez le partage depuis le site : il vous redemandera l'autorisation.", "Ne plus bloquer: \u00ab D\u00e9bloqu\u00e9 \u00bb and how to share again, the button gone, still open");
+        Check(after.rows[0].sentence == after.rows[0].detail, "Ne plus bloquer: how to share again is drawn under the row");
+        const RECT first = box();
+        Check(q.Surface().MorphingForTest() && std::abs((first.bottom - first.top) - (before.bottom - before.top)) <= static_cast<int>(4 * k) + 1, "the change starts from the popover as it was (no jump)");
+        Check(q.Surface().FocusForTest() == Modal::Dialog::LinkHit(0), "focus on \u00ab Autorisations du site \u00bb");
+        Sleep(170); q.Surface().Frame(Motion::Now()); const RECT end = box();
+        Check(!q.Surface().MorphingForTest() && end.top == before.top && end.bottom < before.bottom, "after 120 ms: shorter (the button gone), its top where it was");
+        q.Surface().RenderForTest(root + L"/build/qa-alignment/screen-share-unblocked-96.png", 96); q.Surface().RenderForTest(root + L"/build/qa-alignment/screen-share-unblocked-144.png", 144);
+        q.Surface().KeyForTest(VK_ESCAPE); q.Surface().FinishAnimationsForTest();
+        Check(calls == 1, "Échap closes it");
+        // Reduced motion: opacity only, the height at once.
+        q.SetReducedMotion(true); allow = true; calls = 0;
+        q.Show(s, {200, 150, 224, 174}, [&](OriginPrompt::Result&) { ++calls; }); q.Surface().FinishAnimationsForTest();
+        const RECT r0 = box(); q.Surface().ActivateForTest(Modal::Dialog::ButtonHit(0)); const RECT r1 = box();
+        Check(r1.bottom < r0.bottom && r1.top == r0.top, "reduced motion: the height changes at once");
+        q.Surface().KeyForTest(VK_ESCAPE); q.Surface().FinishAnimationsForTest(); q.SetReducedMotion(false); q.Dispose();
+    }
+    {   // QA Fenêtres 18 (Paper « Onglet bloqué, puce », Designer's values): tabs refused without a click, in the status popover.
+        namespace Pm = OriginPrompt::Permission;
+        OriginPrompt::Spec s; s.kind = OriginPrompt::Kind::SiteStatus; s.origin = L"lemonde.fr"; s.blocked = {Pm::Popups}; s.popupCount = 2;
+        s.popups = {L"pub.exemple-regie.com/noel-offre", L"abonnement.lemonde.fr/offre-decembre-une-adresse-bien-trop-longue-pour-la-ligne", L"c.exemple.test/3", L"d.exemple.test/4"};
+        auto m = OriginPrompt::Build(s, true);
+        Check(m.title == L"lemonde.fr : onglets bloqués" && m.subtitle.empty() && m.rows.size() == 1 && m.rows[0].label == L"Onglets" && m.rows[0].trailing == L"Bloqués"
+              && m.rows[0].sentence == L"Le site a voulu en ouvrir deux sans que vous cliquiez." && m.rows[0].glyph == DialogKit::Glyph::tabs && DialogKit::Glyph::tabs == SiteRequest::Path::tabs,
+              "tabs blocked: title, the « Onglets » row (Tabs glyph), the count in words, « Bloqués », no engine note");
+        Check(m.addresses.size() == 3 && m.addresses[0] == s.popups[0] && m.addresses[2] == s.popups[2], "tabs blocked: the 3 most recent addresses, in order");
+        Check(m.buttons.size() == 1 && m.buttons[0].id == OriginPrompt::Id::AllowTabs && m.buttons[0].label == L"Toujours autoriser ce site" && !m.buttons[0].closes && m.buttons[0].role == Modal::Role::Secondary
+              && m.actionsUnderRows && m.stretchButtons && m.columnGap == 8 && m.padding == 17 && m.links.size() == 1, "tabs blocked: « Toujours autoriser ce site » (raised, stays open), then « Autorisations du site »");
+        Check(OriginPrompt::CountWords(1) == L"un" && OriginPrompt::CountWords(9) == L"neuf" && OriginPrompt::CountWords(10) == L"10", "a count in a sentence: words up to nine, digits above");
+        { auto one = s; one.popupCount = 1; Check(OriginPrompt::Build(one, true).rows[0].sentence == L"Le site a voulu en ouvrir un sans que vous cliquiez.", "one tab: « en ouvrir un »"); }
+        { auto both = s; both.blocked = {Pm::ScreenCapture, Pm::Popups}; const auto b = OriginPrompt::Build(both, true);
+          Check(b.title == L"lemonde.fr : accès refusé" && b.buttons.size() == 2 && b.rows.size() == 2, "screen sharing and tabs both refused: one row and one button each"); }
+        s.popups.resize(3);
+        OriginPrompt::Prompt q; int asked = 0; bool allow = false; std::vector<size_t> opened; OriginPrompt::Prompt::Hooks h;
+        h.allowTabs = [&](const OriginPrompt::Spec&) { ++asked; return allow; };
+        h.openTab = [&](size_t i, const OriginPrompt::Spec&) { opened.push_back(i); return true; };
+        Check(q.Create(hi, owner, root, std::move(h)), "tabs blocked: prompt");
+        auto box = [&] { RECT r{}; GetWindowRect(q.Surface().Window(), &r); return r; };
+        int calls = 0; q.Show(s, {200, 150, 224, 174}, [&](OriginPrompt::Result&) { ++calls; }); q.Surface().FinishAnimationsForTest();
+        q.Surface().RenderForTest(root + L"/build/qa-alignment/tabs-blocked-96.png", 96); q.Surface().RenderForTest(root + L"/build/qa-alignment/tabs-blocked-144.png", 144);
+        {
+            const auto a0 = q.Surface().BoxForTest(Modal::Dialog::AddressHit(0)), a1 = q.Surface().BoxForTest(Modal::Dialog::AddressHit(1)), a2 = q.Surface().BoxForTest(Modal::Dialog::AddressHit(2));
+            const auto b = q.Surface().BoxForTest(Modal::Dialog::ButtonHit(0)), l = q.Surface().BoxForTest(Modal::Dialog::LinkHit(0));
+            std::printf("     list %.1f..%.1f x %.1f..%.1f, button %.1f..%.1f x %.1f..%.1f, link top %.1f, width %.1f\n", a0.left, a0.right, a0.top, a2.bottom, b.left, b.right, b.top, b.bottom, l.top, q.Surface().WidthForTest());
+            Check(b.left == 17 && b.right - b.left == 306 && b.bottom - b.top == 32, "button: 306 x 32 on the column");
+            Check(a0.left == b.left + 32 && a0.right == b.right && a0.bottom - a0.top == 28 && a1.top == a0.bottom && a2.top == a1.bottom, "list: indented 32 (the row text's column), 274 wide, rows 28, no gap");
+            Check(b.top == a2.bottom + 8, "gap 8 between the list and the button");
+            const float rowH = a0.top - 8 - (17 + 20 + 16);
+            Check(rowH >= 52 && std::fmod(rowH - 34, 18.f) == 0, "the « Onglets » row: padding 6, name 20, 2, sentence lines of 18, then 8 to the list");
+        }
+        Check(q.Surface().OrderForTest() == std::vector<int>{Modal::Dialog::AddressHit(0), Modal::Dialog::AddressHit(1), Modal::Dialog::AddressHit(2), Modal::Dialog::ButtonHit(0), Modal::Dialog::LinkHit(0)},
+              "Tab: each address, then the button, then « Autorisations du site »");
+        {
+            const auto nodes = q.Surface().NodesForTest(); int listed = 0;
+            for (const auto& n : nodes) if (n.automationId == L"BlockedTabAddress") ++listed;
+            Check(listed == 3, "screen reader: the 3 addresses");
+        }
+        q.Surface().ActivateForTest(Modal::Dialog::AddressHit(1));
+        const auto& left = q.Surface().CurrentSpec();
+        Check(opened == std::vector<size_t>{1} && calls == 0 && q.Visible() && left.addresses.size() == 2 && left.addresses[1] == L"c.exemple.test/3" && q.Surface().FocusForTest() == Modal::Dialog::AddressHit(1),
+              "an address: opened (its index), out of the list, the focus on the next one");
+        q.Surface().FinishAnimationsForTest();
+        const RECT before = box(); const float k = GetDpiForWindow(q.Surface().Window()) / 96.f;
+        q.Surface().ActivateForTest(Modal::Dialog::ButtonHit(0));
+        Check(asked == 1 && calls == 0 && q.Visible() && q.Surface().CurrentSpec().addresses.size() == 2 && !q.Surface().MorphingForTest(), "Toujours autoriser, not saved: the popover stays as it was");
+        allow = true; q.Surface().ActivateForTest(Modal::Dialog::ButtonHit(0));
+        const auto& after = q.Surface().CurrentSpec();
+        Check(asked == 2 && calls == 0 && q.Visible() && after.buttons.empty() && after.addresses.empty() && after.title == L"lemonde.fr" && after.rows.size() == 1 && after.rows[0].trailing == L"Autorisés"
+              && after.rows[0].sentence == L"Le site pourra ouvrir des onglets sans clic. Vous pouvez changer ça dans Autorisations du site.", "Toujours autoriser: « Autorisés » and where to change it, the list and the button gone, still open");
+        const RECT first = box();
+        Check(q.Surface().MorphingForTest() && std::abs((first.bottom - first.top) - (before.bottom - before.top)) <= static_cast<int>(4 * k) + 1, "the change starts from the popover as it was (no jump)");
+        Check(q.Surface().FocusForTest() == Modal::Dialog::LinkHit(0), "focus on « Autorisations du site »");
+        Sleep(170); q.Surface().Frame(Motion::Now()); const RECT end = box();
+        Check(!q.Surface().MorphingForTest() && end.top == before.top && end.bottom < before.bottom, "after 120 ms: shorter, its top where it was");
+        q.Surface().RenderForTest(root + L"/build/qa-alignment/tabs-allowed-96.png", 96); q.Surface().RenderForTest(root + L"/build/qa-alignment/tabs-allowed-144.png", 144);
+        q.Surface().KeyForTest(VK_ESCAPE); q.Surface().FinishAnimationsForTest();
+        Check(calls == 1, "Échap closes it");
+        q.SetReducedMotion(true); calls = 0;
+        q.Show(s, {200, 150, 224, 174}, [&](OriginPrompt::Result&) { ++calls; }); q.Surface().FinishAnimationsForTest();
+        const RECT r0 = box(); q.Surface().ActivateForTest(Modal::Dialog::ButtonHit(0)); const RECT r1 = box();
+        Check(r1.bottom < r0.bottom && r1.top == r0.top, "reduced motion: the height changes at once");
+        q.Surface().KeyForTest(VK_ESCAPE); q.Surface().FinishAnimationsForTest(); q.SetReducedMotion(false);
+        {   // Review 5: two addresses clicked quickly: the second change starts from the height on screen, not the first's end.
+            q.Show(s, {200, 150, 224, 174}, [&](OriginPrompt::Result&) {}); q.Surface().FinishAnimationsForTest();
+            const RECT full = box(); q.Surface().ActivateForTest(Modal::Dialog::AddressHit(0));
+            Sleep(30); q.Surface().Frame(Motion::Now()); const RECT mid = box();
+            q.Surface().ActivateForTest(Modal::Dialog::AddressHit(0)); const RECT again = box();
+            std::printf("     interrupted change: %ld, then %ld mid-way, then %ld\n", full.bottom - full.top, mid.bottom - mid.top, again.bottom - again.top);
+            Check(q.Surface().MorphingForTest() && mid.bottom - mid.top < full.bottom - full.top && std::abs((again.bottom - again.top) - (mid.bottom - mid.top)) <= static_cast<int>(2 * k) + 1,
+                  "an address clicked while the list still shortens: the height goes on from where it is (no jump)");
+            Sleep(170); q.Surface().Frame(Motion::Now()); const RECT end = box();
+            Check(!q.Surface().MorphingForTest() && end.top == full.top && end.bottom < mid.bottom && q.Surface().CurrentSpec().addresses.size() == 1, "then it ends two rows shorter, its top where it was");
+            q.Surface().KeyForTest(VK_ESCAPE); q.Surface().FinishAnimationsForTest();
+        }
+        q.Dispose();
+    }
     // ---- B05 password demo -----------------------------------------------------------------------
     // ---- Focus-visible contract: real focus always on the safe initial control, ring by input ---------
     {
@@ -831,6 +1063,21 @@ int wmain(int argc, wchar_t** argv) {
         OriginPrompt::Spec e; e.kind = OriginPrompt::Kind::ExternalApp; e.origin = L"meet.exemple.test"; e.detail = L"mailto:camille.demo@exemple.test";
         const auto m = OriginPrompt::Build(e, true);
         Check(!m.largeTitle && m.checkInHeadLane && m.tileGlyph, "B06: regular title, lane check row");
+        {   // QA 16/12 Adresse 19 (Designer 17/12): the whole name grows the button up to 240, never past « Annuler » and its gap;
+            // a longer one ends in « … » with the whole label in its tooltip; a name that fits has no tooltip.
+            q.SetPageArea({100, 100, 1100, 800});
+            OriginPrompt::Spec a = e; a.app = L"Microsoft Teams"; a.detail = L"msteams:/l/meetup-join/x";
+            q.Show(a, {}, [](OriginPrompt::Result&) {}); q.Surface().FinishAnimationsForTest();
+            { auto& d = q.Surface(); const auto open = d.BoxForTest(Modal::Dialog::ButtonHit(1)), cancel = d.BoxForTest(Modal::Dialog::ButtonHit(0));
+              Check(open.right - open.left < 240 && d.CutButtonTipsForTest() == 0, "Ouvrir Microsoft Teams: whole, no tooltip");
+              Check(cancel.right + 8 <= open.left + .01f, "Ouvrir Microsoft Teams: « Annuler » and its 8 gap kept on the row"); Check(d.RenderForTest(root + L"/build/popups/b06-app-teams-144.png", 144), "B06 Teams render"); }
+            q.Abort(); q.Surface().FinishAnimationsForTest();
+            a.app = L"Application de visioconférence et de réunions d'équipe pour entreprises"; q.Show(a, {}, [](OriginPrompt::Result&) {}); q.Surface().FinishAnimationsForTest();
+            { auto& d = q.Surface(); const auto open = d.BoxForTest(Modal::Dialog::ButtonHit(1)), cancel = d.BoxForTest(Modal::Dialog::ButtonHit(0));
+              Check(open.right - open.left <= 240.01f && cancel.right + 8 <= open.left + .01f && open.right <= d.WidthForTest() - 16 + .01f, "long name: the button stops at 240, inside the card, « Annuler » untouched");
+              Check(d.CutButtonTipsForTest() == 1 && d.CutButtonTipForTest(1) == L"Ouvrir " + a.app, "long name: « … » on the button, the whole label in its tooltip"); Check(d.RenderForTest(root + L"/build/popups/b06-app-long-144.png", 144), "B06 long name render"); }
+            q.Abort(); q.Surface().FinishAnimationsForTest();
+        }
         q.SetPageArea({100, 100, 1100, 800});
         for (UINT dpiCase = 0; dpiCase < 1; ++dpiCase) {
             q.Show(e, {}, [](OriginPrompt::Result&) {}); q.Surface().FinishAnimationsForTest(); auto& d = q.Surface();

@@ -163,6 +163,26 @@ inline Display Describe(const std::wstring& uri, bool certificateError = false) 
     return d;
 }
 
+// ---- Text typed and not sent (QA 16/12, Adresse 2) ------------------------------
+// The field closes without Enter or Échap (another tab, Alt+Tab, a click on the page or the bar): what was typed
+// stays with its tab until Enter, Échap or a new navigation of that tab, and comes back with the field.
+// `refocus`: the field had the keyboard when it closed for the bar or another application (not for the page),
+// so coming back to the tab or the window gives it the keyboard again, as in other browsers.
+struct Draft {
+    bool kept = false, refocus = false;
+    std::wstring text; unsigned long selStart = 0, selEnd = 0;
+};
+// `shown`: what the field reads when nothing is typed (the page's address, empty on a new tab).
+inline Draft DraftOf(const std::wstring& typed, const std::wstring& shown, unsigned long selStart, unsigned long selEnd, bool refocus) {
+    Draft d; if (typed == shown) return d;   // nothing typed (Ctrl+L then away): nothing kept
+    d.kept = true; d.refocus = refocus; d.text = typed;
+    d.selStart = selStart > typed.size() ? static_cast<unsigned long>(typed.size()) : selStart;
+    d.selEnd = selEnd > typed.size() ? static_cast<unsigned long>(typed.size()) : selEnd;
+    return d;
+}
+// What the hidden field holds outside editing: the tab's kept text, else its address.
+inline std::wstring FieldText(const Draft& d, const std::wstring& shown) { return d.kept ? d.text : shown; }
+
 // ---- Typed text ------------------------------------------------------------
 // A path or link wrapped in double quotes (Explorer's « Copier en tant que chemin d'accès »): the quotes go.
 inline std::wstring Unquoted(const std::wstring& typed) {
@@ -375,6 +395,19 @@ public:
     bool RemoveHost(const std::wstring& host) {
         return EraseIf([&](size_t i) { Parts p; return Split(items_[i].url, p) && ReadableHost(p.host) == host; });
     }
+    // QA Adresse 3: the pages a removal takes (to put back with « Annuler »), then removed.
+    std::vector<Visit> TakePage(const std::wstring& url) { std::vector<Visit> out; if (auto* v = Find(url)) { out.push_back(*v); Remove(url); } return out; }
+    std::vector<Visit> TakeHost(const std::wstring& host) {
+        std::vector<Visit> out; for (const auto& v : items_) { Parts p; if (Split(v.url, p) && ReadableHost(p.host) == host) out.push_back(v); }
+        if (!out.empty()) RemoveHost(host);
+        return out;
+    }
+    // A taken page put back as it was (visits, last visit, title). Visited again meanwhile: both counts, the latest date.
+    void Restore(const Visit& page) {
+        if (auto* v = Find(page.url)) { v->visits += page.visits; v->last = std::max(v->last, page.last); if (v->title.empty()) v->title = page.title; return; }
+        if (items_.size() >= Limit) Evict();
+        Add(page);
+    }
     // Whether any remembered page still belongs to `site` (see SiteOf).
     bool HasSite(const std::wstring& site) const { for (auto& v : items_) if (SiteOf(v.url) == site) return true; return false; }
     void Clear() { items_.clear(); keys_.clear(); index_.clear(); }
@@ -473,6 +506,7 @@ struct Suggestion {
     std::wstring title; // Site: page title, may be empty
     size_t match = std::wstring::npos, matchLength = 0; // highlighted range of `text`
     bool host = false;  // Site row aggregating every page of one host
+    int pages = 0;      // host row: how many pages it takes away (QA Adresse 3: « gitlab.com · 12 pages »)
     std::wstring site;  // Site/Address: the site whose remembered favicon the row shows
     bool popular = false; // from the bundled list (never visited): not removable
     std::wstring alias;   // popular row matched by this alias ("gmail" -> mail.google.com)
@@ -558,7 +592,7 @@ inline Suggestions Suggest(const std::wstring& typed, const History& history, bo
     // even when only deep pages were visited (two or more). A visited root page becomes that row.
     for (auto& h : HostTotals(history)) {
         if (!h.root && h.pages < 2) continue; // a single deep page is its own row
-        Suggestion row; row.kind = Kind::Site; row.url = h.url; row.text = h.host; row.title = h.title; row.host = !h.root; row.site = SiteOf(h.url);
+        Suggestion row; row.kind = Kind::Site; row.url = h.url; row.text = h.host; row.title = h.title; row.host = !h.root; row.pages = h.pages; row.site = SiteOf(h.url);
         consider(row, h.title, h.visits, h.last);
     }
     for (auto& v : history.Items()) {

@@ -36,6 +36,10 @@ struct ChatAgent {
     std::wstring version;       // as the CLI said it (« 2.1.325 »)
     bool desktopOnly = false;   // NotInstalled because only the Claude app is there: the row says why
     bool cancellable = false;   // SigningIn and the host can stop it (AgentStatus::CancelSignIn): « Annuler » enabled
+    // QC chat 5 (Designer, board « Raison d'un échec d'installation »): a failed install or sign-in says why (src/agent-reason-text.h)
+    std::wstring reason;        // the sentence under the state, "" otherwise
+    std::wstring detail;        // its raw cause, cleaned: the reason's tooltip ("" = none)
+    bool manualFirst = false;   // PowerShell blocked by a rule: « Installer moi-même ↗ » is the strong button, « Réessayer » next to it
 };
 struct ChatAgents {
     ChatAgent claude, codex;
@@ -108,8 +112,15 @@ inline std::wstring ChatStatusText(const ChatAgent& a) {
     default: return TR(agents_status_checking);
     }
 }
-// Under the state (13 px #8C8C8C): only when the Claude app alone is installed — its Claude Code is not the chat's.
-inline std::wstring ChatNote(const ChatAgent& a) { return a.state == ChatState::NotInstalled && a.desktopOnly ? std::wstring(TR(agents_status_desktop_only)) : std::wstring(); }
+// QC chat 5: a failed row lays out « under »: aligned at the top, the reason under its state the whole column wide, then its
+// actions on a line of their own (« Réessayer » and the « Installer moi-même ↗ » link, or the link as the strong button first).
+inline bool ChatUnder(const ChatAgent& a) { return a.state == ChatState::InstallFailed || a.state == ChatState::SignInFailed; }
+// Under the state (13 px #8C8C8C): when the Claude app alone is installed — its Claude Code is not the chat's; after a
+// failure, why (QC chat 5).
+inline std::wstring ChatNote(const ChatAgent& a) {
+    if (ChatUnder(a)) return a.reason;
+    return a.state == ChatState::NotInstalled && a.desktopOnly ? std::wstring(TR(agents_status_desktop_only)) : std::wstring();
+}
 // The failed install's way out: « Installer moi-même ↗ » (the official page), under the state.
 inline bool ChatManualLink(const ChatAgent& a) { return a.state == ChatState::InstallFailed; }
 inline bool ChatStatusIsError(const ChatAgent& a) { return ChatToneFor(a) == ChatTone::Danger; }

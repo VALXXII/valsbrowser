@@ -15,7 +15,7 @@ namespace LaunchArgs {
 inline constexpr const wchar_t* SingleArgument = L"--single-argument";
 // Switches followed by a value (`--profile <id>`): the value is never the target.
 inline bool TakesValue(const std::wstring& s) {
-    for (const wchar_t* v : {L"--profile", L"--restore-window", L"--delete-profile", L"--import-sources", L"--import-hold"})
+    for (const wchar_t* v : {L"--profile", L"--restore-window", L"--delete-profile", L"--import-sources", L"--import-hold", L"--reopened", L"--window-place"})   // the last two: a reopened closed window
         if (s == v) return true;
     return false;
 }

@@ -26,7 +26,9 @@ CASES: dict[str, dict] = {
                 'code': 'ERR_CONNECTION_REFUSED'},   # night 24/11: a refusal fell back to the generic page (ERR_FAILED)
     'timeout': {'board': '1M2G-0 (Délai dépassé)', 'height': 258, 'title_w': 329, 'body_h': 40,
                 'buttons': [('Réessayer maintenant', 165, 'primary'), ('Détails techniques', 142, 'secondary')], 'retry': (134, 54), 'icon': 'hg'},
-    'restored': {'board': '1M20-0 (Reprise)', 'height': 248, 'title_w': 181, 'body_h': 40,
+    # QA 16/12 Adresse 13: Designer's texts replace the board's (« De nouveau en ligne », « Rechargement de … » on one line), kept
+    # in the offline texts' cell so the page never changes height: the offline block height, one line of text.
+    'restored': {'board': '1M20-0 (Reprise, texts from Designer 17/12)', 'height': 268, 'title_w': None, 'body_h': 20,
                  'buttons': [('Rechargement…', 129, 'primary'), ('Paramètres réseau', 144, 'secondary')], 'status': (128, 44), 'icon': 'wc'},
 }
 for name, node, sheet in (('cert-invalid', '1M5H-0', (340, 87, 2)), ('cert-expired', '1M52-0', (340, 87, 2)), ('cert-wrong-name', '1M4N-0', (420, 87, 2)),
@@ -71,15 +73,15 @@ PREPARE = {
 }
 
 # Everything measured in the page (CSS px, 1x). Only visible elements count (the offline page carries the
-# « Reprise » state hidden).
-MEASURE_JS = r'''(()=>{const vis=e=>!!e&&e.getClientRects().length>0;
+# « Reprise » state hidden, faded and visibility:hidden).
+MEASURE_JS = r'''(()=>{const vis=e=>!!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=="hidden";
 const R=e=>{if(!vis(e))return null;const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}};
 const T=e=>{if(!vis(e))return null;const g=document.createRange();g.selectNodeContents(e);const r=g.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}};
 const q=s=>[...document.querySelectorAll(s)].filter(vis);
-const icon=q(".icon")[0];
-return JSON.stringify({main:R(document.querySelector("main")),icon:R(icon),iconSvg:R(icon&&icon.querySelector("svg")),
-iconId:icon&&icon.querySelector("linearGradient")?icon.querySelector("linearGradient").id:"",
-text:R(q(".text")[0]),h1:R(q("h1")[0]),h1Text:T(q("h1")[0]),p:R(q("p")[0]),actions:R(q(".actions")[0]),
+const icon=q(".icon")[0],svg0=icon&&[...icon.querySelectorAll("svg")].filter(vis)[0],h0=q("h1")[0],h0v=h0&&([...h0.children].filter(vis)[0]||h0);
+return JSON.stringify({main:R(document.querySelector("main")),icon:R(icon),iconSvg:R(svg0),
+iconId:svg0&&svg0.querySelector("linearGradient")?svg0.querySelector("linearGradient").id:"",
+text:R(q(".text")[0]),h1:R(h0),h1Text:T(h0v),p:R(q("p")[0]),actions:R(q(".actions")[0]),
 buttons:q(".actions button").map(b=>Object.assign({label:b.textContent,cls:b.className,bg:getComputedStyle(b).backgroundColor},R(b))),
 sheet:R(q(".sheet")[0]),rows:q(".sheet .row").map(R),seps:q(".sheet .sep").map(R),copy:R(q(".sheet .cp")[0]),
 code:q(".v.code").map(e=>({text:e.textContent,font:getComputedStyle(e).fontFamily})),

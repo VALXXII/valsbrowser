@@ -95,6 +95,7 @@ inline constexpr bool IsOpens(int hit) { return hit == OpensBase || hit == Opens
 inline constexpr int AgentHit(AnnotationSettings::ChatApp a) { return AgentBase + static_cast<int>(a); }
 inline constexpr bool IsAgent(int hit) { return hit >= AgentBase && hit < AgentBase + AnnotationSettings::ChatAppCount; }
 inline constexpr int ManualHit(AnnotationSettings::ChatApp a) { return ManualBase + static_cast<int>(a); }
+inline constexpr int ReasonTipBase = 9000;   // QC chat 5: the tooltip of a failed agent's reason (a tooltip id, never a hit)
 inline constexpr bool IsManual(int hit) { return hit >= ManualBase && hit < ManualBase + AnnotationSettings::ChatAppCount; }
 inline bool IsField(int hit) { return hit == CustomSearchField || hit == HomepageField || hit == SearchField; }
 inline bool IsResult(int hit) { return hit >= ResultBase && hit < ResultBase + 32; }
@@ -220,6 +221,13 @@ inline constexpr float agentButton = 28, agentButtonPad = 10, agentButtonRadius 
 inline constexpr float AgentRow(size_t lines, size_t extra = 0) {   // 54 with one state line and nothing under it
     return 2 * agentPad + std::max(agentTile, 20 + 2 + lines * agentStatus + (extra ? agentExtraGap + extra * agentExtraLine : 0.f));
 }
+// QC chat 5 (Designer, board « Raison d'un échec d'installation »): a failed row, aligned at the top — its name, its state,
+// the reason (the note's lines, 4 under the state, the whole column wide), then the actions line 6 under it (28 high: the
+// button, then the link 12 apart, or two buttons 8 apart).
+inline constexpr float agentActsGap = 6, agentLinkGap = 12, agentButtonsGap = 8;
+inline constexpr float AgentRowUnder(size_t lines, size_t notes) {
+    return 2 * agentPad + 20 + 2 + lines * agentStatus + (notes ? agentExtraGap + notes * agentExtraLine : 0.f) + agentActsGap + agentButton;
+}
 inline constexpr Box AgentButton(float top, float h, float w) { return {agentRight - w, top + (h - agentButton) / 2, agentRight, top + (h + agentButton) / 2}; }
 // The board's note under the agents: 13/18 at 50 %, 4 DIP under the last row, across the row's padding (20..312).
 inline constexpr float agentNoteTop = 4, agentNoteLine = 18, agentNoteWidth = agentRight - textLeft;
@@ -292,6 +300,8 @@ struct Slot {
     bool fine = false;                     // Note: the « Réglages › Agents » note (13/18, 4 DIP under its row)
     std::vector<std::wstring> notes;       // Agent: the lines under its state (Claude Desktop alone: why it is not installed)
     bool manual = false;                   // Agent: « Installer moi-même ↗ » under its state (a failed install)
+    bool under = false, manualFirst = false;   // Agent (QC chat 5): a failed row's layout; « Installer moi-même ↗ » as the strong button first
+    std::wstring detail;                   // Agent (QC chat 5): the reason's raw cause, cleaned (its tooltip)
     // Réglages › Annotations · B's template (Layout::b…): Value rows wrap their title (`lines`) before a 14/18 value and a 12
     // DIP caret-down; Nav rows have a 14 DIP caret-right and 14/18 descriptions; Notes are 14/18 lines at `alpha` from `padTop`.
     bool tall = false; float alpha = .5f, padTop = 0;
@@ -564,10 +574,11 @@ inline std::vector<Slot> ContentSlots(View view, const LayoutInput& in, float sc
             const auto app = AS::ChatAppAt(i); const AS::ChatAgent agent = in.chatAgents ? (*in.chatAgents)[app] : AS::ChatAgent{};
             auto lines = in.chatLines[static_cast<size_t>(i)]; if (lines.empty()) lines.push_back(AS::ChatStatusText(agent));
             auto notes = in.chatNotes[static_cast<size_t>(i)]; if (notes.empty() && !AS::ChatNote(agent).empty()) notes.push_back(AS::ChatNote(agent));
-            const bool manual = AS::ChatManualLink(agent); const auto action = AS::ChatActionFor(agent);
-            const float natural = AgentRow(lines.size(), notes.size() + (manual ? 1 : 0)), drawn = in.chatHeights[static_cast<size_t>(i)];
+            const bool manual = AS::ChatManualLink(agent); const auto action = AS::ChatActionFor(agent); const bool under = AS::ChatUnder(agent);
+            const float natural = under ? Layout::AgentRowUnder(lines.size(), notes.size()) : AgentRow(lines.size(), notes.size() + (manual ? 1 : 0)), drawn = in.chatHeights[static_cast<size_t>(i)];
             auto* s = add(Kind::Agent, action == AS::ChatAction::None ? None : AgentHit(app), drawn > 0 ? drawn : natural, AS::ChatAppName(app), AS::ChatActionLabel(action));
             s->index = i; s->lines = std::move(lines); s->notes = std::move(notes); s->manual = manual; s->disabled = !AS::ChatActionEnabled(agent); s->error = AS::ChatStatusIsError(agent);
+            s->under = under; s->manualFirst = under && manual && agent.manualFirst; s->detail = under ? agent.detail : std::wstring();   // QC chat 5
         }
         {   auto lines = in.paidLines; if (lines.empty()) lines.push_back(TR(agents_settings_paid_note));
             auto* s = add(Kind::Note, None, agentNoteTop + lines.size() * agentNoteLine, TR(agents_settings_paid_note)); s->lines = std::move(lines); s->fine = true; }
@@ -937,6 +948,10 @@ private:
     static constexpr float InstallEndMs = 150;
     // A row whose state changes height glides to it (200 ms, from where it is drawn), the rows under it with it (#12).
     std::array<Lane, AnnotationSettings::ChatAppCount> agentH_; mutable std::array<float, AnnotationSettings::ChatAppCount> agentHValue_{};
+    // QC chat 5: a failed row's reason and actions enter and leave with the row's height and their opacity, 150 ms
+    // (0.23, 1, 0.32, 1). Leaving, what they were is kept (`underOut_`) and drawn fading while the row glides shut.
+    struct UnderShot { bool on = false; std::vector<std::wstring> notes; bool manual = false, manualFirst = false; float from = 0, to = 0; };
+    std::array<UnderShot, AnnotationSettings::ChatAppCount> underLast_, underOut_;
     std::vector<std::wstring> paidLines_, externalLines_;
     std::map<const char*, ID2D1PathGeometry*> glyphs_;   // logos and the annotation mark (factory resources)
     float heightOverride_ = 0;                            // RenderForTest: the offscreen page's height (DIP)
@@ -1265,15 +1280,21 @@ private:
         namespace AS = AnnotationSettings; const auto now = Motion::Now();
         for (int i = 0; i < AS::ChatAppCount; ++i) {
             const auto& a = chatAgents_[AS::ChatAppAt(i)]; const auto action = AS::ChatActionFor(a); const size_t k = static_cast<size_t>(i);
-            const float right = Layout::agentRight - (action == AS::ChatAction::None ? 0.f : ChatButtonWidth(AS::ChatActionLabel(action)) + Layout::agentGap);
+            const bool under = AS::ChatUnder(a);   // QC chat 5: the actions are under the reason, the text runs to the row's end
+            const float right = under ? Layout::agentRight : Layout::agentRight - (action == AS::ChatAction::None ? 0.f : ChatButtonWidth(AS::ChatActionLabel(action)) + Layout::agentGap);
             const float icon = AS::ChatIconFor(a) == AS::ChatIcon::None ? 0.f : Layout::agentIcon + Layout::agentIconGap;
             chatLines_[k] = Wrap(AS::ChatStatusText(a), right - Layout::agentText - icon, 13, true);
             const auto note = AS::ChatNote(a);
             chatNotes_[k] = note.empty() ? std::vector<std::wstring>{} : Greedy(note, right - Layout::agentText, 13);
             // the row's height as ContentSlots lays it out (one state line at least, the note, the link)
-            const float h = Layout::AgentRow(std::max<size_t>(1, chatLines_[k].size()), chatNotes_[k].size() + (AS::ChatManualLink(a) ? 1 : 0));
-            if (glide && agentH_[k].Target() > 0) agentH_[k].Set(h, now, Motion::Milliseconds(0), Motion::Milliseconds(200), Downloads::Curves::emphasized);
-            else agentH_[k].Snap(h);
+            const float h = under ? Layout::AgentRowUnder(std::max<size_t>(1, chatLines_[k].size()), chatNotes_[k].size())
+                                  : Layout::AgentRow(std::max<size_t>(1, chatLines_[k].size()), chatNotes_[k].size() + (AS::ChatManualLink(a) ? 1 : 0));
+            const bool cross = glide && agentH_[k].Target() > 0 && under != underLast_[k].on;   // QC chat 5: into or out of a failure
+            if (cross && !under) underOut_[k] = UnderShot{true, underLast_[k].notes, underLast_[k].manual, underLast_[k].manualFirst, agentH_[k].Value(now), h};
+            else if (under) underOut_[k] = UnderShot{};
+            if (glide && agentH_[k].Target() > 0) agentH_[k].Set(h, now, Motion::Milliseconds(0), Motion::Milliseconds(cross ? 150 : 200), cross ? Downloads::Bezier{.23f, 1, .32f, 1} : Downloads::Curves::emphasized);
+            else { agentH_[k].Snap(h); underOut_[k] = UnderShot{}; }
+            underLast_[k] = under ? UnderShot{true, chatNotes_[k], AS::ChatManualLink(a), AS::ChatManualLink(a) && a.manualFirst, 0, h} : UnderShot{};
         }
     }
     // A vector glyph (Paper path, its own viewBox) fitted in `box` at `size` DIP.
@@ -1346,10 +1367,34 @@ private:
     static D2D1_COLOR_F Rgb(unsigned c, float a = 1) { return D2D1::ColorF(((c >> 16) & 255) / 255.f, ((c >> 8) & 255) / 255.f, (c & 255) / 255.f, a); }
     static D2D1_COLOR_F Of(Design::Rgb c, float a = 1) { return D2D1::ColorF(c.r, c.g, c.b, a); }
     float ChatButtonWidth(const std::wstring& label) const { return std::ceil(pc_->TextWidth(label, 13, true)) + 2 * Layout::agentButtonPad; }
-    Design::Box AgentAction(const Slot& s) const { return Layout::AgentButton(s.top, s.height, ChatButtonWidth(s.value)); }
-    float AgentTextTop(const Slot& s) const { const float extra = s.notes.size() + (s.manual ? 1.f : 0.f); return s.top + s.height / 2 - (20 + 2 + s.lines.size() * Layout::agentStatus + (extra > 0 ? Layout::agentExtraGap + extra * Layout::agentExtraLine : 0.f)) / 2; }
+    Design::Box AgentAction(const Slot& s) const { return s.under ? UnderRetry(s) : Layout::AgentButton(s.top, s.height, ChatButtonWidth(s.value)); }
+    // QC chat 5: a failed row (or one gliding shut from it) keeps its text at the top; its actions line under the reason.
+    bool Leaving(const Slot& s) const { const size_t k = static_cast<size_t>(s.index); return s.kind == Kind::Agent && !s.under && k < underOut_.size() && underOut_[k].on && agentH_[k].Moving(Motion::Now()); }
+    float ActsTop(const Slot& s, size_t notes) const { return s.top + Layout::agentPad + 22 + s.lines.size() * Layout::agentStatus + (notes ? Layout::agentExtraGap + notes * Layout::agentExtraLine : 0.f) + Layout::agentActsGap; }
+    Design::Box UnderManual(const Slot& s, size_t notes, bool manualFirst) const {
+        const float t = ActsTop(s, notes);
+        if (manualFirst) return {Layout::agentText, t, Layout::agentText + ChatButtonWidth(TR(agents_manual_install)), t + Layout::agentButton};
+        const auto retry = UnderRetry(s, notes, false); const float tt = t + (Layout::agentButton - Layout::agentExtraLine) / 2;
+        return {retry.right + Layout::agentLinkGap, tt, retry.right + Layout::agentLinkGap + std::ceil(pc_->TextWidth(TR(agents_manual_install), 13, true)), tt + Layout::agentExtraLine};
+    }
+    Design::Box UnderRetry(const Slot& s, size_t notes, bool manualFirst) const {
+        const float t = ActsTop(s, notes), x = manualFirst ? UnderManual(s, notes, true).right + Layout::agentButtonsGap : Layout::agentText;
+        return {x, t, x + ChatButtonWidth(s.under && !s.value.empty() ? s.value : std::wstring(TR(agents_action_retry))), t + Layout::agentButton};
+    }
+    Design::Box UnderRetry(const Slot& s) const { return UnderRetry(s, s.notes.size(), s.manualFirst); }
+    // How much of the failed row's block shows (its opacity, and the logo going from centred to the top): 1 at rest.
+    float Underness(const Slot& s) const {
+        const size_t k = static_cast<size_t>(s.index);
+        if (s.under) { const float base = Layout::AgentRow(s.lines.size()), full = Layout::AgentRowUnder(s.lines.size(), s.notes.size()); return full > base ? Motion::Clamp((s.height - base) / (full - base)) : 1.f; }
+        if (!Leaving(s)) return 0.f;
+        const auto& o = underOut_[k]; return o.from > o.to ? Motion::Clamp((s.height - o.to) / (o.from - o.to)) : 0.f;
+    }
+    float AgentTextTop(const Slot& s) const {
+        if (s.under || Leaving(s)) return s.top + Layout::agentPad;
+        const float extra = s.notes.size() + (s.manual ? 1.f : 0.f); return s.top + s.height / 2 - (20 + 2 + s.lines.size() * Layout::agentStatus + (extra > 0 ? Layout::agentExtraGap + extra * Layout::agentExtraLine : 0.f)) / 2; }
     // The link's box: its own words (13 medium), on the last line under the state.
     Design::Box ManualLink(const Slot& s) const {
+        if (s.under) return UnderManual(s, s.notes.size(), s.manualFirst);   // QC chat 5
         const float y = AgentTextTop(s) + 22 + s.lines.size() * Layout::agentStatus + Layout::agentExtraGap + s.notes.size() * Layout::agentExtraLine;
         return {Layout::agentText, y, Layout::agentText + std::ceil(pc_->TextWidth(TR(agents_manual_install), 13, true)), y + Layout::agentExtraLine};
     }
@@ -1366,10 +1411,12 @@ private:
     void AgentRow(const Slot& s, Motion::Time now) {
         namespace AS = AnnotationSettings; namespace Ink = AS::ChatInk; const auto app = AS::ChatAppAt(s.index); const auto& agent = chatAgents_[app];
         const float cy = s.top + s.height / 2;
-        const Design::Box tile{Layout::rowLeft + Layout::agentPad, cy - Layout::agentTile / 2, Layout::rowLeft + Layout::agentPad + Layout::agentTile, cy + Layout::agentTile / 2};
+        // QC chat 5: a failed row's logo sits at the top, next to the name (from centred, with the block's height)
+        const float u = Underness(s), tileTop = (cy - Layout::agentTile / 2) + (s.top + Layout::agentPad - (cy - Layout::agentTile / 2)) * u;
+        const Design::Box tile{Layout::rowLeft + Layout::agentPad, tileTop, Layout::rowLeft + Layout::agentPad + Layout::agentTile, tileTop + Layout::agentTile};
         Fill(tile, Layout::agentTileRadius, ((Ink::tile >> 16) & 255) / 255.f, ((Ink::tile >> 8) & 255) / 255.f, (Ink::tile & 255) / 255.f, 1);
         PaintGlyph(AS::Logo(app), tile, Layout::agentLogo, app == AS::ChatApp::ClaudeCode ? Rgb(AS::ClaudeRgb) : D2D1::ColorF(1, 1, 1, 1));
-        const bool action = !s.value.empty();
+        const bool action = !s.value.empty() && !s.under;   // QC chat 5: a failed row's buttons are under its reason
         const Design::Box box = action ? AgentAction(s) : Design::Box{Layout::agentRight, cy, Layout::agentRight, cy};
         const float textRight = action ? box.left - Layout::agentGap : Layout::agentRight, top = AgentTextTop(s);
         Label16(s.text, Layout::agentText, top, textRight, Ink::nameAlpha);
@@ -1396,6 +1443,7 @@ private:
         for (size_t k = 0; k < s.lines.size(); ++k) { const float ly = y + k * Layout::agentStatus; pc_->Text(s.lines[k], {x, ly, textRight, ly + Layout::agentStatus}, 13, 1, false, true); }
         // Under the state: the note (Claude Desktop alone), then « Installer moi-même ↗ » (underlined, brighter on hover).
         float ny = y + s.lines.size() * Layout::agentStatus + Layout::agentExtraGap;
+        if (s.under || Leaving(s)) { AgentUnder(s, u, now); pc_->ink = D2D1::ColorF(1, 1, 1, 1); return; }   // QC chat 5
         pc_->ink = Rgb(Ink::note);
         for (const auto& line : s.notes) { pc_->Text(line, {Layout::agentText, ny, textRight, ny + Layout::agentExtraLine}, 13, 1); ny += Layout::agentExtraLine; }
         if (s.manual) {
@@ -1412,17 +1460,50 @@ private:
         if (!action) return;
         // The row's button: the missing action in the profile accent (its click is the consent), Annuler / Réessayer
         // neutral; dimmed when it cannot act (« Annuler » until the host can stop a sign-in).
-        const auto v = Interaction(s.hit, now); const bool enabled = !s.disabled, strong = AS::ChatActionStrong(agent);
-        auto* t = pc_->RenderTarget(); D2D1_MATRIX_3X2_F base; t->GetTransform(&base);
+        AgentButtonPaint(box, s.value, AS::ChatActionStrong(agent), s.hit, !s.disabled, now);
+    }
+    // QC chat 5: a failed row's reason (the note's 13/18 #8C8C8C, the column's whole width) and its actions line; `u` its
+    // opacity while it enters or leaves with the row's height. Leaving: what it was, not clickable.
+    void AgentUnder(const Slot& s, float u, Motion::Time now) {
+        namespace Ink = AnnotationSettings::ChatInk; const auto app = AnnotationSettings::ChatAppAt(s.index);
+        const bool live = s.under; const auto& o = underOut_[static_cast<size_t>(s.index)];
+        const auto& notes = live ? s.notes : o.notes; const bool manual = live ? s.manual : o.manual, first = live ? s.manualFirst : o.manualFirst;
+        auto* t = pc_->RenderTarget(); if (!t) return;
+        const bool fade = u < .999f; if (fade) PushOpacity(u);
+        float ny = s.top + Layout::agentPad + 22 + s.lines.size() * Layout::agentStatus + Layout::agentExtraGap;
+        pc_->ink = Rgb(Ink::note);
+        for (const auto& line : notes) { pc_->Text(line, {Layout::agentText, ny, Layout::agentRight, ny + Layout::agentExtraLine}, 13, 1); ny += Layout::agentExtraLine; }
+        const auto retry = UnderRetry(s, notes.size(), manual && first);
+        AgentButtonPaint(retry, s.value.empty() || !live ? std::wstring(TR(agents_action_retry)) : s.value, false, live ? s.hit : 0, !live || !s.disabled, now);   // leaving: as it was, not clickable
+        if (manual) {
+            const auto m = UnderManual(s, notes.size(), first); const int hit = live ? ManualHit(app) : 0;
+            if (first) AgentButtonPaint(m, TR(agents_manual_install), true, hit, true, now);
+            else {
+                const auto v = Interaction(hit, now); const auto c = Rgb(Ink::link); const float lift = .5f * (hit ? v.hover : 0.f);
+                pc_->ink = D2D1::ColorF(c.r + (1 - c.r) * lift, c.g + (1 - c.g) * lift, c.b + (1 - c.b) * lift, 1);
+                pc_->Text(TR(agents_manual_install), {m.left, m.top, m.right + 1, m.bottom}, 13, 1, false, true);
+                auto* brush = pc_->SolidBrush(); const float px = t->GetSize().width / std::max(1.f, static_cast<float>(t->GetPixelSize().width));
+                if (brush) { brush->SetColor(pc_->ink); t->FillRectangle(D2D1::RectF(m.left, m.bottom - 3 - px, m.right, m.bottom - 3), brush); }
+                if (hit && focus_ == hit) pc_->FocusRing({m.left - 4, m.top, m.right + 4, m.bottom}, Design::Radius::control);
+            }
+        }
+        if (fade) t->PopLayer();
+    }
+    // A row's button (28 high, radius 6, padding 10, 13/16 medium): the profile's accent when strong, #2A2A2A else.
+    void AgentButtonPaint(Design::Box box, const std::wstring& label, bool strong, int hit, bool enabled, Motion::Time now) {
+        namespace Ink = AnnotationSettings::ChatInk;
+        const auto v = Interaction(hit, now);
+        auto* t = pc_->RenderTarget(); if (!t) return; D2D1_MATRIX_3X2_F base; t->GetTransform(&base);
         const float scale = Motion::PressScale(enabled ? v.press : 0, Reduced(), enabled);
         if (scale != 1) t->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale, {(box.left + box.right) / 2, (box.top + box.bottom) / 2}) * base);
         const bool dim = !enabled; if (dim) PushOpacity(Design::Text::disabled);
         const float hover = enabled ? v.hover : 0, press = enabled ? v.press : 0;
         if (strong) { const auto c = Design::Accent::StateColor(Design::Accent::Get(), hover, press); Fill(box, Layout::agentButtonRadius, c.r, c.g, c.b, 1); }
         else { const auto rest = Rgb(Ink::neutral); const float lift = .06f * hover + .04f * press; Fill(box, Layout::agentButtonRadius, rest.r + (1 - rest.r) * lift, rest.g + (1 - rest.g) * lift, rest.b + (1 - rest.b) * lift, 1); }
-        pc_->Text(s.value, {box.left + Layout::agentButtonPad - 1, box.top + 6, box.right - Layout::agentButtonPad + 1, box.top + 22}, 13, 1, false, true);
+        pc_->ink = D2D1::ColorF(1, 1, 1, 1);
+        pc_->Text(label, {box.left + Layout::agentButtonPad - 1, box.top + 6, box.right - Layout::agentButtonPad + 1, box.top + 22}, 13, 1, false, true);
         if (dim) t->PopLayer();
-        if (focus_ == s.hit) pc_->FocusRing(R(box), Layout::agentButtonRadius);
+        if (hit && focus_ == hit) pc_->FocusRing(R(box), Layout::agentButtonRadius);
         t->SetTransform(base);
     }
     void SwitchRow(const Slot& s, Motion::Time now) {
@@ -2184,8 +2265,10 @@ private:
             if (s.kind == Kind::Card) { if (CardIn(view)) { order.push_back(DefaultLater); order.push_back(DefaultMake); } continue; }   // after the last rubric
             if (s.kind == Kind::Segmented) { for (int k = 0; k < BrowserSettings::TabsPositionCount; ++k) order.push_back(TabsLayoutBase + k); continue; }   // #127: each segment
             if (s.kind == Kind::Cards) { if (s.index >= 0) order.push_back(OpensBase + s.index); continue; }   // a radio group: Tab reaches the chosen card, ← → the other
+            const bool manualFirst = s.kind == Kind::Agent && s.manual && s.manualFirst && s.opacity > .5f;   // QC chat 5: the strong « Installer moi-même ↗ » comes first
+            if (manualFirst) order.push_back(ManualHit(AnnotationSettings::ChatAppAt(s.index)));
             if (s.hit && s.opacity > .5f && (!s.disabled || s.kind == Kind::Agent)) order.push_back(s.hit);   // a busy agent button keeps the focus
-            if (s.kind == Kind::Agent && s.manual && s.opacity > .5f) order.push_back(ManualHit(AnnotationSettings::ChatAppAt(s.index)));   // then its link
+            if (s.kind == Kind::Agent && s.manual && s.opacity > .5f && !manualFirst) order.push_back(ManualHit(AnnotationSettings::ChatAppAt(s.index)));   // then its link
         }
         if (view == View::Profile) { if (LastProfile()) order.push_back(ProfileClearData); else if (!ProfilesReadOnly()) order.push_back(ProfileDelete); }
         else if (view == View::Emails) { if (!emails_.empty() && hooks_.removeEmails) order.push_back(EmailsResetAll); }
@@ -2332,7 +2415,7 @@ private:
         }
         if (shown) Schedule(now);
         if (announce && visible_ && Current() == View::Agents)
-            for (int i = 0; i < AS::ChatAppCount; ++i) { const auto app = AS::ChatAppAt(i); if (was[app].state != next[app].state) Announce(TRF(agents_announce_status, AS::ChatAppName(app), AS::ChatStatusText(next[app]))); }
+            for (int i = 0; i < AS::ChatAppCount; ++i) { const auto app = AS::ChatAppAt(i); if (was[app].state != next[app].state) Announce(TRF(agents_announce_status, AS::ChatAppName(app), AS::ChatStatusText(next[app]) + (next[app].reason.empty() ? std::wstring() : L". " + next[app].reason))); }   // QC chat 5: and why
         AnnotationsRelaid();
     }
     // The row's button, from its click (mouse, Entrée, Espace) ONLY: the host turns Installer / Réessayer
@@ -2526,6 +2609,7 @@ private:
             case Kind::Agent: {
                 // The row reads as one sentence (« Claude Code : Version 2.1, Prêt »); its button names the agent it acts on.
                 n = &add(textKey++, Role::Text, s.text + L" : " + join(s.lines) + (s.notes.empty() ? L"" : L". " + join(s.notes)), box); n->focusable = false; n->offscreen = offscreen;
+                if (!s.detail.empty()) n->help = s.detail;   // QC chat 5: the reason's raw cause, as its tooltip says it
                 if (s.hit) {
                     n = &add(s.hit, Role::Button, s.value + L" " + s.text, AgentAction(s)); n->help = join(s.lines); n->enabled = !s.disabled;
                     n->automationId = s.index == 0 ? L"SettingsAgentClaudeCode" : L"SettingsAgentCodex"; n->offscreen = offscreen;
@@ -2990,6 +3074,11 @@ private:
         if (view == View::Sites || view == View::Site) return;
         add(CheckUpdates, Layout::Trailing(Height() - Layout::padBottom - Layout::slot, Layout::slot), TR(settings_check_updates));
         if (AboutOn() && VersionIn(view)) add(AboutVersion, Layout::About(VersionTop()), TR(settings_about));   // Paper 1V0O-0 « À propos de Browser »
+        // QC chat 5: a failed agent's reason shows its raw cause (cleaned) in the tooltip
+        if (view == View::Agents) for (const auto& s : Slots(view, Motion::Now())) if (s.kind == Kind::Agent && s.under && !s.detail.empty() && !s.notes.empty()) {
+            const float ny = AgentTextTop(s) + 22 + s.lines.size() * Layout::agentStatus + Layout::agentExtraGap;
+            add(static_cast<UINT_PTR>(ReasonTipBase + s.index), {Layout::agentText, ny, Layout::agentRight, ny + s.notes.size() * Layout::agentExtraLine}, s.detail);
+        }
         for (const auto& s : Slots(view, Motion::Now())) if (s.kind == Kind::Folder && s.top >= Layout::viewTop - 1 && s.top + s.height <= ViewBottom(view)) {
             add(Folder, Layout::Row(s.top, s.height), hooks_.downloadFolder ? hooks_.downloadFolder() : std::wstring(TR(settings_change_folder)));
         }

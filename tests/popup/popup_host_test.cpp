@@ -140,6 +140,40 @@ int main() {
         CHECK(!PopupHost::AdmitOwnBlob(L"blob:https://factures.example.com/0b8f", page, L"about:srcdoc"));                    // a frame of no web origin: refused
         CHECK(!PopupHost::AdmitOwnBlob(L"blob:https://factures.example.com/0b8f", L"about:blank", L""));                      // an opener of no web origin
     }
+    // QA Fenêtres 17, « Document non ouvert »: which card a refused window the person clicked for gets, the address its
+    // tooltip shows (60 characters, never a file: path), a data: document's size and the name it is saved under.
+    {
+        using RD = PopupHost::RefusedDocument;
+        const std::wstring page = L"https://factures.example.com/compte/123";
+        CHECK(PopupHost::ClassifyRefused(L"data:application/pdf;base64,JVBERi0=", page) == RD::Data);
+        CHECK(PopupHost::ClassifyRefused(L"DATA:text/plain,hello", page) == RD::Data);
+        CHECK(PopupHost::ClassifyRefused(L"blob:https://ads.other.test/0b8f", page) == RD::OtherSite);
+        CHECK(PopupHost::ClassifyRefused(L"blob:https://factures.example.com/0b8f", page) == RD::Other);   // the page's site, asked by another site's frame
+        CHECK(PopupHost::ClassifyRefused(L"blob:null/0b8f", page) == RD::Other);
+        for (const wchar_t* other : {L"file:///C:/x.pdf", L"javascript:void(0)", L"about:srcdoc", L"edge://settings", L"chrome://version", L"view-source:https://a.test/"})
+            CHECK(PopupHost::ClassifyRefused(other, page) == RD::Other);
+        for (const wchar_t* none : {L"about:blank#x", L"https://factures.example.com/x", L"mailto:a@b.test", L"figma://file/abc", L""})
+            CHECK(PopupHost::ClassifyRefused(none, page) == RD::None);
+        const std::wstring longPdf = L"data:application/pdf;base64,JVBERi0xLjcKJeLjz9MKMSAwIG9iago8PC9UeXBlL0NhdGFsb2cvUGFnZXMgMiAwIFI+PgplbmRvYmoK";
+        CHECK(PopupHost::RefusedAddressShown(longPdf) == longPdf.substr(0, 60) + L"\u2026");
+        CHECK(PopupHost::RefusedAddressShown(L"blob:https://ads.other.test/0b8f") == L"blob:https://ads.other.test/0b8f");   // short: no « … »
+        CHECK(PopupHost::RefusedAddressShown(L"file:///C:/Users/x/facture.pdf").empty() && PopupHost::RefusedAddressShown(L"FILE:///C:/a").empty());
+        CHECK(PopupHost::RefusedAddressShown(L"data:text/plain,a\nb") == L"data:text/plain,a b");
+        std::wstring pair = std::wstring(59, L'a') + L"\U0001F600" + L"zz";                                                // never cut inside a surrogate pair
+        CHECK(PopupHost::RefusedAddressShown(pair) == std::wstring(59, L'a') + L"\u2026");
+        CHECK(PopupHost::DataUriBytes(L"data:application/pdf;base64,JVBERi0=") == 5);    // « %PDF- »
+        CHECK(PopupHost::DataUriBytes(L"data:application/pdf;BASE64,JVBE%0ARi0=") == 5); // a percent-escaped line break is not data
+        CHECK(PopupHost::DataUriBytes(L"data:,hello%20you") == 9);
+        CHECK(PopupHost::DataUriBytes(L"data:text/plain;charset=utf-8,\u00e9t\u00e9") == 5);
+        CHECK(PopupHost::DataUriBytes(L"data:,") == 0 && PopupHost::DataUriBytes(L"data:nocomma") == 0 && PopupHost::DataUriBytes(L"blob:x") == -1);
+        CHECK(PopupHost::DataUriBytes(L"data:application/octet-stream;base64," + std::wstring(1677722, L'A')) == 1258291);   // ~1,2 Mo
+        CHECK(PopupHost::DataUriMime(L"data:Application/PDF;base64,JVBE") == L"application/pdf");
+        CHECK(PopupHost::DataUriMime(L"data:,hello") == L"text/plain" && PopupHost::DataUriMime(L"data:;base64,AA==") == L"text/plain");
+        CHECK(PopupHost::DataUriMime(L"blob:https://a.test/1").empty());
+        CHECK(PopupHost::DocumentFileName(L"application/pdf") == L"document.pdf" && PopupHost::DocumentFileName(L"image/jpeg") == L"document.jpg");
+        CHECK(PopupHost::DocumentFileName(L"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") == L"document.xlsx");
+        CHECK(PopupHost::DocumentFileName(L"text/plain") == L"document.txt" && PopupHost::DocumentFileName(L"application/x-unknown") == L"document");
+    }
     std::printf("popup_host_test: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

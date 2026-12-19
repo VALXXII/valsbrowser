@@ -30,7 +30,29 @@
   }
 
   // ---- block parser: text -> [{type, src, ...}] -------------------------------------------
-  function parseBlocks(text) {
+  // QC chat 19: a point indented 2 spaces or more under another one is a sub-list (it was text glued to the point above,
+  // with its « - » shown); a tab counts as 4 spaces. Past 6 levels the old way comes back (text), so no endless nesting.
+  const indentOf = (s) => s.replace(/\t/g, "    ").length;
+  function dedent(lines) {
+    let min = Infinity;
+    for (const l of lines) if (l.trim()) min = Math.min(min, indentOf(/^\s*/.exec(l)[0]));
+    return lines.map((l) => l.replace(/^\s*/, (w) => w.replace(/\t/g, "    ")).slice(Math.min(min, indentOf(/^\s*/.exec(l)[0])))).join("\n");
+  }
+  // QC chat 19: a cell may hold « \| » (even inside `code`, as GitHub does): it is a « | », never a cell break
+  function tableRow(l) {
+    const t = l.trim().replace(/^\|/, "");
+    const cells = [];
+    let cur = "";
+    for (let k = 0; k < t.length; k++) {
+      if (t[k] === "\\" && t[k + 1] === "|") { cur += "|"; k++; continue; }
+      if (t[k] === "|") { cells.push(cur.trim()); cur = ""; continue; }
+      cur += t[k];
+    }
+    if (cur.trim() || !/\|\s*$/.test(t)) cells.push(cur.trim());
+    return cells;
+  }
+  function parseBlocks(text, depth) {
+    depth = depth || 0;
     const lines = text.replace(/\r\n?/g, "\n").split("\n");
     const out = [];
     let i = 0;
@@ -70,26 +92,28 @@
       }
       if ((m = ITEM.exec(line))) {
         const start = i, ordered = /\d/.test(m[2]), items = [];
-        const baseIndent = m[1].length;
+        const baseIndent = indentOf(m[1]);
         while (i < lines.length) {
           const l = lines[i];
           const im = ITEM.exec(l);
-          if (im && im[1].length <= baseIndent + 1 && /\d/.test(im[2]) === ordered) {
-            items.push({ text: im[3], num: ordered ? parseInt(im[2], 10) : 0 }); i++; continue;
+          if (im && indentOf(im[1]) <= baseIndent + 1 && /\d/.test(im[2]) === ordered) {
+            items.push({ text: im[3], num: ordered ? parseInt(im[2], 10) : 0, sub: [] }); i++; continue;
           }
-          if (l.trim() && items.length && /^\s+\S/.test(l) && !FENCE.test(l)) { items[items.length - 1].text += "\n" + l.trim(); i++; continue; }
+          const last = items[items.length - 1];
+          if (im && last && depth < 6 && indentOf(im[1]) >= baseIndent + 2) { last.sub.push(l); i++; continue; }
+          if (l.trim() && last && /^\s+\S/.test(l) && !FENCE.test(l)) { if (last.sub.length) last.sub.push(l); else last.text += "\n" + l.trim(); i++; continue; }
           break;
         }
+        for (const it of items) it.blocks = it.sub.length ? parseBlocks(dedent(it.sub), depth + 1) : [];
         out.push({ type: ordered ? "ol" : "ul", items, start: items[0].num || 1, src: lines.slice(start, i).join("\n") });
         continue;
       }
       if (line.includes("|") && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1]) && lines[i + 1].includes("-")) {
         const start = i;
-        const row = (l) => l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
-        const head = row(line);
+        const head = tableRow(line);
         i += 2;
         const rows = [];
-        while (i < lines.length && lines[i].includes("|") && lines[i].trim()) { rows.push(row(lines[i])); i++; }
+        while (i < lines.length && lines[i].includes("|") && lines[i].trim()) { rows.push(tableRow(lines[i])); i++; }
         out.push({ type: "table", head, rows, src: lines.slice(start, i).join("\n") });
         continue;
       }
@@ -163,17 +187,23 @@
       case "ul": case "ol": {
         const n = el(b.type, "md-list");
         if (b.type === "ol" && b.start !== 1) n.start = b.start;
-        for (const it of b.items) { const li = el("li"); inline(li, it.text, opts); n.appendChild(li); }
+        for (const it of b.items) {
+          const li = el("li"); inline(li, it.text, opts);
+          if (it.blocks && it.blocks.length) { const sub = el("div", "md-sub"); for (const sb of it.blocks) sub.appendChild(renderBlock(sb, opts)); li.appendChild(sub); }
+          n.appendChild(li);
+        }
         return n;
       }
       case "table": {
         const wrap = el("div", "md-table-wrap");
         const t = el("table", "md-table");
         const tr = el("tr");
-        for (const h of b.head) { const th = el("th"); inline(th, h, opts); tr.appendChild(th); }
+        // QC chat 19: a row with more cells than the header keeps them (they were dropped): the header gets empty cells
+        const cols = b.rows.reduce((w, r) => Math.max(w, r.length), b.head.length);
+        for (let k = 0; k < cols; k++) { const th = el("th"); inline(th, b.head[k] || "", opts); tr.appendChild(th); }
         const thead = el("thead"); thead.appendChild(tr); t.appendChild(thead);
         const tb = el("tbody");
-        for (const r of b.rows) { const row = el("tr"); for (let k = 0; k < b.head.length; k++) { const td = el("td"); inline(td, r[k] || "", opts); row.appendChild(td); } tb.appendChild(row); }
+        for (const r of b.rows) { const row = el("tr"); for (let k = 0; k < cols; k++) { const td = el("td"); inline(td, r[k] || "", opts); row.appendChild(td); } tb.appendChild(row); }
         t.appendChild(tb); wrap.appendChild(t);
         return wrap;
       }

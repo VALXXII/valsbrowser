@@ -285,7 +285,7 @@ def morph(label, open_first, then):
     h = bw[0][0]
     V.front(); time.sleep(0.15)
     open_first(); time.sleep(0.5)
-    before = C.panel("(function(){var m=document.querySelector('.menu:not(.menu-ghost)');if(!m)return null;var r=m.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom,devicePixelRatio]})()")
+    before = C.panel("(function(){var m=document.querySelector('.menu:not(.menu-ghost):not(.menu-out)');if(!m)return null;var r=m.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom,devicePixelRatio]})()")
     wr = V3.win_rect(h)
     if not before:
         return step(f'R41 · {label}: the first menu is open', False)
@@ -295,7 +295,7 @@ def morph(label, open_first, then):
     f = Frames(big, 90, 0.005)
     regions = V3.Sampler(lambda: region_box(h)); regions.start(); f.start(); time.sleep(0.04)
     t_click = time.perf_counter(); then(); time.sleep(0.45); f.stop = True; regions.stop = True; f.join(); regions.join()
-    after = C.panel("(function(){var m=document.querySelector('.menu:not(.menu-ghost)');if(!m)return null;var r=m.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom]})()")
+    after = C.panel("(function(){var m=document.querySelector('.menu:not(.menu-ghost):not(.menu-out)');if(!m)return null;var r=m.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom]})()")
     if not after:
         return step(f'R41 · {label}: the second menu is open', False)
     wr2 = V3.win_rect(h); new = (int(wr2[0] + after[0] * k), int(wr2[1] + after[1] * k), int(wr2[0] + after[2] * k), int(wr2[1] + after[3] * k))
@@ -332,7 +332,7 @@ def close_menus():
     """Escape only while a menu is open (an Escape with none would close the bubble)."""
     for _ in range(3):
         try:
-            if not C.panel("!!document.querySelector('.menu:not(.menu-ghost)')"):
+            if not C.panel("!!document.querySelector('.menu:not(.menu-ghost):not(.menu-out)')"):
                 break
             C.key_panel('Escape', 'Escape', 27)
         except Exception:

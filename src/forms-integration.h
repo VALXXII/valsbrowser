@@ -316,7 +316,7 @@ void FormsDrawerUndo() {
     if (!emailsUndo.active) return;
     const unsigned ticket = emailsUndo.ticket; const auto entries = emailsUndo.entries;
     emailsUndo.active = false;   // the toast's own callback (Hide below) finds nothing left to do
-    if (contextToast.Visible() && contextToast.Current().automationId == L"EmailsRemovedToast") contextToast.Hide();
+    contextToast.Hide(L"EmailsRemovedToast");   // that card only, wherever it is in the stack (or its queue)
     bool busy = false;
     if (FormsChange([&](Forms::Store& s) { bool any = false; for (const auto& e : entries) any = s.Restore(e) || any; return any; })) formsLastResult = ProfileStore::Result::Failed;
     if (FormsCached()) for (const auto& e : entries) if (std::none_of(formEntries.Entries().begin(), formEntries.Entries().end(), [&](const Forms::Entry& o) { return Forms::SameI(o.value, e.value); })) { busy = true; break; }

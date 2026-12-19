@@ -23,13 +23,27 @@ Checks (each recorded with its observed values in <out>/result.json):
   blob_own      (QA Fenêtres 17) a document the page made itself, window.open(URL.createObjectURL(blob)), opens in a tab
                 of its own (it was refused: nothing happened)
   blob_other_site  a frame of another site (localhost beside 127.0.0.1) opening a blob of its own is still refused
-  observed_open_without_click  (QA Fenêtres 18, recorded only) window.open from a page that never had a click: does the
-                engine block it, or does the host get the request (« POPUP request web user=0 »)?
+  open_without_click_refused  (QA Fenêtres 18) window.open from a page that never had a click: the engine hands it to
+                the host (user=0), which refuses it (null, no new page, « POPUP refused: no click »)
   https_only    HTTPS-only (on in this copy) still runs in the popup's first load: an http:// popup to a non-exempt host
                 (popup.test, mapped to 127.0.0.1 by --host-resolver-rules: no DNS leaves the machine) shows the host's
                 « not secure » interstitial
   cert_denied   an invalid certificate (throwaway self-signed, local TLS server) is still refused in the popup's first load
   paymentRequest  typeof PaymentRequest, recorded only (WebView2 disables the Web Payment API; not changed here)
+  user_clicks   (QA Fenêtres 18, review 8) what the engine says of a person's click, through its own input pipeline
+                (CDP Input.dispatchMouseEvent: trusted events, no SendInput): a target=_blank link, Ctrl+click and
+                middle click on a link, window.open in a click, after a short fetch, 10 s later, a sign-in pop-up
+                (window features) and a form sent to a new tab. Each case records the engine's click flag (« POPUP
+                request … user= ») and whether a page opened. Checked: every legitimate case opens a page; the 10 s case is
+                recorded only. Not covered here: a site notification's click (clients.openWindow: no engine input reaches
+                an OS notification) and a page opened by an extension (Browser loads none that opens pages).
+  refused_document  (QA Fenêtres 17) a click on a button that opens a PDF the page made (window.open of a data: address):
+                no tab, the « Document non ouvert » card (our own toast window shown, « POPUP refused document: card (data) »);
+                the same window.open without a click: no card. « Enregistrer le document » (the toast's own invoke message,
+                as a screen reader's, posted to our own toast window only) downloads it through the engine: « DOWNLOAD
+                started document.pdf », the file in this copy's download folder with the page's exact bytes. First the same
+                click inside a frame of another site (localhost beside 127.0.0.1): the card without the button, nothing saved
+                (the page never receives another site's document).
 """
 from __future__ import annotations
 import argparse, ast, base64, ctypes, ctypes.wintypes as W, hashlib, struct, http.server, json, os, shutil, socket, subprocess, sys, threading, time
@@ -51,12 +65,34 @@ TARGET = """<!doctype html><title>TARGET</title><body>Local target fixture
 addEventListener('message',e=>{if(e.origin===location.origin&&String(e.data)==='ping:'+n&&window.opener)window.opener.postMessage('ack:'+n,location.origin)});
 if(window.opener)window.opener.postMessage('hello:'+n,location.origin);</script>"""
 
+# QA Fenêtres 18 review 8: what a person does to open a page; each control is clicked through the engine's input.
+CLICKS = """<!doctype html><title>CLICKS</title><style>body{margin:0;font:16px sans-serif}a,button{display:block;margin:4px;
+padding:8px;width:300px;height:24px}</style><body>
+<a id=blank href=/target?n=K1 target=_blank>link target=_blank</a>
+<a id=ctrl href=/target?n=K2>link, Ctrl+click</a>
+<a id=middle href=/target?n=K3>link, middle click</a>
+<button id=now onclick="window.open('/target?n=K4')">window.open in the click</button>
+<button id=fetch onclick="fetch('/slow').then(()=>window.open('/target?n=K5'))">window.open after a short fetch</button>
+<button id=later onclick="setTimeout(()=>window.open('/target?n=K6'),10000)">window.open 10 s after the click</button>
+<button id=signin onclick="window.open('/target?n=K7','signin','popup,width=480,height=600')">sign-in pop-up</button>
+<form id=form action=/target target=_blank method=get><input type=hidden name=n value=K8><button id=send>form to a new tab</button></form>
+<button id=datadoc onclick="window.open('data:application/pdf;base64,JVBERi0xLjQKJSVFT0YK')">a document the page made (data:)</button>
+<iframe id=docframe style="display:block;border:0;margin:4px;width:220px;height:48px"></iframe>
+"""
+# QA Fenêtres 17 review 1: the same document asked for by a frame of another site.
+DOCFRAME = """<!doctype html><title>DOCFRAME</title><body style="margin:0">
+<button id=d style="display:block;margin:0;width:200px;height:40px" onclick="window.open('data:application/pdf;base64,JVBERi0xLjQKJSVFT0YK')">document</button>"""
+
 
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'   # keep-alive with Content-Length: no per-response socket close (local ERR_CONNECTION_ABORTED flakes)
 
     def do_GET(self):
-        body = (TARGET if self.path.startswith('/target') else OPENER).encode()
+        if self.path.startswith('/slow'):
+            time.sleep(.3)
+        body = (TARGET if self.path.startswith('/target') else CLICKS if self.path.startswith('/clicks') else
+                DOCFRAME if self.path.startswith('/docframe') else
+                'ok' if self.path.startswith('/slow') else OPENER).encode()
         self.send_response(200); self.send_header('Content-Type', 'text/html; charset=utf-8'); self.send_header('Content-Length', str(len(body)))
         self.end_headers(); self.wfile.write(body)
 
@@ -94,7 +130,9 @@ def main() -> int:
         print('TLS fixture unavailable:', e, flush=True); tls = None
     port = free_port()
     (app / 'session').write_text(f'browser-session-2\n0\n1\n"{base}/opener"\n0\n', encoding='utf-8', newline='\n')
-    (app / 'settings').write_text('browser-settings 1\nrestore-tabs=1\nconfirm-close-tabs=0\nhttps-only=1\n', encoding='utf-8', newline='\n')
+    downloads = out / 'downloads'; downloads.mkdir()   # this copy's own download folder (QA Fenêtres 17), never the account's
+    (app / 'settings').write_text(f'browser-settings 1\nrestore-tabs=1\nconfirm-close-tabs=0\nhttps-only=1\ndownload-folder={downloads}\nask-where-to-save=0\n',
+                                  encoding='utf-8', newline='\n')
     env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f'--remote-debugging-port={port} --remote-debugging-address=127.0.0.1 '
                '"--host-resolver-rules=MAP popup.test 127.0.0.1, MAP later.test 127.0.0.1"')
     http_open = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -256,7 +294,7 @@ def main() -> int:
         refused_logged = host_log().count('POPUP refused: address not admitted') > refused0
         check('blob_other_site', frame is not None and other is True and not extra and refused_logged,
               frame_found=frame is not None, null_returned=other, new_pages=extra, refused_logged=refused_logged)
-        # ---- QA Fenêtres 18 (recorded only): window.open from a page that never had a click
+        # ---- QA Fenêtres 18: window.open from a page that never had a click is refused by the host
         fresh = connect(lambda t: '/target?n=F' in t.get('url', ''))
         if fresh:
             known = {t['id'] for t in targets()}; log0 = host_log()
@@ -269,6 +307,9 @@ def main() -> int:
         else:
             res['observed_open_without_click'] = {'error': 'page n=F not found'}
         print('observed open without click', json.dumps(res['observed_open_without_click'], ensure_ascii=False), flush=True)
+        o = res['observed_open_without_click']
+        check('open_without_click_refused', fresh is not None and o.get('returned') == 'null' and not o.get('new_pages')
+              and any('POPUP refused: no click' in l for l in o.get('host_lines', [])) and not o.get('host_got_request'), **o)
         # ---- HTTPS-only in the popup's first load (http:// to a non-exempt host)
         ref = ev(op, f"(()=>{{window.rh=window.open('http://popup.test:{srv.server_port}/target?n=T','https');return !!rh}})()")
         time.sleep(3)
@@ -334,6 +375,97 @@ def main() -> int:
         home_vis = ev(home_ws, 'document.visibilityState') if home_ws else None
         check('home_tab', bool(new_tab) and home_title in ('Nouvel onglet', 'New tab') and home_vis == 'hidden',
               window_found=bool(own), url=(new_tab.get('url') or '')[:40] if new_tab else None, title=home_title, visibility=home_vis)
+        # ---- QA Fenêtres 18 review 8: a person's clicks, through the engine's input pipeline (recorded case by case)
+        try:
+            ev(op, "(()=>{window.rc=window.open(location.origin+'/clicks','clicks');return !!rc})()")
+            cl = connect(lambda t: t.get('url', '').endswith('/clicks'))
+            cases = res['user_clicks'] = {}
+            def click(sel, button='left', modifiers=0):
+                r = ev(cl, f"(()=>{{const e=document.querySelector('{sel}');if(!e)return null;const b=e.getBoundingClientRect();return [b.left+b.width/2,b.top+b.height/2]}})()")
+                if not isinstance(r, list):
+                    return False
+                for kind in ('mousePressed', 'mouseReleased'):
+                    cl.call('Input.dispatchMouseEvent', {'type': kind, 'x': r[0], 'y': r[1], 'button': button, 'buttons': 0 if kind == 'mouseReleased' else
+                            {'left': 1, 'middle': 4}[button], 'clickCount': 1, 'modifiers': modifiers})
+                return True
+            for name, sel, button, mods, n, wait_s in (('link_blank', '#blank', 'left', 0, 'K1', 3), ('ctrl_click', '#ctrl', 'left', 2, 'K2', 3),
+                                                      ('middle_click', '#middle', 'middle', 0, 'K3', 3), ('open_in_click', '#now', 'left', 0, 'K4', 3),
+                                                      ('open_after_fetch', '#fetch', 'left', 0, 'K5', 3), ('open_10s_later', '#later', 'left', 0, 'K6', 13),
+                                                      ('signin_popup', '#signin', 'left', 0, 'K7', 3), ('form_new_tab', '#send', 'left', 0, 'K8', 3)):
+                if not cl:
+                    cases[name] = {'error': 'clicks page not found'}; continue
+                known = {t['id'] for t in targets()}; log0 = host_log()
+                done = click(sel, button, mods)
+                opened = wait(lambda: [t['url'] for t in targets() if t['id'] not in known and f'n={n}' in t.get('url', '')], wait_s)
+                lines = [l for l in host_log()[len(log0):].splitlines() if 'POPUP' in l]
+                flag = next((l.split('user=')[1][:1] for l in lines if 'POPUP request' in l and 'user=' in l), None)
+                cases[name] = {'clicked': done, 'opened': bool(opened), 'engine_user_flag': flag,
+                               'refused_no_click': any('POPUP refused: no click' in l for l in lines), 'host_lines': lines[-4:]}
+                print('user click', name, json.dumps(cases[name], ensure_ascii=False), flush=True)
+                for t in targets():   # the page it opened goes, so the next case starts alike
+                    if t['id'] not in known and t.get('url', '') and not t['url'].endswith('/clicks'):
+                        w = WS(t['webSocketDebuggerUrl']); sockets.append(w); ev(w, 'window.close()')
+                time.sleep(.8)
+            legit = [k for k in cases if k != 'open_10s_later']
+            check('user_clicks', cl is not None and all(cases[k].get('opened') for k in legit),
+                  **{k: {'opened': v.get('opened'), 'user': v.get('engine_user_flag')} for k, v in cases.items()})
+        except Exception as e:   # recorded, the rest of the result kept
+            res['failures'].append(f'user_clicks aborted: {e!r}'); print('FAIL user_clicks aborted', repr(e), flush=True)
+        # ---- QA Fenêtres 17: « Document non ouvert », then « Enregistrer le document » through the engine's download
+        try:
+            def own_toast():
+                found = []
+
+                @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+                def each(hwnd, _):
+                    pid = W.DWORD(); u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                    cls = ctypes.create_unicode_buffer(64); u32.GetClassNameW(hwnd, cls, 64)
+                    if pid.value == proc.pid and cls.value == 'LisiereContextToast' and u32.IsWindowVisible(hwnd):
+                        found.append(hwnd)
+                    return True
+                u32.EnumWindows(each, 0)
+                return found[0] if found else None
+            rd = res['refused_document'] = {}
+            if not cl:
+                raise RuntimeError('clicks page not found')
+            time.sleep(6)   # the last click's activation (5 s in the engine) has expired: this one is without a click
+            log0 = host_log(); known = {t['id'] for t in targets()}
+            r = cl.call('Runtime.evaluate', {'expression': "window.open('data:application/pdf;base64,JVBERi0xLjQKJSVFT0YK')===null", 'returnByValue': True, 'userGesture': False})
+            time.sleep(2)
+            rd['no_click'] = {'returned_null': r.get('result', {}).get('value'), 'card_logged': 'POPUP refused document' in host_log()[len(log0):]}
+            # review 1: a frame of another site asks for the same document: the card without the button, nothing saved
+            ev(cl, f"(()=>{{const f=document.getElementById('docframe');f.src='http://localhost:{srv.server_port}/docframe';return true}})()")
+            time.sleep(2.5)
+            logf = host_log()
+            pos = ev(cl, "(()=>{const b=document.getElementById('docframe').getBoundingClientRect();return [b.left+100,b.top+20]})()")
+            if isinstance(pos, list):
+                for kind in ('mousePressed', 'mouseReleased'):
+                    cl.call('Input.dispatchMouseEvent', {'type': kind, 'x': pos[0], 'y': pos[1], 'button': 'left', 'buttons': 0 if kind == 'mouseReleased' else 1, 'clickCount': 1})
+            rd['other_frame_card'] = bool(wait(lambda: 'POPUP refused document: card (data, asked by a frame of another or an unknown site: no button)' in host_log()[len(logf):], 6))
+            ft = wait(own_toast, 3)
+            if ft:
+                u32.PostMessageW(ft, 0x8000 + 1, 1, 0)   # the button's invoke: there is no button, nothing may happen
+            time.sleep(3)
+            rd['other_frame_nothing_saved'] = 'DOWNLOAD started' not in host_log()[len(logf):] and not any(downloads.iterdir())
+            time.sleep(6)   # this card's 6 s and the click's activation are over
+            log1 = host_log()
+            rd['clicked'] = click('#datadoc')
+            rd['card_logged'] = bool(wait(lambda: 'POPUP refused document: card (data)' in host_log()[len(log1):], 6))
+            toast = wait(own_toast, 3); rd['card_window_shown'] = bool(toast)
+            rd['new_pages'] = [t.get('url', '')[:32] for t in targets() if t['id'] not in known]
+            log2 = host_log()
+            if toast:
+                u32.PostMessageW(toast, 0x8000 + 1, 1, 0)   # WM_APP + 1, ActionHit: the toast's own invoke (as a screen reader's)
+            rd['download_started'] = bool(wait(lambda: 'DOWNLOAD started document.pdf' in host_log()[len(log2):], 10))
+            file = downloads / 'document.pdf'
+            rd['file_bytes_match'] = bool(wait(lambda: file.exists() and file.read_bytes() == b'%PDF-1.4\n%%EOF\n', 8))
+            rd['save_lines'] = [l for l in host_log()[len(log2):].splitlines() if 'POPUP refused document' in l or 'DOWNLOAD' in l][-6:]
+            print('refused document', json.dumps(rd, ensure_ascii=False), flush=True)
+            check('refused_document', rd['no_click']['returned_null'] is True and not rd['no_click']['card_logged'] and rd['other_frame_card'] and rd['other_frame_nothing_saved']
+                  and rd['clicked'] and rd['card_logged']
+                  and rd['card_window_shown'] and not rd['new_pages'] and rd['download_started'] and rd['file_bytes_match'], **rd)
+        except Exception as e:   # recorded, the rest of the result kept
+            res['failures'].append(f'refused_document aborted: {e!r}'); print('FAIL refused_document aborted', repr(e), flush=True)
     except Exception as e:   # recorded, never hidden
         res['failures'].append(f'aborted: {e!r}'); print('FAIL aborted', repr(e), flush=True)
     finally:

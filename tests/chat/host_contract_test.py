@@ -661,6 +661,14 @@ reveal = block_after(comment, 'void RevealBubble(const wchar_t* why) {')
 check('SendShown();' in reveal and reveal.find('SetWindowRgn(') < reveal.find('SendShown();'),
       'sauts #2: the reveal tells the page the surface is shown (bubble.shown), after its region is set')
 check('"bubbleShown", SJ::Value::Bool(true)' in ui, 'sauts #2: hello says this host sends bubble.shown (the page holds its entrance until then)')
+# Region handshake (comment bubble, menu -> menu cut on screen for a few images): every bubble.size with a seq is answered
+# bubble.region {seq} AFTER OnBubbleSize (its region set on the window), and hello says so
+bsz = block_after(ui, 'if (type == "bubble.size") {')
+check('"regionAck", SJ::Value::Bool(true)' in ui and 0 <= bsz.find('OnBubbleSize(') < bsz.find('Send("bubble.region"'),
+      'region handshake: hello says regionAck; bubble.region {seq} is sent after OnBubbleSize set the region (the page draws a menu out of the surface only then)')
+place = block_after(comment, 'void PlaceBubble(bool scrolling) {')
+check('else if (regionChanges) { bubble.region = rg; if (!BubbleHidden()) SetWindowRgn(' in place and 'PostMessage' not in place[place.find('else if (regionChanges)'):place.find('else if (regionChanges)') + 300],
+      'region handshake: PlaceBubble sets the region synchronously (never deferred), so the answer that follows it is true')
 check('SendShown();' in block_after(comment, 'void BubbleBack(') and 'SendShown();' in block_after(comment, 'void EnsureOnScreen(') and 'SendShown();' in block_after(comment, 'void CheckBubbleShown('),
       'sauts #2: every path that gives a hidden surface its region back says it (never a page waiting for its entrance)')
 ob2 = block_after(comment, 'void OpenBubble(')
@@ -756,6 +764,113 @@ check('annotationTargets.find(id)' in sh and 'AnnotationHost::PeekArg(selector, 
 check(0 <= sh.find('annotationTargets.find(id)') < sh.find('Ann::Run(') and 'Ann::Store().Find(id, e)' in sh and 'std::lock_guard<std::mutex> g(Ann::writeLock)' in sh and sh.find('show(found->selector)') > sh.find('Ann::Run('),
       'review 3: an annotation this session does not know (conversation opened again) is read from the store by its id, off the UI thread, then shown')
 check('if (w == PeekTimer) { KillTimer(h, PeekTimer);' in ui and 'PeekArg("", false)' in ui[ui.find('if (w == PeekTimer)'):ui.find('if (w == PeekTimer)') + 220], 'cas 15: the frame goes after a moment (PeekTimer), the timer killed')
+
+# ------------------------------------------------------------------ quality pass of 16 Dec 2026, zone Chat
+CAT = {m.group(1): (m.group(2), m.group(3)) for m in re.finditer(r'^I18N\((\w+), L"((?:[^"\\]|\\.)*)", L"((?:[^"\\]|\\.)*)"\)', (SRC / 'i18n-catalog.inc').read_text(encoding='utf-8'), re.M)}
+host_h = code('chat-host.h')
+# QC 2: one limit (9 Mo, what is read), the 11th image says « 10 images au plus », a file over 9 Mo picked says it is too heavy
+add_att = block_after(ui, 'void AddAttachment(')
+check('12 Mo' not in CAT['chat_err_image'][0] and '9 Mo' in CAT['chat_err_image'][0] and '9 MB' in CAT['chat_err_image'][1], 'QC 2: the image refusal names the real limit, 9 Mo (12 Mo of base64)', CAT['chat_err_image'])
+check(0 <= add_att.find('composerAttachments.size() >= 10') < add_att.find('TR(chat_err_image_count)') < add_att.find('refuse();') and '10' in CAT['chat_err_image_count'][0],
+      'QC 2: the 11th image is refused with its own reason (10 images at most), never the size and kinds')
+pick = block_after(ui, 'void PickImage(')
+check('TR(chat_err_image_heavy)' in pick and '(9u << 20)' in pick, 'QC 2: a picked file over 9 Mo says « trop lourde »')
+# QC 3: a failed download says « Préparation échouée : <cause> » on the strip and its cause on the card; never « Indisponible »
+prep = block_after(turn, 'void PrepareAgent(')
+check('a.prepareError = shared->result.error; a.detail = PrepareFailedText(shared->result.error);' in prep and 'TR(chat_agent_unavailable)' not in turn,
+      'QC 3: the strip of a failed download names its cause (never « Indisponible »)')
+pf = case_of(host_h, 'case Acp::ErrorCode::NeedsPrepare:')
+check('WhyPrepareFailed(agentInfo[agent].prepareError)' in pf and all(x in pf for x in ('TR(chat_err_prepare_disk)', 'TR(chat_err_prepare_damaged)', 'TR(chat_err_prepare_misc)')),
+      'QC 3: the card of a failed download says its cause (disk, damaged, other), « Vérifiez la connexion » for the network only')
+check('{0}' in CAT['chat_agent_unavailable'][0] and 'Indisponible' not in CAT['chat_agent_unavailable'][0], 'QC 3: a session that does not start says « X n\'a pas pu démarrer »', CAT['chat_agent_unavailable'])
+# QC 4: a network failure (ENOTFOUND, fetch failed…) says to check the connection, never « le service est indisponible »
+pnet = case_of(host_h, 'case Acp::ErrorCode::Network:')
+check('TRF(chat_err_network_title, name)' in pnet and 'TR(chat_err_network)' in pnet and 'case Acp::ErrorCode::Network' not in case_of(host_h, 'case Acp::ErrorCode::Overloaded:'),
+      'QC 4: a network failure has its own card (check the connection), apart from an overloaded service')
+# QC 6: an undo that fails says its cause and what to do — a file held open is not « changed since », the store's words are
+# cleaned before the panel sees them, and an early refusal still gives the waiting resend its answer (never left hanging)
+uw = block_after(turn, 'UndoWhy UndoWhyOf(')
+check('first(CS::ConflictReason::InUse)' in uw and 'w.kind = "locked"' in uw and 'w.kind = "partial"' in uw and 'ChatReason::Clean(w.detail, ThisUserName(), 200)' in uw,
+      'QC 6: a locked / read-only file and a partial restore have their own kind; the technical words are cleaned')
+und = block_after(turn, 'void Undo(const std::string& panelTurn')
+check('SendUndoFailed(t, why, out.get())' in und and 'chat_err_undo' not in und and 'next(false)' in und[:und.find('Ann::Run(')],
+      'QC 6: every failure goes out with its kind and sentence; an early refusal answers the waiting resend (false)')
+us = block_after(turn, 'std::wstring UndoSentence(')
+check(all(x in us for x in ('TRF(chat_undo_locked, f)', 'TR(chat_undo_damaged)', 'TRF(chat_undo_partial, f)', 'TR(chat_undo_store_busy)')), 'QC 6: one sentence per cause')
+check(all(k in CAT[i][0] for i, k in (('chat_undo_gone', 'Demandez'), ('chat_err_undo', 'Réessayez'), ('chat_undo_locked', 'Fermez-le'))), 'QC 6: each sentence says what to do next')
+# QC 7: no card is « Quelque chose n'a pas fonctionné » any more: a session that does not start, the agent's own error, a
+# mode it refused and a folder used by another chat each have their own title and next step
+pfor = block_after(host_h, 'Problem ProblemFor(')
+check('TR(chat_err_generic_title)' not in pfor and 'TRF(chat_err_start_title, name)' in case_of(pfor, 'case Acp::ErrorCode::Protocol:') and 'TRF(chat_err_agent_title, name)' in pfor,
+      'QC 7: a session that does not start and an agent error have their own titles (never the generic one)')
+mr = block_after(turn, 'void ModeRefused(const Acp::Event& e) {')
+pmr = block_after(turn, 'bool PromptModeReady()')
+check('turn.problem = ModeProblem();' in mr and 'turn.problem = ModeProblem();' in pmr, 'QC 7: a refused mode ends the turn with « X n\'a pas accepté ce mode · Choisissez-en un autre »')
+check('TR(chat_err_generic_title)' not in turn.replace('title != std::wstring(TR(chat_err_generic_title))', ''), 'QC 7: no turn ends on the generic title (another chat in the folder says so)')
+# QC 16: a failed save is written in the log with its cause and said on a neutral strip (this conversation only, gone at the
+# next save that works); a conversation that cannot be read says so instead of closing the history in silence
+sc = block_after(host_h, 'void SaveConvo() {')
+check('History().Save(*copy, why.get())' in sc and 'Diag(' in sc and 'Strip("save", "neutral"' in sc and 'ClearStrip("save")' in sc and 'OutputDebugStringW' not in sc,
+      'QC 16: a failed save goes to the log and to a strip; the next save that works takes the strip away')
+sh_ = block_after(ui, 'void SelectHistory(const std::string& id) {')
+check(0 <= sh_.find('if (!*ok) {') < sh_.find('Strip("open", "neutral", TR(chat_strip_not_opened))') and 'if (!*ok || ' not in sh_, 'QC 16: an unreadable conversation says « ne peut plus être ouverte »')
+
+# QC 18: an agent signing in tells the panel (`signingIn`), whose strip offers the block's « Annuler »
+check('AgentStatus::Get(def.rt).state == AgentStatus::State::SigningIn) a.Set("signingIn"' in state, 'QC 18: « Connexion… » is marked so the strip can cancel it')
+# QC 5: a failed install or sign-in row carries its cleaned reason (never the raw detail as the sentence), the PowerShell rule
+# puts « Installer moi-même » first; QC 9: « copiée » is said and shown only when the clipboard took the command
+tas_c = code('chat-ton-agent.h'); terr = case_of(tas_c, 'case S::Error: {')
+check('r.Set("reason", Str(why))' in terr and 'AgentReasonText::Text(s)' in terr and 'AgentReasonText::Detail(s)' in terr and 's.detail' not in terr,
+      'QC 5: the row says why from AgentReasonText (cleaned detail in the tooltip only)')
+check('manual && AgentReasonText::ManualFirst(s)' in terr and 'r.Set("copy"' in terr and 'manual && c.state' in terr, 'QC 5/9: manual first for a policy; the copy line only for « Installer moi-même »')
+im = block_after(tas_c, 'void InstallMyself(')
+check(0 <= im.find('const bool copied = ::CopyToClipboard(') < im.find('Ann::Announce(copied ? TR(ton_agent_manual_done) : TR(ton_agent_manual_failed))') < im.find('SendTonAgent();'),
+      'QC 9: « commande copiée » is announced only when it was; a refusal says to copy it from the page')
+check('if (s.state != AgentStatus::State::Error) tonCopy[' in tas_c, 'QC 9: the copy line leaves when the row leaves its failure')
+rt = code('agent-reason-text.h')
+check('ChatReason::Clean(' in rt and 'UserName()' in rt, 'QC 5: the raw cause is cleaned (user name, paths, secrets) before any tooltip')
+
+# QC 13: « Modifier » sends the message's elements and images again (kept per turn while the conversation is open), says
+# before the send which files would go back, and never erases the thread before it can resend (a refusal says why)
+em = block_after(ui, 'void EditMessage(')
+check('KeepSentParts(turn.id, turn.elements, turn.attachments)' in turn and 'void KeepSentParts(' in host_h, 'QC 13: each sent message keeps its parts for « Modifier »')
+check('composerElements[e.id] = std::move(e)' in em and 'composerAttachments[a.id] = std::move(a)' in em and 'StartTurn(text, els, atts)' in em and 'StartTurn(text, {}, {})' not in em,
+      'QC 13: the resend carries the elements and images the editor kept')
+rs = em[em.find('auto resend = '):]
+check(0 <= rs.find('if (turn.active || !Usable())') < rs.find('convo.data.items.erase('), 'QC 13: nothing is erased when the resend cannot start (busy, no folder): it says why instead')
+check(all(x in em for x in ('EditFailed(messageId, "busy"', 'EditFailed(messageId, "parts"', 'EditFailed(messageId, "gone"')) and 'Send("edit.confirm"' not in ui, 'QC 13: every refusal answers the editor (never a silent return)')
+check('if (type == "message.editOpen") { EditOpen(' in ui and 'Send("edit.files"' in block_after(ui, 'void EditOpen('), 'QC 13: the editor\'s opening gets the files that would go back')
+# review of 17 Dec: an edit's restore and a « Revenir » get one answer, to the turn that asked (a partial restore names the
+# turns it undid); a « Revenir » whose checkpoint the host no longer maps still answers its turn; asked to restore with no
+# snapshot left, the edit says so (never a resend that silently puts nothing back); the copy's log has the refusal's own code
+check('if (!ok && once) turns.assign(1, panelTurn);' in und and und.find('if (!ok && once)') < und.find('for (const auto& t : turns)'), 'review 17 Dec: a failed edit restore or « Revenir » is answered once, to its own turn')
+check('Undo(turnId, "", true)' in em and 'Undo(t, cp, true)' in ui and 'if (t.empty()) t = m.Id("turnId");' in ui, 'review 17 Dec: the edit and « Revenir » ask for that single answer; « Revenir » names its turn')
+check(0 <= em.find('if (restore && !snapshotOfTurn.count(turnId)) { EditFailed(messageId, "restoreGone", TR(chat_edit_fail_gone)); return; }') < em.find('if (restore) { afterUndo'), 'review 17 Dec: no snapshot left for the edit\'s restore: « edit.failed » with the « gone » sentence, nothing resent')
+mc = (SRC / 'main.cpp').read_text(encoding='utf-8');   # read as it is (its raw strings are not for code())
+cb = block_after(mc, 'bool CopyToClipboard(const std::wstring& text,DWORD& why){')
+check('if(!OpenClipboard(window)){why=GetLastError();return false;}' in cb and 'if(!done)why=GetLastError();' in cb and 'bool CopyToClipboard(const std::wstring& text){DWORD why=0;return CopyToClipboard(text,why);}' in mc
+      and '::CopyToClipboard(W(m.Text("text", 400000)), why)' in ui and 'GetLastError()' not in ui[ui.find('if (type == "copy")'):ui.find('if (type == "link.open")')], 'review 17 Dec: the copy refusal\'s code is read where it happened (never after CloseClipboard)')
+cpl = ui[ui.find('if (type == "copy")'):]; cpl = cpl[:cpl.find('\n')]   # its line once the comments are out: the answer must still be code
+check('r.Set("ok", SJ::Value::Bool(ok)); Send("copy.done", std::move(r)); return; }' in cpl, 'review 17 Dec: every copy is answered (`copy.done`), never cut off by a comment on its line', cpl[-160:])
+
+# QC 17: the history says the 200 conversations kept (all sites); from 190 on it names the next one deleted and opens it
+sh = block_after(ui, 'void SendHistory(const std::string& query) {')
+check('m.Set("total"' in sh and 'm.Set("max"' in sh and 'ChatStore::MaxConversations - 10' in sh and 'out->back()' in sh and 'm.Set("oldest"' in sh, 'QC 17: the history carries the total, the limit and, near it, the next conversation deleted')
+oo = block_after(ui, 'void OpenOldest(')
+check('if (type == "history.openOldest") { OpenOldest(' in ui and 'SelectHistory(id)' in oo and 'pendingOpen = PendingOpen{' in oo and '::NewTab(' in oo and 'rfind("http://", 0)' in oo,
+      'QC 17: « Ouvrir » opens it here, or its site in a new tab (http(s) only) and the conversation once its chat is ready')
+pc = block_after(ui, 'void PrepareChat(')
+check('pendingOpen.origin == site.origin' in pc and '60000' in pc, 'QC 17: the tab opened for it opens the conversation (within a minute, never later)')
+
+# Designer 17 Dec: a finished-annotation row whose element is not on the page shown says why; the host answers where each
+# element is when the list opens, again when the page changes (ScriptReady), and for a row whose click finds nothing
+aw = block_after(ui, 'void AnnWhere(const std::vector<std::string>& ids, bool remember) {')
+check('if (type == "annotation.where") { AnnWhere(m.Ids("ids", 50), true)' in ui and 'Send("annotation.where"' in aw and 'Query(t, L"has"' in aw and 'SamePage(f.url, page)' in aw and 'PageLabelOf(f.url)' in aw,
+      'Designer 17 Dec: `annotation.where` says here / gone / other page (site and path) for each row asked')
+check('AnnWhere(annWhereIds, false)' in block_after(comment, 'void ScriptReady() {'), 'Designer 17 Dec: the rows follow the page (a navigation, a reload): asked again, no polling')
+shw = block_after(ui, 'if (type == "annotation.show") {')
+check(shw.find('L"has"') >= 0 and shw.find('L"has"') < shw.find('L"peek"') and 'AnnWhere({id}, false)' in shw, 'Designer 17 Dec: a click whose element left meanwhile switches its row (never nothing)')
+check("if (op === 'has')" in page_js and 'what == L"has"' in page_js, 'Designer 17 Dec: the page script answers which elements are on the page (`has`)')
 
 ok = all(checks)   # every contract above counts (the checks added after the first total were printed but never failed the run)
 print(f'{sum(checks)} / {len(checks)} host contracts')

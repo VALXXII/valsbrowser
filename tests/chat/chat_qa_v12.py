@@ -315,14 +315,14 @@ def run_main():
         rows = C.panel("Array.from(document.querySelectorAll('.menu .mi')).map(function(b){return b.innerText.replace(/\\n+/g,' | ')})") or []
         report['measures']['modeMenu'] = rows
         # final QA: R4 replaced V1.4 — Paper 14RK-0 as the user updated it: 4 rows, this order, these words
-        step('R4 · the mode menu: Accept edits, Auto, Demander, Planifier with their descriptions (Paper 14RK-0)',
-             [r.strip() for r in rows] == ['Accept edits | Automatically accept all file edits', 'Auto | Claude handles permission decisions',
+        step('R4 · the mode menu: Modifier seul, Automatique, Demander, Planifier with their descriptions (Paper 14RK-0, French words of 17 Dec)',
+             [r.strip() for r in rows] == ['Modifier seul | Modifie les fichiers sans demander.', 'Automatique | Claude décide seul des autorisations.',
                                            'Demander | Propose chaque modification.', 'Planifier | Propose un plan, ne touche à aucun fichier.'], ' / '.join(rows))
         capture('10-modes-en-francais')
         C.panel("Array.from(document.querySelectorAll('.menu .mi')).find(function(b){return b.innerText.indexOf('Auto')===0}).click();1"); time.sleep(0.5)
         # final QA: R21 — the mode button is an icon alone, its name in its accessible label
         chipm = C.panel("(document.querySelector('.tb.mode')||{}).getAttribute('aria-label')||''")
-        step('R21 · the mode button is « Auto » (accessible name, icon alone)', 'Auto' in (chipm or '') and 'Accept' not in (chipm or ''), repr(chipm))
+        step('R21 · the mode button is « Automatique » (accessible name, icon alone)', 'Automatique' in (chipm or '') and 'Accept' not in (chipm or ''), repr(chipm))
         C.panel("Array.from(document.querySelectorAll('.tb.mode')).forEach(function(b){b.click()});1"); time.sleep(0.3)
         C.panel("(function(){var d=Array.from(document.querySelectorAll('.menu .mi')).find(function(b){return b.innerText.indexOf('Demander')===0});if(d)d.click();return 1})()"); time.sleep(0.4)
 
