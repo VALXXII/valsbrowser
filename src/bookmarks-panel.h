@@ -643,7 +643,7 @@ private:
             }
             if (picking_ && i == pickerRow_) {   // #138: the picker as a group of buttons, the chosen ones selected
                 namespace P = FolderStyle::Picker; const float ptop = PickerTop(scroll);
-                Accessibility::Node g; g.key = PickerKeyOf(-1); g.parent = ListKey; g.role = Accessibility::Role::Group; g.name = TRF(folder_customize_named, r.title); g.help = picker_.color < 0 ? TR(folder_picker_hint_none) : TR(folder_picker_hint_keys);
+                Accessibility::Node g; g.key = PickerKeyOf(-1); g.parent = ListKey; g.role = Accessibility::Role::Group; g.name = TRF(folder_customize_named, r.title); g.help = TR(folder_picker_hint_keys);
                 g.automationId = L"FolderPicker"; g.focusable = false; g.bounds = screen({pickerLeft, ptop, pickerRight, ptop + PickerHeight()}); nodes.push_back(g);
                 for (int s = 0; s < P::count; ++s) {
                     const auto b = P::Stop(s, StopsLeft(), StopsTop(scroll), GridTop(scroll)); const bool swatch = s < P::swatches;

@@ -279,7 +279,7 @@ int wmain(int argc, wchar_t** argv) {
     auto chromeShot = [&](const std::wstring& name, UINT dpi, bool side, Sidebar::Mode mode, int hoverIndex, const std::vector<Chrome::BandItem>& items, std::wstring* tip = nullptr) {
         Chrome c; Motion::State m(false); c.SetMotion(&m);
         Check(SUCCEEDED(c.InitOffscreen(root, dpi, side ? 1178.f : 1180.f, side ? 738.f : 121.f)), "offscreen chrome");
-        c.sidebar = side; c.keyboardModality = false; c.bandShown = true; c.bandItems = items; c.address = AddressBar::Describe(L"https://www.lemonde.fr/", false);
+        c.sidebar = side; c.keyboardModality = false; c.bandShown = true; c.bandItems = items; c.SetProfileButton(L"Travail", ProfileIcons::Fill(L"briefcase"), D2D1::ColorF(0x6F / 255.f, 0xD0 / 255.f, 0x87 / 255.f), false);   // its glass icon (a2SSI) c.address = AddressBar::Describe(L"https://www.lemonde.fr/", false);
         if (side) { c.sidebarMode = mode; if (mode == Sidebar::Mode::Compact) { c.sidebarColumn = Sidebar::Compact::width; c.sidebarTitles = 0; } else { c.sidebarWidth = c.sidebarColumn = 232; } }
         const int hover = hoverIndex >= 0 ? BookmarkBase + hoverIndex : 0;
         if (hover) m.SetInteraction(hover, 0, Motion::Now() - std::chrono::milliseconds(500));

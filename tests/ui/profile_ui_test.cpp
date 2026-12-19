@@ -198,7 +198,7 @@ int wmain(int argc, wchar_t** argv) {
     editor.TestFocus(PE::Hue); editor.Key(VK_END); Expect(editor.Value().hue == 359, "Fin: 359°");
     editor.Key(VK_RIGHT); Expect(editor.Value().hue == 0, "hue wraps 359 → 0 from the keyboard");
     editor.TestFocus(PE::Intensity); editor.Key(VK_HOME); Expect(editor.Value().neutral, "intensity 0 is the neutral grey");
-    editor.TestFocus(PE::Icons); editor.Key(VK_DOWN); Expect(editor.Value().icon == L"leaf", "↓ moves one row in the icon grid (heart → leaf)");
+    editor.TestFocus(PE::Icons); editor.Key(VK_DOWN); Expect(editor.Value().icon == L"square-multiple", "↓ moves one row in the icon grid (heart → square-multiple)");
     {
         NativeChrome::Chrome c; const float h = editor.Height();
         if (SUCCEEDED(c.InitOffscreen(root, 96, 368, h))) { c.RenderTarget()->BeginDraw(); c.RenderTarget()->Clear(D2D1::ColorF(0x17 / 255.f, 0x17 / 255.f, 0x17 / 255.f)); editor.Paint(c, {0, 0}); c.RenderTarget()->EndDraw(); Expect(SUCCEEDED(c.SavePng((out + L"/profile-editor.png").c_str())), "editor renders off screen"); }
