@@ -445,11 +445,15 @@ public:
     static constexpr float splitResponse=.30f;static constexpr int splitLineMs=120,menuOutlineMs=100;
     struct SplitMark{Motion::Spring l{.05f},t{.05f},r{.05f},b{.05f};Motion::Tween line;unsigned anchor=0;float full=0,row=0;bool born=false,leaving=false;};
     std::map<int,SplitMark> splitMarks;bool splitMarksPrimed=false;std::map<unsigned,Motion::Tween> menuOutlines;std::vector<unsigned> sideKeysSeen;
+    // a2V2E: a compact tile's « open » emphasis (its folder menu, right-click menu or picker, the « » » popover), faded.
+    std::map<int,Motion::Tween> tileOpen;
+    float TileOpen(int id,bool open,Motion::Time now){auto& tw=tileOpen[id];tw.Set(open?1.f:0.f,now,Motion::Milliseconds(Sidebar::Timing::tileOpenMs),!motion||motion->ReducedMotion(),Motion::Curve::SmoothStep);return tw.Value(now);}
+    bool TileOpenMoving(Motion::Time now)const{for(auto& e:tileOpen)if(e.second.Moving(now))return true;return false;}
     bool SplitMarksMoving(Motion::Time now)const{for(auto& e:splitMarks){const auto& m=e.second;if(m.l.Moving(now)||m.t.Moving(now)||m.r.Moving(now)||m.b.Moving(now)||m.line.Moving(now))return true;}
         for(auto& e:menuOutlines){if(e.second.Moving(now))return true;}return false;}
     static constexpr float selectionResponse=.25f;
     bool PlateMoving(Motion::Time now)const{return selTop.Moving(now)||selBottom.Moving(now)||selLeft.Moving(now)||selRight.Moving(now);}
-    Motion::Wake TabsNextWake(Motion::Time now)const{auto w=Motion::Earlier(tabMotion.NextWake(now),sideMotion.NextWake(now));return PlateMoving(now)||ReorderMoving(now)||SplitMarksMoving(now)||GridFoldMoving(now)||SidePopMoving(now)?Motion::Earlier(w,Motion::Frame()):w;}
+    Motion::Wake TabsNextWake(Motion::Time now)const{auto w=Motion::Earlier(tabMotion.NextWake(now),sideMotion.NextWake(now));return PlateMoving(now)||ReorderMoving(now)||SplitMarksMoving(now)||GridFoldMoving(now)||SidePopMoving(now)||TileOpenMoving(now)?Motion::Earlier(w,Motion::Frame()):w;}
     void SettleTabs(){tabMotion.Settle();sideMotion.Settle();selTop.Settle();selBottom.Settle();selLeft.Settle();selRight.Settle();}
     void SetTabsReducedMotion(bool reduced){tabMotion.SetReducedMotion(reduced);sideMotion.SetReducedMotion(reduced);}
     void ResetTabMotion(){tabMotion.Reset();sideMotion.Reset();sideFrame={};sideSnapshots.clear();selPlateKey=0;splitMarks.clear();splitMarksPrimed=false;menuOutlines.clear();sideKeysSeen.clear();}   // a layout switch: no stale open / close
@@ -1757,11 +1761,16 @@ public:
         target->PopAxisAlignedClip();
     }
     // One bookmark tile (01 1Q23-0 / grid B 1WOO-0 / compact 1WDV-0): fill, hover, focus, favicon 18 or the folder glyph.
-    void DrawBookmarkTile(int i,D2D1_RECT_F t,float rest,int hover,int focus,Motion::Time now){namespace K=Sidebar::Look;const int id=BookmarkBase+i;
-        float hv=Hovered(id,hover,now);if(id==bandOpen||(gridTab.on&&i==gridTab.duplicate))hv=1;White(t,Design::Radius::r8,rest+(K::tileHover-rest)*std::clamp(hv,0.f,1.f));if(focus==id)FocusRing(t,Design::Radius::r8);
+    // `compact` (a2V2E): no fill at rest, hover white 8 %, open (bandOpen) white 12 % faded from the hover's fill, the
+    // keyboard ring only, folders at 20.
+    void DrawBookmarkTile(int i,D2D1_RECT_F t,float rest,int hover,int focus,Motion::Time now,bool compact=false){namespace K=Sidebar::Look;const int id=BookmarkBase+i;
+        float hv=Hovered(id,hover,now);
+        if(compact){if(gridTab.on&&i==gridTab.duplicate){hv=1;}const float base=rest+(K::tileHover-rest)*std::clamp(hv,0.f,1.f),o=TileOpen(id,id==bandOpen,now),fill=base+(K::compactOpen-base)*o;
+            if(fill>0){White(t,Design::Radius::r8,fill);}if(focus==id&&keyboardModality){FocusRing(t,Design::Radius::r8);}}
+        else{if(id==bandOpen||(gridTab.on&&i==gridTab.duplicate)){hv=1;}White(t,Design::Radius::r8,rest+(K::tileHover-rest)*std::clamp(hv,0.f,1.f));if(focus==id){FocusRing(t,Design::Radius::r8);}}
         if(i<0||i>=(int)bandItems.size()){return;}const auto& item=bandItems[i];const float cx=(t.left+t.right)/2,cy=(t.top+t.bottom)/2;
         if(i==bandDropInto){const auto a=Design::Accent::Get();FillBox(t,Design::Radius::r8,D2D1::ColorF(a.r,a.g,a.b,.18f));}   // a drag would file it here (the bar's look)
-        if(item.folder&&item.look.styled)FolderLook(item.look,t,FolderStyle::Size::tile);   // #138 boards 2437-0 / 244U-0
+        if(item.folder&&item.look.styled)FolderLook(item.look,t,compact?FolderStyle::Size::compact:FolderStyle::Size::tile);   // #138 boards 2437-0 / 244U-0; compact 20 (a2V2E)
         else if(item.folder)SideGlyph(Sidebar::Glyph::folder,t,Design::Size::icon,K::glyph);
         else if(!DrawSiteImage(item.image,{cx-9,cy-9,cx+9,cy+9}))Icon(item.local?L"file":L"favicon",t,Design::Size::icon,1);
         if(i==bandDrag){const float c=Design::Surface::canvas;FillBox(t,Design::Radius::r8,D2D1::ColorF(c,c,c,1-K::origin));}}   // the dragged tile stays, dimmed (the tab drag's origin look)
@@ -1808,7 +1817,7 @@ public:
             if(f.leavingLine){Color(1,K::line);target->FillRectangle(R(f.from.line),brush);}});}
     void PaintSideGridTiles(const Sidebar::Layout& L,int hover,int focus,Motion::Time now,float labels,const std::vector<Sidebar::Box>* at){
         namespace SB=Sidebar;namespace K=SB::Look;namespace C=SB::Complete;const bool full=L.mode==SB::Mode::Complete;
-        if(L.emptyGrid){const auto box=R(L.tiles.front());const float hv=Hovered('E',hover,now);White(box,Design::Radius::r8,(full?K::tileRest:K::compactTile)+(K::tileHover-(full?K::tileRest:K::compactTile))*hv);if(focus=='E')FocusRing(box,Design::Radius::r8);
+        if(L.emptyGrid){const auto box=R(L.tiles.front());const float hv=Hovered('E',hover,now),rest=full?K::tileRest:K::compactTile,fill=rest+(K::tileHover-rest)*hv;if(fill>0){White(box,Design::Radius::r8,fill);}if(focus=='E'&&(full||keyboardModality)){FocusRing(box,Design::Radius::r8);}   // compact (a2V2E): the star alone at rest
             const float cy=(box.top+box.bottom)/2;if(!full){Icon(L"star",box,16,1);return;}
             // « Toujours » with no bookmark: the bar's empty way in, full width (answer 3).
             Icon(L"star",{box.left+8,cy-8,box.left+24,cy+8},16,1);
@@ -1824,16 +1833,18 @@ public:
                 if(tdy!=0)target->SetTransform(base);}
             if(!L.manage.Empty())PaintManageRow(R(L.manage),false,hover,focus,now,labels);
             return;}
-        // Compact: the first tiles, then « » » (#FFFFFF0A, caret-double-right 70 %; open: #FFFFFF1F, white).
+        // Compact: the first tiles, then « » » (a2V2E: no fill at rest, hover white 8 %, caret-double-right 70 %; open: white
+        // 12 %, caret white, faded).
         const int shown=SideBookmarkTiles(L);
         if(at){   // atelier B: the tiles step down to open the place; the one pushed past the block slides under its end (or « » »)
             const float bottom=L.more?L.tiles.back().top-SB::Compact::tileGap:L.gridBlock.bottom;target->PushAxisAlignedClip(R(SB::Box{L.gridBlock.left,L.gridBlock.top,L.gridBlock.right,bottom}),D2D1_ANTIALIAS_MODE_ALIASED);
-            for(int i=0;i<shown;++i)DrawBookmarkTile(i,i<(int)at->size()?R((*at)[i]):R(L.tiles[i]),K::compactTile,0,focus,now);
+            for(int i=0;i<shown;++i)DrawBookmarkTile(i,i<(int)at->size()?R((*at)[i]):R(L.tiles[i]),K::compactTile,0,focus,now,true);
             if(gridSlotKnown)DrawGridPlace(now);
             target->PopAxisAlignedClip();}
-        else for(int i=0;i<shown;++i)DrawBookmarkTile(i,Morph(BookmarkBase+i,L.tiles[i],now),K::compactTile,sidebarPopover?0:hover,focus,now);
-        if(L.more){const auto t=R(L.tiles.back());const float hv=Hovered(SidebarMoreId,hover,now);const bool open=sidebarPopover;
-            White(t,Design::Radius::r8,open?K::moreOpen:K::moreRest+(K::tileHover-K::moreRest)*hv);if(focus==SidebarMoreId)FocusRing(t,Design::Radius::r8);SideGlyph(SB::Glyph::more,t,Design::Size::icon,open?1.f:K::glyph);}}
+        else for(int i=0;i<shown;++i)DrawBookmarkTile(i,Morph(BookmarkBase+i,L.tiles[i],now),K::compactTile,sidebarPopover?0:hover,focus,now,true);
+        if(L.more){const auto t=R(L.tiles.back());const float hv=Hovered(SidebarMoreId,hover,now),o=TileOpen(SidebarMoreId,sidebarPopover,now);
+            const float base=K::moreRest+(K::tileHover-K::moreRest)*std::clamp(hv,0.f,1.f),fill=base+(K::moreOpen-base)*o;if(fill>0){White(t,Design::Radius::r8,fill);}
+            if(focus==SidebarMoreId&&keyboardModality){FocusRing(t,Design::Radius::r8);}SideGlyph(SB::Glyph::more,t,Design::Size::icon,K::glyph+(1-K::glyph)*o);}}
     // The compact popover (« compact, 40 » 1WSC-0): canvas card, 1 DIP #FFFFFF0F border, radius 8, the unfolded grid.
     void PaintSidePopover(int hover,int focus,Motion::Time now){const bool reduced=!motion||motion->ReducedMotion();
         if(!motion){sidePopLeaving={};if(sidebarPopover&&!sidePop.box.Empty())DrawSidePopover(sidePop,hover,focus,now);return;}   // a still render (no motion state): settled
