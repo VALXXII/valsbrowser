@@ -492,8 +492,8 @@ int wmain(int argc, wchar_t** argv) {
             Chrome k; make(k, Sidebar::Mode::Compact, true); k.Paint(titles, 0, L"", false, 0, B + 1);
             Check(SUCCEEDED(k.SavePng((out + L"\\a2V2E-4-focus-clavier.png").c_str())), "snapshot (a2V2E keyboard)");
             const float my = (T[1].top + T[1].bottom) / 2;
-            std::snprintf(what, sizeof what, "a2V2E keyboard focus: the 1 DIP ring inside the tile (#%02X at its edge, 50 %%), no fill (#%02X inside)", g(k, T[1].left + .25f, my), g(k, T[1].left + 3, T[1].top + 3));
-            Check(std::abs(g(k, T[1].left + .25f, my) - 0x8B) <= 6 && g(k, T[1].left + 3, T[1].top + 3) == 0x17, what);
+            std::snprintf(what, sizeof what, "a2V2E keyboard focus: the 1 DIP ring inside the tile (#%02X at its edge, 50 %%), no fill (#%02X inside)", g(k, T[1].left + .25f, my), g(k, T[1].left + 3, my));   // inside at mid-height: the ring's corner arcs pass near (3, 3)
+            Check(std::abs(g(k, T[1].left + .25f, my) - 0x8B) <= 6 && g(k, T[1].left + 3, my) == 0x17, what);
             Chrome m; make(m, Sidebar::Mode::Compact, false); m.Paint(titles, 0, L"", false, 0, B + 1);
             Check(SUCCEEDED(m.SavePng((out + L"\\a2V2E-apres-clic.png").c_str())), "snapshot (a2V2E after a click)");
             Check(g(m, T[1].left + .25f, my) == 0x17, "a2V2E after a mouse click: no ring on the tile");
