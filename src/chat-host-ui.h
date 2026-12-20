@@ -449,7 +449,7 @@ void RebuildTurnMaps() {
 void NewConversation() {
     DisposeSession(L"new conversation");   // i18n-exempt: log reason
     convo = Convo{}; auto& h = convo.data.head; h.id = NewId("c_"); h.origin = site.origin; h.siteLabel = site.label; h.agentId = agentId; h.folder = folder; h.createdAt = h.updatedAt = BA::SystemNow();
-    queue.clear(); RebuildTurnMaps(); doneMarkSelector.clear();   // the composer (text, chips, images) is the user's draft: it stays
+    queue.clear(); RebuildTurnMaps(); doneMarkSelector.clear(); annWhereIds.clear();   // the composer (text, chips, images) is the user's draft: it stays
     ClearStrip("auth"); ClearStrip("undo"); ClearStrip("save"); ClearStrip("open"); waitingPermissions.clear();
     SendState(); SendThread(); SendQueue();
 }
@@ -511,7 +511,7 @@ void SelectHistory(const std::string& id) {
                  DisposeSession(L"another conversation"); convo = Convo{}; convo.data = std::move(*out); convo.preambleSent = convo.data.head.promptVersion == ChatPrompt::Version;   // i18n-exempt: log reason
                  ForgetKept(convo.data.head.id);   // a copy kept in memory (opening time) would be an older one from now on
                  if (AgentOf(convo.data.head.agentId)) agentId = convo.data.head.agentId;
-                 queue.clear(); RebuildTurnMaps();
+                 queue.clear(); RebuildTurnMaps(); annWhereIds.clear();   // the review of 18 Dec: its finished-annotations list is gone
                  SendState(); SendThread(); SendQueue(); MaybeStartSession();
                  Diag(L"conversation reopened: " + W(convo.data.head.id) + L" (" + std::to_wstring(convo.data.items.size()) + L" items)");
              });
@@ -1058,7 +1058,8 @@ void EditOpen(const std::string& messageId) {
 void EditMessage(const std::string& messageId, const std::string& text, const std::vector<std::string>& elementIds, const std::vector<std::string>& attachmentIds, bool restore) {
     if (messageId.size() < 2 || messageId[0] != 'u') return;
     if (turn.active) { EditFailed(messageId, "busy", TR(chat_edit_fail_busy)); return; }
-    if (!Usable()) { EditFailed(messageId, "unusable", TR(chat_edit_fail_unusable)); return; }
+    // the review of 18 Dec: a site that is not local is not « no project folder » — its own cause, its own next step
+    if (!Usable()) { if (!site.local) EditFailed(messageId, "notLocal", TR(chat_edit_fail_not_local)); else EditFailed(messageId, "unusable", TR(chat_edit_fail_unusable)); return; }
     const std::string turnId = messageId.substr(1); std::size_t index = 0; EditFiles(messageId, index);
     if (index >= convo.data.items.size()) { EditFailed(messageId, "gone", TR(chat_edit_fail_message_gone)); return; }
     // the parts the editor kept, as they were sent (never the thread's names and thumbnails only)
@@ -1067,7 +1068,7 @@ void EditMessage(const std::string& messageId, const std::string& text, const st
     for (const auto& id : attachmentIds) { const Attachment* a = nullptr; if (kept != sentParts.end()) for (const auto& x : kept->second.attachments) if (x.id == id) a = &x; if (a) parts.attachments.push_back(*a); else missing = true; }
     if (missing) { EditFailed(messageId, "parts", TR(chat_edit_fail_parts)); return; }
     auto resend = [index, text, parts, messageId]() mutable {
-        if (turn.active || !Usable()) { EditFailed(messageId, turn.active ? "busy" : "unusable", turn.active ? TR(chat_edit_fail_busy) : TR(chat_edit_fail_unusable)); return; }   // nothing erased: the editor keeps it all
+        if (turn.active || !Usable()) { if (turn.active) EditFailed(messageId, "busy", TR(chat_edit_fail_busy)); else if (!site.local) EditFailed(messageId, "notLocal", TR(chat_edit_fail_not_local)); else EditFailed(messageId, "unusable", TR(chat_edit_fail_unusable)); return; }   // nothing erased: the editor keeps it all
         if (index < convo.data.items.size()) convo.data.items.erase(convo.data.items.begin() + std::ptrdiff_t(index), convo.data.items.end());
         RebuildTurnMaps(); SendThread();
         std::vector<std::string> els, atts;
@@ -1079,13 +1080,12 @@ void EditMessage(const std::string& messageId, const std::string& text, const st
     // asked to put the files back but the turn's snapshot is gone (since the editor opened): said, nothing resent — never a
     // resend that silently puts nothing back (the panel turns its switch off)
     if (restore && !snapshotOfTurn.count(turnId)) { EditFailed(messageId, "restoreGone", TR(chat_edit_fail_gone)); return; }
-    if (restore) { afterUndo = [resend](bool ok) mutable { if (ok) resend(); }; Undo(turnId, "", true); } else resend();
+    if (restore) Undo(turnId, "", true, [resend](bool ok) mutable { if (ok) resend(); }); else resend();
 }
 // Designer (17 Dec 2026): the finished-annotations list asks where each element is (`annotation.where`): on the page shown
 // (« here »), gone from it, or on another page (its site and path, no query nor fragment). The host asks again for the
 // last list when the page changes (ScriptReady: a navigation, a reload), and for one row when its click finds nothing.
 // No polling. A page whose script cannot answer leaves its rows clickable (as before).
-std::vector<std::string> annWhereIds;
 std::string PageNoQuery(const std::string& url) { const auto cut = url.find_first_of("?#"); return cut == std::string::npos ? url : url.substr(0, cut); }
 std::string PathOfPage(const std::string& url) {
     const std::string p = PageNoQuery(url); const auto o = p.find("://"); const auto slash = p.find('/', o == std::string::npos ? 0 : o + 3);

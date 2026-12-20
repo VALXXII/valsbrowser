@@ -53,6 +53,9 @@ GEO = ("(function(){var c=document.querySelector('.bperm,.perm');if(!c)return nu
 
 
 def ask(words):
+    # « Envoyer » does nothing before the chat has its folder and its agent session (panel.js canSend): wait for it, as
+    # the C1 harness does (server run of 19 Dec: in the panel the first message left before it, no card, 8 / 9 — on main too)
+    C.wait_for(lambda: 'CHAT session start: ready' in D.log_since(0), timeout=30, every=0.3)
     m = D.mark(); V.focus_composer(); C.type_panel(words); time.sleep(0.15); C.enter_panel()
     return m, C.wait_for(card, timeout=25, every=0.03)
 

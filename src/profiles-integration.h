@@ -72,6 +72,11 @@ void SelectProfile(const wchar_t* args){
 
 // ---- window chrome: button + accent --------------------------------------------------------------
 D2D1_COLOR_F ProfileInk(const Profiles::Profile& p){return PE::Color(PE::InkOf(p));}
+// The « Nouveautés » card's « fête des icônes » (elements-integration.h): this window's profile ink; a private window or
+// no profile: the grey « Personnel » look (#B3B3B3).
+unsigned long ReleaseNotesFeteInk(){
+    const Profiles::Profile* p=privateWindow?nullptr:CurrentProfile();const Profiles::Profile fallback=DefaultProfileLook();if(!p)p=&fallback;
+    const auto ink=PE::InkOf(*p);return (unsigned long)((ink.r<<16)|(ink.g<<8)|ink.b);}
 // P05 « Accent de la fenêtre »: a profile's colour change reaches its open windows in a 120 ms fade, live
 // during the gesture (each step starts from the accent on screen); reduced motion applies it at once.
 // Switching windows never fades (each window already has its accent). The button's own icon / ink
@@ -80,7 +85,7 @@ constexpr UINT_PTR ProfileAnimTimerId=0x5049; constexpr float AccentFadeMs=120;
 struct AccentTween{bool active=false;NativeChrome::Design::Rgb fromFill{},toFill{},fromInk{},toInk{},fromSelection{},toSelection{};ULONGLONG start=0;} accentTween;
 NativeChrome::Design::Rgb RgbOf(unsigned long v){return {((v>>16)&255)/255.f,((v>>8)&255)/255.f,(v&255)/255.f};}
 NativeChrome::Design::Rgb Mix(NativeChrome::Design::Rgb a,NativeChrome::Design::Rgb b,float t){return {a.r+(b.r-a.r)*t,a.g+(b.g-a.g)*t,a.b+(b.b-a.b)*t};}
-// The annotation mode's surfaces (band, note, launcher, history, connect modal, page frame) follow the accent too:
+// The annotation mode's surfaces (band, connect modal, page frame) follow the accent too:
 // AnnotationAccentChanged (annotation-mode.h) at each change and at each step of the fade, no clock of its own.
 void AnnotationAccentChanged();
 // The address field's selection run (Accent::Selection) repaints with the accent, same steps, no clock of its own.

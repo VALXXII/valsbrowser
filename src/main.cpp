@@ -1524,7 +1524,7 @@ int Key(UINT key){
     const bool newTabKey=ctrl&&!alt&&!shift&&key=='T';
     if(BookmarkPopoverFocus())return newTabKey?'T':0;
     if(FolderRenameFocus())return newTabKey?'T':0; // the in-place folder name keeps every other key (text undo, Ctrl+W, F5…)
-    if(AnnotationSurfaceFocus()&&!BannerLetsShortcutThrough(GetFocus(),AnnotationBannerWindow(),key,ctrl,alt))return 0; // the note popover, onboarding, launcher and band keep their keys (the band: not the browser's shortcuts)
+    if(AnnotationSurfaceFocus()&&!BannerLetsShortcutThrough(GetFocus(),AnnotationBannerWindow(),key,ctrl,alt))return 0; // the onboarding windows and the band keep their keys (the band: not the browser's shortcuts)
     // Modal, prompt and find bar fields keep their keys (Ctrl+W must not close the tab under a dialog).
     {int cmd=0;if(ElementSurfaceKey(key,ctrl,alt,shift,cmd))return cmd;}
     if(motionLabMode&&ctrl&&alt&&shift&&key=='M')return MotionLabCommand;
@@ -5180,8 +5180,9 @@ std::vector<CM::Item> MoveToItems(BM::Id id){
 // rename (no toast: a rename has none). One undo step per visit of a picker: the look the folder had when it opened.
 BM::Id restyleVisit=0;size_t restyleVisitDepth=0;
 void CustomizeVisit(BM::Id id){restyleVisit=id;restyleVisitDepth=0;}
-bool RestyleFolder(BM::Id id,const std::string& icon,const std::string& color){
+bool RestyleFolder(BM::Id id,const std::string& chosenIcon,const std::string& chosenColor){
     const auto* n=bookmarks.Find(id);if(!n||n->kind!=BM::Kind::Folder||BM::Store::IsRoot(id))return false;
+    const std::string icon=FolderStyle::KeptIcon(chosenIcon,n->icon),color=FolderStyle::KeptColor(chosenColor,n->color);   // a part drawn as before keeps its stored key
     if(n->icon==icon&&n->color==color)return true;
     const std::string oldIcon=n->icon,oldColor=n->color;
     if(!bookmarks.SetStyle(id,icon,color))return false;

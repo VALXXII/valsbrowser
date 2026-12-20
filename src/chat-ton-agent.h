@@ -24,6 +24,7 @@ void OpenTonAgent(TonAgentFrom from);
 namespace Chat {
 
 std::unique_ptr<NativeChrome::AnnotationOnboardingUI::Window> tonAgentWindow;   // the screen alone
+HWND TonAgentHandle() { return tonAgentWindow && tonAgentWindow->Visible() ? tonAgentWindow->Handle() : nullptr; }   // AnnotationSurfaceFocus: it keeps its keys
 int tonAgentListener = 0;
 
 const char* TonAgentId(AgentStatus::Agent a) { return a == AgentStatus::Agent::Codex ? "codex" : "claude"; }
@@ -164,8 +165,9 @@ std::wstring ClipboardRefusal(DWORD code) {
 }
 void InstallMyself(AgentStatus::Agent a) {
     const auto m = AgentStatus::ManualInstall(a);
-    const bool copied = ::CopyToClipboard(m.command);   // main.cpp
-    const DWORD code = copied ? 0 : GetLastError();
+    // the review of 18 Dec: the refusal's own code, read where it happened (the one-argument copy closes the clipboard
+    // first, which may replace the last error: a wrong code, or 0 and no bubble)
+    DWORD code = 0; const bool copied = ::CopyToClipboard(m.command, code);   // main.cpp
     // QC chat 9: « copiée » is said only when it was (a person who cannot see the screen would paste something else); the
     // row shows the same under its actions
     tonCopy[TonAgent::Index(a)] = TonCopy{copied ? 1 : 2, copied ? std::wstring() : ClipboardRefusal(code)};

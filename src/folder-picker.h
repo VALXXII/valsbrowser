@@ -49,7 +49,7 @@ class Popover {
     int Px(float dip) const { return static_cast<int>(std::lround(dip * Dpi() / 96.f)); }
     static std::wstring StopName(int stop) {
         if (stop < 0 || stop >= P::count) return L"";
-        if (stop < P::swatches) return stop == 0 ? std::wstring(TR(folder_color_none)) : std::wstring(FolderStyle::colors[stop - 1].label);
+        if (stop < P::swatches) return std::wstring(FolderStyle::colors[stop].label);
         return std::wstring(FolderStyle::icons[stop - P::swatches].label);
     }
     int HitAt(float x, float y) const { return P::HitStop(x, y, Layout::inset, Layout::stopsTop, Layout::gridTop); }
@@ -110,7 +110,7 @@ class Popover {
             const D2D1_RECT_F tile{Layout::inset, Layout::headerTop, Layout::inset + P::headerTile, Layout::headerTop + P::headerTile};
             chrome_.FillBox(tile, Design::Radius::control, Chrome::Rgb(P::headerTileFill));
             const auto look = HeaderLook();
-            if (look.styled) chrome_.FolderLook(look, tile, FolderStyle::Size::For(FolderStyle::Size::cell, FolderStyle::Size::cellPlain, look));
+            if (look.styled) chrome_.FolderLook(look, tile, FolderStyle::Size::header);
             else chrome_.FolderGlyph(tile, Design::Size::icon, 1, 0, true);   // the grey folder of today (the drawer's)
             chrome_.semibold = true;
             chrome_.FadedText(name_, {Layout::nameLeft, Layout::headerTop, w - Layout::inset, Layout::headerTop + P::headerTile}, P::nameSize, 1, false, false, 0, FolderStyle::nameFade);
@@ -132,8 +132,8 @@ class Popover {
         g.automationId = L"FolderPickerPopover"; g.focusable = false; RECT wr{}; GetWindowRect(hwnd_, &wr); g.bounds = wr; nodes.push_back(g);
         for (int s = 0; s < P::count; ++s) {
             const bool swatch = s < P::swatches; Accessibility::Node n; n.key = StopKey + s; n.parent = GroupKey; n.role = Accessibility::Role::Button; n.name = StopName(s);
-            n.help = swatch ? TR(folder_picker_colors) : TR(folder_picker_icons); n.selected = swatch ? s - 1 == model_.color : s - P::swatches == model_.icon;
-            n.automationId = swatch ? L"FolderPicker.Color." + std::wstring(s == 0 ? L"none" : FolderStyle::WideKey(FolderStyle::colors[s - 1].key)) : L"FolderPicker.Icon." + FolderStyle::WideKey(FolderStyle::icons[s - P::swatches].key);
+            n.help = swatch ? TR(folder_picker_colors) : TR(folder_picker_icons); n.selected = swatch ? s == model_.color : s - P::swatches == model_.icon;
+            n.automationId = swatch ? L"FolderPicker.Color." + FolderStyle::WideKey(FolderStyle::colors[s].key) : L"FolderPicker.Icon." + FolderStyle::WideKey(FolderStyle::icons[s - P::swatches].key);
             n.position = swatch ? s + 1 : s - P::swatches + 1; n.count = swatch ? P::swatches : P::cells; n.bounds = screen(P::Stop(s, Layout::inset, Layout::stopsTop, Layout::gridTop)); nodes.push_back(n);
         }
         return nodes;

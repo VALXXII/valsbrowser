@@ -48,7 +48,7 @@ side_by_side('1-survol', '1 · Survol d\'un dossier (tiroir)', '1-survol@2x.png'
 side_by_side('2-selecteur-clavier', '2 · Sélecteur ouvert · focus clavier', '2-selecteur-clavier@2x.png', stack([('Tiroir Favoris', img('2-selecteur-clavier'))]))
 side_by_side('3-clic-droit', '3 · Clic droit → « Personnaliser… »', '3-clic-droit@2x.png',
              stack([('Barre de favoris (Veille sous le pointeur)', crop('3-barre')), ('Menu du dossier', img('3-menu')), ('Popover', img('3-popover'))]))
-side_by_side('4-sans-couleur', '4 · Sans couleur', '4-sans-couleur@2x.png', stack([('Tiroir Favoris', img('4-sans-couleur'))]))
+side_by_side('4-gris', '4 · Dossier jamais personnalisé : gris (l\'ancien « Sans couleur » du tableau)', '4-sans-couleur@2x.png', stack([('Tiroir Favoris', img('4-gris'))]))
 side_by_side('5-nom-long', '5 · Nom long : fondu de 24, jamais « … »', '5-nom-long@2x.png',
              stack([('Barre de favoris', crop('5-barre')), ('Tiroir', img('5-tiroir')), ('Menu « Déplacer vers »', img('5-deplacer-vers')), ('Info-bulle de la grille', img('5-info-bulle'))]))
 side_by_side('6-partout', '6 · Le dossier partout', '6-partout@2x.png',

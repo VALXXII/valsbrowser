@@ -40,6 +40,25 @@ Le build de GitHub Actions le signale par un avertissement « Release notes ».
 - Chaque ligne est écrite en français (`fr`) et en anglais (`en`).
 - Une section vide (`[]`) n'est pas affichée. Si les deux sont vides, la sortie n'a pas de notes.
 
+### La fête d'une sortie (`fete`, facultatif)
+
+Une sortie peut ajouter une petite fête dans sa carte. Une seule existe pour l'instant :
+
+```json
+{
+  "fete": "icones-verre",
+  "ajouts": [
+    {"fr": "Nouvelles icônes en verre pour les profils et les dossiers.", "en": "New glass icons for profiles and folders."}
+  ],
+  "corrections": []
+}
+```
+
+- `"fete": "icones-verre"` : trois petites icônes en verre (maison, dossier étoile, dossier cœur) dans la couleur du profil, à droite du titre. Elles arrivent l'une après l'autre la première fois que la petite carte s'ouvre, une seule fois pour de bon : le navigateur le note à côté de « déjà vu » (ligne `played=icones-verre` du fichier `release-notes` des données), et ensuite, même après un redémarrage, elles sont là tout de suite (maquette Paper « 09 · Cartes · Mise à jour & Nouveautés », « Nouveautés · fête des icônes », A).
+- **Mettez-la seulement dans les notes de la sortie qui apporte les icônes en verre.** La carte la montre tant qu'elle réunit cette version (aussi quand elle rattrape plusieurs versions). Les sorties suivantes retrouvent la carte habituelle sans rien faire.
+- Une autre valeur, ou une fête sans aucune ligne de notes, est refusée par `python tools/release/release_notes.py` et par le build.
+- Comme le reste des notes : ne l'ajoutez pas après coup à une version déjà sortie.
+
 ## Limites
 
 - **10 lignes au maximum par section.** Mettez le plus important en premier. Pour une sortie normale, visez 2 ou 3, comme la maquette Paper (p-L-0, 142E-0 et 144O-0).

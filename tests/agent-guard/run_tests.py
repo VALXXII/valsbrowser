@@ -11,8 +11,13 @@
     the work folder, the test switch on, BROWSER_CHAT_REAL_AGENT refused, the installed browser refused;
   - the real agent only with the person's own BROWSER_TEST_REAL_AGENT=yes-use-my-account;
   - the browser's log: a launch that is not the fake agent, a refused or « real agents » runtime: refused;
+  - a launch the product postpones (code=needs_prepare / not_installed, nothing started) passes only after the log named
+    the expected fake agent; no code, another code or detail, the guard's own refusal, no fake-agent line before: refused;
   - REAL processes, no window: a stand-in « browser » (python) starts a « claude.exe » (a copy of PING.EXE) — the watch
     kills that tree by process id and records why; the same stand-in starting the configured fake agent is left alone.
+  - a test's fake CLI (claude.exe copied from the compiled fake-cli.exe into the test's work folder, declared): proven
+    before the launch and left running; an undeclared claude.exe (another folder, the same bytes), a declared one whose
+    bytes changed, or one whose path could not be read: stopped (real processes, and the verdict on its own);
   - STATIC (test_static_launches): no test script may start the built browser without agent_guard (see that section).
 Everything is written under build/agent-guard-test; nothing else is touched. Exit code 0 = all passed.
 """
@@ -212,6 +217,26 @@ def test_classify_and_log():
                        (f'CHAT agent runtime (test): fake agent "{real_claude}"', 'another fake agent')):
         check(G.scan_log(bad, fake)[1], f'log: {label} is caught')
     check(not G.scan_log('CHAT agent runtime (test): every agent refused: x', None, expect_agent=False)[1], 'log: refused is fine when the test needs no agent')
+    # a launch the product postpones (BROWSER_CHAT_FAKE_AGENT_LAUNCH_ONLY=1: CLI missing, Node.js / adapter not there yet)
+    fake_line = f'CHAT agent runtime (test): fake agent "{fake}"\n'
+    for code in ('code=needs_prepare', 'code=not_installed', 'code=needs_prepare node.exe sha256'):
+        check(not G.scan_log(fake_line + f'CHAT agent launch refused (test): {code}\n', fake)[1], f'log: « {code} » after the fake agent\'s line passes')
+    split = {}
+    G.scan_log(fake_line, fake, state=split)
+    check(not G.scan_log('CHAT agent launch refused (test): code=needs_prepare\n', fake, state=split)[1], 'log: the fake agent\'s line seen in an earlier piece of the same log (Watch) counts')
+    for bad, label in ((fake_line + 'CHAT agent launch refused (test): \n', 'no code (an old line)'),
+                       (fake_line + 'CHAT agent launch refused (test): code=cli_too_old 1.0\n', 'another code'),
+                       (fake_line + 'CHAT agent launch refused (test): code=spawn_failed\n', 'spawn_failed'),
+                       (fake_line + 'CHAT agent launch refused (test): code=needs_prepare something else\n', 'needs_prepare with another detail'),
+                       (fake_line + 'CHAT agent launch refused (test): code=not_installed refused (test guard): BROWSER_CHAT_FAKE_AGENT names no program found\n', 'the guard\'s own refusal (not_installed, « refused (test guard) »)'),
+                       ('CHAT agent launch refused (test): code=needs_prepare\n', 'no fake-agent line before it'),
+                       ('CHAT agent launch refused (test): code=needs_prepare\n' + fake_line, 'the fake-agent line only after it'),
+                       (f'CHAT agent runtime (test): fake agent "C:\\elsewhere\\{G.FAKE_NAME}"\nCHAT agent launch refused (test): code=needs_prepare\n', 'after another fake agent'),
+                       (fake_line + 'CHAT agent runtime (test): every agent refused: BROWSER_ANNOTATIONS_TEST without BROWSER_CHAT_FAKE_AGENT\n', 'every agent refused')):
+        check(G.scan_log(bad, fake)[1], f'log: a refused launch with {label} stops the run')
+    outside = 'C:\\elsewhere\\' + G.FAKE_NAME
+    check(G.scan_log(f'CHAT agent runtime (test): fake agent "{outside}"\nCHAT agent launch refused (test): code=needs_prepare\n', outside)[1],
+          'log: a postponed launch with a fake agent outside build/ and %TEMP% stops the run')
     seen = 'AGENTS codex: ready 0.166.0\nAGENTS claude: ready 2.1.330\nAGENTS claude: needsSignIn\nAGENTS codex: installing\nAGENTS node: prepare runtime\nAGENTS claude: download 12 MB\n'
     quiet = 'AGENTS claude: notInstalled\nAGENTS codex: notInstalled\nCHAT agent runtime (test): every agent refused: x\nDOWNLOAD ready to go\n'
     check(len(G.agents_active(seen)) == 6 and not G.agents_active(quiet), 'log: « AGENTS … ready / installing / signing in / prepare / download » is an agent of this computer; « notInstalled » is quiet', G.agents_active(seen))
@@ -324,6 +349,101 @@ def test_real_processes():
         while time.time() < end and not w.caught:
             time.sleep(0.05)
         check(bool(w.caught) and 'not the fake agent' in w.caught[0]['why'], 'a launch in the log that is not the fake agent is caught', w.caught)
+        w.stop()
+    finally:
+        if p.poll() is None:
+            G.kill_tree(p.pid)
+    G.clear_marker(work)
+
+
+def test_fake_cli_proof():
+    """The test's own fake CLI (tests/chat/first_launch_o8.py install_cli): proven like the fake agent, or stopped."""
+    ping = pathlib.Path(os.environ.get('SystemRoot', 'C:\\Windows')) / 'System32' / 'PING.EXE'
+    if not check(ping.is_file(), 'PING.EXE is there (stand-in for the compiled fake CLI)'):
+        return
+    tools = OUT / 'cli-tools'; work = OUT / 'cli-work'; home_bin = work / 'home' / '.local' / 'bin'; other = OUT / 'cli-path'
+    for d in (tools, home_bin, other):
+        d.mkdir(parents=True, exist_ok=True)
+    source = tools / G.FAKE_CLI_SOURCE; shutil.copy2(ping, source)
+    cli = home_bin / 'claude.exe'; shutil.copy2(source, cli)
+    stranger = other / 'claude.exe'; shutil.copy2(source, stranger)     # the same bytes, but not declared: on the « PATH »
+    # before the launch: what can be declared
+    proofs = G.prove_fake_clis([cli], source=source, work=work)
+    check(list(proofs) == [G._norm(cli)], 'a copy of the compiled fake CLI inside the work folder is proven', proofs)
+    check(G.prove_fake_clis([], source=None, work=work) == {}, 'nothing declared: nothing proven')
+    check(raises(lambda: G.prove_fake_clis([stranger], source=source, work=work), 'not inside'), 'a copy outside the work folder: refused')
+    check(raises(lambda: G.prove_fake_clis(['home\\claude.exe'], source=source, work=work), 'absolute'), 'a relative path: refused')
+    other_name = home_bin / 'node.exe'; shutil.copy2(source, other_name)
+    check(raises(lambda: G.prove_fake_clis([other_name], source=source, work=work), 'named'), 'a copy named node.exe: refused')
+    changed = home_bin / 'codex.exe'; changed.write_bytes(source.read_bytes() + b'x')
+    check(raises(lambda: G.prove_fake_clis([changed], source=source, work=work), 'not a copy'), 'other bytes than the compiled fake CLI: refused')
+    check(raises(lambda: G.prove_fake_clis([cli], source=None, work=work), 'without'), 'no source named: refused')
+    wrong_source = tools / 'claude.exe'; shutil.copy2(ping, wrong_source)
+    check(raises(lambda: G.prove_fake_clis([cli], source=wrong_source, work=work), 'fake-cli.exe'), 'a source not named fake-cli.exe: refused')
+    temp_work = pathlib.Path(os.environ.get('TEMP', str(OUT))) / 'agent-guard-cli-work'
+    check(raises(lambda: G.prove_fake_clis([temp_work / 'claude.exe'], source=source, work=temp_work), 'under build'), 'a work folder outside build/: refused')
+    # the verdict of the watch, on its own (no process): read path, declared, same bytes — or stopped
+    w = G.Watch(os.getpid(), work=work, fake_clis=proofs, interrupt=False, quiet=True)
+    check(w.verdict(1, 10, 'claude.exe', str(cli)) is None, 'verdict: the declared copy, path read, same bytes -> runs')
+    check(w.verdict(1, 10, 'claude.exe', None) is None, 'verdict: once proven, the same process (id, creation time) stays proven while it exits')
+    why = w.verdict(2, 20, 'claude.exe', None)
+    check(why and 'could not be read' in why, 'verdict: a claude.exe whose path cannot be read -> stopped', why)
+    why = w.verdict(3, 30, 'claude.exe', str(stranger))
+    check(why and 'not a fake CLI this test declared' in why, 'verdict: an undeclared claude.exe with the same bytes -> stopped', why)
+    why = w.verdict(4, 40, 'codex.exe', str(cli))
+    check(why is not None, 'verdict: a codex.exe at the path of the declared claude.exe -> stopped', why)
+    why = w.verdict(5, 50, 'node.exe', str(other_name))
+    check(why is not None, 'verdict: node.exe is never a fake CLI', why)
+    nobody = G.Watch(os.getpid(), work=work, interrupt=False, quiet=True)
+    check(nobody.verdict(6, 60, 'claude.exe', str(cli)) is not None, 'verdict: nothing declared -> the same copy is stopped')
+    outside = G.Watch(os.getpid(), work=temp_work, fake_clis=proofs, interrupt=False, quiet=True)
+    check(outside.verdict(7, 70, 'claude.exe', str(cli)) is not None, 'verdict: proofs given for a work folder outside build/ are ignored')
+    # REAL processes: the declared copy is left running; the stranger on the « PATH » is stopped by process id
+    G.clear_marker(work)
+    p = stand_in(cli)
+    try:
+        kids = wait_child(p, 'claude.exe')
+        check(bool(kids), 'the stand-in browser started the declared fake CLI', kids)
+        w = G.Watch(p.pid, work=work, fake_clis=proofs, interrupt=False, quiet=True).start()
+        time.sleep(1.5)
+        check(not w.caught and p.poll() is None and len(w.proven) == 1, 'the declared fake CLI is proven and left running', {'caught': w.caught, 'proven': w.proven})
+        check([i for n, i in w.seen.values() if n.lower() == 'claude.exe'] == [str(cli)], 'the watch records what it saw run (the declared copy, by its path)', w.seen)
+        w.stop()
+    finally:
+        G.kill_tree(p.pid)
+        try:
+            p.wait(5)
+        except subprocess.TimeoutExpired:
+            pass
+    p = stand_in(stranger)
+    try:
+        kids = wait_child(p, 'claude.exe')
+        w = G.Watch(p.pid, work=work, fake_clis=proofs, interrupt=False, quiet=True).start()
+        end = time.time() + 5
+        while time.time() < end and not w.caught:
+            time.sleep(0.05)
+        check(bool(w.caught) and 'not a fake CLI this test declared' in w.caught[0]['why'], 'NEGATIVE: an unproven claude.exe on the PATH is stopped', w.caught)
+        try:
+            p.wait(5)
+        except subprocess.TimeoutExpired:
+            pass
+        check(p.poll() is not None and all(G._created_and_image(pid)[0] is None for pid, _n, _i in kids), 'its browser and the claude.exe were ended')
+        check(raises(lambda: G.check_marker(work), 'stopped by the agent guard'), 'the marker stops the next step of the test')
+        w.stop()
+    finally:
+        if p.poll() is None:
+            G.kill_tree(p.pid)
+    G.clear_marker(work)
+    # the declared copy, its bytes changed after the proof: stopped
+    cli.write_bytes(source.read_bytes() + b'changed')
+    p = stand_in(cli)
+    try:
+        wait_child(p, 'claude.exe')
+        w = G.Watch(p.pid, work=work, fake_clis=proofs, interrupt=False, quiet=True).start()
+        end = time.time() + 5
+        while time.time() < end and not w.caught:
+            time.sleep(0.05)
+        check(bool(w.caught) and 'no longer the declared fake CLI' in w.caught[0]['why'], 'a declared copy whose bytes changed after the proof is stopped', w.caught)
         w.stop()
     finally:
         if p.poll() is None:
@@ -571,7 +691,7 @@ def main() -> int:
         return 1 if failures else 0
     tests = (test_static_launches, test_download_harnesses_refuse_unguarded) if static_only else \
         (test_fake_validation, test_secure_env, test_real_opt_in, test_chat_harness_refuses_before_popen, test_download_harnesses_refuse_unguarded,
-         test_classify_and_log, test_real_processes, test_static_launches)
+         test_classify_and_log, test_real_processes, test_fake_cli_proof, test_static_launches)
     for t in tests:
         before = len(failures); t0 = time.time()
         t()

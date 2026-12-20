@@ -190,7 +190,9 @@ int wmain(int argc, wchar_t** argv) {
     // ---- editor geometry ----
     PE::Editor editor; editor.SetWidth(368);
     Profiles::Profile p; p.id = L"loisirs"; p.name = L"Loisirs"; p.icon = L"heart"; p.hue = 200; p.intensity = .14f; editor.SetValue(p);
-    Expect(editor.Cell(5).right == 212 && editor.Cell(6).top == editor.Cell(0).top + 36, "icon grid 6 × 2, 32 + 4");
+    Expect(editor.Cell(0).left == 96 && editor.Cell(4).right == 368 - 96 && editor.Cell(5).left == editor.Cell(0).left && editor.Cell(5).top == editor.Cell(0).top + 36 && editor.Cell(9).right == editor.Cell(4).right,
+           "icon grid 2 × 5 of 32, 4 apart, centred in 368 (96 | 176 | 96), both rows on the same columns (owner, 19/12)");
+    Expect(editor.Cell(0).bottom - editor.Cell(0).top == 32 && PE::Layout::glassGlyph == 20, "cells 32, glass icon 20: unchanged");
     Expect(editor.Track(PE::Hue).bottom - editor.Track(PE::Hue).top == 12, "slider track 12 high");
     Expect(editor.Lane(PE::Hue).right == 368 - 36 - 8, "value lane 36 after an 8 gap");
     Expect(PE::IntensityPercent(p) == 88, "intensity .14 reads 88 %");
@@ -198,7 +200,16 @@ int wmain(int argc, wchar_t** argv) {
     editor.TestFocus(PE::Hue); editor.Key(VK_END); Expect(editor.Value().hue == 359, "Fin: 359°");
     editor.Key(VK_RIGHT); Expect(editor.Value().hue == 0, "hue wraps 359 → 0 from the keyboard");
     editor.TestFocus(PE::Intensity); editor.Key(VK_HOME); Expect(editor.Value().neutral, "intensity 0 is the neutral grey");
-    editor.TestFocus(PE::Icons); editor.Key(VK_DOWN); Expect(editor.Value().icon == L"leaf", "↓ moves one row in the icon grid (heart → leaf)");
+    editor.TestFocus(PE::Icons); editor.Key(VK_DOWN); Expect(editor.Value().icon == L"compass", "↓ moves one row in the icon grid (heart → compass, 5 columns)");
+    editor.Key(VK_UP); Expect(editor.Value().icon == L"heart", "↑ back up the same column");
+    editor.Key(VK_RIGHT); Expect(editor.Value().icon == L"briefcase", "→ the next one");
+    editor.Key(VK_RIGHT); Expect(editor.Value().icon == L"leaf", "→ from the end of row 1 to the start of row 2 (reading order)");
+    editor.Key(VK_LEFT); editor.Key(VK_HOME); Expect(editor.Value().icon == L"house", "Début: the first");
+    editor.Key(VK_END); Expect(editor.Value().icon == L"square-multiple", "Fin: the last");
+    {   const auto nodes = editor.Nodes(0, 0, RECT{}); int items = 0, selected = 0; bool list = false;
+        for (const auto& n : nodes) { if (n.automationId == L"ProfileIcons") list = true; if (n.automationId == L"ProfileIcon") { ++items; if (n.selected) { ++selected; Expect(n.position == 10 && n.count == 10, "screen reader: « 10 of 10 », selected"); } } }
+        Expect(list && items == 10 && selected == 1, "screen reader: the list and its 10 items, one selected (unchanged)"); }
+    editor.Key(VK_HOME); editor.TestFocus(PE::None);
     {
         NativeChrome::Chrome c; const float h = editor.Height();
         if (SUCCEEDED(c.InitOffscreen(root, 96, 368, h))) { c.RenderTarget()->BeginDraw(); c.RenderTarget()->Clear(D2D1::ColorF(0x17 / 255.f, 0x17 / 255.f, 0x17 / 255.f)); editor.Paint(c, {0, 0}); c.RenderTarget()->EndDraw(); Expect(SUCCEEDED(c.SavePng((out + L"/profile-editor.png").c_str())), "editor renders off screen"); }

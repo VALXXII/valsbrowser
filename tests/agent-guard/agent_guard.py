@@ -17,10 +17,19 @@ Code found on PATH and a small request went out with the owner's account. Three 
      AgentGuardError BEFORE any process exists;
   3. after the launch, Watch: a thread looks at the browser's descendants every 0.2 s and reads its log. A claude /
      codex / node / npx / bun… process, a fake-acp-agent.exe from another path, an agent launch in the log that is not
-     the fake agent, or a browser that refused every agent (misconfigured test) kills THIS browser's process tree (by
+     the fake agent, or a browser that refused every agent (misconfigured test; a launch the product only postponed —
+     « launch refused (test): code=needs_prepare / not_installed », after the log named the expected fake agent, no
+     process created — is not one: postponed_launch) kills THIS browser's process tree (by
      process id: our own processes only), writes <work>/agent-guard-violation.json and stops the test
      (KeyboardInterrupt in the main thread; AgentGuardError at the next check()). check_log() does the same reading
      at the end of a test.
+     A test's own fake CLI (tests/acp/fake_cli.cpp copied as claude.exe / codex.exe into the test's home, so the browser's
+     real detection finds a CLI) is the one exception, and only when PROVEN like the fake agent: the harness declares each
+     copy before the launch (prove_fake_clis: absolute, named claude.exe / codex.exe, inside the test's work folder under
+     build/, byte-identical to the compiled fake-cli.exe under build/); the watch then lets a claude.exe / codex.exe run
+     only when it READ the process's image path, that path is a declared copy and the file there still has the declared
+     content. A path it cannot read (the process already gone), an undeclared copy, another folder or other bytes: stopped.
+     The fake CLI waits (<exe>.linger, in ms) before doing anything, so the watch reads its path while it runs.
 
 Since 26 Nov 2026 the browser has a default of its own (src/real-agents.h): a build that is NOT the public release (dev,
 preview, the builds tests start) looks for no agent at all — no CLI found, version asked, prepared, installed or run —
@@ -57,6 +66,8 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 BUILD = ROOT / 'build'
 FAKE_NAME = 'fake-acp-agent.exe'
+FAKE_CLI_SOURCE = 'fake-cli.exe'    # tests/acp/fake_cli.cpp compiled under build/ (tests/chat/first_launch_o8.py fake_cli_exe)
+FAKE_CLI_NAMES = ('claude.exe', 'codex.exe')
 FAKE_MAX_BYTES = 16 << 20            # the fake agent is a small console program; a real CLI or node.exe is 80-250 MB
 REAL_OPT_IN = ('BROWSER_TEST_REAL_AGENT', 'yes-use-my-account')
 MARKER = 'agent-guard-violation.json'
@@ -79,6 +90,13 @@ LOG_FAKE = re.compile(r'CHAT agent runtime \(test\): fake agent "(.*)"\s*$')
 LOG_REFUSED = 'CHAT agent runtime (test): every agent refused'
 LOG_REAL = "CHAT agent runtime (test): this computer's agents"
 LOG_LAUNCH_REFUSED = 'CHAT agent launch refused (test)'
+# A launch the product itself postpones, with BROWSER_CHAT_FAKE_AGENT_LAUNCH_ONLY=1 (src/agent-runtime.cpp ResolveLaunch:
+# the CLI is not there, or Node.js / the adapter are not downloaded yet): no process is created, the fake agent is found.
+# Let through only with an explicit code and detail from this list, and only after this log named the fake agent the
+# harness expects (scan_log). No code, another code or detail (« refused (test guard): … » is not_installed too), or no
+# fake-agent line before it: the run stops as for any refusal.
+LOG_LAUNCH_REFUSED_CODE = re.compile(r'CHAT agent launch refused \(test\): code=([a-z_]+)(?: (.*?))?\s*$')
+LAUNCH_POSTPONED = {('needs_prepare', ''), ('needs_prepare', 'node.exe sha256'), ('not_installed', '')}
 # The browser's agent states (src/agent-install.cpp: « AGENTS <cli>: <state> [version] »): ready / installing / signing
 # in, or a prepare / download, mean it found or set up an agent of THIS computer (2026-11-26: « AGENTS claude: ready
 # 2.1.330 » at every start of browsers launched without BROWSER_ANNOTATIONS_TEST). A test browser with no agent logs only
@@ -271,6 +289,47 @@ def validate_fake(program, expected=None) -> str:
     return p
 
 
+def file_digest(path) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for block in iter(lambda: f.read(1 << 20), b''):
+            h.update(block)
+    return h.hexdigest()
+
+
+def prove_fake_clis(paths, *, source, work) -> dict:
+    """The test's fake CLIs, proven BEFORE the launch: {normalised path: sha256}. Each must be absolute, named claude.exe
+    or codex.exe, inside `work` (the test's own folder, under build/), and byte-identical to `source` — the compiled
+    fake-cli.exe under build/ (tests/acp/fake_cli.cpp), itself a small file. Raises AgentGuardError otherwise."""
+    if not paths:
+        return {}
+    if not work or not inside(work, BUILD):
+        raise AgentGuardError(f'a fake CLI is proven only inside the test\'s work folder under build/, not "{work}"')
+    if not source:
+        raise AgentGuardError('fake CLIs declared without the compiled fake-cli.exe they must be a copy of')
+    s = os.path.abspath(str(source))
+    if os.path.basename(s).lower() != FAKE_CLI_SOURCE or not inside(s, BUILD) or not os.path.isfile(s):
+        raise AgentGuardError(f'the fake CLI\'s source must be the compiled {FAKE_CLI_SOURCE} under build/, not "{s}"')
+    if os.path.getsize(s) > FAKE_MAX_BYTES:
+        raise AgentGuardError(f'"{s}" is {os.path.getsize(s) >> 20} MB: too big to be the fake CLI')
+    want = file_digest(s)
+    proofs = {}
+    for raw in paths:
+        p = str(raw)
+        if not os.path.isabs(p):
+            raise AgentGuardError(f'a fake CLI must be declared by an absolute path, not "{p}"')
+        p = os.path.abspath(p)
+        if os.path.basename(p).lower() not in FAKE_CLI_NAMES:
+            raise AgentGuardError(f'a fake CLI is named {" or ".join(FAKE_CLI_NAMES)}, not "{p}"')
+        if not inside(p, work) or same_path(p, work):
+            raise AgentGuardError(f'the fake CLI "{p}" is not inside the test\'s work folder "{os.path.abspath(str(work))}"')
+        if not os.path.isfile(p) or file_digest(p) != want:
+            raise AgentGuardError(f'"{p}" is not a copy of the test\'s fake CLI "{s}": it was not started')
+        proofs[_norm(p)] = want
+    return proofs
+
+
 def check_exe(exe) -> str:
     """The browser.exe a test starts: a copy under build/ (or %TEMP%), never the installed browser and its profile."""
     p = os.path.abspath(str(exe))
@@ -369,10 +428,20 @@ def classify(name: str, path, fake) -> str | None:
     return None
 
 
-def scan_log(text: str, fake, expect_agent: bool = True) -> tuple:
+def postponed_launch(line: str, fake, fake_seen: bool) -> bool:
+    """A « launch refused » line that is the product postponing a launch (LAUNCH_POSTPONED), after the log named the
+    expected fake agent (a file under build/ or %TEMP%): not a misconfigured test."""
+    m = LOG_LAUNCH_REFUSED_CODE.search(line)
+    return bool(m and fake_seen and fake and in_safe_root(fake) and (m.group(1), m.group(2) or '') in LAUNCH_POSTPONED)
+
+
+def scan_log(text: str, fake, expect_agent: bool = True, state: dict | None = None) -> tuple:
     """(agent launches the log names, problems). Problems: a launch or a runtime line that is not the fake agent, the
-    browser using this computer's agents, or — when an agent is expected — a browser that refused every agent."""
+    browser using this computer's agents, or — when an agent is expected — a browser that refused every agent, or a
+    refused launch that is not one the product postpones (postponed_launch). state: kept between calls on the same log
+    (Watch reads it in pieces): whether the fake agent's line was already seen."""
     launches, problems = [], []
+    state = state if state is not None else {}
     for line in text.splitlines():
         m = LOG_LAUNCH.search(line)
         if m:
@@ -383,10 +452,15 @@ def scan_log(text: str, fake, expect_agent: bool = True) -> tuple:
         m = LOG_FAKE.search(line)
         if m and not same_path(m.group(1), fake):
             problems.append(f'the browser was given the fake agent "{m.group(1)}", not "{fake}"')
+        elif m:
+            state['fake_seen'] = True
         elif LOG_REAL in line:
             problems.append('the browser was set to use this computer\'s agents (BROWSER_CHAT_REAL_AGENT)')
+        elif expect_agent and LOG_LAUNCH_REFUSED in line and postponed_launch(line, fake, state.get('fake_seen', False)):
+            continue
         elif expect_agent and (LOG_REFUSED in line or LOG_LAUNCH_REFUSED in line):
-            problems.append('the browser refused every agent (its fake agent was not found): ' + line.strip()[:300])
+            problems.append('the browser refused every agent (its fake agent was not found), or refused a launch that is not one '
+                            'it postpones after naming the fake agent (see postponed_launch): ' + line.strip()[:300])
     return launches, problems
 
 
@@ -455,6 +529,11 @@ def _created_and_image(pid: int):
 def descendants(root_pid: int, table=None) -> list:
     """[(pid, name, image)] of every process started (directly or not) by `root_pid`. A child must have been created
     after its parent: a recycled parent id never makes a stranger « ours »."""
+    return [(pid, name, image) for pid, _created, name, image in _descendants(root_pid, table)]
+
+
+def _descendants(root_pid: int, table=None) -> list:
+    """descendants(), with each process's creation time: [(pid, created, name, image)]."""
     table = table if table is not None else snapshot()
     root_created, _ = _created_and_image(root_pid)
     if root_created is None:
@@ -467,7 +546,7 @@ def descendants(root_pid: int, table=None) -> list:
                 created, image = _created_and_image(pid)
                 if created is None or created < frontier[ppid]:
                     continue
-                seen.add(pid); nxt[pid] = created; out.append((pid, name, image))
+                seen.add(pid); nxt[pid] = created; out.append((pid, created, name, image))
         frontier = nxt
     return out
 
@@ -500,12 +579,18 @@ class Watch:
     interrupt: also raise KeyboardInterrupt in the main thread when something is caught (default)."""
 
     def __init__(self, pid: int, *, fake=None, log=None, work=None, expect_agent: bool = True, interrupt: bool = True,
-                 every: float = 0.2, quiet: bool = False):
+                 every: float = 0.2, quiet: bool = False, fake_clis: dict | None = None):
         self.pid, self.fake, self.log, self.work = pid, fake, log, work
+        # fake_clis: what prove_fake_clis() returned before the launch. Only kept inside a work folder under build/.
+        self.fake_clis = dict(fake_clis or {}) if work and inside(work, BUILD) else {}
+        self.proven = set()   # (pid, creation time) of fake CLI processes whose path was read and proven while running
+        self.seen = {}        # every descendant this watch saw: (pid, creation time) -> [name, image] (the run's proof of what ran)
+        self._digests = {}
         self.expect_agent, self.interrupt, self.every, self.quiet = expect_agent, interrupt, every, quiet
         self.caught, self.killed = [], []
         self._stop = threading.Event(); self._thread = None; self._lock = threading.Lock()
         self._log_at = 0
+        self._scan = {}   # scan_log's state for this log (the fake agent's line seen)
         try:
             self._log_at = os.path.getsize(log) if log else 0   # only what this launch writes
         except OSError:
@@ -530,8 +615,10 @@ class Watch:
         """One look. False once the browser has ended."""
         if not self._h or k32.WaitForSingleObject(self._h, 0) == 0:
             return False
-        for pid, name, image in descendants(self.pid):
-            why = classify(name, image, self.fake)
+        for pid, created, name, image in _descendants(self.pid):
+            if (pid, created) not in self.seen or (image and not self.seen[(pid, created)][1]):
+                self.seen[(pid, created)] = [name, image]
+            why = self.verdict(pid, created, name, image)
             if why:
                 self._trip(why, {'pid': pid, 'name': name, 'image': image})
                 return False
@@ -546,11 +633,39 @@ class Watch:
             cut = data.rfind(b'\n') + 1   # whole lines only
             if cut:
                 self._log_at += cut
-                _launches, problems = scan_log(data[:cut].decode('utf-8', 'replace'), self.fake, self.expect_agent)
+                _launches, problems = scan_log(data[:cut].decode('utf-8', 'replace'), self.fake, self.expect_agent, self._scan)
                 if problems:
                     self._trip('; '.join(problems), {'log': str(self.log)})
                     return False
         return True
+
+    def verdict(self, pid, created, name, image) -> str | None:
+        """classify(), plus the test's proven fake CLIs: a claude.exe / codex.exe is let run only when its image path was
+        READ, is one the harness declared (prove_fake_clis) inside its work folder, and the file there still has the
+        declared content. Once proven, the same process (id and creation time) stays proven while it exits."""
+        if (pid, created) in self.proven:
+            return None
+        why = classify(name, image, self.fake)
+        if not why or not self.fake_clis or (name or '').lower() not in FAKE_CLI_NAMES:
+            return why
+        if image is None:
+            return why + ' — its path could not be read: not proven to be the test\'s fake CLI'
+        key = _norm(image)
+        want = self.fake_clis.get(key)
+        if want is None or os.path.basename(key) != (name or '').lower() or not inside(image, self.work):
+            return why + ' — not a fake CLI this test declared'
+        try:
+            st = os.stat(image)
+            stamp = (st.st_size, st.st_mtime_ns)
+            if self._digests.get(key, (None,))[0] != stamp:
+                self._digests[key] = (stamp, file_digest(image))
+            got = self._digests[key][1]
+        except OSError:
+            got = None
+        if got != want:
+            return why + ' — its file is no longer the declared fake CLI'
+        self.proven.add((pid, created))
+        return None
 
     def run(self) -> None:
         try:

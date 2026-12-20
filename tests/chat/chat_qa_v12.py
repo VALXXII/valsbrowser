@@ -145,9 +145,63 @@ def panel_point(sel):
     return int(r[0] + b[0] * dpr), int(r[1] + b[1] * dpr)
 
 
+# Windows refuses to move the pointer for this test (SetCursorPos returns FALSE, the pointer stays put) while a window
+# running as administrator is in front (UIPI): 18 Dec 2026, the server's Server Manager — the hover steps failed with
+# only « opacity 0 ». A refused move is kept with the window in front, and the hover steps say why and what to do.
+_u32e = ctypes.WinDLL('user32', use_last_error=True)
+_u32e.GetForegroundWindow.restype = W.HWND
+_k32e = ctypes.WinDLL('kernel32', use_last_error=True)
+_k32e.OpenProcess.restype = W.HANDLE
+_a32e = ctypes.WinDLL('advapi32', use_last_error=True)
+pointer_refused = {}
+
+
+def _front_window():
+    """The window in front: its title, and whether its process runs as administrator (True / False / None: unreadable)."""
+    h = _u32e.GetForegroundWindow()
+    if not h:
+        return None, None
+    t = ctypes.create_unicode_buffer(160); _u32e.GetWindowTextW(h, t, 160)
+    pid = W.DWORD(); _u32e.GetWindowThreadProcessId(h, ctypes.byref(pid))
+    elevated = None
+    ph = _k32e.OpenProcess(0x1000, False, pid.value)   # PROCESS_QUERY_LIMITED_INFORMATION
+    if ph:
+        tok = W.HANDLE()
+        if _a32e.OpenProcessToken(W.HANDLE(ph), 8, ctypes.byref(tok)):   # TOKEN_QUERY
+            el = W.DWORD(); need = W.DWORD()
+            if _a32e.GetTokenInformation(tok, 20, ctypes.byref(el), 4, ctypes.byref(need)):   # TokenElevation
+                elevated = bool(el.value)
+            _k32e.CloseHandle(tok)
+        _k32e.CloseHandle(W.HANDLE(ph))
+    return t.value.strip() or None, elevated
+
+
+def set_pointer(x, y):
+    """SetCursorPos, its refusal kept (the first one, with the window in front at that moment)."""
+    ok = _u32e.SetCursorPos(int(x), int(y)); err = ctypes.get_last_error()
+    if not ok and not pointer_refused:
+        title, elevated = _front_window()
+        pointer_refused.update({'asked': [int(x), int(y)], 'error': err, 'front': title, 'elevated': elevated})
+        report['measures']['pointerRefused'] = dict(pointer_refused)
+        print('pointer refused by Windows:', json.dumps(pointer_refused, ensure_ascii=False), flush=True)
+    return bool(ok)
+
+
+def pointer_why():
+    """Why a real-pointer step could not be checked, in words that say what to do ('' when the pointer moved)."""
+    if not pointer_refused:
+        return ''
+    title, elevated = pointer_refused['front'], pointer_refused['elevated']
+    if elevated and title:
+        return (f'the real pointer could not be moved: an administrator window (« {title} ») is in front. '
+                'Close it, then run the test again.')
+    return ('the real pointer could not be moved: Windows refused it' + (f' (window in front: « {title} »)' if title else ' (the window in front could not be read)')
+            + '. The usual cause is a window running as administrator in front: close it, then run the test again.')
+
+
 def glide_to(x0, y0, x1, y1, steps=8):
     for k in range(steps):
-        u32.SetCursorPos(x0 + (x1 - x0) * (k + 1) // steps, y0 + (y1 - y0) * (k + 1) // steps); time.sleep(0.03)
+        set_pointer(x0 + (x1 - x0) * (k + 1) // steps, y0 + (y1 - y0) * (k + 1) // steps); time.sleep(0.03)
 
 
 def hover(x, y, shown, tries=3):
@@ -157,7 +211,9 @@ def hover(x, y, shown, tries=3):
         glide_to(x - 40, y - 24, x, y, 6); time.sleep(0.7)
         if shown():
             return True
-        u32.SetCursorPos(x - 120, y - 120); time.sleep(0.3)
+        if pointer_refused:   # Windows does not let the pointer move: trying again cannot help
+            break
+        set_pointer(x - 120, y - 120); time.sleep(0.3)
     return False
 
 
@@ -279,7 +335,7 @@ def run_main():
         hover(sx, sy, lambda: C.panel("getComputedStyle(document.getElementById('send-tip')).opacity") == '1')
         tip = C.panel("[getComputedStyle(document.getElementById('send-tip')).opacity, document.getElementById('send-tip').innerText]") or ['', '']
         capture('7-infobulle-envoyer')
-        step('lot R · the send button\'s bubble: « Demander à l\'agent » only (no « Garder en annotation »)', tip[0] == '1' and "Demander à l'agent" in tip[1] and 'Garder' not in tip[1] and 'Ctrl' not in tip[1], repr(tip))
+        step('lot R · the send button\'s bubble: « Demander à l\'agent » only (no « Garder en annotation »)', tip[0] == '1' and "Demander à l'agent" in tip[1] and 'Garder' not in tip[1] and 'Ctrl' not in tip[1] and not pointer_refused, pointer_why() or repr(tip))
         glide_to(sx, sy, sx - 300, sy - 300, 4); time.sleep(0.3)
         # the chip leaves the composer as the user would remove it (nothing sent, nothing kept)
         C.panel("(function(){var c=document.getElementById('composer-input');c.innerHTML='';c.dispatchEvent(new Event('input',{bubbles:true}));return 1})()"); time.sleep(0.4)
@@ -349,11 +405,11 @@ def run_main():
             glide_to(gx, gy, gx, pr[1] - 40, 4); time.sleep(0.5)
             off = C.panel("[document.querySelector('.gauge').classList.contains('tip-on'), getComputedStyle(document.querySelector('.gauge .tip')).opacity]")
             capture('4-jauge-apres-sortie')
-            step('4 · the bubble shows while the real pointer is on the gauge', on)
-            step('4 · and goes when the pointer leaves the panel upwards (band / tabs)', off and not off[0] and off[1] == '0', str(off))
-            u32.SetCursorPos(gx, gy); time.sleep(0.7)
+            step('4 · the bubble shows while the real pointer is on the gauge', on and not pointer_refused, pointer_why())
+            step('4 · and goes when the pointer leaves the panel upwards (band / tabs)', off and not off[0] and off[1] == '0' and not pointer_refused, pointer_why() or str(off))
+            set_pointer(gx, gy); time.sleep(0.7)
             glide_to(gx, gy, pr[0] - 200, gy, 4); time.sleep(0.5)
-            step('4 · and when it leaves to the page', C.panel("document.querySelector('.gauge').classList.contains('tip-on')") is False)
+            step('4 · and when it leaves to the page', C.panel("document.querySelector('.gauge').classList.contains('tip-on')") is False and not pointer_refused, pointer_why())
 
         # ---- 5: the « done » mark glued to its element while the page scrolls
         C.page("document.body.style.paddingBottom='2400px'"); time.sleep(0.7)

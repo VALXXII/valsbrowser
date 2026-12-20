@@ -147,19 +147,22 @@ static int Toggle(IUIAutomationElement* e){IUIAutomationTogglePattern* p=nullptr
 static int IntProp(IUIAutomationElement* e,PROPERTYID id){VARIANT v;VariantInit(&v);int r=0;if(SUCCEEDED(e->GetCurrentPropertyValue(id,&v))&&v.vt==VT_I4)r=v.lVal;VariantClear(&v);return r;}
 static bool Offscreen(IUIAutomationElement* e){BOOL b=FALSE;e->get_CurrentIsOffscreen(&b);return b!=FALSE;}
 struct NotificationHandler final:IUIAutomationNotificationEventHandler{
-    std::atomic<long> refs{1};CRITICAL_SECTION lock;std::vector<std::wstring> texts;NotificationHandler(){InitializeCriticalSection(&lock);}
+    std::atomic<long> refs{1};CRITICAL_SECTION lock;std::vector<std::wstring> texts;NotificationHandler(){InitializeCriticalSection(&lock);}~NotificationHandler(){DeleteCriticalSection(&lock);}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** o)override{if(iid==__uuidof(IUnknown)||iid==__uuidof(IUIAutomationNotificationEventHandler)){*o=this;AddRef();return S_OK;}*o=nullptr;return E_NOINTERFACE;}
-    ULONG STDMETHODCALLTYPE AddRef()override{return ++refs;}ULONG STDMETHODCALLTYPE Release()override{return --refs;}
+    ULONG STDMETHODCALLTYPE AddRef()override{return ++refs;}ULONG STDMETHODCALLTYPE Release()override{const long r=--refs;if(!r)delete this;return r;}
     HRESULT STDMETHODCALLTYPE HandleNotificationEvent(IUIAutomationElement*,NotificationKind,NotificationProcessing,BSTR d,BSTR)override{EnterCriticalSection(&lock);texts.push_back(d?d:L"");LeaveCriticalSection(&lock);return S_OK;}
     bool Has(const std::wstring& s){EnterCriticalSection(&lock);bool f=false;for(auto& t:texts)if(t.find(s)!=std::wstring::npos)f=true;LeaveCriticalSection(&lock);return f;}
 };
 
+// The listener lives on the heap and goes with its last reference: UIA's own worker threads may still hold it and call it
+// after RemoveNotificationEventHandler and after Client() returned (a stack object there was read from a finished thread's
+// stack: 0xC0000005 inside combase, later in Interactions, at random).
 static void Client(){
     CoInitializeEx(nullptr,COINIT_MULTITHREADED);
     if(FAILED(CoCreateInstance(ClsidUIAutomation8,nullptr,CLSCTX_INPROC_SERVER,__uuidof(IUIAutomation),(void**)&uia))){Expect(false,"UIA client");PostThreadMessageW(uiThread,WM_QUIT,0,0);return;}
-    IUIAutomation5* uia5=nullptr;uia->QueryInterface(__uuidof(IUIAutomation5),(void**)&uia5);NotificationHandler note;IUIAutomationElement* root=nullptr;uia->ElementFromHandle(window,&root);
+    IUIAutomation5* uia5=nullptr;uia->QueryInterface(__uuidof(IUIAutomation5),(void**)&uia5);NotificationHandler* note=new NotificationHandler;IUIAutomationElement* root=nullptr;uia->ElementFromHandle(window,&root);
     // Register before exercising the controls: UIA installs remote event listeners asynchronously.
-    if(uia5&&root)Expect(SUCCEEDED(uia5->AddNotificationEventHandler(root,TreeScope_Subtree,nullptr,&note)),"notification listener registered");
+    if(uia5&&root)Expect(SUCCEEDED(uia5->AddNotificationEventHandler(root,TreeScope_Subtree,nullptr,note)),"notification listener registered");
 
     // 1. The band and the star.
     auto items=Tree(window);
@@ -269,7 +272,7 @@ static void Client(){
 
     // 7. Notifications reach screen readers.
     OnUi([]{RemoveBookmark(demoPaper);});
-    Expect(WaitFor([&]{return note.Has(L"Favori supprimé");}),"removal announced « Favori supprimé. Ctrl+Z pour annuler »");
+    Expect(WaitFor([&]{return note->Has(L"Favori supprimé");}),"removal announced « Favori supprimé. Ctrl+Z pour annuler »");
     OnUi([]{
         HWND toast=contextToast.WindowOf(L"BookmarkUndoToast");
         HRGN outline=CreateRectRgn(0,0,0,0);const int shape=GetWindowRgn(toast,outline);DeleteObject(outline);
@@ -277,7 +280,7 @@ static void Client(){
         Expect(NativeUI::IsShadowless(toast)&&shape!=ERROR,"toast HWND is shadowless: region-rounded, never DWM-rounded (DWM rounding casts a shadow)");
         Capture(toast,L"toast-undo");Capture(window,L"window-toast");UndoBookmark();
     });
-    Expect(WaitFor([&]{return note.Has(L"Favori restauré");}),"undo announced « Favori restauré »");
+    Expect(WaitFor([&]{return note->Has(L"Favori restauré");}),"undo announced « Favori restauré »");
     // Text fit: a long folder name ends in an ellipsis inside the toast's 420 DIP text lane (FR and EN),
     // never cut mid-letter by the lane's clip.
     for(auto lang:{I18n::Locale::Fr,I18n::Locale::En})OnUi([&]{
@@ -299,7 +302,8 @@ static void Client(){
         if(card)Capture(card->Window(),lang==I18n::Locale::En?L"toast-long-folder-count-en":L"toast-long-folder-count-fr");contextToast.HideNow();
         I18n::SetForProcess(I18n::Locale::Fr);
     });
-    if(uia5&&root)uia5->RemoveNotificationEventHandler(root,&note);
+    if(uia5&&root)uia5->RemoveNotificationEventHandler(root,note);
+    note->Release();   // ours; UIA's references keep it alive while its threads still use it
     if(root)root->Release();if(uia5)uia5->Release();uia->Release();uia=nullptr;CoUninitialize();
     PostThreadMessageW(uiThread,WM_QUIT,0,0);
 }
@@ -439,33 +443,38 @@ static void Customize(){
     auto under=[](BM::Id id){const auto items=BookmarkMenuItems(id);for(size_t i=0;i+1<items.size();++i)if(items[i].label==TR(cmd_rename)&&items[i+1].label==TR(cmd_customize_folder))return true;return false;};
     auto any=[](BM::Id id){for(const auto& it:BookmarkMenuItems(id))if(it.label==TR(cmd_customize_folder))return true;return false;};
     Expect(under(veille)&&under(projet)&&!any(lemonde)&&!any(demoPaper),"right click: « Personnaliser… » under « Renommer… » on a folder, never on a link");
+    bookmarks.SetStyle(veille,"newspaper","ambre");   // stored by an earlier build: an emblem now drawn as the plain folder
+    Expect(RestyleFolder(veille,"","rose")&&bookmarks.Find(veille)->icon=="newspaper"&&bookmarks.Find(veille)->color=="rose","only the colour changed: the earlier emblem key « newspaper » (drawn plain) is kept");
+    UndoBookmark();Expect(bookmarks.Find(veille)->icon=="newspaper"&&bookmarks.Find(veille)->color=="ambre","Ctrl+Z gives the earlier look back, key included");
+    bookmarks.SetStyle(veille,"","");
     const size_t undo=bookmarkUndo.size();CustomizeVisit(veille);
-    Expect(RestyleFolder(veille,"newspaper","ambre")&&RestyleFolder(veille,"rocket","ambre"),"a picker's choices apply at once");
-    Expect(bookmarks.Find(veille)->icon=="rocket"&&bookmarks.Find(veille)->color=="ambre"&&bookmarkUndo.size()==undo+1,"one undo step for a whole visit of the picker");
+    Expect(RestyleFolder(veille,"newspaper","ambre")&&RestyleFolder(veille,"","rose"),"a picker's choices apply at once");
+    Expect(RestyleFolder(veille,"star","ambre")&&bookmarks.Find(veille)->icon=="star","a new icon replaces it");
+    Expect(bookmarks.Find(veille)->icon=="star"&&bookmarks.Find(veille)->color=="ambre"&&bookmarkUndo.size()==undo+1,"one undo step for a whole visit of the picker");
     CustomizeVisit(0);
     auto band=[](BM::Id id)->const NativeChrome::Chrome::BandItem*{for(const auto& b:chrome.bandItems)if(b.id==id)return &b;return nullptr;};
-    Expect(band(veille)&&band(veille)->look.styled&&band(veille)->look.folder==0xE6AC3D&&band(veille)->look.emblemPath==FolderStyle::icons[FolderStyle::IconIndex("rocket")].emblem,"the band item takes the look at once");
+    Expect(band(veille)&&band(veille)->look.styled&&band(veille)->look.tint==GlassIcons::Orange&&band(veille)->look.glass==&GlassIcons::folderStar,"the band item takes the look at once (star, in orange)");
     Expect(band(veille)->sideTip==TRF(bookmarks_folder_tip_line,L"Veille",TRP(bookmarks_count,bookmarks.CountLinks(veille))),"the side grid's tip: « Veille · N favoris »");
     UndoBookmark();
-    Expect(bookmarks.Find(veille)->icon.empty()&&bookmarks.Find(veille)->color.empty()&&band(veille)&&!band(veille)->look.styled,"Ctrl+Z: Veille is the grey folder again");
+    Expect(bookmarks.Find(veille)->icon.empty()&&bookmarks.Find(veille)->color.empty()&&band(veille)&&band(veille)->look.tint==GlassIcons::Gris&&band(veille)->look.glass==&GlassIcons::folder,"Ctrl+Z: Veille is the grey folder again");
     Expect(!RestyleFolder(lemonde,"star","vert")&&!RestyleFolder(BM::BarRoot,"star","vert"),"a link or a root takes no look");
-    CustomizeVisit(projet);RestyleFolder(projet,"palette","violet");CustomizeVisit(0);
-    bool moved=false;for(const auto& it:MoveToItems(lemonde))if(it.id==MenuId(MenuMoveTo,projet))moved=it.look.styled&&it.look.folder==0xB49BFF&&it.folderName;
+    CustomizeVisit(projet);RestyleFolder(projet,"code","violet");CustomizeVisit(0);
+    bool moved=false;for(const auto& it:MoveToItems(lemonde))if(it.id==MenuId(MenuMoveTo,projet))moved=it.look.styled&&it.look.dot==0xB49BFF&&it.folderName;
     Expect(moved,"« Déplacer vers »: Projet Lisière in violet, its name never cut with « … »");
     bool sub=false;for(const auto& it:BookmarkFolderItems(BM::BarRoot))if(it.id==MenuId(MenuOpen,projet))sub=it.look.styled&&it.folderName;
     Expect(sub,"folder menus: the subfolder row carries its look");
     {const BM::Id copy=DuplicateBookmark(projet);const auto* c=copy?bookmarks.Find(copy):nullptr;
-        Expect(c&&c->icon=="palette"&&c->color=="violet","« Dupliquer » keeps the folder's look");if(copy)UndoBookmark();}
+        Expect(c&&c->icon=="code"&&c->color=="violet","« Dupliquer » keeps the folder's look");if(copy)UndoBookmark();}
     // From the band's menu: the popover over the folder; a choice applies, Escape closes it and the band item's open look goes.
     int region=0;for(int i=0;i<chrome.band.visible&&i<(int)chrome.bandItems.size();++i)if(chrome.bandItems[i].id==veille)region=NativeChrome::BookmarkBase+i;
     CustomizeFolder(veille,RenameBand,region,RegionScreen(region),true);
     Expect(folderPicker.Visible()&&folderPicker.Folder()==veille&&chrome.bandOpen==region,"band: « Personnaliser… » opens the popover under Veille");
-    folderPicker.KeyForTest(VK_TAB);folderPicker.KeyForTest(VK_RIGHT);folderPicker.KeyForTest(VK_RETURN);   // grid: plain folder → briefcase
+    folderPicker.KeyForTest(VK_TAB);folderPicker.KeyForTest(VK_RIGHT);folderPicker.KeyForTest(VK_RETURN);   // grid: plain folder → briefcase (a2TAL case 4 order)
     Expect(bookmarks.Find(veille)->icon=="briefcase",(std::string("popover keyboard: Tab, →, Entrée → briefcase (got ")+bookmarks.Find(veille)->icon+")").c_str());
     folderPicker.ChooseForTest(FolderStyle::Picker::Model::SwatchOf(1));Expect(bookmarks.Find(veille)->color=="vert","popover click: vert");
     folderPicker.KeyForTest(VK_ESCAPE);Expect(!folderPicker.Visible()&&chrome.bandOpen==0,"Escape closes the popover");
     // The drawer: its row's look, the palette button, « Personnaliser… » from its row's menu unfolds the drawer's picker.
-    ShowBookmarksDrawer(true);bool row=false;for(const auto& r:bookmarksDrawer.Rows())if(r.id==veille)row=r.look.styled&&r.look.folder==0x6FD087;
+    ShowBookmarksDrawer(true);bool row=false;for(const auto& r:bookmarksDrawer.Rows())if(r.id==veille)row=r.look.styled&&r.look.dot==0x6FD087;
     Expect(row,"drawer: Veille's row in vert");
     CustomizeFolder(veille,RenameDrawer,0,RECT{},true);
     Expect(bookmarksDrawer.Picking()==veille&&!folderPicker.Visible(),"drawer row menu: « Personnaliser… » unfolds the drawer's picker, no popover");
@@ -478,7 +487,7 @@ static void Persistence(){
     SaveBookmarks();
     {std::ifstream in(fs::path(BookmarksFile()),std::ios::binary);bool damaged=true;auto again=BM::Store::Read(in,&damaged);Expect(!damaged&&again==bookmarks,"restart: the saved file reads back identical");}
     {std::string head;std::ifstream in(fs::path(BookmarksFile()),std::ios::binary);std::getline(in,head);const auto* p=bookmarks.Find(projet);
-        Expect(head=="browser-bookmarks 2"&&p&&p->color=="violet"&&p->icon=="palette","#138: a folder's look is saved (file version 2) and reads back");}
+        Expect(head=="browser-bookmarks 2"&&p&&p->color=="violet"&&p->icon=="code","#138: a folder's look is saved (file version 2) and reads back");}
     const auto before=bookmarks;LoadBookmarks();Expect(bookmarks==before&&fs::exists(BookmarksFile()+L".bak"),"launch keeps bookmarks.bak of the last clean file");
     {std::string text;{std::ifstream in(fs::path(BookmarksFile()),std::ios::binary);text.assign(std::istreambuf_iterator<char>(in),{});}
         std::ofstream outf(fs::path(BookmarksFile()),std::ios::binary|std::ios::trunc);outf<<text.substr(0,text.size()/2);}

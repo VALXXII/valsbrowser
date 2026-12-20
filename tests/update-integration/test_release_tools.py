@@ -1458,6 +1458,29 @@ class ReleaseNotesFile(unittest.TestCase):
         self.assertTrue(R.check([]))
         self.assertEqual(errors(lambda d: d.update(ajouts=[])), [], 'an empty section is allowed (not drawn)')
 
+    def test_fete_marker(self):
+        """« fete »: a celebration in the card of the release that brings it (Paper « Nouveautés · fête des icônes » A)."""
+        def errors(mutate):
+            data = json.loads(json.dumps(self.GOOD)); mutate(data); return R.check(data)
+        self.assertEqual(errors(lambda d: d.update(fete='icones-verre')), [], 'the glass icons celebration is accepted')
+        self.assertTrue(errors(lambda d: d.update(fete='confettis')), 'an unknown celebration is refused')
+        self.assertTrue(errors(lambda d: d.update(fete='icones-verre', ajouts=[], corrections=[])), 'a celebration without notes is refused (no card)')
+        with_fete = dict(self.GOOD, fete='icones-verre')
+        parsed = R.parse(json.dumps(with_fete), 'test')
+        self.assertEqual(parsed['fete'], 'icones-verre')
+        self.assertEqual(R.parse(json.dumps(self.GOOD), 'test')['fete'], '')
+        self.assertEqual(R.notes_id(parsed), R.notes_id(self.notes(self.GOOD)), 'the marker does not change the notes id')
+        e = lambda build, fete: {'build': build, 'version': R.version_text(build), 'commit': None, 'notes': dict(self.notes(self.GOOD), fete=fete), 'id': 'notes-x'}
+        text = R.header([e(990, ''), e(950, 'icones-verre')])
+        text.encode('ascii')
+        self.assertIn('inline const RawFete kFetes[] = {\n    {"0.3.950", "icones-verre"},\n    {nullptr, nullptr},\n};', text)
+        self.assertIn('#define BROWSER_RELEASE_NOTES_FETES 1', text)
+        self.assertIn('inline const RawFete kFetes[] = {\n    {nullptr, nullptr},\n};', R.header([]))
+        h = [e(900, ''), e(950, 'icones-verre'), e(990, '')]
+        self.assertEqual(R.select(h, 900, 950)['fete'], 'icones-verre', 'the card of that version')
+        self.assertEqual(R.select(h, 800, 990)['fete'], 'icones-verre', 'a catch-up gathering it')
+        self.assertEqual(R.select(h, 950, 990)['fete'], '', 'later versions: today\'s card')
+
     def test_header_is_ascii_and_escaped(self):
         notes = {'ajouts': [('Guillemets " et \\ et ?? et « é » ’ 😀', 'Quote " ok')], 'corrections': []}
         text = R.header([{'build': 950, 'version': '0.3.950', 'commit': None, 'notes': notes, 'id': R.notes_id(notes)}])

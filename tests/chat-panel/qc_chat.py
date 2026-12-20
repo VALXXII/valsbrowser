@@ -760,6 +760,10 @@ try:
         check(cdp.js("window.__posted.filter(m=>m.type==='annotation.show').map(m=>m.id)") == [A1], "ann", "…and a click shows it again")
         send({"type": "annotation.where", "items": [{"id": A1, "at": "elsewhere"}, {"id": 7}, "x"]}); sleep(.05)
         check(not cdp.js(ROW + "(0)")["off"], "ann", "an answer the panel cannot read changes nothing")
+        # the review of 18 Dec: the list closed, the host is told (it stops asking the store and the page at each page load)
+        cdp.js("window.__posted.length=0;document.querySelector('.cb-chip[data-cb=ann]').click()"); sleep(.4)
+        closed = cdp.js("window.__posted.filter(m=>m.type==='annotation.where').map(m=>m.ids)")
+        check(closed == [[]] and not cdp.js("!!document.querySelector('.cb-list .cb-ann')"), "ann", "the list closed: `annotation.where` with no ids (the host forgets them)", closed)
 
     # ------------------------------------------------------------ mode. the owner, 17 Dec 2026: « Accept edits » and « Auto » in French when Browser is
     if wanted("mode"):
@@ -877,6 +881,32 @@ try:
                   ("1. a partial restore in the editor" if case == "partial" else "4. no snapshot left for the edit's restore") + ": its sentence, the switch off, « Renvoyer » (no « Réessayer »)", [sent, e])
             cdp.js("window.__posted.length=0;document.querySelector('.ed-go').click()"); sleep(.2)
             check(edit_posts() == [False], "review", "…« Renvoyer » resends without going back", edit_posts())
+        # the review of 18 Dec: « Revenir » and « Modifier » say each cause with its own next step — a damaged copy: never
+        # « Réessayer » (the same copy would be read again); another chat on the copies, the agent working, Browser's copies:
+        # « Réessayer » (trying again can work)
+        for why, key, retry in (("damaged", "damaged", False), ("storeBusy", "store_busy", True), ("busy", "busy", True), ("store", "store", True)):
+            load("6.11-fait"); thread_r()
+            cdp.js(RW + ".click()"); sleep(.3)
+            cdp.js("document.querySelector('.rw-ask').__shownAt=-1e6;document.querySelector('.rw-ask .rw-go').click()"); sleep(.05)
+            send({"type": "turn.undone", "turnId": "t1", "ok": False, "why": why, "message": "Rien n'a été annulé" + N + ": x"}); sleep(.3)
+            a = cdp.js(QA)
+            check(a and not a["wait"] and a["fail"] == _cat.get("chat_rw_fail_" + key, ("(missing from the catalog)",))[0] and a["btns"] == (["Annuler", "Réessayer"] if retry else ["Annuler"]), "review",
+                  f"« Revenir » refused ({why}): its own sentence, « Réessayer » only when trying again can work", a)
+            load("6.11-fait"); thread_r()
+            cdp.js("window.__editFiles=['src/styles/tokens.css','src/Form.module.css'];document.querySelector('.um[data-id=ut1] .um-tools .icon-btn').click()"); sleep(.4)
+            cdp.js("document.querySelector('.ed-go').click()"); sleep(.2)
+            send({"type": "turn.undone", "turnId": "t1", "ok": False, "why": why, "message": "Rien n'a été annulé" + N + ": x"}); sleep(.4)
+            e = cdp.js(ED)
+            check(e and not e["wait"] and e["fail"] == _cat.get("chat_edit_fail_" + key, ("(missing from the catalog)",))[0] and ([e["go"], e["sw"]] == (["Réessayer", "true"] if retry else ["Renvoyer", "false"])), "review",
+                  f"« Modifier » with its restore refused ({why}): its own sentence, " + ("« Réessayer »" if retry else "the switch off, « Renvoyer »"), e)
+        # a site that is not local: its own sentence (the host's), « Réessayer » once the tab shows the local project
+        NL = _cat.get("chat_edit_fail_not_local", ("Le chat ne fonctionne que sur vos sites locaux.",))[0]
+        load("6.11-fait"); thread_r()
+        cdp.js("window.__editFiles=[];document.querySelector('.um[data-id=ut1] .um-tools .icon-btn').click()"); sleep(.4)
+        cdp.js("document.querySelector('.ed-go').click()"); sleep(.2)
+        send({"type": "edit.failed", "messageId": "ut1", "why": "notLocal", "message": NL}); sleep(.4)
+        e = cdp.js(ED)
+        check(e and e["fail"] == NL and e["go"] == "Réessayer", "review", "« Modifier » on a site that is not local: its own sentence, « Réessayer »", e)
 
     # ------------------------------------------------------------ 5 / 9. a failed install says why; « Installer moi-même » says what it copied
     if wanted(5) or wanted(9):

@@ -1116,12 +1116,10 @@
       ]
     },
     "O9": {
-      "tests": [
-        {
-          "suite": "real-trial-records",
-          "what": "tests/chat/real_trial_record_test.py — un compte rendu par agent (tests/chat/real-trials/claude.json, codex.json) d'un essai RÉEL : toutes les étapes passées, seules cartes acceptées = la modification de checkout.css et des lectures, aucune configuration réelle modifiée"
-        }
-      ]
+      "gap": {
+        "lot": 5,
+        "why": "un essai réel avec Claude Code et avec Codex se lance à la main (tests/chat/chat_qa_real_agents.py --real, compte du propriétaire) ; son compte rendu reste sous build/ et n'entre jamais dans le dépôt publié (décision du propriétaire, 19/12) ; ses gardes sont testées : O9-gardes-des-essais"
+      }
     },
     "O10": {
       "tests": [
@@ -1144,6 +1142,10 @@
         {
           "suite": "o11-idle-bubble",
           "what": "tests/chat/chat_qa_idle_bubble.py — la bulle reste ouverte, le fil de diagnostic ne démarre pas dans le navigateur publié (et démarre en mode diagnostic) ; les deux mesures du processeur sont écrites au rapport, sans seuil"
+        },
+        {
+          "suite": "o11-watch",
+          "what": "contrat : le fil ne démarre qu'en mode test, le battement de 10 ms ne part que de lui"
         }
       ]
     },
@@ -1522,6 +1524,22 @@
         {
           "suite": "annotation-units",
           "what": "frame_card_test — carte et panneau « En savoir plus » rendus hors écran (100 / 125 / 150 %, FR / EN), leurs fenêtres sur un bureau à part : boutons de la carte, panneau à la place des tiroirs, ouvert / fermé (×, Échap, mouvement réduit)"
+        }
+      ]
+    },
+    "O9-gardes-des-essais": {
+      "tests": [
+        {
+          "suite": "real-trial-guard",
+          "what": "environnement de l'utilisateur et non du terminal, copie de test hors du dépôt, empreintes des configurations (strict / sens / état), modification attendue, autorisations acceptées ou refusées"
+        }
+      ]
+    },
+    "Narrateur-page": {
+      "tests": [
+        {
+          "suite": "narrator-page",
+          "what": "13 états de la bulle et 5 du panneau : noms, rôles, tabulation, menus, annonces en direct (phrase de l'agent, étape, autorisation, fin, erreur)"
         }
       ]
     }

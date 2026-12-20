@@ -70,7 +70,7 @@ inline constexpr float headerTop = 11, langLeft = 13, closeLeft = 679, control =
 inline constexpr float titleCentre = 360, titleTop = 17.4f;
 // Board 2 (1C5U-0: the row overflows its box by 17, centred: starts at 23.5).
 inline constexpr float rowLeft = 23.5f, labelTop = 441, fieldTop = 465, fieldW = 83, fieldH = 32;
-inline constexpr float stripLeft = 131.5f, stripW = 140, cell = 32, cellPitch = 36, stripFade = 53;
+inline constexpr float stripLeft = 131.5f, stripW = 140, cell = ProfileIcons::Picker::cell, cellPitch = 36, stripFade = 53;
 inline constexpr float laneLabel = 296.5f, track = 370.5f, trackW = 282, trackH = 10, thumbW = 4, thumbH = 20, valueLeft = 660.5f, valueW = 36;
 inline constexpr float hueRow = 445, intensityRow = 473, row = 24;
 // Boards 3 – 5.1.
@@ -107,11 +107,12 @@ struct Options {
 };
 struct Result { Onboarding::Ending ending = Onboarding::Ending::Skipped; bool annotate = false, profileSaved = false, handedOff = false; };   // handedOff: the stage is playing the window's exit, the browser takes its turn on it
 
-// The strip shows the icons in the board's order (briefcase, house, heart, graduation cap), then the others.
+// The strip shows the icons in the board's order (briefcase, house, heart; the graduation cap is no longer offered,
+// a2TAL), then the others.
 inline const std::vector<int>& IconOrder() {
     static const std::vector<int> order = [] {
         std::vector<int> v;
-        for (const wchar_t* key : {L"briefcase", L"house", L"heart", L"graduation-cap"}) v.push_back(ProfileIcons::IndexOf(key));
+        for (const wchar_t* key : {L"briefcase", L"house", L"heart"}) v.push_back(ProfileIcons::IndexOf(key));
         for (int i = 0; i < ProfileIcons::count; ++i) if (std::find(v.begin(), v.end(), i) == v.end()) v.push_back(i);
         return v;
     }();
@@ -819,7 +820,8 @@ private:
         K::Fill(*c_, {plate.left - k, plate.top - k, plate.right + k, plate.bottom + k}, 0, K::Col(K::Token::canvas, alpha));
         K::Fill(*c_, plate, 8 * k, K::Col(ProfileColor::Over(ink, .153), alpha));
         const float g = 16 * k, gx = (plate.left + plate.right - g) / 2, gy = (plate.top + plate.bottom - g) / 2;
-        glyphs_.Fill(*c_, ProfileIcons::Fill(draft_.icon.c_str()), Box(gx, gy, g, g), 256, K::Col(ink, alpha));
+        if (!c_->GlassProfileGlyph(ProfileIcons::Fill(draft_.icon.c_str()), plate, Design::ProfileButton::glassGlyph * k, K::Col(ink, alpha)))   // as the chrome's button
+            glyphs_.Fill(*c_, ProfileIcons::Fill(draft_.icon.c_str()), Box(gx, gy, g, g), 256, K::Col(ink, alpha));
     }
     // The mock's tab title. In the Paper picture the bottom of the « y » of « By Val.S » is cut (the screenshot
     // was taken from a build whose tab titles were clipped to a short box); the title is drawn again as text, in
@@ -969,10 +971,15 @@ private:
         for (int slot = 0; slot < ProfileIcons::count; ++slot) {
             const auto r = Cell(slot); if (r.right <= strip.left || r.left >= strip.right) continue;
             const bool on = slot == selected;
-            if (on) { K::Fill(*c_, r, 8, K::Col(ProfileColor::Over(ink, .16), alpha)); K::Border(*c_, r, 8, 1, K::Col(ink, alpha)); }
-            else if (glow_[IconBase + slot] > 0) K::Fill(*c_, r, 8, PopupKit::White(.06f * glow_[IconBase + slot] * alpha));
-            glyphs_.Fill(*c_, ProfileIcons::all[IconOrder()[static_cast<std::size_t>(slot)]].fill, Box(r.left + 8, r.top + 8, 16, 16), 256, on ? K::Col(ink, alpha) : K::Col(K::Token::secondary, alpha));
-            if (on && focus_ == Icons && keyboard_) K::Border(*c_, r, 8, 2, PopupKit::White(.5f * alpha));
+            // The Settings picker's cell (owner's retouch 19/12, ProfileIcons::Picker): chosen = the ink at 20 %, no frame;
+            // the glass icon at 20; the light ring (2 inside the cell: the strip clips anything outside) only for keyboard focus.
+            namespace PP = ProfileIcons::Picker;
+            if (on) K::Fill(*c_, r, PP::cellRadius, K::Col(ink, PP::selectedFill * alpha));
+            else if (glow_[IconBase + slot] > 0) K::Fill(*c_, r, PP::cellRadius, PopupKit::White(.06f * glow_[IconBase + slot] * alpha));
+            const char* fill = ProfileIcons::all[IconOrder()[static_cast<std::size_t>(slot)]].fill;
+            if (!c_->GlassProfileGlyph(fill, r, PP::glassGlyph, K::Col(ink, alpha)))   // every icon in the profile's colour, as the editor's picker
+                glyphs_.Fill(*c_, fill, Box(r.left + 8, r.top + 8, 16, 16), 256, on ? K::Col(ink, alpha) : K::Col(K::Token::secondary, alpha));
+            if (on && focus_ == Icons && keyboard_) K::Border(*c_, r, PP::cellRadius, 2, PopupKit::White(.5f * alpha));
         }
         // 1C6H-0: linear-gradient(in oklab 89.68deg, #17171700 19.92%, #171717 80.09%), 53 wide; mirrored once scrolled.
         const K::Rgb8 canvas = K::FromHex(K::Token::canvas);
