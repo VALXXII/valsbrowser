@@ -88,8 +88,8 @@ inline constexpr float profileW = 32, profileH = 26, topGap = 6, toggle = 28;
 // (caret-double-right 16 white 70 %; open: white): all the bookmarks in a popover. « Barre compacte · icônes de 20,
 // fond au survol » a2V2E (Val 20/12): no fill at rest (tiles, « » », the empty tile's star 16 alone), white 8 % on
 // hover, white 12 % while a folder's menu / right-click menu / picker or the « » » popover is open, both fading over
-// 120 ms (smoothstep; reduced motion: at once); folders at 20 (FolderStyle::Size::compact), favicons stay 18
-// (Val's choice over the board's 20), glyphs 16; the keyboard ring only (none after a mouse click).
+// 120 ms (smoothstep; reduced motion: at once); folders at 20 (FolderStyle::Size::compact), favicons keep
+// today's 16 (Val's choice over the board's 20), glyphs 16; the keyboard ring only (none after a mouse click).
 inline constexpr float tile = 36, tileGap = 4;
 inline constexpr int tiles = 5;
 // « Onglets » 1WCO-0: a 1 DIP #FFFFFF0F top border, padding-top 8, rows 40 x 36, radius 6, favicon 16 centred, gap 2.

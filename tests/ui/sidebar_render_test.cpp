@@ -450,7 +450,7 @@ int wmain(int argc, wchar_t** argv) {
     }
     {   // « Barre compacte · icônes de 20, fond au survol » (Paper a2V2E, Val 20/12), at 2x: the compact tiles have no fill
         // at rest, white 8 % on hover (faded over 120 ms, smoothstep, no jump; at once with reduced motion), white 12 % while
-        // a folder's menu is open, the keyboard ring only, folders at 20 (favicons 18), a drop folder under the accent at 18 %.
+        // a folder's menu is open, the keyboard ring only, folders at 20 (favicons unchanged, 16), a drop folder under the accent at 18 %.
         // The complete panel's grid keeps its 4 % tiles, its 18 DIP folders and its pointer ring.
         const int B = BookmarkBase;
         auto make = [&](Chrome& c, Sidebar::Mode mode, bool keyboard) {
@@ -480,8 +480,9 @@ int wmain(int argc, wchar_t** argv) {
             bool bare = true; for (const auto& t : T) bare = bare && px(c, t.left + 3, t.top + 3) == 0x171717 && px(c, t.right - 3, t.bottom - 3) == 0x171717;
             Check(bare, "a2V2E rest: no fill on any tile (the canvas #171717 at their corners)");
             const auto folder = ink(c, T[1], 0x17), site = ink(c, T[0], 0x17);
-            char what[200]; std::snprintf(what, sizeof what, "a2V2E: the compact folder 20 DIP (ink %.1f x %.1f), the favicon 18 (%.1f x %.1f)", folder.Width(), folder.Height(), site.Width(), site.Height());
-            Check(site.Width() >= 17.4f && site.Width() <= 18.6f && folder.Width() > 17.f, what);
+            // The favicon keeps today's size: DrawSiteImage fits it in Design::Size::icon (16) inside its 18 DIP slot.
+            char what[200]; std::snprintf(what, sizeof what, "a2V2E: the compact folder at 20 DIP (ink %.1f x %.1f), the favicon unchanged at 16 (%.1f x %.1f)", folder.Width(), folder.Height(), site.Width(), site.Height());
+            Check(site.Width() >= 15.4f && site.Width() <= 16.6f && folder.Width() > 16.5f, what);
             Chrome p; make(p, Sidebar::Mode::Complete, false); p.Paint(titles, 0, L"", false, 0, 0);
             Check(SUCCEEDED(p.SavePng((out + L"\\a2V2E-panneau-inchange.png").c_str())), "snapshot (a2V2E panel)");
             const auto& G = p.side.grid.tiles; Check(G.size() >= 2, "panel: its grid");
