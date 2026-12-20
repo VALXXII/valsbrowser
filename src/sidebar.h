@@ -84,8 +84,12 @@ namespace Compact {
 inline constexpr float width = 40, pad = 4, gap = 12, item = 40;
 // « Haut » 1WDY-0: the profile without its plate, 32 x 26; gap 6; the fold button 28.
 inline constexpr float profileW = 32, profileH = 26, topGap = 6, toggle = 28;
-// « Favoris — grille » 1WDI-0: tiles 40 x 36, radius 8, #FFFFFF0F, gap 4; all of them up to 5, else 4 then « » »
-// (#FFFFFF0A, caret-double-right 16 white 70 %; open: #FFFFFF1F, white): all the bookmarks in a popover.
+// « Favoris — grille » 1WDI-0: tiles 40 x 36, radius 8, gap 4; all of them up to 5, else 4 then « » »
+// (caret-double-right 16 white 70 %; open: white): all the bookmarks in a popover. « Barre compacte · icônes de 20,
+// fond au survol » a2V2E (Val 20/12): no fill at rest (tiles, « » », the empty tile's star 16 alone), white 8 % on
+// hover, white 12 % while a folder's menu / right-click menu / picker or the « » » popover is open, both fading over
+// 120 ms (smoothstep; reduced motion: at once); folders at 20 (FolderStyle::Size::compact), favicons stay 18
+// (Val's choice over the board's 20), glyphs 16; the keyboard ring only (none after a mouse click).
 inline constexpr float tile = 36, tileGap = 4;
 inline constexpr int tiles = 5;
 // « Onglets » 1WCO-0: a 1 DIP #FFFFFF0F top border, padding-top 8, rows 40 x 36, radius 6, favicon 16 centred, gap 2.
@@ -131,7 +135,8 @@ namespace Look {
 inline constexpr float tabActive = 0x3E / 255.f;                    // --color-browser-pressed #3E3E3E (1Q1K-0)
 inline constexpr float tabHover = 0x0A / 255.f;                     // white 4 % (1Q1C-0)
 inline constexpr float titleActive = 1, titleHover = 0xE6 / 255.f, titleRest = 0xB3 / 255.f, newTab = 0x80 / 255.f;
-inline constexpr float tileRest = 0x0A / 255.f, tileHover = 0x14 / 255.f, compactTile = 0x0F / 255.f, moreRest = 0x0A / 255.f, moreOpen = 0x1F / 255.f, toggleText = .5f;
+inline constexpr float tileRest = 0x0A / 255.f, tileHover = 0x14 / 255.f, compactTile = 0, moreRest = 0, moreOpen = 0x1F / 255.f, toggleText = .5f;
+inline constexpr float compactOpen = 0x1F / 255.f;   // a2V2E: a compact folder whose menu is open, white 12 % (« » » open's value)
 inline constexpr float line = 0x0F / 255.f;                         // separators (1Q1P-0, 1Q0B-0 border)
 inline constexpr float toolHover = 0x0A / 255.f, toolOpen = 0x1A / 255.f;   // 04 1Q9J-0, 07 1QMH-0
 inline constexpr float glyph = 0xB3 / 255.f, glyphMuted = 0x80 / 255.f, settingsGlyph = .5f;
@@ -143,7 +148,8 @@ inline constexpr float lifted = 0x3A / 255.f;   // a row dragged onto the page: 
 // Motion (16 « Valeurs »; 03 note): the width moves in 180 ms, titles fade first in 80 ms; the pointer rests 400 ms
 // on the compact column (or the Focus edge) before the complete column opens over the page.
 // The fold: a spring of .35 s (a thrown one .3 s, damping .85); titles out in 80 ms, in over 120 ms (motion spec §2).
-namespace Timing { inline constexpr double foldResponse = .35, throwResponse = .30, titlesOutMs = 80, titlesInMs = 120, hoverMs = 400; }
+namespace Timing { inline constexpr double foldResponse = .35, throwResponse = .30, titlesOutMs = 80, titlesInMs = 120, hoverMs = 400;
+inline constexpr int tileOpenMs = 120; }   // a2V2E: a compact tile's hover → open fill, the hover's 120 ms smoothstep
 // Below this window width the column is compact by itself (Designer, answer 11): the page keeps about 560. The
 // user's choice is never overwritten; above it, the column comes back to that choice.
 inline constexpr float autoCompactBelow = 800;

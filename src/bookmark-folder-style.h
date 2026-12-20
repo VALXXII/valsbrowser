@@ -87,7 +87,8 @@ inline Look Resolve(const std::string& icon, const std::string& color) { return 
 // an emblem (a2TAL case 5: « each place keeps its size, only the icon changes »).
 namespace Size {
 inline constexpr float bar = 16;      // top favorites bar (a2TAL « Barre de favoris — nouvelles icônes »)
-inline constexpr float tile = 18;     // side panel grid and compact column tiles (a2SSI)
+inline constexpr float tile = 18;     // side panel grid and the « » » popover's grid (a2SSI)
+inline constexpr float compact = 20;  // compact column tiles (a2V2E « Barre compacte · icônes de 20 »)
 inline constexpr float drawer = 20;   // Favoris drawer tile (a2Q3T)
 inline constexpr float menu = 18;     // menus « Déplacer vers » and folder menus
 inline constexpr float header = 18;   // the picker popover's header tile (23SG-0)

@@ -448,6 +448,110 @@ int wmain(int argc, wchar_t** argv) {
             Check(Near(c.side.column, 248) && Near(c.side.page.left, e) && std::abs(grey(c, 120, y2) - 0x29) <= 2 && grey(c, e - 1, y2) <= 0x19 && std::abs(grey(c, e + 1, y2) - 0x17) <= 1, what);
         }
     }
+    {   // « Barre compacte · icônes de 20, fond au survol » (Paper a2V2E, Val 20/12), at 2x: the compact tiles have no fill
+        // at rest, white 8 % on hover (faded over 120 ms, smoothstep, no jump; at once with reduced motion), white 12 % while
+        // a folder's menu is open, the keyboard ring only, folders at 20 (favicons 18), a drop folder under the accent at 18 %.
+        // The complete panel's grid keeps its 4 % tiles, its 18 DIP folders and its pointer ring.
+        const int B = BookmarkBase;
+        auto make = [&](Chrome& c, Sidebar::Mode mode, bool keyboard) {
+            Check(SUCCEEDED(c.InitOffscreen(root, 192, 900, 640)), "offscreen chrome (a2V2E)");
+            c.sidebar = true; c.bandShown = true; c.keyboardModality = keyboard;
+            Design::Accent::Set(0x1A8641); Design::Accent::SetInk(0x6FD087);
+            for (int i = 0; i < 5; ++i) { Chrome::BandItem b; b.id = 100 + i; b.title = titles[i]; b.tip = titles[i]; b.image = icons[i]; c.bandItems.push_back(b); }
+            auto& f = c.bandItems[1]; f.folder = true; f.image = nullptr; f.look = FolderStyle::Resolve("", "");   // the grey folder
+            if (mode == Sidebar::Mode::Compact) { c.sidebarMode = mode; c.sidebarColumn = Sidebar::Compact::width; c.sidebarTitles = 0; }
+            else c.sidebarWidth = c.sidebarColumn = 248;
+        };
+        auto px = [](Chrome& c, float x, float y) { return c.SurfacePixel(x, y) & 0xFFFFFF; };
+        auto g = [&](Chrome& c, float x, float y) { return (int)((px(c, x, y) >> 8) & 255); };
+        // The ink inside a tile: the box (DIP) of the pixels away from `bg` by more than 40 on a channel, at 2x.
+        auto ink = [&](Chrome& c, const Sidebar::Box& t, int bg) {
+            float l = 1e9f, r = -1e9f, tp = 1e9f, b = -1e9f;
+            for (float y = t.top + 1; y < t.bottom - 1; y += .5f) for (float x = t.left + 1; x < t.right - 1; x += .5f) {
+                const UINT32 v = px(c, x, y); const int d = std::max({std::abs((int)((v >> 16) & 255) - bg), std::abs((int)((v >> 8) & 255) - bg), std::abs((int)(v & 255) - bg)});
+                if (d > 40) { l = std::min(l, x); r = std::max(r, x + .5f); tp = std::min(tp, y); b = std::max(b, y + .5f); } }
+            return Sidebar::Box{l, tp, r, b};
+        };
+        const auto t0 = Motion::Now();
+        {   // Rest, the icons' sizes, the keyboard ring / no ring after a click, the open folder, the drop folder.
+            Chrome c; make(c, Sidebar::Mode::Compact, false); c.Paint(titles, 0, L"", false, 0, 0);
+            Check(SUCCEEDED(c.SavePng((out + L"\\a2V2E-1-repos.png").c_str())), "snapshot (a2V2E rest)");
+            const auto& T = c.side.tiles; Check(T.size() == 5 && Near(T[0].Width(), 40) && Near(T[0].Height(), 36) && Near(T[1].top - T[0].bottom, 4), "a2V2E: tiles 40 x 36, 4 apart (unchanged)");
+            bool bare = true; for (const auto& t : T) bare = bare && px(c, t.left + 3, t.top + 3) == 0x171717 && px(c, t.right - 3, t.bottom - 3) == 0x171717;
+            Check(bare, "a2V2E rest: no fill on any tile (the canvas #171717 at their corners)");
+            const auto folder = ink(c, T[1], 0x17), site = ink(c, T[0], 0x17);
+            char what[200]; std::snprintf(what, sizeof what, "a2V2E: the compact folder 20 DIP (ink %.1f x %.1f), the favicon 18 (%.1f x %.1f)", folder.Width(), folder.Height(), site.Width(), site.Height());
+            Check(site.Width() >= 17.4f && site.Width() <= 18.6f && folder.Width() > 17.f, what);
+            Chrome p; make(p, Sidebar::Mode::Complete, false); p.Paint(titles, 0, L"", false, 0, 0);
+            Check(SUCCEEDED(p.SavePng((out + L"\\a2V2E-panneau-inchange.png").c_str())), "snapshot (a2V2E panel)");
+            const auto& G = p.side.grid.tiles; Check(G.size() >= 2, "panel: its grid");
+            const int rest = g(p, G[0].left + 3, G[0].top + 3); const auto gridFolder = ink(p, G[1], rest);
+            std::snprintf(what, sizeof what, "a2V2E: compact folder / panel folder = %.3f (20 / 18 = 1.111); panel tile #%02X (4 %%: #20)", folder.Width() / gridFolder.Width(), rest);
+            Check(std::abs(folder.Width() / gridFolder.Width() - 20.f / 18) < .06f && std::abs(rest - 0x20) <= 1, what);
+            Chrome k; make(k, Sidebar::Mode::Compact, true); k.Paint(titles, 0, L"", false, 0, B + 1);
+            Check(SUCCEEDED(k.SavePng((out + L"\\a2V2E-4-focus-clavier.png").c_str())), "snapshot (a2V2E keyboard)");
+            const float my = (T[1].top + T[1].bottom) / 2;
+            std::snprintf(what, sizeof what, "a2V2E keyboard focus: the 1 DIP ring inside the tile (#%02X at its edge, 50 %%), no fill (#%02X inside)", g(k, T[1].left + .25f, my), g(k, T[1].left + 3, T[1].top + 3));
+            Check(std::abs(g(k, T[1].left + .25f, my) - 0x8B) <= 6 && g(k, T[1].left + 3, T[1].top + 3) == 0x17, what);
+            Chrome m; make(m, Sidebar::Mode::Compact, false); m.Paint(titles, 0, L"", false, 0, B + 1);
+            Check(SUCCEEDED(m.SavePng((out + L"\\a2V2E-apres-clic.png").c_str())), "snapshot (a2V2E after a click)");
+            Check(g(m, T[1].left + .25f, my) == 0x17, "a2V2E after a mouse click: no ring on the tile");
+            Chrome pm; make(pm, Sidebar::Mode::Complete, false); pm.Paint(titles, 0, L"", false, 0, B + 1);
+            const float gy = (G[1].top + G[1].bottom) / 2;
+            Check(std::abs(g(pm, G[1].left + .25f, gy) - (0x20 + 18)) <= 8 && g(pm, G[1].left + .25f, gy) > 0x22, "panel after a click: its 10 % ring stays (other controls unchanged)");
+            Chrome o; make(o, Sidebar::Mode::Compact, false); o.bandOpen = B + 1; o.Paint(titles, 0, L"", false, 0, 0);
+            Check(SUCCEEDED(o.SavePng((out + L"\\a2V2E-3-dossier-ouvert.png").c_str())), "snapshot (a2V2E open)");
+            std::snprintf(what, sizeof what, "a2V2E open folder: white 12 %% (#%02X, expected #33)", g(o, T[1].left + 3, T[1].top + 3));
+            Check(std::abs(g(o, T[1].left + 3, T[1].top + 3) - 0x33) <= 1, what);
+            Chrome d; make(d, Sidebar::Mode::Compact, false); d.bandDrag = 0; d.bandDropInto = 1; d.Paint(titles, 0, L"", false, 0, 0);
+            Check(SUCCEEDED(d.SavePng((out + L"\\a2V2E-7-glisser.png").c_str())), "snapshot (a2V2E drag)");
+            const UINT32 a = px(d, T[1].left + 3, T[1].top + 3);   // #1A8641 at 18 % over #171717
+            std::snprintf(what, sizeof what, "a2V2E drop folder: the accent at 18 %% (#%06X, expected #182B1F)", a);
+            Check(std::abs((int)((a >> 16) & 255) - 0x18) <= 2 && std::abs((int)((a >> 8) & 255) - 0x2B) <= 2 && std::abs((int)(a & 255) - 0x1F) <= 2, what);
+        }
+        {   // Hover: 120 ms, smoothstep, from the canvas to white 8 % (#29), every frame between, no jump; then open: 8 → 12 %.
+            Chrome c; Motion::State ms(false); make(c, Sidebar::Mode::Compact, false); c.SetMotion(&ms);
+            c.Paint(titles, 0, L"", false, 0, 0, nullptr, t0);
+            const auto t = c.side.tiles[1]; ms.SetInteraction(B + 1, 0, t0);
+            int last = 0x17, biggest = 0; bool rising = true; std::string trace;
+            for (int ms10 = 0; ms10 <= 16; ++ms10) {
+                const auto at = t0 + Motion::Milliseconds(ms10 * 10); c.Paint(titles, 0, L"", false, B + 1, 0, nullptr, at);
+                const int v = g(c, t.left + 3, t.top + 3); rising = rising && v >= last; biggest = std::max(biggest, v - last); last = v; trace += std::to_string(v) + " ";
+                if (ms10 == 6) Check(SUCCEEDED(c.SavePng((out + L"\\a2V2E-2-survol-60ms.png").c_str())), "snapshot (a2V2E hover, 60 ms)");
+                if (ms10 == 6) { char what[160]; std::snprintf(what, sizeof what, "a2V2E hover at 60 ms: halfway (#%02X between #17 and #29)", v); Check(v > 0x1C && v < 0x24, what); }
+                if (ms10 == 12) { char what[160]; std::snprintf(what, sizeof what, "a2V2E hover at 120 ms: white 8 %% (#%02X, expected #29)", v); Check(std::abs(v - 0x29) <= 1, what); }
+            }
+            Check(SUCCEEDED(c.SavePng((out + L"\\a2V2E-2-survol.png").c_str())), "snapshot (a2V2E hover)");
+            char what[260]; std::snprintf(what, sizeof what, "a2V2E hover fade: rises every 10 ms, never more than 4 levels at once (%s)", trace.c_str());
+            Check(rising && biggest <= 4, what);
+            const auto t1 = t0 + Motion::Milliseconds(400); c.bandOpen = B + 1; c.Paint(titles, 0, L"", false, B + 1, 0, nullptr, t1);
+            const int a = g(c, t.left + 3, t.top + 3); c.Paint(titles, 0, L"", false, B + 1, 0, nullptr, t1 + Motion::Milliseconds(60));
+            const int mid = g(c, t.left + 3, t.top + 3); c.Paint(titles, 0, L"", false, B + 1, 0, nullptr, t1 + Motion::Milliseconds(130));
+            const int end = g(c, t.left + 3, t.top + 3);
+            std::snprintf(what, sizeof what, "a2V2E hover → open: #%02X, #%02X at 60 ms, #%02X at 130 ms (8 %% → 12 %%, faded)", a, mid, end);
+            Check(std::abs(a - 0x29) <= 1 && mid > a && mid < end && std::abs(end - 0x33) <= 1 && c.TabsNextWake(t1).delay.has_value(), what);
+        }
+        {   // Reduced motion: the fill at once.
+            Chrome c; Motion::State ms(true); make(c, Sidebar::Mode::Compact, false); c.SetMotion(&ms);
+            c.Paint(titles, 0, L"", false, 0, 0, nullptr, t0); const auto t = c.side.tiles[1]; ms.SetInteraction(B + 1, 0, t0);
+            c.Paint(titles, 0, L"", false, B + 1, 0, nullptr, t0);
+            Check(std::abs(g(c, t.left + 3, t.top + 3) - 0x29) <= 1, "a2V2E reduced motion: white 8 % at once");
+            c.bandOpen = B + 1; c.Paint(titles, 0, L"", false, B + 1, 0, nullptr, t0);
+            Check(std::abs(g(c, t.left + 3, t.top + 3) - 0x33) <= 1, "a2V2E reduced motion: open 12 % at once");
+        }
+        {   // « » »: no fill at rest, 8 % on hover, 12 % open; the empty state: the star alone, 8 % on hover.
+            Chrome c; make(c, Sidebar::Mode::Compact, false); bookmarksN(c, 8); c.Paint(titles, 0, L"", false, 0, 0);
+            const auto m = c.side.tiles.back(); Check(c.side.more && px(c, m.left + 3, m.top + 3) == 0x171717, "a2V2E « » » at rest: no fill");
+            c.Paint(titles, 0, L"", false, Chrome::SidebarMoreId, 0); Check(std::abs(g(c, m.left + 3, m.top + 3) - 0x29) <= 1, "a2V2E « » » hovered: white 8 %");
+            c.sidebarPopover = true; c.Paint(titles, 0, L"", false, 0, 0); c.Paint(titles, 0, L"", false, 0, 0);
+            Check(SUCCEEDED(c.SavePng((out + L"\\a2V2E-6-plus-ouvert.png").c_str())), "snapshot (a2V2E « » » open)");
+            Check(std::abs(g(c, m.left + 3, m.top + 3) - 0x33) <= 1, "a2V2E « » » open: white 12 %");
+            Chrome e; make(e, Sidebar::Mode::Compact, false); e.bandItems.clear(); e.Paint(titles, 0, L"", false, 0, 0);
+            const auto b = e.side.tiles.front(); Check(SUCCEEDED(e.SavePng((out + L"\\a2V2E-barre-vide.png").c_str())), "snapshot (a2V2E empty)");
+            Check(e.side.emptyGrid && px(e, b.left + 3, b.top + 3) == 0x171717, "a2V2E empty: the star alone, no tile at rest");
+            e.Paint(titles, 0, L"", false, 'E', 0); Check(std::abs(g(e, b.left + 3, b.top + 3) - 0x29) <= 1, "a2V2E empty hovered: white 8 %");
+        }
+    }
     std::printf("sidebar_render_test: %d checks passed\n", checks);
     return 0;
 }
