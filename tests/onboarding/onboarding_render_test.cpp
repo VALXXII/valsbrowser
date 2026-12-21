@@ -517,6 +517,7 @@ int wmain(int argc, wchar_t** argv) {
     // its own icon. As Réglages (card F · A; PROVISIONAL in this strip): the old icon keeps its own cell at the strip's
     // start, chosen until another one is; the stored key is never replaced without a choice. ----
     {
+        I18n::SetForProcess(I18n::Locale::Fr);   // the blocks above leave the window's last language (English)
         using W = UI::Window; const int oldId = W::IconBase + ProfileIcons::count;
         const std::wstring dir = out + L"\\premier-lancement"; CreateDirectoryW(dir.c_str(), nullptr);
         const wchar_t* labels[] = {L"Famille", L"Études", L"Pinceau", L"Vélo", L"Poignée de main"};   // the catalogue's names
@@ -529,7 +530,7 @@ int wmain(int argc, wchar_t** argv) {
             for (const auto& x : f.window.UiaNodesForTest()) if (x.automationId == L"OnboardingIcon") { ++n; if (x.selected) ++sel;
                 if (x.position == 1) first = x.key == oldId && x.selected && x.count == 11 && x.name == std::wstring(labels[which]) + L", ancienne icône, plus proposée";
                 if (x.name == briefcaseName) briefcase = !x.selected && x.position == 2; }
-            std::snprintf(what, sizeof what, "premier lancement %ls: « %ls, ancienne icône, plus proposée » first of 11 and chosen; « Mallette » 2nd, not chosen", key, labels[which]);
+            std::snprintf(what, sizeof what, "premier lancement %ls: « %ls, ancienne icône, plus proposée » first of 11 and chosen; « Mallette » 2nd, not chosen (%d items, %d chosen)", key, labels[which], n, sel);
             Expect(f.window.Flow().screen() == Screen::Profile && n == 11 && sel == 1 && first && briefcase, what);
             D2D1_RECT_F oc{}, bc{}; for (const auto& i : f.window.ItemsForTest(probe)) { if (i.first == oldId) oc = i.second; if (i.first == W::IconBase) bc = i.second; }
             std::snprintf(what, sizeof what, "premier lancement %ls: its cell of 32 at the strip's start (132, 465), the first new one 8 + 1 + 8 after it (181)", key);
@@ -541,7 +542,7 @@ int wmain(int argc, wchar_t** argv) {
                 Expect(f.window.RenderForTest(192, path.c_str()), "premier lancement: board 2 renders at 2x");
                 const Png a = ReadPng(path); const int Y = 465 * 2 + 32, bgX = 131 * 2 - 6; const std::uint32_t bg = a.At(bgX, Y);
                 auto blend = [&](std::uint32_t to, float t) { std::uint32_t o = 0; for (int sh : {16, 8, 0}) { const int fr = static_cast<int>((bg >> sh) & 255), e = static_cast<int>((to >> sh) & 255); o |= static_cast<std::uint32_t>(static_cast<int>(fr + (e - fr) * t + .5f)) << sh; } return o; };
-                const std::uint32_t chosen = blend(inkRgb, ProfileIcons::Picker::selectedFill), rule = blend(0xFFFFFF, ProfileIcons::Picker::oldRuleInk);
+                const std::uint32_t chosen = blend(inkRgb, ProfileIcons::Picker::selectedFill), rule = blend(0xFFFFFF, .10f);   // card F · A: white 10 %
                 std::snprintf(what, sizeof what, "premier lancement %ls, 2x: the old cell chosen (%06X, want %06X), the rule white 10 %% at 172 (%06X, want %06X), « Mallette » not chosen (%06X)", key, a.At(132 * 2 + 2, Y), chosen, a.At(172 * 2, Y), rule, a.At(181 * 2 + 2, Y));
                 Expect(a.w > 0 && NearRgb(a.At(132 * 2 + 2, Y), chosen, 3) && NearRgb(a.At(172 * 2, Y), rule, 3) && NearRgb(a.At(172 * 2 - 4, Y), bg, 2) && NearRgb(a.At(173 * 2 + 4, Y), bg, 2) && NearRgb(a.At(181 * 2 + 2, Y), bg, 3), what);
             }
