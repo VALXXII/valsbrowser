@@ -1,31 +1,14 @@
 {
-  "fete": "icones-verre",
   "ajouts": [
     {
-      "fr": "Nouvelles icônes en verre pour les profils et les dossiers de favoris.",
-      "en": "New glass icons for profiles and bookmark folders."
+      "fr": "Barre compacte : dossiers plus grands, fond gris seulement au survol.",
+      "en": "Compact bar: larger folders, grey background only on hover."
     }
   ],
   "corrections": [
     {
-      "fr": "Chat : un échec de « Revenir » ou « Modifier » dit sa cause et quoi faire.",
-      "en": "Chat: a failed “Go back” or “Edit” says why and what to do next."
-    },
-    {
-      "fr": "Chat : « Modifier » dit quand le site n’est pas local.",
-      "en": "Chat: “Edit” now says when the site is not local."
-    },
-    {
-      "fr": "Échap ferme l’écran « Ton agent » et laisse la bulle ouverte.",
-      "en": "Esc closes the “Choose your agent” screen and keeps the bubble open."
-    },
-    {
-      "fr": "Mode Annotation : les restes de l’ancien système sont retirés.",
-      "en": "Annotation mode: the old system’s leftovers are gone."
-    },
-    {
-      "fr": "Mode Annotation : une bulle ouverte ne lance plus de tâche de fond inutile.",
-      "en": "Annotation mode: an open bubble no longer runs a useless task."
+      "fr": "Profils : une ancienne icône reste proposée, à gauche des nouvelles.",
+      "en": "Profiles: an old icon stays available, left of the new ones."
     }
   ]
 }

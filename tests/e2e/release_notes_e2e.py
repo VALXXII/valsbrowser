@@ -418,7 +418,10 @@ def scenario_about():
         check(u.get('id') == 'ReleaseNotes' and 'showall' not in u and u.get('close') == 'Fermer', f'{name}: the Full view opens (no Voir tout), with Fermer')
         if n:
             dpi = dpi_of(n); w, h = size_dip(n)
-            check(abs(w - 343) <= 1 and h > 300, f'{name}: Full {w:.1f} x {h:.1f} DIP at {dpi} DPI')
+            # The Full view is sized to its content (Paper 144O-0, « height to content »), 480 DIP at most: here it holds the
+            # latest version's notes alone, and a release with short notes (2 lines) is legitimately below 300. So: taller
+            # than the Mini (218), never above 480.
+            check(abs(w - 343) <= 1 and 218 < h <= 481, f'{name}: Full {w:.1f} x {h:.1f} DIP at {dpi} DPI (taller than the Mini\'s 218, at most 480: sized to the latest notes)')
             shoot(f'{name}-full-{dpi}', n, dpi)
             r = ps(PS_INVOKE.format(hwnd=int(n), target='DialogClose'))
             time.sleep(0.8)

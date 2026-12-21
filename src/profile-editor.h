@@ -47,6 +47,10 @@ namespace ProfileEditor {
 namespace Layout {
 inline constexpr float label = 20, labelGap = 8, field = 32, help = 18, fieldPad = 10;
 inline constexpr float cell = ProfileIcons::Picker::cell, cellGap = 4, cellRadius = ProfileIcons::Picker::cellRadius, glyph = 16, glassGlyph = ProfileIcons::Picker::glassGlyph; inline constexpr int columns = 5;   // glassGlyph: the picker's glass icon (a2PF9); 2 x 5 (owner, 19/12)
+// Paper 06 · Favoris, « Cas non dessinés · nouvelles icônes », F (choice A): a profile's old icon (no longer offered)
+// keeps its own cell left of the grid, same style as the others, then a 1 x 68 rule (white 10 %), 8 from the cell and 8
+// from the grid (the card's text); the grid does not move. Only for the display that started with that icon.
+inline constexpr float oldGap = 8, oldRule = 1, oldRuleH = 68, oldRuleInk = .10f;
 inline constexpr float selectedFill = ProfileIcons::Picker::selectedFill;   // the chosen cell: the profile's colour at 20 %, as the folder picker's chosen cell
 inline constexpr float sliderRow = 24, rowGap = 8, track = 12, trackRadius = 6, valueLane = 36, laneGap = 8;
 inline constexpr float thumbW = 4, thumbH = 20, dragW = 6, dragH = 24, focusRing = 3;
@@ -55,6 +59,7 @@ inline constexpr float errorIcon = 16, errorGap = 6, errorMin = 36, hexErrorGap 
 inline constexpr float GridWidth() { return columns * cell + (columns - 1) * cellGap; } // 176
 }
 static_assert(Layout::GridWidth() == 176, "icon grid: 5 × 32 + 4 × 4 (owner, 19/12)");
+static_assert(Layout::oldRuleH == 2 * Layout::cell + Layout::cellGap, "the old icon's rule: the height of the two rows");
 static_assert(ProfileIcons::count == 2 * Layout::columns, "two full rows");
 
 inline D2D1_COLOR_F Color(ProfileColor::Rgb8 c, float a = 1) { return D2D1::ColorF(c.r / 255.f, c.g / 255.f, c.b / 255.f, a); }
@@ -94,6 +99,7 @@ private:
     HWND host_ = nullptr; Hooks hooks_; Style style_ = Style::Dialog;
     Profiles::Profile value_; std::wstring savedName_; Profiles::NameError error_ = Profiles::NameError::None; bool showError_ = false;
     int focus_ = None; bool keyboard_ = false; int hover_ = None, hoverCell_ = -1; int dragging_ = None;
+    std::wstring oldIcon_; bool fresh_ = false;   // the old icon this display started with ("" none); Display() starts a new one
     HWND name_ = nullptr, hex_ = nullptr; HFONT nameFont_ = nullptr, hexFont_ = nullptr; HBRUSH editBrush_ = nullptr; UINT fontDpi_ = 0;
     D2D1_POINT_2F origin_{}; float width_ = 368; float scale_ = 1;
     PopupKit::GlyphCache glyphs_;
@@ -140,6 +146,10 @@ public:
     D2D1_RECT_F NameField() const { const float y = Layout::label + Layout::labelGap; return {0, y, width_, y + Layout::field}; }
     float IconsTop() const { return NameBlock() + Gap() + Layout::label + Layout::labelGap; }
     float GridLeft() const { return std::round(std::max(0.f, width_ - Layout::GridWidth()) / 2); }   // centred, on a whole DIP
+    // The old icon's cell (F · A) and its rule; OldIndex(): its index in ProfileIcons::all, -1 when this display has none.
+    int OldIndex() const { return oldIcon_.empty() ? -1 : ProfileIcons::IndexOf(oldIcon_.c_str()); }
+    D2D1_RECT_F OldCell() const { const float x = GridLeft() - Layout::oldGap - Layout::oldRule - Layout::oldGap - Layout::cell, y = IconsTop(); return {x, y, x + Layout::cell, y + Layout::cell}; }
+    D2D1_RECT_F OldRule() const { const float x = GridLeft() - Layout::oldGap - Layout::oldRule; return {x, IconsTop(), x + Layout::oldRule, IconsTop() + Layout::oldRuleH}; }
     D2D1_RECT_F Cell(int i) const { const int c = i % Layout::columns, r = i / Layout::columns; const float x = GridLeft() + c * (Layout::cell + Layout::cellGap), y = IconsTop() + r * (Layout::cell + Layout::cellGap); return {x, y, x + Layout::cell, y + Layout::cell}; }
     float ColorTop() const { return NameBlock() + Gap() + IconBlock() + Gap(); }
     D2D1_RECT_F Lane(int which) const { const float y = ColorTop() + (which == Hue ? 0 : Layout::sliderRow + Layout::rowGap); return {0, y, width_ - Layout::valueLane - Layout::laneGap, y + Layout::sliderRow}; }
@@ -158,11 +168,18 @@ public:
     std::wstring NameText() const { if (!name_) return nameText_; const int n = GetWindowTextLengthW(name_); std::wstring s(static_cast<size_t>(n) + 1, L'\0'); GetWindowTextW(name_, s.data(), n + 1); s.resize(static_cast<size_t>(n)); return s; }
     // Shows `p` as saved. In the drawer, a refused input kept for this profile (Draft) comes back in its field with its
     // reason (re-checked against the registry), never announced again.
+    // A new display of `p` (opened from the list, another profile, the drawer opened again): an old icon gets its own cell
+    // (F · A) for as long as this display lasts, so another choice can be taken back with one click; SetValue for the same
+    // profile (a refresh, a refused save) keeps it. Gone at the next display once the icon has changed.
+    void Display(const Profiles::Profile& p) { fresh_ = true; SetValue(p); }
     void SetValue(const Profiles::Profile& p) {
+        const bool other = fresh_ || p.id != value_.id; fresh_ = false;
         Draft d; bool kept = false;
         if (style_ == Style::Drawer) if (auto it = drafts_.find(p.id); it != drafts_.end()) { d = it->second; kept = true; }
         value_ = p; savedName_ = p.name; error_ = Profiles::NameError::None; showError_ = false; hexError_ = false;
         if (!Profiles::IconKnown(value_.icon)) value_.icon = Profiles::DefaultIcon;
+        const bool old = !ProfileIcons::Offered(value_.icon.c_str());
+        if (other) oldIcon_ = old ? value_.icon : std::wstring(); else if (old) oldIcon_ = value_.icon;
         SetNameText(p.name); SetHexText(ProfileColor::Hex(InkOf(value_)));
         if (kept) {
             if (d.name) {
@@ -272,6 +289,7 @@ public:
     int HitStop(float x, float y, int* cellOut = nullptr) const {
         if (In(NameField(), x, y)) return Name;
         for (int i = 0; i < ProfileIcons::count; ++i) if (In(Cell(i), x, y)) { if (cellOut) *cellOut = i; return Icons; }
+        if (OldIndex() >= 0 && In(OldCell(), x, y)) { if (cellOut) *cellOut = OldIndex(); return Icons; }
         if (In(Lane(Hue), x, y)) return Hue;
         if (In(Lane(Intensity), x, y)) return Intensity;
         if (In(HexField(), x, y)) return Hex;
@@ -308,7 +326,7 @@ public:
         SetIntensityPercent(value_, percent); SyncHex(); Invalidate(); if (hooks_.changed) hooks_.changed(value_, Intensity);
     }
     void SelectIcon(int i) {
-        if (i < 0 || i >= ProfileIcons::count) return; const std::wstring key = ProfileIcons::all[i].key;
+        if (i < 0 || (i >= ProfileIcons::count && i != OldIndex())) return; const std::wstring key = ProfileIcons::all[i].key;
         if (key == value_.icon) { Invalidate(); return; }
         value_.icon = key; Invalidate(); if (hooks_.changed) hooks_.changed(value_, Icons);
     }
@@ -318,7 +336,12 @@ public:
         const bool shift = GetKeyState(VK_SHIFT) < 0; keyboard_ = true;
         if (key == VK_TAB) { Tab(shift); return true; }
         if (focus_ == Icons) {
-            int i = IconIndex(); const int n = ProfileIcons::count, c = Layout::columns;
+            int i = IconIndex(); const int n = ProfileIcons::count, c = Layout::columns, old = OldIndex();
+            if (old >= 0) {   // F · A: from the old cell → reaches the house, ← ↑ ↓ do nothing; ← from the house reaches it; ← from the 2nd row's start does nothing
+                if (i == old) { if (key == VK_RIGHT) { SelectIcon(0); return true; } if (key == VK_LEFT || key == VK_UP || key == VK_DOWN) return true; }
+                else if (key == VK_LEFT && i == 0) { SelectIcon(old); return true; }
+                else if (key == VK_LEFT && i == c) return true;
+            }
             switch (key) {
             case VK_LEFT: i = (i + n - 1) % n; break; case VK_RIGHT: i = (i + 1) % n; break;
             case VK_UP: i = (i + n - c) % n; break; case VK_DOWN: i = (i + c) % n; break;
@@ -422,17 +445,19 @@ public:
         // Icons
         const float iy = NameBlock() + Gap();
         PopupKit::DrawText(c, TR(profile_icon), {0, iy, width_, iy + Layout::label}, PopupKit::Type{14, 20}, PopupKit::White(.7f * opacity));
-        const int selected = IconIndex();
-        // An old icon (Famille, Diplôme, Pinceau, Vélo, Poignée de main) is not in the grid: no cell is chosen, and the
-        // keyboard focus frame then sits on the first cell (focus only: nothing is chosen or saved until a key or a click).
-        const int ringed = selected >= 0 && selected < ProfileIcons::count ? selected : 0;
-        for (int i = 0; i < ProfileIcons::count; ++i) {
-            const auto r = Cell(i); const bool on = i == selected;
+        const int selected = IconIndex(), old = OldIndex();
+        // An old icon (Famille, Diplôme, Pinceau, Vélo, Poignée de main) has its own cell for this display (F · A). Without it
+        // (not reached by the hosts today) no cell is chosen, and the keyboard focus frame sits on the first cell (focus only).
+        const int ringed = selected >= 0 && (selected < ProfileIcons::count || selected == old) ? selected : 0;
+        if (old >= 0) PopupKit::Fill(c, OldRule(), 0, PopupKit::White(Layout::oldRuleInk * opacity));
+        for (int i = old >= 0 ? -1 : 0; i < ProfileIcons::count; ++i) {
+            const int k = i < 0 ? old : i;   // the old cell first, then the grid
+            const auto r = i < 0 ? OldCell() : Cell(i); const bool on = k == selected;
             if (on) PopupKit::Fill(c, r, Layout::cellRadius, Color(ink, Layout::selectedFill * opacity));   // no ring (owner, 19/12)
-            else if (hover_ == Icons && hoverCell_ == i) PopupKit::Fill(c, r, Layout::cellRadius, PopupKit::White(.06f * opacity));
-            if (i == ringed && focus_ == Icons && keyboard_) Ring(c, {r.left - 2, r.top - 2, r.right + 2, r.bottom + 2}, Layout::cellRadius + 2, .5f * opacity, 2, false);
-            if (!c.GlassProfileGlyph(ProfileIcons::all[i].fill, r, Layout::glassGlyph, Color(ink, opacity)))   // a2PF9: every icon in the profile's colour
-                glyphs_.Draw(c, ProfileIcons::all[i].fill, r, Layout::glyph, on ? Color(ink, opacity) : PopupKit::White(.7f * opacity));
+            else if (hover_ == Icons && hoverCell_ == k) PopupKit::Fill(c, r, Layout::cellRadius, PopupKit::White(.06f * opacity));
+            if (k == ringed && focus_ == Icons && keyboard_) Ring(c, {r.left - 2, r.top - 2, r.right + 2, r.bottom + 2}, Layout::cellRadius + 2, .5f * opacity, 2, false);
+            if (!c.GlassProfileGlyph(ProfileIcons::all[k].fill, r, Layout::glassGlyph, Color(ink, opacity)))   // a2PF9: every icon in the profile's colour
+                glyphs_.Draw(c, ProfileIcons::all[k].fill, r, Layout::glyph, on ? Color(ink, opacity) : PopupKit::White(.7f * opacity));
         }
         // Colour
         Slider(c, Hue, opacity); Slider(c, Intensity, opacity);
@@ -521,10 +546,13 @@ public:
         auto bounds = [&](D2D1_RECT_F r) { return RECT{hostScreen.left + static_cast<LONG>((origin_.x + r.left) * scale_), hostScreen.top + static_cast<LONG>((origin_.y + r.top) * scale_), hostScreen.left + static_cast<LONG>((origin_.x + r.right) * scale_), hostScreen.top + static_cast<LONG>((origin_.y + r.bottom) * scale_)}; };
         Accessibility::Node name; name.key = base + Name; name.parent = parent; name.role = Accessibility::Role::Edit; name.name = TR(bookmark_field_name); name.help = showError_ ? NameErrorText(error_) : style_ == Style::Drawer ? TR(profile_name_max_drawer) : TR(profile_name_max); name.value = NameText(); name.automationId = L"ProfileName"; name.bounds = bounds(NameField()); out.push_back(name);
         Accessibility::Node grid; grid.key = base + Icons; grid.parent = parent; grid.role = Accessibility::Role::List; grid.name = TR(profile_icon); grid.automationId = L"ProfileIcons"; grid.focusable = false;
-        grid.bounds = bounds({GridLeft(), IconsTop(), GridLeft() + Layout::GridWidth(), IconsTop() + 2 * Layout::cell + Layout::cellGap}); out.push_back(grid);
-        const int sel = IconIndex();
+        const int sel = IconIndex(), old = OldIndex(), first = old >= 0 ? 2 : 1, total = ProfileIcons::count + (old >= 0 ? 1 : 0);
+        grid.bounds = bounds({old >= 0 ? OldCell().left : GridLeft(), IconsTop(), GridLeft() + Layout::GridWidth(), IconsTop() + 2 * Layout::cell + Layout::cellGap}); out.push_back(grid);
+        if (old >= 0) {   // F · A: « Diplôme, ancienne icône, plus proposée », first in the list
+            Accessibility::Node n; n.key = base + 100 + old; n.parent = base + Icons; n.role = Accessibility::Role::ListItem; n.name = TRF(profile_icon_old, I18n::T(ProfileIcons::all[old].label.id)); n.selected = old == sel; n.position = 1; n.count = total; n.automationId = L"ProfileIcon"; n.bounds = bounds(OldCell()); out.push_back(n);
+        }
         for (int i = 0; i < ProfileIcons::count; ++i) {
-            Accessibility::Node n; n.key = base + 100 + i; n.parent = base + Icons; n.role = Accessibility::Role::ListItem; n.name = I18n::T(ProfileIcons::all[i].label.id); n.selected = i == sel; n.position = i + 1; n.count = ProfileIcons::count; n.automationId = L"ProfileIcon"; n.bounds = bounds(Cell(i)); out.push_back(n);
+            Accessibility::Node n; n.key = base + 100 + i; n.parent = base + Icons; n.role = Accessibility::Role::ListItem; n.name = I18n::T(ProfileIcons::all[i].label.id); n.selected = i == sel; n.position = i + first; n.count = total; n.automationId = L"ProfileIcon"; n.bounds = bounds(Cell(i)); out.push_back(n);
         }
         for (int which : {Hue, Intensity}) {
             Accessibility::Node s; s.key = base + which; s.parent = parent; s.role = Accessibility::Role::Slider; s.automationId = which == Hue ? L"ProfileHue" : L"ProfileIntensity";
@@ -539,7 +567,7 @@ public:
     // UIA actions routed by the host for keys of this block.
     bool Accessible(long long base, long long key, int action, double range) {
         const long long k = key - base;
-        if (k >= 100 && k < 100 + ProfileIcons::count) { SetFocusStop(Icons, true); SelectIcon(static_cast<int>(k - 100)); return true; }
+        if (k >= 100 && (k < 100 + ProfileIcons::count || (OldIndex() >= 0 && k == 100 + OldIndex()))) { SetFocusStop(Icons, true); SelectIcon(static_cast<int>(k - 100)); return true; }
         if (k == Hue && action == 2) { SetHue(static_cast<int>(std::lround(range))); return true; }
         if (k == Intensity && action == 2) { SetIntensity(static_cast<int>(std::lround(range))); return true; }
         if (k >= Name && k <= Hex) { SetFocusStop(static_cast<int>(k), true); return true; }
