@@ -231,7 +231,9 @@ int wmain(int argc, wchar_t** argv) {
         {   PE::Editor e; e.SetWidth(368); e.Display(profile(L"heart"));
             Expect(e.OldIndex() < 0 && items(e) == 10, "no old icon: no extra cell, the grid alone");
             PE::Editor narrow; narrow.SetWidth(292); narrow.Display(profile(L"users-three"));
-            Expect(narrow.GridLeft() == 58 && narrow.OldCell().left == 9, "old icon in the drawer's 292: the cell at x 9, the grid in place"); }
+            Expect(narrow.GridLeft() == 58 && narrow.OldCell().left == 9, "old icon in the drawer's 292: the cell at x 9, the grid in place");
+            PE::Editor never; never.SetWidth(292); never.SetValue(profile(L"graduation-cap"));   // a first value without Display() (Réglages' first display)
+            Expect(never.OldIndex() == ProfileIcons::IndexOf(L"graduation-cap") && never.Value().icon == L"graduation-cap" && items(never) == 11, "old icon: a first value without Display() gives the old cell too, the key unchanged"); }
         {   Profiles::Registry reg; Expect(ProfileIcons::Offered(Profiles::FirstUnusedIcon(reg).c_str()), "creation window: a new profile starts from an offered icon");
             for (const wchar_t* k : {L"users-three", L"graduation-cap", L"paint-brush", L"bicycle", L"handshake"}) { Profiles::Profile p; p.id = k; p.icon = k; reg.items.push_back(p); }
             for (int i = 0; i < ProfileIcons::count; ++i) { Profiles::Profile p; p.id = std::wstring(L"o") + std::to_wstring(i); p.icon = ProfileIcons::all[i].key; reg.items.push_back(p); }

@@ -71,6 +71,9 @@ inline constexpr float titleCentre = 360, titleTop = 17.4f;
 // Board 2 (1C5U-0: the row overflows its box by 17, centred: starts at 23.5).
 inline constexpr float rowLeft = 23.5f, labelTop = 441, fieldTop = 465, fieldW = 83, fieldH = 32;
 inline constexpr float stripLeft = 131.5f, stripW = 140, cell = ProfileIcons::Picker::cell, cellPitch = 36, stripFade = 53;
+// PROVISIONAL (the card F · A draws Réglages' grid only, not this strip): a profile's old icon gets its own cell at the
+// strip's start, then the card's rule (1 wide, white 10 %, 8 on each side) as high as the strip's one row; the new ones follow.
+inline constexpr float oldLead = cell + ProfileIcons::Picker::oldGap + ProfileIcons::Picker::oldRule + ProfileIcons::Picker::oldGap;
 inline constexpr float laneLabel = 296.5f, track = 370.5f, trackW = 282, trackH = 10, thumbW = 4, thumbH = 20, valueLeft = 660.5f, valueW = 36;
 inline constexpr float hueRow = 445, intensityRow = 473, row = 24;
 // Boards 3 – 5.1.
@@ -167,6 +170,9 @@ private:
     enum class Pass { All, Header, Middle, Footer }; Pass pass_ = Pass::All;
     int focus_ = None, hover_ = None, pressed_ = None, dragging_ = None;
     std::map<int, float> glow_; float iconScroll_ = 0, iconScrollTarget_ = 0;
+    // The seed's icon when it is no longer offered ("" none): it keeps its own cell (slot OldSlot) for as long as this
+    // window lasts, selected until another icon is chosen, so the stored key never changes without a choice.
+    std::wstring oldIcon_;
     Motion::Time opened_{}, lastStep_{}, changed_{}, left_{}, outroStart_{}, importStarted_{}, importAnsweredAt_{};
     Screen shown_ = Screen::Welcome, from_ = Screen::Welcome; bool changing_ = false, entering_ = false, leaving_ = false;
     unsigned importToken_ = 0; bool importAnswered_ = false; float importAtAnswer_ = 0, progressForTest_ = -1; ImportOutcome pending_;
@@ -262,11 +268,22 @@ private:
         if (!SourceProfile()) pick_.profile = 0;
         SyncImport();
     }
-    int IconSlot() const { const int index = ProfileIcons::IndexOf(draft_.icon.c_str()); const auto& o = IconOrder(); for (std::size_t i = 0; i < o.size(); ++i) if (o[i] == index) return static_cast<int>(i); return 0; }
-    float IconScrollMax() const { return ProfileIcons::count * Layout::cellPitch - 4 - Layout::stripW; }
+    static constexpr int OldSlot = ProfileIcons::count;   // the old icon's cell (key IconBase + OldSlot)
+    bool HasOld() const { return !oldIcon_.empty(); }
+    void Seed(const Profiles::Profile& p) {
+        draft_ = p; oldIcon_ = ProfileIcons::Known(p.icon.c_str()) && !ProfileIcons::Offered(p.icon.c_str()) ? p.icon : std::wstring();
+    }
+    int IconSlot() const {
+        if (HasOld() && draft_.icon == oldIcon_) return OldSlot;
+        const int index = ProfileIcons::IndexOf(draft_.icon.c_str()); const auto& o = IconOrder(); for (std::size_t i = 0; i < o.size(); ++i) if (o[i] == index) return static_cast<int>(i); return 0;
+    }
+    int SlotIcon(int slot) const { return slot == OldSlot ? ProfileIcons::IndexOf(oldIcon_.c_str()) : IconOrder()[static_cast<std::size_t>(slot)]; }   // index in ProfileIcons::all
+    float SlotX(int slot) const { return slot == OldSlot ? 0 : (HasOld() ? Layout::oldLead : 0) + slot * Layout::cellPitch; }   // from the strip's start, unscrolled
+    float IconScrollMax() const { return SlotX(ProfileIcons::count - 1) + Layout::cell - Layout::stripW; }
     void RevealIcon(bool animate) {
         // The selected cell stays clear of the fades: one cell from either end, unless it is the first or the last.
-        const int slot = IconSlot(); const float x = slot * Layout::cellPitch, lo = slot == 0 ? 0 : Layout::cellPitch, hi = Layout::stripW - Layout::cell - (slot == ProfileIcons::count - 1 ? 0 : Layout::cellPitch);
+        const int slot = IconSlot(); const bool first = slot == OldSlot || (!HasOld() && slot == 0);
+        const float x = SlotX(slot), lo = first ? 0 : Layout::cellPitch, hi = Layout::stripW - Layout::cell - (slot == ProfileIcons::count - 1 ? 0 : Layout::cellPitch);
         float target = iconScrollTarget_;
         if (x - target < lo) target = x - lo; else if (x - target > hi) target = x - hi;
         iconScrollTarget_ = std::clamp(target, 0.f, IconScrollMax());
@@ -280,7 +297,8 @@ private:
     D2D1_RECT_F CloseBox(Screen s) const { const auto n = Nudge(s); return Box(Layout::closeLeft + n.x - n.x * 2, Layout::headerTop + n.y, Layout::control, Layout::control); }
     D2D1_RECT_F NameField() const { return Box(Sx(Layout::rowLeft), Layout::fieldTop, Layout::fieldW, Layout::fieldH); }
     D2D1_RECT_F Strip() const { return Box(Sx(Layout::stripLeft), Layout::fieldTop, Layout::stripW, Layout::cell); }
-    D2D1_RECT_F Cell(int slot) const { return Box(Sx(Layout::stripLeft) + slot * Layout::cellPitch - iconScroll_, Layout::fieldTop, Layout::cell, Layout::cell); }
+    D2D1_RECT_F Cell(int slot) const { return Box(Sx(Layout::stripLeft) + SlotX(slot) - iconScroll_, Layout::fieldTop, Layout::cell, Layout::cell); }
+    D2D1_RECT_F OldRule() const { return Box(Sx(Layout::stripLeft) + Layout::cell + ProfileIcons::Picker::oldGap - iconScroll_, Layout::fieldTop, ProfileIcons::Picker::oldRule, Layout::cell); }
     D2D1_RECT_F Track(int which) const { const float top = which == Hue ? Layout::hueRow : Layout::intensityRow; return Box(Sx(Layout::track), top + (Layout::row - Layout::trackH) / 2, Layout::trackW, Layout::trackH); }
     D2D1_RECT_F Lane(int which) const { const float top = which == Hue ? Layout::hueRow : Layout::intensityRow; return Box(Sx(Layout::track), top, Layout::trackW, Layout::row); }
     float Fraction(int which) const { return which == Hue ? draft_.hue / 359.f : K::IntensityPercent(draft_) / 100.f; }
@@ -339,6 +357,7 @@ private:
         if (s == Screen::Closed || s == Screen::Outro) return;
         if (s == Screen::Profile) {
             items_.push_back({Name, NameField()});
+            if (HasOld()) items_.push_back({IconBase + OldSlot, Cell(OldSlot)});
             for (int i = 0; i < ProfileIcons::count; ++i) items_.push_back({IconBase + i, Cell(i)});
             items_.push_back({Hue, Lane(Hue)}); items_.push_back({Intensity, Lane(Intensity)});
         }
@@ -588,7 +607,8 @@ private:
         if (chosen) { pick_.profile = chosen - 1; SyncImport(); Invalidate(); }
     }
     void SelectIcon(int slot) {
-        slot = std::clamp(slot, 0, ProfileIcons::count - 1); draft_.icon = ProfileIcons::all[IconOrder()[static_cast<std::size_t>(slot)]].key;
+        if (slot == OldSlot && HasOld()) draft_.icon = oldIcon_;   // taken back
+        else { slot = std::clamp(slot, 0, ProfileIcons::count - 1); draft_.icon = ProfileIcons::all[IconOrder()[static_cast<std::size_t>(slot)]].key; }
         RevealIcon(true); Arrange(); Invalidate();
     }
     void SetSlider(int which, int value) {
@@ -661,6 +681,10 @@ private:
         if ((key == VK_DOWN || key == VK_F4) && (focus_ == Browser || focus_ == Profile || focus_ == Lang)) { Activate(focus_, true); return true; }
         if (focus_ == Icons) {
             int slot = IconSlot();
+            // The old cell (F · A, as Réglages): ← ↑ there do nothing, → ↓ reach the first new icon; ← ↑ from it reach the old one.
+            if (slot == OldSlot && (key == VK_LEFT || key == VK_UP)) return true;
+            if (HasOld() && slot == 0 && (key == VK_LEFT || key == VK_UP)) { SelectIcon(OldSlot); return true; }
+            if (slot == OldSlot) slot = -1;
             switch (key) { case VK_LEFT: case VK_UP: --slot; break; case VK_RIGHT: case VK_DOWN: ++slot; break; case VK_HOME: slot = 0; break; case VK_END: slot = ProfileIcons::count - 1; break; default: return false; }
             SelectIcon(std::clamp(slot, 0, ProfileIcons::count - 1)); return true;
         }
@@ -968,7 +992,9 @@ private:
         K::Text(*c_, TR(profile_icon), {Sx(Layout::stripLeft), Layout::labelTop, Sx(Layout::stripLeft) + Layout::stripW, Layout::labelTop + 20}, Label(), K::Col(K::Token::secondary, alpha));
         const auto strip = Strip(); const auto ink = K::Ink(draft_); const int selected = IconSlot();
         t->PushAxisAlignedClip(strip, D2D1_ANTIALIAS_MODE_ALIASED);
-        for (int slot = 0; slot < ProfileIcons::count; ++slot) {
+        if (HasOld()) { const auto rule = OldRule(); if (rule.right > strip.left && rule.left < strip.right) K::Fill(*c_, rule, 0, PopupKit::White(ProfileIcons::Picker::oldRuleInk * alpha)); }
+        for (int n = HasOld() ? -1 : 0; n < ProfileIcons::count; ++n) {
+            const int slot = n < 0 ? OldSlot : n;
             const auto r = Cell(slot); if (r.right <= strip.left || r.left >= strip.right) continue;
             const bool on = slot == selected;
             // The Settings picker's cell (owner's retouch 19/12, ProfileIcons::Picker): chosen = the ink at 20 %, no frame;
@@ -976,7 +1002,7 @@ private:
             namespace PP = ProfileIcons::Picker;
             if (on) K::Fill(*c_, r, PP::cellRadius, K::Col(ink, PP::selectedFill * alpha));
             else if (glow_[IconBase + slot] > 0) K::Fill(*c_, r, PP::cellRadius, PopupKit::White(.06f * glow_[IconBase + slot] * alpha));
-            const char* fill = ProfileIcons::all[IconOrder()[static_cast<std::size_t>(slot)]].fill;
+            const char* fill = ProfileIcons::all[SlotIcon(slot)].fill;
             if (!c_->GlassProfileGlyph(fill, r, PP::glassGlyph, K::Col(ink, alpha)))   // every icon in the profile's colour, as the editor's picker
                 glyphs_.Fill(*c_, fill, Box(r.left + 8, r.top + 8, 16, 16), 256, on ? K::Col(ink, alpha) : K::Col(K::Token::secondary, alpha));
             if (on && focus_ == Icons && keyboard_) K::Border(*c_, r, PP::cellRadius, 2, PopupKit::White(.5f * alpha));
@@ -1175,10 +1201,12 @@ private:
                 if (nameError_ != Profiles::NameError::None) name.help = NameErrorText();   // the same reason as on screen (a too long name is not « empty »)
                 nodes.push_back(name);
                 Accessibility::Node list; list.key = Icons; list.parent = 500; list.role = Accessibility::Role::List; list.name = TR(profile_icon); list.automationId = L"OnboardingIcons"; list.focusable = false; list.bounds = bounds(Strip(), Icons); list.offscreen = hidden(Strip(), Icons); nodes.push_back(list);
-                const int selected = IconSlot(); const auto strip = Strip();
-                for (int slot = 0; slot < ProfileIcons::count; ++slot) {
-                    Accessibility::Node n; n.key = IconBase + slot; n.parent = Icons; n.role = Accessibility::Role::ListItem; n.name = I18n::T(ProfileIcons::all[IconOrder()[static_cast<std::size_t>(slot)]].label.id);
-                    n.selected = slot == selected; n.position = slot + 1; n.count = ProfileIcons::count; n.automationId = L"OnboardingIcon"; const auto r = Cell(slot); n.bounds = bounds(r, IconBase + slot); n.offscreen = r.right <= strip.left || r.left >= strip.right || hidden(r, IconBase + slot); nodes.push_back(n);
+                const int selected = IconSlot(); const auto strip = Strip(); const int first = HasOld() ? 1 : 0;
+                for (int i = HasOld() ? -1 : 0; i < ProfileIcons::count; ++i) {
+                    const int slot = i < 0 ? OldSlot : i; const I18n::Text label = ProfileIcons::all[SlotIcon(slot)].label;
+                    Accessibility::Node n; n.key = IconBase + slot; n.parent = Icons; n.role = Accessibility::Role::ListItem;
+                    n.name = slot == OldSlot ? TRF(profile_icon_old, I18n::T(label.id)) : std::wstring(I18n::T(label.id));   // as Réglages: « Études, ancienne icône, plus proposée »
+                    n.selected = slot == selected; n.position = slot == OldSlot ? 1 : slot + 1 + first; n.count = ProfileIcons::count + first; n.automationId = L"OnboardingIcon"; const auto r = Cell(slot); n.bounds = bounds(r, IconBase + slot); n.offscreen = r.right <= strip.left || r.left >= strip.right || hidden(r, IconBase + slot); nodes.push_back(n);
                 }
                 for (int which : {Hue, Intensity}) {
                     Accessibility::Node n; n.key = which; n.parent = 500; n.role = Accessibility::Role::Slider; n.automationId = which == Hue ? L"OnboardingHue" : L"OnboardingIntensity"; n.name = which == Hue ? TR(profile_hue) : TR(profile_intensity);
@@ -1369,7 +1397,7 @@ public:
     }
     // Shows the window and runs until the flow ends. `root`: the folder that holds assets\.
     Result Run(HINSTANCE instance, const std::wstring& root, Options options) {
-        instance_ = instance; root_ = root; options_ = std::move(options); draft_ = options_.seed;
+        instance_ = instance; root_ = root; options_ = std::move(options); Seed(options_.seed);
         flow_ = Onboarding::Flow(Onboarding::Flow::Config{options_.annotation});
         Result result;
         WNDCLASSEXW wc{sizeof(wc)}; wc.lpfnWndProc = Proc; wc.hInstance = instance; wc.hCursor = LoadCursor(nullptr, IDC_ARROW); wc.lpszClassName = L"LisiereOnboarding"; wc.style = CS_DBLCLKS;
@@ -1442,7 +1470,7 @@ public:
     const std::vector<BarItem>& BarForTest() const { return bar_; }
     // ---- tests: the same drawing code into an offscreen target, and the events without a window ----
     void SetupForTest(const std::wstring& root, Options options) {
-        root_ = root; options_ = std::move(options); draft_ = options_.seed; offscreen_ = true; flow_ = Onboarding::Flow(Onboarding::Flow::Config{options_.annotation});
+        root_ = root; options_ = std::move(options); Seed(options_.seed); offscreen_ = true; flow_ = Onboarding::Flow(Onboarding::Flow::Config{options_.annotation});
         shown_ = from_ = Screen::Welcome; RevealIcon(false);
     }
     void ActivateForTest(int id) { Arrange(); Activate(id, true); }
@@ -1464,7 +1492,7 @@ public:
     std::vector<Accessibility::Node> UiaNodesForTest() { Arrange(); return UiaHost().nodes(); }   // what a screen reader is given
     void SetProgressForTest(float fraction) { progressForTest_ = fraction; }
     void SetShaderSecondsForTest(double seconds) { secondsForTest_ = seconds; }
-    void SetDraftForTest(const Profiles::Profile& p) { draft_ = p; RevealIcon(false); }
+    void SetDraftForTest(const Profiles::Profile& p) { Seed(p); RevealIcon(false); }   // as another seed: an old icon gets its cell
     void SetPickForTest(const ImportPick& pick) { pick_ = pick; SyncImport(); }
     const ImportPick& PickForTest() const { return pick_; }
     std::vector<std::pair<int, D2D1_RECT_F>> ItemsForTest(Chrome& chrome) { Chrome* keep = c_; c_ = &chrome; Arrange(); c_ = keep; std::vector<std::pair<int, D2D1_RECT_F>> out; for (const auto& i : items_) out.push_back({i.id, i.r}); return out; }
