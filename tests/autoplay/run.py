@@ -57,6 +57,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 def serve():
     httpd = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler); httpd.daemon_threads = True
+    httpd.handle_error = lambda *a: None   # a player that closes its connection early
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     return httpd.server_address[1]
 
@@ -104,6 +105,15 @@ def ev(ws, js):
     return r['result'].get('value')
 
 
+def wait(ws, js, seconds=30):
+    end = time.time() + seconds
+    while time.time() < end:
+        if ev(ws, js):
+            return True
+        time.sleep(0.25)
+    return False
+
+
 def images(ws):
     """Each animated picture photographed eight times: more than one picture seen = it moves."""
     out = {}
@@ -118,9 +128,7 @@ def images(ws):
 
 def cases(ws):
     """{case: started} — see EXPECTED."""
-    end = time.time() + 30
-    while time.time() < end and not (ev(ws, 'document.readyState==="complete"&&performance.now()>5000&&!!(window.R&&R.after_unmute)')):
-        time.sleep(0.25)
+    wait(ws, 'document.readyState==="complete"&&performance.now()>5000&&!!(window.R&&R.after_unmute)')
     s = ev(ws, 'state()'); m = s['m']; got = {k: m[k]['playing'] for k in m}
     got['unmuted_later'] = s['before_unmute']; got['sound_after_script_unmute'] = not s['after_unmute']['paused'] and not s['after_unmute']['muted']
     for f, v in s['frames'].items():
