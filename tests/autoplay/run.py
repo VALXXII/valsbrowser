@@ -82,7 +82,7 @@ class Browser(R.Browser):
 
 
 class Edge:
-    """The reference: headless Edge, its own policy, a profile of its own."""
+    """The reference: headless Edge, its own policy, a profile of its own. Its page is 1172 x 730, as in our window."""
 
     def __init__(self, name):
         self.home = R.WORK / name; self.p = None
@@ -90,7 +90,7 @@ class Edge:
     def start(self, port, url):
         self.job = R.new_job()
         self.p = subprocess.Popen([str(EDGE), '--headless=new', f'--remote-debugging-port={port}', f'--remote-allow-origins=http://127.0.0.1:{port}',
-                                   f'--user-data-dir={self.home}', '--no-first-run', '--window-size=1280,900', url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                   f'--user-data-dir={self.home}', '--no-first-run', '--window-size=1196,822', url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         R.k32.AssignProcessToJobObject(self.job, int(self.p._handle))
 
     def close(self):
