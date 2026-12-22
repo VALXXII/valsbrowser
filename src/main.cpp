@@ -6838,8 +6838,9 @@ std::wstring engineGivenArgs;
 // autoplay policy, grayscale text, third-party cookies; any user-set arguments are kept.
 std::wstring EngineArgumentsFor(const BrowserSettings::State& s){
     std::wstring value=I18n::WithEngineLang(engineGivenArgs);   // the interface language (fr / en-US), as EngineOptions::put_Language
-    // SETTINGS(media): autoplay policy, fixed for the engine's lifetime. Muted autoplay stays allowed under user-gesture-required.
-    if(value.find(L"--autoplay-policy=")==std::wstring::npos)value+=(value.empty()?L"":L" ")+std::wstring(s.autoplay==BrowserSettings::Autoplay::Allowed?L"--autoplay-policy=no-user-gesture-required":L"--autoplay-policy=user-gesture-required");
+    // SETTINGS(media): autoplay policy, fixed for the engine's lifetime. « Sans son » is Chrome's own rule: a video without sound
+    // starts by itself, sound waits for an action on the site. user-gesture-required is stricter: it keeps silent videos still too.
+    if(value.find(L"--autoplay-policy=")==std::wstring::npos)value+=(value.empty()?L"":L" ")+std::wstring(s.autoplay==BrowserSettings::Autoplay::Allowed?L"--autoplay-policy=no-user-gesture-required":L"--autoplay-policy=document-user-activation-required");
     // SETTINGS(display): grayscale text antialiasing for page content (D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE).
     if(s.grayscaleText&&value.find(L"--disable-lcd-text")==std::wstring::npos)value+=(value.empty()?L"":L" ")+std::wstring(L"--disable-lcd-text");
     // SETTINGS(cookies): third-party cookies blocked for the engine's lifetime (see WithEnabledFeatures).
