@@ -437,7 +437,8 @@ inline void KeyedDrawer(HWND window){
 // The opacity of a whole layered window. The value it already has is not sent again: Windows composes the screen again for
 // every call, even one that changes nothing on a hidden window (22 Dec 2026: the closed dialogs, at each step of the sound icon).
 inline void WindowAlpha(HWND window,BYTE alpha){
-    if(!window)return;COLORREF key=0;BYTE has=0;DWORD flags=0;
+    if(!window)return;
+    COLORREF key=0;BYTE has=0;DWORD flags=0;
     if(GetLayeredWindowAttributes(window,&key,&has,&flags)&&flags==LWA_ALPHA&&has==alpha)return;
     SetLayeredWindowAttributes(window,0,alpha,LWA_ALPHA);
 }
