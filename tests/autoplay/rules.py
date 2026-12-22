@@ -77,11 +77,11 @@ def links(a, port):
     for kind in ('edge', 'browser'):
         r = Run(a, kind, url, 'links')
         try:
-            for i, ident in enumerate(('same_tab', 'other_tab', 'same', 'other')):
+            for ident in ('same', 'other', 'same_tab', 'other_tab'):   # the new tabs last: they stay open and hide the first one
                 ws = r.page(url); A.wait(ws, 'document.readyState==="complete"'); time.sleep(1.5); A.click(ws, 30, 40 * ('same', 'other', 'same_tab', 'other_tab').index(ident) + 10)
                 host = 'localhost' if ident.startswith('other') else '127.0.0.1'; to = f'http://{host}:{port}/target.html?{ident}'
                 t = r.page(to); A.wait(t, 'document.readyState==="complete"'); time.sleep(3); got[kind, ident] = A.ev(t, 'state()')
-                if ident == 'same':
+                if not ident.endswith('tab'):
                     t.call('Page.navigate', {'url': url})
                 t.close(); ws.close()
         finally:
@@ -122,26 +122,29 @@ def engagement(a, port):
 
 
 def script(a, port):
-    url = f'http://127.0.0.1:{port}/target.html?script'; r = Run(a, 'browser', url, 'script'); times = {True: [], False: []}
-    try:
-        ws = r.page(url); ws.call('Page.enable'); time.sleep(3)
-        for n in range(16):
-            on = n % 2 == 0
-            ident = None if on else ws.call('Page.addScriptToEvaluateOnNewDocument', {'source': 'window.__lisiereAudio=1'})['result']['identifier']
-            ws.call('Page.navigate', {'url': url + str(n)}); A.wait(ws, 'document.readyState==="complete"&&location.href.endsWith("%d")&&state().muted' % n, 15)
-            native = A.ev(ws, 'HTMLMediaElement.prototype.play.toString().includes("[native code]")')
-            if native == on:
-                check(False, f'script: its {"presence" if on else "absence"} could not be set (round {n})'); return
-            t = A.ev(ws, 'new Promise(f=>{const v=document.createElement("video"),t=performance.now();v.muted=true;v.playsInline=true;v.src="/sound.webm?"+t;v.addEventListener("playing",()=>f(performance.now()-t));document.body.append(v);v.play().catch(e=>f(-1));setTimeout(()=>f(-1),8000)})')
-            times[on].append(t)
-            if ident:
-                ws.call('Page.removeScriptToEvaluateOnNewDocument', {'identifier': ident})
-    finally:
-        r.end()
-    w, wo = statistics.median(times[True]), statistics.median(times[False])
-    print(f'script: silent start in ms, with it {[round(x) for x in times[True]]}, without it {[round(x) for x in times[False]]}', flush=True)
-    check(min(times[True] + times[False]) >= 0, 'script: every silent start happened, with it and without it')
-    check(w - wo <= 50, f'script: no delay (median {w:.0f} ms with it, {wo:.0f} ms without)')
+    """The sound script (src/audio-script.h) cannot be taken out of our browser: with / without is measured in Edge, the script
+    of the source put in every other round; then our browser itself, where it is always there."""
+    body = ''.join(re.findall(r'R"JS\((.*?)\)JS"', (A.ROOT / 'src' / 'audio-script.h').read_text(encoding='utf-8').split('ScriptBody()')[1].split('inline std::wstring Script(')[0], re.S)).replace('__GAINS__', '{}')
+    url = f'http://127.0.0.1:{port}/target.html?script'; times = {'with': [], 'without': [], 'browser': []}
+    for kind in ('edge', 'browser'):
+        r = Run(a, kind, url, 'script')
+        try:
+            ws = r.page(url); ws.call('Page.enable'); time.sleep(3)
+            for n in range(20 if kind == 'edge' else 8):
+                name = 'browser' if kind == 'browser' else ('with', 'without')[n % 2]
+                ident = ws.call('Page.addScriptToEvaluateOnNewDocument', {'source': body})['result']['identifier'] if name == 'with' else None
+                ws.call('Page.navigate', {'url': url + str(n)}); A.wait(ws, 'document.readyState==="complete"&&location.href.endsWith("script%d")&&state().muted' % n, 15)
+                if A.ev(ws, 'HTMLMediaElement.prototype.play.toString().includes("[native code]")') != (name == 'without'):
+                    check(False, f'script: its {"absence" if name == "without" else "presence"} could not be set (round {n})'); return
+                times[name].append(A.ev(ws, 'new Promise(f=>{const v=document.createElement("video"),t=performance.now();v.muted=true;v.playsInline=true;v.src="/sound.webm?"+t;v.addEventListener("playing",()=>f(performance.now()-t));document.body.append(v);v.play().catch(e=>f(-1));setTimeout(()=>f(-1),8000)})'))
+                if ident:
+                    ws.call('Page.removeScriptToEvaluateOnNewDocument', {'identifier': ident})
+        finally:
+            r.end()
+    m = {k: statistics.median(v) for k, v in times.items()}
+    print('script: silent start in ms: ' + ', '.join(f'{k} {[round(x) for x in v]}' for k, v in times.items()), flush=True)
+    check(min(sum(times.values(), [])) >= 0, 'script: every silent start happened, with it, without it and in our browser')
+    check(m['with'] - m['without'] <= 50, f'script: no delay (Edge, medians: {m["with"]:.0f} ms with it, {m["without"]:.0f} ms without; our browser {m["browser"]:.0f} ms)')
 
 
 def main():

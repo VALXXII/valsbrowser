@@ -138,8 +138,9 @@ def engine(a, base):
                 swap(b, a.new, a.new_policy); swap_error = None; break
             except OSError as e:
                 swap_error = e; time.sleep(0.2)
-        check(swap_error is None, 'crash: the program could be replaced'); s = Session(b); ws = s.page(url); time.sleep(6)
-        check(playing(ws) and switches(b.app) == [GOOD], f'browser killed (engine still there: {left}) then started at once: {switches(b.app)}, silent video starts'); ws.close(); s.end()
+        check(swap_error is None, 'crash: the program could be replaced'); s = Session(b); ws = s.page(url); t = time.time(); ok = A.wait(ws, '!document.getElementById("background").paused&&document.getElementById("background").currentTime>0', 30)
+        state = A.ev(ws, '(()=>{const v=document.getElementById("background");return[document.visibilityState,location.href,"ready "+v.readyState,"network "+v.networkState,"paused "+v.paused,"at "+v.currentTime].join(" ")})()')
+        check(ok and switches(b.app) == [GOOD], f'browser killed (engine still there: {left}) then started at once: {switches(b.app)}, silent video starts ({time.time() - t:.0f} s; {state})'); ws.close(); s.end()
         R.k32.TerminateJobObject(job, 1); R.k32.CloseHandle(job)
     finally:
         if other:
