@@ -345,12 +345,12 @@ class Browser:
         assert pathlib.Path(env['LOCALAPPDATA']).resolve().is_relative_to(ROOT / 'build'), 'never the real user folders'
         return env
 
-    def start(self, cdp_port):
+    def start(self, cdp_port, args=()):
         assert not self.pid
         si = STARTUPINFO(); si.cb = ctypes.sizeof(si); si.lpDesktop = 'WinSta0\\' + self.desk_name
         pi = PROCESS_INFORMATION()
         block = ''.join(f'{k}={v}\0' for k, v in sorted(self.env(cdp_port).items(), key=lambda kv: kv[0].upper())) + '\0'
-        line = ctypes.create_unicode_buffer(subprocess.list2cmdline([str(self.app / 'browser.exe')]))
+        line = ctypes.create_unicode_buffer(subprocess.list2cmdline([str(self.app / 'browser.exe'), *args]))
         self.job = new_job()
         # CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED: in its job before it runs a single instruction
         if not k32.CreateProcessW(None, line, None, None, False, 0x00000400 | 0x00000004, ctypes.create_unicode_buffer(block),
