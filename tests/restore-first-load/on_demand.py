@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Restored tabs load at their first click: the REAL browser and engine, on a Windows desktop of its own (never displayed).
+
+At the start only the tab on screen loads (both pages of a split view); the others are there with their title and have no
+page until they are shown (src/main.cpp TabsToLoad). A local server of this script counts what is really asked for.
+
+  start      five tabs: one page asked for, one page in the engine, the session file untouched
+  killed     the browser killed right after its start, several times in a row: the five tabs still in the file
+  closed     closed normally: addresses, order and active tab the same, the titles kept
+  click      two fast clicks on a waiting tab: its page asked for once and shown, the others still wait
+  split      a split view on screen: its two pages, not the others
+  other      with --other <build of the published version's session code>: it reads the file written here with every tab,
+             and this build reads the file that one wrote (going back and forth after an update)
+
+Same harness as run.py (its desktop, its job object, its redirected user folders), plus the agent guard: no agent of this
+computer. Before the fix « start » fails: every page is asked for at once.
+  python -I tests/restore-first-load/on_demand.py --build build/restore-on-demand-app [--other build/main-app]
+Exit code 0 = every check passed. Screen-free: allowed in the daytime.
+"""
+from __future__ import annotations
+import argparse
+import http.server
+import importlib.util
+import pathlib
+import sys
+import threading
+import time
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / 'tests' / 'agent-guard'))
+import agent_guard as G   # noqa: E402
+_spec = importlib.util.spec_from_file_location('restore_first_load_run', HERE / 'run.py')
+R = importlib.util.module_from_spec(_spec); sys.modules[_spec.name] = R; _spec.loader.exec_module(R)
+SHORTCUT, SELECT_TAB = 0x8001, 3010   # src/main.cpp Shortcut (WM_APP+1), SelectTabBase
+failures = 0
+
+
+def check(ok, what):
+    global failures
+    print(('ok   ' if ok else 'FAIL ') + what, flush=True)
+    failures += 0 if ok else 1
+    return bool(ok)
+
+
+def wait(pred, seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        if pred():
+            return True
+        time.sleep(0.1)
+    return bool(pred())
+
+
+class Site:
+    def __init__(self):
+        self.hits = []; site = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                known = self.path.startswith('/p/')
+                if known:
+                    site.hits.append(self.path)
+                n = self.path.rsplit('/', 1)[-1]
+                body = f'<!doctype html><meta charset="utf-8"><title>Page « {n} »</title><body><h1>{n}</h1></body>'.encode() if known else b''
+                self.send_response(200 if known else 404); self.send_header('Content-Type', 'text/html; charset=utf-8')
+                self.send_header('Content-Length', str(len(body))); self.send_header('Cache-Control', 'no-store'); self.end_headers(); self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+        self.httpd = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.base = f'http://127.0.0.1:{self.httpd.server_address[1]}'
+
+    def url(self, i):
+        return f'{self.base}/p/{i}'
+
+
+class Browser(R.Browser):
+    """run.py's browser with the agent guard on its environment and its processes."""
+
+    def env(self, cdp_port):
+        self.guarded = G.secure_env(super().env(cdp_port), work=self.app.parent, exe=self.app / 'browser.exe', agent=False)
+        return self.guarded
+
+    def start(self, cdp_port):
+        t0 = super().start(cdp_port)
+        self.guard = G.watch(self.pid, self.guarded, log=self.log, work=self.app.parent, expect_agent=False)
+        return t0
+
+    def write_settings(self, adblock=True):
+        super().write_settings(adblock)
+        with open(self.app / 'settings', 'a', encoding='utf-8', newline='\n') as f:
+            f.write('restore-tabs=1\nconfirm-close-tabs=0\n')
+
+    def seed(self, text):
+        self.write_session(None); (self.app / 'session').write_text(text, encoding='utf-8', newline='\n')
+
+    def saved(self):
+        """The window's session: its own file under sessions/, else the file it was started on."""
+        d = self.app / 'sessions'
+        files = [f for f in d.iterdir() if f.is_file() and not f.suffix] if d.is_dir() else []
+        f = files[0] if len(files) == 1 else self.app / 'session'
+        return f.read_text(encoding='utf-8') if f.exists() and len(files) <= 1 else ''
+
+    def kill(self):
+        R.k32.TerminateJobObject(self.job, 1); R.k32.WaitForSingleObject(self.hproc, 10000)
+        R.k32.CloseHandle(self.job); R.k32.CloseHandle(self.hproc); self.pid, self.hproc, self.job = 0, None, None
+        time.sleep(1.0)
+
+    def tab(self, n):
+        h = self.main_window(); self.desk(lambda: R.u32.PostMessageW(h, SHORTCUT, SELECT_TAB + n, 0))
+
+
+def session(urls, active, groups=''):
+    return f'browser-session-2\n{active}\n{len(urls)}\n' + ''.join(f'"{u}"\n' for u in urls) + (groups or '0\n')
+
+
+def parts(text):
+    """(active, addresses, titles) of a session file."""
+    lines = text.split('\n')
+    if len(lines) < 3 or lines[0] != 'browser-session-2':
+        return -1, [], []
+    n = int(lines[2]); rest = lines[3 + n:]
+    at = next((i for i, l in enumerate(rest) if l.startswith('titles ')), None)
+    return int(lines[1]), [l.strip('"') for l in lines[3:3 + n]], [l[1:-1] for l in rest[at + 1:at + 1 + n]] if at is not None else []
+
+
+def launched(b, site, wanted, settle=4.0):
+    """Starts the browser; waits for the pages wanted, then `settle` more seconds. Returns the DevTools port."""
+    site.hits.clear(); cdp = R.free_port(); at = b.log.stat().st_size if b.log.exists() else 0
+    b.start(cdp)
+    log = lambda: b.log.read_bytes()[at:].decode('utf-8', 'replace') if b.log.exists() else ''
+    check(wait(lambda: all(f'NAVIGATION OK {u}' in log() for u in wanted), 60), f'     loaded by itself: {", ".join(u.rsplit("/", 1)[-1] for u in wanted)}')
+    time.sleep(settle)
+    return cdp
+
+
+def run(build, other):
+    site = Site(); urls = [site.url(i) for i in range(5)]; b = Browser(build, 'on-demand')
+    try:
+        b.fresh(); b.write_settings(False); b.seed(session(urls, 1))
+        cdp = launched(b, site, [urls[1]])
+        check(site.hits == ['/p/1'], f'start: five tabs, one page asked for, the one on screen ({site.hits})')
+        check(len(R.page_targets(cdp)) == 1, f'start: one page in the engine ({len(R.page_targets(cdp))})')
+        check(parts(b.saved())[:2] == (1, urls), 'start: the session still has the five tabs')
+        b.kill()
+        for pause in (0.3, 1.0, 2.5):   # killed during the start, just after, and once the first automatic save may run
+            b.start(R.free_port()); time.sleep(pause); b.kill()
+        check(parts(b.saved())[:2] == (1, urls), 'killed three more times during and just after the start: the five tabs, in order, the same one active')
+        launched(b, site, [urls[1]], 1.0); check(b.quit(), 'closed normally')
+        active, saved, titles = parts(b.saved())
+        check((active, saved) == (1, urls) and len(titles) == 5 and titles[1] == 'Page « 1 »', f'closed: addresses, order and active tab the same, the title kept ({titles})')
+
+        cdp = launched(b, site, [urls[1]], 1.0); b.tab(3); b.tab(3)
+        check(wait(lambda: '/p/3' in site.hits, 20), 'click: the waiting tab asks for its page')
+        time.sleep(3)
+        check(sorted(site.hits) == ['/p/1', '/p/3'], f'click: two fast clicks, its page once, the other tabs still wait ({site.hits})')
+        shown = [t['url'] for t in R.page_targets(cdp) if R.document_of(t)['state'] == 'complete']
+        check(sorted(shown) == sorted([urls[1], urls[3]]), f'click: two pages in the engine ({shown})')
+        check(b.quit(), 'closed normally')
+        text = b.saved(); active, saved, titles = parts(text)
+        check((active, saved) == (3, urls) and len(titles) == 5 and titles[1] == 'Page « 1 »' and titles[3] == 'Page « 3 »', f'closed: the tab chosen is the active one, its title kept ({titles})')
+
+        if other:
+            o = Browser(other, 'on-demand-other')
+            try:
+                o.fresh(); o.write_settings(False); o.seed(text); launched(o, site, [urls[3]], 6.0)
+                check(o.quit() and parts(o.saved())[:2] == (3, urls), 'other: the published version reads this file, every tab in its place, the same one active')
+                back = o.saved()
+            finally:
+                o.close()
+            b.seed(back); launched(b, site, [urls[3]], 2.0)
+            check(site.hits == ['/p/3'], f'other: its file read back here: one page asked for ({site.hits})')
+            check(b.quit() and parts(b.saved())[:2] == (3, urls), 'other: … and every tab still there')
+
+        b.seed(session(urls, 1, '1\n0 2 1 1 2 1\n')); launched(b, site, [urls[1], urls[2]])
+        check(sorted(site.hits) == ['/p/1', '/p/2'], f'split: a split view on screen: its two pages, not the others ({site.hits})')
+        check(b.quit() and '\n1\n0 2 1 1 2 1\n' in b.saved(), 'split: the group saved as it was')
+        G.check_log(b.log, None, expect_agent=False); G.check_agents_quiet(b.log); check(True, 'agent guard: no agent of this computer')
+    finally:
+        b.close(); site.httpd.shutdown()
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--build', required=True, help='a build folder (tools/release/build.py --out)')
+    p.add_argument('--other', help="a build of main before this change: the published version's session code")
+    a = p.parse_args()
+    folders = [(ROOT / x).resolve() if x else None for x in (a.build, a.other)]
+    for f in folders:
+        assert f is None or (f / 'browser.exe').is_file(), f'no browser.exe in {f}'
+    R.WORK.mkdir(parents=True, exist_ok=True)
+    run(*folders)
+    print(f'{"FAIL" if failures else "PASS"} restore on demand: {failures} failure(s)', flush=True)
+    return 1 if failures else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -408,6 +408,8 @@ public:
         if (items_.size() >= Limit) Evict();
         Add(page);
     }
+    // The remembered title of a page, empty when unknown (a restored tab saved without its title).
+    std::wstring TitleOf(const std::wstring& url) const { const auto* v = FindKey(Key(url)); return v ? v->title : std::wstring(); }
     // Whether any remembered page still belongs to `site` (see SiteOf).
     bool HasSite(const std::wstring& site) const { for (auto& v : items_) if (SiteOf(v.url) == site) return true; return false; }
     void Clear() { items_.clear(); keys_.clear(); index_.clear(); }

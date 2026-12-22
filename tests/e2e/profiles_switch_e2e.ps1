@@ -258,6 +258,8 @@ try {
   $Shortcut = 0x8001; $NextTab = 0x5D; $SelectTabBase = 3010; $CloseTab = 0x57
   function Cmd([int]$procId, [int]$cmd) { [Wsqa]::PostMessage((Main $procId), $Shortcut, [IntPtr]$cmd, [IntPtr]::Zero) | Out-Null }
   SeedT; $A = StartA '--workspace-test'
+  # A restored tab loads at its first click: the two others shown once first, so T1 measures switches between loaded tabs.
+  foreach ($n in 1, 2, 0) { Cmd $A.Id ($SelectTabBase + $n); Start-Sleep -Milliseconds 2500 }
   $r0 = [Wsqa]::Row((Main $A.Id), 0.86)
   Check ($r0[1] -gt 20 -and $r0[3] -lt 12) ("T setup: Personnel shows its blue stripes, sharp (blue {0:N0}% mixed {1:N1}%)" -f $r0[1], $r0[3])
   $s0 = TState $A.Id; $tab0 = TCount 'TRANSITION tab'
@@ -320,6 +322,7 @@ try {
   Procs | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; Start-Sleep 1
   # T6: the app's « Réduire les animations »: a profile switch is an opacity fade only; a tab switch still nothing.
   SeedT -Reduced; $A = StartA '--workspace-test'
+  foreach ($n in 1, 0) { Cmd $A.Id ($SelectTabBase + $n); Start-Sleep -Milliseconds 2500 }   # loaded once, as in T1
   $c6 = (TState $A.Id).Captures
   $f = Frames $A.Id { Cmd $A.Id ($SelectTabBase + 1) }
   Check ($f.MaxMixed -lt 12 -and (TState $A.Id).Captures -eq $c6) ("T6 reduced motion: tab switch immediate, no capture (worst mixed {0:N1}%)" -f $f.MaxMixed)

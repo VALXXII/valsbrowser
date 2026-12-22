@@ -152,6 +152,13 @@ def session(urls, active=0):
     return 'browser-session-2\n%d\n%d\n%s0\n' % (active, len(urls), ''.join('"%s"\n' % u for u in urls))
 
 
+def open_every_tab():
+    """Restored tabs load at their first click: each tab of each window shown once (Ctrl+2, Ctrl+3, back to Ctrl+1)."""
+    for tab in (1, 2, 0):
+        for _, hwnd in windows(): u32.PostMessageW(hwnd, 0x8001, 3010 + tab, 0)   # src/main.cpp Shortcut, SelectTabBase
+        time.sleep(1.5)
+
+
 def settings(restore):
     with open(os.path.join(FIX, 'settings'), 'w', newline='\n') as f:
         f.write('browser-settings 1\nrestore-tabs=%d\nconfirm-close-tabs=0\n' % (1 if restore else 0))
@@ -184,6 +191,9 @@ def main():
     # ---- Start: both windows back, every tab moves by itself ----------------------------------------------------------
     t0 = time.time(); p, since = start(env)
     check(wait(lambda: live('wcrasha') and live('wcrashb'), 45), 'one start brings both windows back (one adopted, one relaunched)')
+    first = {'/%s/1' % w for w in ('a', 'b')}; later = {'/%s/%d' % (w, n) for w in ('a', 'b') for n in (2, 3)}
+    check(wait(lambda: first <= requested_since(t0), 40) and not later & requested_since(t0), 'each window loads its tab on screen only (%s)' % sorted(requested_since(t0)))
+    open_every_tab()
     every = {m for _, moved in plan.values() for m in moved}
     check(wait(lambda: every <= requested_since(t0), 40), 'every tab moved by itself, the background ones included (%d of %d pages)' % (len(every & requested_since(t0)), len(every)))
     # ---- Saved while browsing: within the automatic save's delay (2 s after the last change, checked 4 times a second) --
@@ -203,6 +213,8 @@ def main():
     check(left == ['wcrasha', 'wcrashb'], 'the killed windows leave their two sessions (sidecars aside): %s' % left)
     t1 = time.time(); p, since2 = start(env)
     check(wait(lambda: live('wcrasha') and live('wcrashb'), 45) and wait(lambda: len(windows()) == 2, 20), 'after the crash, the next start brings both windows back')
+    check(wait(lambda: {'/a/1-moved', '/b/1-moved'} <= requested_since(t1), 40), '  … each on its first tab, at the page it had moved to')
+    open_every_tab()
     check(wait(lambda: every <= requested_since(t1), 40), 'each window loads the pages its tabs had moved to (%d of %d)' % (len(every & requested_since(t1)), len(every)))
 
     # ---- « Rouvrir les onglets » off: killed again, nothing comes back ------------------------------------------------

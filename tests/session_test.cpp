@@ -34,6 +34,26 @@ int main(){
      std::stringstream old;old<<"browser-session-2\n1\n3\n"<<std::quoted(std::string("https://a.test/"))<<'\n'<<std::quoted(huge)<<'\n'<<std::quoted(std::string("https://c.test/"))<<"\n0\n";
      auto kept=Read(old);assert(kept.urls==std::vector<std::string>({"https://a.test/","","https://c.test/"})&&kept.active==1);
      const std::string edge(MaxUrlBytes,'b');State exact{{edge},0,{}};std::stringstream e;Write(e,exact);assert(Read(e).urls==exact.urls);}   // exactly 1 MB: kept
+    // Restored tabs load at their first click: their titles are kept after the groups (quotes, accents, a line break).
+    {State named{{"https://a.test/","","https://c.test/"},2,{{0,{0,2},{1,1}}},{"A « \"quoted\" » \\ é","","Line\nbreak"}};std::stringstream file;Write(file,named);auto back=Read(file);
+     assert(back.urls==named.urls&&back.active==2&&back.groups.size()==1&&back.titles==named.titles);
+     // Again and again without opening anything (several restarts): the same file.
+     std::string first=file.str(),text=first;for(int i=0;i<5;++i){std::istringstream in(text);auto s=Read(in);std::ostringstream out;Write(out,s);text=out.str();}assert(text==first);
+     // Going back to the published version: it reads the same lines and stops after the groups. The part it reads is
+     // byte for byte what it would have written itself.
+     State plain{named.urls,named.active,named.groups};std::ostringstream published;Write(published,plain);
+     assert(first.rfind(published.str(),0)==0&&first.substr(published.str().size()).rfind("titles 3\n",0)==0);
+     // A file of the published version: its tabs and groups, no title.
+     std::istringstream old(published.str());auto kept=Read(old);assert(kept.urls==named.urls&&kept.groups.size()==1&&kept.titles.empty());}
+    // No title known: the file is exactly the published version's (nothing rewritten for it). One title per tab, or none.
+    {State bare{{"https://a.test/"},0,{},{""}};std::ostringstream one,two;Write(one,bare);Write(two,State{{"https://a.test/"},0,{}});assert(one.str()==two.str());
+     State short_{{"https://a.test/","https://b.test/"},0,{},{"A"}};std::ostringstream three;Write(three,short_);assert(three.str().find("titles")==std::string::npos);}
+    // Damaged titles drop the titles, never the tabs nor the groups.
+    for(const auto* bad:{"titles 3\n\"a\"\n\"b\"\n\"c\"\n","titles 2\n\"a\"\n","titles -1\n","titles\n","tab 2\n\"a\"\n\"b\"\n","titles 2\n\"a\"\n\"b"}){
+        std::istringstream input(std::string("browser-session-2\n1\n2\n\"a\"\n\"b\"\n1\n0 2 0 1 1 1\n")+bad);auto partial=Read(input);assert(partial.urls.size()==2&&partial.active==1&&partial.groups.size()==1&&partial.titles.empty());}
+    // A huge title is cut on a whole character; 128 titled tabs come back.
+    {std::string huge;while(huge.size()<3000)huge+="é";State big;big.urls.resize(128,"https://example.org/");big.titles.resize(128,"x"+huge);std::stringstream file;Write(file,big);auto back=Read(file);
+     assert(back.urls.size()==128&&back.titles.size()==128&&back.titles[0].size()<=MaxTitleBytes&&back.titles[0]==("x"+huge).substr(0,511));}
     // SEC-21: a saved address the engine refuses is restored as a new tab (RestoreSession's filter), not replayed into
     // Navigate at every start; the other tabs and the tab count (so the split groups) are kept.
     {State saved{{"http://","https://ok.test/","https://a b/","https://1.2.3.4.5/",""},1,{}};std::stringstream file;Write(file,saved);auto back=Read(file);

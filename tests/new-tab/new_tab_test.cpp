@@ -242,7 +242,8 @@ int wmain(int argc, wchar_t** argv) {
         // NewTab without an engine: nothing held, nothing opened later (as before).
         NewTab(L""); NewTab(L"https://internal.test/", -1, L"x");
         environment.set(&engine); EngineReady(); Pump(60);
-        Expect(pages.size() == 4 && engine.creates == 4, "start: the two restored tabs AND the two new tabs asked before the engine was ready, nothing for the internal calls (" + std::to_string(pages.size()) + " tabs, " + std::to_string(engine.creates) + " started)");
+        // The restored tabs are there and wait for their first click: only the two new tabs start (tests/restore-first-load/on_demand_test.cpp).
+        Expect(pages.size() == 4 && engine.creates == 2, "start: the two restored tabs AND the two new tabs asked before the engine was ready, nothing for the internal calls (" + std::to_string(pages.size()) + " tabs, " + std::to_string(engine.creates) + " started)");
         Expect(current == (int)pages.size() - 1 && pages.back()->home, "start: the last new tab asked for is the one shown");
         bool internal = false; for (auto& t : pages) internal |= t->uri == L"https://internal.test/";
         Expect(!internal, "start: an internal NewTab without an engine never comes back later");
@@ -254,7 +255,7 @@ int wmain(int argc, wchar_t** argv) {
         const int c0 = engine.creates; Command('T'); OpenHandedTarget(L"https://handed.test/");
         environment.set(&engine); EngineReady(); Pump(60);
         std::string order; for (auto& t : pages) order += " " + (t->home ? std::string("new") : ::Utf8(t->uri));
-        Expect(pages.size() == 5 && engine.creates == c0 + 5 && pages[2]->uri == L"https://link.test/" && pages[3]->home && pages[4]->uri == L"https://handed.test/",
+        Expect(pages.size() == 5 && engine.creates == c0 + 3 && pages[2]->uri == L"https://link.test/" && pages[3]->home && pages[4]->uri == L"https://handed.test/",
                "start with a link: restored, the link, then the new tab and the handed link asked meanwhile, once each (" + order + ")");
         Expect(current == 4, "start with a link: the last one asked for is shown");
     }

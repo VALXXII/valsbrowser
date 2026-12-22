@@ -59,6 +59,9 @@ namespace Hosted::settings_layout_keep_test {
 namespace Hosted::new_tab_test {
 #include "../new-tab/new_tab_test.cpp"
 }
+namespace Hosted::on_demand_test {
+#include "../restore-first-load/on_demand_test.cpp"
+}
 namespace Hosted::duplicate_tab_test {
 #include "../ui/duplicate_tab_test.cpp"
 }
@@ -99,6 +102,7 @@ int wmain(int argc, wchar_t** argv) {
     HOSTED(history_undo_test)
     HOSTED(settings_layout_keep_test)
     HOSTED(new_tab_test)
+    HOSTED(on_demand_test)
     HOSTED(duplicate_tab_test)
     HOSTED(tabs_qa_test)
     HOSTED(layout_glide_test)
