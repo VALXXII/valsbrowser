@@ -422,6 +422,13 @@ inline void KeyedDrawer(HWND window){
     SetWindowLongPtrW(window,GWL_EXSTYLE,GetWindowLongPtrW(window,GWL_EXSTYLE)|WS_EX_LAYERED);
     SetLayeredWindowAttributes(window,drawerKey,0,LWA_COLORKEY);
 }
+// The opacity of a whole layered window. The value it already has is not sent again: Windows composes the screen again for
+// every call, even one that changes nothing on a hidden window (22 Dec 2026: the closed dialogs, at each step of the sound icon).
+inline void WindowAlpha(HWND window,BYTE alpha){
+    if(!window)return;COLORREF key=0;BYTE has=0;DWORD flags=0;
+    if(GetLayeredWindowAttributes(window,&key,&has,&flags)&&flags==LWA_ALPHA&&has==alpha)return;
+    SetLayeredWindowAttributes(window,0,alpha,LWA_ALPHA);
+}
 // A region mirrored in a `width` px wide window (pixel x <-> width - 1 - x), exactly: GDI's own round rectangles are not
 // symmetric pixel for pixel, so a mirrored corner is the other one reflected, never drawn again.
 inline HRGN MirroredRegion(HRGN source,int width){

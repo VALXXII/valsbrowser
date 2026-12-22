@@ -11,6 +11,23 @@
 //      channel, the rounding of one more blend); <out>\step-*.png.
 // Usage: icon_layer_test <repo root> <out folder>
 // Linked with the browser's manifest (icon_layer_test.rc): without it Windows refuses a layered child window.
+#include <windows.h>
+// Every call that makes Windows draw, move or blend a window again is counted, unless it is for the icon's own surface: the
+// closed dialogs got their opacity again at each step (14 % of a core on the test server, and a new composition each time).
+static int otherWindows = 0; static const char* lastOther = "";
+static void Touch(HWND h, const char* call) { wchar_t c[40]{}; if (h) GetClassNameW(h, c, 40); if (lstrcmpW(c, L"BrowserSoundIcon")) { ++otherWindows; lastOther = call; } }
+static BOOL WINAPI CountedAlpha(HWND h, COLORREF k, BYTE a, DWORD f) { Touch(h, "SetLayeredWindowAttributes"); return SetLayeredWindowAttributes(h, k, a, f); }
+static BOOL WINAPI CountedPos(HWND h, HWND z, int x, int y, int w, int t, UINT f) { Touch(h, "SetWindowPos"); return SetWindowPos(h, z, x, y, w, t, f); }
+static BOOL WINAPI CountedShow(HWND h, int c) { Touch(h, "ShowWindow"); return ShowWindow(h, c); }
+static BOOL WINAPI CountedInvalidate(HWND h, const RECT* r, BOOL e) { Touch(h, "InvalidateRect"); return InvalidateRect(h, r, e); }
+static BOOL WINAPI CountedRedraw(HWND h, const RECT* r, HRGN g, UINT f) { Touch(h, "RedrawWindow"); return RedrawWindow(h, r, g, f); }
+static BOOL WINAPI CountedLayer(HWND h, HDC d, POINT* p, SIZE* s, HDC m, POINT* q, COLORREF k, BLENDFUNCTION* b, DWORD f) { Touch(h, "UpdateLayeredWindow"); return UpdateLayeredWindow(h, d, p, s, m, q, k, b, f); }
+#define SetLayeredWindowAttributes CountedAlpha
+#define SetWindowPos CountedPos
+#define ShowWindow CountedShow
+#define InvalidateRect CountedInvalidate
+#define RedrawWindow CountedRedraw
+#define UpdateLayeredWindow CountedLayer
 #include "../../src/main.cpp"
 #include <cstdio>
 #if __has_include("../../src/audio-icon-layer.h")
@@ -33,9 +50,9 @@ static void Sound(Tab& t, bool on) {
     const auto now = NativeChrome::Motion::Now(); t.audio.site = L"video.test"; t.audio.report.playing = on ? 1 : 0; t.audio.report.video = on ? 1 : 0; t.audio.report.longest = on ? 600 : 0;
     t.audio.SetAudible(on, now); RefreshAudio();
 }
-struct Count { int paints; long long steps; };
-static Count During(int ms) { const int p = chromePaints; const long long s = IconSteps(); Pump(ms); return {chromePaints - p, IconSteps() - s}; }
-static std::string Say(const Count& c) { return std::to_string(c.paints) + " window paints, " + std::to_string(c.steps) + " icon steps"; }
+struct Count { int paints; long long steps; int others; };
+static Count During(int ms) { const int p = chromePaints, o = otherWindows; const long long s = IconSteps(); Pump(ms); return {chromePaints - p, IconSteps() - s, otherWindows - o}; }
+static std::string Say(const Count& c) { return std::to_string(c.paints) + " window paints, " + std::to_string(c.steps) + " icon steps, " + std::to_string(c.others) + " calls on other windows" + (c.others ? std::string(" (last: ") + lastOther + ")" : ""); }
 
 #ifdef ICON_HAS_LAYER
 static bool SavePixels(IWICImagingFactory* wic, const std::wstring& path, std::vector<uint32_t>& px, UINT w, UINT h) {
@@ -100,7 +117,7 @@ int wmain(int argc, wchar_t** argv) {
     NativeUI::ConfigureFullClientFrame(window); NativeUI::RoundNatively(window);
     if (FAILED(chrome.Init(window, base))) { std::fputs("FAIL: chrome\n", stderr); return 1; }
     motion.SetReducedMotion(false); chrome.SetMotion(&motion); UpdateFont();
-    CreateDownloadPanel(); CreateSettingsPanel(); CreateHistoryPanel(); CreateBookmarkSurfaces();
+    CreateDownloadPanel(); CreateSettingsPanel(); CreateHistoryPanel(); CreateBookmarkSurfaces(); CreateElementSurfaces();
     for (int i = 0; i < 3; ++i) { auto t = std::make_shared<Tab>(); t->title = L"Onglet " + std::to_wstring(i + 1); t->home = false; t->uri = L"https://video.test/"; t->revealed = true; t->usedAt = ++useClock; pages.push_back(t); }
     current = 1; using BrowserSettings::TabsPosition; settings.tabsPosition = TabsPosition::Top; ApplyLayout();
     ShowWindow(window, SW_SHOWNORMAL); Layout(); Pump(1200);
@@ -114,6 +131,7 @@ int wmain(int argc, wchar_t** argv) {
         const bool shown = chrome.RegionRect('V').right > chrome.RegionRect('V').left;
         std::printf("     %s, %s\n", what.c_str(), shown ? "button shown" : "no sound button in this layout");
         Expect(c.paints == 0, what + ": the window is never painted for the icon");
+        Expect(c.others == 0, what + ": no other window is touched for the icon");
         if (shown) Expect(IconSurface() && c.steps >= 38 && c.steps <= 46, what + ": the icon keeps its rhythm (72 steps in 5 s)");
     }
     settings.tabsPosition = TabsPosition::Top; ApplyLayout(); Layout(); Pump(1200);
