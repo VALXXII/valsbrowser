@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -64,6 +65,14 @@ def serve():
 
 class Browser(R.Browser):
     policy = None
+
+    def start(self, cdp_port, args=()):
+        """As the shared harness, with arguments after browser.exe (its command line is made by R.subprocess.list2cmdline)."""
+        R.subprocess = types.SimpleNamespace(list2cmdline=lambda c: subprocess.list2cmdline([*c, *args]))
+        try:
+            return super().start(cdp_port)
+        finally:
+            R.subprocess = subprocess
 
     def env(self, cdp_port):
         e = super().env(cdp_port)
@@ -139,10 +148,14 @@ def cases(ws):
     ev(ws, 'document.getElementById("below").scrollIntoView()'); time.sleep(2)
     m = ev(ws, 'state()')['m']; got['below_in_view'] = m['below']['playing']; got['lazy_in_view'] = m['lazy']['playing']
     ev(ws, 'scrollTo(0,0)'); active = ev(ws, 'navigator.userActivation.hasBeenActive')
-    for t in ('mousePressed', 'mouseReleased'):
-        ws.call('Input.dispatchMouseEvent', {'type': t, 'x': 600, 'y': 40, 'button': 'left', 'clickCount': 1})
+    click(ws, 600, 40)
     got['sound_after_click'] = ev(ws, 'document.getElementById("sound_attr").play().then(()=>true,()=>false)')
     return got, s['started'], active
+
+
+def click(ws, x, y):
+    for t in ('mousePressed', 'mouseReleased'):
+        ws.call('Input.dispatchMouseEvent', {'type': t, 'x': x, 'y': y, 'button': 'left', 'clickCount': 1})
 
 
 SILENT = ['background', 'muted_attr', 'muted_no_playsinline', 'muted_preload_none', 'muted_preload_metadata', 'unmuted_later', 'script_muted',
