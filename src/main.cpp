@@ -564,8 +564,9 @@ constexpr UINT_PTR ContentReadyTimerId=0x5053; void ContentReadyTick();
 void BeginContentTransition(ContentTransition::Kind kind);void RevealContentTransition();void ContentTransitionInput(const wchar_t* what);void CancelContentTransition(const wchar_t* why);
 // Internal selections that complete a profile switch (its session restored when its engine is ready, the tab chosen
 // in another profile's preview) keep the profile transition; only another selection cancels it.
+ULONGLONG loadShownAt=0;constexpr UINT CloseSettleMs=300; /* the tab shown because the active one closed asks for its page once the closing pauses this long: ten tabs closed in a row load the last one only; a tab chosen loads at once */
 int keepContentTransition=0; unsigned selectedSerial=0; /* the tab Select showed last (indices shift on close / move) */ struct KeepContentTransition{KeepContentTransition(){++keepContentTransition;}~KeepContentTransition(){--keepContentTransition;}};
-void Select(int n){if(n<0||n>=(int)pages.size()||halted)return;if(WorkspaceParked()){current=n;pages[n]->usedAt=++useClock;return;}if(pages[n]->serial!=selectedSerial&&!keepContentTransition)CancelContentTransition(L"tab selected");selectedSerial=pages[n]->serial; /* a tab switch is immediate: no blur, no capture; a profile transition still on screen never covers the chosen tab */KeepAddressDraft(true); /* QA Adresse 2: the text typed in the tab we leave stays with it */const bool other=n!=current;editing=false;ShowWindow(address,SW_HIDE);current=n;ClearChromeMotion();motion.SelectTab((int)pages[n]->serial,NativeChrome::Motion::Now());ScheduleMotion(NativeChrome::Motion::Now());pages[n]->usedAt=++useClock;ApplyPages();Update();auto t=Active();TabShown(t);const bool draft=other&&t->addressDraft.kept&&t->addressDraft.refocus&&!InFullscreen(); /* back to a tab left while typing: the field and its text, not the page */if(!draft&&t->controller.p&&PageShown(*t))Check(t->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC),L"MoveFocus");else if(!draft&&t->waiting&&!keepContentTransition)t->focusFrom=keyboardFocus;ElementsTabChanged();AnnotationTabChanged();if(draft)RestoreAddressDraft();}
+void Select(int n){if(n<0||n>=(int)pages.size()||halted)return;if(WorkspaceParked()){current=n;pages[n]->usedAt=++useClock;return;}if(pages[n]->serial!=selectedSerial&&!keepContentTransition)CancelContentTransition(L"tab selected");selectedSerial=pages[n]->serial; /* a tab switch is immediate: no blur, no capture; a profile transition still on screen never covers the chosen tab */KeepAddressDraft(true); /* QA Adresse 2: the text typed in the tab we leave stays with it */const bool other=n!=current;editing=false;loadShownAt=0;ShowWindow(address,SW_HIDE);current=n;ClearChromeMotion();motion.SelectTab((int)pages[n]->serial,NativeChrome::Motion::Now());ScheduleMotion(NativeChrome::Motion::Now());pages[n]->usedAt=++useClock;ApplyPages();Update();auto t=Active();TabShown(t);const bool draft=other&&t->addressDraft.kept&&t->addressDraft.refocus&&!InFullscreen(); /* back to a tab left while typing: the field and its text, not the page */if(!draft&&t->controller.p&&PageShown(*t))Check(t->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC),L"MoveFocus");else if(!draft&&t->waiting&&!keepContentTransition)t->focusFrom=keyboardFocus;ElementsTabChanged();AnnotationTabChanged();if(draft)RestoreAddressDraft();}
 // Move shared pointers, preserving the active WebView and its asynchronous callbacks.
 void MoveTab(int from,int to){
     if(halted||from<0||to<0||from>=(int)pages.size()||to>=(int)pages.size()||from==to)return;
@@ -703,7 +704,7 @@ ULONGLONG fullscreenTraceAt=0;
 std::wstring RectText(const RECT& r){return std::to_wstring(r.left)+L","+std::to_wstring(r.top)+L" "+std::to_wstring(r.right-r.left)+L"x"+std::to_wstring(r.bottom-r.top);}
 void FullscreenTraceBegin(bool on){fullscreenTraceAt=GetTickCount64();RECT r{};if(window)GetWindowRect(window,&r);Log(std::wstring(L"FULLSCREEN switch ")+(on?L"in":L"out")+L" from window "+RectText(r)+(window&&IsZoomed(window)?L" maximized":L" normal"));}
 void FullscreenStep(const std::wstring& what){if(!fullscreenTraceAt)return;const ULONGLONG ms=GetTickCount64()-fullscreenTraceAt;if(ms>2000){fullscreenTraceAt=0;return;}Log(L"FULLSCREEN step +"+std::to_wstring(ms)+L" ms "+what);}
-std::vector<std::shared_ptr<Tab>> TabsToLoad();void StartShownTabs();
+void StartShownTabs();void QueueShownTabs();
 void ApplyPages(){if(WorkspaceParked())return; /* a hidden profile's event: the window shows another profile */
     if(!window||halted)return;
     DissolveSmallGroups();if(!ResizePreviewValid())ClearResizePreview();auto v=CurrentSplit();auto active=Active();
@@ -748,7 +749,7 @@ void ApplyPages(){if(WorkspaceParked())return; /* a hidden profile's event: the 
     FocusHoles(true); // Mode Focus: Chromium may reset a page window's region when it resizes; the hole goes back at once
     SyncGrips(v);SyncCornerMasks();SidebarHoles();SyncSplitDecor();SyncStatusBubble();SyncScrollbars();AnnotationLayout();KeepChatAbovePages();InvalidateRect(window,nullptr,FALSE);
     SplitFramesEvaluate();splitFrames.Raise(); /* split view hover frames: they follow the panes and stay above a page window placed again */
-    if(!TabsToLoad().empty())Defer([]{StartShownTabs();}); /* on the next message: a tab only passed through (several closed at once, a link opened at the start) is not loaded */
+    QueueShownTabs();
 }
 // Separator grips. Pages are child windows of another process: over them the main
 // window gets no mouse input, so the 4 DIP gap alone would be the target. A layered
@@ -1430,6 +1431,16 @@ void CreateSuggestions(){
 // never became usable: removed without a recently-closed entry.
 enum class CloseReason { User, Script, Placeholder };
 bool KeepControllerForDownloads(const std::shared_ptr<Tab>& t);
+// The only page there is closes while the tab that takes its place still waits for its own: an engine with no page left
+// ends, and that tab would start it again. The closed page stays, hidden and silent, until the next one is there.
+void DeferAfter(UINT ms,std::function<void()> job);
+void CloseLastPage(const std::shared_ptr<Tab>& t){DeferAfter(100,[t]{const auto next=Active();if(!WorkspaceParked()&&next&&(next->waiting||next->starting))CloseLastPage(t);else t->controller->Close();});}
+bool KeepLastPage(const std::shared_ptr<Tab>& t){
+    bool waits=false;for(auto& p:pages)if(p!=t){if(p->controller.p)return false;waits=waits||p->waiting;}
+    if(!waits||WorkspaceParked())return false;
+    t->controller->put_IsVisible(FALSE);Com<ICoreWebView2_8> v8;if(t->view.p&&SUCCEEDED(t->view->QueryInterface(IID_ICoreWebView2_8,(void**)&v8.p))&&v8.p)v8->put_IsMuted(TRUE);
+    CloseLastPage(t);return true;
+}
 void CloseAt(int index,CloseReason why=CloseReason::User){if(halted||index<0||index>=(int)pages.size())return;
     popups.CancelTab(pages[index]->serial); /* a pending window.open whose opener or target closes: settled first */
     if(index>=(int)pages.size())return;
@@ -1438,8 +1449,8 @@ void CloseAt(int index,CloseReason why=CloseReason::User){if(halted||index<0||in
     if(why==CloseReason::User&&pages.size()==1&&settings.closeWithLastTab&&!smoke){Log(L"TABS last tab closed: closing the window");PostMessageW(window,WM_CLOSE,0,0);return;}
     CancelTabDrag();const bool active=index==current;int next=NativeChrome::SelectionAfterClose((int)pages.size(),current,index);
     {auto closing=pages[index];if(active&&closing->group){auto m=Members(closing->group);auto it=std::find(m.begin(),m.end(),closing);std::shared_ptr<Tab> heir=it!=m.end()&&it+1!=m.end()?*(it+1):it!=m.begin()&&it!=m.end()?*(it-1):nullptr;if(heir){const int j=TabIndexOf(heir);next=j>index?j-1:j;}}}
-    if(!WorkspaceParked()){motion.ClearInteractions();hover=pressed=keyboardFocus=0;}auto t=pages[index];if(why!=CloseReason::Placeholder&&!t->home&&!t->uri.empty()){if(closedTabs.size()==25)closedTabs.erase(closedTabs.begin());closedTabs.push_back({t->uri,t->title,index,WindowSessions::Closed::NowMs()});}ElementsTabClosed(t);FormsTabClosed(t);t->closed=true;t->favicon.Close();if(t->controller.p&&!KeepControllerForDownloads(t))t->controller->Close();pages.erase(pages.begin()+index);DissolveSmallGroups();RefreshAudio();
-    if(pages.empty()){current=-1;NewTab(NewTabTarget());}else if(active)Select(next);else{current=next;motion.SelectTab((int)pages[current]->serial,NativeChrome::Motion::Now());ApplyPages();Update();}
+    if(!WorkspaceParked()){motion.ClearInteractions();hover=pressed=keyboardFocus=0;}auto t=pages[index];if(why!=CloseReason::Placeholder&&!t->home&&!t->uri.empty()){if(closedTabs.size()==25)closedTabs.erase(closedTabs.begin());closedTabs.push_back({t->uri,t->title,index,WindowSessions::Closed::NowMs()});}ElementsTabClosed(t);FormsTabClosed(t);t->closed=true;t->favicon.Close();if(t->controller.p&&!KeepControllerForDownloads(t)&&!KeepLastPage(t))t->controller->Close();pages.erase(pages.begin()+index);DissolveSmallGroups();RefreshAudio();
+    if(pages.empty()){current=-1;NewTab(NewTabTarget());}else if(active){Select(next);loadShownAt=GetTickCount64()+CloseSettleMs;}else{current=next;motion.SelectTab((int)pages[current]->serial,NativeChrome::Motion::Now());ApplyPages();Update();}
 }
 enum ShortcutCommand { FocusChrome=3000, FindPage, PrintActive, FocusChromeBack, MoveTabLeft='{', MoveTabRight='}', SelectTabBase=3010, DuplicateTabCommand=3080 };
 std::vector<int> ShownPanels(){std::vector<int> out;auto v=CurrentSplit();if(v.group)for(auto& s:v.a.slots)if(!s.rail)out.push_back(TabIndexOf(v.members[s.member]));return out;}
@@ -3959,7 +3970,19 @@ void StartWaitingTab(const std::shared_ptr<Tab>& t){
     Log(L"TABS restored tab loads "+t->uri);if(t==Active()){RefreshTools();ScheduleMotion(NativeChrome::Motion::Now());}InvalidateChrome();
     StartTabPage(t,t->uri,nullptr);
 }
-void StartShownTabs(){for(auto& t:TabsToLoad())StartWaitingTab(t);}
+void StartShownTabs(){
+    const auto load=TabsToLoad();if(load.empty())return;
+    if(const ULONGLONG now=GetTickCount64();now<loadShownAt){DeferAfter((UINT)(loadShownAt-now),[]{StartShownTabs();});return;}
+    for(auto& t:load)StartWaitingTab(t);
+}
+// The tabs on screen changed (ApplyPages). The bar shows with the tab, at once; the page is asked for on the next
+// message: a tab only passed through (several closed at once, a link opened at the start) loads nothing, keeps no bar.
+void QueueShownTabs(){
+    const auto load=TabsToLoad();bool bar=false;
+    for(auto& t:pages)if(t->waiting&&!t->home){const bool shown=std::find(load.begin(),load.end(),t)!=load.end();if(!shown)t->loading.Clear();else if(!t->loading.IsLoading()){t->loading.Wait(NativeChrome::Motion::Now());bar=true;}}
+    if(bar)ScheduleMotion(NativeChrome::Motion::Now());
+    if(!load.empty())Defer([]{StartShownTabs();});
+}
 void CreateTab(std::wstring uri,int index,std::wstring title,const PopupHost::RequestPtr& popup){if(halted||!environment.p){if(popup)popups.Finish(popup,false);return;}const bool parked=WorkspaceParked(); /* a hidden profile's page opened a window: its tab, never the visible window's hover / toast */if(pages.size()>=128){if(popup)popups.Finish(popup,false);if(parked)Log(L"TABS limit reached in a hidden profile");else ShowTabLimitToast(uri);return;}if(!parked){motion.ClearInteractions();hover=pressed=keyboardFocus=0;}auto t=std::make_shared<Tab>();t->sandboxPending=sandboxNextTab&&IsSandboxUri(uri);if(IsSandboxUri(uri)&&!t->sandboxPending)uri.clear(); /* restored session or a page: never the sandbox */sandboxNextTab=false;t->uri=uri;t->home=uri.empty();t->everShown=t->home; /* a home tab shows something: never closed for a download */t->title=std::move(title);
     if(popup){t->home=false;t->blankIsHome=false;t->popupSetup=true;t->sandboxPending=false;popup->target=t->serial;Workspace* owner=static_cast<Workspace*>(const_cast<void*>(popup->owner));const unsigned serial=t->serial;
         popup->dropTarget=[owner,serial]{if(halted||WorkspaceDead(owner))return;WorkspaceScope scope(owner);Defer([serial]{DropPopupTarget(serial);});};}

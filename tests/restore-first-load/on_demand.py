@@ -9,6 +9,9 @@ page until they are shown (src/main.cpp TabsToLoad). A local server of this scri
   closed     closed normally: addresses, order and active tab the same, the titles kept
   click      two fast clicks on a waiting tab: its page asked for once and shown, the others still wait
   split      a split view on screen: its two pages, not the others
+  closes     ten tabs closed one after the other (Ctrl+W): of the tabs shown in between, only the last one loads
+  offline    no name resolves: the page on screen fails, a tab chosen still opens (a local one) or says why (another)
+  silent     the page on screen never answers: a tab chosen still opens, nothing lost at the close
   other      with --other <build of the published version's session code>: it reads the file written here with every tab,
              and this build reads the file that one wrote (going back and forth after an update)
 
@@ -19,12 +22,16 @@ Exit code 0 = every check passed. Screen-free: allowed in the daytime.
 """
 from __future__ import annotations
 import argparse
+import ctypes
 import http.server
 import importlib.util
+import json
 import pathlib
+import subprocess
 import sys
 import threading
 import time
+import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -54,13 +61,15 @@ def wait(pred, seconds):
 
 class Site:
     def __init__(self):
-        self.hits = []; site = self
+        self.hits = []; self.release = threading.Event(); site = self
 
         class H(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 known = self.path.startswith('/p/')
-                if known:
+                if known or self.path.startswith('/silent/'):
                     site.hits.append(self.path)
+                if self.path.startswith('/silent/'):   # asked for, never answered
+                    site.release.wait(); return
                 n = self.path.rsplit('/', 1)[-1]
                 body = f'<!doctype html><meta charset="utf-8"><title>Page « {n} »</title><body><h1>{n}</h1></body>'.encode() if known else b''
                 self.send_response(200 if known else 404); self.send_header('Content-Type', 'text/html; charset=utf-8')
@@ -79,14 +88,30 @@ class Site:
 class Browser(R.Browser):
     """run.py's browser with the agent guard on its environment and its processes."""
 
-    def env(self, cdp_port):
-        self.guarded = G.secure_env(super().env(cdp_port), work=self.app.parent, exe=self.app / 'browser.exe', agent=False)
-        return self.guarded
+    engine_args = ''
 
-    def start(self, cdp_port):
-        t0 = super().start(cdp_port)
-        self.guard = G.watch(self.pid, self.guarded, log=self.log, work=self.app.parent, expect_agent=False)
-        return t0
+    def env(self, cdp_port, exe='browser.exe'):
+        env = super().env(cdp_port); env['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] += self.engine_args
+        return G.secure_env(env, work=self.app.parent, exe=self.app / exe, agent=False)
+
+    def spawn(self, cdp_port, exe='browser.exe', args=(), screen=False):
+        """One more browser process in this launch's job, watched by the agent guard before it runs. Returns (pid, handle)."""
+        env = self.env(cdp_port, exe); si = R.STARTUPINFO(); si.cb = ctypes.sizeof(si); pi = R.PROCESS_INFORMATION()
+        si.lpDesktop = None if screen else 'WinSta0\\' + self.desk_name
+        block = ''.join(f'{k}={v}\0' for k, v in sorted(env.items(), key=lambda kv: kv[0].upper())) + '\0'
+        line = ctypes.create_unicode_buffer(subprocess.list2cmdline([str(self.app / exe), *args]))
+        if not R.k32.CreateProcessW(None, line, None, None, False, 0x00000400 | 0x00000004, ctypes.create_unicode_buffer(block),
+                                    str(self.app), ctypes.byref(si), ctypes.byref(pi)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        R.k32.AssignProcessToJobObject(self.job, pi.hProcess)
+        G.watch(pi.dwProcessId, env, log=self.log, work=self.app.parent, expect_agent=False)
+        R.k32.ResumeThread(pi.hThread); R.k32.CloseHandle(pi.hThread)
+        return pi.dwProcessId, pi.hProcess
+
+    def start(self, cdp_port, exe='browser.exe', args=(), screen=False):
+        assert not self.pid
+        self.job = R.new_job(); self.pid, self.hproc = self.spawn(cdp_port, exe, args, screen)
+        return time.time()
 
     def write_settings(self, adblock=True):
         super().write_settings(adblock)
@@ -108,8 +133,11 @@ class Browser(R.Browser):
         R.k32.CloseHandle(self.job); R.k32.CloseHandle(self.hproc); self.pid, self.hproc, self.job = 0, None, None
         time.sleep(1.0)
 
+    def command(self, c):
+        h = self.main_window(); self.desk(lambda: R.u32.PostMessageW(h, SHORTCUT, c, 0))
+
     def tab(self, n):
-        h = self.main_window(); self.desk(lambda: R.u32.PostMessageW(h, SHORTCUT, SELECT_TAB + n, 0))
+        self.command(SELECT_TAB + n)
 
 
 def session(urls, active, groups=''):
@@ -124,6 +152,14 @@ def parts(text):
     n = int(lines[2]); rest = lines[3 + n:]
     at = next((i for i, l in enumerate(rest) if l.startswith('titles ')), None)
     return int(lines[1]), [l.strip('"') for l in lines[3:3 + n]], [l[1:-1] for l in rest[at + 1:at + 1 + n]] if at is not None else []
+
+
+def engine_of(cdp):
+    """The engine's own id: another one when it ended and started again."""
+    try:
+        return json.loads(urllib.request.urlopen(f'http://127.0.0.1:{cdp}/json/version', timeout=5).read())['webSocketDebuggerUrl']
+    except (OSError, KeyError, ValueError):
+        return ''
 
 
 def launched(b, site, wanted, settle=4.0):
@@ -177,9 +213,37 @@ def run(build, other):
         b.seed(session(urls, 1, '1\n0 2 1 1 2 1\n')); launched(b, site, [urls[1], urls[2]])
         check(sorted(site.hits) == ['/p/1', '/p/2'], f'split: a split view on screen: its two pages, not the others ({site.hits})')
         check(b.quit() and '\n1\n0 2 1 1 2 1\n' in b.saved(), 'split: the group saved as it was')
+
+        many = [site.url(i) for i in range(20, 34)]
+        b.seed(session(many, 1)); cdp = launched(b, site, [many[1]], 1.0); engine = engine_of(cdp)
+        for _ in range(10):   # as Ctrl+W pressed again and again: each close its own message
+            b.command(ord('W')); time.sleep(0.12)
+        check(wait(lambda: '/p/31' in site.hits, 20), 'closes: ten tabs closed in a row, the tab left on screen loads')
+        time.sleep(2); check(site.hits == ['/p/21', '/p/31'], f'closes: … and none of those shown in between ({site.hits})')
+        check(engine and engine_of(cdp) == engine and len(R.page_targets(cdp)) == 1, f'closes: the same engine, never left without a page, one page in it ({len(R.page_targets(cdp))})')
+        check(b.quit() and parts(b.saved())[:2] == (1, [many[0]] + many[11:]), 'closes: the four tabs left are saved')
+
+        log = lambda at: b.log.read_bytes()[at:].decode('utf-8', 'replace')
+        far = ['http://one.offline.test/', site.url(1), 'http://two.offline.test/', site.url(3)]
+        b.engine_args = ' --host-resolver-rules="MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"'
+        b.seed(session(far, 0)); at = b.log.stat().st_size; site.hits.clear(); b.start(R.free_port())
+        check(wait(lambda: 'NAVIGATION FAILED' in log(at), 60), 'offline: the page on screen fails'); b.tab(1)
+        check(wait(lambda: f'NAVIGATION OK {far[1]}' in log(at), 20) and site.hits == ['/p/1'], f'offline: a tab chosen after it opens, alone ({site.hits})')
+        failed = log(at).count('NAVIGATION FAILED'); b.tab(2)
+        check(wait(lambda: log(at).count('NAVIGATION FAILED') > failed, 20), 'offline: a tab that cannot be reached is asked for at its click, and says so')
+        b.tab(3); check(wait(lambda: f'NAVIGATION OK {far[3]}' in log(at), 20), 'offline: … the next one still opens')
+        check(b.quit() and parts(b.saved())[:2] == (3, far), 'offline: every tab and address kept'); b.engine_args = ''
+
+        mute = [f'{site.base}/silent/0', site.url(1), f'{site.base}/silent/2', site.url(3)]
+        b.seed(session(mute, 0)); at = b.log.stat().st_size; site.hits.clear(); b.start(R.free_port())
+        check(wait(lambda: '/silent/0' in site.hits, 60), 'silent: the page on screen is asked for and never answers'); b.tab(1)
+        check(wait(lambda: f'NAVIGATION OK {mute[1]}' in log(at), 20), 'silent: a tab chosen meanwhile opens')
+        b.tab(2); wait(lambda: '/silent/2' in site.hits, 20); b.tab(3)
+        check(wait(lambda: f'NAVIGATION OK {mute[3]}' in log(at), 20) and sorted(set(site.hits)) == ['/p/1', '/p/3', '/silent/0', '/silent/2'], f'silent: … and after a second silent one too ({site.hits})')
+        check(b.quit() and parts(b.saved())[:2] == (3, mute), 'silent: closed normally, every tab and address kept')
         G.check_log(b.log, None, expect_agent=False); G.check_agents_quiet(b.log); check(True, 'agent guard: no agent of this computer')
     finally:
-        b.close(); site.httpd.shutdown()
+        b.close(); site.release.set(); site.httpd.shutdown()
 
 
 def main():

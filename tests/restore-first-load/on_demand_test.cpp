@@ -5,7 +5,8 @@
 //   * the start: the tab on screen only; titles and icons of the others at once; a split view: its two pages;
 //   * nothing lost: restarts in a row without opening anything, the automatic save while tabs wait, a file of the
 //     published version (no titles) read and written back unchanged, 128 tabs;
-//   * one page per tab: two fast clicks, a tab only passed through (« fermer les autres onglets »), a link opened at the start;
+//   * one page per tab: two fast clicks, a tab only passed through (« fermer les autres onglets », ten tabs closed one
+//     after the other), a link opened at the start; the loading bar there with the tab, before its page is asked for;
 //   * a tab with no page: closed and reopened, duplicated, moved, an address typed right after the click, the sleep timer.
 // Before the fix (every restored tab started at once) the counts of the first cases fail.
 // Screen-free: a window on a desktop of its own (CreateDesktop), never displayed. No WebView2, no network; every file
@@ -98,13 +99,25 @@ int wmain(int argc, wchar_t** argv) {
         DemandExpect(demandEngine.creates == c + 1 && current == 4 && pages[4]->loading.IsLoading(), "two fast clicks on a waiting tab: one page, that tab's (" + std::to_string(demandEngine.creates - c) + ")");
         Command(SelectTabBase + 2); DemandPump(40); Command(SelectTabBase + 4); DemandPump(40);
         DemandExpect(demandEngine.creates == c + 1, "  … away and back: nothing more asked for");
+        Command(SelectTabBase + 0); const bool bar = pages[0]->loading.IsLoading() && chrome.navigationLoading; const int then = demandEngine.creates; Command(SelectTabBase + 1);
+        DemandExpect(bar && then == c + 1 && !pages[0]->loading.IsLoading() && pages[1]->loading.IsLoading(), "a waiting tab chosen: its loading bar at once, with the tab; passed through, it keeps none");
+        DemandPump(60); DemandExpect(demandEngine.creates == c + 2 && !pages[0]->loading.IsLoading(), "  … and only the tab left on screen loads"); Command(SelectTabBase + 4);
         Navigate(pages[4], L"https://typed.test/"); DemandPump(20);
         DemandExpect(pages[4]->uri == L"https://typed.test/" && demandEngine.creates == c + 1, "an address typed before its page is there: kept, the tab goes there"); }
     // 4. A tab only passed through is not loaded.
     {   DemandWrite(DemandText(five)); DemandStart(); const int c = demandEngine.creates; const auto keep = pages[0];
         for (int i = (int)pages.size() - 1; i >= 0; --i) if (pages[i] != keep) CloseAt(i);   // « Fermer les autres onglets »
-        DemandPump(60);
+        DemandPump(CloseSettleMs + 100);
         DemandExpect(pages.size() == 1 && pages[0] == keep && demandEngine.creates == c + 1, "« Fermer les autres onglets » from a waiting tab: only that tab loads (" + std::to_string(demandEngine.creates - c) + ")"); }
+    // 4b. The tab on screen closed ten times in a row, each a message of its own (Ctrl+W, the close button): the ones
+    // shown in between load nothing, the last one does. A tab chosen meanwhile does not wait.
+    {   BrowserSession::State many; for (int i = 0; i < 14; ++i) { many.urls.push_back("https://m" + std::to_string(i) + ".test/"); many.titles.push_back("M" + std::to_string(i)); } many.active = 1;
+        DemandWrite(DemandText(many)); DemandStart(); const int c = demandEngine.creates; bool bars = true;
+        for (int i = 0; i < 10; ++i) { PostMessageW(window, Shortcut, 'W', 0); DemandPump(90); bars &= Active()->loading.IsLoading(); }
+        const int during = demandEngine.creates - c; DemandPump(CloseSettleMs + 100);
+        DemandExpect(during == 0 && demandEngine.creates == c + 1 && pages.size() == 4 && Active()->starting && bars, "ten tabs closed in a row: only the last one left on screen loads (" + std::to_string(during) + " while closing, " + std::to_string(demandEngine.creates - c) + " in all; " + DemandTabs() + ")");
+        Command('W'); Command(SelectTabBase); DemandPump(60);
+        DemandExpect(demandEngine.creates == c + 2 && pages[0]->starting && current == 0, "  … a tab chosen right after a close loads at once (" + std::to_string(demandEngine.creates - c - 1) + ")"); }
     // 5. Closed, reopened, duplicated, moved: a tab with no page is a tab like the others.
     {   DemandWrite(DemandText(five)); DemandStart(); const int c = demandEngine.creates;
         CloseAt(1); DemandPump(30);
