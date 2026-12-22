@@ -122,6 +122,7 @@ std::vector<NativeChrome::AudioPanel::Item> AudioItems(const std::vector<AU::Row
     return items;
 }
 void InvalidateAudioIcon(){if(WorkspaceParked())return; /* a hidden profile's event: the window shows another profile */if(!chrome.audioShown)return;if(chrome.floating&&!chrome.PanelShown())return;RECT r=ChromePx(chrome.AudioIconDirty());InvalidateRect(window,&r,FALSE);}
+void AudioWatchSession(bool on);   // below: the icon rests while the session is locked
 // Housekeeping deadlines (sustained sound, the music hold, forgetting quiet entries).
 void ArmAudioTimer(NativeChrome::Motion::Time now){
     NativeChrome::Motion::Wake w=audioToolbar.NextWake(now);bool listed=false;
