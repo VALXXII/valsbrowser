@@ -190,6 +190,8 @@ def run():
             C.guard_check()
             row = {'round': rnd + 1, 'switches': {}}
             for label, first, then in switches:
+                if label == 'modele-vers-effort':
+                    V5.close_menus()   # as in chat_qa_comment_v5: its click on the model button must open the model menu, not close it
                 _samplers.clear(); _pending.clear()
                 bw = V.bubble_hwnd(); h = bw[0][0] if bw else 0
                 off = None if NOPROBE else clock_offset()
