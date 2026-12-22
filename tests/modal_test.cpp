@@ -500,6 +500,21 @@ int wmain(int argc, wchar_t** argv) {
         p.Show(s, {}, [&](OriginPrompt::Result& r) { ++calls; user = r.user; password = r.password; seen = &r; });
         Check(p.Surface().FocusForTest() == Modal::Dialog::FieldStop(1), "auth: focus on the password (identifier pre-filled)");
         Check(GetWindowLongPtrW(p.Surface().EditForTest(1), GWL_STYLE) & ES_PASSWORD, "auth: password field is ES_PASSWORD");
+        {   // Ctrl+A while an input method composes: left to it in the identifier; the password field, left out on purpose,
+            // selects all as it always did, hidden or shown (what the eye button does to it).
+            auto ctrlA = [](HWND e) {
+                BYTE keys[256]{}; GetKeyboardState(keys); keys[VK_SHIFT] = keys[VK_LSHIFT] = keys[VK_MENU] = keys[VK_LMENU] = 0; keys[VK_CONTROL] = keys[VK_LCONTROL] = 0x80; SetKeyboardState(keys);
+                SendMessageW(e, EM_SETSEL, 1, 1); SendMessageW(e, WM_IME_STARTCOMPOSITION, 0, 0); SendMessageW(e, WM_KEYDOWN, 'A', 0x001E0001);
+                DWORD from = 0, to = 0; SendMessageW(e, EM_GETSEL, reinterpret_cast<WPARAM>(&from), reinterpret_cast<LPARAM>(&to));
+                SendMessageW(e, WM_IME_ENDCOMPOSITION, 0, 0); keys[VK_CONTROL] = keys[VK_LCONTROL] = 0; SetKeyboardState(keys);
+                return to - from;
+            };
+            HWND secret = p.Surface().EditForTest(1); p.Surface().SetFieldForTest(1, L"fictif");
+            Check(ctrlA(p.Surface().EditForTest(0)) == 0, "auth: identifier, Ctrl+A during a composition is left to the input method");
+            Check(ctrlA(secret) == 6, "auth: password hidden, Ctrl+A selects all as before");
+            SendMessageW(secret, EM_SETPASSWORDCHAR, 0, 0); Check(ctrlA(secret) == 6, "auth: password shown, Ctrl+A selects all as before");
+            SendMessageW(secret, EM_SETPASSWORDCHAR, 0x2022, 0);
+        }
         p.AuthRefused(); Check(p.Visible(), "auth: refusal keeps the window with the error");
         p.Surface().SetFieldForTest(1, L"s3cret");
         HWND edit = p.Surface().EditForTest(1);
