@@ -80,7 +80,7 @@ public:
         return from_ + (to_ - from_) * u;
     }
     bool Moving(Motion::Time now) const { return Alpha(now) != to_; }
-    void Frame(Motion::Time now) { if (!hwnd_) return; alpha_ = Alpha(now); PopupKit::SetAlpha(hwnd_, alpha_); if (alpha_ <= 0 && to_ <= 0) ShowWindow(hwnd_, SW_HIDE); }
+    void Frame(Motion::Time now) { if (!hwnd_) return; alpha_ = Alpha(now); PopupKit::SetAlpha(hwnd_, alpha_); if (alpha_ <= 0 && to_ <= 0 && IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_HIDE); }
     HWND Window() const { return hwnd_; }
     const std::wstring& Text() const { return text_; }
     bool Visible() const { return to_ > 0; }
