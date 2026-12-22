@@ -1,14 +1,9 @@
 {
-  "ajouts": [
-    {
-      "fr": "Barre compacte : dossiers plus grands, fond gris seulement au survol.",
-      "en": "Compact bar: larger folders, grey background only on hover."
-    }
-  ],
+  "ajouts": [],
   "corrections": [
     {
-      "fr": "Profils : une ancienne icône reste proposée, à gauche des nouvelles.",
-      "en": "Profiles: an old icon stays available, left of the new ones."
+      "fr": "Profils : votre ancienne icône apparaît aussi dès l’accueil.",
+      "en": "Profiles: your old icon also shows on the welcome screen."
     }
   ]
 }

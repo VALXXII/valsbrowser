@@ -70,8 +70,8 @@ static int InkWidth(const Png& img, int l, int t, int r, int b, std::uint32_t fi
 struct Fixture {
     std::shared_ptr<const NativeChrome::FaviconImage> logo;
     UI::Window window; std::wstring root, out; int saved = 0, started = 0; unsigned token = 0; Profiles::Profile savedProfile; I18n::Locale language = I18n::Locale::Fr; bool refuseName = false, tooLong = false; UI::SaveFailure failure = UI::SaveFailure::None;
-    void Setup(bool annotation = true) {
-        UI::Options o; o.seed = UI::PaperSeed(L"default", L"Alex"); o.annotation = annotation; o.reduced = true;
+    void Setup(bool annotation = true, const Profiles::Profile* seed = nullptr) {
+        UI::Options o; o.seed = seed ? *seed : UI::PaperSeed(L"default", L"Alex"); o.annotation = annotation; o.reduced = true;
         o.hooks.saveProfile = [this](const Profiles::Profile& p) { if (refuseName) return Profiles::NameError::Duplicate; if (tooLong) return Profiles::NameError::TooLong; if (failure != UI::SaveFailure::None) return Profiles::NameError::None; ++saved; savedProfile = p; return Profiles::NameError::None; };
         o.hooks.saveFailure = [this] { return failure; };
         o.hooks.sources = [this] { auto s = FakeSources(); s[0].logo = logo; return s; };
@@ -513,12 +513,66 @@ int wmain(int argc, wchar_t** argv) {
         { char what[200]; std::snprintf(what, sizeof what, "QC accueil: the glass icon at %.0f (%d px wide at 2x; alone at 20: %d, at 16: %d)", PP::glassGlyph, got, w20, w16);
           Expect(w20 > w16 + 4 && std::abs(got - w20) <= 1, what); }
     }
+    // ---- First launch (Fix, 0.3.1970): a profile whose icon is no longer offered saw « Mallette » chosen and no cell for
+    // its own icon. As Réglages (card F · A; PROVISIONAL in this strip): the old icon keeps its own cell at the strip's
+    // start, chosen until another one is; the stored key is never replaced without a choice. ----
+    {
+        I18n::SetForProcess(I18n::Locale::Fr);   // the blocks above leave the window's last language (English)
+        using W = UI::Window; const int oldId = W::IconBase + ProfileIcons::count;
+        const std::wstring dir = out + L"\\premier-lancement"; CreateDirectoryW(dir.c_str(), nullptr);
+        const wchar_t* labels[] = {L"Famille", L"Études", L"Pinceau", L"Vélo", L"Poignée de main"};   // the catalogue's names
+        const std::wstring briefcaseName = I18n::T(ProfileIcons::all[ProfileIcons::IndexOf(L"briefcase")].label.id);
+        int which = 0;
+        for (const wchar_t* key : {L"users-three", L"graduation-cap", L"paint-brush", L"bicycle", L"handshake"}) {
+            Profiles::Profile seed = UI::PaperSeed(L"default", L"Alex"); seed.icon = key; const bool shots = which < 2; char what[260];
+            Fixture f; f.root = root; f.out = out; f.Setup(true, &seed); f.window.ActivateForTest(W::Primary);
+            int n = 0, sel = 0; bool first = false, briefcase = false;
+            for (const auto& x : f.window.UiaNodesForTest()) if (x.automationId == L"OnboardingIcon") { ++n; if (x.selected) ++sel;
+                if (x.position == 1) first = x.key == oldId && x.selected && x.count == 11 && x.name == std::wstring(labels[which]) + L", ancienne icône, plus proposée";
+                if (x.name == briefcaseName) briefcase = !x.selected && x.position == 2; }
+            std::snprintf(what, sizeof what, "premier lancement %ls: « %ls, ancienne icône, plus proposée » first of 11 and chosen; « Mallette » 2nd, not chosen (%d items, %d chosen)", key, labels[which], n, sel);
+            Expect(f.window.Flow().screen() == Screen::Profile && n == 11 && sel == 1 && first && briefcase, what);
+            D2D1_RECT_F oc{}, bc{}; for (const auto& i : f.window.ItemsForTest(probe)) { if (i.first == oldId) oc = i.second; if (i.first == W::IconBase) bc = i.second; }
+            std::snprintf(what, sizeof what, "premier lancement %ls: its cell of 32 at the strip's start (132, 465), the first new one 8 + 1 + 8 after it (181)", key);
+            Expect(Near(oc.left, 132, .01f) && Near(oc.top, 465, .01f) && Near(oc.right - oc.left, 32, .01f) && Near(oc.bottom - oc.top, 32, .01f) && Near(bc.left, 181, .01f), what);
+            Expect(f.window.HitForTest(probe, oc.left + 16, oc.top + 16) == oldId, "premier lancement: a click on the old cell reaches it");
+            const auto ink = K::Ink(seed); const std::uint32_t inkRgb = static_cast<std::uint32_t>(ink.r) << 16 | static_cast<std::uint32_t>(ink.g) << 8 | ink.b;
+            if (shots) {
+                const std::wstring path = dir + L"\\accueil-" + key + L"-souris@192.png";
+                Expect(f.window.RenderForTest(192, path.c_str()), "premier lancement: board 2 renders at 2x");
+                const Png a = ReadPng(path); const int Y = 465 * 2 + 32, bgX = 131 * 2 - 6; const std::uint32_t bg = a.At(bgX, Y);
+                auto blend = [&](std::uint32_t to, float t) { std::uint32_t o = 0; for (int sh : {16, 8, 0}) { const int fr = static_cast<int>((bg >> sh) & 255), e = static_cast<int>((to >> sh) & 255); o |= static_cast<std::uint32_t>(static_cast<int>(fr + (e - fr) * t + .5f)) << sh; } return o; };
+                const std::uint32_t chosen = blend(inkRgb, ProfileIcons::Picker::selectedFill), rule = blend(0xFFFFFF, .10f);   // card F · A: white 10 %
+                std::snprintf(what, sizeof what, "premier lancement %ls, 2x: the old cell chosen (%06X, want %06X), the rule white 10 %% at 172 (%06X, want %06X), « Mallette » not chosen (%06X)", key, a.At(132 * 2 + 2, Y), chosen, a.At(172 * 2, Y), rule, a.At(181 * 2 + 2, Y));
+                Expect(a.w > 0 && NearRgb(a.At(132 * 2 + 2, Y), chosen, 3) && NearRgb(a.At(172 * 2, Y), rule, 3) && NearRgb(a.At(172 * 2 - 4, Y), bg, 2) && NearRgb(a.At(173 * 2 + 4, Y), bg, 2) && NearRgb(a.At(181 * 2 + 2, Y), bg, 3), what);
+            }
+            f.window.ActivateForTest(W::Primary);
+            std::snprintf(what, sizeof what, "premier lancement %ls: « Continuer » saves the profile with its old icon, the key unchanged", key);
+            Expect(f.saved == 1 && f.savedProfile.icon == key, what);
+            // Keyboard, as Réglages: ← ↑ on the old cell do nothing, → reaches « Mallette », ← comes back; Entrée saves the old key.
+            Fixture k; k.root = root; k.out = out; k.Setup(true, &seed); k.window.KeyForTest(VK_RETURN); k.window.KeyForTest(VK_TAB); k.window.KeyForTest(VK_TAB);
+            const bool at = k.window.FocusForTest() == W::Icons && k.window.Draft().icon == key;
+            if (shots) { const std::wstring path = dir + L"\\accueil-" + key + L"-clavier@192.png"; Expect(k.window.RenderForTest(192, path.c_str()), "premier lancement: board 2 renders at 2x, keyboard"); }
+            k.window.KeyForTest(VK_LEFT); k.window.KeyForTest(VK_UP); const bool still = k.window.Draft().icon == key;
+            k.window.KeyForTest(VK_RIGHT); const bool next = k.window.Draft().icon == L"briefcase";
+            if (shots) { const std::wstring path = dir + L"\\accueil-" + key + L"-apres-choix@192.png"; Expect(k.window.RenderForTest(192, path.c_str()), "premier lancement: board 2 renders at 2x, another icon chosen"); }
+            bool kept = false; for (const auto& i : k.window.ItemsForTest(probe)) kept = kept || i.first == oldId;
+            k.window.KeyForTest(VK_LEFT); const bool back = k.window.Draft().icon == key;
+            k.window.KeyForTest(VK_RETURN);
+            std::snprintf(what, sizeof what, "premier lancement %ls, keyboard: Tab keeps the old icon, ← ↑ there do nothing, → chooses « Mallette » (old cell kept), ← takes the old one back, Entrée saves it", key);
+            Expect(at && still && next && kept && back && k.saved == 1 && k.savedProfile.icon == key, what);
+            ++which;
+        }
+        Fixture none; none.root = root; none.out = out; none.Setup(); none.window.ActivateForTest(W::Primary);
+        bool extra = false; for (const auto& i : none.window.ItemsForTest(probe)) extra = extra || i.first == oldId;
+        Expect(!extra, "premier lancement: an offered icon (the sample heart) gives no old cell, the strip as before");
+    }
     {
         I18n::SetForProcess(I18n::Locale::En);
         Fixture f; f.root = root; f.out = out; f.Setup(); using W = UI::Window;
         Expect(f.Shot(L"en-1"), "render: board 1 in English");
         f.window.ActivateForTest(W::Primary);
-        Profiles::Profile violet = UI::PaperSeed(L"default", L"Studio"); violet.hue = 300; violet.intensity = .14f; violet.icon = L"paint-brush"; f.window.SetDraftForTest(violet);
+        Profiles::Profile violet = UI::PaperSeed(L"default", L"Studio"); violet.hue = 300; violet.intensity = .14f; violet.icon = L"compass"; f.window.SetDraftForTest(violet);
         Expect(f.Shot(L"en-2-violet"), "render: board 2 in English, violet profile, another icon (the strip scrolled)");
         f.window.ActivateForTest(W::Primary); Expect(f.Shot(L"en-3-violet"), "render: board 3 in English");
         f.window.ActivateForTest(W::SkipStep); Expect(f.Shot(L"en-6-violet"), "render: board 6 follows the profile colour");

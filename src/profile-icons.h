@@ -40,7 +40,9 @@ inline constexpr int count = 10;   // offered: all[0 .. count-1]
 // The « Icône » picker's cell, wherever it is drawn (Settings src/profile-editor.h, onboarding src/onboarding.h; owner's
 // retouch of 19/12): a 32 cell, radius 8, the glass icon at 20, the chosen cell = the profile's ink at 20 % (as the
 // folder picker's chosen cell, Paper 06 · Favoris) and no frame; a light ring only for keyboard focus.
-namespace Picker { inline constexpr float cell = 32, cellRadius = 8, glassGlyph = 20, selectedFill = .20f; }
+// Paper 06 · Favoris, « Cas non dessinés · nouvelles icônes », F (choice A): a profile's old icon (no longer offered)
+// keeps its own cell before the new ones, then a 1-wide rule (white 10 %), 8 from the cell and 8 from the new ones.
+namespace Picker { inline constexpr float cell = 32, cellRadius = 8, glassGlyph = 20, selectedFill = .20f, oldGap = 8, oldRule = 1, oldRuleInk = .10f; }
 static_assert(total == count + 5, "10 offered + 5 legacy");
 // Index in `all` (offered or legacy). Unknown keys fall back to the house (the default « Personnel » icon).
 inline int IndexOf(const wchar_t* key) { if (key) for (int i = 0; i < total; ++i) if (!std::wcscmp(all[i].key, key)) return i; return 0; }

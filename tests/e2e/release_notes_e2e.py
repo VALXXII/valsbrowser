@@ -58,7 +58,23 @@ BUILD_VERSION = json.load(open(os.path.join(SRC, 'version.json'), encoding='utf-
 BUILD_NUMBER = int(BUILD_VERSION.split('.')[2])
 # Every update scenario starts from a version older than every notes entry (0.3.379, 0.3.837 with the 0.3.646 id, portable):
 # the card shows every version's notes up to this build, newest first, at most 4 lines per section.
-CARD = RELEASE_NOTES.select(RELEASE_NOTES.history(build=BUILD_NUMBER), None, BUILD_NUMBER)
+HISTORY = RELEASE_NOTES.history(build=BUILD_NUMBER)
+CARD = RELEASE_NOTES.select(HISTORY, None, BUILD_NUMBER)
+# « À propos » › « Nouveautés » shows the latest version's notes alone (about-full).
+LATEST = max((e for e in HISTORY if e['build'] <= BUILD_NUMBER), key=lambda e: e['build'])['notes']
+
+
+def full_height_range(notes):
+    """The Full view's height for these notes alone (src/modal.h NotesPaper, Paper 144O-0 « height to content »): padding
+    17 top and bottom, the title row 20; per section a rule (16 + 1), its heading (16 + 20) and 16 before its lines; each
+    line one or two rows of 20 (80 characters at most: two rows of the card), 6 between two lines. Returns (lowest,
+    highest): every line on one row, every line on two. A release with one short line is below the Mini's 218."""
+    sections = [notes[s] for s in ('ajouts', 'corrections') if notes[s]]
+    lines = sum(len(s) for s in sections)
+    low = 2 * 17 + 20 + len(sections) * (16 + 1 + 16 + 20 + 16) + lines * 20 + sum(len(s) - 1 for s in sections) * 6
+    return low, low + lines * 20
+
+
 LINES = CARD['ajouts'] + CARD['corrections']
 if not LINES:
     raise SystemExit('no release notes up to this build: nothing to show after an update')
@@ -419,9 +435,16 @@ def scenario_about():
         if n:
             dpi = dpi_of(n); w, h = size_dip(n)
             # The Full view is sized to its content (Paper 144O-0, « height to content »), 480 DIP at most: here it holds the
-            # latest version's notes alone, and a release with short notes (2 lines) is legitimately below 300. So: taller
-            # than the Mini (218), never above 480.
-            check(abs(w - 343) <= 1 and 218 < h <= 481, f'{name}: Full {w:.1f} x {h:.1f} DIP at {dpi} DPI (taller than the Mini\'s 218, at most 480: sized to the latest notes)')
+            # latest version's notes alone, so its height follows them (full_height_range: a one-line release is below the
+            # Mini's 218), never above 480; when they fit, every line is shown whole (no text off screen, none missing).
+            low, high = full_height_range(LATEST)
+            check(abs(w - 343) <= 1 and low - 1 <= h <= min(high, 480) + 1,
+                  f'{name}: Full {w:.1f} x {h:.1f} DIP at {dpi} DPI ({low} to {min(high, 480)} for the latest notes, '
+                  f'{sum(len(LATEST[s]) for s in ("ajouts", "corrections"))} line(s): sized to them, at most 480)')
+            if high <= 480:
+                texts = u.get('texts', '')
+                missing = [fr for fr, en in LATEST['ajouts'] + LATEST['corrections'] if fr not in texts and en not in texts]
+                check(u.get('offscreen') == '0' and not missing, f'{name}: every line of the latest notes shown whole ({u.get("offscreen")} text(s) off screen, missing: {missing or "none"})')
             shoot(f'{name}-full-{dpi}', n, dpi)
             r = ps(PS_INVOKE.format(hwnd=int(n), target='DialogClose'))
             time.sleep(0.8)

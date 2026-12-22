@@ -50,7 +50,7 @@ inline constexpr float cell = ProfileIcons::Picker::cell, cellGap = 4, cellRadiu
 // Paper 06 · Favoris, « Cas non dessinés · nouvelles icônes », F (choice A): a profile's old icon (no longer offered)
 // keeps its own cell left of the grid, same style as the others, then a 1 x 68 rule (white 10 %), 8 from the cell and 8
 // from the grid (the card's text); the grid does not move. Only for the display that started with that icon.
-inline constexpr float oldGap = 8, oldRule = 1, oldRuleH = 68, oldRuleInk = .10f;
+inline constexpr float oldGap = ProfileIcons::Picker::oldGap, oldRule = ProfileIcons::Picker::oldRule, oldRuleH = 68, oldRuleInk = ProfileIcons::Picker::oldRuleInk;
 inline constexpr float selectedFill = ProfileIcons::Picker::selectedFill;   // the chosen cell: the profile's colour at 20 %, as the folder picker's chosen cell
 inline constexpr float sliderRow = 24, rowGap = 8, track = 12, trackRadius = 6, valueLane = 36, laneGap = 8;
 inline constexpr float thumbW = 4, thumbH = 20, dragW = 6, dragH = 24, focusRing = 3;
