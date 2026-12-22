@@ -20,7 +20,8 @@ static void Touch(HWND h, const char* call) { wchar_t c[40]{}; if (h) GetClassNa
 static BOOL WINAPI CountedAlpha(HWND h, COLORREF k, BYTE a, DWORD f) { Touch(h, "SetLayeredWindowAttributes"); return SetLayeredWindowAttributes(h, k, a, f); }
 static BOOL WINAPI CountedPos(HWND h, HWND z, int x, int y, int w, int t, UINT f) { Touch(h, "SetWindowPos"); return SetWindowPos(h, z, x, y, w, t, f); }
 static BOOL WINAPI CountedShow(HWND h, int c) { Touch(h, "ShowWindow"); return ShowWindow(h, c); }
-static BOOL WINAPI CountedInvalidate(HWND h, const RECT* r, BOOL e) { Touch(h, "InvalidateRect"); return InvalidateRect(h, r, e); }
+static bool tellPaints = false;
+static BOOL WINAPI CountedInvalidate(HWND h, const RECT* r, BOOL e) { Touch(h, "InvalidateRect"); if (tellPaints) { if (r) std::printf("     asked to paint: %ld,%ld %ld,%ld\n", r->left, r->top, r->right, r->bottom); else std::puts("     asked to paint: all"); } return InvalidateRect(h, r, e); }
 static BOOL WINAPI CountedRedraw(HWND h, const RECT* r, HRGN g, UINT f) { Touch(h, "RedrawWindow"); return RedrawWindow(h, r, g, f); }
 static BOOL WINAPI CountedLayer(HWND h, HDC d, POINT* p, SIZE* s, HDC m, POINT* q, COLORREF k, BLENDFUNCTION* b, DWORD f) { Touch(h, "UpdateLayeredWindow"); return UpdateLayeredWindow(h, d, p, s, m, q, k, b, f); }
 #define SetLayeredWindowAttributes CountedAlpha
@@ -178,7 +179,9 @@ int wmain(int argc, wchar_t** argv) {
     {   RECT p = PageScreenRect(), at{p.left + 40, p.top + 40, p.left + 80, p.top + 70}; NativeChrome::Tooltip::Content c; c.label = L"Info-bulle";
         for (int round = 1; round <= 2; ++round) { chromeTip.Show(c, at, &p); Fade in = watch(chromeTip.Window(), nullptr, 1500); chromeTip.Hide(); Fade go = watch(chromeTip.Window(), nullptr, 500);
             Expect(in.panel.back() == 255 && go.panel.back() == -1, "tooltip, time " + std::to_string(round) + ": appears and goes (" + text(in.panel) + " / " + text(go.panel) + ")"); } }
-    moves("after the dialogs");
+    // The bar may still settle (the pointer's or the focus' own fade): it ends, and the icon goes on without a paint.
+    {   Count c{}; int tries = 0; tellPaints = true; do { c = During(1500); std::printf("     after the dialogs, %d: %s\n", ++tries, Say(c).c_str()); } while (tries < 6 && (c.paints || c.others)); tellPaints = false;
+        Expect(tries < 6 && IconSurface() && c.steps >= 18 && c.steps <= 24, "after the dialogs: it moves again, nothing else does (" + Say(c) + ")"); }
 
 #ifdef ICON_HAS_LAYER
     // ---- 4. The same picture, step by step -------------------------------------------------------------------------------
