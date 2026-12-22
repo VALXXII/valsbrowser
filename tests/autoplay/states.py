@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The autoplay rule in the states of a tab and of the engine, in the REAL browser on a hidden desktop:
   tabs     a restored tab in the background, brought to front; left and seen again; frozen and woken; the private window;
+  sleep    (--only sleep, 32 minutes) a tab the browser itself put to sleep, then opened again;
   engine   the switch is fixed when the engine starts: what a person gets after an update (--old then --new), after a
            clean restart, with an old window left open, and right after a crash with the old engine still ending.
 
@@ -87,6 +88,24 @@ def tabs(a, base):
         b.close()
 
 
+def sleeping(a, base):
+    """The browser's own sleep: 30 minutes in the background is the shortest choice of the setting (src/settings.h)."""
+    url, other = base + 'cases.html', base + 'frame.html'; b = make(a.new, 'sleep', a.new_policy)
+    try:
+        with open(b.app / 'settings', 'a', encoding='utf-8', newline='\n') as f:
+            f.write('sleep-minutes=30\n')
+        shutil.rmtree(b.app / 'sessions', ignore_errors=True)
+        (b.app / 'session').write_text('browser-session-2\n1\n2\n' + json.dumps(other) + '\n' + json.dumps(url) + '\n0\n', encoding='utf-8', newline='\n')
+        s = Session(b); ws = s.page(url); time.sleep(6); check(playing(ws), 'sleep: the silent video starts'); ws.close(); s.command(SELECT_TAB)
+        end = time.time() + 33 * 60
+        while time.time() < end and 'TABS sleeping' not in b.log.read_text(encoding='utf-8', errors='replace'):
+            time.sleep(5)
+        check('TABS sleeping' in b.log.read_text(encoding='utf-8', errors='replace'), 'sleep: the browser put the tab to sleep')
+        s.command(SELECT_TAB + 1); time.sleep(3); ws = s.page(url); check(moves(ws), 'sleep: the woken tab plays its silent video'); check(not playing(ws, 'sound_attr'), 'sleep: no sound starts by itself'); ws.close(); s.end()
+    finally:
+        b.close()
+
+
 def swap(b, build, policy):
     """The program replaced by the other build, the person's data kept (an update)."""
     for f in build.resolve().iterdir():
@@ -130,10 +149,10 @@ def engine(a, base):
 
 def main():
     p = argparse.ArgumentParser(); p.add_argument('--old', type=pathlib.Path); p.add_argument('--new', type=pathlib.Path, required=True)
-    p.add_argument('--old-policy'); p.add_argument('--new-policy'); p.add_argument('--only', choices=['tabs', 'engine']); a = p.parse_args()
+    p.add_argument('--old-policy'); p.add_argument('--new-policy'); p.add_argument('--only', choices=['tabs', 'engine', 'sleep']); a = p.parse_args()
     base = f'http://127.0.0.1:{A.serve()}/'
-    for name, fn in (('tabs', tabs), ('engine', engine)):
-        if a.only in (None, name) and (name != 'engine' or a.old):
+    for name, fn in (('tabs', tabs), ('engine', engine), ('sleep', sleeping)):
+        if (a.only or name) == name and (name != 'sleep' or a.only) and (name != 'engine' or a.old):
             try:
                 fn(a, base)
             except Exception as e:
