@@ -10,7 +10,7 @@
 // A test fits here when it includes src/main.cpp first, with nothing defined before it, needs no resource of its own,
 // and keeps no code at file scope that acts before its main (every test's file-scope objects exist in every run).
 // Not here: tests that redefine Win32 calls before the include (tab_favorite_drag_test), that link the browser's
-// manifest (split_frames_ui_test), or that compile the update host in (the stamped hosts).
+// manifest (split_frames_ui_test, icon_layer_test), or that compile the update host in (the stamped hosts).
 //
 // Compiled and run by tests/update-integration/run_all.py (hosted()).
 #include "../../src/main.cpp"
@@ -71,9 +71,6 @@ namespace Hosted::layout_glide_test {
 namespace Hosted::session_autosave_test {
 #include "../ui/session_autosave_test.cpp"
 }
-namespace Hosted::icon_layer_test {
-#include "../audio/icon_layer_test.cpp"
-}
 #undef main
 #undef wmain
 
@@ -106,7 +103,6 @@ int wmain(int argc, wchar_t** argv) {
     HOSTED(tabs_qa_test)
     HOSTED(layout_glide_test)
     HOSTED(session_autosave_test)
-    HOSTED(icon_layer_test)
     std::fprintf(stderr, "usage: main_host_tests <test> [its arguments]\ntests:%s\n", known.c_str());
     return 2;
 }

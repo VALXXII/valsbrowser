@@ -34,23 +34,26 @@ class IconLayer {
         if (!bmp_ || !bits) { Free(); return false; }
         old_ = SelectObject(mem_, bmp_); bits_ = static_cast<uint32_t*>(bits); w_ = w; h_ = h; return true;
     }
+    bool Refused(const wchar_t* call, DWORD why) { failed = call; error = why; return false; }
 public:
     static constexpr const wchar_t* ClassName = L"BrowserSoundIcon";
     unsigned long long updates = 0;   // pictures handed to Windows (tests)
+    const wchar_t* failed = L""; DWORD error = 0;   // the last refusal: which call, and why (GetLastError), for the log
     ~IconLayer() { Free(); }
     HWND Window() const { return hwnd_; }
     bool Shown() const { return shown_; }
     const RECT& At() const { return at_; }
     // `px`: (right - left) x (bottom - top) premultiplied BGRA pixels. `at`: client pixels of `parent`.
     bool Put(HWND parent, const RECT& at, const std::vector<uint32_t>& px) {
-        const int w = at.right - at.left, h = at.bottom - at.top; if (w <= 0 || h <= 0 || px.size() != static_cast<size_t>(w) * h || !Surface(w, h)) return false;
+        const int w = at.right - at.left, h = at.bottom - at.top; if (w <= 0 || h <= 0 || px.size() != static_cast<size_t>(w) * h) return Refused(L"size", 0);
+        if (!Surface(w, h)) return Refused(L"picture", GetLastError());
         if (!hwnd_) {
             HINSTANCE inst = GetModuleHandleW(nullptr); WNDCLASSW wc{}; wc.lpfnWndProc = Proc; wc.hInstance = inst; wc.lpszClassName = ClassName; RegisterClassW(&wc);
-            hwnd_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE, ClassName, L"", WS_CHILD, at.left, at.top, w, h, parent, nullptr, inst, nullptr); if (!hwnd_) return false;
+            hwnd_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE, ClassName, L"", WS_CHILD, at.left, at.top, w, h, parent, nullptr, inst, nullptr); if (!hwnd_) return Refused(L"window", GetLastError());
         }
         memcpy(bits_, px.data(), px.size() * 4);
         POINT src{0, 0}; SIZE size{w, h}; BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-        if (!UpdateLayeredWindow(hwnd_, nullptr, nullptr, &size, mem_, &src, 0, &blend, ULW_ALPHA)) { Hide(); return false; }
+        if (!UpdateLayeredWindow(hwnd_, nullptr, nullptr, &size, mem_, &src, 0, &blend, ULW_ALPHA)) { const DWORD why = GetLastError(); Hide(); return Refused(L"update", why); }
         ++updates;
         if (!shown_ || !EqualRect(&at, &at_)) { SetWindowPos(hwnd_, HWND_TOP, at.left, at.top, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW); at_ = at; shown_ = true; }
         return true;

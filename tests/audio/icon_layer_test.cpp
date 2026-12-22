@@ -10,9 +10,8 @@
 //      and pressed: the window without the glyph plus the surface is the picture the window drew alone (<= 1 level a
 //      channel, the rounding of one more blend); <out>\step-*.png.
 // Usage: icon_layer_test <repo root> <out folder>
-#ifndef BROWSER_MAIN_HOST_TESTS   // tests/main-host/main_host_tests.cpp includes src/main.cpp once for several tests
+// Linked with the browser's manifest (icon_layer_test.rc): without it Windows refuses a layered child window.
 #include "../../src/main.cpp"
-#endif
 #include <cstdio>
 #if __has_include("../../src/audio-icon-layer.h")
 #define ICON_HAS_LAYER 1
@@ -132,7 +131,8 @@ int wmain(int argc, wchar_t** argv) {
     ShowWindow(window, SW_MINIMIZE); rests("minimised", 600); ShowWindow(window, SW_RESTORE); moves("restored");
     ShowWindow(window, SW_HIDE); rests("hidden", 600); ShowWindow(window, SW_SHOWNORMAL); moves("shown");
     SendMessageW(window, 0x02B1, 7, 0); rests("session locked", 200); SendMessageW(window, 0x02B1, 8, 0); moves("unlocked");
-    {   RECT r{}; GetWindowRect(window, &r); HWND over = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP | WS_VISIBLE, r.left - 10, r.top - 10, r.right - r.left + 20, r.bottom - r.top + 20, nullptr, nullptr, instance, nullptr);
+    {   RECT r{}; GetWindowRect(window, &r); WNDCLASSW oc{}; oc.lpfnWndProc = DefWindowProcW; oc.hInstance = instance; oc.lpszClassName = L"IconTestCover"; RegisterClassW(&oc);   // not STATIC: it lets hits through
+        HWND over = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"IconTestCover", L"", WS_POPUP | WS_VISIBLE, r.left - 10, r.top - 10, r.right - r.left + 20, r.bottom - r.top + 20, nullptr, nullptr, instance, nullptr);
         rests("covered by another window", 700); DestroyWindow(over); moves("uncovered"); }
     fullscreen.browser = true; Layout(); Expect(!IconSurface(), "full screen: the surface is gone at once"); fullscreen.browser = false; Layout(); moves("out of full screen");
     motion.SetReducedMotion(true); RefreshAudio(); Pump(300); { const Count c = During(1500); Expect(!IconSurface() && c.paints == 0 && c.steps == 0, "reduced motion: a still icon drawn by the window (" + Say(c) + ")"); }

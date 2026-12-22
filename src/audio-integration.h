@@ -149,8 +149,9 @@ void RefreshAudio(){if(WorkspaceParked())return; /* a hidden profile's event: th
     InvalidateAudioIcon();ScheduleMotion(now);ArmAudioTimer(now);
 }
 // ---- The moving icon's own surface ------------------------------------------------------------
-AU::IconLayer audioLayer;bool audioLayerLeaving=false,audioLayerBroken=false,sessionLocked=false;
+AU::IconLayer audioLayer;bool audioLayerLeaving=false,audioLayerBroken=false,sessionLocked=false;NativeChrome::Motion::Time audioLayerBrokenAt{};
 RECT audioLayerWaits{};NativeChrome::Motion::Time audioLayerWaitsAt{};   // the place the icon is at, and since when
+constexpr long long AudioLayerRetryMs=5000;   // Windows refused the surface: the window draws the icon, and the surface is asked for again after this
 constexpr long long AudioLayerRestMs=250;   // it takes its own surface once the toolbar has kept still this long
 bool AudioIconSteady();   // main.cpp: the toolbar (or column) that holds the button is on screen, painted by the window, and does not move
 // The icon's place: its button's box (client DIP) and the whole pixels that hold it.
@@ -197,7 +198,7 @@ bool AudioLayerDraw(const AU::IconPose& pose,const D2D1_RECT_F& box,const RECT& 
     const auto look=chrome.AudioLook(pose,chrome.audioState);const bool loop=pose.frame<AU::Icon::Loop&&look.ink.a>=1;
     if(!(keptLook==look)||!EqualRect(&keptPx,&px)||keptDpi!=chrome.dpi||memcmp(&keptBox,&box,sizeof box)!=0){kept.clear();keptLook=look;keptPx=px;keptBox=box;keptDpi=chrome.dpi;shownBits=nullptr;}
     auto& bits=kept[loop?pose.frame:-1];
-    if((!loop||bits.empty())&&!chrome.RenderAudioGlyph(pose,look,box,{px.left,px.top},px.right-px.left,px.bottom-px.top,bits)){kept.clear();shownBits=nullptr;return false;}
+    if((!loop||bits.empty())&&!chrome.RenderAudioGlyph(pose,look,box,{px.left,px.top},px.right-px.left,px.bottom-px.top,bits)){kept.clear();shownBits=nullptr;audioLayer.failed=L"drawing";audioLayer.error=0;return false;}
     if(loop&&shownBits==bits.data()&&shownAt==audioLayer.updates&&audioLayer.Shown())return true;   // already on screen
     if(!audioLayer.Put(window,px,bits))return false;
     shownBits=loop?bits.data():nullptr;shownAt=audioLayer.updates;return true;
@@ -214,11 +215,15 @@ void AudioLayerCheck(){
 }
 // One step of the animation. False: the window draws it.
 bool AudioLayerStep(const AU::IconPose& pose,NativeChrome::Motion::Time now){
-    D2D1_RECT_F box{};RECT px{};const bool place=!audioLayerBroken&&chrome.audioIcon.Animating()&&pose.frame>=0&&AudioIconPlace(box,px);
+    D2D1_RECT_F box{};RECT px{};const bool place=(!audioLayerBroken||AU::Ms(audioLayerBrokenAt,now)>=AudioLayerRetryMs)&&chrome.audioIcon.Animating()&&pose.frame>=0&&AudioIconPlace(box,px);
     if(!place){audioLayerWaits={};AudioLayerEnd();return false;}
     if(audioLayer.Shown()?!EqualRect(&px,&audioLayer.At()):!EqualRect(&px,&audioLayerWaits)){audioLayerWaits=px;audioLayerWaitsAt=now;AudioLayerEnd();return false;}
     const bool first=!audioLayer.Shown();if(first&&AU::Ms(audioLayerWaitsAt,now)<AudioLayerRestMs)return false;
-    if(!AudioLayerDraw(pose,box,px)){audioLayerBroken=true;Log(L"AUDIO icon surface unavailable: the window draws it");AudioLayerEnd();return false;}
+    if(!AudioLayerDraw(pose,box,px)){
+        if(!audioLayerBroken)Log(L"AUDIO icon surface refused, the window draws the icon: "+std::wstring(audioLayer.failed)+L" error "+std::to_wstring(audioLayer.error));
+        audioLayerBroken=true;audioLayerBrokenAt=now;AudioLayerEnd();return false;
+    }
+    audioLayerBroken=false;
     if(first)InvalidateAudioIcon();   // once: the window's own glyph goes from under it
     return true;
 }
