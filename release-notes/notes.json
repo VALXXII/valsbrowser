@@ -4,6 +4,14 @@
     {
       "fr": "Les vidéos sans son des sites démarrent toutes seules.",
       "en": "Silent videos on websites now start on their own."
+    },
+    {
+      "fr": "Son : l’icône animée ne fait plus redessiner toute la fenêtre.",
+      "en": "Sound: the moving icon no longer redraws the whole window."
+    },
+    {
+      "fr": "En japonais, chinois ou coréen, Ctrl+A n’interrompt plus le mot en cours.",
+      "en": "In Japanese, Chinese or Korean, Ctrl+A no longer interrupts the current word."
     }
   ]
 }
