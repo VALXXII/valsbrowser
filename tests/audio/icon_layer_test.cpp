@@ -8,7 +8,8 @@
 //   3. the surface takes no click and has no name; the button keeps its place, its tooltip and its accessible name;
 //   4. every step (intro, 72 of the loop, outro) at 100, 125, 150 and 200 %, in both layouts, at rest, under the pointer
 //      and pressed: the window without the glyph plus the surface is the picture the window drew alone (<= 1 level a
-//      channel, the rounding of one more blend); <out>\step-*.png.
+//      channel, the rounding of one more blend); <out>\step-*.png;
+//   5. the dialogs, tooltip and toasts, whose opacity is no longer sent when it does not change, still open, fade and go.
 // Usage: icon_layer_test <repo root> <out folder>
 // Linked with the browser's manifest (icon_layer_test.rc): without it Windows refuses a layered child window.
 #include <windows.h>
@@ -157,6 +158,27 @@ int wmain(int argc, wchar_t** argv) {
     motion.SetReducedMotion(false); RefreshAudio(); moves("motion back");
     Sound(*pages[0], false); Pump(7800); { const Count c = During(1500); Expect(!IconSurface() && c.paints == 0 && c.steps == 0, "silence: the still icon, drawn by the window (" + Say(c) + ")"); }
     Sound(*pages[2], true); moves("another tab plays");
+
+    // ---- 5. Dialogs, tooltip and toast fade as before (the icon moves meanwhile) -------------------------------------------
+    struct Fade { std::vector<int> panel, veil; };
+    auto alphaOf = [](HWND h) { BYTE a = 0; DWORD f = 0; if (!h || !(GetWindowLongW(h, GWL_STYLE) & WS_VISIBLE)) return -1; return GetLayeredWindowAttributes(h, nullptr, &a, &f) && (f & LWA_ALPHA) ? (int)a : 255; };   // -1: not on screen
+    auto watch = [&](HWND panel, HWND veil, int ms) { Fade f; const ULONGLONG end = GetTickCount64() + ms; do { f.panel.push_back(alphaOf(panel)); f.veil.push_back(alphaOf(veil)); Pump(4); } while (GetTickCount64() < end); return f; };
+    auto text = [](std::vector<int> v) { v.erase(std::unique(v.begin(), v.end()), v.end()); std::string s; for (int a : v) s += (s.empty() ? "" : " ") + std::to_string(a); return s; };
+    auto rising = [](const std::vector<int>& v, int top) { return std::is_sorted(v.begin(), v.end()) && v.front() < top / 2 && v.back() == top && std::count_if(v.begin(), v.end(), [&](int a) { return a > 0 && a < top; }) > 0; };
+    auto falling = [](const std::vector<int>& v, int top) { return std::is_sorted(v.rbegin(), v.rend()) && v.back() == -1 && std::count_if(v.begin(), v.end(), [&](int a) { return a > 0 && a < top; }) > 0; };
+    for (int round = 1; round <= 3; ++round) {
+        int answers = 0; const std::string what = "dialog, time " + std::to_string(round);
+        Expect(modal.Show(NativeChrome::Modal::ConfirmSpec(L"video.test", L"Quitter ?"), PageScreenRect(), [&](const NativeChrome::Modal::Result&) { ++answers; }), what + ": opens");
+        Fade in = watch(modal.Window(), modal.Scrim(), 420);
+        Expect(rising(in.panel, 255), what + ": the panel fades in (" + text(in.panel) + ")"); Expect(rising(in.veil, 102), what + ": the veil fades in to 40 % (" + text(in.veil) + ")");
+        modal.Finish(0); Fade go = watch(modal.Window(), modal.Scrim(), 420);
+        Expect(falling(go.panel, 255) && falling(go.veil, 102) && answers == 1, what + ": both fade out, then go (" + text(go.panel) + " / " + text(go.veil) + ")");
+        if (round == 2) Pump(600);   // reopened at once, then after a rest
+    }
+    {   RECT p = PageScreenRect(), at{p.left + 40, p.top + 40, p.left + 80, p.top + 70}; NativeChrome::Tooltip::Content c; c.label = L"Info-bulle";
+        for (int round = 1; round <= 2; ++round) { chromeTip.Show(c, at, &p); Fade in = watch(chromeTip.Window(), nullptr, 1500); chromeTip.Hide(); Fade go = watch(chromeTip.Window(), nullptr, 500);
+            Expect(in.panel.back() == 255 && go.panel.back() == -1, "tooltip, time " + std::to_string(round) + ": appears and goes (" + text(in.panel) + " / " + text(go.panel) + ")"); } }
+    moves("after the dialogs");
 
 #ifdef ICON_HAS_LAYER
     // ---- 4. The same picture, step by step -------------------------------------------------------------------------------
