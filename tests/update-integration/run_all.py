@@ -428,6 +428,10 @@ def existing_fixtures() -> None:
     glide_out = ROOT / 'build/layout-glide'
     glide_out.mkdir(parents=True, exist_ok=True)
     hosted('layout_glide_test', [ROOT, glide_out])
+    # The moving sound icon has its own surface: a playing sound never repaints the window, the same picture at every step.
+    icon_out = ROOT / 'build/icon-layer'
+    icon_out.mkdir(parents=True, exist_ok=True)
+    hosted('icon_layer_test', [ROOT, icon_out])
     # A crash must not lose the open tabs: the session saved while browsing (grouped, never identical, never private, the
     # close last, the toast once), the write's time on 128 tabs.
     autosave_out = ROOT / 'build/session-autosave'

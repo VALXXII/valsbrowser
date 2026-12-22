@@ -71,6 +71,9 @@ namespace Hosted::layout_glide_test {
 namespace Hosted::session_autosave_test {
 #include "../ui/session_autosave_test.cpp"
 }
+namespace Hosted::icon_layer_test {
+#include "../audio/icon_layer_test.cpp"
+}
 #undef main
 #undef wmain
 
@@ -103,6 +106,7 @@ int wmain(int argc, wchar_t** argv) {
     HOSTED(tabs_qa_test)
     HOSTED(layout_glide_test)
     HOSTED(session_autosave_test)
+    HOSTED(icon_layer_test)
     std::fprintf(stderr, "usage: main_host_tests <test> [its arguments]\ntests:%s\n", known.c_str());
     return 2;
 }
