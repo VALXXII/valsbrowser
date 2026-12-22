@@ -5,7 +5,7 @@
 // others also run on a build without the fix, where they fail.
 //  - drawing: only the changed tab's place is repainted, nothing when the text is the same or not shown (compact column,
 //    fullscreen); the tooltip text, the screen readers' name and the window title follow at once; the same pixels as a
-//    whole repaint, long titles and their fade included;
+//    whole repaint, at 100 and 150 %, wide and narrow tabs, under the pointer, with sound (the browser has one theme, dark);
 //  - history: changes close together are one write, not made by the title event itself; the last title is saved, also when
 //    Windows ends the session, a profile leaves the screen or its window; a private window writes nothing;
 //  - clearing (all, or a period) while a write waits or is under way: nothing cleared comes back;
@@ -16,6 +16,7 @@
 #endif
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <thread>
 
 static int titleFailures = 0, titleChecks = 0;
@@ -36,13 +37,18 @@ static size_t TitleLines() { return ProfileStore::RecordLines(TitleRead(HistoryF
 static void TitleSettle() { TitlePump(700); InvalidateRect(window, nullptr, FALSE); UpdateWindow(window); ValidateRect(window, nullptr); }
 static RECT TitleDirty() { RECT r{}; if (!GetUpdateRect(window, &r, FALSE)) SetRectEmpty(&r); return r; }
 static const NativeChrome::Region* TitleRegion(int tab) { for (auto& r : chrome.regions) if (r.id == NativeChrome::TabBase + tab) return &r; return nullptr; }
-// Every pixel of the client as the window drew it.
-static std::vector<UINT32> TitlePixels() {
+// Every pixel of the client as the window last drew it: read from its surface, or printed by Windows. Neither is trusted
+// before TitleHonest: a way that makes the window draw again would show a whole repaint and hide a missing one.
+static std::vector<UINT32> TitleTake(bool print) {
+    GdiFlush(); Sleep(30);
     RECT c; GetClientRect(window, &c); BITMAPINFO bi{}; bi.bmiHeader = {sizeof(BITMAPINFOHEADER), c.right, -c.bottom, 1, 32, BI_RGB, 0, 0, 0, 0, 0}; void* bits = nullptr;
     HDC dc = GetDC(window), mem = CreateCompatibleDC(dc); HBITMAP dib = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0); std::vector<UINT32> out;
-    if (dib && bits) { auto old = SelectObject(mem, dib); PrintWindow(window, mem, PW_CLIENTONLY | 0x2); GdiFlush(); out.assign(static_cast<UINT32*>(bits), static_cast<UINT32*>(bits) + static_cast<size_t>(c.right) * c.bottom); for (auto& v : out) v &= 0xFFFFFF; SelectObject(mem, old); DeleteObject(dib); }
+    if (dib && bits) { auto old = SelectObject(mem, dib); if (print) PrintWindow(window, mem, PW_CLIENTONLY | 0x2); else BitBlt(mem, 0, 0, c.right, c.bottom, dc, 0, 0, SRCCOPY); GdiFlush();
+        out.assign(static_cast<UINT32*>(bits), static_cast<UINT32*>(bits) + static_cast<size_t>(c.right) * c.bottom); for (auto& v : out) v &= 0xFFFFFF; SelectObject(mem, old); }
+    if (dib) DeleteObject(dib);
     DeleteDC(mem); ReleaseDC(window, dc); return out;
 }
+static bool titlePrint = false; static std::vector<UINT32> TitlePixels() { return TitleTake(titlePrint); }
 static bool TitleBlank(const std::vector<UINT32>& p) { return p.empty() || std::all_of(p.begin(), p.end(), [&](UINT32 v) { return v == p[0]; }); }
 // The changed tab's place only: inside its region (2 px around for the rounding), and it covers the title.
 static bool TitleOnlyTab(int tab) {
@@ -50,8 +56,71 @@ static bool TitleOnlyTab(int tab) {
     RECT place = ChromePx(r->rect), dirty = TitleDirty(); InflateRect(&place, S(1) + 1, S(1) + 1);
     return !IsRectEmpty(&dirty) && dirty.left >= place.left && dirty.top >= place.top && dirty.right <= place.right && dirty.bottom <= place.bottom && dirty.right - dirty.left >= S(40);
 }
+static void TitleWhole() { InvalidateRect(window, nullptr, FALSE); UpdateWindow(window); }
+// The picture is the window's last drawing: taking it draws nothing, and a title whose repaint is thrown away is NOT in it.
+static bool TitleHonest(bool print) {
+    TitleSettle(); const int paints = chromePaints; const auto before = TitleTake(print), again = TitleTake(print); const bool still = chromePaints == paints;
+    TabTitleChanged(pages[2], pages[2]->title == L"Témoin" ? L"Autre témoin" : L"Témoin"); ValidateRect(window, nullptr); const auto stale = TitleTake(print); const bool quiet = chromePaints == paints;
+    TitleWhole(); const auto fresh = TitleTake(print);
+    std::printf("     picture %s: blank %d, draws by itself %d, repeats %d, shows the missing repaint %d\n", print ? "printed" : "read", TitleBlank(before), !still || !quiet, before == again, stale == before && fresh != stale);
+    return !TitleBlank(before) && still && quiet && before == again && stale == before && fresh != stale;
+}
+static bool TitleHow() { for (const bool print : {false, true}) if (TitleHonest(print)) { titlePrint = print; return true; } return false; }
+// After `change`, the window as it painted itself against the same after a whole repaint. `shown`: the picture must also
+// have changed (else the check would prove nothing). `except`: an icon that animates on its own.
+static void TitleSame(const std::string& what, bool shown, const std::function<void()>& change, int wait = 0, const RECT* except = nullptr) {
+    TitleSettle(); const auto before = TitlePixels(); change(); if (wait) TitlePump(wait); UpdateWindow(window); const auto part = TitlePixels(); TitleWhole(); const auto whole = TitlePixels();
+    RECT c; GetClientRect(window, &c); size_t differ = 0, moved = 0; const bool sizes = !whole.empty() && part.size() == whole.size() && before.size() == whole.size();
+    for (size_t i = 0; sizes && i < whole.size(); ++i) { const POINT p{static_cast<LONG>(i % c.right), static_cast<LONG>(i / c.right)}; if (except && PtInRect(except, p)) continue; differ += part[i] != whole[i]; moved += before[i] != whole[i]; }
+    TitleExpect(sizes && !TitleBlank(whole) && differ == 0 && (!shown || moved > 0), what + ": the same pixels as a whole repaint (" + std::to_string(differ) + " differ, " + std::to_string(moved) + " changed)");
+}
+static const wchar_t* const TitleLong = L"Un titre bien trop long pour sa place, avec 😀 et des accents éèà, qui doit se fondre à la fin sans points de suspension";
+static void TitleMatrix(const std::string& where, bool shown) {
+    for (const int tab : {2, 1}) { const std::string who = where + (tab == 1 ? ", the tab on screen" : ", another tab");
+        TabTitleChanged(pages[tab], L"Départ");
+        TitleSame(who + ", a longer title", shown, [&] { TabTitleChanged(pages[tab], TitleLong); });
+        TitleSame(who + ", a shorter title", shown, [&] { TabTitleChanged(pages[tab], L"Court"); });
+        TitleSame(who + ", an empty title", false, [&] { TabTitleChanged(pages[tab], L""); });
+        UpdateInteraction(NativeChrome::TabBase + tab, 0);
+        TitleSame(who + ", under the pointer", shown, [&] { TabTitleChanged(pages[tab], TitleLong); });
+        UpdateInteraction(0, 0);
+        TitleSame(who + ", while its hover comes in", shown, [&] { UpdateInteraction(NativeChrome::TabBase + tab, 0); TitlePump(40); TabTitleChanged(pages[tab], L"Survol"); }, 900);
+        UpdateInteraction(0, 0); }
+    auto& audio = pages[2]->audio; audio.SiteChanged(L"gamma.test", NativeChrome::Motion::Now()); audio.SetAudible(true, NativeChrome::Motion::Now()); RefreshAudio(); TitleSettle();
+    TitleExpect(chrome.audioShown, where + ": the sound button is there");
+    RECT icon = ChromePx(chrome.AudioIconDirty()); InflateRect(&icon, 2, 2);   // its meter moves on its own when animations are on
+    TitleSame(where + ", a tab that plays sound", shown, [&] { TabTitleChanged(pages[2], L"Lecture en cours"); }, 0, motion.ReducedMotion() ? nullptr : &icon);
+    audio.SetAudible(false, NativeChrome::Motion::Now()); audio.heard = false; RefreshAudio(); TitleSettle();
+}
+// Tabs at the top, more and more of them: the narrowest that still show a title, then icons only.
+static void TitleNarrow(const std::string& where) {
+    const auto kept = pages; auto add = [] { pages.push_back(TitleTab(L"etroit-" + std::to_wstring(pages.size()))); Layout(); };
+    while (chrome.strip.Titled() && pages.size() < 120) add();
+    TitleExpect(!chrome.strip.Titled() && pages.size() > kept.size() + 1, where + ": " + std::to_string(pages.size()) + " tabs, icons only");
+    pages.pop_back(); Layout(); TitleExpect(chrome.strip.Titled(), "  … one less: titles are back"); TitleMatrix(where + ", narrow tabs", false);
+    add(); TitleMatrix(where + ", icons only", false);
+    pages = kept; Layout(); TitleSettle();
+}
+// The display's scale: this process's own GetDpiForWindow import answers titleDpi (no display setting is touched).
+static UINT titleDpi = 0; static decltype(&::GetDpiForWindow) titleRealDpi = nullptr;
+static UINT WINAPI TitleDpiAnswer(HWND h) { return titleDpi ? titleDpi : titleRealDpi(h); }
+static bool TitleScale(UINT dpi) {
+    if (!titleRealDpi) {
+        titleRealDpi = GetDpiForWindow; auto* image = reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr)); const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(image + reinterpret_cast<const IMAGE_DOS_HEADER*>(image)->e_lfanew);
+        const DWORD at = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress;
+        for (auto* d = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(image + at); at && d->Name; ++d) {
+            if (!d->OriginalFirstThunk) continue;
+            auto* name = reinterpret_cast<const IMAGE_THUNK_DATA*>(image + d->OriginalFirstThunk); auto* slot = reinterpret_cast<IMAGE_THUNK_DATA*>(image + d->FirstThunk);
+            for (; name->u1.AddressOfData; ++name, ++slot) {
+                if (IMAGE_SNAP_BY_ORDINAL(name->u1.Ordinal) || strcmp(reinterpret_cast<const char*>(image + name->u1.AddressOfData + 2), "GetDpiForWindow")) continue;
+                DWORD was = 0; if (!VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &was)) return false;
+                slot->u1.Function = reinterpret_cast<ULONG_PTR>(&TitleDpiAnswer); VirtualProtect(slot, sizeof(*slot), was, &was);
+            }
+        }
+    }
+    titleDpi = dpi; RECT r; GetWindowRect(window, &r); SendMessageW(window, WM_DPICHANGED, MAKEWPARAM(dpi, dpi), reinterpret_cast<LPARAM>(&r)); TitleSettle(); return GetDpiForWindow(window) == dpi && S(100) == static_cast<int>(dpi * 100 / 96);
+}
 static void TitleDraws(const std::string& where, bool shown) {
-    const std::wstring longTitle = L"Un titre bien trop long pour sa place, avec 😀 et des accents éèà, qui doit se fondre à la fin sans points de suspension";
     TitleSettle(); TabTitleChanged(pages[2], L"(1) Messages");
     if (shown) TitleExpect(TitleOnlyTab(2), where + ": another tab's title: only its place is repainted");
     else { const RECT r = TitleDirty(); TitleExpect(IsRectEmpty(&r), where + ": no title is shown: nothing is repainted"); }
@@ -62,12 +131,7 @@ static void TitleDraws(const std::string& where, bool shown) {
     TitleSettle(); TabTitleChanged(pages[1], L"Onglet affiché 2"); wchar_t text[256]{}; GetWindowTextW(window, text, 256);
     TitleExpect(std::wstring(text).find(L"Onglet affiché 2") != std::wstring::npos, where + ": the tab on screen: the window title (taskbar) follows at once");
     if (shown) TitleExpect(TitleOnlyTab(1), where + ": the tab on screen: only its place is repainted");
-    for (const auto& title : {longTitle, std::wstring(L"Court"), std::wstring()}) {
-        TitleSettle(); TabTitleChanged(pages[2], title); TabTitleChanged(pages[1], title + L"."); UpdateWindow(window); const auto part = TitlePixels();
-        InvalidateRect(window, nullptr, FALSE); UpdateWindow(window); const auto whole = TitlePixels(); size_t differ = 0;
-        for (size_t i = 0; i < part.size() && i < whole.size(); ++i) differ += part[i] != whole[i];
-        TitleExpect(!TitleBlank(whole) && part.size() == whole.size() && differ == 0, where + ": a title of " + std::to_string(title.size()) + " characters: the same pixels as a whole repaint (" + (TitleBlank(whole) ? std::string("the capture is BLANK") : std::to_string(differ) + " differ") + ")");
-    }
+    TitleMatrix(where, shown);
 }
 
 int wmain(int argc, wchar_t** argv) {
@@ -95,10 +159,15 @@ int wmain(int argc, wchar_t** argv) {
     SaveHistory(); const size_t entries = TitleLines(); TitleExpect(entries == 903, "the history file holds " + std::to_string(entries) + " pages");
 
     // ---- Drawing -----------------------------------------------------------------------------------------------------
-    settings.tabsPosition = BrowserSettings::TabsPosition::Top; ApplyLayout(); ShowWindow(window, SW_SHOWNORMAL); Layout(); TitleDraws("tabs at the top", true);
-    settings.tabsPosition = BrowserSettings::TabsPosition::Side; ApplyLayout(); Layout(); TitlePump(1200); TitleDraws("side column", true);
-    settings.tabsPosition = BrowserSettings::TabsPosition::Compact; ApplyLayout(); Layout(); TitlePump(1500); TitleExpect(chrome.side.mode == NativeChrome::Sidebar::Mode::Compact, "the column folds to its icons"); TitleDraws("folded column", false);
-    settings.tabsPosition = BrowserSettings::TabsPosition::Top; ApplyLayout(); Layout(); TitleSettle();
+    settings.tabsPosition = BrowserSettings::TabsPosition::Top; ApplyLayout(); ShowWindow(window, SW_SHOWNORMAL); Layout(); TitlePump(1200);
+    for (const UINT dpi : {96u, 144u}) { const std::string scale = " at " + std::to_string(dpi * 100 / 96) + " %";
+        TitleExpect(TitleScale(dpi), "the window works" + scale);
+        TitleExpect(TitleHow(), "a picture of the window that draws nothing and shows a missing repaint" + scale);
+        TitleDraws("tabs at the top" + scale, true); TitleNarrow("tabs at the top" + scale);
+        settings.tabsPosition = BrowserSettings::TabsPosition::Side; ApplyLayout(); Layout(); TitlePump(1200); TitleDraws("side column" + scale, true);
+        settings.tabsPosition = BrowserSettings::TabsPosition::Compact; ApplyLayout(); Layout(); TitlePump(1500); TitleExpect(chrome.side.mode == NativeChrome::Sidebar::Mode::Compact, "the column folds to its icons" + scale); TitleDraws("folded column" + scale, false);
+        settings.tabsPosition = BrowserSettings::TabsPosition::Top; ApplyLayout(); Layout(); TitlePump(1200); }
+    TitleScale(96);
 
     // ---- History: grouped --------------------------------------------------------------------------------------------
     TitlePump(4500); TitleCountFrom(); bool inEvent = false;
@@ -136,6 +205,16 @@ int wmain(int argc, wchar_t** argv) {
       while (!taken.load()) Sleep(1); const auto a = std::chrono::steady_clock::now(); HistorySaveTick(); const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count();
       TitlePump(300); const bool waited = !TitleOnDisk("\tOccupé\n"); leave = true; other.join(); TitlePump(600);
       TitleExpect(waited && ms < 200 && TitleOnDisk("\tOccupé\n"), "the profile busy in another window: the interface does not wait (" + std::to_string((int)ms) + " ms), the title is saved after"); }
+    // ---- A write that fails or finds the profile busy: kept, and saved by the close --------------------------------------
+    { TabTitleChanged(pages[2], L"Échec puis fermeture"); HANDLE f = CreateFileW(HistoryFile().c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr); HistorySaveTick(); TitlePump(2500);
+      const bool failed = f != INVALID_HANDLE_VALUE && historyWrite.pending && !historyWrite.job && !historySaveArmed; if (f != INVALID_HANDLE_VALUE) CloseHandle(f); const bool absent = !TitleOnDisk("\tÉchec puis fermeture\n");
+      HistoryFlush(); TitleExpect(failed && absent && TitleOnDisk("\tÉchec puis fermeture\n") && !historyWrite.pending, "the write failed (file held by another program): the title waits, the close saves it"); }
+    { TabTitleChanged(pages[2], L"Occupé puis fin"); std::atomic<bool> taken{false}, leave{false}; std::thread other([&] { ProfileStore::Lock l(dataDir); taken = l.Held(); while (!leave.load()) Sleep(2); }); while (!taken.load()) Sleep(1);
+      HistorySaveTick(); TitlePump(6000); const bool busy = historyWrite.pending && !historyWrite.job && !historySaveArmed;
+      const ULONGLONG from = GetTickCount64(); SendMessageW(window, WM_ENDSESSION, TRUE, 0); const ULONGLONG ms = GetTickCount64() - from; const bool absent = !TitleOnDisk("\tOccupé puis fin\n");
+      leave = true; other.join(); SendMessageW(window, WM_ENDSESSION, TRUE, 0);
+      TitleExpect(busy && absent && TitleOnDisk("\tOccupé puis fin\n"), "the profile busy for over 5 s: the title waits, the end of the session saves it once it is free");
+      TitleExpect(ms < 3000, "  … Windows ending the session with the profile still busy waits about 2 s, not 5 (" + std::to_string(ms) + " ms)"); }
     // ---- Clearing -------------------------------------------------------------------------------------------------------
     auto visit = [&] { for (auto& t : pages) history.Record(t->uri, L"Visite", NativeChrome::DownloadsUI::UnixNowMs()); SaveHistory(); };
     { visit(); TabTitleChanged(pages[2], L"À effacer"); ClearLocalTracesSelected({true, false, false, false, false}, NativeChrome::DownloadsUI::UnixNowMs() - 3600000); TabTitleChanged(pages[2], L"Encore"); TitlePump(4500);
@@ -150,12 +229,41 @@ int wmain(int argc, wchar_t** argv) {
     { // Given up before it began: the lock is elsewhere while the data is cleared.
       visit(); TabTitleChanged(pages[2], L"À effacer"); std::atomic<bool> taken{false}; std::thread other([&] { ProfileStore::Lock l(dataDir); taken = l.Held(); Sleep(400); }); while (!taken.load()) Sleep(1);
       HistorySaveTick(); ClearLocalTraces(); other.join(); TitlePump(4500); TitleExpect(TitleLines() == 0, "  … and while a write waits for the profile"); }
+    { // Another window keeps the profile busy all along: the file stays whole, and what this window knew goes at the next save.
+      visit(); const std::string before = TitleRead(HistoryFile()); const size_t known = history.Items().size(); TabTitleChanged(pages[2], L"À effacer"); std::atomic<bool> taken{false}, leave{false};
+      std::thread other([&] { ProfileStore::Lock l(dataDir); taken = l.Held(); while (!leave.load()) Sleep(2); }); while (!taken.load()) Sleep(1);
+      ClearLocalTracesSelected({true, false, false, false, false}, NativeChrome::DownloadsUI::UnixNowMs() - 3600000);
+      TitleExpect(TitleRead(HistoryFile()) == before && history.Items().size() == known, "the last hour cleared, the profile busy: refused, nothing half done");
+      ClearLocalTraces(); const bool whole = TitleRead(HistoryFile()) == before, empty = history.Items().empty(); leave = true; other.join();
+      TitleExpect(!before.empty() && whole && empty, "everything cleared, the profile busy: empty here, the file untouched");
+      HistoryFlush(); TitleExpect(TitleLines() == 0 && history.Items().empty(), "  … and the close erases it from the file"); }
+    // ---- The largest history: 1,000 pages (its limit), long addresses and titles --------------------------------------------
+    { const std::wstring url(3900, L'u'), title(1500, L't');
+      for (int i = 0; i < 999; ++i) history.Record(L"https://grand" + std::to_wstring(i % 200) + L".example/" + std::to_wstring(i) + L"/" + url, title + std::to_wstring(i), now - i);
+      history.Record(pages[2]->uri, L"Grand", now); SaveHistory(); TitlePump(4500);
+      auto clock = [](const std::function<void()>& f) { const auto a = std::chrono::steady_clock::now(); f(); return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count(); };
+      auto done = [] { auto job = historyWrite.job; for (int i = 0; job && i < 5000; ++i) { { std::lock_guard<std::mutex> guard(job->m); if (job->done) return true; } Sleep(2); } return false; };
+      std::vector<double> whole, event, start, take, merge; bool ran = history.Items().size() == 1000; int n = 0;
+      for (int i = 0; i < 9; ++i) {
+          history.SetTitle(pages[2]->uri, L"Seul " + std::to_wstring(++n)); whole.push_back(clock([] { SaveHistory(); }));   // what every title change cost before
+          event.push_back(clock([&] { TabTitleChanged(pages[2], L"Groupé " + std::to_wstring(++n)); })); start.push_back(clock([] { HistorySaveTick(); })); ran = done() && ran; take.push_back(clock([] { HistoryWritten(); }));
+          TabTitleChanged(pages[2], L"Groupé " + std::to_wstring(++n)); HistorySaveTick(); ran = done() && ran; TabTitleChanged(pages[2], L"Pendant " + std::to_wstring(++n)); merge.push_back(clock([] { HistoryWritten(); })); SaveHistory(); }
+      auto show = [](const char* what, std::vector<double> v) { std::sort(v.begin(), v.end()); std::printf("     %-34s median %.1f ms, longest %.1f ms\n", what, v[v.size() / 2], v.back()); return v[v.size() / 2]; };
+      std::printf("     file of %zu bytes\n", TitleRead(HistoryFile()).size());
+      const double before = show("saved at once (before)", whole); show("the title event", event); const double a = show("the write starts", start), b = show("its result comes back", take), c = show("  … a title changed meanwhile", merge);
+      TitleExpect(ran && std::max({a, b, c}) < before, "the largest history: no part left on the interface thread is as long as the save it replaces"); ClearLocalTraces(); TitlePump(500); }
     // ---- Profiles in one window ------------------------------------------------------------------------------------------
     { visit(); ShowWindow(window, SW_HIDE); StartWorkspaces(); auto* first = activeWorkspace; const std::wstring firstFile = HistoryFile(), secondDir = out + L"\\data2"; std::filesystem::remove_all(secondDir); std::filesystem::create_directories(secondDir);
       auto tab = pages[2]; TabTitleChanged(tab, L"Profil quitté");
       { auto w = std::make_unique<Workspace>(); w->id = L"second01"; w->started = true; w->s.dataDir = secondDir; w->s.sessionFile = secondDir + L"\\session"; w->s.downloadsFile = secondDir + L"\\downloads"; workspaces.push_back(std::move(w)); }
       activeWorkspace = workspaces.back().get(); BringToGlobals(activeWorkspace); TitlePump(4500);
       TitleExpect(TitleRead(firstFile).find("\tProfil quitté\n") != std::string::npos && !std::filesystem::exists(secondDir + L"\\history"), "the profile left the screen: its title goes to its own file, the other's is not touched");
+      { // Both profiles busy, the one on screen for a moment only: it comes first, and the two share about 2 s.
+        const std::wstring firstDir = std::filesystem::path(firstFile).parent_path().wstring(); history.Record(L"https://visible.test/", L"À l'écran", now); historyWrite.pending = true;
+        { WorkspaceScope scope(first); history.SetTitle(tab->uri, L"Bloqué"); historyWrite.pending = true; }
+        std::atomic<int> taken{0}; std::atomic<bool> leave{false}; std::thread one([&] { ProfileStore::Lock l(firstDir); ++taken; while (!leave.load()) Sleep(2); }), two([&] { ProfileStore::Lock l(secondDir); ++taken; Sleep(700); }); while (taken.load() < 2) Sleep(1);
+        const ULONGLONG from = GetTickCount64(); SendMessageW(window, WM_ENDSESSION, TRUE, 0); const ULONGLONG ms = GetTickCount64() - from; const bool blocked = TitleRead(firstFile).find("\tBloqué\n") == std::string::npos; leave = true; one.join(); two.join();
+        TitleExpect(blocked && TitleOnDisk("visible.test") && ms < 3000, "Windows ends the session with two busy profiles: the one on screen is served first, about 2 s in all (" + std::to_string(ms) + " ms)"); }
       { WorkspaceScope scope(first); TabTitleChanged(tab, L"Caché"); } DisposeWorkspace(*first);
       TitleExpect(TitleRead(firstFile).find("\tCaché\n") != std::string::npos, "a hidden profile leaves the window: its last title is saved first"); }
     historyWriteHeldForTest = nullptr;

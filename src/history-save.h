@@ -16,7 +16,7 @@
 #define HISTORY_SAVE_GROUPED 1
 constexpr UINT_PTR HistorySaveTimerId=0x5447;constexpr UINT HistoryWrittenMessage=WM_APP+0x5E1,HistorySaveMs=3000;
 struct HistoryWriteJob{
-    AddressBar::History start,base,next;std::wstring dir,file;   // the history and its base when it started; then both as written
+    AddressBar::History start,base,next;std::wstring dir,file;   // the history as it started, its base (lent: HistoryWriteTake gives it back), what was written
     std::mutex m;bool cancelled=false,begun=false,done=false;    // begun: the profile's lock is held, it goes to its end
     ProfileStore::Result result=ProfileStore::Result::Busy;ProfileStore::Stamp stamp;
 };
@@ -38,30 +38,34 @@ void HistoryWriteStop(){if(auto job=historyWrite.job){std::lock_guard<std::mutex
 bool HistoryWriteTake(){
     auto job=historyWrite.job;if(!job)return false;
     {std::lock_guard<std::mutex> guard(job->m);if(!job->cancelled&&!job->done)return false;}   // still writing
-    historyWrite.job.reset();
+    historyWrite.job.reset();historyBase=std::move(job->base);   // as lent, or as written when it worked
     if(job->cancelled||!HistorySaved(job->result)){historyWrite.pending=true;if(!job->cancelled)Log(L"HISTORY save failed");return false;}   // kept here: the next change, visit or close saves it
     const bool others=!(job->next==job->start);
     if(history==job->start)history=std::move(job->next);else history=AddressBar::History::Merge(job->start,history,job->next);
-    historyBase=std::move(job->base);historySeen=job->stamp;return others;
+    historySeen=job->stamp;return others;
 }
-void SaveHistory(){
+void SaveHistory(DWORD waitMs){
     if(smoke||privateWindow)return;
     // Nothing changed here since the file was last read and the file was not replaced since: the
     // transaction would read, merge and find nothing to do (e.g. every window activation).
     if(!historyWrite.job&&history==historyBase&&ProfileStore::StampOf(HistoryFile())==historySeen){historyWrite.pending=false;return;}
     HistoryWriteStop();
-    ProfileStore::Lock lock(dataDir); /* held through the stamp below (the commit re-enters it: same thread) */
+    ProfileStore::Lock lock(dataDir,waitMs); /* held through the stamp below (the commit re-enters it: same thread) */
     HistoryWriteTake();
     const auto r=lock.Held()?HistoryCommit(dataDir,HistoryFile(),historyBase,history,5000):ProfileStore::Result::Busy;
     historySeen=r==ProfileStore::Result::Unchanged?ProfileStore::StampOf(HistoryFile()):ProfileStore::Stamp{};
     if(HistorySaved(r))historyWrite.pending=false;
     if(r==ProfileStore::Result::Failed||r==ProfileStore::Result::Busy)Log(L"HISTORY save failed");
 }
-void HistoryFlush(){if(historyWrite.pending||historyWrite.job)SaveHistory();}
+// Before the profile leaves the window or the process ends: a write that failed or found the profile busy is tried again.
+void HistoryFlush(DWORD waitMs=2000){if(historyWrite.pending||historyWrite.job)SaveHistory(waitMs);}
+// Windows ends the session: every profile of the window, the one on screen first, 2 s of waiting in all.
+ULONGLONG historyEndsAt=0;
+void HistoryEndSession(){historyEndsAt=GetTickCount64()+2000;EachHistory([]{const ULONGLONG now=GetTickCount64();HistoryFlush(now<historyEndsAt?(DWORD)(historyEndsAt-now):0);});}
 void HistoryWriteStart(){
     if(!historyWrite.pending||historyWrite.job)return;
     historyWrite.pending=false;if(history==historyBase)return;   // a title that came back to what is on disk
-    auto job=std::make_shared<HistoryWriteJob>();job->start=history;job->base=historyBase;job->dir=dataDir;job->file=HistoryFile();historyWrite.job=job;
+    auto job=std::make_shared<HistoryWriteJob>();job->start=history;job->base=std::move(historyBase);job->dir=dataDir;job->file=HistoryFile();historyWrite.job=job;
     auto run=[job,to=window]{
         {ProfileStore::Lock lock(job->dir);
          {std::lock_guard<std::mutex> guard(job->m);if(job->cancelled)return;if(lock.Held())job->begun=true;else job->done=true;}

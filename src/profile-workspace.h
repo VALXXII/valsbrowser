@@ -346,10 +346,11 @@ bool OpenSessionTabHere(const std::wstring& id, const std::wstring& session, int
 void DisposeParkedWorkspaces() {
     for (auto* w : LiveWorkspaces()) if (w != activeWorkspace) DisposeWorkspace(*w, closeWithoutPrompt || !w->started || !w->s.sessionReady);
 }
-// The history of every profile of the window, each in its own scope (src/history-save.h).
+// The history of every profile of the window, each in its own scope, the one on screen first (src/history-save.h).
 void EachHistory(void (*f)()) {
     if (workspaces.empty()) { f(); return; }
-    for (auto* w : LiveWorkspaces()) if (w->started) { WorkspaceScope scope(w); f(); }
+    auto live = LiveWorkspaces(); std::stable_partition(live.begin(), live.end(), [](Workspace* w) { return w == activeWorkspace; });
+    for (auto* w : live) if (w->started) { WorkspaceScope scope(w); f(); }
 }
 // L1: a parked workspace's title changes publish ITS sidecar (the timer runs in each dirty owner's scope).
 void MarkWorkspacePublish() { if (globalsWorkspace) globalsWorkspace->publishDirty = true; }

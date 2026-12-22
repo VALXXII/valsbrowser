@@ -1326,7 +1326,7 @@ void Navigate(std::shared_ptr<Tab> t,const std::wstring& uri){if(!t||!t->view.p|
 // ---- Address suggestions (issue #20) -----------------------------------------
 // The EDIT keeps focus: typing recomputes the list, the arrows move its active row
 // (the field shows what Enter will open), Escape restores then closes, Enter opens.
-void SyncAccessibility();void AnnounceSuggestion();void SuggestionsStructureChanged();void SaveHistory();void ForgetSiteIcon(const std::wstring& site);
+void SyncAccessibility();void AnnounceSuggestion();void SuggestionsStructureChanged();void SaveHistory(DWORD waitMs=5000);void ForgetSiteIcon(const std::wstring& site);
 // Profiles (src/profiles-integration.h, included later).
 WindowSessions::Adoption AdoptThisWindow();extern bool profilesEnabled;void ProfileMenuOpen(bool keyboard);void PublishProfileWindow(bool cached=false);void SchedulePublishProfileWindow();std::wstring ProfileArgument();bool FocusContextToast();
 void HideSuggestions(){if(!suggestions.Visible())return;suggestions.Hide();chrome.editIcon=nullptr;InvalidateChrome();SuggestionsStructureChanged();}
@@ -2643,9 +2643,9 @@ std::wstring HrText(HRESULT hr){wchar_t code[16];swprintf(code,16,L"0x%08lX",(un
 void KeepOthersKeptAside(std::vector<DL::Item>& keep);
 bool WipeLocalTraceFiles(){
     if(smoke||privateWindow)return true;
-    HistoryWriteStop();ProfileStore::Lock lock(dataDir);HistoryWriteTake();history.Clear();historyWrite.pending=false; /* a title still to be written never brings a page back */if(!lock.Held()){Log(L"CLEAR profile busy: files not wiped");return false;}
+    HistoryWriteStop();ProfileStore::Lock lock(dataDir);HistoryWriteTake();history.Clear();historyWrite.pending=true; /* a title still to be written never brings a page back; not wiped (busy, a failed write): the next save or the close erases what this window knew */if(!lock.Held()){Log(L"CLEAR profile busy: files not wiped");return false;}
     bool ok=true;
-    {std::ostringstream o;AddressBar::History{}.Write(o);if(ProfileStore::WriteAtomic(HistoryFile(),o.str())){historyBase=AddressBar::History{};TraceErase::DropDamagedBackups(HistoryFile());}else{ok=false;Log(L"CLEAR history wipe failed");}}
+    {std::ostringstream o;AddressBar::History{}.Write(o);if(ProfileStore::WriteAtomic(HistoryFile(),o.str())){historyBase=AddressBar::History{};historyWrite.pending=false;TraceErase::DropDamagedBackups(HistoryFile());}else{ok=false;Log(L"CLEAR history wipe failed");}}
     {std::vector<DL::Item> keep;for(const auto& d:downloads)if(!DL::Persistent(d)||DL::KeptAside(d))keep.push_back(d);
      KeepOthersKeptAside(keep);   // N1 review 1b: kept-aside rows stay, another window's too (src/download-kept.h)
      std::ostringstream o;DL::WriteHistory(o,keep);if(ProfileStore::WriteAtomic(downloadsFile,o.str())){downloads=keep;downloadsBase.clear();for(const auto& d:keep)if(DL::Persistent(d))downloadsBase.push_back(d);TraceErase::DropDamagedBackups(downloadsFile);}else{ok=false;Log(L"CLEAR downloads wipe failed");}}
@@ -6767,7 +6767,7 @@ case ImportIconsMessage:ImportIconsArrived();return 0;
 // relaunch or the next start. Release also gives up this window's open marker inside the profile lock.
 case WM_ACTIVATEAPP:if(!w)contentTransition.Cancel();AnnotationWindowState();break; /* another application came to the foreground; V3-B: the annotation band's wave stops in the background */
 case WM_CLOSE:OuterDragEnd(true);BandDragEnd(true);if(!CloseWindowAllowed())return 0;windowClosing=true;StopDownloadsOnClose();popups.CancelAll(); /* pending window.open requests: settled before the profiles close */contentTransition.Cancel();SaveSession();HistoryFlush();ProfilesClosing();if(!smoke&&!privateWindow&&!windowId.empty()&&WindowSessions::Release(dataDir,windowId,closeWithoutPrompt||!sessionReady,windowLive,ClosedWindowText()))Log(L"WINDOW closed among others: session set aside to reopen");SaveDownloads();if(!bookmarksSaveFailed)SaveBookmarks();if(!ClearOnExitAndClose())DestroyWindow(h);return 0;
-case WM_ENDSESSION:if(w)EachHistory(HistoryFlush);return 0;   // Windows ends the session: no WM_CLOSE comes
+case WM_ENDSESSION:if(w)HistoryEndSession();return 0;   // Windows ends the session: no WM_CLOSE comes
 case WM_DESTROY:ChatShutdown();ChatAgentsShutdown(); /* the agent's process tree and the panel's WebView go first, then the agents' hub (a running install, a sign-in console) */AnnotationShutdown(); /* #125: a private window's annotations go with it */contentTransition.Destroy();StopEngineStart();accessibility.Detach();DisposeElementSurfaces();
 #ifdef BROWSER_UPDATES
     StopUpdates(); // bounded: cancels transfers; an already launched install helper is a separate process

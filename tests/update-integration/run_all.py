@@ -438,6 +438,7 @@ def existing_fixtures() -> None:
     titles_out = ROOT / 'build/title-changes'
     titles_out.mkdir(parents=True, exist_ok=True)
     hosted('title_changes_test', [ROOT, titles_out])
+    hosted('title_changes_test', [ROOT, titles_out, 'animations'])
     # Split view hover frames (Val's « Atelier » boards « Fenêtre »): the pure state machine and geometry, then the host
     # (réduire / fermer through the real split view, the layered windows under a never-shown window, renders).
     fixture('split_frames_test', [*STRICT, 'tests/split-view/split_frames_test.cpp'])
