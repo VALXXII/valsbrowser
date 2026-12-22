@@ -2115,6 +2115,15 @@ public:
     }
     // Smoke diagnostics: why AssetsReady() is false (bitmap count, keys that failed to load, font families).
     std::wstring AssetsReport(){std::wstring s=L"bitmaps="+std::to_wstring(bitmaps.size())+L" fonts="+std::to_wstring(fonts?fonts->GetFontFamilyCount():0)+L" missing=";for(auto& b:bitmaps)if(!b.second)s+=b.first+L";";return s;}
+    // Tab `i`'s title changed and nothing else: its tooltip text follows here (the next Build makes the same one), and
+    // `place` is where the title is drawn (chrome DIP; empty: its text is not shown). False: the whole chrome must be
+    // rebuilt and repainted (Mode Focus, a column over the page, a tab being dragged, tabs added since the last Build).
+    bool RetitleTab(int i,int count,const std::wstring& title,D2D1_RECT_F& place){place={};
+        if(i<0||i>=count||(int)tips.size()!=count||floating||(sidebar&&(sideHidden||sidebarOverlay))||dragIndex>=0||sidebarDrag>=0||liftedIndex>=0)return false;
+        tips[i]=!title.empty()?title:sidebar&&i<(int)sideHome.size()&&sideHome[i]?TR(tab_new):TR(chrome_tab_untitled_tip);
+        const bool shown=sidebar?side.mode==Sidebar::Mode::Complete:strip.Titled();
+        for(auto& r:regions)if(r.id==TabBase+i){r.tip=tips[i].c_str();if(shown)place=r.rect;}
+        return true;}
     // `dirty`: client DIP.
     void Paint(const std::vector<std::wstring>& titles,int selected,const std::wstring& uri,bool editing,int hover,int focus,const D2D1_RECT_F* dirty=nullptr,Motion::Time now=Motion::Now()){(void)uri;/* the field reads `address`, set by the host */if(!target||!brush)return;++textPass;Build((int)titles.size(),selected,&titles,now);target->BeginDraw();target->PushAxisAlignedClip(dirty?*dirty:D2D1::RectF(0,0,ClientWidth(),height),D2D1_ANTIALIAS_MODE_ALIASED);target->Clear(D2D1::ColorF(Design::Surface::canvas,Design::Surface::canvas,Design::Surface::canvas));
         if(!contentOnly){if(floating){DrawSplit();DrawChatFrame();if(panelLive)DrawPanel(titles,selected,editing,hover,focus,dirty,now);}

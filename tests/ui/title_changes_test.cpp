@@ -31,8 +31,8 @@ static std::shared_ptr<Tab> TitleTab(const std::wstring& name) { auto t = std::m
 static std::string TitleRead(const std::wstring& file) { std::string s; ProfileStore::ReadAll(file, s); return s; }
 static bool TitleOnDisk(const char* text) { return TitleRead(HistoryFile()).find(text) != std::string::npos; }
 static size_t TitleLines() { return ProfileStore::RecordLines(TitleRead(HistoryFile())); }
-static AddressBar::History TitleParse() { std::istringstream in(TitleRead(HistoryFile())); return AddressBar::History::Read(in); }
-static int TitleVisits(const std::wstring& url) { const auto h = TitleParse(); for (const auto& v : h.Items()) if (v.url == url) return v.visits; return 0; }
+[[maybe_unused]] static AddressBar::History TitleParse() { std::istringstream in(TitleRead(HistoryFile())); return AddressBar::History::Read(in); }
+[[maybe_unused]] static int TitleVisits(const std::wstring& url) { const auto h = TitleParse(); for (const auto& v : h.Items()) if (v.url == url) return v.visits; return 0; }
 static void TitleSettle() { TitlePump(700); InvalidateRect(window, nullptr, FALSE); UpdateWindow(window); ValidateRect(window, nullptr); }
 static RECT TitleDirty() { RECT r{}; if (!GetUpdateRect(window, &r, FALSE)) SetRectEmpty(&r); return r; }
 static const NativeChrome::Region* TitleRegion(int tab) { for (auto& r : chrome.regions) if (r.id == NativeChrome::TabBase + tab) return &r; return nullptr; }
@@ -96,9 +96,9 @@ int wmain(int argc, wchar_t** argv) {
 
     // ---- Drawing -----------------------------------------------------------------------------------------------------
     settings.tabsPosition = BrowserSettings::TabsPosition::Top; ApplyLayout(); ShowWindow(window, SW_SHOWNORMAL); Layout(); TitleDraws("tabs at the top", true);
-    settings.tabsPosition = BrowserSettings::TabsPosition::Side; ApplyLayout(); Layout(); TitlePump(1200); TitleDraws("side column", chrome.SideColumn().mode == NativeChrome::Sidebar::Mode::Complete);
-    ToggleSidebar(); TitlePump(1500); TitleExpect(chrome.side.mode == NativeChrome::Sidebar::Mode::Compact, "the column folds to its icons"); TitleDraws("folded column", false);
-    ToggleSidebar(); TitlePump(1500); settings.tabsPosition = BrowserSettings::TabsPosition::Top; ApplyLayout(); Layout(); TitleSettle();
+    settings.tabsPosition = BrowserSettings::TabsPosition::Side; ApplyLayout(); Layout(); TitlePump(1200); TitleDraws("side column", true);
+    settings.tabsPosition = BrowserSettings::TabsPosition::Compact; ApplyLayout(); Layout(); TitlePump(1500); TitleExpect(chrome.side.mode == NativeChrome::Sidebar::Mode::Compact, "the column folds to its icons"); TitleDraws("folded column", false);
+    settings.tabsPosition = BrowserSettings::TabsPosition::Top; ApplyLayout(); Layout(); TitleSettle();
 
     // ---- History: grouped --------------------------------------------------------------------------------------------
     TitlePump(4500); TitleCountFrom(); bool inEvent = false;
@@ -151,7 +151,7 @@ int wmain(int argc, wchar_t** argv) {
       visit(); TabTitleChanged(pages[2], L"À effacer"); std::atomic<bool> taken{false}; std::thread other([&] { ProfileStore::Lock l(dataDir); taken = l.Held(); Sleep(400); }); while (!taken.load()) Sleep(1);
       HistorySaveTick(); ClearLocalTraces(); other.join(); TitlePump(4500); TitleExpect(TitleLines() == 0, "  … and while a write waits for the profile"); }
     // ---- Profiles in one window ------------------------------------------------------------------------------------------
-    { visit(); StartWorkspaces(); auto* first = activeWorkspace; const std::wstring firstFile = HistoryFile(), secondDir = out + L"\\data2"; std::filesystem::remove_all(secondDir); std::filesystem::create_directories(secondDir);
+    { visit(); ShowWindow(window, SW_HIDE); StartWorkspaces(); auto* first = activeWorkspace; const std::wstring firstFile = HistoryFile(), secondDir = out + L"\\data2"; std::filesystem::remove_all(secondDir); std::filesystem::create_directories(secondDir);
       auto tab = pages[2]; TabTitleChanged(tab, L"Profil quitté");
       { auto w = std::make_unique<Workspace>(); w->id = L"second01"; w->started = true; w->s.dataDir = secondDir; w->s.sessionFile = secondDir + L"\\session"; w->s.downloadsFile = secondDir + L"\\downloads"; workspaces.push_back(std::move(w)); }
       activeWorkspace = workspaces.back().get(); BringToGlobals(activeWorkspace); TitlePump(4500);

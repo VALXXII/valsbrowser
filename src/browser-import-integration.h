@@ -266,7 +266,9 @@ void ImportFinished() {
         const auto& r = job->result.history;
         if (r.failure != BI::Failure::None) { failed(TR(import_item_history), BI::FailureText(r.failure, s)); Log(L"IMPORT history read failed " + std::to_wstring(static_cast<int>(r.failure))); }
         else {
-            auto c = BI::CommitHistory(dataDir, HistoryFile(), historyBase, history, r.visits, r.beyond, now, [](const std::wstring& u) { return SearchResultPage(u); });
+            HistoryWriteStop(); ProfileStore::Lock lock(dataDir); HistoryWriteTake();   // src/history-save.h
+            BI::Committed c; c.result = ProfileStore::Result::Busy;
+            if (lock.Held()) c = BI::CommitHistory(dataDir, HistoryFile(), historyBase, history, r.visits, r.beyond, now, [](const std::wstring& u) { return SearchResultPage(u); });
             if (c.Saved()) {
                 anySaved = true; c.counts.unreadable = r.ignored; if (c.counts.Left()) anyLeft = true;
                 lines.push_back(TRF(import_result_history, BI::CountsText(c.counts)));

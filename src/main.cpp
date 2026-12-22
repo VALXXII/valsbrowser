@@ -542,6 +542,7 @@ void Layout(){if(WorkspaceParked())return; /* a hidden profile's event: the wind
     RefreshTools();InvalidateRect(window,nullptr,FALSE);
 }
 bool CrashPageOn(const std::shared_ptr<Tab>& t);   // src/elements-integration.h (crashed tab page, #121)
+void SyncWindowTitle(const std::shared_ptr<Tab>& t){NativeUI::SetTextIfChanged(window,privateWindow?TRF(window_title_private,t->title):TRF(window_title,t->title));} /* only a new title reaches Windows: Update runs on every address, history and load event */
 void Update(){if(WorkspaceParked())return; /* a hidden profile's event: the window shows another profile */
     auto t=Active();if(!t)return;
     BOOL canGoBack=FALSE,canGoForward=FALSE;
@@ -551,7 +552,7 @@ void Update(){if(WorkspaceParked())return; /* a hidden profile's event: the wind
     }
     if(CrashPageOn(t)&&!t->crash.ownPage)canGoBack=t->crash.entryBefore;   // Back from our page skips the crashed entry
     chrome.SetEnabled('B',canGoBack!=FALSE);chrome.SetEnabled('F',canGoForward!=FALSE);
-    chrome.SetEnabled('C',!t->home&&!t->uri.empty());AnnotationSyncChrome();if(!editing)SetWindowTextW(address,AddressBar::FieldText(t->addressDraft,t->home?std::wstring():t->uri).c_str()); /* QA Adresse 2: a kept draft, never rewritten by a page event */NativeUI::SetTextIfChanged(window,privateWindow?TRF(window_title_private,t->title):TRF(window_title,t->title)); /* only a new title reaches Windows: Update runs on every address, history and load event */RefreshTools(); /* builds the chrome (PERF-07: no second BuildChrome) */InvalidateRect(window,nullptr,FALSE);
+    chrome.SetEnabled('C',!t->home&&!t->uri.empty());AnnotationSyncChrome();if(!editing)SetWindowTextW(address,AddressBar::FieldText(t->addressDraft,t->home?std::wstring():t->uri).c_str()); /* QA Adresse 2: a kept draft, never rewritten by a page event */SyncWindowTitle(t);RefreshTools(); /* builds the chrome (PERF-07: no second BuildChrome) */InvalidateRect(window,nullptr,FALSE);
     ScrollbarRefresh(NativeChrome::Motion::Now()); // home <-> page hides or restores the handle
 }
 // Tab / profile switch transition (src/content-transition.h; functions defined before profile-workspace.h).
@@ -1635,22 +1636,9 @@ void SaveSession(){
 }
 // Visited sites for the address suggestions, beside `session` (UTF-8, atomic replace).
 std::wstring HistoryFile(){return dataDir+L"\\history";}
-// Interprocess transaction (src/profile-store.h): visits made here are added to the file's counts,
-// removals here are applied there, and another window's removals are never undone.
-AddressBar::History historyBase;
+AddressBar::History historyBase;   // the file as last read or written here
 ProfileStore::Stamp historySeen; // PERF-01: the file as it was when `history` last equalled it (nothing left to merge)
-void SaveHistory(){
-    if(smoke||privateWindow)return;
-    // Nothing changed here since the file was last read and the file was not replaced since: the
-    // transaction would read, merge and find nothing to do (e.g. every window activation).
-    if(history==historyBase&&ProfileStore::StampOf(HistoryFile())==historySeen)return;
-    ProfileStore::Lock lock(dataDir); /* held through the stamp below (the commit re-enters it: same thread) */
-    const auto r=ProfileStore::CommitWith<AddressBar::History>(dataDir,HistoryFile(),historyBase,history,
-        [](std::istream& in,bool* damaged){std::string b((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());std::istringstream i2(b);auto h=AddressBar::History::Read(i2);if(damaged)*damaged=!b.empty()&&ProfileStore::RecordLines(b)!=h.Items().size();return h;},[](std::ostream& out,const AddressBar::History& h){h.Write(out);},
-        [](const AddressBar::History& b,const AddressBar::History& m,const AddressBar::History& t){return AddressBar::History::Merge(b,m,t);},lock.Held()?5000:0,{"browser-history 1"},false); /* damaged: backed up, never rewritten */
-    historySeen=r==ProfileStore::Result::Unchanged?ProfileStore::StampOf(HistoryFile()):ProfileStore::Stamp{};
-    if(r==ProfileStore::Result::Failed||r==ProfileStore::Result::Busy)Log(L"HISTORY save failed");
-}
+#include "history-save.h"   // SaveHistory, and the title changes saved together on a worker thread
 // Result pages of the search engines are not suggested back: typing "git" should
 // offer the sites visited, not every past search for it.
 bool SearchResultPage(const std::wstring& uri){for(int i=0;i<BrowserSettings::EngineCount;++i){const std::wstring prefix=BrowserSettings::Info(static_cast<BrowserSettings::Engine>(i)).search;if(!prefix.empty()&&uri.rfind(prefix,0)==0)return true;}
@@ -2655,7 +2643,7 @@ std::wstring HrText(HRESULT hr){wchar_t code[16];swprintf(code,16,L"0x%08lX",(un
 void KeepOthersKeptAside(std::vector<DL::Item>& keep);
 bool WipeLocalTraceFiles(){
     if(smoke||privateWindow)return true;
-    ProfileStore::Lock lock(dataDir);if(!lock.Held()){Log(L"CLEAR profile busy: files not wiped");return false;}
+    HistoryWriteStop();ProfileStore::Lock lock(dataDir);HistoryWriteTake();history.Clear();historyWrite.pending=false; /* a title still to be written never brings a page back */if(!lock.Held()){Log(L"CLEAR profile busy: files not wiped");return false;}
     bool ok=true;
     {std::ostringstream o;AddressBar::History{}.Write(o);if(ProfileStore::WriteAtomic(HistoryFile(),o.str())){historyBase=AddressBar::History{};TraceErase::DropDamagedBackups(HistoryFile());}else{ok=false;Log(L"CLEAR history wipe failed");}}
     {std::vector<DL::Item> keep;for(const auto& d:downloads)if(!DL::Persistent(d)||DL::KeptAside(d))keep.push_back(d);
@@ -3920,11 +3908,21 @@ void OpenHeldTabs(bool fresh){
     for(size_t i=first;i<mine.size();++i)NewTab(mine[i].uri,-1,mine[i].title);   // each new tab shown in turn: the last one asked for stays in front
     if(!mine.empty())Log(L"TABS "+std::to_wstring(mine.size())+L" new tab(s) asked before the engine was ready: "+std::to_wstring(mine.size()-first)+L" opened now");
 }
-// A page changed its title (DocumentTitleChanged), the tab on screen or not.
+// A page changed its title (DocumentTitleChanged), the tab on screen or not. A page may do it every second: the history
+// is saved a little later (src/history-save.h), and only the tab's own place is repainted, not the whole chrome.
+void ShowTabTitle(const std::shared_ptr<Tab>& t){
+    if(WorkspaceParked())return;
+    const bool active=t==Active();if(active)SyncWindowTitle(t);
+    if(InFullscreen())return;   // the page alone: leaving it lays the chrome out again
+    D2D1_RECT_F place{};
+    // A split view names its members elsewhere too; the classic tooltip (fallback) keeps its own copy of every text.
+    if(t->group||tooltip||!chrome.RetitleTab((int)(std::find(pages.begin(),pages.end(),t)-pages.begin()),(int)pages.size(),t->title,place)){if(active)Update();else{RefreshTools();InvalidateChrome();}return;}
+    if(place.right>place.left){const RECT r=ChromePx({place.left-1,place.top-1,place.right+1,place.bottom+1});InvalidateRect(window,&r,FALSE);}
+}
 void TabTitleChanged(const std::shared_ptr<Tab>& t,const std::wstring& title){
-    t->title=title;
-    if(!t->home&&t->https.shown.empty()&&t->errorPage.shown.empty()&&!IsSandboxUri(t->uri)&&history.SetTitle(t->uri,t->title)){SaveHistory();if(!WorkspaceParked())historyDrawer.Changed();}
-    /* PERF-07: only the active tab's title reaches the window title and the toolbar; another tab's only changes the strip */if(t==Active())Update();else if(!WorkspaceParked()){RefreshTools();InvalidateChrome();}
+    const bool changed=t->title!=title;t->title=title;
+    if(!t->home&&t->https.shown.empty()&&t->errorPage.shown.empty()&&!IsSandboxUri(t->uri)&&history.SetTitle(t->uri,t->title)){SaveHistorySoon();if(!WorkspaceParked())historyDrawer.Changed();}
+    if(changed)ShowTabTitle(t);
     SchedulePublishProfileWindow();
 }
 void CreateTab(std::wstring uri,int index,std::wstring title,const PopupHost::RequestPtr& popup){if(halted||!environment.p){if(popup)popups.Finish(popup,false);return;}const bool parked=WorkspaceParked(); /* a hidden profile's page opened a window: its tab, never the visible window's hover / toast */if(pages.size()>=128){if(popup)popups.Finish(popup,false);if(parked)Log(L"TABS limit reached in a hidden profile");else ShowTabLimitToast(uri);return;}if(!parked){motion.ClearInteractions();hover=pressed=keyboardFocus=0;}auto t=std::make_shared<Tab>();t->sandboxPending=sandboxNextTab&&IsSandboxUri(uri);if(IsSandboxUri(uri)&&!t->sandboxPending)uri.clear(); /* restored session or a page: never the sandbox */sandboxNextTab=false;t->uri=uri;t->home=uri.empty();t->everShown=t->home; /* a home tab shows something: never closed for a download */t->title=std::move(title);
@@ -6723,6 +6721,7 @@ case Shortcut:keyboardModality=true;Command((int)w);return 0;
 case AccessibleMessage:AccessibleAction((int)w,(long long)l);return 0;
 case DownloadAskMessage:AskPendingDownloads();return 0;
 case PageMenuMessage:ShowPageMenu();return 0;
+case HistoryWrittenMessage:HistoryWritten();return 0;   // src/history-save.h
 case SessionWrittenMessage:SessionWriteCollect();return 0;   // lot 3: an automatic session save finished (src/tabs-integration.h)
 case AudioArtMessage:AudioArtArrived(l);return 0;
 case WM_APP+2:SmokeCheck();return 0;
@@ -6754,6 +6753,7 @@ case WM_TIMER:
     if(w==LayoutGlideTimerId){LayoutGlideTick();return 0;}
     if(w==SessionCheckTimerId){SessionCheckTick();return 0;}
     if(w==SessionSaveTimerId){SessionSaveTick();return 0;}
+    if(w==HistorySaveTimerId){HistorySaveTick();return 0;}
     if(w==SidePopoverGoneTimerId){SidePopoverGone();return 0;}
     if(w==MotionLabTimerId){MotionLabDownloadTick();return 0;}
     if(w==SplitTestTimer){SplitTestStep();return 0;}
@@ -6766,7 +6766,8 @@ case ImportIconsMessage:ImportIconsArrived();return 0;
 // A window that never became ready (WebView2 recovery) never removes its session: it keeps it for the
 // relaunch or the next start. Release also gives up this window's open marker inside the profile lock.
 case WM_ACTIVATEAPP:if(!w)contentTransition.Cancel();AnnotationWindowState();break; /* another application came to the foreground; V3-B: the annotation band's wave stops in the background */
-case WM_CLOSE:OuterDragEnd(true);BandDragEnd(true);if(!CloseWindowAllowed())return 0;windowClosing=true;StopDownloadsOnClose();popups.CancelAll(); /* pending window.open requests: settled before the profiles close */contentTransition.Cancel();SaveSession();ProfilesClosing();if(!smoke&&!privateWindow&&!windowId.empty()&&WindowSessions::Release(dataDir,windowId,closeWithoutPrompt||!sessionReady,windowLive,ClosedWindowText()))Log(L"WINDOW closed among others: session set aside to reopen");SaveDownloads();if(!bookmarksSaveFailed)SaveBookmarks();if(!ClearOnExitAndClose())DestroyWindow(h);return 0;
+case WM_CLOSE:OuterDragEnd(true);BandDragEnd(true);if(!CloseWindowAllowed())return 0;windowClosing=true;StopDownloadsOnClose();popups.CancelAll(); /* pending window.open requests: settled before the profiles close */contentTransition.Cancel();SaveSession();HistoryFlush();ProfilesClosing();if(!smoke&&!privateWindow&&!windowId.empty()&&WindowSessions::Release(dataDir,windowId,closeWithoutPrompt||!sessionReady,windowLive,ClosedWindowText()))Log(L"WINDOW closed among others: session set aside to reopen");SaveDownloads();if(!bookmarksSaveFailed)SaveBookmarks();if(!ClearOnExitAndClose())DestroyWindow(h);return 0;
+case WM_ENDSESSION:if(w)EachHistory(HistoryFlush);return 0;   // Windows ends the session: no WM_CLOSE comes
 case WM_DESTROY:ChatShutdown();ChatAgentsShutdown(); /* the agent's process tree and the panel's WebView go first, then the agents' hub (a running install, a sign-in console) */AnnotationShutdown(); /* #125: a private window's annotations go with it */contentTransition.Destroy();StopEngineStart();accessibility.Detach();DisposeElementSurfaces();
 #ifdef BROWSER_UPDATES
     StopUpdates(); // bounded: cancels transfers; an already launched install helper is a separate process
