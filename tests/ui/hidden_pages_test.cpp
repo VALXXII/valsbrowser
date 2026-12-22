@@ -24,39 +24,8 @@ static std::string Text(const RECT& r) { char b[80]; std::snprintf(b, sizeof b, 
 static int engineCostMs = 0;   // what one resize costs this thread (a slow engine)
 struct FakePage;
 static std::vector<FakePage*> resizedInOrder; static int turnResizes = 0, worstTurn = 0;
-struct FakePage final : ICoreWebView2Controller {
-    LONG refs = 1; RECT bounds{}; BOOL visible = FALSE;
-    int hiddenResizes = 0, shownResizes = 0, shows = 0; std::vector<RECT> shownAt;   // its bounds each time it was shown
-    void Forget() { hiddenResizes = shownResizes = shows = 0; shownAt.clear(); }
-    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** out) override { if (!out) return E_POINTER; if (id == IID_IUnknown) { *out = static_cast<IUnknown*>(this); AddRef(); return S_OK; } *out = nullptr; return E_NOINTERFACE; }
-    ULONG STDMETHODCALLTYPE AddRef() override { return (ULONG)InterlockedIncrement(&refs); }
-    ULONG STDMETHODCALLTYPE Release() override { const LONG n = InterlockedDecrement(&refs); if (!n) delete this; return (ULONG)n; }
-    HRESULT STDMETHODCALLTYPE get_IsVisible(BOOL* v) override { if (v) *v = visible; return S_OK; }
-    HRESULT STDMETHODCALLTYPE put_IsVisible(BOOL v) override { if (v && !visible) { ++shows; shownAt.push_back(bounds); } visible = v; return S_OK; }
-    HRESULT STDMETHODCALLTYPE get_Bounds(RECT* r) override { if (r) *r = bounds; return S_OK; }
-    HRESULT STDMETHODCALLTYPE put_Bounds(RECT r) override {
-        bounds = r; if (visible) ++shownResizes; else { ++hiddenResizes; resizedInOrder.push_back(this); ++turnResizes; }
-        if (engineCostMs) Sleep(engineCostMs); return S_OK; }
-    HRESULT STDMETHODCALLTYPE get_ZoomFactor(double* z) override { if (z) *z = 1; return S_OK; }
-    HRESULT STDMETHODCALLTYPE put_ZoomFactor(double) override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE add_ZoomFactorChanged(ICoreWebView2ZoomFactorChangedEventHandler*, EventRegistrationToken*) override { return E_NOTIMPL; }
-    HRESULT STDMETHODCALLTYPE remove_ZoomFactorChanged(EventRegistrationToken) override { return E_NOTIMPL; }
-    HRESULT STDMETHODCALLTYPE SetBoundsAndZoomFactor(RECT r, double) override { return put_Bounds(r); }
-    HRESULT STDMETHODCALLTYPE MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON) override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE add_MoveFocusRequested(ICoreWebView2MoveFocusRequestedEventHandler*, EventRegistrationToken*) override { return E_NOTIMPL; }
-    HRESULT STDMETHODCALLTYPE remove_MoveFocusRequested(EventRegistrationToken) override { return E_NOTIMPL; }
-    HRESULT STDMETHODCALLTYPE add_GotFocus(ICoreWebView2FocusChangedEventHandler*, EventRegistrationToken*) override { return E_NOTIMPL; }
-    HRESULT STDMETHODCALLTYPE remove_GotFocus(EventRegistrationToken) override { return E_NOTIMPL; }
-    HRESULT STDMETHODCALLTYPE add_LostFocus(ICoreWebView2FocusChangedEventHandler*, EventRegistrationToken*) override { return E_NOTIMPL; }
-    HRESULT STDMETHODCALLTYPE remove_LostFocus(EventRegistrationToken) override { return E_NOTIMPL; }
-    HRESULT STDMETHODCALLTYPE add_AcceleratorKeyPressed(ICoreWebView2AcceleratorKeyPressedEventHandler*, EventRegistrationToken*) override { return E_NOTIMPL; }
-    HRESULT STDMETHODCALLTYPE remove_AcceleratorKeyPressed(EventRegistrationToken) override { return E_NOTIMPL; }
-    HRESULT STDMETHODCALLTYPE get_ParentWindow(HWND* h) override { if (h) *h = window; return S_OK; }
-    HRESULT STDMETHODCALLTYPE put_ParentWindow(HWND) override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE NotifyParentWindowPositionChanged() override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE Close() override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE get_CoreWebView2(ICoreWebView2** v) override { if (v) *v = nullptr; return E_NOTIMPL; }
-};
+#include "fake_page.h"
+static void Resized(FakePage& p) { if (!p.visible) { resizedInOrder.push_back(&p); ++turnResizes; } if (engineCostMs) Sleep(engineCostMs); }
 static FakePage& PageOf(const std::shared_ptr<Tab>& t) { return *static_cast<FakePage*>(t->controller.p); }
 
 // The box each page would have on screen now: its split panel's, else the page area.
@@ -121,7 +90,7 @@ int wmain(int argc, wchar_t** argv) {
     if (FAILED(chrome.Init(window, base))) { std::fputs("FAIL: chrome\n", stderr); return 1; }
     motion.SetReducedMotion(false); chrome.SetMotion(&motion); UpdateFont();
     CreateDownloadPanel(); CreateSettingsPanel(); CreateHistoryPanel(); CreateBookmarkSurfaces();
-    for (int i = 0; i < 40; ++i) pages.push_back(MakeTab(i));
+    FakePage::onResize = Resized; for (int i = 0; i < 40; ++i) pages.push_back(MakeTab(i));
     current = 0; pages[0]->usedAt = ++useClock;
     settings.tabsPosition = TabsPosition::Side; ApplyLayout(); ShowWindow(window, SW_SHOWNORMAL); Layout(); Settle();
     Expect(chrome.sidebar && PageOf(pages[0]).visible, "setup: 40 tabs in the side panel, the first one on screen at " + Text(PageOf(pages[0]).bounds)); ExpectAllRight("setup");
@@ -146,6 +115,14 @@ int wmain(int argc, wchar_t** argv) {
         Pump(2200); engineCostMs = 0;
         Expect(worstTurn == 1, "a slow engine: one page per turn at most (" + std::to_string(worstTurn) + ")");
         Expect(resizedInOrder.size() == 39 && resizedInOrder[0] == &PageOf(pages[23]) && resizedInOrder[1] == &PageOf(pages[7]), "a slow engine: the last used pages first, " + std::to_string(resizedInOrder.size()) + " in all"); ExpectAllRight("a slow engine"); }
+    // ---- That end of the movement: how long it holds the window, and what comes first in the middle of it ---------------
+    {   auto half = [] { Settle(); engineCostMs = 6; Fold(sidebarFold.target == SBar::Mode::Complete); while (sidebarFold.Moving(SidebarNowMs())) Pump(1); Forget(); const ULONGLONG until = GetTickCount64() + 3000; while (HiddenResizes() < 5 && GetTickCount64() < until) Pump(1); };
+        half(); MSG m; double longest = 0; const ULONGLONG end = GetTickCount64() + 1200;
+        while (GetTickCount64() < end) { if (!PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { Sleep(1); continue; } const double t = SidebarNowMs(); Dispatch(m); if (m.message == WM_TIMER && m.wParam == 0x4C50 /* LatePagesTimerId */) longest = std::max(longest, SidebarNowMs() - t); }
+        Expect(longest > 0 && longest < 25, "the hidden pages' sizes, 6 ms each: the longest turn holds the window " + std::to_string((int)longest) + " ms (4 ms and the page under way)"); ExpectAllRight("that end");
+        half(); const RECT want = PixelRect(ContentBox()); int waiting = 0, target = -1; for (int i = 0; i < (int)pages.size(); ++i) if (!EqualRect(&PageOf(pages[i]).bounds, &want)) { ++waiting; target = i; }
+        if (target >= 0) Select(target); Expect(target >= 0 && PageOf(pages[target]).shownAt.size() == 1 && EqualRect(&PageOf(pages[target]).shownAt[0], &want), "another tab in the middle of it (" + std::to_string(waiting) + " still waiting): shown at its size");
+        engineCostMs = 0; Settle(); ExpectAllRight("another tab in the middle of it"); Select(0); Settle(); }
     // ---- A new movement while the hidden pages get their size: they wait again, and end at the last size --------------
     {   Settle(); engineCostMs = 6; Fold(false); while (sidebarFold.Moving(SidebarNowMs())) Pump(1); Pump(260); const int some = HiddenResizes(); Fold(true); Forget(); Pump(120); const int during = HiddenResizes(); engineCostMs = 0;
         Expect(some > 0 && during == 0, "folded again half-way through (" + std::to_string(some) + " resizes so far): none during the new fold (" + std::to_string(during) + ")"); Settle(); ExpectAllRight("folded again half-way through"); }
@@ -174,6 +151,10 @@ int wmain(int argc, wchar_t** argv) {
     // ---- A page just created half-way, a hidden page printed half-way -------------------------------------------------
     {   Settle(); Fold(sidebarFold.target == SBar::Mode::Complete); Pump(60); auto t = MakeTab(99); pages.push_back(t); Layout(); const RECT box = PixelRect(ContentBox());
         Expect(!PageOf(t).visible && EqualRect(&PageOf(t).bounds, &box), "a background tab created during a fold: placed at once at " + Text(PageOf(t).bounds)); Settle(); ExpectAllRight("a tab created during a fold"); }
+    // A tab that had no page all along (made at its first click, or behind the others): whatever moved before, placed at once.
+    for (bool clicked : {false, true}) { auto t = MakeTab(98); auto* page = t->controller.p; t->controller.p = nullptr; pages.push_back(t); Settle(); Fold(sidebarFold.target == SBar::Mode::Complete); Settle(); Fold(sidebarFold.target == SBar::Mode::Complete); Pump(60);
+        if (clicked) Select((int)pages.size() - 1); const bool none = IsRectEmpty(&t->placed); t->controller.p = page; Layout(); const RECT box = PixelRect(ContentBox()); auto& p = PageOf(t);
+        Expect(none && p.visible == (clicked ? TRUE : FALSE) && EqualRect(&p.bounds, &box) && (!clicked || (p.shownAt.size() == 1 && EqualRect(&p.shownAt[0], &box))), std::string("a page made long after its tab, during a fold (") + (clicked ? "chosen" : "in the background") + "): placed at once at " + Text(p.bounds)); Settle(); ExpectAllRight("a page made long after its tab"); }
     {   Settle(); Fold(sidebarFold.target == SBar::Mode::Complete); Pump(60); Layout(); const RECT box = PixelRect(ContentBox()), was = PageOf(pages[2]).bounds; RECT at{};
         PrintOp op; op.serial = pages[2]->serial; op.start = [&at](unsigned token) { at = PageOf(pages[2]).bounds; PrintOpDone(token); }; PrintQueue(std::move(op));
         Expect(!EqualRect(&was, &box) && EqualRect(&at, &box), "a hidden page printed during a fold: at its size before the print starts (" + Text(was) + " -> " + Text(at) + ")"); Settle(); ExpectAllRight("a hidden page printed"); }

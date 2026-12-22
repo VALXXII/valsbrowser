@@ -691,14 +691,6 @@ void KeepChatAbovePages(){
     if(!chat||GetParent(chat)!=window||!(GetWindowLongW(chat,GWL_STYLE)&WS_VISIBLE)||!ChatOverlaysPage())return;
     SetWindowPos(chat,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER);ChatCornersOnTop();
 }
-// Fullscreen switch trace (user report 25/11, « the window jumps several times »): for 2 s after the window enters or
-// leaves fullscreen (ApplyFullscreen), every window size change (WM_SIZE, with its show state) and every page bounds or
-// visibility change is one log line « FULLSCREEN step +<ms> ms … ». A clean switch is ONE window line and one line per
-// page on screen (tests/fullscreen/fullscreen_jump_test.cpp, tests/e2e/fullscreen_e2e.py).
-ULONGLONG fullscreenTraceAt=0;
-std::wstring RectText(const RECT& r){return std::to_wstring(r.left)+L","+std::to_wstring(r.top)+L" "+std::to_wstring(r.right-r.left)+L"x"+std::to_wstring(r.bottom-r.top);}
-void FullscreenTraceBegin(bool on){fullscreenTraceAt=GetTickCount64();RECT r{};if(window)GetWindowRect(window,&r);Log(std::wstring(L"FULLSCREEN switch ")+(on?L"in":L"out")+L" from window "+RectText(r)+(window&&IsZoomed(window)?L" maximized":L" normal"));}
-void FullscreenStep(const std::wstring& what){if(!fullscreenTraceAt)return;const ULONGLONG ms=GetTickCount64()-fullscreenTraceAt;if(ms>2000){fullscreenTraceAt=0;return;}Log(L"FULLSCREEN step +"+std::to_wstring(ms)+L" ms "+what);}
 // During a movement (the side column's fold, the layouts' glide, the window or an edge being dragged) only the pages on
 // screen follow, step by step: every resize of a page holds this thread for a moment, hidden ones too (audit of 22/12:
 // 0.6 s per fold with 40 tabs, 0.2 with two). A hidden page keeps its size and notes the one it is due. It gets it:
@@ -707,6 +699,7 @@ void FullscreenStep(const std::wstring& what){if(!fullscreenTraceAt)return;const
 //  - else once its box has not changed for `latePagesAfterMs`: the last used first, a few milliseconds per turn, so that
 //    no turn holds the window. A script in a hidden page then sees one resize, to the final size, and none on the way.
 // A page never placed yet (its WebView just created) is placed at once: it loads at the right size.
+std::wstring RectText(const RECT& r);void FullscreenStep(const std::wstring& what);
 constexpr UINT_PTR LatePagesTimerId=0x4C50;constexpr UINT latePagesAfterMs=150,latePagesTurnMs=15;constexpr auto latePagesSlice=std::chrono::milliseconds(4);
 RECT latePagesFor{};bool latePagesArmed=false;
 void PageSizeNow(const std::shared_ptr<Tab>& t){
@@ -726,6 +719,14 @@ void LatePagesTick(){
     const auto from=NativeChrome::Motion::Now();
     for(auto& t:late){if(NativeChrome::Motion::Now()-from>=latePagesSlice&&(latePagesArmed=SetTimer(window,LatePagesTimerId,latePagesTurnMs,nullptr)!=0))return;PageSizeNow(t);}
 }
+// Fullscreen switch trace (user report 25/11, « the window jumps several times »): for 2 s after the window enters or
+// leaves fullscreen (ApplyFullscreen), every window size change (WM_SIZE, with its show state) and every page bounds or
+// visibility change is one log line « FULLSCREEN step +<ms> ms … ». A clean switch is ONE window line and one line per
+// page on screen (tests/fullscreen/fullscreen_jump_test.cpp, tests/e2e/fullscreen_e2e.py).
+ULONGLONG fullscreenTraceAt=0;
+std::wstring RectText(const RECT& r){return std::to_wstring(r.left)+L","+std::to_wstring(r.top)+L" "+std::to_wstring(r.right-r.left)+L"x"+std::to_wstring(r.bottom-r.top);}
+void FullscreenTraceBegin(bool on){fullscreenTraceAt=GetTickCount64();RECT r{};if(window)GetWindowRect(window,&r);Log(std::wstring(L"FULLSCREEN switch ")+(on?L"in":L"out")+L" from window "+RectText(r)+(window&&IsZoomed(window)?L" maximized":L" normal"));}
+void FullscreenStep(const std::wstring& what){if(!fullscreenTraceAt)return;const ULONGLONG ms=GetTickCount64()-fullscreenTraceAt;if(ms>2000){fullscreenTraceAt=0;return;}Log(L"FULLSCREEN step +"+std::to_wstring(ms)+L" ms "+what);}
 void ApplyPages(){if(WorkspaceParked())return; /* a hidden profile's event: the window shows another profile */
     if(!window||halted)return;
     DissolveSmallGroups();if(!ResizePreviewValid())ClearResizePreview();auto v=CurrentSplit();auto active=Active();
