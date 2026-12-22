@@ -13,6 +13,7 @@
 // Usage: icon_layer_test <repo root> <out folder>
 // Linked with the browser's manifest (icon_layer_test.rc): without it Windows refuses a layered child window.
 #include <windows.h>
+#include <cstdio>
 // Every call that makes Windows draw, move or blend a window again is counted, unless it is for the icon's own surface: the
 // closed dialogs got their opacity again at each step (14 % of a core on the test server, and a new composition each time).
 static int otherWindows = 0; static const char* lastOther = "";
