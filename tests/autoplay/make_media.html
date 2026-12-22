@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><title>makes silent.webm and sound.webm (tests/autoplay/make_media.py)</title><script>
+window.make=async sound=>{const c=document.createElement('canvas');c.width=160;c.height=90;const x=c.getContext('2d');let n=0;const i=setInterval(()=>{x.fillStyle=`hsl(${n*9},80%,50%)`;x.fillRect(0,0,160,90);x.fillStyle='#fff';x.fillRect(n++*2%160,30,20,30);},66);
+const s=c.captureStream(15);if(sound){const a=new AudioContext();await a.resume();const o=a.createOscillator(),d=a.createMediaStreamDestination(),g=a.createGain();g.gain.value=.05;o.connect(g).connect(d);o.start();s.addTrack(d.stream.getAudioTracks()[0]);}
+const r=new MediaRecorder(s,{mimeType:sound?'video/webm;codecs=vp8,opus':'video/webm;codecs=vp8',videoBitsPerSecond:60000}),k=[];r.ondataavailable=e=>k.push(e.data);const end=new Promise(f=>r.onstop=f);r.start();await new Promise(f=>setTimeout(f,12000));r.stop();await end;clearInterval(i);
+const b=new Uint8Array(await new Blob(k).arrayBuffer());let t='';for(const v of b)t+=String.fromCharCode(v);return btoa(t);};
+</script>
