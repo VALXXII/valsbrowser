@@ -38,6 +38,7 @@ GUID_TEXT(ICoreWebView2CallDevToolsProtocolMethodCompletedHandler,"{5c4889f0-5ef
 GUID_TEXT(ICoreWebView2DownloadStartingEventHandler,"{efedc989-c396-41ca-83f7-07f845a55724}")
 GUID_TEXT(ICoreWebView2BytesReceivedChangedEventHandler,"{828e8ab6-d94c-4264-9cef-5217170d6251}")
 GUID_TEXT(ICoreWebView2StateChangedEventHandler,"{81336594-7ede-4ba9-bf71-acf0a95b58dd}")
+GUID_TEXT(ICoreWebView2NewWindowRequestedEventHandler,"{d4c185fe-c81c-4989-97af-2d3fa7ab5651}")
 GUID_TEXT(ICoreWebView2SaveFileSecurityCheckStartingEventHandler,"{7899576c-19e3-57c8-b7d1-55808292de57}")
 
 template<class I, class... A> class Handler final : public I {
@@ -82,6 +83,11 @@ int watchAfterMs = 0;
 // pause-resume; second-download: the first file left held, --file2 downloaded beside it. --default-folder: given to the
 // engine's profile as it is. --trigger-ms: the file asked this long after the page. --handled-ms N: the interface thread
 // is busy N ms before it answers Handled; -1: never answered (the second control, the engine then shows its window).
+// --second-view popup|plain: the file is opened by window.open in a second view (the browser's new tab) or loaded in a
+// second view of its own; --second-then, once the download started: keep, hide (IsVisible off, --second-ms later), never
+// (never visible), park (moved, still visible, under a window never shown), first-hidden (the second one stays, the first is hidden).
+std::wstring secondView = L"off", secondThen = L"keep"; int secondMs = 0; HWND mainWindow = nullptr, parkWindow = nullptr;
+ICoreWebView2Environment* environment = nullptr; ICoreWebView2Controller* controller2 = nullptr; ICoreWebView2* view2 = nullptr;
 std::wstring show = L"off", defaultFolder, fileUrl2; int engineWindows = 0, triggerMs = 700, handledMs = 0;
 ICoreWebView2Controller* controller = nullptr;
 ICoreWebView2* view = nullptr;
@@ -105,11 +111,11 @@ void After(UINT ms, std::function<void()> f) {
     const UINT_PTR id = SetTimer(nullptr, 0, ms, [](HWND, UINT, UINT_PTR id, DWORD) { KillTimer(nullptr, id); auto it = timers.find(id); if (it == timers.end()) return; auto f = std::move(it->second); timers.erase(it); f(); });
     timers[id] = std::move(f);
 }
-void WatchEngineWindow(ICoreWebView2_9* v9, bool was) {
+void WatchEngineWindow(ICoreWebView2_9* v9, bool was, const wchar_t* of = L"first view") {
     if (finished) { v9->Release(); return; }
     BOOL open = FALSE; v9->get_IsDefaultDownloadDialogOpen(&open);
-    if ((open != FALSE) != was) { if (open) ++engineWindows; Say(std::wstring(L"FACT ENGINE WINDOW ") + (open ? L"OPEN" : L"closed")); }
-    After(20, [v9, open] { WatchEngineWindow(v9, open != FALSE); });
+    if ((open != FALSE) != was) { if (open) ++engineWindows; Say(std::wstring(L"FACT ENGINE WINDOW ") + (open ? L"OPEN" : L"closed") + L" (" + of + L")"); }
+    After(20, [v9, open, of] { WatchEngineWindow(v9, open != FALSE, of); });
 }
 std::wstring Str(LPWSTR s) { std::wstring r = s ? s : L""; if (s) CoTaskMemFree(s); return r; }
 bool Exists(const std::wstring& p) { return !p.empty() && GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
@@ -317,9 +323,55 @@ void TrackOperation(ICoreWebView2DownloadOperation* o) {
     op->add_BytesReceivedChanged(bytes, &token); bytes->Release();
     Check();
 }
+void SecondThen() {
+    if (secondThen == L"hide") After((UINT)secondMs, [] { controller2->put_IsVisible(FALSE); Say(L"FACT second view hidden"); });
+    if (secondThen == L"first-hidden") After((UINT)secondMs, [] { controller->put_IsVisible(FALSE); Say(L"FACT first view hidden"); });
+    if (secondThen == L"park") After((UINT)secondMs, [] { Say(L"FACT second view parked under a window never shown, hr=" + std::to_wstring((long)controller2->put_ParentWindow(parkWindow))); });
+}
+bool AttachDownload(ICoreWebView2* on) {
+    EventRegistrationToken token{}; ICoreWebView2_4* v4 = nullptr;
+    if (FAILED(on->QueryInterface(IID_View4, (void**)&v4)) || !v4) return false;
+    auto starting = Callback<ICoreWebView2DownloadStartingEventHandler, ICoreWebView2*, ICoreWebView2DownloadStartingEventArgs*>([](ICoreWebView2*, ICoreWebView2DownloadStartingEventArgs* a) -> HRESULT {
+        if (handledMs > 0) Sleep((DWORD)handledMs);
+        if (handledMs >= 0) { const HRESULT hr = a->put_Handled(TRUE); if (FAILED(hr)) Say(L"FACT put_Handled FAILED hr=" + std::to_wstring((long)hr)); }   // no engine flyout, as the browser does
+        LPWSTR p = nullptr; a->get_ResultFilePath(&p); const std::wstring suggested = Str(p);
+        const size_t slash = suggested.find_last_of(L"\\/");
+        const std::wstring target = dir + L"\\" + (slash == std::wstring::npos ? suggested : suggested.substr(slash + 1));
+        a->put_ResultFilePath(target.c_str());
+        ICoreWebView2DownloadOperation* o = nullptr; a->get_DownloadOperation(&o);
+        LPWSTR mime = nullptr; if (o) o->get_MimeType(&mime);
+        Say(L"FACT DownloadStarting suggested=" + suggested + L" result=" + target + L" mime=" + Str(mime));
+        if (o) { TrackOperation(o); o->Release(); }
+        if (controller2) SecondThen(); else if (secondThen == L"hide") After((UINT)secondMs, [] { controller->put_IsVisible(FALSE); Say(L"FACT only view hidden"); });
+        return S_OK; });
+    v4->add_DownloadStarting(starting, &token); starting->Release(); v4->Release();
+    return true;
+}
+// The second view, over the first one; ready() once it exists.
+void MakeSecond(std::function<void()> ready) {
+    auto made = Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler, HRESULT, ICoreWebView2Controller*>([ready](HRESULT hr, ICoreWebView2Controller* c) -> HRESULT {
+        if (FAILED(hr) || !c || FAILED(c->get_CoreWebView2(&view2)) || !view2) { Say(L"ENGINE FAILED (second view)"); Finish(); return S_OK; }
+        controller2 = c; c->AddRef(); RECT b{0, 0, 800, 600}; c->put_Bounds(b); c->put_IsVisible(secondThen != L"never");
+        ICoreWebView2_9* v9 = nullptr; if (SUCCEEDED(view2->QueryInterface(IID_View9, (void**)&v9)) && v9) WatchEngineWindow(v9, false, L"second view");
+        AttachDownload(view2); ready(); return S_OK; });
+    environment->CreateCoreWebView2Controller(mainWindow, made); made->Release();
+}
+void AttachPopup() {
+    EventRegistrationToken token{};
+    auto asked = Callback<ICoreWebView2NewWindowRequestedEventHandler, ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs*>([](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* a) -> HRESULT {
+        a->put_Handled(TRUE); ICoreWebView2Deferral* d = nullptr; a->GetDeferral(&d); a->AddRef();
+        MakeSecond([a, d] { Say(L"FACT put_NewWindow hr=" + std::to_wstring((long)a->put_NewWindow(view2))); if (d) { d->Complete(); d->Release(); } a->Release(); });
+        return S_OK; });
+    view->add_NewWindowRequested(asked, &token); asked->Release();
+}
 void TriggerFile() {
     if (fileTriggered) return; fileTriggered = true;
     Say(L"FACT trigger " + trigger + L" " + fileUrl);
+    if (secondView == L"plain") { MakeSecond([] { view2->Navigate(fileUrl.c_str()); }); return; }
+    if (secondView == L"popup") {
+        const std::wstring open = L"{\"expression\":\"void window.open('" + fileUrl + L"')\",\"userGesture\":true}";
+        view->CallDevToolsProtocolMethod(L"Runtime.evaluate", open.c_str(), Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler, HRESULT, LPCWSTR>([](HRESULT, LPCWSTR) -> HRESULT { return S_OK; })); return;
+    }
     if (trigger == L"navigate") { view->Navigate(fileUrl.c_str()); return; }
     const std::wstring js = L"location.href=" + std::wstring(L"'") + fileUrl + L"'";
     if (trigger == L"script") { view->ExecuteScript(js.c_str(), nullptr); return; }
@@ -346,21 +398,9 @@ void OnView() {
         }
         settings->Release();
     }
-    ICoreWebView2_4* v4 = nullptr;
-    if (FAILED(view->QueryInterface(IID_View4, (void**)&v4)) || !v4) { Say(L"FACT no ICoreWebView2_4"); Finish(); return; }
-    auto starting = Callback<ICoreWebView2DownloadStartingEventHandler, ICoreWebView2*, ICoreWebView2DownloadStartingEventArgs*>([](ICoreWebView2*, ICoreWebView2DownloadStartingEventArgs* a) -> HRESULT {
-        if (handledMs > 0) Sleep((DWORD)handledMs);
-        if (handledMs >= 0) { const HRESULT hr = a->put_Handled(TRUE); if (FAILED(hr)) Say(L"FACT put_Handled FAILED hr=" + std::to_wstring((long)hr)); }   // no engine flyout, as the browser does
-        LPWSTR p = nullptr; a->get_ResultFilePath(&p); const std::wstring suggested = Str(p);
-        const size_t slash = suggested.find_last_of(L"\\/");
-        const std::wstring target = dir + L"\\" + (slash == std::wstring::npos ? suggested : suggested.substr(slash + 1));
-        a->put_ResultFilePath(target.c_str());
-        ICoreWebView2DownloadOperation* o = nullptr; a->get_DownloadOperation(&o);
-        LPWSTR mime = nullptr; if (o) o->get_MimeType(&mime);
-        Say(L"FACT DownloadStarting suggested=" + suggested + L" result=" + target + L" mime=" + Str(mime));
-        if (o) { TrackOperation(o); o->Release(); }
-        return S_OK; });
-    v4->add_DownloadStarting(starting, &token); starting->Release(); v4->Release();
+    if (!AttachDownload(view)) { Say(L"FACT no ICoreWebView2_4"); Finish(); return; }
+
+    if (secondView == L"popup") AttachPopup();
     ICoreWebView2_26* v26 = nullptr;
     if (SUCCEEDED(view->QueryInterface(IID_View26, (void**)&v26)) && v26) {
         auto check = Callback<ICoreWebView2SaveFileSecurityCheckStartingEventHandler, ICoreWebView2*, ICoreWebView2SaveFileSecurityCheckStartingEventArgs*>(
@@ -409,7 +449,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (k == L"--kill-after-ms") killAfterMs = _wtoi(v.c_str()); else if (k == L"--watch") watchPath = v;
         else if (k == L"--show") show = v; else if (k == L"--default-folder") defaultFolder = v; else if (k == L"--file2") fileUrl2 = v;
         else if (k == L"--trigger-ms") triggerMs = _wtoi(v.c_str()); else if (k == L"--handled-ms") handledMs = _wtoi(v.c_str());
-        else if (k == L"--act-on") actOn = v; else if (k == L"--restore-on-gone") restoreOnGone = v; else if (k == L"--cap-ms") capMs = _wtoi(v.c_str());
+        else if (k == L"--act-on") actOn = v; else if (k == L"--second-view") secondView = v; else if (k == L"--second-then") secondThen = v; else if (k == L"--second-ms") secondMs = _wtoi(v.c_str()); else if (k == L"--restore-on-gone") restoreOnGone = v; else if (k == L"--cap-ms") capMs = _wtoi(v.c_str());
     }
     if (url.empty() || fileUrl.empty() || udf.empty() || dir.empty()) { Say(L"usage: --url U --file F --udf DIR --dir DOWNLOADS"); return 2; }
     t0 = GetTickCount64();
@@ -422,13 +462,15 @@ int wmain(int argc, wchar_t** argv) {
         SetWindowLongPtrW(hwnd, GWL_STYLE, WS_OVERLAPPEDWINDOW); SetWindowLongPtrW(hwnd, GWL_EXSTYLE, 0);
         SetWindowPos(hwnd, nullptr, 60, 60, 900, 700, SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE); ShowWindow(hwnd, SW_SHOWNORMAL);
     }
+    mainWindow = hwnd;
+    parkWindow = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, L"parked view", WS_POPUP, 0, 0, 800, 600, nullptr, nullptr, wc.hInstance, nullptr);
     HMODULE loader = LoadLibraryW(L"WebView2Loader.dll");
     using CreateFn = HRESULT(STDAPICALLTYPE*)(PCWSTR, PCWSTR, ICoreWebView2EnvironmentOptions*, ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler*);
     auto create = loader ? reinterpret_cast<CreateFn>(reinterpret_cast<void*>(GetProcAddress(loader, "CreateCoreWebView2EnvironmentWithOptions"))) : nullptr;
     if (!create) { Say(L"WebView2Loader.dll missing"); return 2; }
     auto created = Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler, HRESULT, ICoreWebView2Environment*>([hwnd](HRESULT hr, ICoreWebView2Environment* env) -> HRESULT {
         if (FAILED(hr) || !env) { Say(L"ENGINE FAILED"); Finish(); return S_OK; }
-        LPWSTR version = nullptr; env->get_BrowserVersionString(&version); Say(L"FACT runtime " + Str(version)); engineAt = GetTickCount64();
+        environment = env; env->AddRef(); LPWSTR version = nullptr; env->get_BrowserVersionString(&version); Say(L"FACT runtime " + Str(version)); engineAt = GetTickCount64();
         auto made = Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler, HRESULT, ICoreWebView2Controller*>([](HRESULT hr2, ICoreWebView2Controller* c) -> HRESULT {
             if (FAILED(hr2) || !c) { Say(L"ENGINE FAILED (controller)"); Finish(); return S_OK; }
             controller = c; c->AddRef(); RECT r{0, 0, 800, 600}; c->put_Bounds(r); c->put_IsVisible(TRUE);
@@ -442,6 +484,8 @@ int wmain(int argc, wchar_t** argv) {
     Say(L"FACT ENGINE WINDOW total " + std::to_wstring(engineWindows));
     if (op) op->Release();
     if (view) view->Release();
+    if (view2) view2->Release();
+    if (controller2) { controller2->Close(); controller2->Release(); }
     if (controller) { controller->Close(); controller->Release(); }
     return 0;
 }

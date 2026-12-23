@@ -104,6 +104,14 @@ CASES = {
     # 2 and 3. Handled answered late by a busy interface thread
     'late-300': ('exe', ['--trigger', 'gesture', '--handled-ms', '300'], 0), 'late-3000': ('exe', ['--trigger', 'gesture', '--handled-ms', '3000'], 0),
     'late-12000': ('exe', ['--trigger', 'gesture', '--handled-ms', '12000'], 0),
+    # a new tab opened only for the file (window.open), or a plain second view; what becomes of it while the file is checked
+    'popup-keep': ('exe', ['--second-view', 'popup'], 0), 'popup-hide': ('exe', ['--second-view', 'popup', '--second-then', 'hide'], 0),
+    'popup-hide-late': ('exe', ['--second-view', 'popup', '--second-then', 'hide', '--second-ms', '3500'], 0),
+    'popup-never': ('exe', ['--second-view', 'popup', '--second-then', 'never'], 0),
+    'popup-park': ('exe', ['--second-view', 'popup', '--second-then', 'park'], 0),
+    'popup-hide-bin': ('bin', ['--second-view', 'popup', '--second-then', 'hide'], 0),
+    'plain-second-keep': ('exe', ['--second-view', 'plain'], 0), 'plain-second-hide': ('exe', ['--second-view', 'plain', '--second-then', 'hide'], 0),
+    'only-view-hide': ('exe', ['--trigger', 'gesture', '--second-then', 'hide'], 0),
     # 4. the engine's download cancelled by us
     'cancel-held': ('exe', ['--trigger', 'gesture', '--then', 'cancel'], 0),
     'keep-held': ('exe', ['--trigger', 'gesture', '--then', 'link-cancel-restore'], 0),
