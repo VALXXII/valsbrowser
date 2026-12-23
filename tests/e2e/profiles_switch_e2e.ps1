@@ -305,6 +305,7 @@ try {
   Check ($f.MaxMixed -gt 12) ("T3 warm Personnel -> Travail: the composed viewport shows the transition (worst mixed {0:N1}%)" -f $f.MaxMixed)
   Start-Sleep 1
   # T4: a tab chosen DURING a profile transition cancels it at once: the chosen tab, sharp; snapshots and timers released.
+  foreach ($n in 1, 0) { Cmd $A.Id ($SelectTabBase + $n); Start-Sleep -Milliseconds 2500 }   # Travail's tabs: loaded once, as in T1
   Qa $A.Id 'switch default' | Out-Null; Start-Sleep 1; $cut = (LogText 'default').Length
   $f = Frames $A.Id { Qa $A.Id 'switch ptravail01' | Out-Null; Cmd $A.Id ($SelectTabBase + 1) } 160
   $s4 = TState $A.Id; $after = (LogText 'default').Substring($cut)
