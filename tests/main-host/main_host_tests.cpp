@@ -10,7 +10,7 @@
 // A test fits here when it includes src/main.cpp first, with nothing defined before it, needs no resource of its own,
 // and keeps no code at file scope that acts before its main (every test's file-scope objects exist in every run).
 // Not here: tests that redefine Win32 calls before the include (tab_favorite_drag_test), that link the browser's
-// manifest (split_frames_ui_test), or that compile the update host in (the stamped hosts).
+// manifest (split_frames_ui_test, icon_layer_test), or that compile the update host in (the stamped hosts).
 //
 // Compiled and run by tests/update-integration/run_all.py (hosted()).
 #include "../../src/main.cpp"

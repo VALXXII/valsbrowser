@@ -1,0 +1,25 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>autoplay cases</title>
+<style>body{margin:0;background:#fff}video{width:120px;height:68px;background:#ccc}img{width:32px;height:32px}.hero{position:relative;width:400px;height:120px;overflow:hidden}.hero video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-1}iframe{width:300px;height:90px;border:0}.gap{height:3000px}</style>
+<div class="hero"><video id="background" autoplay muted loop playsinline src="/sound.webm"></video><h1>Landing</h1></div>
+<div><video id="muted_attr" autoplay muted playsinline src="/sound.webm"></video><video id="muted_no_playsinline" autoplay muted src="/sound.webm"></video>
+<video id="no_track" autoplay playsinline src="/silent.webm"></video><video id="muted_preload_none" autoplay muted playsinline preload="none" src="/sound.webm"></video>
+<video id="muted_preload_metadata" autoplay muted playsinline preload="metadata" src="/sound.webm"></video><video id="unmuted_later" autoplay muted playsinline loop src="/sound.webm"></video>
+<video id="sound_attr" autoplay playsinline src="/sound.webm"></video><audio id="audio_attr" autoplay src="/sound.webm"></audio></div>
+<div id="made"></div><div><img id="gif" src="/anim.gif"><img id="webp" src="/anim.webp"><img id="avif" src="/anim.avif"><canvas id="canvas" width="32" height="32"></canvas></div>
+<iframe id="frame" allow="autoplay"></iframe><iframe id="frame_plain"></iframe>
+<div class="gap"></div><video id="below" autoplay muted playsinline src="/sound.webm"></video><video id="lazy" muted playsinline preload="none" data-src="/sound.webm"></video>
+<script>
+const T0=performance.now(),R=window.R={play:{},started:{},frames:{},ticks:0};
+const watch=v=>v.addEventListener('playing',()=>{if(!(v.id in R.started))R.started[v.id]=Math.round(performance.now()-T0);});
+document.querySelectorAll('video,audio').forEach(watch);
+function make(id,muted){const v=document.createElement('video');v.id=id;v.playsInline=true;v.muted=muted;v.src='/sound.webm';watch(v);document.getElementById('made').append(v);v.play().then(()=>R.play[id]='ok',e=>R.play[id]=e.name);}
+make('script_muted',true);make('script_sound',false);
+{const a=new Audio('/sound.webm');a.id='new_audio';watch(a);window.newAudio=a;a.play().then(()=>R.play.new_audio='ok',e=>R.play.new_audio=e.name);}
+try{window.ac=new AudioContext();}catch(e){}
+const u=document.getElementById('unmuted_later');let un=0;const unmute=()=>{if(un)return;un=1;R.before_unmute=!u.paused;u.muted=false;setTimeout(()=>{R.after_unmute={paused:u.paused,muted:u.muted};},400);};u.addEventListener('playing',()=>setTimeout(unmute,300));setTimeout(unmute,6000);   /* once it really plays; 6 s = it never did */
+const lazy=document.getElementById('lazy');new IntersectionObserver((es,o)=>{if(es[0].isIntersecting){o.disconnect();lazy.src=lazy.dataset.src;lazy.play().then(()=>R.play.lazy='ok',e=>R.play.lazy=e.name);}}).observe(lazy);
+const cx=document.getElementById('canvas').getContext('2d');(function f(){R.ticks++;cx.fillStyle=R.ticks%40<20?'#f00':'#00f';cx.fillRect(0,0,32,32);requestAnimationFrame(f);})();
+addEventListener('message',e=>{if(e.data&&e.data.autoplayFrame)R.frames[e.data.autoplayFrame]=e.data.state;});
+const other=location.hostname==='localhost'?'127.0.0.1':'localhost';for(const id of['frame','frame_plain'])document.getElementById(id).src=`http://${other}:${location.port}/frame.html?${id}`;
+window.state=()=>{const m={};for(const v of[...document.querySelectorAll('video,audio'),window.newAudio])m[v.id]={playing:!v.paused&&v.currentTime>0,t:+v.currentTime.toFixed(2),muted:v.muted};return{m,...R,audioContext:window.ac&&ac.state,visible:document.visibilityState,engine:navigator.userActivation.hasBeenActive};};
+</script></html>

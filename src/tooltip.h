@@ -68,7 +68,7 @@ inline HWND CreatePopup(HINSTANCE instance, HWND owner, const wchar_t* cls, cons
     NativeUI::ConfigureShadowlessPopup(h, radius);
     return h;
 }
-inline void SetAlpha(HWND h, float alpha) { if (h) SetLayeredWindowAttributes(h, 0, static_cast<BYTE>(std::lround(255 * Motion::Clamp(alpha))), LWA_ALPHA); }
+inline void SetAlpha(HWND h, float alpha) { NativeUI::WindowAlpha(h, static_cast<BYTE>(std::lround(255 * Motion::Clamp(alpha)))); }
 // 1 device pixel hairline just inside the region edge, antialiased, at the surface radius.
 inline void Outline(Chrome& chrome, float w, float h, float radius, D2D1_COLOR_F color) {
     auto* t = chrome.RenderTarget(); auto* b = chrome.SolidBrush(); if (!t || !b) return;

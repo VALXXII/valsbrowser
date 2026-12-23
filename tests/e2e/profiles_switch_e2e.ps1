@@ -155,7 +155,7 @@ try {
   Check ((LastLine 'default' 'WSQA state') -match '\[default started holds=1\]') 'M1: one engine lease for the start profile (the version probe takes none)'
   Pick $A.Id 'Travail'; Start-Sleep 6
   $args0 = Get-Content "$root\profiles\ptravail01\engine-args" -Raw -ErrorAction SilentlyContinue
-  Check ($args0 -match 'autoplay-policy=user-gesture-required') 'M1 setup: Travail engine started with its own arguments (user gesture)'
+  Check ($args0 -match 'autoplay-policy=document-user-activation-required') 'M1 setup: Travail engine started with its own arguments (sound waits for an action)'
   Pick $A.Id 'Personnel'; Start-Sleep 3
   # L1: Travail is parked; its /tick title keeps changing: ITS sidecar follows, Personnel's never shows it.
   $side = "$root\profiles\ptravail01\sessions\wqaB.hwnd"

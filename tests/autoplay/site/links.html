@@ -1,0 +1,3 @@
+<!doctype html><meta charset="utf-8"><title>links</title><style>body{margin:0}a{display:block;height:40px}</style>
+<a id="same" href="/target.html?same">same site</a><a id="other" href="#">other site</a><a id="same_tab" target="_blank" href="/target.html?same_tab">same site, new tab</a><a id="other_tab" target="_blank" href="#">other site, new tab</a>
+<script>const o=location.hostname==='localhost'?'127.0.0.1':'localhost';for(const i of['other','other_tab'])document.getElementById(i).href=`http://${o}:${location.port}/target.html?${i}`;</script>
