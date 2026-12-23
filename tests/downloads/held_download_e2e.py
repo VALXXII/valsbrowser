@@ -294,12 +294,12 @@ def sealed_env(app: Path, extra_args: str, cdp_port: int, extra_env=None) -> dic
 
 
 class Browser:
-    def __init__(self, app: Path, base: str, downloads: Path, desk: Desk, extra_args='', extra_env=None, browser_args=''):
+    def __init__(self, app: Path, base: str, downloads: Path, desk: Desk, extra_args='', extra_env=None, browser_args='', extra_settings=''):
         self.app, self.desk, self.port = app, desk, dn.free_port()
         self.http = dn.urllib.request.build_opener(dn.urllib.request.ProxyHandler({}))
         (app / 'session').write_text(f'browser-session-2\n0\n1\n"{base}/page"\n0\n', encoding='utf-8', newline='\n')
         (app / 'settings').write_text('browser-settings 1\nrestore-tabs=1\nconfirm-close-tabs=0\n'
-                                      f'download-folder={downloads}\nask-where-to-save=0\n', encoding='utf-8', newline='\n')
+                                      f'download-folder={downloads}\nask-where-to-save=0\n{extra_settings}', encoding='utf-8', newline='\n')
         self.job = Job(); self.sockets = []
         self.env = sealed_env(app, extra_args, self.port, extra_env)
         cmdline = f'"{app / "browser.exe"}" {browser_args}' if browser_args else None   # the browser's own switches (--workspace-test)
