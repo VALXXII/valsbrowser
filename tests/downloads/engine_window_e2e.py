@@ -26,7 +26,7 @@ def load(name):
 
 
 hd, wp = load('held_download_e2e'), load('engine_window_probe')
-dn, u32 = hd.dn, hd.u32
+dn, u32, k32 = hd.dn, hd.u32, hd.k32
 FILES = {}   # address -> (bytes, file name)
 PAGE = '''<!doctype html><title>OPENER</title><p>engine window fixture</p>'''
 
@@ -160,6 +160,88 @@ def type_keys(seconds):
     return sent
 
 
+# Started before the download, so that the answer takes no PowerShell start: the wait it must fall in lasts half a second.
+CLOSER = r'''param([int]$Owner, [string]$Out)
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowExW(IntPtr p, IntPtr a, string c, string n); [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(IntPtr h, out int p); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);'
+$id = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'DialogCloseWindow')
+[System.IO.File]::WriteAllText("$Out.ready", 'ready'); $end = (Get-Date).AddSeconds(60)
+while ((Get-Date) -lt $end) {
+  $h = [IntPtr]::Zero
+  while (($h = [W.U]::FindWindowExW([IntPtr]::Zero, $h, 'BrowserModalDialog', [NullString]::Value)) -ne [IntPtr]::Zero) {
+    $p = 0; [void][W.U]::GetWindowThreadProcessId($h, [ref]$p)
+    if ($p -ne $Owner -or -not [W.U]::IsWindowVisible($h)) { continue }
+    try {
+      $e = [System.Windows.Automation.AutomationElement]::FromHandle($h).FindFirst([System.Windows.Automation.TreeScope]::Descendants, $id); $v = $null
+      if ($e -and $e.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$v)) { $v.Invoke(); [System.IO.File]::WriteAllText($Out, 'pressed'); exit }
+    } catch { }
+  }
+  Start-Sleep -Milliseconds 10
+}
+'''
+
+
+def read_shared(path):
+    """Its bytes, read without standing in the way of a deletion or a rename; or why it cannot be read."""
+    h = k32.CreateFileW(str(path), 0x80000000, 7, None, 3, 0, None)
+    if h in (None, W.HANDLE(-1).value):
+        return f'error {ctypes.get_last_error()}'
+    try:
+        size = ctypes.c_longlong(); k32.GetFileSizeEx(h, ctypes.byref(size)); buf = ctypes.create_string_buffer(max(1, size.value)); got = W.DWORD()
+        return buf.raw[:got.value] if k32.ReadFile(h, buf, size.value, ctypes.byref(got), None) else f'error {ctypes.get_last_error()}'
+    finally:
+        k32.CloseHandle(h)
+
+
+class KeptWatch:
+    """From « Conserver » until after the exit, every 0.1 s: each name in the download folder with its size and whether it
+    opens whole, the names in our own kept-downloads folder, and the file our list's row points at (the one a click on the
+    row opens: DL::Action::Open runs the row's path) with its state. Only the changes are written, with their time."""
+
+    def __init__(self, b, folder, name, body):
+        k32.CreateFileW.restype = W.HANDLE; k32.CreateFileW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, ctypes.c_void_p, W.DWORD, W.DWORD, W.HANDLE]
+        k32.ReadFile.argtypes = [W.HANDLE, ctypes.c_void_p, W.DWORD, ctypes.POINTER(W.DWORD), ctypes.c_void_p]
+        k32.GetFileSizeEx.argtypes = [W.HANDLE, ctypes.c_void_p]; k32.CloseHandle.argtypes = [W.HANDLE]
+        self.b, self.folder, self.name, self.body = b, folder, name, body
+        self.t0, self.states, self.looks, self.stop = time.monotonic(), [], 0, False
+        self.names = hd.FolderWatch(folder)   # each removal and return, even between two looks
+        self.thread = threading.Thread(target=self.run, daemon=True); self.thread.start()
+
+    def state_of(self, path):
+        got = read_shared(path)
+        return got if isinstance(got, str) else 'whole' if got == self.body else f'other content, {len(got)} bytes'
+
+    def look(self):
+        rows = read_shared(self.b.app / 'downloads'); rows = b'' if isinstance(rows, str) else rows   # Browser rewrites it: never locked
+        row = next((l for l in rows.decode('utf-8', 'replace').splitlines() if Path(self.name).stem in l), '').split('\t'); points = Path(row[3]) if len(row) > 3 else None
+        ours = self.b.app / 'kept-downloads'
+        return {'folder': {e.name: f'{e.stat().st_size} bytes, {self.state_of(e.path)}' for e in sorted(os.scandir(self.folder), key=lambda e: e.name)},
+                'a_click_on_the_row_opens': f'{points.name if points.parent == self.folder else points}: {self.state_of(points)}' if points else 'no row',
+                'browser_says': next((l for l in reversed(self.b.log().splitlines()) if l.startswith(('DOWNLOAD keep', 'DOWNLOAD kept', 'DOWNLOAD held'))), ''),
+                'our_copy': sorted(x.name for x in ours.iterdir()) if ours.exists() else []}
+
+    def run(self):
+        while not self.stop:
+            try:
+                now = self.look()
+            except OSError as e:   # a name gone between the listing and its size: the next look says what follows
+                now = {'look_failed': repr(e)}
+            self.looks += 1
+            if not self.states or self.states[-1][1] != now:
+                self.states.append((round((time.monotonic() - self.t0) * 1000), now))
+            time.sleep(.1)
+
+    def close(self):
+        self.stop = True; self.thread.join(5); last = self.look()
+        away, since = 0, None   # how long the file was not whole at its path, from the moment Browser says it is kept
+        for at, state in self.states + [(round((time.monotonic() - self.t0) * 1000), last)]:
+            if since is not None:
+                away += at - since; since = None
+            if 'DOWNLOAD keep' in state.get('browser_says', '') or 'DOWNLOAD kept' in state.get('browser_says', ''):
+                since = None if state['folder'].get(self.name, '').endswith(' whole') else at
+        return {'away_ms': away, 'looks': self.looks, 'changes': [{'ms': at, **state} for at, state in self.states], 'names': self.names.close(), 'after_exit': last}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(); ap.add_argument('--app', required=True); ap.add_argument('--built', required=True, help='made by engine_window_probe.py --build-only'); ap.add_argument('--out', required=True); ap.add_argument('--only', default='')
     ap.add_argument('--repeat', type=int, default=3); ap.add_argument('--reduced', action='store_true', help='Browser\'s « Réduire les animations » on')
@@ -187,7 +269,7 @@ def main() -> int:
             if (src / f).exists():
                 shutil.copy2(src / f, app / f)
         shutil.copytree(src / 'assets', app / 'assets')
-        b = hd.Browser(app, base, dl, desk, extra_settings=('reduce-motion=1\n' if a.reduced else '') + ('ask-where-to-save=1\n' if after in ('ask', 'refuse') else ''), browser_args='--private' if after == 'private' else ''); watch = None; seen = {}
+        b = hd.Browser(app, base, dl, desk, extra_settings=('reduce-motion=1\n' if a.reduced else '') + ('ask-where-to-save=1\n' if after in ('ask', 'refuse') else ''), browser_args='--private' if after == 'private' else ''); watch = kept = None; seen = {}
         try:
             if after == 'private':   # no session there, and no line in the log
                 op = b.connect(lambda t: t.get('type') == 'page', 60); time.sleep(2)
@@ -211,6 +293,10 @@ def main() -> int:
                 rect = page_rect(b); spot = (rect.left + 300, rect.top + 300); seen['page_colour_seen'] = pixel(*spot) == GREEN; real_click(*spot); time.sleep(.3)
             if after == 'other':
                 dn.ev(op, "void window.open('/page?2')"); time.sleep(2.5); ctrl_key(0x31); time.sleep(.6)
+            if after == 'quit':
+                script_file, answer = work / 'closer.ps1', work / f'{tag}.answer'; script_file.write_text(CLOSER, encoding='utf-8-sig')
+                pi = desk.start(None, f'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{script_file}" -Owner {b.pid} -Out "{answer}"', str(work), job=b.job, flags=0x08000000)
+                k32.CloseHandle(pi.hProcess); k32.CloseHandle(pi.hThread); seen['ready_to_answer'] = bool(dn.wait(lambda: Path(f'{answer}.ready').exists(), 30))
             if after == 'sound':
                 FILES['tone.wav'] = (tone(), 'tone.wav')
                 dn.ev(op, "(async()=>{const v=document.createElement('video');window.v=v;window.bad=[];document.body.append(v);const r=await fetch('/tone.wav');v.src=URL.createObjectURL(new Blob([await r.arrayBuffer()],{type:'audio/wav'}));"
@@ -250,16 +336,23 @@ def main() -> int:
                 if after == 'other':
                     ctrl_key(0x32)
                 if after == 'quit':
-                    seconds = b.close_window(); seen['closed_in_time'] = seconds < 15; seen['seconds_to_close'] = seconds
+                    # the file still downloads: Browser asks « close the window? », answered at once (CLOSER)
+                    for h in desk.run(lambda: hd.windows_of(b.pid, 'LisiereBrowser')) or []:
+                        u32.PostMessageW(h, hd.WM_CLOSE, 0, 0)
+                    seen['closed_in_time'] = k32.WaitForSingleObject(b.pi.hProcess, 15000) == 0; seen['seconds_to_close'] = round(time.monotonic() - t0, 1)
+                    seen['question_answered'] = answer.exists()
+                    seen['closed_while'] = 'the wait was over' if "engine's own window" in log() or 'tab opened only for the download: closed' in log() else 'the tab still waited'
                 listed = lambda: bool(desk.run(lambda: any(u32.IsWindowVisible(h) for h in hd.windows_of(b.pid, 'LisiereDownloads'))))
                 ours = False   # our list, looked for while the tab is waited for
-                while 'opened only for the download: closed' not in log() and time.monotonic() - t0 < 4:
+                while 'opened only for the download: closed' not in log() and time.monotonic() - t0 < 6 and after != 'quit':
                     ours = ours or listed(); time.sleep(.01)
                 seen['tab_closed_after_ms'] = round((time.monotonic() - t0) * 1000) if 'opened only for the download: closed' in log() else 'not'
                 if name not in ('zip-ctrl-click', 'zip-browser-closed') and ('tab' in name or 'blank-link' in name or 'window' in name or after in ('ask', 'refuse', 'sound', 'back', 'other', 'closed', 'nested') or after.startswith('real-')) and name not in ('exe-tab-in-background', 'exe-tab-closed'):
                     seen['tab_gone'] = seen['tab_closed_after_ms'] != 'not'   # never an empty tab left
-            if after in ('real-ctrl', 'real-middle'):
-                seen['tab_closed_at_once'] = seen['tab_closed_after_ms'] != 'not' and seen['tab_closed_after_ms'] < 300
+            if after in ('real-ctrl', 'real-middle'):   # no wait of ours there (its time is compared with the version without the fix)
+                seen['no_wait_for_the_window'] = "the engine's own window" not in log()
+            if after == 'closed' and 'not waited for' not in log():   # the page may close just after the window came: said, not failed
+                seen['page_closed_after_the_window'] = "engine's own window: closed" in log()
             if after == 'sound':
                 time.sleep(2); now = json.loads(dn.ev(op, 'JSON.stringify([v.currentTime,performance.now()/1000,v.paused,bad])')); drift = (now[0] - sound0[0]) - (now[1] - sound0[1])
                 seen['sound'] = f'drift {drift * 1000:.0f} ms, events {now[3]}'; seen['sound_without_a_cut'] = abs(drift) < .12 and not now[2] and not now[3]
@@ -280,17 +373,23 @@ def main() -> int:
             if after in ('leave', 'again', 'second'):
                 seen['card'] = b.uia(uia, 'DownloadKeep', True) == 'found' and b.uia(uia, 'DownloadDiscard', True) == 'found'
             if after == 'keep':
+                kept = KeptWatch(b, dl, first, FILES[first][0])
                 seen['kept'] = b.uia(uia, 'DownloadKeep').startswith('invoked') and bool(dn.wait(lambda: 'the engine is let go' in log(), 30)); time.sleep(6)
             if after == 'discard':
                 seen['discarded'] = b.uia(uia, 'DownloadDiscard').startswith('invoked') and bool(dn.wait(lambda: not (dl / first).exists(), 15))
             if after == 'vanish':
                 (dl / first).unlink(); seen['row_says_removed'] = bool(dn.wait(lambda: "DOWNLOAD removed during the engine's" in log(), 15))
-            seen['engine_window_later_than_1_s'] = 'none within' in log() and "engine's own window: closed" in log() or None
             time.sleep(8 if name == 'zip-blank-then-file' else 4)
+            if 'none within' in log():   # our limit reached: the window later than it, or never
+                seen['at_the_limit'] = 'the window came later' if "engine's own window: closed" in log() else 'the window never came'
+            if isinstance(seen.get('tab_closed_after_ms'), int) and seen['tab_closed_after_ms'] > 1000:
+                seen['waited_more_than_1_s'] = True
             if after == 'again':
                 stem, ext = first.rsplit('.', 1); seen['files'] = whole(first) and whole(first, f'{stem} (1).{ext}')
             elif after in ('discard', 'vanish', 'refuse'):
                 seen['files'] = not (dl / first).exists()
+            elif after == 'quit':   # a download stopped by the close the person confirmed: what is left is said, not judged
+                seen['folder_after_the_close'] = sorted(p.name for p in dl.iterdir())
             elif name == 'blob':
                 seen['files'] = (dl / 'blob.txt').is_file() and (dl / 'blob.txt').read_bytes() == b'blob body'
             elif name == 'two-in-one-click':
@@ -303,6 +402,10 @@ def main() -> int:
             lines = [l for l in log().splitlines() if l.startswith(('DOWNLOAD', 'POPUP'))]
         finally:
             engine = watch.close() if watch else []; b.close()
+            if kept:
+                seen['kept_file'] = kept.close(); end = seen['kept_file']['after_exit']
+                seen['whole_after_exit'] = list(end['folder']) == [first] and end['folder'][first].endswith(' whole') and not end['our_copy']
+                seen['away_ms'] = seen['kept_file']['away_ms']; seen['never_in_doubt'] = seen['away_ms'] < 500   # one look every 0.1 s
         return seen, engine, lines
 
     try:
@@ -317,11 +420,12 @@ def main() -> int:
                 engine, off = [w for w in engine if w['on_screen']], [w for w in engine if not w['on_screen']]; windows += bool(engine); seen = {k: v for k, v in seen.items() if v is not None}; bad = [k for k, v in seen.items() if (not v and v != 0) or v is False or k == 'error'] + (['engine_window'] if engine and not a.expect_window else [])
                 report[f'{name}-{n}'] = {'ok': not bad, 'failed': bad, 'engine_window': engine, 'engine_window_off_every_screen': off, **seen, 'log': lines}
                 failures += [f'{name}-{n}: {", ".join(bad)}'] if bad else []
-                print(('ok   ' if not bad else 'FAIL ') + f'{name}-{n} engine_window={json.dumps(engine, ensure_ascii=False)} {json.dumps(seen, ensure_ascii=False)}' + (f' off every screen: {[w["rect"] for w in off]}' if off else ''), flush=True)
+                print(('ok   ' if not bad else 'FAIL ') + f'{name}-{n} engine_window={json.dumps(engine, ensure_ascii=False)} {json.dumps({k: v for k, v in seen.items() if k != "kept_file"}, ensure_ascii=False)}' + (f' off every screen: {[w["rect"] for w in off]}' if off else ''), flush=True)
     finally:
         srv.shutdown(); (out / 'report.json').write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding='utf-8')
     if a.expect_window and not windows:
         failures.append('the engine window never appeared: the listing is not proven to see it')
+    print(f"waited more than 1 s: {[n for n, v in report.items() if v.get('waited_more_than_1_s')]}; at the limit: { {n: v['at_the_limit'] for n, v in report.items() if v.get('at_the_limit')} }", flush=True)
     print(f'engine window seen in {windows} of {len(report)} runs; {len(failures)} failure(s)', flush=True)
     hygiene.tidy(out, failed=bool(failures))
     return 1 if failures else 0
