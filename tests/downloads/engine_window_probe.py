@@ -109,6 +109,9 @@ CASES = {
     'popup-hide-late': ('exe', ['--second-view', 'popup', '--second-then', 'hide', '--second-ms', '3500'], 0),
     'popup-never': ('exe', ['--second-view', 'popup', '--second-then', 'never'], 0),
     'popup-park': ('exe', ['--second-view', 'popup', '--second-then', 'park'], 0),
+    'popup-first-hidden': ('exe', ['--second-view', 'popup', '--second-then', 'first-hidden'], 0),
+    'popup-pref': ('exe', ['--second-view', 'popup', '--second-then', 'hide', '--seed-pref', 'show_hub_popup_on_download_start'], 0),
+    'not-handled-pref': ('bin', ['--handled-ms', '-1', '--seed-pref', 'show_hub_popup_on_download_start'], 0),
     'popup-hide-bin': ('bin', ['--second-view', 'popup', '--second-then', 'hide'], 0),
     'plain-second-keep': ('exe', ['--second-view', 'plain'], 0), 'plain-second-hide': ('exe', ['--second-view', 'plain', '--second-then', 'hide'], 0),
     'only-view-hide': ('exe', ['--trigger', 'gesture', '--second-then', 'hide'], 0),
@@ -155,6 +158,9 @@ def main() -> int:
     def run(udf, dl, kind, args):
         dl.mkdir(parents=True, exist_ok=True); udf.mkdir(parents=True, exist_ok=True)
         args = [x.replace('<dl>', str(dl)) for x in args]
+        if '--seed-pref' in args:   # an engine preference (« browser.<name> » off) in the new profile, before the engine's first start
+            d = udf / 'EBWebView' / 'Default'; d.mkdir(parents=True, exist_ok=True)
+            (d / 'Preferences').write_text(json.dumps({'browser': {args[args.index('--seed-pref') + 1]: False}}), encoding='utf-8')
         cmd = [str(host), '--url', f'{base}/page', '--file', f'{base}/{new_file(kind)}', '--file2', f'{base}/{new_file("exe")}', '--udf', str(udf),
                '--dir', str(dl), '--show', 'on', '--hold-ms', '4000', '--seconds', '45'] + args   # the case's own values come last and win
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith(('WEBVIEW2_', 'BROWSER_'))}
