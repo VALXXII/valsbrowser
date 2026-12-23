@@ -93,6 +93,7 @@ def household(b):
 
 
 def profiles(b, site):
+    paths = lambda *n: [f'/p/{i}' for i in n]
     home, work = [site.url(i) for i in range(3)], [site.url(i) for i in range(10, 14)]; far = b.app / 'profiles' / 'ptravail01'
     shutil.rmtree(b.app / 'sessions', ignore_errors=True); shutil.rmtree(b.app / 'windows', ignore_errors=True); shutil.rmtree(far, ignore_errors=True)
     for d in (b.app / 'sessions', b.app / 'windows', far / 'sessions'):
@@ -103,9 +104,9 @@ def profiles(b, site):
     put(b.app / 'bookmarks', FAVOURITES); put(far / 'bookmarks', FAVOURITES.replace('Barre', 'Bureau')); shutil.copy2(b.app / 'settings', far / 'settings'); want = household(b)
     for turn, exe in enumerate((THEIRS, 'browser.exe', THEIRS, 'browser.exe'), 1):
         who = 'the published version' if exe == THEIRS else 'this build'; site.hits.clear(); b.start(R.free_port(), exe)
-        pages = 3 if exe == THEIRS else 1
-        check(wait(lambda: len(set(site.hits)) == pages, 60), f'profiles, start {turn}, {who}: the window opens ({sorted(set(site.hits))})'); time.sleep(3)
-        check(b.quit(), f'profiles, start {turn}: closed'); got = household(b)
+        pages = paths(0, 1, 2) if exe == THEIRS else paths(0, 2)   # here: the split view on screen only
+        check(wait(lambda: sorted(set(site.hits)) == pages, 60), f'profiles, start {turn}, {who}: the window opens ({sorted(set(site.hits))})'); time.sleep(3)
+        check(sorted(set(site.hits)) == pages and b.quit(), f'profiles, start {turn}: … and nothing more; closed'); got = household(b)
         for name, a, z in zip(('tabs and split views', 'favourites', 'profiles', 'window'), want, got):
             check(a == z, f'profiles, start {turn}, {who}: {name} of both profiles unchanged' + ('' if a == z else f' (was {a}, now {z})'))
 
