@@ -59,6 +59,9 @@ CASES = {
     'exe-new-tab-keep': (['exe'], "void window.open('{0}')", 'keep'), 'exe-new-tab-discard': (['exe'], "void window.open('{0}')", 'discard'),
     'exe-tab-in-background': (['exe'], "location.href='{0}';setTimeout(()=>window.open('/page'),800)", 'hold'),
     'exe-tab-closed': (['exe'], "(()=>{{const w=window.open('/page');setTimeout(()=>{{w.location.href='{0}';setTimeout(()=>w.close(),900)}},1500)}})()", 'hold'),
+    # the page stays in front (Ctrl + click); real keys typed in it meanwhile (visible desktop); a tab opened by an opened tab; a private window
+    'zip-ctrl-click': (['zip'], '', 'ctrl'), 'zip-typing': (['zip'], '', 'typing'), 'zip-nested': (['zip'], '', 'nested'),
+    'zip-private': (['zip'], "void window.open('{0}')", 'private'),
     'exe-iframe': (['exe'], "(()=>{{const f=document.createElement('iframe');f.src='{0}';document.body.append(f)}})()", 'leave'),
     'two-in-one-click': (['exe', 'zip'], "(()=>{{for(const u of ['{0}','{1}']){{const a=document.createElement('a');a.href=u;a.download='';document.body.append(a);a.click()}}}})()", 'leave'),
     'same-twice': (['exe', 'same'], "location.href='{0}'", 'again'),
@@ -66,6 +69,53 @@ CASES = {
     'exe-keep': (['exe'], "location.href='{0}'", 'keep'), 'exe-discard': (['exe'], "location.href='{0}'", 'discard'),
     'removed-by-antivirus': (['exe'], "location.href='{0}'", 'vanish'),
 }
+
+
+class KEYBDINPUT(ctypes.Structure):
+    _fields_ = [('vk', W.WORD), ('scan', W.WORD), ('flags', W.DWORD), ('time', W.DWORD), ('extra', ctypes.c_size_t), ('pad', ctypes.c_uint64)]
+
+
+class INPUT(ctypes.Structure):
+    _fields_ = [('type', W.DWORD), ('ki', KEYBDINPUT)]
+
+
+def page_rect(b):
+    """The page's own window on the screen (its largest visible Chrome_RenderWidgetHostHWND)."""
+    best = [0, None]
+
+    @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+    def child(h, _):
+        c = ctypes.create_unicode_buffer(64); u32.GetClassNameW(h, c, 64)
+        if c.value == 'Chrome_RenderWidgetHostHWND' and u32.IsWindowVisible(h):
+            r = W.RECT(); u32.GetWindowRect(h, ctypes.byref(r)); size = (r.right - r.left) * (r.bottom - r.top)
+            if size > best[0]:
+                best[:] = [size, r]
+        return True
+
+    @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+    def top(h, _):
+        p = W.DWORD(); u32.GetWindowThreadProcessId(h, ctypes.byref(p))
+        if p.value == b.pid:
+            u32.EnumChildWindows(h, child, 0)
+        return True
+    u32.EnumWindows(top, 0); return best[1]
+
+
+def ctrl_click(op, address):
+    dn.ev(op, "(()=>{document.body.innerHTML='<input id=i style=\"position:fixed;left:20px;top:200px;width:300px;height:40px\"><a id=a style=\"position:fixed;left:20px;top:20px;"
+              "width:200px;height:60px;background:#ddd\">file</a>';document.getElementById('a').href='" + address + "'})()"); time.sleep(.3)
+    for kind in ('mousePressed', 'mouseReleased'):
+        op.call('Input.dispatchMouseEvent', {'type': kind, 'x': 60, 'y': 40, 'button': 'left', 'clickCount': 1, 'modifiers': 2})
+
+
+def type_keys(seconds):
+    """One real key every 25 ms, to whatever has the keyboard. How many were sent."""
+    sent, end = 0, time.monotonic() + seconds
+    while time.monotonic() < end:
+        for flags in (0, 2):
+            i = INPUT(1, KEYBDINPUT(0x41, 0, flags, 0, 0, 0)); u32.SendInput(1, ctypes.byref(i), ctypes.sizeof(INPUT))
+        sent += 1; time.sleep(.025)
+    return sent
 
 
 def main() -> int:
@@ -95,18 +145,39 @@ def main() -> int:
             if (src / f).exists():
                 shutil.copy2(src / f, app / f)
         shutil.copytree(src / 'assets', app / 'assets')
-        b = hd.Browser(app, base, dl, desk, extra_settings='reduce-motion=1\n' if a.reduced else ''); watch = None; seen = {}
+        b = hd.Browser(app, base, dl, desk, extra_settings='reduce-motion=1\n' if a.reduced else '', browser_args='--private' if after == 'private' else ''); watch = None; seen = {}
         try:
-            op = b.connect(lambda t: t.get('url', '') == base + '/page', 60)
-            if not op or not dn.wait(lambda: 'NAVIGATION OK ' + base + '/page' in b.log(), 30):
+            if after == 'private':   # no session there, and no line in the log
+                op = b.connect(lambda t: t.get('type') == 'page', 60); time.sleep(2)
+                for _ in range(3):
+                    dn.ev(op, f"location.href='{base}/page'")
+                    if dn.wait(lambda: dn.ev(op, 'location.href') == base + '/page', 15):
+                        break
+            else:
+                op = b.connect(lambda t: t.get('url', '') == base + '/page', 60)
+            if not op or not (dn.ev(op, 'location.href') == base + '/page' if after == 'private' else dn.wait(lambda: 'NAVIGATION OK ' + base + '/page' in b.log(), 30)):
                 raise RuntimeError('the fixture page did not load')
             time.sleep(1); watch = wp.EngineWindows(b.job, b.pid, desk.h); mark = len(b.log()); log = lambda: b.log()[mark:]
             whole = lambda f, at=None: (dl / (at or f)).is_file() and (dl / (at or f)).read_bytes() == FILES[f][0]
             held = lambda k=1: dn.wait(lambda: log().count('DOWNLOAD held by the engine') >= k, 40)
-            dn.ev(op, script.format(*[f'{base}/{f}' for f in made]))
-            seen['started'] = bool(dn.wait(lambda: 'DOWNLOAD started' in log(), 15))
+            if after == 'nested':
+                dn.ev(op, "void window.open('/page?2')"); op = b.connect(lambda t: t.get('url', '') == base + '/page?2', 20); time.sleep(1.5); script = "void window.open('{0}')"
+            if after in ('ctrl', 'typing'):
+                ctrl_click(op, f'{base}/{made[0]}') if after == 'ctrl' else None
+                if after == 'typing':
+                    dn.ev(op, "document.body.innerHTML='<input id=i style=\"position:fixed;left:20px;top:200px;width:300px;height:40px\">'"); time.sleep(.3); r = page_rect(b)
+                    u32.SetCursorPos(r.left + 100, r.top + 220); u32.mouse_event(2, 0, 0, 0, 0); u32.mouse_event(4, 0, 0, 0, 0); time.sleep(.5)
+                    dn.ev(op, f"(()=>{{const a=document.createElement('a');a.id='a';a.href='{base}/{made[0]}';a.style='position:fixed;left:20px;top:20px;width:200px;height:60px;background:#ddd';document.body.append(a)}})()")
+                    keys = []; typist = threading.Thread(target=lambda: keys.append(type_keys(4))); typist.start(); time.sleep(.4)
+                    # a background tab from the page itself: the pointer event stays in the page, the field keeps the keyboard
+                    dn.ev(op, "document.getElementById('a').dispatchEvent(new MouseEvent('click',{ctrlKey:true,bubbles:true,cancelable:true,view:window}))")
+                    typist.join(); time.sleep(.3); typed = len(dn.ev(op, "document.getElementById('i').value") or ''); seen['typed'] = f'{typed}/{keys[0]}'; seen['every_key_in_the_field'] = typed == keys[0] and typed > 50
+            else:
+                dn.ev(op, script.format(*[f'{base}/{f}' for f in made]))
+            if after != 'private':
+                seen['started'] = bool(dn.wait(lambda: 'DOWNLOAD started' in log(), 15))
             seen['our_list'] = bool(dn.wait(lambda: desk.run(lambda: any(u32.IsWindowVisible(h) for h in hd.windows_of(b.pid, 'LisiereDownloads'))), 5))
-            if after:
+            if after in ('leave', 'hold', 'again', 'second', 'keep', 'discard', 'vanish'):
                 seen['held'] = bool(held())
             first = made[0] if made else None
             if after in ('again', 'second'):
@@ -148,10 +219,10 @@ def main() -> int:
                     seen, engine, lines = one(name, n)
                 except Exception as e:   # noqa: BLE001  one case's failure is reported, the others still run
                     seen, engine, lines = {'error': repr(e)}, [], []
-                windows += bool(engine); bad = [k for k, v in seen.items() if not v or k == 'error'] + (['engine_window'] if engine and not a.expect_window else [])
-                report[f'{name}-{n}'] = {'ok': not bad, 'failed': bad, 'engine_window': engine, **seen, 'log': lines}
+                engine, off = [w for w in engine if w['on_screen']], [w for w in engine if not w['on_screen']]; windows += bool(engine); bad = [k for k, v in seen.items() if not v or k == 'error'] + (['engine_window'] if engine and not a.expect_window else [])
+                report[f'{name}-{n}'] = {'ok': not bad, 'failed': bad, 'engine_window': engine, 'engine_window_off_every_screen': off, **seen, 'log': lines}
                 failures += [f'{name}-{n}: {", ".join(bad)}'] if bad else []
-                print(('ok   ' if not bad else 'FAIL ') + f'{name}-{n} engine_window={json.dumps(engine, ensure_ascii=False)} {json.dumps(seen, ensure_ascii=False)}', flush=True)
+                print(('ok   ' if not bad else 'FAIL ') + f'{name}-{n} engine_window={json.dumps(engine, ensure_ascii=False)} {json.dumps(seen, ensure_ascii=False)}' + (f' off every screen: {[w["rect"] for w in off]}' if off else ''), flush=True)
     finally:
         srv.shutdown(); (out / 'report.json').write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding='utf-8')
     if a.expect_window and not windows:
