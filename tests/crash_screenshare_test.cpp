@@ -93,6 +93,13 @@ int wmain(int argc, wchar_t** argv) {
     Check(before(entries(3, 4, page), 2) == 12 && before(entries(4, 4, page), 2) == 12, "crash page: never one page too far in a longer history");
     Check(before(entries(1, 1, page), 2) == -1, "crash page: the crashed page was the first: nothing before it");
     Check(before(entries(2, 2, L"data:text/html;base64,BBBB"), 2) == -1 && before(entries(2, 2, L"http://c/"), 2) == -1, "crash page: our page not in the history: no guess (another data: page, or only typed as such)");
+    // The same tab crashed twice: each crash page has its own token, so its own address, of the same length. Only the one
+    // on screen is ours, wherever the older one sits.
+    const std::wstring twice = LR"({"currentIndex":3,"entries":[{"id":1,"url":"http://a/"},{"id":2,"url":"data:text/html;base64,BBBB"},{"id":3,"url":"http://b/"},{"id":4,"url":"http://c/"},{"id":5,"url":"data:text/html;base64,AAAA"}]})";
+    const std::wstring older = LR"({"currentIndex":2,"entries":[{"id":1,"url":"http://a/"},{"id":2,"url":"http://b/"},{"id":3,"url":"data:text/html;base64,AAAA"},{"id":4,"url":"data:text/html;base64,BBBB"}]})";
+    Check(before(twice, 1) == 4 && before(twice, 2) == 3 && before(older, 2) == 1, "crash page: an older crash page of the same tab is never taken for ours");
+    const std::wstring first = CrashPage::Html(L"https://a/", L"{11111111-1111-1111-1111-111111111111}", x), second = CrashPage::Html(L"https://a/", L"{22222222-2222-2222-2222-222222222222}", x);
+    Check(first.size() == second.size() && first != second, "crash page: two crashes of the same address never give the same page");
     // Renderer exits (night 24/11: a background tab already on our page crashed again and came back as the SITE).
     using CrashPage::OnExit; using CrashPage::OnNavigation;
     Check(CrashPage::ExitResponse(false, false, false) == OnExit::ShowPage, "exit: a site's renderer died -> our page");
