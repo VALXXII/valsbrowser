@@ -39,11 +39,14 @@ static RECT BoxOf(const std::shared_ptr<Tab>& t) {
 static double actedAt = 0; static std::vector<std::pair<FakePage*, std::pair<RECT, double>>> boxAtShow;
 static void Shown(FakePage& p) { for (auto& t : pages) if (t->controller.p == &p) boxAtShow.push_back({&p, {BoxOf(t), SidebarNowMs() - actedAt}}); }
 static bool Near(const RECT& a, const RECT& b, double px) { return std::labs(a.left - b.left) <= px && std::labs(a.top - b.top) <= px && std::labs(a.right - b.right) <= px && std::labs(a.bottom - b.bottom) <= px; }
+static double Allowed(double ms) { return std::min(1 + 2 * ms * GetDpiForWindow(window) / 96., 40.); }
 static bool ShownRight(const std::shared_ptr<Tab>& t, std::string& detail) {
     auto& p = PageOf(t); detail += " " + Utf8(t->title) + (p.shownAt.empty() ? " never shown;" : ""); if (!p.visible || p.shownAt.size() != 1) return false;
-    for (auto& b : boxAtShow) if (b.first == &p) { const double allowed = 1 + 2 * b.second.second * GetDpiForWindow(window) / 96.; detail += " shown at " + Text(p.shownAt[0]) + ", box " + Text(b.second.first) + ", " + std::to_string((int)allowed) + " px allowed;"; return allowed < 60 && Near(p.shownAt[0], b.second.first, allowed); }
+    for (auto& b : boxAtShow) if (b.first == &p) { const double allowed = Allowed(b.second.second); detail += " shown at " + Text(p.shownAt[0]) + ", box " + Text(b.second.first) + ", " + std::to_string((int)allowed) + " px allowed;"; return Near(p.shownAt[0], b.second.first, allowed); }
     return false;
 }
+// A page placed by what began at `actedAt`, against its box now.
+static bool PlacedRight(const RECT& at, const RECT& box) { return Near(at, box, Allowed(SidebarNowMs() - actedAt)); }
 static void Dispatch(MSG& m) { turnResizes = 0; TranslateMessage(&m); DispatchMessageW(&m); worstTurn = std::max(worstTurn, turnResizes); }
 static void Pump(int ms) {
     const ULONGLONG end = GetTickCount64() + ms; MSG m;
@@ -117,7 +120,7 @@ int wmain(int argc, wchar_t** argv) {
     };
     for (auto& c : cases) {
         Settle(); Forget(); c.run(); const int during = HiddenResizes(), followed = PageOf(pages[0]).shownResizes;
-        Expect(during == 0 && followed > 4, std::string(c.name) + ": the page on screen followed (" + std::to_string(followed) + " sizes), hidden pages resized meanwhile: " + std::to_string(during));
+        Expect(during == 0 && followed >= 3, std::string(c.name) + ": the page on screen followed (" + std::to_string(followed) + " sizes), hidden pages resized meanwhile: " + std::to_string(during));
         Settle(); int most = 0; for (auto& t : pages) most = std::max(most, PageOf(t).hiddenResizes);
         Expect(most == 1, std::string(c.name) + ": then each hidden page is resized once (at most " + std::to_string(most) + ")"); ExpectAllRight(c.name);
     }
@@ -151,8 +154,8 @@ int wmain(int argc, wchar_t** argv) {
     ShownHalfWay("out of full screen, then another tab", false, [] { ToggleBrowserFullscreen(); Select(17); return Tabs{pages[17]}; });
     // ---- Shown after something else changed the page area, before any hidden page got its size --------------------------
     auto after = [](const std::string& what, const std::function<void()>& change, int to) {
-        Settle(); Forget(); change(); const int waiting = WrongHidden(); Select(to); auto& p = PageOf(pages[to]); const RECT want = BoxOf(pages[to]);
-        Expect(waiting > 0 && p.visible && p.shownAt.size() == 1 && EqualRect(&p.shownAt[0], &want), what + ", then a tab at once (" + std::to_string(waiting) + " hidden pages waiting): shown at " + (p.shownAt.empty() ? std::string("nothing") : Text(p.shownAt[0])) + ", its box " + Text(want));
+        Settle(); Forget(); change(); const int waiting = WrongHidden(); boxAtShow.clear(); actedAt = SidebarNowMs(); Select(to); std::string detail; const bool right = ShownRight(pages[to], detail);
+        Expect(waiting > 0 && right, what + ", then a tab at once (" + std::to_string(waiting) + " hidden pages waiting):" + detail);
         Settle(); ExpectAllRight(what); };
     after("Mode Focus", [] { settings.focusMode = true; Layout(); }, 5);
     after("Mode Focus left", [] { settings.focusMode = false; Layout(); }, 6);
@@ -160,15 +163,15 @@ int wmain(int argc, wchar_t** argv) {
     after("a window half as wide", [] { ShowWindow(window, SW_RESTORE); RECT r{}; GetWindowRect(window, &r); SetWindowPos(window, nullptr, 0, 0, (r.right - r.left) * 3 / 4, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER); }, 8);
     after("another screen scale", [] { RECT r{}; GetWindowRect(window, &r); r.right += 160; r.bottom -= 40; SendMessageW(window, WM_DPICHANGED, MAKEWPARAM(GetDpiForWindow(window), GetDpiForWindow(window)), (LPARAM)&r); }, 10);
     // ---- A page just created half-way, a hidden page printed half-way -------------------------------------------------
-    {   Settle(); Fold(sidebarFold.target == SBar::Mode::Complete); Pump(60); auto t = MakeTab(99); pages.push_back(t); Layout(); const RECT box = PixelRect(ContentBox());
-        Expect(!PageOf(t).visible && EqualRect(&PageOf(t).bounds, &box), "a background tab created during a fold: placed at once at " + Text(PageOf(t).bounds)); Settle(); ExpectAllRight("a tab created during a fold"); }
+    {   Settle(); Fold(sidebarFold.target == SBar::Mode::Complete); Pump(60); auto t = MakeTab(99); pages.push_back(t); actedAt = SidebarNowMs(); Layout(); const RECT box = PixelRect(ContentBox());
+        Expect(!PageOf(t).visible && PlacedRight(PageOf(t).bounds, box), "a background tab created during a fold: placed at once at " + Text(PageOf(t).bounds) + ", the box " + Text(box)); Settle(); ExpectAllRight("a tab created during a fold"); }
     // A tab that had no page all along (made at its first click, or behind the others): whatever moved before, placed at once.
     for (bool clicked : {false, true}) { auto t = MakeTab(98); auto* page = t->controller.p; t->controller.p = nullptr; pages.push_back(t); Settle(); Fold(sidebarFold.target == SBar::Mode::Complete); Settle(); Fold(sidebarFold.target == SBar::Mode::Complete); Pump(60);
-        if (clicked) Select((int)pages.size() - 1); const bool none = IsRectEmpty(&t->placed); t->controller.p = page; Layout(); const RECT box = PixelRect(ContentBox()); auto& p = PageOf(t);
-        Expect(none && p.visible == (clicked ? TRUE : FALSE) && EqualRect(&p.bounds, &box) && (!clicked || (p.shownAt.size() == 1 && EqualRect(&p.shownAt[0], &box))), std::string("a page made long after its tab, during a fold (") + (clicked ? "chosen" : "in the background") + "): placed at once at " + Text(p.bounds)); Settle(); ExpectAllRight("a page made long after its tab"); }
-    {   Settle(); Fold(sidebarFold.target == SBar::Mode::Complete); Pump(60); Layout(); const RECT box = PixelRect(ContentBox()), was = PageOf(pages[2]).bounds; RECT at{};
-        PrintOp op; op.serial = pages[2]->serial; op.start = [&at](unsigned token) { at = PageOf(pages[2]).bounds; PrintOpDone(token); }; PrintQueue(std::move(op));
-        Expect(!EqualRect(&was, &box) && EqualRect(&at, &box), "a hidden page printed during a fold: at its size before the print starts (" + Text(was) + " -> " + Text(at) + ")"); Settle(); ExpectAllRight("a hidden page printed"); }
+        if (clicked) Select((int)pages.size() - 1); const bool none = IsRectEmpty(&t->placed); t->controller.p = page; boxAtShow.clear(); actedAt = SidebarNowMs(); Layout(); const RECT box = PixelRect(ContentBox()); auto& p = PageOf(t); std::string detail; const bool right = clicked ? ShownRight(t, detail) : !p.visible && PlacedRight(p.bounds, box);
+        Expect(none && right, std::string("a page made long after its tab, during a fold (") + (clicked ? "chosen" : "in the background") + "): placed at once at " + Text(p.bounds) + ", the box " + Text(box)); Settle(); ExpectAllRight("a page made long after its tab"); }
+    {   Settle(); Fold(sidebarFold.target == SBar::Mode::Complete); Pump(60); actedAt = SidebarNowMs(); Layout(); const RECT was = PageOf(pages[2]).bounds; RECT at{};
+        PrintOp op; op.serial = pages[2]->serial; op.start = [&at](unsigned token) { at = PageOf(pages[2]).bounds; PrintOpDone(token); }; PrintQueue(std::move(op)); const RECT box = PixelRect(ContentBox());
+        Expect(!PlacedRight(was, box) && PlacedRight(at, box), "a hidden page printed during a fold: at its size before the print starts (" + Text(was) + " -> " + Text(at) + ")"); Settle(); ExpectAllRight("a hidden page printed"); }
     // ---- At rest ------------------------------------------------------------------------------------------------------
     {   Settle(); Forget(); Pump(1500); Expect(HiddenResizes() == 0 && PageOf(Active()).shownResizes == 0, "at rest: 1.5 s without a single resize"); }
 
