@@ -237,8 +237,11 @@ def main() -> int:
             if after != 'private':
                 end = time.monotonic() + 15
                 begun = 'DOWNLOAD cancelled from the save dialog' if after == 'refuse' else 'DOWNLOAD started'
+                again = time.monotonic() + 1
                 while begun not in log() and time.monotonic() < end:
                     time.sleep(.01)
+                    if after in ('ask', 'refuse') and time.monotonic() > again:   # a dialog still opening ignores its button
+                        desk.run(lambda: answer_dialog(b.pid, 1 if after == 'ask' else 2)); again = time.monotonic() + 1
                 t0 = time.monotonic(); seen['started'] = begun in log()
                 if after in ('back', 'closed'):
                     ctrl_key(0x31)
