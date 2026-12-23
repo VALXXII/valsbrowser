@@ -7,9 +7,9 @@
 //  * A volume change goes to every live tab of that site at once (web message, then the
 //    page relays it into its frames); the store is written when the gesture ends.
 //  * Toolbar: the 'V' button exists while a site has made sound; its icon animates only
-//    while music plays (debounced), otherwise it is the static, subdued speaker. While it
-//    moves it has a surface of its own (audio-icon-layer.h): a step never repaints the window,
-//    and nothing is drawn while nobody can see it (AudioIconSeen).
+//    while music plays (debounced), otherwise it is the static, subdued speaker. The window
+//    draws each step (a surface of its own, audio-icon-layer.h, is off: AudioLayerUsed), and
+//    nothing is drawn while nobody can see it (AudioIconSeen).
 //  * Artwork (Media Session): fetched from its https URL by a worker thread (WinHTTP, no
 //    cookies, 2 MB / 5 s caps), decoded and scaled to 96 px by WIC, cached (32 URLs).
 #include <thread>
@@ -152,6 +152,7 @@ void RefreshAudio(){if(WorkspaceParked())return; /* a hidden profile's event: th
 AU::IconLayer audioLayer;bool audioLayerLeaving=false,audioLayerBroken=false,sessionLocked=false;NativeChrome::Motion::Time audioLayerBrokenAt{};
 RECT audioLayerWaits{};NativeChrome::Motion::Time audioLayerWaitsAt{};   // the place the icon is at, and since when
 constexpr long long AudioLayerRetryMs=5000;   // Windows refused the surface: the window draws the icon, and the surface is asked for again after this
+constexpr bool AudioLayerUsed=false;   // off (23 Dec 2026): each time it took over from the window the icon was missing for one picture (34 of 56 window changes, never on 0.3.1980): the window draws every step
 constexpr long long AudioLayerRestMs=250;   // it takes its own surface once the toolbar has kept still this long
 bool AudioIconSteady();   // main.cpp: the toolbar (or column) that holds the button is on screen, painted by the window, and does not move
 // The icon's place: its button's box (client DIP) and the whole pixels that hold it.
@@ -215,7 +216,7 @@ void AudioLayerCheck(){
 }
 // One step of the animation. False: the window draws it.
 bool AudioLayerStep(const AU::IconPose& pose,NativeChrome::Motion::Time now){
-    D2D1_RECT_F box{};RECT px{};const bool place=(!audioLayerBroken||AU::Ms(audioLayerBrokenAt,now)>=AudioLayerRetryMs)&&chrome.audioIcon.Animating()&&pose.frame>=0&&AudioIconPlace(box,px);
+    D2D1_RECT_F box{};RECT px{};const bool place=AudioLayerUsed&&(!audioLayerBroken||AU::Ms(audioLayerBrokenAt,now)>=AudioLayerRetryMs)&&chrome.audioIcon.Animating()&&pose.frame>=0&&AudioIconPlace(box,px);
     if(!place){audioLayerWaits={};AudioLayerEnd();return false;}
     if(audioLayer.Shown()?!EqualRect(&px,&audioLayer.At()):!EqualRect(&px,&audioLayerWaits)){audioLayerWaits=px;audioLayerWaitsAt=now;AudioLayerEnd();return false;}
     const bool first=!audioLayer.Shown();if(first&&AU::Ms(audioLayerWaitsAt,now)<AudioLayerRestMs)return false;
