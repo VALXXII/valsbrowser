@@ -1,7 +1,7 @@
 """The engine's own « Téléchargements » window never opens over Browser, whatever the download (#248): real browser, real
 engine, local server only.
 
-    python tests/downloads/engine_window_e2e.py --app <built app dir> --out <dir> [--only name,...] [--repeat 3] [--reduced]
+    python tests/downloads/engine_window_e2e.py --app <built app dir> --built <dir> --out <dir> [--only name,...] [--repeat 3] [--reduced]
            [--desktop visible|hidden]
 
 One throwaway copy of the app per run (own profile, sealed home, agent guard: tests/downloads/held_download_e2e.py, whose
@@ -26,7 +26,7 @@ def load(name):
 
 
 hd, wp = load('held_download_e2e'), load('engine_window_probe')
-dn, k32, u32 = hd.dn, hd.k32, hd.u32
+dn, u32 = hd.dn, hd.u32
 FILES = {}   # address -> (bytes, file name)
 PAGE = '''<!doctype html><title>OPENER</title><p>engine window fixture</p>'''
 
@@ -47,41 +47,6 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def job_pids(job):
-    buf = (ctypes.c_size_t * 514)()   # JOBOBJECT_BASIC_PROCESS_ID_LIST: two DWORDs, then the ids
-    k32.QueryInformationJobObject(job.h, 3, buf, ctypes.sizeof(buf), None)
-    return set(buf[1:1 + (buf[0] >> 32)])
-
-
-class EngineWindows:
-    def __init__(self, b):
-        self.b, self.seen, self.stop = b, {}, False
-        self.t = threading.Thread(target=self.run, daemon=True); self.t.start()
-
-    def run(self):
-        if self.b.desk.h:
-            u32.SetThreadDesktop(self.b.desk.h)
-        t0 = time.monotonic(); pids, at = set(), 0
-
-        @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
-        def each(hwnd, _):
-            p = W.DWORD(); u32.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
-            if p.value in pids and hwnd not in self.seen and u32.IsWindowVisible(hwnd):
-                r = W.RECT(); u32.GetWindowRect(hwnd, ctypes.byref(r))
-                if r.right - r.left >= 200 and r.bottom - r.top >= 200:
-                    c, t = ctypes.create_unicode_buffer(80), ctypes.create_unicode_buffer(200)
-                    u32.GetClassNameW(hwnd, c, 80); u32.GetWindowTextW(hwnd, t, 200)
-                    self.seen[hwnd] = {'ms': round((time.monotonic() - t0) * 1000), 'class': c.value, 'title': t.value, 'rect': [r.left, r.top, r.right, r.bottom]}
-            return True
-        while not self.stop:
-            if time.monotonic() - at > .5 and self.b.job.h:
-                pids = job_pids(self.b.job) - {self.b.pid}; at = time.monotonic()
-            u32.EnumWindows(each, 0); time.sleep(.015)
-
-    def close(self):
-        self.stop = True; self.t.join(5); return list(self.seen.values())
-
-
 # name: (file kinds, page script; {0} {1} are the files' addresses, what is done with a held file)
 CASES = {
     'bin': (['bin'], "location.href='{0}'", ''), 'zip': (['zip'], "location.href='{0}'", ''),
@@ -98,14 +63,14 @@ CASES = {
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(); ap.add_argument('--app', required=True); ap.add_argument('--out', required=True); ap.add_argument('--only', default='')
+    ap = argparse.ArgumentParser(); ap.add_argument('--app', required=True); ap.add_argument('--built', required=True, help='made by engine_window_probe.py --build-only'); ap.add_argument('--out', required=True); ap.add_argument('--only', default='')
     ap.add_argument('--repeat', type=int, default=3); ap.add_argument('--reduced', action='store_true', help='Browser\'s « Réduire les animations » on')
     ap.add_argument('--desktop', choices=('hidden', 'visible'), default='visible'); ap.add_argument('--expect-window', action='store_true'); a = ap.parse_args()
     only = {x for x in a.only.split(',') if x}
     if only - set(CASES):
         print('unknown case(s): ' + ', '.join(sorted(only - set(CASES)))); return 2
     src, out = Path(a.app).resolve(), Path(a.out).resolve(); shutil.rmtree(out, ignore_errors=True); out.mkdir(parents=True); work = out / 'work'; work.mkdir()
-    uia = work / 'uia.ps1'; uia.write_text(hd.UIA, encoding='utf-8')
+    built = Path(a.built).resolve(); uia = work / 'uia.ps1'; uia.write_text(hd.UIA, encoding='utf-8')
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Fixture); base = f'http://127.0.0.1:{srv.server_port}'
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     desk = hd.Desk(a.desktop == 'hidden'); report, failures, windows = {}, [], 0
@@ -116,7 +81,7 @@ def main() -> int:
             if kind == 'same':
                 made.append(made[0]); continue
             file = f'{tag}-{i}.{kind}'
-            FILES[file] = ({'exe': lambda: hd.fresh_exe(work, f'{tag}_{i}'.replace('-', '_')), 'msi': wp.fake_msi, 'zip': wp.small_zip, 'bin': lambda: os.urandom(150000)}[kind](), file)
+            FILES[file] = ({'exe': lambda: wp.unknown_exe(built), 'msi': wp.fake_msi, 'zip': wp.small_zip, 'bin': lambda: os.urandom(150000)}[kind](), file)
             made.append(file)
         app = out / tag / 'app'; app.mkdir(parents=True); dl = out / tag / 'downloads'; dl.mkdir()
         for f in ('browser.exe', 'WebView2Loader.dll', 'version.json'):
@@ -128,7 +93,7 @@ def main() -> int:
             op = b.connect(lambda t: t.get('url', '') == base + '/page', 60)
             if not op or not dn.wait(lambda: 'NAVIGATION OK ' + base + '/page' in b.log(), 30):
                 raise RuntimeError('the fixture page did not load')
-            time.sleep(1); watch = EngineWindows(b); mark = len(b.log()); log = lambda: b.log()[mark:]
+            time.sleep(1); watch = wp.EngineWindows(b.job, b.pid, desk.h); mark = len(b.log()); log = lambda: b.log()[mark:]
             whole = lambda f, at=None: (dl / (at or f)).is_file() and (dl / (at or f)).read_bytes() == FILES[f][0]
             held = lambda k=1: dn.wait(lambda: log().count('DOWNLOAD held by the engine') >= k, 40)
             dn.ev(op, script.format(*[f'{base}/{f}' for f in made]))

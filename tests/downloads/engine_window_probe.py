@@ -1,10 +1,11 @@
 """When does the engine open its own « Téléchargements » window although the download was answered Handled? (#248)
 
-    python tests/downloads/engine_window_probe.py --out <dir> [--only name,...] [--repeat 5] [--list]
+    python tests/downloads/engine_window_probe.py --out <dir> [--only name,...] [--repeat 5] [--list] [--build-only | --built <dir>]
 
 Engine facts only: the WebView2 host of download_engine_probe.py (none of the browser's code) with its window SHOWN (that
 window hangs from a visible page): needs the screen. Local server, one fresh temporary profile per run, files made here and
-never run. The host reads ICoreWebView2_9::IsDefaultDownloadDialogOpen every 20 ms. Two controls must see the window
+never run. The host reads ICoreWebView2_9::IsDefaultDownloadDialogOpen every 20 ms, and every
+15 ms this script lists the engine's visible windows (the two can differ). Two controls must see the window
 (opened on purpose; Handled never answered), or the run proves nothing: exit 2. Otherwise exit 0: this is a measure, its
 table (window opened n times out of N, per case) is in <out>/table.json.
 """
@@ -16,7 +17,53 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[0] / 'hygiene')); import hygiene  # noqa: E402
 _spec = importlib.util.spec_from_file_location('download_engine_probe', HERE / 'download_engine_probe.py')
 pr = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(pr)
+k32, u32 = ctypes.WinDLL('kernel32'), ctypes.WinDLL('user32')
 SLOW = {}   # name -> bytes: sent over about 12 s (acted on while it runs)
+
+
+def job_pids(job):
+    buf = (ctypes.c_size_t * 514)()   # JOBOBJECT_BASIC_PROCESS_ID_LIST: two DWORDs, then the ids
+    k32.QueryInformationJobObject(job.h, 3, buf, ctypes.sizeof(buf), None)
+    return set(buf[1:1 + (buf[0] >> 32)])
+
+
+class EngineWindows:
+    """The visible top-level windows (200 x 200 px or more) of the job's processes but its own program: the engine's window."""
+    def __init__(self, job, own_pid, desk=None):
+        self.job, self.own, self.desk, self.seen, self.stop = job, own_pid, desk, {}, False
+        self.t = threading.Thread(target=self.run, daemon=True); self.t.start()
+
+    def run(self):
+        if self.desk:
+            u32.SetThreadDesktop(self.desk)
+        t0 = time.monotonic(); pids, at = set(), 0
+
+        @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+        def each(hwnd, _):
+            p = W.DWORD(); u32.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
+            if p.value in pids and hwnd not in self.seen and u32.IsWindowVisible(hwnd):
+                r = W.RECT(); u32.GetWindowRect(hwnd, ctypes.byref(r))
+                if r.right - r.left >= 200 and r.bottom - r.top >= 200:
+                    c, t = ctypes.create_unicode_buffer(80), ctypes.create_unicode_buffer(200)
+                    u32.GetClassNameW(hwnd, c, 80); u32.GetWindowTextW(hwnd, t, 200)
+                    self.seen[hwnd] = {'ms': round((time.monotonic() - t0) * 1000), 'class': c.value, 'title': t.value, 'rect': [r.left, r.top, r.right, r.bottom]}
+            return True
+        while not self.stop:
+            if time.monotonic() - at > .5 and self.job.h:
+                pids = job_pids(self.job) - {self.own}; at = time.monotonic()
+            u32.EnumWindows(each, 0); time.sleep(.015)
+
+    def close(self):
+        self.stop = True; self.t.join(5); return list(self.seen.values())
+
+
+def build(d: Path) -> None:
+    """The host and one harmless unsigned .exe (compiled once: a compile takes its own queue on a shared machine)."""
+    pr.build_host(d); (d / 'base.exe').write_bytes(pr.fresh_exe(d, 'base_exe'))
+
+
+def unknown_exe(d: Path) -> bytes:
+    return (d / 'base.exe').read_bytes() + os.urandom(64)   # its own hash each time: no reputation anywhere, never run
 
 
 def fake_msi() -> bytes:
@@ -71,14 +118,20 @@ CASES = {
 
 def main() -> int:
     ap = argparse.ArgumentParser(); ap.add_argument('--out', required=True); ap.add_argument('--only', default='')
-    ap.add_argument('--repeat', type=int, default=5); ap.add_argument('--list', action='store_true'); a = ap.parse_args()
+    ap.add_argument('--repeat', type=int, default=5); ap.add_argument('--list', action='store_true')
+    ap.add_argument('--build-only', action='store_true', help='compile into --out and stop'); ap.add_argument('--built', default='', help='a folder made by --build-only'); a = ap.parse_args()
     if a.list:
         print('\n'.join(CASES)); return 0
     only = {x for x in a.only.split(',') if x}; unknown = only - set(CASES)
     if unknown:
         print('unknown case(s): ' + ', '.join(sorted(unknown))); return 2
     out = Path(a.out).resolve(); shutil.rmtree(out, ignore_errors=True); out.mkdir(parents=True); work = out / 'work'; work.mkdir()
-    host = pr.build_host(out)
+    built = Path(a.built).resolve() if a.built else out / 'built'
+    if not a.built:
+        built.mkdir(); build(built)
+    if a.build_only:
+        print('built in ' + str(built)); return 0
+    host = built / 'host' / 'download_engine_probe_host.exe'
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Fixture); base = f'http://127.0.0.1:{srv.server_port}'
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     made = [0]
@@ -87,7 +140,7 @@ def main() -> int:
         made[0] += 1; n = f'w{made[0]}'
         if kind == 'slow':
             SLOW[n + '.bin'] = os.urandom(600000); return n + '.bin'
-        data = {'exe': lambda: pr.fresh_exe(work, n), 'msi': fake_msi, 'zip': small_zip, 'bin': lambda: os.urandom(150000)}[kind]()
+        data = {'exe': lambda: unknown_exe(built), 'msi': fake_msi, 'zip': small_zip, 'bin': lambda: os.urandom(150000)}[kind]()
         pr.FILES[f'{n}.{kind}'] = (data, f'{n}.{kind}'); return f'{n}.{kind}'
 
     def run(udf, dl, kind, args):
@@ -97,35 +150,35 @@ def main() -> int:
                '--dir', str(dl), '--show', 'on', '--hold-ms', '4000', '--seconds', '45'] + args   # the case's own values come last and win
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith(('WEBVIEW2_', 'BROWSER_'))}
         job = pr.Job(); proc = subprocess.Popen(cmd, cwd=str(host.parent), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=0x4 | 0x08000000)
-        job.add(proc); ctypes.WinDLL('ntdll').NtResumeProcess(W.HANDLE(int(proc._handle)))   # in the job before it runs
+        job.add(proc); watch = EngineWindows(job, proc.pid); ctypes.WinDLL('ntdll').NtResumeProcess(W.HANDLE(int(proc._handle)))   # in the job before it runs
         try:
             text = proc.communicate(timeout=90)[0].decode('utf-8', errors='replace')
         except subprocess.TimeoutExpired:
             text = '(host timed out)'
         finally:
-            job.drain(10)
-        return text
+            seen = watch.close(); job.drain(10)
+        return text + ''.join(f'\nFACT ENGINE WINDOW SEEN ON SCREEN {json.dumps(w, ensure_ascii=False)}' for w in seen)
 
     table = {}
     try:
         for name, (kind, args, old) in CASES.items():
             if only and name not in only and not name.startswith('control-'):
                 continue
-            row = table[name] = {'runs': 0, 'opened': 0, 'download_starting': 0, 'incomplete': 0, 'first_open': []}
+            row = table[name] = {'runs': 0, 'opened': 0, 'seen_on_screen': 0, 'download_starting': 0, 'incomplete': 0, 'first_open': []}
             for n in range(1 if name.startswith('control-') else a.repeat):
                 case = out / f'{name}-{n + 1}'
                 for _ in range(old):
                     run(case / 'profile', case / 'old', 'exe', ['--then', 'cancel', '--hold-ms', '1500'])
                 text = run(case / 'profile', case / 'dl', kind, args); (out / f'facts-{name}-{n + 1}.txt').write_text(text, encoding='utf-8')
-                row['runs'] += 1; row['download_starting'] += 'FACT DownloadStarting' in text; row['incomplete'] += 'FACT ENGINE WINDOW total' not in text
+                row['runs'] += 1; row['seen_on_screen'] += 'SEEN ON SCREEN' in text; row['download_starting'] += 'FACT DownloadStarting' in text; row['incomplete'] += 'FACT ENGINE WINDOW total' not in text
                 if 'ENGINE WINDOW OPEN' in text:
                     row['opened'] += 1; lines = text.splitlines(); at = next(i for i, l in enumerate(lines) if 'ENGINE WINDOW OPEN' in l)
                     row['first_open'].append([l for l in lines[max(0, at - 3):at + 1]])   # what happened just before
-            print(f'{name}: opened {row["opened"]}/{row["runs"]}, DownloadStarting {row["download_starting"]}/{row["runs"]}, incomplete {row["incomplete"]}', flush=True)
+            print(f'{name}: opened {row["opened"]}/{row["runs"]}, seen on screen {row["seen_on_screen"]}, DownloadStarting {row["download_starting"]}/{row["runs"]}, incomplete {row["incomplete"]}', flush=True)
     finally:
         srv.shutdown(); (out / 'table.json').write_text(json.dumps(table, indent=1, ensure_ascii=False), encoding='utf-8')
     hygiene.tidy(out, failed=False)   # the host, profiles and downloads go; the facts and the table stay
-    blind = [n for n in ('control-opened', 'control-not-handled') if not table.get(n, {}).get('opened')]
+    blind = [n for n in ('control-opened', 'control-not-handled') if not (table.get(n, {}).get('opened') and table[n]['seen_on_screen'])]
     if blind:
         print('NOTHING PROVEN: the watch did not see the window in ' + ', '.join(blind)); return 2
     return 0
