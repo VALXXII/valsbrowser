@@ -21,6 +21,7 @@ import ctypes.wintypes as W
 import http.server
 import json
 import pathlib
+import re
 import shutil
 import socketserver
 import subprocess
@@ -55,6 +56,8 @@ def log(text):
 # size change and page bounds change for 2 s after a switch (« FULLSCREEN switch … » then « FULLSCREEN step … »,
 # src/main.cpp FullscreenStep). Every switch read since the last check must be ONE window size change at most, in the
 # show state it started from (no restore / maximize animation), and one bounds change at most per page on screen.
+# A restored tab chosen for the first time is made beside the window, then placed at the same size once it has drawn
+# (src/main.cpp FirstImage): the place beside, a whole window's width further right, is not on screen and is not counted.
 trace_pos = 0
 
 
@@ -76,10 +79,13 @@ def trace_check(what):
     for g in groups:
         start = g[0].rsplit(' ', 1)[-1]
         windows = [l for l in g if ' ms window ' in l]
-        bounds: dict[str, int] = {}
+        width = max(int(re.search(r'window -?\d+,-?\d+ (\d+)x', l).group(1)) for l in g if ' window ' in l)
+        bounds: dict[str, int] = {}; last: dict[str, tuple] = {}
         for l in g:
             if ' ms page ' in l and not l.endswith(('(hidden)', ' hidden', ' shown')):
-                serial = l.split(' ms page ', 1)[1].split(' ', 1)[0]; bounds[serial] = bounds.get(serial, 0) + 1
+                serial, x, y, size = re.search(r' ms page (\d+) (-?\d+),(-?\d+) (\d+x\d+)', l).groups()
+                beside = serial in last and last[serial][1:] == (y, size) and width - 40 <= last[serial][0] - int(x) <= width
+                bounds[serial] = bounds.get(serial, 0) + (0 if beside else 1); last[serial] = (int(x), y, size)
         log('     trace ' + ' | '.join(x.split('FULLSCREEN ', 1)[-1] for x in g))
         check(len(windows) <= 1 and all(l.rsplit(' ', 1)[-1] == start for l in windows) and all(n <= 1 for n in bounds.values()),
               f'{what}: one step ({g[0].split("FULLSCREEN ", 1)[-1]}: {len(windows)} window size change(s), page bounds changes {bounds})')
