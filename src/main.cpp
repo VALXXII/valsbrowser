@@ -3973,7 +3973,7 @@ std::vector<std::shared_ptr<Tab>> TabsToLoad(){
 void StartWaitingTab(const std::shared_ptr<Tab>& t){
     if(!t||!t->waiting||t->closed||halted||!environment.p)return;
     t->waiting=false;t->starting=t->unpainted=true;if(!t->home)t->loading.Wait(NativeChrome::Motion::Now()); /* its bar shows at once, the navigation goes on with it */
-    Log(L"TABS restored tab loads "+t->uri);if(t==Active()){RefreshTools();ScheduleMotion(NativeChrome::Motion::Now());}InvalidateChrome();
+    Log(L"TABS restored tab loads");if(t==Active()){RefreshTools();ScheduleMotion(NativeChrome::Motion::Now());}InvalidateChrome();
     StartTabPage(t,t->uri,nullptr);
 }
 void StartShownTabs(){
