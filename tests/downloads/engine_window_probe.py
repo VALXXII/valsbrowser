@@ -158,6 +158,7 @@ CASES = {
     'popup-hide-late': ('exe', ['--second-view', 'popup', '--second-then', 'hide', '--second-ms', '3500'], 0),
     'popup-never': ('exe', ['--second-view', 'popup', '--second-then', 'never'], 0),
     'popup-park': ('exe', ['--second-view', 'popup', '--second-then', 'park'], 0),
+    'popup-late': ('zip', NEVER + ['--handled-ms', '2500'], 0),   # the answer comes late (« ask where to save »): before or after it?
     'popup-first-hidden': ('exe', ['--second-view', 'popup', '--second-then', 'first-hidden'], 0),
     'popup-pref': ('exe', ['--second-view', 'popup', '--second-then', 'hide', '--seed-pref', 'show_hub_popup_on_download_start'], 0),
     'not-handled-pref': ('bin', ['--handled-ms', '-1', '--seed-pref', 'show_hub_popup_on_download_start'], 0),
