@@ -3662,9 +3662,10 @@ void CloseDownloadOnlyTab(const std::shared_ptr<Tab>& t){if(!t||t->closed)return
 // opens its window over the page that OPENED it, 0.3 to 0.6 s after our answer (measured, 159.0.4402.78; its margin is
 // clamped into the page, so it cannot be placed out of sight). A page that is not visible keeps that window off the
 // screen: the download-only tab, already in front, stays there until the window has opened behind it and been closed, or
-// EngineWindowWaitMs. No page is ever hidden for this: an opener on screen (split view) waits for nothing, nor does a Ctrl
-// or middle click, for which the engine opens no window.
-constexpr UINT EngineWindowWaitMs=1000,EngineWindowGoneMs=100;
+// EngineWindowWaitMs (measured on 35 downloads: 0.5 s as a rule, 1.7 s at most, once more than 1.9 s). No page is ever
+// hidden for this: an opener on screen (split view) waits for nothing, nor does a Ctrl or middle click, for which the
+// engine opens no window, nor a tab whose opener is closed: that window has no page left to open over.
+constexpr UINT EngineWindowWaitMs=3000,EngineWindowLookMs=100,EngineWindowGoneMs=100;
 ULONGLONG middlePressAt=0;   // WM_PARENTNOTIFY: a middle press over a page
 bool OpensBehind(){return(GetAsyncKeyState(VK_CONTROL)<0&&GetAsyncKeyState(VK_SHIFT)>=0)||(middlePressAt&&GetTickCount64()-middlePressAt<1000);}
 void EngineWindowSettled(unsigned download){
@@ -3675,12 +3676,18 @@ void EngineWindowExpected(const std::shared_ptr<Tab>& t){   // DownloadStarting 
     if(!t||t->closed||t->everShown||t->openedBehind)return;
     if(auto o=TabBySerial(t->openedBy);o&&o->view.p&&!o->shown)t->engineWindowDue=true;
 }
+void EngineWindowLook(unsigned download,ULONGLONG until){
+    auto t=TabBySerial(download);if(halted||!t||!t->engineWindowDue)return;
+    const bool openerGone=!TabBySerial(t->openedBy);
+    if(!openerGone&&GetTickCount64()<until){DeferAfter(EngineWindowLookMs,[download,until]{EngineWindowLook(download,until);});return;}
+    Log(openerGone?L"DOWNLOADS the engine's own window: not waited for, the page that opened the tab is closed":L"DOWNLOADS the engine's own window: none within "+std::to_wstring(EngineWindowWaitMs)+L" ms");
+    EngineWindowSettled(download);
+}
 // From our answer on. « Demander où enregistrer »: `asking` lives until its dialog is answered (saved or refused). Always
 // called and timed in the tab's own profile (DeferAfter), whichever one is shown when the dialog closes: the tab never stays.
 void EngineWindowWait(unsigned download,std::weak_ptr<PendingDownload> asking={}){
     if(!asking.expired()){DeferAfter(250,[download,asking]{EngineWindowWait(download,asking);});return;}
-    if(auto t=TabBySerial(download);!t||!t->engineWindowDue)return;
-    DeferAfter(EngineWindowWaitMs,[download]{if(auto t=TabBySerial(download);t&&t->engineWindowDue)Log(L"DOWNLOADS the engine's own window: none within "+std::to_wstring(EngineWindowWaitMs)+L" ms");EngineWindowSettled(download);});
+    EngineWindowLook(download,GetTickCount64()+EngineWindowWaitMs);
 }
 void EngineWindowChanged(const std::shared_ptr<Tab>& t,ICoreWebView2* view){   // on every view: that window is never ours to show
     Com<ICoreWebView2_9> v9;BOOL open=FALSE;
