@@ -174,7 +174,8 @@ def main() -> int:
                 dn.ev(op, script.format(*[f'{base}/{f}' for f in made]))
             if after != 'private':
                 seen['started'] = bool(dn.wait(lambda: 'DOWNLOAD started' in log(), 15))
-            seen['our_list'] = bool(dn.wait(lambda: desk.run(lambda: any(u32.IsWindowVisible(h) for h in hd.windows_of(b.pid, 'LisiereDownloads'))), 5))
+            if after != 'typing':   # (typing closes our list)
+                seen['our_list'] = bool(dn.wait(lambda: desk.run(lambda: any(u32.IsWindowVisible(h) for h in hd.windows_of(b.pid, 'LisiereDownloads'))), 5))
             if after in ('leave', 'hold', 'again', 'second', 'keep', 'discard', 'vanish'):
                 seen['held'] = bool(held())
             first = made[0] if made else None
