@@ -53,6 +53,12 @@ CASES = {
     'blob': ([], "(()=>{{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['blob body']));a.download='blob.txt';a.click()}})()", ''),
     'exe-held': (['exe'], "location.href='{0}'", 'leave'), 'msi': (['msi'], "location.href='{0}'", 'leave'),
     'exe-new-tab': (['exe'], "void window.open('{0}')", 'leave'),
+    # a tab opened only for the file (closed at once by the browser), and other ways its page is hidden or gone during the check
+    'zip-new-tab': (['zip'], "void window.open('{0}')", ''),
+    'exe-blank-link': (['exe'], "(()=>{{const a=document.createElement('a');a.href='{0}';a.target='_blank';document.body.append(a);a.click()}})()", 'leave'),
+    'exe-new-tab-keep': (['exe'], "void window.open('{0}')", 'keep'), 'exe-new-tab-discard': (['exe'], "void window.open('{0}')", 'discard'),
+    'exe-tab-in-background': (['exe'], "location.href='{0}';setTimeout(()=>window.open('/page'),800)", 'hold'),
+    'exe-tab-closed': (['exe'], "(()=>{{const w=window.open('/page');setTimeout(()=>{{w.location.href='{0}';setTimeout(()=>w.close(),900)}},1500)}})()", 'hold'),
     'exe-iframe': (['exe'], "(()=>{{const f=document.createElement('iframe');f.src='{0}';document.body.append(f)}})()", 'leave'),
     'two-in-one-click': (['exe', 'zip'], "(()=>{{for(const u of ['{0}','{1}']){{const a=document.createElement('a');a.href=u;a.download='';document.body.append(a);a.click()}}}})()", 'leave'),
     'same-twice': (['exe', 'same'], "location.href='{0}'", 'again'),
@@ -104,7 +110,8 @@ def main() -> int:
                 seen['held'] = bool(held())
             first = made[0] if made else None
             if after in ('again', 'second'):
-                dn.ev(op, f"location.href='{base}/{made[1]}'"); seen['second_held'] = bool(held(2))
+                # a fresh page first: a second download without a click asks « download multiple files? » (another subject)
+                op.call('Page.navigate', {'url': base + '/page'}); time.sleep(1.5); dn.ev(op, f"location.href='{base}/{made[1]}'"); seen['second_held'] = bool(held(2))
             if after in ('leave', 'again', 'second'):
                 seen['card'] = b.uia(uia, 'DownloadKeep', True) == 'found' and b.uia(uia, 'DownloadDiscard', True) == 'found'
             if after == 'keep':
@@ -120,6 +127,8 @@ def main() -> int:
                 seen['files'] = not (dl / first).exists()
             elif name == 'blob':
                 seen['files'] = (dl / 'blob.txt').is_file() and (dl / 'blob.txt').read_bytes() == b'blob body'
+            elif name == 'two-in-one-click':
+                seen['files'] = whole(first)   # the second one waits for « download multiple files? »
             else:
                 seen['files'] = all(whole(f) for f in made)
             if after == 'keep':
