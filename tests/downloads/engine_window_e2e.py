@@ -13,7 +13,7 @@ the engine opens that window on a desktop never displayed is not known. That the
 run of the version without the fix (or a case with --expect-window: it must appear at least once, else exit 1).
 """
 from __future__ import annotations
-import argparse, ctypes, ctypes.wintypes as W, http.server, importlib.util, json, os, shutil, sys, threading, time
+import argparse, ctypes, ctypes.wintypes as W, http.server, importlib.util, json, os, shutil, struct, sys, threading, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -61,6 +61,13 @@ CASES = {
     'exe-new-tab-keep': (['exe'], "void window.open('{0}')", 'keep'), 'exe-new-tab-discard': (['exe'], "void window.open('{0}')", 'discard'),
     'exe-tab-in-background': (['exe'], "location.href='{0}';setTimeout(()=>window.open('/page'),800)", 'hold'),
     'exe-tab-closed': (['exe'], "(()=>{{const w=window.open('/page');setTimeout(()=>{{w.location.href='{0}';setTimeout(()=>w.close(),900)}},1500)}})()", 'hold'),
+    'zip-sized-window': (['zip'], "void window.open('{0}','','width=420,height=320')", ''),
+    'zip-ask-where': (['zip'], "void window.open('{0}')", 'ask'),   # « Demander où enregistrer », answered after 2.5 s
+    'zip-sound-goes-on': (['zip'], "void window.open('{0}')", 'sound'),
+    # real clicks and keys (visible desktop): the tab closes at once; the person's own choice during the wait wins
+    'zip-real-ctrl-click': (['zip'], '', 'real-ctrl'), 'zip-real-middle-click': (['zip'], '', 'real-middle'), 'zip-real-click': (['zip'], '', 'real-plain'),
+    'exe-back-to-page': (['exe'], "void window.open('{0}')", 'back'), 'exe-other-tab': (['exe'], "void window.open('{0}')", 'other'),
+    'exe-page-closed': (['exe'], "void window.open('{0}')", 'closed'), 'zip-browser-closed': (['zip'], "void window.open('{0}')", 'quit'),
     # the page stays in front (Ctrl + click); real keys typed in it once the new tab is gone (visible desktop); a tab opened by an opened tab; a private window
     'zip-ctrl-click': (['zip'], '', 'ctrl'), 'zip-typing': (['zip'], '', 'typing'), 'zip-nested': (['zip'], '', 'nested'),
     'zip-private': (['zip'], "void window.open('{0}')", 'private'),
@@ -110,6 +117,38 @@ def ctrl_click(op, address):
         op.call('Input.dispatchMouseEvent', {'type': kind, 'x': 60, 'y': 40, 'button': 'left', 'clickCount': 1, 'modifiers': 2})
 
 
+def key(vk, up=False):
+    i = INPUT(1, KEYBDINPUT(vk, 0, 2 if up else 0, 0, 0, 0)); u32.SendInput(1, ctypes.byref(i), ctypes.sizeof(INPUT))
+
+
+def ctrl_key(vk):
+    key(0x11); key(vk); key(vk, True); key(0x11, True)
+
+
+def real_click(x, y, down=2, up=4):
+    u32.SetCursorPos(x, y); time.sleep(.15); u32.mouse_event(down, 0, 0, 0, 0); time.sleep(.03); u32.mouse_event(up, 0, 0, 0, 0)
+
+
+def pixel(x, y):
+    g = ctypes.WinDLL('gdi32'); u32.GetDC.restype = ctypes.c_void_p; g.GetPixel.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]; u32.ReleaseDC.argtypes = [ctypes.c_void_p] * 2
+    dc = u32.GetDC(None); c = g.GetPixel(dc, x, y); u32.ReleaseDC(None, dc); return c & 0xffffff
+
+
+def tone():
+    n = 8000 * 60; return struct.pack('<4sI4s4sIHHIIHH4sI', b'RIFF', 36 + n, b'WAVE', b'fmt ', 16, 1, 1, 8000, 8000, 1, 8, b'data', n) + bytes(128 + (20 if i // 10 % 2 else -20) for i in range(n))
+
+
+def accept_dialog(pid):
+    """« Enregistrer » in the system's save dialog of that process."""
+    for h in hd.windows_of(pid, '#32770'):
+        if u32.IsWindowVisible(h):
+            u32.PostMessageW(h, 0x0111, 1, 0); return True
+    return False
+
+
+GREEN = 0x55AA33   # the page's colour, as GetPixel gives it (blue, green, red)
+
+
 def type_keys(seconds):
     """One real key every 25 ms, to whatever has the keyboard. How many were sent."""
     sent, end = 0, time.monotonic() + seconds
@@ -147,7 +186,7 @@ def main() -> int:
             if (src / f).exists():
                 shutil.copy2(src / f, app / f)
         shutil.copytree(src / 'assets', app / 'assets')
-        b = hd.Browser(app, base, dl, desk, extra_settings='reduce-motion=1\n' if a.reduced else '', browser_args='--private' if after == 'private' else ''); watch = None; seen = {}
+        b = hd.Browser(app, base, dl, desk, extra_settings=('reduce-motion=1\n' if a.reduced else '') + ('ask-where-to-save=1\n' if after == 'ask' else ''), browser_args='--private' if after == 'private' else ''); watch = None; seen = {}
         try:
             if after == 'private':   # no session there, and no line in the log
                 op = b.connect(lambda t: t.get('type') == 'page', 60); time.sleep(2)
@@ -164,7 +203,25 @@ def main() -> int:
             held = lambda k=1: dn.wait(lambda: log().count('DOWNLOAD held by the engine') >= k, 40)
             if after == 'nested':
                 dn.ev(op, "void window.open('/page?2')"); op = b.connect(lambda t: t.get('url', '') == base + '/page?2', 20); time.sleep(1.5); script = "void window.open('{0}')"
-            if after in ('ctrl', 'typing'):
+            real = after.startswith('real-') or after in ('back', 'other', 'closed')
+            if real:   # a coloured page: a blank one is seen on the screen itself
+                dn.ev(op, "document.body.innerHTML='<a id=a style=\"position:fixed;left:20px;top:20px;width:200px;height:60px;background:#ddd\">file</a>';document.body.style.background='#33AA55';"
+                          f"document.getElementById('a').href='{base}/{made[0]}'" + (";document.getElementById('a').target='_blank'" if after == 'real-plain' else '')); time.sleep(.4)
+                rect = page_rect(b); spot = (rect.left + 300, rect.top + 300); seen['page_colour_seen'] = pixel(*spot) == GREEN; real_click(*spot); time.sleep(.3)
+            if after == 'other':
+                dn.ev(op, "void window.open('/page?2')"); time.sleep(2.5); ctrl_key(0x31); time.sleep(.6)
+            if after == 'sound':
+                FILES['tone.wav'] = (tone(), 'tone.wav')
+                dn.ev(op, "(async()=>{const v=document.createElement('video');window.v=v;window.bad=[];document.body.append(v);const r=await fetch('/tone.wav');v.src=URL.createObjectURL(new Blob([await r.arrayBuffer()],{type:'audio/wav'}));"
+                          "await v.play();for(const e of ['pause','waiting','stalled','error'])v.addEventListener(e,()=>bad.push(e))})()"); time.sleep(1)
+                sound0 = json.loads(dn.ev(op, 'JSON.stringify([v.currentTime,performance.now()/1000])'))
+            if after.startswith('real-'):
+                if after == 'real-ctrl':
+                    key(0x11)
+                real_click(rect.left + 60, rect.top + 50, *((0x20, 0x40) if after == 'real-middle' else (2, 4))); time.sleep(.25)
+                if after == 'real-ctrl':
+                    key(0x11, True)
+            elif after in ('ctrl', 'typing'):
                 ctrl_click(op, f'{base}/{made[0]}') if after == 'ctrl' else None
                 if after == 'typing':
                     dn.ev(op, "document.body.innerHTML='<input id=i style=\"position:fixed;left:20px;top:200px;width:300px;height:40px\">'"); time.sleep(.3); r = page_rect(b)
@@ -174,11 +231,38 @@ def main() -> int:
                     typed = len(dn.ev(op, "document.getElementById('i').value") or ''); seen['typed'] = f'{typed}/{keys}'; seen['every_key_in_the_field'] = typed == keys and typed > 30
             else:
                 dn.ev(op, script.format(*[f'{base}/{f}' for f in made]))
+            if after == 'ask':
+                time.sleep(2.5); seen['answered'] = bool(dn.wait(lambda: desk.run(lambda: accept_dialog(b.pid)), 15))
             if after != 'private':
-                seen['started'] = bool(dn.wait(lambda: 'DOWNLOAD started' in log(), 15))
-            if after != 'typing':   # (typing closes our list)
+                end = time.monotonic() + 15
+                while 'DOWNLOAD started' not in log() and time.monotonic() < end:
+                    time.sleep(.01)
+                t0 = time.monotonic(); seen['started'] = 'DOWNLOAD started' in log()
+                if after in ('back', 'closed'):
+                    ctrl_key(0x31)
+                if after == 'closed':
+                    time.sleep(.05); ctrl_key(0x57)
+                if after == 'other':
+                    ctrl_key(0x32)
+                if after == 'quit':
+                    seconds = b.close_window(); seen['closed_in_time'] = seconds < 15; seen['seconds_to_close'] = seconds
+                while 'opened only for the download: closed' not in log() and time.monotonic() - t0 < 3:
+                    time.sleep(.01)
+                seen['tab_closed_after_ms'] = round((time.monotonic() - t0) * 1000) if 'opened only for the download: closed' in log() else 'not'
+            if after in ('real-ctrl', 'real-middle'):
+                seen['tab_closed_at_once'] = seen['tab_closed_after_ms'] != 'not' and seen['tab_closed_after_ms'] < 300
+            if after == 'sound':
+                time.sleep(2); now = json.loads(dn.ev(op, 'JSON.stringify([v.currentTime,performance.now()/1000,v.paused,bad])')); drift = (now[0] - sound0[0]) - (now[1] - sound0[1])
+                seen['sound'] = f'drift {drift * 1000:.0f} ms, events {now[3]}'; seen['sound_without_a_cut'] = abs(drift) < .12 and not now[2] and not now[3]
+            if real:   # afterwards the page on screen is the one chosen, painted
+                time.sleep(1.5)
+                if after in ('back', 'real-ctrl', 'real-middle', 'real-plain'):
+                    seen['page_painted'] = pixel(*spot) == GREEN; seen['page_visible'] = dn.ev(op, 'document.visibilityState') == 'visible'
+                if after == 'other':
+                    two = b.connect(lambda t: t.get('url', '') == base + '/page?2', 10); seen['chosen_tab_visible'] = dn.ev(two, 'document.visibilityState') == 'visible' and dn.ev(op, 'document.visibilityState') == 'hidden'
+            if after not in ('typing', 'back', 'other', 'closed', 'quit'):   # (typing or changing tab closes our list)
                 seen['our_list'] = bool(dn.wait(lambda: desk.run(lambda: any(u32.IsWindowVisible(h) for h in hd.windows_of(b.pid, 'LisiereDownloads'))), 5))
-            if after in ('leave', 'hold', 'again', 'second', 'keep', 'discard', 'vanish'):
+            if after in ('leave', 'hold', 'again', 'second', 'keep', 'discard', 'vanish', 'back', 'other', 'closed'):
                 seen['held'] = bool(held())
             first = made[0] if made else None
             if after in ('again', 'second'):
@@ -192,6 +276,7 @@ def main() -> int:
                 seen['discarded'] = b.uia(uia, 'DownloadDiscard').startswith('invoked') and bool(dn.wait(lambda: not (dl / first).exists(), 15))
             if after == 'vanish':
                 (dl / first).unlink(); seen['row_says_removed'] = bool(dn.wait(lambda: "DOWNLOAD removed during the engine's" in log(), 15))
+            seen['engine_window_later_than_1_s'] = 'none within' in log() and "engine's own window: closed" in log() or None
             time.sleep(8 if name == 'zip-blank-then-file' else 4)
             if after == 'again':
                 stem, ext = first.rsplit('.', 1); seen['files'] = whole(first) and whole(first, f'{stem} (1).{ext}')
@@ -220,7 +305,7 @@ def main() -> int:
                     seen, engine, lines = one(name, n)
                 except Exception as e:   # noqa: BLE001  one case's failure is reported, the others still run
                     seen, engine, lines = {'error': repr(e)}, [], []
-                engine, off = [w for w in engine if w['on_screen']], [w for w in engine if not w['on_screen']]; windows += bool(engine); bad = [k for k, v in seen.items() if not v or k == 'error'] + (['engine_window'] if engine and not a.expect_window else [])
+                engine, off = [w for w in engine if w['on_screen']], [w for w in engine if not w['on_screen']]; windows += bool(engine); seen = {k: v for k, v in seen.items() if v is not None}; bad = [k for k, v in seen.items() if (not v and v != 0) or v is False or k == 'error'] + (['engine_window'] if engine and not a.expect_window else [])
                 report[f'{name}-{n}'] = {'ok': not bad, 'failed': bad, 'engine_window': engine, 'engine_window_off_every_screen': off, **seen, 'log': lines}
                 failures += [f'{name}-{n}: {", ".join(bad)}'] if bad else []
                 print(('ok   ' if not bad else 'FAIL ') + f'{name}-{n} engine_window={json.dumps(engine, ensure_ascii=False)} {json.dumps(seen, ensure_ascii=False)}' + (f' off every screen: {[w["rect"] for w in off]}' if off else ''), flush=True)
