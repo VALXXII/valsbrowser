@@ -1,14 +1,17 @@
 // Download rows' file icons (src/download-file-kind.h, src/download-thumbnails.h): the type by extension and MIME
 // type, the glyph markup, the thumbnail decode and its fallbacks (missing, empty, huge, corrupt, a pixel bomb, an
 // SVG under any name: never decoded), the cache and its re-check, then the popover drawn off screen (no window)
-// with a png, a jpg being downloaded, an svg and a zip.
+// with a png, a jpg being downloaded, an svg and a zip. Then a program's own icon (src/download-icons.h): read off the
+// UI thread, its type's icon meanwhile, late answers dropped, and nobody kept from moving or deleting the file.
 // Usage: download_file_kinds_test.exe <repo root> <output folder (throwaway: test files are written there)>
 #ifndef UNICODE
 #define UNICODE
 #endif
 #include <windows.h>
+#include <winioctl.h>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include "../../src/download-panel.h"
@@ -286,6 +289,115 @@ static void RenderChecks(const std::wstring& root, const std::wstring& dir) {
     }
 }
 
+// ---- A program's own icon ---------------------------------------------------------------------------------------
+// The file held as an antivirus holds one it has never seen: whoever opens it waits until `Let` (a batch oplock, whose
+// break is not answered before that). Opening its attributes only does not wait.
+struct Held {
+    HANDLE file = INVALID_HANDLE_VALUE; OVERLAPPED o{}; bool on = false;
+    explicit Held(const std::wstring& path) {
+        o.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+        DWORD got = 0; on = file != INVALID_HANDLE_VALUE && !DeviceIoControl(file, FSCTL_REQUEST_BATCH_OPLOCK, nullptr, 0, nullptr, 0, &got, &o) && GetLastError() == ERROR_IO_PENDING;
+    }
+    bool SomeoneWaits(DWORD ms) const { return WaitForSingleObject(o.hEvent, ms) == WAIT_OBJECT_0; }
+    void Let() { if (file != INVALID_HANDLE_VALUE) CloseHandle(file); file = INVALID_HANDLE_VALUE; }
+    ~Held() { Let(); CloseHandle(o.hEvent); }
+};
+static void IconChecks(const std::wstring& root, const std::wstring& dir) {
+    namespace Ic = NativeChrome::Downloads::Icons; auto& service = Ic::Service::Get();
+    // Windows replaced: « stuck » answers when told, « none » never has an icon, anything else is a white square.
+    static HANDLE go = CreateEventW(nullptr, TRUE, FALSE, nullptr), inside = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    service.ReadForTest([](const std::wstring& file, bool large, Ic::Icon& out) {
+        SetEvent(inside); if (file.find(L"stuck") != std::wstring::npos) WaitForSingleObject(go, 20000);
+        if (file.find(L"none") != std::wstring::npos) return false;
+        out.ok = true; out.width = out.height = large ? 256 : 48; out.bgra.assign(static_cast<size_t>(out.width) * out.height * 4, 0xFF); return true;
+    });
+    const HWND a = reinterpret_cast<HWND>(static_cast<INT_PTR>(0x7ffffff1)), b = reinterpret_cast<HWND>(static_cast<INT_PTR>(0x7ffffff3));   // no such windows: a post to them fails
+    auto known = [&](const wchar_t* f) { return service.Lookup(f, false, nullptr, 0); };
+    Expect(!known(L"C:\\d\\stuck.exe") && WaitForSingleObject(inside, 20000) == WAIT_OBJECT_0, "icon: asked on the worker, the caller goes on");
+    Expect(!known(L"C:\\d\\stuck.exe") && !known(L"C:\\d\\second.exe") && !known(L"C:\\d\\second.exe"), "icon: nothing yet while Windows is stuck");
+    SetEvent(go); Expect(service.WaitIdleForTest(20000) && service.ReadsForTest() == 2, "icon: one request per file");
+    const auto kept = known(L"C:\\d\\stuck.exe"); Expect(kept && kept->ok && known(L"C:\\d\\second.exe") && known(L"C:\\d\\stuck.exe") == kept && service.ReadsForTest() == 2, "icon: the answer is kept, not asked twice");
+    // Late answers: the row removed, or every surface closed, while Windows is stuck.
+    auto stuck = [&](const wchar_t* file, HWND by) { ResetEvent(go); ResetEvent(inside); service.Lookup(file, false, by, 0); return WaitForSingleObject(inside, 20000) == WAIT_OBJECT_0; };
+    bool in = stuck(L"C:\\d\\stuck-row.exe", a); service.Lookup(L"C:\\d\\behind.exe", false, a, 0); service.Retain({}, false); SetEvent(go);
+    Expect(in && service.WaitIdleForTest(20000) && service.DroppedForTest() == 1 && service.KnownForTest() == 0 && service.ReadsForTest() == 3, "icon: a removed row's late answer is dropped, one still in the queue is never asked");
+    in = stuck(L"C:\\d\\stuck-closed.exe", a); service.Leave(a); SetEvent(go);
+    Expect(in && service.WaitIdleForTest(20000) && service.DroppedForTest() == 2 && service.KnownForTest() == 0, "icon: every panel closed: the late answer is dropped");
+    in = stuck(L"C:\\d\\stuck-two.exe", a); service.Lookup(L"C:\\d\\stuck-two.exe", false, b, 0); service.Leave(a); SetEvent(go);
+    Expect(in && service.WaitIdleForTest(20000) && service.DroppedForTest() == 2 && known(L"C:\\d\\stuck-two.exe"), "icon: still wanted by the other panel: kept");
+    in = stuck(L"C:\\d\\stuck-back.exe", a); service.Leave(a); service.Lookup(L"C:\\d\\stuck-back.exe", false, a, 0); const auto before = service.ReadsForTest(); SetEvent(go);
+    Expect(in && service.WaitIdleForTest(20000) && known(L"C:\\d\\stuck-back.exe") && service.ReadsForTest() == before, "icon: opened again meanwhile: the request under way serves, no second one");
+    { const auto reads = service.ReadsForTest(); known(L"C:\\d\\none.exe"); service.WaitIdleForTest(20000); const auto none = known(L"C:\\d\\none.exe");
+      Expect(none && !none->ok && service.ReadsForTest() == reads + Ic::tries, "icon: a file without one (or not back yet) is asked three times, then its type's stays");
+      service.Retain({L"C:\\d\\none.exe"}, false); const bool still = known(L"C:\\d\\none.exe") == none; service.Retain({L"C:\\d\\none.exe"}, true); Expect(still && service.KnownForTest() == 0, "icon: asked again when a panel opens, not before"); }
+    for (int i = 0; i < 100; ++i) service.Lookup(L"C:\\d\\big-" + std::to_wstring(i) + L".exe", true, nullptr, 0);
+    Expect(service.WaitIdleForTest(20000) && service.KnownForTest() == Ic::keptBytes / (256 * 256 * 4), "icon: the answers kept are bounded (16 MB)"); service.Retain({}, false);
+
+    // The row: its type's icon while Windows is stuck, then its own in the same box; nothing else changes.
+    std::vector<Item> rows(1); rows[0].id = 1; rows[0].path = L"C:\\d\\stuck-shown.exe"; rows[0].state = State::Completed; rows[0].received = rows[0].total = 4096;
+    for (UINT dpi : {96u, 144u, 240u}) {
+        ResetEvent(go); service.Retain({}, false);
+        const auto slots = DownloadsUI::PopoverSlots(rows); const float height = DownloadsUI::PopoverHeight(slots);
+        Chrome chrome; if (FAILED(chrome.InitOffscreen(root, dpi, Panel::width, height))) { Expect(false, "icon: offscreen chrome"); return; }
+        DownloadsUI::View view(chrome); std::map<int, RowReveal> reveals; UINT w = 0, h = 0;
+        DownloadsUI::Scene scene; scene.items = &rows; scene.reveals = &reveals; scene.now = Motion::Time{} + std::chrono::seconds(100); scene.nowMs = 1000000; scene.viewBottom = height - Panel::padding / 2;
+        auto paint = [&](const wchar_t* step) {
+            auto* target = chrome.RenderTarget(); target->BeginDraw(); view.Paint(scene, slots, height); const bool drawn = SUCCEEDED(target->EndDraw());
+            const std::wstring name = dir + L"\\icon-" + step + L"-" + std::to_wstring(dpi) + L".png"; std::vector<BYTE> px; if (!drawn || FAILED(chrome.SavePng(name.c_str())) || !ReadPng(name, w, h, px)) px.clear(); return px;
+        };
+        const auto first = paint(L"type"), again = paint(L"type"); SetEvent(go); const bool idle = service.WaitIdleForTest(20000); const auto own = paint(L"own"); view.Release(); chrome.Dispose();
+        const float k = dpi / 96.f, top = (slots[0].top + 4) * k, left = (Panel::padding + 4) * k, side = 24 * k; int outside = 0, notWhite = 0, seen = 0;
+        for (UINT y = 0; own.size() == first.size() && y < h; ++y) for (UINT x = 0; x < w; ++x) {
+            const size_t at = (static_cast<size_t>(y) * w + x) * 4; const bool inBox = x + 1 >= left && x <= left + side && y + 1 >= top && y <= top + side;
+            const bool core = x >= left + 2 && x < left + side - 2 && y >= top + 2 && y < top + side - 2;
+            if (!inBox && std::memcmp(&own[at], &first[at], 4)) ++outside;
+            if (core && own[at + 1] < 250) ++notWhite;
+            if (core && first[at + 1] > 60) ++seen;
+        }
+        Expect(!first.empty() && first == again && seen > 40, (std::string("icon: its type's icon while Windows is stuck @") + std::to_string(dpi)).c_str());
+        Expect(idle && own.size() == first.size() && !outside && !notWhite, (std::string("icon: then its own, in the same box, nothing else moves @") + std::to_string(dpi)).c_str());
+    }
+    service.Retain({}, false); service.ReadForTest(nullptr);
+
+    // Windows itself, on real programs written here (a system program with bytes of our own added).
+    wchar_t system[MAX_PATH]{}; GetSystemDirectoryW(system, MAX_PATH); const std::string program = ReadAll(std::wstring(system) + L"\\mspaint.exe").empty() ? ReadAll(std::wstring(system) + L"\\cmd.exe") : ReadAll(std::wstring(system) + L"\\mspaint.exe");
+    int made = 0; auto fresh = [&] { const std::wstring f = dir + L"\\program-" + std::to_wstring(GetTickCount64()) + L"-" + std::to_wstring(++made) + L".exe"; WriteAll(f, program + std::to_string(GetTickCount64()) + std::to_string(made)); return f; };
+    Th::Ref<IWICImagingFactory> wic; CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory), reinterpret_cast<void**>(&wic));
+    Ic::Icon type; const bool typed = Ic::Read(wic.p, L".exe", true, false, type); const std::wstring plain = fresh();
+    service.Lookup(plain, false, nullptr, 0); service.WaitIdleForTest(60000); const auto mine = service.Lookup(plain, false, nullptr, 0);
+    Expect(!program.empty() && typed && mine && mine->ok && mine->width == type.width && mine->height == type.height && mine->bgra != type.bgra, "icon: a real program's own icon, the size of its type's");
+    {
+        const std::wstring f = fresh(); Held held(f); service.Lookup(f, false, nullptr, 0); const bool waits = held.on && held.SomeoneWaits(20000);
+        HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr); std::thread guard([&] { if (WaitForSingleObject(done, 10000) != WAIT_OBJECT_0) held.Let(); });   // this thread stuck too: a failure, never a hang
+        ULONGLONG longest = 0; bool all = true;
+        for (auto* ext : {L".exe", L".zip", L".msi", L".lnk", L".neverseen"}) { const auto t = GetTickCount64(); Ic::Icon i; all = Ic::Read(wic.p, ext, true, false, i) && all; longest = std::max(longest, GetTickCount64() - t); }
+        const auto t = GetTickCount64(); const DWORD attributes = GetFileAttributesW(f.c_str()); const std::wstring link = f + L".link"; const bool linked = CreateHardLinkW(link.c_str(), f.c_str(), nullptr) != FALSE; longest = std::max(longest, GetTickCount64() - t);
+        std::printf("     the types' icons and a second name for the file, while its own icon is stuck: %llu ms at most\n", static_cast<unsigned long long>(longest));
+        Expect(waits && !service.WaitIdleForTest(0), "icon: a file nobody lets open keeps the worker waiting");
+        Expect(all && longest < 2000, "icon: meanwhile the types' icons and that other name still come at once, on this thread");
+        Expect(attributes != INVALID_FILE_ATTRIBUTES && linked, "icon: meanwhile the file can be given another name (how a kept file is put back)");
+        SetEvent(done); guard.join(); CloseHandle(done); held.Let(); service.WaitIdleForTest(60000); const auto after = service.Lookup(f, false, nullptr, 0); Expect(after && after->ok && after->bgra == mine->bgra, "icon: let go, its own icon comes");
+    }
+    {   // Someone who may delete the file has it open: Windows still opens it, so its opening leaves deletion and renaming to others
+        const std::wstring f = fresh(); HANDLE h = CreateFileW(f.c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+        Ic::Icon i; const bool read = Ic::Read(wic.p, f, false, false, i); if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        Expect(h != INVALID_HANDLE_VALUE && read && i.bgra == mine->bgra, "icon: the file is opened with deletion and renaming left to everyone");
+    }
+    int moves = 0, notMoved = 0, notOpened = 0, notDeleted = 0;
+    for (int n = 0; n < 16; ++n) {   // moved to and fro, opened and at last deleted while Windows reads it
+        const std::wstring f = fresh(), other = f + L".moved"; service.Lookup(f, false, nullptr, 0); const auto until = GetTickCount64() + (n % 2 ? 5 + n : 400);
+        while (GetTickCount64() < until && !service.WaitIdleForTest(0)) {
+            ++moves; if (!MoveFileExW(f.c_str(), other.c_str(), 0) || !MoveFileExW(other.c_str(), f.c_str(), 0)) ++notMoved;
+            HANDLE h = CreateFileW(f.c_str(), GENERIC_READ | GENERIC_EXECUTE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr); if (h == INVALID_HANDLE_VALUE) ++notOpened; else CloseHandle(h);
+        }
+        if (!DeleteFileW(f.c_str()) || GetFileAttributesW(f.c_str()) != INVALID_FILE_ATTRIBUTES) ++notDeleted;
+    }
+    std::printf("     %d moves while icons were read: %d refused, %d openings refused, %d of 16 deletions refused\n", moves, notMoved, notOpened, notDeleted);
+    Expect(moves > 16 && !notMoved && !notOpened && !notDeleted, "icon: while it is read the file can be moved, opened and deleted");
+    service.Retain({}, false); service.WaitIdleForTest(60000);
+}
+
 int wmain(int argc, wchar_t** argv) {
     I18n::SetForProcess(I18n::Locale::Fr);
     KindChecks();
@@ -296,6 +408,7 @@ int wmain(int argc, wchar_t** argv) {
         CreateDirectoryW(argv[2], nullptr); CreateDirectoryW(dir.c_str(), nullptr);
         DecodeChecks(dir);
         RenderChecks(argv[1], dir);
+        IconChecks(argv[1], dir);
         CoUninitialize();
     }
     if (failures) { std::fprintf(stderr, "%d download file-kind check(s) failed\n", failures); return 1; }

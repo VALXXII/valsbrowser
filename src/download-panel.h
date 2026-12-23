@@ -25,6 +25,7 @@
 #include "native-ui.h"
 #include "tooltip.h"
 #include "downloads.h"
+#include "download-icons.h"        // the icon Windows gives a file; a program's own is read off the UI thread
 #include "download-thumbnails.h"   // image rows: the picture itself (src/download-file-kind.h)
 #include "accessibility.h"
 
@@ -179,7 +180,7 @@ public:
         for (auto& g : glyphs_) for (auto*& p : g.second.paths) Drop(p);
         glyphs_.clear(); Drop(round_);
     }
-    // The surface that receives ThumbnailMessage when a thumbnail it asked for is ready (none offscreen).
+    // The surface that receives ThumbnailMessage when a thumbnail or an icon it asked for is ready (none offscreen).
     HWND notify = nullptr;
     static constexpr UINT ThumbnailMessage = WM_APP + 62;
     // Device context + blur effect are optional: without them reveals still slide and fade.
@@ -196,49 +197,50 @@ public:
                 FAILED(target->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({0, 0}, {1, 0}), stops_, &fade_))) { Drop(fade_); Drop(stops_); }
         }
     }
-    // Shell icon for the file (FileKind::Other only: an image or an SVG shows its picture or glyph, never the
-    // icon of the application associated with its type): the real file for executables/shortcuts once
-    // complete (so an installer shows its own icon), otherwise its extension.
-    ID2D1Bitmap* FileIcon(const Item& item) {
-        auto* target = chrome_.RenderTarget(); auto* wic = chrome_.Imaging(); if (!target || !wic) return nullptr;
-        std::wstring name = FileName(item.path), ext;
-        const auto dot = name.find_last_of(L'.');
+    static std::wstring Extension(const std::wstring& path) {
+        std::wstring name = FileName(path), ext; const auto dot = name.find_last_of(L'.');
         if (dot != std::wstring::npos) ext = name.substr(dot);
         for (auto& c : ext) c = static_cast<wchar_t>(towlower(c));
-        const bool own = item.state == State::Completed && !item.missing && (ext == L".exe" || ext == L".lnk" || ext == L".msi");
-        const std::wstring generic = ext.empty() ? L".file" : ext, key = own ? item.path : generic;
-        auto found = icons_.find(key); if (found != icons_.end()) return found->second;
-        ID2D1Bitmap* bitmap = nullptr;
-        SHFILEINFOW info{};
-        if (SHGetFileInfoW(key.c_str(), FILE_ATTRIBUTE_NORMAL, &info, sizeof(info), SHGFI_SYSICONINDEX | (own ? 0 : SHGFI_USEFILEATTRIBUTES)) ||
-            (own && SHGetFileInfoW(generic.c_str(), FILE_ATTRIBUTE_NORMAL, &info, sizeof(info), SHGFI_SYSICONINDEX | SHGFI_USEFILEATTRIBUTES))) {
-            static const IID imageList = {0x46eb5926, 0x582e, 0x4017, {0x9f, 0xdf, 0xe8, 0x99, 0x8d, 0xaa, 0x09, 0x50}};
-            const float px = Panel::fileIcon * target->GetPixelSize().width / std::max(1.f, target->GetSize().width);
-            IImageList* list = nullptr; HICON icon = nullptr;
-            if (SUCCEEDED(SHGetImageList(px > 48 ? SHIL_JUMBO : SHIL_EXTRALARGE, imageList, reinterpret_cast<void**>(&list))) && list) {
-                list->GetIcon(info.iIcon, ILD_TRANSPARENT, &icon); list->Release();
-            }
-            if (icon) {
-                IWICBitmap* source = nullptr; IWICFormatConverter* converter = nullptr;
-                HRESULT hr = wic->CreateBitmapFromHICON(icon, &source);
-                if (SUCCEEDED(hr)) hr = wic->CreateFormatConverter(&converter);
-                if (SUCCEEDED(hr)) hr = converter->Initialize(source, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom);
-                if (SUCCEEDED(hr)) target->CreateBitmapFromWicBitmap(converter, nullptr, &bitmap);
-                Drop(converter); Drop(source); DestroyIcon(icon);
-            }
+        return ext;
+    }
+    // Rows that show the file's own icon, not its type's.
+    static bool OwnIcon(const Item& item) { const auto ext = Extension(item.path); return item.state == State::Completed && !item.missing && (ext == L".exe" || ext == L".lnk" || ext == L".msi"); }
+    // Shell icon for the file (FileKind::Other only: an image or an SVG shows its picture or glyph, never the
+    // icon of the application associated with its type): the real file for executables/shortcuts once
+    // complete (so an installer shows its own icon), otherwise its extension. The real file's is read by the worker of
+    // src/download-icons.h: the extension's, at the same size and place, until it is there.
+    ID2D1Bitmap* FileIcon(const Item& item) {
+        auto* target = chrome_.RenderTarget(); auto* wic = chrome_.Imaging(); if (!target || !wic) return nullptr;
+        const bool large = Panel::fileIcon * target->GetPixelSize().width / std::max(1.f, target->GetSize().width) > 48;
+        auto bitmapOf = [&](const Icons::Icon& icon) {
+            ID2D1Bitmap* bitmap = nullptr; const auto props = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+            if (icon.ok) target->CreateBitmap(D2D1::SizeU(icon.width, icon.height), icon.bgra.data(), icon.width * 4, props, &bitmap);
+            return bitmap;
+        };
+        if (OwnIcon(item)) {
+            auto found = icons_.find(item.path); if (found != icons_.end()) return found->second;
+            if (auto icon = Icons::Service::Get().Lookup(item.path, large, notify, ThumbnailMessage)) if (auto* bitmap = bitmapOf(*icon)) return icons_[item.path] = bitmap;
         }
-        icons_[key] = bitmap;
-        return bitmap;
+        const auto ext = Extension(item.path); const std::wstring key = ext.empty() ? L".file" : ext;
+        auto found = icons_.find(key); if (found != icons_.end()) return found->second;
+        Icons::Icon icon; Icons::Read(wic, key, true, large, icon);
+        return icons_[key] = bitmapOf(icon);
+    }
+    // The list as it is: the icon of a file no longer in it (removed, moved, deleted) goes, a late answer for it too.
+    void PruneIcons(const std::vector<Item>& items, bool again) {
+        std::set<std::wstring> files; for (auto& item : items) if (OwnIcon(item)) files.insert(item.path);
+        Icons::Service::Get().Retain(files, again);
+        for (auto it = icons_.begin(); it != icons_.end();) if (it->first[0] != L'.' && !files.count(it->first)) { Drop(it->second); it = icons_.erase(it); } else ++it;
     }
     void ForgetIcons() { for (auto& icon : icons_) Drop(icon.second); icons_.clear(); DropThumbs(); }
     // Shell icon lookups cost milliseconds: resolve them before a motion needs them. Image rows: the files
     // already decoded are checked again (changed on disk: decoded again), the first rows' are asked for now.
     void Preload(const std::vector<Item>& items) {
         if (!chrome_.RenderTarget()) return;
-        int asked = 0;
+        int asked = 0, own = 0; PruneIcons(items, true);
         for (auto& item : items) {
             const auto kind = KindOf(item.path, item.mime);
-            if (kind == FileKind::Other) { FileIcon(item); continue; }
+            if (kind == FileKind::Other) { if (!OwnIcon(item) || own++ < 64) FileIcon(item); continue; }   // the others' own icon: when painted
             if (kind != FileKind::Image || !Openable(item)) continue;
             Downloads::Thumbnails::Service::Get().Recheck(item.path, notify, ThumbnailMessage);
             if (asked++ < 16) Thumbnail(item);
@@ -1077,7 +1079,7 @@ protected:
         const float scale = 96.f / Dpi();
         switch (msg) {
         case WM_ERASEBKGND: return 1;
-        case View::ThumbnailMessage: Invalidate(); return 0;   // an image row's thumbnail is ready
+        case View::ThumbnailMessage: if (items_) view_.PruneIcons(*items_, false); Invalidate(); return 0;   // an image row's thumbnail, or a program's own icon, is ready
         case WM_PAINT: { PAINTSTRUCT ps; BeginPaint(h, &ps); PaintNow(); EndPaint(h, &ps); return 0; }
         case WM_SIZE: chrome_.Resize(); Invalidate(); return 0;
         case WM_MOUSEACTIVATE: return MA_ACTIVATE;
@@ -1168,7 +1170,9 @@ public:
     void InvokeNodeForTest(long long key) { if (const int hit = HitOfKey(key)) SendMessageW(hwnd_, InvokeMessage, static_cast<WPARAM>(hit), 0); }
     virtual ~Host() { Dispose(); }
     // Release Direct2D/WIC before CoUninitialize; the owner destroys the window.
-    void Dispose() { uia_.Detach(); view_.Release(); chrome_.Dispose(); tip_.Dispose(); hwnd_ = nullptr; visible_ = false; }
+    void Dispose() { StopWaiting(); uia_.Detach(); view_.Release(); chrome_.Dispose(); tip_.Dispose(); hwnd_ = nullptr; visible_ = false; }
+    // Closed: an icon still being read is no longer waited for, its answer is dropped.
+    void StopWaiting() { if (hwnd_) Icons::Service::Get().Leave(hwnd_); }
     HWND Window() const { return hwnd_; }
     bool Visible() const { return visible_; }
     void Invalidate() { if (hwnd_ && visible_) InvalidateRect(hwnd_, nullptr, FALSE); }
@@ -1248,7 +1252,7 @@ public:
     }
     void Open() {
         motion_.SetReducedMotion(Motion::PreferredReducedMotion());
-        focus_ = 0; keyboard_ = false; ClearPointer();
+        focus_ = 0; keyboard_ = false; ClearPointer(); if (items_) view_.PruneIcons(*items_, true);
         auto now = Motion::Now();
         entrance_.Snap(0); entrance_.Set(1, now, Entrance::duration, motion_.ReducedMotion(), Motion::Curve::Icon);
         Relayout(now, false);   // opens at its height, nothing gliding
@@ -1265,7 +1269,7 @@ public:
         if (!visible_) return;
         visible_ = false; hiddenAt = GetTickCount64();
         KillTimer(hwnd_, TickTimer); ClearPointer();
-        ShowWindow(hwnd_, SW_HIDE);
+        ShowWindow(hwnd_, SW_HIDE); StopWaiting();
         if (hooks_.closed) hooks_.closed(keyboard);
     }
     // The model changed (progress, state, list): resize to fit and repaint.
@@ -1534,7 +1538,7 @@ class Drawer final : public Host {
     void Finish() {
         closing_ = false; visible_ = false; appliedVisible_ = appliedMorph_ = -1; appliedWindow_ = {};
         morph_.Snap(1);
-        KillTimer(hwnd_, TickTimer); corners_.Hide(); ShowWindow(hwnd_, SW_HIDE);
+        KillTimer(hwnd_, TickTimer); corners_.Hide(); ShowWindow(hwnd_, SW_HIDE); StopWaiting();
     }
     // Mode Focus: the antialiased top corners as presented (src/drawer-corners.h), never while morphing: the trailing one
     // whenever the column is in, the leading one at rest only (it moves with the content while sliding). KeyCorners: the

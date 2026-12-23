@@ -2,7 +2,15 @@
 local server only.
 
     python tests/downloads/kept_file_gap_e2e.py --app <built app dir> --out <dir under build/> [--repeat 10] [--reduced]
-           [--seconds 12] [--base-exe <a program>] [--desktop hidden|visible]
+           [--seconds 12] [--base-exe <a program>] [--desktop hidden|visible] [--case kept|ordinary|stuck]
+
+Cases, each with the longest time Browser's main window did not answer (`block_ms`), and the longest found inside Windows'
+own search for the program's icon (`icon_block_ms`, SHGetFileInfoW in the main thread's calls), before the closing:
+  - kept (default): « Conserver » on a held program, below;
+  - ordinary: a program the engine is not asking about. The reputation service answers nothing in this test's engine
+    (as held_download_e2e card-slow-check), so that it completes by itself, about 20 s after its last byte;
+  - stuck: that program's row shown again after a restart while the file is held as an antivirus holds one it has never
+    seen (whoever opens it waits: a batch oplock not answered). The window answers all along, and closing it does not wait.
 
 After « Conserver » the engine removes its file and Browser puts it back from its own copy (src/main.cpp WatchKept, a look
 every 0.1 s). Seen on main on 23 December 2026: once in 10 runs the file came back after 8.4 s only. Per run: the file away
@@ -11,7 +19,7 @@ less than 0.5 s, then whole and alone in the folder once Browser has closed. Wha
 its profile, sealed home, agent guard, one job object). The downloaded program is never run.
 """
 from __future__ import annotations
-import argparse, ctypes, ctypes.wintypes as W, http.server, importlib.util, json, os, shutil, sys, threading, time
+import argparse, ctypes, ctypes.wintypes as W, http.server, importlib.util, json, os, shutil, socket, sys, threading, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -32,6 +40,31 @@ def read_shared(path):
         return buf.raw[:got.value] if k32.ReadFile(h, buf, size.value, ctypes.byref(got), None) else f'error {ctypes.get_last_error()}'
     finally:
         k32.CloseHandle(h)
+
+
+class Overlapped(ctypes.Structure):
+    _fields_ = [('internal', ctypes.c_void_p), ('high', ctypes.c_void_p), ('offset', ctypes.c_uint64), ('event', W.HANDLE)]
+
+
+class HeldFile:
+    """Whoever opens the file waits until let(): a batch oplock whose break is not answered. Reading its attributes, or
+    giving it another name, does not wait."""
+
+    def __init__(self, path):
+        k32.CreateFileW.restype = k32.CreateEventW.restype = W.HANDLE
+        k32.CreateFileW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, ctypes.c_void_p, W.DWORD, W.DWORD, W.HANDLE]; k32.CreateEventW.argtypes = [ctypes.c_void_p, W.BOOL, W.BOOL, W.LPCWSTR]
+        k32.DeviceIoControl.argtypes = [W.HANDLE, W.DWORD, ctypes.c_void_p, W.DWORD, ctypes.c_void_p, W.DWORD, ctypes.c_void_p, ctypes.c_void_p]
+        self.o = Overlapped(); self.o.event = k32.CreateEventW(None, True, False, None); got = W.DWORD()
+        self.h = k32.CreateFileW(str(path), 0x80000000, 7, None, 3, 0x40000000, None)
+        if self.h in (None, W.HANDLE(-1).value) or k32.DeviceIoControl(self.h, 0x90008, None, 0, None, 0, ctypes.byref(got), ctypes.byref(self.o)) or ctypes.get_last_error() != 997:
+            raise OSError(f'the file could not be held: {ctypes.get_last_error()}')
+
+    def waited_for(self, seconds=0):
+        return k32.WaitForSingleObject(self.o.event, int(seconds * 1000)) == 0
+
+    def let(self):
+        if self.h:
+            k32.CloseHandle(self.h); self.h = None
 
 
 class Address64(ctypes.Structure):
@@ -74,8 +107,10 @@ class MainThread:
             return f'{module.value}!{s.name.decode("ascii", "replace")}+{off.value:x}'
         return f'{module.value}+{at - base:x}'
 
+    def refresh(self):
+        self.dbg.SymRefreshModuleList(self.process)   # slow: never while a block is being read
+
     def calls(self, most=48):
-        self.dbg.SymRefreshModuleList(self.process)
         raw = ctypes.create_string_buffer(1232 + 16); ctx = ctypes.addressof(raw) + 15 & ~15   # CONTEXT, on 16 bytes
         ctypes.c_uint32.from_address(ctx + 0x30).value = 0x10000B
         if k32.SuspendThread(self.thread) == 0xFFFFFFFF:
@@ -102,7 +137,7 @@ class KeptWatch:
     is never opened meanwhile: a reader could change what is measured. To tell why a file is late to come back, these are
     timed beside it: Browser's main window answering a message, a small file written and read in the same folder tree, and
     each step of the look itself; whatever took more than 0.2 s is written with its time. While the window does not answer,
-    or the file is away for more than 0.3 s, the calls Browser's main thread is in are read (MainThread)."""
+    for 0.08 s, or the file is away for more than 0.3 s, the calls Browser's main thread is in are read (MainThread)."""
     SLOW = .2
 
     def __init__(self, b, folder, name, body, desk, scratch):
@@ -114,7 +149,7 @@ class KeptWatch:
         self.states, self.slow, self.counts, self.stop = [], [], {'looks': 0, 'pings': 0, 'disk': 0}, False
         self.windows = desk.run(lambda: hd.windows_of(b.pid, 'LisiereBrowser')) or []
         self.names = hd.FolderWatch(folder); self.t0 = self.names.t0   # one clock for everything
-        self.asked, self.stacks = None, []
+        self.asked, self.stacks, self.answers, self.closing = None, [], [], None
         self.threads = [threading.Thread(target=f, daemon=True) for f in (self.run, self.ping, self.disk, self.sample)]
         for t in self.threads:
             t.start()
@@ -157,8 +192,9 @@ class KeptWatch:
         if self.desk.h:
             u32.SetThreadDesktop(self.desk.h)
         while not self.stop and self.windows and u32.IsWindow(self.windows[0]):
-            self.asked = time.monotonic()
-            self.timed("Browser's main window answers", lambda: u32.SendMessageTimeoutW(self.windows[0], 0, 0, 0, 0, 30000, None)); self.asked = None; self.counts['pings'] += 1; time.sleep(.05)
+            self.asked = t = time.monotonic()
+            self.timed("Browser's main window answers", lambda: u32.SendMessageTimeoutW(self.windows[0], 0, 0, 0, 0, 30000, None)); self.asked = None; self.counts['pings'] += 1
+            self.answers.append((round((t - self.t0) * 1000), round((time.monotonic() - t) * 1000))); time.sleep(.02)
 
     def disk(self):
         f = self.scratch / f'{self.name}.disk'
@@ -182,12 +218,21 @@ class KeptWatch:
             main_thread = MainThread(self.b.pi)
         except OSError as e:
             self.stacks.append({'ms': self.ms(), 'error': repr(e)}); return
+        fresh = time.monotonic()
         while not self.stop and k32.WaitForSingleObject(self.b.pi.hProcess, 0) == 0x102:
             now, asked, away = time.monotonic(), self.asked, self.away_since()
-            why = [w for w, t in (('the window does not answer', asked), ('the file is away', away)) if t and now - t > .3]
-            if why and len(self.stacks) < 60:
-                self.stacks.append({'ms': self.ms(), 'why': ' and '.join(why), 'calls': main_thread.calls()}); time.sleep(.15)
-            time.sleep(.05)
+            why = [w for w, t, limit in (('the window does not answer', asked, .08), ('the file is away', away, .3)) if t and now - t > limit]
+            if why and len(self.stacks) < 200:
+                at = self.ms(); self.stacks.append({'ms': at, 'why': ' and '.join(why), 'calls': main_thread.calls()}); time.sleep(.1)
+            elif not why and now - fresh > 1:
+                main_thread.refresh(); fresh = now
+            time.sleep(.02)
+
+    def blocks(self):
+        """The longest time the window did not answer before the closing, and the longest in which the icon was being asked for."""
+        before = [(at, took) for at, took in self.answers if self.closing is None or at + took <= self.closing or at < self.closing - 1000]
+        icon = [s['ms'] for s in self.stacks if any('SHGetFileInfoW' in c for c in s.get('calls', []))]
+        return {'block_ms': max((took for _, took in before), default=None), 'icon_block_ms': max((took for at, took in before if any(at <= ms <= at + took for ms in icon)), default=0)}
 
     def close(self):
         """Called once the browser has exited: only then is the file opened and compared."""
@@ -204,7 +249,7 @@ class KeptWatch:
         if since is not None:
             away = max(away, self.ms() - since)   # never came back
         got = {e.name: read_shared(e.path) for e in os.scandir(self.folder)}
-        return {'away_ms': away, **self.counts, 'slow': self.slow, 'main_thread': self.stacks, 'names': names, 'changes': [{'ms': at, **state} for at, state in self.states],
+        return {'away_ms': away, **self.blocks(), **self.counts, 'slow': self.slow, 'main_thread': self.stacks, 'names': names, 'changes': [{'ms': at, **state} for at, state in self.states],
                 'after_exit': {'folder': {n: g if isinstance(g, str) else 'whole' if g == self.body else f'other content, {len(g)} bytes' for n, g in got.items()}, 'our_copy': self.look()['our_copy']}}
 
 
@@ -212,12 +257,30 @@ def main() -> int:
     ap = argparse.ArgumentParser(); ap.add_argument('--app', required=True); ap.add_argument('--out', required=True); ap.add_argument('--repeat', type=int, default=10)
     ap.add_argument('--reduced', action='store_true', help="Browser's « Réduire les animations » on"); ap.add_argument('--seconds', type=float, default=12, help='watched after « Conserver »')
     ap.add_argument('--base-exe', default='', help='a small program: each run downloads it with 64 random bytes added (default: one compiled per run)')
+    ap.add_argument('--case', choices=('kept', 'ordinary', 'stuck'), default='kept')
     ap.add_argument('--desktop', choices=('hidden', 'visible'), default='hidden'); a = ap.parse_args()
     src, out = Path(a.app).resolve(), Path(a.out).resolve(); shutil.rmtree(out, ignore_errors=True); out.mkdir(parents=True); work = out / 'work'; work.mkdir()
     uia = work / 'uia.ps1'; uia.write_text(hd.UIA, encoding='utf-8')
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), hd.Fixture); srv.handle_error = lambda *x: None; base = f'http://127.0.0.1:{srv.server_port}'
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     desk = hd.Desk(a.desktop == 'hidden'); report, bad = {}, []
+    hd.FILES['plain.bin'] = (os.urandom(150000), 'plain-control.bin')
+    silent = socket.socket(); silent.bind(('127.0.0.1', 0)); silent.listen(64)   # accepts, never answers
+    no_reputation = f'--host-resolver-rules="MAP *smartscreen* 127.0.0.1:{silent.getsockname()[1]}"' if a.case != 'kept' else ''
+    settings = 'reduce-motion=1\n' if a.reduced else ''
+
+    def ready(b):
+        op = b.connect(lambda t: t.get('url', '') == base + '/page', 60)
+        if not op or not dn.wait(lambda: f'NAVIGATION OK {base}/page' in b.log(), 30):
+            raise RuntimeError('the fixture page did not load')
+        time.sleep(1); return op
+
+    def leave(b):
+        """The window asked to close: how long its process then lives, in ms."""
+        t = time.monotonic()
+        for h in desk.run(lambda: hd.windows_of(b.pid, 'LisiereBrowser')) or []:
+            u32.PostMessageW(h, hd.WM_CLOSE, 0, 0)
+        k32.WaitForSingleObject(b.pi.hProcess, 30000); return round((time.monotonic() - t) * 1000)
 
     def one(n):
         name = f'kept-{n}.exe'; body = Path(a.base_exe).read_bytes() + os.urandom(64) if a.base_exe else hd.fresh_exe(work, f'kept_{n}')
@@ -226,21 +289,46 @@ def main() -> int:
             if (src / f).exists():
                 shutil.copy2(src / f, app / f)
         shutil.copytree(src / 'assets', app / 'assets')
-        b = hd.Browser(app, base, dl, desk, extra_settings='reduce-motion=1\n' if a.reduced else ''); watch, r = None, {}
+        b = hd.Browser(app, base, dl, desk, extra_args=no_reputation, extra_settings=settings); watch, r, exit_ms = None, {}, None
+        if a.case != 'kept':
+            return unheld(b, name, body, app, dl)
         try:
-            op = b.connect(lambda t: t.get('url', '') == base + '/page', 60)
-            if not op or not dn.wait(lambda: f'NAVIGATION OK {base}/page' in b.log(), 30):
-                raise RuntimeError('the fixture page did not load')
-            time.sleep(1); dn.ev(op, f"location.href='{base}/{name}'")
+            op = ready(b); dn.ev(op, f"location.href='{base}/{name}'")
             r['held'] = bool(dn.wait(lambda: 'DOWNLOAD held by the engine' in b.log(), 40)); watch = KeptWatch(b, dl, name, body, desk, work)
             r['kept'] = b.uia(uia, 'DownloadKeep').startswith('invoked') and bool(dn.wait(lambda: 'the engine is let go' in b.log(), 30))
-            time.sleep(a.seconds)
+            time.sleep(a.seconds); watch.closing = watch.ms(); exit_ms = leave(b)
         finally:
             b.close()
             seen = watch.close() if watch else {}
         end = seen['after_exit']; r['back_in_time'] = seen['away_ms'] < 500
         r['whole_after_exit'] = end == {'folder': {name: 'whole'}, 'our_copy': []}
-        return {'ok': all(r.values()), **r, **seen, 'log': [l for l in b.log().splitlines() if l.startswith('DOWNLOAD')]}
+        return {'ok': all(r.values()), **r, **seen, 'exit_ms': exit_ms, 'log': [l for l in b.log().splitlines() if l.startswith('DOWNLOAD')]}
+
+    def unheld(b, name, body, app, dl):
+        watch, r, exit_ms, seen, held = None, {}, None, {}, None
+        try:
+            op = ready(b); watch = KeptWatch(b, dl, name, body, desk, work) if a.case == 'ordinary' else None; dn.ev(op, f"location.href='{base}/{name}'")
+            r['completed'] = bool(dn.wait(lambda: f'DOWNLOAD state=2 {name}' in b.log(), 60)); r['never_held'] = 'DOWNLOAD held by the engine' not in b.log()
+            time.sleep(a.seconds if watch else 1)
+            if watch:
+                watch.closing = watch.ms(); exit_ms = leave(b)
+        finally:
+            b.close(); seen = watch.close() if watch else {}
+        if a.case == 'stuck':
+            b = hd.Browser(app, base, dl, desk, extra_args=no_reputation, extra_settings=settings); watch = None
+            try:
+                op = ready(b); held = HeldFile(dl / name); watch = KeptWatch(b, dl, 'plain-control.bin', b'', desk, work)
+                dn.ev(op, f"location.href='{base}/plain.bin'")   # any download shows the panel, and the program's row in it
+                r['someone_waits_for_the_file'] = held.waited_for(20); time.sleep(4); r['still_held'] = bool(held.h)
+                watch.closing = watch.ms(); exit_ms = leave(b); r['closed_while_held'] = exit_ms < 5000   # main: only once the file is let go
+            finally:
+                if held:
+                    held.let()
+                b.close(); seen = watch.close() if watch else {}
+            r['window_answers'] = seen['block_ms'] is not None and seen['block_ms'] < 1000
+        else:
+            r['whole_after_exit'] = seen['after_exit']['folder'] == {name: 'whole'}
+        return {'ok': all(r.values()), **r, **seen, 'exit_ms': exit_ms, 'log': [l for l in b.log().splitlines() if l.startswith('DOWNLOAD')]}
 
     try:
         for n in range(1, a.repeat + 1):
@@ -249,11 +337,12 @@ def main() -> int:
             except Exception as e:   # noqa: BLE001  one run's failure is reported, the others still run
                 v = {'ok': False, 'error': repr(e)}
             report[f'run-{n}'] = v; bad += [n] if not v['ok'] else []
-            print(('ok   ' if v['ok'] else 'FAIL ') + f"run-{n} away {v.get('away_ms')} ms, " + json.dumps({k: v[k] for k in ('error', 'held', 'kept', 'whole_after_exit', 'slow', 'looks', 'pings', 'disk') if k in v}, ensure_ascii=False)
+            print(('ok   ' if v['ok'] else 'FAIL ') + f"run-{n} {a.case} away {v.get('away_ms')} ms, no answer {v.get('block_ms')} ms, of it for the icon {v.get('icon_block_ms')} ms, exit {v.get('exit_ms')} ms, " + json.dumps({k: v[k] for k in ('error', 'held', 'kept', 'completed', 'never_held', 'someone_waits_for_the_file', 'closed_while_held', 'window_answers', 'whole_after_exit', 'slow', 'looks', 'pings', 'disk') if k in v}, ensure_ascii=False)
                   + (f", main thread read {len(v['main_thread'])} times" if v.get('main_thread') else ''), flush=True)
     finally:
         srv.shutdown(); (out / 'report.json').write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding='utf-8')
-    print(f"away, in ms: {[v.get('away_ms') for v in report.values()]}; {len(bad)} failure(s) of {len(report)}", flush=True)
+    col = lambda k: [v.get(k) for v in report.values()]
+    print(f"{a.case}, in ms: away {col('away_ms')}, no answer {col('block_ms')}, for the icon {col('icon_block_ms')}, exit {col('exit_ms')}; {len(bad)} failure(s) of {len(report)}", flush=True)
     hygiene.tidy(out, failed=bool(bad))
     return 1 if bad else 0
 
