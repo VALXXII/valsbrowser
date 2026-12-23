@@ -2441,7 +2441,7 @@ bool AskDownloadPath(std::wstring& path,const std::wstring& start,bool* chosen){
 void TrackDownload(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab=0,std::shared_ptr<Com<ICoreWebView2Controller>> view=nullptr,int retryOf=0);
 // "Demander où enregistrer": the engine waits on a deferral while the save dialog
 // runs from the message loop, never re-entrantly inside its event handler.
-constexpr UINT DownloadAskMessage=WM_APP+21;void EngineWindowWait(unsigned download);
+constexpr UINT DownloadAskMessage=WM_APP+21;
 struct PendingDownload { Com<ICoreWebView2DownloadStartingEventArgs> args; Com<ICoreWebView2Deferral> deferral; unsigned tab=0; std::shared_ptr<Com<ICoreWebView2Controller>> view; };
 std::vector<std::shared_ptr<PendingDownload>> pendingDownloads; bool downloadAsking=false;
 void AskPendingDownloads(){
@@ -2453,7 +2453,6 @@ void AskPendingDownloads(){
         if(!halted&&AskDownloadPath(path)){if(FAILED(args->put_ResultFilePath(path.c_str())))Log(L"DOWNLOADS put_ResultFilePath failed "+path);TrackDownload(args,pending->tab,pending->view);}
         else{args->put_Cancel(TRUE);Log(L"DOWNLOAD cancelled from the save dialog");}
         if(FAILED(pending->deferral->Complete()))Log(L"DOWNLOADS deferral completion failed");
-        EngineWindowWait(pending->tab);
     }
     downloadAsking=false;
 }
@@ -3676,7 +3675,10 @@ void EngineWindowExpected(const std::shared_ptr<Tab>& t){   // DownloadStarting 
     if(!t||t->closed||t->everShown||t->openedBehind)return;
     if(auto o=TabBySerial(t->openedBy);o&&o->view.p&&!o->shown)t->engineWindowDue=true;
 }
-void EngineWindowWait(unsigned download){   // our answer is given (« Demander où enregistrer »: once the dialog is closed)
+// From our answer on. « Demander où enregistrer »: `asking` lives until its dialog is answered (saved or refused). Always
+// called and timed in the tab's own profile (DeferAfter), whichever one is shown when the dialog closes: the tab never stays.
+void EngineWindowWait(unsigned download,std::weak_ptr<PendingDownload> asking={}){
+    if(!asking.expired()){DeferAfter(250,[download,asking]{EngineWindowWait(download,asking);});return;}
     if(auto t=TabBySerial(download);!t||!t->engineWindowDue)return;
     DeferAfter(EngineWindowWaitMs,[download]{if(auto t=TabBySerial(download);t&&t->engineWindowDue)Log(L"DOWNLOADS the engine's own window: none within "+std::to_wstring(EngineWindowWaitMs)+L" ms");EngineWindowSettled(download);});
 }
@@ -4030,7 +4032,7 @@ void CreateTab(std::wstring uri,int index,std::wstring title,const PopupHost::Re
             if(args){args->put_Action(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL);COREWEBVIEW2_WEB_ERROR_STATUS st{};LPWSTR u=nullptr;
                 if(SUCCEEDED(args->get_ErrorStatus(&st)))tab->errorPage.certStatus=(int)st;if(SUCCEEDED(args->get_RequestUri(&u))&&u){tab->errorPage.certUri=u;CoTaskMemFree(u);}
                 Com<ICoreWebView2Certificate> c;LPWSTR issuer=nullptr;tab->errorPage.certIssuer.clear();if(SUCCEEDED(args->get_ServerCertificate(&c.p))&&c.p&&SUCCEEDED(c->get_Issuer(&issuer))&&issuer){tab->errorPage.certIssuer=issuer;CoTaskMemFree(issuer);}}if(tab==Active()){BuildChrome();RefreshTools();InvalidateChrome();}return S_OK;});if(FAILED(view14->add_ServerCertificateErrorDetected(cert,&token)))Log(L"CERTIFICATE add_ServerCertificateErrorDetected failed");cert->Release();}else Log(L"CERTIFICATE ICoreWebView2_14 unavailable");}
-        {Com<ICoreWebView2_4> view4;if(SUCCEEDED(t->view->QueryInterface(IID_ICoreWebView2_4,(void**)&view4.p))&&view4.p){auto download=Callback<ICoreWebView2DownloadStartingEventHandler,ICoreWebView2*,ICoreWebView2DownloadStartingEventArgs*>([weak](ICoreWebView2*,ICoreWebView2DownloadStartingEventArgs* a)->HRESULT{auto tab=weak.lock();if(!halted){EngineWindowExpected(tab);DownloadNavigationStarted(tab,a);}const size_t asking=pendingDownloads.size();const HRESULT hr=DownloadStarting(a,tab?tab->serial:0);if(tab&&pendingDownloads.size()==asking)EngineWindowWait(tab->serial);return hr;});if(FAILED(view4->add_DownloadStarting(download,&token)))Log(L"DOWNLOADS add_DownloadStarting failed");download->Release();}else Log(L"DOWNLOADS ICoreWebView2_4 unavailable: engine flyout kept");{Com<ICoreWebView2_9> view9;if(SUCCEEDED(t->view->QueryInterface(IID_ICoreWebView2_9,(void**)&view9.p))&&view9.p){auto opened=Callback<ICoreWebView2IsDefaultDownloadDialogOpenChangedEventHandler,ICoreWebView2*,IUnknown*>([weak](ICoreWebView2* v,IUnknown*)->HRESULT{EngineWindowChanged(weak.lock(),v);return S_OK;});if(FAILED(view9->add_IsDefaultDownloadDialogOpenChanged(opened,&token)))Log(L"DOWNLOADS add_IsDefaultDownloadDialogOpenChanged failed");opened->Release();}else Log(L"DOWNLOADS ICoreWebView2_9 unavailable: the engine's own window is not watched");}
+        {Com<ICoreWebView2_4> view4;if(SUCCEEDED(t->view->QueryInterface(IID_ICoreWebView2_4,(void**)&view4.p))&&view4.p){auto download=Callback<ICoreWebView2DownloadStartingEventHandler,ICoreWebView2*,ICoreWebView2DownloadStartingEventArgs*>([weak](ICoreWebView2*,ICoreWebView2DownloadStartingEventArgs* a)->HRESULT{auto tab=weak.lock();if(!halted){EngineWindowExpected(tab);DownloadNavigationStarted(tab,a);}const size_t asking=pendingDownloads.size();const HRESULT hr=DownloadStarting(a,tab?tab->serial:0);if(tab)EngineWindowWait(tab->serial,pendingDownloads.size()>asking?std::weak_ptr<PendingDownload>(pendingDownloads.back()):std::weak_ptr<PendingDownload>());return hr;});if(FAILED(view4->add_DownloadStarting(download,&token)))Log(L"DOWNLOADS add_DownloadStarting failed");download->Release();}else Log(L"DOWNLOADS ICoreWebView2_4 unavailable: engine flyout kept");{Com<ICoreWebView2_9> view9;if(SUCCEEDED(t->view->QueryInterface(IID_ICoreWebView2_9,(void**)&view9.p))&&view9.p){auto opened=Callback<ICoreWebView2IsDefaultDownloadDialogOpenChangedEventHandler,ICoreWebView2*,IUnknown*>([weak](ICoreWebView2* v,IUnknown*)->HRESULT{EngineWindowChanged(weak.lock(),v);return S_OK;});if(FAILED(view9->add_IsDefaultDownloadDialogOpenChanged(opened,&token)))Log(L"DOWNLOADS add_IsDefaultDownloadDialogOpenChanged failed");opened->Release();}else Log(L"DOWNLOADS ICoreWebView2_9 unavailable: the engine's own window is not watched");}
         ApplyDownloadSettings();ApplyPrivacySettings();ApplyZoom(c);ApplySleepSettings();ApplyTabSettings();ApplyMemorySaver();if(!adBlockSynced)ApplyAdBlock();}
         {Com<ICoreWebView2_11> view11;if(SUCCEEDED(t->view->QueryInterface(IID_ICoreWebView2_11,(void**)&view11.p))&&view11.p){auto menu=Callback<ICoreWebView2ContextMenuRequestedEventHandler,ICoreWebView2*,ICoreWebView2ContextMenuRequestedEventArgs*>([weak](ICoreWebView2*,ICoreWebView2ContextMenuRequestedEventArgs* a)->HRESULT{return PageContextMenu(weak.lock(),a);});if(FAILED(view11->add_ContextMenuRequested(menu,&token)))Log(L"MENU add_ContextMenuRequested failed");menu->Release();}else Log(L"MENU ICoreWebView2_11 unavailable: engine menu kept");}
 #ifdef BROWSER_E2E_FIXTURE_HOOK

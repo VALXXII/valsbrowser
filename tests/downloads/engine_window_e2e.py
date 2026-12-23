@@ -63,6 +63,7 @@ CASES = {
     'exe-tab-closed': (['exe'], "(()=>{{const w=window.open('/page');setTimeout(()=>{{w.location.href='{0}';setTimeout(()=>w.close(),900)}},1500)}})()", 'hold'),
     'zip-sized-window': (['zip'], "void window.open('{0}','','width=420,height=320')", ''),
     'zip-ask-where': (['zip'], "void window.open('{0}')", 'ask'),   # « Demander où enregistrer », answered after 2.5 s
+    'zip-ask-refused': (['zip'], "void window.open('{0}')", 'refuse'),   # « Annuler » in that dialog: the tab leaves too
     'zip-sound-goes-on': (['zip'], "void window.open('{0}')", 'sound'),
     # real clicks and keys (visible desktop): the tab closes at once; the person's own choice during the wait wins
     'zip-real-ctrl-click': (['zip'], '', 'real-ctrl'), 'zip-real-middle-click': (['zip'], '', 'real-middle'), 'zip-real-click': (['zip'], '', 'real-plain'),
@@ -138,11 +139,11 @@ def tone():
     n = 8000 * 60; return struct.pack('<4sI4s4sIHHIIHH4sI', b'RIFF', 36 + n, b'WAVE', b'fmt ', 16, 1, 1, 8000, 8000, 1, 8, b'data', n) + bytes(128 + (20 if i // 10 % 2 else -20) for i in range(n))
 
 
-def accept_dialog(pid):
-    """« Enregistrer » in the system's save dialog of that process."""
+def answer_dialog(pid, button):
+    """« Enregistrer » (1) or « Annuler » (2) in the system's save dialog of that process."""
     for h in hd.windows_of(pid, '#32770'):
         if u32.IsWindowVisible(h):
-            u32.PostMessageW(h, 0x0111, 1, 0); return True
+            u32.PostMessageW(h, 0x0111, button, 0); return True
     return False
 
 
@@ -186,7 +187,7 @@ def main() -> int:
             if (src / f).exists():
                 shutil.copy2(src / f, app / f)
         shutil.copytree(src / 'assets', app / 'assets')
-        b = hd.Browser(app, base, dl, desk, extra_settings=('reduce-motion=1\n' if a.reduced else '') + ('ask-where-to-save=1\n' if after == 'ask' else ''), browser_args='--private' if after == 'private' else ''); watch = None; seen = {}
+        b = hd.Browser(app, base, dl, desk, extra_settings=('reduce-motion=1\n' if a.reduced else '') + ('ask-where-to-save=1\n' if after in ('ask', 'refuse') else ''), browser_args='--private' if after == 'private' else ''); watch = None; seen = {}
         try:
             if after == 'private':   # no session there, and no line in the log
                 op = b.connect(lambda t: t.get('type') == 'page', 60); time.sleep(2)
@@ -231,13 +232,14 @@ def main() -> int:
                     typed = len(dn.ev(op, "document.getElementById('i').value") or ''); seen['typed'] = f'{typed}/{keys}'; seen['every_key_in_the_field'] = typed == keys and typed > 30
             else:
                 dn.ev(op, script.format(*[f'{base}/{f}' for f in made]))
-            if after == 'ask':
-                time.sleep(2.5); seen['answered'] = bool(dn.wait(lambda: desk.run(lambda: accept_dialog(b.pid)), 15))
+            if after in ('ask', 'refuse'):
+                time.sleep(2.5); seen['answered'] = bool(dn.wait(lambda: desk.run(lambda: answer_dialog(b.pid, 1 if after == 'ask' else 2)), 15))
             if after != 'private':
                 end = time.monotonic() + 15
-                while 'DOWNLOAD started' not in log() and time.monotonic() < end:
+                begun = 'DOWNLOAD cancelled from the save dialog' if after == 'refuse' else 'DOWNLOAD started'
+                while begun not in log() and time.monotonic() < end:
                     time.sleep(.01)
-                t0 = time.monotonic(); seen['started'] = 'DOWNLOAD started' in log()
+                t0 = time.monotonic(); seen['started'] = begun in log()
                 if after in ('back', 'closed'):
                     ctrl_key(0x31)
                 if after == 'closed':
@@ -251,6 +253,8 @@ def main() -> int:
                 while 'opened only for the download: closed' not in log() and time.monotonic() - t0 < 4:
                     ours = ours or listed(); time.sleep(.01)
                 seen['tab_closed_after_ms'] = round((time.monotonic() - t0) * 1000) if 'opened only for the download: closed' in log() else 'not'
+                if name not in ('zip-ctrl-click', 'zip-browser-closed') and ('tab' in name or 'blank-link' in name or 'window' in name or after in ('ask', 'refuse', 'sound', 'back', 'other', 'closed', 'nested') or after.startswith('real-')) and name not in ('exe-tab-in-background', 'exe-tab-closed'):
+                    seen['tab_gone'] = seen['tab_closed_after_ms'] != 'not'   # never an empty tab left
             if after in ('real-ctrl', 'real-middle'):
                 seen['tab_closed_at_once'] = seen['tab_closed_after_ms'] != 'not' and seen['tab_closed_after_ms'] < 300
             if after == 'sound':
@@ -262,7 +266,7 @@ def main() -> int:
                     seen['page_painted'] = pixel(*spot) == GREEN; seen['page_visible'] = dn.ev(op, 'document.visibilityState') == 'visible'
                 if after == 'other':
                     two = b.connect(lambda t: t.get('url', '') == base + '/page?2', 10); seen['chosen_tab_visible'] = dn.ev(two, 'document.visibilityState') == 'visible' and dn.ev(op, 'document.visibilityState') == 'hidden'
-            if after not in ('typing', 'back', 'other', 'closed', 'quit'):   # (typing or changing tab closes our list)
+            if after not in ('typing', 'back', 'other', 'closed', 'quit', 'refuse'):   # (typing or changing tab closes our list)
                 seen['our_list'] = (after != 'private' and ours) or bool(dn.wait(lambda: desk.run(lambda: any(u32.IsWindowVisible(h) for h in hd.windows_of(b.pid, 'LisiereDownloads'))), 5))
             if after in ('leave', 'hold', 'again', 'second', 'keep', 'discard', 'vanish', 'back', 'other', 'closed'):
                 seen['held'] = bool(held())
@@ -282,7 +286,7 @@ def main() -> int:
             time.sleep(8 if name == 'zip-blank-then-file' else 4)
             if after == 'again':
                 stem, ext = first.rsplit('.', 1); seen['files'] = whole(first) and whole(first, f'{stem} (1).{ext}')
-            elif after in ('discard', 'vanish'):
+            elif after in ('discard', 'vanish', 'refuse'):
                 seen['files'] = not (dl / first).exists()
             elif name == 'blob':
                 seen['files'] = (dl / 'blob.txt').is_file() and (dl / 'blob.txt').read_bytes() == b'blob body'
