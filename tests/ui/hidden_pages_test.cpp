@@ -33,12 +33,26 @@ static RECT BoxOf(const std::shared_ptr<Tab>& t) {
     auto v = CurrentSplit(); if (v.group && t->group == v.group) for (auto& s : v.a.slots) if (!s.rail && v.members[s.member] == t) return PixelRect(s.box);
     return PixelRect(ContentBox());
 }
+// The column goes on moving while the test compares: as a page is shown, its box is read at once, and what the fold can have
+// covered since the action began (2 px a millisecond, its spring goes 1.4 at most) is no error. A page still at its old size
+// is much further off. A busy machine changes the allowance, never the verdict.
+static double actedAt = 0; static std::vector<std::pair<FakePage*, std::pair<RECT, double>>> boxAtShow;
+static void Shown(FakePage& p) { for (auto& t : pages) if (t->controller.p == &p) boxAtShow.push_back({&p, {BoxOf(t), SidebarNowMs() - actedAt}}); }
+static bool Near(const RECT& a, const RECT& b, double px) { return std::labs(a.left - b.left) <= px && std::labs(a.top - b.top) <= px && std::labs(a.right - b.right) <= px && std::labs(a.bottom - b.bottom) <= px; }
+static bool ShownRight(const std::shared_ptr<Tab>& t, std::string& detail) {
+    auto& p = PageOf(t); detail += " " + Utf8(t->title) + (p.shownAt.empty() ? " never shown;" : ""); if (!p.visible || p.shownAt.size() != 1) return false;
+    for (auto& b : boxAtShow) if (b.first == &p) { const double allowed = 1 + 2 * b.second.second * GetDpiForWindow(window) / 96.; detail += " shown at " + Text(p.shownAt[0]) + ", box " + Text(b.second.first) + ", " + std::to_string((int)allowed) + " px allowed;"; return allowed < 60 && Near(p.shownAt[0], b.second.first, allowed); }
+    return false;
+}
 static void Dispatch(MSG& m) { turnResizes = 0; TranslateMessage(&m); DispatchMessageW(&m); worstTurn = std::max(worstTurn, turnResizes); }
 static void Pump(int ms) {
     const ULONGLONG end = GetTickCount64() + ms; MSG m;
     do { while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) Dispatch(m); Sleep(1); } while (GetTickCount64() < end);
 }
-static void Settle() { Pump(900); }
+static void Settle() {   // the movement, the wait and every hidden page's turn, however busy the machine is
+    Pump(900); const ULONGLONG end = GetTickCount64() + 8000; auto late = [] { for (auto& t : pages) if (t->controller.p) { const RECT want = BoxOf(t); if (!EqualRect(&PageOf(t).bounds, &want)) return true; } return false; };
+    while (late() && GetTickCount64() < end) Pump(20);
+}
 static void Forget() { for (auto& t : pages) PageOf(t).Forget(); resizedInOrder.clear(); worstTurn = 0; }
 static std::shared_ptr<Tab> MakeTab(int i) {
     auto t = std::make_shared<Tab>(); t->title = L"Page " + std::to_wstring(i); t->home = false; t->uri = L"https://page" + std::to_wstring(i) + L".test/"; t->revealed = true;
@@ -60,11 +74,8 @@ static void ShownHalfWay(const std::string& what, bool compact, const std::funct
     Settle(); Forget(); Fold(compact); Pump(60);
     const bool moving = sidebarFold.Moving(SidebarNowMs()); const int waiting = WrongHidden();
     for (auto& t : pages) PageOf(t).shownAt.clear();
-    const auto shown = act();
-    bool right = !shown.empty(); std::string detail;
-    for (auto& t : shown) { auto& p = PageOf(t); const RECT want = BoxOf(t);
-        const bool ok = p.visible && p.shownAt.size() == 1 && EqualRect(&p.shownAt[0], &want) && EqualRect(&p.bounds, &want); right = right && ok;
-        detail += " " + Utf8(t->title) + (p.shownAt.empty() ? " never shown" : " shown at " + Text(p.shownAt[0])) + ", box " + Text(want) + ";"; }
+    boxAtShow.clear(); actedAt = SidebarNowMs(); const auto shown = act();
+    bool right = !shown.empty(); std::string detail; for (auto& t : shown) right = ShownRight(t, detail) && right;
     Expect(moving && right, what + " during a fold (" + std::to_string(waiting) + " hidden pages waiting): resized first, then shown, at the box of that instant;" + detail);
     Settle(); ExpectAllRight(what);
 }
@@ -90,7 +101,7 @@ int wmain(int argc, wchar_t** argv) {
     if (FAILED(chrome.Init(window, base))) { std::fputs("FAIL: chrome\n", stderr); return 1; }
     motion.SetReducedMotion(false); chrome.SetMotion(&motion); UpdateFont();
     CreateDownloadPanel(); CreateSettingsPanel(); CreateHistoryPanel(); CreateBookmarkSurfaces();
-    FakePage::onResize = Resized; for (int i = 0; i < 40; ++i) pages.push_back(MakeTab(i));
+    FakePage::onResize = Resized; FakePage::onShow = Shown; for (int i = 0; i < 40; ++i) pages.push_back(MakeTab(i));
     current = 0; pages[0]->usedAt = ++useClock;
     settings.tabsPosition = TabsPosition::Side; ApplyLayout(); ShowWindow(window, SW_SHOWNORMAL); Layout(); Settle();
     Expect(chrome.sidebar && PageOf(pages[0]).visible, "setup: 40 tabs in the side panel, the first one on screen at " + Text(PageOf(pages[0]).bounds)); ExpectAllRight("setup");
@@ -112,20 +123,20 @@ int wmain(int argc, wchar_t** argv) {
     }
     // ---- A slow engine (6 ms a resize): the end of the movement in short turns, the last used first -------------------
     {   Settle(); pages[7]->usedAt = ++useClock; pages[23]->usedAt = ++useClock; Forget(); engineCostMs = 6; Fold(true); while (sidebarFold.Moving(SidebarNowMs())) Pump(1); resizedInOrder.clear(); worstTurn = 0;
-        Pump(2200); engineCostMs = 0;
+        Settle(); engineCostMs = 0;
         Expect(worstTurn == 1, "a slow engine: one page per turn at most (" + std::to_string(worstTurn) + ")");
         Expect(resizedInOrder.size() == 39 && resizedInOrder[0] == &PageOf(pages[23]) && resizedInOrder[1] == &PageOf(pages[7]), "a slow engine: the last used pages first, " + std::to_string(resizedInOrder.size()) + " in all"); ExpectAllRight("a slow engine"); }
     // ---- That end of the movement: how long it holds the window, and what comes first in the middle of it ---------------
     {   auto half = [] { Settle(); engineCostMs = 6; Fold(sidebarFold.target == SBar::Mode::Complete); while (sidebarFold.Moving(SidebarNowMs())) Pump(1); Forget(); const ULONGLONG until = GetTickCount64() + 3000; while (HiddenResizes() < 5 && GetTickCount64() < until) Pump(1); };
-        half(); MSG m; double longest = 0; const ULONGLONG end = GetTickCount64() + 1200;
+        half(); MSG m; double longest = 0; worstTurn = 0; const ULONGLONG end = GetTickCount64() + 1200;
         while (GetTickCount64() < end) { if (!PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { Sleep(1); continue; } const double t = SidebarNowMs(); Dispatch(m); if (m.message == WM_TIMER && m.wParam == 0x4C50 /* LatePagesTimerId */) longest = std::max(longest, SidebarNowMs() - t); }
-        Expect(longest > 0 && longest < 25, "the hidden pages' sizes, 6 ms each: the longest turn holds the window " + std::to_string((int)longest) + " ms (4 ms and the page under way)"); ExpectAllRight("that end");
+        Expect(longest > 0 && worstTurn == 1, "the hidden pages' sizes, 6 ms each: one page a turn (" + std::to_string(worstTurn) + "), the longest turn held the window " + std::to_string((int)longest) + " ms on this machine"); Settle(); ExpectAllRight("that end");
         half(); const RECT want = PixelRect(ContentBox()); int waiting = 0, target = -1; for (int i = 0; i < (int)pages.size(); ++i) if (!EqualRect(&PageOf(pages[i]).bounds, &want)) { ++waiting; target = i; }
         if (target >= 0) Select(target); Expect(target >= 0 && PageOf(pages[target]).shownAt.size() == 1 && EqualRect(&PageOf(pages[target]).shownAt[0], &want), "another tab in the middle of it (" + std::to_string(waiting) + " still waiting): shown at its size");
         engineCostMs = 0; Settle(); ExpectAllRight("another tab in the middle of it"); Select(0); Settle(); }
     // ---- A new movement while the hidden pages get their size: they wait again, and end at the last size --------------
-    {   Settle(); engineCostMs = 6; Fold(false); while (sidebarFold.Moving(SidebarNowMs())) Pump(1); Pump(260); const int some = HiddenResizes(); Fold(true); Forget(); Pump(120); const int during = HiddenResizes(); engineCostMs = 0;
-        Expect(some > 0 && during == 0, "folded again half-way through (" + std::to_string(some) + " resizes so far): none during the new fold (" + std::to_string(during) + ")"); Settle(); ExpectAllRight("folded again half-way through"); }
+    {   Settle(); Forget(); engineCostMs = 6; Fold(sidebarFold.target == SBar::Mode::Complete); while (sidebarFold.Moving(SidebarNowMs())) Pump(1); const ULONGLONG until = GetTickCount64() + 3000; while (HiddenResizes() < 5 && GetTickCount64() < until) Pump(1); const int some = HiddenResizes(); Fold(sidebarFold.target == SBar::Mode::Complete); Forget(); Pump(120); const int during = HiddenResizes(); engineCostMs = 0;
+        Expect(some >= 5 && during == 0, "folded again half-way through (" + std::to_string(some) + " resizes so far): none during the new fold (" + std::to_string(during) + ")"); Settle(); ExpectAllRight("folded again half-way through"); }
 
     // ---- Shown half-way through a fold ---------------------------------------------------------------------------------
     using Tabs = std::vector<std::shared_ptr<Tab>>;

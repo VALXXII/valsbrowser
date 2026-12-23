@@ -696,10 +696,11 @@ void KeepChatAbovePages(){
 // 0.6 s per fold with 40 tabs, 0.2 with two). A hidden page keeps its size and notes the one it is due. It gets it:
 //  - just before it is shown (ApplyPages resizes a page, then shows it), whatever shows it;
 //  - before it is printed or saved as a PDF (PageSizeNow);
-//  - else once its box has not changed for `latePagesAfterMs`: the last used first, a few milliseconds per turn, so that
-//    no turn holds the window. A script in a hidden page then sees one resize, to the final size, and none on the way.
+//  - else once its box has not changed for `latePagesAfterMs` and the panel is at rest (PanelMoving: a layout's texts still
+//    coming back, a new fold about to take its first step): the last used first, a few milliseconds per turn, so that no
+//    turn holds the window. A script in a hidden page then sees one resize, to the final size, and none on the way.
 // A page never placed yet (its WebView just created) is placed at once: it loads at the right size.
-std::wstring RectText(const RECT& r);void FullscreenStep(const std::wstring& what);
+std::wstring RectText(const RECT& r);void FullscreenStep(const std::wstring& what);bool PanelMoving();
 constexpr UINT_PTR LatePagesTimerId=0x4C50;constexpr UINT latePagesAfterMs=150,latePagesTurnMs=15;constexpr auto latePagesSlice=std::chrono::milliseconds(4);
 RECT latePagesFor{};bool latePagesArmed=false;
 void PageSizeNow(const std::shared_ptr<Tab>& t){
@@ -713,7 +714,8 @@ void LatePagesArm(const RECT& box){   // the same box again (a title, a tab swit
 }
 void LatePagesTick(){
     KillTimer(window,LatePagesTimerId);latePagesArmed=false;if(halted)return;
-    if(WorkspaceParked()){latePagesArmed=SetTimer(window,LatePagesTimerId,latePagesAfterMs,nullptr)!=0;return;}   // another profile's event is running: the shown one's pages next time
+    if((WorkspaceParked()||(!motionMinimized&&PanelMoving()))&&(latePagesArmed=SetTimer(window,LatePagesTimerId,latePagesAfterMs,nullptr)!=0))return;   // another profile's event is running (the shown one's pages next time), or the movement is not over
+    if(WorkspaceParked())return;
     std::vector<std::shared_ptr<Tab>> late;for(auto& t:pages)if(!IsRectEmpty(&t->due))late.push_back(t);
     std::sort(late.begin(),late.end(),[](const auto& a,const auto& b){return a->usedAt>b->usedAt;});
     const auto from=NativeChrome::Motion::Now();

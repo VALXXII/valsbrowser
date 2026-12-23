@@ -3,6 +3,7 @@
 // its own: no include guard on purpose.
 struct FakePage final : ICoreWebView2Controller {
     inline static void (*onResize)(FakePage&) = nullptr;   // the test's own count, the engine's cost
+    inline static void (*onShow)(FakePage&) = nullptr;     // called as it is shown
     LONG refs = 1; RECT bounds{}; BOOL visible = FALSE;
     int hiddenResizes = 0, shownResizes = 0, shows = 0; std::vector<RECT> shownAt;   // its bounds each time it was shown
     void Forget() { hiddenResizes = shownResizes = shows = 0; shownAt.clear(); }
@@ -10,7 +11,7 @@ struct FakePage final : ICoreWebView2Controller {
     ULONG STDMETHODCALLTYPE AddRef() override { return (ULONG)InterlockedIncrement(&refs); }
     ULONG STDMETHODCALLTYPE Release() override { const LONG n = InterlockedDecrement(&refs); if (!n) delete this; return (ULONG)n; }
     HRESULT STDMETHODCALLTYPE get_IsVisible(BOOL* v) override { if (v) *v = visible; return S_OK; }
-    HRESULT STDMETHODCALLTYPE put_IsVisible(BOOL v) override { if (v && !visible) { ++shows; shownAt.push_back(bounds); } visible = v; return S_OK; }
+    HRESULT STDMETHODCALLTYPE put_IsVisible(BOOL v) override { if (v && !visible) { ++shows; shownAt.push_back(bounds); if (onShow) onShow(*this); } visible = v; return S_OK; }
     HRESULT STDMETHODCALLTYPE get_Bounds(RECT* r) override { if (r) *r = bounds; return S_OK; }
     HRESULT STDMETHODCALLTYPE put_Bounds(RECT r) override {
         bounds = r; if (visible) ++shownResizes; else ++hiddenResizes;

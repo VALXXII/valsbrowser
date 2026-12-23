@@ -363,6 +363,12 @@ void LayoutGlideTick(){
     if(!g.p.Moving(mnow)&&g.inAt>0&&now-g.inAt>=LayoutGlideTiming::textsInMs)LayoutGlideEnd();
 }
 
+// The side panel or a layout on its way, its wait and its texts included (LatePagesTick, main.cpp: the hidden pages' sizes).
+bool PanelMoving(){
+    const auto now=NativeChrome::Motion::Now();
+    return layoutDrawersSince>0||layoutGlide.phase||sidebarFold.Moving(SidebarNowMs())||sideWidthSpring.Moving(now)||chrome.MorphMoving(now);
+}
+
 // ---- Lot 3, first point: a crash must not lose the open tabs ---------------------------------------------------------
 // The session was written only at the window's close, a profile switch and before an update restart: a crash, a power
 // cut or a killed process lost every tab opened since. Now, while browsing, the tab list (the tabs, their addresses, the
