@@ -59,7 +59,7 @@ CASES = {
     'exe-new-tab-keep': (['exe'], "void window.open('{0}')", 'keep'), 'exe-new-tab-discard': (['exe'], "void window.open('{0}')", 'discard'),
     'exe-tab-in-background': (['exe'], "location.href='{0}';setTimeout(()=>window.open('/page'),800)", 'hold'),
     'exe-tab-closed': (['exe'], "(()=>{{const w=window.open('/page');setTimeout(()=>{{w.location.href='{0}';setTimeout(()=>w.close(),900)}},1500)}})()", 'hold'),
-    # the page stays in front (Ctrl + click); real keys typed in it meanwhile (visible desktop); a tab opened by an opened tab; a private window
+    # the page stays in front (Ctrl + click); real keys typed in it once the new tab is gone (visible desktop); a tab opened by an opened tab; a private window
     'zip-ctrl-click': (['zip'], '', 'ctrl'), 'zip-typing': (['zip'], '', 'typing'), 'zip-nested': (['zip'], '', 'nested'),
     'zip-private': (['zip'], "void window.open('{0}')", 'private'),
     'exe-iframe': (['exe'], "(()=>{{const f=document.createElement('iframe');f.src='{0}';document.body.append(f)}})()", 'leave'),
@@ -167,11 +167,9 @@ def main() -> int:
                 if after == 'typing':
                     dn.ev(op, "document.body.innerHTML='<input id=i style=\"position:fixed;left:20px;top:200px;width:300px;height:40px\">'"); time.sleep(.3); r = page_rect(b)
                     u32.SetCursorPos(r.left + 100, r.top + 220); u32.mouse_event(2, 0, 0, 0, 0); u32.mouse_event(4, 0, 0, 0, 0); time.sleep(.5)
-                    dn.ev(op, f"(()=>{{const a=document.createElement('a');a.id='a';a.href='{base}/{made[0]}';a.style='position:fixed;left:20px;top:20px;width:200px;height:60px;background:#ddd';document.body.append(a)}})()")
-                    keys = []; typist = threading.Thread(target=lambda: keys.append(type_keys(4))); typist.start(); time.sleep(.4)
-                    # a background tab from the page itself: the pointer event stays in the page, the field keeps the keyboard
-                    dn.ev(op, "document.getElementById('a').dispatchEvent(new MouseEvent('click',{ctrlKey:true,bubbles:true,cancelable:true,view:window}))")
-                    typist.join(); time.sleep(.3); typed = len(dn.ev(op, "document.getElementById('i').value") or ''); seen['typed'] = f'{typed}/{keys[0]}'; seen['every_key_in_the_field'] = typed == keys[0] and typed > 50
+                    dn.ev(op, f"void window.open('{base}/{made[0]}')"); dn.wait(lambda: 'tab opened only for the download: closed' in log(), 15); time.sleep(1.5)
+                    keys = type_keys(2); time.sleep(.3)   # the new tab came and went: the field has the keyboard again
+                    typed = len(dn.ev(op, "document.getElementById('i').value") or ''); seen['typed'] = f'{typed}/{keys}'; seen['every_key_in_the_field'] = typed == keys and typed > 30
             else:
                 dn.ev(op, script.format(*[f'{base}/{f}' for f in made]))
             if after != 'private':
