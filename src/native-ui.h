@@ -374,11 +374,19 @@ private:
 // Ctrl+A selects the whole text of a Win32 EDIT, which has no such shortcut of its own (it ignored the
 // keystroke, then the WM_CHAR 0x01 that TranslateMessage makes of it). Ctrl+Shift+A and Ctrl+Alt+A
 // (AltGr) stay free for their own shortcuts. Any number of other subclasses can sit on the same EDIT.
+// During an input method's composition (Japanese, Chinese, Korean) Ctrl+A is the input method's: selecting the
+// whole field would break the composition. Password fields are left out on purpose, hidden or shown (eye button):
+// the mark is set once, when the shortcut is attached, and stays.
 namespace SelectAllDetail {
 inline constexpr UINT_PTR subclassId=0x5E1A;   // "select all"
-inline LRESULT CALLBACK Proc(HWND edit,UINT message,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
+inline constexpr DWORD_PTR idle=0,composing=1,passwordField=2;   // the subclass's data
+inline LRESULT CALLBACK Proc(HWND edit,UINT message,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR state){
     switch(message){
-    case WM_KEYDOWN:if(w=='A'&&GetKeyState(VK_CONTROL)<0&&GetKeyState(VK_SHIFT)>=0&&GetKeyState(VK_MENU)>=0){SendMessageW(edit,EM_SETSEL,0,-1);return 0;}break;
+    case WM_IME_STARTCOMPOSITION:if(state==idle)SetWindowSubclass(edit,Proc,subclassId,composing);
+        break;
+    case WM_IME_ENDCOMPOSITION:if(state==composing)SetWindowSubclass(edit,Proc,subclassId,idle);
+        break;
+    case WM_KEYDOWN:if(state!=composing&&w=='A'&&GetKeyState(VK_CONTROL)<0&&GetKeyState(VK_SHIFT)>=0&&GetKeyState(VK_MENU)>=0){SendMessageW(edit,EM_SETSEL,0,-1);return 0;}break;
     case WM_CHAR:if(w==1)return 0;   // Ctrl+A's control character: never typed, no beep
         break;
     case WM_NCDESTROY:RemoveWindowSubclass(edit,Proc,subclassId);break;
@@ -386,7 +394,11 @@ inline LRESULT CALLBACK Proc(HWND edit,UINT message,WPARAM w,LPARAM l,UINT_PTR,D
     return DefSubclassProc(edit,message,w,l);
 }
 }
-inline bool SelectAllOnCtrlA(HWND edit){return edit&&SetWindowSubclass(edit,SelectAllDetail::Proc,SelectAllDetail::subclassId,0)!=FALSE;}
+inline bool SelectAllOnCtrlA(HWND edit){
+    if(!edit)return false;
+    const bool password=(GetWindowLongPtrW(edit,GWL_STYLE)&ES_PASSWORD)!=0;
+    return SetWindowSubclass(edit,SelectAllDetail::Proc,SelectAllDetail::subclassId,password?SelectAllDetail::passwordField:SelectAllDetail::idle)!=FALSE;
+}
 inline std::wstring EscapeMenuText(const std::wstring& text){
     std::wstring label;label.reserve(text.size());
     for(wchar_t c:text){label+=c;if(c==L'&')label+=c;}
@@ -421,6 +433,14 @@ inline void KeyedDrawer(HWND window){
     if(!window)return;
     SetWindowLongPtrW(window,GWL_EXSTYLE,GetWindowLongPtrW(window,GWL_EXSTYLE)|WS_EX_LAYERED);
     SetLayeredWindowAttributes(window,drawerKey,0,LWA_COLORKEY);
+}
+// The opacity of a whole layered window. The value it already has is not sent again: Windows composes the screen again for
+// every call, even one that changes nothing on a hidden window (22 Dec 2026: the closed dialogs, at each step of the sound icon).
+inline void WindowAlpha(HWND window,BYTE alpha){
+    if(!window)return;
+    COLORREF key=0;BYTE has=0;DWORD flags=0;
+    if(GetLayeredWindowAttributes(window,&key,&has,&flags)&&flags==LWA_ALPHA&&has==alpha)return;
+    SetLayeredWindowAttributes(window,0,alpha,LWA_ALPHA);
 }
 // A region mirrored in a `width` px wide window (pixel x <-> width - 1 - x), exactly: GDI's own round rectangles are not
 // symmetric pixel for pixel, so a mirrored corner is the other one reflected, never drawn again.

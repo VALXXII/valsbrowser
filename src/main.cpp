@@ -884,7 +884,9 @@ void RenderCorner(size_t i,bool right,int size,UINT dpi,bool top=false,unsigned 
 }
 void BlendLayered(HDC dc,POINT client,HWND h,const std::vector<std::uint32_t>& pixels,int w,int hgt);
 void BlendCorners(HDC dc,POINT client){for(size_t i=0;i<cornerMasks.size()&&i<cornerLooks.size();++i)BlendLayered(dc,client,cornerMasks[i],cornerLooks[i].pixels,cornerLooks[i].size,cornerLooks[i].size);}
+void AudioLayerCheck();
 void SyncCornerMasks(){
+    AudioLayerCheck();
     const auto corners=halted?std::vector<PageCorner>{}:PageCorners();const UINT dpi=GetDpiForWindow(window);const int size=(int)std::ceil(PageRadiusDip()*dpi/96.f)+1;
     while(cornerMasks.size()<corners.size()){
         static bool registered=false;if(!registered){WNDCLASSW wc{};wc.lpfnWndProc=CornerProc;wc.hInstance=instance?instance:GetModuleHandleW(nullptr);wc.lpszClassName=L"BrowserPageCorner";RegisterClassW(&wc);registered=true;}
@@ -6643,7 +6645,7 @@ case WM_SETCURSOR:if(LOWORD(l)==HTCLIENT&&(HWND)w==h){POINT p;GetCursorPos(&p);S
     if(SidebarEdgeDragging()||chrome.Hit(p.x/d,p.y/d)==NativeChrome::Chrome::SidebarEdgeId){SetCursor(LoadCursor(nullptr,IDC_SIZEWE));return TRUE;}   // #127: the column's edge
     float px=p.x/d,py=p.y/d;const bool overPanel=chrome.floating&&chrome.Local(px,py); // Mode Focus: no separator under the floating panel
     if(v.group&&(sepDrag.active||(!overPanel&&SeparatorAt(p.x/d,p.y/d,v)>=0))){SetCursor(LoadCursor(nullptr,v.a.orientation==SV::Orientation::Row?IDC_SIZEWE:IDC_SIZENS));return TRUE;}}break;
-case WM_PAINT:{PAINTSTRUCT paint;BeginPaint(h,&paint);++chromePaints;SyncAddressDisplay();std::vector<std::wstring> titles;std::vector<std::shared_ptr<const NativeChrome::FaviconImage>> icons;for(auto&t:pages){titles.push_back(t->title);icons.push_back(t->favicon.image);}chrome.SetFavicons(std::move(icons));{std::vector<bool> asleep;for(auto&t:pages)asleep.push_back(t->sleeping);chrome.sleeping=std::move(asleep);}auto t=Active();D2D1_RECT_F dirty{paint.rcPaint.left*96.f/GetDpiForWindow(h),paint.rcPaint.top*96.f/GetDpiForWindow(h),paint.rcPaint.right*96.f/GetDpiForWindow(h),paint.rcPaint.bottom*96.f/GetDpiForWindow(h)};chrome.loading=t?t->loading.Sample(NativeChrome::Motion::Now(),motion.ReducedMotion()):NativeChrome::Loading::Visual{};{auto b=ChromeClient(chrome.LoadingDirty());if(dirty.left<=b.left&&dirty.top<=b.top&&dirty.right>=b.right&&dirty.bottom>=b.bottom)paintedLoading=chrome.LoadingSignature(chrome.loading);}chrome.keyboardModality=keyboardModality;SyncTabKeys();chrome.Paint(titles,current,t&&!t->home?t->uri:L"",editing,hover,GetFocus()==address?'L':GetFocus()==h?keyboardFocus:0,&dirty);EndPaint(h,&paint);if(chrome.TakeTabMotionStarted()){InvalidateChrome();ScheduleMotion(NativeChrome::Motion::Now());}if(editing)RedrawWindow(address,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_UPDATENOW);return 0;}
+case WM_PAINT:{PAINTSTRUCT paint;BeginPaint(h,&paint);++chromePaints;SyncAddressDisplay();std::vector<std::wstring> titles;std::vector<std::shared_ptr<const NativeChrome::FaviconImage>> icons;for(auto&t:pages){titles.push_back(t->title);icons.push_back(t->favicon.image);}chrome.SetFavicons(std::move(icons));{std::vector<bool> asleep;for(auto&t:pages)asleep.push_back(t->sleeping);chrome.sleeping=std::move(asleep);}auto t=Active();D2D1_RECT_F dirty{paint.rcPaint.left*96.f/GetDpiForWindow(h),paint.rcPaint.top*96.f/GetDpiForWindow(h),paint.rcPaint.right*96.f/GetDpiForWindow(h),paint.rcPaint.bottom*96.f/GetDpiForWindow(h)};chrome.loading=t?t->loading.Sample(NativeChrome::Motion::Now(),motion.ReducedMotion()):NativeChrome::Loading::Visual{};{auto b=ChromeClient(chrome.LoadingDirty());if(dirty.left<=b.left&&dirty.top<=b.top&&dirty.right>=b.right&&dirty.bottom>=b.bottom)paintedLoading=chrome.LoadingSignature(chrome.loading);}chrome.keyboardModality=keyboardModality;SyncTabKeys();AudioLayerBeforePaint();chrome.Paint(titles,current,t&&!t->home?t->uri:L"",editing,hover,GetFocus()==address?'L':GetFocus()==h?keyboardFocus:0,&dirty);AudioLayerAfterPaint();EndPaint(h,&paint);if(chrome.TakeTabMotionStarted()){InvalidateChrome();ScheduleMotion(NativeChrome::Motion::Now());}if(editing)RedrawWindow(address,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_UPDATENOW);return 0;}
 case WM_MOUSEMOVE:{if(chrome.floating)FocusEvaluate(true); /* Mode Focus: the pointer on the window's own surface (hit box strip, panel) */if(chrome.sideHidden)SideFocusEvaluate(); /* #127: its left band, its column */
     if(outerDrag.active){OuterDragMove({GET_X_LPARAM(l),GET_Y_LPARAM(l)});return 0;}if(tabDrag.tab||bandDrag.index>=0||sepDrag.active)ChromeTipDrag();else ChromeTipHover(GET_X_LPARAM(l),GET_Y_LPARAM(l)); /* #152: no tooltip while a tab / a favourite is pressed or dragged */{const float d=GetDpiForWindow(h)/96.f,x=GET_X_LPARAM(l)/d,y=GET_Y_LPARAM(l)/d;SidebarPointer(x,y);
     if(sepDrag.active){SeparatorMove(x,y);return 0;}
@@ -6677,7 +6679,7 @@ case WM_ACTIVATE:if(LOWORD(w)!=WA_INACTIVE){vaultKeyShownAt=GetTickCount64();Pub
     SplitFramesEvaluate(); /* split view hover frames: they leave with the window's activation, the pointer poll starts again with it */
     if(chrome.floating)FocusEvaluate(); /* Mode Focus: the pointer poll runs while the window is in front (or the panel still shows) */if(chrome.sideHidden)SideFocusEvaluate(); /* #127: the same for the column's left band */
     if(LOWORD(w)==WA_INACTIVE){FormsHideAll();CancelTabDrag(true);if(GetCapture()==h)ReleaseCapture();UpdateInteraction(0,0);}else if(!smoke&&!halted)Defer([]{if(!bandDrag.active)SaveBookmarks();if(sessionReady){SaveHistory();SaveDownloads();if(!WorkspaceParked())historyDrawer.Changed();DownloadsChanged();}}); /* pick up the other windows' changes, a wipe included (S5) */return 0;
-case WM_SHOWWINDOW:AnnotationWindowState();break; // V3-B: the annotation band's wave stops in the background (WM_ACTIVATEAPP: below)
+case WM_SHOWWINDOW:if(w&&window&&chrome.audioShown)SetTimer(window,AudioTimerId,50,nullptr); /* the moving sound icon rested while hidden: RefreshAudio once the window is really visible */AnnotationWindowState();break; // V3-B: the annotation band's wave stops in the background (WM_ACTIVATEAPP: below)
 case WM_DISPLAYCHANGE:Layout();break;
 case WM_SETTINGCHANGE:ApplyReducedMotion();return 0; // Windows' switch, OR'd with the app's own
 case WM_MBUTTONUP:{int id=chrome.Hit(GET_X_LPARAM(l)*96.f/GetDpiForWindow(h),GET_Y_LPARAM(l)*96.f/GetDpiForWindow(h));
@@ -6768,7 +6770,8 @@ case ImportIconsMessage:ImportIconsArrived();return 0;
 case WM_ACTIVATEAPP:if(!w)contentTransition.Cancel();AnnotationWindowState();break; /* another application came to the foreground; V3-B: the annotation band's wave stops in the background */
 case WM_CLOSE:OuterDragEnd(true);BandDragEnd(true);if(!CloseWindowAllowed())return 0;windowClosing=true;StopDownloadsOnClose();popups.CancelAll(); /* pending window.open requests: settled before the profiles close */contentTransition.Cancel();SaveSession();HistoryFlush();ProfilesClosing();if(!smoke&&!privateWindow&&!windowId.empty()&&WindowSessions::Release(dataDir,windowId,closeWithoutPrompt||!sessionReady,windowLive,ClosedWindowText()))Log(L"WINDOW closed among others: session set aside to reopen");SaveDownloads();if(!bookmarksSaveFailed)SaveBookmarks();if(!ClearOnExitAndClose())DestroyWindow(h);return 0;
 case WM_ENDSESSION:if(w)HistoryEndSession();return 0;   // Windows ends the session: no WM_CLOSE comes
-case WM_DESTROY:ChatShutdown();ChatAgentsShutdown(); /* the agent's process tree and the panel's WebView go first, then the agents' hub (a running install, a sign-in console) */AnnotationShutdown(); /* #125: a private window's annotations go with it */contentTransition.Destroy();StopEngineStart();accessibility.Detach();DisposeElementSurfaces();
+case 0x02B1:AudioSessionChanged(w);return 0;   // WM_WTSSESSION_CHANGE: the moving sound icon rests while the session is locked
+case WM_DESTROY:AudioWatchSession(false);ChatShutdown();ChatAgentsShutdown(); /* the agent's process tree and the panel's WebView go first, then the agents' hub (a running install, a sign-in console) */AnnotationShutdown(); /* #125: a private window's annotations go with it */contentTransition.Destroy();StopEngineStart();accessibility.Detach();DisposeElementSurfaces();
 #ifdef BROWSER_UPDATES
     StopUpdates(); // bounded: cancels transfers; an already launched install helper is a separate process
 #endif
@@ -6842,8 +6845,9 @@ std::wstring engineGivenArgs;
 // autoplay policy, grayscale text, third-party cookies; any user-set arguments are kept.
 std::wstring EngineArgumentsFor(const BrowserSettings::State& s){
     std::wstring value=I18n::WithEngineLang(engineGivenArgs);   // the interface language (fr / en-US), as EngineOptions::put_Language
-    // SETTINGS(media): autoplay policy, fixed for the engine's lifetime. Muted autoplay stays allowed under user-gesture-required.
-    if(value.find(L"--autoplay-policy=")==std::wstring::npos)value+=(value.empty()?L"":L" ")+std::wstring(s.autoplay==BrowserSettings::Autoplay::Allowed?L"--autoplay-policy=no-user-gesture-required":L"--autoplay-policy=user-gesture-required");
+    // SETTINGS(media): autoplay policy, fixed for the engine's lifetime. « Sans son » is Chrome's own rule: a video without sound
+    // starts by itself, sound waits for an action on the site. user-gesture-required is stricter: it keeps silent videos still too.
+    if(value.find(L"--autoplay-policy=")==std::wstring::npos)value+=(value.empty()?L"":L" ")+std::wstring(s.autoplay==BrowserSettings::Autoplay::Allowed?L"--autoplay-policy=no-user-gesture-required":L"--autoplay-policy=document-user-activation-required");
     // SETTINGS(display): grayscale text antialiasing for page content (D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE).
     if(s.grayscaleText&&value.find(L"--disable-lcd-text")==std::wstring::npos)value+=(value.empty()?L"":L" ")+std::wstring(L"--disable-lcd-text");
     // SETTINGS(cookies): third-party cookies blocked for the engine's lifetime (see WithEnabledFeatures).
@@ -7397,6 +7401,14 @@ void FocusMotionWarm(){
     if(FocusMotionWarm(true)){const auto c=ContentBox();const float s=GetDpiForWindow(window)/96.f;std::vector<UINT32> px;
         FocusMotionCapturePage({(LONG)std::lround(c.left*s),(LONG)std::lround(c.top*s),(LONG)std::lround(c.left*s)+8,(LONG)std::lround(c.top*s)+8},px);}
     if(focusMotion.layer)Log(L"FOCUS motion ready ("+std::to_wstring((int)std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t0).count())+L" ms)");}
+// The moving sound icon may live on its own surface (src/audio-integration.h): the bar or the column that holds it is
+// painted by the window now, at rest. Never over a full screen page, a sliding picture, a layout on its way or a drag.
+bool AudioIconSteady(){
+    if(!window||InFullscreen()||chrome.contentOnly||motionMinimized||focusMotion.active||contentTransition.Holding()||tabDrag.active||bandDrag.active)return false;
+    if(chrome.glideTop>=0||chrome.glideLeft>=0||chrome.glideButtons>=0||chrome.liveClip>=0||chrome.liveAlpha<1||chrome.layoutTexts<1)return false;
+    if(chrome.floating)return focusLive&&chrome.panelLive&&chrome.PanelShown();
+    return !(chrome.sidebar&&chrome.sideHidden&&!chrome.sideShown)&&!sidePic.shown;
+}
 bool FocusMotionBuild(){
     auto& m=focusMotion;if(!FocusMotionWarm(true))return false;
     if(m.built)return true;

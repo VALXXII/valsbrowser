@@ -247,9 +247,38 @@ public:
     // pose's subdued emphasis (38 %). Music (Paper TO2-0 / UCD-0): the meter turns the accent,
     // and hover / an open panel lays the accent at 16 % (--color-browser-split-tint) under it.
     // The two blend with the emphasis, so the intro/outro also carry the colour change.
+    // While it moves, the glyph may live on a surface of its own (audio-icon-layer.h): `audioOnLayer` is set by the host for
+    // the window's own paint only (never for a picture of the chrome), which then leaves the glyph out.
+    bool audioOnLayer=false;Design::ButtonState audioState{};   // the state the button was last painted in
+    struct AudioInk{float size=0;D2D1_COLOR_F ink{};bool operator==(const AudioInk& o)const{return size==o.size&&ink.r==o.ink.r&&ink.g==o.ink.g&&ink.b==o.ink.b&&ink.a==o.ink.a;}};
+    static float AudioMusic(const Audio::IconPose& pose){return Motion::Clamp((pose.emphasis-Audio::Icon::Subdued)/(1-Audio::Icon::Subdued));}
+    AudioInk AudioLook(const Audio::IconPose& pose,const Design::ButtonState& state)const{
+        const auto style=Design::Resolve(Design::ButtonVariant::Ghost,state);const auto accent=Design::Accent::Get();const float music=AudioMusic(pose),white=.5f*style.iconOpacity*pose.emphasis;
+        return {style.iconSize*Motion::PressScale(state.press,motion&&motion->ReducedMotion(),!state.disabled),D2D1::ColorF(1+(accent.r-1)*music,1+(accent.g-1)*music,1+(accent.b-1)*music,(white+(1-white)*music)*pose.presence)};
+    }
+    // The moving glyph alone, as DrawAudioButton draws it with its button at `box` (DIP), into w x h premultiplied pixels
+    // whose first one is the pixel `origin`: a processor bitmap of this window's own factory (no graphics device).
+    IWICBitmap* audioLayerBits=nullptr;ID2D1RenderTarget* audioLayerTarget=nullptr;ID2D1Bitmap* audioLayerBitmap=nullptr;int audioLayerFrame=-1;uint32_t audioLayerTint=0;UINT audioLayerW=0,audioLayerH=0,audioLayerDpi=0;
+    void DropAudioLayer(){Drop(audioLayerBitmap);Drop(audioLayerTarget);Drop(audioLayerBits);audioLayerFrame=-1;audioLayerW=audioLayerH=0;}
+    bool RenderAudioGlyph(const Audio::IconPose& pose,const AudioInk& look,D2D1_RECT_F box,POINT origin,UINT w,UINT h,std::vector<uint32_t>& out){
+        if(pose.frame<0||!factory||!wic||!w||!h||w>256||h>256)return false;
+        if(!audioLayerTarget||audioLayerW!=w||audioLayerH!=h||audioLayerDpi!=dpi){DropAudioLayer();
+            if(FAILED(wic->CreateBitmap(w,h,GUID_WICPixelFormat32bppPBGRA,WICBitmapCacheOnLoad,&audioLayerBits))||
+               FAILED(factory->CreateWicBitmapRenderTarget(audioLayerBits,D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED),(float)dpi,(float)dpi),&audioLayerTarget))){DropAudioLayer();return false;}
+            audioLayerW=w;audioLayerH=h;audioLayerDpi=dpi;}
+        const float k=96.f/dpi;const unsigned side=audioSide;
+        auto swapIn=[&]{std::swap(audioBitmap,audioLayerBitmap);std::swap(audioFrame,audioLayerFrame);std::swap(audioTint,audioLayerTint);};
+        auto* main=SwapTarget(audioLayerTarget);swapIn();
+        target->BeginDraw();target->SetTransform(D2D1::Matrix3x2F::Translation(-origin.x*k,-origin.y*k));target->Clear(D2D1::ColorF(0,0,0,0));
+        const bool drawn=DrawAudioFrame(pose.frame,box,look.size,look.ink);
+        target->SetTransform(D2D1::Matrix3x2F::Identity());const HRESULT hr=target->EndDraw();
+        swapIn();SwapTarget(main);if(audioSide!=side)DropAudioIcon();   // another size: the window's own bitmap is of the previous one
+        if(!drawn||FAILED(hr)){DropAudioLayer();return false;}
+        out.resize((size_t)w*h);const WICRect all{0,0,(INT)w,(INT)h};return SUCCEEDED(audioLayerBits->CopyPixels(&all,w*4,w*h*4,(BYTE*)out.data()));
+    }
     void DrawAudioButton(D2D1_RECT_F box,Design::ButtonState state,Motion::Time now){
-        const auto pose=audioIcon.At(now);
-        const float music=Motion::Clamp((pose.emphasis-Audio::Icon::Subdued)/(1-Audio::Icon::Subdued));
+        const auto pose=audioIcon.At(now);audioState=state;
+        const float music=AudioMusic(pose);
         auto style=Design::Resolve(Design::ButtonVariant::Ghost,state);
         const auto accent=Design::Accent::Get();
         if(music>0&&(state.hover>0||state.press>0)){
@@ -257,9 +286,8 @@ public:
             FillBox(box,style.radius,D2D1::ColorF(accent.r,accent.g,accent.b,(.16f*state.hover+.08f*state.press)*music));
         }else if(style.fill)Round(box,style.radius,style.surface);
         if(style.focus)FocusRing(box,style.radius);
-        const float size=style.iconSize*Motion::PressScale(state.press,motion&&motion->ReducedMotion(),!state.disabled);
-        const float white=.5f*style.iconOpacity*pose.emphasis;
-        const D2D1_COLOR_F ink=D2D1::ColorF(1+(accent.r-1)*music,1+(accent.g-1)*music,1+(accent.b-1)*music,(white+(1-white)*music)*pose.presence);
+        if(audioOnLayer&&pose.frame>=0)return;   // its own surface shows it
+        const auto look=AudioLook(pose,state);const float size=look.size;const D2D1_COLOR_F ink=look.ink;
         if(pose.frame>=0&&DrawAudioFrame(pose.frame,box,size,ink))return;
         static constexpr char high[]="M165.27,21.22a12,12,0,0,0-12.64,1.31L83.88,76H40A20,20,0,0,0,20,96v64a20,20,0,0,0,20,20H83.88l68.75,53.47A12,12,0,0,0,172,224V32A12,12,0,0,0,165.27,21.22ZM148,199.47,95.37,158.53A12,12,0,0,0,88,156H44V100H88a12,12,0,0,0,7.37-2.53L148,56.54ZM212,104v48a12,12,0,0,1-24,0V104a12,12,0,0,1,24,0Zm36-16v80a12,12,0,0,1-24,0V88a12,12,0,0,1,24,0Z";
         static constexpr char low[]="M165.27,21.22a12,12,0,0,0-12.64,1.31L83.88,76H40A20,20,0,0,0,20,96v64a20,20,0,0,0,20,20H83.88l68.75,53.47A12,12,0,0,0,172,224V32A12,12,0,0,0,165.27,21.22ZM148,199.46,95.37,158.53A12,12,0,0,0,88,156H44V100H88a12,12,0,0,0,7.37-2.53L148,56.54ZM212,104v48a12,12,0,0,1-24,0V104a12,12,0,0,1,24,0Z";
@@ -610,7 +638,7 @@ public:
         target->FillRectangle(D2D1::RectF(std::min(edge,inner),Design::TabStrip::regionTop,std::max(edge,inner),Design::TabStrip::regionBottom),fadeBrush);
     }
     ~Chrome(){Dispose();}
-    void Dispose(){if(hwnd&&!followDpiGone&&IsWindow(hwnd))RemoveWindowSubclass(hwnd,FollowDpiProc,reinterpret_cast<UINT_PTR>(this));followDpiGone=true;glassIcons.Release();ClearTextCache();if(eyeSlash){eyeSlash->Release();eyeSlash=nullptr;}DropGhostLayer();DropFade();Drop(lottieBitmap);DropDownloadIcon();DropAudioIcon();audioMeter.Clear();audioSide=0;DropRipple();dlTrack.Clear();dlFill.Clear();dlArrow.Clear();dlCut.Clear();dlSide=0;lottieSide=0;lottie.Clear();copyLottie.Clear();refreshLottie.Clear();ClearFaviconBitmaps();favicons.clear();for(auto& b:bitmaps)Drop(b.second);bitmaps.clear();Drop(brush);Drop(target);hwndTarget=nullptr;Drop(surface);Drop(wic);Drop(fonts);if(write&&fontLoader)write->UnregisterFontCollectionLoader(fontLoader);Drop(fontLoader);Drop(write);DropPathGlyphs();Drop(factory);}
+    void Dispose(){if(hwnd&&!followDpiGone&&IsWindow(hwnd))RemoveWindowSubclass(hwnd,FollowDpiProc,reinterpret_cast<UINT_PTR>(this));followDpiGone=true;glassIcons.Release();ClearTextCache();if(eyeSlash){eyeSlash->Release();eyeSlash=nullptr;}DropGhostLayer();DropFade();Drop(lottieBitmap);DropDownloadIcon();DropAudioIcon();DropAudioLayer();audioMeter.Clear();audioSide=0;DropRipple();dlTrack.Clear();dlFill.Clear();dlArrow.Clear();dlCut.Clear();dlSide=0;lottieSide=0;lottie.Clear();copyLottie.Clear();refreshLottie.Clear();ClearFaviconBitmaps();favicons.clear();for(auto& b:bitmaps)Drop(b.second);bitmaps.clear();Drop(brush);Drop(target);hwndTarget=nullptr;Drop(surface);Drop(wic);Drop(fonts);if(write&&fontLoader)write->UnregisterFontCollectionLoader(fontLoader);Drop(fontLoader);Drop(write);DropPathGlyphs();Drop(factory);}
     // i18n-exempt-begin: start-up step names, written to the log only (startup_graphics_failed)
     // The step InitResources / Resize last attempted (the host logs it with the HRESULT when the start fails).
     const wchar_t* initStep=L"";
