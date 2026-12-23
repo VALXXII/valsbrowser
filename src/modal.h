@@ -1191,8 +1191,8 @@ private:
     float Fade() const { return fade_.Value(Motion::Now()); }
     void ApplyAlpha() {
         const float a = Fade();
-        if (Scrimmed()) SetLayeredWindowAttributes(scrim_, 0, static_cast<BYTE>(std::lround(255 * (spec_.scrimAlpha > 0 ? spec_.scrimAlpha : P::scrim) * a)), LWA_ALPHA);
-        SetLayeredWindowAttributes(hwnd_, 0, static_cast<BYTE>(std::lround(255 * a)), LWA_ALPHA);
+        if (Scrimmed()) NativeUI::WindowAlpha(scrim_, static_cast<BYTE>(std::lround(255 * (spec_.scrimAlpha > 0 ? spec_.scrimAlpha : P::scrim) * a)));
+        NativeUI::WindowAlpha(hwnd_, static_cast<BYTE>(std::lround(255 * a)));
     }
     // ---- fields ---------------------------------------------------------------------------------
     bool FieldDanger(size_t i) const { return (i == 0 && !fieldError_.empty()) || !spec_.fields[i].error.empty(); }
@@ -2481,7 +2481,7 @@ public:
         return w;
     }
     void Frame(Motion::Time now) {
-        if (!hwnd_) return;
+        if (!hwnd_ || (!open_ && !closing_ && !morphFrom_)) return;   // closed: another surface's frames are not its own
         if (closing_ && !fade_.Moving(now)) { FinishClosing(); return; }
         if ((open_ || closing_) && fade_.Moving(now)) Place(true);   // exit retraces the 4 DIP entrance, shorter
         else if (open_ && notesGrowing_) { if (notesGrow_.Moving(now) || notesShift_.Moving(now)) { notesClock_ = now; Place(false); notesClock_ = {}; } else ArriveNotes(now); }   // N4
