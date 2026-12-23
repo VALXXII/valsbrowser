@@ -111,6 +111,7 @@ GUID_TEXT(ICoreWebView2SourceChangedEventHandler,"{3c067f9f-5388-4772-8b48-79f7e
 GUID_TEXT(ICoreWebView2HistoryChangedEventHandler,"{c79a420c-efd9-4058-9295-3e8b4bcab645}")
 GUID_TEXT(ICoreWebView2DocumentTitleChangedEventHandler,"{f5f2b923-953e-4042-9f95-f3a118e1afd4}")
 GUID_TEXT(ICoreWebView2NewWindowRequestedEventHandler,"{d4c185fe-c81c-4989-97af-2d3fa7ab5651}")
+GUID_TEXT(ICoreWebView2IsDefaultDownloadDialogOpenChangedEventHandler,"{3117da26-ae13-438d-bd46-edbeb2c4ce81}")
 GUID_TEXT(ICoreWebView2WindowCloseRequestedEventHandler,"{5c19e9e0-092f-486b-affa-ca8231913039}")
 GUID_TEXT(ICoreWebView2AcceleratorKeyPressedEventHandler,"{b29c7e28-fa79-41a8-8e44-65811c76dcb2}")
 GUID_TEXT(ICoreWebView2ProcessFailedEventHandler,"{79e0aea4-990b-42d9-aa1d-0fcc2e5bc7f1}")
@@ -252,6 +253,10 @@ struct Tab { unsigned serial=NextTabSerial(); Com<ICoreWebView2Controller> contr
     // A navigation that became a download (src/download-navigation.h). everShown: the tab showed a page (or is the
     // home) at least once; a tab that never did existed only for its download and closes once it starts.
     NativeChrome::DownloadNavigation::Tracker downloadNav; bool everShown=false;
+    // The engine's own downloads window (EngineWindowExpected, #248). openedBy: the tab whose page opened this one;
+    // engineWindowDue: this download-only tab waits for that window to come and go; engineWindowFor (the opener):
+    // the tabs it is still due for, its page stays out of sight meanwhile.
+    unsigned openedBy=0; bool engineWindowDue=false,closeOnceSettled=false; std::vector<unsigned> engineWindowFor;
     // Navigate() puts the requested address in `uri` before the engine commits anything: what the tab showed before.
     std::wstring navigateFrom,navigateTo; bool navigateFromHome=false; };
 // NEWTAB: the home tab's last render showed most visited sites (Tab is shared; kept beside it).
@@ -719,7 +724,7 @@ void ApplyPages(){if(WorkspaceParked())return; /* a hidden profile's event: the 
         bool show=false;RECT bounds=full;
         if(v.group&&t->group==v.group){const int m=(int)(std::find(v.members.begin(),v.members.end(),t)-v.members.begin());const int s=v.a.SlotOf(m);if(s>=0&&!v.a.slots[s].rail){show=true;bounds=PixelRect(v.a.slots[s].box);}}
         else show=t==active&&PageShown(*t); // a home tab shows only when it carries the frequent sites
-        show=show&&t->revealed;
+        show=show&&t->revealed&&t->engineWindowFor.empty();
         if(!show&&t->shown)t->hiddenAt=now;
         if(show&&t->sleeping){t->sleeping=false;Com<ICoreWebView2_3> v3;if(t->view.p&&SUCCEEDED(t->view->QueryInterface(IID_ICoreWebView2_3,(void**)&v3.p))&&v3.p)v3->Resume();}
         t->shown=show;places[i]={show,bounds};
@@ -3652,11 +3657,38 @@ void DeferAfter(UINT ms,std::function<void()> job){job=[owner=WorkspaceNow(),job
 // (Navigate() had already put the typed address in t->uri: the shown document's own address comes back). A tab
 // that never showed anything (a link opened in a new tab, target=_blank, window.open) existed only for that
 // download: it closes, like Chrome (no « recently closed » entry, never the window; the last tab leaves a home tab).
+void CloseDownloadOnlyTab(const std::shared_ptr<Tab>& t){if(!t||t->closed)return;const int i=TabIndexOf(t);if(i<0)return;Log(L"DOWNLOAD tab opened only for the download: closed");CloseAt(i,CloseReason::Placeholder);}
+// ---- The engine's own downloads window (#248) ----------------------------------------------------------------
+// A page opens a tab whose address turns out to be a file: put_Handled is asked for the new tab only, yet the engine
+// opens its window over the page that OPENED it, 0.3 to 0.6 s later (measured, 159.0.4402.78; its margin is clamped into
+// the page, so it cannot be placed out of sight). A page that is not visible keeps that window off the screen: the
+// opener stays (or goes) out of sight until the window has opened and been closed, or EngineWindowWaitMs (the engine
+// opens none after a Ctrl + click); the download-only tab stays in front meanwhile and closes then.
+constexpr UINT EngineWindowWaitMs=1000,EngineWindowGoneMs=100;
+void EngineWindowSettled(unsigned opener,unsigned download){
+    if(halted)return;
+    if(auto o=TabBySerial(opener)){auto& due=o->engineWindowFor;due.erase(std::remove(due.begin(),due.end(),download),due.end());}
+    if(auto t=TabBySerial(download);t&&t->engineWindowDue){t->engineWindowDue=false;if(t->closeOnceSettled){t->closeOnceSettled=false;CloseDownloadOnlyTab(t);}}
+    ApplyPages();
+}
+void EngineWindowExpected(const std::shared_ptr<Tab>& t){   // DownloadStarting in this tab
+    if(!t||t->closed||t->everShown||t->engineWindowDue)return;
+    auto o=TabBySerial(t->openedBy);if(!o||o->closed||!o->view.p)return;
+    t->engineWindowDue=true;o->engineWindowFor.push_back(t->serial);ApplyPages();
+    DeferAfter(EngineWindowWaitMs,[opener=o->serial,download=t->serial]{EngineWindowSettled(opener,download);});
+}
+void EngineWindowChanged(const std::shared_ptr<Tab>& t,ICoreWebView2* view){   // on every view: the engine's window is never ours to show
+    Com<ICoreWebView2_9> v9;BOOL open=FALSE;
+    if(halted||!view||FAILED(view->QueryInterface(IID_ICoreWebView2_9,(void**)&v9.p))||!v9.p||FAILED(v9->get_IsDefaultDownloadDialogOpen(&open))||!open)return;
+    const HRESULT hr=v9->CloseDefaultDownloadDialog();const bool hidden=t&&!t->engineWindowFor.empty();
+    Log(std::wstring(L"DOWNLOADS the engine's own window: closed ")+(hidden?L"behind a page out of sight":L"over a visible page or tab")+(FAILED(hr)?L", failed hr="+std::to_wstring((unsigned long)hr):L""));
+    if(hidden)DeferAfter(EngineWindowGoneMs,[opener=t->serial,download=t->engineWindowFor.front()]{EngineWindowSettled(opener,download);});
+}
 void NavigationBecameDownload(const std::shared_ptr<Tab>& t){
     if(halted||!t||t->closed)return;
     if(t->https.upgrade&&t->https.upgrade==t->downloadNav.id)t->https.upgrade=0;
     Log(t->downloadNav.asked?L"NAVIGATION waits for the 'download multiple files' question: no error page, the tab keeps its page":L"NAVIGATION became a download: no error page, the tab keeps its page");
-    if(!t->everShown&&!t->downloadNav.asked){ /* (the question's chip belongs to that tab: it stays while it asks) */std::weak_ptr<Tab> weak=t;Defer([weak]{auto tab=weak.lock();if(!tab||tab->closed)return;const int i=TabIndexOf(tab);if(i<0)return;Log(L"DOWNLOAD tab opened only for the download: closed");CloseAt(i,CloseReason::Placeholder);});return;}
+    if(!t->everShown&&!t->downloadNav.asked){ /* (the question's chip belongs to that tab: it stays while it asks) */if(t->engineWindowDue){t->closeOnceSettled=true;return;}std::weak_ptr<Tab> weak=t;Defer([weak]{CloseDownloadOnlyTab(weak.lock());});return;}
     LPWSTR s=nullptr;if(t->view.p&&SUCCEEDED(t->view->get_Source(&s))&&s){const std::wstring shown=s;CoTaskMemFree(s);const bool hostPage=shown==L"about:blank"||shown.rfind(L"data:",0)==0;
         if(!hostPage){t->uri=shown;t->home=false;}
         else if(t->uri==t->navigateTo){t->uri=t->navigateFrom;t->home=t->navigateFromHome;}}   // our own document (home, error page, interstitial): the address it had
@@ -3923,7 +3955,7 @@ void OpenHeldTabs(bool fresh){
     if(!mine.empty())Log(L"TABS "+std::to_wstring(mine.size())+L" new tab(s) asked before the engine was ready: "+std::to_wstring(mine.size()-first)+L" opened now");
 }
 void CreateTab(std::wstring uri,int index,std::wstring title,const PopupHost::RequestPtr& popup){if(halted||!environment.p){if(popup)popups.Finish(popup,false);return;}const bool parked=WorkspaceParked(); /* a hidden profile's page opened a window: its tab, never the visible window's hover / toast */if(pages.size()>=128){if(popup)popups.Finish(popup,false);if(parked)Log(L"TABS limit reached in a hidden profile");else ShowTabLimitToast(uri);return;}if(!parked){motion.ClearInteractions();hover=pressed=keyboardFocus=0;}auto t=std::make_shared<Tab>();t->sandboxPending=sandboxNextTab&&IsSandboxUri(uri);if(IsSandboxUri(uri)&&!t->sandboxPending)uri.clear(); /* restored session or a page: never the sandbox */sandboxNextTab=false;t->uri=uri;t->home=uri.empty();t->everShown=t->home; /* a home tab shows something: never closed for a download */t->title=std::move(title);
-    if(popup){t->home=false;t->blankIsHome=false;t->popupSetup=true;t->sandboxPending=false;popup->target=t->serial;Workspace* owner=static_cast<Workspace*>(const_cast<void*>(popup->owner));const unsigned serial=t->serial;
+    if(popup){t->home=false;t->blankIsHome=false;t->popupSetup=true;t->openedBy=popup->opener;t->sandboxPending=false;popup->target=t->serial;Workspace* owner=static_cast<Workspace*>(const_cast<void*>(popup->owner));const unsigned serial=t->serial;
         popup->dropTarget=[owner,serial]{if(halted||WorkspaceDead(owner))return;WorkspaceScope scope(owner);Defer([serial]{DropPopupTarget(serial);});};}
    if(index<0)index=(int)pages.size();index=std::min(index,(int)pages.size());/* Opening a tab (« + », Ctrl+T, a link or window.open to a new tab) blurs the page on screen out and the new tab in (tab timing); a switch between existing tabs stays immediate. Not inside a profile switch or a session restore (their own transition, keepContentTransition). */const bool openTransition=!parked&&!keepContentTransition&&current>=0&&current<(int)pages.size()&&pages[current]&&!pages[current]->closed&&pages[current]->controller.p;if(openTransition)BeginContentTransition(ContentTransition::Kind::Tab); /* the outgoing page, captured before it is hidden */CancelTabDrag();pages.insert(pages.begin()+index,t);{KeepContentTransition keep;Select(index);}if(openTransition)RevealContentTransition();std::weak_ptr<Tab> weak=t;
     if(popup)unownedCallbacks=true;   // a window.open target: its completion must run (and clean up) even after its profile left
@@ -3994,7 +4026,8 @@ void CreateTab(std::wstring uri,int index,std::wstring title,const PopupHost::Re
             if(args){args->put_Action(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL);COREWEBVIEW2_WEB_ERROR_STATUS st{};LPWSTR u=nullptr;
                 if(SUCCEEDED(args->get_ErrorStatus(&st)))tab->errorPage.certStatus=(int)st;if(SUCCEEDED(args->get_RequestUri(&u))&&u){tab->errorPage.certUri=u;CoTaskMemFree(u);}
                 Com<ICoreWebView2Certificate> c;LPWSTR issuer=nullptr;tab->errorPage.certIssuer.clear();if(SUCCEEDED(args->get_ServerCertificate(&c.p))&&c.p&&SUCCEEDED(c->get_Issuer(&issuer))&&issuer){tab->errorPage.certIssuer=issuer;CoTaskMemFree(issuer);}}if(tab==Active()){BuildChrome();RefreshTools();InvalidateChrome();}return S_OK;});if(FAILED(view14->add_ServerCertificateErrorDetected(cert,&token)))Log(L"CERTIFICATE add_ServerCertificateErrorDetected failed");cert->Release();}else Log(L"CERTIFICATE ICoreWebView2_14 unavailable");}
-        {Com<ICoreWebView2_4> view4;if(SUCCEEDED(t->view->QueryInterface(IID_ICoreWebView2_4,(void**)&view4.p))&&view4.p){auto download=Callback<ICoreWebView2DownloadStartingEventHandler,ICoreWebView2*,ICoreWebView2DownloadStartingEventArgs*>([weak](ICoreWebView2*,ICoreWebView2DownloadStartingEventArgs* a)->HRESULT{auto tab=weak.lock();if(!halted)DownloadNavigationStarted(tab,a);return DownloadStarting(a,tab?tab->serial:0);});if(FAILED(view4->add_DownloadStarting(download,&token)))Log(L"DOWNLOADS add_DownloadStarting failed");download->Release();}else Log(L"DOWNLOADS ICoreWebView2_4 unavailable: engine flyout kept");ApplyDownloadSettings();ApplyPrivacySettings();ApplyZoom(c);ApplySleepSettings();ApplyTabSettings();ApplyMemorySaver();if(!adBlockSynced)ApplyAdBlock();}
+        {Com<ICoreWebView2_4> view4;if(SUCCEEDED(t->view->QueryInterface(IID_ICoreWebView2_4,(void**)&view4.p))&&view4.p){auto download=Callback<ICoreWebView2DownloadStartingEventHandler,ICoreWebView2*,ICoreWebView2DownloadStartingEventArgs*>([weak](ICoreWebView2*,ICoreWebView2DownloadStartingEventArgs* a)->HRESULT{auto tab=weak.lock();if(!halted){EngineWindowExpected(tab);DownloadNavigationStarted(tab,a);}return DownloadStarting(a,tab?tab->serial:0);});if(FAILED(view4->add_DownloadStarting(download,&token)))Log(L"DOWNLOADS add_DownloadStarting failed");download->Release();}else Log(L"DOWNLOADS ICoreWebView2_4 unavailable: engine flyout kept");{Com<ICoreWebView2_9> view9;if(SUCCEEDED(t->view->QueryInterface(IID_ICoreWebView2_9,(void**)&view9.p))&&view9.p){auto opened=Callback<ICoreWebView2IsDefaultDownloadDialogOpenChangedEventHandler,ICoreWebView2*,IUnknown*>([weak](ICoreWebView2* v,IUnknown*)->HRESULT{EngineWindowChanged(weak.lock(),v);return S_OK;});if(FAILED(view9->add_IsDefaultDownloadDialogOpenChanged(opened,&token)))Log(L"DOWNLOADS add_IsDefaultDownloadDialogOpenChanged failed");opened->Release();}else Log(L"DOWNLOADS ICoreWebView2_9 unavailable: the engine's own window is not watched");}
+        ApplyDownloadSettings();ApplyPrivacySettings();ApplyZoom(c);ApplySleepSettings();ApplyTabSettings();ApplyMemorySaver();if(!adBlockSynced)ApplyAdBlock();}
         {Com<ICoreWebView2_11> view11;if(SUCCEEDED(t->view->QueryInterface(IID_ICoreWebView2_11,(void**)&view11.p))&&view11.p){auto menu=Callback<ICoreWebView2ContextMenuRequestedEventHandler,ICoreWebView2*,ICoreWebView2ContextMenuRequestedEventArgs*>([weak](ICoreWebView2*,ICoreWebView2ContextMenuRequestedEventArgs* a)->HRESULT{return PageContextMenu(weak.lock(),a);});if(FAILED(view11->add_ContextMenuRequested(menu,&token)))Log(L"MENU add_ContextMenuRequested failed");menu->Release();}else Log(L"MENU ICoreWebView2_11 unavailable: engine menu kept");}
 #ifdef BROWSER_E2E_FIXTURE_HOOK
         if(!popup)RegisterE2EDestinationGuards(t);   // a window.open target: after its assignment (PopupAssign)
