@@ -12,6 +12,8 @@ page until they are shown (src/main.cpp TabsToLoad). A local server of this scri
   closes     ten tabs closed one after the other (Ctrl+W): of the tabs shown in between, only the last one loads
   offline    no name resolves: the page on screen fails, a tab chosen still opens (a local one) or says why (another)
   silent     the page on screen never answers: a tab chosen still opens, nothing lost at the close
+  first      a page is placed within 500 ms of its load: both pages of a split view chosen, a page stopped by an alert()
+             as soon as it is loaded (it cannot draw); an alert() during its load is shown and answered, then the page is
   other      with --other <build of the published version's session code>: it reads the file written here with every tab,
              and this build reads the file that one wrote (going back and forth after an update)
 
@@ -23,6 +25,7 @@ Exit code 0 = every check passed. Screen-free: allowed in the daytime.
 from __future__ import annotations
 import argparse
 import ctypes
+import ctypes.wintypes as W
 import http.server
 import importlib.util
 import json
@@ -39,6 +42,7 @@ sys.path.insert(0, str(ROOT / 'tests' / 'agent-guard'))
 import agent_guard as G   # noqa: E402
 _spec = importlib.util.spec_from_file_location('restore_first_load_run', HERE / 'run.py')
 R = importlib.util.module_from_spec(_spec); sys.modules[_spec.name] = R; _spec.loader.exec_module(R)
+R.u32.GetParent.argtypes, R.u32.GetParent.restype = [W.HWND], W.HWND
 SHORTCUT, SELECT_TAB = 0x8001, 3010   # src/main.cpp Shortcut (WM_APP+1), SelectTabBase
 failures = 0
 
@@ -65,13 +69,15 @@ class Site:
 
         class H(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
-                known = self.path.startswith('/p/')
+                alert = {'/alert/after': "setTimeout(()=>alert('a'),0)", '/alert/during': "alert('a')"}.get(self.path)
+                known = self.path.startswith('/p/') or alert
                 if known or self.path.startswith('/silent/'):
                     site.hits.append(self.path)
                 if self.path.startswith('/silent/'):   # asked for, never answered
                     site.release.wait(); return
                 n = self.path.rsplit('/', 1)[-1]
-                body = f'<!doctype html><meta charset="utf-8"><title>Page « {n} »</title><body><h1>{n}</h1></body>'.encode() if known else b''
+                script = '' if not alert else f'<script>{alert}</script>' if n == 'during' else f'<script>onload=()=>{{{alert}}}</script>'
+                body = f'<!doctype html><meta charset="utf-8"><title>Page « {n} »</title>{script}<body><h1>{n}</h1></body>'.encode() if known else b''
                 self.send_response(200 if known else 404); self.send_header('Content-Type', 'text/html; charset=utf-8')
                 self.send_header('Content-Length', str(len(body))); self.send_header('Cache-Control', 'no-store'); self.end_headers(); self.wfile.write(body)
 
@@ -172,6 +178,60 @@ def launched(b, site, wanted, settle=4.0):
     return cdp
 
 
+def inside(b):
+    """How many page windows are at their place, in the window (a page not drawn yet is beside it: src/main.cpp FirstImage)."""
+    main = b.main_window()
+
+    def look():
+        c = W.RECT(); R.u32.GetClientRect(main, ctypes.byref(c)); n = [0]
+
+        @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+        def cb(h, _):
+            name = ctypes.create_unicode_buffer(64); R.u32.GetClassNameW(h, name, 64)
+            if name.value.startswith('Chrome_WidgetWin') and R.u32.GetParent(h) == main and R.u32.IsWindowVisible(h):
+                r = W.RECT(); at = W.POINT(0, 0); R.u32.GetWindowRect(h, ctypes.byref(r)); R.u32.ClientToScreen(main, ctypes.byref(at)); n[0] += r.left - at.x < c.right
+            return True
+        R.u32.EnumChildWindows(main, cb, 0); return n[0]
+    return b.desk(look)
+
+
+def first_image(b, site):
+    b.seed(session([site.url(0), site.url(1), site.url(2), f'{site.base}/alert/after', f'{site.base}/alert/during'], 0, '1\n0 2 1 1 2 1\n')); launched(b, site, [site.url(0)], 2.0)
+
+    def placed(tab, wanted, urls, what):
+        at = b.log.stat().st_size; read = lambda: b.log.read_bytes()[at:].decode('utf-8', 'replace'); b.tab(tab); loaded = None; end = time.time() + 30
+        while time.time() < end:
+            if loaded is None and all(f'NAVIGATION OK {u}' in read() for u in urls):
+                loaded = time.perf_counter()
+            if loaded and inside(b) >= wanted:
+                ms = (time.perf_counter() - loaded) * 1000; return check(ms <= 650, f'first: {what}: at its place {ms:.0f} ms after it is loaded (500 at most, and the look itself)')
+            time.sleep(0.01)
+        return check(False, f'first: {what}: loaded {loaded is not None}, {inside(b)} page(s) at their place')
+    placed(1, 2, [site.url(1), site.url(2)], 'a split view chosen, its two pages'); time.sleep(1)
+    dialog = lambda at: wait(lambda: 'DIALOG kind=' in b.log.read_bytes()[at:].decode('utf-8', 'replace'), 20)
+
+    def answer():   # Entrée in the dialog's own window
+        def go():
+            found = []
+
+            @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+            def cb(h, _):
+                q = W.DWORD(); R.u32.GetWindowThreadProcessId(h, ctypes.byref(q)); name = ctypes.create_unicode_buffer(64); R.u32.GetClassNameW(h, name, 64)
+                if q.value == b.pid and R.u32.IsWindowVisible(h) and 'Modal' in name.value:
+                    found.append(h)
+                return True
+            R.u32.EnumWindows(cb, 0)
+            for h in found:
+                R.u32.PostMessageW(h, 0x0100, 0x0D, 0)
+            return len(found)
+        return b.desk(go)
+    at = b.log.stat().st_size; placed(3, 1, [f'{site.base}/alert/after'], 'an alert() as soon as it is loaded')
+    check(dialog(at) and answer() and wait(lambda: 'DIALOG accepted' in b.log.read_bytes()[at:].decode('utf-8', 'replace'), 10), 'first: … its alert shown and answered'); time.sleep(1)
+    at = b.log.stat().st_size; b.tab(4); shown = dialog(at)
+    check(shown and answer() and wait(lambda: f'NAVIGATION OK {site.base}/alert/during' in b.log.read_bytes()[at:].decode('utf-8', 'replace') and inside(b) == 1, 20), f'first: an alert() during the load: shown, answered, then the page ({shown})')
+    check(b.quit(), 'first: closed')
+
+
 def run(build, other):
     site = Site(); urls = [site.url(i) for i in range(5)]; b = Browser(build, 'on-demand')
     try:
@@ -223,6 +283,7 @@ def run(build, other):
         check(engine and engine_of(cdp) == engine and len(R.page_targets(cdp)) == 1, f'closes: the same engine, never left without a page, one page in it ({len(R.page_targets(cdp))})')
         check(b.quit() and parts(b.saved())[:2] == (1, [many[0]] + many[11:]), 'closes: the four tabs left are saved')
 
+        first_image(b, site)
         log = lambda at: b.log.read_bytes()[at:].decode('utf-8', 'replace')
         far = ['http://one.offline.test/', site.url(1), 'http://two.offline.test/', site.url(3)]
         b.engine_args = ' --host-resolver-rules="MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"'
@@ -252,12 +313,20 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--build', required=True, help='a build folder (tools/release/build.py --out)')
     p.add_argument('--other', help="a build of main before this change: the published version's session code")
+    p.add_argument('--only-first', action='store_true', help='the « first » scenario alone')
     a = p.parse_args()
     folders = [(ROOT / x).resolve() if x else None for x in (a.build, a.other)]
     for f in folders:
         assert f is None or (f / 'browser.exe').is_file(), f'no browser.exe in {f}'
     R.WORK.mkdir(parents=True, exist_ok=True)
-    run(*folders)
+    if a.only_first:
+        site = Site(); b = Browser(folders[0], 'first')
+        try:
+            b.fresh(); b.write_settings(False); first_image(b, site)
+        finally:
+            b.close(); site.release.set(); site.httpd.shutdown()
+    else:
+        run(*folders)
     print(f'{"FAIL" if failures else "PASS"} restore on demand: {failures} failure(s)', flush=True)
     return 1 if failures else 0
 
