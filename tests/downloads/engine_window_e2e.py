@@ -339,7 +339,7 @@ def main() -> int:
             elif after in ('discard', 'vanish', 'refuse'):
                 seen['files'] = not (dl / first).exists()
             elif after == 'quit':   # a download stopped by the close the person confirmed: what is left is said, not judged
-                seen['folder_after_the_close'] = sorted(p.name for p in dl.iterdir())
+                seen['folder_after_the_close'] = sorted(p.name for p in dl.iterdir()) or 'empty'
             elif name == 'blob':
                 seen['files'] = (dl / 'blob.txt').is_file() and (dl / 'blob.txt').read_bytes() == b'blob body'
             elif name == 'two-in-one-click':
