@@ -223,7 +223,7 @@ struct Tab { unsigned serial=NextTabSerial(); Com<ICoreWebView2Controller> contr
     AddressBar::Draft addressDraft;   // QA 16/12 Adresse 2: the address field's unsent text, kept with its tab
     // Split view: group id (0 = none), relative size, use order (rails collapse the least
     // recent), on screen now, first navigation done (until then the controller stays hidden).
-    int group=0; float weight=1; std::uint64_t usedAt=0; bool shown=false,revealed=false; RECT placed{}; int placedVisible=-1; HWND host=nullptr; /* its WebView host window, once known (switch transition capture allowlist) */
+    int group=0; float weight=1; std::uint64_t usedAt=0; bool shown=false,revealed=false,unpainted=false,paintAsked=false; /* FirstImage */ RECT placed{}; int placedVisible=-1; HWND host=nullptr; /* its WebView host window, once known (switch transition capture allowlist) */
     // Per-site audio (audio-integration.h): what this tab plays, and its injected script.
     NativeChrome::Audio::TabAudio audio; std::wstring audioScript; unsigned audioScriptGeneration=0;
     // Resize preview: `navStamp` changes with every navigation (a snapshot never outlives it);
@@ -704,7 +704,19 @@ ULONGLONG fullscreenTraceAt=0;
 std::wstring RectText(const RECT& r){return std::to_wstring(r.left)+L","+std::to_wstring(r.top)+L" "+std::to_wstring(r.right-r.left)+L"x"+std::to_wstring(r.bottom-r.top);}
 void FullscreenTraceBegin(bool on){fullscreenTraceAt=GetTickCount64();RECT r{};if(window)GetWindowRect(window,&r);Log(std::wstring(L"FULLSCREEN switch ")+(on?L"in":L"out")+L" from window "+RectText(r)+(window&&IsZoomed(window)?L" maximized":L" normal"));}
 void FullscreenStep(const std::wstring& what){if(!fullscreenTraceAt)return;const ULONGLONG ms=GetTickCount64()-fullscreenTraceAt;if(ms>2000){fullscreenTraceAt=0;return;}Log(L"FULLSCREEN step +"+std::to_wstring(ms)+L" ms "+what);}
-void StartShownTabs();void QueueShownTabs();
+void StartShownTabs();void QueueShownTabs();void DeferAfter(UINT ms,std::function<void()> job);
+// A restored tab's page loads after its click and shows as soon as it is there: the engine's own first image of it is
+// white, whatever the page's colour. It is made just outside the window (ApplyPages: same size, beside it), the window's
+// background and the loading bar stay, and the page takes its place once it has drawn two images: 500 ms at most.
+constexpr UINT FirstImageMs=500;
+void FirstImage(const std::shared_ptr<Tab>& t){
+    if(t->paintAsked)return;t->paintAsked=true;
+    auto placed=[weak=std::weak_ptr<Tab>(t)]{auto t=weak.lock();if(!t||!t->unpainted)return;t->unpainted=false;if(!t->closed&&!halted)ApplyPages();};
+    DeferAfter(FirstImageMs,placed);if(!t->view.p)return;
+    auto cb=Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler,HRESULT,LPCWSTR>([placed](HRESULT,LPCWSTR)->HRESULT{placed();return S_OK;});
+    const HRESULT hr=t->view->CallDevToolsProtocolMethod(L"Runtime.evaluate",L"{\"expression\":\"new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))\",\"awaitPromise\":true}",cb);cb->Release();
+    if(FAILED(hr))DeferAfter(0,placed);
+}
 void ApplyPages(){if(WorkspaceParked())return; /* a hidden profile's event: the window shows another profile */
     if(!window||halted)return;
     DissolveSmallGroups();if(!ResizePreviewValid())ClearResizePreview();auto v=CurrentSplit();auto active=Active();
@@ -726,6 +738,7 @@ void ApplyPages(){if(WorkspaceParked())return; /* a hidden profile's event: the 
         if(v.group&&t->group==v.group){const int m=(int)(std::find(v.members.begin(),v.members.end(),t)-v.members.begin());const int s=v.a.SlotOf(m);if(s>=0&&!v.a.slots[s].rail){show=true;bounds=PixelRect(v.a.slots[s].box);}}
         else show=t==active&&PageShown(*t); // a home tab shows only when it carries the frequent sites
         show=show&&t->revealed;
+        if(show&&t->unpainted){RECT c{};GetClientRect(window,&c);OffsetRect(&bounds,c.right,0);}
         if(!show&&t->shown)t->hiddenAt=now;
         if(show&&t->sleeping){t->sleeping=false;Com<ICoreWebView2_3> v3;if(t->view.p&&SUCCEEDED(t->view->QueryInterface(IID_ICoreWebView2_3,(void**)&v3.p))&&v3.p)v3->Resume();}
         t->shown=show;places[i]={show,bounds};
@@ -749,6 +762,7 @@ void ApplyPages(){if(WorkspaceParked())return; /* a hidden profile's event: the 
     FocusHoles(true); // Mode Focus: Chromium may reset a page window's region when it resizes; the hole goes back at once
     SyncGrips(v);SyncCornerMasks();SidebarHoles();SyncSplitDecor();SyncStatusBubble();SyncScrollbars();AnnotationLayout();KeepChatAbovePages();InvalidateRect(window,nullptr,FALSE);
     SplitFramesEvaluate();splitFrames.Raise(); /* split view hover frames: they follow the panes and stay above a page window placed again */
+    for(size_t i=0;i<pages.size();++i)if(places[i].show&&pages[i]->unpainted&&pages[i]->controller.p){auto t=pages[i];FirstImage(t);}
     QueueShownTabs();
 }
 // Separator grips. Pages are child windows of another process: over them the main
@@ -1435,7 +1449,6 @@ enum class CloseReason { User, Script, Placeholder };
 bool KeepControllerForDownloads(const std::shared_ptr<Tab>& t);
 // The only page there is closes while the tab that takes its place still waits for its own: an engine with no page left
 // ends, and that tab would start it again. The closed page stays, hidden and silent, until the next one is there.
-void DeferAfter(UINT ms,std::function<void()> job);
 void CloseLastPage(const std::shared_ptr<Tab>& t){DeferAfter(100,[t]{const auto next=Active();if(!WorkspaceParked()&&next&&(next->waiting||next->starting))CloseLastPage(t);else t->controller->Close();});}
 bool KeepLastPage(const std::shared_ptr<Tab>& t){
     bool waits=false;for(auto& p:pages)if(p!=t){if(p->controller.p)return false;waits=waits||p->waiting;}
@@ -3968,7 +3981,7 @@ std::vector<std::shared_ptr<Tab>> TabsToLoad(){
 // Its page is asked for once: `waiting` falls first, so a second click, or two at the same time, start nothing more.
 void StartWaitingTab(const std::shared_ptr<Tab>& t){
     if(!t||!t->waiting||t->closed||halted||!environment.p)return;
-    t->waiting=false;t->starting=true;if(!t->home)t->loading.Wait(NativeChrome::Motion::Now()); /* its bar shows at once, the navigation goes on with it */
+    t->waiting=false;t->starting=t->unpainted=true;if(!t->home)t->loading.Wait(NativeChrome::Motion::Now()); /* its bar shows at once, the navigation goes on with it */
     Log(L"TABS restored tab loads "+t->uri);if(t==Active()){RefreshTools();ScheduleMotion(NativeChrome::Motion::Now());}InvalidateChrome();
     StartTabPage(t,t->uri,nullptr);
 }
@@ -7763,7 +7776,7 @@ void RevealContentTransition(){if(!contentTransition.Holding()||!window)return;c
 void ContentReadyTick(){
     if(!contentTransition.Waiting()||contentTransition.Generation()!=contentReadyGeneration||WorkspaceParked())return;   // stale: a newer switch owns the overlay
     auto t=Active();const bool timeout=GetTickCount64()>=contentReadyDeadline;
-    const bool ready=t&&(!PageShown(*t)||(t->controller.p&&t->revealed&&t->placedVisible==1));
+    const bool ready=t&&(!PageShown(*t)||(t->controller.p&&t->revealed&&!t->unpainted&&t->placedVisible==1));
     if(!ready&&!timeout){const ULONGLONG left=contentReadyDeadline-GetTickCount64();SetTimer(window,ContentReadyTimerId,static_cast<UINT>(std::min<ULONGLONG>(33,std::max<ULONGLONG>(1,left))),nullptr);return;}   // the last poll lands on the cap
     const bool incoming=ready&&PageShown(*t)&&contentTransition.Incoming(window,contentReadyGeneration,ShownPageWindows());
     if(!incoming)contentTransition.FadeOut(contentReadyGeneration);

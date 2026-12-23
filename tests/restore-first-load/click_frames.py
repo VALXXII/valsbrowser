@@ -192,7 +192,7 @@ def main():
             if a.screen:
                 between = told[gone:green]
                 check(between and all(f['page'] == 'canvas' for f in between), f'in between, the window\'s own background and nothing else ({len(between)} frames)')
-                first = next((f for f in between if f['bar'] >= 12), None)
+                first = next((f for f in between if f['bar'] >= 4), None)   # it grows from nothing: a few DIP at the first frame in a narrow column
                 check(first and first['ms'] - told[gone]['ms'] <= a.bar_ms, f'the loading bar with it ({first["ms"] - told[gone]["ms"]:.0f} ms after, {first["bar"]:.0f} DIP)' if first else 'the loading bar with it (never seen)')
                 check(between and between[-1]['bar'] >= 12, f'… and until the page shows ({between[-1]["bar"] if between else 0} DIP at the last frame before)')
         O.G.check_log(b.log, None, expect_agent=False); O.G.check_agents_quiet(b.log); check(True, 'agent guard: no agent of this computer')
