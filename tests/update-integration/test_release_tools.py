@@ -1228,6 +1228,45 @@ class Workflow(unittest.TestCase):
         self.assertNotIn('clean: true', text)
         self.assertIn('clean: false', text)
 
+    MIRROR_CHECKS = ROOT / '.github/workflows/public-mirror-checks.yml'
+
+    @unittest.skipUnless(MIRROR_CHECKS.exists(), 'not in the public copy of the code')
+    def test_public_mirror_checks_run_on_the_test_server_without_any_secret(self):
+        """public-mirror-checks.yml: every pull request, on our own test server, which executes whatever the pull
+        request's copy of the file says - so no secret, no environment, nothing pushed; the sync stays on GitHub."""
+        text = self.MIRROR_CHECKS.read_text(encoding='utf-8')
+        self.assertIn('never receives a secret', text[:text.index('\nname:')])
+        self.assertIn('\non:\n  pull_request:\n\n', text, 'every pull request, no filter')
+        self.assertIn('permissions:\n  contents: read\n', text)
+        self.assertNotRegex(text, r':\s*write\b')
+        for forbidden in ('secrets.', 'environment:', 'GITHUB_TOKEN }}', 'github.token', 'setup-python', '--push', 'git push', 'ssh'):
+            self.assertNotIn(forbidden, text)
+        self.assertNotRegex(text, r'(?i)c:\\users\\')
+        self.assertNotRegex(text, r'run:[^\n]*\$\{\{')
+        for u in re.findall(r'uses:\s*(\S+)', text):
+            self.assertRegex(u, r'^actions/checkout@[0-9a-f]{40}$', 'official and SHA-pinned')
+        jobs = text[text.index('\njobs:\n'):].split('\n  stable:\n')
+        self.assertEqual(len(jobs), 2)
+        for job, name, command in (
+                (jobs[0], 'No paid icon reaches the public copy', 'tools/public-mirror/paid_icons.py --check --root "$PWD"'),
+                (jobs[1], 'Public rewrite checked, stable, fast-forward',
+                 'tools/public-mirror/check_stable.py --source "$PWD" --public https://github.com/VALXXII/valsbrowser.git')):
+            self.assertIn(f"    name: {name}\n    if: github.repository == 'VALXXII/browser'\n    runs-on: [self-hosted, vps]\n", job)
+            self.assertRegex(job, r'\n    timeout-minutes: \d+\n')
+            self.assertIn(command, job)
+            # Its own checkout, never the shared one that holds branch-check's toolchain; removed whatever happened.
+            self.assertIn('          path: ${{ env.CHECKOUT }}\n', job)
+            self.assertIn('persist-credentials: false', job)
+            self.assertIn('git status --porcelain --untracked-files=all --ignored', job)
+            self.assertIn('if: always()', job[job.index('- name: Clean up'):])
+            self.assertEqual(re.findall(r'\n        if: ([^\n]+)', job), ['always()'], 'no check step is conditional')
+            self.assertNotIn('continue-on-error', job)
+        self.assertIn('fetch-depth: 0', jobs[1])
+        self.assertIn('--require-hashes -r tools/public-mirror/requirements.txt', jobs[1])
+        sync = (ROOT / '.github/workflows/public-mirror.yml').read_text(encoding='utf-8')
+        self.assertIn('runs-on: ubuntu-24.04\n', sync)
+        self.assertNotIn('self-hosted', sync)
+
 
 class SignatureCheck(unittest.TestCase):
     """tools/release/sign.py reads signatures with Windows PowerShell: also when a PowerShell 7 shell started us."""

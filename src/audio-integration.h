@@ -7,13 +7,16 @@
 //  * A volume change goes to every live tab of that site at once (web message, then the
 //    page relays it into its frames); the store is written when the gesture ends.
 //  * Toolbar: the 'V' button exists while a site has made sound; its icon animates only
-//    while music plays (debounced), otherwise it is the static, subdued speaker.
+//    while music plays (debounced), otherwise it is the static, subdued speaker. The window
+//    draws each step (a surface of its own, audio-icon-layer.h, is off: AudioLayerUsed), and
+//    nothing is drawn while nobody can see it (AudioIconSeen).
 //  * Artwork (Media Session): fetched from its https URL by a worker thread (WinHTTP, no
 //    cookies, 2 MB / 5 s caps), decoded and scaled to 96 px by WIC, cached (32 URLs).
 #include <thread>
 #include <winhttp.h>
 #include "audio-panel.h"
 #include "audio-script.h"
+#include "audio-icon-layer.h"
 
 GUID_TEXT(ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler,"{b99369f3-9b11-47b5-bc6f-8e7895fcea17}")
 GUID_TEXT(ICoreWebView2IsDocumentPlayingAudioChangedEventHandler,"{5def109a-2f4b-49fa-b7f6-11c39e513328}")
@@ -119,6 +122,7 @@ std::vector<NativeChrome::AudioPanel::Item> AudioItems(const std::vector<AU::Row
     return items;
 }
 void InvalidateAudioIcon(){if(WorkspaceParked())return; /* a hidden profile's event: the window shows another profile */if(!chrome.audioShown)return;if(chrome.floating&&!chrome.PanelShown())return;RECT r=ChromePx(chrome.AudioIconDirty());InvalidateRect(window,&r,FALSE);}
+void AudioWatchSession(bool on);   // below: the icon rests while the session is locked
 // Housekeeping deadlines (sustained sound, the music hold, forgetting quiet entries).
 void ArmAudioTimer(NativeChrome::Motion::Time now){
     NativeChrome::Motion::Wake w=audioToolbar.NextWake(now);bool listed=false;
@@ -139,19 +143,99 @@ void RefreshAudio(){if(WorkspaceParked())return; /* a hidden profile's event: th
         Log(shown?L"AUDIO toolbar button shown":L"AUDIO toolbar button hidden");}
     const bool wasMusic=chrome.audioIcon.Music();
     chrome.audioIcon.Update(audioToolbar.Music(),now,motion.ReducedMotion());
+    if(audioToolbar.Music())AudioWatchSession(true);
     if(wasMusic!=chrome.audioIcon.Music())Log(audioToolbar.Music()?L"AUDIO music playing":L"AUDIO music stopped");
     if(audioPanel.Visible())audioPanel.SetItems(AudioItems(rows));
     InvalidateAudioIcon();ScheduleMotion(now);ArmAudioTimer(now);
+}
+// ---- The moving icon's own surface ------------------------------------------------------------
+AU::IconLayer audioLayer;bool audioLayerLeaving=false,audioLayerBroken=false,sessionLocked=false;NativeChrome::Motion::Time audioLayerBrokenAt{};
+RECT audioLayerWaits{};NativeChrome::Motion::Time audioLayerWaitsAt{};   // the place the icon is at, and since when
+constexpr long long AudioLayerRetryMs=5000;   // Windows refused the surface: the window draws the icon, and the surface is asked for again after this
+constexpr bool AudioLayerUsed=false;   // off (23 Dec 2026): each time it took over from the window the icon was missing for one picture (34 of 56 window changes, never on 0.3.1980): the window draws every step
+constexpr long long AudioLayerRestMs=250;   // it takes its own surface once the toolbar has kept still this long
+bool AudioIconSteady();   // main.cpp: the toolbar (or column) that holds the button is on screen, painted by the window, and does not move
+// The icon's place: its button's box (client DIP) and the whole pixels that hold it.
+bool AudioIconPlace(D2D1_RECT_F& box,RECT& px){
+    if(!window||halted||WorkspaceParked()||!chrome.audioShown||!AudioIconSteady())return false;
+    const auto r=chrome.RegionRect('V');if(r.right<=r.left||r.bottom<=r.top)return false;
+    box=ChromeClient(r);const float s=chrome.dpi/96.f;px={(LONG)std::floor(box.left*s),(LONG)std::floor(box.top*s),(LONG)std::ceil(box.right*s),(LONG)std::ceil(box.bottom*s)};
+    RECT c{};GetClientRect(window,&c);RECT in{};return IntersectRect(&in,&px,&c)&&EqualRect(&in,&px);
+}
+// Can somebody see the icon? Not while the window is hidden or minimised, or while the session is locked: an event brings each
+// of these back, and the window paints the current step at once. Nothing announces the return of a window that was covered
+// or on another desktop: the icon would come back on an old step, then jump, so there it goes on.
+bool AudioIconSeen(){return window&&!sessionLocked&&!motionMinimized&&IsWindowVisible(window)&&!IsIconic(window);}
+void AudioWatchSession(bool on){   // locked / unlocked (WM_WTSSESSION_CHANGE); wtsapi32 bound at run time like winhttp
+    static bool watching=false;if(on==watching||!window)return;
+    HMODULE m=LoadLibraryExW(L"wtsapi32.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);if(!m)return;
+    if(on){auto f=reinterpret_cast<BOOL(WINAPI*)(HWND,DWORD)>(reinterpret_cast<void*>(GetProcAddress(m,"WTSRegisterSessionNotification")));watching=f&&f(window,0);if(!watching)Log(L"AUDIO session lock not watched "+std::to_wstring(GetLastError()));}
+    else{auto f=reinterpret_cast<BOOL(WINAPI*)(HWND)>(reinterpret_cast<void*>(GetProcAddress(m,"WTSUnRegisterSessionNotification")));if(f)f(window);watching=false;}
+}
+void AudioSessionChanged(WPARAM what){   // 7 WTS_SESSION_LOCK, 8 WTS_SESSION_UNLOCK
+    if(what!=7&&what!=8)return;sessionLocked=what==7;if(!sessionLocked){InvalidateAudioIcon();ScheduleMotion(NativeChrome::Motion::Now());}
+}
+// One picture of the glyph on its surface. The loop's pictures are kept (72 of them, one button): after the first
+// round a step is a copy.
+bool AudioLayerDraw(const AU::IconPose& pose,const D2D1_RECT_F& box,const RECT& px){
+    static std::map<int,std::vector<uint32_t>> kept;static NativeChrome::Chrome::AudioInk keptLook;static RECT keptPx{};static D2D1_RECT_F keptBox{};static UINT keptDpi=0;static const uint32_t* shownBits=nullptr;static unsigned long long shownAt=0;
+    const auto look=chrome.AudioLook(pose,chrome.audioState);const bool loop=pose.frame<AU::Icon::Loop&&look.ink.a>=1;
+    if(!(keptLook==look)||!EqualRect(&keptPx,&px)||keptDpi!=chrome.dpi||memcmp(&keptBox,&box,sizeof box)!=0){kept.clear();keptLook=look;keptPx=px;keptBox=box;keptDpi=chrome.dpi;shownBits=nullptr;}
+    auto& bits=kept[loop?pose.frame:-1];
+    if((!loop||bits.empty())&&!chrome.RenderAudioGlyph(pose,look,box,{px.left,px.top},px.right-px.left,px.bottom-px.top,bits)){kept.clear();shownBits=nullptr;audioLayer.failed=L"drawing";audioLayer.error=0;return false;}
+    if(loop&&shownBits==bits.data()&&shownAt==audioLayer.updates&&audioLayer.Shown())return true;   // already on screen
+    if(!audioLayer.Put(window,px,bits))return false;
+    shownBits=loop?bits.data():nullptr;shownAt=audioLayer.updates;return true;
+}
+// Back to the window: it paints the glyph first, then the surface goes (never a frame without the icon).
+void AudioLayerEnd(){
+    if(!audioLayer.Shown())return;
+    audioLayerLeaving=true;InvalidateAudioIcon();UpdateWindow(window);audioLayerLeaving=false;audioLayer.Hide();
+}
+// The layout changed (or a full screen page, a hidden column...): the surface never stays where the button is not.
+void AudioLayerCheck(){
+    if(!audioLayer.Shown())return;D2D1_RECT_F box{};RECT px{};
+    if(!AudioIconPlace(box,px)||!EqualRect(&px,&audioLayer.At())){audioLayer.Hide();InvalidateAudioIcon();}else audioLayer.Raise();
+}
+// One step of the animation. False: the window draws it.
+bool AudioLayerStep(const AU::IconPose& pose,NativeChrome::Motion::Time now){
+    D2D1_RECT_F box{};RECT px{};const bool place=AudioLayerUsed&&(!audioLayerBroken||AU::Ms(audioLayerBrokenAt,now)>=AudioLayerRetryMs)&&chrome.audioIcon.Animating()&&pose.frame>=0&&AudioIconPlace(box,px);
+    if(!place){audioLayerWaits={};AudioLayerEnd();return false;}
+    if(audioLayer.Shown()?!EqualRect(&px,&audioLayer.At()):!EqualRect(&px,&audioLayerWaits)){audioLayerWaits=px;audioLayerWaitsAt=now;AudioLayerEnd();return false;}
+    const bool first=!audioLayer.Shown();if(first&&AU::Ms(audioLayerWaitsAt,now)<AudioLayerRestMs)return false;
+    if(!AudioLayerDraw(pose,box,px)){
+        if(!audioLayerBroken)Log(L"AUDIO icon surface refused, the window draws the icon: "+std::wstring(audioLayer.failed)+L" error "+std::to_wstring(audioLayer.error));
+        audioLayerBroken=true;audioLayerBrokenAt=now;AudioLayerEnd();return false;
+    }
+    audioLayerBroken=false;
+    if(first)InvalidateAudioIcon();   // once: the window's own glyph goes from under it
+    return true;
+}
+// Around the window's own paint: the glyph is left out while the surface shows it at the same place, and follows the
+// button's hover and press.
+void AudioLayerBeforePaint(){
+    D2D1_RECT_F box{};RECT px{};chrome.audioOnLayer=audioLayer.Shown()&&!audioLayerLeaving&&AudioIconPlace(box,px)&&EqualRect(&px,&audioLayer.At())&&chrome.audioIcon.Animating();
+}
+void AudioLayerAfterPaint(){
+    const bool own=chrome.audioOnLayer;chrome.audioOnLayer=false;if(!audioLayer.Shown()||audioLayerLeaving)return;
+    if(!own){audioLayer.Hide();return;}
+    D2D1_RECT_F box{};RECT px{};if(!AudioIconPlace(box,px)||!EqualRect(&px,&audioLayer.At())){audioLayer.Hide();InvalidateAudioIcon();return;}
+    const auto pose=chrome.audioIcon.At(NativeChrome::Motion::Now());if(pose.frame<0)audioLayer.Hide();else AudioLayerDraw(pose,box,px);
 }
 // Icon frames: the button only (called from InvalidateMotion).
 void AudioFrame(NativeChrome::Motion::Time now){
     // A reduced-motion switch while the meter loops lands here first: the icon goes static at once.
     chrome.audioIcon.Update(audioToolbar.Music(),now,motion.ReducedMotion());chrome.audioIcon.Settle(now);
+    if(chrome.audioIcon.Animating()&&!AudioIconSeen())return;   // out of sight: nothing to draw (the loop's place follows the time)
+    if(AudioLayerStep(chrome.audioIcon.At(now),now))return;
     // Repaint only when the pose (frame, glyph, emphasis, fade) differs from the last one sent: a 14 fps
     // loop costs 14 small paints a second whatever the display rate or the other motion ticking.
     static NativeChrome::Audio::IconPose painted;static bool known=false;const auto pose=chrome.audioIcon.At(now);if(!known||pose!=painted){InvalidateAudioIcon();painted=pose;known=true;}
 }
-NativeChrome::Motion::Wake AudioNextWake(NativeChrome::Motion::Time now){return chrome.audioShown?chrome.audioIcon.NextWake(now):NativeChrome::Motion::Wake{};}
+NativeChrome::Motion::Wake AudioNextWake(NativeChrome::Motion::Time now){
+    if(!chrome.audioShown)return {};const auto wake=chrome.audioIcon.NextWake(now);if(!wake.delay||!chrome.audioIcon.Animating()||AudioIconSeen())return wake;
+    return {};   // minimised, hidden or locked: the event that brings the window back schedules the next step
+}
 
 // A window.open target's initial document script (scrollbar, vault): one readiness step each (popup-target.h).
 // Unowned: it must settle the request even after its profile left the window. nullptr for an ordinary tab.

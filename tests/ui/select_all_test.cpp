@@ -39,9 +39,37 @@ int main() {
         Selection(e, from, to); Check(from == 3 && to == 3, "Ctrl+Shift+A does not select all");
         SendMessageW(e, EM_SETSEL, 3, 3); HoldKeys(true, false, true); SendMessageW(e, WM_KEYDOWN, 'A', 0x001E0001);
         Selection(e, from, to); Check(from == 3 && to == 3, "Ctrl+Alt+A (AltGr) does not select all");
+        // While an input method composes, Ctrl+A is its own; once the composition ends, Ctrl+A selects all again.
+        SendMessageW(e, EM_SETSEL, 3, 3); HoldKeys(true, false, false);
+        SendMessageW(e, WM_IME_STARTCOMPOSITION, 0, 0); CtrlA(e); Selection(e, from, to);
+        Check(from == 3 && to == 3, multi ? "multi-line: Ctrl+A during a composition does not select all" : "single-line: Ctrl+A during a composition does not select all");
+        SendMessageW(e, WM_IME_ENDCOMPOSITION, 0, 0);
+        GetWindowTextW(e, buf, 128); Check(text == buf, "Ctrl+A during a composition leaves the text unchanged");
+        SendMessageW(e, EM_SETSEL, 3, 3); CtrlA(e); Selection(e, from, to);
+        Check(from == 0 && to == text.size(), "Ctrl+A after the composition selects all");
         // A plain « a » still types.
         HoldKeys(false, false, false); SendMessageW(e, EM_SETSEL, 0, 0); SendMessageW(e, WM_CHAR, L'a', 0x001E0001);
         GetWindowTextW(e, buf, 128); Check(std::wstring(buf) == L"a" + text, "a plain « a » is still typed");
+        DestroyWindow(e);
+    }
+    // Password fields are left out of the composition rule on purpose: hidden, shown (the eye button removes the
+    // password character) and hidden again, Ctrl+A selects all as it always did, composition messages or not.
+    {
+        HWND e = CreateWindowExW(0, L"EDIT", L"fictif", WS_CHILD | ES_AUTOHSCROLL | ES_PASSWORD, 0, 0, 300, 24, host, nullptr, hi, nullptr);
+        Check(NativeUI::SelectAllOnCtrlA(e), "password field: Ctrl+A support attached");
+        SendMessageW(e, EM_SETPASSWORDCHAR, 0x2022, 0);
+        const wchar_t shownAs[] = {0x2022, 0, 0x2022};
+        const char* names[] = {"password hidden", "password shown", "password hidden again"};
+        for (int i = 0; i < 3; ++i) {
+            SendMessageW(e, EM_SETPASSWORDCHAR, shownAs[i], 0);
+            for (bool ime : {false, true}) {
+                HoldKeys(true, false, false); SendMessageW(e, EM_SETSEL, 3, 3);
+                if (ime) SendMessageW(e, WM_IME_STARTCOMPOSITION, 0, 0);
+                CtrlA(e); DWORD from = 0, to = 0; Selection(e, from, to);
+                Check(from == 0 && to == 6, (std::string(names[i]) + (ime ? ", composition: Ctrl+A selects all as before" : ": Ctrl+A selects all")).c_str());
+                if (ime) SendMessageW(e, WM_IME_ENDCOMPOSITION, 0, 0);
+            }
+        }
         DestroyWindow(e);
     }
     HoldKeys(false, false, false);
