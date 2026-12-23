@@ -241,6 +241,8 @@ def run(build, other):
         b.tab(2); wait(lambda: '/silent/2' in site.hits, 20); b.tab(3)
         check(wait(lambda: f'NAVIGATION OK {mute[3]}' in log(at), 20) and sorted(set(site.hits)) == ['/p/1', '/p/3', '/silent/0', '/silent/2'], f'silent: … and after a second silent one too ({site.hits})')
         check(b.quit() and parts(b.saved())[:2] == (3, mute), 'silent: closed normally, every tab and address kept')
+        stopped = [l for l in b.log.read_text(encoding='utf-8', errors='replace').splitlines() if l.startswith('WEBVIEW2 ERROR')]
+        check(not stopped, f'the engine never stopped in any of these starts ({stopped[:2]})')
         G.check_log(b.log, None, expect_agent=False); G.check_agents_quiet(b.log); check(True, 'agent guard: no agent of this computer')
     finally:
         b.close(); site.release.set(); site.httpd.shutdown()
