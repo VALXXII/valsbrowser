@@ -309,7 +309,7 @@ try {
   Qa $A.Id 'switch default' | Out-Null; Start-Sleep 1; $cut = (LogText 'default').Length
   $f = Frames $A.Id { Qa $A.Id 'switch ptravail01' | Out-Null; Cmd $A.Id ($SelectTabBase + 1) } 160
   $s4 = TState $A.Id; $after = (LogText 'default').Substring($cut)
-  Check ($after -match 'TRANSITION profile' -and $after -match 'TRANSITION cancelled by tab selected') "T4: the tab selected during the profile transition cancelled it (logged: $((($after -split "`n") -match 'TRANSITION').Trim() -join ' | '))"
+  Check ($after -match 'TRANSITION profile' -and $after -match 'TRANSITION cancelled by tab selected') "T4: the tab selected during the profile transition cancelled it (logged: $(@(($after -split "`n") -match 'TRANSITION' | ForEach-Object { $_.Trim() }) -join ' | '))"
   Check (-not $s4.Active -and $s4.Surfaces -eq '0') "T4: overlay removed, both snapshots released ($($s4.Line))"
   Check ($f.Last[0] -gt 20 -and $f.Last[3] -lt 12) ("T4: the chosen tab (red) is on screen, sharp (red {0:N0}% mixed {1:N1}%)" -f $f.Last[0], $f.Last[3])
   Start-Sleep 3; $late = ((LogText 'default').Substring($cut) -split 'TRANSITION cancelled by tab selected') | Select-Object -Last 1
