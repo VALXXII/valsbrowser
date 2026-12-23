@@ -115,6 +115,8 @@ static void TitleNarrow(const std::string& where) {
     add(); TitleMatrix(where + ", icons only", false);
     pages = kept; Layout(); TitleSettle();
 }
+// As large as the scale asks, whatever the screen (a small one would fold the side column to its icons).
+static LRESULT CALLBACK TitleWndProc(HWND h, UINT m, WPARAM w, LPARAM l) { const LRESULT r = WndProc(h, m, w, l); if (m == WM_GETMINMAXINFO) reinterpret_cast<MINMAXINFO*>(l)->ptMaxTrackSize = {4000, 4000}; return r; }
 // The display's scale: this process's own GetDpiForWindow import answers titleDpi (no display setting is touched).
 static UINT titleDpi = 0; static decltype(&::GetDpiForWindow) titleRealDpi = nullptr;
 static UINT WINAPI TitleDpiAnswer(HWND h) { return titleDpi ? titleDpi : titleRealDpi(h); }
@@ -132,7 +134,7 @@ static bool TitleScale(UINT dpi) {
             }
         }
     }
-    titleDpi = dpi; RECT r; GetWindowRect(window, &r); SendMessageW(window, WM_DPICHANGED, MAKEWPARAM(dpi, dpi), reinterpret_cast<LPARAM>(&r)); TitleSettle(); return GetDpiForWindow(window) == dpi && S(100) == static_cast<int>(dpi * 100 / 96);
+    titleDpi = dpi; RECT r{100, 100, 100 + 1180 * static_cast<LONG>(dpi) / 96, 100 + 740 * static_cast<LONG>(dpi) / 96}; SendMessageW(window, WM_DPICHANGED, MAKEWPARAM(dpi, dpi), reinterpret_cast<LPARAM>(&r)); TitleSettle(); RECT c; GetClientRect(window, &c); return std::abs(c.right * 96 / static_cast<LONG>(dpi) - 1180) < 20 && GetDpiForWindow(window) == dpi && S(100) == static_cast<int>(dpi * 100 / 96);
 }
 static void TitleDraws(const std::string& where, bool shown) {
     TitleSettle(); TabTitleChanged(pages[2], L"(1) Messages");
@@ -160,7 +162,7 @@ int wmain(int argc, wchar_t** argv) {
     sessionFile = dataDir + L"\\session"; downloadsFile = dataDir + L"\\downloads";
     for (auto name : NativeChrome::FontFiles) AddFontResourceExW((base + L"\\assets\\fonts\\" + name).c_str(), FR_PRIVATE, nullptr);
     paper = CreateSolidBrush(BG);
-    WNDCLASSW wc{}; wc.lpfnWndProc = WndProc; wc.hInstance = instance; wc.lpszClassName = L"TitleChangesTest"; wc.hCursor = LoadCursor(nullptr, IDC_ARROW); RegisterClassW(&wc);
+    WNDCLASSW wc{}; wc.lpfnWndProc = TitleWndProc; wc.hInstance = instance; wc.lpszClassName = L"TitleChangesTest"; wc.hCursor = LoadCursor(nullptr, IDC_ARROW); RegisterClassW(&wc);
     CreateWindowW(wc.lpszClassName, L"browser", WS_POPUP | WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_CLIPCHILDREN, 100, 100, 1180, 740, nullptr, nullptr, instance, nullptr);
     if (!window) { std::fputs("FAIL: window\n", stderr); return 1; }
     if (FAILED(chrome.Init(window, base))) { std::fputs("FAIL: chrome\n", stderr); return 1; }
@@ -173,12 +175,15 @@ int wmain(int argc, wchar_t** argv) {
     SaveHistory(); const size_t entries = TitleLines(); TitleExpect(entries == 903, "the history file holds " + std::to_string(entries) + " pages");
 
     // ---- Drawing -----------------------------------------------------------------------------------------------------
-    settings.tabsPosition = BrowserSettings::TabsPosition::Top; ApplyLayout(); ShowWindow(window, SW_SHOWNORMAL); Layout(); TitlePump(1200);
+    settings.tabsPosition = BrowserSettings::TabsPosition::Top; ApplyLayout(); ShowWindow(window, SW_SHOWNORMAL); ShowWindow(window, SW_SHOW);   // the first call obeys the launcher (a hidden start would hide it)
+    Layout(); TitlePump(1200); TitleExpect(IsWindowVisible(window), "the window is shown on its own desktop (a hidden one never paints)");
+    // First on the window's own surface, as in the browser (the pictures below come from a bitmap in its place).
+    for (int turn = 1; turn <= 3; ++turn) for (const int tab : {2, 1}) { TitleSettle(); TabTitleChanged(pages[tab], L"Surface " + std::to_wstring(turn)); TitleExpect(TitleOnlyTab(tab), "the window's own surface, turn " + std::to_string(turn) + (tab == 1 ? ", the tab on screen" : ", another tab") + ": only its place is repainted"); }
     for (const UINT dpi : {96u, 144u}) { const std::string scale = " at " + std::to_string(dpi * 100 / 96) + " %";
         TitleExpect(TitleScale(dpi), "the window works" + scale);
         TitleExpect(TitleOnBitmap() && TitleHonest(), "a picture of the window that draws nothing and shows a missing repaint" + scale);
         TitleDraws("tabs at the top" + scale, true); TitleNarrow("tabs at the top" + scale);
-        settings.tabsPosition = BrowserSettings::TabsPosition::Side; ApplyLayout(); Layout(); TitlePump(1200); TitleDraws("side column" + scale, true);
+        settings.tabsPosition = BrowserSettings::TabsPosition::Side; ApplyLayout(); Layout(); TitlePump(1200); TitleExpect(chrome.side.mode == NativeChrome::Sidebar::Mode::Complete, "the column shows its titles" + scale); TitleDraws("side column" + scale, true);
         settings.tabsPosition = BrowserSettings::TabsPosition::Compact; ApplyLayout(); Layout(); TitlePump(1500); TitleExpect(chrome.side.mode == NativeChrome::Sidebar::Mode::Compact, "the column folds to its icons" + scale); TitleDraws("folded column" + scale, false);
         settings.tabsPosition = BrowserSettings::TabsPosition::Top; ApplyLayout(); Layout(); TitlePump(1200); }
     TitleScale(96); TitleOnBitmap();
