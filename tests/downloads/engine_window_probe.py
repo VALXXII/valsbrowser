@@ -28,7 +28,7 @@ def job_pids(job):
 
 
 class EngineWindows:
-    """The visible top-level windows (200 x 200 px or more) of the job's processes but its own program: the engine's window."""
+    """The visible top-level windows (200 x 60 px or more; with one file it measures 362 x 127) of the job's processes but its own program: the engine's window."""
     def __init__(self, job, own_pid, desk=None):
         self.job, self.own, self.desk, self.seen, self.stop = job, own_pid, desk, {}, False
         self.t = threading.Thread(target=self.run, daemon=True); self.t.start()
@@ -43,7 +43,7 @@ class EngineWindows:
             p = W.DWORD(); u32.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
             if p.value in pids and hwnd not in self.seen and u32.IsWindowVisible(hwnd):
                 r = W.RECT(); u32.GetWindowRect(hwnd, ctypes.byref(r))
-                if r.right - r.left >= 200 and r.bottom - r.top >= 200:
+                if r.right - r.left >= 200 and r.bottom - r.top >= 60:
                     c, t = ctypes.create_unicode_buffer(80), ctypes.create_unicode_buffer(200)
                     u32.GetClassNameW(hwnd, c, 80); u32.GetWindowTextW(hwnd, t, 200)
                     self.seen[hwnd] = {'ms': round((time.monotonic() - t0) * 1000), 'class': c.value, 'title': t.value, 'rect': [r.left, r.top, r.right, r.bottom]}
@@ -133,6 +133,7 @@ def main() -> int:
         print('built in ' + str(built)); return 0
     host = built / 'host' / 'download_engine_probe_host.exe'
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Fixture); base = f'http://127.0.0.1:{srv.server_port}'
+    srv.handle_error = lambda *a: None   # a connection the engine drops is no news
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     made = [0]
 

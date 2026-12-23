@@ -6,7 +6,7 @@ engine, local server only.
 
 One throwaway copy of the app per run (own profile, sealed home, agent guard: tests/downloads/held_download_e2e.py, whose
 helpers it uses). Every 15 ms, the visible top-level windows of the ENGINE's processes of this test's job object are listed;
-one of 200 x 200 px or more is the engine's window (its title, class and rectangle are recorded). Per case: that window never
+one of 200 x 60 px or more is the engine's window (its title, class and rectangle are recorded). Per case: that window never
 appears (from before the click to 4 s after the end), our own downloads list opens, the file arrives under its name with its
 bytes; a held file shows « Supprimer » / « Conserver » and both work. --desktop visible (default) needs the screen: whether
 the engine opens that window on a desktop never displayed is not known. That the listing sees the window is proven by the
@@ -72,6 +72,7 @@ def main() -> int:
     src, out = Path(a.app).resolve(), Path(a.out).resolve(); shutil.rmtree(out, ignore_errors=True); out.mkdir(parents=True); work = out / 'work'; work.mkdir()
     built = Path(a.built).resolve(); uia = work / 'uia.ps1'; uia.write_text(hd.UIA, encoding='utf-8')
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Fixture); base = f'http://127.0.0.1:{srv.server_port}'
+    srv.handle_error = lambda *a: None   # a connection the engine drops is no news
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     desk = hd.Desk(a.desktop == 'hidden'); report, failures, windows = {}, [], 0
 
