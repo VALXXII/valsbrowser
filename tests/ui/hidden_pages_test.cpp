@@ -2,7 +2,8 @@
 // side column held the window 0.6 s with 40 tabs, 0.2 with two, because every hidden page was resized at every step).
 // Real window procedure and layout, 40 stand-in WebView2 controllers that record every resize and every show, in order:
 //  - during a fold, a window resize and a layout glide no hidden page is resized; once it is over each one gets its final
-//    size, once, the last used first, in short turns (a slow engine never holds the window);
+//    size, once, the last used first, in short turns (a slow engine never holds the window), and not while another tab
+//    just chosen is being drawn;
 //  - a page is never shown at a wrong size, whatever shows it: a click, the keyboard, a close, a split view, another
 //    group, a profile change, full screen, a minimised window, a scale change, Mode Focus, all of it half-way too;
 //  - a page just created is placed at once; a hidden page is at its size before it is printed;
@@ -135,7 +136,9 @@ int wmain(int argc, wchar_t** argv) {
         while (GetTickCount64() < end) { if (!PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { Sleep(1); continue; } const double t = SidebarNowMs(); Dispatch(m); if (m.message == WM_TIMER && m.wParam == 0x4C50 /* LatePagesTimerId */) longest = std::max(longest, SidebarNowMs() - t); }
         Expect(longest > 0 && worstTurn == 1, "the hidden pages' sizes, 6 ms each: one page a turn (" + std::to_string(worstTurn) + "), the longest turn held the window " + std::to_string((int)longest) + " ms on this machine"); Settle(); ExpectAllRight("that end");
         half(); const RECT want = PixelRect(ContentBox()); int waiting = 0, target = -1; for (int i = 0; i < (int)pages.size(); ++i) if (!EqualRect(&PageOf(pages[i]).bounds, &want)) { ++waiting; target = i; }
-        if (target >= 0) Select(target); Expect(target >= 0 && PageOf(pages[target]).shownAt.size() == 1 && EqualRect(&PageOf(pages[target]).shownAt[0], &want), "another tab in the middle of it (" + std::to_string(waiting) + " still waiting): shown at its size");
+        const double chosenAt = SidebarNowMs(); if (target >= 0) Select(target); Expect(target >= 0 && PageOf(pages[target]).shownAt.size() == 1 && EqualRect(&PageOf(pages[target]).shownAt[0], &want), "another tab in the middle of it (" + std::to_string(waiting) + " still waiting): shown at its size");
+        const int before = HiddenResizes(); const ULONGLONG limit = GetTickCount64() + 5000; while (HiddenResizes() == before && GetTickCount64() < limit) Pump(1); const double first = SidebarNowMs() - chosenAt;   // a busy machine only makes it later
+        Expect(waiting > 1 && HiddenResizes() > before && first >= 500, "another tab in the middle of it: the other pages leave it 500 ms to be drawn (the next one resized " + std::to_string((int)first) + " ms after the choice)");
         engineCostMs = 0; Settle(); ExpectAllRight("another tab in the middle of it"); Select(0); Settle(); }
     // ---- A new movement while the hidden pages get their size: they wait again, and end at the last size --------------
     {   Settle(); Forget(); engineCostMs = 6; Fold(sidebarFold.target == SBar::Mode::Complete); while (sidebarFold.Moving(SidebarNowMs())) Pump(1); const ULONGLONG until = GetTickCount64() + 3000; while (HiddenResizes() < 5 && GetTickCount64() < until) Pump(1); const int some = HiddenResizes(); Fold(sidebarFold.target == SBar::Mode::Complete); Forget(); Pump(120); const int during = HiddenResizes(); engineCostMs = 0;

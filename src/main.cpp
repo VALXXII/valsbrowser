@@ -699,10 +699,12 @@ void KeepChatAbovePages(){
 //  - else once its box has not changed for `latePagesAfterMs` and the panel is at rest (PanelMoving: a layout's texts still
 //    coming back, a new fold about to take its first step): the last used first, a few milliseconds per turn, so that no
 //    turn holds the window. A script in a hidden page then sees one resize, to the final size, and none on the way.
+//    Another tab chosen meanwhile comes first: for `latePagesShownMs` after a page is shown or leaves the screen, the time
+//    it takes to be drawn, none of them is resized (measured with 40 tabs: their turns fell in the middle of the change).
 // A page never placed yet (its WebView just created) is placed at once: it loads at the right size.
 std::wstring RectText(const RECT& r);void FullscreenStep(const std::wstring& what);bool PanelMoving();
-constexpr UINT_PTR LatePagesTimerId=0x4C50;constexpr UINT latePagesAfterMs=150,latePagesTurnMs=15;constexpr auto latePagesSlice=std::chrono::milliseconds(4);
-RECT latePagesFor{};bool latePagesArmed=false;
+constexpr UINT_PTR LatePagesTimerId=0x4C50;constexpr UINT latePagesAfterMs=150,latePagesTurnMs=15;constexpr auto latePagesSlice=std::chrono::milliseconds(4),latePagesShownMs=std::chrono::milliseconds(500);
+RECT latePagesFor{};bool latePagesArmed=false;NativeChrome::Motion::Time latePagesFrom{};
 void PageSizeNow(const std::shared_ptr<Tab>& t){
     if(!t||IsRectEmpty(&t->due))return;const RECT b=t->due;t->due={};if(halted||t->closed||t->frozen||!t->controller.p)return;
     if(!Check(t->controller->put_Bounds(b),L"put_Bounds"))return;t->placed=b;FullscreenStep(L"page "+std::to_wstring(t->serial)+L" "+RectText(b)+L" (hidden)"); /* i18n-exempt: fullscreen log trace */
@@ -716,6 +718,7 @@ void LatePagesTick(){
     KillTimer(window,LatePagesTimerId);latePagesArmed=false;if(halted)return;
     if((WorkspaceParked()||(!motionMinimized&&PanelMoving()))&&(latePagesArmed=SetTimer(window,LatePagesTimerId,latePagesAfterMs,nullptr)!=0))return;   // another profile's event is running (the shown one's pages next time), or the movement is not over
     if(WorkspaceParked())return;
+    if(const auto wait=std::chrono::duration_cast<std::chrono::milliseconds>(latePagesFrom-NativeChrome::Motion::Now()).count();wait>=0&&(latePagesArmed=SetTimer(window,LatePagesTimerId,(UINT)wait+1,nullptr)!=0))return;   // the tab just chosen is drawn first
     std::vector<std::shared_ptr<Tab>> late;for(auto& t:pages)if(!IsRectEmpty(&t->due))late.push_back(t);
     std::sort(late.begin(),late.end(),[](const auto& a,const auto& b){return a->usedAt>b->usedAt;});
     const auto from=NativeChrome::Motion::Now();
@@ -772,6 +775,7 @@ void ApplyPages(){if(WorkspaceParked())return; /* a hidden profile's event: the 
             }
             if(moved&&!wait){
                 if(!Check(t->controller->put_Bounds(bounds),L"put_Bounds")){if(under)ReleaseDC(window,under);return;}t->placed=bounds;FullscreenStep(L"page "+std::to_wstring(t->serial)+L" "+RectText(bounds)+(show?L"":L" (hidden)"));} /* i18n-exempt: fullscreen log trace */
+            if(places[i].leaving||(show&&t->placedVisible!=1))latePagesFrom=NativeChrome::Motion::Now()+latePagesShownMs;
             if(t->placedVisible!=(int)show){if(!Check(t->controller->put_IsVisible(show),L"put_IsVisible"))return;t->placedVisible=show;FullscreenStep(L"page "+std::to_wstring(t->serial)+(show?L" shown":L" hidden"));} /* i18n-exempt: fullscreen log trace */
         }
     }
