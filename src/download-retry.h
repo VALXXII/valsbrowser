@@ -111,7 +111,7 @@ HRESULT RetryDownloadStarting(const std::weak_ptr<RetryJob>& weak, ICoreWebView2
         if (job && job->draining) { Log(L"DOWNLOAD retry: a late answer refused (after × or the timeout)"); CloseRetryView(job, false); }
         return S_OK;
     }
-    args->put_Handled(TRUE);   // the native list, never the engine's flyout
+    if (const HRESULT hr = args->put_Handled(TRUE); FAILED(hr)) Log(L"DOWNLOADS put_Handled failed hr=" + std::to_wstring((unsigned long)hr));   // the native list, never the engine's flyout
     auto* item = FindDownload(job->id); if (!item) { args->put_Cancel(TRUE); EndRetry(job); return S_OK; }
     std::wstring mime; { Com<ICoreWebView2DownloadOperation> op; LPWSTR text = nullptr; if (SUCCEEDED(args->get_DownloadOperation(&op.p)) && op.p && SUCCEEDED(op->get_MimeType(&text)) && text) mime = DL::CleanMime(text); CoTaskMemFree(text); }
     if (HtmlMime(mime) && !HtmlFile(*item)) { args->put_Cancel(TRUE); Log(L"DOWNLOAD retry refused: an HTML page instead of the file"); RetryFailed(job, I18n::Id::download_error_server); return S_OK; }

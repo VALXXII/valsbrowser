@@ -2452,7 +2452,7 @@ void AskPendingDownloads(){
 }
 HRESULT DownloadStarting(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab){
     if(halted||!args)return S_OK;
-    args->put_Handled(TRUE); // the native popover replaces WebView2's flyout
+    if(const HRESULT hr=args->put_Handled(TRUE);FAILED(hr))Log(L"DOWNLOADS put_Handled failed hr="+std::to_wstring((unsigned long)hr)); // the native popover replaces WebView2's flyout
     if(smoke){const auto target=base+L"\\smoke-download.txt";DeleteFileW(target.c_str());args->put_ResultFilePath(target.c_str());TrackDownload(args,tab);return S_OK;}
     if(settings.askWhereToSave){
         auto pending=std::make_shared<PendingDownload>();
