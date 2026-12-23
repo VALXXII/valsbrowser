@@ -66,7 +66,10 @@ static bool TitleBlank(const std::vector<UINT32>& p) { return p.empty() || std::
 static bool TitleOnlyTab(int tab) {
     const auto* r = TitleRegion(tab); if (!r) return false;
     RECT place = ChromePx(r->rect), dirty = TitleDirty(); InflateRect(&place, S(1) + 1, S(1) + 1);
-    return !IsRectEmpty(&dirty) && dirty.left >= place.left && dirty.top >= place.top && dirty.right <= place.right && dirty.bottom <= place.bottom && dirty.right - dirty.left >= S(40);
+    const bool only = !IsRectEmpty(&dirty) && dirty.left >= place.left && dirty.top >= place.top && dirty.right <= place.right && dirty.bottom <= place.bottom && dirty.right - dirty.left >= S(40);
+    if (!only) std::printf("     tab %d at %ld,%ld-%ld,%ld, repainted %ld,%ld-%ld,%ld; column mode %d, open over the page %d, hidden %d, window %.0f DIP\n", tab, place.left, place.top, place.right, place.bottom, dirty.left, dirty.top, dirty.right, dirty.bottom,
+        chrome.sidebar ? static_cast<int>(chrome.side.mode) : -1, chrome.sidebarOverlay, chrome.sideHidden, chrome.ClientWidth());
+    return only;
 }
 static void TitleWhole() { InvalidateRect(window, nullptr, FALSE); UpdateWindow(window); }
 // The picture is the window's last drawing: taking it draws nothing, and a title whose repaint is thrown away is NOT in it.
