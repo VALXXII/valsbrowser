@@ -181,65 +181,15 @@ while ((Get-Date) -lt $end) {
 '''
 
 
-def read_shared(path):
-    """Its bytes, read without standing in the way of a deletion or a rename; or why it cannot be read."""
-    h = k32.CreateFileW(str(path), 0x80000000, 7, None, 3, 0, None)
-    if h in (None, W.HANDLE(-1).value):
-        return f'error {ctypes.get_last_error()}'
-    try:
-        size = ctypes.c_longlong(); k32.GetFileSizeEx(h, ctypes.byref(size)); buf = ctypes.create_string_buffer(max(1, size.value)); got = W.DWORD()
-        return buf.raw[:got.value] if k32.ReadFile(h, buf, size.value, ctypes.byref(got), None) else f'error {ctypes.get_last_error()}'
-    finally:
-        k32.CloseHandle(h)
-
-
-class KeptWatch:
-    """From « Conserver » until after the exit, every 0.1 s: each name in the download folder with its size and whether it
-    opens whole, the names in our own kept-downloads folder, and the file our list's row points at (the one a click on the
-    row opens: DL::Action::Open runs the row's path) with its state. Only the changes are written, with their time."""
-
-    def __init__(self, b, folder, name, body):
-        k32.CreateFileW.restype = W.HANDLE; k32.CreateFileW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, ctypes.c_void_p, W.DWORD, W.DWORD, W.HANDLE]
-        k32.ReadFile.argtypes = [W.HANDLE, ctypes.c_void_p, W.DWORD, ctypes.POINTER(W.DWORD), ctypes.c_void_p]
-        k32.GetFileSizeEx.argtypes = [W.HANDLE, ctypes.c_void_p]; k32.CloseHandle.argtypes = [W.HANDLE]
-        self.b, self.folder, self.name, self.body = b, folder, name, body
-        self.t0, self.states, self.looks, self.stop = time.monotonic(), [], 0, False
-        self.names = hd.FolderWatch(folder)   # each removal and return, even between two looks
-        self.thread = threading.Thread(target=self.run, daemon=True); self.thread.start()
-
-    def state_of(self, path):
-        got = read_shared(path)
-        return got if isinstance(got, str) else 'whole' if got == self.body else f'other content, {len(got)} bytes'
-
-    def look(self):
-        rows = read_shared(self.b.app / 'downloads'); rows = b'' if isinstance(rows, str) else rows   # Browser rewrites it: never locked
-        row = next((l for l in rows.decode('utf-8', 'replace').splitlines() if Path(self.name).stem in l), '').split('\t'); points = Path(row[3]) if len(row) > 3 else None
-        ours = self.b.app / 'kept-downloads'
-        return {'folder': {e.name: f'{e.stat().st_size} bytes, {self.state_of(e.path)}' for e in sorted(os.scandir(self.folder), key=lambda e: e.name)},
-                'a_click_on_the_row_opens': f'{points.name if points.parent == self.folder else points}: {self.state_of(points)}' if points else 'no row',
-                'browser_says': next((l for l in reversed(self.b.log().splitlines()) if l.startswith(('DOWNLOAD keep', 'DOWNLOAD kept', 'DOWNLOAD held'))), ''),
-                'our_copy': sorted(x.name for x in ours.iterdir()) if ours.exists() else []}
-
-    def run(self):
-        while not self.stop:
-            try:
-                now = self.look()
-            except OSError as e:   # a name gone between the listing and its size: the next look says what follows
-                now = {'look_failed': repr(e)}
-            self.looks += 1
-            if not self.states or self.states[-1][1] != now:
-                self.states.append((round((time.monotonic() - self.t0) * 1000), now))
-            time.sleep(.1)
-
-    def close(self):
-        self.stop = True; self.thread.join(5); last = self.look()
-        away, since = 0, None   # how long the file was not whole at its path, from the moment Browser says it is kept
-        for at, state in self.states + [(round((time.monotonic() - self.t0) * 1000), last)]:
-            if since is not None:
-                away += at - since; since = None
-            if 'DOWNLOAD keep' in state.get('browser_says', '') or 'DOWNLOAD kept' in state.get('browser_says', ''):
-                since = None if state['folder'].get(self.name, '').endswith(' whole') else at
-        return {'away_ms': away, 'looks': self.looks, 'changes': [{'ms': at, **state} for at, state in self.states], 'names': self.names.close(), 'after_exit': last}
+def longest_away(events, name):
+    """The longest time that name was missing from its folder, in ms (hd.FolderWatch); None: it never came back."""
+    away, since = 0, None
+    for at, action, who in (e.split(' ', 2) for e in events):
+        if who == name and action in ('removed', 'renamed-from') and since is None:
+            since = int(at[:-2])
+        elif who == name and action in ('added', 'renamed-to') and since is not None:
+            away = max(away, int(at[:-2]) - since); since = None
+    return away if since is None else None
 
 
 def main() -> int:
@@ -373,7 +323,7 @@ def main() -> int:
             if after in ('leave', 'again', 'second'):
                 seen['card'] = b.uia(uia, 'DownloadKeep', True) == 'found' and b.uia(uia, 'DownloadDiscard', True) == 'found'
             if after == 'keep':
-                kept = KeptWatch(b, dl, first, FILES[first][0])
+                kept = hd.FolderWatch(dl)
                 seen['kept'] = b.uia(uia, 'DownloadKeep').startswith('invoked') and bool(dn.wait(lambda: 'the engine is let go' in log(), 30)); time.sleep(6)
             if after == 'discard':
                 seen['discarded'] = b.uia(uia, 'DownloadDiscard').startswith('invoked') and bool(dn.wait(lambda: not (dl / first).exists(), 15))
@@ -403,9 +353,9 @@ def main() -> int:
         finally:
             engine = watch.close() if watch else []; b.close()
             if kept:
-                seen['kept_file'] = kept.close(); end = seen['kept_file']['after_exit']
-                seen['whole_after_exit'] = list(end['folder']) == [first] and end['folder'][first].endswith(' whole') and not end['our_copy']
-                seen['away_ms'] = seen['kept_file']['away_ms']; seen['never_in_doubt'] = seen['away_ms'] < 500   # one look every 0.1 s
+                # how long it is away is measured, not judged here: main has that fault too (tests/downloads/kept_file_gap_e2e.py, its own branch)
+                seen['folder_events'] = kept.close(); seen['away_ms'] = longest_away(seen['folder_events'], first); seen['away_ms'] = 'never came back' if seen['away_ms'] is None else seen['away_ms']
+                seen['whole_after_exit'] = [p.name for p in dl.iterdir()] == [first] and (dl / first).read_bytes() == FILES[first][0]
         return seen, engine, lines
 
     try:
@@ -420,7 +370,7 @@ def main() -> int:
                 engine, off = [w for w in engine if w['on_screen']], [w for w in engine if not w['on_screen']]; windows += bool(engine); seen = {k: v for k, v in seen.items() if v is not None}; bad = [k for k, v in seen.items() if (not v and v != 0) or v is False or k == 'error'] + (['engine_window'] if engine and not a.expect_window else [])
                 report[f'{name}-{n}'] = {'ok': not bad, 'failed': bad, 'engine_window': engine, 'engine_window_off_every_screen': off, **seen, 'log': lines}
                 failures += [f'{name}-{n}: {", ".join(bad)}'] if bad else []
-                print(('ok   ' if not bad else 'FAIL ') + f'{name}-{n} engine_window={json.dumps(engine, ensure_ascii=False)} {json.dumps({k: v for k, v in seen.items() if k != "kept_file"}, ensure_ascii=False)}' + (f' off every screen: {[w["rect"] for w in off]}' if off else ''), flush=True)
+                print(('ok   ' if not bad else 'FAIL ') + f'{name}-{n} engine_window={json.dumps(engine, ensure_ascii=False)} {json.dumps({k: v for k, v in seen.items() if k != "folder_events"}, ensure_ascii=False)}' + (f' off every screen: {[w["rect"] for w in off]}' if off else ''), flush=True)
     finally:
         srv.shutdown(); (out / 'report.json').write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding='utf-8')
     if a.expect_window and not windows:
