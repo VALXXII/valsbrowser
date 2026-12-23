@@ -71,6 +71,14 @@ static bool TitleOnlyTab(int tab) {
         chrome.sidebar ? static_cast<int>(chrome.side.mode) : -1, chrome.sidebarOverlay, chrome.sideHidden, chrome.ClientWidth());
     return only;
 }
+// The first title Windows stores after the window's frame changed (created, resized) makes it repaint its caption's place,
+// once: at most the strip along the top, whatever the browser does. Taken alone here, so the checks below see our own part.
+static void TitleFrame(const std::string& when) {
+    static int n = 0; TitleSettle(); NativeUI::SetTextIfChanged(window, L"Cadre " + std::to_wstring(++n)); const RECT first = TitleDirty(); ValidateRect(window, nullptr);
+    NativeUI::SetTextIfChanged(window, L"Cadre " + std::to_wstring(++n)); const RECT second = TitleDirty(); ValidateRect(window, nullptr);
+    std::printf("     the window's title alone, %s: Windows repaints %ld,%ld-%ld,%ld the first time, %ld,%ld-%ld,%ld the next\n", when.c_str(), first.left, first.top, first.right, first.bottom, second.left, second.top, second.right, second.bottom);
+    TitleExpect(first.bottom <= S(42) && IsRectEmpty(&second), "the window's title alone, " + when + ": the top strip at most, then nothing");
+}
 static void TitleWhole() { InvalidateRect(window, nullptr, FALSE); UpdateWindow(window); }
 // The picture is the window's last drawing: taking it draws nothing, and a title whose repaint is thrown away is NOT in it.
 static bool TitleHonest() {
@@ -178,11 +186,12 @@ int wmain(int argc, wchar_t** argv) {
     settings.tabsPosition = BrowserSettings::TabsPosition::Top; ApplyLayout(); ShowWindow(window, SW_SHOWNORMAL); ShowWindow(window, SW_SHOW);   // the first call obeys the launcher (a hidden start would hide it)
     Layout(); TitlePump(1200); TitleExpect(IsWindowVisible(window), "the window is shown on its own desktop (a hidden one never paints)");
     // First on the window's own surface, as in the browser (the pictures below come from a bitmap in its place).
+    TitleFrame("shown");
     for (int turn = 1; turn <= 3; ++turn) for (const int tab : {2, 1}) { TitleSettle(); TabTitleChanged(pages[tab], L"Surface " + std::to_wstring(turn)); TitleExpect(TitleOnlyTab(tab), "the window's own surface, turn " + std::to_string(turn) + (tab == 1 ? ", the tab on screen" : ", another tab") + ": only its place is repainted"); }
     for (const UINT dpi : {96u, 144u}) { const std::string scale = " at " + std::to_string(dpi * 100 / 96) + " %";
         TitleExpect(TitleScale(dpi), "the window works" + scale);
         TitleExpect(TitleOnBitmap() && TitleHonest(), "a picture of the window that draws nothing and shows a missing repaint" + scale);
-        TitleDraws("tabs at the top" + scale, true); TitleNarrow("tabs at the top" + scale);
+        TitleFrame("tabs at the top" + scale); TitleDraws("tabs at the top" + scale, true); TitleNarrow("tabs at the top" + scale);
         settings.tabsPosition = BrowserSettings::TabsPosition::Side; ApplyLayout(); Layout(); TitlePump(1200); TitleExpect(chrome.side.mode == NativeChrome::Sidebar::Mode::Complete, "the column shows its titles" + scale); TitleDraws("side column" + scale, true);
         settings.tabsPosition = BrowserSettings::TabsPosition::Compact; ApplyLayout(); Layout(); TitlePump(1500); TitleExpect(chrome.side.mode == NativeChrome::Sidebar::Mode::Compact, "the column folds to its icons" + scale); TitleDraws("folded column" + scale, false);
         settings.tabsPosition = BrowserSettings::TabsPosition::Top; ApplyLayout(); Layout(); TitlePump(1200); }
