@@ -10,6 +10,7 @@ param(
 # anchor and saves a crop per case. A locked session makes captures fail: retried every minute
 # without touching anything else. Only this run's browser.exe is ever stopped.
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\..\agent-guard\agent-guard.ps1"   # no agent of this computer
 $BuildDir = (Resolve-Path $BuildDir).Path
 # A used build restores its last windows (another process over this one): start from a fresh build.
 if ((Test-Path "$BuildDir/profile") -or (Test-Path "$BuildDir/sessions")) { throw "$BuildDir already holds a profile: build into a new folder (tools/release/build.py --out ...)" }
@@ -93,7 +94,8 @@ function Case([string]$name, [hashtable]$anchor, [string]$cls, [int]$waitMs = 11
 }
 
 $port = 8766
-$session = "browser-session-2`n0`n2`n`"http://127.0.0.1:$port/music.html`"`n`"http://localhost:$port/sfx.html`"`n0`n"
+# Side by side: both pages play. (A restored tab that is not on screen loads at its first click only.)
+$session = "browser-session-2`n0`n2`n`"http://127.0.0.1:$port/music.html`"`n`"http://localhost:$port/sfx.html`"`n1`n0 2 0 1 1 1`n"
 [IO.File]::WriteAllText((Join-Path $BuildDir 'session'), $session)
 [IO.File]::WriteAllText($log, '')
 # Agent configs (Claude / Codex) of the real user are never read or written by this run.
@@ -105,7 +107,7 @@ try {
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--autoplay-policy=no-user-gesture-required'
     $keep = @{APPDATA = $env:APPDATA; CODEX_HOME = $env:CODEX_HOME}
     $env:APPDATA = "$sandbox\AppData"; $env:CODEX_HOME = "$sandbox\codex"
-    $browser = Start-Process (Join-Path $BuildDir 'browser.exe') -WorkingDirectory $BuildDir -PassThru
+    Use-AgentGuardBrowser { $script:browser = Start-Process (Join-Path $BuildDir 'browser.exe') -WorkingDirectory $BuildDir -PassThru }
     Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS; $env:APPDATA = $keep.APPDATA; if ($keep.CODEX_HOME) { $env:CODEX_HOME = $keep.CODEX_HOME } else { Remove-Item Env:CODEX_HOME }
     WaitFor 'AUDIO toolbar button shown' 40
     WaitFor 'AUDIO audible localhost' 40

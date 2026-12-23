@@ -331,6 +331,11 @@ def existing_fixtures() -> None:
     new_tab_out = ROOT / 'build/new-tab'
     new_tab_out.mkdir(parents=True, exist_ok=True)
     hosted('new_tab_test', [ROOT, new_tab_out])
+    # Restored tabs load at their first click: at the start only the tab on screen (both of a split view) asks for a page,
+    # nothing is lost over restarts, one page per tab whatever the clicks. Same host, same stand-in engine kind.
+    on_demand_out = ROOT / 'build/restore-on-demand'
+    on_demand_out.mkdir(parents=True, exist_ok=True)
+    hosted('on_demand_test', [ROOT, on_demand_out])
     # The « À propos de Browser » B window it opens (src/modal.h Kind::About, src/about-icons.h; Paper 257B-0): layout
     # values, the six update states, tile actions, Tab order, focus styles, FR/EN, profile colours. Screen-free: laid out
     # with ShowHiddenForTest (never shown nor activated), pictures drawn off screen.

@@ -11,11 +11,16 @@ namespace BrowserSession {
 // Split view groups (design/split-view.md): tab indices in panel order, their
 // orientation (0 side by side, 1 stacked) and relative weights.
 struct Group { int orientation=0; std::vector<int> members; std::vector<float> weights; };
-struct State { std::vector<std::string> urls; int active=0; std::vector<Group> groups; };
+// `titles`: one per tab, or none at all. A restored tab that is not on screen loads at its first click: its title is
+// known from here until then.
+struct State { std::vector<std::string> urls; int active=0; std::vector<Group> groups; std::vector<std::string> titles={}; };
 // An address longer than this (a `data:` image or document of several megabytes) is never written and, in an older
 // file, read as a new tab: the other tabs always come back (before: one such address cost the whole session).
 inline constexpr size_t MaxUrlBytes=1024*1024;
-// Format 2 = format 1 + a trailing group list. Format 1 files are still read.
+inline constexpr size_t MaxTitleBytes=512;   // a longer title is cut, on a whole UTF-8 character
+inline std::string CutTitle(const std::string& s){if(s.size()<=MaxTitleBytes)return s;size_t n=MaxTitleBytes;while(n>0&&(static_cast<unsigned char>(s[n])&0xC0)==0x80)--n;return s.substr(0,n);}
+// Format 2 = format 1 + a trailing group list. Format 1 files are still read. The titles follow the groups: a version
+// older than them stops reading before, so a file goes from one version to the other both ways.
 inline void Write(std::ostream& out,const State& state){
     out << "browser-session-2\n" << state.active << '\n' << state.urls.size() << '\n';
     for(const auto& url:state.urls)out << std::quoted(url.size()>MaxUrlBytes?std::string():url) << '\n';
@@ -25,6 +30,10 @@ inline void Write(std::ostream& out,const State& state){
         for(size_t i=0;i<g.members.size();++i)out << ' ' << g.members[i] << ' ' << (i<g.weights.size()?g.weights[i]:1.f);
         out << '\n';
     }
+    bool titled=false;for(const auto& t:state.titles)titled=titled||!t.empty();
+    if(!titled||state.titles.size()!=state.urls.size())return;
+    out << "titles " << state.titles.size() << '\n';
+    for(const auto& t:state.titles)out << std::quoted(CutTitle(t)) << '\n';
 }
 inline State Read(std::istream& in){
     State state;std::string version;int count=0;
@@ -41,6 +50,10 @@ inline State Read(std::istream& in){
         for(int i=0;i<n;++i){int m=0;float w=0;if(!(in>>m>>w)||m<0||m>=count||!std::isfinite(w)||w<=0||!used.insert(m).second)return state;group.members.push_back(m);group.weights.push_back(w);}
         parsed.push_back(std::move(group));
     }
-    state.groups=std::move(parsed);return state;
+    state.groups=std::move(parsed);
+    // Damaged or incomplete titles never cost the tabs nor the groups: the titles alone are dropped.
+    std::string tag;int n=0;if(!(in>>tag>>n)||tag!="titles"||n!=count)return state;
+    std::vector<std::string> titles;for(int i=0;i<n;++i){std::string t;if(!(in>>std::quoted(t)))return state;titles.push_back(CutTitle(t));}
+    state.titles=std::move(titles);return state;
 }
 }
