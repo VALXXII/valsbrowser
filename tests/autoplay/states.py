@@ -47,7 +47,24 @@ class Session:
         self.b, self.cdp = b, R.free_port(); b.start(self.cdp, args); self.guard = G.watch(b.pid, b.env(self.cdp), log=b.log, work=b.home)
 
     def page(self, url, seconds=60):
-        return A.ws_for(self.cdp, url, seconds)
+        """The page of this address a person sees. A restart can reopen the same address in two tabs: the hidden one loads
+        no video yet, so only the shown one is asked, once its own document is there."""
+        end = time.time() + seconds; seen = []
+        while time.time() < end:
+            seen = []
+            for t in R.page_targets(self.cdp):
+                if not t.get('url', '').startswith(url):
+                    continue
+                try:
+                    ws = R.WS(t['webSocketDebuggerUrl'])
+                except OSError as e:   # closed since the list was read
+                    seen.append(f'no answer ({e})'); continue
+                state = A.ev(ws, 'location.href+" "+document.visibilityState+" "+document.readyState')
+                if state == f'{url} visible complete':
+                    return ws
+                seen.append(state); ws.close()
+            time.sleep(0.2)
+        raise RuntimeError(f'no visible page {url} in {seconds} s (seen: {seen or "none"}): read prototype.log in the test copy')
 
     def command(self, n):
         h = self.b.main_window(); self.b.desk(lambda: R.u32.PostMessageW(h, SHORTCUT, n, 0))
@@ -128,7 +145,8 @@ def engine(a, base):
         failed = [l for l in b.log.read_text(encoding='utf-8', errors='replace').splitlines() if 'options-mismatch' in l]
         print(f'old window left open, new one started: engines {switches(b.app)}'); check(not failed, 'an old window left open: the new window opens (no « profile already in use »)')
         s2.end(); s.end(); swap(b, a.new, a.new_policy); s = Session(b); ws = s.page(url); time.sleep(5)
-        check(switches(b.app) == [GOOD] and playing(ws), 'once every window was closed: the next start has the new rule'); ws.close(); s.end()
+        now, starts = switches(b.app), playing(ws)
+        check(now == [GOOD] and starts, f'once every window was closed: the next start has the new rule ({now}, silent video {"starts" if starts else "still"})'); ws.close(); s.end()
         # the browser killed, its old engine still ending, the new version started at once
         swap(b, a.old, a.old_policy); s = Session(b); s.page(url).close(); time.sleep(3); s.guard.stop()
         R.k32.TerminateProcess(b.hproc, 1); left = switches(b.app); job = b.job; b.pid, b.hproc, b.job = 0, None, None
