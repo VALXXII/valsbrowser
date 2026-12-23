@@ -143,6 +143,14 @@ int wmain(int argc, wchar_t** argv) {
     {   history.Record(L"https://one.test/a", L"One, from the history", 1000); BrowserSession::State old = five; old.titles.clear(); const std::string text = DemandText(old); DemandWrite(text); DemandStart();
         DemandExpect(pages.size() == 5 && pages[0]->title == L"One, from the history" && pages[1]->title == AddressBar::SiteOf(L"https://two.test/"), "a session of the published version: the tabs named from the history, else by their site");
         SaveSession(); DemandExpect(DemandFile() == text, "  … nothing opened: the file is still the published version's, byte for byte"); }
+    // 8b. Windows ends the session (no close) while tabs wait: the title just changed is written, the waiting tabs are not
+    // loaded, get no visit, and stay in the session as they were (src/history-save.h HistoryEndSession).
+    {   DemandWrite(DemandText(five)); DemandStart(); const int asked = demandEngine.creates; auto t = Active(); history.Record(t->uri, L"Before", 1000);
+        TabTitleChanged(t, L"Changed just before the end"); SendMessageW(window, WM_ENDSESSION, TRUE, 0);
+        std::ifstream in(std::filesystem::path(HistoryFile()), std::ios::binary); const std::string kept((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        int visited = 0; for (auto& p : pages) if (p != t && !p->home && p->uri != L"https://one.test/a" && kept.find(::Utf8(p->uri)) != std::string::npos) ++visited;
+        DemandExpect(kept.find("Changed just before the end") != std::string::npos && !visited, "Windows ends the session: the last title is in the history, no waiting tab is (" + std::to_string(visited) + ")");
+        DemandPump(80); DemandExpect(demandEngine.creates == asked && DemandFile() == DemandText(five), "  … no waiting tab loaded, all five in the session as they were"); }
     // 9. 128 tabs, the saved one in the middle, and a link that no longer fits: the saved tab stays on screen.
     {   BrowserSession::State full; for (int i = 0; i < 128; ++i) { full.urls.push_back("https://n" + std::to_string(i) + ".test/"); full.titles.push_back("N" + std::to_string(i)); } full.active = 60; DemandWrite(DemandText(full));
         const int asked = DemandStart(L"https://link.test/"); DemandExpect(asked == 1 && pages.size() == 128 && current == 60, "128 tabs and a link that no longer fits: one page, the saved tab's (" + std::to_string(asked) + " asked, tab " + std::to_string(current) + ")");
