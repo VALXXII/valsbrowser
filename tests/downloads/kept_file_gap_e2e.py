@@ -2,15 +2,20 @@
 local server only.
 
     python tests/downloads/kept_file_gap_e2e.py --app <built app dir> --out <dir under build/> [--repeat 10] [--reduced]
-           [--seconds 12] [--base-exe <a program>] [--desktop hidden|visible] [--case kept|ordinary|stuck]
+           [--seconds 12] [--base-exe <a program>] [--desktop hidden|visible] [--case kept|ordinary|stuck|again]
+           [--signed-exe <a signed, well-known program>]
 
 Cases, each with the longest time Browser's main window did not answer (`block_ms`), and the longest found inside Windows'
 own search for the program's icon (`icon_block_ms`, SHGetFileInfoW in the main thread's calls), before the closing:
   - kept (default): « Conserver » on a held program, below;
-  - ordinary: a program the engine is not asking about. The reputation service answers nothing in this test's engine
-    (as held_download_e2e card-slow-check), so that it completes by itself, about 20 s after its last byte;
-  - stuck: that program's row shown again after a restart while the file is held as an antivirus holds one it has never
-    seen (whoever opens it waits: a batch oplock not answered). The window answers all along, and closing it does not wait.
+  - ordinary: --signed-exe, served unchanged: the engine lets it through by itself or the case says it was held (nothing
+    is switched off to get it through);
+  - stuck: the same program's row (kept with « Conserver » if it was held) shown again after a restart while the file is
+    held as an antivirus holds one it has never seen (whoever opens it waits: a batch oplock not answered). The window
+    answers all along, and closing it does not wait;
+  - again: « Conserver », then closed at once and started again as soon as the window has gone: how long the first process
+    lives on after its window, and whether the second one comes up with its page meanwhile. The fresh program is held up
+    by the real antivirus in some runs only (`icon_stuck_at_close`).
 
 After « Conserver » the engine removes its file and Browser puts it back from its own copy (src/main.cpp WatchKept, a look
 every 0.1 s). Seen on main on 23 December 2026: once in 10 runs the file came back after 8.4 s only. Per run: the file away
@@ -19,7 +24,7 @@ less than 0.5 s, then whole and alone in the folder once Browser has closed. Wha
 its profile, sealed home, agent guard, one job object). The downloaded program is never run.
 """
 from __future__ import annotations
-import argparse, ctypes, ctypes.wintypes as W, http.server, importlib.util, json, os, shutil, socket, sys, threading, time
+import argparse, ctypes, ctypes.wintypes as W, http.server, importlib.util, json, os, shutil, sys, threading, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -257,7 +262,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(); ap.add_argument('--app', required=True); ap.add_argument('--out', required=True); ap.add_argument('--repeat', type=int, default=10)
     ap.add_argument('--reduced', action='store_true', help="Browser's « Réduire les animations » on"); ap.add_argument('--seconds', type=float, default=12, help='watched after « Conserver »')
     ap.add_argument('--base-exe', default='', help='a small program: each run downloads it with 64 random bytes added (default: one compiled per run)')
-    ap.add_argument('--case', choices=('kept', 'ordinary', 'stuck'), default='kept')
+    ap.add_argument('--case', choices=('kept', 'ordinary', 'stuck', 'again'), default='kept'); ap.add_argument('--signed-exe', default='')
     ap.add_argument('--desktop', choices=('hidden', 'visible'), default='hidden'); a = ap.parse_args()
     src, out = Path(a.app).resolve(), Path(a.out).resolve(); shutil.rmtree(out, ignore_errors=True); out.mkdir(parents=True); work = out / 'work'; work.mkdir()
     uia = work / 'uia.ps1'; uia.write_text(hd.UIA, encoding='utf-8')
@@ -265,8 +270,9 @@ def main() -> int:
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     desk = hd.Desk(a.desktop == 'hidden'); report, bad = {}, []
     hd.FILES['plain.bin'] = (os.urandom(150000), 'plain-control.bin')
-    silent = socket.socket(); silent.bind(('127.0.0.1', 0)); silent.listen(64)   # accepts, never answers
-    no_reputation = f'--host-resolver-rules="MAP *smartscreen* 127.0.0.1:{silent.getsockname()[1]}"' if a.case != 'kept' else ''
+    signed = a.case in ('ordinary', 'stuck')
+    if signed and not Path(a.signed_exe).is_file():
+        ap.error('--case ordinary and stuck need --signed-exe')
     settings = 'reduce-motion=1\n' if a.reduced else ''
 
     def ready(b):
@@ -283,39 +289,67 @@ def main() -> int:
         k32.WaitForSingleObject(b.pi.hProcess, 30000); return round((time.monotonic() - t) * 1000)
 
     def one(n):
-        name = f'kept-{n}.exe'; body = Path(a.base_exe).read_bytes() + os.urandom(64) if a.base_exe else hd.fresh_exe(work, f'kept_{n}')
+        name = Path(a.signed_exe).name if signed else f'kept-{n}.exe'; body = Path(a.signed_exe).read_bytes() if signed else Path(a.base_exe).read_bytes() + os.urandom(64) if a.base_exe else hd.fresh_exe(work, f'kept_{n}')
         hd.FILES[name] = (body, name); app = out / f'run-{n}' / 'app'; app.mkdir(parents=True); dl = out / f'run-{n}' / 'downloads'; dl.mkdir()
         for f in ('browser.exe', 'WebView2Loader.dll', 'version.json'):
             if (src / f).exists():
                 shutil.copy2(src / f, app / f)
         shutil.copytree(src / 'assets', app / 'assets')
-        b = hd.Browser(app, base, dl, desk, extra_args=no_reputation, extra_settings=settings); watch, r, exit_ms = None, {}, None
-        if a.case != 'kept':
-            return unheld(b, name, body, app, dl)
+        b = hd.Browser(app, base, dl, desk, extra_settings=settings); watch, r, facts, exit_ms = None, {}, {}, None
+        if signed:
+            return known_program(b, name, body, app, dl)
         try:
             op = ready(b); dn.ev(op, f"location.href='{base}/{name}'")
             r['held'] = bool(dn.wait(lambda: 'DOWNLOAD held by the engine' in b.log(), 40)); watch = KeptWatch(b, dl, name, body, desk, work)
             r['kept'] = b.uia(uia, 'DownloadKeep').startswith('invoked') and bool(dn.wait(lambda: 'the engine is let go' in b.log(), 30))
-            time.sleep(a.seconds); watch.closing = watch.ms(); exit_ms = leave(b)
+            if a.case == 'again':
+                time.sleep(.5); watch.closing = watch.ms(); r['second_comes_up'], facts = start_again(b)
+            else:
+                time.sleep(a.seconds); watch.closing = watch.ms(); exit_ms = leave(b)
         finally:
             b.close()
             seen = watch.close() if watch else {}
-        end = seen['after_exit']; r['back_in_time'] = seen['away_ms'] < 500
+        end = seen['after_exit']
+        if a.case == 'again':
+            seen['icon_stuck_at_close'] = any(s['ms'] >= watch.closing - 300 and any('PrivateExtractIcons' in c for c in s.get('calls', [])) for s in seen['main_thread'])   # main; with the repair: first_process_ended_ms
+        else:
+            r['back_in_time'] = seen['away_ms'] < 500
         r['whole_after_exit'] = end == {'folder': {name: 'whole'}, 'our_copy': []}
-        return {'ok': all(r.values()), **r, **seen, 'exit_ms': exit_ms, 'log': [l for l in b.log().splitlines() if l.startswith('DOWNLOAD')]}
+        return {'ok': all(r.values()), **r, **facts, **seen, 'exit_ms': exit_ms, 'log': [l for l in b.log().splitlines() if l.startswith('DOWNLOAD')]}
 
-    def unheld(b, name, body, app, dl):
+    def start_again(b):
+        """Closed, then started again as soon as the window has gone, as a person would."""
+        t = time.monotonic(); ms = lambda: round((time.monotonic() - t) * 1000); windows = lambda pid: desk.run(lambda: hd.windows_of(pid, 'LisiereBrowser')) or []
+        alive = lambda pi: k32.WaitForSingleObject(pi.hProcess, 0) == 0x102
+        for h in windows(b.pid):
+            u32.PostMessageW(h, hd.WM_CLOSE, 0, 0)
+        dn.wait(lambda: not any(u32.IsWindowVisible(h) for h in windows(b.pid)), 30); r = {'window_gone_ms': ms(), 'first_alive_when_started_again': alive(b.pi)}
+        loaded = b.log().count(f'NAVIGATION OK {base}/page'); second = b.open_window(); first_ms, page_ms = None, None
+        while ms() < 40000 and (first_ms is None or page_ms is None):
+            if first_ms is None and not alive(b.pi):
+                first_ms = ms()
+            if page_ms is None and windows(second.dwProcessId) and b.log().count(f'NAVIGATION OK {base}/page') != loaded:
+                page_ms = ms()
+            time.sleep(.02)
+        r.update(first_process_ended_ms=first_ms, second_page_ms=page_ms); up = page_ms is not None and alive(second); time.sleep(3)
+        b.close_window(second); k32.CloseHandle(second.hProcess); k32.CloseHandle(second.hThread); return up, r
+
+    def known_program(b, name, body, app, dl):
         watch, r, exit_ms, seen, held = None, {}, None, {}, None
         try:
             op = ready(b); watch = KeptWatch(b, dl, name, body, desk, work) if a.case == 'ordinary' else None; dn.ev(op, f"location.href='{base}/{name}'")
-            r['completed'] = bool(dn.wait(lambda: f'DOWNLOAD state=2 {name}' in b.log(), 60)); r['never_held'] = 'DOWNLOAD held by the engine' not in b.log()
+            was_held = lambda: 'DOWNLOAD held by the engine' in b.log(); dn.wait(lambda: f'DOWNLOAD state=2 {name}' in b.log() or was_held(), 60)
+            if a.case == 'ordinary':
+                r['let_through'] = not was_held() and f'DOWNLOAD state=2 {name}' in b.log()
+            elif was_held():   # the row is what matters here
+                r['kept'] = b.uia(uia, 'DownloadKeep').startswith('invoked') and bool(dn.wait(lambda: 'DOWNLOAD kept file given back' in b.log(), 30))
             time.sleep(a.seconds if watch else 1)
             if watch:
                 watch.closing = watch.ms(); exit_ms = leave(b)
         finally:
             b.close(); seen = watch.close() if watch else {}
         if a.case == 'stuck':
-            b = hd.Browser(app, base, dl, desk, extra_args=no_reputation, extra_settings=settings); watch = None
+            b = hd.Browser(app, base, dl, desk, extra_settings=settings); watch = None
             try:
                 op = ready(b); held = HeldFile(dl / name); watch = KeptWatch(b, dl, 'plain-control.bin', b'', desk, work)
                 dn.ev(op, f"location.href='{base}/plain.bin'")   # any download shows the panel, and the program's row in it
@@ -337,7 +371,7 @@ def main() -> int:
             except Exception as e:   # noqa: BLE001  one run's failure is reported, the others still run
                 v = {'ok': False, 'error': repr(e)}
             report[f'run-{n}'] = v; bad += [n] if not v['ok'] else []
-            print(('ok   ' if v['ok'] else 'FAIL ') + f"run-{n} {a.case} away {v.get('away_ms')} ms, no answer {v.get('block_ms')} ms, of it for the icon {v.get('icon_block_ms')} ms, exit {v.get('exit_ms')} ms, " + json.dumps({k: v[k] for k in ('error', 'held', 'kept', 'completed', 'never_held', 'someone_waits_for_the_file', 'closed_while_held', 'window_answers', 'whole_after_exit', 'slow', 'looks', 'pings', 'disk') if k in v}, ensure_ascii=False)
+            print(('ok   ' if v['ok'] else 'FAIL ') + f"run-{n} {a.case} away {v.get('away_ms')} ms, no answer {v.get('block_ms')} ms, of it for the icon {v.get('icon_block_ms')} ms, exit {v.get('exit_ms')} ms, " + json.dumps({k: v[k] for k in ('error', 'held', 'kept', 'let_through', 'window_gone_ms', 'first_alive_when_started_again', 'first_process_ended_ms', 'second_page_ms', 'second_comes_up', 'icon_stuck_at_close', 'someone_waits_for_the_file', 'closed_while_held', 'window_answers', 'whole_after_exit', 'slow', 'looks', 'pings', 'disk') if k in v}, ensure_ascii=False)
                   + (f", main thread read {len(v['main_thread'])} times" if v.get('main_thread') else ''), flush=True)
     finally:
         srv.shutdown(); (out / 'report.json').write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding='utf-8')

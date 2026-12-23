@@ -217,14 +217,15 @@ public:
             if (icon.ok) target->CreateBitmap(D2D1::SizeU(icon.width, icon.height), icon.bgra.data(), icon.width * 4, props, &bitmap);
             return bitmap;
         };
-        if (OwnIcon(item)) {
-            auto found = icons_.find(item.path); if (found != icons_.end()) return found->second;
-            if (auto icon = Icons::Service::Get().Lookup(item.path, large, notify, ThumbnailMessage)) if (auto* bitmap = bitmapOf(*icon)) return icons_[item.path] = bitmap;
-        }
+        const bool own = OwnIcon(item);
+        if (own) { auto found = icons_.find(item.path); if (found != icons_.end()) return found->second; }
+        // The type's first, before the worker may be stuck inside the same part of Windows.
         const auto ext = Extension(item.path); const std::wstring key = ext.empty() ? L".file" : ext;
-        auto found = icons_.find(key); if (found != icons_.end()) return found->second;
-        Icons::Icon icon; Icons::Read(wic, key, true, large, icon);
-        return icons_[key] = bitmapOf(icon);
+        auto type = icons_.find(key);
+        if (type == icons_.end()) { Icons::Icon icon; Icons::Read(wic, key, true, large, icon); type = icons_.emplace(key, bitmapOf(icon)).first; }
+        ID2D1Bitmap* const shown = type->second;
+        if (own) if (auto icon = Icons::Service::Get().Lookup(item.path, large, notify, ThumbnailMessage)) if (auto* bitmap = bitmapOf(*icon)) return icons_[item.path] = bitmap;
+        return shown;
     }
     // The list as it is: the icon of a file no longer in it (removed, moved, deleted) goes, a late answer for it too.
     void PruneIcons(const std::vector<Item>& items, bool again) {
@@ -232,6 +233,7 @@ public:
         Icons::Service::Get().Retain(files, again);
         for (auto it = icons_.begin(); it != icons_.end();) if (it->first[0] != L'.' && !files.count(it->first)) { Drop(it->second); it = icons_.erase(it); } else ++it;
     }
+    bool IconKnownForTest(const std::wstring& key) const { const auto it = icons_.find(key); return it != icons_.end() && it->second; }
     void ForgetIcons() { for (auto& icon : icons_) Drop(icon.second); icons_.clear(); DropThumbs(); }
     // Shell icon lookups cost milliseconds: resolve them before a motion needs them. Image rows: the files
     // already decoded are checked again (changed on disk: decoded again), the first rows' are asked for now.
@@ -782,8 +784,12 @@ protected:
         Record(now);
         return moving;
     }
+    // An icon came: those of files no longer listed go. Never while a removed row fades out, it keeps its picture to the end.
+    bool pruneIcons_ = false;
+    void PruneIcons() { pruneIcons_ = !ghosts_.empty(); if (items_ && !pruneIcons_) view_.PruneIcons(*items_, false); }
     void Prune(Motion::Time now) {
         ghosts_.erase(std::remove_if(ghosts_.begin(), ghosts_.end(), [now](const Ghost& g) { return !g.open.Moving(now); }), ghosts_.end());
+        if (pruneIcons_) PruneIcons();
         for (auto it = glides_.begin(); it != glides_.end();) { if (!it->second.offset.Moving(now) && !it->second.open.Moving(now)) it = glides_.erase(it); else ++it; }
     }
     // A frame with ghosts paints them after the list, from their own copy of their item.
@@ -1079,7 +1085,7 @@ protected:
         const float scale = 96.f / Dpi();
         switch (msg) {
         case WM_ERASEBKGND: return 1;
-        case View::ThumbnailMessage: if (items_) view_.PruneIcons(*items_, false); Invalidate(); return 0;   // an image row's thumbnail, or a program's own icon, is ready
+        case View::ThumbnailMessage: PruneIcons(); Invalidate(); return 0;   // an image row's thumbnail, or a program's own icon, is ready
         case WM_PAINT: { PAINTSTRUCT ps; BeginPaint(h, &ps); PaintNow(); EndPaint(h, &ps); return 0; }
         case WM_SIZE: chrome_.Resize(); Invalidate(); return 0;
         case WM_MOUSEACTIVATE: return MA_ACTIVATE;
@@ -1159,6 +1165,7 @@ public:
     bool RelayoutForTest(Motion::Time now) { return Relayout(now, true); }
     Slot RowForTest(int id, Motion::Time now) const { for (const auto& slot : Slots(now)) if (slot.kind == SlotKind::Row && (*items_)[slot.index].id == id) return slot; Slot none; none.opacity = 0; none.top = -1e6f; return none; }
     std::size_t GhostsForTest() const { return ghosts_.size(); }
+    bool IconKnownForTest(const std::wstring& key) const { return view_.IconKnownForTest(key); }
     bool GlidingForTest(Motion::Time now) const { return Gliding(now); }
     void PruneForTest(Motion::Time now) { Prune(now); }
     static constexpr UINT InvokeMessageForTest() { return InvokeMessage; }
