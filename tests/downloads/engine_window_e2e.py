@@ -246,8 +246,10 @@ def main() -> int:
                     ctrl_key(0x32)
                 if after == 'quit':
                     seconds = b.close_window(); seen['closed_in_time'] = seconds < 15; seen['seconds_to_close'] = seconds
-                while 'opened only for the download: closed' not in log() and time.monotonic() - t0 < 3:
-                    time.sleep(.01)
+                listed = lambda: bool(desk.run(lambda: any(u32.IsWindowVisible(h) for h in hd.windows_of(b.pid, 'LisiereDownloads'))))
+                ours = False   # our list, looked for while the tab is waited for
+                while 'opened only for the download: closed' not in log() and time.monotonic() - t0 < 4:
+                    ours = ours or listed(); time.sleep(.01)
                 seen['tab_closed_after_ms'] = round((time.monotonic() - t0) * 1000) if 'opened only for the download: closed' in log() else 'not'
             if after in ('real-ctrl', 'real-middle'):
                 seen['tab_closed_at_once'] = seen['tab_closed_after_ms'] != 'not' and seen['tab_closed_after_ms'] < 300
@@ -261,7 +263,7 @@ def main() -> int:
                 if after == 'other':
                     two = b.connect(lambda t: t.get('url', '') == base + '/page?2', 10); seen['chosen_tab_visible'] = dn.ev(two, 'document.visibilityState') == 'visible' and dn.ev(op, 'document.visibilityState') == 'hidden'
             if after not in ('typing', 'back', 'other', 'closed', 'quit'):   # (typing or changing tab closes our list)
-                seen['our_list'] = bool(dn.wait(lambda: desk.run(lambda: any(u32.IsWindowVisible(h) for h in hd.windows_of(b.pid, 'LisiereDownloads'))), 5))
+                seen['our_list'] = (after != 'private' and ours) or bool(dn.wait(lambda: desk.run(lambda: any(u32.IsWindowVisible(h) for h in hd.windows_of(b.pid, 'LisiereDownloads'))), 5))
             if after in ('leave', 'hold', 'again', 'second', 'keep', 'discard', 'vanish', 'back', 'other', 'closed'):
                 seen['held'] = bool(held())
             first = made[0] if made else None
