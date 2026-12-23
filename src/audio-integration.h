@@ -162,27 +162,10 @@ bool AudioIconPlace(D2D1_RECT_F& box,RECT& px){
     box=ChromeClient(r);const float s=chrome.dpi/96.f;px={(LONG)std::floor(box.left*s),(LONG)std::floor(box.top*s),(LONG)std::ceil(box.right*s),(LONG)std::ceil(box.bottom*s)};
     RECT c{};GetClientRect(window,&c);RECT in{};return IntersectRect(&in,&px,&c)&&EqualRect(&in,&px);
 }
-// Can somebody see the icon? Not while the window is hidden, minimised, on another desktop (cloaked), entirely behind
-// other windows where the icon is, or while the session is locked. Read again at most every AudioSeenMs.
-constexpr long long AudioSeenMs=250,AudioUnseenMs=500;
-bool AudioIconCovered(){
-    RECT r=ChromePx(chrome.AudioIconDirty());MapWindowPoints(window,nullptr,reinterpret_cast<POINT*>(&r),2);
-    for(POINT p:{POINT{r.left+1,r.top+1},POINT{r.right-2,r.top+1},POINT{r.left+1,r.bottom-2},POINT{r.right-2,r.bottom-2},POINT{(r.left+r.right)/2,(r.top+r.bottom)/2}}){
-        if(!MonitorFromPoint(p,MONITOR_DEFAULTTONULL))continue;   // off every screen
-        HWND h=WindowFromPoint(p);h=h?GetAncestor(h,GA_ROOT):nullptr;
-        if(!h||h==window||(GetWindowLongW(h,GWL_EXSTYLE)&WS_EX_LAYERED))return false;   // ours, or one that may let it through
-    }
-    return true;
-}
-bool AudioIconSeen(NativeChrome::Motion::Time now,bool again=false){
-    static bool seen=true;static NativeChrome::Motion::Time at{};
-    if(!window||sessionLocked||motionMinimized||!IsWindowVisible(window)||IsIconic(window)){at={};return false;}
-    if(!again&&at!=NativeChrome::Motion::Time{}&&AU::Ms(at,now)<AudioSeenMs)return seen;
-    DWORD cloaked=0;if(FAILED(DwmGetWindowAttribute(window,DWMWA_CLOAKED,&cloaked,sizeof(cloaked))))cloaked=0;
-    const bool was=seen;seen=!cloaked&&!AudioIconCovered();at=now;
-    if(was!=seen)Log(seen?L"AUDIO icon seen again":L"AUDIO icon out of sight: its animation rests");
-    return seen;
-}
+// Can somebody see the icon? Not while the window is hidden or minimised, or while the session is locked: an event brings each
+// of these back, and the window paints the current step at once. Nothing announces the return of a window that was covered
+// or on another desktop: the icon would come back on an old step, then jump, so there it goes on.
+bool AudioIconSeen(){return window&&!sessionLocked&&!motionMinimized&&IsWindowVisible(window)&&!IsIconic(window);}
 void AudioWatchSession(bool on){   // locked / unlocked (WM_WTSSESSION_CHANGE); wtsapi32 bound at run time like winhttp
     static bool watching=false;if(on==watching||!window)return;
     HMODULE m=LoadLibraryExW(L"wtsapi32.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);if(!m)return;
@@ -243,18 +226,15 @@ void AudioLayerAfterPaint(){
 void AudioFrame(NativeChrome::Motion::Time now){
     // A reduced-motion switch while the meter loops lands here first: the icon goes static at once.
     chrome.audioIcon.Update(audioToolbar.Music(),now,motion.ReducedMotion());chrome.audioIcon.Settle(now);
-    if(chrome.audioIcon.Animating()&&!AudioIconSeen(now))return;   // out of sight: nothing to draw (the loop's place follows the time)
+    if(chrome.audioIcon.Animating()&&!AudioIconSeen())return;   // out of sight: nothing to draw (the loop's place follows the time)
     if(AudioLayerStep(chrome.audioIcon.At(now),now))return;
     // Repaint only when the pose (frame, glyph, emphasis, fade) differs from the last one sent: a 14 fps
     // loop costs 14 small paints a second whatever the display rate or the other motion ticking.
     static NativeChrome::Audio::IconPose painted;static bool known=false;const auto pose=chrome.audioIcon.At(now);if(!known||pose!=painted){InvalidateAudioIcon();painted=pose;known=true;}
 }
 NativeChrome::Motion::Wake AudioNextWake(NativeChrome::Motion::Time now){
-    if(!chrome.audioShown)return {};const auto wake=chrome.audioIcon.NextWake(now);if(!wake.delay||!chrome.audioIcon.Animating()||AudioIconSeen(now))return wake;
-    // Out of sight. Minimised, hidden or locked: the event that brings the window back schedules the next step. Covered or
-    // on another desktop: nothing announces the return, so look again now and then (no drawing).
-    if(sessionLocked||motionMinimized||!window||!IsWindowVisible(window))return {};
-    return {NativeChrome::Motion::Milliseconds(AudioUnseenMs),false};
+    if(!chrome.audioShown)return {};const auto wake=chrome.audioIcon.NextWake(now);if(!wake.delay||!chrome.audioIcon.Animating()||AudioIconSeen())return wake;
+    return {};   // minimised, hidden or locked: the event that brings the window back schedules the next step
 }
 
 // A window.open target's initial document script (scrollbar, vault): one readiness step each (popup-target.h).

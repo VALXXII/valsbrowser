@@ -4,7 +4,8 @@
 //   1. a tab plays sound: the window paints the icon at its usual rhythm, in the top bar, the side column and the compact
 //      column; the surface never exists, and no other window is touched (the closed dialogs got their opacity again at each
 //      step: most of the cost);
-//   2. the icon rests while nobody can see it (minimised, hidden, covered, session locked) and moves again after;
+//   2. the icon rests while nobody can see it (minimised, hidden, session locked) and moves again after; covered by
+//      another window it goes on, because nothing announces the return (it came back on an old step, then jumped);
 //      silence and reduced motion leave a still icon;
 //   3. the button keeps its place;
 //   4. every step (intro, 72 of the loop, outro) at 100, 125, 150 and 200 %, in both layouts, at rest, under the pointer
@@ -155,7 +156,7 @@ int wmain(int argc, wchar_t** argv) {
     SendMessageW(window, 0x02B1, 7, 0); rests("session locked", 200); SendMessageW(window, 0x02B1, 8, 0); moves("unlocked");
     {   RECT r{}; GetWindowRect(window, &r); WNDCLASSW oc{}; oc.lpfnWndProc = DefWindowProcW; oc.hInstance = instance; oc.lpszClassName = L"IconTestCover"; RegisterClassW(&oc);   // not STATIC: it lets hits through
         HWND over = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"IconTestCover", L"", WS_POPUP | WS_VISIBLE, r.left - 10, r.top - 10, r.right - r.left + 20, r.bottom - r.top + 20, nullptr, nullptr, instance, nullptr);
-        rests("covered by another window", 700); DestroyWindow(over); moves("uncovered"); }
+        Pump(700); const Count c = During(1500); Expect(drawn(c, 18, 24), "covered by another window: it goes on (" + Say(c) + ")"); DestroyWindow(over); moves("uncovered"); }
     fullscreen.browser = true; Layout(); Pump(300); fullscreen.browser = false; Layout(); moves("out of full screen");
     motion.SetReducedMotion(true); RefreshAudio(); Pump(300); { const Count c = During(1500); Expect(!IconSurface() && c.paints == 0 && c.steps == 0, "reduced motion: a still icon drawn by the window (" + Say(c) + ")"); }
     motion.SetReducedMotion(false); RefreshAudio(); moves("motion back");
