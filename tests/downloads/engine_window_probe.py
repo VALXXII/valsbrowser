@@ -5,12 +5,12 @@
 Engine facts only: the WebView2 host of download_engine_probe.py (none of the browser's code) with its window SHOWN (that
 window hangs from a visible page): needs the screen. Local server, one fresh temporary profile per run, files made here and
 never run. The host reads ICoreWebView2_9::IsDefaultDownloadDialogOpen every 20 ms, and every
-15 ms this script lists the engine's visible windows (the two can differ). Two controls must see the window
+15 ms this script lists the engine's visible windows, and compares pictures of the page (they can differ). Two controls must see the window
 (opened on purpose; Handled never answered), or the run proves nothing: exit 2. Otherwise exit 0: this is a measure, its
 table (window opened n times out of N, per case) is in <out>/table.json.
 """
 from __future__ import annotations
-import argparse, ctypes, ctypes.wintypes as W, http.server, importlib.util, io, json, os, shutil, subprocess, sys, threading, time, zipfile
+import argparse, ctypes, ctypes.wintypes as W, http.server, importlib.util, io, json, os, re, shutil, struct, subprocess, sys, threading, time, zipfile, zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -41,12 +41,15 @@ class EngineWindows:
         @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
         def each(hwnd, _):
             p = W.DWORD(); u32.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
-            if p.value in pids and hwnd not in self.seen and u32.IsWindowVisible(hwnd):
-                r = W.RECT(); u32.GetWindowRect(hwnd, ctypes.byref(r))
+            if p.value in pids and u32.IsWindowVisible(hwnd):
+                r = W.RECT(); u32.GetWindowRect(hwnd, ctypes.byref(r)); known = self.seen.get(hwnd)
+                if known and known['rect'] == [r.left, r.top, r.right, r.bottom]:
+                    return True
                 if r.right - r.left >= 200 and r.bottom - r.top >= 60:
                     c, t = ctypes.create_unicode_buffer(80), ctypes.create_unicode_buffer(200)
                     u32.GetClassNameW(hwnd, c, 80); u32.GetWindowTextW(hwnd, t, 200)
-                    self.seen[hwnd] = {'ms': round((time.monotonic() - t0) * 1000), 'class': c.value, 'title': t.value, 'rect': [r.left, r.top, r.right, r.bottom]}
+                    on = bool(u32.MonitorFromRect(ctypes.byref(r), 0)) or bool(known and known['on_screen'])   # at any moment, on any monitor
+                    self.seen[hwnd] = {'ms': known['ms'] if known else round((time.monotonic() - t0) * 1000), 'class': c.value, 'title': t.value, 'rect': [r.left, r.top, r.right, r.bottom], 'on_screen': on}
             return True
         while not self.stop:
             if time.monotonic() - at > .5 and self.job.h:
@@ -55,6 +58,51 @@ class EngineWindows:
 
     def close(self):
         self.stop = True; self.t.join(5); return list(self.seen.values())
+
+
+class PagePixels:
+    """The page's rectangle on the screen, picture after picture (a still page: a picture that differs is something over it)."""
+    def __init__(self, shot):
+        self.shot, self.frames, self.stop, self.kept = shot, [], False, {}
+        self.t0 = time.monotonic(); self.t = threading.Thread(target=self.run, daemon=True); self.t.start()
+
+    def run(self):
+        g = ctypes.WinDLL('gdi32'); u, V = ctypes.WinDLL('user32'), ctypes.c_void_p
+        u.GetDC.restype = g.CreateCompatibleDC.restype = g.CreateDIBSection.restype = u.FindWindowW.restype = V
+        u.FindWindowExW.restype = V; u.FindWindowExW.argtypes = [V, V, W.LPCWSTR, W.LPCWSTR]; u.GetClientRect.argtypes = u.ClientToScreen.argtypes = [V, V]
+        g.CreateCompatibleDC.argtypes = [V]; g.CreateDIBSection.argtypes = [V, V, W.UINT, V, V, W.DWORD]; g.SelectObject.argtypes = [V, V]
+        g.BitBlt.argtypes = [V] + [ctypes.c_int] * 4 + [V, ctypes.c_int, ctypes.c_int, W.DWORD]
+        h = None
+        while not self.stop and not h:
+            h = u.FindWindowW('DownloadEngineProbe', 'download probe'); time.sleep(.01)
+        if not h:
+            return
+        p = W.POINT(); u.ClientToScreen(h, ctypes.byref(p)); w, hh = 800, 600
+        head = struct.pack('<IiiHHIIiiII', 40, w, -hh, 1, 32, 0, 0, 0, 0, 0, 0); bits = V(); screen = u.GetDC(None); dc = g.CreateCompatibleDC(screen)
+        g.SelectObject(dc, g.CreateDIBSection(screen, head, 0, ctypes.byref(bits), None, 0)); self.size = (w, hh)
+        while not self.stop:
+            u.ClientToScreen(h, ctypes.byref(p)); g.BitBlt(dc, 0, 0, w, hh, screen, p.x, p.y, 0x00CC0020); g.GdiFlush()
+            raw = ctypes.string_at(bits, w * hh * 4); c = zlib.crc32(raw); self.frames.append((round((time.monotonic() - self.t0) * 1000), c))
+            if c not in self.kept and len(self.kept) < 40:
+                self.kept[c] = raw
+            time.sleep(.004)
+
+    def close(self, text):
+        """Pictures that differ from the page as it was 250 ms before the download started."""
+        self.stop = True; self.t.join(5); at = re.search(r'\[(\d+)\] FACT DownloadStarting', text)
+        if not at or not self.frames:
+            return ''
+        start = int(at.group(1)); before = [c for t, c in self.frames if t <= start - 250]; after = [(t, c) for t, c in self.frames if t > start - 250]
+        if not before or not after:
+            return ''
+        odd = [(t, c) for t, c in after if c != before[-1]]; gap = max((b[0] - a[0] for a, b in zip(after, after[1:])), default=0)
+        if odd and odd[0][1] in self.kept:
+            try:
+                from PIL import Image
+                Image.frombuffer('RGB', self.size, self.kept[odd[0][1]], 'raw', 'BGRX', 0, 1).save(self.shot)
+            except ImportError:
+                pass
+        return f'\nFACT PIXELS {len(after)} pictures, longest gap {gap} ms, {len(odd)} DIFFERENT' + (f', first at {odd[0][0]} ms' if odd else '')
 
 
 def build(d: Path) -> None:
@@ -91,6 +139,7 @@ class Fixture(pr.Fixture):
             pass
 
 
+NEVER = ['--second-view', 'popup', '--second-then', 'never']
 # name: (file kind, host arguments, old cancelled lines in the profile first)
 CASES = {
     'control-opened': ('bin', ['--then', 'open-dialog'], 0),
@@ -112,6 +161,11 @@ CASES = {
     'popup-first-hidden': ('exe', ['--second-view', 'popup', '--second-then', 'first-hidden'], 0),
     'popup-pref': ('exe', ['--second-view', 'popup', '--second-then', 'hide', '--seed-pref', 'show_hub_popup_on_download_start'], 0),
     'not-handled-pref': ('bin', ['--handled-ms', '-1', '--seed-pref', 'show_hub_popup_on_download_start'], 0),
+    # ways to refuse that window on the page that opened the tab (the second view never covers it: the page's pixels are compared)
+    **{f'margin-{n}': ('zip', NEVER + ['--dialog-margin', m] + x, 0) for n, m, x in (('far', '30000,30000', []), ('left', '4000,0', []), ('below', '0,4000', []),
+        ('negative', '-30000,-30000', []), ('bottom-left-far', '30000,30000', ['--dialog-corner', '2']), ('far-maximised', '30000,30000', ['--maximised', 'on']))},
+    'close-on-open': ('zip', NEVER + ['--close-on-open', 'on'], 0), 'close-on-open-far': ('zip', NEVER + ['--close-on-open', 'on', '--dialog-margin', '30000,30000'], 0),
+    'shield-close': ('zip', NEVER + ['--close-on-open', 'on', '--shield', 'on'], 0),
     'popup-hide-bin': ('bin', ['--second-view', 'popup', '--second-then', 'hide'], 0),
     'plain-second-keep': ('exe', ['--second-view', 'plain'], 0), 'plain-second-hide': ('exe', ['--second-view', 'plain', '--second-then', 'hide'], 0),
     'only-view-hide': ('exe', ['--trigger', 'gesture', '--second-then', 'hide'], 0),
@@ -155,7 +209,7 @@ def main() -> int:
         data = {'exe': lambda: unknown_exe(built), 'msi': fake_msi, 'zip': small_zip, 'bin': lambda: os.urandom(150000)}[kind]()
         pr.FILES[f'{n}.{kind}'] = (data, f'{n}.{kind}'); return f'{n}.{kind}'
 
-    def run(udf, dl, kind, args):
+    def run(udf, dl, kind, args, shot=None):
         dl.mkdir(parents=True, exist_ok=True); udf.mkdir(parents=True, exist_ok=True)
         args = [x.replace('<dl>', str(dl)) for x in args]
         if '--seed-pref' in args:   # an engine preference (« browser.<name> » off) in the new profile, before the engine's first start
@@ -165,31 +219,31 @@ def main() -> int:
                '--dir', str(dl), '--show', 'on', '--hold-ms', '4000', '--seconds', '45'] + args   # the case's own values come last and win
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith(('WEBVIEW2_', 'BROWSER_'))}
         job = pr.Job(); proc = subprocess.Popen(cmd, cwd=str(host.parent), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=0x4 | 0x08000000)
-        job.add(proc); watch = EngineWindows(job, proc.pid); ctypes.WinDLL('ntdll').NtResumeProcess(W.HANDLE(int(proc._handle)))   # in the job before it runs
+        job.add(proc); watch = EngineWindows(job, proc.pid); pixels = PagePixels(shot) if shot else None; ctypes.WinDLL('ntdll').NtResumeProcess(W.HANDLE(int(proc._handle)))   # in the job before it runs
         try:
             text = proc.communicate(timeout=90)[0].decode('utf-8', errors='replace')
         except subprocess.TimeoutExpired:
             text = '(host timed out)'
         finally:
             seen = watch.close(); job.drain(10)
-        return text + ''.join(f'\nFACT ENGINE WINDOW SEEN ON SCREEN {json.dumps(w, ensure_ascii=False)}' for w in seen)
+        return text + ''.join(f'\nFACT ENGINE WINDOW SEEN ON SCREEN {json.dumps(w, ensure_ascii=False)}' for w in seen) + (pixels.close(text) if pixels else '')
 
     table = {}
     try:
         for name, (kind, args, old) in CASES.items():
             if only and name not in only and not name.startswith('control-'):
                 continue
-            row = table[name] = {'runs': 0, 'opened': 0, 'seen_on_screen': 0, 'download_starting': 0, 'incomplete': 0, 'first_open': []}
+            row = table[name] = {'runs': 0, 'opened': 0, 'seen_on_screen': 0, 'pixels_differ': 0, 'pixels': [], 'rects': [], 'download_starting': 0, 'incomplete': 0, 'first_open': []}
             for n in range(1 if name.startswith('control-') else a.repeat):
                 case = out / f'{name}-{n + 1}'
                 for _ in range(old):
                     run(case / 'profile', case / 'old', 'exe', ['--then', 'cancel', '--hold-ms', '1500'])
-                text = run(case / 'profile', case / 'dl', kind, args); (out / f'facts-{name}-{n + 1}.txt').write_text(text, encoding='utf-8')
-                row['runs'] += 1; row['seen_on_screen'] += 'SEEN ON SCREEN' in text; row['download_starting'] += 'FACT DownloadStarting' in text; row['incomplete'] += 'FACT ENGINE WINDOW total' not in text
+                text = run(case / 'profile', case / 'dl', kind, args, out / f'shot-{name}-{n + 1}.png'); (out / f'facts-{name}-{n + 1}.txt').write_text(text, encoding='utf-8')
+                row['runs'] += 1; row['seen_on_screen'] += '"on_screen": true' in text; row['rects'] += re.findall(r'"rect": (\[.*?\])', text); px = re.search(r'PIXELS (.*)', text); row['pixels'].append(px.group(1) if px else 'none'); row['pixels_differ'] += bool(px) and ' 0 DIFFERENT' not in px.group(1); row['download_starting'] += 'FACT DownloadStarting' in text; row['incomplete'] += 'FACT ENGINE WINDOW total' not in text
                 if 'ENGINE WINDOW OPEN' in text:
                     row['opened'] += 1; lines = text.splitlines(); at = next(i for i, l in enumerate(lines) if 'ENGINE WINDOW OPEN' in l)
                     row['first_open'].append([l for l in lines[max(0, at - 3):at + 1]])   # what happened just before
-            print(f'{name}: opened {row["opened"]}/{row["runs"]}, seen on screen {row["seen_on_screen"]}, DownloadStarting {row["download_starting"]}/{row["runs"]}, incomplete {row["incomplete"]}', flush=True)
+            print(f'{name}: opened {row["opened"]}/{row["runs"]}, seen on screen {row["seen_on_screen"]}, pixels differ {row["pixels_differ"]} ({row["pixels"][0]}), rects {sorted(set(row["rects"]))}, DownloadStarting {row["download_starting"]}/{row["runs"]}, incomplete {row["incomplete"]}', flush=True)
     finally:
         srv.shutdown(); (out / 'table.json').write_text(json.dumps(table, indent=1, ensure_ascii=False), encoding='utf-8')
     hygiene.tidy(out, failed=False)   # the host, profiles and downloads go; the facts and the table stay
