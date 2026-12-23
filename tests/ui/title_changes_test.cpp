@@ -37,18 +37,30 @@ static size_t TitleLines() { return ProfileStore::RecordLines(TitleRead(HistoryF
 static void TitleSettle() { TitlePump(700); InvalidateRect(window, nullptr, FALSE); UpdateWindow(window); ValidateRect(window, nullptr); }
 static RECT TitleDirty() { RECT r{}; if (!GetUpdateRect(window, &r, FALSE)) SetRectEmpty(&r); return r; }
 static const NativeChrome::Region* TitleRegion(int tab) { for (auto& r : chrome.regions) if (r.id == NativeChrome::TabBase + tab) return &r; return nullptr; }
-// Every pixel of the client as the window last drew it: read from its surface, or printed by Windows. Neither is trusted
-// before TitleHonest: a way that makes the window draw again would show a whole repaint and hide a missing one.
-static std::vector<UINT32> TitleTake(bool print) {
-    GdiFlush(); Sleep(30);
-    RECT c; GetClientRect(window, &c); BITMAPINFO bi{}; bi.bmiHeader = {sizeof(BITMAPINFOHEADER), c.right, -c.bottom, 1, 32, BI_RGB, 0, 0, 0, 0, 0}; void* bits = nullptr;
-    HDC dc = GetDC(window), mem = CreateCompatibleDC(dc); HBITMAP dib = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0); std::vector<UINT32> out;
-    if (dib && bits) { auto old = SelectObject(mem, dib); if (print) PrintWindow(window, mem, PW_CLIENTONLY | 0x2); else BitBlt(mem, 0, 0, c.right, c.bottom, dc, 0, 0, SRCCOPY); GdiFlush();
-        out.assign(static_cast<UINT32*>(bits), static_cast<UINT32*>(bits) + static_cast<size_t>(c.right) * c.bottom); for (auto& v : out) v &= 0xFFFFFF; SelectObject(mem, old); }
-    if (dib) DeleteObject(dib);
-    DeleteDC(mem); ReleaseDC(window, dc); return out;
+// Every pixel of the client as the window last drew it. A desktop that is never displayed gives no picture of a window
+// (blank), and PrintWindow makes it draw again, which would hide a missing repaint: so the window's own painting (WM_PAINT,
+// its update region, its clip) goes to a bitmap that keeps what it is not told to draw again, as the window's surface does.
+template <class Tag, typename Tag::Type Member> struct TitleOpen { friend typename Tag::Type TitleMember(Tag) { return Member; } };   // three private members of Chrome
+struct TitleTarget { using Type = ID2D1RenderTarget* NativeChrome::Chrome::*; friend Type TitleMember(TitleTarget); }; template struct TitleOpen<TitleTarget, &NativeChrome::Chrome::target>;
+struct TitleBrush { using Type = ID2D1SolidColorBrush* NativeChrome::Chrome::*; friend Type TitleMember(TitleBrush); }; template struct TitleOpen<TitleBrush, &NativeChrome::Chrome::brush>;
+struct TitleFactory { using Type = ID2D1Factory* NativeChrome::Chrome::*; friend Type TitleMember(TitleFactory); }; template struct TitleOpen<TitleFactory, &NativeChrome::Chrome::factory>;
+static IWICBitmap* titleBits = nullptr;
+static bool TitleOnBitmap() {
+    static IWICImagingFactory* wic = nullptr; if (!wic && FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))) return false;
+    chrome.RecreateTarget();   // a new window target and brush, nothing cached for the old one; the window target stays alive for Resize
+    RECT c; GetClientRect(window, &c); const float dpi = static_cast<float>(GetDpiForWindow(window)); ID2D1RenderTarget* t = nullptr; ID2D1SolidColorBrush* b = nullptr; if (titleBits) titleBits->Release();
+    titleBits = nullptr; if (FAILED(wic->CreateBitmap(c.right, c.bottom, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &titleBits))) return false;
+    const auto props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), dpi, dpi);
+    if (FAILED((chrome.*TitleMember(TitleFactory{}))->CreateWicBitmapRenderTarget(titleBits, props, &t))) return false;
+    t->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE); if (FAILED(t->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1), &b))) return false;
+    (chrome.*TitleMember(TitleBrush{}))->Release(); chrome.*TitleMember(TitleBrush{}) = b; chrome.*TitleMember(TitleTarget{}) = t; InvalidateRect(window, nullptr, FALSE); UpdateWindow(window); return true;
 }
-static bool titlePrint = false; static std::vector<UINT32> TitlePixels() { return TitleTake(titlePrint); }
+static std::vector<UINT32> TitlePixels() {
+    RECT c; GetClientRect(window, &c); UINT w = 0, h = 0; if (!titleBits || FAILED(titleBits->GetSize(&w, &h)) || w != static_cast<UINT>(c.right) || h != static_cast<UINT>(c.bottom)) return {};
+    std::vector<UINT32> out(static_cast<size_t>(w) * h); if (FAILED(titleBits->CopyPixels(nullptr, w * 4, w * h * 4, reinterpret_cast<BYTE*>(out.data())))) return {};
+    for (auto& v : out) v &= 0xFFFFFF;
+    return out;
+}
 static bool TitleBlank(const std::vector<UINT32>& p) { return p.empty() || std::all_of(p.begin(), p.end(), [&](UINT32 v) { return v == p[0]; }); }
 // The changed tab's place only: inside its region (2 px around for the rounding), and it covers the title.
 static bool TitleOnlyTab(int tab) {
@@ -58,14 +70,13 @@ static bool TitleOnlyTab(int tab) {
 }
 static void TitleWhole() { InvalidateRect(window, nullptr, FALSE); UpdateWindow(window); }
 // The picture is the window's last drawing: taking it draws nothing, and a title whose repaint is thrown away is NOT in it.
-static bool TitleHonest(bool print) {
-    TitleSettle(); const int paints = chromePaints; const auto before = TitleTake(print), again = TitleTake(print); const bool still = chromePaints == paints;
-    TabTitleChanged(pages[2], pages[2]->title == L"Témoin" ? L"Autre témoin" : L"Témoin"); ValidateRect(window, nullptr); const auto stale = TitleTake(print); const bool quiet = chromePaints == paints;
-    TitleWhole(); const auto fresh = TitleTake(print);
-    std::printf("     picture %s: blank %d, draws by itself %d, repeats %d, shows the missing repaint %d\n", print ? "printed" : "read", TitleBlank(before), !still || !quiet, before == again, stale == before && fresh != stale);
+static bool TitleHonest() {
+    TitleSettle(); const int paints = chromePaints; const auto before = TitlePixels(), again = TitlePixels(); const bool still = chromePaints == paints;
+    TabTitleChanged(pages[2], pages[2]->title == L"Témoin" ? L"Autre témoin" : L"Témoin"); ValidateRect(window, nullptr); const auto stale = TitlePixels(); const bool quiet = chromePaints == paints;
+    TitleWhole(); const auto fresh = TitlePixels();
+    std::printf("     picture: blank %d, draws by itself %d, repeats %d, shows the missing repaint %d\n", TitleBlank(before), !still || !quiet, before == again, stale == before && fresh != stale);
     return !TitleBlank(before) && still && quiet && before == again && stale == before && fresh != stale;
 }
-static bool TitleHow() { for (const bool print : {false, true}) if (TitleHonest(print)) { titlePrint = print; return true; } return false; }
 // After `change`, the window as it painted itself against the same after a whole repaint. `shown`: the picture must also
 // have changed (else the check would prove nothing). `except`: an icon that animates on its own.
 static void TitleSame(const std::string& what, bool shown, const std::function<void()>& change, int wait = 0, const RECT* except = nullptr) {
@@ -162,12 +173,12 @@ int wmain(int argc, wchar_t** argv) {
     settings.tabsPosition = BrowserSettings::TabsPosition::Top; ApplyLayout(); ShowWindow(window, SW_SHOWNORMAL); Layout(); TitlePump(1200);
     for (const UINT dpi : {96u, 144u}) { const std::string scale = " at " + std::to_string(dpi * 100 / 96) + " %";
         TitleExpect(TitleScale(dpi), "the window works" + scale);
-        TitleExpect(TitleHow(), "a picture of the window that draws nothing and shows a missing repaint" + scale);
+        TitleExpect(TitleOnBitmap() && TitleHonest(), "a picture of the window that draws nothing and shows a missing repaint" + scale);
         TitleDraws("tabs at the top" + scale, true); TitleNarrow("tabs at the top" + scale);
         settings.tabsPosition = BrowserSettings::TabsPosition::Side; ApplyLayout(); Layout(); TitlePump(1200); TitleDraws("side column" + scale, true);
         settings.tabsPosition = BrowserSettings::TabsPosition::Compact; ApplyLayout(); Layout(); TitlePump(1500); TitleExpect(chrome.side.mode == NativeChrome::Sidebar::Mode::Compact, "the column folds to its icons" + scale); TitleDraws("folded column" + scale, false);
         settings.tabsPosition = BrowserSettings::TabsPosition::Top; ApplyLayout(); Layout(); TitlePump(1200); }
-    TitleScale(96);
+    TitleScale(96); TitleOnBitmap();
 
     // ---- History: grouped --------------------------------------------------------------------------------------------
     TitlePump(4500); TitleCountFrom(); bool inEvent = false;
