@@ -81,7 +81,7 @@ class PagePixels:
         head = struct.pack('<IiiHHIIiiII', 40, w, -hh, 1, 32, 0, 0, 0, 0, 0, 0); bits = V(); screen = u.GetDC(None); dc = g.CreateCompatibleDC(screen)
         g.SelectObject(dc, g.CreateDIBSection(screen, head, 0, ctypes.byref(bits), None, 0)); self.size = (w, hh)
         while not self.stop:
-            u.ClientToScreen(h, ctypes.byref(p)); g.BitBlt(dc, 0, 0, w, hh, screen, p.x, p.y, 0x00CC0020); g.GdiFlush()
+            p.x = p.y = 0; u.ClientToScreen(h, ctypes.byref(p)); g.BitBlt(dc, 0, 0, w, hh, screen, p.x, p.y, 0x00CC0020); g.GdiFlush()
             raw = ctypes.string_at(bits, w * hh * 4); c = zlib.crc32(raw); self.frames.append((round((time.monotonic() - self.t0) * 1000), c))
             if c not in self.kept and len(self.kept) < 40:
                 self.kept[c] = raw

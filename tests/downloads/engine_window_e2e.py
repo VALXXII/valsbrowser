@@ -55,6 +55,8 @@ CASES = {
     'exe-new-tab': (['exe'], "void window.open('{0}')", 'leave'),
     # a tab opened only for the file (closed at once by the browser), and other ways its page is hidden or gone during the check
     'zip-new-tab': (['zip'], "void window.open('{0}')", ''),
+    # an empty tab sent to the file afterwards: it stays open, the engine's window waits on the page behind it (looked at again)
+    'zip-blank-then-file': (['zip'], "(()=>{{const w=window.open('');setTimeout(()=>{{w.location.href='{0}'}},700);setTimeout(()=>w.close(),5000)}})()", ''),
     'exe-blank-link': (['exe'], "(()=>{{const a=document.createElement('a');a.href='{0}';a.target='_blank';document.body.append(a);a.click()}})()", 'leave'),
     'exe-new-tab-keep': (['exe'], "void window.open('{0}')", 'keep'), 'exe-new-tab-discard': (['exe'], "void window.open('{0}')", 'discard'),
     'exe-tab-in-background': (['exe'], "location.href='{0}';setTimeout(()=>window.open('/page'),800)", 'hold'),
@@ -190,7 +192,7 @@ def main() -> int:
                 seen['discarded'] = b.uia(uia, 'DownloadDiscard').startswith('invoked') and bool(dn.wait(lambda: not (dl / first).exists(), 15))
             if after == 'vanish':
                 (dl / first).unlink(); seen['row_says_removed'] = bool(dn.wait(lambda: "DOWNLOAD removed during the engine's" in log(), 15))
-            time.sleep(4)
+            time.sleep(8 if name == 'zip-blank-then-file' else 4)
             if after == 'again':
                 stem, ext = first.rsplit('.', 1); seen['files'] = whole(first) and whole(first, f'{stem} (1).{ext}')
             elif after in ('discard', 'vanish'):
