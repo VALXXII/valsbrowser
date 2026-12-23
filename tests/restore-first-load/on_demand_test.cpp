@@ -103,7 +103,7 @@ int wmain(int argc, wchar_t** argv) {
         DemandExpect(bar && then == c + 1 && !pages[0]->loading.IsLoading() && pages[1]->loading.IsLoading(), "a waiting tab chosen: its loading bar at once, with the tab; passed through, it keeps none");
         DemandPump(60); DemandExpect(demandEngine.creates == c + 2 && !pages[0]->loading.IsLoading(), "  … and only the tab left on screen loads"); Command(SelectTabBase + 4);
         Navigate(pages[4], L"https://typed.test/"); DemandPump(20);
-        DemandExpect(pages[4]->uri == L"https://typed.test/" && demandEngine.creates == c + 1, "an address typed before its page is there: kept, the tab goes there"); }
+        DemandExpect(pages[4]->uri == L"https://typed.test/" && demandEngine.creates == c + 2, "an address typed before its page is there: kept, the tab goes there"); }
     // 4. A tab only passed through is not loaded.
     {   DemandWrite(DemandText(five)); DemandStart(); const int c = demandEngine.creates; const auto keep = pages[0];
         for (int i = (int)pages.size() - 1; i >= 0; --i) if (pages[i] != keep) CloseAt(i);   // « Fermer les autres onglets »
