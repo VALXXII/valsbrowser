@@ -7,6 +7,7 @@ to the version people already have, in the three files that hold a session:
   closed     the « closed windows » file: a window closed here is reopened by the published version (Ctrl+Maj+T), the
              one it closes is reopened here with its titles, its split views and one split view loaded
   handover   the file a window is handed over with (--restore-window), written here, opened by the published version
+  profiles   two profiles in one window and favourites in each: both versions in turn, nothing changed in any of them
 
 The published program is copied beside this build's under another name: they share the data, as an old and a new window
 do after an update. No agent of this computer (tests/agent-guard).
@@ -20,6 +21,7 @@ import ctypes.wintypes as W
 import hashlib
 import importlib.util
 import pathlib
+import re
 import shutil
 import sys
 import time
@@ -78,6 +80,36 @@ def session_files(b):
     return {f.name: f for f in (b.app / 'sessions').iterdir() if f.is_file() and not f.suffix}
 
 
+FAVOURITES = 'browser-bookmarks 1\n16\t1\tL\t1700000000\tBarre\thttp://127.0.0.1/a\n17\t1\tF\t1700000000\tDossier\t\n18\t17\tL\t1700000000\tDedans\thttp://127.0.0.1/b\nend\t3\n'
+PROFILES = 'browser-profiles 1\nlast=default\np=default|house|0|0|1|Personnel\np=ptravail01|briefcase|150|140|0|Travail\n'
+
+
+def household(b):
+    """Everything a restart may not change: each profile's favourites and tabs, the profiles' own lines, who shares the window."""
+    places = {'default': b.app, 'ptravail01': b.app / 'profiles' / 'ptravail01'}; read = lambda f: f.read_text(encoding='utf-8') if f.is_file() else ''
+    tabs = {k: [state(f.read_text(encoding='utf-8')) for f in (d / 'sessions').iterdir() if f.is_file() and not f.suffix] for k, d in places.items()}
+    sets = [sorted(re.sub(r'\|[^|]*\|', '|', l) for l in f.read_text(encoding='utf-8').split('\n')[1:] if l) for f in (b.app / 'windows').iterdir() if f.is_file()]
+    return tabs, {k: read(d / 'bookmarks') for k, d in places.items()}, [l for l in read(b.app / 'profiles.txt').split('\n') if l.startswith('p=')], sets
+
+
+def profiles(b, site):
+    home, work = [site.url(i) for i in range(3)], [site.url(i) for i in range(10, 14)]; far = b.app / 'profiles' / 'ptravail01'
+    shutil.rmtree(b.app / 'sessions', ignore_errors=True); shutil.rmtree(b.app / 'windows', ignore_errors=True); shutil.rmtree(far, ignore_errors=True)
+    for d in (b.app / 'sessions', b.app / 'windows', far / 'sessions'):
+        d.mkdir(parents=True)
+    put = lambda f, text: f.write_text(text, encoding='utf-8', newline='\n')
+    put(b.app / 'profiles.txt', PROFILES); put(b.app / 'windows' / '00000000deadbeef', 'browser-window-set 1\nslot=default|wqaA|active\nslot=ptravail01|wqaB|cached\n')
+    put(b.app / 'sessions' / 'wqaA', O.session(home, 2, '1\n0 2 0 1 2 1\n')); put(far / 'sessions' / 'wqaB', O.session(work, 1, '1\n0 2 2 3 1 1\n'))
+    put(b.app / 'bookmarks', FAVOURITES); put(far / 'bookmarks', FAVOURITES.replace('Barre', 'Bureau')); shutil.copy2(b.app / 'settings', far / 'settings'); want = household(b)
+    for turn, exe in enumerate((THEIRS, 'browser.exe', THEIRS, 'browser.exe'), 1):
+        who = 'the published version' if exe == THEIRS else 'this build'; site.hits.clear(); b.start(R.free_port(), exe)
+        pages = 3 if exe == THEIRS else 1
+        check(wait(lambda: len(set(site.hits)) == pages, 60), f'profiles, start {turn}, {who}: the window opens ({sorted(set(site.hits))})'); time.sleep(3)
+        check(b.quit(), f'profiles, start {turn}: closed'); got = household(b)
+        for name, a, z in zip(('tabs and split views', 'favourites', 'profiles', 'window'), want, got):
+            check(a == z, f'profiles, start {turn}, {who}: {name} of both profiles unchanged' + ('' if a == z else f' (was {a}, now {z})'))
+
+
 def run(build, published):
     site = O.Site(); urls = [site.url(i) for i in range(6)]; b = O.Browser(build, 'published')
     paths = lambda *n: sorted(f'/p/{i}' for i in n)
@@ -118,6 +150,7 @@ def run(build, published):
         check(wait(lambda: asked() == paths(*range(6)), 60), f'handover: the published version started on it opens the six tabs ({asked()})'); time.sleep(2)
         check(b.quit() and state(b.saved()) == want, f'handover: … and saves them as they were ({state(b.saved())})')
         O.launched(b, site, urls[1:3], 1.0); check(b.quit() and state(b.saved()) == want, 'handover: opened here again, nothing lost')
+        profiles(b, site)
         G.check_log(b.log, None, expect_agent=False); G.check_agents_quiet(b.log); check(True, 'agent guard: no agent of this computer')
     finally:
         b.close(); site.release.set(); site.httpd.shutdown()
