@@ -51,9 +51,9 @@ try {
   $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$Hwnd)
   foreach ($e in $root.FindAll([System.Windows.Automation.TreeScope]::Subtree, [System.Windows.Automation.Condition]::TrueCondition)) {
     $r += $e.Current.AutomationId + '|' + $e.Current.Name + '|' + $e.Current.HelpText + "`n"; $p = $null
-    if ($Press -and $e.Current.AutomationId.EndsWith($Press) -and $e.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke(); $r += "pressed`n" }
+    if ($Press -and $e.Current.AutomationId.EndsWith($Press) -and $e.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke(); $r += "pressed`n"; break }   # the notice closes: none of its other elements can be read any more
   }
-} catch { $r = 'error: ' + $_.Exception.Message }
+} catch { $r += 'error: ' + $_.Exception.Message }
 [System.IO.File]::WriteAllText($Out, $r)
 '''
 
