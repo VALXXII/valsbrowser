@@ -12,6 +12,10 @@
     {
       "fr": "Après le plantage d’une page, « Précédent » fonctionne dès le premier clic.",
       "en": "After a page crashes, Back works on the first click."
+    },
+    {
+      "fr": "« Supprimer » : le fichier part même si un antivirus le retient un instant.",
+      "en": "Delete a download: its file goes even if an antivirus holds it for a moment."
     }
   ]
 }
