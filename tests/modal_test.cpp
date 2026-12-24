@@ -47,6 +47,27 @@ int wmain(int argc, wchar_t** argv) {
         Check(GetFocus() == ownerEdit, "alert: focus restored to the owner's control");
         d.FinishAnimationsForTest();
     }
+    {   // The entrance's frames come late (a busy start, a slow screen): the first one after its 150 ms still puts the dialog at rest.
+        const auto top = [&] { RECT r{}; GetWindowRect(d.Window(), &r); return r.top; };
+        d.Show(Modal::AlertSpec(L"exemple.fr", L"Bonjour"), Area(), [](const Modal::Result&) {});
+        const LONG start = top(); Sleep(200);
+        const bool asked = d.NextWake(Motion::Now()).frames; d.Frame(Motion::Now());
+        const LONG after = top(); const bool asksAgain = d.NextWake(Motion::Now()).frames;
+        d.FinishAnimationsForTest(); const LONG rest = top();
+        char what[200]; std::snprintf(what, sizeof what, "alert, late frame: opened %ld px below its place (the entrance)", start - rest); Check(start > rest, what);
+        Check(asked, "alert, late frame: a frame is still asked for after the 150 ms");
+        std::snprintf(what, sizeof what, "alert, late frame: at its place after that frame (%ld px off)", after - rest); Check(after == rest, what);
+        Check(asksAgain == d.NextWake(Motion::Now()).frames, "alert, late frame: no more frames than at rest afterwards");
+        // The exit is not touched: it still goes down its 4 DIP, and a dialog being closed is never put back at its place.
+        d.KeyForTest(VK_ESCAPE); Sleep(40); d.Frame(Motion::Now());
+        if (d.ClosingForTest()) Check(top() > rest, "alert, exit: goes down as before"); else std::printf("     alert, exit: over before its first frame (slow machine), not judged\n");
+        const LONG leaving = top(); Sleep(150); d.Frame(Motion::Now());
+        Check(!d.ClosingForTest() && !IsWindowVisible(d.Window()) && top() == leaving, "alert, exit: hidden where it was, not placed again");
+        // Closed before any frame of its entrance.
+        d.Show(Modal::AlertSpec(L"exemple.fr", L"Bonjour"), Area(), [](const Modal::Result&) {}); d.KeyForTest(VK_ESCAPE);
+        const LONG closed = top(); Sleep(150); d.Frame(Motion::Now());
+        Check(!d.ClosingForTest() && !IsWindowVisible(d.Window()) && top() == closed, "alert closed before its first frame: hidden, not placed again");
+    }
     {   // A2 alert, repeated: blocking check returned in Result.checked; Échap = OK (cancel button).
         int calls = 0; Modal::Result got;
         d.Show(Modal::AlertSpec(L"exemple.fr", L"Encore", true), Area(), [&](const Modal::Result& r) { ++calls; got = r; });
