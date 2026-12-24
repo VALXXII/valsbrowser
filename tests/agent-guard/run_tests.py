@@ -275,6 +275,33 @@ def wait_child(p, name, timeout=10.0):
     return []
 
 
+def hold(kids) -> list:
+    """[(pid, name, handle)] of processes that run now: the handle is that very process, whatever its id becomes."""
+    return [(pid, name, G.k32.OpenProcess(G.SYNCHRONIZE | G.PROCESS_TERMINATE, False, pid)) for pid, name, _image in kids]
+
+
+def ended(held, most=1.0) -> bool:
+    """Once the guard is done: has every held process ended? Ending one takes Windows an instant (1 to 2 ms, measured), so it
+    is waited for, `most` seconds at most for all of them, and how long it took is printed. Not ended by then: False."""
+    t0, left = time.perf_counter(), []
+    for pid, name, h in held:
+        rest = max(0, int((most - (time.perf_counter() - t0)) * 1000))
+        if not h or G.k32.WaitForSingleObject(h, rest) != 0:
+            left.append(f'{name} {pid}')
+    ms = (time.perf_counter() - t0) * 1000
+    print(f'     {", ".join(f"{name} {pid}" for pid, name, _h in held)}: ' + (f'STILL RUNNING after {ms:.0f} ms: {", ".join(left)}' if left else f'ended, waited {ms:.1f} ms'), flush=True)
+    return bool(held) and not left
+
+
+def let_go(held):
+    """What a guard that failed left running is ended here (by its handle), so a red leaves nothing behind."""
+    for _pid, _name, h in held:
+        if h:
+            if G.k32.WaitForSingleObject(h, 0) != 0:
+                G.k32.TerminateProcess(h, 86)
+            G.k32.CloseHandle(h)
+
+
 def test_real_processes():
     ping = pathlib.Path(os.environ.get('SystemRoot', 'C:\\Windows')) / 'System32' / 'PING.EXE'
     if not check(ping.is_file(), 'PING.EXE is there (stand-in for an agent program)'):
@@ -285,9 +312,9 @@ def test_real_processes():
     shutil.copy2(ping, claude); shutil.copy2(ping, fake)
     work = OUT / 'watch'; work.mkdir(parents=True, exist_ok=True); G.clear_marker(work)
     # 1. a « claude.exe » under the browser: caught, the tree killed by process id, the marker written
-    p = stand_in(claude)
+    p = stand_in(claude); held = []
     try:
-        kids = wait_child(p, 'claude.exe')
+        kids = wait_child(p, 'claude.exe'); held = hold(kids)
         check(bool(kids), 'the stand-in browser started its claude.exe', kids)
         w = G.Watch(p.pid, fake=str(fake), work=work, interrupt=False, quiet=True).start()
         end = time.time() + 5
@@ -299,11 +326,29 @@ def test_real_processes():
         except subprocess.TimeoutExpired:
             pass
         check(p.poll() is not None, 'the stand-in browser was ended')
-        check(all(G._created_and_image(pid)[0] is None for pid, _n, _i in kids), 'its claude.exe was ended too')
+        check(ended(held), 'its claude.exe was ended too')
         check(raises(w.check), 'Watch.check() raises once something was caught')
         check(raises(lambda: G.check_marker(work), 'stopped by the agent guard'), 'the marker stops the next step of the test')
         w.stop()
     finally:
+        let_go(held)
+        if p.poll() is None:
+            G.kill_tree(p.pid)
+    G.clear_marker(work)
+    # 1b. a guard that ends the browser but not its claude.exe: seen by the very same look, one second later
+    p = stand_in(claude); held = []; real = G.kill_tree
+    try:
+        held = hold(wait_child(p, 'claude.exe'))
+        G.kill_tree = lambda pid, h=None: G.k32.TerminateProcess(h, 86) and [f'root {pid}']
+        w = G.Watch(p.pid, fake=str(fake), work=work, interrupt=False, quiet=True).start()
+        try:
+            p.wait(5)
+        except subprocess.TimeoutExpired:
+            pass
+        check(bool(held) and p.poll() is not None and not ended(held), 'NEGATIVE: a guard that leaves claude.exe running is a red')
+        w.stop()
+    finally:
+        G.kill_tree = real; let_go(held)
         if p.poll() is None:
             G.kill_tree(p.pid)
     G.clear_marker(work)
@@ -415,9 +460,9 @@ def test_fake_cli_proof():
             p.wait(5)
         except subprocess.TimeoutExpired:
             pass
-    p = stand_in(stranger)
+    p = stand_in(stranger); held = []
     try:
-        kids = wait_child(p, 'claude.exe')
+        held = hold(wait_child(p, 'claude.exe'))
         w = G.Watch(p.pid, work=work, fake_clis=proofs, interrupt=False, quiet=True).start()
         end = time.time() + 5
         while time.time() < end and not w.caught:
@@ -427,10 +472,11 @@ def test_fake_cli_proof():
             p.wait(5)
         except subprocess.TimeoutExpired:
             pass
-        check(p.poll() is not None and all(G._created_and_image(pid)[0] is None for pid, _n, _i in kids), 'its browser and the claude.exe were ended')
+        check(p.poll() is not None and ended(held), 'its browser and the claude.exe were ended')
         check(raises(lambda: G.check_marker(work), 'stopped by the agent guard'), 'the marker stops the next step of the test')
         w.stop()
     finally:
+        let_go(held)
         if p.poll() is None:
             G.kill_tree(p.pid)
     G.clear_marker(work)
