@@ -360,13 +360,23 @@ static void IconChecks(const std::wstring& root, const std::wstring& dir) {
     }
     service.Retain({}, false); service.ReadForTest(nullptr);
 
-    // Windows itself, on real programs written here (a system program with bytes of our own added).
-    wchar_t system[MAX_PATH]{}; GetSystemDirectoryW(system, MAX_PATH); const std::string program = ReadAll(std::wstring(system) + L"\\mspaint.exe").empty() ? ReadAll(std::wstring(system) + L"\\cmd.exe") : ReadAll(std::wstring(system) + L"\\mspaint.exe");
+    // Windows itself, on real programs written here: this one, given a red icon of its own (the system's programs keep theirs
+    // in another file), and different bytes each time.
+    wchar_t self[MAX_PATH]{}; GetModuleFileNameW(nullptr, self, MAX_PATH); const std::wstring dressed = dir + L"\\program.exe"; CopyFileW(self, dressed.c_str(), FALSE);
+    {
+        std::vector<BYTE> image(sizeof(BITMAPINFOHEADER) + 48 * 48 * 4 + 48 * 8); auto* head = reinterpret_cast<BITMAPINFOHEADER*>(image.data());
+        head->biSize = sizeof(BITMAPINFOHEADER); head->biWidth = 48; head->biHeight = 96; head->biPlanes = 1; head->biBitCount = 32; head->biSizeImage = 48 * 48 * 4;
+        for (int n = 0; n < 48 * 48; ++n) { BYTE* px = image.data() + sizeof(BITMAPINFOHEADER) + n * 4; px[2] = 0xE0; px[3] = 0xFF; }
+        const DWORD size = static_cast<DWORD>(image.size()); BYTE group[20] = {0, 0, 1, 0, 1, 0, 48, 48, 0, 0, 1, 0, 32, 0, 0, 0, 0, 0, 1, 0}; std::memcpy(group + 14, &size, 4);
+        HANDLE u = BeginUpdateResourceW(dressed.c_str(), FALSE);
+        Expect(u && UpdateResourceW(u, RT_ICON, MAKEINTRESOURCEW(1), 0, image.data(), size) && UpdateResourceW(u, RT_GROUP_ICON, MAKEINTRESOURCEW(1), 0, group, sizeof group) && EndUpdateResourceW(u, FALSE), "icon: a program with a red icon written");
+    }
+    const std::string program = ReadAll(dressed);
     int made = 0; auto fresh = [&] { const std::wstring f = dir + L"\\program-" + std::to_wstring(GetTickCount64()) + L"-" + std::to_wstring(++made) + L".exe"; WriteAll(f, program + std::to_string(GetTickCount64()) + std::to_string(made)); return f; };
     Th::Ref<IWICImagingFactory> wic; CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory), reinterpret_cast<void**>(&wic));
     Ic::Icon type; const bool typed = Ic::Read(wic.p, L".exe", true, false, type); const std::wstring plain = fresh();
     service.Lookup(plain, false, nullptr, 0); service.WaitIdleForTest(60000); const auto mine = service.Lookup(plain, false, nullptr, 0);
-    Expect(!program.empty() && typed && mine && mine->ok && mine->width == type.width && mine->height == type.height && mine->bgra != type.bgra, "icon: a real program's own icon, the size of its type's");
+    Expect(!program.empty() && typed && mine && mine->ok && mine->width == type.width && mine->height == type.height && mine->bgra != type.bgra && mine->bgra[(24 * mine->width + 24) * 4 + 2] > 0xC0, "icon: a real program's own icon (red), the size of its type's");
     {
         const std::wstring f = fresh(); Held held(f); service.Lookup(f, false, nullptr, 0); const bool waits = held.on && held.SomeoneWaits(20000);
         HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr); std::thread guard([&] { if (WaitForSingleObject(done, 10000) != WAIT_OBJECT_0) held.Let(); });   // this thread stuck too: a failure, never a hang
@@ -384,17 +394,29 @@ static void IconChecks(const std::wstring& root, const std::wstring& dir) {
         Ic::Icon i; const bool read = Ic::Read(wic.p, f, false, false, i); if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
         Expect(h != INVALID_HANDLE_VALUE && read && i.bgra == mine->bgra, "icon: the file is opened with deletion and renaming left to everyone");
     }
-    int moves = 0, notMoved = 0, notOpened = 0, notDeleted = 0;
-    for (int n = 0; n < 16; ++n) {   // moved to and fro, opened and at last deleted while Windows reads it
-        const std::wstring f = fresh(), other = f + L".moved"; service.Lookup(f, false, nullptr, 0); const auto until = GetTickCount64() + (n % 2 ? 5 + n : 400);
-        while (GetTickCount64() < until && !service.WaitIdleForTest(0)) {
-            ++moves; if (!MoveFileExW(f.c_str(), other.c_str(), 0) || !MoveFileExW(other.c_str(), f.c_str(), 0)) ++notMoved;
-            HANDLE h = CreateFileW(f.c_str(), GENERIC_READ | GENERIC_EXECUTE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr); if (h == INVALID_HANDLE_VALUE) ++notOpened; else CloseHandle(h);
+    // Moved to and fro, opened and at last deleted while Windows reads it; and the same without any icon asked for (the
+    // antivirus looks at a new program too): what is refused, why, and for how long.
+    for (const bool asked : {false, true}) {
+        int moves = 0, notMoved = 0, notOpened = 0, notDeleted = 0; ULONGLONG longest = 0; std::string why;
+        for (int n = 0; n < 40; ++n) {
+            const std::wstring f = fresh(), other = f + L".moved"; if (asked) service.Lookup(f, false, nullptr, 0);
+            const auto start = GetTickCount64(); const ULONGLONG lasts = n % 4 ? n * 2 : 200;
+            while (GetTickCount64() - start < lasts) {
+                ++moves; if (!MoveFileExW(f.c_str(), other.c_str(), 0) || !MoveFileExW(other.c_str(), f.c_str(), 0)) ++notMoved;
+                HANDLE h = CreateFileW(f.c_str(), GENERIC_READ | GENERIC_EXECUTE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr); if (h == INVALID_HANDLE_VALUE) ++notOpened; else CloseHandle(h);
+            }
+            const auto from = GetTickCount64(); bool refused = false;
+            while (GetTickCount64() - from < 20000) {
+                const bool gone = DeleteFileW(f.c_str()) != FALSE; const DWORD error = gone ? 0 : GetLastError();
+                if ((gone || error == ERROR_FILE_NOT_FOUND) && GetFileAttributesW(f.c_str()) == INVALID_FILE_ATTRIBUTES) break;
+                if (!refused) { refused = true; ++notDeleted; why += " " + std::to_string(error); }
+                Sleep(1);
+            }
+            if (refused) longest = std::max(longest, GetTickCount64() - from);
         }
-        if (!DeleteFileW(f.c_str()) || GetFileAttributesW(f.c_str()) != INVALID_FILE_ATTRIBUTES) ++notDeleted;
+        std::printf("     %s: %d moves, %d refused, %d openings refused, %d of 40 deletions refused at first (error%s), %llu ms at most\n", asked ? "icons asked for" : "no icon asked for", moves, notMoved, notOpened, notDeleted, why.c_str(), static_cast<unsigned long long>(longest));
+        Expect(moves > 40 && !notMoved && !notOpened && longest < 500, asked ? "icon: while it is read the file can be moved, opened and deleted" : "icon: without it, the same");
     }
-    std::printf("     %d moves while icons were read: %d refused, %d openings refused, %d of 16 deletions refused\n", moves, notMoved, notOpened, notDeleted);
-    Expect(moves > 16 && !notMoved && !notOpened && !notDeleted, "icon: while it is read the file can be moved, opened and deleted");
     service.Retain({}, false); service.WaitIdleForTest(60000);
 }
 
