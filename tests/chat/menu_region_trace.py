@@ -103,7 +103,8 @@ def run():
                 e = m.get('exception') or []
                 print(f"round {rnd + 1} {label}: check {'PASS' if ok else 'FAIL'} click {m.get('clickMs')} first-new {m.get('firstNewMs')} "
                       f"images {m.get('pageImages')} out {m.get('outImages')} late {m.get('lateImages')} empty {m.get('emptyImages')} black {m.get('blackImages')} "
-                      f"exception {len(e)} img {max([x['topPx'] for x in e] or [0])} px" + ('' if ok else f" — {'; '.join(m.get('reasons') or ['see report'])}"), flush=True)
+                      f"exception {len(e)} img {max([x['topPx'] for x in e] or [0])} px excused {len(m.get('excused') or [])} out {len(m.get('excusedLate') or [])} late"
+                      + ('' if ok else f" — {'; '.join(m.get('reasons') or ['see report'])}"), flush=True)
             V5.close_menus()
             summary['rounds'].append(row)
             (OUT / 'trace.json').write_text(json.dumps(summary, indent=1, ensure_ascii=False, default=str), encoding='utf-8')
@@ -122,7 +123,8 @@ def run():
         mine = [s for l, s in checks if l == lab]
         exc = [s for s in mine if s.get('exception')]
         print(f"{lab}: green {sum(1 for s in mine if s.get('check'))}/{len(mine)}; named exception used in {len(exc)} "
-              f"(at most {max([len(s['exception']) for s in exc] or [0])} image(s), {max([x['topPx'] for s in exc for x in s['exception']] or [0])} px)")
+              f"(at most {max([len(s['exception']) for s in exc] or [0])} image(s), {max([x['topPx'] for s in exc for x in s['exception']] or [0])} px); "
+              f"excuse (region read before its change) used in {sum(1 for s in mine if s.get('excused') or s.get('excusedLate'))}")
     red = sum(1 for _, s in checks if not s.get('check'))
     print(f"{len(checks)} switches: check red {red}; fingerprints unchanged {summary['fingerprintsUnchanged']}; AGENTS ready lines {len(summary['realAgentReadyLines'])}")
     good = 'exception' not in summary and summary['fingerprintsUnchanged'] and not summary['realAgentReadyLines']

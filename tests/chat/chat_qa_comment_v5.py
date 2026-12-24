@@ -96,10 +96,11 @@ def r41_red_lines(label, j, m):
                                        ('more than the images allowed', (b.get('exceptionImagesBefore') or 0) >= R41_EXCEPTION_IMAGES)) if bad]
             out.append(f"R41 · {label}: OUT image {o['ms']} ms — menu {d['id']} {d['c']!r} new={d['new']} judged on the {d['which']} sample "
                        f"{d['sampleMs']} ms (age {d['sampleAgeMs']} ms) region {d['region']}: over L/T/R/B {d['over']}; "
-                       f"surface {d['r']} box {d['b']} shadow {d['sh']} op {d['op']}/{d['kop']}; bounds {b}; exception refused by: {failed or ['nothing (count)']}")
+                       f"surface {d['r']} box {d['b']} shadow {d['sh']} op {d['op']}/{d['kop']}; bounds {b}; exception refused by: {failed or ['nothing (count)']}; "
+                       f"excuse refused: {o.get('excuseRefused')}")
     for x in j.get('late', []):
         out.append(f"R41 · {label}: LATE image {x['ms']} ms — menu {x['menuR']} judged on the sample {x['sampleMs']} ms (age {x['sampleAgeMs']} ms) "
-                   f"region {x['region']}; next sample {x['nextSampleMs']} ms region {x['nextRegion']}; new box {j.get('newBox')}")
+                   f"region {x['region']}; next sample {x['nextSampleMs']} ms region {x['nextRegion']}; new box {j.get('newBox')}; excuse refused: {x.get('excuseRefused')}")
     return out
 
 
@@ -330,6 +331,12 @@ def edge_frames(label, act, near):
 #   browser's bars). Only the top side, at most its shadow's top reach, its surface itself inside the region, the region's
 #   top within R41_EDGE_PX of the page area's top, and only the new menu's starting picture: page images identical to its
 #   first one (nothing moved yet), at most R41_EXCEPTION_IMAGES of them.
+#   ONE excuse, counted and printed at every run: an image red ONLY against the region reading before it (that reading
+#   can come from before the change: the window moving drops readings) is excused when, on the page's own clock, the
+#   host's « bubble.region » answer for the last size the page asked before the image came before the image (the host
+#   sets the region before it answers: tests/chat/r41_host_order_test.py), and the first kept reading after the image,
+#   within R41_AFTER_MS, holds it (named exception's bounds as above). The same for « late ». The reading one image later
+#   is never excused. No answer, an answer for an older size, no reading within R41_AFTER_MS: red, and it says which.
 R41_LIMIT_MS = 1000           # generous: about ten times what the host takes; the page's own wait gives up at 1000 ms too
 R41_SAMPLE_S = 1.3            # the region and the page sampled that long after the click (the limit + one image + margin)
 R41_NEXT_MS = 17              # one image later
@@ -338,6 +345,7 @@ R41_MIN_IMAGES = 10           # the page drew at least that many images in the w
 R41_EDGE_PX = 2               # the region's top at the page area's top: the host rounds its room to whole CSS px
 R41_EXCEPTION_IMAGES = 2      # one picture, sampled twice when the page's images are late (seen 3 times in 40 under load)
 R41_PX = 0.5                  # sub-pixel: CSS boxes against whole screen pixels
+R41_AFTER_MS = 8              # the excuse below: the first kept region reading after the image, at most that much later
 
 # In the bubble's page: every image (requestAnimationFrame) records each drawn menu — its surface box, its box with its
 # shadow's reach, whether its surface is drawn — and the page's clicks; also its `bubble.size` / `bubble.region` traffic
@@ -404,7 +412,8 @@ def r41_judge(t_click, off, rt, samples, k, pg):
     """The page's images against the region, everything in ms after t_click. Page boxes are CSS px of the bubble's window:
     on screen through the window's rect read with each region sample (the window may move or grow meanwhile)."""
     j = {'newBox': None, 'clockErrorMs': None, 'pageImages': 0, 'outImages': 0, 'out': [], 'exception': [], 'clickMs': None,
-         'firstNewMs': None, 'lateImages': 0, 'late': [], 'regionTimelineMs': [], 'sampler': {}, 'pageClock': {}, 'reasons': []}
+         'firstNewMs': None, 'lateImages': 0, 'late': [], 'excused': [], 'excusedLate': [], 'excuseRefused': [],
+         'regionTimelineMs': [], 'sampler': {}, 'pageClock': {}, 'reasons': []}
     if not off or not isinstance(rt, dict):
         j['reasons'].append('no page clock or no page images (probe)'); return j
     o, err = off
@@ -440,6 +449,57 @@ def r41_judge(t_click, off, rt, samples, k, pg):
         return next(((r, w, ts) for ts, r, w in rs if ts > t), None)
     start = set(rt.get('start', []))
     first_box = None; exc = []; shown = []; final_css = None
+    # the page's own clock (page epoch ms, no tie needed): the sizes it asked for, the host's answers « region set »
+    posts = sorted((p[0], p[1]) for p in rt.get('posts', []) if p[1])
+    acks = sorted((a[0], a[2]) for a in rt.get('answers', []) if a[1] == 'bubble.region')
+
+    def page_ok(e):
+        """The host's answer for the last size the page asked before this image (not an older one) came before the image:
+        (True, detail) or (False, why). The host sets the region before it answers (r41_host_order_test.py)."""
+        asked = [s for pt, s in posts if pt < e]
+        if not asked:
+            return False, 'no size asked before the image'
+        seq = asked[-1]
+        got = [(at_, s) for at_, s in acks if at_ < e]
+        mine = [at_ for at_, s in got if s == seq]
+        if mine:
+            return True, {'seq': seq, 'answerBeforeImageMs': round(e - mine[-1], 1)}
+        if got:
+            return False, f'answer for an older seq before the image ({got[-1][1]}, asked {seq})'
+        return False, f'no answer for seq {seq} before the image'
+
+    def reading_after(t):
+        nx = after(t)
+        if nx is None or nx[2] - t > R41_AFTER_MS:
+            return None, f'no kept reading within {R41_AFTER_MS} ms after the image' + ('' if nx is None else f' (next at +{nx[2] - t:.1f} ms)')
+        return nx, None
+
+    def overs(menus, rw, which):
+        out = []
+        for m in menus:
+            if rw is None:
+                out.append((m, None, None, None, which, None)); continue
+            r, w = rw[0], rw[1]; sc = lambda b: (w[0] + b[0] * k, w[1] + b[1] * k, w[0] + b[2] * k, w[1] + b[3] * k)
+            b, s = sc(m['b']), sc(m['r'])
+            over = (r[0] - b[0], r[1] - b[1], b[2] - r[2], b[3] - r[3])
+            if max(over) > R41_PX:
+                out.append((m, r, over, s, which, rw[2]))
+        return out
+
+    def named_ok(entries, new_m):
+        # the named exception: the new menu's shadow top, its starting picture, at the page area's top edge — nothing else
+        return all(x[0] is new_m and x[1] is not None and first_box is not None
+                   and all(abs(a - c) <= R41_PX for a, c in zip(new_m['b'], first_box))          # its first picture (nothing moved)
+                   and max(x[2][0], x[2][2], x[2][3]) <= R41_PX                                   # only the top side
+                   and x[2][1] <= new_m['sh'][1] * k + R41_PX                                     # at most its shadow's top reach
+                   and x[3][1] >= x[1][1] - R41_PX                                                # its surface inside
+                   and abs(x[1][1] - pg[1]) <= R41_EDGE_PX                                        # the region stops at the page area's top
+                   for x in entries)
+
+    def exc_entry(t, entries, new_m):
+        return {'ms': round(t, 1), 'topPx': round(max(x[2][1] for x in entries), 1), 'boundPx': round(new_m['sh'][1] * k, 1),
+                'regionTop': entries[0][1][1], 'pageAreaTop': pg[1]}
+
     for e, menus in rt.get('frames', []):
         t = ms(e)
         if t < 0 or t > last - R41_NEXT_MS:
@@ -449,33 +509,42 @@ def r41_judge(t_click, off, rt, samples, k, pg):
         new_m = next((m for m in menus if m['id'] not in start and 'menu-ghost' not in m['c']), None)
         if new_m and j['firstNewMs'] is None:
             j['firstNewMs'] = round(t, 1); first_box = new_m['b']
-        bad = []
-        for m in menus:
-            for which, rw in (('now', now_), ('next', nxt)):
-                if rw is None:
-                    bad.append((m, None, None, None, which, None)); continue
-                r, w = rw[0], rw[1]; sc = lambda b: (w[0] + b[0] * k, w[1] + b[1] * k, w[0] + b[2] * k, w[1] + b[3] * k)
-                b, s = sc(m['b']), sc(m['r'])
-                over = (r[0] - b[0], r[1] - b[1], b[2] - r[2], b[3] - r[3])
-                if max(over) > R41_PX:
-                    bad.append((m, r, over, s, which, rw[2]))
+        bad_now, bad_next = overs(menus, now_, 'now'), overs(menus, nxt, 'next')
+        bad = bad_now + bad_next
         if new_m:
-            shown.append((t, now_, new_m['r'])); final_css = new_m['r']
+            shown.append((t, now_, new_m['r'], e)); final_css = new_m['r']
         if not bad:
             continue
-        # the named exception: the new menu's shadow top, its starting picture, at the page area's top edge — nothing else
-        named = all(x[0] is new_m and x[1] is not None and first_box is not None
-                    and all(abs(a - c) <= R41_PX for a, c in zip(new_m['b'], first_box))          # its first picture (nothing moved)
-                    and max(x[2][0], x[2][2], x[2][3]) <= R41_PX                                   # only the top side
-                    and x[2][1] <= new_m['sh'][1] * k + R41_PX                                     # at most its shadow's top reach
-                    and x[3][1] >= x[1][1] - R41_PX                                                # its surface inside
-                    and abs(x[1][1] - pg[1]) <= R41_EDGE_PX                                        # the region stops at the page area's top
-                    for x in bad)
+        named = named_ok(bad, new_m)
         if named and len(exc) < R41_EXCEPTION_IMAGES:
-            exc.append({'ms': round(t, 1), 'topPx': round(max(x[2][1] for x in bad), 1), 'boundPx': round(new_m['sh'][1] * k, 1),
-                        'regionTop': bad[0][1][1], 'pageAreaTop': pg[1]})
+            exc.append(exc_entry(t, bad, new_m))
             continue
+        # red ONLY against the reading before the image (the reading an image later is never excused): excused when, on the
+        # page's own clock, the host had answered the page's last size before the image, and the first kept reading after
+        # the image (within R41_AFTER_MS) holds it — with the named exception's bounds, as above
+        refused = None
+        if bad_now and (not bad_next or named_ok(bad_next, new_m)):
+            ok, why = page_ok(e)
+            if not ok:
+                refused = why
+            else:
+                ra, why2 = reading_after(t)
+                if ra is None:
+                    refused = why2
+                else:
+                    uses = overs(menus, ra, 'after') + bad_next
+                    if not uses or (named_ok(uses, new_m) and len(exc) < R41_EXCEPTION_IMAGES):
+                        if uses:
+                            exc.append(exc_entry(t, uses, new_m))
+                        j['excused'].append({'ms': round(t, 1), 'seq': why['seq'], 'answerBeforeImageMs': why['answerBeforeImageMs'],
+                                             'readingBeforeMs': None if now_ is None else round(now_[2], 1), 'regionBefore': None if now_ is None else now_[0],
+                                             'readingAfterMs': round(ra[2], 1), 'regionAfter': ra[0], 'namedToo': bool(uses)})
+                        continue
+                    refused = f'the first reading after the image (+{ra[2] - t:.1f} ms) does not hold it either'
+        else:
+            refused = 'red against the reading one image later (never excused)'
         j['outImages'] += 1
+        j['excuseRefused'].append(refused)
         if len(j['out']) < 4:
             # everything that makes this image red, and each bound of the named exception with its value (recorded so that one
             # red run says which bound failed: never a verdict on its own)
@@ -492,21 +561,37 @@ def r41_judge(t_click, off, rt, samples, k, pg):
                                    'surfaceTopBelowRegionTopPx': round(s[1] - r[1], 1),
                                    'regionTopMinusPageTopPx': r[1] - pg[1], 'exceptionImagesBefore': len(exc)}
                 return d
-            j['out'].append({'ms': round(t, 1), 'named': named, 'menus': [entry(x) for x in bad][:6]})
+            j['out'].append({'ms': round(t, 1), 'named': named, 'excuseRefused': refused, 'menus': [entry(x) for x in bad][:6]})
     j['exception'] = exc
     # late in images: from the first image that shows the new menu, the region holds its final box (its surface, where it
-    # ends; the window's rect of the last sample) — the region must be there before the menu is
+    # ends; the window's rect of the last sample) — the region must be there before the menu is. Same excuse as above:
+    # the reading before the image is late, the host had answered the page's last size before it, the first kept reading
+    # after it (within R41_AFTER_MS) holds the box.
     if final_css and rs:
         w = rs[-1][2]; nb = (w[0] + final_css[0] * k, w[1] + final_css[1] * k, w[0] + final_css[2] * k, w[1] + final_css[3] * k)
         j['newBox'] = [round(v, 1) for v in nb]
-        for t, rw, rcss in shown:
-            if rw is None or not (rw[0][0] <= nb[0] + 1 and rw[0][1] <= nb[1] + 1 and rw[0][2] >= nb[2] - 1 and rw[0][3] >= nb[3] - 1):
-                j['lateImages'] += 1
-                if len(j['late']) < 4:   # recorded: the sample judged (its age), and the first sample after the image
-                    nx = after(t)
-                    j['late'].append({'ms': round(t, 1), 'menuR': rcss, 'region': None if rw is None else rw[0],
-                                      'sampleMs': None if rw is None else round(rw[2], 1), 'sampleAgeMs': None if rw is None else round(t - rw[2], 1),
-                                      'nextSampleMs': None if nx is None else round(nx[2], 1), 'nextRegion': None if nx is None else nx[0]})
+        holds = lambda rw: rw is not None and rw[0][0] <= nb[0] + 1 and rw[0][1] <= nb[1] + 1 and rw[0][2] >= nb[2] - 1 and rw[0][3] >= nb[3] - 1
+        for t, rw, rcss, e in shown:
+            if holds(rw):
+                continue
+            ok, why = page_ok(e)
+            if ok:
+                ra, why2 = reading_after(t)
+                if ra is not None and holds(ra):
+                    j['excusedLate'].append({'ms': round(t, 1), 'seq': why['seq'], 'answerBeforeImageMs': why['answerBeforeImageMs'],
+                                             'readingBeforeMs': None if rw is None else round(rw[2], 1), 'regionBefore': None if rw is None else rw[0],
+                                             'readingAfterMs': round(ra[2], 1), 'regionAfter': ra[0]})
+                    continue
+                refused = why2 or f'the first reading after the image (+{ra[2] - t:.1f} ms) does not hold its box either'
+            else:
+                refused = why
+            j['lateImages'] += 1
+            j['excuseRefused'].append(refused)
+            if len(j['late']) < 4:   # recorded: the sample judged (its age), and the first sample after the image
+                nx = after(t)
+                j['late'].append({'ms': round(t, 1), 'menuR': rcss, 'region': None if rw is None else rw[0], 'excuseRefused': refused,
+                                  'sampleMs': None if rw is None else round(rw[2], 1), 'sampleAgeMs': None if rw is None else round(t - rw[2], 1),
+                                  'nextSampleMs': None if nx is None else round(nx[2], 1), 'nextRegion': None if nx is None else nx[0]})
     if pclick is not None:
         pm = lambda e: round(e - pclick, 1)
         first_new = next((pm(e) for e, menus in rt.get('frames', []) if e >= pclick and any(m['id'] not in start and 'menu-ghost' not in m['c'] for m in menus)), None)
@@ -514,12 +599,13 @@ def r41_judge(t_click, off, rt, samples, k, pg):
                           'answers': [[pm(a[0]), a[1], a[2]] for a in rt.get('answers', []) if a[0] >= pclick - 50][:8]}
     if j['pageImages'] < R41_MIN_IMAGES:
         j['reasons'].append(f"{j['pageImages']} page images judged (< {R41_MIN_IMAGES})")
+    why = lambda: f" (not excused: {'; '.join(sorted(set(x for x in j['excuseRefused'] if x)))})" if j['excuseRefused'] else ''
     if j['outImages']:
-        j['reasons'].append(f"{j['outImages']} image(s) drawn outside the region")
+        j['reasons'].append(f"{j['outImages']} image(s) drawn outside the region" + why())
     if j['firstNewMs'] is None or j['firstNewMs'] > R41_LIMIT_MS:
         j['reasons'].append(f"the new menu not shown within {R41_LIMIT_MS} ms of the click (first at {j['firstNewMs']})")
     if j['lateImages']:
-        j['reasons'].append(f"{j['lateImages']} image(s) of the new menu while the region did not hold its box (late in images)")
+        j['reasons'].append(f"{j['lateImages']} image(s) of the new menu while the region did not hold its box (late in images)" + why())
     return j
 
 
@@ -544,6 +630,16 @@ def morph(label, open_first, then):
     regions = V3.Sampler(lambda: region_and_rect(h)); regions.start(); f.start(); time.sleep(0.04)
     t_click = time.perf_counter(); then(); time.sleep(R41_SAMPLE_S); f.stop = True; regions.stop = True; f.join(); regions.join()
     rt = C.panel('window.__r41')
+    clock_runs = [{'errorMs': None if not off else round(off[1], 2), 'tripsMs': list(getattr(r41_clock, 'trips', []))}]
+    if not off or off[1] > R41_CLOCK_MS:
+        # tied less precisely than R41_CLOCK_MS: tied again once (both clocks run on, the offset holds), the better kept;
+        # still over: red as before. Both are printed.
+        off2 = r41_clock()
+        clock_runs.append({'errorMs': None if not off2 else round(off2[1], 2), 'tripsMs': list(getattr(r41_clock, 'trips', []))})
+        if off2 and (not off or off2[1] < off[1]):
+            off = off2
+        print(f"R41 · {label}: page clock tied again — first {clock_runs[0]['errorMs']} ms (trips {clock_runs[0]['tripsMs']}), "
+              f"again {clock_runs[1]['errorMs']} ms (trips {clock_runs[1]['tripsMs']}); kept {None if not off else round(off[1], 2)} ms", flush=True)
     after = C.panel("(function(){var m=document.querySelector('.menu:not(.menu-ghost)');if(!m)return null;var r=m.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom]})()")
     if not after:
         return step(f'R41 · {label}: the second menu is open', False)
@@ -571,8 +667,8 @@ def morph(label, open_first, then):
     m = {'old': old, 'new': new, 'union': union, 'pageArea': pg, 'pageAreaAfter': pg_after, 'images': len(frames),
          'imageMs': [round((t - t_click) * 1000) for t, _ in frames][:60], 'drawnShare': shares[:60], 'emptyImages': gaps, 'blackImages': blacks,
          **{key: j[key] for key in ('newBox', 'clickMs', 'firstNewMs', 'pageImages', 'outImages', 'lateImages', 'clockErrorMs', 'regionTimelineMs', 'out', 'exception', 'reasons',
-                                    'late', 'sampler', 'pageClock')},
-         'clockTripsMs': list(getattr(r41_clock, 'trips', [])),
+                                    'late', 'sampler', 'pageClock', 'excused', 'excusedLate', 'excuseRefused')},
+         'clockTripsMs': clock_runs[0]['tripsMs'], 'clockRuns': clock_runs,
          'posts': [[round(p[0] - off[0] - t_click * 1000, 1)] + p[1:] for p in (rt or {}).get('posts', [])][:6] if off else [],
          'answers': [[round(a[0] - off[0] - t_click * 1000, 1)] + a[1:] for a in (rt or {}).get('answers', [])][:6] if off else []}
     report['measures']['r41-' + label] = m
@@ -594,6 +690,14 @@ def morph(label, open_first, then):
               f"region top {e[0]['regionTop']} / page area top {e[0]['pageAreaTop']}", flush=True)
     else:
         print(f'R41 · {label}: named exception not used', flush=True)
+    # the excuse (region reading taken before its change), printed at every run (used or not), like the named exception
+    xs, xl = j['excused'], j['excusedLate']
+    if xs or xl:
+        print(f"R41 · {label}: EXCUSED — region read before its change: {len(xs)} image(s) out, {len(xl)} late; "
+              + '; '.join(f"{x['ms']} ms seq {x['seq']} answered {x['answerBeforeImageMs']} ms before, reading before {x['readingBeforeMs']} "
+                          f"{x['regionBefore']}, after {x['readingAfterMs']} {x['regionAfter']}" for x in (xs + xl)[:4]), flush=True)
+    else:
+        print(f'R41 · {label}: no image excused', flush=True)
     return step(f'R41 · {label}: every page image inside the region (its time and one image later), the region holding the new menu from its first image, '
                 f'shown within {R41_LIMIT_MS} ms, no empty or black image', not j['reasons'], m)
 

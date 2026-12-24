@@ -191,5 +191,91 @@ try:
 finally:
     tmp.unlink()
 
+# 16. the excuse (region read before its change), on the four real reds of 23 Dec as their logs give them (screen px =
+#     CSS px: k 1, window at 0,0; times in ms after the click on both clocks, the page clock offset 0 with the error logged)
+PGR = (4, 113, 1176, 811)
+MODEL, MODE = [252, 138, 552, 469], [312, 245, 602, 469]
+
+def real(first_new, regions, dropped=(), posts=(), answers=(), click=40.0, err=2.0, old=MODEL, new=MODE, sh_first=(48, 32, 48, 64),
+         sh_end=(0, 0, 44, 44), sh_old=(0, 0, 44, 44), n_before=5, n_after=40, next_override=None):
+    """Page images every 16.7 ms: the old menu, then from first_new the new one on the old box (its first picture), moving
+    to its own box over 200 ms (ease-out), its shadow sh_end once there. Region readings every 4 ms plus one at each change
+    of `regions` [(from_ms, box)], none (dropped) inside each `dropped` (a, b); next_override (a, b, box) replaces readings."""
+    frames = []
+    for i in range(n_before, 0, -1):
+        t = first_new - 16.7 * i
+        if t > -40:
+            frames.append([t, [menu(1, old, sh=list(sh_old))]])
+    for i in range(n_after):
+        t = first_new + 16.7 * i
+        lin = 0.0 if i == 0 else min(1.0, i * 16.7 / 200.0); p = 1 - (1 - lin) ** 3
+        sh = list(sh_first) if lin < 1.0 else list(sh_end)
+        frames.append([t, [menu(2, lerp(old, new, p), sh=sh)]])
+    rt = {'start': [1], 'frames': frames, 'ev': [[click, 'click']], 'posts': [list(p) for p in posts], 'answers': [list(a) for a in answers]}
+    times = sorted(set([x * 4.0 for x in range(-12, int((first_new + 16.7 * n_after + 40) / 4))] + [r[0] for r in regions]))
+    def region_at(t):
+        cur = regions[0][1]
+        for t0, b in regions:
+            if t0 <= t: cur = b
+        if next_override and next_override[0] <= t < next_override[1]: cur = next_override[2]
+        return tuple(cur)
+    samples = [(t / 1000.0, (None if any(a < t < b for a, b in dropped) else region_at(t), (0, 0, 1280, 900))) for t in times]
+    return rt, samples, (0.0, err)
+
+def jr(rt, s, off): return judge(0.0, off, rt, s, 1.0, PGR)
+
+R18 = dict(first_new=106.0, click=83.7, err=2.87, regions=[(-50, (252, 138, 596, 513)), (93, (252, 138, 650, 533)), (117, (204, 113, 650, 533)), (337, (264, 213, 650, 533))],
+           posts=[(87.9, 191, 291, 54, 20, 24), (88.9, 192, 316, 54, 20, 72), (326.0, 193, 216, 54, 20, 12)],
+           answers=[(97.9, 'layout', 0), (98.1, 'bubble.region', 191), (99.6, 'layout', 0), (104.7, 'bubble.region', 192), (332.7, 'bubble.region', 193)],
+           sh_end=(48, 32, 48, 64))
+R20 = dict(first_new=84.1, click=58.4, err=7.62, regions=[(-50, (252, 138, 596, 513)), (80, (252, 138, 650, 533)), (86, (204, 113, 650, 533)), (313, (264, 213, 650, 533))],
+           posts=[(63.7, 213, 291, 54, 20, 24), (65.4, 214, 316, 54, 20, 72), (303.9, 215, 216, 54, 20, 12)],
+           answers=[(73.5, 'layout', 0), (73.6, 'bubble.region', 213), (77.3, 'layout', 0), (81.3, 'bubble.region', 214), (309.6, 'bubble.region', 215)],
+           sh_end=(48, 32, 48, 64))
+G13 = dict(first_new=65.9, click=42.2, err=2.24, regions=[(-50, (264, 213, 650, 533)), (75, (252, 138, 650, 533)), (374, (252, 138, 596, 513))],
+           posts=[(46.8, 139, 291, 54, 20, 24), (287.1, 140, 291, 0, 0, 24)], answers=[(56.2, 'layout', 0), (64.4, 'bubble.region', 139), (375.4, 'bubble.region', 140)],
+           old=MODE, new=MODEL, sh_old=(48, 32, 48, 64), sh_first=(0, 0, 48, 64), sh_end=(0, 0, 44, 44))
+G7 = dict(G13, first_new=53.1, click=24.1, err=12.4, regions=[(-50, (264, 213, 650, 533)), (42, (252, 138, 650, 533)), (285, (252, 138, 596, 513))],
+          posts=[(27.8, 73, 291, 54, 20, 24), (269.7, 74, 291, 0, 0, 24)], answers=[(42.5, 'layout', 0), (48.1, 'bubble.region', 73), (274.0, 'bubble.region', 74)])
+
+j = jr(*real(**R20))
+check('real main round 20 (model -> mode): green, the excuse used once (reading after +1.9 ms) with the named exception',
+      not j['reasons'] and len(j['excused']) == 1 and j['excused'][0]['seq'] == 214 and j['excused'][0]['namedToo'] and len(j['exception']) == 1, (j['reasons'], j['excused'], j['out']))
+j = jr(*real(**R18, dropped=[(104.7, 117)]))
+check('real main round 18 as read (first reading holding the image +11 ms, the ones between dropped): red, « no kept reading within 8 ms »',
+      j['outImages'] == 1 and any('no kept reading within 8 ms' in r for r in j['reasons']), (j['reasons'], j['excused']))
+j = jr(*real(**R18))
+check('real main round 18 with the readings between kept (still the older region): red, « does not hold it either »',
+      j['outImages'] == 1 and any('does not hold it either' in r for r in j['reasons']), j['reasons'])
+j = jr(*real(**G13, dropped=[(64.4, 75)]))
+check('real group round 13 as read (late; first reading holding the box +9.1 ms): red, « no kept reading within 8 ms »',
+      j['lateImages'] == 1 and j['outImages'] == 0 and any('no kept reading within 8 ms' in r for r in j['reasons']), (j['reasons'], j['excusedLate']))
+j = jr(*real(**G7))
+check('real group round 7 (clock tied within 12.4 ms): red as before', any('page clock tied within 12.4' in r for r in j['reasons']), j['reasons'])
+j = jr(*real(**dict(G13, regions=[(-50, (264, 213, 650, 533)), (70, (252, 138, 650, 533)), (374, (252, 138, 596, 513))]), dropped=[(64.4, 70)]))
+check('group round 13 with its reading after at +4.1 ms: green, the excuse used for « late »',
+      not j['reasons'] and len(j['excusedLate']) == 1 and j['excusedLate'][0]['seq'] == 139, (j['reasons'], j['excusedLate']))
+
+# 17. what stays red: the region really after the image, an answer for an older size, the reading an image later
+late5 = dict(R20, regions=[(-50, (252, 138, 596, 513)), (80, (252, 138, 650, 533)), (89.1, (204, 113, 650, 533)), (313, (264, 213, 650, 533))],
+             answers=[(73.5, 'layout', 0), (73.6, 'bubble.region', 213), (89.5, 'bubble.region', 214), (309.6, 'bubble.region', 215)])
+j = jr(*real(**late5))
+check('a region 5 ms after the image (its answer after it too): red, the last answer before it is for the older size',
+      j['outImages'] >= 1 and any('older seq before the image (213, asked 214)' in r for r in j['reasons']), j['reasons'])
+j = jr(*real(**dict(late5, answers=[(89.5, 'bubble.region', 214), (309.6, 'bubble.region', 215)])))
+check('the same with no answer at all before the image: red, « no answer for seq 214 before the image »',
+      j['outImages'] >= 1 and any('no answer for seq 214 before the image' in r for r in j['reasons']), j['reasons'])
+late5b = dict(R20, regions=[(-50, (252, 138, 596, 513)), (80, (252, 138, 650, 533)), (89.1, (204, 113, 650, 533)), (313, (264, 213, 650, 533))])
+j = jr(*real(**late5b))
+check('a region 5 ms after the image, the answer said before it: red, the reading after (+3.9 ms) does not hold it',
+      j['outImages'] >= 1 and any('does not hold it either' in r for r in j['reasons']), j['reasons'])
+older = dict(R20, answers=[(73.5, 'layout', 0), (73.6, 'bubble.region', 213), (309.6, 'bubble.region', 215)])
+j = jr(*real(**older))
+check('an answer for an older seq only: red, « answer for an older seq (213, asked 214) »',
+      j['outImages'] >= 1 and any('older seq before the image (213, asked 214)' in r for r in j['reasons']), j['reasons'])
+j = jr(*real(**R20, next_override=(95, 110, (252, 138, 650, 533))))
+check('an image outside in the reading one image later: red, never excused',
+      j['outImages'] >= 1 and any('one image later (never excused)' in r for r in j['reasons']) and not j['excused'], j['reasons'])
+
 print(f'{len(failures)} failure(s)')
 sys.exit(1 if failures else 0)
