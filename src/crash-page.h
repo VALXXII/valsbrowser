@@ -90,32 +90,35 @@ inline std::optional<Action> ParseMessage(const std::wstring& message, const std
     for (Action candidate : {Action::Reload, Action::CloseTab}) if (a == ActionName(candidate)) return candidate;
     return std::nullopt;
 }
-// DevTools Page.getNavigationHistory's answer -> the id of the entry `back` places before the current one, or -1.
-// A string-aware scan (titles and urls may hold any text): currentIndex at depth 1, entries[i].id at depth 3.
-inline long long HistoryEntryBefore(const std::wstring& json, int back) {
-    long long current = -1; std::vector<long long> ids; int depth = 0, entriesDepth = -1; std::wstring key; bool keyPending = false;
+// DevTools Page.getNavigationHistory's answer -> the id of the entry `back` places before OUR page's entry, or -1 (our
+// entry not in the list, or nothing that far before it). `ours` says whether an entry's url is our page's.
+// Never from currentIndex: while a history step is pending the engine answers with the step's entry, not the one on
+// screen. Back from our page is refused then resolved here, so the refused step may still be counted: the position read
+// was one too far back, and Back did nothing, or would have gone one page too far in a longer history (23/12).
+// A string-aware scan (titles and urls may hold any text): entries[i].id and entries[i].url at depth 3.
+template <class Ours> long long HistoryEntryBefore(const std::wstring& json, int back, Ours ours) {
+    long long at = -1; std::vector<long long> ids; int depth = 0, entriesDepth = -1; std::wstring key; bool keyPending = false;
     for (size_t i = 0; i < json.size(); ++i) {
         const wchar_t c = json[i];
         if (c == L'"') {
             std::wstring s; ++i;
             for (; i < json.size() && json[i] != L'"'; ++i) { if (json[i] == L'\\') { ++i; if (i < json.size()) s += json[i]; } else s += json[i]; }
             size_t j = i + 1; while (j < json.size() && (json[j] == L' ' || json[j] == L'\t' || json[j] == L'\r' || json[j] == L'\n')) ++j;
-            if (j < json.size() && json[j] == L':') { key = s; keyPending = true; i = j; } else keyPending = false;
+            if (j < json.size() && json[j] == L':') { key = s; keyPending = true; i = j; }
+            else { if (keyPending && entriesDepth > 0 && depth == entriesDepth + 1 && key == L"url" && ours(s)) at = static_cast<long long>(ids.size()) - 1; keyPending = false; }
             continue;
         }
-        if (c == L'{' || c == L'[') { ++depth; if (c == L'[' && depth == 2 && keyPending && key == L"entries") entriesDepth = depth; keyPending = false; continue; }
+        if (c == L'{' || c == L'[') { ++depth; if (c == L'[' && depth == 2 && keyPending && key == L"entries") entriesDepth = depth; if (c == L'{' && entriesDepth > 0 && depth == entriesDepth + 1) ids.push_back(-1); keyPending = false; continue; }
         if (c == L'}' || c == L']') { if (depth == entriesDepth && c == L']') entriesDepth = -1; --depth; keyPending = false; continue; }
         if (c == L'-' || (c >= L'0' && c <= L'9')) {
             size_t j = i; while (j < json.size() && (json[j] == L'-' || (json[j] >= L'0' && json[j] <= L'9'))) ++j;
             const long long v = _wtoi64(json.substr(i, j - i).c_str()); i = j - 1;
-            if (keyPending && depth == 1 && key == L"currentIndex") current = v;
-            else if (keyPending && entriesDepth > 0 && depth == entriesDepth + 1 && key == L"id") ids.push_back(v);
+            if (keyPending && entriesDepth > 0 && depth == entriesDepth + 1 && key == L"id") ids.back() = v;
             keyPending = false; continue;
         }
         if (c == L',') keyPending = false;
     }
-    const long long at = current - back;
-    return current >= 0 && current < static_cast<long long>(ids.size()) && at >= 0 ? ids[static_cast<size_t>(at)] : -1;
+    return at >= 0 && at - back >= 0 ? ids[static_cast<size_t>(at - back)] : -1;
 }
 // The host's two decisions, as pure rules (tests/crash_screenshare_test.cpp).
 // 1) The tab's renderer exited (ProcessFailed RENDER_PROCESS_EXITED).

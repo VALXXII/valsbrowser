@@ -51,6 +51,9 @@ Checks, each against the board or the engine's normal behaviour:
             without the popover, listed in Réglages › Confidentialité › Autorisations des sites (« 127.0.0.1:5207 »,
             « Partage d'écran bloqué »; on its page « Partage d'écran » [Bloqué]) and removable there with « Retirer les
             autorisations » (then the popover asks again).
+  back   B. on request (--only back): 20 crashes, Back pressed as soon as our page shows, each time in a history of four
+            pages: always the page right before the crashed one, never nothing, never one page further (23/12: the engine
+            may still count the refused step); then Forward to the crashed address.
   states S. the crashed-tab page buttons: hover / pressed colours of « Recharger » and « Fermer l'onglet » (Paper 1O26-0).
   frozen F1. a frozen page (a fixture button loops) reported by the engine: our window centred in the browser window
             over the page veiled black 50 %, matching the Paper export (1O1M-0, the title's site name aside);
@@ -987,6 +990,30 @@ def frozen_steps(h, pid, d):
             pass
 
 
+def back_steps(h, rounds=20):
+    A, B, C = A_URL, B_URL, A_URL + '?c'
+
+    def visit():
+        """A, B, C, B: the next crash is on the last one, C is the page before it, B again the one before C."""
+        done = True
+        for url, name in ((A, 'Accueil'), (B, 'Planète'), (C, 'Accueil'), (B, 'Planète')):
+            w = ws(tab('site')); w.call('Page.navigate', {'url': url}); w.s.close()
+            done = bool(wait(lambda: site_in('site', url, name), 10)) and done
+        return done
+    check(visit(), 'B the history of four pages')
+    front(h); wrong = []
+    for n in range(1, rounds + 1):
+        kill_renderers()
+        shown = wait(lambda: crash_in('site'), 15)
+        post(h, ord('B'))
+        if not shown or not wait(lambda: site_in('site', C, 'Accueil'), 5):
+            wrong.append(f'{n}: {"Back" if shown else "no crash page"}, {where("site")}'); visit(); continue
+        post(h, ord('F'))
+        if not wait(lambda: site_in('site', B, 'Planète'), 10):
+            wrong.append(f'{n}: Forward, {where("site")}'); visit()
+    check(not wrong, f'B Back right after a crash: the page just before the crashed one, {rounds - len(wrong)} times of {rounds} ({wrong})')
+
+
 def button_state_steps(h, pid):
     """Crashed-tab page buttons (Paper 1O26-0): hover / pressed colours. The pointer is the engine's own (DevTools
     Input.dispatchMouseEvent on the tab on screen): a posted WM_MOUSEMOVE does not hover a page the real pointer is not over."""
@@ -1047,6 +1074,8 @@ def run(app_src, only):
         fit_page_area(h, d)
         if 'crash' in only:
             crash_steps(h, proc.pid, d)
+        if 'back' in only:
+            back_steps(h)
         if 'share' in only:
             share_steps(h, proc.pid, d)
         if 'states' in only:
@@ -1072,7 +1101,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--app', default=str(ROOT / 'build' / '121-crash-share'))
     ap.add_argument('--hidden-desktop', action='store_true', help='a desktop of its own, never displayed (daytime): no pixels, no hover colours')
-    ap.add_argument('--only', default='crash,share,states,frozen', help='comma-separated groups: crash, share, states, frozen')
+    ap.add_argument('--only', default='crash,share,states,frozen', help='comma-separated groups: crash, share, states, frozen; back: only when asked')
     a = ap.parse_args()
     src = pathlib.Path(a.app)
     if not (src / 'browser.exe').exists():

@@ -2086,6 +2086,8 @@ void ShowCrashPage(const std::shared_ptr<Tab>& t){
     if(FAILED(t->view->NavigateToString(NativeChrome::CrashPage::Html(c.url,c.token,x).c_str()))){
         Log(L"CRASH PAGE NavigateToString failed: the engine's page stays");e.shown.clear();e.token.clear();e.pending=false;e.kind=0;c=CrashPageState{};}
 }
+// An address of the history is the one of this tab's crash page.
+bool CrashPageEntry(const std::shared_ptr<Tab>& t,const std::wstring& uri){const auto& c=t->crash;return c.dataSize&&uri.size()==c.dataSize&&std::hash<std::wstring>{}(uri)==c.dataHash;}
 // « Recharger » (and every reload of our page).
 void CrashPageReload(const std::shared_ptr<Tab>& t){
     if(halted||!t||t->closed||!t->view.p||t->crash.url.empty())return;
@@ -2093,14 +2095,16 @@ void CrashPageReload(const std::shared_ptr<Tab>& t){
     if(!c.ownPage&&back){c.recharging=true;Log(L"CRASH PAGE reload: back to the crashed entry");if(SUCCEEDED(t->view->GoBack()))return;c.recharging=false;}
     Log(L"CRASH PAGE reload: address opened again");Navigate(t,c.url);
 }
-// Back from our page: the entry two places back (ours sits right after the crashed one), read from DevTools history.
+// Back from our page: the entry two places before OURS (ours sits right after the crashed one), read from DevTools
+// history. Ours is found by its address, as NavigationStarting reported it: the engine's current position is not used,
+// it may still be the one of the step just refused (HistoryEntryBefore).
 void CrashPageBack(const std::shared_ptr<Tab>& t){
     if(halted||!t||t->closed||!t->view.p)return;
     if(!t->crash.entryBefore){Log(L"CRASH PAGE back: no page before the crashed one");return;}
     std::weak_ptr<Tab> weak=t;
     auto read=Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler,HRESULT,LPCWSTR>([weak](HRESULT hr,LPCWSTR json)->HRESULT{
         auto tab=weak.lock();if(halted||!tab||tab->closed||!tab->view.p||!CrashPageOn(tab))return S_OK;
-        const long long id=SUCCEEDED(hr)&&json?NativeChrome::CrashPage::HistoryEntryBefore(json,2):-1;
+        const long long id=SUCCEEDED(hr)&&json?NativeChrome::CrashPage::HistoryEntryBefore(json,2,[&](const std::wstring& url){return CrashPageEntry(tab,url);}):-1;
         if(id<0){Log(L"CRASH PAGE back: history unreadable");return S_OK;}
         tab->crash.skipping=true;Log(L"CRASH PAGE back: the page before the crashed one");
         if(FAILED(tab->view->CallDevToolsProtocolMethod(L"Page.navigateToHistoryEntry",(L"{\"entryId\":"+std::to_wstring(id)+L"}").c_str(),nullptr))){tab->crash.skipping=false;Log(L"CRASH PAGE back: navigateToHistoryEntry failed");}
@@ -2133,7 +2137,7 @@ bool CrashPageNavigationStarting(const std::shared_ptr<Tab>& t,ICoreWebView2Navi
     }
     c.recharging=c.skipping=false;
     // Our entry brought back by history (Forward after « Recharger »): the same page, working again.
-    if(blank&&c.dataSize&&uri.size()==c.dataSize&&std::hash<std::wstring>{}(uri)==c.dataHash){
+    if(blank&&CrashPageEntry(t,uri)){
         auto& e=t->errorPage;e.shown=c.url;e.token=c.token;e.kind=NativeChrome::CrashPage::PageKind;e.pending=true;   // pending: kept by ErrorPageNavigationStarting
         Log(L"CRASH PAGE back from history");}
     return false;
