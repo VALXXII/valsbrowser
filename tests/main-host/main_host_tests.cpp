@@ -77,6 +77,9 @@ namespace Hosted::session_autosave_test {
 namespace Hosted::title_changes_test {
 #include "../ui/title_changes_test.cpp"
 }
+namespace Hosted::profile_sound_test {
+#include "../ui/profile_sound_test.cpp"
+}
 #undef main
 #undef wmain
 
@@ -111,6 +114,7 @@ int wmain(int argc, wchar_t** argv) {
     HOSTED(layout_glide_test)
     HOSTED(session_autosave_test)
     HOSTED(title_changes_test)
+    HOSTED(profile_sound_test)
     std::fprintf(stderr, "usage: main_host_tests <test> [its arguments]\ntests:%s\n", known.c_str());
     return 2;
 }

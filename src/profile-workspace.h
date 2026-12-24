@@ -275,6 +275,7 @@ bool SwitchWorkspace(const std::wstring& id) {
     BringToGlobals(activeWorkspace); ++workspaceSwitches;
     // Leave: the on-screen state is saved and hidden; page-scoped surfaces close.
     CancelTabDrag(); CloseFindBar(false); CloseDownloadSurfaces(false); settingsDrawer.Hide(false, false); historyDrawer.Hide(false, false); bookmarksDrawer.Hide(false, false);
+    audioPanel.Close(false); AudioSaveDue();   // its rows are the tabs of the profile that leaves; a volume just changed is written to that profile's file
     FinishHistoryRemoval(); DropHistoryUndo();   // review 12: the history « Annuler » belongs to the profile that leaves (its icon forgotten there)
     CloseVaultSurfaces();   // review N-2: the password list and the Edge deletion dialog belong to the profile that leaves
     DeleteKeptNoticeLeaves();   // QA N1: the notice of a refused « Supprimer la copie… » belongs to the profile that leaves
@@ -312,6 +313,7 @@ void WorkspaceShown() {
     chrome.tabMotion.Settle(); motion.selection.Settle();
     SyncBookmarkChrome(); DownloadsChanged(); UpdateDownloadIcon(false); historyDrawer.Changed();
     if (current >= 0 && current < static_cast<int>(pages.size())) { KeepContentTransition keep; Select(current); } else { Layout(); Update(); }   // the profile's own tab: under its switch transition
+    AudioWorkspaceShown();   // item 430: the sound button of these tabs, not of those that left
     InvalidateRect(window, nullptr, FALSE); PumpModal();
     if (!pendingDownloads.empty()) PostMessageW(window, DownloadAskMessage, 0, 0);   // its save dialogs waited while it was hidden
 }
