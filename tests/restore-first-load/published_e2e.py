@@ -20,6 +20,7 @@ import ctypes
 import ctypes.wintypes as W
 import hashlib
 import importlib.util
+import json
 import pathlib
 import re
 import shutil
@@ -31,6 +32,7 @@ _spec = importlib.util.spec_from_file_location('restore_on_demand', HERE / 'on_d
 O = importlib.util.module_from_spec(_spec); sys.modules[_spec.name] = O; _spec.loader.exec_module(O)
 R, G, check, wait = O.R, O.G, O.check, O.wait
 THEIRS = 'browser-published.exe'
+LOADS_AT_CLICK = 2043   # the first published build that loads a restored tab at its click, as this one does: before it, all at once
 GROUPS = '2\n0 2 1 1.5 2 1\n1 2 3 1 4 1\n'   # tabs 1 and 2 side by side, 3 and 4 one above the other
 
 
@@ -92,7 +94,7 @@ def household(b):
     return tabs, {k: read(d / 'bookmarks') for k, d in places.items()}, [l for l in read(b.app / 'profiles.txt').split('\n') if l.startswith('p=')], sets
 
 
-def profiles(b, site):
+def profiles(b, site, at_click):
     paths = lambda *n: [f'/p/{i}' for i in n]
     home, work = [site.url(i) for i in range(3)], [site.url(i) for i in range(10, 14)]; far = b.app / 'profiles' / 'ptravail01'
     shutil.rmtree(b.app / 'sessions', ignore_errors=True); shutil.rmtree(b.app / 'windows', ignore_errors=True); shutil.rmtree(far, ignore_errors=True)
@@ -104,7 +106,7 @@ def profiles(b, site):
     put(b.app / 'bookmarks', FAVOURITES); put(far / 'bookmarks', FAVOURITES.replace('Barre', 'Bureau')); shutil.copy2(b.app / 'settings', far / 'settings'); want = household(b)
     for turn, exe in enumerate((THEIRS, 'browser.exe', THEIRS, 'browser.exe'), 1):
         who = 'the published version' if exe == THEIRS else 'this build'; site.hits.clear(); b.start(R.free_port(), exe)
-        pages = paths(0, 1, 2) if exe == THEIRS else paths(0, 2)   # here: the split view on screen only
+        pages = paths(0, 1, 2) if exe == THEIRS and not at_click else paths(0, 2)   # the split view on screen only
         check(wait(lambda: sorted(set(site.hits)) == pages, 60), f'profiles, start {turn}, {who}: the window opens ({sorted(set(site.hits))})'); time.sleep(3)
         check(sorted(set(site.hits)) == pages and b.quit(), f'profiles, start {turn}: … and nothing more; closed'); got = household(b)
         for name, a, z in zip(('tabs and split views', 'favourites', 'profiles', 'window'), want, got):
@@ -115,6 +117,9 @@ def run(build, published):
     site = O.Site(); urls = [site.url(i) for i in range(6)]; b = O.Browser(build, 'published')
     paths = lambda *n: sorted(f'/p/{i}' for i in n)
     asked = lambda: sorted(set(site.hits))
+    at_click = json.loads((published / 'version.json').read_text(encoding='utf-8'))['build'] >= LOADS_AT_CLICK
+    theirs_load = paths(1, 2) if at_click else paths(*range(6)); what = 'the split view on screen only' if at_click else 'the six tabs'
+    titles = [f'Page « {i} »' if 0 < i < 5 or not at_click else '127.0.0.1' for i in range(6)]   # a page never loaded has its site's name
     try:
         b.fresh(); b.write_settings(False); shutil.copy2(published / 'browser.exe', b.app / THEIRS)
         print('     published program: sha256', hashlib.sha256((b.app / THEIRS).read_bytes()).hexdigest(), flush=True)
@@ -125,7 +130,7 @@ def run(build, published):
         check(want[:2] == (1, urls) and len(want[2]) == 2 and O.parts(text)[2][1:5] == [f'Page « {i} »' for i in range(1, 5)], f'session: tabs, split views and titles in the file ({O.parts(text)[2]})')
         for turn in (1, 2):
             site.hits.clear(); b.start(R.free_port(), THEIRS)
-            check(wait(lambda: asked() == paths(*range(6)), 60), f'session, turn {turn}: the published version opens the six tabs ({asked()})')
+            check(wait(lambda: asked() == theirs_load, 60), f'session, turn {turn}: the published version opens {what} ({asked()})')
             time.sleep(2); check(b.quit() and state(b.saved()) == want, f'session, turn {turn}: … and saves them as they were ({state(b.saved())})')
             O.launched(b, site, urls[1:3], 2.0); check(asked() == paths(1, 2), f'session, turn {turn}: opened here again: the split view on screen only ({asked()})')
             check(b.quit() and state(b.saved()) == want, f'session, turn {turn}: … nothing lost ({state(b.saved())})')
@@ -138,20 +143,20 @@ def run(build, published):
         check(state(closed_session(closed_files(b)[0])[0]) == want, 'closed: … with its tabs and split views')
         before = windows(b); b.spawn(port, THEIRS); theirs = new_window(b, before); check(theirs, 'closed: a window of the published version beside it'); time.sleep(3)
         before = windows(b); site.hits.clear(); post(b, theirs, O.SHORTCUT, ord('U')); reopened = new_window(b, before)
-        check(reopened and wait(lambda: asked() == paths(*range(6)), 60) and not closed_files(b), f'closed: Ctrl+Maj+T there reopens it, six tabs ({asked()})'); time.sleep(3)
+        check(reopened and wait(lambda: asked() == theirs_load, 60) and not closed_files(b), f'closed: Ctrl+Maj+T there reopens it, {what} ({asked()})'); time.sleep(3)
         post(b, reopened, R.WM_CLOSE, 0); check(wait(lambda: len(closed_files(b)) == 1 and reopened not in windows(b), 20), 'closed: closed by the published version, set aside')
-        body, head = closed_session(closed_files(b)[0]); check(state(body) == want and 'Page « 5 »' in head, 'closed: … its file has the six tabs, split views and titles')
+        body, head = closed_session(closed_files(b)[0]); check(state(body) == want and titles[5] in head and 'Page « 4 »' in head, 'closed: … its file has the six tabs, split views and titles')
         before = windows(b); known = set(session_files(b)); site.hits.clear(); post(b, mine, O.SHORTCUT, ord('U')); back = new_window(b, before)
         check(back and wait(lambda: asked() == paths(1, 2), 40), f'closed: Ctrl+Maj+T here reopens that one: the split view on screen only ({asked()})'); time.sleep(4)
         handed = set(session_files(b)) - known; check(len(handed) == 1, f'handover: its file ({len(handed)})'); name = handed.pop(); file = (b.app / 'sessions' / name).read_text(encoding='utf-8')
-        check(state(file) == want and O.parts(file)[2] == [f'Page « {i} »' for i in range(6)], f'handover: tabs, split views and every title in it, the tabs not opened too ({O.parts(file)[2]})')
+        check(state(file) == want and O.parts(file)[2] == titles, f'handover: tabs, split views and every title in it, the tabs not opened too ({O.parts(file)[2]})')
 
         b.kill(); shutil.rmtree(b.app / 'sessions'); (b.app / 'sessions').mkdir(); (b.app / 'sessions' / name).write_text(file, encoding='utf-8', newline='\n')
         site.hits.clear(); b.start(R.free_port(), THEIRS, ('--restore-window', name))
-        check(wait(lambda: asked() == paths(*range(6)), 60), f'handover: the published version started on it opens the six tabs ({asked()})'); time.sleep(2)
+        check(wait(lambda: asked() == theirs_load, 60), f'handover: the published version started on it opens {what} ({asked()})'); time.sleep(2)
         check(b.quit() and state(b.saved()) == want, f'handover: … and saves them as they were ({state(b.saved())})')
         O.launched(b, site, urls[1:3], 1.0); check(b.quit() and state(b.saved()) == want, 'handover: opened here again, nothing lost')
-        profiles(b, site)
+        profiles(b, site, at_click)
         G.check_log(b.log, None, expect_agent=False); G.check_agents_quiet(b.log); check(True, 'agent guard: no agent of this computer')
     finally:
         b.close(); site.release.set(); site.httpd.shutdown()
