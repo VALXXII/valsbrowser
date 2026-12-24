@@ -1668,6 +1668,7 @@ void RetryWindowLaunch(const std::wstring& id){if(id.empty()||WindowSessions::Li
 void KeepSessionTitles(){for(auto& t:pages)if(t->revealed)t->sessionTitle=t->home||t->navInFlight||!t->https.shown.empty()||!t->errorPage.shown.empty()||IsSandboxUri(t->uri)?L"":t->title;}
 // A tab opened only for a download, kept a moment more for the engine's own window (#248), is no page to come back to:
 // restored, it would download its file again. The page that opened it is the active one then.
+std::shared_ptr<Tab> TabBySerial(unsigned serial);   // viewport-scrollbar-host.h
 void LeaveOutDownloadTabs(BrowserSession::State& s){
     if(auto t=Active();t&&t->engineWindowDue)if(const int i=TabIndexOf(TabBySerial(t->openedBy));i>=0)s.active=i;
     for(int i=(int)pages.size();i-->0;)if(pages[i]->engineWindowDue)BrowserSession::LeaveOut(s,i);
