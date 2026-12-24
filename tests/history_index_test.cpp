@@ -1,5 +1,5 @@
 // PERF-01: the history store indexes its pages by key. This test drives the indexed History
-// (src/address.h) and a verbatim copy of the previous linear-scan implementation with the same
+// (src/address.h) and a copy of the previous linear-scan implementation with the same
 // 5 000+ operations (records with eviction, imports, titles, removals, file read, three-way merges)
 // and checks that both give exactly the same pages in the same order, then prints both timings.
 #include "../src/address.h"
@@ -10,15 +10,15 @@
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"FAIL %s:%d %s\n",__FILE__,__LINE__,#x);return 1;}}while(0)
 using namespace AddressBar;
 
-// The previous implementation (before PERF-01), kept here as the reference.
+// The previous implementation (before PERF-01), kept here as the reference; who leaves a full history follows item 447.
 struct OldHistory {
     std::vector<Visit> items_;
     static constexpr size_t Limit = History::Limit;
     static std::wstring Clean(std::wstring s) { for (auto& c : s) if (c == L'\t' || c == L'\n' || c == L'\r') c = L' '; return s; }
     Visit* Find(const std::wstring& url) { const auto key = Key(url); for (auto& v : items_) if (Key(v.url) == key) return &v; return nullptr; }
     void Evict() {
-        auto worst = std::min_element(items_.begin(), items_.end(), [](const Visit& a, const Visit& b) { return a.visits != b.visits ? a.visits < b.visits : a.last < b.last; });
-        if (worst != items_.end()) items_.erase(worst);
+        auto oldest = std::min_element(items_.begin(), items_.end(), [](const Visit& a, const Visit& b) { return a.last != b.last ? a.last < b.last : a.visits < b.visits; });
+        if (oldest != items_.end()) items_.erase(oldest);
     }
     bool Record(const std::wstring& url, const std::wstring& title, std::int64_t now) {
         if (!Recordable(url)) return false;
@@ -51,7 +51,7 @@ struct OldHistory {
             const int fresh = b ? std::max(0, m.visits - b->visits) : m.visits;
             Visit* v = r.Find(m.url);
             if (v) { v->visits += fresh; if (m.last > v->last) { v->last = m.last; if (!m.title.empty()) v->title = m.title; } else if (b && m.title != b->title && !m.title.empty()) v->title = m.title; }
-            else if (fresh > 0) { if (r.items_.size() >= Limit) r.Evict(); r.items_.push_back({m.url, m.title, fresh, m.last}); }
+            else if (fresh > 0) { r.items_.push_back({m.url, m.title, fresh, m.last}); if (r.items_.size() > Limit) r.Evict(); }
         }
         return r;
     }

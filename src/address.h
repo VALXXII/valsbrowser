@@ -433,7 +433,7 @@ public:
             const int fresh = b ? std::max(0, m.visits - b->visits) : m.visits;
             Visit* v = r.FindKey(key);
             if (v) { v->visits += fresh; if (m.last > v->last) { v->last = m.last; if (!m.title.empty()) v->title = m.title; } else if (b && m.title != b->title && !m.title.empty()) v->title = m.title; }
-            else if (fresh > 0) { if (r.items_.size() >= Limit) r.Evict(); r.Add({m.url, m.title, fresh, m.last}, key); }
+            else if (fresh > 0) { r.Add({m.url, m.title, fresh, m.last}, key); if (r.items_.size() > Limit) r.Evict(); }   // added first: an old page of ours never takes the place of a newer one of theirs
         }
         return r;
     }
@@ -493,9 +493,11 @@ private:
         for (size_t i = 0; i < out; ++i) index_.emplace(keys_[i], i);
         return true;
     }
+    // Full: the page whose last visit is the oldest leaves; the same date: the one with the fewest visits. The number of
+    // visits ranks the suggestions, it never keeps an old page in the place of one seen today (item 447).
     void Evict() {
-        auto worst = std::min_element(items_.begin(), items_.end(), [](const Visit& a, const Visit& b) { return a.visits != b.visits ? a.visits < b.visits : a.last < b.last; });
-        if (worst != items_.end()) EraseAt(static_cast<size_t>(worst - items_.begin()));
+        auto oldest = std::min_element(items_.begin(), items_.end(), [](const Visit& a, const Visit& b) { return a.last != b.last ? a.last < b.last : a.visits < b.visits; });
+        if (oldest != items_.end()) EraseAt(static_cast<size_t>(oldest - items_.begin()));
     }
 };
 
