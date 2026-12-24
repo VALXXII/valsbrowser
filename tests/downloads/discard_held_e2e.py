@@ -9,7 +9,8 @@ The test is that other program: it opens the file without allowing its removal, 
   - end: held 20 s, longer than Browser tries (15 s): the file stays, whole, and the log says so, with why;
   - replaced: let go and replaced at once by another file of the same name and length: that one stays, whole;
   - closed: Browser closed while it tries: its window does not wait for them, the file stays, whole.
-In every case the row leaves the list at the click and never comes back (the list's file, looked at all along), and the
+In every case the row is on screen before the click and gone after it (its « Supprimer » button), it never comes into the
+list's file (looked at all along: a held file is not written there), and the
 window answers all along. What the engine itself does with the file is seen in the folder's events (report.json).
 Without the repair (one try, 1.5 s after the click), « let » leaves the file and « end » logs one failure without why.
 Isolation: tests/downloads/held_download_e2e.py, whose helpers it uses (a throwaway copy of the app and its profile, sealed
@@ -97,12 +98,13 @@ def main() -> int:
             r['held'] = bool(dn.wait(lambda: 'DOWNLOAD held by the engine' in b.log(), 40)) and whole(body)
             if not r['held']:
                 raise RuntimeError('the engine did not hold the program: nothing to test')
-            r['row_there_before'] = bool(dn.wait(lambda: name in b.model(), 5)); folder = hd.FolderWatch(dl); spare = work / f'{tag}.new'; spare.write_bytes(new)
+            # a held file is in the list on screen only, not in the list's file (DL::Persistent): its « Supprimer » says the row is there
+            r['row_there_before'] = bool(dn.wait(lambda: b.uia(uia, 'DownloadDiscard', probe=True) == 'found', 10)); folder = hd.FolderWatch(dl); spare = work / f'{tag}.new'; spare.write_bytes(new)
             if case != 'free':
                 h = hold(target)
             seen['click'] = b.uia(uia, 'DownloadDiscard'); r['clicked'] = seen['click'].startswith('invoked')
             r['discarded'] = bool(dn.wait(lambda: 'held file discarded by the user' in b.log(), 5, .02)); clicked = time.monotonic()   # from here on
-            r['row_gone_at_once'] = bool(dn.wait(lambda: name not in b.model(), 2, .02)); watch = Watch(b, name, desk)
+            watch = Watch(b, name, desk); seen['row_on_screen_after'] = b.uia(uia, 'DownloadDiscard', probe=True); r['row_gone'] = seen['row_on_screen_after'] == 'missing'
             since = lambda: round((time.monotonic() - clicked) * 1000)
             if case == 'free':
                 r['file_gone'] = bool(dn.wait(lambda: not target.exists(), 10, .05)); seen['gone_after_ms'] = since()
