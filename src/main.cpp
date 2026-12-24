@@ -1665,10 +1665,16 @@ void RetryWindowLaunch(const std::wstring& id){if(id.empty()||WindowSessions::Li
 // The title a tab keeps in the session: its page's own, never one of ours (error, HTTPS) nor the previous page's while
 // the next one loads; a tab not loaded yet keeps the one it came back with.
 void KeepSessionTitles(){for(auto& t:pages)if(t->revealed)t->sessionTitle=t->home||t->navInFlight||!t->https.shown.empty()||!t->errorPage.shown.empty()||IsSandboxUri(t->uri)?L"":t->title;}
+// A tab opened only for a download, kept a moment more for the engine's own window (#248), is no page to come back to:
+// restored, it would download its file again. The page that opened it is the active one then.
+void LeaveOutDownloadTabs(BrowserSession::State& s){
+    if(auto t=Active();t&&t->engineWindowDue)if(const int i=TabIndexOf(TabBySerial(t->openedBy));i>=0)s.active=i;
+    for(int i=(int)pages.size();i-->0;)if(pages[i]->engineWindowDue)BrowserSession::LeaveOut(s,i);
+}
 BrowserSession::State SessionNow(){
     BrowserSession::State state;state.active=current;
     for(auto& tab:pages){state.urls.push_back(tab->home?"":Utf8(tab->uri));state.titles.push_back(tab->home?"":Utf8(tab->sessionTitle));}
-    state.groups=SessionGroups();return state;
+    state.groups=SessionGroups();LeaveOutDownloadTabs(state);return state;
 }
 void SaveSession(){
     SessionSupersede();SessionWriteCollect();   // lot 3: an automatic save under way never replaces the file after this one
@@ -3693,7 +3699,12 @@ void DeferAfter(UINT ms,std::function<void()> job){job=[owner=WorkspaceNow(),job
 // (Navigate() had already put the typed address in t->uri: the shown document's own address comes back). A tab
 // that never showed anything (a link opened in a new tab, target=_blank, window.open) existed only for that
 // download: it closes, like Chrome (no « recently closed » entry, never the window; the last tab leaves a home tab).
-void CloseDownloadOnlyTab(const std::shared_ptr<Tab>& t){if(!t||t->closed)return;const int i=TabIndexOf(t);if(i<0)return;Log(L"DOWNLOAD tab opened only for the download: closed");CloseAt(i,CloseReason::Placeholder);}
+// Still in front, it gives way to the page that opened it, not to its neighbour in the bar (#248).
+void CloseDownloadOnlyTab(const std::shared_ptr<Tab>& t){
+    if(!t||t->closed||TabIndexOf(t)<0)return;Log(L"DOWNLOAD tab opened only for the download: closed");
+    if(t==Active())if(const int o=TabIndexOf(TabBySerial(t->openedBy));o>=0)Select(o);
+    CloseAt(TabIndexOf(t),CloseReason::Placeholder);
+}
 // ---- The engine's own downloads window (#248) ----------------------------------------------------------------
 // A page opens a tab whose address turns out to be a file: put_Handled is asked for the new tab only, yet the engine
 // opens its window over the page that OPENED it, 0.3 to 0.6 s after our answer (measured, 159.0.4402.78; its margin is

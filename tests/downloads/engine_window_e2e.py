@@ -68,6 +68,8 @@ CASES = {
     # real clicks and keys (visible desktop): the tab closes at once; the person's own choice during the wait wins
     'zip-real-ctrl-click': (['zip'], '', 'real-ctrl'), 'zip-real-middle-click': (['zip'], '', 'real-middle'), 'zip-real-click': (['zip'], '', 'real-plain'),
     'exe-back-to-page': (['exe'], "void window.open('{0}')", 'back'), 'exe-other-tab': (['exe'], "void window.open('{0}')", 'other'),
+    # two more tabs after the page: it comes back in front, not the last tab of the bar
+    'zip-tab-between-others': (['zip'], "void window.open('{0}')", 'between'),
     'exe-page-closed': (['exe'], "void window.open('{0}')", 'closed'), 'zip-browser-closed': (['zip'], "void window.open('{0}')", 'quit'),
     # the page stays in front (Ctrl + click); real keys typed in it once the new tab is gone (visible desktop); a tab opened by an opened tab; a private window
     'zip-ctrl-click': (['zip'], '', 'ctrl'), 'zip-typing': (['zip'], '', 'typing'), 'zip-nested': (['zip'], '', 'nested'),
@@ -236,13 +238,16 @@ def main() -> int:
             held = lambda k=1: dn.wait(lambda: log().count('DOWNLOAD held by the engine') >= k, 40)
             if after == 'nested':
                 dn.ev(op, "void window.open('/page?2')"); op = b.connect(lambda t: t.get('url', '') == base + '/page?2', 20); time.sleep(1.5); script = "void window.open('{0}')"
-            real = after.startswith('real-') or after in ('back', 'other', 'closed')
+            real = after.startswith('real-') or after in ('back', 'other', 'closed', 'between')
             if real:   # a coloured page: a blank one is seen on the screen itself
                 dn.ev(op, "document.body.innerHTML='<a id=a style=\"position:fixed;left:20px;top:20px;width:200px;height:60px;background:#ddd\">file</a>';document.body.style.background='#33AA55';"
                           f"document.getElementById('a').href='{base}/{made[0]}'" + (";document.getElementById('a').target='_blank'" if after == 'real-plain' else '')); time.sleep(.4)
                 rect = page_rect(b); spot = (rect.left + 300, rect.top + 300); seen['page_colour_seen'] = pixel(*spot) == GREEN; real_click(*spot); time.sleep(.3)
             if after == 'other':
                 dn.ev(op, "void window.open('/page?2')"); time.sleep(2.5); ctrl_key(0x31); time.sleep(.6)
+            if after == 'between':
+                for k in (2, 3):
+                    dn.ev(op, f"void window.open('/page?{k}')"); time.sleep(2.5); ctrl_key(0x31); time.sleep(.6)
             if after == 'quit':
                 script_file, answer = work / 'closer.ps1', work / f'{tag}.answer'; script_file.write_text(CLOSER, encoding='utf-8-sig')
                 pi = desk.start(None, f'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{script_file}" -Owner {b.pid} -Out "{answer}"', str(work), job=b.job, flags=0x08000000)
@@ -292,6 +297,9 @@ def main() -> int:
                     seen['closed_in_time'] = k32.WaitForSingleObject(b.pi.hProcess, 15000) == 0; seen['seconds_to_close'] = round(time.monotonic() - t0, 1)
                     seen['question_answered'] = answer.exists()
                     seen['closed_while'] = 'the wait was over' if "engine's own window" in log() or 'tab opened only for the download: closed' in log() else 'the tab still waited'
+                    # the next start opens the page again, never the file (that would download it a second time)
+                    saved = [p.read_text(encoding='utf-8', errors='replace') for p in (app / 'sessions').glob('*') if p.is_file()]
+                    seen['page_in_the_session'] = any(base + '/page' in t for t in saved); seen['file_not_in_the_session'] = not any(made[0] in t for t in saved)
                 listed = lambda: bool(desk.run(lambda: any(u32.IsWindowVisible(h) for h in hd.windows_of(b.pid, 'LisiereDownloads'))))
                 ours = False   # our list, looked for while the tab is waited for
                 while 'opened only for the download: closed' not in log() and time.monotonic() - t0 < 6 and after != 'quit':
@@ -308,7 +316,7 @@ def main() -> int:
                 seen['sound'] = f'drift {drift * 1000:.0f} ms, events {now[3]}'; seen['sound_without_a_cut'] = abs(drift) < .12 and not now[2] and not now[3]
             if real:   # afterwards the page on screen is the one chosen, painted
                 time.sleep(1.5)
-                if after in ('back', 'real-ctrl', 'real-middle', 'real-plain'):
+                if after in ('back', 'between', 'real-ctrl', 'real-middle', 'real-plain'):
                     seen['page_painted'] = pixel(*spot) == GREEN; seen['page_visible'] = dn.ev(op, 'document.visibilityState') == 'visible'
                 if after == 'other':
                     two = b.connect(lambda t: t.get('url', '') == base + '/page?2', 10); seen['chosen_tab_visible'] = dn.ev(two, 'document.visibilityState') == 'visible' and dn.ev(op, 'document.visibilityState') == 'hidden'
