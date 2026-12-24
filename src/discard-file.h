@@ -46,18 +46,20 @@ inline bool Same(const Identity& a, const Identity& b) {
     return a.high || a.low || !CompareFileTime(&a.written, &b.written);
 }
 
+// emptyToo: the engine's empty file is ours to remove as well.
+inline bool Ours(const Identity& now, const Identity& file, bool emptyToo) { return Same(now, file) || (emptyToo && now.size == 0 && file.size > 0); }
+
 enum class End { Trying, Removed, Gone, Another, Held };
-// One try. Trying: it is still there (`error` says why). emptyToo: the engine's empty file is ours to remove as well.
+// One try. Trying: it is still there (`error` says why).
 inline End Try(const std::wstring& path, const Identity& file, bool emptyToo, DWORD& error) {
-    auto ours = [&](const Identity& now) { return Same(now, file) || (emptyToo && now.size == 0 && file.size > 0); };
     HANDLE h = OpenIt(path, DELETE | FILE_READ_ATTRIBUTES);
     if (h == INVALID_HANDLE_VALUE) {
         error = GetLastError(); if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return End::Gone;
-        const Identity now = Of(path); return now.Known() && !ours(now) ? End::Another : End::Trying;   // held by a program: but is it still our file?
+        const Identity now = Of(path); return now.Known() && !Ours(now, file, emptyToo) ? End::Another : End::Trying;   // held by a program: but is it still our file?
     }
     BY_HANDLE_FILE_INFORMATION i{}; End end = End::Trying;
     if (!GetFileInformationByHandle(h, &i)) error = GetLastError();
-    else if (!ours(From(i))) end = End::Another;
+    else if (!Ours(From(i), file, emptyToo)) end = End::Another;
     else {
         DWORD now = 0x1 | 0x2;   // FileDispositionInfoEx, delete + POSIX: the name goes at once, even while a program reads the file
         FILE_DISPOSITION_INFO later{TRUE};
@@ -84,9 +86,9 @@ inline void Run(Job& j, int afterMs, int limitMs) {
     j.end = end;
 }
 // Returns at once; `end` leaves Trying when it is over. Null: `file` is unknown (nothing was at the path), nothing is touched.
-inline std::shared_ptr<Job> Start(const std::wstring& path, const Identity& file, int afterMs, int limitMs = LimitMs) {
+inline std::shared_ptr<Job> Start(const std::wstring& path, const Identity& file, int afterMs, int limitMs = LimitMs, bool nameTaken = false) {
     if (!file.Known()) return nullptr;
-    auto j = std::make_shared<Job>(); j->path = path; j->file = file;
+    auto j = std::make_shared<Job>(); j->path = path; j->file = file; j->nameTaken = nameTaken;
     try { std::thread([j, afterMs, limitMs] { Run(*j, afterMs, limitMs); }).detach(); }
     catch (...) { Run(*j, 0, 0); }   // no thread to be had: one try, here
     return j;
