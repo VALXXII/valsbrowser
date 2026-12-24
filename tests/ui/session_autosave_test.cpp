@@ -10,6 +10,8 @@
 //  - a file held an instant (an antivirus): replaced after a silent retry; held longer: the toast once, then tried
 //    again by itself with no new change;
 //  - a private window and a smoke run never write; another profile's / window's file is never touched;
+//  - a title that changes alone (a counter, a clock) writes nothing; the next write carries the titles of that moment;
+//  - restored tabs that wait for their first click are saved as they are, title included;
 //  - a failure shows the toast once, until a save works again;
 //  - the write's time on 128 tabs (on the UI thread it would be; here it runs on a worker thread).
 // Usage: session_autosave_test.exe <repo root> <out folder>
@@ -27,7 +29,7 @@ static void SavePump(int ms) {
     const ULONGLONG end = GetTickCount64() + ms; MSG m;
     do { while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); } Sleep(5); } while (GetTickCount64() < end);
 }
-static std::shared_ptr<Tab> SaveTab(const std::wstring& name) { auto t = std::make_shared<Tab>(); t->title = name; t->home = false; t->uri = L"https://" + name + L".test/"; t->revealed = true; return t; }
+static std::shared_ptr<Tab> SaveTab(const std::wstring& name) { auto t = std::make_shared<Tab>(); t->title = t->sessionTitle = name; t->home = false; t->uri = L"https://" + name + L".test/"; t->revealed = true; return t; }
 static std::string SaveRead(const std::wstring& file) { std::ifstream in(std::filesystem::path(file), std::ios::binary); return in ? std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()) : std::string(); }
 struct SaveWrite { double at; std::wstring file; std::string text; int why; double ms; };
 static std::vector<SaveWrite> saveWrites;
@@ -138,6 +140,20 @@ int wmain(int argc, wchar_t** argv) {
         SaveExpect(failed, "a file held for seconds: the write fails, the toast shows once");
         SaveExpect(saveWrites.size() == 2 && saveWrites[1].why < 0 && SaveRead(fileA) == wanted && tabsToastCleared == L"TabsNotSavedToast",
                    "  … tried again by itself about 5 s later with no new change: written, the toast taken away (" + (saveWrites.size() > 1 ? std::to_string((int)(saveWrites[1].at - freed)) + " ms after the file was freed" : std::string("no retry")) + ")"); }
+    // ---- Titles: kept with the tabs, never the reason of a write -----------------------------------------------------
+    {   sessionFile = fileA; SaveChange(0, L"https://alpha.test/titles"); SavePump(3000); saveWrites.clear(); const std::string before = SaveRead(fileA);
+        for (int i = 0; i < 20; ++i) { pages[0]->title = L"(" + std::to_wstring(i) + L") alpha"; BuildChrome(); SavePump(150); }
+        SavePump(2500);
+        SaveExpect(saveWrites.empty() && SaveRead(fileA) == before, "a title that changes for 3 s, the address the same: no write (" + std::to_string(saveWrites.size()) + ")");
+        SaveChange(0, L"https://alpha.test/titles-2"); SavePump(3000);
+        std::istringstream in(SaveRead(fileA)); const auto back = BrowserSession::Read(in);
+        SaveExpect(saveWrites.size() == 1 && back.titles.size() == 3 && back.titles[0] == "(19) alpha" && back.titles[1] == "beta", "the next write carries the titles of that moment");
+        // A restored tab waiting for its first click: its address and its title stay in the file, whatever the others do.
+        auto waiting = SaveTab(L"waiting"); waiting->revealed = false; waiting->waiting = true; waiting->title = L"shown title"; waiting->sessionTitle = L"kept title";
+        const auto keep = pages; pages.push_back(waiting); SaveChange(0, L"https://alpha.test/titles-3"); SavePump(3000);
+        {   std::istringstream i2(SaveRead(fileA)); const auto b2 = BrowserSession::Read(i2);
+            SaveExpect(b2.urls.size() == 4 && b2.urls[3] == "https://waiting.test/" && b2.titles.size() == 4 && b2.titles[3] == "kept title" && waiting->waiting, "a tab not loaded yet is saved with its address and the title it came back with"); }
+        pages = keep; pages[0]->title = L"alpha"; SaveChange(0, L"https://alpha.test/titles-4"); SavePump(3000); }
     // ---- A private window, a smoke run: never -----------------------------------------------------------------------
     {   sessionFile = fileA; SaveChange(1, L"https://beta.test/again"); SavePump(3000); const std::string before = SaveRead(fileA);
         saveWrites.clear(); privateWindow = true; SaveChange(1, L"https://beta.test/private"); SavePump(3000); privateWindow = false;
