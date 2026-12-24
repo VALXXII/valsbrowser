@@ -415,7 +415,7 @@ static void IconChecks(const std::wstring& root, const std::wstring& dir) {
             if (refused) longest = std::max(longest, GetTickCount64() - from);
         }
         std::printf("     %s: %d moves, %d refused, %d openings refused, %d of 40 deletions refused at first (error%s), %llu ms at most\n", asked ? "icons asked for" : "no icon asked for", moves, notMoved, notOpened, notDeleted, why.c_str(), static_cast<unsigned long long>(longest));
-        Expect(moves > 40 && !notMoved && !notOpened && longest < 500, asked ? "icon: while it is read the file can be moved, opened and deleted" : "icon: without it, the same");
+        Expect(moves >= 40 && !notMoved && !notOpened && longest <= 100, asked ? "icon: while it is read the file can be moved, opened and deleted" : "icon: without it, the same");
     }
     service.Retain({}, false); service.WaitIdleForTest(60000);
 }
