@@ -143,10 +143,53 @@ check('page clock tied within 25 ms: red', any('page clock' in r for r in j['rea
 
 # 11. the next image counts: a region that shrinks under a menu one image later -> red
 rt, s = scenario(60, 80)
-s = [(t, (OLD_REGION, WIN)) if 0.3 < t < 0.32 else v for t, v in [(x[0], x[1]) for x in s]]
-s = [(t, v) for t, v in s]
+s = [(t, (OLD_REGION, WIN)) if 0.3 < t < 0.32 else (t, v) for t, v in s]
 j = run(rt, s)
 check('region shrinking under a drawn menu (next image): red', j['outImages'] >= 1, j['reasons'])
+check('region shrinking: every other sample kept (the case is well formed)', j['sampler']['dropped'] == 0 and j['sampler']['maxHoleMs'] <= 4.5, j['sampler'])
+
+# 12. what a red records (never a verdict): which bound refused the exception, the region sample judged and its age
+rt, s = moved_cut()
+j = run(rt, s)
+cut = [d for o in j['out'] for d in o['menus'] if d['new'] and d.get('bounds')]
+check('recorded: a moved cut says « not its first picture » and its sample age',
+      cut and cut[0]['bounds']['firstPictureDiffPx'] > 0.5 and cut[0]['sampleAgeMs'] is not None and 0 <= cut[0]['sampleAgeMs'] <= 4.5, j['out'])
+rt, s = scenario(130, 80)
+j = run(rt, s)
+check('recorded: a late image with the sample judged, its age and the next sample',
+      j['late'] and all(x['sampleAgeMs'] is not None and x['nextSampleMs'] is not None and x['nextSampleMs'] > x['ms'] for x in j['late']), j['late'])
+
+# 13. a hole in the region samples (reads dropped in the middle of a change) is recorded with its length
+rt, s = scenario(60, 80)
+s = [(t, (None, WIN)) if 0.040 <= t <= 0.075 else (t, v) for t, v in s]
+j = run(rt, s)
+check('recorded: dropped region samples and the longest hole', j['sampler']['dropped'] >= 8 and j['sampler']['maxHoleMs'] >= 36, j['sampler'])
+
+# 14. the page's own clock: its click, the host's answers, its first new image (no tie to this process needed)
+rt, s = scenario(60, 80)
+rt['answers'] = [[65.0, 'bubble.region', 7]]; rt['posts'] = [[40.0, 7, 30, 0, 0, 0]]
+j = run(rt, s)
+check('recorded: page clock (answer before the first new image)',
+      j['pageClock'].get('answers') == [[55.0, 'bubble.region', 7]] and j['pageClock'].get('firstNewMs') == round(16.7 * 5 - 10.0, 1), j['pageClock'])
+
+# 15. the raw file of a red replays to the same verdict (r41_rejudge.py: JSON lists back to tuples)
+import importlib.util, json as _json
+spec = importlib.util.spec_from_file_location('r41_rejudge', ROOT / 'tests' / 'chat' / 'r41_rejudge.py')
+RJ = importlib.util.module_from_spec(spec); spec.loader.exec_module(RJ)
+rt, s = scenario(110, 10)
+direct = run(rt, s)
+raw = _json.loads(_json.dumps({'label': 'bug', 'tClick': 0.0, 'off': (0.0, 1.0), 'k': K, 'pageArea': PG, 'probe': rt,
+                               'samples': [[t, v] for t, v in s] + [[0.5, None], [0.6, ['error', 'x']]], 'reasons': direct['reasons']}))
+tmp = ROOT / 'build' / 'r41-rejudge-test-raw.json'
+tmp.parent.mkdir(parents=True, exist_ok=True); tmp.write_text(_json.dumps(raw), encoding='utf-8')
+try:
+    again = RJ.rejudge(RJ.load(tmp))
+    check('rejudge: the raw file gives the same verdict', again['reasons'] == direct['reasons'] and again['outImages'] == direct['outImages']
+          and again['lateImages'] == direct['lateImages'], (again['reasons'], direct['reasons']))
+    check('rejudge: the timeline lists images and region changes', any('image' in r[1] for r in RJ.timeline(RJ.load(tmp), -20, 400))
+          and any('region' in r[1] for r in RJ.timeline(RJ.load(tmp), -20, 400)))
+finally:
+    tmp.unlink()
 
 print(f'{len(failures)} failure(s)')
 sys.exit(1 if failures else 0)

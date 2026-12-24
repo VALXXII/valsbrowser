@@ -70,6 +70,39 @@ def save_png(frame, name):
     report['captures'].append(name)
 
 
+def save_raw(data, name):
+    """A red R41 switch's raw inputs (probe, region samples, clock), for tests/chat/r41_rejudge.py."""
+    (OUT / name).write_text(json.dumps(data, ensure_ascii=False, default=str), encoding='utf-8')
+    report['captures'].append(name)
+
+
+def r41_red_lines(label, j, m):
+    """One line per red image of an R41 switch: which bound failed, and the region sample it was judged on (its age)."""
+    pc = j.get('pageClock') or {}
+    sp = j.get('sampler') or {}
+    out = [f"R41 · {label}: RED detail — clock trips {m.get('clockTripsMs')} ms (best half {j.get('clockErrorMs')}); "
+           f"page clock from its click: first new image {pc.get('firstNewMs')}, answers {pc.get('answers')}; "
+           f"region samples kept {sp.get('kept')}, dropped {sp.get('dropped')} {sp.get('droppedMs')}, longest hole {sp.get('maxHoleMs')} ms; "
+           f"page area before {m.get('pageArea')} after {m.get('pageAreaAfter')}"]
+    for o in j.get('out', []):
+        for d in o['menus']:
+            b = d.get('bounds') or {}
+            failed = [n for n, bad in (('not the new menu', not d['new']), ('no region sample', d['over'] is None),
+                                       ('not its first picture', (b.get('firstPictureDiffPx') or 0) > R41_PX),
+                                       ('another side', (b.get('otherSidesOverPx') or 0) > R41_PX),
+                                       ('beyond its shadow top', (b.get('topOverPx') or 0) > (b.get('topBoundPx') or 0)),
+                                       ('its surface above', (b.get('surfaceTopBelowRegionTopPx') or 0) < -R41_PX),
+                                       ('region top not at the page area top', abs(b.get('regionTopMinusPageTopPx') or 0) > R41_EDGE_PX),
+                                       ('more than the images allowed', (b.get('exceptionImagesBefore') or 0) >= R41_EXCEPTION_IMAGES)) if bad]
+            out.append(f"R41 · {label}: OUT image {o['ms']} ms — menu {d['id']} {d['c']!r} new={d['new']} judged on the {d['which']} sample "
+                       f"{d['sampleMs']} ms (age {d['sampleAgeMs']} ms) region {d['region']}: over L/T/R/B {d['over']}; "
+                       f"surface {d['r']} box {d['b']} shadow {d['sh']} op {d['op']}/{d['kop']}; bounds {b}; exception refused by: {failed or ['nothing (count)']}")
+    for x in j.get('late', []):
+        out.append(f"R41 · {label}: LATE image {x['ms']} ms — menu {x['menuR']} judged on the sample {x['sampleMs']} ms (age {x['sampleAgeMs']} ms) "
+                   f"region {x['region']}; next sample {x['nextSampleMs']} ms region {x['nextRegion']}; new box {j.get('newBox')}")
+    return out
+
+
 def mouse(flags, data=0):
     i = V._IN(); i.type = 0; i.mi = V._MI(0, 0, ctypes.c_uint32(data).value, flags, 0, 0); u32.SendInput(1, ctypes.byref(i), ctypes.sizeof(V._IN))
 
@@ -352,9 +385,10 @@ R41_PROBE = r"""(function(){
 
 def r41_clock():
     """(page epoch ms - this process's perf_counter ms, error bound ms): the best of 5 timed DevTools round trips."""
-    best = None
+    best = None; r41_clock.trips = []
     for _ in range(5):
         t0 = time.perf_counter(); p = C.panel('performance.timeOrigin + performance.now()'); t1 = time.perf_counter()
+        r41_clock.trips.append(round((t1 - t0) * 1000, 2))   # recorded: each round trip (a slow DevTools on a busy machine)
         if isinstance(p, (int, float)) and (best is None or (t1 - t0) / 2 * 1000 < best[1]):
             best = (p - (t0 + t1) / 2 * 1000, (t1 - t0) / 2 * 1000)
     return best
@@ -370,7 +404,7 @@ def r41_judge(t_click, off, rt, samples, k, pg):
     """The page's images against the region, everything in ms after t_click. Page boxes are CSS px of the bubble's window:
     on screen through the window's rect read with each region sample (the window may move or grow meanwhile)."""
     j = {'newBox': None, 'clockErrorMs': None, 'pageImages': 0, 'outImages': 0, 'out': [], 'exception': [], 'clickMs': None,
-         'firstNewMs': None, 'lateImages': 0, 'regionTimelineMs': [], 'reasons': []}
+         'firstNewMs': None, 'lateImages': 0, 'late': [], 'regionTimelineMs': [], 'sampler': {}, 'pageClock': {}, 'reasons': []}
     if not off or not isinstance(rt, dict):
         j['reasons'].append('no page clock or no page images (probe)'); return j
     o, err = off
@@ -385,12 +419,25 @@ def r41_judge(t_click, off, rt, samples, k, pg):
             j['regionTimelineMs'].append((round(t), r))
     j['regionTimelineMs'] = j['regionTimelineMs'][:12]
     last = rs[-1][0] if rs else 0
+    # what the region samples can tell (recorded, not judged): samples read in the middle of a move or a region change are
+    # dropped (None) — between two kept samples the region is not known; the longest such hole near the switch
+    near = lambda t: -50 <= t <= 600
+    kept_t = [t for t, _, _ in rs if near(t)]
+    dropped = [(round((t - t_click) * 1000, 1), 'none' if v is None else str(v[0]) if isinstance(v, tuple) else 'other')
+               for t, v in samples if near((t - t_click) * 1000) and not (isinstance(v, tuple) and isinstance(v[0], tuple) and len(v[0]) == 4)]
+    j['sampler'] = {'kept': len(kept_t), 'dropped': len(dropped), 'droppedMs': dropped[:20],
+                    'maxHoleMs': round(max([b - a for a, b in zip(kept_t, kept_t[1:])] or [0]), 1),
+                    'holesOver8Ms': [(round(a, 1), round(b, 1)) for a, b in zip(kept_t, kept_t[1:]) if b - a > 8][:12]}
+    # the page's own clock (no tie to this process): its click, the host's answers, its first image of a new menu
+    pclick = next((t for t, n in rt.get('ev', []) if n == 'click' and ms(t) > -5), None)
     def at(t):
         cur = None
         for ts, r, w in rs:
-            if ts <= t: cur = (r, w)
+            if ts <= t: cur = (r, w, ts)
             else: break
         return cur
+    def after(t):
+        return next(((r, w, ts) for ts, r, w in rs if ts > t), None)
     start = set(rt.get('start', []))
     first_box = None; exc = []; shown = []; final_css = None
     for e, menus in rt.get('frames', []):
@@ -404,16 +451,16 @@ def r41_judge(t_click, off, rt, samples, k, pg):
             j['firstNewMs'] = round(t, 1); first_box = new_m['b']
         bad = []
         for m in menus:
-            for rw in (now_, nxt):
+            for which, rw in (('now', now_), ('next', nxt)):
                 if rw is None:
-                    bad.append((m, None, None)); continue
-                r, w = rw; sc = lambda b: (w[0] + b[0] * k, w[1] + b[1] * k, w[0] + b[2] * k, w[1] + b[3] * k)
+                    bad.append((m, None, None, None, which, None)); continue
+                r, w = rw[0], rw[1]; sc = lambda b: (w[0] + b[0] * k, w[1] + b[1] * k, w[0] + b[2] * k, w[1] + b[3] * k)
                 b, s = sc(m['b']), sc(m['r'])
                 over = (r[0] - b[0], r[1] - b[1], b[2] - r[2], b[3] - r[3])
                 if max(over) > R41_PX:
-                    bad.append((m, r, over, s))
+                    bad.append((m, r, over, s, which, rw[2]))
         if new_m:
-            shown.append((t, now_)); final_css = new_m['r']
+            shown.append((t, now_, new_m['r'])); final_css = new_m['r']
         if not bad:
             continue
         # the named exception: the new menu's shadow top, its starting picture, at the page area's top edge — nothing else
@@ -430,16 +477,41 @@ def r41_judge(t_click, off, rt, samples, k, pg):
             continue
         j['outImages'] += 1
         if len(j['out']) < 4:
-            j['out'].append({'ms': round(t, 1), 'menus': [{'c': x[0]['c'], 'over': None if x[2] is None else [round(v, 1) for v in x[2]], 'region': x[1]} for x in bad][:3]})
+            # everything that makes this image red, and each bound of the named exception with its value (recorded so that one
+            # red run says which bound failed: never a verdict on its own)
+            def entry(x):
+                m, r, over, s, which, sts = x
+                d = {'id': m['id'], 'c': m['c'], 'new': m is new_m, 'which': which, 'sampleMs': None if sts is None else round(sts, 1),
+                     'sampleAgeMs': None if sts is None else round((t if which == 'now' else t + R41_NEXT_MS) - sts, 1),
+                     'r': m['r'], 'b': m['b'], 'sh': m['sh'], 'op': m.get('op'), 'kop': m.get('kop'),
+                     'over': None if over is None else [round(v, 1) for v in over], 'region': r}
+                if over is not None:
+                    d['bounds'] = {'firstPictureDiffPx': None if first_box is None else round(max(abs(a - c) for a, c in zip(m['b'], first_box)), 2),
+                                   'otherSidesOverPx': round(max(over[0], over[2], over[3]), 1),
+                                   'topOverPx': round(over[1], 1), 'topBoundPx': round(m['sh'][1] * k + R41_PX, 1),
+                                   'surfaceTopBelowRegionTopPx': round(s[1] - r[1], 1),
+                                   'regionTopMinusPageTopPx': r[1] - pg[1], 'exceptionImagesBefore': len(exc)}
+                return d
+            j['out'].append({'ms': round(t, 1), 'named': named, 'menus': [entry(x) for x in bad][:6]})
     j['exception'] = exc
     # late in images: from the first image that shows the new menu, the region holds its final box (its surface, where it
     # ends; the window's rect of the last sample) — the region must be there before the menu is
     if final_css and rs:
         w = rs[-1][2]; nb = (w[0] + final_css[0] * k, w[1] + final_css[1] * k, w[0] + final_css[2] * k, w[1] + final_css[3] * k)
         j['newBox'] = [round(v, 1) for v in nb]
-        for t, rw in shown:
+        for t, rw, rcss in shown:
             if rw is None or not (rw[0][0] <= nb[0] + 1 and rw[0][1] <= nb[1] + 1 and rw[0][2] >= nb[2] - 1 and rw[0][3] >= nb[3] - 1):
                 j['lateImages'] += 1
+                if len(j['late']) < 4:   # recorded: the sample judged (its age), and the first sample after the image
+                    nx = after(t)
+                    j['late'].append({'ms': round(t, 1), 'menuR': rcss, 'region': None if rw is None else rw[0],
+                                      'sampleMs': None if rw is None else round(rw[2], 1), 'sampleAgeMs': None if rw is None else round(t - rw[2], 1),
+                                      'nextSampleMs': None if nx is None else round(nx[2], 1), 'nextRegion': None if nx is None else nx[0]})
+    if pclick is not None:
+        pm = lambda e: round(e - pclick, 1)
+        first_new = next((pm(e) for e, menus in rt.get('frames', []) if e >= pclick and any(m['id'] not in start and 'menu-ghost' not in m['c'] for m in menus)), None)
+        j['pageClock'] = {'firstNewMs': first_new, 'posts': [[pm(p[0]), p[1]] for p in rt.get('posts', []) if p[0] >= pclick - 50][:6],
+                          'answers': [[pm(a[0]), a[1], a[2]] for a in rt.get('answers', []) if a[0] >= pclick - 50][:8]}
     if j['pageImages'] < R41_MIN_IMAGES:
         j['reasons'].append(f"{j['pageImages']} page images judged (< {R41_MIN_IMAGES})")
     if j['outImages']:
@@ -495,14 +567,25 @@ def morph(label, open_first, then):
         if b / max(1, n) > 0.2: blacks += 1
     if gaps: j['reasons'].append(f'{gaps} image(s) without a menu (gap)')
     if blacks: j['reasons'].append(f'{blacks} black image(s) (flash)')
-    m = {'old': old, 'new': new, 'union': union, 'pageArea': pg, 'images': len(frames),
+    pg_after = CC.page_widget()
+    m = {'old': old, 'new': new, 'union': union, 'pageArea': pg, 'pageAreaAfter': pg_after, 'images': len(frames),
          'imageMs': [round((t - t_click) * 1000) for t, _ in frames][:60], 'drawnShare': shares[:60], 'emptyImages': gaps, 'blackImages': blacks,
-         **{key: j[key] for key in ('newBox', 'clickMs', 'firstNewMs', 'pageImages', 'outImages', 'lateImages', 'clockErrorMs', 'regionTimelineMs', 'out', 'exception', 'reasons')},
+         **{key: j[key] for key in ('newBox', 'clickMs', 'firstNewMs', 'pageImages', 'outImages', 'lateImages', 'clockErrorMs', 'regionTimelineMs', 'out', 'exception', 'reasons',
+                                    'late', 'sampler', 'pageClock')},
+         'clockTripsMs': list(getattr(r41_clock, 'trips', [])),
          'posts': [[round(p[0] - off[0] - t_click * 1000, 1)] + p[1:] for p in (rt or {}).get('posts', [])][:6] if off else [],
          'answers': [[round(a[0] - off[0] - t_click * 1000, 1)] + a[1:] for a in (rt or {}).get('answers', [])][:6] if off else []}
     report['measures']['r41-' + label] = m
     for i, (_, fr) in enumerate(frames):
         save_png(fr, f'r41-{label}-{i:02d}.png')
+    if j['reasons']:
+        # a red switch: what one run needs to settle it — the raw inputs of the judge (r41_rejudge.py replays them anywhere,
+        # with no window), and one line per red image in the log itself
+        save_raw({'label': label, 'tClick': t_click, 'off': off, 'clockTripsMs': m['clockTripsMs'], 'k': k, 'pageArea': pg,
+                  'pageAreaAfter': pg_after, 'windowBefore': wr, 'windowAfter': wr2, 'probe': rt,
+                  'samples': [[t, v] for t, v in regions.samples], 'frameMs': m['imageMs'], 'reasons': j['reasons']}, f'r41-{label}-raw.json')
+        for line in r41_red_lines(label, j, m):
+            print(line, flush=True)
     # the named exception, printed at every run (used or not) so that it stays visible
     if j['exception']:
         e = j['exception']

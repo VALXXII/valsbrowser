@@ -8,7 +8,9 @@ switches per round, idle or under a load of your own.
 Per switch (model -> mode, mode -> model, model -> Effort), one line: the check's verdict and its reasons, the click's
 delivery to the page, the first image of the new menu, images out, images late, the named exception (used or not, its
 pixels). trace.json keeps every measure. Frames of the check are written for its red switches (at most 6) and for the
-first N switches (--keep-frames, captures). Same guards as chat_qa_comment_v5 (fake agent only, agent guard, fingerprints,
+first N switches (--keep-frames, captures). Every red switch also writes rNN-r41-<switch>-raw.json (the judge's raw inputs:
+python tests/chat/r41_rejudge.py <file> replays it with no window) and prints one « RED detail » line per red image: the
+bound of the named exception that refused it, the region sample it was judged on and that sample's age. Same guards as chat_qa_comment_v5 (fake agent only, agent guard, fingerprints,
 our processes by PID), and no « AGENTS <cli>: ready <version> » line in the log afterwards. Exit code 0 only when every
 switch is green.
 Run without -I: the check's frames need Pillow (the user's site-packages on the test server).
@@ -40,6 +42,10 @@ V5.OUT = OUT
 _pending = []
 _save = V5.save_png
 V5.save_png = lambda frame, name: _pending.append((frame, name))
+# a red switch's raw inputs (small): always written, under its round's name (tests/chat/r41_rejudge.py replays them)
+_raws = []
+_save_raw = V5.save_raw
+V5.save_raw = lambda data, name: _raws.append((data, name))
 
 SWITCHES = [('modele-vers-mode', lambda: C.click_panel('button.m'), lambda: C.click_panel('button.tb.mode')),
             ('mode-vers-modele', lambda: None, lambda: C.click_panel('button.m')),
@@ -81,8 +87,11 @@ def run():
             for label, first, then in SWITCHES:
                 if label == 'modele-vers-effort':
                     V5.close_menus()   # as in chat_qa_comment_v5: its click on the model button must open the model menu, not close it
-                _pending.clear(); V5.report['measures'].pop('r41-' + label, None)   # a switch that stops early leaves none (never the last round's)
+                _pending.clear(); _raws.clear(); V5.report['measures'].pop('r41-' + label, None)   # a switch that stops early leaves none (never the last round's)
                 ok = V5.morph(label, first, then)
+                for data, name in _raws:
+                    _save_raw(data, f'r{rnd + 1:02d}-{name}')
+                _raws.clear()
                 m = dict(V5.report['measures'].get('r41-' + label, {}))
                 m['check'] = ok
                 row['switches'][label] = m
