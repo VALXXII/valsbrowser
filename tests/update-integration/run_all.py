@@ -290,6 +290,8 @@ def existing_fixtures() -> None:
     kept_work = OUT / 'kept-downloads-work'
     kept_work.mkdir(parents=True, exist_ok=True)
     fixture('kept_downloads_test', [*STRICT, '-municode', 'tests/downloads/kept_downloads_test.cpp'], [kept_work])
+    # « Supprimer » on a download whose file another program holds: that very file, tried again (src/discard-file.h).
+    fixture('discard_file_test', [*STRICT, '-municode', 'tests/downloads/discard_file_test.cpp'], [kept_work])
     # Directory loops that never throw (src/fs-safe.h, SEC-27): an unlistable sub-folder ends the loop, not the process.
     fixture('fs_safe_test', [*STRICT, 'tests/fs_safe_test.cpp', '-ladvapi32'])
     # Elevation read at start, and the setup / update helper starting the browser at the desktop user's level (src/elevation.h).
