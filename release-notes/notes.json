@@ -1,18 +1,17 @@
 {
-  "ajouts": [
-    {
-      "fr": "Démarrage plus rapide avec beaucoup d’onglets : ils se chargent à l’ouverture.",
-      "en": "Faster start with many tabs: each one loads when you open it."
-    },
-    {
-      "fr": "Un onglet pas encore ouvert (mail, messages) n’envoie pas de notification.",
-      "en": "A tab you have not opened yet (mail, messages) sends no notification."
-    }
-  ],
+  "ajouts": [],
   "corrections": [
     {
-      "fr": "Un site qui change sans cesse de titre ne ralentit plus la fenêtre.",
-      "en": "A site that keeps changing its title no longer slows the window down."
+      "fr": "Un fichier qui s’ouvre dans un nouvel onglet n’affiche plus la fenêtre d’Edge.",
+      "en": "A file opened in a new tab no longer brings up a window from Edge."
+    },
+    {
+      "fr": "« Conserver » un programme : il revient aussitôt dans votre dossier.",
+      "en": "Choose Keep for a program: it is back in your folder right away."
+    },
+    {
+      "fr": "Après le plantage d’une page, « Précédent » fonctionne dès le premier clic.",
+      "en": "After a page crashes, Back works on the first click."
     }
   ]
 }
