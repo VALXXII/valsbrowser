@@ -2,24 +2,12 @@
   "ajouts": [],
   "corrections": [
     {
-      "fr": "Un fichier qui s’ouvre dans un nouvel onglet n’affiche plus la fenêtre d’Edge.",
-      "en": "A file opened in a new tab no longer brings up a window from Edge."
+      "fr": "« Supprimer » : si le fichier reste, vous savez pourquoi et pouvez réessayer.",
+      "en": "Delete a download: if its file stays, Browser says why and lets you try again."
     },
     {
-      "fr": "« Conserver » un programme : il revient aussitôt dans votre dossier.",
-      "en": "Choose Keep for a program: it is back in your folder right away."
-    },
-    {
-      "fr": "Après le plantage d’une page, « Précédent » fonctionne dès le premier clic.",
-      "en": "After a page crashes, Back works on the first click."
-    },
-    {
-      "fr": "« Supprimer » : le fichier part même si un antivirus le retient un instant.",
-      "en": "Delete a download: its file goes even if an antivirus holds it for a moment."
-    },
-    {
-      "fr": "Quand l’historique est plein, vos pages récentes restent, même vues une fois.",
-      "en": "When the history is full, your recent pages stay, even if opened only once."
+      "fr": "Changer de profil : le bouton du son suit aussitôt les onglets affichés.",
+      "en": "Switch profiles: the sound button follows the tabs on screen right away."
     }
   ]
 }
