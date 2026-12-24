@@ -352,14 +352,15 @@ inline std::wstring Normalize(const std::wstring& typed) {
 
 class History {
 public:
-    static constexpr size_t Limit = 1000;
+    static constexpr size_t Limit = 1000, KeptMostVisited = 50;   // the most visited pages never leave a full history…
+    static constexpr int KeptMinVisits = 5;                        // …from this number of visits on
     const std::vector<Visit>& Items() const { return items_; }
     // A completed top-level navigation. Returns false when nothing was recorded.
     bool Record(const std::wstring& url, const std::wstring& title, std::int64_t now) {
         if (!Recordable(url)) return false;
         auto* v = Find(url);
         if (!v) {
-            if (items_.size() >= Limit) Evict();
+            Evict(Limit - 1);
             v = Add({url, L"", 0, 0});
         }
         ++v->visits; v->last = now; // the first spelling of the URL is kept
@@ -405,7 +406,7 @@ public:
     // A taken page put back as it was (visits, last visit, title). Visited again meanwhile: both counts, the latest date.
     void Restore(const Visit& page) {
         if (auto* v = Find(page.url)) { v->visits += page.visits; v->last = std::max(v->last, page.last); if (v->title.empty()) v->title = page.title; return; }
-        if (items_.size() >= Limit) Evict();
+        Evict(Limit - 1);
         Add(page);
     }
     // The remembered title of a page, empty when unknown (a restored tab saved without its title).
@@ -433,8 +434,9 @@ public:
             const int fresh = b ? std::max(0, m.visits - b->visits) : m.visits;
             Visit* v = r.FindKey(key);
             if (v) { v->visits += fresh; if (m.last > v->last) { v->last = m.last; if (!m.title.empty()) v->title = m.title; } else if (b && m.title != b->title && !m.title.empty()) v->title = m.title; }
-            else if (fresh > 0) { if (r.items_.size() >= Limit) r.Evict(); r.Add({m.url, m.title, fresh, m.last}, key); }
+            else if (fresh > 0) r.Add({m.url, m.title, fresh, m.last}, key);
         }
+        r.Evict(Limit);   // once every page is in, with its visits: the same pages stay whichever window saves last
         return r;
     }
     void Write(std::ostream& out) const {
@@ -493,9 +495,22 @@ private:
         for (size_t i = 0; i < out; ++i) index_.emplace(keys_[i], i);
         return true;
     }
-    void Evict() {
-        auto worst = std::min_element(items_.begin(), items_.end(), [](const Visit& a, const Visit& b) { return a.visits != b.visits ? a.visits < b.visits : a.last < b.last; });
-        if (worst != items_.end()) EraseAt(static_cast<size_t>(worst - items_.begin()));
+    // Down to `room` pages: the ones whose last visit is the oldest leave (the same date: the fewest visits). The
+    // KeptMostVisited most visited pages are no candidates: a site opened often, then left alone, stays suggested (item 447).
+    void Evict(size_t room) {
+        if (items_.size() <= room) return;
+        std::vector<size_t> often, leaving;
+        for (size_t i = 0; i < items_.size(); ++i) (items_[i].visits >= KeptMinVisits ? often : leaving).push_back(i);
+        if (often.size() > KeptMostVisited) {
+            const auto rest = often.begin() + static_cast<std::ptrdiff_t>(KeptMostVisited);
+            std::nth_element(often.begin(), rest, often.end(), [&](size_t a, size_t b) { const Visit &x = items_[a], &y = items_[b]; return x.visits != y.visits ? x.visits > y.visits : x.last != y.last ? x.last > y.last : keys_[a] < keys_[b]; });
+            leaving.insert(leaving.end(), rest, often.end());
+        }
+        const size_t count = std::min(items_.size() - room, leaving.size()); if (!count) return;
+        std::nth_element(leaving.begin(), leaving.begin() + static_cast<std::ptrdiff_t>(count - 1), leaving.end(), [&](size_t a, size_t b) { const Visit &x = items_[a], &y = items_[b]; return x.last != y.last ? x.last < y.last : x.visits != y.visits ? x.visits < y.visits : keys_[a] < keys_[b]; });
+        if (count == 1) { EraseAt(leaving[0]); return; }
+        std::vector<bool> out(items_.size()); for (size_t i = 0; i < count; ++i) out[leaving[i]] = true;
+        EraseIf([&](size_t i) { return out[i]; });
     }
 };
 

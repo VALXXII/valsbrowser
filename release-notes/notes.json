@@ -16,6 +16,10 @@
     {
       "fr": "« Supprimer » : le fichier part même si un antivirus le retient un instant.",
       "en": "Delete a download: its file goes even if an antivirus holds it for a moment."
+    },
+    {
+      "fr": "Quand l’historique est plein, vos pages récentes restent, même vues une fois.",
+      "en": "When the history is full, your recent pages stay, even if opened only once."
     }
   ]
 }
