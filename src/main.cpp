@@ -2527,17 +2527,33 @@ bool KeepControllerForDownloads(const std::shared_ptr<Tab>& t){
     t->controller->put_IsVisible(FALSE);Log(L"DOWNLOAD tab closed during its download: its page stays hidden until the download ends");return true;
 }
 // « Supprimer » (src/discard-file.h): the row has left the list at the click and never comes back; how it ended is logged.
-std::vector<std::shared_ptr<DiscardFile::Job>> discards;
-void DiscardEnded(std::shared_ptr<DiscardFile::Job> job){
-    const DiscardFile::End end=job->end;if(end==DiscardFile::End::Trying){DeferAfter(250,[job]{DiscardEnded(job);});return;}
+std::vector<std::shared_ptr<DiscardFile::Job>> discards;std::vector<std::wstring> discardNotices;   // one notice per file, by its automation id
+void DiscardDownloadFile(const std::wstring& path,const DiscardFile::Identity& file,int afterMs,std::wstring notice=L"",bool nameTaken=false);
+void DownloadNotice(const std::wstring& message,const std::wstring& detail,const wchar_t* automationId,std::function<void()> retry);   // after elements-integration.h
+// The file stays: the person is told, in its own profile (another one is on screen: once theirs is back; closed meanwhile:
+// never) and not while the window closes. « Réessayer » starts the same tries again for that very file.
+void DiscardStays(std::shared_ptr<DiscardFile::Job> job,std::wstring notice){
+    if(halted||windowClosing)return;
+    if(WorkspaceParked()){DeferAfter(1000,[job,notice]{DiscardStays(job,notice);});return;}
+    if(!DiscardFile::Ours(DiscardFile::Of(job->path),job->file,!job->nameTaken))return;   // gone or replaced since the last try
+    static int numbers=0;if(notice.empty()){notice=L"DownloadDeleteFailed"+std::to_wstring(++numbers);}   // i18n-exempt: UIA id
+    if(std::find(discardNotices.begin(),discardNotices.end(),notice)==discardNotices.end())discardNotices.push_back(notice);
+    DownloadNotice(TRF(download_delete_failed,DL::FileName(job->path)),DL::DeleteFailedDetail(job->error),notice.c_str(),[job,notice]{
+        if(halted||windowClosing)return;Log(L"DOWNLOAD discarded file: tried again from the notice "+DL::FileName(job->path));
+        const bool taken=job->nameTaken||std::any_of(downloads.begin(),downloads.end(),[&](const DL::Item& d){return DL::SamePathNoCase(d.path,job->path);});
+        DiscardDownloadFile(job->path,job->file,0,notice,taken);});
+}
+void DiscardEnded(std::shared_ptr<DiscardFile::Job> job,std::wstring notice){
+    const DiscardFile::End end=job->end;if(end==DiscardFile::End::Trying){DeferAfter(250,[job,notice]{DiscardEnded(job,notice);});return;}
     discards.erase(std::remove(discards.begin(),discards.end(),job),discards.end());
     const wchar_t* how=end==DiscardFile::End::Removed?L"removed":end==DiscardFile::End::Gone?L"already gone":end==DiscardFile::End::Another?L"another file has its name now, left alone":L"could not be removed, it stays in its folder";   // i18n-exempt: log text
     Log(std::wstring(L"DOWNLOAD discarded file: ")+how+L", tries="+std::to_wstring(job->tries.load())+(job->error.load()?L" last refusal="+std::to_wstring(job->error.load()):L"")+L" "+DL::FileName(job->path));
+    if(end==DiscardFile::End::Held)DiscardStays(job,notice);
 }
-// `file`: who it was before the engine was told to let go (DiscardFile::Of).
-void DiscardDownloadFile(const std::wstring& path,const DiscardFile::Identity& file,int afterMs){
-    auto job=DiscardFile::Start(path,file,afterMs);if(!job){Log(L"DOWNLOAD discarded file: nothing was at its path "+DL::FileName(path));return;}
-    discards.push_back(job);DiscardEnded(job);
+// `file`: who it was before the engine was told to let go (DiscardFile::Of). `notice`: the one that asked to try again.
+void DiscardDownloadFile(const std::wstring& path,const DiscardFile::Identity& file,int afterMs,std::wstring notice,bool nameTaken){
+    auto job=DiscardFile::Start(path,file,afterMs,DiscardFile::LimitMs,nameTaken);if(!job){Log(L"DOWNLOAD discarded file: nothing was at its path "+DL::FileName(path));return;}
+    discards.push_back(job);DiscardEnded(job,notice);
 }
 // History row + popover for a download whose path is settled.
 void TrackDownload(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab,std::shared_ptr<Com<ICoreWebView2Controller>> view,int retryOf){
@@ -3242,8 +3258,9 @@ void InjectAudioScript(const std::shared_ptr<Tab>& t,const PopupHost::RequestPtr
 // retry: its « Réessayer » (print_retry, the catalog's « Réessayer » / « Try again ») and what it does.
 void DownloadNotice(const std::wstring& message,const std::wstring& detail,const wchar_t* automationId,std::function<void()> retry){NativeChrome::ContextToast::Spec s;s.automationId=automationId;s.icon=NativeChrome::ContextToast::Icon::Error;s.error=true;s.durationMs=0;s.message=message;s.detail=detail;if(retry)s.action=TR(print_retry);
     contextToast.Show(s,PageScreenRect(),[retry](bool actioned){if(actioned&&retry)Defer(retry);});Log(L"DOWNLOAD notice: "+message);}
-// The notice of a refused delete belongs to its profile: it leaves when the window shows another one (SwitchWorkspace).
-void DeleteKeptNoticeLeaves(){if(contextToast.Visible(L"DownloadKeptDeleteFailed"))Log(L"DOWNLOAD notice left with its profile");contextToast.Hide(L"DownloadKeptDeleteFailed");}   // i18n-exempt: UIA id
+// The notices of a refused delete belong to their profile: they leave when the window shows another one (SwitchWorkspace).
+void DeleteKeptNoticeLeaves(){if(contextToast.Visible(L"DownloadKeptDeleteFailed"))Log(L"DOWNLOAD notice left with its profile");contextToast.Hide(L"DownloadKeptDeleteFailed");   // i18n-exempt: UIA id
+    for(auto& id:std::exchange(discardNotices,{}))contextToast.Hide(id);}
 #include "tabs-position-icon.h"
 #include "forms-integration.h"   // #121: our list under a page field, our validation bubble (design/security-review-autofill-under-field.md)
 void SyncLatch();
