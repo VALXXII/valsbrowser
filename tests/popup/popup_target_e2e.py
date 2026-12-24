@@ -185,6 +185,10 @@ def main() -> int:
         op = connect(lambda t: t.get('url', '') == base + '/opener', 35)
         if not op:
             raise RuntimeError('own opener page did not load')
+        # The engine lists the page under its address before it has loaded: a window asked for in that instant is requested
+        # as about:blank and never gets its address (20 runs on 24 December 2026, main and #248: the 6 that failed, and only they).
+        if not wait(lambda: f'NAVIGATION OK {base}/opener' in (app / 'prototype.log').read_text(encoding='utf-8', errors='replace'), 30):
+            raise RuntimeError('own opener page did not finish loading')
         res['paymentRequest'] = ev(op, 'typeof PaymentRequest')
         # ---- direct
         ref = ev(op, "(()=>{window.r1=window.open(location.origin+'/target?n=A','direct');return !!r1})()")
@@ -232,7 +236,8 @@ def main() -> int:
         # ---- noopener
         ref = ev(op, "window.open(location.origin+'/target?n=E','_blank','noopener')")
         ch = connect(lambda t: '/target?n=E' in t.get('url', ''))
-        title = wait(lambda: ch and ev(ch, 'document.title'), 6) if ch else None
+        wait(lambda: 'opener=' in str(ev(ch, 'document.title')), 6) if ch else None   # its title before its script ran: « TARGET »
+        title = ev(ch, 'document.title') if ch else None
         check('noopener', ref is None and ch and title == 'TARGET E opener=false', returned=ref, child=bool(ch), title=title)
         # ---- _blank
         ref = ev(op, "(()=>{window.rb=window.open(location.origin+'/target?n=F','_blank');return !!rb})()")
