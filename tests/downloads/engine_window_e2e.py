@@ -28,6 +28,7 @@ def load(name):
 hd, wp = load('held_download_e2e'), load('engine_window_probe')
 dn, u32, k32 = hd.dn, hd.u32, hd.k32
 FILES = {}   # address -> (bytes, file name)
+ASKED = []   # every address asked for, in order
 PAGE = '''<!doctype html><title>OPENER</title><p>engine window fixture</p>'''
 
 
@@ -35,7 +36,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
 
     def do_GET(self):
-        path = self.path.split('?')[0][1:]
+        path = self.path.split('?')[0][1:]; ASKED.append(path)
         data, name = (PAGE.encode(), None) if path == 'page' else FILES.get(path, (None, None))
         self.send_response(200 if data is not None else 404); data = data or b''
         self.send_header('Content-Type', 'application/octet-stream' if name else 'text/html; charset=utf-8')
@@ -63,6 +64,8 @@ CASES = {
     'exe-tab-closed': (['exe'], "(()=>{{const w=window.open('/page');setTimeout(()=>{{w.location.href='{0}';setTimeout(()=>w.close(),900)}},1500)}})()", 'hold'),
     'zip-sized-window': (['zip'], "void window.open('{0}','','width=420,height=320')", ''),
     'zip-ask-where': (['zip'], "void window.open('{0}')", 'ask'),   # « Demander où enregistrer », answered after 2.5 s
+    # Browser closed while that dialog is open, then started again: the page comes back, the file is not asked for a second time
+    'zip-ask-browser-closed': (['zip'], "void window.open('{0}')", 'askquit'),
     'zip-ask-refused': (['zip'], "void window.open('{0}')", 'refuse'),   # « Annuler » in that dialog: the tab leaves too
     'zip-sound-goes-on': (['zip'], "void window.open('{0}')", 'sound'),
     # real clicks and keys (visible desktop): the tab closes at once; the person's own choice during the wait wins
@@ -139,6 +142,15 @@ def pixel(x, y):
 
 def tone():
     n = 8000 * 60; return struct.pack('<4sI4s4sIHHIIHH4sI', b'RIFF', 36 + n, b'WAVE', b'fmt ', 16, 1, 1, 8000, 8000, 1, 8, b'data', n) + bytes(128 + (20 if i // 10 % 2 else -20) for i in range(n))
+
+
+def save_dialog(pid):
+    return any(u32.IsWindowVisible(h) for h in hd.windows_of(pid, '#32770'))
+
+
+def saved_sessions(app):
+    """What Browser wrote itself (the file the test starts it with is elsewhere)."""
+    return [p.read_text(encoding='utf-8', errors='replace') for p in (app / 'sessions').glob('*') if p.is_file()]
 
 
 def answer_dialog(pid, button):
@@ -221,7 +233,7 @@ def main() -> int:
             if (src / f).exists():
                 shutil.copy2(src / f, app / f)
         shutil.copytree(src / 'assets', app / 'assets')
-        b = hd.Browser(app, base, dl, desk, extra_settings=('reduce-motion=1\n' if a.reduced else '') + ('ask-where-to-save=1\n' if after in ('ask', 'refuse') else ''), browser_args='--private' if after == 'private' else ''); watch = kept = None; seen = {}
+        b = hd.Browser(app, base, dl, desk, extra_settings=('reduce-motion=1\n' if a.reduced else '') + ('ask-where-to-save=1\n' if after in ('ask', 'refuse', 'askquit') else ''), browser_args='--private' if after == 'private' else ''); watch = kept = None; seen, earlier = {}, []
         try:
             if after == 'private':   # no session there, and no line in the log
                 op = b.connect(lambda t: t.get('type') == 'page', 60); time.sleep(2)
@@ -275,7 +287,21 @@ def main() -> int:
                 dn.ev(op, script.format(*[f'{base}/{f}' for f in made]))
             if after in ('ask', 'refuse'):
                 time.sleep(2.5); seen['answered'] = bool(dn.wait(lambda: desk.run(lambda: answer_dialog(b.pid, 1 if after == 'ask' else 2)), 15))
-            if after != 'private':
+            if after == 'askquit':
+                seen['dialog_open'] = bool(dn.wait(lambda: desk.run(lambda: save_dialog(b.pid)), 15)); time.sleep(1)
+                for h in desk.run(lambda: hd.windows_of(b.pid, 'LisiereBrowser')) or []:
+                    u32.PostMessageW(h, hd.WM_CLOSE, 0, 0)
+                seen['closed_in_time'] = k32.WaitForSingleObject(b.pi.hProcess, 15000) == 0
+                saved = saved_sessions(app); seen['page_in_the_session'] = any(base + '/page' in t for t in saved); seen['file_not_in_the_session'] = not any(made[0] in t for t in saved)
+                if not seen['closed_in_time']:
+                    raise RuntimeError(f'Browser still runs 15 s after the close: {seen}')
+                seen['engine_ended'] = bool(dn.wait(lambda: not b.job.active(), 25)); earlier = watch.close(); watch = None
+                asked, again = ASKED.count(made[0]), len(log()); k32.CloseHandle(b.pi.hProcess); k32.CloseHandle(b.pi.hThread)
+                b.pi = b.open_window(); b.pid = b.pi.dwProcessId; watch = wp.EngineWindows(b.job, b.pid, desk.h)
+                op = b.connect(lambda t: t.get('url', '') == base + '/page', 60); seen['page_back'] = bool(op); time.sleep(6)
+                seen['file_asked_before_and_after'] = f'{asked}, {ASKED.count(made[0])}'; seen['file_not_asked_again'] = asked > 0 and ASKED.count(made[0]) == asked
+                seen['no_dialog_again'] = not desk.run(lambda: save_dialog(b.pid)); seen['no_download_again'] = 'DOWNLOAD started' not in log()[again:]
+            if after not in ('private', 'askquit'):
                 end = time.monotonic() + 15
                 begun = 'DOWNLOAD cancelled from the save dialog' if after == 'refuse' else 'DOWNLOAD started'
                 again = time.monotonic() + 1
@@ -298,7 +324,7 @@ def main() -> int:
                     seen['question_answered'] = answer.exists()
                     seen['closed_while'] = 'the wait was over' if "engine's own window" in log() or 'tab opened only for the download: closed' in log() else 'the tab still waited'
                     # the next start opens the page again, never the file (that would download it a second time)
-                    saved = [p.read_text(encoding='utf-8', errors='replace') for p in (app / 'sessions').glob('*') if p.is_file()]
+                    saved = saved_sessions(app)
                     seen['page_in_the_session'] = any(base + '/page' in t for t in saved); seen['file_not_in_the_session'] = not any(made[0] in t for t in saved)
                 listed = lambda: bool(desk.run(lambda: any(u32.IsWindowVisible(h) for h in hd.windows_of(b.pid, 'LisiereDownloads'))))
                 ours = False   # our list, looked for while the tab is waited for
@@ -320,7 +346,7 @@ def main() -> int:
                     seen['page_painted'] = pixel(*spot) == GREEN; seen['page_visible'] = dn.ev(op, 'document.visibilityState') == 'visible'
                 if after == 'other':
                     two = b.connect(lambda t: t.get('url', '') == base + '/page?2', 10); seen['chosen_tab_visible'] = dn.ev(two, 'document.visibilityState') == 'visible' and dn.ev(op, 'document.visibilityState') == 'hidden'
-            if after not in ('typing', 'back', 'other', 'closed', 'quit', 'refuse'):   # (typing or changing tab closes our list)
+            if after not in ('typing', 'back', 'other', 'closed', 'quit', 'refuse', 'askquit'):   # (typing or changing tab closes our list)
                 seen['our_list'] = (after != 'private' and ours) or bool(dn.wait(lambda: desk.run(lambda: any(u32.IsWindowVisible(h) for h in hd.windows_of(b.pid, 'LisiereDownloads'))), 5))
             if after in ('leave', 'hold', 'again', 'second', 'keep', 'discard', 'vanish', 'back', 'other', 'closed'):
                 seen['held'] = bool(held())
@@ -346,6 +372,8 @@ def main() -> int:
                 stem, ext = first.rsplit('.', 1); seen['files'] = whole(first) and whole(first, f'{stem} (1).{ext}')
             elif after in ('discard', 'vanish', 'refuse'):
                 seen['files'] = not (dl / first).exists()
+            elif after == 'askquit':
+                seen['files'] = not list(dl.iterdir())
             elif after == 'quit':   # a download stopped by the close the person confirmed: what is left is said, not judged
                 seen['folder_after_the_close'] = sorted(p.name for p in dl.iterdir()) or 'empty'
             elif name == 'blob':
@@ -359,7 +387,7 @@ def main() -> int:
             seen['handled_ok'] = 'put_Handled failed' not in log()
             lines = [l for l in log().splitlines() if l.startswith(('DOWNLOAD', 'POPUP'))]
         finally:
-            engine = watch.close() if watch else []; b.close()
+            engine = earlier + (watch.close() if watch else []); b.close()
             if kept:
                 # how long it is away is measured, not judged here: main has that fault too (tests/downloads/kept_file_gap_e2e.py, its own branch)
                 seen['folder_events'] = kept.close(); seen['away_ms'] = longest_away(seen['folder_events'], first); seen['away_ms'] = 'never came back' if seen['away_ms'] is None else seen['away_ms']
