@@ -2582,7 +2582,7 @@ void CreateDownloadPanel(){
     hooks.schedule=[](NativeChrome::Motion::Time now){ScheduleMotion(now);};
     hooks.action=[](int id,DL::Action action){DownloadAction(id,action);};
     // The toolbar button stays latched while either surface is (still) open.
-    hooks.closed=[](bool keyboard){SyncLatch();SyncUpdateToastReserve();if(keyboard&&!halted)FocusPage();};
+    hooks.closed=[](bool keyboard){SyncLatch();SyncUpdateToastReserve();if(!downloadDrawer.Visible())downloadDrawer.StopWaiting();if(keyboard&&!halted)FocusPage();};
     hooks.viewAll=[](){ShowDownloadDrawer();};
     hooks.rowMenu=DownloadRowMenu;   // N1: a kept-aside row's menu
     auto drawerHooks=hooks;
