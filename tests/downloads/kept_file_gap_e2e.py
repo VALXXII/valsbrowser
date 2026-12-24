@@ -13,7 +13,8 @@ own search for the program's icon (`icon_block_ms`, SHGetFileInfoW in the main t
   - stuck: the same program's row (kept with « Conserver » if it was held) shown again after a restart while the file is
     held as an antivirus holds one it has never seen (whoever opens it waits: a batch oplock not answered). Its file and
     its row are given another name in between: Windows remembers an icon by the file's path, and would not open it again.
-    The window answers all along, and closing it does not wait;
+    Main (24 December 2026): no page 60 s after the start, its main thread in SHGetFileInfoW for the row's icon.
+    The page loads, the window answers all along, and closing it does not wait;
   - again: « Conserver », then closed at once and started again as soon as the window has gone: how long the first process
     lives on after its window, and whether the second one comes up with its page meanwhile. The fresh program is held up
     by the real antivirus in some runs only (`icon_stuck_at_close`).
@@ -356,17 +357,24 @@ def main() -> int:
         if a.case == 'stuck':
             never = 'never-shown-' + name; rows = (app / 'downloads').read_bytes(); assert name.encode() in rows, 'the row was not saved'
             (dl / name).rename(dl / never); (app / 'downloads').write_bytes(rows.replace(name.encode(), never.encode())); name = never
-            b = hd.Browser(app, base, dl, desk, extra_settings=settings); watch = None
+            shutil.rmtree(app / 'sessions')   # one window only: the test writes its session again, the one just closed would come back beside it
+            held = HeldFile(dl / name); b = hd.Browser(app, base, dl, desk, extra_settings=settings); watch = None
             try:
-                op = ready(b); held = HeldFile(dl / name); watch = KeptWatch(b, dl, 'plain-control.bin', b'', desk, work)
+                try:
+                    op = ready(b); r['page_loads'] = True
+                except RuntimeError:   # main: the start itself waits for the file
+                    r['page_loads'] = False; r['someone_waits_for_the_file'] = held.waited_for(); seen = {'main_thread': [{'ms': 60000, 'why': 'no page 60 s after the start', 'calls': MainThread(b.pi).calls()}]}
+                    return {'ok': False, **r, **seen, 'log': b.log().splitlines()[-25:]}
+                watch = KeptWatch(b, dl, 'plain-control.bin', b'', desk, work)
                 dn.ev(op, f"location.href='{base}/plain.bin'")   # any download shows the panel, and the program's row in it
                 r['panel_shown'] = bool(dn.wait(lambda: panel_shown(b), 10)); r['someone_waits_for_the_file'] = held.waited_for(20); time.sleep(4); r['still_held'] = bool(held.h)
                 watch.closing = watch.ms(); exit_ms = leave(b); r['closed_while_held'] = exit_ms < 5000   # main: only once the file is let go
             finally:
                 if held:
                     held.let()
-                b.close(); seen = watch.close() if watch else {}
-            r['window_answers'] = seen['block_ms'] is not None and seen['block_ms'] < 1000
+                b.close(); seen = watch.close() if watch else seen
+            r['window_answers'] = seen['block_ms'] is not None and seen['block_ms'] < 1000; r['one_window'] = 'WINDOW launched' not in b.log()
+            seen['rows'] = read_shared(app / 'downloads').decode('utf-8', 'replace').splitlines()
         else:
             r['whole_after_exit'] = seen['after_exit']['folder'] == {name: 'whole'}
         return {'ok': all(r.values()), **r, **seen, 'exit_ms': exit_ms, 'log': [l for l in b.log().splitlines() if l.startswith('DOWNLOAD')]}
