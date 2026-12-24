@@ -521,9 +521,12 @@ check('m.ask = {"read-only"};' in rt_cpp and 'm.automatic = {"agent", "workspace
 # « turn.lock » open in the window's own folder, which could then not be removed — conversation and ledger stayed until the
 # next start. The chat lets go of the store when it shuts down, and it shuts down BEFORE the private window's files are erased.
 sd = block_after(ui, 'void Shutdown() {')
-main_all = (SRC / 'main.cpp').read_text(encoding='utf-8')
+# The order inside WM_DESTROY is what counts (the last case of the window's procedure): other calls may come before or between.
+at_destroy = re.search(r'\ncase WM_DESTROY:(.*?)\n\}return DefWindowProcW', code('main.cpp'), re.S)
+at_destroy = at_destroy[1] if at_destroy else ''
 check(0 <= sd.find('for (auto& s : disposed) s->WaitStopped(3000);') < sd.find('snapshots.reset();') < sd.find('view.Destroy();')
-      and 0 <= main_all.find('case WM_DESTROY:ChatShutdown();') < main_all.find('AnnotationShutdown();', main_all.find('case WM_DESTROY:ChatShutdown();')),
+      and at_destroy.count('ChatShutdown();') == at_destroy.count('AnnotationShutdown();') == 1
+      and at_destroy.find('ChatShutdown();') < at_destroy.find('AnnotationShutdown();'),
       'lot R (private window): at the close the chat stops its agent, lets go of the snapshot store, then the window\'s notes and folder are erased')
 cn = block_after(ui, 'void Connect(const std::string& id, const std::string& methodId) {')
 check('if (!method && info.auth.empty() && info.status == "notConnected" && info.cli) { own = AgentRuntime::DefaultTerminalSignIn(def->rt); method = &own;' in cn
