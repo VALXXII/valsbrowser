@@ -80,6 +80,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / 'tests' / 'annotations'))
 import sandbox_qa as Q   # noqa: E402  (CDP WebSocket client)
+sys.path.insert(0, str(ROOT / 'tests' / 'agent-guard'))
+import agent_guard as G   # noqa: E402  (no agent of this computer)
 
 APP = ROOT / 'build' / 'crash-screenshare-qa-app'
 OUT = ROOT / 'build' / 'crash-screenshare-qa'
@@ -563,10 +565,12 @@ def keyboard_window(h, engine):
 
 
 # ---- the run --------------------------------------------------------------------------------------------------------
-def setup_tabs():
+def setup_tabs(h):
     """The two restored tabs (accueil, then the meet page): their DevTools targets, kept for the whole run."""
     ta = wait(lambda: target(lambda t: t['url'].startswith((A_URL, B_URL))), 25)
+    post(h, SelectTabBase + 1)   # a restored tab loads at its first click: the meet page shown once, then back
     tm = wait(lambda: target(lambda t: t['url'] == M_URL), 25)
+    post(h, SelectTabBase); time.sleep(0.5)
     if ta:
         TABS['site'] = ta['id']
     if tm:
@@ -1029,14 +1033,16 @@ def run(app_src, only):
     env['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = f'--remote-debugging-port={PORT} --remote-allow-origins=http://127.0.0.1:{PORT}'
     if hidden():   # a desktop that is never displayed reads as « occluded » to the engine (tests/chat/lot2_desktop.py does the same)
         env['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] += ' --disable-features=CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows'
+    env = G.secure_env(env, work=OUT, exe=APP / 'browser.exe', agent=False)   # no agent, sealed folders, the test switch
     proc = Proc([APP / 'browser.exe'], APP, env)
+    G.watch(proc.pid, env, log=APP / 'prototype.log', work=OUT, expect_agent=False)
     h = None
     try:
         h = wait(lambda: main_window(proc.pid), 25)
         if not check(bool(h), 'the throwaway copy starts' + (f' (on the hidden desktop {HIDDEN["name"]})' if hidden() else '')):
             return
         d = place(h)
-        if not setup_tabs():
+        if not setup_tabs(h):
             return
         fit_page_area(h, d)
         if 'crash' in only:

@@ -25,7 +25,7 @@ struct WorkspaceStash {
     std::vector<std::shared_ptr<Tab>> pages; int current = -1; std::vector<ClosedTab> closedTabs; bool sessionReady = false;
     std::wstring dataDir, profileDir, sessionFile, downloadsFile, settingsFile, profileId;
     BrowserSettings::State settings, settingsBase;
-    AddressBar::History history, historyBase; ProfileStore::Stamp historySeen, bookmarksSeen;
+    AddressBar::History history, historyBase; HistoryWriteState historyWrite; ProfileStore::Stamp historySeen, bookmarksSeen;
     std::map<std::wstring, std::shared_ptr<const NativeChrome::FaviconImage>> siteIcons; std::set<std::wstring> siteIconsMissing; std::map<std::wstring, size_t> siteIconsWritten;
     std::vector<DL::Item> downloads, downloadsBase; bool downloadFolderOnProfile = false;
     std::vector<std::shared_ptr<PendingDownload>> pendingDownloads;
@@ -63,7 +63,7 @@ void Exchange(Workspace& w) {
     std::swap(pages, s.pages); std::swap(current, s.current); std::swap(closedTabs, s.closedTabs); std::swap(sessionReady, s.sessionReady);
     std::swap(dataDir, s.dataDir); std::swap(profileDir, s.profileDir); std::swap(sessionFile, s.sessionFile); std::swap(downloadsFile, s.downloadsFile); std::swap(settingsFile, s.settingsFile); std::swap(profileId, s.profileId);
     std::swap(settings, s.settings); std::swap(settingsBase, s.settingsBase);
-    std::swap(history, s.history); std::swap(historyBase, s.historyBase); std::swap(historySeen, s.historySeen); std::swap(bookmarksSeen, s.bookmarksSeen);
+    std::swap(history, s.history); std::swap(historyBase, s.historyBase); std::swap(historyWrite, s.historyWrite); std::swap(historySeen, s.historySeen); std::swap(bookmarksSeen, s.bookmarksSeen);
     std::swap(siteIcons, s.siteIcons); std::swap(siteIconsMissing, s.siteIconsMissing); std::swap(siteIconsWritten, s.siteIconsWritten);
     std::swap(downloads, s.downloads); std::swap(downloadsBase, s.downloadsBase); std::swap(downloadFolderOnProfile, s.downloadFolderOnProfile);
     std::swap(pendingDownloads, s.pendingDownloads);
@@ -169,7 +169,7 @@ void DisposeWorkspace(Workspace& w, bool keepSession = true) {
     popups.CancelOwner(&w);   // before its pages and environment go: no deferral left pending, no orphan target
     {
         WorkspaceScope scope(&w);
-        SaveSession();
+        SaveSession(); HistoryFlush();
         for (auto& p : pendingDownloads) { if (p->args.p) p->args->put_Cancel(FALSE); if (p->deferral.p) p->deferral->Complete(); }   // the engine decides: never a silent cancel
         pendingDownloads.clear();
         for (auto& t : pages) if (t) { t->closed = true; t->favicon.Close(); if (t->controller.p) t->controller->Close(); }
@@ -281,7 +281,7 @@ bool SwitchWorkspace(const std::wstring& id) {
     SiteChoiceNoticeLeaves();   // QA Fenêtres 18: « Choix non enregistré » and its « Réessayer » too
     editing = false; ShowWindow(address, SW_HIDE); hover = pressed = keyboardFocus = 0;
     BeginContentTransition(ContentTransition::Kind::Profile);   // snapshot of the outgoing profile's page, before it is hidden
-    SaveSession(); PublishProfileWindow(true); HidePages();   // the profile left on screen stays this window's, cached
+    SaveSession(); HistoryWriteStart(); PublishProfileWindow(true); HidePages();   // the profile left on screen stays this window's, cached
     Workspace* target = FindWorkspace(id);
     if (!target) { auto w = std::make_unique<Workspace>(); w->id = id; target = w.get(); workspaces.push_back(std::move(w)); }
     activeWorkspace = target; BringToGlobals(target); target->used = ++workspaceClock;
@@ -345,6 +345,12 @@ bool OpenSessionTabHere(const std::wstring& id, const std::wstring& session, int
 // window of that profile is open (else it stays, for the next start).
 void DisposeParkedWorkspaces() {
     for (auto* w : LiveWorkspaces()) if (w != activeWorkspace) DisposeWorkspace(*w, closeWithoutPrompt || !w->started || !w->s.sessionReady);
+}
+// The history of every profile of the window, each in its own scope, the one on screen first (src/history-save.h).
+void EachHistory(void (*f)()) {
+    if (workspaces.empty()) { f(); return; }
+    auto live = LiveWorkspaces(); std::stable_partition(live.begin(), live.end(), [](Workspace* w) { return w == activeWorkspace; });
+    for (auto* w : live) if (w->started) { WorkspaceScope scope(w); f(); }
 }
 // L1: a parked workspace's title changes publish ITS sidecar (the timer runs in each dirty owner's scope).
 void MarkWorkspacePublish() { if (globalsWorkspace) globalsWorkspace->publishDirty = true; }

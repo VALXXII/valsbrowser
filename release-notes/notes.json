@@ -1,17 +1,18 @@
 {
-  "ajouts": [],
+  "ajouts": [
+    {
+      "fr": "Démarrage plus rapide avec beaucoup d’onglets : ils se chargent à l’ouverture.",
+      "en": "Faster start with many tabs: each one loads when you open it."
+    },
+    {
+      "fr": "Un onglet pas encore ouvert (mail, messages) n’envoie pas de notification.",
+      "en": "A tab you have not opened yet (mail, messages) sends no notification."
+    }
+  ],
   "corrections": [
     {
-      "fr": "Les vidéos sans son des sites démarrent toutes seules.",
-      "en": "Silent videos on websites now start on their own."
-    },
-    {
-      "fr": "L’icône du son animée demande moins de travail à votre ordinateur.",
-      "en": "The moving sound icon now takes less work from your computer."
-    },
-    {
-      "fr": "En japonais, chinois ou coréen, Ctrl+A n’interrompt plus le mot en cours.",
-      "en": "In Japanese, Chinese or Korean, Ctrl+A no longer interrupts the current word."
+      "fr": "Un site qui change sans cesse de titre ne ralentit plus la fenêtre.",
+      "en": "A site that keeps changing its title no longer slows the window down."
     }
   ]
 }

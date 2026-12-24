@@ -10,8 +10,11 @@
         drawn over the browser's bars, same offset to the last image).
   R40   the diff « en grand »: the handle (real mouse drag) widens / heightens the bubble, its anchored corner fixed, never
         beyond the page area, never below 320 × its size before; Échap gives the size of before back.
-  R41   menu -> menu (model -> mode -> « + », model -> Effort): the window's region covers both menus at every image,
-        no image without a menu (gap), no black image (flash).
+  R41   menu -> menu (model -> mode, mode -> model, model -> Effort): every image the PAGE draws (its menus, their
+        shadows) inside the window region the host had set at that image and one image later, on one clock; the region
+        holding the new menu from its first image; the new menu shown within 1 s; no image without a menu (gap), no black
+        image (flash). One named exception, bounded and printed at every run: the new menu's shadow top on its first
+        picture, at the page area's top edge (see R41_PROBE / r41_judge).
 
 Same guards as tests/chat/chat_qa.py. The real pointer and keyboard are used: only when the computer is free.
 """
@@ -278,6 +281,176 @@ def edge_frames(label, act, near):
 
 
 # ---------------------------------------------------------------- R41
+# R41 is judged image by image (coordinator's decision, 22 Dec 2026). Each image the page draws (its requestAnimationFrame,
+# after its own callbacks) is compared with the window region the host had set then (GetWindowRgnBox, ~4 ms), on one
+# clock. It used to be a fixed 60 ms from the check's click: on the test server the DevTools click alone reached the page
+# 30 to 48 ms after the check's clock (median), sometimes 285 ms. The check went red with nothing drawn outside (mode ->
+# model: red 5 times in 20 with 0 images out), and could not see a cut image drawn before those 60 ms.
+#   red when  an image draws a menu (surface + shadow, or its fading content) outside the region of its time, or of one
+#             image later (what DWM composes next);
+#             the region does not hold the new menu's box at the first image that shows the new menu (late in images);
+#             the new menu is not shown within R41_LIMIT_MS of the click (a region that never comes: the page waits for it);
+#             fewer than R41_MIN_IMAGES page images, or a page clock tied to this one less precisely than R41_CLOCK_MS;
+#             an image with no menu (gap) or a black image (flash), on the screen's own pixels as before.
+#   ONE named exception, bounded and printed at every run: the top of the new menu's SHADOW on its first picture (it
+#   starts on the old box), where the region stops at the page area's top edge (the host never shows the bubble over the
+#   browser's bars). Only the top side, at most its shadow's top reach, its surface itself inside the region, the region's
+#   top within R41_EDGE_PX of the page area's top, and only the new menu's starting picture: page images identical to its
+#   first one (nothing moved yet), at most R41_EXCEPTION_IMAGES of them.
+R41_LIMIT_MS = 1000           # generous: about ten times what the host takes; the page's own wait gives up at 1000 ms too
+R41_SAMPLE_S = 1.3            # the region and the page sampled that long after the click (the limit + one image + margin)
+R41_NEXT_MS = 17              # one image later
+R41_CLOCK_MS = 10             # half the best DevTools round trip that ties the page's clock to this one
+R41_MIN_IMAGES = 10           # the page drew at least that many images in the window judged
+R41_EDGE_PX = 2               # the region's top at the page area's top: the host rounds its room to whole CSS px
+R41_EXCEPTION_IMAGES = 2      # one picture, sampled twice when the page's images are late (seen 3 times in 40 under load)
+R41_PX = 0.5                  # sub-pixel: CSS boxes against whole screen pixels
+
+# In the bubble's page: every image (requestAnimationFrame) records each drawn menu — its surface box, its box with its
+# shadow's reach, whether its surface is drawn — and the page's clicks; also its `bubble.size` / `bubble.region` traffic
+# (shown in the report, not judged).
+R41_PROBE = r"""(function(){
+  var now = function(){ return performance.timeOrigin + performance.now(); };
+  var ids = window.__r41ids || (window.__r41ids = new WeakMap()), seq = window.__r41seq || 0;
+  var id = function(m){ if (!ids.has(m)) { seq += 1; window.__r41seq = seq; ids.set(m, seq); } return ids.get(m); };
+  var T = window.__r41 = {start: [], frames: [], ev: [], posts: [], answers: []};
+  document.querySelectorAll('.menu').forEach(function(m){ T.start.push(id(m)); });
+  if (!window.__r41Wrapped) {
+    try {
+      var wv = window.chrome.webview, post = wv.postMessage.bind(wv);
+      wv.postMessage = function(m){ try { if (m && m.type === 'bubble.size' && window.__r41) window.__r41.posts.push([now(), m.seq || 0, m.overflowTop || 0, m.overflowRight || 0, m.overflowBottom || 0, m.overflowLeft || 0]); } catch(e){} return post(m); };
+      wv.addEventListener('message', function(e){ var d = e.data; if (window.__r41 && d && (d.type === 'layout' || d.type === 'bubble.region')) window.__r41.answers.push([now(), d.type, d.seq || 0]); });
+      document.addEventListener('click', function(){ if (window.__r41) window.__r41.ev.push([now(), 'click']); }, true);
+      window.__r41Wrapped = true;
+    } catch (e) { T.wrapErr = String(e); }
+  }
+  var reach = function(cs){   // the shadow's reach around the box: blur + spread - offset (left, top, right, bottom)
+    var s = cs.boxShadow; if (!s || s === 'none') return [0, 0, 0, 0];
+    var n = (s.replace(/rgba?\([^)]*\)/g, '').match(/-?[\d.]+px/g) || []).map(parseFloat);
+    if (n.length < 3) return [0, 0, 0, 0]; var ox = n[0], oy = n[1], b = n[2], sp = n[3] || 0;
+    return [Math.max(0, b + sp - ox), Math.max(0, b + sp - oy), Math.max(0, b + sp + ox), Math.max(0, b + sp + oy)];
+  };
+  var end = now() + 3000;
+  var f = function(){
+    var t = now(), ms = [];
+    document.querySelectorAll('.menu').forEach(function(m){
+      var r = m.getBoundingClientRect(), cs = getComputedStyle(m), op = +cs.opacity;
+      var kid = m.firstElementChild, kop = kid ? +getComputedStyle(kid).opacity : 0;
+      var surf = op > 0.01 && cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && cs.backgroundColor !== 'transparent';
+      if (!surf && !(op > 0.01 && kop > 0.01)) return;   // nothing of it drawn
+      var sh = surf ? reach(cs) : [0, 0, 0, 0], q = function(v){ return Math.round(v * 100) / 100; };
+      ms.push({id: id(m), c: m.className, r: [q(r.left), q(r.top), q(r.right), q(r.bottom)],
+               b: [q(r.left - sh[0]), q(r.top - sh[1]), q(r.right + sh[2]), q(r.bottom + sh[3])], sh: sh, surf: surf, op: q(op), kop: q(kop)});
+    });
+    T.frames.push([t, ms]);
+    if (t < end) requestAnimationFrame(f);
+  };
+  requestAnimationFrame(f);
+  return T.wrapErr || '';
+})()"""
+
+
+def r41_clock():
+    """(page epoch ms - this process's perf_counter ms, error bound ms): the best of 5 timed DevTools round trips."""
+    best = None
+    for _ in range(5):
+        t0 = time.perf_counter(); p = C.panel('performance.timeOrigin + performance.now()'); t1 = time.perf_counter()
+        if isinstance(p, (int, float)) and (best is None or (t1 - t0) / 2 * 1000 < best[1]):
+            best = (p - (t0 + t1) / 2 * 1000, (t1 - t0) / 2 * 1000)
+    return best
+
+
+def region_and_rect(hwnd):
+    """(the window's region on screen, the window's rect) — region_box's reading, with the rect it was read against."""
+    r = region_box(hwnd)
+    return (r, V3.win_rect(hwnd))
+
+
+def r41_judge(t_click, off, rt, samples, k, pg):
+    """The page's images against the region, everything in ms after t_click. Page boxes are CSS px of the bubble's window:
+    on screen through the window's rect read with each region sample (the window may move or grow meanwhile)."""
+    j = {'newBox': None, 'clockErrorMs': None, 'pageImages': 0, 'outImages': 0, 'out': [], 'exception': [], 'clickMs': None,
+         'firstNewMs': None, 'lateImages': 0, 'regionTimelineMs': [], 'reasons': []}
+    if not off or not isinstance(rt, dict):
+        j['reasons'].append('no page clock or no page images (probe)'); return j
+    o, err = off
+    j['clockErrorMs'] = round(err, 2)
+    if err > R41_CLOCK_MS:
+        j['reasons'].append(f'page clock tied within {err:.1f} ms (> {R41_CLOCK_MS}): images cannot be judged')
+    ms = lambda e: e - o - t_click * 1000
+    j['clickMs'] = next((round(ms(t), 1) for t, n in rt.get('ev', []) if n == 'click' and ms(t) > -5), None)
+    rs = [((t - t_click) * 1000, v[0], v[1]) for t, v in samples if isinstance(v, tuple) and isinstance(v[0], tuple) and len(v[0]) == 4]
+    for t, r, _ in rs:
+        if not j['regionTimelineMs'] or j['regionTimelineMs'][-1][1] != r:
+            j['regionTimelineMs'].append((round(t), r))
+    j['regionTimelineMs'] = j['regionTimelineMs'][:12]
+    last = rs[-1][0] if rs else 0
+    def at(t):
+        cur = None
+        for ts, r, w in rs:
+            if ts <= t: cur = (r, w)
+            else: break
+        return cur
+    start = set(rt.get('start', []))
+    first_box = None; exc = []; shown = []; final_css = None
+    for e, menus in rt.get('frames', []):
+        t = ms(e)
+        if t < 0 or t > last - R41_NEXT_MS:
+            continue
+        j['pageImages'] += 1
+        now_, nxt = at(t), at(t + R41_NEXT_MS)
+        new_m = next((m for m in menus if m['id'] not in start and 'menu-ghost' not in m['c']), None)
+        if new_m and j['firstNewMs'] is None:
+            j['firstNewMs'] = round(t, 1); first_box = new_m['b']
+        bad = []
+        for m in menus:
+            for rw in (now_, nxt):
+                if rw is None:
+                    bad.append((m, None, None)); continue
+                r, w = rw; sc = lambda b: (w[0] + b[0] * k, w[1] + b[1] * k, w[0] + b[2] * k, w[1] + b[3] * k)
+                b, s = sc(m['b']), sc(m['r'])
+                over = (r[0] - b[0], r[1] - b[1], b[2] - r[2], b[3] - r[3])
+                if max(over) > R41_PX:
+                    bad.append((m, r, over, s))
+        if new_m:
+            shown.append((t, now_)); final_css = new_m['r']
+        if not bad:
+            continue
+        # the named exception: the new menu's shadow top, its starting picture, at the page area's top edge — nothing else
+        named = all(x[0] is new_m and x[1] is not None and first_box is not None
+                    and all(abs(a - c) <= R41_PX for a, c in zip(new_m['b'], first_box))          # its first picture (nothing moved)
+                    and max(x[2][0], x[2][2], x[2][3]) <= R41_PX                                   # only the top side
+                    and x[2][1] <= new_m['sh'][1] * k + R41_PX                                     # at most its shadow's top reach
+                    and x[3][1] >= x[1][1] - R41_PX                                                # its surface inside
+                    and abs(x[1][1] - pg[1]) <= R41_EDGE_PX                                        # the region stops at the page area's top
+                    for x in bad)
+        if named and len(exc) < R41_EXCEPTION_IMAGES:
+            exc.append({'ms': round(t, 1), 'topPx': round(max(x[2][1] for x in bad), 1), 'boundPx': round(new_m['sh'][1] * k, 1),
+                        'regionTop': bad[0][1][1], 'pageAreaTop': pg[1]})
+            continue
+        j['outImages'] += 1
+        if len(j['out']) < 4:
+            j['out'].append({'ms': round(t, 1), 'menus': [{'c': x[0]['c'], 'over': None if x[2] is None else [round(v, 1) for v in x[2]], 'region': x[1]} for x in bad][:3]})
+    j['exception'] = exc
+    # late in images: from the first image that shows the new menu, the region holds its final box (its surface, where it
+    # ends; the window's rect of the last sample) — the region must be there before the menu is
+    if final_css and rs:
+        w = rs[-1][2]; nb = (w[0] + final_css[0] * k, w[1] + final_css[1] * k, w[0] + final_css[2] * k, w[1] + final_css[3] * k)
+        j['newBox'] = [round(v, 1) for v in nb]
+        for t, rw in shown:
+            if rw is None or not (rw[0][0] <= nb[0] + 1 and rw[0][1] <= nb[1] + 1 and rw[0][2] >= nb[2] - 1 and rw[0][3] >= nb[3] - 1):
+                j['lateImages'] += 1
+    if j['pageImages'] < R41_MIN_IMAGES:
+        j['reasons'].append(f"{j['pageImages']} page images judged (< {R41_MIN_IMAGES})")
+    if j['outImages']:
+        j['reasons'].append(f"{j['outImages']} image(s) drawn outside the region")
+    if j['firstNewMs'] is None or j['firstNewMs'] > R41_LIMIT_MS:
+        j['reasons'].append(f"the new menu not shown within {R41_LIMIT_MS} ms of the click (first at {j['firstNewMs']})")
+    if j['lateImages']:
+        j['reasons'].append(f"{j['lateImages']} image(s) of the new menu while the region did not hold its box (late in images)")
+    return j
+
+
 def morph(label, open_first, then):
     bw = V.bubble_hwnd()
     if not bw:
@@ -285,30 +458,34 @@ def morph(label, open_first, then):
     h = bw[0][0]
     V.front(); time.sleep(0.15)
     open_first(); time.sleep(0.5)
-    before = C.panel("(function(){var m=document.querySelector('.menu:not(.menu-ghost):not(.menu-out)');if(!m)return null;var r=m.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom,devicePixelRatio]})()")
+    before = C.panel("(function(){var m=document.querySelector('.menu:not(.menu-ghost)');if(!m)return null;var r=m.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom,devicePixelRatio]})()")
     wr = V3.win_rect(h)
     if not before:
         return step(f'R41 · {label}: the first menu is open', False)
     k = before[4]; scr = lambda r: (int(wr[0] + r[0] * k), int(wr[1] + r[1] * k), int(wr[0] + r[2] * k), int(wr[1] + r[3] * k))
     old = scr(before)
+    pg = CC.page_widget()
+    probe_err = C.panel(R41_PROBE)   # before the clock below and the click: nothing added between the click and its images
+    off = r41_clock()
     big = (max(0, old[0] - 160), max(0, old[1] - 160), old[2] + 160, old[3] + 160)
     f = Frames(big, 90, 0.005)
-    regions = V3.Sampler(lambda: region_box(h)); regions.start(); f.start(); time.sleep(0.04)
-    t_click = time.perf_counter(); then(); time.sleep(0.45); f.stop = True; regions.stop = True; f.join(); regions.join()
-    after = C.panel("(function(){var m=document.querySelector('.menu:not(.menu-ghost):not(.menu-out)');if(!m)return null;var r=m.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom]})()")
+    regions = V3.Sampler(lambda: region_and_rect(h)); regions.start(); f.start(); time.sleep(0.04)
+    t_click = time.perf_counter(); then(); time.sleep(R41_SAMPLE_S); f.stop = True; regions.stop = True; f.join(); regions.join()
+    rt = C.panel('window.__r41')
+    after = C.panel("(function(){var m=document.querySelector('.menu:not(.menu-ghost)');if(!m)return null;var r=m.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom]})()")
     if not after:
         return step(f'R41 · {label}: the second menu is open', False)
     wr2 = V3.win_rect(h); new = (int(wr2[0] + after[0] * k), int(wr2[1] + after[1] * k), int(wr2[0] + after[2] * k), int(wr2[1] + after[3] * k))
     union = (min(old[0], new[0]), min(old[1], new[1]), max(old[2], new[2]), max(old[3], new[3]))
-    # every region sample after the click covers what is on screen of the two menus (the window's own origin may move)
-    # the region once the page has asked for the new menu (CDP click -> page -> host: allow 60 ms): it covers the new box
-    rs = [(t, r) for t, r in regions.samples if isinstance(r, tuple) and r and len(r) == 4]
-    late = [r for t, r in rs if t > t_click + 0.06]
-    short = [r for r in late if not (r[0] <= new[0] + 1 and r[1] <= new[1] + 1 and r[2] >= new[2] - 1 and r[3] >= new[3] - 1)]
-    # every image: the box the two menus share is drawn (dark surface) — an image where it is not is a gap; black = a flash
+    j = r41_judge(t_click, off, rt, regions.samples, k, pg)
+    if probe_err:
+        j['reasons'].append('page probe: ' + str(probe_err)[:120])
+    # every image on the screen's pixels: the box the two menus share is drawn (dark surface) — an image where it is not is
+    # a gap; black = a flash (only the first 0.6 s: the switch)
     inter = (max(old[0], new[0]), max(old[1], new[1]), min(old[2], new[2]), min(old[3], new[3]))
     gaps = blacks = 0; shares = []
-    for _, fr in f.frames:
+    frames = [(t, fr) for t, fr in f.frames if t - t_click <= 0.6]
+    for _, fr in frames:
         n = d = b = 0
         for y in range(inter[1] - big[1] + 4, inter[3] - big[1] - 4, 4):
             for x in range(inter[0] - big[0] + 4, inter[2] - big[0] - 4, 4):
@@ -316,16 +493,26 @@ def morph(label, open_first, then):
         sh = round(d / max(1, n), 2); shares.append(sh)
         if sh < 0.5: gaps += 1
         if b / max(1, n) > 0.2: blacks += 1
-    timeline = []
-    for t, r in rs:
-        if not timeline or timeline[-1][1] != r: timeline.append((round((t - t_click) * 1000), r))
-    m = {'old': old, 'new': new, 'union': union, 'regionSamplesAfterClick': len(late), 'regionShort': len(short), 'images': len(f.frames),
-         'regionTimelineMs': timeline[:12], 'imageMs': [round((t - t_click) * 1000) for t, _ in f.frames][:60],
-         'drawnShare': shares[:60], 'emptyImages': gaps, 'blackImages': blacks}
+    if gaps: j['reasons'].append(f'{gaps} image(s) without a menu (gap)')
+    if blacks: j['reasons'].append(f'{blacks} black image(s) (flash)')
+    m = {'old': old, 'new': new, 'union': union, 'pageArea': pg, 'images': len(frames),
+         'imageMs': [round((t - t_click) * 1000) for t, _ in frames][:60], 'drawnShare': shares[:60], 'emptyImages': gaps, 'blackImages': blacks,
+         **{key: j[key] for key in ('newBox', 'clickMs', 'firstNewMs', 'pageImages', 'outImages', 'lateImages', 'clockErrorMs', 'regionTimelineMs', 'out', 'exception', 'reasons')},
+         'posts': [[round(p[0] - off[0] - t_click * 1000, 1)] + p[1:] for p in (rt or {}).get('posts', [])][:6] if off else [],
+         'answers': [[round(a[0] - off[0] - t_click * 1000, 1)] + a[1:] for a in (rt or {}).get('answers', [])][:6] if off else []}
     report['measures']['r41-' + label] = m
-    for i, (_, fr) in enumerate(f.frames):
+    for i, (_, fr) in enumerate(frames):
         save_png(fr, f'r41-{label}-{i:02d}.png')
-    return step(f'R41 · {label}: the region covers the menus at every image, no empty or black image', not short and gaps == 0 and blacks == 0, m)
+    # the named exception, printed at every run (used or not) so that it stays visible
+    if j['exception']:
+        e = j['exception']
+        print(f"R41 · {label}: NAMED EXCEPTION used — the new menu's shadow top cut at the page area's top edge on its first picture: "
+              f"{len(e)} page image(s), {max(x['topPx'] for x in e)} px (bound {e[0]['boundPx']} px, at most {R41_EXCEPTION_IMAGES} images), "
+              f"region top {e[0]['regionTop']} / page area top {e[0]['pageAreaTop']}", flush=True)
+    else:
+        print(f'R41 · {label}: named exception not used', flush=True)
+    return step(f'R41 · {label}: every page image inside the region (its time and one image later), the region holding the new menu from its first image, '
+                f'shown within {R41_LIMIT_MS} ms, no empty or black image', not j['reasons'], m)
 
 
 def close_menus():
