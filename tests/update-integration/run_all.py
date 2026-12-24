@@ -433,6 +433,11 @@ def existing_fixtures() -> None:
     tabs_qa_out = ROOT / 'build/tabs-qa'
     tabs_qa_out.mkdir(parents=True, exist_ok=True)
     hosted('tabs_qa_test', [tabs_qa_out])
+    # A fold or a window resize moves only the pages on screen; a hidden one gets its size once it is over, or just before
+    # it is shown (40 stand-in pages: nothing resized meanwhile, never shown at a wrong size, whatever shows it).
+    hidden_out = ROOT / 'build/hidden-pages'
+    hidden_out.mkdir(parents=True, exist_ok=True)
+    hosted('hidden_pages_test', [ROOT, hidden_out])
     # « Onglets » 20: « En haut » <-> « Panneau latéral » glides (frames, no jump, a turn half way, reduced motion, time per frame).
     glide_out = ROOT / 'build/layout-glide'
     glide_out.mkdir(parents=True, exist_ok=True)

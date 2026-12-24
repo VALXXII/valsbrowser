@@ -169,7 +169,7 @@ struct PrintOp{bool preview=false;unsigned serial=0;std::function<void(unsigned)
 std::deque<PrintOp> printOps;bool printOpRunning=false;unsigned printOpSerial=0,printOpToken=0;
 void PrintRun(){
     if(printOpRunning||printOps.empty()||halted)return;
-    auto op=std::move(printOps.front());printOps.pop_front();printOpRunning=true;printOpSerial=op.serial;op.start(++printOpToken);
+    auto op=std::move(printOps.front());printOps.pop_front();printOpRunning=true;printOpSerial=op.serial;PageSizeNow(TabBySerial(op.serial)); /* a hidden page: at its size before it is printed */op.start(++printOpToken);
 }
 void PrintOpDone(unsigned token){if(!printOpRunning||token!=printOpToken)return;printOpRunning=false;printOpSerial=0;PrintRun();}
 void PrintQueue(PrintOp op){

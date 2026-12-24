@@ -68,6 +68,9 @@ namespace Hosted::duplicate_tab_test {
 namespace Hosted::tabs_qa_test {
 #include "../ui/tabs_qa_test.cpp"
 }
+namespace Hosted::hidden_pages_test {
+#include "../ui/hidden_pages_test.cpp"
+}
 namespace Hosted::layout_glide_test {
 #include "../ui/layout_glide_test.cpp"
 }
@@ -111,6 +114,7 @@ int wmain(int argc, wchar_t** argv) {
     HOSTED(on_demand_test)
     HOSTED(duplicate_tab_test)
     HOSTED(tabs_qa_test)
+    HOSTED(hidden_pages_test)
     HOSTED(layout_glide_test)
     HOSTED(session_autosave_test)
     HOSTED(title_changes_test)
