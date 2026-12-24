@@ -16,3 +16,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Download file-kind checks failed.' }
 if ($LASTEXITCODE -ne 0) { throw 'Kept downloads harness compilation failed.' }
 & "$out/kept_downloads_test.exe" "$PSScriptRoot/$out"
 if ($LASTEXITCODE -ne 0) { throw 'Kept downloads checks failed.' }
+& tools/w64devkit/bin/g++.exe -std=c++17 -Wall -Wextra -Werror -static -municode tests/downloads/discard_file_test.cpp -o "$out/discard_file_test.exe"
+if ($LASTEXITCODE -ne 0) { throw 'Discard file harness compilation failed.' }
+& "$out/discard_file_test.exe" "$PSScriptRoot/$out"
+if ($LASTEXITCODE -ne 0) { throw 'Discard file checks failed.' }

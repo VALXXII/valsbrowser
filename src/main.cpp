@@ -28,6 +28,7 @@
 #include "frame-clock.h"
 #include "download-panel.h"
 #include "download-announce.h"   // screen readers: a download finished, failed or waiting for a decision, said once
+#include "discard-file.h"     // « Supprimer »: that very file, tried again while a program holds it
 #include "kept-downloads.h"   // « Conserver »: our own names for kept bytes, and what a killed browser left of them
 #include "history-panel.h"
 #include "settings.h"
@@ -2524,6 +2525,19 @@ bool KeepControllerForDownloads(const std::shared_ptr<Tab>& t){
     if(!view)return false;
     t->controller->put_IsVisible(FALSE);Log(L"DOWNLOAD tab closed during its download: its page stays hidden until the download ends");return true;
 }
+// « Supprimer » (src/discard-file.h): the row has left the list at the click and never comes back; how it ended is logged.
+std::vector<std::shared_ptr<DiscardFile::Job>> discards;
+void DiscardEnded(std::shared_ptr<DiscardFile::Job> job){
+    const DiscardFile::End end=job->end;if(end==DiscardFile::End::Trying){DeferAfter(250,[job]{DiscardEnded(job);});return;}
+    discards.erase(std::remove(discards.begin(),discards.end(),job),discards.end());
+    const wchar_t* how=end==DiscardFile::End::Removed?L"removed":end==DiscardFile::End::Gone?L"already gone":end==DiscardFile::End::Another?L"another file has its name now, left alone":L"could not be removed, it stays in its folder";   // i18n-exempt: log text
+    Log(std::wstring(L"DOWNLOAD discarded file: ")+how+L", tries="+std::to_wstring(job->tries.load())+(job->error.load()?L" last refusal="+std::to_wstring(job->error.load()):L"")+L" "+DL::FileName(job->path));
+}
+// `file`: who it was before the engine was told to let go (DiscardFile::Of).
+void DiscardDownloadFile(const std::wstring& path,const DiscardFile::Identity& file,int afterMs){
+    auto job=DiscardFile::Start(path,file,afterMs);if(!job){Log(L"DOWNLOAD discarded file: nothing was at its path "+DL::FileName(path));return;}
+    discards.push_back(job);DiscardEnded(job);
+}
 // History row + popover for a download whose path is settled.
 void TrackDownload(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab,std::shared_ptr<Com<ICoreWebView2Controller>> view,int retryOf){
     ICoreWebView2DownloadOperation* raw=nullptr;if(FAILED(args->get_DownloadOperation(&raw))||!raw){Log(L"DOWNLOAD operation unavailable");return;}
@@ -2534,6 +2548,7 @@ void TrackDownload(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab,std
     text=nullptr;if(SUCCEEDED(raw->get_Uri(&text))&&text){item.uri=text;CoTaskMemFree(text);}
     text=nullptr;if(SUCCEEDED(raw->get_MimeType(&text))&&text){item.mime=DL::CleanMime(text);CoTaskMemFree(text);}   // the row's icon (DL::KindOf)
     if(item.path.empty())item.path=L"download";
+    for(auto& d:discards)if(DL::SamePathNoCase(d->path,item.path))d->nameTaken=true;
     entry->insecure=DL::Keep::InsecureSource(item.uri);
     if(again)*again=item;else downloads.insert(downloads.begin(),item);
     downloadOps[id]=entry;
@@ -2570,9 +2585,10 @@ void DownloadAction(int id,DL::Action action){
         SyncDownload(id);break;
     case DL::Action::Keep:KeepHeldDownload(id);break;
     // « Supprimer » on a held file: the engine cancels and deletes it; the row leaves the list (like B07's Delete).
-    case DL::Action::Discard:{if(!item->held)break;const auto path=item->path;
+    // What the engine left after 1.5 s is ours to remove.
+    case DL::Action::Discard:{if(!item->held)break;const auto path=item->path;const auto file=DiscardFile::Of(path);
         Log(L"DOWNLOAD held file discarded by the user: "+DL::FileName(path));DownloadAction(id,DL::Action::Remove);
-        DeferAfter(1500,[path]{if(GetFileAttributesW(path.c_str())!=INVALID_FILE_ATTRIBUTES&&!DeleteFileW(path.c_str()))Log(L"DOWNLOAD discarded file could not be removed");});break;}
+        DiscardDownloadFile(path,file,1500);break;}
     case DL::Action::Remove:{CancelRetry(id);item=FindDownload(id);if(!item)break;   /* its save rebuilt the list */
         if(!KeepWaitingForEngine(id)){if(op&&(item->state==DL::State::InProgress||item->state==DL::State::Paused))op->Cancel();downloadOps.erase(id);}   /* a keep goes on without its row */downloads.erase(std::find_if(downloads.begin(),downloads.end(),[id](const DL::Item& d){return d.id==id;}));SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);break;}
     case DL::Action::ShowInFolder:{if(FileGoneNow(item))break;const auto path=item->path;CloseDownloadSurfaces();
@@ -6907,7 +6923,7 @@ case ImportIconsMessage:ImportIconsArrived();return 0;
 // A window that never became ready (WebView2 recovery) never removes its session: it keeps it for the
 // relaunch or the next start. Release also gives up this window's open marker inside the profile lock.
 case WM_ACTIVATEAPP:if(!w)contentTransition.Cancel();AnnotationWindowState();break; /* another application came to the foreground; V3-B: the annotation band's wave stops in the background */
-case WM_CLOSE:OuterDragEnd(true);BandDragEnd(true);if(!CloseWindowAllowed())return 0;windowClosing=true;StopDownloadsOnClose();popups.CancelAll(); /* pending window.open requests: settled before the profiles close */contentTransition.Cancel();SaveSession();HistoryFlush();ProfilesClosing();if(!smoke&&!privateWindow&&!windowId.empty()&&WindowSessions::Release(dataDir,windowId,closeWithoutPrompt||!sessionReady,windowLive,ClosedWindowText()))Log(L"WINDOW closed among others: session set aside to reopen");SaveDownloads();if(!bookmarksSaveFailed)SaveBookmarks();if(!ClearOnExitAndClose())DestroyWindow(h);return 0;
+case WM_CLOSE:OuterDragEnd(true);BandDragEnd(true);if(!CloseWindowAllowed())return 0;windowClosing=true;StopDownloadsOnClose();for(auto& d:discards)d->Hurry();popups.CancelAll(); /* pending window.open requests: settled before the profiles close */contentTransition.Cancel();SaveSession();HistoryFlush();ProfilesClosing();if(!smoke&&!privateWindow&&!windowId.empty()&&WindowSessions::Release(dataDir,windowId,closeWithoutPrompt||!sessionReady,windowLive,ClosedWindowText()))Log(L"WINDOW closed among others: session set aside to reopen");SaveDownloads();if(!bookmarksSaveFailed)SaveBookmarks();if(!ClearOnExitAndClose())DestroyWindow(h);return 0;
 case WM_ENDSESSION:if(w)HistoryEndSession();return 0;   // Windows ends the session: no WM_CLOSE comes
 case 0x02B1:AudioSessionChanged(w);return 0;   // WM_WTSSESSION_CHANGE: the moving sound icon rests while the session is locked
 case WM_DESTROY:AudioWatchSession(false);ChatShutdown();ChatAgentsShutdown(); /* the agent's process tree and the panel's WebView go first, then the agents' hub (a running install, a sign-in console) */AnnotationShutdown(); /* #125: a private window's annotations go with it */contentTransition.Destroy();StopEngineStart();accessibility.Detach();DisposeElementSurfaces();
