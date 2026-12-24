@@ -54,6 +54,15 @@ int main(){
     // A huge title is cut on a whole character; 128 titled tabs come back.
     {std::string huge;while(huge.size()<3000)huge+="é";State big;big.urls.resize(128,"https://example.org/");big.titles.resize(128,"x"+huge);std::stringstream file;Write(file,big);auto back=Read(file);
      assert(back.urls.size()==128&&back.titles.size()==128&&back.titles[0].size()<=MaxTitleBytes&&back.titles[0]==("x"+huge).substr(0,511));}
+    // A tab opened only for a download (#248) is left out: the others keep their titles, their groups and the active one.
+    {const State four{{"a","b","c","d"},3,{{0,{0,2},{1,3}},{1,{1,3},{1,1}}},{"A","B","C","D"}};
+     State s=four;LeaveOut(s,1);assert(s.urls==std::vector<std::string>({"a","c","d"})&&s.titles==std::vector<std::string>({"A","C","D"})&&s.active==2);
+     assert(s.groups.size()==1&&s.groups[0].members==std::vector<int>({0,1})&&s.groups[0].weights==std::vector<float>({1,3}));   // a group of one is no group
+     s=four;LeaveOut(s,3);assert(s.urls.size()==3&&s.active==2&&s.groups.size()==1&&s.groups[0].members==std::vector<int>({0,2}));   // the active one, last
+     s=four;s.active=0;LeaveOut(s,0);assert(s.active==0&&s.urls[0]=="b");s=four;s.active=0;LeaveOut(s,3);assert(s.active==0);
+     s=four;s.titles.clear();LeaveOut(s,3);LeaveOut(s,2);assert(s.urls==std::vector<std::string>({"a","b"})&&s.titles.empty()&&s.active==1);
+     s=four;LeaveOut(s,-1);LeaveOut(s,4);assert(s.urls==four.urls&&s.active==3);
+     State one{{"a"},0,{}};LeaveOut(one,0);assert(one.urls.size()==1&&one.active==0);}
     // SEC-21: a saved address the engine refuses is restored as a new tab (RestoreSession's filter), not replayed into
     // Navigate at every start; the other tabs and the tab count (so the split groups) are kept.
     {State saved{{"http://","https://ok.test/","https://a b/","https://1.2.3.4.5/",""},1,{}};std::stringstream file;Write(file,saved);auto back=Read(file);

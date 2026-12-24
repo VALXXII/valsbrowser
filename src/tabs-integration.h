@@ -127,7 +127,7 @@ std::string ClosedWindowText(){
     if(smoke||privateWindow||!sessionReady||halted||closeWithoutPrompt||!window||pages.empty()||pages.size()>128)return {};
     BrowserSession::State state;state.active=std::clamp(current,0,(int)pages.size()-1);std::vector<std::string> titles;
     for(auto& tab:pages){state.urls.push_back(tab->home?"":Utf8(tab->uri));titles.push_back(Utf8(tab->title));}
-    state.groups=SessionGroups();
+    state.groups=SessionGroups();state.titles.swap(titles);LeaveOutDownloadTabs(state);state.titles.swap(titles);
     WINDOWPLACEMENT wp{sizeof(wp)};RECT place{};bool maximized=false;
     if(!InFullscreen()&&GetWindowPlacement(window,&wp)){place=wp.rcNormalPosition;maximized=IsZoomed(window)!=FALSE;}   // full screen: Windows' usual place
     return WindowSessions::Closed::Text(WindowSessions::Closed::NowMs(),place,maximized,titles,state);

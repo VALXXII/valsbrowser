@@ -292,6 +292,9 @@ def main() -> int:
                     seen['closed_in_time'] = k32.WaitForSingleObject(b.pi.hProcess, 15000) == 0; seen['seconds_to_close'] = round(time.monotonic() - t0, 1)
                     seen['question_answered'] = answer.exists()
                     seen['closed_while'] = 'the wait was over' if "engine's own window" in log() or 'tab opened only for the download: closed' in log() else 'the tab still waited'
+                    # the next start opens the page again, never the file (that would download it a second time)
+                    saved = [p.read_text(encoding='utf-8', errors='replace') for p in (app / 'sessions').glob('*') if p.is_file()]
+                    seen['page_in_the_session'] = any(base + '/page' in t for t in saved); seen['file_not_in_the_session'] = not any(made[0] in t for t in saved)
                 listed = lambda: bool(desk.run(lambda: any(u32.IsWindowVisible(h) for h in hd.windows_of(b.pid, 'LisiereDownloads'))))
                 ours = False   # our list, looked for while the tab is waited for
                 while 'opened only for the download: closed' not in log() and time.monotonic() - t0 < 6 and after != 'quit':
