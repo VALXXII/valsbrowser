@@ -149,8 +149,10 @@ def save_dialog(pid):
 
 
 def saved_sessions(app):
-    """What Browser wrote itself (the file the test starts it with is elsewhere)."""
-    return [p.read_text(encoding='utf-8', errors='replace') for p in (app / 'sessions').glob('*') if p.is_file()]
+    """What Browser wrote itself (the file the test starts it with is elsewhere): the sessions, tabs come back from them. Not
+    « <window>.hwnd », the note an OPEN window leaves for the other windows' profile menus (src/profiles.h LiveWindows): the
+    last one can outlive a window that closes, nothing is reopened from it."""
+    return [p.read_text(encoding='utf-8', errors='replace') for p in (app / 'sessions').glob('*') if p.is_file() and p.suffix != '.hwnd']
 
 
 def answer_dialog(pid, button):
