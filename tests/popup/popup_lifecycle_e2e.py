@@ -147,6 +147,19 @@ def ev(ws, code, timeout=None):
     return r.get('result', {}).get('value', r)
 
 
+NO_DOCUMENT_YET = 'Cannot find default execution context'   # the engine's answer while a page's document is being put in place
+
+
+def peek(ws, code):
+    """ev() for a page that may still be loading: None while it has no document to ask. Any other error is raised."""
+    try:
+        return ev(ws, code)
+    except RuntimeError as e:
+        if NO_DOCUMENT_YET not in str(e):
+            raise
+        return None
+
+
 def wait(fn, timeout=8.0):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
@@ -191,8 +204,19 @@ def main() -> int:
             res['failures'].append(name)
         print(('ok   ' if ok else 'FAIL ') + name + ' ' + json.dumps(seen, ensure_ascii=False, default=str)[:500], flush=True)
 
+    def loaded(op, timeout=15):
+        # The engine lists a page under its address before its document is there. Asked in that instant, it answers
+        # NO_DOCUMENT_YET, or a window opens as about:blank from a document about to be replaced (window.r is then null).
+        # So: the fixture's own document, complete, its script run. Said when it never comes.
+        if op is None:
+            raise RuntimeError('the opener page was never listed by the engine')
+        if not wait(lambda: peek(op, f"location.href==='{base}/opener'&&document.readyState==='complete'&&Array.isArray(window.received)") is True, timeout):
+            raise RuntimeError(f'the opener page is listed but had not loaded after {timeout} s: '
+                               + repr(peek(op, "[location.href,document.readyState,typeof window.received]")))
+        return op
+
     def opener(run, timeout=35):
-        return run.connect(lambda t: t.get('url', '') == base + '/opener', timeout)
+        return loaded(run.connect(lambda t: t.get('url', '') == base + '/opener', timeout))
 
     # ---- injected failures before / at / after assignment
     failure_cases = (('script-fail', 'script_fail', False), ('assign-fail', 'assign_fail', False), ('posthook-fail', 'posthook_fail', None))
@@ -202,14 +226,21 @@ def main() -> int:
             op = opener(run)
             before = len(run.targets())
             ref = ev(op, "(()=>{window.r=window.open(location.origin+'/target?n=X','x');return r===null?'null':'ref'})()")
+            wait(lambda: 'POPUP target dropped' in run.log(), 6)   # before it, the page count may not have changed yet
             settled = wait(lambda: len(run.targets()) == before, 6)
-            closed = ev(op, "window.r?window.r.closed:null")
+            # The engine tells the opener page that its window is closed, which may come a moment after the tab is gone: waited
+            # for, and a failure when it never does (a page that believes for good that its window is open).
+            t0 = time.monotonic(); closed_at_once = closed = ev(op, "window.r?window.r.closed:null")
+            if ref == 'ref' and closed is not True:
+                wait(lambda: ev(op, "window.r?window.r.closed:null") is True, 8); closed = ev(op, "window.r?window.r.closed:null")
+            closed_ms = round((time.monotonic() - t0) * 1000)
             ok_after = ev(op, "(()=>{const w=window.open('about:blank','again');return w===null})()") if qa != 'posthook-fail' else None
             log = run.log()
             marker = {'script_fail': 'POPUP initial script failed', 'assign_fail': 'POPUP put_NewWindow failed', 'posthook_fail': 'POPUP post-assignment handlers failed'}[name]
             ref_ok = ref == 'null' if expect_ref is False else (ref == 'null' or closed is True)
-            check(name, ref_ok and settled and marker in log and 'POPUP target dropped' in log and 'WEBVIEW2 ERROR' not in log,
-                  returned=ref, closed_after=closed, pages_before=before, pages_after=len(run.targets()), log_marker=marker in log,
+            asked = 'POPUP request web user=1' in log   # the window was asked for with its address, not as about:blank
+            check(name, ref_ok and asked and settled and marker in log and 'POPUP target dropped' in log and 'WEBVIEW2 ERROR' not in log,
+                  returned=ref, asked_address=asked, closed_at_once=closed_at_once, closed_after=closed, closed_wait_ms=closed_ms, pages_before=before, pages_after=len(run.targets()), log_marker=marker in log,
                   dropped='POPUP target dropped' in log, later_open_null=ok_after)
         except Exception as e:
             check(name, False, aborted=repr(e))
@@ -283,7 +314,7 @@ def main() -> int:
             if op:
                 break
         res['profile_setup_attempts'] = attempt + 1
-        wait(lambda: ev(op, 'document.readyState') == 'complete', 8)
+        loaded(op)
         th, box = background(lambda: ev(op, "(()=>{window.r=window.open(location.origin+'/target?n=V','v');return r===null?'null':'ref'})()"))
         held = wait(lambda: 'POPUP QA held before assignment' in run.log(), 6)
         switched = run.copydata('qa switch ambre') == 1
@@ -316,6 +347,8 @@ def main() -> int:
 
     # ---- private partition sentinels, then a normal window of the same copy
     app = fresh('private') if want('private') else None
+    # Without this the private window, two tabs open, asks « close N tabs? » at the end and was killed 20 s later, unsaid.
+    app and (app / 'settings').write_text('browser-settings 1\nconfirm-close-tabs=0\n', encoding='utf-8', newline='\n')
     seen = {}
     for mode in ('private', 'normal') if app else ():
         run = Run(app, base, ['--private'] if mode == 'private' else [], session=(mode == 'normal'))
@@ -329,18 +362,18 @@ def main() -> int:
                 ctypes.windll.user32.SendMessageW(edit, 0x0C, 0, ctypes.c_wchar_p(base + '/opener'))
                 u32.PostMessageW(edit, 0x100, 0x0D, 1); u32.PostMessageW(edit, 0x101, 0x0D, 0xC0000001)
             op = opener(run, 20)
-            wait(lambda: ev(op, 'document.readyState') == 'complete', 8)
             seen[mode + '_before'] = ev(op, "({ls:localStorage.getItem('sentinel'),cookie:(document.cookie.match(/sentinel=([^;]*)/)||[])[1]||null})")
             ev(op, f"localStorage.setItem('sentinel','{mode}');document.cookie='sentinel={mode};path=/'")
             ev(op, "(()=>{window.r=window.open(location.origin+'/target?n=S','s');return !!r})()")
             child = run.connect(lambda t: '/target?n=S' in t.get('url', ''), 8)
-            seen[mode + '_child'] = wait(lambda: child and ev(child, 'window.sentinel'), 6) if child else None
+            seen[mode + '_child'] = wait(lambda: peek(child, 'window.sentinel||null'), 6) if child else None
         except Exception as e:
             seen[mode + '_error'] = repr(e)
         finally:
-            run.close()
+            seen[mode + '_exit'] = run.close()   # 0, or 'terminated' when it did not close by itself in 20 s
     app and check('private_partition', seen.get('private_child') == {'ls': 'private', 'cookie': 'private'}
-          and seen.get('normal_before') == {'ls': None, 'cookie': None} and seen.get('normal_child') == {'ls': 'normal', 'cookie': 'normal'}, **seen)
+          and seen.get('normal_before') == {'ls': None, 'cookie': None} and seen.get('normal_child') == {'ls': 'normal', 'cookie': 'normal'}
+          and seen.get('private_exit') == 0 and seen.get('normal_exit') == 0, **seen)
 
     srv.shutdown(); srv.server_close()
     (out / 'result.json').write_text(json.dumps(res, ensure_ascii=False, indent=2, default=str), encoding='utf-8')
