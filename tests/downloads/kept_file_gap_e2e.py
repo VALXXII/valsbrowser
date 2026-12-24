@@ -11,8 +11,9 @@ own search for the program's icon (`icon_block_ms`, SHGetFileInfoW in the main t
   - ordinary: --signed-exe, served unchanged: the engine lets it through by itself or the case says it was held (nothing
     is switched off to get it through);
   - stuck: the same program's row (kept with « Conserver » if it was held) shown again after a restart while the file is
-    held as an antivirus holds one it has never seen (whoever opens it waits: a batch oplock not answered). The window
-    answers all along, and closing it does not wait;
+    held as an antivirus holds one it has never seen (whoever opens it waits: a batch oplock not answered). Its file and
+    its row are given another name in between: Windows remembers an icon by the file's path, and would not open it again.
+    The window answers all along, and closing it does not wait;
   - again: « Conserver », then closed at once and started again as soon as the window has gone: how long the first process
     lives on after its window, and whether the second one comes up with its page meanwhile. The fresh program is held up
     by the real antivirus in some runs only (`icon_stuck_at_close`).
@@ -334,26 +335,32 @@ def main() -> int:
         r.update(first_process_ended_ms=first_ms, second_page_ms=page_ms); up = page_ms is not None and alive(second); time.sleep(3)
         b.close_window(second); k32.CloseHandle(second.hProcess); k32.CloseHandle(second.hThread); return up, r
 
+    def panel_shown(b):
+        return bool(desk.run(lambda: [h for h in hd.windows_of(b.pid, 'LisiereDownloads') if u32.IsWindowVisible(h)]))
+
     def known_program(b, name, body, app, dl):
         watch, r, exit_ms, seen, held = None, {}, None, {}, None
         try:
             op = ready(b); watch = KeptWatch(b, dl, name, body, desk, work) if a.case == 'ordinary' else None; dn.ev(op, f"location.href='{base}/{name}'")
             was_held = lambda: 'DOWNLOAD held by the engine' in b.log(); dn.wait(lambda: f'DOWNLOAD state=2 {name}' in b.log() or was_held(), 60)
             if a.case == 'ordinary':
-                r['let_through'] = not was_held() and f'DOWNLOAD state=2 {name}' in b.log()
+                r['let_through'] = not was_held() and f'DOWNLOAD state=2 {name}' in b.log(); r['panel_shown'] = panel_shown(b)
             elif was_held():   # the row is what matters here
                 r['kept'] = b.uia(uia, 'DownloadKeep').startswith('invoked') and bool(dn.wait(lambda: 'DOWNLOAD kept file given back' in b.log(), 30))
             time.sleep(a.seconds if watch else 1)
             if watch:
-                watch.closing = watch.ms(); exit_ms = leave(b)
+                watch.closing = watch.ms()
+            exit_ms = leave(b)
         finally:
             b.close(); seen = watch.close() if watch else {}
         if a.case == 'stuck':
+            never = 'never-shown-' + name; rows = (app / 'downloads').read_bytes(); assert name.encode() in rows, 'the row was not saved'
+            (dl / name).rename(dl / never); (app / 'downloads').write_bytes(rows.replace(name.encode(), never.encode())); name = never
             b = hd.Browser(app, base, dl, desk, extra_settings=settings); watch = None
             try:
                 op = ready(b); held = HeldFile(dl / name); watch = KeptWatch(b, dl, 'plain-control.bin', b'', desk, work)
                 dn.ev(op, f"location.href='{base}/plain.bin'")   # any download shows the panel, and the program's row in it
-                r['someone_waits_for_the_file'] = held.waited_for(20); time.sleep(4); r['still_held'] = bool(held.h)
+                r['panel_shown'] = bool(dn.wait(lambda: panel_shown(b), 10)); r['someone_waits_for_the_file'] = held.waited_for(20); time.sleep(4); r['still_held'] = bool(held.h)
                 watch.closing = watch.ms(); exit_ms = leave(b); r['closed_while_held'] = exit_ms < 5000   # main: only once the file is let go
             finally:
                 if held:
