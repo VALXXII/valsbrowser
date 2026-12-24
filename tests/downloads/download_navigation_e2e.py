@@ -401,8 +401,8 @@ def main() -> int:
             ev(op, "location.href='/flaky?name=retry.bin'")
             shown = wait(lambda: 'ERROR PAGE kind=' in b.log()[before_log:], 10)
             time.sleep(3.5)
+            mid = len(b.log())   # before the click: the download can start before the click's answer is back
             clicked = ev(op, "(()=>{const x=document.querySelector('button[data-action=retry]');if(!x)return false;x.click();return true})()")
-            mid = len(b.log())
             started = wait(lambda: 'DOWNLOAD started retry.bin' in b.log()[mid:], 12)
             time.sleep(2.5)
             seg = b.log()[mid:]; addr = b.address() or ''
