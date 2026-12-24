@@ -1,6 +1,7 @@
 // Item 447: a full history (src/address.h, 1 000 pages) lets go of the page whose last visit is the oldest. Before, the
 // page with the fewest visits left first and the date only settled ties: a page seen today once left before a page seen
-// twice months ago, so a full history kept one of today's new pages. Every figure is printed, on the code before as on the
+// twice months ago, so a full history kept one of today's new pages. The 50 most visited pages, with 5 visits at least, are
+// no candidates: a site opened often, then left alone, stays in the suggestions. Every figure is printed, on the code before as on the
 // code after; the program ends in error when one is wrong. No window, no WebView2.
 //   history_oldest_first_test.exe
 #include "../src/address.h"
@@ -10,6 +11,7 @@
 #include <chrono>
 #include <cstdio>
 #include <sstream>
+#include <utility>
 using namespace AddressBar;
 
 static int failures = 0;
@@ -22,6 +24,7 @@ static int Count(const History& h, const std::wstring& host) { return static_cas
 static const Visit* At(const History& h, const std::wstring& url) { for (const auto& v : h.Items()) if (v.url == url) return &v; return nullptr; }
 static std::string Bytes(const History& h) { std::ostringstream o; h.Write(o); return o.str(); }
 static std::vector<std::wstring> Pages(const History& h) { std::vector<std::wstring> out; for (const auto& v : h.Items()) out.push_back(v.url); std::sort(out.begin(), out.end()); return out; }
+static std::vector<std::string> Facts(const History& h) { std::vector<std::string> out; std::istringstream in(Bytes(h)); for (std::string line; std::getline(in, line);) out.push_back(line); std::sort(out.begin(), out.end()); return out; }
 constexpr int Limit = static_cast<int>(History::Limit);
 // 1 000 pages of three months ago, two visits each; the first one is the oldest.
 static History FullOfOldPages() {
@@ -55,9 +58,9 @@ static void AfterAnImport() {
 
 // The address bar: the ranking (visits, then date) is the same; a full history must still hold what it ranks.
 static void Suggestions_() {
-    const std::wstring often = L"https://atelier.example/", once = L"https://atelier-neuf.example/", longAgo = L"https://atelier-ancien.example/";
+    const std::wstring often = L"https://atelier.example/", once = L"https://atelier-neuf.example/", longAgo = L"https://oublie.example/";
     History h = FullOfOldPages(), brief; int visits = 0; std::int64_t t = Now;
-    for (int i = 0; i < 80; ++i) h.Record(longAgo, L"Ancien", Now - Day + i);
+    for (int i = 0; i < 80; ++i) h.Record(longAgo, L"Longtemps", Now - 120 * Day + i);   // older than every other page
     for (int i = 0; i < 3000; ++i) {
         h.Record(Page(L"today", i), L"", t += 1000);
         if (i % 50 == 0) { h.Record(often, L"Atelier", t += 1); brief.Record(often, L"Atelier", t); ++visits; }
@@ -72,8 +75,27 @@ static void Suggestions_() {
     Expect(same, "the same rows in the same order as from a short history with the same two sites");
     // 60 visits come before one later visit: the number of visits ranks first, as before.
     Expect(few.rows.size() > 1 && few.rows[1].text == L"atelier-neuf.example", "then the site seen once, the last one opened");
-    // What the rule means: a site opened 80 times, then never again in the 1 000 pages that follow, is forgotten.
-    Expect(!At(h, longAgo), "a site opened 80 times, not once in the last 1 000 pages, has left");
+    // Opened 80 times, then left alone for 3 000 other pages.
+    const auto* f = At(h, longAgo); const auto found = Suggest(L"oub", h); const auto top = TopSites(h, 8);
+    Expect(f && f->visits == 80, "a site opened 80 times, then left alone for 3 000 pages, is still there: " + N(f ? f->visits : 0) + " visits");
+    Expect(!found.rows.empty() && found.rows[0].text == L"oublie.example" && found.completion == L"lie.example", "« oub »: it is still suggested first");
+    Expect(std::any_of(top.begin(), top.end(), [](const HostTotal& s) { return s.host == L"oublie.example"; }), "and still among the frequent sites of the new tab page");
+}
+
+// Who is kept whatever its date: the 50 most visited pages, from 5 visits on; the same number of visits: the later ones.
+static void MostVisited() {
+    const auto visit = [](History& h, const std::wstring& url, int visits, std::int64_t last) { for (int n = visits; n-- > 0;) h.Record(url, L"", last - n); };
+    const auto pass = [](History& h) { for (int i = 0; i < 3000; ++i) h.Record(Page(L"today", i), L"", Now + i); };
+    const int kept = static_cast<int>(History::KeptMostVisited), least = History::KeptMinVisits;
+    History same; for (int i = 0; i <= kept; ++i) visit(same, Page(L"often", i), 10, Now - 100 * Day + i * 1000);   // 51 pages, 10 visits each; page 0 is the oldest
+    pass(same);
+    Expect(Count(same, L"often.example") == kept && !At(same, Page(L"often", 0)), "51 pages of 10 visits: " + N(Count(same, L"often.example")) + " kept, the one seen the longest ago left");
+    Expect(Count(same, L"today.example") == Limit - kept && At(same, Page(L"today", 2999)) && !At(same, Page(L"today", 2999 - (Limit - kept))), "the other " + N(Limit - kept) + " places go by date");
+    History fewer; for (int i = 0; i < kept; ++i) visit(fewer, Page(L"often", i), 10, Now - 100 * Day + i * 1000);
+    visit(fewer, Page(L"fifty-first", 0), 9, Now - Day); pass(fewer);
+    Expect(Count(fewer, L"often.example") == kept && !At(fewer, Page(L"fifty-first", 0)), "50 pages of 10 visits and a later one of 9 visits: the 51st is not protected");
+    History few; visit(few, Page(L"often", 1), least, Now - 100 * Day); visit(few, Page(L"often", 2), least - 1, Now - Day); pass(few);
+    Expect(At(few, Page(L"often", 1)) && !At(few, Page(L"often", 2)), "a page with 5 visits stays, a later one with 4 visits left");
 }
 
 // Two windows (two processes) on the same full history file, 30 new pages each.
@@ -84,6 +106,16 @@ static void TwoWindows() {
     Expect(Count(ab, L"first.example") == 30 && Count(ab, L"second.example") == 30 && Count(ab, L"old.example") == Limit - 60,
         "two windows, 30 new pages each: " + N(Count(ab, L"first.example")) + " and " + N(Count(ab, L"second.example")) + " left in the file");
     Expect(Pages(ab) == Pages(ba), "the same pages whichever window saves last");
+    // The same with pages opened often: 60 of them, older than all the others, so that ten are not protected. Each window
+    // opens some of them again (which changes who is protected) and 200 new pages.
+    History often; for (int i = 0; i < 60; ++i) for (int n = 0; n < 6 + i % 4; ++n) often.Record(Page(L"often", i), L"", Now - 120 * Day + i * 1000 + n);
+    for (int i = 60; i < Limit; ++i) often.Record(Page(L"old", i), L"", Now - 110 * Day + i * 1000);
+    History c = often, d = often;
+    for (int n = 0; n < 5; ++n) { c.Record(Page(L"often", 8), L"", Now + n); d.Record(Page(L"often", 8), L"", Now + 10 + n); d.Record(Page(L"often", 52), L"", Now + 20 + n); }
+    for (int i = 0; i < 200; ++i) { c.Record(Page(L"first", i), L"", Now + 100 + 2 * i); d.Record(Page(L"second", i), L"", Now + 101 + 2 * i); }
+    const History cd = History::Merge(often, c, d), dc = History::Merge(often, d, c); const auto* both = At(cd, Page(L"often", 8));
+    Expect(Facts(cd) == Facts(dc) && cd.Items().size() == History::Limit && Count(cd, L"first.example") == 200 && Count(cd, L"second.example") == 200, "with pages opened often: the same pages, visits and dates whichever window saves last, the 400 new ones kept");
+    Expect(both && both->visits == 16 && Count(cd, L"often.example") == static_cast<int>(History::KeptMostVisited), "a page opened in both windows has the visits of both; of the 60 pages opened often, the 50 most visited stay");
     // A window that comes with an old page the file never had: it does not push a newer one out.
     History full; for (int i = 0; i < Limit; ++i) full.Record(Page(L"today", i), L"", Now + i);
     History late; late.Record(Page(L"old", 1), L"", Now - 90 * Day);
@@ -137,23 +169,34 @@ static void FileAndPeriod() {
     RemoveDirectoryW(dir.c_str());
 }
 
-// Each new page on a full history looks for the oldest and closes the gap (EraseAt walks the whole index).
+// Each new page on a full history sorts out who may leave and closes the gap (EraseAt walks the whole index). Two histories:
+// every page a candidate, and every page opened often enough to be weighed against the 50 kept.
 template <class F> static double Us(F f) { const auto t0 = std::chrono::steady_clock::now(); f(); return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count(); }
 static void Time() {
     constexpr int New = 3000; std::vector<std::wstring> urls; for (int i = 0; i < New; ++i) urls.push_back(Page(L"today", i));
-    double full = 1e18, room = 1e18, save = 1e18, merge = 1e18;
-    for (int round = 0; round < 5; ++round) {
-        History h = FullOfOldPages(); full = std::min(full, Us([&] { for (int i = 0; i < New; ++i) h.Record(urls[i], L"", Now + i); }) / New);
-        History e; room = std::min(room, Us([&] { for (int i = 0; i < 900; ++i) e.Record(urls[i], L"", Now + i); }) / 900);
-        save = std::min(save, Us([&] { std::istringstream in(Bytes(h)); const auto r = History::Read(in); if (r.Items().size() != History::Limit) ++failures; }));
-        const History theirs = FullOfOldPages(); merge = std::min(merge, Us([&] { const auto r = History::Merge(History{}, h, theirs); if (r.Items().size() != History::Limit) ++failures; }));
+    History weighed; for (int i = 0; i < Limit; ++i) for (int n = 0; n < 5 + i % 9; ++n) weighed.Record(Page(L"often", i), L"", Now - 90 * Day + i * 1000 + n);
+    const History old = FullOfOldPages();
+    double room = 1e18, save = 1e18, worst = 0;
+    for (const History* start : {&old, &std::as_const(weighed)}) {
+        double full = 1e18, merge = 1e18;
+        for (int round = 0; round < 5; ++round) {
+            History h = *start; full = std::min(full, Us([&] { for (int i = 0; i < 500; ++i) h.Record(urls[i], L"", Now + i); }) / 500);
+            for (int i = 500; i < New; ++i) h.Record(urls[i], L"", Now + i);
+            merge = std::min(merge, Us([&] { const auto r = History::Merge(History{}, h, *start); if (r.Items().size() != History::Limit) ++failures; }));
+        }
+        std::printf("     %s: one new page %.1f us, worst merge (1 000 pages onto 1 000 others) %.0f us\n", start == &old ? "full of pages with 2 visits" : "full of pages with 5 to 13 visits", full, merge);
+        worst = std::max(worst, full);
     }
-    std::printf("     time of one new page: %.1f us on a full history, %.1f us with room; writing and reading the whole text once: %.0f us; worst merge (1 000 pages onto 1 000 others): %.0f us\n", full, room, save, merge);
-    Expect(full < 2000, "a new page on a full history stays far under a frame (limit 2 ms)");
+    for (int round = 0; round < 5; ++round) {
+        History e; room = std::min(room, Us([&] { for (int i = 0; i < 900; ++i) e.Record(urls[i], L"", Now + i); }) / 900);
+        save = std::min(save, Us([&] { std::istringstream in(Bytes(old)); const auto r = History::Read(in); if (r.Items().size() != History::Limit) ++failures; }));
+    }
+    std::printf("     for comparison: one new page with room %.1f us, the whole text written and read once %.0f us\n", room, save);
+    Expect(worst < 2000, "a new page on a full history stays far under a frame (limit 2 ms)");
 }
 
 int main() {
-    Today(); AfterAnImport(); Suggestions_(); TwoWindows(); Undo(); Titles(); FileAndPeriod(); Time();
+    Today(); AfterAnImport(); Suggestions_(); MostVisited(); TwoWindows(); Undo(); Titles(); FileAndPeriod(); Time();
     std::printf("history_oldest_first_test: %s\n", failures ? ("FAILED (" + N(failures) + ")").c_str() : "OK");
     return failures ? 1 : 0;
 }
