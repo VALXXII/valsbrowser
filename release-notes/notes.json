@@ -10,8 +10,8 @@
       "en": "Switch profiles: the sound button follows the tabs on screen right away."
     },
     {
-      "fr": "Replier la colonne des onglets bloque moins, même avec beaucoup d’onglets.",
-      "en": "Folding the tab column stalls less, even with many open tabs."
+      "fr": "Beaucoup d’onglets ouverts : la colonne se replie avec moins d’à-coups.",
+      "en": "With many open tabs, the tab column folds with fewer stalls."
     }
   ]
 }

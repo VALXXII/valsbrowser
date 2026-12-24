@@ -712,7 +712,7 @@ void KeepChatAbovePages(){
 //  - before it is printed or saved as a PDF (PageSizeNow);
 //  - else once its box has not changed for `latePagesAfterMs` and the panel is at rest (PanelMoving: a layout's texts still
 //    coming back, a new fold about to take its first step): the last used first, a few milliseconds per turn, so that no
-//    turn holds the window. A script in a hidden page then sees one resize, to the final size, and none on the way.
+//    turn holds the window. The browser gives a hidden page one size, the final one, and none on the way.
 //    Another tab chosen meanwhile comes first: for `latePagesShownMs` after a page is shown or leaves the screen, the time
 //    it takes to be drawn, none of them is resized (measured with 40 tabs: their turns fell in the middle of the change).
 // A page never placed yet (its WebView just created) is placed at once: it loads at the right size.
