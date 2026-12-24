@@ -146,7 +146,8 @@ bool ReopenClosedWindow(int tab,bool onlyIfNewest){
     WindowSessions::Closed::Entry newest;if(halted||!NewestClosedWindow(newest,onlyIfNewest))return false;
     WindowSessions::Closed::Entry e;if(!WindowSessions::Closed::Take(dataDir,newest.id,e)){Log(L"WINDOW reopen: taken by another window");return false;}
     if(tab>=0&&tab<(int)e.state.urls.size())e.state.active=tab;
-    std::ostringstream o;BrowserSession::Write(o,e.state);
+    BrowserSession::State handed=e.state;for(auto& t:e.titles)handed.titles.push_back(Utf8(t));   // its tabs come back named before they load
+    std::ostringstream o;BrowserSession::Write(o,handed);
     const std::wstring id=WindowSessions::NewId();
     if(!WindowSessions::WriteHandover(dataDir,id,o.str())){   // put back: nothing lost, the failure said
         std::vector<std::string> titles;for(auto& t:e.titles)titles.push_back(Utf8(t));
@@ -405,10 +406,7 @@ std::function<void()> sessionWriterPauseForTest;                        // host 
 // The text SaveSession would write now; empty when nothing may be saved.
 std::string SessionStateText(){
     if(smoke||privateWindow||!sessionReady||pages.empty()||halted)return {};
-    BrowserSession::State state;state.active=current;
-    for(auto& tab:pages)state.urls.push_back(tab->home?"":Utf8(tab->uri));
-    state.groups=SessionGroups();
-    std::ostringstream out;BrowserSession::Write(out,state);return out.str();
+    std::ostringstream out;BrowserSession::Write(out,SessionNow());return out.str();
 }
 std::wstring SessionAutoTemp(const std::wstring& file){return file+L".auto.tmp";}
 bool SessionReplaceTransient(DWORD error){return error==ERROR_SHARING_VIOLATION||error==ERROR_ACCESS_DENIED||error==ERROR_LOCK_VIOLATION||error==ERROR_USER_MAPPED_FILE;}
@@ -478,6 +476,7 @@ void SessionSaveTick(){
     if(window)KillTimer(window,SessionSaveTimerId);
     if(!SessionAutoPossible()){sessionAuto.first=sessionAuto.last=0;return;}
     if(sessionWriter.busy.load()){SetTimer(window,SessionSaveTimerId,200,nullptr);return;}   // one write at a time
+    KeepSessionTitles();   // a write is due: with the titles of now (a title that changes alone, a counter or a clock, writes nothing)
     std::string text=SessionStateText();sessionAuto.first=sessionAuto.last=0;
     if(text.empty()||text==sessionAuto.written[sessionFile])return;
     const std::wstring file=sessionFile;HWND to=window;const unsigned generation=sessionWriter.generation.load();sessionWriter.busy=true;

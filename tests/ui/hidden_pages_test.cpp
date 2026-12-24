@@ -155,6 +155,19 @@ int wmain(int argc, wchar_t** argv) {
     ShownHalfWay("a profile change", false, [] { HidePages(); for (auto& t : pages) t->placedVisible = -1; { KeepContentTransition keep; Select(15); } return Tabs{pages[15]}; });
     ShownHalfWay("full screen, then another tab", true, [] { ToggleBrowserFullscreen(); Select(16); return Tabs{pages[16]}; });
     ShownHalfWay("out of full screen, then another tab", false, [] { ToggleBrowserFullscreen(); Select(17); return Tabs{pages[17]}; });
+    // ---- A restored tab at its first click, half-way through a fold: made beside the window until it has drawn --------
+    // It counts as on screen: it follows every step beside the window and never waits; the hidden pages still do.
+    {   auto beside = [](const std::shared_ptr<Tab>& t) { RECT c{}; GetClientRect(window, &c); return PageOf(t).visible && PageOf(t).bounds.left >= c.right; };
+        Settle(); auto t = pages[14]; Forget(); Fold(sidebarFold.target == SBar::Mode::Complete); Pump(60); t->unpainted = true; t->paintAsked = false; const double chosenAt = SidebarNowMs(); double last = chosenAt; Select(14);
+        bool follows = beside(t), waits = false; int hidden = 0; const int others = HiddenResizes() - PageOf(t).hiddenResizes; const ULONGLONG end = GetTickCount64() + 5000;
+        while (t->unpainted && GetTickCount64() < end) { waits = waits || !IsRectEmpty(&t->due); follows = follows && beside(t) && EqualRect(&PageOf(t).bounds, &t->placed); if (SidebarNowMs() - chosenAt < 500) hidden = HiddenResizes() - PageOf(t).hiddenResizes - others; last = SidebarNowMs(); Pump(1); }
+        Expect(follows && !waits && PageOf(t).shownResizes >= 1 && hidden == 0, "a tab at its first click during a fold: beside the window, it follows (" + std::to_string(PageOf(t).shownResizes) + " sizes) and never waits; hidden pages resized before it has drawn: " + std::to_string(hidden));
+        actedAt = last; Expect(!t->unpainted && !beside(t) && PageOf(t).visible && PlacedRight(PageOf(t).bounds, BoxOf(t)), "  … drawn: in its place at once, " + Text(PageOf(t).bounds));
+        Settle(); ExpectAllRight("a tab at its first click");
+        // Left for another tab before it has drawn: a hidden page as the others, then shown at its size.
+        t->unpainted = true; t->paintAsked = false; Select(6); Settle(); Select(14); const bool was = beside(t); Select(6); const bool gone = !PageOf(t).visible; Settle();
+        Expect(was && gone, "a tab left before it has drawn: hidden at once"); ExpectAllRight("a tab left before it has drawn");
+        t->unpainted = false; PageOf(t).shownAt.clear(); const RECT want = BoxOf(t); Select(14); Expect(PageOf(t).shownAt.size() == 1 && EqualRect(&PageOf(t).shownAt[0], &want), "  … chosen again: shown at its size"); Settle(); }
     // ---- Shown after something else changed the page area, before any hidden page got its size --------------------------
     auto after = [](const std::string& what, const std::function<void()>& change, int to) {
         Settle(); Forget(); change(); const int waiting = WrongHidden(); boxAtShow.clear(); actedAt = SidebarNowMs(); Select(to); std::string detail; const bool right = ShownRight(pages[to], detail);

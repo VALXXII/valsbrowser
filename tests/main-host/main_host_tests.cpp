@@ -59,6 +59,9 @@ namespace Hosted::settings_layout_keep_test {
 namespace Hosted::new_tab_test {
 #include "../new-tab/new_tab_test.cpp"
 }
+namespace Hosted::on_demand_test {
+#include "../restore-first-load/on_demand_test.cpp"
+}
 namespace Hosted::duplicate_tab_test {
 #include "../ui/duplicate_tab_test.cpp"
 }
@@ -73,6 +76,9 @@ namespace Hosted::layout_glide_test {
 }
 namespace Hosted::session_autosave_test {
 #include "../ui/session_autosave_test.cpp"
+}
+namespace Hosted::title_changes_test {
+#include "../ui/title_changes_test.cpp"
 }
 #undef main
 #undef wmain
@@ -102,11 +108,13 @@ int wmain(int argc, wchar_t** argv) {
     HOSTED(history_undo_test)
     HOSTED(settings_layout_keep_test)
     HOSTED(new_tab_test)
+    HOSTED(on_demand_test)
     HOSTED(duplicate_tab_test)
     HOSTED(tabs_qa_test)
     HOSTED(hidden_pages_test)
     HOSTED(layout_glide_test)
     HOSTED(session_autosave_test)
+    HOSTED(title_changes_test)
     std::fprintf(stderr, "usage: main_host_tests <test> [its arguments]\ntests:%s\n", known.c_str());
     return 2;
 }
