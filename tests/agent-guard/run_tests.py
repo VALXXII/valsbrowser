@@ -575,7 +575,6 @@ PENDING = {
     'tests/focus/banner_shortcut_qa.py': ('ce6c4067adf02439', 'starts the browser with CreateProcessW, sets BROWSER_ANNOTATIONS_TEST itself, not through agent_guard'),
     'tests/focus/edge_zone_slot.py': ('e0caa8da649f01d6', 'starts the browser with subprocess.Popen, not through agent_guard'),
     'tests/onboarding/offline_prepare.py': ('bee48f96810043c2', 'starts the browser with subprocess.run / CreateProcessW, not through agent_guard'),
-    'tests/popup/popup_lifecycle_e2e.py': ('451c61022a3e4842', 'starts the browser with subprocess.Popen, not through agent_guard'),
     'tests/print/print_qa.py': ('1beac2d0d47a90fe', 'starts the browser with subprocess.Popen / subprocess.run, not through agent_guard'),
     'tests/restore-first-load/run.py': ('4a2cfea60b0579d3', 'starts the browser with CreateProcessW, not through agent_guard'),
     'tests/ui/edit_flicker_qa.py': ('4bf4608f82137975', 'starts the browser with subprocess.Popen, not through agent_guard'),

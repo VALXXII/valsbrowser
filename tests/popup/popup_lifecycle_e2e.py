@@ -6,6 +6,7 @@ Same isolation as popup_target_e2e.py: a throwaway copy of the app (its own data
 pages, CDP over loopback for this copy only, messages posted to OUR window only (WM_APP+1 commands, WM_COPYDATA
 « qa switch » of --workspace-test, WM_CLOSE). Failure stages are injected with BROWSER_POPUP_QA, which the host reads
 only under --workspace-test. No SendInput, no foreground change, no clipboard, no desktop capture, no real profile.
+Every launch goes through tests/agent-guard: no agent at all, a home of its own under <out>, watched until it ends.
 
 Scenarios (each a fresh launch; observed values in <out>/result.json):
   script_fail / assign_fail   an injected initial-script / put_NewWindow failure: window.open returns null, the
@@ -26,6 +27,8 @@ import threading, time, urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tests' / 'agent-guard'))
+import agent_guard as G   # noqa: E402  the test browser: no agent, never this computer's (tests/agent-guard)
 tree = ast.parse((ROOT / 'tests/annotations/sandbox_qa.py').read_text(encoding='utf-8'))   # its stdlib CDP transport only
 exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'WS'], type_ignores=[]),
              '<cdp-transport>', 'exec'), globals())
@@ -59,7 +62,8 @@ def free_port():
 
 
 class Run:
-    """One launch of the throwaway copy."""
+    """One launch of the throwaway copy, no agent allowed: checked before it starts, watched while it runs, its logs read at the end."""
+    guarded = 0   # launches ended with nothing caught
     def __init__(self, app: Path, base: str, args=(), qa='', session=True, profiles=False):
         self.app, self.base, self.port = app, base, free_port()
         self.http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -70,8 +74,10 @@ class Run:
         env.pop('BROWSER_POPUP_QA', None)
         if qa:
             env['BROWSER_POPUP_QA'] = qa
+        env = G.secure_env(env, work=app.parent, exe=app / 'browser.exe', agent=False)
         self.log_start = {p: p.stat().st_size for p in self.log_files()}
         self.proc = subprocess.Popen([str(app / 'browser.exe'), *args], cwd=app, env=env)
+        self.guard = G.watch(self.proc.pid, env, log=app / 'prototype.log', work=app.parent, expect_agent=False)
         self.sockets = []
 
     def targets(self):
@@ -137,9 +143,14 @@ class Run:
         if h:
             u32.PostMessageW(h, WM_CLOSE, 0, 0)
         try:
-            return self.proc.wait(timeout=timeout)
+            code = self.proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            self.proc.terminate(); self.proc.wait(timeout=10); return 'terminated'
+            self.proc.terminate(); self.proc.wait(timeout=10); code = 'terminated'
+        self.guard.stop(); self.guard.check()   # AgentGuardError: a SystemExit, the whole test stops there
+        for p in self.log_files():   # every profile's log; a private window writes none, the watch alone sees it
+            since = self.log_start.get(p, 0); G.check_log(p, None, since=since, expect_agent=False); G.check_agents_quiet(p, since)
+        Run.guarded += 1
+        return code
 
 
 def ev(ws, code, timeout=None):
@@ -376,6 +387,8 @@ def main() -> int:
           and seen.get('private_exit') == 0 and seen.get('normal_exit') == 0, **seen)
 
     srv.shutdown(); srv.server_close()
+    res['agent_guard'] = f'{Run.guarded} launches: no agent started, no « AGENTS … ready » line in their logs'
+    print('agent guard: ' + res['agent_guard'])
     (out / 'result.json').write_text(json.dumps(res, ensure_ascii=False, indent=2, default=str), encoding='utf-8')
     print(f"{len(res['failures'])} failures: {res['failures']}")
     return 1 if res['failures'] else 0
