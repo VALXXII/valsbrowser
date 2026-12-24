@@ -3699,7 +3699,12 @@ void DeferAfter(UINT ms,std::function<void()> job){job=[owner=WorkspaceNow(),job
 // (Navigate() had already put the typed address in t->uri: the shown document's own address comes back). A tab
 // that never showed anything (a link opened in a new tab, target=_blank, window.open) existed only for that
 // download: it closes, like Chrome (no « recently closed » entry, never the window; the last tab leaves a home tab).
-void CloseDownloadOnlyTab(const std::shared_ptr<Tab>& t){if(!t||t->closed)return;const int i=TabIndexOf(t);if(i<0)return;Log(L"DOWNLOAD tab opened only for the download: closed");CloseAt(i,CloseReason::Placeholder);}
+// Still in front, it gives way to the page that opened it, not to its neighbour in the bar (#248).
+void CloseDownloadOnlyTab(const std::shared_ptr<Tab>& t){
+    if(!t||t->closed||TabIndexOf(t)<0)return;Log(L"DOWNLOAD tab opened only for the download: closed");
+    if(t==Active())if(const int o=TabIndexOf(TabBySerial(t->openedBy));o>=0)Select(o);
+    CloseAt(TabIndexOf(t),CloseReason::Placeholder);
+}
 // ---- The engine's own downloads window (#248) ----------------------------------------------------------------
 // A page opens a tab whose address turns out to be a file: put_Handled is asked for the new tab only, yet the engine
 // opens its window over the page that OPENED it, 0.3 to 0.6 s after our answer (measured, 159.0.4402.78; its margin is
