@@ -149,6 +149,17 @@ static void IconChecks() {
     IconModel r; r.Show(true, At(0)); r.Update(true, At(0), true);
     p = r.At(At(0)); Expect(p.frame == -1 && p.high && p.emphasis == 1 && p.presence == 1 && !r.NextWake(At(0)).delay, "reduced motion: static music glyph, no fade");
     r.Update(false, At(10), true); p = r.At(At(10)); Expect(p.frame == -1 && !p.high && p.emphasis == Icon::Subdued, "reduced motion: static subdued glyph");
+    // Another profile on screen: at once as its tabs are, nothing to fade in, no intro, no cycle to finish.
+    {   IconModel s; s.Show(true, At(0)); s.Update(true, At(0), false); s.Settle(At(400));
+        s.Snap(true, true, At(1400), false); p = s.At(At(1400)); Expect(p.frame == 14 && p.emphasis == 1 && p.presence == 1, "music in both profiles: the loop goes on where it was");
+        s.Snap(false, false, At(1500), false); Expect(!s.Animating() && !s.NextWake(At(1500)).delay && s.At(At(1500)).presence == 0, "a silent profile: nothing left moving, no wake-up");
+        s.Snap(true, true, At(9000), false); p = s.At(At(9000)); Expect(p.frame == 0 && p.emphasis == 1 && p.presence == 1, "back to the music: in the loop at once, no fade");
+        Expect(s.At(At(9000 + 2500)).frame == 36, "  ... and it moves");
+        s.Update(true, At(9010), false); s.Show(true, At(9010)); Expect(s.At(At(9010)).frame == 0 && s.At(At(9010)).presence == 1, "  ... the refresh that follows changes nothing");
+        s.Snap(false, true, At(9500), false); p = s.At(At(9500)); Expect(p.frame == -1 && !p.high && p.presence == 1 && !s.NextWake(At(9500)).delay, "music paused meanwhile: the still glyph at once, no outro");
+        s.Update(true, At(9600), false); Expect(s.At(At(9600)).frame == Icon::Loop + Icon::Out, "a sound that starts on screen keeps its intro");
+        s.Snap(true, true, At(9700), false); Expect(s.At(At(9700)).frame == 0, "switched during an intro: the loop");
+        s.Snap(true, true, At(9800), true); p = s.At(At(9800)); Expect(p.frame == -1 && p.high && p.presence == 1 && !s.NextWake(At(9800)).delay, "reduced motion: the still music glyph"); }
 }
 
 static void ScriptChecks(const std::wstring& out) {
