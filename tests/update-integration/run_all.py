@@ -272,6 +272,8 @@ def existing_fixtures() -> None:
     resize_manifest = OUT / 'resize_border_manifest.o'
     run('windres resize_border_test.rc', [BIN / 'windres.exe', 'tests/resize_border_test.rc', '-O', 'coff', '-o', resize_manifest], now=True)
     fixture('resize_border_test', [*STRICT, '-municode', 'tests/resize_border_test.cpp', resize_manifest, '-lgdi32', '-luser32'])
+    # A small window opened by the pointer resting on its icon (src/hover-open.h, ticket 251): its rules on a simulated clock.
+    fixture('hover_open_test', [*STRICT, 'tests/hover_open_test.cpp', '-luser32'])
     # Address field model: display, suggestions, and what a typed text opens (links, local paths and file: URLs, searches).
     fixture('address_test', [*STRICT, 'tests/address_test.cpp'])
     fixture('history_index_test', ['-O2', *STRICT, 'tests/history_index_test.cpp'])

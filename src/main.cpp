@@ -27,6 +27,7 @@
 #include "native-ui.h"
 #include "frame-clock.h"
 #include "download-panel.h"
+#include "hover-open.h"   // a small window opened by the pointer resting on its icon (ticket 251)
 #include "download-announce.h"   // screen readers: a download finished, failed or waiting for a decision, said once
 #include "discard-file.h"     // « Supprimer »: that very file, tried again while a program holds it
 #include "kept-downloads.h"   // « Conserver »: our own names for kept bytes, and what a killed browser left of them
@@ -368,7 +369,7 @@ void InvalidateChrome(){if(WorkspaceParked())return; /* a hidden profile's event
 // Frame wakes are display-paced by FrameClock (one outstanding notification, worker
 // dormant when idle). Deadline-only dwells keep a single one-shot SetTimer. If the
 // clock is unavailable the legacy SetTimer path remains (not display synchronised).
-constexpr UINT FrameMessage=WM_APP+8; constexpr UINT_PTR DrawerWarmTimerId=73; NativeChrome::FrameClock::Clock frameClock; bool frameClockReady=false,motionFullFrames=false; long long paintedLoading=-2;
+constexpr UINT FrameMessage=WM_APP+8; constexpr UINT_PTR DrawerWarmTimerId=73,DownloadsHoverTimerId=0x5168; NativeChrome::HoverOpen::Driver downloadsHover; /* src/downloads-hover.h */ void AttachDownloadsHover(); bool DownloadsHoverWaiting(); NativeChrome::FrameClock::Clock frameClock; bool frameClockReady=false,motionFullFrames=false; long long paintedLoading=-2;
 std::shared_ptr<Tab> Active();
 // Lands every chrome icon animation on its resting state (tab switch, reduced motion,
 // timer failure, halt): no half-played Lottie, travel or Stop morph resumes later.
@@ -1910,7 +1911,7 @@ void LoadDownloads(){
 static_assert(DL::Engine::FileFailed==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_FAILED&&DL::Engine::FileAccessDenied==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_ACCESS_DENIED&&DL::Engine::FileNoSpace==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE&&DL::Engine::FileNameTooLong==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NAME_TOO_LONG&&DL::Engine::FileTooLarge==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TOO_LARGE&&DL::Engine::FileTooShort==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TOO_SHORT&&DL::Engine::FileHashMismatch==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_HASH_MISMATCH&&DL::Engine::NetworkFailed==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED&&DL::Engine::NetworkTimeout==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_TIMEOUT&&DL::Engine::NetworkDisconnected==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED&&DL::Engine::NetworkServerDown==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_SERVER_DOWN&&DL::Engine::NetworkInvalidRequest==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_INVALID_REQUEST&&DL::Engine::ServerFailed==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FAILED&&DL::Engine::ServerCrossOriginRedirect==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CROSS_ORIGIN_REDIRECT&&DL::Engine::ProcessCrashed==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_DOWNLOAD_PROCESS_CRASHED&&DL::Engine::ReasonFileMalicious==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_MALICIOUS&&DL::Engine::ReasonFileBlockedByPolicy==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_BLOCKED_BY_POLICY&&DL::Engine::ReasonFileSecurityCheckFailed==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_SECURITY_CHECK_FAILED&&DL::Engine::CodeCount==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_DOWNLOAD_PROCESS_CRASHED+1,"engine interrupt reasons (DL::Engine::Codes)");
 std::wstring InterruptText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON r){return DL::ReasonFor(static_cast<int>(r));}
 void ShowDownloadDrawer();void SyncLatch();
-void DeferAfter(UINT ms,std::function<void()> job);void ShowDownloads();bool KeepWaitingForEngine(int id);
+void DeferAfter(UINT ms,std::function<void()> job);void ShowDownloads(bool atHover=false);bool KeepWaitingForEngine(int id);
 // Toolbar icon: a run lasts while any download is active; its progress counts
 // every download of the run (completed ones included) so it never goes back.
 std::set<int> downloadIconRun;
@@ -2023,6 +2024,7 @@ void SyncDownload(int id){
     if(item->state==DL::State::Completed||item->state==DL::State::Cancelled||(item->state==DL::State::Failed&&!item->canResume))downloadOps.erase(found);
     if(item->state!=before&&DL::Persistent(*item))SaveDownloads();
     // Newly held: the decision lives in the downloads popover, so it is shown (as when a download starts).
+    if(item->held&&!heldBefore)downloadPanel.Stay();   // open at hover only: it now waits for the decision, wherever the pointer goes
     if(item->held&&!heldBefore&&!smoke&&!downloadPanel.Visible()&&!(downloadDrawer.Visible()&&!downloadDrawer.Closing()))ShowDownloads();
     else DownloadsChanged();
     UpdateDownloadIcon(item->state!=before&&item->state==DL::State::Completed);
@@ -2423,19 +2425,36 @@ void SweepKeptDownloads(){
     }
 }
 void RefreshMissing(){for(auto& item:downloads)if(item.state==DL::State::Completed)item.missing=GetFileAttributesW(item.path.c_str())==INVALID_FILE_ATTRIBUTES;}
+// The same look on a thread of its own, for the opening at hover: the pointer resting on an icon never makes the window wait
+// for a sleeping disk or a network drive. The rows change when the answer comes; one look at a time.
+struct MissingLook{std::vector<std::pair<int,std::wstring>> files;std::vector<char> gone;std::atomic<bool> done{false};};
+void MissingLooked(std::shared_ptr<MissingLook> look){
+    if(!look->done){DeferAfter(30,[look]{MissingLooked(look);});return;}
+    bool changed=false;for(size_t i=0;i<look->files.size();++i){auto* item=FindDownload(look->files[i].first);if(!item||item->state!=DL::State::Completed||item->path!=look->files[i].second||item->missing==(look->gone[i]!=0))continue;item->missing=look->gone[i]!=0;changed=true;}
+    if(changed)DownloadsChanged();
+}
+void RefreshMissingLater(){
+    static std::weak_ptr<MissingLook> last;if(const auto l=last.lock();l&&!l->done)return;
+    auto look=std::make_shared<MissingLook>();for(auto& item:downloads)if(item.state==DL::State::Completed)look->files.push_back({item.id,item.path});
+    if(look->files.empty())return;
+    look->gone.assign(look->files.size(),0);last=look;
+    std::thread([look]{for(size_t i=0;i<look->files.size();++i)look->gone[i]=GetFileAttributesW(look->files[i].second.c_str())==INVALID_FILE_ATTRIBUTES;look->done=true;}).detach();
+    MissingLooked(look);
+}
 // QA 16/12 Téléchargements 4: a file moved or deleted while the list is open: the row says so at once (« Fichier supprimé »,
 // « Retirer » only) and the surface stays open, instead of closing on nothing. True when the file is gone.
 bool FileGoneNow(DL::Item* item){if(!item||item->state!=DL::State::Completed||GetFileAttributesW(item->path.c_str())!=INVALID_FILE_ATTRIBUTES)return false;
     item->missing=true;Log(L"DOWNLOAD file gone since the list was shown: "+DL::FileName(item->path));DownloadsChanged();return true;}
-void ShowDownloads(){if(WorkspaceParked())return; /* a hidden profile's event: the window shows another profile */
+// atHover: opened by the pointer on the icon (src/downloads-hover.h), without the focus.
+void ShowDownloads(bool atHover){if(WorkspaceParked())return; /* a hidden profile's event: the window shows another profile */
     if(!downloadPanel.Window())return;
     FocusAnchor(L"downloads"); // Mode Focus: the panel at rest, the popover hangs from its button
-    CloseAudioDrawer();RefreshMissing();settingsDrawer.Hide(false,true);historyDrawer.Hide(false,true);bookmarksDrawer.Hide(false,true);
+    CloseAudioDrawer();if(atHover)RefreshMissingLater();else RefreshMissing();settingsDrawer.Hide(false,true);historyDrawer.Hide(false,true);bookmarksDrawer.Hide(false,true);
     // Right edge on the toolbar's 6 DIP margin, just under the toolbar row.
     RECT anchor=ChromePx({0,48,chrome.width-NativeChrome::Design::Space::sm,76});MapWindowPoints(window,nullptr,(POINT*)&anchor,2);
     chrome.latched='D';InvalidateChrome();
-    POINT from{};if(ColumnPopoverAt('D',NativeChrome::Downloads::Panel::anchorGap,from))downloadPanel.ShowFrom((float)from.x,(float)from.y);
-    else downloadPanel.Show(anchor);
+    POINT from{};if(ColumnPopoverAt('D',NativeChrome::Downloads::Panel::anchorGap,from))downloadPanel.ShowFrom((float)from.x,(float)from.y,atHover);
+    else downloadPanel.Show(anchor,atHover);
     // Once the popover has settled, prepare the drawer so "View all" never waits.
     SetTimer(window,DrawerWarmTimerId,260,nullptr);
 }
@@ -2452,6 +2471,7 @@ void ShowDownloadDrawer(){
 void CloseDownloadSurfaces(bool animate=true){downloadPanel.Hide(false);downloadDrawer.Hide(false,animate);}
 void ToggleDownloads(){
     if(downloadDrawer.Visible()&&!downloadDrawer.Closing()){downloadDrawer.Hide(true,true);return;}
+    if(downloadPanel.AtHover()){downloadPanel.Stay();return;}   // open at hover: the click (or Ctrl+J) keeps it, with the focus
     if(downloadPanel.Visible()){downloadPanel.Hide(true);return;}
     ShowDownloads();
 }
@@ -2562,6 +2582,7 @@ void TrackDownload(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab,std
     raw->add_StateChanged(state,&token);state->Release();
     Log(L"DOWNLOAD started "+DL::FileName(item.path));
     // Open (or refresh) the history first so even an instant completion is shown.
+    downloadPanel.Stay();   // open at hover: as if this download had opened it
     if(downloadPanel.Visible()||(downloadDrawer.Visible()&&!downloadDrawer.Closing()))DownloadsChanged();else ShowDownloads();
     SyncDownload(id);
 }
@@ -2609,8 +2630,12 @@ void CreateDownloadPanel(){
     hooks.viewAll=[](){ShowDownloadDrawer();};
     hooks.rowMenu=DownloadRowMenu;   // N1: a kept-aside row's menu
     auto drawerHooks=hooks;
+    // Ticket 251, a finished row dragged out as a file (the popover only).
+    hooks.fileGone=[](int id){if(auto* item=FindDownload(id);item&&item->state==DL::State::Completed){item->missing=true;Log(L"DOWNLOAD not dragged, its file is gone: "+DL::FileName(item->path));DownloadsChanged();}};
+    hooks.dragged=[](int id,HRESULT hr,DWORD effect){auto* item=FindDownload(id);Log(std::wstring(L"DOWNLOAD drag ")+(hr==DRAGDROP_S_CANCEL?L"cancelled":hr!=DRAGDROP_S_DROP?L"failed hr="+std::to_wstring((unsigned long)hr):effect==DROPEFFECT_NONE?std::wstring(L"dropped, not taken"):L"dropped, effect="+std::to_wstring(effect))+L" "+(item?DL::FileName(item->path):std::wstring()));};
     if(!downloadPanel.Create(instance,window,base,&downloads,std::move(hooks)))Log(L"DOWNLOADS panel unavailable");
     if(!downloadDrawer.Create(instance,window,base,&downloads,std::move(drawerHooks)))Log(L"DOWNLOADS drawer unavailable");
+    AttachDownloadsHover();
 }
 
 // ---- Settings ----------------------------------------------------------------
@@ -6802,21 +6827,21 @@ case WM_SETCURSOR:if(LOWORD(l)==HTCLIENT&&(HWND)w==h){POINT p;GetCursorPos(&p);S
     float px=p.x/d,py=p.y/d;const bool overPanel=chrome.floating&&chrome.Local(px,py); // Mode Focus: no separator under the floating panel
     if(v.group&&(sepDrag.active||(!overPanel&&SeparatorAt(p.x/d,p.y/d,v)>=0))){SetCursor(LoadCursor(nullptr,v.a.orientation==SV::Orientation::Row?IDC_SIZEWE:IDC_SIZENS));return TRUE;}}break;
 case WM_PAINT:{PAINTSTRUCT paint;BeginPaint(h,&paint);++chromePaints;SyncAddressDisplay();std::vector<std::wstring> titles;std::vector<std::shared_ptr<const NativeChrome::FaviconImage>> icons;for(auto&t:pages){titles.push_back(t->title);icons.push_back(t->favicon.image);}chrome.SetFavicons(std::move(icons));{std::vector<bool> asleep;for(auto&t:pages)asleep.push_back(t->sleeping);chrome.sleeping=std::move(asleep);}auto t=Active();D2D1_RECT_F dirty{paint.rcPaint.left*96.f/GetDpiForWindow(h),paint.rcPaint.top*96.f/GetDpiForWindow(h),paint.rcPaint.right*96.f/GetDpiForWindow(h),paint.rcPaint.bottom*96.f/GetDpiForWindow(h)};chrome.loading=t?t->loading.Sample(NativeChrome::Motion::Now(),motion.ReducedMotion()):NativeChrome::Loading::Visual{};{auto b=ChromeClient(chrome.LoadingDirty());if(dirty.left<=b.left&&dirty.top<=b.top&&dirty.right>=b.right&&dirty.bottom>=b.bottom)paintedLoading=chrome.LoadingSignature(chrome.loading);}chrome.keyboardModality=keyboardModality;SyncTabKeys();AudioLayerBeforePaint();chrome.Paint(titles,current,t&&!t->home?t->uri:L"",editing,hover,GetFocus()==address?'L':GetFocus()==h?keyboardFocus:0,&dirty);AudioLayerAfterPaint();EndPaint(h,&paint);if(chrome.TakeTabMotionStarted()){InvalidateChrome();ScheduleMotion(NativeChrome::Motion::Now());}if(editing)RedrawWindow(address,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_UPDATENOW);return 0;}
-case WM_MOUSEMOVE:{if(chrome.floating)FocusEvaluate(true); /* Mode Focus: the pointer on the window's own surface (hit box strip, panel) */if(chrome.sideHidden)SideFocusEvaluate(); /* #127: its left band, its column */
+case WM_MOUSEMOVE:{downloadsHover.Update(); /* before the tooltips: the icon's own never shows under the popover to come */if(chrome.floating)FocusEvaluate(true); /* Mode Focus: the pointer on the window's own surface (hit box strip, panel) */if(chrome.sideHidden)SideFocusEvaluate(); /* #127: its left band, its column */
     if(outerDrag.active){OuterDragMove({GET_X_LPARAM(l),GET_Y_LPARAM(l)});return 0;}if(tabDrag.tab||bandDrag.index>=0||sepDrag.active)ChromeTipDrag();else ChromeTipHover(GET_X_LPARAM(l),GET_Y_LPARAM(l)); /* #152: no tooltip while a tab / a favourite is pressed or dragged */{const float d=GetDpiForWindow(h)/96.f,x=GET_X_LPARAM(l)/d,y=GET_Y_LPARAM(l)/d;SidebarPointer(x,y);
     if(sepDrag.active){SeparatorMove(x,y);return 0;}
     if(SidebarEdgeDragging()){SidebarEdgeMove(x);return 0;}
     if(!tabDrag.tab){auto v=CurrentSplit();float px=x,py=y;const int hot=v.group&&!(chrome.floating&&chrome.Local(px,py))?SeparatorAt(x,y,v):-1;if(hot!=chrome.split.hotHandle&&!sepDrag.active){chrome.split.hotHandle=hot;SyncGripLooks();InvalidateRect(h,nullptr,FALSE);}}}
     if(tabDrag.tab){DragTab({GET_X_LPARAM(l),GET_Y_LPARAM(l)});if(tabDrag.active)return 0;}if(bandDrag.index>=0){BandDragMove({GET_X_LPARAM(l),GET_Y_LPARAM(l)});if(bandDrag.active)return 0;}int id=chrome.Hit(GET_X_LPARAM(l)*96.f/GetDpiForWindow(h),GET_Y_LPARAM(l)*96.f/GetDpiForWindow(h));SidebarEdgeLook(id==NativeChrome::Chrome::SidebarEdgeId?1:0);if(NativeChrome::TabIndex(id)<0&&id!='T')UnlockTabWidth(); /* « + » belongs to the strip: the tabs keep their width under it, or it slid away from the pointer that came to click it (user report: « a new tab is sometimes not created ») */if(id!=hover)UpdateInteraction(id,pressed);TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,h,0};TrackMouseEvent(&track);return 0;}
 case WM_COMMAND:if((HWND)l==address&&HIWORD(w)==EN_CHANGE){AddressEdited();return 0;}break;
-case WM_MOUSELEAVE:ChromeTipLeft(); /* #143: a muted button's tip may come back once the pointer returns */UnlockTabWidth();SidebarPointerLeft();if(!SidebarEdgeDragging())SidebarEdgeLook(0);if(chrome.split.hotHandle>=0&&!sepDrag.active&&!PointerOnGrip()){chrome.split.hotHandle=-1;SyncGripLooks();InvalidateRect(h,nullptr,FALSE);}UpdateInteraction(0,pressed);return 0;
+case WM_MOUSELEAVE:downloadsHover.Update();ChromeTipLeft(); /* #143: a muted button's tip may come back once the pointer returns */UnlockTabWidth();SidebarPointerLeft();if(!SidebarEdgeDragging())SidebarEdgeLook(0);if(chrome.split.hotHandle>=0&&!sepDrag.active&&!PointerOnGrip()){chrome.split.hotHandle=-1;SyncGripLooks();InvalidateRect(h,nullptr,FALSE);}UpdateInteraction(0,pressed);return 0;
 case WM_LBUTTONDOWN:{if(folderRename.Active()&&folderRename.Host()==h)SetFocus(h);ChromeTipHide();GridPopoverClickAway(GET_X_LPARAM(l)*96.f/GetDpiForWindow(h),GET_Y_LPARAM(l)*96.f/GetDpiForWindow(h));
     // Mode Focus: a press on the panel while it moves first lands it at rest (live): every hit test of this press and of
     // its release then reads the same panel under the pointer (code review: a lost click / stray drag otherwise).
     if(chrome.floating&&(focusBar.Moving(FocusMs(NativeChrome::Motion::Now()))||!focusLive)&&chrome.Hit(GET_X_LPARAM(l)*96.f/GetDpiForWindow(h),GET_Y_LPARAM(l)*96.f/GetDpiForWindow(h)))FocusAnchor(L"press");
     {const float d=GetDpiForWindow(h)/96.f,x=GET_X_LPARAM(l)/d,y=GET_Y_LPARAM(l)/d;if(splitResize>=0){splitResize=-1;SyncSplitDecor();InvalidateRect(h,nullptr,FALSE);}
     if(y>=(chrome.floating?std::max(PageTopDip(),chrome.PanelVisible().bottom):SV::liftY)&&!chrome.Hit(x,y)&&SplitPointerDown(x,y))return 0;if(chrome.Hit(x,y)==NativeChrome::Chrome::SidebarEdgeId&&SidebarEdgeDown(x))return 0;}
-    int id=chrome.Hit(GET_X_LPARAM(l)*96.f/GetDpiForWindow(h),GET_Y_LPARAM(l)*96.f/GetDpiForWindow(h));pressAt={GET_X_LPARAM(l),GET_Y_LPARAM(l)};vaultKeyPress=id==NativeChrome::Chrome::VaultKeyId?(VaultKeyArmed()?1:0):-1;downloadDismissClick=id=='D'&&GetTickCount64()-std::max(downloadPanel.hiddenAt,downloadDrawer.hiddenAt)<150;settingsDismissClick=id=='S'&&GetTickCount64()-settingsDrawer.hiddenAt<150;historyDismissClick=id=='Y'&&GetTickCount64()-historyDrawer.hiddenAt<150;audioDismissClick=id=='V'&&GetTickCount64()-audioPanel.hiddenAt<150;if(id){keyboardFocus=0;keyboardModality=false;if(!NativeChrome::IsClose(id)&&id!='Q')SetFocus(h); /* B01 chip: focus stays with its popover (no light dismiss) */if(!splitTest)SetCapture(h);UpdateInteraction(id,id);if(NativeChrome::IsTab(id)){tabDrag.tab=pages[NativeChrome::TabIndex(id)];tabDrag.start={GET_X_LPARAM(l),GET_Y_LPARAM(l)};tabDrag.grab=GET_X_LPARAM(l)*96.f/GetDpiForWindow(h)-ChromeOrigin().x-chrome.ShownTabLeft(NativeChrome::TabIndex(id));tabDrag.grabY=GET_Y_LPARAM(l)*96.f/GetDpiForWindow(h)-ChromeOrigin().y-chrome.strip.Surface(NativeChrome::TabIndex(id)).top;tabDrag.origin=NativeChrome::TabIndex(id);
+    int id=chrome.Hit(GET_X_LPARAM(l)*96.f/GetDpiForWindow(h),GET_Y_LPARAM(l)*96.f/GetDpiForWindow(h));pressAt={GET_X_LPARAM(l),GET_Y_LPARAM(l)};vaultKeyPress=id==NativeChrome::Chrome::VaultKeyId?(VaultKeyArmed()?1:0):-1;downloadDismissClick=id=='D'&&GetTickCount64()-std::max(downloadPanel.hiddenAt,downloadDrawer.hiddenAt)<150;settingsDismissClick=id=='S'&&GetTickCount64()-settingsDrawer.hiddenAt<150;historyDismissClick=id=='Y'&&GetTickCount64()-historyDrawer.hiddenAt<150;audioDismissClick=id=='V'&&GetTickCount64()-audioPanel.hiddenAt<150;if(id=='D')downloadsHover.Pressed();if(id){keyboardFocus=0;keyboardModality=false;if(!NativeChrome::IsClose(id)&&id!='Q')SetFocus(h); /* B01 chip: focus stays with its popover (no light dismiss) */if(!splitTest)SetCapture(h);UpdateInteraction(id,id);if(NativeChrome::IsTab(id)){tabDrag.tab=pages[NativeChrome::TabIndex(id)];tabDrag.start={GET_X_LPARAM(l),GET_Y_LPARAM(l)};tabDrag.grab=GET_X_LPARAM(l)*96.f/GetDpiForWindow(h)-ChromeOrigin().x-chrome.ShownTabLeft(NativeChrome::TabIndex(id));tabDrag.grabY=GET_Y_LPARAM(l)*96.f/GetDpiForWindow(h)-ChromeOrigin().y-chrome.strip.Surface(NativeChrome::TabIndex(id)).top;tabDrag.origin=NativeChrome::TabIndex(id);
         if(chrome.sidebar&&NativeChrome::TabIndex(id)<(int)chrome.SideColumn().tabs.size()){tabDrag.grabY=GET_Y_LPARAM(l)*96.f/GetDpiForWindow(h)-chrome.SideColumn().tabs[NativeChrome::TabIndex(id)].top;tabDrag.grab=GET_X_LPARAM(l)*96.f/GetDpiForWindow(h)-chrome.SideColumn().tabs[NativeChrome::TabIndex(id)].left;}}
     if(NativeChrome::IsBookmark(id)){const int i=NativeChrome::BookmarkIndex(id);if(i<(int)chrome.bandItems.size()){const BM::Id bid=chrome.bandItems[i].id;bandDrag={i,bid,{GET_X_LPARAM(l),GET_Y_LPARAM(l)},GET_X_LPARAM(l)*96.f/GetDpiForWindow(h)-chrome.BandRect(i).left,false,BM::BarRoot,bookmarks.IndexOf(bid)};}}}
     if(chrome.floating&&id)FocusAnchor(L"press"); /* Mode Focus: a press on the floating panel: it is in use, at rest (no slide left under the pointer) */return 0;}
@@ -6916,6 +6941,7 @@ case WM_TIMER:
     if(w==MotionLabTimerId){MotionLabDownloadTick();return 0;}
     if(w==SplitTestTimer){SplitTestStep();return 0;}
     if(w==ExitClearTimerId){Log(L"SETTINGS clear on exit: timed out, closing");FinishExitClear();return 0;}
+    if(downloadsHover.Timer(w))return 0;
     if(w==DrawerWarmTimerId){KillTimer(h,DrawerWarmTimerId);if(downloadPanel.Visible())downloadDrawer.Warm();return 0;}
     if(w==MotionTimerId){KillTimer(h,MotionTimerId);motionDeadline.reset();auto now=NativeChrome::Motion::Now();InvalidateMotion(now);ScheduleMotion(now);return 0;}if(w==1&&smoke){KillTimer(h,1);Fail(L"Smoke timeout after 60 seconds",HRESULT_FROM_WIN32(WAIT_TIMEOUT));}return 0;
 case EngineInstallMessage:OnEngineInstallMessage();return 0;
@@ -7872,6 +7898,7 @@ void CancelContentTransitionIfMoved(){if(contentTransition.Active())contentTrans
 #include "browser-import-integration.h"
 #include "workspace-failover.h"
 #include "profile-workspace.h"
+#include "downloads-hover.h"   // the Downloads popover opened by the pointer on its icon (ticket 251)
 #include "tabs-integration.h"   // « Onglets » (quality review 16/12): src/tabs-integration.h
 #include "onboarding-integration.h"
 // The window carries the identity and relaunches through the stable launcher; our Start Menu and desktop

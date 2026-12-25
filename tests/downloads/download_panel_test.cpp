@@ -441,7 +441,7 @@ static void IconChecks() {
     Compose(&opaque, &blue, &none, &arrowPx, 1, out, orange, 1); Expect(out[0] == 0xFFFB954Au, "another profile ink (orange) over the full ring");
 }
 
-// ---- active downloads: always-visible Pause / Cancel, UIA, pointer lanes, keyboard (user report 2026-11-14) ----
+// ---- active downloads: Pause / Cancel at hover and focus (ticket 251), UIA, pointer lanes, keyboard ----
 static int CancelSurfaceChecks(const std::wstring& root) {
     using namespace NativeChrome; using namespace NativeChrome::Downloads; namespace UI = NativeChrome::DownloadsUI;
     int failures = 0; auto expect = [&](bool ok, const char* what) { std::printf("%s %s\n", ok ? "ok  " : "FAIL", what); if (!ok) ++failures; };
@@ -461,15 +461,28 @@ static int CancelSurfaceChecks(const std::wstring& root) {
         expect(made, surface == 0 ? "popover created" : "drawer created");
         if (!made) continue;
         host->ShowForTest(Panel::width + (surface ? DrawerLayout::margin : 0), surface ? 728 : Panel::Height(4, true));
-        // 1. Without any pointer: the active rows (in progress, paused) show their actions; the others don't.
-        expect(host->RevealShownForTest(1) && host->RevealShownForTest(2) && !host->RevealShownForTest(3) && !host->RevealShownForTest(4),
-               surface == 0 ? "popover: Pause/Cancel visible at rest on active rows only (no hover needed)" : "drawer: Pause/Cancel visible at rest on active rows only");
+        // 1. Without any pointer no row shows its actions, a download in progress or paused like the others (Val, 2026-12-25,
+        //    ticket 251); under the pointer they show, on that row only, and nothing of the rows moves.
+        auto revealed = [&](int only) { for (int id = 1; id <= 4; ++id) if (host->RevealShownForTest(id) != (id == only)) return false; return true; };
+        expect(revealed(0), surface == 0 ? "popover: at rest no row shows its buttons (in progress and paused included)" : "drawer: at rest no row shows its buttons");
+        {   const float k = GetDpiForWindow(host->Window()) / 96.f; const auto now = Motion::Now(); bool each = true, still = true;
+            RECT before{}; GetWindowRect(host->Window(), &before); float tops[5]{}; for (int id = 1; id <= 4; ++id) tops[id] = host->RowForTest(id, now).top;
+            for (int id = 1; id <= 4; ++id) {
+                SendMessageW(host->Window(), WM_MOUSEMOVE, 0, MAKELPARAM(static_cast<int>((Panel::textLeft + 20) * k), static_cast<int>((tops[id] + 10) * k)));
+                each = each && revealed(id);
+                for (int other = 1; other <= 4; ++other) still = still && host->RowForTest(other, Motion::Now()).top == tops[other];
+            }
+            RECT after{}; GetWindowRect(host->Window(), &after);
+            expect(each, "the pointer on a row shows its buttons, on that row only");
+            expect(still && EqualRect(&before, &after), "showing them moves no row and changes no height");
+            SendMessageW(host->Window(), WM_MOUSELEAVE, 0, 0); expect(revealed(0), "the pointer gone: hidden again"); }
         // 2. Accessible tree: each row a ListItem with its status, its actions Buttons (Invoke) inside the surface.
         const auto nodes = host->AccessibleNodes(); RECT w{}; GetWindowRect(host->Window(), &w);
         auto find = [&](const wchar_t* id, int item) -> const Accessibility::Node* { for (const auto& n : nodes) if (n.automationId == id && n.key == UI::ActionHit(item, 0) + (std::wstring(id) == L"DownloadCancel" ? 1 : 0)) return &n; return nullptr; };
         const auto* cancel1 = find(L"DownloadCancel", 1); const auto* pause1 = find(L"DownloadPause", 1); const auto* cancel2 = find(L"DownloadCancel", 2); const auto* resume2 = find(L"DownloadResume", 2);
         int rows = 0, cancelled4 = 0; bool statusOk = false;
         for (const auto& n : nodes) { if (n.automationId == L"DownloadItem") { ++rows; if (n.key == UI::Host::RowKeyBaseForTest() + 1 && n.status == Bytes(items[0].received, items[0].total) && !n.status.empty()) statusOk = true; } if (n.parent == UI::Host::RowKeyBaseForTest() + 4 && n.automationId == L"DownloadCancel") ++cancelled4; }
+        expect(cancel1 && pause1 && !host->RevealShownForTest(1), "UIA: Pause and Cancel are in the tree while they are hidden");
         expect(rows == 4 && statusOk, "UIA: four ListItems, the active one says its progress");
         expect(cancel1 && pause1 && cancel2 && resume2 && cancel1->role == Accessibility::Role::Button && cancel1->name == L"Cancel download" && cancel1->parent == UI::Host::RowKeyBaseForTest() + 1,
                "UIA: Cancel download / Pause / Resume are Buttons under their row");
@@ -493,7 +506,8 @@ static int CancelSurfaceChecks(const std::wstring& root) {
         }
         // 4. Keyboard: no close button any more: Tab walks Pause -> Cancel; Entrée activates Cancel.
         if (surface == 0) {
-            fired.clear(); for (int i = 0; i < 2; ++i) SendMessageW(host->Window(), WM_KEYDOWN, VK_TAB, 0);
+            SendMessageW(host->Window(), WM_MOUSELEAVE, 0, 0);
+            fired.clear(); for (int i = 0; i < 2; ++i) { SendMessageW(host->Window(), WM_KEYDOWN, VK_TAB, 0); expect(revealed(1), "keyboard: the focus shows the row's buttons"); }
             SendMessageW(host->Window(), WM_KEYDOWN, VK_RETURN, 0);
             expect(fired.size() == 1 && fired[0].first == 1 && fired[0].second == Action::Cancel, "keyboard: Tab x2 + Entrée cancels the active download");
         }
@@ -586,7 +600,7 @@ static int CancelSurfaceChecks(const std::wstring& root) {
         fired.clear(); SendMessageW(host->Window(), UI::Host::InvokeMessageForTest(), static_cast<WPARAM>(UI::ActionHit(4, 1)), 0);
         bool cancelFired = false; for (auto& f : fired) if (f.second == Action::Cancel) cancelFired = true;
         expect(!cancelFired, "UIA Invoke: no Cancel on a cancelled row (its slot is Remove: disabled for Cancel)");
-        // 6. A row that stops being active loses its permanent actions (Cancel gone after the engine says Canceled).
+        // 6. A row that stops being active, no pointer and no focus on it: its buttons stay hidden.
         SendMessageW(host->Window(), WM_MOUSELEAVE, 0, 0);   // pointer gone, keyboard focus on the finished row: only the model decides
         SendMessageW(host->Window(), UI::Host::InvokeMessageForTest(), static_cast<WPARAM>(UI::RowHit(3)), 1);
         items[0].state = State::Cancelled; host->ModelChangedForTest();
@@ -718,6 +732,88 @@ static int FailureTipChecks(const std::wstring& root) {
 }
 
 // ---- QA 16/12 Téléchargements N1: a « Conserver » whose file could not be placed: kept aside, or not kept ----
+// ---- ticket 251: a finished row dragged out as a file, the popover opened at hover ----
+static int DragChecks(const std::wstring& root, const std::wstring& out) {
+    namespace UI = NativeChrome::DownloadsUI;
+    int failures = 0; auto expect = [&](bool ok, const char* what) { std::printf("%s %s\n", ok ? "ok  " : "FAIL", what); if (!ok) ++failures; };
+    {   // Who may leave: only a finished file that is there.
+        Item i; i.path = L"C:\\d\\a.pdf"; auto can = [&](State s) { i.state = s; return UI::Draggable(i); };
+        const bool others = can(State::InProgress) || can(State::Paused) || can(State::Failed) || can(State::Cancelled);
+        expect(can(State::Completed) && !others, "drag: a finished file only, never one in progress, paused, failed or cancelled");
+        i.state = State::Completed; i.missing = true; const bool gone = UI::Draggable(i); i.missing = false;
+        i.state = State::InProgress; i.held = true; const bool held = UI::Draggable(i); i.held = false; i.checking = true; const bool checking = UI::Draggable(i);
+        Item aside; aside.state = State::Failed; aside.reason = ReasonCode(I18n::Id::download_kept_name_taken); aside.kept = L"C:\\k\\a";
+        expect(!gone && !held && !checking && !UI::Draggable(aside), "drag: never a deleted or moved file, nor one that waits for « Keep » or « Save as… », nor one being checked");
+        expect(!FileDrag::PastThreshold({10, 10}, {14, 6}, 4, 4) && FileDrag::PastThreshold({10, 10}, {15, 10}, 4, 4) && FileDrag::PastThreshold({10, 10}, {10, 5}, 4, 4), "drag: starts past Windows' distance, either way");
+    }
+    const std::wstring file = out + L"\\d\u00e9pos\u00e9 251.txt"; { std::FILE* f = _wfopen(file.c_str(), L"wb"); if (f) { std::fputs("ticket 251", f); std::fclose(f); } }
+    auto pump = [](int ms, const std::function<bool()>& done) { const ULONGLONG end = GetTickCount64() + ms; MSG m; while (!done() && GetTickCount64() < end) { while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m); Sleep(5); } };
+    {   // The data object: the Shell's, for that very file, and a copy is all it asks for.
+        auto probe = FileDrag::Ask(file, nullptr, WM_NULL, 0); pump(5000, [&] { return probe->state != FileDrag::Probe::Asking; });
+        expect(probe->state == FileDrag::Probe::There && probe->pidl, "drag: the file is looked at on another thread, and found");
+        IDataObject* data = nullptr; const HRESULT hr = probe->pidl ? FileDrag::DataObject(probe->pidl, &data) : E_FAIL;
+        expect(SUCCEEDED(hr) && data && FileDrag::Effects == DROPEFFECT_COPY, "drag: Explorer's own data object, DROPEFFECT_COPY the only effect offered");
+        if (data) {
+            FORMATETC drop{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL}; STGMEDIUM m{}; std::wstring path(1024, L'\0'); UINT count = 0;
+            if (SUCCEEDED(data->GetData(&drop, &m))) { count = DragQueryFileW(static_cast<HDROP>(m.hGlobal), 0xFFFFFFFF, nullptr, 0); path.resize(DragQueryFileW(static_cast<HDROP>(m.hGlobal), 0, path.data(), 1024)); ReleaseStgMedium(&m); }
+            wchar_t full[1024]{}, asked[1024]{}; GetLongPathNameW(path.c_str(), full, 1024); { wchar_t a[1024]{}; GetFullPathNameW(file.c_str(), 1024, a, nullptr); GetLongPathNameW(a, asked, 1024); }
+            expect(count == 1 && *full && _wcsicmp(full, asked) == 0, "drag: one file in it, that one (CF_HDROP: folders, other programs, web pages)");
+            FORMATETC wish{static_cast<CLIPFORMAT>(RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT)), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL}; STGMEDIUM e{}; DWORD effect = 0;
+            if (SUCCEEDED(data->GetData(&wish, &e))) { if (auto* p = static_cast<DWORD*>(GlobalLock(e.hGlobal))) { effect = *p; GlobalUnlock(e.hGlobal); } ReleaseStgMedium(&e); }
+            expect(effect == DROPEFFECT_COPY, "drag: its preferred effect is a copy");
+            data->Release();
+        }
+        auto none = FileDrag::Ask(out + L"\\never there.bin", nullptr, WM_NULL, 0); pump(5000, [&] { return none->state != FileDrag::Probe::Asking; });
+        expect(none->state == FileDrag::Probe::Gone && !none->pidl, "drag: a file that is not there is said gone");
+    }
+    WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"DownloadDragTestOwner"; RegisterClassW(&wc);
+    HWND owner = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"", WS_POPUP, -12000, -12000, 10, 10, nullptr, nullptr, wc.hInstance, nullptr);
+    std::vector<Item> items(3);
+    items[0].id = 1; items[0].state = State::Completed; items[0].path = file;
+    items[1].id = 2; items[1].state = State::InProgress; items[1].received = 10; items[1].total = 100; items[1].path = L"C:\\d\\running.zip";
+    items[2].id = 3; items[2].state = State::Completed; items[2].path = out + L"\\never there.bin";
+    std::vector<std::pair<int, Action>> fired; int drags = 0, gone = 0, ended = 0; std::wstring dragged; bool stayed = false, busy = false; UI::Popover pop; UI::Drawer drawer;
+    UI::Host::Hooks hooks; hooks.schedule = [](Motion::Time) {}; hooks.action = [&](int id, Action a) { fired.push_back({id, a}); };
+    hooks.fileGone = [&](int id) { gone = id; }; hooks.dragged = [&](int, HRESULT, DWORD) { ++ended; };
+    hooks.drag = [&](HWND, PCIDLIST_ABSOLUTE pidl, DWORD* effect) -> HRESULT {
+        ++drags; wchar_t p[MAX_PATH]{}; SHGetPathFromIDListW(pidl, p); dragged = p; busy = pop.Busy();
+        SendMessageW(pop.Window(), WM_ACTIVATE, WA_INACTIVE, 0); stayed = pop.Visible();   // another program comes to the front during the gesture
+        *effect = DROPEFFECT_COPY; return DRAGDROP_S_DROP; };
+    const bool made = pop.Create(wc.hInstance, owner, root, &items, hooks) && drawer.Create(wc.hInstance, owner, root, &items, hooks); expect(made, "drag: surfaces created");
+    if (made) {
+        pop.StayForTest(true); pop.ShowForTest(Panel::width, Panel::Height(3, true)); const float k = GetDpiForWindow(pop.Window()) / 96.f;
+        auto at = [&](UI::Host& host, int id, float dx) { return MAKELPARAM(static_cast<int>((Panel::textLeft + 20 + dx) * k), static_cast<int>((host.RowForTest(id, Motion::Now()).top + 12) * k)); };
+        auto gesture = [&](UI::Host& host, int id, float dx, int wait) {
+            fired.clear(); drags = gone = 0; dragged.clear();
+            SendMessageW(host.Window(), WM_MOUSEMOVE, 0, at(host, id, 0)); SendMessageW(host.Window(), WM_LBUTTONDOWN, MK_LBUTTON, at(host, id, 0));
+            SendMessageW(host.Window(), WM_MOUSEMOVE, MK_LBUTTON, at(host, id, dx));
+            if (wait) pump(wait, [&] { return drags || gone; });
+            SendMessageW(host.Window(), WM_LBUTTONUP, 0, at(host, id, dx)); };
+        gesture(pop, 1, 1, 200);
+        expect(drags == 0 && fired.size() == 1 && fired[0] == std::pair<int, Action>{1, Action::Open}, "a click, the hand moving a little: the file opens, as before");
+        gesture(pop, 1, 40, 5000);
+        expect(drags == 1 && ended == 1 && fired.empty() && _wcsicmp(dragged.substr(dragged.find_last_of(L'\\') + 1).c_str(), FileName(file).c_str()) == 0, "a finished row dragged: one drag of its file, and the file never opens");
+        expect(stayed && busy && pop.Visible() && !pop.Busy(), "the popover stays open during the gesture, even when another program comes to the front");
+        gesture(pop, 1, 40, 0); pump(300, [] { return false; });
+        expect(fired.empty(), "dragged and let go at once: never opens the file");
+        gesture(pop, 2, 40, 300); expect(drags == 0 && fired.empty(), "a download in progress does not leave");
+        gesture(pop, 3, 40, 5000); expect(drags == 0 && gone == 3 && fired.empty(), "a file gone since the list was shown: no drag, its row is told");
+        drawer.ShowForTest(Panel::width + DrawerLayout::margin, 728);
+        gesture(drawer, 1, 40, 300); expect(drags == 0, "« View all » keeps its rows in place");
+        // Opened at hover: no activation by a press, still so after a drag; a click in it keeps it open.
+        pop.AtHoverForTest(true);
+        expect(pop.AtHover() && SendMessageW(pop.Window(), WM_MOUSEACTIVATE, reinterpret_cast<WPARAM>(owner), MAKELPARAM(HTCLIENT, WM_LBUTTONDOWN)) == MA_NOACTIVATE, "at hover: a press does not take the focus");
+        gesture(pop, 1, 40, 5000); expect(drags == 1 && pop.AtHover(), "at hover: a drag leaves it at hover (the pointer out: the grace, then it closes)");
+        pop.Hide(false); expect(!pop.AtHover() && pop.hiddenAt == 0, "closed by the hover: the next click on the icon opens it");
+        pop.ShowForTest(Panel::width, Panel::Height(3, true)); pop.AtHoverForTest(true);
+        SendMessageW(pop.Window(), WM_LBUTTONDOWN, MK_LBUTTON, at(pop, 2, 0)); SendMessageW(pop.Window(), WM_LBUTTONUP, 0, at(pop, 2, 0));
+        expect(pop.Visible() && !pop.AtHover(), "at hover: a click in it keeps it open, as after a click on the icon");
+        pop.AtHoverForTest(true); pop.Stay(); expect(!pop.AtHover() && pop.Visible(), "at hover, then a click on the icon or a file to decide on: it stays");
+        pop.Hide(false); drawer.Hide(false, false);
+    }
+    pop.Dispose(); drawer.Dispose(); DestroyWindow(owner); DeleteFileW(file.c_str());
+    return failures;
+}
 static int KeptAsideChecks(const std::wstring& root) {
     using namespace NativeChrome; using namespace NativeChrome::Downloads; namespace UI = NativeChrome::DownloadsUI;
     int failures = 0; auto expect = [&](bool ok, const char* what) { std::printf("%s %s\n", ok ? "ok  " : "FAIL", what); if (!ok) ++failures; };
@@ -1029,10 +1125,16 @@ int wmain(int argc, wchar_t** argv) {
     IconChecks();
     if (argc >= 3) {
         if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 2;
-        Fixture f(argv[1], argv[2]);
+        Fixture f(argv[1], argv[2]); const UINT paperScale = 276;
         failures += CancelSurfaceChecks(f.root);
         failures += FailureTipChecks(f.root);
         failures += KeptAsideChecks(f.root);
+        failures += DragChecks(f.root, argv[2]);
+        // Ticket 251: a download in progress and a paused one, at rest and under the pointer.
+        {   std::vector<Item> active(2);
+            active[0].id = 1; active[0].path = L"C:\\d\\a-long-name-for-a-download-in-progress.zip"; active[0].state = State::InProgress; active[0].received = 24000000; active[0].total = 90000000;
+            active[1].id = 2; active[1].path = L"C:\\d\\video.mp4"; active[1].state = State::Paused; active[1].received = 5000000; active[1].total = 90000000;
+            Expect(f.Render(L"active-rest.png", paperScale, {}, 1, 0, &active) && f.Render(L"active-hover.png", paperScale, {{1, -1}}, 1, 0, &active), "render active rows at rest and under the pointer"); }
         failures += MorphFlashChecks(f.root);
         // Same scales as the Paper exports: x2.875 (first frame), x1.875 (View all + drawer).
         const UINT paper = 276, drawerPaper = 180;
