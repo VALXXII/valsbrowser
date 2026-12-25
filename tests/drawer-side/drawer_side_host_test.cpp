@@ -536,7 +536,7 @@ int wmain(int argc, wchar_t** argv) {
             else if (chrome.SideColumn().mode == NativeChrome::Sidebar::Mode::Complete) Expect(y.left == d.left && y.bottom == d.bottom, name + ": exactly where the Downloads one is " + Text(d));
             else { const RECT icon = RegionScreen('Y'); Expect(y.left == d.left && y.bottom == icon.bottom && d.bottom - y.bottom == RegionScreen('D').bottom - icon.bottom, name + ": level with its own icon's bottom (" + std::to_string(d.bottom - y.bottom) + " px higher)"); }
             ShowDownloads(true); Expect(downloadPanel.AtHover() && !historyPopover.Visible() && !IsWindowVisible(historyPopover.Window()) && chrome.latched == 'D', name + ": and back");
-            { const RECT back = Win(downloadPanel.Window()); Expect(EqualRect(&back, &d) != FALSE, name + ": Downloads where it was"); }
+            { const RECT back = downloadPanel.PlaceForTest(); Expect(EqualRect(&back, &d) != FALSE, name + ": Downloads where it was"); }
             ShowLatestPages(true); Pump(60); const bool taken = IconHoverEscape(VK_ESCAPE, false); Pump(100);
             Expect(taken && !historyPopover.Visible() && chrome.latched == 0 && GetFocus() == focus, name + ": one \u00c9chap closes it, the keyboard stays"); (void)IconHoverEscape('A', false);
         }

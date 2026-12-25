@@ -23,6 +23,7 @@
 #include "../src/address-popup.h"
 #include "../src/download-panel.h"
 #include "../src/history-panel.h"
+#include "../src/history-popover.h"
 #include "../src/settings-panel.h"
 #include "../src/bookmarks-panel.h"
 #include "../src/status-bubble.h"

@@ -1369,6 +1369,7 @@ public:
     // What it shows and where, for the window that takes its place (Show).
     PopoverMorph::Leaving Leave() { return morph_.Leave(hwnd_, [this](Motion::Time now) { return Rest(now); }, [this](Motion::Time now) { PaintNow(now); ValidateRect(hwnd_, nullptr); }); }
     Motion::Time PaintedAtForTest() const { return paintedAt_; }
+    RECT PlaceForTest() const { return Rest(Motion::Now()); }   // where its frame settles, even while it still comes from the other icon's
     // Its frame on screen, not the window that carries it; with the place it goes to while it moves there.
     RECT Bounds() const override { const auto now = Motion::Now(); return morph_.Bounds(Rest(now), now); }
     const PopoverMorph::Morph& MorphForTest() const { return morph_; }
