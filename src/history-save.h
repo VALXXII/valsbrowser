@@ -81,4 +81,4 @@ void HistoryWriteStart(){
 void HistorySaveArm(){if(!historySaveArmed&&window&&SetTimer(window,HistorySaveTimerId,HistorySaveMs,nullptr))historySaveArmed=true;}
 void SaveHistorySoon(){if(smoke||privateWindow)return;historyWrite.pending=true;HistorySaveArm();if(!historySaveArmed)SaveHistory();}
 void HistorySaveTick(){if(window)KillTimer(window,HistorySaveTimerId);historySaveArmed=false;EachHistory([]{HistoryWriteStart();if(historyWrite.pending)HistorySaveArm();});}   // one still under way: the next turn
-void HistoryWritten(){EachHistory([]{if(HistoryWriteTake()&&!WorkspaceParked())historyDrawer.Changed();});}
+void HistoryWritten(){EachHistory([]{if(HistoryWriteTake())HistoryChanged();});}

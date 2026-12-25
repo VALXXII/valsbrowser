@@ -273,7 +273,7 @@ void ImportFinished() {
                 anySaved = true; c.counts.unreadable = r.ignored; if (c.counts.Left()) anyLeft = true;
                 lines.push_back(TRF(import_result_history, BI::CountsText(c.counts)));
                 Log(L"IMPORT history saved " + ImportCountsLog(c.counts) + L" ignored=" + std::to_wstring(r.ignored));
-                if (!WorkspaceParked()) historyDrawer.Changed();
+                HistoryChanged();
             } else { failed(TR(import_item_history), TR(import_save_failed)); Log(L"IMPORT history save failed result=" + std::to_wstring(static_cast<int>(c.result))); }
         }
     }

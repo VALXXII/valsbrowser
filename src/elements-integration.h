@@ -1143,7 +1143,7 @@ HRESULT ClearLocalTracesSelected(const std::vector<bool>& c,std::int64_t since){
                 report(lock.Held()?TraceErase::History(dataDir,HistoryFile(),since,history,historyBase,5000,&gone):TraceErase::Outcome::Busy,L"history");}
             // Review F8: a period erase also forgets the favicons of sites no longer in the history.
             std::set<std::wstring> sites;for(const auto& u:gone)sites.insert(AddressBar::SiteOf(u));for(const auto& site:sites)if(!site.empty()&&!history.HasSite(site))ForgetSiteIcon(site);}
-        if(!WorkspaceParked())historyDrawer.Changed();
+        HistoryChanged();
     }
     if(on(3)){
         if(smoke||privateWindow)DL::EraseFinished(downloads,since);   // N1 review 1b: kept-aside rows stay
