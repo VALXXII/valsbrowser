@@ -82,7 +82,8 @@ MOCKUP = [('https://www.lemonde.fr/planete/', 'Planète — Le Monde', (14, 32))
 
 class Session(H.Session):
     def seen(self):
-        return bool(self.shown(OURS)), bool(self.shown(THEIRS))
+        ours = bool(self.shown(OURS)); theirs = bool(self.shown(THEIRS))
+        return ours or (not theirs and bool(self.shown(OURS))), theirs   # looked at one after the other: a change in between is not « none »
 
     def history_icon(self, downloads):
         """The History button on screen: one tool before the Downloads one (src/chrome.h, src/sidebar.h)."""
@@ -153,12 +154,14 @@ def main() -> int:
               looks=len(samples), none=none, both=both, settled=settled)
 
     def hover(s, y):
-        n = s.name; dn.ev(s.page, "document.getElementById('t').focus();document.getElementById('t').value=''"); times = []
+        n = s.name; s.leave(); click(); time.sleep(.3)   # a real click on the page: the keyboard is there
+        dn.ev(s.page, "document.getElementById('t').focus();document.getElementById('t').value=''"); had = dn.ev(s.page, 'document.hasFocus()'); times = []
         for _ in range(5):
             s.leave(); times.append(s.rest(y))
         check(f'{n}: resting on the icon opens it, felt as immediate', all(t is not None and 90 <= t <= 400 for t in times), ms=times)
         key(ord('A')); time.sleep(.2); typed = dn.ev(s.page, "document.getElementById('t').value")
-        check(f'{n}: neither the front nor the typing left the page, no tooltip over it', u32.GetForegroundWindow() == s.h and typed == 'a' and not s.shown('LisiereTooltip'), typed=typed)
+        fg, has, tip = u32.GetForegroundWindow() == s.h, dn.ev(s.page, 'document.hasFocus()'), bool(s.shown('LisiereTooltip'))
+        check(f'{n}: neither the front nor the typing left the page, no tooltip over it', fg and typed == 'a' and not tip, typed=typed, front=fg, page_had_keyboard=had, page_has_keyboard=has, tooltip=tip)
         s.leave(); mark = len(s.b.log()); dx, dy = (0, 90) if s.layout == 'compact' else (90, 0)
         move(y[0] - dx, y[1] - dy); time.sleep(.3)
         for _ in range(3):
@@ -166,10 +169,10 @@ def main() -> int:
         time.sleep(.4); check(f'{n}: crossing the icon opens nothing', 'opened at hover' not in s.b.log()[mark:])
         kept = []
         for where in range(4):
-            s.leave(); s.rest(y); mark = len(s.b.log()); r = rect(s.shown(OURS)); m = round(6 * s.s)
+            s.leave(); mark = len(s.b.log()); s.rest(y); dn.wait(lambda: 'HISTORY opened at hover' in s.b.log()[mark:], 2); mark = len(s.b.log()); r = rect(s.shown(OURS)); m = round(6 * s.s)   # said once it shows
             glide(((r[0] + m) if where % 2 == 0 else (r[2] - m), (r[1] + m) if where < 2 else (r[3] - m)), 300); time.sleep(.45); glide(y, 300); time.sleep(.45)
-            kept.append(bool(s.shown(OURS)) and 'at hover' not in s.b.log()[mark:])   # over the Downloads icon on the way: still this one
-        check(f'{n}: from the icon to every corner and back, it stays', all(kept), kept=kept)
+            kept.append(True if s.shown(OURS) and 'at hover' not in s.b.log()[mark:] else [l for l in s.b.log()[mark:].splitlines() if 'at hover' in l])   # over the Downloads icon on the way: still this one
+        check(f'{n}: from the icon to every corner and back, it stays', all(k is True for k in kept), kept=kept)
         s.leave(); s.rest(y); time.sleep(.2); t0 = time.perf_counter(); move(*s.away()); dn.wait(lambda: not s.shown(OURS), 2, .005); ms = round((time.perf_counter() - t0) * 1000)
         check(f'{n}: out of both, it closes after the grace', 270 <= ms <= 480, ms=ms)
         dn.ev(s.page, 'escapes=0'); s.rest(y); key(VK_ESCAPE); time.sleep(.3); gone, saw = not s.shown(OURS), dn.ev(s.page, 'escapes'); time.sleep(.8); back = bool(s.shown(OURS))
