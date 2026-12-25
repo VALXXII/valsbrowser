@@ -28,17 +28,17 @@ inline void DropDamagedBackups(const std::wstring& path) {
     std::error_code ec; const std::filesystem::path p(path); const std::wstring stem = p.filename().wstring() + L".damaged-";
     for (const auto& e : FsSafe::Entries(p.parent_path(), ec)) if (e.path().filename().wstring().rfind(stem, 0) == 0) std::filesystem::remove(e.path(), ec);
 }
-inline Outcome History(const std::wstring& dataDir, const std::wstring& path, std::int64_t since, AddressBar::History& mine, AddressBar::History& base, DWORD timeoutMs = 5000, std::vector<std::wstring>* erased = nullptr, const std::vector<HistoryFile::Removal>* removals = nullptr) {
+inline Outcome History(const std::wstring& dataDir, const std::wstring& path, std::int64_t since, AddressBar::History& mine, AddressBar::History& base, DWORD timeoutMs = 5000, std::vector<std::wstring>* erased = nullptr, const std::vector<HistoryStore::Removal>* removals = nullptr) {
     ProfileStore::Lock lock(dataDir, timeoutMs);
     if (!lock.Held()) return Outcome::Busy;
     // Ticket 255: a damaged file is erased as well: what can be read is kept outside the period, nothing is set aside.
-    HistoryFile::Look look(path, &base);
-    if (look.state != HistoryFile::State::Fine) return look.state == HistoryFile::State::Newer ? Outcome::UnknownFormat : Outcome::Failed;
-    HistoryFile::Waiting waiting(path);   // pages kept beside the file while it was held
+    HistoryStore::Look look(path, &base);
+    if (look.state != HistoryStore::State::Fine) return look.state == HistoryStore::State::Newer ? Outcome::UnknownFormat : Outcome::Failed;
+    HistoryStore::Waiting waiting(path);   // pages kept beside the file while it was held
     if (!waiting.Ready()) return Outcome::Failed;
     waiting.Apply(look.pages);
     AddressBar::History from = base;
-    if (removals) for (const auto& r : *removals) { HistoryFile::Remove(from, r); HistoryFile::Remove(look.pages, r); }
+    if (removals) for (const auto& r : *removals) { HistoryStore::Remove(from, r); HistoryStore::Remove(look.pages, r); }
     AddressBar::History merged = AddressBar::History::Merge(from, mine, look.pages);
     std::vector<std::wstring> gone; for (const auto& v : merged.Items()) if (since <= 0 || v.last >= since) gone.push_back(v.url);
     for (const auto& u : gone) merged.Remove(u);
@@ -47,7 +47,7 @@ inline Outcome History(const std::wstring& dataDir, const std::wstring& path, st
     if (erased) *erased = gone;
     mine = merged; base = merged;
     // The copies set aside, whole (nobody can sort out what cannot be read), and what a killed write left.
-    const bool dropped = waiting.Drop(); return HistoryFile::DropCopies(path) && dropped ? Outcome::Done : Outcome::Failed;
+    const bool dropped = waiting.Drop(); return HistoryStore::DropCopies(path) && dropped ? Outcome::Done : Outcome::Failed;
 }
 
 // Finished downloads started at or after `since` (or with an unknown start; since <= 0: all) are erased;

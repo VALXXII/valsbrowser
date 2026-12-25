@@ -25,11 +25,11 @@ struct HistoryWriteJob{
     AddressBar::History start,base,next;std::wstring dir,file;   // the history as it started, its base (lent: HistoryWriteTake gives it back), what was written
     std::mutex m;bool cancelled=false,begun=false,done=false;    // begun: the profile's lock is held, it goes to its end
     ProfileStore::Result result=ProfileStore::Result::Busy;ProfileStore::Stamp stamp;
-    std::vector<HistoryFile::Removal> removals;HistoryFile::Opened report;
+    std::vector<HistoryStore::Removal> removals;HistoryStore::Opened report;
 };
 struct HistoryWriteState{   // of the profile in the globals
     bool pending=false;std::shared_ptr<HistoryWriteJob> job;
-    std::vector<HistoryFile::Removal> removals;std::vector<unsigned> undone;   // taken out and not yet saved; « Annuler » since
+    std::vector<HistoryStore::Removal> removals;std::vector<unsigned> undone;   // taken out and not yet saved; « Annuler » since
     ULONGLONG since=0,due=0;int tries=0,said=-1;   // saving fails since; the next try; the reason on screen (HistoryNotSaved)
 } historyWrite;
 ULONGLONG historyTicksForTest=0;ULONGLONG HistoryTicks(){return GetTickCount64()+historyTicksForTest;}
@@ -40,8 +40,8 @@ void EachHistory(void(*f)());                   // in each profile's scope (src/
 bool HistorySaved(ProfileStore::Result r){return r==ProfileStore::Result::Written||r==ProfileStore::Result::Unchanged;}
 // Interprocess transaction (src/profile-store.h): visits made here are added to the file's counts,
 // removals here are applied there, and another window's removals are never undone.
-ProfileStore::Result HistoryCommit(const std::wstring& dir,const std::wstring& file,AddressBar::History& from,AddressBar::History& mine,DWORD timeoutMs,const std::vector<HistoryFile::Removal>& removals={},HistoryFile::Opened* report=nullptr){
-    return HistoryFile::Commit(dir,file,from,mine,removals,[](const AddressBar::History& b,const AddressBar::History& m,const AddressBar::History& t){return AddressBar::History::Merge(b,m,t);},timeoutMs,report);
+ProfileStore::Result HistoryCommit(const std::wstring& dir,const std::wstring& file,AddressBar::History& from,AddressBar::History& mine,DWORD timeoutMs,const std::vector<HistoryStore::Removal>& removals={},HistoryStore::Opened* report=nullptr){
+    return HistoryStore::Commit(dir,file,from,mine,removals,[](const AddressBar::History& b,const AddressBar::History& m,const AddressBar::History& t){return AddressBar::History::Merge(b,m,t);},timeoutMs,report);
 }
 void HistorySaveArm(){
     if(!window)return;const ULONGLONG now=HistoryTicks(),at=std::max(now+HistorySaveMs,historyWrite.due);
@@ -49,7 +49,7 @@ void HistorySaveArm(){
     if(SetTimer(window,HistorySaveTimerId,(UINT)(at-now),nullptr)){historySaveArmed=true;historySaveAt=at;}
 }
 // Not saved, or something still waits beside the file: when to try again, and what to say.
-void HistoryNotYet(ProfileStore::Result r,const HistoryFile::Opened& o){
+void HistoryNotYet(ProfileStore::Result r,const HistoryStore::Opened& o){
     auto& w=historyWrite;const ULONGLONG now=HistoryTicks();const bool newer=r==ProfileStore::Result::UnknownFormat;
     if(!w.since){w.since=now;w.tries=0;}
     static const ULONGLONG waits[]={3000,6000,12000,9000,30000};
@@ -61,19 +61,19 @@ void HistoryNotYet(ProfileStore::Result r,const HistoryFile::Opened& o){
 }
 void HistoryTroubleOver(){auto& w=historyWrite;if(w.since)Log(L"HISTORY saved again");w.since=w.due=0;w.tries=0;if(w.said>=0)HistorySavedAgain();w.said=-1;}
 void HistoryIsSaved(){historyWrite.pending=false;historyWrite.removals.clear();historyWrite.undone.clear();HistoryTroubleOver();}
-void HistoryRepairedLog(const HistoryFile::Opened& o){if(o.repaired)Log(L"HISTORY file was damaged: its copy set aside, repaired with what can be read");}
+void HistoryRepairedLog(const HistoryStore::Opened& o){if(o.repaired)Log(L"HISTORY file was damaged: its copy set aside, repaired with what can be read");}
 // What the person takes out is kept until it is saved: the file may hold more than this window could read.
-void HistoryRemoved(HistoryFile::Removal::Kind kind,const std::wstring& what,unsigned gen){
-    if(smoke||privateWindow)return;if(kind==HistoryFile::Removal::Kind::All)historyWrite.removals.clear();
+void HistoryRemoved(HistoryStore::Removal::Kind kind,const std::wstring& what,unsigned gen){
+    if(smoke||privateWindow)return;if(kind==HistoryStore::Removal::Kind::All)historyWrite.removals.clear();
     historyWrite.removals.push_back({kind,what,NativeChrome::DownloadsUI::UnixNowMs(),gen});
 }
 void HistoryRemovalUndone(unsigned gen){if(!smoke&&!privateWindow)historyWrite.undone.push_back(gen);}
-void HistoryRemovalsSettle(){auto& w=historyWrite;w.removals.erase(std::remove_if(w.removals.begin(),w.removals.end(),[&](const HistoryFile::Removal& r){return std::find(w.undone.begin(),w.undone.end(),r.gen)!=w.undone.end();}),w.removals.end());w.undone.clear();}
+void HistoryRemovalsSettle(){auto& w=historyWrite;w.removals.erase(std::remove_if(w.removals.begin(),w.removals.end(),[&](const HistoryStore::Removal& r){return std::find(w.undone.begin(),w.undone.end(),r.gen)!=w.undone.end();}),w.removals.end());w.undone.clear();}
 void LoadHistory(){
     LoadPopularSites();if(smoke||privateWindow)return;   // point 8: a private window shows no history, normal or private
-    ProfileStore::Lock lock(dataDir);auto o=HistoryFile::Open(HistoryFile(),nullptr,lock.Held());
+    ProfileStore::Lock lock(dataDir);auto o=HistoryStore::Open(HistoryFile(),nullptr,lock.Held());
     history=std::move(o.pages);historyBase=history;historySeen={};HistoryRepairedLog(o);
-    if(o.state!=HistoryFile::State::Fine||o.left)HistoryNotYet(o.state==HistoryFile::State::Newer?ProfileStore::Result::UnknownFormat:ProfileStore::Result::Failed,o);
+    if(o.state!=HistoryStore::State::Fine||o.left)HistoryNotYet(o.state==HistoryStore::State::Newer?ProfileStore::Result::UnknownFormat:ProfileStore::Result::Failed,o);
 }
 void HistoryWriteStop(){if(auto job=historyWrite.job){std::lock_guard<std::mutex> guard(job->m);if(!job->begun&&!job->done)job->cancelled=true;}}
 // The write that ended (or was given up) leaves; its result becomes the base, and what changed here since goes on top.
@@ -99,7 +99,7 @@ void SaveHistory(DWORD waitMs){
     HistoryWriteStop();
     ProfileStore::Lock lock(dataDir,waitMs); /* held through the stamp below (the commit re-enters it: same thread) */
     HistoryWriteTake();
-    HistoryFile::Opened report;report.error=ERROR_BUSY;auto r=ProfileStore::Result::Busy;
+    HistoryStore::Opened report;report.error=ERROR_BUSY;auto r=ProfileStore::Result::Busy;
     if(lock.Held()){HistoryRemovalsSettle();r=HistoryCommit(dataDir,HistoryFile(),historyBase,history,5000,historyWrite.removals,&report);}
     historySeen=r==ProfileStore::Result::Unchanged?ProfileStore::StampOf(HistoryFile()):ProfileStore::Stamp{};
     HistoryRepairedLog(report);
@@ -113,7 +113,7 @@ void HistoryFlush(DWORD waitMs=2000){
     if(!w.pending||w.job||smoke||privateWindow)return;
     ProfileStore::Lock lock(dataDir,0);if(!lock.Held())return;
     HistoryRemovalsSettle();
-    if(!HistoryFile::Keep(HistoryFile(),historyBase,history,w.removals)){Log(L"HISTORY not kept beside the file either: the new pages are lost");return;}
+    if(!HistoryStore::Keep(HistoryFile(),historyBase,history,w.removals)){Log(L"HISTORY not kept beside the file either: the new pages are lost");return;}
     historyBase=history;w.removals.clear();w.pending=false;Log(L"HISTORY file held at the close: the new pages wait beside it");
 }
 // Windows ends the session: every profile of the window, the one on screen first, 2 s of waiting in all.

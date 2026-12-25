@@ -1519,7 +1519,7 @@ inline Committed CommitHistory(const std::wstring& dataDir, const std::wstring& 
     using H = AddressBar::History;
     Committed c;
     // The browser's own history commit (src/history-save.h): a damaged file is set aside and repaired first.
-    c.result = HistoryFile::Commit(dataDir, file, base, mine, {},
+    c.result = HistoryStore::Commit(dataDir, file, base, mine, {},
         [&](const H& b, const H& m, const H& t) { H r = H::Merge(b, m, t); c.counts = ApplyHistory(r, visits, beyond, now, excluded); return r; },
         timeoutMs);
     if (!c.Saved()) c.counts = Counts{};

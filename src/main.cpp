@@ -2777,9 +2777,9 @@ std::wstring HrText(HRESULT hr){wchar_t code[16];swprintf(code,16,L"0x%08lX",(un
 void KeepOthersKeptAside(std::vector<DL::Item>& keep);
 bool WipeLocalTraceFiles(){
     if(smoke||privateWindow)return true;
-    HistoryWriteStop();ProfileStore::Lock lock(dataDir);HistoryWriteTake();history.Clear();historyWrite.pending=true; /* a title still to be written never brings a page back; not wiped (busy, a failed write): the next save or the close erases what this window knew */HistoryRemoved(HistoryFile::Removal::Kind::All,L"",0);if(!lock.Held()){Log(L"CLEAR profile busy: files not wiped");HistorySaveArm();return false;}
+    HistoryWriteStop();ProfileStore::Lock lock(dataDir);HistoryWriteTake();history.Clear();historyWrite.pending=true; /* a title still to be written never brings a page back; not wiped (busy, a failed write): the next save or the close erases what this window knew */HistoryRemoved(HistoryStore::Removal::Kind::All,L"",0);if(!lock.Held()){Log(L"CLEAR profile busy: files not wiped");HistorySaveArm();return false;}
     bool ok=true;
-    {std::ostringstream o;AddressBar::History{}.Write(o);if(ProfileStore::WriteAtomic(HistoryFile(),o.str())&&HistoryFile::DropAll(HistoryFile())){historyBase=AddressBar::History{};HistoryIsSaved();}else{ok=false;Log(L"CLEAR history wipe failed");HistorySaveArm();}}
+    {std::ostringstream o;AddressBar::History{}.Write(o);if(ProfileStore::WriteAtomic(HistoryFile(),o.str())&&HistoryStore::DropAll(HistoryFile())){historyBase=AddressBar::History{};HistoryIsSaved();}else{ok=false;Log(L"CLEAR history wipe failed");HistorySaveArm();}}
     {std::vector<DL::Item> keep;for(const auto& d:downloads)if(!DL::Persistent(d)||DL::KeptAside(d))keep.push_back(d);
      KeepOthersKeptAside(keep);   // N1 review 1b: kept-aside rows stay, another window's too (src/download-kept.h)
      std::ostringstream o;DL::WriteHistory(o,keep);if(ProfileStore::WriteAtomic(downloadsFile,o.str())){downloads=keep;downloadsBase.clear();for(const auto& d:keep)if(DL::Persistent(d))downloadsBase.push_back(d);TraceErase::DropDamagedBackups(downloadsFile);}else{ok=false;Log(L"CLEAR downloads wipe failed");}}
@@ -3673,7 +3673,7 @@ void TookFromHistory(std::vector<AddressBar::Visit> pages,const std::wstring& ho
     FinishHistoryRemoval();   // the one before is final now
     const std::wstring site=AddressBar::SiteOf(pages.front().url);const size_t n=pages.size();
     historyUndo.pages=std::move(pages);historyUndo.site=site;historyUndo.profile=dataDir;historyUndo.active=true;const unsigned gen=++historyUndo.gen;
-    HistoryRemoved(host.empty()?HistoryFile::Removal::Kind::Page:HistoryFile::Removal::Kind::Host,host.empty()?historyUndo.pages.front().url:host,gen);SaveHistory();   // review 10: on disk at once
+    HistoryRemoved(host.empty()?HistoryStore::Removal::Kind::Page:HistoryStore::Removal::Kind::Host,host.empty()?historyUndo.pages.front().url:host,gen);SaveHistory();   // review 10: on disk at once
     Log(L"HISTORY removed "+(host.empty()?historyUndo.pages.front().url:host)+L" ("+std::to_wstring(n)+L")");   // i18n-exempt: log
     namespace CT=NativeChrome::ContextToast;CT::Spec s;s.automationId=L"HistoryUndoToast";s.subject=L"history";s.icon=CT::Icon::Trash;s.line=true;s.durationMs=6000;
     s.message=host.empty()?std::wstring(TR(history_page_removed)):TRP(history_site_removed,n,host);s.action=TR(common_undo);

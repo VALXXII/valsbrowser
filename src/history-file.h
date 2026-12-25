@@ -20,7 +20,7 @@
 #include "fs-safe.h"
 #include "profile-store.h"
 
-namespace HistoryFile {
+namespace HistoryStore {
 using AddressBar::History;
 enum class State { Fine, Held, Newer, Failed };
 
@@ -197,4 +197,4 @@ ProfileStore::Result Commit(const std::wstring& dataDir, const std::wstring& pat
     if (report) { o.pages.Clear(); *report = std::move(o); }
     return result;
 }
-} // namespace HistoryFile
+} // namespace HistoryStore
