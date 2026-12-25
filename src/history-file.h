@@ -132,12 +132,10 @@ private:
 // The caller holds the profile's lock. What this window changed since `base` joins what already waits there.
 inline bool Keep(const std::wstring& path, const History& base, const History& mine, const std::vector<Removal>& removals) {
     using NativeChrome::Downloads::ToUtf8;
-    const std::wstring file = path + L".waiting"; std::string text; if (!ProfileStore::ReadAll(file, text)) return false;
-    if (!text.empty() && text.back() != '\n') text += '\n';
-    History from = base; std::ostringstream add;
+    History from = base; std::ostringstream add; bool all = false;
     for (const auto& r : removals) {
         Remove(from, r);
-        if (r.kind == Removal::Kind::All) { text.clear(); add.str(""); add << "*\t" << r.time << '\n'; }   // nothing from before it stays, here either
+        if (r.kind == Removal::Kind::All) { all = true; add.str(""); add << "*\t" << r.time << '\n'; }   // nothing from before it stays, here either
         else add << (r.kind == Removal::Kind::Page ? '-' : '=') << '\t' << r.time << '\t' << ToUtf8(r.what) << '\n';
     }
     for (const auto& v : mine.Items()) {
@@ -145,10 +143,13 @@ inline bool Keep(const std::wstring& path, const History& base, const History& m
         if (fresh > 0) { History one; one.Restore({v.url, v.title, fresh, v.last}); const std::string line = Text(one); add << "+\t" << line.substr(line.find('\n') + 1); }
     }
     if (add.str().empty()) return true;
+    const std::wstring file = path + L".waiting"; std::string text;
+    if (!all && !ProfileStore::ReadAll(file, text)) return false;
+    if (!text.empty() && text.back() != '\n') text += '\n';
     text += add.str();
     // A file held for weeks: the oldest pages leave, never a removal.
     std::size_t lines = static_cast<std::size_t>(std::count(text.begin(), text.end(), '\n'));
-    if (lines > 3 * History::Limit) { std::istringstream in(text); std::string kept; for (std::string line; std::getline(in, line);) { if (lines > 3 * History::Limit && line[0] == '+') { --lines; continue; } kept += line + '\n'; } text = std::move(kept); }
+    if (lines > 3 * History::Limit) { std::istringstream in(text); std::string kept; for (std::string line; std::getline(in, line);) { if (lines > 3 * History::Limit && line.rfind("+\t", 0) == 0) { --lines; continue; } kept += line + '\n'; } text = std::move(kept); }
     return ProfileStore::WriteAtomic(file, text);
 }
 

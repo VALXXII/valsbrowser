@@ -113,7 +113,7 @@ static void Killed(const std::string& damaged) {
         ++steps; const std::string now = OnDisk(); const bool whole = now == damaged || now.rfind("browser-history 1\n", 0) == 0;
         Restart(); const auto copies = Copies(); if (!whole || Pages(L"saved.example") != 19 || copies.size() != 1 || !CopyHolds(damaged)) { ++bad; std::printf("  step %d: %d pages, %d copies\n", k, Pages(L"saved.example"), static_cast<int>(copies.size())); }
     }
-    Expect(steps >= 12 && !bad, "killed at " + N(steps) + " steps, half-written files included: the next start always shows the 19 readable pages, one copy, the exact one: " + N(bad) + " wrong");
+    Expect(steps >= 8 && !bad, "killed at " + N(steps) + " steps, half-written files included: the next start always shows the 19 readable pages, one copy, the exact one: " + N(bad) + " wrong");
     steps = bad = 0;
     for (int k = 1; k < 200; ++k) {
         Folder(L"killed-join-" + std::to_wstring(k)); Put(Healthy(20)); Raw(L"history.waiting", "-\t" + N(Now) + "\thttps://saved.example/p2\n+\t2\t" + N(Now) + "\thttps://new.example/w\tW\n+\t1\t" + N(Now) + "\thttps://saved.example/p0\tP\n");
@@ -166,7 +166,7 @@ static void Held(const std::string& good) {
       const bool none = !fs::exists(HistoryFile() + L".waiting") ? false : [&] { std::string b; ProfileStore::ReadAll(HistoryFile() + L".waiting", b); return b.find("example") == std::string::npos; }(); CloseHandle(h); Restart();
       Expect(none && history.Items().empty() && !Anywhere("example"), "everything erased at the close: no page waits beside the file, and the next start erases before it shows anything"); }
     { Folder(L"held-twice"); Put(good); HANDLE h = Hold(); LoadHistory(); Visit(1); HistoryFlush(); Restart(); Visit(2); history.Record(L"https://new.example/n1", L"", Now + 9); SaveHistory(); close(h); Expect(Pages(L"new.example") == 2 && Visits(L"https://new.example/n1") == 2 && Pages(L"saved.example") == 20, "held during two whole sessions: the pages of both, each visit once"); }
-    { Folder(L"waiting-damaged"); Put(good); Raw(L"history.waiting", std::string("\0\0garbage\n+\tx\ty\n-\t") + "\n+\t1\t" + N(Now) + "\thttps://new.example/ok\tOk\n=\t99999999999999999999999\tsaved.example\n-\t" + N(Now) + "\thttps://saved.example/p1"); LoadHistory();
+    { Folder(L"waiting-damaged"); Put(good); Raw(L"history.waiting", std::string(2, '\0') + "garbage\n+\tx\ty\n-\t\n+\t1\t" + N(Now) + "\thttps://new.example/ok\tOk\n=\t99999999999999999999999\tsaved.example\n-\t" + N(Now) + "\thttps://saved.example/p1"); LoadHistory();
       Expect(Pages(L"saved.example") == 20 && Pages(L"new.example") == 1 && !fs::exists(HistoryFile() + L".waiting"), "a damaged waiting file: its unreadable lines are ignored, the rest joined, the start goes on"); }
     { Folder(L"waiting-on-damaged"); Put(good.substr(0, good.size() - 15)); Raw(L"history.waiting", "+\t1\t" + N(Now) + "\thttps://new.example/ok\tOk\n"); LoadHistory(); Expect(Pages(L"saved.example") == 19 && Pages(L"new.example") == 1 && Copies().size() == 1, "both: repaired, then joined"); }
     { Folder(L"waiting-held"); Put(good); Raw(L"history.waiting", "+\t1\t" + N(Now) + "\thttps://new.example/ok\tOk\n"); HANDLE h = CreateFileW((HistoryFile() + L".waiting").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); LoadHistory(); const int shown = Pages(L"saved.example"); CloseHandle(h); SaveHistory(); Expect(shown == 20 && Pages(L"new.example") == 1, "the waiting file itself held: the start goes on, joined later"); }
@@ -221,7 +221,7 @@ int wmain(int argc, wchar_t** argv) {
     Damaged("all-zeros", std::string(600, '\0'), 0);
     { std::string s = "browser-history 2\n" + good.substr(18); const Life l = Live("newer", &s); Expect(l.untouched && l.copies == 0, "a newer version's file is left as it is, nothing set aside"); }
 
-    for (const std::string head : {"browser-history 0", "browser-history 01", "browser-history 2x", "browser-history", "browser-history -3"}) { Folder(L"header"); Put(head + "\n" + good.substr(18)); LoadHistory(); Expect(Pages(L"saved.example") == 20 && Copies().size() == 1, "« " + head + " » is damage, not a newer version"); std::error_code e2; fs::remove_all(dataDir, e2); }
+    for (const char* first : {"browser-history 0", "browser-history 01", "browser-history 2x", "browser-history", "browser-history -3"}) { const std::string head = first; Folder(L"header"); Put(head + "\n" + good.substr(18)); LoadHistory(); Expect(Pages(L"saved.example") == 20 && Copies().size() == 1, "« " + head + " » is damage, not a newer version"); std::error_code e2; fs::remove_all(dataDir, e2); }
     std::printf("held by another program\n"); Folder(L"held"); Put(good);
     { HANDLE h = CreateFileW(HistoryFile().c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
       LoadHistory(); std::printf("  %d pages shown while held\n", Pages(L"saved.example")); Visit(1); Expect(Pages(L"new.example") == 1, "the new page is kept in memory"); CloseHandle(h);

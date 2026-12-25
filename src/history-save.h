@@ -34,7 +34,7 @@ struct HistoryWriteState{   // of the profile in the globals
 } historyWrite;
 ULONGLONG historyTicksForTest=0;ULONGLONG HistoryTicks(){return GetTickCount64()+historyTicksForTest;}
 bool HistoryNotSaved(int why);void HistorySavedAgain();   // the toast (src/tabs-integration.h)
-bool historySaveArmed=false;ULONGLONG historySaveAt=0;                    // one timer for every profile of the window
+bool historySaveArmed=false;ULONGLONG historySaveAt=0;   // one timer for every profile of the window
 std::function<void()> historyWriteHeldForTest;  // host tests: the worker, its lock taken, before it writes
 void EachHistory(void(*f)());                   // in each profile's scope (src/profile-workspace.h)
 bool HistorySaved(ProfileStore::Result r){return r==ProfileStore::Result::Written||r==ProfileStore::Result::Unchanged;}
@@ -59,7 +59,7 @@ void HistoryNotYet(ProfileStore::Result r,const HistoryStore::Opened& o){
     if(why!=w.said&&(why==1||why==2||why==4||now>=w.since+HistoryHeldMs)&&HistoryNotSaved(why))w.said=why;
     if(w.pending)HistorySaveArm();
 }
-void HistoryTroubleOver(){auto& w=historyWrite;if(w.since)Log(L"HISTORY saved again");w.since=w.due=0;w.tries=0;if(w.said>=0)HistorySavedAgain();w.said=-1;}
+void HistoryTroubleOver(){auto& w=historyWrite;if(w.since){Log(L"HISTORY saved again");HistorySavedAgain();}w.since=w.due=0;w.tries=0;w.said=-1;}
 void HistoryIsSaved(){historyWrite.pending=false;historyWrite.removals.clear();historyWrite.undone.clear();HistoryTroubleOver();}
 void HistoryRepairedLog(const HistoryStore::Opened& o){if(o.repaired)Log(L"HISTORY file was damaged: its copy set aside, repaired with what can be read");}
 // What the person takes out is kept until it is saved: the file may hold more than this window could read.
@@ -111,7 +111,7 @@ void HistoryTryAgain(){historyWrite.said=-1;SaveHistory();if(!WorkspaceParked())
 void HistoryFlush(DWORD waitMs=2000){
     auto& w=historyWrite;if(w.pending||w.job)SaveHistory(waitMs);
     if(!w.pending||w.job||smoke||privateWindow)return;
-    ProfileStore::Lock lock(dataDir,0);if(!lock.Held())return;
+    ProfileStore::Lock lock(dataDir,0);if(!lock.Held()){Log(L"HISTORY profile busy at the close: nothing kept beside the file");return;}
     HistoryRemovalsSettle();
     if(!HistoryStore::Keep(HistoryFile(),historyBase,history,w.removals)){Log(L"HISTORY not kept beside the file either: the new pages are lost");return;}
     historyBase=history;w.removals.clear();w.pending=false;Log(L"HISTORY file held at the close: the new pages wait beside it");
