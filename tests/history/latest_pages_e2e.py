@@ -1,6 +1,6 @@
 """The small « Historique » window opened by resting on its icon (ticket 252): real window, real pointer.
 
-    python tests/history/latest_pages_e2e.py --app <built app dir> --out <dir> [--only top,side,compact,pictures,focus,few,damaged,full]
+    python tests/history/latest_pages_e2e.py --app <built app dir> --out <dir> [--only top,side,compact,morph,after,pictures,focus,few,damaged,full]
 
 A SCREEN test, as tests/downloads/hover_drag_e2e.py, whose session, pointer and keyboard it uses (never the owner's computer).
 One browser per layout: tabs on top (light page), normal column (dark page), compact column (light page, reduced motion).
@@ -12,6 +12,11 @@ One browser per layout: tabs on top (light page), normal column (dark page), com
   - Échap:   closes it and nothing else; a click on the icon keeps it, the next one closes it;
   - rows:    a click opens the page here, « + » in a new tab, « x » removes it with its « Annuler », which puts it back;
              « Voir tout » and Ctrl+H open the full history;
+  - morph:   the same change seen on the composed screen, one look per composition: the frame's top and bottom, read from the
+             picture itself (never the window's rectangle: it is larger, transparent around the frame), slowly, then back and
+             forth before each change ends; no jump, never a gap; what the frame has left is the page's again; reduced motion;
+  - after:   a window that took the other one's place, against one opened as usual, pixel by pixel on the screen, its corners
+             and what is around it included: as it landed, then a page removed, a file downloaded; its « Voir tout »;
   - pictures: the three layouts at the mockup's size, light and dark page, with the mockup's pages;
   - focus:   Mode Focus: from the column at the window's edge, the icon opens it, it stays under the pointer;
   - few:     the last page removed: the empty window; damaged: a file with unreadable lines shows its readable pages, one
@@ -52,6 +57,10 @@ class Fixture(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         name = self.path.strip('/').split('?')[0]
+        if name.startswith('doc'):
+            body = b'%PDF-1.4 fake ' + name.encode() * 200
+            self.send_response(200); self.send_header('Content-Type', 'application/pdf'); self.send_header('Content-Disposition', f'attachment; filename="{name}"'); self.send_header('Content-Length', str(len(body)))
+            self.end_headers(); self.wfile.write(body); return
         if name != 'page' and not name.startswith('p'):
             self.send_response(404); self.send_header('Content-Length', '0'); self.end_headers(); return
         body = PAGE.format(title='Page ' + name, back='#0F1115' if DARK['on'] else '#FFFFFF').encode()
@@ -153,6 +162,101 @@ def main() -> int:
         check(f'{s.name}: from one icon to the other, one window replaces the other: never none, one once settled', not none and settled == [(False, True), (True, False)] * 4,
               looks=len(samples), none=none, both=both, settled=settled)
 
+    def watch(s, box, act, picture=None):
+        """act() while each composition of the screen is looked at: [(seconds, top, bottom, whole)], None without a frame.
+        One column of pixels, where the windows show nothing but their canvas, over a white page."""
+        l, t, r, b = box; x = r - 7; strip = fastgrab.Grabber((x, t - 12, x + 1, b + 12)); full = fastgrab.Grabber((l - 12, t - 12, r + 12, b + 12)) if picture else None
+        looks, shots, stop, start = [], [], threading.Event(), time.perf_counter()
+
+        def look():
+            while not stop.is_set():
+                ctypes.windll.dwmapi.DwmFlush(); at = time.perf_counter() - start; looks.append((at, strip.grab()))
+                if full and len(shots) < 90:
+                    shots.append((at, full.grab()))
+        t1 = threading.Thread(target=look); t1.start()
+        try:
+            act()
+        finally:
+            stop.set(); t1.join()
+        seen = []
+        for at, raw in looks:
+            dark = [i for i in range(len(raw) // 4) if max(raw[4 * i:4 * i + 3]) < 48]
+            seen.append((at, t - 12 + dark[0], t - 12 + dark[-1] + 1, len(dark) == dark[-1] - dark[0] + 1) if dark else (at, None, None, False))
+        if full:
+            moving = [i for i in range(1, len(seen)) if seen[i][1:3] != seen[i - 1][1:3] and i < len(shots)]
+            if moving:
+                first, last = max(0, moving[0] - 1), min(len(shots) - 1, moving[-1] + 1)
+                for k in range(5):
+                    full.image(shots[first + (last - first) * k // 4][1]).save(out / f'{picture}-{k + 1}.png')
+            full.close()
+        strip.close(); return seen
+
+    def morph(s, y, d, reduced=False):
+        """y, d: the two icons. The frame may go no faster than its spring does (DrawerMotion::fold: omega / e of the way)."""
+        n = s.name; s.leave(); s.rest(d, THEIRS); time.sleep(.5); theirs = rect(s.shown(THEIRS)); s.leave(); s.rest(y); time.sleep(.5); ours = rect(s.shown(OURS))
+        box = (min(ours[0], theirs[0]), min(ours[1], theirs[1]), max(ours[2], theirs[2]), max(ours[3], theirs[3])); way = max(abs(ours[1] - theirs[1]), abs(ours[3] - theirs[3])); fastest = 6.2832 / .26 / 2.7183 * way
+
+        def judge(name, seen, ends):
+            gaps = sum(1 for p in seen if p[1] is None); torn = sum(1 for p in seen if p[1] is not None and not p[3]); jumps, steps = [], []
+            for p, q in zip(seen, seen[1:]):
+                if p[1] is None or q[1] is None:
+                    continue
+                step = max(abs(q[1] - p[1]), abs(q[2] - p[2])); steps.append(step)
+                if not reduced and step > fastest * (q[0] - p[0] + .034) + 4:   # two compositions late at most
+                    jumps.append((round(q[0], 3), p[1:3], q[1:3]))
+            fixed = s.layout == 'compact' or len({p[1] if s.layout == 'top' else p[2] for p in seen if p[1] is not None}) == 1
+            places_ = {p[1:3] for p in seen if p[1] is not None}
+            check(f'{n}: {name}: no jump, never a gap, whole', not gaps and not torn and not jumps and fixed and ends(seen) and (reduced or len(places_) > 4),
+                  looks=len(seen), places=len(places_), gaps=gaps, torn=torn, largest_step=max(steps, default=0), jumps=jumps[:4], common_edge_still=fixed, last=seen[-1][1:3], ours=(ours[1], ours[3]), downloads=(theirs[1], theirs[3]))
+            res.setdefault('morph', {})[f'{n} {name}'] = [(round(p[0] * 1000), p[1], p[2]) for p in seen]
+        near = lambda p, r: p[1] is not None and abs(p[1] - r[1]) <= 3 and abs(p[2] - r[3]) <= 3   # the corner's rounding, seen from this column
+        judge('from History to Downloads', watch(s, box, lambda: (time.sleep(.1), glide(d, 60), time.sleep(.9)), f'{n}-to-downloads'), lambda seen: near(seen[-1], theirs))
+        if not reduced:   # the frame is shorter than its window now: what it left is the page's (and the column's)
+            dn.ev(s.page, "window.presses=0;addEventListener('mousedown',()=>++presses)"); up = (theirs[3] + ours[3]) // 2 if s.layout == 'top' else (ours[1] + theirs[1]) // 2
+            under = u32.GetAncestor(u32.WindowFromPoint(W.POINT(theirs[0] + 60, up)), 2) == s.h; glide((theirs[2] - 12, up), 60); time.sleep(.05); click(); time.sleep(.3)
+            hit = dn.ev(s.page, 'presses'); check(f'{n}: a click where the frame was reaches the page, or the browser under it', hit == 1 and under, page_presses=hit, browser_under=under)
+            s.leave(); s.rest(y); glide(d, 60); time.sleep(.9); near_ = (theirs[2] - 12, theirs[1] - 3) if s.layout != 'top' else (theirs[2] - 12, theirs[3] + 3); glide(near_, 60); time.sleep(.05); click(); time.sleep(.3)
+            hit = dn.ev(s.page, 'presses'); check(f'{n}: three pixels beside the frame: the page too', hit == 2, page_presses=hit); s.front(); s.leave(); s.rest(d, THEIRS); time.sleep(.5)
+        judge('from Downloads to History', watch(s, box, lambda: (time.sleep(.1), glide(y, 60), time.sleep(.9)), f'{n}-to-history'), lambda seen: near(seen[-1], ours))
+        turns = []
+
+        def trips():
+            for i in range(10):
+                glide(d if i % 2 == 0 else y, 50); time.sleep((.17, .2, .24, .19, .28)[i % 5])
+            time.sleep(.9)
+        seen = watch(s, box, trips); s_settled = s.seen(); heights = [p[2] - p[1] for p in seen if p[1] is not None]
+        for a, b, c in zip(heights, heights[1:], heights[2:]):
+            if (b - a) * (c - b) < 0:
+                turns.append(b)
+        judge('back and forth, ten times', seen, lambda q: near(q[-1], ours)); check(f'{n}: back and forth: one window at the end', s_settled == (True, False), turned_on_the_way_at=turns)
+        glide(d, 60); dn.wait(lambda: s.shown(THEIRS), 1, .005); time.sleep(.06); l, t, r, b = theirs; glide(((l + r) // 2, (t + b) // 2), 200); time.sleep(.9)
+        check(f'{n}: the pointer that goes into the window while it changes keeps it', bool(s.shown(THEIRS)) and not s.shown(OURS))
+        glide(y, 120); dn.wait(lambda: s.shown(OURS), 1.5, .005); time.sleep(.05); key(VK_ESCAPE); time.sleep(.3); check(f'{n}: Échap on the way closes it', s.seen() == (False, False)); s.leave()
+
+    def after(s, y, d):
+        """The picture on screen of a window that took the other one's place, and of the same one opened as usual."""
+        n = s.name; from PIL import ImageChops
+        s.download('doc1.pdf'); time.sleep(.6); s.front(); s.leave(); s.download('doc2.pdf'); time.sleep(.6); s.front(); s.leave()
+        s.rest(d, THEIRS); time.sleep(.6); theirs = rect(s.shown(THEIRS)); s.leave(); s.rest(y); time.sleep(.6); ours = rect(s.shown(OURS)); s.leave()
+        box = (min(ours[0], theirs[0]) - 14, min(ours[1], theirs[1]) - 14, max(ours[2], theirs[2]) + 14, max(ours[3], theirs[3]) + 14)
+
+        def shot(tag):
+            g = fastgrab.Grabber(box); im = g.image(g.grab()); g.close(); im.save(out / f'{n}-{tag}.png'); return im
+
+        def alike(what, tag, target, cls):
+            move(*target); time.sleep(.6); drawn = shot(tag + '-changed'); s.front() if u32.GetForegroundWindow() != s.h else None; s.leave(); s.rest(target, cls); time.sleep(.7); plain = shot(tag + '-usual')
+            off = ImageChops.difference(drawn, plain); worst = max(b for _, b in off.getextrema()); check(f'{n}: {what}: the same picture as a window opened as usual, around it too', worst <= 2, off_by=worst, where=off.point(lambda v: 255 if v > 2 else 0).getbbox())
+        s.rest(d, THEIRS); time.sleep(.4); glide(y, 60); time.sleep(.9); alike('to History', 'history', y, OURS)
+        s.leave(); s.rest(y); time.sleep(.4); glide(d, 60); time.sleep(.9); alike('to Downloads', 'downloads', d, THEIRS)
+        s.leave(); s.rest(d, THEIRS); time.sleep(.4); glide(y, 60); time.sleep(.9); cross = (ours[0] + round(234 * s.s), ours[1] + round(80 * s.s)); glide((ours[0] + round(80 * s.s), cross[1]), 200); time.sleep(.3); glide(cross, 100); time.sleep(.4)
+        mark = len(s.b.log()); click(); time.sleep(.8); removed = 'HISTORY removed ' in s.b.log()[mark:]; time.sleep(6.6); check(f'{n}: « x » after a change removes the page, the window stays', removed and bool(s.shown(OURS))); alike('a page removed after a change', 'removed', y, OURS)
+        s.leave(); s.rest(y); time.sleep(.4); glide(d, 60); time.sleep(.9); mark = len(s.b.log()); dn.ev(s.page, f"location.href='{s.base}/doc3.pdf'"); came = dn.wait(lambda: 'DOWNLOAD state=2 doc3.pdf' in s.b.log()[mark:], 25); time.sleep(1.2)
+        check(f'{n}: a file comes after a change, the window stays', bool(came) and bool(s.shown(THEIRS))); alike('a file downloaded after a change', 'arrived', d, THEIRS); s.front()
+        s.leave(); s.rest(d, THEIRS); time.sleep(.5); full = rect(s.shown(THEIRS)); s.leave(); s.rest(y); time.sleep(.4); glide(d, 60); time.sleep(.9); link = (full[0] + round(40 * s.s), full[3] - round(24 * s.s)); glide(link, 150); time.sleep(.3)
+        seen = watch(s, full, lambda: (time.sleep(.1), click(), time.sleep(1.0)), f'{n}-view-all'); drawer = s.shown('LisiereDownloadsDrawer'); tops = [p[1:3] for p in seen if p[1] is not None]
+        check(f'{n}: « Voir tout » after a change: the drawer grows out of the frame', bool(drawer) and not s.shown(THEIRS) and abs(tops[0][0] - full[1]) <= 3 and (s.layout != 'top' or all(p[1] is not None for p in seen)), first=tops[0], frame=(full[1], full[3]), places=len(set(tops)))
+        key(VK_ESCAPE); time.sleep(.8)
+
     def hover(s, y):
         n = s.name; s.leave(); click(); time.sleep(.3)   # a real click on the page: the keyboard is there
         dn.ev(s.page, "document.getElementById('t').focus();document.getElementById('t').value=''"); had = dn.ev(s.page, 'document.hasFocus()'); times = []
@@ -216,6 +320,22 @@ def main() -> int:
                     places(s, y, d); hover(s, y); change(s, y, d); rows(s, y)
             finally:
                 key(VK_CONTROL, False); H.button(False); s.b.close()
+        for name, layout, extra in (('morph-top', 'top', ''), ('morph-side', 'side', ''), ('morph-compact', 'compact', ''), ('morph-less', 'compact', 'reduce-motion=1\n')) if not only or 'morph' in only else ():
+            DARK['on'] = False; HISTORY['text'] = history_of(local_pages(base, 8)); s = Session(src, out, name, base, layout, extra_settings=extra)
+            try:
+                y, d = icons(s)
+                if y:
+                    morph(s, y, d, bool(extra))
+            finally:
+                s.b.close()
+        for name, layout in (('after-top', 'top'), ('after-compact', 'compact'), ('after-side', 'side')) if not only or 'after' in only else ():
+            DARK['on'] = False; HISTORY['text'] = history_of(local_pages(base, 8)); s = Session(src, out, name, base, layout)
+            try:
+                y, d = icons(s)
+                if y:
+                    after(s, y, d)
+            finally:
+                s.b.close()
         for name, layout, _, extra in layouts if not only or 'pictures' in only else ():
             HISTORY['text'] = history_of([(url, title, today(*at)) for url, title, at in MOCKUP])   # the mockup's pages, none is opened
             for page in ('light', 'dark'):
@@ -240,6 +360,9 @@ def main() -> int:
                 if opened:
                     s.picture('rest'); glide(s.part(80, 1), 250); time.sleep(.8)
                 check('focus: from the column at the edge, the icon opens it, it stays under the pointer', opened and s.shown(OURS))
+                if opened:   # Mode Focus: the same change, the column staying there
+                    glide(at, 200); time.sleep(.4); ours = rect(s.shown(OURS)); seen = watch(s, ours, lambda: (time.sleep(.1), glide(d, 60), time.sleep(.9), glide(at, 60), time.sleep(.9)), 'focus-change')
+                    spots = {p[1:3] for p in seen if p[1] is not None}; check('focus: to Downloads and back: never a gap', all(p[1] is not None and p[3] for p in seen) and len(spots) > 8 and s.seen() == (True, False), looks=len(seen), places=len(spots))
                 move(*s.away()); check('focus: the pointer out, it closes', dn.wait(lambda: not s.shown(OURS), 2))
             finally:
                 s.b.close()

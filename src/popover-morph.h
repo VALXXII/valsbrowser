@@ -71,7 +71,9 @@ class Morph {
             for (auto& p : out.pixels) p |= 0xFF000000u;   // the window's own target keeps no alpha
             cpu->Unmap();
         }
-        if (cpu) cpu->Release(); if (dc) dc->Release(); if (copy) copy->Release();
+        if (cpu) { cpu->Release(); }
+        if (dc) { dc->Release(); }
+        if (copy) { copy->Release(); }
         return out;
     }
     static void Veil(HWND window, bool veiled) { SetLayeredWindowAttributes(window, NativeUI::drawerKey, 0, veiled ? LWA_COLORKEY | LWA_ALPHA : LWA_COLORKEY); }
@@ -137,7 +139,7 @@ public:
         auto* target = chrome.RenderTarget(); auto* brush = chrome.SolidBrush(); if (!target || !brush) return;
         if (!staged_) {
             if (taking_) { target->SetTransform(D2D1::IdentityMatrix()); Canvas(target); content(false); *taking_ = Read(chrome, {0, 0, rest.right - rest.left, rest.bottom - rest.top}); }
-            content(true); return;
+            content(true); if (whole_) *whole_ = Read(chrome, {0, 0, rest.right - rest.left, rest.bottom - rest.top}); return;
         }
         float dx = 96, dy = 96; target->GetDpi(&dx, &dy); const float k = 96 / dx, t = track_.At(now);
         RECT f = track_.Frame(rest, now); OffsetRect(&f, -stage_.left, -stage_.top); const D2D1_RECT_F frame = D2D1::RectF(f.left * k, f.top * k, f.right * k, f.bottom * k);

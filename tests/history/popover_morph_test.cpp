@@ -155,6 +155,18 @@ struct Duo {
     void Step(bool history) { const auto now = Motion::Now(); if (history) h.Frame(now); else d.Frame(now); ms.push_back(std::chrono::duration<double, std::milli>(Motion::Now() - now).count()); }
     void Run(bool history, int for_ = 2000) { const auto until = Motion::Now() + Motion::Milliseconds(for_); while (MorphOf(history).Due() && Motion::Now() < until) { Step(history); Sleep(4); } }
 };
+// Two pictures of the same window, one drawn inside a larger one at (x, y): the same pixels, the hairline included; where the
+// window's region cuts the corners of the ordinary one, the larger one shows the transparent colour.
+static bool Alike(const PM::Picture& drawn, int x, int y, const PM::Picture& plain, int& worst) {
+    worst = 255; if (!drawn || !plain) return false;
+    worst = 0; bool cut = true; HRGN shape = CreateRoundRectRgn(0, 0, plain.width + 1, plain.height + 1, 16, 16);   // 8 DIP at 100 %
+    for (int j = 0; j < drawn.height; ++j) for (int i = 0; i < drawn.width; ++i) {
+        const UINT32 p = drawn.pixels[static_cast<size_t>(j) * drawn.width + i]; const int u = i - x, v = j - y;
+        if (u < 0 || v < 0 || u >= plain.width || v >= plain.height || !PtInRegion(shape, u, v)) { cut = cut && p == 0xFFFF00FFu; continue; }
+        worst = std::max(worst, Far(p, plain.pixels[static_cast<size_t>(v) * plain.width + u]));
+    }
+    DeleteObject(shape); return cut && worst <= 1;
+}
 static bool Shown(HWND h) { return IsWindowVisible(h) != FALSE; }
 static bool Layered(HWND h) { return (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_LAYERED) != 0; }
 
@@ -196,9 +208,25 @@ static void WindowChecks(const std::wstring& root) {
         }
         // A page arrives on the way: the frame goes on to its new height.
         { Duo v(root, l, 1, 1); v.Show(false, nullptr); v.Change(true); for (int i = 0; i < 8; ++i) { v.Step(true); Sleep(4); } const RECT before = v.Frame(true, Motion::Now());
-          for (const wchar_t* url : {L"https://a.example/", L"https://b.example/", L"https://c.example/"}) v.pages.Record(url, L"Nouvelle", DownloadsUI::UnixNowMs()); v.h.Changed(); const RECT after = v.Frame(true, Motion::Now());
+          for (const wchar_t* url : {L"https://a.example/", L"https://b.example/", L"https://c.example/"}) v.pages.Record(url, L"Nouvelle", DownloadsUI::UnixNowMs());
+          v.h.Changed(); const RECT after = v.Frame(true, Motion::Now());
           Expect(still || std::abs(H(after) - H(before)) <= 24, name + "a page arrives on the way: no jump"); for (int i = 0; i < 160; ++i) { v.Step(true); Sleep(4); }
           Expect(Same(v.Frame(true, Motion::Now()), own[1]) && PM::Inside(v.MorphOf(true).StageForTest(), own[1]) && Shown(v.Of(true)), name + "and it lands at its new height"); }
+        // After a change the window is the same as one opened as usual, whatever happens in it.
+        { Duo v(root, l, 2, 5); int worst = 0; auto run = [&](bool history) { for (int i = 0; i < 130; ++i) { v.Step(history); Sleep(4); } };
+          auto same = [&](bool history, const std::string& what) {   // against a window opened now, as usual, with the same content
+            run(history); const auto now = Motion::Now(); const RECT f = v.Frame(history, now), stage = v.MorphOf(history).StageForTest(); const bool staged = v.MorphOf(history).Staged(); const auto drawn = history ? v.h.PictureForTest(now) : v.d.PictureForTest(now);
+            v.Close(history); v.Show(history, nullptr); run(history); RECT usual{}; GetWindowRect(v.Of(history), &usual); const auto plain = history ? v.h.PictureForTest(Motion::Now()) : v.d.PictureForTest(Motion::Now());
+            const bool alike = Alike(drawn, f.left - stage.left, f.top - stage.top, plain, worst); Expect(staged && Same(f, usual) && alike, name + what + ": the same place and picture as one opened as usual (off by " + std::to_string(worst) + ")"); };
+          v.Show(false, nullptr); v.Change(true); same(true, "after a change, History");
+          v.Change(false); same(false, "after a change, Downloads");
+          v.Change(true); run(true); v.pages.Remove(L"https://github.com/"); v.h.Changed(); same(true, "then a page removed");
+          v.Change(false); run(false); { auto more = Files(3); v.files.insert(v.files.begin(), more[2]); } v.d.Changed(); same(false, "then a download arrives");
+          v.Change(true); run(true); while (!v.pages.Items().empty()) { const std::wstring url = v.pages.Items().front().url; v.pages.Remove(url); } v.h.Changed(); same(true, "then the last page removed");
+          for (const wchar_t* url : {L"https://a.example/", L"https://b.example/", L"https://c.example/", L"https://d.example/"}) v.pages.Record(url, L"Nouvelle", DownloadsUI::UnixNowMs());
+          v.h.Changed();
+          v.Change(false); v.Step(false); v.files.clear(); v.d.Changed(); same(false, "the list emptied on the way");
+          v.Change(true); RECT at{}; GetWindowRect(v.Of(true), &at); SendMessageW(v.Of(true), WM_DPICHANGED, MAKEWPARAM(96, 96), reinterpret_cast<LPARAM>(&at)); same(true, "Windows announces a scale on the way"); }
         // Closed on the way (Échap), kept on the way, opened again.
         w.Show(false, nullptr); w.Change(true); w.Step(true); w.Close(true); Expect(!Shown(w.Of(true)) && !Layered(w.Of(true)) && !w.MorphOf(true).Staged(), name + "closed on the way: nothing left");
         w.Show(true, nullptr); RECT r{}; GetWindowRect(w.Of(true), &r); Expect(Same(r, own[1]), name + "opened again: the usual window"); w.Close(true);
