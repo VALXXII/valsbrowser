@@ -1,6 +1,6 @@
 """How the Downloads icon leaves its ring when the downloads end (tickets 251 and 254): real window, real pointer.
 
-    python tests/downloads/icon_end_e2e.py --app <built app dir> --out <dir> [--layouts top,side] [--only done,hover,after,two,again,resumed,cancelled,failed,held]
+    python tests/downloads/icon_end_e2e.py --app <built app dir> --out <dir> [--layouts top,side] [--only done,hover,after,two,again,resumed,ranged,cancelled,failed,held]
 
 A SCREEN test, like hover_drag_e2e.py (its helpers): the server's `screen` queue, never the owner's computer. The screen
 around the icon is copied as fast as it can while a download ends, then read frame by frame:
@@ -10,13 +10,15 @@ around the icon is copied as fast as it can while a download ends, then read fra
   - after:     the same with the pointer arriving on the icon just after the end;
   - two:       two downloads at once: the first end keeps the ring, the last one plays the whole end, once;
   - again:     a download that starts and ends while the icon still plays the end of the one before: the end once more;
-  - resumed:   the connection breaks once, the engine takes the download again by itself: one row, the same end;
+  - resumed:   the connection breaks once, the engine takes the download again by itself: one row, the same end (the site
+               sends the whole file again);
+  - ranged:    the same with a site that sends only the rest (206);
   - cancelled, failed: no ripple, no check, back to the icon of before;
   - held:      a file waiting for « Conserver » (« À confirmer »): no ripple, no check, back to the icon of before.
 Each case leaves its frames in <out>/<layout>-<case>.png (one frame per change, time in ms from the end).
 """
 from __future__ import annotations
-import argparse, ctypes, http.server, importlib.util, json, shutil, sys, threading, time
+import argparse, ctypes, http.server, importlib.util, json, re, shutil, sys, threading, time
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageStat
@@ -27,6 +29,7 @@ hd, dn, u32 = hv.hd, hv.dn, hv.u32
 
 GATES: dict[str, str] = {}   # file name -> '' (goes on), 'end' (all the rest at once), 'cut' (the connection dies), 'once' (it dies, the next one goes to its end)
 SIZE = 4 << 20
+RANGED: list[int] = []   # where the engine took ranged.bin up again
 
 
 class Fixture(hv.Fixture):
@@ -34,9 +37,13 @@ class Fixture(hv.Fixture):
         name = self.path.strip('/').split('?')[0]
         if name not in GATES:
             return super().do_GET()
-        self.send_response(200); self.send_header('Content-Type', 'application/octet-stream'); self.send_header('Content-Length', str(SIZE))
+        ranges = name == 'ranged.bin'; asked = re.match(r'bytes=(\d+)-', self.headers.get('Range') or '') if ranges else None; sent = int(asked.group(1)) if asked else 0
+        self.send_response(206 if asked else 200); self.send_header('Content-Type', 'application/octet-stream'); self.send_header('Content-Length', str(SIZE - sent))
+        if ranges:
+            self.send_header('Accept-Ranges', 'bytes'); self.send_header('ETag', '"one"')
+        if asked:
+            self.send_header('Content-Range', f'bytes {sent}-{SIZE - 1}/{SIZE}'); RANGED.append(sent)
         self.send_header('Content-Disposition', f'attachment; filename="{name}"'); self.send_header('Cache-Control', 'no-store'); self.end_headers()
-        sent = 0
         while sent < SIZE:
             if GATES[name] in ('cut', 'once'):
                 GATES[name] = 'cut' if GATES[name] == 'cut' else 'end'; self.close_connection = True; self.connection.close(); return
@@ -136,7 +143,7 @@ def main() -> int:
             s = hv.Session(src, out, layout, base, layout); r = round(34 * s.s)
             try:
                 s.download('drag-page.txt'); time.sleep(5); quiet(); at = s.find_icon() or s.icon(); quiet(); rest = still(); rest.save(out / f'{layout}-rest.png')
-                for case in ('done', 'hover', 'after', 'two', 'again', 'resumed', 'cancelled', 'failed', 'held'):
+                for case in ('done', 'hover', 'after', 'two', 'again', 'resumed', 'ranged', 'cancelled', 'failed', 'held'):
                     if only and case not in only:
                         continue
                     tag, name = f'{layout}-{case}', f'{case}.bin'; mark = len(s.b.log())
@@ -158,7 +165,7 @@ def main() -> int:
                     if case == 'cancelled':
                         s.open_at_hover(at); said = s.uia(uia, s.shown(), 'DownloadCancel')
                     else:
-                        GATES[name] = {'failed': 'cut', 'resumed': 'once'}.get(case, 'end'); said = ''
+                        GATES[name] = {'failed': 'cut', 'resumed': 'once', 'ranged': 'once'}.get(case, 'end'); said = ''
                     ok = ended(name); zero = time.perf_counter()
                     if case == 'again':   # the check is on: a small file comes, whole at once
                         time.sleep(2.2); dn.ev(s.page, f"location.href='{base}/drag-explorer.txt'"); ok = ok and ended('drag-explorer'); zero = time.perf_counter()
@@ -166,15 +173,15 @@ def main() -> int:
                         time.sleep(.3); hv.glide(at, 150)
                     if case == 'cancelled':
                         s.rest_away()
-                    time.sleep(7.5 if case in ('done', 'hover', 'after', 'two', 'again', 'resumed') else 4); frames = rec.stop(); popover = bool(s.shown()); quiet()
+                    time.sleep(7.5 if case in ('done', 'hover', 'after', 'two', 'again', 'resumed', 'ranged') else 4); frames = rec.stop(); popover = bool(s.shown()); quiet()
                     state = [l.split('DOWNLOAD state=')[1] for l in s.b.log()[mark:].splitlines() if 'DOWNLOAD state=' in l]
-                    if case in ('resumed', 'failed'):   # the engine tries again by itself: never a second row, and the file whole under its own name
+                    if case in ('resumed', 'ranged', 'failed'):   # the engine tries again by itself: never a second row, and the file whole under its own name
                         saved = {p.name: p.stat().st_size for p in s.downloads.iterdir() if p.name.startswith(case)}; log = s.b.log()[mark:]
-                        check(f'{tag}: one row for the whole download' + (', its file whole under its name' if case == 'resumed' else ''), log.count(f'DOWNLOAD started {case}') == 1 and (case == 'failed' or saved == {f'{case}.bin': SIZE}),
-                              started=log.count(f'DOWNLOAD started {case}'), taken_up=log.count('taken up again'), files=saved)
+                        check(f'{tag}: one row for the whole download' + ('' if case == 'failed' else ', its file whole under its name'), log.count(f'DOWNLOAD started {case}') == 1 and (case == 'failed' or saved == {f'{case}.bin': SIZE}),
+                              started=log.count(f'DOWNLOAD started {case}'), taken_up=log.count('taken up again'), files=saved, from_byte=RANGED if case == 'ranged' else None)
                     if case == 'hover':
                         check(f'{tag}: the popover stayed open under the pointer all along', popover)
-                    rows = s.b.log()[mark:].count(f'DOWNLOAD started {name}'); read(tag, frames, zero, rest, case in ('done', 'hover', 'after', 'two', 'again', 'resumed')); print('     started', rows, 'states', state, said, 'ended' if ok else 'NOT ENDED', flush=True)
+                    rows = s.b.log()[mark:].count(f'DOWNLOAD started {name}'); read(tag, frames, zero, rest, case in ('done', 'hover', 'after', 'two', 'again', 'resumed', 'ranged')); print('     started', rows, 'states', state, said, 'ended' if ok else 'NOT ENDED', flush=True)
             finally:
                 hv.button(False); s.b.close()
     except Exception as e:   # noqa: BLE001 - reported as a failure
