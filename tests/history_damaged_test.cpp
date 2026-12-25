@@ -87,7 +87,7 @@ int main() {
     { std::string s = good; for (int i = 0; i < 8; ++i) s[i] = '#'; Damaged("start-header", s, 20); }
     { std::string s = good; for (int i = 0; i < 40; ++i) s[i] = '\0'; Damaged("start-zeros", s, 19); }
     { const std::string s = good.substr(30); Damaged("start-missing", s, 19); }
-    { std::string s = good; const auto at = s.find("p10\t"); s[at - 30] = '\xFF'; s.replace(s.find("\tPage 9\n"), 8, "Page 9\n"); Damaged("middle", s, 18); }
+    { std::string s = good; const auto at = s.find("p10\t"); s[at - 5] = '\xFF'; s.replace(s.find("\tPage 9\n"), 8, "Page 9\n"); Damaged("middle", s, 18); }
     { std::string s = good; const auto a = s.find("saved.example/p7"), b = s.find("saved.example/p9"); for (auto i = a; i < b; ++i) s[i] = '\0'; Damaged("middle-zeros", s, 17); }
     { const std::string s = good.substr(0, good.size() - 15); Damaged("end-cut", s, 19); }
     { const std::string s = good + std::string(512, '\0'); Damaged("end-zeros", s, 20); }
@@ -116,7 +116,7 @@ int main() {
     std::printf("damaged while the browser runs\n");
     { Folder(L"during-empty"); Put(good); LoadHistory(); Visit(1); { HANDLE h = CreateFileW(HistoryFile().c_str(), GENERIC_WRITE, 0, nullptr, TRUNCATE_EXISTING, 0, nullptr); CloseHandle(h); } Visit(2); Restart(); Expect(Pages(L"saved.example") == 20 && Pages(L"new.example") == 2, "emptied: what the window knew is written back: " + N(Pages(L"saved.example")) + " old, " + N(Pages(L"new.example")) + " new"); }
     { Folder(L"during-cut"); Put(good); LoadHistory(); Visit(1); std::string s = OnDisk(); s = s.substr(0, s.find("p15\t")) ; s.insert(18, "1\t5\thttps://other.example/w\tOther window\n"); Put(s); history.Remove(L"https://saved.example/p2"); Visit(2); Restart();
-      Expect(Pages(L"saved.example") == 19 && Pages(L"new.example") == 2 && Pages(L"other.example") == 1 && Pages(L"saved.example/p20") == 0, "cut: this window's pages, another window's page kept, a page removed here stays removed: " + N(Pages(L"saved.example")) + " old, " + N(Pages(L"new.example")) + " new, " + N(Pages(L"other.example")) + " of the other window"); }
+      Expect(Pages(L"saved.example") == 19 && Pages(L"new.example") == 2 && Pages(L"other.example") == 1 && !Has("saved.example/p2\t"), "cut: this window's pages, another window's page kept, a page removed here stays removed: " + N(Pages(L"saved.example")) + " old, " + N(Pages(L"new.example")) + " new, " + N(Pages(L"other.example")) + " of the other window"); }
 
     std::printf("erasing\n");
     for (const std::int64_t since : {std::int64_t(0), Now}) {
