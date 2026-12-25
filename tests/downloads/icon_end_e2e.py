@@ -168,6 +168,10 @@ def main() -> int:
                         s.rest_away()
                     time.sleep(7.5 if case in ('done', 'hover', 'after', 'two', 'again', 'resumed') else 4); frames = rec.stop(); popover = bool(s.shown()); quiet()
                     state = [l.split('DOWNLOAD state=')[1] for l in s.b.log()[mark:].splitlines() if 'DOWNLOAD state=' in l]
+                    if case in ('resumed', 'failed'):   # the engine tries again by itself: never a second row, and the file whole under its own name
+                        saved = {p.name: p.stat().st_size for p in s.downloads.iterdir() if p.name.startswith(case)}; log = s.b.log()[mark:]
+                        check(f'{tag}: one row for the whole download' + (', its file whole under its name' if case == 'resumed' else ''), log.count(f'DOWNLOAD started {case}') == 1 and (case == 'failed' or saved == {f'{case}.bin': SIZE}),
+                              started=log.count(f'DOWNLOAD started {case}'), taken_up=log.count('taken up again'), files=saved)
                     if case == 'hover':
                         check(f'{tag}: the popover stayed open under the pointer all along', popover)
                     rows = s.b.log()[mark:].count(f'DOWNLOAD started {name}'); read(tag, frames, zero, rest, case in ('done', 'hover', 'after', 'two', 'again', 'resumed')); print('     started', rows, 'states', state, said, 'ended' if ok else 'NOT ENDED', flush=True)
