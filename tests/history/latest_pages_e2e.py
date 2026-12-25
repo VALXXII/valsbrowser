@@ -1,6 +1,6 @@
 """The small « Historique » window opened by resting on its icon (ticket 252): real window, real pointer.
 
-    python tests/history/latest_pages_e2e.py --app <built app dir> --out <dir> [--only top,side,compact,few,damaged,full]
+    python tests/history/latest_pages_e2e.py --app <built app dir> --out <dir> [--only top,side,compact,focus,few,damaged,full]
 
 A SCREEN test, as tests/downloads/hover_drag_e2e.py, whose session, pointer and keyboard it uses (never the owner's computer).
 One browser per layout: tabs on top (light page), normal column (dark page), compact column (light page, reduced motion).
@@ -12,6 +12,7 @@ One browser per layout: tabs on top (light page), normal column (dark page), com
   - Échap:   closes it and nothing else; a click on the icon keeps it, the next one closes it;
   - rows:    a click opens the page here, « + » in a new tab, « x » removes it with its « Annuler », which puts it back;
              « Voir tout » and Ctrl+H open the full history;
+  - focus:   Mode Focus: from the column at the window's edge, the icon opens it, it stays under the pointer;
   - few:     the last page removed: the empty window; damaged: a file with unreadable lines shows its readable pages, one
              that is not a history shows none; full: a history of 1000 pages opens as fast.
 
@@ -214,12 +215,28 @@ def main() -> int:
             for page in ('light', 'dark'):
                 DARK['on'] = page == 'dark'; s = Session(src, out, f'{name}-{page}', base, layout, extra_settings=extra)
                 try:
+                    u32.SetWindowPos(s.h, None, 0, 10, *(min(round(v * s.s), limit) for v, limit in ((1180, u32.GetSystemMetrics(0)), (740, u32.GetSystemMetrics(1) - 60))), 0x4); time.sleep(1.0)   # the mockup's window
                     y, d = icons(s)
                     if y:
                         s.leave(); s.rest(y); time.sleep(.5); s.picture('rest'); glide(s.part(80, 1), 200); time.sleep(.5); s.picture('hover'); s.leave(); s.rest(d, THEIRS); time.sleep(.5); s.picture('downloads', THEIRS)
                 finally:
                     s.b.close()
         DARK['on'] = False
+        if not only or 'focus' in only:
+            HISTORY['text'] = history_of(local_pages(base, 8)); s = Session(src, out, 'focus', base, 'side', focus=True)
+            try:   # the column is hidden: the pointer at the window's left edge brings it
+                time.sleep(1.0); l, t, _, bottom = rect(s.h); glide((l + 3, (t + bottom) // 2), 300); time.sleep(.8); d, opened = s.icon(), None
+                for dip in (36, 32, 30, 28, 40, 44):
+                    at = (d[0] - round(dip * s.s), d[1]); glide(at, 200); opened = dn.wait(lambda: s.shown(OURS), .8, .01)
+                    if opened:
+                        break
+                time.sleep(.5)
+                if opened:
+                    s.picture('rest'); glide(s.part(80, 1), 250); time.sleep(.8)
+                check('focus: from the column at the edge, the icon opens it, it stays under the pointer', opened and s.shown(OURS))
+                move(*s.away()); check('focus: the pointer out, it closes', dn.wait(lambda: not s.shown(OURS), 2))
+            finally:
+                s.b.close()
         good = local_pages(base, 3)
         for name, text, expected in (('few', '', None), ('damaged', history_of(good[:2]) + 'not a line\n\x01\x02\n9\t9\n' + history_of(good[2:])[len('browser-history 1\n'):], 3), ('foreign', 'something else\n' + history_of(good), 0),
                                      ('full', history_of([(f'{base}/p{i}', f'Page p{i}', int(time.time() * 1000) + 3600000 - i * 1000) for i in range(1000)]), 4)):
