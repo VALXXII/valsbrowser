@@ -81,8 +81,8 @@ no services, no registry, no admin rights. Public API and wire formats: `build/c
 
 ## Build identity
 
-`M.m.B` compared numerically. The integrator stamps `0.3.<N>` with `N = git rev-list --count HEAD` on main (monotonic as long
-as main is never force-pushed). `0.0.0` (local/dev) disables the engine.
+`M.m.B` compared numerically. The integrator stamps the version written in `release-notes/notes.json`
+(one step per release, checked against the newest published one: design/updates.md). `0.0.0` (local/dev) disables the engine.
 
 ## Known limitations
 

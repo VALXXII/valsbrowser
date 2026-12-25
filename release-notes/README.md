@@ -12,13 +12,16 @@ Ce que montre la carte (maquettes Paper « Notes de version — modale », valid
 ## À chaque sortie (à faire par celui qui fusionne dans main)
 
 1. Avant la fusion, **remplacez** le contenu de `release-notes/notes.json` par les nouveautés de cette sortie, et seulement elles.
+   Écrivez aussi son numéro, `version` : celui de la dernière version publiée, plus un (après 0.6.2 : 0.6.3 ; après 0.6.9 : 0.6.10).
+   Un numéro oublié, déjà publié ou qui saute une version arrête la sortie dès la première minute, avec le numéro à écrire.
+   Si la sortie précédente n'a pas été publiée (elle a échoué, ou une autre fusion l'a remplacée), gardez son numéro et ses lignes, et ajoutez les vôtres.
    Ne gardez jamais les lignes de la sortie précédente : elles sont déjà dans l'historique (voir plus bas), et les garder les remontrerait comme nouvelles.
    Ne mettez que ce qui part vraiment. Retirez les lignes d'une branche qui ne sort pas.
 2. Vérifiez avec `python tools/release/release_notes.py`. La commande affiche chaque ligne avec sa longueur, liste les versions qui ont des notes, puis dit « OK ».
    Le build (`tools/release/build.py`) refuse lui aussi un fichier qui ne respecte pas les règles ci-dessous.
 3. Commitez le fichier dans la branche qui est fusionnée. Les notes d'une sortie s'écrivent en une fois, dans la fusion de cette sortie.
 
-Si une sortie ne modifie pas ce fichier, elle n'a pas de notes à elle. Ceux qui avaient déjà tout vu voient la notification « Mise à jour installée ».
+Si une sortie ne change que le numéro, elle n'a pas de notes à elle. Ceux qui avaient déjà tout vu voient la notification « Mise à jour installée ».
 Le build de GitHub Actions le signale par un avertissement « Release notes ».
 
 **Ne corrigez pas les notes d'une version déjà sortie.** Toute modification du fichier compte comme les notes d'une nouvelle version : la carte les remontrerait.
@@ -27,6 +30,7 @@ Le build de GitHub Actions le signale par un avertissement « Release notes ».
 
 ```json
 {
+  "version": "0.6.3",
   "ajouts": [
     {"fr": "Onglets sur le côté : en panneau ou en colonne compacte.", "en": "Tabs on the side: as a panel or a compact column."}
   ],
@@ -36,6 +40,7 @@ Le build de GitHub Actions le signale par un avertissement « Release notes ».
 }
 ```
 
+- `version` est le numéro de la sortie : trois nombres. Il est obligatoire.
 - `ajouts` remplit la section « Ajouts » (ce qui est nouveau). `corrections` remplit la section « Corrections » (ce qui est réparé).
 - Chaque ligne est écrite en français (`fr`) et en anglais (`en`).
 - Une section vide (`[]`) n'est pas affichée. Si les deux sont vides, la sortie n'a pas de notes.
@@ -46,6 +51,7 @@ Une sortie peut ajouter une petite fête dans sa carte. Une seule existe pour l'
 
 ```json
 {
+  "version": "0.6.3",
   "fete": "icones-verre",
   "ajouts": [
     {"fr": "Nouvelles icônes en verre pour les profils et les dossiers.", "en": "New glass icons for profiles and folders."}
@@ -80,7 +86,7 @@ Ce test ouvre de vraies fenêtres : lancez-le pendant la tournée de nuit ou sur
 
 ## Comment ça marche
 
-- **Les notes par version viennent de l'historique git** de `release-notes/notes.json` sur main. Chaque fusion qui a changé ce fichier donne une version avec ses notes : c'est le numéro de cette fusion (0.3.<nombre de commits>). Personne n'a à recopier les anciennes notes.
+- **Les notes par version viennent de l'historique git** de `release-notes/notes.json` sur main. Chaque fusion qui a changé ce fichier donne une version avec ses notes : celle dont le numéro est écrit dans le fichier. Jusqu'à 0.3.2103, le fichier n'avait pas de numéro : la version est 0.3.<nombre de commits>. Personne n'a à recopier les anciennes notes.
   `tools/release/build.py` les compile dans la version (`release-notes-data.h`, généré par `tools/release/release_notes.py`). `src/release-notes.h` l'inclut.
 - Le navigateur retient **la version jusqu'à laquelle la personne a vu les notes** (fichier `release-notes` de ses données : `seen=0.3.950`). Après une mise à jour, il montre les notes des versions plus récentes que celle-là, jusqu'à la version installée.
   Les anciens états restent compris : l'identifiant fixe des versions jusqu'à 0.3.840 vaut « vu jusqu'à 0.3.646 », et l'empreinte écrite par les versions 0.3.842 à 0.3.898 vaut la version de ces notes.

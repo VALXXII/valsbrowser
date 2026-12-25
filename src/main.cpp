@@ -352,7 +352,7 @@ bool SyncBookmarkChrome();void BookmarksChanged();void ToggleBookmarksDrawer(boo
 // Self-update host hooks (no-ops in unstamped builds).
 std::wstring AboutTitle(){
 #ifdef BROWSER_UPDATES
-    return std::wstring(L"Browser ")+BROWSER_VERSION_WIDE;   // i18n-exempt: product name and version
+    return std::wstring(L"Browser ")+BROWSER_VERSION_SHOWN;   // i18n-exempt: product name and version
 #else
     return L"Browser";
 #endif

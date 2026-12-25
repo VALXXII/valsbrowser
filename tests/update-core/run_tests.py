@@ -57,12 +57,12 @@ def main():
     COMPILES.append(("compile update-helper-preB.exe", [GXX, *[f for f in FLAGS if f != "-Isrc"], "-mwindows", f"-I{pre / 'src'}", str(pre / "src/update-helper.cpp"),
                      str(pre / "src/update-package.cpp"), "-o", str(OUT / "update-helper-preB.exe"), *LIBS], ROOT))
     # Real MCP bridges (src/mcp-bridge.cpp) with distinct bytes per version: live agent processes in install_test.
-    for version in ("0.3.1", "0.3.2", "0.3.3"):
+    for version in ("0.3.2103", "0.6.2", "0.6.10"):
         compile_exe(f"bridge-{version}.exe", ["src/mcp-bridge.cpp", "src/annotations.cpp", *CORE], [f'-DBROWSER_VERSION_TEXT="{version}"'])
     # Release-flavoured bridge (follows a committed portable->installed migration): portable agent in install_test.
     compile_exe("bridge-release.exe", ["src/mcp-bridge.cpp", "src/annotations.cpp", *CORE], ["-DBROWSER_CHANNEL_RELEASE"])
-    for name, version, crash in [("fake-0.3.1.exe", "0.3.1", 0), ("fake-0.3.2.exe", "0.3.2", 0), ("fake-0.3.2-crash.exe", "0.3.2", 1),
-                                 ("fake-0.3.3.exe", "0.3.3", 0)]:
+    for name, version, crash in [("fake-0.3.2103.exe", "0.3.2103", 0), ("fake-0.6.2.exe", "0.6.2", 0), ("fake-0.6.2-crash.exe", "0.6.2", 1),
+                                 ("fake-0.6.10.exe", "0.6.10", 0)]:
         compile_exe(name, ["tests/update-core/fake_browser.cpp", *CORE],
                     ["-mwindows", f'-DFAKE_VERSION=L"{version}"', f"-DFAKE_CRASH={crash}"])
     compile_exe("update_core_test.exe", ["tests/update-core/update_core_test.cpp", *CORE])
@@ -83,20 +83,20 @@ def main():
     shutil.rmtree(tmp, ignore_errors=True)
     payload = tmp / "payload"
     (payload / "assets" / "fonts").mkdir(parents=True)
-    shutil.copy(OUT / "fake-0.3.2.exe", payload / "browser.exe")
+    shutil.copy(OUT / "fake-0.6.2.exe", payload / "browser.exe")
     shutil.copy(OUT / "update-helper.exe", payload / "update-helper.exe")
     (payload / "WebView2Loader.dll").write_bytes(b"loader")
     (payload / "ThorVG-LICENSE.txt").write_text("license")
-    (payload / "build-info.txt").write_text("0.3.2\n")
+    (payload / "build-info.txt").write_text("0.6.2\n")
     (payload / "assets" / "fonts" / "Inter Display (1).ttf").write_bytes(b"font")
     packer = [sys.executable, "-I", "tools/update-package/make_update_package.py"]
-    run(packer + ["--input", str(payload), "--version", "0.3.2", "--out", str(tmp / "out")], "packer build")
-    pkg, manifest = tmp / "out" / "browser-0.3.2-win-x64.lsrupd", tmp / "out" / "update-manifest-win-x64.txt"
+    run(packer + ["--input", str(payload), "--version", "0.6.2", "--out", str(tmp / "out")], "packer build")
+    pkg, manifest = tmp / "out" / "browser-0.6.2-win-x64.lsrupd", tmp / "out" / "update-manifest-win-x64.txt"
     run(packer + ["--verify", str(pkg), "--manifest", str(manifest)], "packer verify")
     (tmp / "stage").mkdir()
     run([str(OUT / "interop_check.exe"), str(pkg), str(manifest), str(tmp / "stage")], "C++ reads Python package")
     first = pkg.read_bytes()
-    run(packer + ["--input", str(payload), "--version", "0.3.2", "--out", str(tmp / "out2")], "packer rebuild")
+    run(packer + ["--input", str(payload), "--version", "0.6.2", "--out", str(tmp / "out2")], "packer rebuild")
     if (tmp / "out2" / pkg.name).read_bytes() != first:
         print("!! packer output is not reproducible")
         failures.append("packer reproducible")
@@ -104,7 +104,7 @@ def main():
         target = payload / bad
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(b"x")
-        run(packer + ["--input", str(payload), "--version", "0.3.2", "--out", str(tmp / "bad")], f"packer rejects {label}", expect=1)
+        run(packer + ["--input", str(payload), "--version", "0.6.2", "--out", str(tmp / "bad")], f"packer rejects {label}", expect=1)
         target.unlink()
     run(packer + ["--input", str(payload), "--version", "0.0.0", "--out", str(tmp / "bad")], "packer rejects 0.0.0", expect=1)
     corrupt = tmp / "corrupt.lsrupd"

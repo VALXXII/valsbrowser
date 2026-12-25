@@ -1258,6 +1258,14 @@ std::wstring RunningVersion(){
     return L"dev";
 #endif
 }
+// What À propos shows: the same number, « 0.6.2-dev.2130 » on a dev build (tools/release/build.py).
+std::wstring ShownVersion(){
+#if defined(BROWSER_UPDATES) && defined(BROWSER_VERSION_SHOWN)
+    return BROWSER_VERSION_SHOWN;
+#else
+    return RunningVersion();
+#endif
+}
 // A8 live status: the update engine's real view (defined with the update host in main.cpp).
 MD::Status AboutStatusNow();
 void AboutUpdateAction(int button);
@@ -1276,7 +1284,7 @@ bool AboutOpen(){return modalOpen&&modalActive.spec.kind==MD::Kind::About&&!moda
 void RefreshAboutStatus(){if(AboutOpen())modal.SetStatus(AboutStatusNow());}
 void ShowReleaseNotes(bool mini,std::function<void()> shown=nullptr,bool activate=true,ReleaseNotes::Content card={},bool feteCascade=false);
 void ShowAboutDialog(int demoState){
-    auto spec=MD::AboutSpec(RunningVersion(),demoState<0?MD::AboutUpToDate:demoState);
+    auto spec=MD::AboutSpec(ShownVersion(),demoState<0?MD::AboutUpToDate:demoState);
     if(demoState>=0)spec.demo=true;
     bool live=UpdateCheckAvailable();
 #ifdef BROWSER_PREVIEW

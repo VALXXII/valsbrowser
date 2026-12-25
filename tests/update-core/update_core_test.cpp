@@ -1,6 +1,7 @@
 // Deterministic unit + engine tests for update-package / update-core. No network, no WebView2, isolated temp dirs.
 #include <windows.h>
 
+#include <iterator>
 #include <vector>
 
 #include "../../src/i18n.h"
@@ -47,6 +48,15 @@ void TestVersions() {
     CHECK(UP::ParseVersion(std::string("0.3.10"), a) && a.build == 10);
     CHECK(UP::ParseVersion(std::string("0.3.9"), b) && UP::CompareVersion(a, b) > 0);  // numeric, not lexicographic
     CHECK(UP::ParseVersion(std::string("1.0.0"), b) && UP::CompareVersion(a, b) < 0);
+    // One step per release since 0.6.2 (tools/release/version.py): newer than every version numbered by commits, and
+    // 0.6.10 after 0.6.9.
+    const char* order[] = {"0.3.2043", "0.3.2103", "0.6.2", "0.6.3", "0.6.9", "0.6.10", "0.6.100", "0.7.0", "1.0.0"};
+    for (std::size_t i = 0; i < std::size(order); ++i)
+        for (std::size_t j = 0; j < std::size(order); ++j) {
+            CHECK(UP::ParseVersion(std::string(order[i]), a) && UP::ParseVersion(std::string(order[j]), b));
+            const int c = UP::CompareVersion(a, b);
+            CHECK(i < j ? c < 0 : i > j ? c > 0 : c == 0);
+        }
     CHECK(UP::ParseVersion(std::string("0.0.0"), a) && UP::IsZero(a));
     for (const char* bad : {"", "1", "1.2", "1.2.3.4", "01.2.3", "1.02.3", "1.2.-3", "1.2.3 ", " 1.2.3", "1.2.a", "1..3",
                             "1234567890.0.0", "+1.2.3", "1.2.3\n"})
@@ -596,6 +606,30 @@ void TestLaterIgnoreInstalled() {
     }
 }
 
+// The change of numbering, read by the whole engine: what each installed version does with the version the feed offers.
+void TestEngineNewNumbers() {
+    const struct { const wchar_t* installed; const char* offered; bool newer; } cases[] = {
+        {L"0.3.2103", "0.6.2", true}, {L"0.3.2043", "0.6.2", true}, {L"0.6.2", "0.6.3", true}, {L"0.6.9", "0.6.10", true},
+        {L"0.6.2", "0.3.2103", false}, {L"0.6.2", "0.6.2", false}, {L"0.6.10", "0.6.9", false}};
+    for (const auto& c : cases) {
+        Fixture f;
+        f.root = TempDir(L"engine-numbers");
+        f.Publish(c.offered, 0);
+        UpdateCore::Engine e;
+        g_engine = &e;
+        e.Start(f.Config(c.installed));
+        if (c.newer) {
+            CHECK(PumpUntil([&] { return PhaseOf(e) == Phase::Available; }, 3000));
+            CHECK(e.View().version == UP::Widen(c.offered));
+        } else {
+            CHECK(PumpUntil([&] { return f.transport->Requests() == 1; }, 3000));
+            Pump(300);
+            CHECK(PhaseOf(e) == Phase::Hidden && e.View().version.empty());
+        }
+        e.Shutdown();
+    }
+}
+
 void TestEngineDownload() {
     Fixture f;
     f.root = TempDir(L"engine-download");
@@ -1078,6 +1112,7 @@ int wmain() {
     TestEngineStartupQuiet();
     TestEngineAvailableAndNotified();
     TestLaterIgnoreInstalled();
+    TestEngineNewNumbers();
     TestEngineDownload();
     TestEngineCancelAndFailures();
     TestFailureCauses();
