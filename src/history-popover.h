@@ -43,6 +43,7 @@ struct LatestScene {
     Scene rows;                       // reveals, motion, icons, focus and time, as for the drawer's rows
     const std::vector<Piece>* pieces = nullptr;
     float height = Panel::Height(4, true), entrance = 1;
+    float originX = 0, originY = 0;   // where the content sits in the window (PopoverMorph)
     bool own = true;                  // its canvas and hairline are painted here; false: by PopoverMorph, around this content
 };
 class LatestView {
@@ -65,7 +66,7 @@ public:
         const Scene& s = scene.rows; const float c = Design::Surface::canvas, e = Motion::Clamp(scene.entrance);
         if (scene.own) target->Clear(D2D1::ColorF(c, c, c, 1));
         chrome_.keyboardModality = s.keyboard;
-        target->SetTransform(D2D1::Matrix3x2F::Translation(0, -(1 - e) * Downloads::Entrance::travel));
+        target->SetTransform(D2D1::Matrix3x2F::Translation(scene.originX, scene.originY - (1 - e) * Downloads::Entrance::travel));
         if (e < .999f) Layer(e);
         target->PushAxisAlignedClip(D2D1::RectF(0, Panel::ViewTop(), Panel::width, scene.height - Panel::padding / 2), D2D1_ANTIALIAS_MODE_ALIASED);
         // What leaves is painted over what takes its place, as in the Downloads popover.
@@ -273,7 +274,7 @@ private:
         LatestScene scene; Scene& s = scene.rows; s.reveals = &reveals_; s.motion = &motion_; s.icon = hooks_.icon; s.now = now;
         s.focus = GetFocus() == hwnd_ ? focus_ : 0; s.keyboard = keyboard_;
         scene.pieces = &pieces_; scene.height = Height(now); scene.entrance = entrance_.Value(now);
-        target->BeginDraw(); morph_.Compose(chrome_, Rest(now), now, DownloadsUI::Popup::border, [&](bool own) { scene.own = own; view_.Paint(scene); });
+        target->BeginDraw(); morph_.Compose(chrome_, Rest(now), now, DownloadsUI::Popup::border, [&](bool own, D2D1_POINT_2F at) { scene.own = own; scene.originX = at.x; scene.originY = at.y; view_.Paint(scene); });
         if (target->EndDraw() == D2DERR_RECREATE_TARGET) { morph_.Drop(); view_.Release(); chrome_.RecreateTarget(); } else { paintedAt_ = now; morph_.Painted(now); }
     }
     // At the next local midnight the times read again; looked at every hour at most, for a clock or a time zone that changes.

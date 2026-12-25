@@ -1300,7 +1300,7 @@ class Popover final : public Host {
     }
     RECT Rest(Motion::Time now) const { return morph_.Staged() ? Rest(Height(now)) : Host::Bounds(); }
     D2D1_POINT_2F Origin(Motion::Time now) const override { return morph_.Staged() ? morph_.Origin(Rest(now), now, Dpi()) : D2D1_POINT_2F{0, 0}; }
-    void Compose(Scene& scene, const std::vector<Slot>& slots) override { morph_.Compose(chrome_, Rest(scene.now), scene.now, Popup::border, [&](bool own) { scene.own = own; scene.originX = scene.originY = 0; view_.Paint(scene, slots, SurfaceHeight()); }); }
+    void Compose(Scene& scene, const std::vector<Slot>& slots) override { morph_.Compose(chrome_, Rest(scene.now), scene.now, Popup::border, [&](bool own, D2D1_POINT_2F at) { scene.own = own; scene.originX = at.x; scene.originY = at.y; view_.Paint(scene, slots, SurfaceHeight()); }); }
     void Presented(Motion::Time now) override { morph_.Painted(now); }
     void TargetLost() override { morph_.Drop(); }
     bool Takes(float x, float y) const override { const auto now = Motion::Now(); return !morph_.Staged() || morph_.Takes(x, y, Rest(now), now, Dpi()); }

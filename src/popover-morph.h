@@ -54,7 +54,7 @@ public:
 
 class Morph {
     Track track_; Picture old_; ID2D1Bitmap *bitmap_ = nullptr, *next_ = nullptr; Picture *taking_ = nullptr, *whole_ = nullptr;   // whole_: tests
-    RECT stage_{}; bool staged_ = false, bottom_ = false; float shown_ = 1;   // stage_: the window; shown_: the arriving content's opacity in the picture on screen
+    RECT stage_{}; bool refuse_ = false, staged_ = false, bottom_ = false; float shown_ = 1;   // stage_: the window; shown_: the arriving content's opacity in the picture on screen
     static void Canvas(ID2D1RenderTarget* target) { const float c = Design::Surface::canvas; target->Clear(D2D1::ColorF(c, c, c, 1)); }   // inside the clip that is pushed
     // The target's own pixels, between BeginDraw and EndDraw. Empty when they cannot be read.
     static Picture Read(Chrome& chrome, RECT r) {
@@ -134,24 +134,25 @@ public:
         const RECT f = track_.Frame(rest, now); const float px = stage_.left + x * dpi / 96, py = stage_.top + y * dpi / 96;
         return Seen() && px >= f.left && px < f.right && py >= f.top && py < f.bottom;
     }
-    // One picture of the window, between BeginDraw and EndDraw. content(own): the window's own content at (0, 0); `own`:
+    // One picture of the window, between BeginDraw and EndDraw. content(own, at): the window's own content at `at` (DIP); `own`:
     // with its canvas and its hairline, as it always draws them. Changed or changing, the window draws it there too, then
     // carries that picture to Origin by whole pixels: its lines never round another way than in a window opened as usual.
+    // Without that picture (Windows refused it), it is drawn straight at Origin: a line may be a pixel off, never missing.
     template <class Content> void Compose(Chrome& chrome, const RECT& rest, Motion::Time now, float hairline, Content&& content) {
         auto* target = chrome.RenderTarget(); auto* brush = chrome.SolidBrush(); if (!target || !brush) return;
         if (!staged_) {
-            if (taking_) { target->SetTransform(D2D1::IdentityMatrix()); Canvas(target); content(false); *taking_ = Read(chrome, {0, 0, rest.right - rest.left, rest.bottom - rest.top}); }
-            content(true); if (whole_) *whole_ = Read(chrome, {0, 0, rest.right - rest.left, rest.bottom - rest.top}); return;
+            if (taking_) { target->SetTransform(D2D1::IdentityMatrix()); Canvas(target); content(false, D2D1::Point2F()); *taking_ = Read(chrome, {0, 0, rest.right - rest.left, rest.bottom - rest.top}); }
+            content(true, D2D1::Point2F()); if (whole_) *whole_ = Read(chrome, {0, 0, rest.right - rest.left, rest.bottom - rest.top}); return;
         }
         float dx = 96, dy = 96; target->GetDpi(&dx, &dy); const float k = 96 / dx, t = track_.At(now);
         RECT f = track_.Frame(rest, now); OffsetRect(&f, -stage_.left, -stage_.top); const D2D1_RECT_F frame = D2D1::RectF(f.left * k, f.top * k, f.right * k, f.bottom * k);
         const auto size = target->GetPixelSize(); const int w = rest.right - rest.left, h = rest.bottom - rest.top;
         target->SetTransform(D2D1::IdentityMatrix());
-        target->PushAxisAlignedClip(D2D1::RectF(0, 0, w * k, h * k), D2D1_ANTIALIAS_MODE_ALIASED); Canvas(target); content(false); target->SetTransform(D2D1::IdentityMatrix()); target->PopAxisAlignedClip();
+        target->PushAxisAlignedClip(D2D1::RectF(0, 0, w * k, h * k), D2D1_ANTIALIAS_MODE_ALIASED); Canvas(target); content(false, D2D1::Point2F()); target->SetTransform(D2D1::IdentityMatrix()); target->PopAxisAlignedClip();
         if (next_) { const auto had = next_->GetPixelSize(); if (had.width != static_cast<UINT32>(w) || had.height != static_cast<UINT32>(h)) { next_->Release(); next_ = nullptr; } }
         if (!next_) target->CreateBitmap(D2D1::SizeU(w, h), nullptr, 0, D2D1::BitmapProperties(target->GetPixelFormat(), dx, dy), &next_);
         const D2D1_RECT_U drawn = D2D1::RectU(0, 0, std::min<UINT32>(w, size.width), std::min<UINT32>(h, size.height));
-        if (next_ && SUCCEEDED(target->Flush())) next_->CopyFromRenderTarget(nullptr, target, &drawn);
+        const bool carried = !refuse_ && next_ && SUCCEEDED(target->Flush()) && SUCCEEDED(next_->CopyFromRenderTarget(nullptr, target, &drawn));
         target->PushAxisAlignedClip(frame, D2D1_ANTIALIAS_MODE_ALIASED); Canvas(target);
         const bool mixing = t < 1 && old_;
         if (mixing) {
@@ -161,8 +162,13 @@ public:
         }
         // Opaque, at its own opacity over the old one: the two never add up nor leave a gap. Beyond its height, its canvas.
         const float newTop = (bottom_ ? f.bottom - h : f.top) * k, newBottom = newTop + h * k;
-        if (next_) target->DrawBitmap(next_, D2D1::RectF(frame.left, newTop, frame.left + w * k, newBottom), mixing ? t : 1, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
-        if (mixing && f.bottom - f.top > h) { chrome.Color(Design::Surface::canvas, t); target->FillRectangle(bottom_ ? D2D1::RectF(frame.left, frame.top, frame.right, newTop) : D2D1::RectF(frame.left, newBottom, frame.right, frame.bottom), brush); }
+        if (carried) target->DrawBitmap(next_, D2D1::RectF(frame.left, newTop, frame.left + w * k, newBottom), mixing ? t : 1, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+        else {
+            if (mixing) { target->PushLayer(D2D1::LayerParameters(frame, nullptr, D2D1_ANTIALIAS_MODE_ALIASED, D2D1::IdentityMatrix(), t), nullptr); chrome.Color(Design::Surface::canvas); target->FillRectangle(frame, brush); }
+            content(false, D2D1::Point2F(frame.left, newTop)); target->SetTransform(D2D1::IdentityMatrix());
+            if (mixing) target->PopLayer();
+        }
+        if (carried && mixing && f.bottom - f.top > h) { chrome.Color(Design::Surface::canvas, t); target->FillRectangle(bottom_ ? D2D1::RectF(frame.left, frame.top, frame.right, newTop) : D2D1::RectF(frame.left, newBottom, frame.right, frame.bottom), brush); }
         target->PopAxisAlignedClip();
         if (taking_) *taking_ = Read(chrome, f);
         chrome.Color(1, hairline);
@@ -182,6 +188,7 @@ public:
         Leaving out; out.window = window; out.frame = Frame(rest, now); taking_ = &out.picture; paint(); taking_ = nullptr; return out;
     }
     RECT StageForTest() const { return stage_; }
+    void RefuseCopyForTest() { refuse_ = true; }
     float ShownForTest() const { return shown_; }
     template <class Paint> Picture WholeForTest(Paint&& paint) { Picture out; whole_ = &out; paint(); whole_ = nullptr; return out; }
 };
