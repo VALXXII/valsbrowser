@@ -1,4 +1,5 @@
 #pragma once
+#include <sstream>
 #include "i18n.h"
 // Address bar model (issue #20): readable display of the current URL with its
 // security state, the visited-sites history and the suggestions shown while
@@ -309,7 +310,7 @@ inline std::wstring Key(const std::wstring& url) {
 }
 inline bool Recordable(const std::wstring& url) {
     Parts p;
-    return Split(url, p) && (p.scheme == L"https" || p.scheme == L"http" || p.scheme == L"file") && url.size() < 4096;
+    return Split(url, p) && (p.scheme == L"https" || p.scheme == L"http" || p.scheme == L"file") && url.size() < 4096 && url.find(L'\0') == std::wstring::npos;
 }
 
 // A host a person could mean: dot-separated labels, none empty (so "lemonde..fr" is a
@@ -449,27 +450,42 @@ public:
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line != "browser-history 1") return h;
         while (std::getline(in, line) && h.items_.size() < Limit) {
-            if (!line.empty() && line.back() == '\r') line.pop_back();
-            std::vector<std::string> f; size_t start = 0;
-            for (size_t tab; (tab = line.find('\t', start)) != std::string::npos; start = tab + 1) f.push_back(line.substr(start, tab - start));
-            f.push_back(line.substr(start));
-            if (f.size() != 4) continue;
-            Visit v;
-            try { v.visits = std::max(1, std::stoi(f[0])); v.last = std::stoll(f[1]); } catch (...) { continue; }
-            if (!NativeChrome::Downloads::FromUtf8(f[2], v.url) || !NativeChrome::Downloads::FromUtf8(f[3], v.title) || !Recordable(v.url)) continue;
+            Visit v; if (!ParseLine(line, v)) continue;
             std::wstring key = Key(v.url);
             if (h.index_.count(key)) continue;
             h.Add(std::move(v), std::move(key));
         }
         return h;
     }
+    // Every page that can still be read in a damaged file, its first line included (src/history-file.h).
+    static History Recover(const std::string& bytes) {
+        History h; std::istringstream in(bytes);
+        for (std::string line; std::getline(in, line);) {
+            Visit v; if (!ParseLine(line, v)) continue;
+            if (auto* known = h.Find(v.url)) { known->visits = std::max(known->visits, v.visits); known->last = std::max(known->last, v.last); } else h.Add(std::move(v));
+        }
+        h.Evict(Limit); return h;
+    }
+    const Visit* At(const std::wstring& url) const { return FindKey(Key(url)); }
+    template <class F> bool RemoveWhere(F drop) { return EraseIf([&](size_t i) { return drop(items_[i]); }); }
 private:
     std::vector<Visit> items_;
     // PERF-01: keys_[i] is Key(items_[i].url), computed once; index_ maps each key to its position
     // (keys are unique: a page is never added twice), so a lookup no longer re-keys every page.
     std::vector<std::wstring> keys_;
     std::unordered_map<std::wstring, size_t> index_;
-    static std::wstring Clean(std::wstring s) { for (auto& c : s) if (c == L'\t' || c == L'\n' || c == L'\r') c = L' '; return s; }
+    static std::wstring Clean(std::wstring s) { for (auto& c : s) if (c == L'\t' || c == L'\n' || c == L'\r' || c == L'\0') c = L' '; return s; }
+    // One line of the file; false: not a page. A title is cut at a zero byte (the end of a file that was never written).
+    static bool ParseLine(std::string& line, Visit& v) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        std::vector<std::string> f; size_t start = 0;
+        for (size_t tab; (tab = line.find('\t', start)) != std::string::npos; start = tab + 1) f.push_back(line.substr(start, tab - start));
+        f.push_back(line.substr(start));
+        if (f.size() != 4) return false;
+        try { v.visits = std::max(1, std::stoi(f[0])); v.last = std::stoll(f[1]); } catch (...) { return false; }
+        f[3].resize(std::min(f[3].size(), f[3].find('\0')));
+        return NativeChrome::Downloads::FromUtf8(f[2], v.url) && NativeChrome::Downloads::FromUtf8(f[3], v.title) && Recordable(v.url);
+    }
     Visit* Find(const std::wstring& url) { return FindKey(Key(url)); }
     Visit* FindKey(const std::wstring& key) { const auto at = index_.find(key); return at == index_.end() ? nullptr : &items_[at->second]; }
     const Visit* FindKey(const std::wstring& key) const { const auto at = index_.find(key); return at == index_.end() ? nullptr : &items_[at->second]; }

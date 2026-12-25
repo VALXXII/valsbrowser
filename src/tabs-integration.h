@@ -105,6 +105,15 @@ bool TabsToastPossible(){
 }
 void SessionNotSaved(int why){if(TabsToastPossible())ShowNotSavedToast(L"TabsNotSavedToast",TR(tabs_not_saved),why,[]{SaveSession();});}
 void VolumesNotSaved(int why){if(TabsToastPossible())ShowNotSavedToast(L"VolumesNotSavedToast",TR(volumes_not_saved),why,[]{SaveAudioVolumes();});}
+// Ticket 255. why: as above; 4: the file of a newer version (« Rechercher une mise à jour », never a retry that cannot work).
+bool HistoryNotSaved(int why){
+    if(!TabsToastPossible())return false;
+    if(why!=4){ShowNotSavedToast(L"HistoryNotSavedToast",TR(history_not_saved),why,HistoryTryAgain);return true;}
+    NativeChrome::ContextToast::Spec s;s.automationId=L"HistoryNotSavedToast";s.icon=NativeChrome::ContextToast::Icon::Error;s.error=true;s.durationMs=0;
+    s.message=TR(history_not_saved);s.detail=TR(bookmark_save_newer);if(UpdateCheckAvailable())s.action=TR(settings_check_updates);
+    TabsToast(std::move(s),[](bool acted){if(acted)CheckForUpdates();});return true;
+}
+void HistorySavedAgain(){TabsSavedAgain(L"HistoryNotSavedToast");}
 // A save that worked: its error toast, still shown, goes (nothing left to retry).
 void TabsSavedAgain(const wchar_t* id){
     if(contextToast.Visible(id)||contextToast.Queued(id)){contextToast.Hide(id);tabsToastCleared=id;}   // that card only, wherever it is in the stack

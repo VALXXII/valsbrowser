@@ -62,15 +62,16 @@ private:
 };
 
 // Whole file as bytes; a missing file is an empty string (and true). Opened with full sharing
-// (read, write, delete) so a reader never blocks a writer's rename.
+// (read, write, delete) so a reader never blocks a writer's rename. False: GetLastError says why.
 inline bool ReadAll(const std::wstring& path, std::string& out) {
     out.clear();
     HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) { const DWORD e = GetLastError(); return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND; }
     LARGE_INTEGER size{}; bool ok = GetFileSizeEx(f, &size) && size.QuadPart < (1ll << 30);
     if (ok) { out.resize(static_cast<std::size_t>(size.QuadPart)); DWORD got = 0; ok = out.empty() || (ReadFile(f, out.data(), static_cast<DWORD>(out.size()), &got, nullptr) && got == out.size()); }
+    const DWORD why = GetLastError();
     CloseHandle(f);
-    if (!ok) out.clear();
+    if (!ok) { out.clear(); SetLastError(why); }
     return ok;
 }
 
@@ -98,22 +99,24 @@ inline Stamp StampOf(const std::wstring& path) {
 
 // Complete temp file (unique to this process), flushed, then renamed over the target.
 // `durable` = false (PERF-08): for a hint file rebuilt at the next start (the window sidecar), the
-// same atomic rename but without FlushFileBuffers or a write-through rename.
+// same atomic rename but without FlushFileBuffers or a write-through rename. False: GetLastError says why; a folder that
+// refuses the new file is ERROR_WRITE_PROTECT, to tell it from a target held open (ERROR_ACCESS_DENIED too).
 inline bool WriteAtomic(const std::wstring& path, const std::string& data, bool durable = true) {
     const std::wstring temp = path + L".tmp" + std::to_wstring(GetCurrentProcessId());
     HANDLE f = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
+    if (f == INVALID_HANDLE_VALUE) { if (GetLastError() == ERROR_ACCESS_DENIED) SetLastError(ERROR_WRITE_PROTECT); return false; }
     DWORD written = 0;
     const bool ok = WriteFile(f, data.data(), static_cast<DWORD>(data.size()), &written, nullptr) && written == data.size() && (!durable || FlushFileBuffers(f));
+    DWORD why = ok ? 0 : GetLastError();
     CloseHandle(f);
     // A reader outside this store (indexer, antivirus, an older build) may hold the target open
     // without delete sharing for a moment: retry the rename briefly instead of failing the commit.
     bool moved = false;
     for (int attempt = 0; ok && attempt < 100 && !(moved = MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | (durable ? MOVEFILE_WRITE_THROUGH : 0))); ++attempt) {
-        const DWORD e = GetLastError(); if (e != ERROR_SHARING_VIOLATION && e != ERROR_ACCESS_DENIED && e != ERROR_LOCK_VIOLATION) break;
+        why = GetLastError(); if (why != ERROR_SHARING_VIOLATION && why != ERROR_ACCESS_DENIED && why != ERROR_LOCK_VIOLATION) break;
         Sleep(10);
     }
-    if (!moved) { DeleteFileW(temp.c_str()); return false; }
+    if (!moved) { DeleteFileW(temp.c_str()); SetLastError(why); return false; }
     return true;
 }
 

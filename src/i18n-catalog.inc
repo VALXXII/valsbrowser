@@ -1502,6 +1502,7 @@ I18N(clear_data_failed_engine, L"Le moteur des pages n'a pas terminé l'effaceme
 I18N(close_window_question, L"Fermer la fenêtre ?", L"Close the window?")
 I18N(close_window_private_note, L"Les onglets d’une fenêtre privée ne peuvent pas être rouverts.", L"Tabs from a private window can’t be reopened.")
 I18N(tabs_not_saved, L"Onglets non enregistrés", L"Tabs not saved")
+I18N(history_not_saved, L"Historique non enregistré", L"History not saved")
 I18N(volumes_not_saved, L"Volumes des sites non enregistrés", L"Site volumes not saved")
 I18N(not_saved_disk_full, L"Disque plein : faites du vide", L"Disk full: free up some space")
 I18N(not_saved_write_protected, L"Dossier protégé en écriture", L"Folder is write-protected")

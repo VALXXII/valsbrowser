@@ -1397,7 +1397,7 @@ void Navigate(std::shared_ptr<Tab> t,const std::wstring& uri){if(t&&!t->view.p&&
 // ---- Address suggestions (issue #20) -----------------------------------------
 // The EDIT keeps focus: typing recomputes the list, the arrows move its active row
 // (the field shows what Enter will open), Escape restores then closes, Enter opens.
-void SyncAccessibility();void AnnounceSuggestion();void SuggestionsStructureChanged();void SaveHistory(DWORD waitMs=5000);void ForgetSiteIcon(const std::wstring& site);
+void SyncAccessibility();void AnnounceSuggestion();void SuggestionsStructureChanged();void SaveHistory(DWORD waitMs=5000);void HistoryRemovalUndone(unsigned gen);void ForgetSiteIcon(const std::wstring& site);
 // Profiles (src/profiles-integration.h, included later).
 WindowSessions::Adoption AdoptThisWindow();extern bool profilesEnabled;void ProfileMenuOpen(bool keyboard);void PublishProfileWindow(bool cached=false);void SchedulePublishProfileWindow();std::wstring ProfileArgument();bool FocusContextToast();
 void HideSuggestions(){if(!suggestions.Visible())return;suggestions.Hide();chrome.editIcon=nullptr;InvalidateChrome();SuggestionsStructureChanged();}
@@ -1463,7 +1463,7 @@ void FinishHistoryRemoval(){
 void UndoHistoryRemoval(unsigned gen){
     if(!historyUndo.active||historyUndo.gen!=gen||historyUndo.profile!=dataDir)return;
     for(const auto& v:historyUndo.pages)history.Restore(v);
-    historyUndo.active=false;historyUndo.pages.clear();SaveHistory();Log(L"HISTORY removal undone");
+    historyUndo.active=false;historyUndo.pages.clear();HistoryRemovalUndone(gen);SaveHistory();Log(L"HISTORY removal undone");
     if(suggestions.Visible())RefreshSuggestionsFromTyped(suggestions.Active(),false);
     if(!WorkspaceParked())historyDrawer.Changed();
     accessibility.Notify('C',TR(history_removal_undone),L"History" /* i18n-exempt: UIA activity id */);
@@ -1731,7 +1731,8 @@ void SaveSession(){
 std::wstring HistoryFile(){return dataDir+L"\\history";}
 AddressBar::History historyBase;   // the file as last read or written here
 ProfileStore::Stamp historySeen; // PERF-01: the file as it was when `history` last equalled it (nothing left to merge)
-#include "history-save.h"   // SaveHistory, and the title changes saved together on a worker thread
+void LoadPopularSites();
+#include "history-save.h"   // LoadHistory, SaveHistory, and the title changes saved together on a worker thread
 // Result pages of the search engines are not suggested back: typing "git" should
 // offer the sites visited, not every past search for it.
 bool SearchResultPage(const std::wstring& uri){for(int i=0;i<BrowserSettings::EngineCount;++i){const std::wstring prefix=BrowserSettings::Info(static_cast<BrowserSettings::Engine>(i)).search;if(!prefix.empty()&&uri.rfind(prefix,0)==0)return true;}
@@ -1783,7 +1784,6 @@ void RememberSiteIcon(const std::wstring& uri,const std::shared_ptr<const Native
 void ForgetSiteIcon(const std::wstring& site){if(site.empty())return;siteIcons.erase(site);siteIconsWritten.erase(site);siteIconsMissing.insert(site);if(smoke||privateWindow)return; /* review P2 */if(!DeleteFileW(SiteIconFile(site).c_str())&&GetLastError()!=ERROR_FILE_NOT_FOUND)Log(L"FAVICONS delete failed "+site);}
 void ClearSiteIcons(){siteIcons.clear();siteIconsMissing.clear();siteIconsWritten.clear();if(smoke||privateWindow)return; /* review P2 */std::error_code ignored;std::filesystem::remove_all(std::filesystem::path(dataDir)/L"favicons",ignored);}
 void LoadPopularSites(){std::ifstream in(std::filesystem::path(base+L"\\assets\\popular-sites.txt"),std::ios::binary);popularSites=AddressBar::ReadPopular(in);if(popularSites.empty())Log(L"ADDRESS popular sites unavailable");}
-void LoadHistory(){LoadPopularSites();if(smoke||privateWindow)return; /* point 8: a private window shows no history, normal or private */std::string bytes;{ProfileStore::Lock lock(dataDir);ProfileStore::ReadAll(HistoryFile(),bytes);}std::istringstream in(bytes);history=AddressBar::History::Read(in);historyBase=history;historySeen={};}
 // ---- New tab page (SETTINGS newtab) ----------------------------------------------
 // "Sites fréquents": the home tab shows the most visited hosts (AddressBar::TopSites, the
 // ranking of the address bar's host rows) as plain http(s) links. Self-contained document
@@ -1871,7 +1871,7 @@ void RestoreSession(){KeepContentTransition keep; // a cold profile's tabs come 
     SchedulePublishProfileWindow(); /* no page loads: the other windows' menus read these titles from here */
     // Restored (or first) tabs are the initial state: no entrance cascade, no selection fade.
     BuildChrome();chrome.SettleTabs();motion.selection.Settle();BuildChrome();InvalidateChrome();ScheduleMotion(NativeChrome::Motion::Now());
-    sessionReady=true;if(splitTest)SetTimer(window,SplitTestTimer,1500,nullptr);
+    sessionReady=true;if(historyWrite.since)SaveHistory(); /* what the start could not say yet */if(splitTest)SetTimer(window,SplitTestTimer,1500,nullptr);
     ReopenedWindowAnnounce();   // « Onglets » 13: « Fenêtre rouverte, 3 onglets »
 }
 
@@ -2777,9 +2777,9 @@ std::wstring HrText(HRESULT hr){wchar_t code[16];swprintf(code,16,L"0x%08lX",(un
 void KeepOthersKeptAside(std::vector<DL::Item>& keep);
 bool WipeLocalTraceFiles(){
     if(smoke||privateWindow)return true;
-    HistoryWriteStop();ProfileStore::Lock lock(dataDir);HistoryWriteTake();history.Clear();historyWrite.pending=true; /* a title still to be written never brings a page back; not wiped (busy, a failed write): the next save or the close erases what this window knew */if(!lock.Held()){Log(L"CLEAR profile busy: files not wiped");return false;}
+    HistoryWriteStop();ProfileStore::Lock lock(dataDir);HistoryWriteTake();history.Clear();historyWrite.pending=true; /* a title still to be written never brings a page back; not wiped (busy, a failed write): the next save or the close erases what this window knew */HistoryRemoved(HistoryFile::Removal::Kind::All,L"",0);if(!lock.Held()){Log(L"CLEAR profile busy: files not wiped");HistorySaveArm();return false;}
     bool ok=true;
-    {std::ostringstream o;AddressBar::History{}.Write(o);if(ProfileStore::WriteAtomic(HistoryFile(),o.str())){historyBase=AddressBar::History{};historyWrite.pending=false;TraceErase::DropDamagedBackups(HistoryFile());}else{ok=false;Log(L"CLEAR history wipe failed");}}
+    {std::ostringstream o;AddressBar::History{}.Write(o);if(ProfileStore::WriteAtomic(HistoryFile(),o.str())&&HistoryFile::DropAll(HistoryFile())){historyBase=AddressBar::History{};HistoryIsSaved();}else{ok=false;Log(L"CLEAR history wipe failed");HistorySaveArm();}}
     {std::vector<DL::Item> keep;for(const auto& d:downloads)if(!DL::Persistent(d)||DL::KeptAside(d))keep.push_back(d);
      KeepOthersKeptAside(keep);   // N1 review 1b: kept-aside rows stay, another window's too (src/download-kept.h)
      std::ostringstream o;DL::WriteHistory(o,keep);if(ProfileStore::WriteAtomic(downloadsFile,o.str())){downloads=keep;downloadsBase.clear();for(const auto& d:keep)if(DL::Persistent(d))downloadsBase.push_back(d);TraceErase::DropDamagedBackups(downloadsFile);}else{ok=false;Log(L"CLEAR downloads wipe failed");}}
@@ -2860,7 +2860,7 @@ void FinishExitClear(){
 bool ClearOnExitAndClose(){
     if(exitClear!=ExitClear::Idle)return true; // repeated WM_CLOSE while waiting
     if(!settings.clearOnExit||smoke)return false;
-    ClearLocalTraces();
+    ClearLocalTraces();HistoryFlush(); /* the file is held: the erasing waits beside it and is done at the next start, before anything is shown */
     Com<ICoreWebView2Profile2> profile;
     if(!LiveProfile(IID_ICoreWebView2Profile2,(void**)&profile.p)){Log(L"SETTINGS clear on exit: no ICoreWebView2Profile2; local traces only");return false;}
     if(!SetTimer(window,ExitClearTimerId,ExitClearTimeoutMs,nullptr))return false; // no timeout guard: do not wait
@@ -3673,7 +3673,7 @@ void TookFromHistory(std::vector<AddressBar::Visit> pages,const std::wstring& ho
     FinishHistoryRemoval();   // the one before is final now
     const std::wstring site=AddressBar::SiteOf(pages.front().url);const size_t n=pages.size();
     historyUndo.pages=std::move(pages);historyUndo.site=site;historyUndo.profile=dataDir;historyUndo.active=true;const unsigned gen=++historyUndo.gen;
-    SaveHistory();   // review 10: on disk at once
+    HistoryRemoved(host.empty()?HistoryFile::Removal::Kind::Page:HistoryFile::Removal::Kind::Host,host.empty()?historyUndo.pages.front().url:host,gen);SaveHistory();   // review 10: on disk at once
     Log(L"HISTORY removed "+(host.empty()?historyUndo.pages.front().url:host)+L" ("+std::to_wstring(n)+L")");   // i18n-exempt: log
     namespace CT=NativeChrome::ContextToast;CT::Spec s;s.automationId=L"HistoryUndoToast";s.subject=L"history";s.icon=CT::Icon::Trash;s.line=true;s.durationMs=6000;
     s.message=host.empty()?std::wstring(TR(history_page_removed)):TRP(history_site_removed,n,host);s.action=TR(common_undo);

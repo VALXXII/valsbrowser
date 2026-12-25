@@ -1188,11 +1188,11 @@ int main(int argc, char** argv) {
         Visit v; v.url = L"https://partial.example/"; v.last = 1700000000000LL;
         auto h3 = CommitHistory(data, hFile, hbase, hmine, {v}, 0, now);
         OK(h3.Saved() && h3.counts.imported == 1);
-        // Damaged history file: backed up, never rewritten, import reported as failed.
+        // Damaged history file (ticket 255): set aside, repaired with what this window knew, the import goes on.
         std::string damaged = "browser-history 1\nnot a record\n"; CHECK(ProfileStore::WriteAtomic(hFile, damaged));
         const auto hb = hbase; auto h4 = CommitHistory(data, hFile, hbase, hmine, {v}, 0, now);
         std::string after; ProfileStore::ReadAll(hFile, after);
-        OK(!h4.Saved() && after == damaged && hbase == hb);
+        OK(h4.Saved() && after != damaged && after.find("partial.example") != std::string::npos && hbase.Items().size() == hb.Items().size());
         // Profile busy (another window holds the lock past the timeout): nothing written.
         {
             CHECK(ProfileStore::WriteAtomic(bmFile, bmBytes));
