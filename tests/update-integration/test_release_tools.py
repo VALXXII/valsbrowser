@@ -1681,6 +1681,8 @@ class ReleaseNotesFile(unittest.TestCase):
             self.assertEqual([e['version'] for e in h], ['0.6.10', '0.6.9', '0.6.2', '0.3.8', '0.3.5', '0.3.2'],
                              'the old names kept, sorted as numbers, one entry per version, none for a number that kept the lines before')
             self.assertEqual(h[2]['notes']['ajouts'], [('D n° 0.', 'D no. 0.')], 'the text the version went out with')
+            (root / R.REL).write_text(json.dumps({'version': '0.7.0', **json.loads(notes('G'))}, ensure_ascii=False), encoding='utf-8')
+            self.assertEqual(R.history(root, build=1)[0]['version'], '0.7.0', 'the version gives the order, never the number of commits')
             card = lambda after, upto: [fr[0] for fr, _ in R.select(h, after, upto)['ajouts']]
             self.assertEqual(card('0.3.8', '0.6.2'), ['D'])
             self.assertEqual(card('0.3.5', '0.6.2'), ['D', 'C', 'C', 'C'], 'an old browser that skipped versions')
