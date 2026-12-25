@@ -156,7 +156,7 @@ int wmain(int argc, wchar_t** argv) {
           Expect(drawn && r > l && l == 0x17, name + ", Réglages: its hairline mirrored to the RIGHT edge, toward the page (" + std::to_string(l) + " | " + std::to_string(r) + ")"); }
         CloseAll();
         ShowBookmarksDrawer(false); Pump(700); CheckDocked(name + ", Favoris", bookmarksDrawer.Window(), NativeChrome::Downloads::DrawerLayout::width, false); CloseAll();
-        ShowDownloads(); Pump(300); ShowDownloadDrawer(); Pump(900); CheckDocked(name + ", Téléchargements (Tout afficher)", downloadDrawer.Window(), NativeChrome::Downloads::DrawerLayout::width, true); CloseAll();
+        ShowDownloads(); Pump(300); ShowDownloadDrawer(); Pump(900); CheckDocked(name + ", Téléchargements (Voir tout)", downloadDrawer.Window(), NativeChrome::Downloads::DrawerLayout::width, true); CloseAll();
         Expect(Near(ContentBox().left, chrome.SidebarZoneLeft(), .01f), name + ": every drawer closed, the page back against the column");
     }
     // The column's edge cannot be dragged while a drawer is docked against it (its line follows the page's left edge).
@@ -442,7 +442,7 @@ int wmain(int argc, wchar_t** argv) {
             downloadPanel.Hide(false); SyncLatch(); keyboardFocus = 0; Pump(100); SideFocusEvaluate(); Pump(500);
             Expect(!sideReveal.open, name + ", Ctrl+J: the menu closed and the pointer away, the column leaves");
             ShowDownloads(); Pump(300); ShowDownloadDrawer(); Pump(900);
-            CheckDocked(name + ", Ctrl+J then « Tout afficher »", downloadDrawer.Window(), NativeChrome::Downloads::DrawerLayout::width, true);
+            CheckDocked(name + ", Ctrl+J then « Voir tout »", downloadDrawer.Window(), NativeChrome::Downloads::DrawerLayout::width, true);
             hideColumn();
             // Son (its shortcut / F6 then Entrée on the button)
             chrome.audioShown = true; Relayout(); hideColumn(); chrome.audioShown = true; Relayout();
@@ -493,7 +493,36 @@ int wmain(int argc, wchar_t** argv) {
         chromeTip.HideNow();
     }
     I18n::SetForProcess(I18n::Locale::Fr);
-    // ---- 6. Morph rule of « Tout afficher » (pure) ----
+    // ---- 10. Ticket 251: Échap and the Downloads popover open at hover; a drag Windows refuses ----
+    {   CloseAll(); SetForegroundWindow(window); SetFocus(window); const HWND focus = GetFocus();
+        ShowDownloads(true); Expect(downloadPanel.AtHover() && GetFocus() == focus, "at hover: the Downloads popover open, the keyboard where it was");
+        const bool other = DownloadsHoverEscape('A', false), first = DownloadsHoverEscape(VK_ESCAPE, false), held = DownloadsHoverEscape(VK_ESCAPE, true); Pump(100);
+        Expect(!other && first && held && !downloadPanel.Visible() && GetFocus() == focus, "at hover: one Échap closes the popover, nobody else reads it, the keyboard stays where it was");
+        Expect(DownloadsHoverEscape(VK_ESCAPE, true) && !DownloadsHoverEscape(VK_ESCAPE, false) && !DownloadsHoverEscape(VK_ESCAPE, true), "closed: still taken while held down, then Échap is left to what it did before");
+        ShowDownloads(); Pump(100); Expect(downloadPanel.Visible() && !downloadPanel.AtHover() && !DownloadsHoverEscape(VK_ESCAPE, false), "opened by a click: its own Échap, as before"); downloadPanel.Hide(false); Pump(100);
+
+        Expect(contextToast.Create(instance, window, base, [] {}), "the toasts created");
+        DL::Item file; file.id = 9251; file.state = DL::State::Completed; file.path = out + L"\\never there 251.pdf"; downloads.insert(downloads.begin(), file);
+        for (auto locale : {I18n::Locale::En, I18n::Locale::Fr}) {
+            I18n::SetForProcess(locale); const bool fr = locale == I18n::Locale::Fr; const std::string lang = fr ? "FR" : "EN";
+            DownloadDragRefused(file.id, file.path, HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED)); Pump(300); const auto spec = contextToast.Current();
+            Expect(contextToast.Visible(L"DownloadDragRefusedToast") && spec.error && spec.message == (fr ? L"Glisser impossible" : L"Couldn\u2019t drag the file") && spec.action == (fr ? L"Afficher dans le dossier" : L"Show in folder"),
+                   lang + ": a refused drag: the failure's toast (an alert for a screen reader) with « Show in folder »");
+            Expect(!spec.detail.empty() && spec.detail == NativeChrome::FileDrag::Reason(HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED), fr ? MAKELANGID(LANG_FRENCH, SUBLANG_FRENCH) : MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US))
+                   && spec.help.find(L"never there 251.pdf") != std::wstring::npos && spec.help.find(spec.detail) != std::wstring::npos, lang + ": it gives Windows' reason, and the file's name and what to do to a screen reader");
+            Expect(contextToast.Showing(L"DownloadDragRefusedToast")->RenderForTest(base, (out + (fr ? L"\\drag-refused-fr.png" : L"\\drag-refused-en.png")).c_str(), 96), lang + ": rendered");
+            {   // « Access is denied », as Windows says it in each language (this Windows may not have the French words): whole.
+                auto real = spec; real.detail = fr ? L"Acc\u00e8s refus\u00e9." : L"Access is denied."; contextToast.Show(real, PageScreenRect(), [](bool) {}); Pump(300);
+                auto* card = contextToast.Showing(L"DownloadDragRefusedToast");
+                Expect(card && !card->CutForTest() && !card->TitleCutForTest() && (card->WideForTest() || card->DetailWidthForTest() <= card->StatusLaneWidthForTest() + .5f), lang + ": the title and Windows' reason fit whole, nothing cut");
+                Expect(card && card->RenderForTest(base, (out + (fr ? L"\\drag-refused-real-fr.png" : L"\\drag-refused-real-en.png")).c_str(), 96), lang + ": rendered with Windows' own sentence"); }
+            Expect(DownloadDragRefusedSpec(file.path, E_FAIL).detail == (fr ? L"Windows n\u2019a pas donn\u00e9 la raison." : L"Windows didn\u2019t say why."), lang + ": no reason from Windows: said so"); }
+        DownloadDragRefused(file.id, file.path, HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED)); Pump(300);
+        // Its button, as a screen reader presses it (ContextToast's Invoke), on a file that went meanwhile: said, its row too.
+        SendMessageW(contextToast.WindowOf(L"DownloadDragRefusedToast"), WM_APP + 1, NativeChrome::ContextToast::Toast::ActionHit, 0); Pump(400);
+        Expect(contextToast.Current().message == L"Fichier supprim\u00e9" && !contextToast.Current().detail.empty() && contextToast.Current().action.empty() && FindDownload(file.id)->missing, "« Afficher dans le dossier », the file gone meanwhile: said with what to do, its row too");
+        contextToast.HideNow(); downloads.erase(downloads.begin()); DownloadsChanged(); CloseAll(); }
+    // ---- 6. Morph rule of « Voir tout » (pure) ----
     {   namespace DU = NativeChrome::DownloadsUI;
         Expect(DU::MorphFits({6, 0, 274, 300}, 274), "the top bar's popover over the drawer's window: it morphs");
         Expect(DU::MorphFits({8, 500, 276, 700}, 274), "the compact column's popover beside the left dock (2 px over): it morphs");

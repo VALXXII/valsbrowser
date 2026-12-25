@@ -506,10 +506,34 @@ void SiteChoiceNotSaved(ListSave why,std::function<void()> retry){
     if(again){s.action=TR(profile_undo_retry);s.durationMs=0;s.closable=true;}   // as the profile that could not be restored
     contextToast.Show(s,PageScreenRect(),[again,retry](bool acted){if(again&&acted&&!halted)Defer(retry);});
 }
+// Ticket 251: Windows refused to drag a finished download out (not a gesture given up, nor a target that does not take it).
+// The failure's own toast: Windows' reason, and « Afficher dans le dossier », from where the file can be dragged.
+NativeChrome::ContextToast::Spec DownloadDragRefusedSpec(const std::wstring& path,HRESULT why){
+    namespace CT=NativeChrome::ContextToast;CT::Spec s;s.automationId=L"DownloadDragRefusedToast";s.icon=CT::Icon::Error;s.error=true;s.durationMs=0;
+    const auto said=NativeChrome::FileDrag::Reason(why,I18n::Current()==I18n::Locale::Fr?MAKELANGID(LANG_FRENCH,SUBLANG_FRENCH):MAKELANGID(LANG_ENGLISH,SUBLANG_ENGLISH_US));
+    s.message=TR(downloads_drag_refused);s.detail=said.empty()?std::wstring(TR(downloads_drag_refused_unsaid)):said;
+    s.help=TRF(downloads_drag_refused_help,DL::FileName(path),s.detail);
+    s.action=TR(downloads_action_show_in_folder);return s;
+}
+// Its button: the folder, or why not (the file gone meanwhile, the folder that Windows does not open).
+void ShowRefusedDragInFolder(int id,const std::wstring& path){
+    namespace CT=NativeChrome::ContextToast;CT::Spec s;s.automationId=L"DownloadDragRefusedToast";s.icon=CT::Icon::Error;s.error=true;s.durationMs=0;
+    if(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES){
+        if(auto* item=FindDownload(id);item&&item->path==path)FileGoneNow(item);   // its row says so too
+        s.message=TR(downloads_state_file_deleted);s.detail=TR(downloads_file_gone_detail);
+    }else{
+        CloseDownloadSurfaces();if(ShowFileInFolder(path))return;
+        s.message=TR(downloads_folder_not_opened);s.detail=TRF(downloads_folder_not_opened_detail,path.substr(0,path.find_last_of(L"\\/")));
+    }
+    contextToast.Show(s,PageScreenRect(),[](bool){});
+}
+void DownloadDragRefused(int id,const std::wstring& path,HRESULT why){
+    contextToast.Show(DownloadDragRefusedSpec(path,why),PageScreenRect(),[id,path](bool acted){if(acted&&!halted)Defer([id,path]{if(!halted)ShowRefusedDragInFolder(id,path);});});
+}
 // A profile switch in this window (profile-workspace.h SwitchWorkspace): the notice of a choice not saved belongs to the
 // profile that leaves (its « Réessayer » would act there). So does « Document non ouvert » (QA Fenêtres 17): its page and
 // its « Enregistrer le document » belong to that profile. Each card goes wherever it is in the stack (or its queue).
-void SiteChoiceNoticeLeaves(){contextToast.Hide(L"SiteChoiceNotSaved");contextToast.Hide(L"RefusedDocumentToast");}
+void SiteChoiceNoticeLeaves(){contextToast.Hide(L"SiteChoiceNotSaved");contextToast.Hide(L"RefusedDocumentToast");contextToast.Hide(L"DownloadDragRefusedToast");}
 // « Ne plus bloquer » in the status popover: `requester` (the site the popover was opened about) out of the list; the
 // chip of `tab` (the popover's) leaves if it still shows that site's block (review 1: the tab may be elsewhere by now).
 bool ScreenShareUnblock(const std::wstring& requester,const std::weak_ptr<Tab>& tab){
@@ -2585,6 +2609,7 @@ void ChromeTipHover(int x,int y){
         if(!r.tip||!*r.tip||fx<r.rect.left||fx>=r.rect.right||fy<r.rect.top||fy>=r.rect.bottom)continue;
         if(SideTipItem(r)){chromeTip.Hide();if(ChromeTipMenuOpen(r.id))sideTip.Dismiss(r.id);else SideTipHover(r);return;}   // #143 · Infobulle B (never over its own open menu)
         sideTip.Leave();   // a control with its own tooltip
+        if(r.id=='D'&&DownloadsHoverWaiting()){chromeTip.Hide();return;}   // ticket 251: its popover is about to open there
         if(chromeTipMute.Muted(r.id,ChromeTipMenuOpen(chromeTipMute.id))){chromeTip.Hide();return;}   // #143: over its own open menu
         RECT target=ChromePx(r.rect);MapWindowPoints(window,nullptr,reinterpret_cast<POINT*>(&target),2);
         RECT bounds=NativeChrome::TooltipPlacement::VisibleRect(window);chromeTip.Hover(TipContent(r.tip),target,&bounds);return;
