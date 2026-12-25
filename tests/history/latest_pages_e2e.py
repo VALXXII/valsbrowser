@@ -228,6 +228,16 @@ def main() -> int:
         for a, b, c in zip(heights, heights[1:], heights[2:]):
             if (b - a) * (c - b) < 0:
                 turns.append(b)
+        still, run, before = [], 1, 0   # pictures in a row where the frame stands between the two places: a turn must not look like a stop
+        for p, q in zip(seen, seen[1:]):
+            on_the_way = p[1] is not None and not near(p, ours) and not near(p, theirs)
+            if on_the_way and p[1:3] == q[1:3]:
+                run += 1; continue
+            if on_the_way and run > 1:
+                still.append((run, round((p[0] - before) * 1000), p[2] - p[1]))
+            run, before = 1, q[0]
+        beat = sorted(q[0] - p[0] for p, q in zip(seen, seen[1:]))[len(seen) // 2] * 1000
+        check(f'{n}: back and forth: still for two more pictures at most when it turns', not still or max(still)[0] <= 3, pictures_ms_height=sorted(still, reverse=True)[:8], one_picture_ms=round(beat, 1))
         judge('back and forth, ten times', seen, lambda q: near(q[-1], ours)); check(f'{n}: back and forth: one window at the end', s_settled == (True, False), turned_on_the_way_at=turns)
         glide(d, 60); dn.wait(lambda: s.shown(THEIRS), 1, .005); time.sleep(.06); l, t, r, b = theirs; glide(((l + r) // 2, (t + b) // 2), 200); time.sleep(.9)
         check(f'{n}: the pointer that goes into the window while it changes keeps it', bool(s.shown(THEIRS)) and not s.shown(OURS))

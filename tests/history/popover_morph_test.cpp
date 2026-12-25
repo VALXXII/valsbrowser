@@ -85,14 +85,14 @@ struct Content {
         for (size_t i = 0; i < four.size(); ++i) { HistoryUI::Piece p; p.id = static_cast<int>(i); p.entry = four[i]; p.when = L"14:0" + std::to_wstring(i); p.detail = p.entry.host + L" \u00b7 " + p.when; pages.push_back(p); }
         pieces = HistoryUI::LatestPieces(std::move(pages), &height);
     }
-    template <class View> void Paint(View& view, Motion::Time now, D2D1_POINT_2F at, bool own) {
-        if constexpr (std::is_same_v<View, HistoryUI::LatestView>) { HistoryUI::LatestScene s; s.rows.reveals = &reveals; s.rows.motion = &motion; s.rows.now = now; s.pieces = &pieces; s.height = height; s.originX = at.x; s.originY = at.y; s.own = own; view.Paint(s); }
-        else { DownloadsUI::Scene s; s.items = &files; s.reveals = &reveals; s.motion = &motion; s.now = now; s.nowMs = DownloadsUI::UnixNowMs(); s.viewBottom = height - Panel::padding / 2; s.frame = {0, 0, Panel::width, height}; s.frameRadius = Panel::radius; s.frameOpacity = 1; s.originX = at.x; s.originY = at.y; s.own = own; view.Paint(s, DownloadsUI::PopoverSlots(files), height); }
+    template <class View> void Paint(View& view, Motion::Time now, bool own) {
+        if constexpr (std::is_same_v<View, HistoryUI::LatestView>) { HistoryUI::LatestScene s; s.rows.reveals = &reveals; s.rows.motion = &motion; s.rows.now = now; s.pieces = &pieces; s.height = height; s.own = own; view.Paint(s); }
+        else { DownloadsUI::Scene s; s.items = &files; s.reveals = &reveals; s.motion = &motion; s.now = now; s.nowMs = DownloadsUI::UnixNowMs(); s.viewBottom = height - Panel::padding / 2; s.frame = {0, 0, Panel::width, height}; s.frameRadius = Panel::radius; s.frameOpacity = 1; s.own = own; view.Paint(s, DownloadsUI::PopoverSlots(files), height); }
     }
 };
 template <class View> static Pixels Alone(const std::wstring& root, Content& c, UINT dpi, bool own) {
     Chrome chrome; if (FAILED(chrome.InitOffscreen(root, dpi, Panel::width, c.height))) return {};
-    View view(chrome); auto* t = chrome.RenderTarget(); t->BeginDraw(); if (!own) t->Clear(D2D1::ColorF(Design::Surface::canvas, Design::Surface::canvas, Design::Surface::canvas, 1)); c.Paint(view, Motion::Time{}, {0, 0}, own); t->EndDraw(); auto out = Copy(chrome); view.Release(); return out;
+    View view(chrome); auto* t = chrome.RenderTarget(); t->BeginDraw(); if (!own) t->Clear(D2D1::ColorF(Design::Surface::canvas, Design::Surface::canvas, Design::Surface::canvas, 1)); c.Paint(view, Motion::Time{}, own); t->EndDraw(); auto out = Copy(chrome); view.Release(); return out;
 }
 template <class To, class From> static void Drawn(const std::wstring& root, const std::wstring& out, const Layout& l, UINT dpi) {
     const bool toHistory = std::is_same_v<To, HistoryUI::LatestView>; const float k = dpi / 96.f; const std::string name = std::string(l.name) + " " + std::to_string(dpi * 100 / 96) + " %" + (toHistory ? ", Downloads to History: " : ", History to Downloads: ");
@@ -107,7 +107,7 @@ template <class To, class From> static void Drawn(const std::wstring& root, cons
     for (int i = 0; i < 5; ++i) {
         const auto now = start + Motion::Milliseconds(moments[i]); if (i == 1) { morph.Go(start); track.Go(start); }
         auto* target = chrome.RenderTarget(); target->BeginDraw();
-        morph.Compose(chrome, rest, now, DownloadsUI::Popup::border, [&](bool own) { next.Paint(view, now, morph.Origin(rest, now, static_cast<float>(dpi)), own); });
+        morph.Compose(chrome, rest, now, DownloadsUI::Popup::border, [&](bool own) { next.Paint(view, now, own); });
         if (FAILED(target->EndDraw())) { Expect(false, name + "drawn"); break; }
         morph.Painted(now); const float t = track.At(now); RECT f = track.Frame(rest, now); frames = frames && Same(f, morph.Frame(rest, now)); seen = seen && morph.Seen() == (t >= .5f) && morph.Due() == (i < 4);
         const float px = (rest.left + 60 * k - stage.left) / k, inside = ((l.bottom ? f.bottom - 20 * k : f.top + 20 * k) - stage.top) / k; seen = seen && morph.Takes(px, inside, rest, now, static_cast<float>(dpi)) == (t >= .5f);
@@ -251,7 +251,7 @@ int wmain(int argc, wchar_t** argv) {
     const std::wstring root = argv[1], out = argv[2];
     I18n::SetForProcess(I18n::Locale::Fr);
     TrackChecks();
-    for (const auto& l : layouts) for (const UINT dpi : {96u, 144u}) { Drawn<HistoryUI::LatestView, DownloadsUI::View>(root, out, l, dpi); Drawn<DownloadsUI::View, HistoryUI::LatestView>(root, out, l, dpi); }
+    for (const auto& l : layouts) for (const UINT dpi : {96u, 120u, 144u}) { Drawn<HistoryUI::LatestView, DownloadsUI::View>(root, out, l, dpi); Drawn<DownloadsUI::View, HistoryUI::LatestView>(root, out, l, dpi); }
     WindowChecks(root);
     CoUninitialize();
     std::printf("%s: %d checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);

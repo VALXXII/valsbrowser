@@ -53,7 +53,7 @@ public:
 };
 
 class Morph {
-    Track track_; Picture old_; ID2D1Bitmap* bitmap_ = nullptr; Picture *taking_ = nullptr, *whole_ = nullptr;   // whole_: tests
+    Track track_; Picture old_; ID2D1Bitmap *bitmap_ = nullptr, *next_ = nullptr; Picture *taking_ = nullptr, *whole_ = nullptr;   // whole_: tests
     RECT stage_{}; bool staged_ = false, bottom_ = false; float shown_ = 1;   // stage_: the window; shown_: the arriving content's opacity in the picture on screen
     static void Canvas(ID2D1RenderTarget* target) { const float c = Design::Surface::canvas; target->Clear(D2D1::ColorF(c, c, c, 1)); }   // inside the clip that is pushed
     // The target's own pixels, between BeginDraw and EndDraw. Empty when they cannot be read.
@@ -76,11 +76,12 @@ class Morph {
         if (copy) { copy->Release(); }
         return out;
     }
+    void Forget() { if (bitmap_) bitmap_->Release(); bitmap_ = nullptr; }
     static void Veil(HWND window, bool veiled) { SetLayeredWindowAttributes(window, NativeUI::drawerKey, 0, veiled ? LWA_COLORKEY | LWA_ALPHA : LWA_COLORKEY); }
 public:
     ~Morph() { Drop(); }
     // The window's target is gone, or goes: the picture is uploaded again if it still shows.
-    void Drop() { if (bitmap_) bitmap_->Release(); bitmap_ = nullptr; }
+    void Drop() { Forget(); if (next_) next_->Release(); next_ = nullptr; }
     // From the leaving window's frame to `rest`, the arriving one's own place. `bottom`: its fixed edge is the bottom one.
     // Held on the leaving picture until Go. Returns the place of the window that carries it all.
     RECT Hold(Leaving&& from, const RECT& rest, bool bottom, bool reduced) {
@@ -133,8 +134,9 @@ public:
         const RECT f = track_.Frame(rest, now); const float px = stage_.left + x * dpi / 96, py = stage_.top + y * dpi / 96;
         return Seen() && px >= f.left && px < f.right && py >= f.top && py < f.bottom;
     }
-    // One picture of the window, between BeginDraw and EndDraw. content(own): the window's own content at Origin; `own`:
-    // with its canvas and its hairline, as it always draws them.
+    // One picture of the window, between BeginDraw and EndDraw. content(own): the window's own content at (0, 0); `own`:
+    // with its canvas and its hairline, as it always draws them. Changed or changing, the window draws it there too, then
+    // carries that picture to Origin by whole pixels: its lines never round another way than in a window opened as usual.
     template <class Content> void Compose(Chrome& chrome, const RECT& rest, Motion::Time now, float hairline, Content&& content) {
         auto* target = chrome.RenderTarget(); auto* brush = chrome.SolidBrush(); if (!target || !brush) return;
         if (!staged_) {
@@ -143,32 +145,37 @@ public:
         }
         float dx = 96, dy = 96; target->GetDpi(&dx, &dy); const float k = 96 / dx, t = track_.At(now);
         RECT f = track_.Frame(rest, now); OffsetRect(&f, -stage_.left, -stage_.top); const D2D1_RECT_F frame = D2D1::RectF(f.left * k, f.top * k, f.right * k, f.bottom * k);
+        const auto size = target->GetPixelSize(); const int w = rest.right - rest.left, h = rest.bottom - rest.top;
         target->SetTransform(D2D1::IdentityMatrix());
+        target->PushAxisAlignedClip(D2D1::RectF(0, 0, w * k, h * k), D2D1_ANTIALIAS_MODE_ALIASED); Canvas(target); content(false); target->SetTransform(D2D1::IdentityMatrix()); target->PopAxisAlignedClip();
+        if (next_) { const auto had = next_->GetPixelSize(); if (had.width != static_cast<UINT32>(w) || had.height != static_cast<UINT32>(h)) { next_->Release(); next_ = nullptr; } }
+        if (!next_) target->CreateBitmap(D2D1::SizeU(w, h), nullptr, 0, D2D1::BitmapProperties(target->GetPixelFormat(), dx, dy), &next_);
+        const D2D1_RECT_U drawn = D2D1::RectU(0, 0, std::min<UINT32>(w, size.width), std::min<UINT32>(h, size.height));
+        if (next_ && SUCCEEDED(target->Flush())) next_->CopyFromRenderTarget(nullptr, target, &drawn);
         target->PushAxisAlignedClip(frame, D2D1_ANTIALIAS_MODE_ALIASED); Canvas(target);
         const bool mixing = t < 1 && old_;
         if (mixing) {
             if (!bitmap_) target->CreateBitmap(D2D1::SizeU(old_.width, old_.height), old_.pixels.data(), old_.width * 4, D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), dx, dy), &bitmap_);
             const float top = (bottom_ ? f.bottom - old_.height : f.top) * k;
             if (bitmap_) target->DrawBitmap(bitmap_, D2D1::RectF(frame.left, top, frame.left + old_.width * k, top + old_.height * k), 1, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
-            target->PushLayer(D2D1::LayerParameters(frame, nullptr, D2D1_ANTIALIAS_MODE_ALIASED, D2D1::IdentityMatrix(), t), nullptr);
-            chrome.Color(Design::Surface::canvas); target->FillRectangle(frame, brush);   // opaque: the two never add up nor leave a gap
         }
-        content(false);
-        target->SetTransform(D2D1::IdentityMatrix());
-        if (mixing) target->PopLayer();
+        // Opaque, at its own opacity over the old one: the two never add up nor leave a gap. Beyond its height, its canvas.
+        const float newTop = (bottom_ ? f.bottom - h : f.top) * k, newBottom = newTop + h * k;
+        if (next_) target->DrawBitmap(next_, D2D1::RectF(frame.left, newTop, frame.left + w * k, newBottom), mixing ? t : 1, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+        if (mixing && f.bottom - f.top > h) { chrome.Color(Design::Surface::canvas, t); target->FillRectangle(bottom_ ? D2D1::RectF(frame.left, frame.top, frame.right, newTop) : D2D1::RectF(frame.left, newBottom, frame.right, frame.bottom), brush); }
         target->PopAxisAlignedClip();
         if (taking_) *taking_ = Read(chrome, f);
         chrome.Color(1, hairline);
         const float px = k, radius = Downloads::Panel::radius;
         target->DrawRoundedRectangle(D2D1::RoundedRect({frame.left + px / 2, frame.top + px / 2, frame.right - px / 2, frame.bottom - px / 2}, radius, radius), brush, px);
         // Everything outside the frame, cut exactly as a window's region cuts it (NativeUI::ConfigureShadowlessPopup).
-        const auto size = target->GetPixelSize(); const int d = 2 * NativeUI::ShadowDetail::RadiusPx(radius, static_cast<UINT>(std::lround(dx)));
+        const int d = 2 * NativeUI::ShadowDetail::RadiusPx(radius, static_cast<UINT>(std::lround(dx)));
         HRGN outside = CreateRectRgn(0, 0, static_cast<int>(size.width), static_cast<int>(size.height)), inside = CreateRoundRectRgn(f.left, f.top, f.right + 1, f.bottom + 1, d, d);
         CombineRgn(outside, outside, inside, RGN_DIFF); chrome.KeyOutRegion(outside); DeleteObject(inside); DeleteObject(outside);
         if (whole_) *whole_ = Read(chrome, {0, 0, static_cast<LONG>(size.width), static_cast<LONG>(size.height)});
     }
     // The picture composed at `now` is on screen.
-    void Painted(Motion::Time now) { if (!staged_) return; shown_ = track_.At(now); if (shown_ >= 1) { Drop(); old_ = {}; } }
+    void Painted(Motion::Time now) { if (!staged_) return; shown_ = track_.At(now); if (shown_ >= 1) { Forget(); old_ = {}; } }
     // The window leaves: `paint` paints it once more, as it is, and its picture is kept. None when it cannot be read: the
     // other window then takes its place at once.
     template <class Paint> Leaving Leave(HWND window, const RECT& rest, Motion::Time now, Paint&& paint) {
