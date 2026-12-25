@@ -529,9 +529,9 @@ int wmain(int argc, wchar_t** argv) {
             const std::string name = layout == BrowserSettings::TabsPosition::Top ? "top bar" : layout == BrowserSettings::TabsPosition::Side ? "side column" : "compact column";
             settings.tabsPosition = layout; ApplyLayout(); Relayout(); Pump(400); SetForegroundWindow(window); SetFocus(window); const HWND focus = GetFocus();
             ShowDownloads(true); Pump(60); const RECT d = Win(downloadPanel.Window()); Expect(downloadPanel.AtHover(), name + ": Downloads open at hover");
-            ShowLatestPages(true); const RECT y = Win(historyPopover.Window());
+            ShowLatestPages(true); const RECT y = historyPopover.PlaceForTest(), carried = Win(historyPopover.Window());
             Expect(historyPopover.AtHover() && !downloadPanel.Visible() && !IsWindowVisible(downloadPanel.Window()) && chrome.latched == 'Y' && GetFocus() == focus, name + ": the History one in its place, one window at a time, the keyboard where it was");
-            Expect(y.right - y.left == Px(268) && y.bottom - y.top == Px(240), name + ": 268 x 240 " + Text(y));
+            Expect(y.right - y.left == Px(268) && y.bottom - y.top == Px(240) && carried.left <= y.left && carried.top <= y.top && carried.right >= y.right && carried.bottom >= y.bottom, name + ": 268 x 240, all of it in the window " + Text(y));
             if (layout == BrowserSettings::TabsPosition::Top) Expect(y.right == d.right && y.top == d.top, name + ": exactly where the Downloads one is " + Text(d));
             else if (chrome.SideColumn().mode == NativeChrome::Sidebar::Mode::Complete) Expect(y.left == d.left && y.bottom == d.bottom, name + ": exactly where the Downloads one is " + Text(d));
             else { const RECT icon = RegionScreen('Y'); Expect(y.left == d.left && y.bottom == icon.bottom && d.bottom - y.bottom == RegionScreen('D').bottom - icon.bottom, name + ": level with its own icon's bottom (" + std::to_string(d.bottom - y.bottom) + " px higher)"); }

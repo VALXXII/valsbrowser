@@ -380,6 +380,7 @@ public:
     // As the Downloads popover: what it shows and where, for the window that takes its place; its frame on screen.
     PopoverMorph::Leaving Leave() { const auto now = Motion::Now(); return morph_.Leave(hwnd_, Rest(now), now, [&] { PaintNow(now); ValidateRect(hwnd_, nullptr); }); }
     RECT Bounds() const { const auto now = Motion::Now(); return morph_.Bounds(Rest(now), now); }
+    RECT PlaceForTest() const { return Rest(Motion::Now()); }   // where its frame settles, even while it still comes from the other icon's
     // Shown by the hover, and not kept open since (Stay: the icon or the window clicked).
     bool AtHover() const { return visible_ && atHover_; }
     void Stay() { if (!AtHover()) return; atHover_ = false; Activated(); }
