@@ -84,8 +84,8 @@ class Session(H.Session):
         return bool(self.shown(OURS)), bool(self.shown(THEIRS))
 
     def history_icon(self, downloads):
-        """The History button on screen: one tool before the Downloads one (src/chrome.h: 30 DIP in the top bar)."""
-        for step in ([30] if self.layout == 'top' else [36, 32, 30, 28, 40, 44]):
+        """The History button on screen: one tool before the Downloads one (src/chrome.h, src/sidebar.h)."""
+        for step in {'top': [30], 'side': [58, 50, 40], 'compact': [36, 32, 40]}[self.layout]:
             d = round(step * self.s); at = (downloads[0], downloads[1] - d) if self.layout == 'compact' else (downloads[0] - d, downloads[1])
             self.leave(); mark = len(self.b.log()); move(*at)
             if dn.wait(lambda: 'HISTORY opened at hover' in self.b.log()[mark:], 1.0, .02):
@@ -226,7 +226,7 @@ def main() -> int:
             HISTORY['text'] = history_of(local_pages(base, 8)); s = Session(src, out, 'focus', base, 'side', focus=True)
             try:   # the column is hidden: the pointer at the window's left edge brings it
                 time.sleep(1.0); l, t, _, bottom = rect(s.h); glide((l + 3, (t + bottom) // 2), 300); time.sleep(.8); d, opened = s.icon(), None
-                for dip in (36, 32, 30, 28, 40, 44):
+                for dip in (58, 50, 40):
                     at = (d[0] - round(dip * s.s), d[1]); glide(at, 200); opened = dn.wait(lambda: s.shown(OURS), .8, .01)
                     if opened:
                         break
