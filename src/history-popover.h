@@ -91,11 +91,11 @@ public:
     struct Hooks {
         std::function<void(Motion::Time)> schedule;                       // display-paced frames
         std::function<void(const std::wstring&, bool)> open;              // url, new tab
-        std::function<void(const std::wstring&)> remove;                  // url: the host updates the history, then calls Changed()
+        std::function<void(const std::wstring&)> remove;                  // url: the host updates the history, says it, then calls Changed()
         std::function<void()> viewAll;                                    // the full history
         std::function<void(bool)> closed;                                 // true when closed from the keyboard
         std::function<std::shared_ptr<const FaviconImage>(const std::wstring&)> icon;
-        std::function<void(const std::wstring&)> announce;                // screen reader notification
+        std::function<void(const std::wstring&)> announce;                // screen reader: « Historique vide », after what is being said
     };
 private:
     HWND hwnd_ = nullptr, owner_ = nullptr;
@@ -105,7 +105,7 @@ private:
     std::map<int, RowReveal> reveals_; Motion::Tween entrance_; Lane height_; Motion::Time paintedAt_{};
     float anchorRight_ = 0, anchorTop_ = 0, anchorLeft_ = -1, anchorBottom_ = 0;
     int hover_ = 0, pressed_ = 0, focus_ = 0, hoverPage_ = -1, tapPage_ = -1;   // pages: a piece's id
-    bool keyboard_ = false, visible_ = false, atHover_ = false, tracking_ = false, animatingPainted_ = false;
+    bool keyboard_ = false, visible_ = false, atHover_ = false, tracking_ = false, animatingPainted_ = false, removing_ = false;
     std::int64_t clock_ = 0;   // tests: the time it is (Unix ms), 0 = the real one
     Accessibility::Bridge uia_;
     static constexpr UINT InvokeMessage = WM_APP + 61;
@@ -235,12 +235,11 @@ private:
         const std::wstring url = page->entry.url; const int part = HitPart(hit), index = PageIndex(page->id);
         if (part < 2) { if (hooks_.open) hooks_.open(url, newTab || part == 1); return; }
         if (!hooks_.remove) return;
-        hooks_.remove(url);
+        removing_ = true; hooks_.remove(url); removing_ = false;
         if (keyboard && visible_) {   // the keyboard stays on the row that took its place
             std::vector<int> rows; for (const auto& p : pieces_) if (p.kind == PieceKind::Page && !p.leaving) rows.push_back(p.id);
             SetFocusHit(rows.empty() ? 0 : RowHit(rows[std::min<std::size_t>(static_cast<std::size_t>(std::max(0, index)), rows.size() - 1)]));
         }
-        if (hooks_.announce) hooks_.announce(TR(history_announce_deleted));
     }
     // The buttons' names, and a title that is cut or runs under the buttons (as a file's name in the Downloads popover).
     void RefreshTips() {
@@ -378,7 +377,7 @@ public:
         const auto order = FocusOrder(); if (focus_ && std::find(order.begin(), order.end(), focus_) == order.end()) focus_ = 0;
         RECT r; GetWindowRect(hwnd_, &r); if (r.bottom - r.top != Px(Height(now))) Place(now);
         RefreshTips(); Repoint(); ArmDay(); if (moving && hooks_.schedule) hooks_.schedule(now);
-        if (!atHover_ && pages && NoPage() && hooks_.announce) hooks_.announce(TR(history_announce_empty));
+        if ((!atHover_ || removing_) && pages && NoPage() && hooks_.announce) hooks_.announce(TR(history_announce_empty));
     }
     Motion::Wake NextWake(Motion::Time now) const {
         if (!visible_) return {};

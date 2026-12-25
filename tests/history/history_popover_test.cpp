@@ -89,7 +89,8 @@ struct Window {
     bool Has(UI::PieceKind kind) const { for (const auto& p : pop.PiecesForTest()) if (p.kind == kind && !p.leaving) return true; return false; }
     void Settle(int ms = 420) { const ULONGLONG until = GetTickCount64() + static_cast<ULONGLONG>(ms); while (GetTickCount64() < until) { pop.Frame(Motion::Now()); pop.PaintForTest(Motion::Now()); Sleep(8); } }
     LPARAM At(Design::Box b) const { const float k = GetDpiForWindow(pop.Window()) / 96.f; return MAKELPARAM(static_cast<int>((b.left + b.right) / 2 * k), static_cast<int>((b.top + b.bottom) / 2 * k)); }
-    void Click(LPARAM at, WPARAM keys = 0) { SendMessageW(pop.Window(), WM_MOUSEMOVE, 0, at); Settle(300); SendMessageW(pop.Window(), WM_LBUTTONDOWN, MK_LBUTTON | keys, at); SendMessageW(pop.Window(), WM_LBUTTONUP, keys, at); }
+    // Painted only until the press: a frame would look for the real pointer, which is elsewhere.
+    void Click(LPARAM at, WPARAM keys = 0) { SendMessageW(pop.Window(), WM_MOUSEMOVE, 0, at); for (int i = 0; i < 40; ++i) { Sleep(8); pop.PaintForTest(Motion::Now()); } SendMessageW(pop.Window(), WM_LBUTTONDOWN, MK_LBUTTON | keys, at); SendMessageW(pop.Window(), WM_LBUTTONUP, keys, at); }
     float RowTop(size_t i) const { return Rows()[i]->top.Target(); }
 };
 
@@ -111,6 +112,7 @@ static void WindowChecks(const std::wstring& root) {
         Expect(w.RowTop(1) == top, "the row did not move under its buttons");
         w.Click(w.At(Panel::ActionBox(top, 1)));
         Expect(w.removed.size() == 1 && w.removed[0] == L"https://github.com/" && w.opened.size() == 4, "« x »: removed from the history, nothing opened");
+        Expect(w.said.empty(), "« x » clicked: nothing said here, the host's message with « Annuler » is the only one");
         auto rows = w.Rows(); Expect(rows.size() == 4 && rows[1]->entry.host == L"paper.design" && rows[3]->entry.host == L"five.example", "the next page takes the last place");
         int leaving = 0; for (const auto& p : w.pop.PiecesForTest()) leaving += p.leaving; Expect(leaving == 1 && rows[1]->top.Moving(Motion::Now()), "the removed row folds away, the others glide");
         w.Settle(900); leaving = 0; for (const auto& p : w.pop.PiecesForTest()) leaving += p.leaving; rows = w.Rows();
@@ -136,10 +138,26 @@ static void WindowChecks(const std::wstring& root) {
         key(VK_RIGHT); Expect(w.pop.FocusForTest() == order[1], "Right: « + »"); key(VK_RETURN); Expect(w.opened.size() == 2 && w.opened[1].second, "Entrée on « + »: a new tab");
         key(VK_RIGHT); key(VK_RIGHT); Expect(w.pop.FocusForTest() == order[2], "Right: « x », and no further"); key(VK_SPACE);
         Expect(w.removed.size() == 1 && w.removed[0] == L"https://www.lemonde.fr/planete/" && w.pop.FocusForTest() == UI::RowHit(w.Rows()[0]->id) && w.Rows()[0]->entry.host == L"github.com", "Espace on « x »: removed, the keyboard on the row that took its place");
-        Expect(!w.said.empty() && w.said.back() == TR(history_announce_deleted), "said to a screen reader");
+        Expect(w.said.empty(), "« x » from the keyboard: nothing said here either");
         key(VK_DELETE); Expect(w.removed.size() == 2 && w.removed[1] == L"https://github.com/", "Suppr on a row: removed");
         key(VK_UP); Expect(w.pop.FocusForTest() == UI::LatestViewAllHit, "Up from the first: « Voir tout »"); key(VK_RETURN); Expect(w.viewAll == 1, "Entrée on « Voir tout »: the full history");
         key(VK_ESCAPE); Expect(!w.pop.Visible() && w.closed == 1 && w.closedByKey == 1, "Échap closes, from the keyboard");
+    }
+    {   // The last page removed: « Historique vide » is said too, open at hover as well
+        for (const bool hover : {false, true}) { Window w(root, 1); w.pop.ShowForTest(hover); w.Click(w.At(Panel::ActionBox(w.RowTop(0), 1))); Expect(w.removed.size() == 1 && w.said == std::vector<std::wstring>({TR(history_announce_empty)}), hover ? "the last page removed, open at hover: « Historique vide » said once" : "the last page removed: « Historique vide » said once"); }
+    }
+    {   // The full history: the same single message, by a click and from the keyboard
+        AddressBar::History history = Pages(4, DownloadsUI::UnixNowMs()); std::vector<std::wstring> said; int removed = 0; UI::Drawer drawer; WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"HistoryDrawerOwner"; RegisterClassW(&wc);
+        HWND owner = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"", WS_POPUP, 0, 0, 1180, 740, nullptr, nullptr, wc.hInstance, nullptr); UI::Drawer::Hooks hooks;
+        hooks.remove = [&](const std::wstring& url) { ++removed; history.Remove(url); drawer.Changed(); }; hooks.announce = [&](const std::wstring& t) { said.push_back(t); };
+        Expect(drawer.Create(wc.hInstance, owner, root, &history, hooks), "full history created"); drawer.Show(); drawer.SetReducedMotion(true); for (int i = 0; i < 100; ++i) { drawer.Frame(Motion::Now()); Sleep(8); }
+        const float k = GetDpiForWindow(drawer.Window()) / 96.f, top = Layout::firstSection + Downloads::DrawerLayout::sectionHeight + Downloads::DrawerLayout::toRows; const auto box = Panel::ActionBox(top, 1); said.clear();
+        for (const float lead : {0.f, Downloads::DrawerLayout::margin}) {   // the strip beside the page, when it has one
+            if (removed) break;
+            const LPARAM at = MAKELPARAM(static_cast<int>(((box.left + box.right) / 2 + lead) * k), static_cast<int>((box.top + box.bottom) / 2 * k)); SendMessageW(drawer.Window(), WM_MOUSEMOVE, 0, at); SendMessageW(drawer.Window(), WM_LBUTTONDOWN, MK_LBUTTON, at); SendMessageW(drawer.Window(), WM_LBUTTONUP, 0, at); }
+        Expect(removed == 1 && said.empty(), "full history, « x » clicked: nothing said here, the host's message is the only one");
+        for (int i = 0; i < 5 && removed == 1; ++i) { drawer.KeyForTest(VK_DOWN); said.clear(); drawer.KeyForTest(VK_DELETE); }
+        Expect(removed == 2 && said.empty(), "full history, from the keyboard: the same"); const HWND h = drawer.Window(); drawer.Dispose(); DestroyWindow(h); DestroyWindow(owner);
     }
     {   // UI Automation
         Window w(root, 6); w.pop.ShowForTest(); const auto nodes = w.pop.AccessibleNodes(); int items = 0, plus = 0, cross = 0, all = 0; bool list = false, first = false;
@@ -196,6 +214,9 @@ int wmain(int argc, wchar_t** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc < 3) { std::fputs("usage: history_popover_test <repo root> <output folder>\n", stderr); return 2; }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    // A desktop of its own, never displayed: nothing reaches the screen or the foreground.
+    HDESK desk = CreateDesktopW((L"HistoryPopover" + std::to_wstring(GetCurrentProcessId())).c_str(), nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+    if (!desk || !SetThreadDesktop(desk)) { std::fprintf(stderr, "FAIL: own desktop (%lu)\n", GetLastError()); return 1; }
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 2;
     const std::wstring root = argv[1], out = argv[2];
     I18n::SetForProcess(I18n::Locale::Fr);

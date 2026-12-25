@@ -3759,7 +3759,8 @@ void CreateHistoryPanel(){
     hooks.icon=[](const std::wstring& site){return SiteIcon(site);};
     hooks.announce=AnnounceHistory;
     NativeChrome::HistoryUI::Popover::Hooks latest;
-    latest.schedule=hooks.schedule;latest.open=hooks.open;latest.remove=hooks.remove;latest.closed=hooks.closed;latest.icon=hooks.icon;latest.announce=hooks.announce;
+    latest.schedule=hooks.schedule;latest.open=hooks.open;latest.remove=hooks.remove;latest.closed=hooks.closed;latest.icon=hooks.icon;
+    latest.announce=[](const std::wstring& text){accessibility.NotifyPolite('Y',text.c_str(),L"History" /* i18n-exempt: UIA activity id */);};   // never over the removal's « Annuler »
     latest.viewAll=[]{ShowHistory(keyboardModality);};
     if(!historyDrawer.Create(instance,window,base,&history,std::move(hooks)))Log(L"HISTORY drawer unavailable");
     if(!historyPopover.Create(instance,window,base,&history,std::move(latest)))Log(L"HISTORY popover unavailable");

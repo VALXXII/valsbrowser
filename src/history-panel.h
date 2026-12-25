@@ -404,12 +404,11 @@ private:
         else if (part == 1) Open(index, true);
         else if (index < static_cast<int>(entries_.size()) && hooks_.remove) {
             const auto url = entries_[index].url;
-            hooks_.remove(url); // the host updates the history, then calls Changed()
+            hooks_.remove(url); // the host updates the history, says it with its « Annuler », then calls Changed()
             if (keyboard) { // keep the keyboard on the row that took its place
                 const int next = std::min(index, static_cast<int>(entries_.size()) - 1);
                 focus_ = next >= 0 ? RowHit(next) : SearchHit; Reveal(focus_); Interact(hover_, pressed_);
             }
-            if (hooks_.announce) hooks_.announce(TR(history_announce_deleted));
         }
     }
     void RefreshTips() {

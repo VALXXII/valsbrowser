@@ -491,7 +491,6 @@ I18N(history_announce_search, L"Rechercher dans l'historique", L"Search history"
 I18N(history_announce_search_query, L"Rechercher dans l'historique : {0}", L"Search history: {0}")
 I18N(history_announce_clear_search, L"Effacer la recherche", L"Clear search")
 I18N(history_announce_delete, L"Supprimer de l'historique", L"Delete from history")
-I18N(history_announce_deleted, L"Supprimé de l'historique", L"Deleted from history")
 I18N(history_announce_empty, L"Historique vide", L"History is empty")
 I18N(history_announce_pages_one, L"Historique, {0} page", L"History, {0} page")
 I18N(history_announce_pages_other, L"Historique, {0} pages", L"History, {0} pages")
