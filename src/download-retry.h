@@ -104,7 +104,6 @@ bool HtmlFile(const DL::Item& item) {
 void AnnounceDownloadRestarted(const std::wstring& file);
 // The download starts in the hidden view: through the usual checks, in the row's folder under its name, the row kept.
 HRESULT RetryDownloadStarting(const std::weak_ptr<RetryJob>& weak, ICoreWebView2DownloadStartingEventArgs* args) {
-    if (!halted && DownloadTakenUpAgain(args)) return args->put_Handled(TRUE);   // #254: the retried download itself, after an interruption (its job is over)
     auto job = weak.lock();
     if (job) job->answered = true;
     if (!job || job->done || halted) {

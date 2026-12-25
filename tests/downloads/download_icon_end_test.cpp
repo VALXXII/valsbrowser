@@ -1,11 +1,10 @@
 // The end of a download on the toolbar icon (#254): wave, confirmation, then the static icon, whatever ends and whenever.
 // Seen on 25 Dec 2026: a download over, the icon stayed on its full progress ring. A download that started during the
-// confirmation of the one before and ended while the check was still turning back into the arrow left the ring there; so
-// did a dropped connection the engine took up again by itself: a second row, and the first « in progress » for ever.
+// confirmation of the one before and ended while the check was still turning back into the arrow left the ring there.
 // src/main.cpp's own TrackDownload, SyncDownload, UpdateDownloadIcon, window procedure and frame clock, on a window of a
 // Windows desktop of its own that is never displayed. The engine is a stand-in for its download operation only: it holds
 // a state and raises the events a test asks for. No WebView2, no network; every file goes to <out>.
-// Usage: download_icon_end_test.exe <repo root> <out folder> [part 1-6]   (no part: all of them; each stands alone, with its own <out>)
+// Usage: download_icon_end_test.exe <repo root> <out folder> [part 1-5]   (no part: all of them; each stands alone, with its own <out>)
 #ifndef BROWSER_MAIN_HOST_TESTS   // tests/main-host/main_host_tests.cpp includes src/main.cpp once for several tests
 #include "../../src/main.cpp"
 #endif
@@ -31,11 +30,11 @@ public:
     ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
     ULONG STDMETHODCALLTYPE Release() override { return --refs_; }   // the test's own objects: they live to its end
     HRESULT STDMETHODCALLTYPE add_BytesReceivedChanged(ICoreWebView2BytesReceivedChangedEventHandler* h, EventRegistrationToken*) override { h->AddRef(); bytes_ = h; return S_OK; }
-    HRESULT STDMETHODCALLTYPE remove_BytesReceivedChanged(EventRegistrationToken) override { bytes_ = nullptr; return S_OK; }
+    HRESULT STDMETHODCALLTYPE remove_BytesReceivedChanged(EventRegistrationToken) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE add_EstimatedEndTimeChanged(ICoreWebView2EstimatedEndTimeChangedEventHandler*, EventRegistrationToken*) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE remove_EstimatedEndTimeChanged(EventRegistrationToken) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE add_StateChanged(ICoreWebView2StateChangedEventHandler* h, EventRegistrationToken*) override { h->AddRef(); changed_ = h; return S_OK; }
-    HRESULT STDMETHODCALLTYPE remove_StateChanged(EventRegistrationToken) override { changed_ = nullptr; return S_OK; }
+    HRESULT STDMETHODCALLTYPE remove_StateChanged(EventRegistrationToken) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE get_Uri(LPWSTR* v) override { *v = EndText(uri); return S_OK; }
     HRESULT STDMETHODCALLTYPE get_ContentDisposition(LPWSTR* v) override { *v = EndText(L""); return S_OK; }
     HRESULT STDMETHODCALLTYPE get_MimeType(LPWSTR* v) override { *v = EndText(L"application/octet-stream"); return S_OK; }
@@ -47,7 +46,7 @@ public:
     HRESULT STDMETHODCALLTYPE get_InterruptReason(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON* v) override { *v = reason; return S_OK; }
     HRESULT STDMETHODCALLTYPE Cancel() override { if (state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS) Interrupt(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED); return S_OK; }
     HRESULT STDMETHODCALLTYPE Pause() override { return S_OK; }
-    HRESULT STDMETHODCALLTYPE Resume() override { state = COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS; return S_OK; }
+    HRESULT STDMETHODCALLTYPE Resume() override { return S_OK; }
     HRESULT STDMETHODCALLTYPE get_CanResume(BOOL* v) override { *v = resumable; return S_OK; }
 };
 class EndStarting final : public ICoreWebView2DownloadStartingEventArgs {
@@ -61,7 +60,7 @@ public:
     HRESULT STDMETHODCALLTYPE get_Cancel(BOOL* v) override { *v = FALSE; return S_OK; }
     HRESULT STDMETHODCALLTYPE put_Cancel(BOOL) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE get_ResultFilePath(LPWSTR* v) override { return op_->get_ResultFilePath(v); }
-    HRESULT STDMETHODCALLTYPE put_ResultFilePath(LPCWSTR v) override { op_->path = v; return S_OK; }
+    HRESULT STDMETHODCALLTYPE put_ResultFilePath(LPCWSTR) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE get_Handled(BOOL* v) override { *v = TRUE; return S_OK; }
     HRESULT STDMETHODCALLTYPE put_Handled(BOOL) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE GetDeferral(ICoreWebView2Deferral** v) override { *v = nullptr; return E_NOTIMPL; }
@@ -75,16 +74,6 @@ static EndDownload EndStart(INT64 total, const wchar_t* from = L"https://files.t
     EndStarting args(op); TrackDownload(&args, 0, nullptr, 0);
     return {op, downloads.empty() ? 0 : downloads.front().id};
 }
-// The connection drops and the engine takes the download up again (measured, WebView2 159): the old operation stays « in
-// progress » with the reason of the interruption and raises nothing more; a new one comes through DownloadStarting, with
-// that reason too. range: the site can resume, it goes on from the same byte and the engine gives it another name.
-static EndOperation* EndDrop(EndOperation* old, bool range) {
-    old->reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CONTENT_LENGTH_MISMATCH; if (!range) old->received = 0;
-    auto* op = new EndOperation; op->uri = old->uri; op->total = old->total; op->received = old->received; op->reason = old->reason;
-    op->path = endFolder + L"\\engine\\" + std::filesystem::path(old->path).stem().wstring() + (range ? L" (1).bin" : L".bin");
-    EndStarting args(op); DownloadStarting(&args, 0); return op;
-}
-static DL::Item EndRow(int id) { auto* i = FindDownload(id); return i ? *i : DL::Item{}; }
 
 // ---- What the icon does ----------------------------------------------------------------------------------------------------
 using EndClock = NativeChrome::Motion::Clock;
@@ -219,34 +208,6 @@ int wmain(int argc, wchar_t** argv) {
 
     // ---- Reduced motion: no wave, the still confirmation, then the static icon ----------------------------------------------
     { const std::string n = "reduced motion"; motion.SetReducedMotion(true); EndClean(n); auto a = EndStart(1000); EndPump(200); a.op->Finish(); EndPump(300); auto b = EndStart(1000); EndPump(20); finish(b); EndsWell(n, 0, true); motion.SetReducedMotion(false); }
-    }
-
-    // ---- The connection drops, the engine takes the download up again (#254) ------------------------------------------------
-    if (in(6)) {
-    for (const bool range : {false, true}) {
-        const std::string n = range ? "dropped once, resumed at the same byte" : "dropped once, from the beginning"; EndClean(n); auto a = EndStart(1000); const std::wstring path = a.op->path; EndPump(300); a.op->Progress(600); EndPump(50);
-        auto* b = EndDrop(a.op, range); EndPump(50);
-        EndExpect(downloads.size() == 1 && downloads[0].id == a.id && downloads[0].state == DL::State::InProgress, n + ": one row (" + std::to_string(downloads.size()) + ")");
-        EndExpect(b->path == path && EndRow(a.id).path == path && EndRow(a.id).received == (range ? 600 : 0), n + ": its own place and name, its progress the engine's (" + std::to_string(EndRow(a.id).received) + ")");
-        b->Progress(800); EndExpect(EndRow(a.id).received == 800, n + ": the row follows the operation that is alive"); b->Finish(); EndsWell(n, 1, true);
-        a.op->Finish(); EndExpect(downloads.size() == 1 && EndRow(a.id).state == DL::State::Completed && EndRest(), n + ": the old operation says nothing more to the row");
-    }
-    { const std::string n = "dropped until the engine gives up"; EndClean(n); auto a = EndStart(1000); EndPump(200); auto* op = a.op; for (int i = 0; i < 5; ++i) { op->Progress(600); op = EndDrop(op, false); EndPump(20); }
-      op->resumable = true; op->Interrupt(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CONTENT_LENGTH_MISMATCH); EndsWell(n, 0, false); EndExpect(downloads.size() == 1 && EndRow(a.id).state == DL::State::Failed, n + ": one row, failed (" + std::to_string(downloads.size()) + ")");
-      DownloadAction(a.id, DL::Action::Retry); EndPump(50); EndExpect(op->state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS && EndRow(a.id).state == DL::State::InProgress, n + ": « Réessayer » acts on the last operation"); op->Finish(); EndsWell(n + ", then retried", 1, true); }
-    { const std::string n = "paused by the person, resumed, then dropped"; EndClean(n); auto a = EndStart(1000); EndPump(200); DownloadAction(a.id, DL::Action::Pause); EndPump(100); DownloadAction(a.id, DL::Action::Resume); EndPump(50); auto* b = EndDrop(a.op, true); EndPump(50);
-      EndExpect(downloads.size() == 1 && EndRow(a.id).state == DL::State::InProgress, n + ": one row, in progress"); DownloadAction(a.id, DL::Action::Pause); EndExpect(EndRow(a.id).state == DL::State::Paused, n + ": it can be paused again"); DownloadAction(a.id, DL::Action::Resume); b->Finish(); EndsWell(n, 1, true); }
-    { const std::string n = "dropped, then cancelled"; EndClean(n); auto a = EndStart(1000); EndPump(200); auto* b = EndDrop(a.op, false); EndPump(20); DownloadAction(a.id, DL::Action::Cancel);
-      EndExpect(b->reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED && EndRow(a.id).state == DL::State::Cancelled, n + ": the operation that is alive is cancelled"); EndsWell(n, 0, false); }
-    { const std::string n = "the same address twice on purpose, one dropped"; EndClean(n); auto a = EndStart(1000); auto* twin = new EndOperation; twin->uri = a.op->uri; twin->path = endFolder + L"\\twin (1).bin"; twin->total = 1000; { EndStarting args(twin); DownloadStarting(&args, 0); }
-      EndExpect(downloads.size() == 2, n + ": two rows, as asked"); const int second2 = downloads.front().id; EndPump(200); twin->Progress(300); auto* b = EndDrop(twin, true); EndPump(20);
-      EndExpect(downloads.size() == 2 && EndRow(second2).received == 300 && b->path == EndRow(second2).path, n + ": still two, the dropped one goes on"); b->Finish(); EndPump(300); EndExpect(EndRow(a.id).state == DL::State::InProgress && !EndPose().idle, n + ": the other one goes on"); a.op->Finish(); EndsWell(n, 1, true); }
-    { const std::string n = "« Demander où enregistrer »"; EndClean(n); settings.askWhereToSave = true; auto a = EndStart(1000); EndPump(100); auto* b = EndDrop(a.op, true); EndExpect(pendingDownloads.empty() && downloads.size() == 1, n + ": not asked again"); settings.askWhereToSave = false; b->Finish(); EndsWell(n, 1, true); }
-    { const std::string n = "dropped, then held"; EndClean(n); auto a = EndStart(8, L"http://files.test/"); EndPump(100); auto* b = EndDrop(a.op, false); b->Progress(8); EndPump(4000, [&] { return EndRow(a.id).held; });
-      EndExpect(downloads.size() == 1 && EndRow(a.id).held, n + ": one row, « À confirmer »"); DownloadAction(a.id, DL::Action::Discard); EndPump(EndMs, EndRest); EndExpect(EndRest() && downloads.empty(), n + ": thrown away, the static icon"); }
-    { const std::string n = "a private window"; EndClean(n); privateWindow = true; auto a = EndStart(1000); EndPump(100); auto* b = EndDrop(a.op, true); EndExpect(downloads.size() == 1, n + ": one row"); b->Finish(); EndsWell(n, 1, true); privateWindow = false; }
-    { const std::string n = "in the profile that is hidden"; EndClean(n); auto a = EndStart(1000); EndPump(100); SwitchWorkspace(second->id); EndPump(EndMs, EndRest); EndOperation* b; { WorkspaceScope scope(first); b = EndDrop(a.op, true); EndExpect(downloads.size() == 1, n + ": one row there"); }
-      EndPump(100); EndExpect(downloads.empty() && EndRest(), n + ": nothing in the other one"); SwitchWorkspace(first->id); EndPump(400); EndExpect(!EndPose().idle, n + ": its ring is back with it"); b->Finish(); EndsWell(n, 1, true); }
     }
 
     std::printf("%s: %d checks, %d failures\n", endFailures ? "FAIL" : "PASS", endChecks, endFailures);

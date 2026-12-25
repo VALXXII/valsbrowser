@@ -1895,7 +1895,7 @@ DL::Item* FindDownload(int id);
 // engine holds the file for the user's decision (« Conserver »: keepJobs).
 // removalWatch / fileSeen / goneAt / removed: WatchRemovedDuringCheck (the file gone from its path while the engine checks
 // or holds it).
-struct DownloadOperation { Com<ICoreWebView2DownloadOperation> op; bool userPaused=false; Workspace* owner=nullptr; unsigned tab=0; std::shared_ptr<Com<ICoreWebView2Controller>> view; ULONGLONG fullAt=0,markedAt=0,goneAt=0; bool insecure=false,markable=true,watching=false,removalWatch=false,fileSeen=false,removed=false; EventRegistrationToken onBytes{},onEnd{},onState{}; };
+struct DownloadOperation { Com<ICoreWebView2DownloadOperation> op; bool userPaused=false; Workspace* owner=nullptr; unsigned tab=0; std::shared_ptr<Com<ICoreWebView2Controller>> view; ULONGLONG fullAt=0,markedAt=0,goneAt=0; bool insecure=false,markable=true,watching=false,removalWatch=false,fileSeen=false,removed=false; };
 static_assert(DL::Engine::InProgress==COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS&&DL::Engine::Interrupted==COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED&&DL::Engine::Completed==COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED,"engine download states");
 static_assert(DL::Engine::ReasonUserCanceled==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED&&DL::Engine::ReasonUserShutdown==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_SHUTDOWN&&DL::Engine::ReasonUserPaused==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED,"engine interrupt reasons");
 std::map<int,std::shared_ptr<DownloadOperation>> downloadOps;
@@ -2563,37 +2563,9 @@ void AskPendingDownloads(){
     }
     downloadAsking=false;
 }
-// The connection dropped and the engine takes the download up again by itself (#254). Measured (WebView2 159): it raises
-// DownloadStarting once more with a NEW operation; the old one stays « in progress » for ever and raises nothing more. The
-// new one says why the download was interrupted from its first event (a download that begins never does), so the same
-// address downloaded twice on purpose stays two rows. Its path is the engine's own again (« name (1) », the default
-// folder), never the one the file had: the row's is given back. The row goes on with the operation that is alive.
-void FollowOperation(int id,const std::shared_ptr<DownloadOperation>& entry);
-bool DownloadTakenUpAgain(ICoreWebView2DownloadStartingEventArgs* args){
-    Com<ICoreWebView2DownloadOperation> op;if(FAILED(args->get_DownloadOperation(&op.p))||!op.p)return false;
-    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON why=COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NONE;op->get_InterruptReason(&why);if(why==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NONE)return false;
-    LPWSTR text=nullptr;std::wstring uri;if(SUCCEEDED(op->get_Uri(&text))&&text){uri=text;CoTaskMemFree(text);}
-    INT64 received=0;op->get_BytesReceived(&received);
-    int id=0,best=-1;
-    for(auto& [n,entry]:downloadOps){
-        const auto* item=FindDownload(n);if(!item||entry->owner!=WorkspaceNow()||!entry->op.p||entry->removed||KeptByUs(n)||item->held||item->uri!=uri)continue;
-        if(item->state!=DL::State::InProgress&&item->state!=DL::State::Paused&&!(item->state==DL::State::Failed&&item->canResume))continue;
-        // Several rows of that address: the one whose operation was interrupted as well, at the same byte.
-        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON was=COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NONE;INT64 at=0;entry->op->get_InterruptReason(&was);entry->op->get_BytesReceived(&at);
-        const int score=(was!=COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NONE?2:0)+(at==received?1:0);if(score>best){best=score;id=n;}
-    }
-    if(!id)return false;
-    const auto old=downloadOps[id];auto* item=FindDownload(id);
-    if(FAILED(args->put_ResultFilePath(item->path.c_str())))Log(L"DOWNLOADS put_ResultFilePath failed "+item->path);
-    old->op->remove_BytesReceivedChanged(old->onBytes);old->op->remove_EstimatedEndTimeChanged(old->onEnd);old->op->remove_StateChanged(old->onState);
-    auto entry=std::make_shared<DownloadOperation>();entry->op.set(op.p);entry->owner=old->owner;entry->tab=old->tab;entry->view=old->view;entry->insecure=old->insecure;
-    Log(L"DOWNLOAD taken up again by the engine after an interruption ("+std::to_wstring((int)why)+L"): its row goes on "+DL::FileName(item->path));
-    FollowOperation(id,entry);return true;
-}
 HRESULT DownloadStarting(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab){
     if(halted||!args)return S_OK;
     if(const HRESULT hr=args->put_Handled(TRUE);FAILED(hr))Log(L"DOWNLOADS put_Handled failed hr="+std::to_wstring((unsigned long)hr)); // the native popover replaces WebView2's flyout
-    if(DownloadTakenUpAgain(args))return S_OK;   // before « Demander où enregistrer »: it has its place already
     if(smoke){const auto target=base+L"\\smoke-download.txt";DeleteFileW(target.c_str());args->put_ResultFilePath(target.c_str());TrackDownload(args,tab);return S_OK;}
     if(settings.askWhereToSave){
         auto pending=std::make_shared<PendingDownload>();
@@ -2645,17 +2617,6 @@ void DiscardDownloadFile(const std::wstring& path,const DiscardFile::Identity& f
     auto job=DiscardFile::Start(path,file,afterMs,DiscardFile::LimitMs,nameTaken);if(!job){Log(L"DOWNLOAD discarded file: nothing was at its path "+DL::FileName(path));return;}
     discards.push_back(job);DiscardEnded(job,notice);
 }
-// The row `id` follows this operation: its events, then its state now.
-void FollowOperation(int id,const std::shared_ptr<DownloadOperation>& entry){
-    downloadOps[id]=entry;auto* op=entry->op.p;
-    auto bytes=Callback<ICoreWebView2BytesReceivedChangedEventHandler,ICoreWebView2DownloadOperation*,IUnknown*>([id](ICoreWebView2DownloadOperation*,IUnknown*)->HRESULT{if(!halted)SyncDownload(id);return S_OK;});
-    op->add_BytesReceivedChanged(bytes,&entry->onBytes);bytes->Release();
-    auto end=Callback<ICoreWebView2EstimatedEndTimeChangedEventHandler,ICoreWebView2DownloadOperation*,IUnknown*>([id](ICoreWebView2DownloadOperation*,IUnknown*)->HRESULT{if(!halted)SyncDownload(id);return S_OK;});
-    op->add_EstimatedEndTimeChanged(end,&entry->onEnd);end->Release();
-    auto state=Callback<ICoreWebView2StateChangedEventHandler,ICoreWebView2DownloadOperation*,IUnknown*>([id](ICoreWebView2DownloadOperation*,IUnknown*)->HRESULT{if(!halted)SyncDownload(id);return S_OK;});
-    op->add_StateChanged(state,&entry->onState);state->Release();
-    SyncDownload(id);
-}
 // History row + popover for a download whose path is settled.
 void TrackDownload(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab,std::shared_ptr<Com<ICoreWebView2Controller>> view,int retryOf){
     ICoreWebView2DownloadOperation* raw=nullptr;if(FAILED(args->get_DownloadOperation(&raw))||!raw){Log(L"DOWNLOAD operation unavailable");return;}
@@ -2670,11 +2631,18 @@ void TrackDownload(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab,std
     entry->insecure=DL::Keep::InsecureSource(item.uri);
     if(again)*again=item;else downloads.insert(downloads.begin(),item);
     downloadOps[id]=entry;
+    EventRegistrationToken token{};
+    auto bytes=Callback<ICoreWebView2BytesReceivedChangedEventHandler,ICoreWebView2DownloadOperation*,IUnknown*>([id](ICoreWebView2DownloadOperation*,IUnknown*)->HRESULT{if(!halted)SyncDownload(id);return S_OK;});
+    raw->add_BytesReceivedChanged(bytes,&token);bytes->Release();
+    auto end=Callback<ICoreWebView2EstimatedEndTimeChangedEventHandler,ICoreWebView2DownloadOperation*,IUnknown*>([id](ICoreWebView2DownloadOperation*,IUnknown*)->HRESULT{if(!halted)SyncDownload(id);return S_OK;});
+    raw->add_EstimatedEndTimeChanged(end,&token);end->Release();
+    auto state=Callback<ICoreWebView2StateChangedEventHandler,ICoreWebView2DownloadOperation*,IUnknown*>([id](ICoreWebView2DownloadOperation*,IUnknown*)->HRESULT{if(!halted)SyncDownload(id);return S_OK;});
+    raw->add_StateChanged(state,&token);state->Release();
     Log(L"DOWNLOAD started "+DL::FileName(item.path));
     // Open (or refresh) the history first so even an instant completion is shown.
     downloadPanel.Stay();   // open at hover: as if this download had opened it
     if(downloadPanel.Visible()||(downloadDrawer.Visible()&&!downloadDrawer.Closing()))DownloadsChanged();else ShowDownloads();
-    FollowOperation(id,entry);
+    SyncDownload(id);
 }
 #include "download-retry.h"
 #include "download-kept.h"
