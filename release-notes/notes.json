@@ -1,5 +1,18 @@
 {
-  "ajouts": [],
+  "ajouts": [
+    {
+      "fr": "Survolez l’icône Téléchargements : la petite fenêtre s’ouvre toute seule.",
+      "en": "Rest the pointer on the Downloads icon: its small window opens by itself."
+    },
+    {
+      "fr": "Glissez un fichier téléchargé vers un dossier, une application ou un site.",
+      "en": "Drag a finished download into a folder, an app or a web page."
+    },
+    {
+      "fr": "Téléchargements : les boutons d’une ligne n’apparaissent qu’au survol.",
+      "en": "Downloads: a row shows its buttons only when you point at it."
+    }
+  ],
   "corrections": [
     {
       "fr": "« Supprimer » : si le fichier reste, vous savez pourquoi et pouvez réessayer.",
