@@ -15,8 +15,8 @@
   ],
   "corrections": [
     {
-      "fr": "Téléchargements qui s’enchaînent : l’icône ne reste plus bloquée sur l’anneau.",
-      "en": "Downloads one after another: the icon no longer stays stuck on its ring."
+      "fr": "L’icône Téléchargements ne reste plus bloquée sur son anneau à la fin.",
+      "en": "The Downloads icon no longer stays stuck on its ring once a download ends."
     },
     {
       "fr": "« Supprimer » : si le fichier reste, vous savez pourquoi et pouvez réessayer.",

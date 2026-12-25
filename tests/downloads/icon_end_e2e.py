@@ -1,6 +1,6 @@
 """How the Downloads icon leaves its ring when the downloads end (tickets 251 and 254): real window, real pointer.
 
-    python tests/downloads/icon_end_e2e.py --app <built app dir> --out <dir> [--layouts top,side] [--only done,hover,after,two,again,cancelled,held,resumed,failed]
+    python tests/downloads/icon_end_e2e.py --app <built app dir> --out <dir> [--layouts top,side] [--only done,hover,after,two,again,resumed,cancelled,failed,held]
 
 A SCREEN test, like hover_drag_e2e.py (its helpers): the server's `screen` queue, never the owner's computer. The screen
 around the icon is copied as fast as it can while a download ends, then read frame by frame:
@@ -13,8 +13,6 @@ around the icon is copied as fast as it can while a download ends, then read fra
   - resumed:   the connection breaks once, the engine takes the download again by itself: one row, the same end;
   - cancelled, failed: no ripple, no check, back to the icon of before;
   - held:      a file waiting for « Conserver » (« À confirmer »): no ripple, no check, back to the icon of before.
-KNOWN DEFECT of ticket 254: resumed and failed. After a dropped connection the engine raises a second download, a row of ours
-never ends and the ring stays. They run last (that row outlives them), are said « KNOWN » and do not fail the script.
 Each case leaves its frames in <out>/<layout>-<case>.png (one frame per change, time in ms from the end).
 """
 from __future__ import annotations
@@ -29,7 +27,6 @@ hd, dn, u32 = hv.hd, hv.dn, hv.u32
 
 GATES: dict[str, str] = {}   # file name -> '' (goes on), 'end' (all the rest at once), 'cut' (the connection dies), 'once' (it dies, the next one goes to its end)
 SIZE = 4 << 20
-KNOWN = ('resumed', 'failed')   # ticket 254, until the engine's second download is followed
 
 
 class Fixture(hv.Fixture):
@@ -101,10 +98,9 @@ def main() -> int:
 
     def check(name, ok, **seen):
         res['checks'][name] = {'ok': bool(ok), **seen}
-        known = not ok and any(f'-{k}:' in name for k in KNOWN)
         if not ok:
-            res.setdefault('known', []).append(name) if known else res['failures'].append(name)
-        print(('ok   ' if ok else 'KNOWN ' if known else 'FAIL ') + name + ' ' + json.dumps(seen, ensure_ascii=False, default=str)[:900], flush=True)
+            res['failures'].append(name)
+        print(('ok   ' if ok else 'FAIL ') + name + ' ' + json.dumps(seen, ensure_ascii=False, default=str)[:900], flush=True)
 
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Fixture); base = f'http://127.0.0.1:{srv.server_port}'
     threading.Thread(target=srv.serve_forever, daemon=True).start(); s = None
@@ -140,7 +136,7 @@ def main() -> int:
             s = hv.Session(src, out, layout, base, layout); r = round(34 * s.s)
             try:
                 s.download('drag-page.txt'); time.sleep(5); quiet(); at = s.find_icon() or s.icon(); quiet(); rest = still(); rest.save(out / f'{layout}-rest.png')
-                for case in ('done', 'hover', 'after', 'two', 'again', 'cancelled', 'held', *KNOWN):
+                for case in ('done', 'hover', 'after', 'two', 'again', 'resumed', 'cancelled', 'failed', 'held'):
                     if only and case not in only:
                         continue
                     tag, name = f'{layout}-{case}', f'{case}.bin'; mark = len(s.b.log())
