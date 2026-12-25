@@ -1953,7 +1953,7 @@ void LoadDownloads(){
 static_assert(DL::Engine::FileFailed==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_FAILED&&DL::Engine::FileAccessDenied==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_ACCESS_DENIED&&DL::Engine::FileNoSpace==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE&&DL::Engine::FileNameTooLong==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NAME_TOO_LONG&&DL::Engine::FileTooLarge==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TOO_LARGE&&DL::Engine::FileTooShort==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TOO_SHORT&&DL::Engine::FileHashMismatch==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_HASH_MISMATCH&&DL::Engine::NetworkFailed==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED&&DL::Engine::NetworkTimeout==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_TIMEOUT&&DL::Engine::NetworkDisconnected==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED&&DL::Engine::NetworkServerDown==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_SERVER_DOWN&&DL::Engine::NetworkInvalidRequest==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_INVALID_REQUEST&&DL::Engine::ServerFailed==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FAILED&&DL::Engine::ServerCrossOriginRedirect==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CROSS_ORIGIN_REDIRECT&&DL::Engine::ProcessCrashed==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_DOWNLOAD_PROCESS_CRASHED&&DL::Engine::ReasonFileMalicious==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_MALICIOUS&&DL::Engine::ReasonFileBlockedByPolicy==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_BLOCKED_BY_POLICY&&DL::Engine::ReasonFileSecurityCheckFailed==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_SECURITY_CHECK_FAILED&&DL::Engine::CodeCount==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_DOWNLOAD_PROCESS_CRASHED+1,"engine interrupt reasons (DL::Engine::Codes)");
 std::wstring InterruptText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON r){return DL::ReasonFor(static_cast<int>(r));}
 void ShowDownloadDrawer();void SyncLatch();
-void DeferAfter(UINT ms,std::function<void()> job);void ShowDownloads(bool atHover=false);bool KeepWaitingForEngine(int id);
+void DeferAfter(UINT ms,std::function<void()> job);void ShowDownloads(bool atHover=false);std::optional<NativeChrome::PopoverMorph::Leaving> IconHoverLeaving(int id);void IconHoverTaken(int id); /* src/icon-hover.h */bool KeepWaitingForEngine(int id);
 // Toolbar icon: a run lasts while any download is active; its progress counts
 // every download of the run (completed ones included) so it never goes back.
 std::set<int> downloadIconRun;
@@ -2494,13 +2494,13 @@ void ShowDownloads(bool atHover){if(WorkspaceParked())return; /* a hidden profil
     if(!downloadPanel.Window())return;
     FocusAnchor(L"downloads"); // Mode Focus: the panel at rest, the popover hangs from its button
     CloseAudioDrawer();if(atHover)RefreshMissingLater();else RefreshMissing();settingsDrawer.Hide(false,true);historyDrawer.Hide(false,true);bookmarksDrawer.Hide(false,true);
-    const bool inPlace=atHover&&historyPopover.AtHover();
+    auto from=atHover?IconHoverLeaving('D'):std::nullopt;auto* const leaving=from?&*from:nullptr;   // another icon's window: its frame changes into this one
     // Right edge on the toolbar's 6 DIP margin, just under the toolbar row.
     RECT anchor=ChromePx({0,48,chrome.width-NativeChrome::Design::Space::sm,76});MapWindowPoints(window,nullptr,(POINT*)&anchor,2);
     chrome.latched='D';InvalidateChrome();
-    POINT from{};if(ColumnPopoverAt('D',NativeChrome::Downloads::Panel::anchorGap,from))downloadPanel.ShowFrom((float)from.x,(float)from.y,atHover,inPlace);
-    else downloadPanel.Show(anchor,atHover,inPlace);
-    historyPopover.Hide(false);   // after: this one is already in its place
+    POINT at{};if(ColumnPopoverAt('D',NativeChrome::Downloads::Panel::anchorGap,at))downloadPanel.ShowFrom((float)at.x,(float)at.y,atHover,leaving);
+    else downloadPanel.Show(anchor,atHover,leaving);
+    IconHoverTaken('D');   // after: this one is already in its place
     // Once the popover has settled, prepare the drawer so "View all" never waits.
     SetTimer(window,DrawerWarmTimerId,260,nullptr);
 }
@@ -2510,7 +2510,7 @@ void ShowDownloadDrawer(){
     DrawerOpening();   // #143: the side panel ready (side Focus: the column at rest)
     CloseAudioDrawer();RefreshMissing();historyPopover.Hide(false);settingsDrawer.Hide(false,true);bookmarksDrawer.Hide(false,true);chrome.latched='D';InvalidateChrome();
     // From the popover: its rectangle morphs into the drawer.
-    RECT from{};const bool morph=downloadPanel.Visible()&&GetWindowRect(downloadPanel.Window(),&from);
+    RECT from{};const bool morph=downloadPanel.Visible();if(morph)from=downloadPanel.Bounds();
     downloadDrawer.Show(morph?&from:nullptr,morph?downloadPanel.Window():nullptr);downloadPanel.Hide(false);
     SyncUpdateToastReserve();
 }
@@ -3705,12 +3705,12 @@ void ShowLatestPages(bool atHover){
     if(!historyPopover.Window()||WorkspaceParked())return;
     FocusAnchor(L"history"); // Mode Focus: the panel at rest, the window hangs from its button
     CloseAudioDrawer();HideSuggestions();downloadDrawer.Hide(false,true);settingsDrawer.Hide(false,true);historyDrawer.Hide(false,true);bookmarksDrawer.Hide(false,true);
-    const bool inPlace=atHover&&downloadPanel.AtHover();
+    auto from=atHover?IconHoverLeaving('Y'):std::nullopt;auto* const leaving=from?&*from:nullptr;   // another icon's window: its frame changes into this one
     RECT anchor=ChromePx({0,48,chrome.width-NativeChrome::Design::Space::sm,76});MapWindowPoints(window,nullptr,(POINT*)&anchor,2);
     chrome.latched='Y';InvalidateChrome();
-    POINT from{};if(ColumnPopoverAt('Y',NativeChrome::Downloads::Panel::anchorGap,from))historyPopover.ShowFrom((float)from.x,(float)from.y,atHover,inPlace);
-    else historyPopover.Show(anchor,atHover,inPlace);
-    downloadPanel.Hide(false);   // after: this one is already in its place
+    POINT at{};if(ColumnPopoverAt('Y',NativeChrome::Downloads::Panel::anchorGap,at))historyPopover.ShowFrom((float)at.x,(float)at.y,atHover,leaving);
+    else historyPopover.Show(anchor,atHover,leaving);
+    IconHoverTaken('Y');   // after: this one is already in its place
 }
 // The toolbar button, as the Downloads one: it keeps the window open at hover, closes the one it opened.
 void ToggleLatestPages(){

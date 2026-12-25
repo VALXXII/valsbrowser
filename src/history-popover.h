@@ -4,10 +4,12 @@
 // on the icon. Its rows are the full history's (HistoryUI::View::Row), so are what a click, « + » and « x » do: the host's
 // hooks are the drawer's. It shows the pages in memory, as the drawer does: no file is read to open it, and what comes meanwhile glides in
 // (Changed).
+// From the Downloads one (and back) the frame changes from one to the other: src/popover-morph.h.
 //  - LatestView: paints one frame from pieces (also used by tests/history).
 //  - Popover: window, geometry, motion, pointer, keyboard, tooltips, UI Automation.
 #include "history-panel.h"
 #include "accessibility.h"
+#include "popover-morph.h"
 
 namespace NativeChrome {
 namespace HistoryUI {
@@ -41,6 +43,8 @@ struct LatestScene {
     Scene rows;                       // reveals, motion, icons, focus and time, as for the drawer's rows
     const std::vector<Piece>* pieces = nullptr;
     float height = Panel::Height(4, true), entrance = 1;
+    float originX = 0, originY = 0;   // where the content sits in the window (PopoverMorph)
+    bool own = true;                  // its canvas and hairline are painted here; false: by PopoverMorph, around this content
 };
 class LatestView {
     Chrome& chrome_; View rows_{chrome_};
@@ -60,8 +64,9 @@ public:
         auto* target = chrome_.RenderTarget(); auto* brush = chrome_.SolidBrush(); if (!target || !brush || !scene.pieces) return;
         rows_.Prepare();
         const Scene& s = scene.rows; const float c = Design::Surface::canvas, e = Motion::Clamp(scene.entrance);
-        target->Clear(D2D1::ColorF(c, c, c, 1)); chrome_.keyboardModality = s.keyboard;
-        target->SetTransform(D2D1::Matrix3x2F::Translation(0, -(1 - e) * Downloads::Entrance::travel));
+        if (scene.own) target->Clear(D2D1::ColorF(c, c, c, 1));
+        chrome_.keyboardModality = s.keyboard;
+        target->SetTransform(D2D1::Matrix3x2F::Translation(scene.originX, scene.originY - (1 - e) * Downloads::Entrance::travel));
         if (e < .999f) Layer(e);
         target->PushAxisAlignedClip(D2D1::RectF(0, Panel::ViewTop(), Panel::width, scene.height - Panel::padding / 2), D2D1_ANTIALIAS_MODE_ALIASED);
         // What leaves is painted over what takes its place, as in the Downloads popover.
@@ -78,7 +83,7 @@ public:
         }
         target->PopAxisAlignedClip();
         if (e < .999f) target->PopLayer();
-        target->SetTransform(D2D1::IdentityMatrix());
+        target->SetTransform(D2D1::IdentityMatrix()); if (!scene.own) return;
         // The hairline, on the region's rounded outline.
         const float px = target->GetSize().width / std::max(1.f, static_cast<float>(target->GetPixelSize().width));
         chrome_.Color(1, DownloadsUI::Popup::border);
@@ -107,6 +112,7 @@ private:
     int hover_ = 0, pressed_ = 0, focus_ = 0, hoverPage_ = -1, tapPage_ = -1;   // pages: a piece's id
     bool keyboard_ = false, visible_ = false, atHover_ = false, tracking_ = false, animatingPainted_ = false, removing_ = false;
     std::int64_t clock_ = 0;   // tests: the time it is (Unix ms), 0 = the real one
+    PopoverMorph::Morph morph_;   // it took the place of another icon's window: the frame changes from one to the other
     Accessibility::Bridge uia_;
     static constexpr UINT InvokeMessage = WM_APP + 61;
     static constexpr UINT_PTR DayTimer = 2;
@@ -150,15 +156,23 @@ private:
         return Gliding(now);
     }
     bool Gliding(Motion::Time now) const { return height_.Moving(now) || std::any_of(pieces_.begin(), pieces_.end(), [now](const Piece& p) { return p.Moving(now); }); }
-    void Place(Motion::Time now) {
-        const int w = Px(Panel::width), h = Px(Height(now));
+    // The window's own place at a height (screen pixels), and now: what it covers unless it takes another one's place.
+    RECT Rest(float height) const {
+        const int w = Px(Panel::width), h = Px(height);
         const int x = anchorLeft_ >= 0 ? static_cast<int>(std::lround(anchorLeft_)) : static_cast<int>(std::lround(anchorRight_)) - w;
         const int y = anchorLeft_ >= 0 ? static_cast<int>(std::lround(anchorBottom_)) - h : static_cast<int>(std::lround(anchorTop_));
-        SetWindowPos(hwnd_, HWND_TOP, x, y, w, h, SWP_NOACTIVATE);
+        return {x, y, x + w, y + h};
+    }
+    RECT Rest(Motion::Time now) const { if (morph_.Staged()) return Rest(Height(now)); RECT r{}; if (hwnd_) GetWindowRect(hwnd_, &r); return r; }
+    D2D1_POINT_2F Origin(Motion::Time now) const { return morph_.Staged() ? morph_.Origin(Rest(now), now, Dpi()) : D2D1_POINT_2F{0, 0}; }
+    void Place(Motion::Time now, bool again = false) {
+        const RECT r = Rest(Height(now));
+        if (morph_.Staged()) { if (morph_.Cover(hwnd_, r, Rest(height_.Target()), now, again)) { PaintNow(now); ValidateRect(hwnd_, nullptr); } } else SetWindowPos(hwnd_, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE);
     }
     // ---- Pointer ---------------------------------------------------------------
     int Hit(float x, float y, int& page) const {
         page = -1; const auto now = Motion::Now();
+        if (morph_.Staged()) { const RECT rest = Rest(now); if (!morph_.Takes(x, y, rest, now, Dpi())) return 0; const auto at = morph_.Origin(rest, now, Dpi()); x -= at.x; y -= at.y; }
         auto inside = [&](Design::Box b) { return x >= b.left && x < b.right && y >= b.top && y < b.bottom; };
         if (y < Panel::ViewTop() || y >= Height(now) - Panel::padding / 2) return 0;
         for (const auto& p : pieces_) {
@@ -244,11 +258,11 @@ private:
     // The buttons' names, and a title that is cut or runs under the buttons (as a file's name in the Downloads popover).
     void RefreshTips() {
         if (!tip_) return;
-        tip_.Clear();
+        tip_.Clear(); const auto at = Origin(Motion::Now());
         for (const auto& p : pieces_) {
             if (p.kind != PieceKind::Page || p.leaving) continue;
             const float top = p.top.Target();
-            auto add = [&](int hit, Design::Box b, const std::wstring& text) { tip_.Add(static_cast<UINT_PTR>(hit), {Px(b.left), Px(b.top), Px(b.right), Px(b.bottom)}, text); };
+            auto add = [&](int hit, Design::Box b, const std::wstring& text) { tip_.Add(static_cast<UINT_PTR>(hit), {Px(b.left + at.x), Px(b.top + at.y), Px(b.right + at.x), Px(b.bottom + at.y)}, text); };
             for (int s = 0; s < 2; ++s) add(ActionHit(p.id, s), Panel::ActionBox(top, s), ActionTip(s));
             auto n = Panel::Name(top); n.right = Panel::MaskSolid();
             if (chrome_.TextWidth(p.entry.title, Panel::line, true, false, -.16f) > n.right - n.left) add(RowHit(p.id), n, p.entry.title);
@@ -260,23 +274,27 @@ private:
         LatestScene scene; Scene& s = scene.rows; s.reveals = &reveals_; s.motion = &motion_; s.icon = hooks_.icon; s.now = now;
         s.focus = GetFocus() == hwnd_ ? focus_ : 0; s.keyboard = keyboard_;
         scene.pieces = &pieces_; scene.height = Height(now); scene.entrance = entrance_.Value(now);
-        target->BeginDraw(); view_.Paint(scene);
-        if (target->EndDraw() == D2DERR_RECREATE_TARGET) { view_.Release(); chrome_.RecreateTarget(); } else paintedAt_ = now;
+        const auto at = Origin(now); scene.originX = at.x; scene.originY = at.y;
+        target->BeginDraw(); morph_.Compose(chrome_, Rest(now), now, DownloadsUI::Popup::border, [&](bool own) { scene.own = own; view_.Paint(scene); });
+        if (target->EndDraw() == D2DERR_RECREATE_TARGET) { morph_.Drop(); view_.Release(); chrome_.RecreateTarget(); } else { paintedAt_ = now; morph_.Painted(now); }
     }
     // At the next local midnight the times read again; looked at every hour at most, for a clock or a time zone that changes.
     void ArmDay() { SetTimer(hwnd_, DayTimer, static_cast<UINT>(std::min<std::int64_t>(3600000, UntilMidnight(NowMs(), DownloadsUI::LocalOffsetMs()) + 50)), nullptr); }
     void Activated() { ShowWindow(hwnd_, SW_SHOW); SetForegroundWindow(hwnd_); SetFocus(hwnd_); }
     bool NoPage() const { return std::none_of(pieces_.begin(), pieces_.end(), [](const Piece& p) { return p.kind == PieceKind::Page && !p.leaving; }); }
-    void Open(bool inPlace) {
+    void Open(PopoverMorph::Leaving* from) {
         motion_.SetReducedMotion(Motion::PreferredReducedMotion());
         focus_ = 0; keyboard_ = false; ClearPointer(); ids_.clear(); nextId_ = 0;
         const auto now = Motion::Now();
-        entrance_.Snap(inPlace ? 1.f : 0.f); if (!inPlace) entrance_.Set(1, now, Downloads::Entrance::duration, motion_.ReducedMotion(), Motion::Curve::Icon);
-        Settle(now, false); Place(now); RefreshTips(); visible_ = true;
+        entrance_.Snap(from ? 1.f : 0.f); if (!from) entrance_.Set(1, now, Downloads::Entrance::duration, motion_.ReducedMotion(), Motion::Curve::Icon);
+        Settle(now, false); const bool morph = from && from->picture; morph_.End(hwnd_, Panel::radius);
+        if (morph) { tip_.Clear(); morph_.Begin(hwnd_, std::move(*from), Rest(Height(now)), anchorLeft_ >= 0, motion_.ReducedMotion()); } else { Place(now); RefreshTips(); }
+        visible_ = true;
         // Shown first without activation, painted, then activated (never at hover): never a blank frame.
-        SetWindowPos(hwnd_, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        PaintNow(now); ValidateRect(hwnd_, nullptr);
+        if (!morph) SetWindowPos(hwnd_, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        PaintNow(now); ValidateRect(hwnd_, nullptr); if (morph) morph_.Ready(hwnd_);
         if (!atHover_) { Activated(); if (NoPage() && hooks_.announce) hooks_.announce(TR(history_announce_empty)); }
+        if (morph) { const auto start = Motion::Now(); morph_.Go(start); if (hooks_.schedule) hooks_.schedule(start); }
         Repoint(); ArmDay();
     }
     static LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
@@ -290,7 +308,7 @@ private:
         case WM_ERASEBKGND: return 1;
         case WM_PAINT: { PAINTSTRUCT ps; BeginPaint(h, &ps); PaintNow(Motion::Now()); EndPaint(h, &ps); return 0; }
         case WM_SIZE: chrome_.Resize(); Invalidate(); return 0;
-        case WM_DPICHANGED: if (visible_) { Place(Motion::Now()); RefreshTips(); } return 0;
+        case WM_DPICHANGED: if (visible_) { Place(Motion::Now(), true); RefreshTips(); Invalidate(); } return 0;
         case WM_MOUSEACTIVATE: return atHover_ ? MA_NOACTIVATE : MA_ACTIVATE;   // at hover the click keeps it open, at its release
         case WM_ACTIVATE: if (LOWORD(w) == WA_INACTIVE) Hide(false); else atHover_ = false; return 0;
         case WM_SETFOCUS: case WM_KILLFOCUS: Invalidate(); return 0;
@@ -348,25 +366,28 @@ public:
         return SUCCEEDED(chrome_.Init(hwnd_, root));
     }
     // Release Direct2D/WIC before CoUninitialize; the owner destroys the window.
-    void Dispose() { uia_.Detach(); view_.Release(); chrome_.Dispose(); tip_.Dispose(); hwnd_ = nullptr; visible_ = false; }
+    void Dispose() { uia_.Detach(); morph_.Drop(); view_.Release(); chrome_.Dispose(); tip_.Dispose(); hwnd_ = nullptr; visible_ = false; }
     HWND Window() const { return hwnd_; }
     bool Visible() const { return visible_; }
     void Invalidate() { if (hwnd_ && visible_) InvalidateRect(hwnd_, nullptr, FALSE); }
     void SetReducedMotion(bool reduced) { motion_.SetReducedMotion(reduced); Invalidate(); }
     // The Downloads popover's two places: under the toolbar on the right (`anchor`, screen), or from the side column (its left
-    // and bottom edges). atHover, inPlace: as there.
-    void Show(RECT anchor, bool atHover, bool inPlace) {
+    // and bottom edges). atHover, from: as there.
+    void Show(RECT anchor, bool atHover, PopoverMorph::Leaving* from = nullptr) {
         if (!hwnd_) return;
-        atHover_ = atHover; anchorRight_ = static_cast<float>(anchor.right); anchorTop_ = anchor.bottom + static_cast<float>(Px(Panel::anchorGap)); anchorLeft_ = -1; Open(inPlace);
+        atHover_ = atHover; anchorRight_ = static_cast<float>(anchor.right); anchorTop_ = anchor.bottom + static_cast<float>(Px(Panel::anchorGap)); anchorLeft_ = -1; Open(from);
     }
-    void ShowFrom(float left, float bottom, bool atHover, bool inPlace) { if (!hwnd_) return; atHover_ = atHover; anchorLeft_ = left; anchorBottom_ = bottom; Open(inPlace); }
+    void ShowFrom(float left, float bottom, bool atHover, PopoverMorph::Leaving* from = nullptr) { if (!hwnd_) return; atHover_ = atHover; anchorLeft_ = left; anchorBottom_ = bottom; Open(from); }
+    // As the Downloads popover: what it shows and where, for the window that takes its place; its frame on screen.
+    PopoverMorph::Leaving Leave() { const auto now = Motion::Now(); return morph_.Leave(hwnd_, Rest(now), now, [&] { PaintNow(now); ValidateRect(hwnd_, nullptr); }); }
+    RECT Bounds() const { const auto now = Motion::Now(); return morph_.Bounds(Rest(now), now); }
     // Shown by the hover, and not kept open since (Stay: the icon or the window clicked).
     bool AtHover() const { return visible_ && atHover_; }
     void Stay() { if (!AtHover()) return; atHover_ = false; Activated(); }
     void Hide(bool keyboard) {
         if (!visible_) return;
         visible_ = false; hiddenAt = atHover_ ? 0 : GetTickCount64();   // closed by the hover: no click did it, the next one opens
-        atHover_ = false; KillTimer(hwnd_, DayTimer); ClearPointer(); ShowWindow(hwnd_, SW_HIDE); pieces_.clear();
+        atHover_ = false; KillTimer(hwnd_, DayTimer); ClearPointer(); ShowWindow(hwnd_, SW_HIDE); morph_.End(hwnd_, Panel::radius); pieces_.clear();
         if (hooks_.closed) hooks_.closed(keyboard);
     }
     // The history changed (a visit, a title, a removal, midnight).
@@ -375,13 +396,13 @@ public:
         const auto now = Motion::Now(); const bool pages = !NoPage();
         const bool moving = Settle(now, true);
         const auto order = FocusOrder(); if (focus_ && std::find(order.begin(), order.end(), focus_) == order.end()) focus_ = 0;
-        RECT r; GetWindowRect(hwnd_, &r); if (r.bottom - r.top != Px(Height(now))) Place(now);
+        RECT r; GetWindowRect(hwnd_, &r); if (morph_.Staged() || r.bottom - r.top != Px(Height(now))) Place(now);
         RefreshTips(); Repoint(); ArmDay(); if (moving && hooks_.schedule) hooks_.schedule(now);
         if ((!atHover_ || removing_) && pages && NoPage() && hooks_.announce) hooks_.announce(TR(history_announce_empty));
     }
     Motion::Wake NextWake(Motion::Time now) const {
         if (!visible_) return {};
-        auto wake = Motion::Earlier(motion_.NextWake(now), entrance_.Moving(now) || Gliding(now) ? Motion::Frame() : Motion::Wake{});
+        auto wake = Motion::Earlier(motion_.NextWake(now), entrance_.Moving(now) || Gliding(now) || morph_.Due() ? Motion::Frame() : Motion::Wake{});
         for (const auto& r : reveals_) wake = Motion::Earlier(wake, r.second.NextWake(now));
         return wake;
     }
@@ -394,6 +415,13 @@ public:
         if (!moving && animatingPainted_) Repoint();   // the row now under a still pointer
         animatingPainted_ = moving;
         if (!moving) for (auto it = reveals_.begin(); it != reveals_.end();) { if (!it->second.Shown() && it->second.Idle(now)) it = reveals_.erase(it); else ++it; }
+        if (morph_.Staged()) {   // the window stays still: a step is one present. What comes to show answers the pointer, resting or not
+            if (!morph_.Due()) return;
+            const bool seen = morph_.Seen(); PaintNow(now); ValidateRect(hwnd_, nullptr);
+            if (!morph_.Due()) RefreshTips();
+            if (!morph_.Due() || seen != morph_.Seen()) Repoint();
+            return;
+        }
         // The height glides: the window resized and its picture presented at once, never a bare strip.
         RECT r; GetWindowRect(hwnd_, &r);
         if (r.bottom - r.top != Px(Height(now))) { Place(now); PaintNow(now); ValidateRect(hwnd_, nullptr); }
@@ -401,10 +429,10 @@ public:
     // The accessible tree (screen pixels), in reading order.
     std::vector<Accessibility::Node> AccessibleNodes() const {
         std::vector<Accessibility::Node> out; if (!hwnd_) return out;
-        RECT w{}; GetWindowRect(hwnd_, &w); const float k = Dpi() / 96.f;
-        auto screen = [&](Design::Box b) { return RECT{w.left + static_cast<LONG>(b.left * k), w.top + static_cast<LONG>(b.top * k), w.left + static_cast<LONG>(b.right * k), w.top + static_cast<LONG>(b.bottom * k)}; };
+        RECT w{}; GetWindowRect(hwnd_, &w); const float k = Dpi() / 96.f; const auto at = Origin(Motion::Now());
+        auto screen = [&](Design::Box b) { return RECT{w.left + static_cast<LONG>((b.left + at.x) * k), w.top + static_cast<LONG>((b.top + at.y) * k), w.left + static_cast<LONG>((b.right + at.x) * k), w.top + static_cast<LONG>((b.bottom + at.y) * k)}; };
         const int count = static_cast<int>(std::count_if(pieces_.begin(), pieces_.end(), [](const Piece& p) { return p.kind == PieceKind::Page && !p.leaving; })); int position = 0;
-        Accessibility::Node list; list.key = LatestListKey; list.role = Accessibility::Role::List; list.name = TR(history_title); list.automationId = L"HistoryList"; list.focusable = false; list.bounds = w; out.push_back(list);
+        Accessibility::Node list; list.key = LatestListKey; list.role = Accessibility::Role::List; list.name = TR(history_title); list.automationId = L"HistoryList"; list.focusable = false; list.bounds = Bounds(); out.push_back(list);
         for (const auto& p : pieces_) {
             if (p.leaving) continue;
             const float top = p.top.Target(); Accessibility::Node n;
@@ -435,6 +463,10 @@ public:
     std::vector<int> FocusOrderForTest() const { return FocusOrder(); }
     int FocusForTest() const { return focus_; }
     float HeightForTest(Motion::Time now) const { return Height(now); }
+    const PopoverMorph::Morph& MorphForTest() const { return morph_; }
+    PopoverMorph::Picture PictureForTest(Motion::Time now) { return morph_.WholeForTest([&] { PaintNow(now); }); }
+    int HitForTest(float x, float y) const { int page = -1; return Hit(x, y, page); }
+    RECT FrameForTest(Motion::Time now) const { return morph_.Frame(Rest(now), now); }
     const Tooltip::Tools& TipsForTest() const { return tip_; }
     static constexpr UINT InvokeMessageForTest() { return InvokeMessage; }
 };

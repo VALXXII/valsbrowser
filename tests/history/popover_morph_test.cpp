@@ -1,0 +1,231 @@
+// From one toolbar icon's small window to the next one's (src/popover-morph.h, ticket 252): where the frame is at each
+// instant, its pictures drawn off screen in the three layouts at 100 and 150 %, then the two real windows on a desktop that
+// is never displayed: a change, a change of mind on the way, a row that arrives meanwhile, reduced motion.
+// Usage: popover_morph_test.exe <repo root> <output folder>
+#ifndef UNICODE
+#define UNICODE
+#endif
+#include <windows.h>
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <type_traits>
+#include "../../src/download-panel.h"
+#include "../../src/history-popover.h"
+
+using namespace NativeChrome;
+namespace Panel = NativeChrome::Downloads::Panel;
+namespace PM = NativeChrome::PopoverMorph;
+static int failures = 0, checks = 0;
+static void Expect(bool ok, const std::string& what) { ++checks; std::printf("%s %s\n", ok ? "ok  " : "FAIL", what.c_str()); if (!ok) ++failures; }
+static const auto fold = Downloads::DrawerMotion::fold;
+static int H(const RECT& r) { return r.bottom - r.top; }
+static bool Same(const RECT& a, const RECT& b) { return EqualRect(&a, &b) != FALSE; }
+
+// The two windows' own places, in pixels: Downloads (one file less than History has pages) and History.
+struct Layout { const char* name; bool bottom; float dBottom, hBottom; };   // bottoms when the bottom is fixed; tops otherwise
+static const Layout layouts[] = {{"top", false, 94, 94}, {"side", true, 662, 662}, {"compact", true, 670, 634}};
+static RECT Place(const Layout& l, bool history, float height, float k) {
+    const LONG x = std::lround(300 * k), w = std::lround(Panel::width * k), h = std::lround(height * k), y = std::lround((history ? l.hBottom : l.dBottom) * k);
+    return l.bottom ? RECT{x, y - h, x + w, y} : RECT{x, y, x + w, y + h};
+}
+
+static void TrackChecks() {
+    const auto t0 = Motion::Time{} + std::chrono::seconds(50); const auto ms = [&](int n) { return t0 + Motion::Milliseconds(n); };
+    for (const auto& l : layouts) for (const float k : {1.f, 1.5f}) for (const bool toHistory : {true, false}) {
+        const std::string name = std::string(l.name) + (k > 1 ? " 150 %" : " 100 %") + (toHistory ? ", to History: " : ", to Downloads: ");
+        const RECT from = Place(l, !toHistory, toHistory ? 96.f : 240.f, k), to = Place(l, toHistory, toHistory ? 240.f : 96.f, k);
+        PM::Track track; track.Hold(from, false); Expect(Same(track.Frame(to, ms(0)), from) && track.At(ms(500)) == 0, name + "held on the leaving frame until the start");
+        track.Go(t0); RECT last = track.Frame(to, t0); bool smooth = Same(last, from), oneWay = true, fixed = true; int largest = 0;
+        for (int i = 1; i <= static_cast<int>(fold.count()) + 20; ++i) {
+            const RECT f = track.Frame(to, ms(i)); const int step = std::max(std::abs(static_cast<int>(f.top - last.top)), std::abs(static_cast<int>(f.bottom - last.bottom))); largest = std::max(largest, step);
+            oneWay = oneWay && (H(to) > H(from) ? H(f) >= H(last) - 1 : H(f) <= H(last) + 1) && f.right - f.left == from.right - from.left;
+            fixed = fixed && (from.bottom != to.bottom || f.bottom == to.bottom) && (from.top != to.top || f.top == to.top); last = f;
+        }
+        Expect(smooth && oneWay && fixed && largest <= std::lround(3 * k), name + "no jump, one way, the common edge never moves (largest step in 1 ms: " + std::to_string(largest) + " px)");
+        Expect(Same(last, to) && track.At(ms(static_cast<int>(fold.count()))) == 1, name + "it ends exactly at the other window's place");
+        const RECT half = track.Frame(to, ms(90)); const float t = track.At(ms(90)); auto part = [&](LONG a, LONG b, LONG v) { return std::abs(a + (b - a) * t - v) <= .51f; };
+        Expect(t > .2f && t < .9f && part(from.top, to.top, half.top) && part(from.bottom, to.bottom, half.bottom), name + "on the way, place and height advance together");
+        // A change of mind, again and again: each new way starts where the frame is.
+        RECT at = from; bool back = false, joined = true; auto now = t0;
+        for (int i = 0; i < 12; ++i) { PM::Track turn; turn.Hold(at, false); const RECT& goal = back ? from : to; joined = joined && Same(turn.Frame(goal, now), at); turn.Go(now); joined = joined && Same(turn.Frame(goal, now), at); now += Motion::Milliseconds(20 + 13 * i); at = turn.Frame(goal, now); back = !back; }
+        Expect(joined, name + "twelve changes of mind: no jump at any of them");
+        // The place it goes to grows on the way (a row arrives).
+        PM::Track grow; grow.Hold(from, false); grow.Go(t0); RECT taller = to; if (l.bottom) taller.top -= 1; else taller.bottom += 1;
+        Expect(std::abs(H(grow.Frame(taller, ms(90))) - H(grow.Frame(to, ms(90)))) <= 1, name + "its goal moving by a pixel never moves it by more");
+        PM::Track reduced; reduced.Hold(from, true); Expect(Same(reduced.Frame(to, t0), to), name + "reduced motion: at its place at once");
+        reduced.Go(t0); Expect(reduced.At(ms(50)) > 0 && reduced.At(ms(50)) < 1 && reduced.At(ms(100)) == 1 && Same(reduced.Frame(to, ms(50)), to), name + "reduced motion: only a 100 ms fade");
+    }
+    PM::Morph plain; const RECT rest{10, 20, 278, 116}; Expect(!plain.Staged() && !plain.Due() && plain.Seen() && plain.Takes(-5, 900, rest, t0, 96) && Same(plain.Bounds(rest, t0), rest), "a window opened as usual: nothing of this applies");
+}
+
+// ---- Drawn off screen ----
+static AddressBar::History Pages(int count, std::int64_t now) {
+    AddressBar::History h; const wchar_t* titles[] = {L"Plan\u00e8te \u2014 Le Monde", L"browser \u00b7 GitHub", L"Browser Design \u2014 Paper", L"M\u00e9t\u00e9o Paris \u2014 12\u00b0, nuageux", L"Cinqui\u00e8me"};
+    const wchar_t* urls[] = {L"https://www.lemonde.fr/planete/", L"https://github.com/", L"https://paper.design/", L"https://meteofrance.com/", L"https://five.example/"};
+    for (int i = count - 1; i >= 0; --i) h.Record(urls[i], titles[i], now - (i + 1) * 60000LL);
+    return h;
+}
+static std::vector<Downloads::Item> Files(int count) {
+    std::vector<Downloads::Item> out; const wchar_t* names[] = {L"C:\\Files\\rapport.pdf", L"C:\\Files\\archive.zip", L"C:\\Files\\notes.txt"};
+    for (int i = 0; i < count; ++i) { Downloads::Item d; d.id = i + 1; d.path = names[i % 3]; d.uri = L"https://files.example/f"; d.state = Downloads::State::Completed; d.received = d.total = 1200000 + i; d.started = DownloadsUI::UnixNowMs() - 60000; out.push_back(d); }
+    return out;
+}
+struct Pixels { int w = 0, h = 0; std::vector<UINT32> p; UINT32 At(int x, int y) const { return x < 0 || y < 0 || x >= w || y >= h ? 0xFF171717u : p[static_cast<size_t>(y) * w + x] | 0xFF000000u; } };
+static Pixels Copy(Chrome& c) { Pixels out; const auto s = c.RenderTarget()->GetPixelSize(); out.w = static_cast<int>(s.width); out.h = static_cast<int>(s.height); out.p.resize(static_cast<size_t>(out.w) * out.h); if (!c.CopySurface(0, 0, s.width, s.height, out.p.data())) out.p.clear(); return out; }
+static int Far(UINT32 a, UINT32 b) { int d = 0; for (int s = 0; s < 24; s += 8) d = std::max(d, std::abs(static_cast<int>(a >> s & 255) - static_cast<int>(b >> s & 255))); return d; }
+
+// One of the two windows' content, painted as its window does.
+struct Content {
+    bool history; std::vector<Downloads::Item> files = Files(1); std::vector<HistoryUI::Piece> pieces; float height = 0; std::map<int, Downloads::RowReveal> reveals; Motion::State motion{true};
+    explicit Content(bool h) : history(h) {
+        if (!history) { height = DownloadsUI::PopoverHeight(DownloadsUI::PopoverSlots(files)); return; }
+        std::vector<HistoryUI::Piece> pages; const auto four = HistoryView::Latest(Pages(4, 1700000000000LL), 4);
+        for (size_t i = 0; i < four.size(); ++i) { HistoryUI::Piece p; p.id = static_cast<int>(i); p.entry = four[i]; p.when = L"14:0" + std::to_wstring(i); p.detail = p.entry.host + L" \u00b7 " + p.when; pages.push_back(p); }
+        pieces = HistoryUI::LatestPieces(std::move(pages), &height);
+    }
+    template <class View> void Paint(View& view, Motion::Time now, D2D1_POINT_2F at, bool own) {
+        if constexpr (std::is_same_v<View, HistoryUI::LatestView>) { HistoryUI::LatestScene s; s.rows.reveals = &reveals; s.rows.motion = &motion; s.rows.now = now; s.pieces = &pieces; s.height = height; s.originX = at.x; s.originY = at.y; s.own = own; view.Paint(s); }
+        else { DownloadsUI::Scene s; s.items = &files; s.reveals = &reveals; s.motion = &motion; s.now = now; s.nowMs = DownloadsUI::UnixNowMs(); s.viewBottom = height - Panel::padding / 2; s.frame = {0, 0, Panel::width, height}; s.frameRadius = Panel::radius; s.frameOpacity = 1; s.originX = at.x; s.originY = at.y; s.own = own; view.Paint(s, DownloadsUI::PopoverSlots(files), height); }
+    }
+};
+template <class View> static Pixels Alone(const std::wstring& root, Content& c, UINT dpi, bool own) {
+    Chrome chrome; if (FAILED(chrome.InitOffscreen(root, dpi, Panel::width, c.height))) return {};
+    View view(chrome); auto* t = chrome.RenderTarget(); t->BeginDraw(); if (!own) t->Clear(D2D1::ColorF(Design::Surface::canvas, Design::Surface::canvas, Design::Surface::canvas, 1)); c.Paint(view, Motion::Time{}, {0, 0}, own); t->EndDraw(); auto out = Copy(chrome); view.Release(); return out;
+}
+template <class To, class From> static void Drawn(const std::wstring& root, const std::wstring& out, const Layout& l, UINT dpi) {
+    const bool toHistory = std::is_same_v<To, HistoryUI::LatestView>; const float k = dpi / 96.f; const std::string name = std::string(l.name) + " " + std::to_string(dpi * 100 / 96) + " %" + (toHistory ? ", Downloads to History: " : ", History to Downloads: ");
+    Content old(!toHistory), next(toHistory); const RECT from = Place(l, !toHistory, old.height, k), rest = Place(l, toHistory, next.height, k);
+    const Pixels oldBare = Alone<From>(root, old, dpi, false), oldOwn = Alone<From>(root, old, dpi, true), newBare = Alone<To>(root, next, dpi, false), newOwn = Alone<To>(root, next, dpi, true);
+    if (oldBare.p.empty() || oldOwn.p.empty() || newBare.p.empty() || newOwn.p.empty()) { Expect(false, name + "drawn"); return; }
+    PM::Leaving leaving; leaving.frame = from; leaving.picture.width = oldBare.w; leaving.picture.height = oldBare.h; leaving.picture.pixels = oldBare.p;
+    PM::Morph morph; const RECT stage = morph.Hold(std::move(leaving), rest, l.bottom, false); PM::Track track; track.Hold(from, false);
+    Chrome chrome; if (FAILED(chrome.InitOffscreen(root, dpi, (stage.right - stage.left) / k + .01f, (stage.bottom - stage.top) / k + .01f))) { Expect(false, name + "drawn"); return; }
+    To view(chrome); const auto start = Motion::Time{} + std::chrono::seconds(100); bool frames = true, mixed = true, keyed = true, first = false, last = false, seen = true; int worst = 0;
+    const int moments[] = {0, 40, 90, 160, static_cast<int>(fold.count())};
+    for (int i = 0; i < 5; ++i) {
+        const auto now = start + Motion::Milliseconds(moments[i]); if (i == 1) { morph.Go(start); track.Go(start); }
+        auto* target = chrome.RenderTarget(); target->BeginDraw();
+        morph.Compose(chrome, rest, now, DownloadsUI::Popup::border, [&](bool own) { next.Paint(view, now, morph.Origin(rest, now, static_cast<float>(dpi)), own); });
+        if (FAILED(target->EndDraw())) { Expect(false, name + "drawn"); break; }
+        morph.Painted(now); const float t = track.At(now); RECT f = track.Frame(rest, now); frames = frames && Same(f, morph.Frame(rest, now)); seen = seen && morph.Seen() == (t >= .5f) && morph.Due() == (i < 4);
+        const float px = (rest.left + 60 * k - stage.left) / k, inside = ((l.bottom ? f.bottom - 20 * k : f.top + 20 * k) - stage.top) / k; seen = seen && morph.Takes(px, inside, rest, now, static_cast<float>(dpi)) == (t >= .5f);
+        OffsetRect(&f, -stage.left, -stage.top); const Pixels shot = Copy(chrome); const int edge = static_cast<int>(std::ceil(Panel::radius * k)) + 1; first = i == 0 || first; last = i == 4 || last;
+        for (int y = 0; y < shot.h; ++y) for (int x = 0; x < shot.w; ++x) {
+            const bool in = x >= f.left && x < f.right && y >= f.top && y < f.bottom; const UINT32 p = shot.At(x, y);
+            if (!in) { keyed = keyed && p == 0xFFFF00FFu; continue; }
+            const int oy = l.bottom ? y - (f.bottom - oldBare.h) : y - f.top, ny = l.bottom ? y - (f.bottom - newBare.h) : y - f.top; const int cx = x - f.left;
+            const bool corner = (cx < edge || cx >= newBare.w - edge) && (y < f.top + edge || y >= f.bottom - edge);
+            if (i == 0) { if (!corner) first = first && Far(p, oldOwn.At(cx, oy)) <= 1; continue; }
+            if (i == 4) { if (!corner) last = last && Far(p, newOwn.At(cx, ny)) <= 1; continue; }
+            if (corner || cx < 2 || cx >= newBare.w - 2 || y < f.top + 2 || y >= f.bottom - 2) continue;   // the hairline
+            const UINT32 o = oldBare.At(cx, oy), n = newBare.At(cx, ny); int d = 0;
+            for (int s = 0; s < 24; s += 8) d = std::max(d, static_cast<int>(std::abs((o >> s & 255) * (1 - t) + (n >> s & 255) * t - (p >> s & 255))));
+            worst = std::max(worst, d); mixed = mixed && d <= 3;
+        }
+        const std::wstring file = out + L"\\morph-" + std::wstring(l.name, l.name + std::strlen(l.name)) + (toHistory ? L"-history-" : L"-downloads-") + std::to_wstring(dpi) + L"-" + std::to_wstring(i + 1) + L".png"; frames = frames && SUCCEEDED(chrome.SavePng(file.c_str()));
+    }
+    view.Release(); morph.Drop();
+    Expect(first, name + "the first picture is the window that leaves, to the pixel"); Expect(last, name + "the last one is the window that arrives, to the pixel");
+    Expect(frames && keyed, name + "the frame where it should be, nothing outside it"); Expect(mixed, name + "each content at its size against the fixed edge, their sum always full (off by " + std::to_string(worst) + " of 255 at most)");
+    Expect(seen, name + "a click counts once the new content is half there");
+}
+
+// ---- The two windows ----
+struct Duo {
+    HWND owner = nullptr; std::vector<Downloads::Item> files; AddressBar::History pages; DownloadsUI::Popover d; HistoryUI::Popover h; Layout l; int scheduled = 0; std::vector<double> ms;
+    Duo(const std::wstring& root, const Layout& layout, int fileCount, int pageCount) : files(Files(fileCount)), pages(Pages(pageCount, DownloadsUI::UnixNowMs())), l(layout) {
+        WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"PopoverMorphOwner"; RegisterClassW(&wc);
+        owner = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, wc.hInstance, nullptr);
+        DownloadsUI::Host::Hooks hooks; hooks.schedule = [this](Motion::Time) { ++scheduled; }; Expect(d.Create(wc.hInstance, owner, root, &files, hooks), "Downloads window created");
+        HistoryUI::Popover::Hooks latest; latest.schedule = [this](Motion::Time) { ++scheduled; }; Expect(h.Create(wc.hInstance, owner, root, &pages, latest), "History window created");
+    }
+    ~Duo() { const HWND a = d.Window(), b = h.Window(); d.Dispose(); h.Dispose(); if (a) DestroyWindow(a); if (b) DestroyWindow(b); DestroyWindow(owner); }
+    // As ShowDownloads / ShowLatestPages, opened at hover.
+    void Show(bool history, PM::Leaving* from) {
+        const float at = history ? l.hBottom : l.dBottom; const RECT anchor{300, 0, 568, static_cast<LONG>(at) - static_cast<LONG>(Panel::anchorGap)};
+        if (history) { if (l.bottom) h.ShowFrom(300, at, true, from); else h.Show(anchor, true, from); } else { if (l.bottom) d.ShowFrom(300, at, true, from); else d.Show(anchor, true, from); }
+    }
+    void Close(bool history) { if (history) h.Hide(false); else d.Hide(false); }
+    PM::Leaving Change(bool toHistory) { PM::Leaving from = toHistory ? d.Leave() : h.Leave(), kept = from; Show(toHistory, &from); Close(!toHistory); return kept; }
+    HWND Of(bool history) const { return history ? h.Window() : d.Window(); }
+    const PM::Morph& MorphOf(bool history) const { return history ? h.MorphForTest() : d.MorphForTest(); }
+    RECT Frame(bool history, Motion::Time now) const { return history ? h.FrameForTest(now) : d.FrameForTest(now); }
+    void Step(bool history) { const auto now = Motion::Now(); if (history) h.Frame(now); else d.Frame(now); ms.push_back(std::chrono::duration<double, std::milli>(Motion::Now() - now).count()); }
+    void Run(bool history, int for_ = 2000) { const auto until = Motion::Now() + Motion::Milliseconds(for_); while (MorphOf(history).Due() && Motion::Now() < until) { Step(history); Sleep(4); } }
+};
+static bool Shown(HWND h) { return IsWindowVisible(h) != FALSE; }
+static bool Layered(HWND h) { return (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_LAYERED) != 0; }
+
+static void WindowChecks(const std::wstring& root) {
+    const bool still = Motion::PreferredReducedMotion(); if (still) std::printf("     Windows asks for less motion here: the moving frames are not seen by this run\n");
+    for (const auto& l : layouts) {
+        const std::string name = std::string(l.name) + ": "; Duo w(root, l, 1, 4); RECT own[2]{};
+        for (const bool history : {false, true}) { w.Show(history, nullptr); GetWindowRect(w.Of(history), &own[history]); Expect(!Layered(w.Of(history)) && !w.MorphOf(history).Staged(), name + "opened as usual: an ordinary window"); w.Close(history); }
+        w.Show(false, nullptr); for (int i = 0; i < 60; ++i) { w.d.Frame(Motion::Now()); Sleep(4); }
+        for (const bool toHistory : {true, false, true}) {
+            const std::string way = name + (toHistory ? "to History, " : "to Downloads, "); const auto left = w.Change(toHistory); const HWND hwnd = w.Of(toHistory); const auto& morph = w.MorphOf(toHistory); const RECT stage = morph.StageForTest();
+            Expect(left.picture && left.picture.width == left.frame.right - left.frame.left && left.picture.height == H(left.frame), way + "the leaving window's picture read, at its size");
+            Expect(Shown(hwnd) && !Shown(w.Of(!toHistory)) && Layered(hwnd) && morph.Staged(), way + "one window only");
+            RECT window{}; GetWindowRect(hwnd, &window); Expect(Same(window, stage) && PM::Inside(stage, left.frame) && PM::Inside(stage, own[toHistory]), way + "it covers both places and does not move");
+            const float x = (own[toHistory].left - stage.left) + 120.f, y = (own[toHistory].top - stage.top) + Panel::RowTop(0) + 10; auto hit = [&] { return toHistory ? w.h.HitForTest(x, y) : w.d.HitForTest(x, y); };
+            if (!still) Expect(hit() == 0, way + "nothing to click in what fades away");
+            RECT last = left.frame; int frames = 0, jump = 0; bool moved = false, oneWay = true;
+            while (morph.Due() && frames < 1000) { w.Step(toHistory); const RECT f = w.Frame(toHistory, Motion::Now()); jump = std::max({jump, std::abs(static_cast<int>(f.top - last.top)), std::abs(static_cast<int>(f.bottom - last.bottom))}); oneWay = oneWay && f.right == last.right; moved = moved || !Same(f, last); last = f; ++frames; Sleep(4); }
+            GetWindowRect(hwnd, &window); Expect(!morph.Due() && Same(w.Frame(toHistory, Motion::Now()), own[toHistory]) && Same(window, stage) && oneWay && (still || moved), way + "it lands on the usual place (" + std::to_string(frames) + " pictures, largest step " + std::to_string(jump) + " px)");
+            Expect(hit() != 0, way + "landed: what shows can be clicked, where it shows"); const RECT b = toHistory ? w.h.Bounds() : w.d.Bounds(); Expect(Same(b, own[toHistory]), way + "the pointer and the screen reader are given the frame, not the window");
+            const auto nodes = toHistory ? w.h.AccessibleNodes() : w.d.AccessibleNodes(); bool placed = !nodes.empty(); for (const auto& n : nodes) placed = placed && PM::Inside(own[toHistory], n.bounds); Expect(placed, way + "everything a screen reader reads is inside it");
+        }
+        // Changes of mind on the way.
+        if (!still) {
+            bool on = true, joined = true, single = true, pictures = true; for (int i = 0; i < 12; ++i) {
+                on = !on; const auto left = w.Change(on);
+                joined = joined && Same(w.Frame(on, Motion::Time{}), left.frame);   // at the clock's origin: where it starts from
+                pictures = pictures && left.picture; single = single && Shown(w.Of(on)) && !Shown(w.Of(!on));
+                const auto until = Motion::Now() + Motion::Milliseconds(15 + 11 * i); while (Motion::Now() < until) { w.Step(on); Sleep(4); }
+            }
+            Expect(joined && single && pictures, name + "twelve changes of mind on the way: each starts from the frame that shows, one window");
+            w.Run(on); Expect(Same(w.Frame(on, Motion::Now()), own[on]), name + "then it lands"); if (!on) { w.Change(true); w.Run(true); }
+            // The first picture of a change is the last one of the window that leaves.
+            const auto now = Motion::Now(); const RECT sa = w.MorphOf(true).StageForTest(), fa = w.Frame(true, now); const auto a = w.h.PictureForTest(now); PM::Leaving from = w.h.Leave(); const auto kept = from; w.Show(false, &from); const RECT sb = w.MorphOf(false).StageForTest();
+            const auto held = w.d.PictureForTest(Motion::Time{}); w.Close(true); int worst = 0; const int edge = 10;   // at the clock's origin: before the start
+            for (int y = 0; y < H(fa) && a && held; ++y) for (int x = 0; x < fa.right - fa.left; ++x) { if ((x < edge || x >= fa.right - fa.left - edge) && (y < edge || y >= H(fa) - edge)) continue;
+                const int ax = x + fa.left - sa.left, ay = y + fa.top - sa.top, bx = x + fa.left - sb.left, by = y + fa.top - sb.top; worst = std::max(worst, Far(a.pixels[static_cast<size_t>(ay) * a.width + ax], held.pixels[static_cast<size_t>(by) * held.width + bx])); }
+            Expect(a && held && kept.picture && worst <= 1, name + "the hand-off shows the same picture (off by " + std::to_string(worst) + ")"); w.Run(false);
+        }
+        // A page arrives on the way: the frame goes on to its new height.
+        { Duo v(root, l, 1, 1); v.Show(false, nullptr); v.Change(true); for (int i = 0; i < 8; ++i) { v.Step(true); Sleep(4); } const RECT before = v.Frame(true, Motion::Now());
+          for (const wchar_t* url : {L"https://a.example/", L"https://b.example/", L"https://c.example/"}) v.pages.Record(url, L"Nouvelle", DownloadsUI::UnixNowMs()); v.h.Changed(); const RECT after = v.Frame(true, Motion::Now());
+          Expect(still || std::abs(H(after) - H(before)) <= 24, name + "a page arrives on the way: no jump"); for (int i = 0; i < 160; ++i) { v.Step(true); Sleep(4); }
+          Expect(Same(v.Frame(true, Motion::Now()), own[1]) && PM::Inside(v.MorphOf(true).StageForTest(), own[1]) && Shown(v.Of(true)), name + "and it lands at its new height"); }
+        // Closed on the way (Échap), kept on the way, opened again.
+        w.Show(false, nullptr); w.Change(true); w.Step(true); w.Close(true); Expect(!Shown(w.Of(true)) && !Layered(w.Of(true)) && !w.MorphOf(true).Staged(), name + "closed on the way: nothing left");
+        w.Show(true, nullptr); RECT r{}; GetWindowRect(w.Of(true), &r); Expect(Same(r, own[1]), name + "opened again: the usual window"); w.Close(true);
+        w.Show(false, nullptr); w.Change(true); w.Step(true); w.h.Stay(); w.Run(true); Expect(Shown(w.Of(true)) && !w.h.AtHover() && Same(w.Frame(true, Motion::Now()), own[1]), name + "kept by a click on the way: it stays and lands");
+        std::sort(w.ms.begin(), w.ms.end()); if (!w.ms.empty()) { const double mid = w.ms[w.ms.size() / 2], high = w.ms[w.ms.size() * 95 / 100]; std::printf("     %s%zu pictures: half under %.2f ms, 95 %% under %.2f ms, longest %.2f ms\n", name.c_str(), w.ms.size(), mid, high, w.ms.back()); Expect(mid < 8, name + "a picture takes less than half a frame"); }
+    }
+    {   // Less motion asked for
+        Motion::SetAppReducedMotion(true); Duo w(root, layouts[2], 1, 4); RECT own{}; w.Show(true, nullptr); GetWindowRect(w.Of(true), &own); w.Close(true);
+        w.Show(false, nullptr); w.Change(true); Expect(Same(w.Frame(true, Motion::Now()), own) && w.MorphOf(true).Due(), "reduced motion: at its place at once, the content fades"); const auto from = Motion::Now(); w.Run(true);
+        const double took = std::chrono::duration<double, std::milli>(Motion::Now() - from).count(); Expect(took < 400 && !w.MorphOf(true).Due(), "reduced motion: a short fade (" + std::to_string(static_cast<int>(took)) + " ms)"); Motion::SetAppReducedMotion(false);
+    }
+}
+
+int wmain(int argc, wchar_t** argv) {
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    if (argc < 3) { std::fputs("usage: popover_morph_test <repo root> <output folder>\n", stderr); return 2; }
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    // A desktop of its own, never displayed: nothing reaches the screen or the foreground.
+    HDESK desk = CreateDesktopW((L"PopoverMorph" + std::to_wstring(GetCurrentProcessId())).c_str(), nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+    if (!desk || !SetThreadDesktop(desk)) { std::fprintf(stderr, "FAIL: own desktop (%lu)\n", GetLastError()); return 1; }
+    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 2;
+    const std::wstring root = argv[1], out = argv[2];
+    I18n::SetForProcess(I18n::Locale::Fr);
+    TrackChecks();
+    for (const auto& l : layouts) for (const UINT dpi : {96u, 144u}) { Drawn<HistoryUI::LatestView, DownloadsUI::View>(root, out, l, dpi); Drawn<DownloadsUI::View, HistoryUI::LatestView>(root, out, l, dpi); }
+    WindowChecks(root);
+    CoUninitialize();
+    std::printf("%s: %d checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);
+    return failures ? 1 : 0;
+}

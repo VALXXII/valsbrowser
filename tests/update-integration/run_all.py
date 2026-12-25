@@ -521,6 +521,11 @@ def existing_fixtures() -> None:
     fixture('history_popover_test', [*STRICT, '-municode', *TVG, 'tests/history/history_popover_test.cpp', 'src/native-lottie.cpp', THORVG,
             '-ld2d1', '-ldwrite', '-lwindowscodecs', '-lole32', '-luuid', '-lcomctl32', '-lgdi32', '-ldwmapi', '-lshell32'],
             [ROOT, history_evidence])
+    # From one small window to the other (ticket 252): the frame's way, its pictures, the two real windows on a desktop
+    # of their own, never displayed
+    fixture('popover_morph_test', [*STRICT, '-municode', *TVG, 'tests/history/popover_morph_test.cpp', 'src/native-lottie.cpp', THORVG,
+            '-ld2d1', '-ldwrite', '-lwindowscodecs', '-lole32', '-luuid', '-lcomctl32', '-lgdi32', '-ldwmapi', '-lshell32'],
+            [ROOT, history_evidence])
     # First-run onboarding (Paper p-R-0): the flow, the first-run rule and the motion policy (pure), then the seven
     # boards drawn off screen by the production window at 96 and 120 DPI (shaders on Direct3D, WARP without a GPU),
     # with the Paper geometry, keyboard order, events and both languages. Real window: tests/onboarding/qa.py.

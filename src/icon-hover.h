@@ -1,12 +1,14 @@
 #pragma once
 // The toolbar icons whose small window opens when the pointer rests on them (src/hover-open.h, one driver each): the icon on
-// screen, what forbids it, Échap, and the change from one icon to the next. Each window describes itself (IconHover) and is
-// attached with AttachIconHover (src/downloads-hover.h). Included by src/main.cpp after the surfaces it looks at.
+// screen, what forbids it, Échap, and the change from one icon to the next (one frame that changes:
+// src/popover-morph.h). Each window describes itself (IconHover) and is attached with AttachIconHover
+// (src/downloads-hover.h). Included by src/main.cpp after the surfaces it looks at.
 struct IconHover{
     int id=0; UINT_PTR timer=0; const wchar_t* log=L"";   // the icon (Chrome region), its timer on the window, its name in the log
-    std::function<HWND()> shown;            // its small window while it is on screen, else null
+    std::function<bool(RECT&)> shown;       // its small window is on screen: its frame there
     std::function<bool()> atHover,busy;     // open since a hover and not kept since; a drag or a menu of it goes on
     std::function<void()> open,close;       // open it at hover; close it, the keyboard left where it is
+    std::function<NativeChrome::PopoverMorph::Leaving()> leave;   // what it shows and where, for the window that takes its place
     NativeChrome::HoverOpen::Driver driver{};
 };
 std::vector<std::unique_ptr<IconHover>> iconHovers;
@@ -34,6 +36,10 @@ bool IconHoverAllowed(int id){
     if(contextMenu.Open()||profileMenu.Open()||profileDialog.Open()||suggestions.Visible()||bookmarkPopover.Visible()||folderPicker.Visible()||originPrompt.Visible()||modal.Visible())return false;
     return !tabDrag.tab&&bandDrag.index<0&&!outerDrag.active&&!sepDrag.active&&!SidebarEdgeDragging();
 }
+// Around the opening of the window of icon `id` (ShowDownloads, ShowLatestPages): what another one, only there since a
+// hover, shows (the frame changes from it to this one; none: it opens as usual); then the others close, under it.
+std::optional<NativeChrome::PopoverMorph::Leaving> IconHoverLeaving(int id){for(auto& i:iconHovers)if(i->id!=id&&i->atHover()&&!i->busy())return i->leave();return std::nullopt;}
+void IconHoverTaken(int id){RECT r{};for(auto& i:iconHovers)if(i->id!=id&&i->shown(r))i->close();}
 void IconHoverUpdate(){for(auto& i:iconHovers)i->driver.Update();}
 bool IconHoverTimer(WPARAM timer){for(auto& i:iconHovers)if(i->driver.Timer(timer))return true;return false;}
 void IconHoverPressed(int id){for(auto& i:iconHovers)if(i->id==id)i->driver.Pressed();}
@@ -55,7 +61,7 @@ void AttachIconHover(IconHover icon){
     iconHovers.push_back(std::make_unique<IconHover>(std::move(icon)));IconHover* const self=iconHovers.back().get();
     NativeChrome::HoverOpen::Driver::Hooks hooks;
     hooks.icon=[self](POINT p,RECT& r){return HoverIconAt(self->id,p,r);};
-    hooks.window=[self](RECT& r){r={};const HWND shown=self->shown();return shown&&GetWindowRect(shown,&r)!=FALSE;};
+    hooks.window=[self](RECT& r){r={};return self->shown(r);};
     hooks.atHover=self->atHover;
     hooks.allowed=[self]{return IconHoverAllowed(self->id);};
     hooks.hold=self->busy;
