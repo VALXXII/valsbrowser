@@ -511,7 +511,13 @@ int wmain(int argc, wchar_t** argv) {
             Expect(!spec.detail.empty() && spec.detail == NativeChrome::FileDrag::Reason(HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED), fr ? MAKELANGID(LANG_FRENCH, SUBLANG_FRENCH) : MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US))
                    && spec.help.find(L"never there 251.pdf") != std::wstring::npos && spec.help.find(spec.detail) != std::wstring::npos, lang + ": it gives Windows' reason, and the file's name and what to do to a screen reader");
             Expect(contextToast.Showing(L"DownloadDragRefusedToast")->RenderForTest(base, (out + (fr ? L"\\drag-refused-fr.png" : L"\\drag-refused-en.png")).c_str(), 96), lang + ": rendered");
+            {   // « Access is denied », as Windows says it in each language (this Windows may not have the French words): whole.
+                auto real = spec; real.detail = fr ? L"Acc\u00e8s refus\u00e9." : L"Access is denied."; contextToast.Show(real, PageScreenRect(), [](bool) {}); Pump(300);
+                auto* card = contextToast.Showing(L"DownloadDragRefusedToast");
+                Expect(card && !card->CutForTest() && !card->TitleCutForTest() && (card->WideForTest() || card->DetailWidthForTest() <= card->StatusLaneWidthForTest() + .5f), lang + ": the title and Windows' reason fit whole, nothing cut");
+                Expect(card && card->RenderForTest(base, (out + (fr ? L"\\drag-refused-real-fr.png" : L"\\drag-refused-real-en.png")).c_str(), 96), lang + ": rendered with Windows' own sentence"); }
             Expect(DownloadDragRefusedSpec(file.path, E_FAIL).detail == (fr ? L"Windows n\u2019a pas donn\u00e9 la raison." : L"Windows didn\u2019t say why."), lang + ": no reason from Windows: said so"); }
+        DownloadDragRefused(file.id, file.path, HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED)); Pump(300);
         // Its button, as a screen reader presses it (ContextToast's Invoke), on a file that went meanwhile: said, its row too.
         SendMessageW(contextToast.WindowOf(L"DownloadDragRefusedToast"), WM_APP + 1, NativeChrome::ContextToast::Toast::ActionHit, 0); Pump(400);
         Expect(contextToast.Current().message == L"Fichier supprim\u00e9" && !contextToast.Current().detail.empty() && contextToast.Current().action.empty() && FindDownload(file.id)->missing, "« Afficher dans le dossier », the file gone meanwhile: said with what to do, its row too");

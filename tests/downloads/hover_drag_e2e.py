@@ -474,16 +474,35 @@ def main() -> int:
                 for vk in (VK_SHIFT, VK_CONTROL):
                     key(vk, False)
                 button(False); s.b.close()
-        if not only or 'refused' in only:
-            s = Session(src, out, 'refused', base, 'top', extra_env={'BROWSER_TEST_DRAG': 'refuse'}); folders = set(explorer_windows())
+        for name, layout, by_click in (('refused', 'top', False), ('refused-side', 'side', True)):   # the second: the popover, kept by a click, over the page's corner where the toast is
+            if only and 'refused' not in only:
+                continue
+            s = Session(src, out, name, base, layout, extra_env={'BROWSER_TEST_DRAG': 'refuse'}); folders = set(explorer_windows())
             try:
-                s.download('drag-explorer.txt'); time.sleep(1.0); s.front(); s.rest_away(); s.open_at_hover(s.icon()); glide(s.row(0), 150); time.sleep(.3); start = pointer()
-                button(True); glide((start[0] - 60, start[1] + 10), 200); time.sleep(.4); button(False); toast = dn.wait(lambda: s.shown('LisiereContextToast'), 3); move(*s.away()); time.sleep(1.0)
+                for f in FINISHED:
+                    s.download(f)
+                time.sleep(1.0); s.front(); at = s.find_icon()
+                if not check(f'{name}: the Downloads icon found', at):
+                    continue
+                s.rest_away(); s.open_at_hover(at)
+                if by_click:
+                    click(); time.sleep(.3)
+                glide(s.row(0), 150); time.sleep(.3); start = pointer()
+                button(True); glide((start[0] + 60, start[1] + 10), 200); time.sleep(.4); button(False); toast = dn.wait(lambda: s.shown('LisiereContextToast'), 3)
+                if not by_click:
+                    move(*s.away())
+                time.sleep(1.0); popover = s.shown(); clear = True; places = {}
                 if toast:
-                    l, t, r, bottom = rect(toast); g = fastgrab.Grabber((l - 20, t - 20, r + 20, bottom + 20)); g.image(g.grab()).save(out / 'refused-toast.png'); g.close()
+                    l, t, r, bottom = rect(toast); wl, wt, wr, wb = rect(s.h); places = {'toast': (l, t, r, bottom), 'popover': rect(popover) if popover else None}
+                    for tag, box in (('toast', (l - 20, t - 20, r + 20, bottom + 20)), ('window', (max(0, wl), max(0, wt), wr, wb))):
+                        g = fastgrab.Grabber(box); g.image(g.grab()).save(out / f'{name}-{tag}.png'); g.close()
+                    if popover:   # src/context-toast.h: the text and, under it, the button start 39 DIP in (border, padding, icon, gap)
+                        px, py, pr, pb = rect(popover); clear = pr <= l + round(39 * s.s) or px >= r or pb <= t or py >= bottom
+                if by_click:
+                    check(f'{name}: the popover kept by a click hides neither the toast text nor its button', bool(toast) and bool(popover) and clear, **places)
                 uia = out / 'uia.ps1'; uia.write_text(hd.UIA, encoding='utf-8'); r = s.uia(uia, toast, 'DownloadDragRefusedToastAction') if toast else 'no toast'
                 opened = dn.wait(lambda: set(explorer_windows()) - folders, 15) or set(); titles = [explorer_windows().get(h) for h in opened]
-                check('refused: the toast says it, its button opens the folder of the file', bool(toast) and 'DOWNLOAD drag failed' in s.b.log() and r.startswith('invoked') and any('downloads' in (x or '') for x in titles), invoke=r, folders=titles)
+                check(f'{name}: the toast says it, its button opens the folder of the file', bool(toast) and 'DOWNLOAD drag failed' in s.b.log() and r.startswith('invoked') and any('downloads' in (x or '') for x in titles), invoke=r, folders=titles)
             finally:
                 button(False)
                 for h in set(explorer_windows()) - folders:
