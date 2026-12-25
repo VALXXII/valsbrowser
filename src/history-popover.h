@@ -291,7 +291,7 @@ private:
         visible_ = true;
         // Shown first without activation, painted, then activated (never at hover): never a blank frame.
         if (!morph) SetWindowPos(hwnd_, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        PaintNow(now); ValidateRect(hwnd_, nullptr); if (morph) morph_.Ready(hwnd_);
+        PaintNow(now); ValidateRect(hwnd_, nullptr); if (morph) morph_.Ready(hwnd_, [&] { PaintNow(Motion::Now()); ValidateRect(hwnd_, nullptr); });
         if (!atHover_) { Activated(); if (NoPage() && hooks_.announce) hooks_.announce(TR(history_announce_empty)); }
         if (morph) { const auto start = Motion::Now(); morph_.Go(start); if (hooks_.schedule) hooks_.schedule(start); }
         Repoint(); ArmDay();
@@ -378,7 +378,8 @@ public:
     }
     void ShowFrom(float left, float bottom, bool atHover, PopoverMorph::Leaving* from = nullptr) { if (!hwnd_) return; atHover_ = atHover; anchorLeft_ = left; anchorBottom_ = bottom; Open(from); }
     // As the Downloads popover: what it shows and where, for the window that takes its place; its frame on screen.
-    PopoverMorph::Leaving Leave() { const auto now = Motion::Now(); return morph_.Leave(hwnd_, Rest(now), now, [&] { PaintNow(now); ValidateRect(hwnd_, nullptr); }); }
+    PopoverMorph::Leaving Leave() { return morph_.Leave(hwnd_, [this](Motion::Time now) { return Rest(now); }, [this](Motion::Time now) { PaintNow(now); ValidateRect(hwnd_, nullptr); }); }
+    Motion::Time PaintedAtForTest() const { return paintedAt_; }
     RECT Bounds() const { const auto now = Motion::Now(); return morph_.Bounds(Rest(now), now); }
     RECT PlaceForTest() const { return Rest(Motion::Now()); }   // where its frame settles, even while it still comes from the other icon's
     // Shown by the hover, and not kept open since (Stay: the icon or the window clicked).

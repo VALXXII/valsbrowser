@@ -1367,7 +1367,8 @@ public:
         Open(from);
     }
     // What it shows and where, for the window that takes its place (Show).
-    PopoverMorph::Leaving Leave() { const auto now = Motion::Now(); return morph_.Leave(hwnd_, Rest(now), now, [&] { PaintNow(now); ValidateRect(hwnd_, nullptr); }); }
+    PopoverMorph::Leaving Leave() { return morph_.Leave(hwnd_, [this](Motion::Time now) { return Rest(now); }, [this](Motion::Time now) { PaintNow(now); ValidateRect(hwnd_, nullptr); }); }
+    Motion::Time PaintedAtForTest() const { return paintedAt_; }
     // Its frame on screen, not the window that carries it; with the place it goes to while it moves there.
     RECT Bounds() const override { const auto now = Motion::Now(); return morph_.Bounds(Rest(now), now); }
     const PopoverMorph::Morph& MorphForTest() const { return morph_; }
@@ -1397,7 +1398,7 @@ public:
         visible_ = true;
         // Shown first without activation, painted, then activated (never at hover): never a blank frame.
         if (!morph) SetWindowPos(hwnd_, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        PaintNow(); ValidateRect(hwnd_, nullptr); if (morph) morph_.Ready(hwnd_);
+        PaintNow(); ValidateRect(hwnd_, nullptr); if (morph) morph_.Ready(hwnd_, [&] { PaintNow(); ValidateRect(hwnd_, nullptr); });
         if (!atHover_) Activated();
         if (morph) { now = Motion::Now(); morph_.Go(now); if (hooks_.schedule) hooks_.schedule(now); }
         Repoint(); Ticker(); // pointer already over the panel: reveal immediately

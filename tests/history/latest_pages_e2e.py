@@ -165,35 +165,52 @@ def main() -> int:
     def watch(s, box, act, picture=None):
         """act() while each composition of the screen is looked at: [(seconds, top, bottom, whole)], None without a frame.
         One column of pixels, where the windows show nothing but their canvas, over a white page."""
-        l, t, r, b = box; x = r - 7; strip = fastgrab.Grabber((x, t - 12, x + 1, b + 12)); full = fastgrab.Grabber((l - 12, t - 12, r + 12, b + 12)) if picture else None
-        looks, shots, stop, start = [], [], threading.Event(), time.perf_counter()
+        l, t, r, b = box; x = r - 7; up = t if s.layout == 'top' else t - 12   # over it, the dark bar
+        # One read a look: on this kind of screen (no graphics card) a read of any size waits for the next composition.
+        wide = r - l + 24; eye = fastgrab.Grabber((l - 12, t - 12, r + 12, b + 12) if picture else (x, up, x + 1, b + 12)); looks, stop, start = [], threading.Event(), time.perf_counter()
+
+        def column(raw):
+            if picture:
+                raw = b''.join(raw[4 * (i * wide + x - l + 12):4 * (i * wide + x - l + 13)] for i in range(up - t + 12, b - t + 24))
+            return raw
 
         def look():
             while not stop.is_set():
-                ctypes.windll.dwmapi.DwmFlush(); at = time.perf_counter() - start; looks.append((at, strip.grab()))
-                if full and len(shots) < 90:
-                    shots.append((at, full.grab()))
+                raw = eye.grab(); looks.append((time.perf_counter() - start, raw))
         t1 = threading.Thread(target=look); t1.start()
         try:
             act()
         finally:
             stop.set(); t1.join()
         seen = []
-        for at, raw in looks:
+        for at, raw in ((at, column(raw)) for at, raw in looks):
             dark = [i for i in range(len(raw) // 4) if max(raw[4 * i:4 * i + 3]) < 48]
-            seen.append((at, t - 12 + dark[0], t - 12 + dark[-1] + 1, len(dark) == dark[-1] - dark[0] + 1) if dark else (at, None, None, False))
-        if full:
-            moving = [i for i in range(1, len(seen)) if seen[i][1:3] != seen[i - 1][1:3] and i < len(shots)]
+            seen.append((at, up + dark[0], up + dark[-1] + 1, len(dark) == dark[-1] - dark[0] + 1) if dark else (at, None, None, False))
+        if picture:
+            moving = [i for i in range(1, len(seen)) if seen[i][1:3] != seen[i - 1][1:3]]
             if moving:
-                first, last = max(0, moving[0] - 1), min(len(shots) - 1, moving[-1] + 1)
+                first, last = max(0, moving[0] - 1), min(len(looks) - 1, moving[-1] + 1)
                 for k in range(5):
-                    full.image(shots[first + (last - first) * k // 4][1]).save(out / f'{picture}-{k + 1}.png')
-            full.close()
-        strip.close(); return seen
+                    eye.image(looks[first + (last - first) * k // 4][1]).save(out / f'{picture}-{k + 1}.png')
+        eye.close(); return seen
+
+    def settled(s):
+        """The ad blocker, copied then installed once in a profile's life, holds the browser up for half a second."""
+        ready = dn.wait(lambda: 'SETTINGS adblock installed' in s.b.log(), 40, .1); time.sleep(1.5); check(f'{s.name}: the new profile has finished settling in', bool(ready))
+
+    def rhythm():
+        """The screen's own rhythm here, and what looking at it costs (ms)."""
+        g = fastgrab.Grabber((10, 10, 11, 300)); flush = ctypes.windll.dwmapi.DwmFlush; t0 = time.perf_counter()
+        for _ in range(40):
+            flush()
+        t1 = time.perf_counter()
+        for _ in range(40):
+            g.grab()
+        t2 = time.perf_counter(); g.close(); return {'one_composition': round((t1 - t0) * 25, 1), 'one_look': round((t2 - t1) * 25, 1)}
 
     def morph(s, y, d, reduced=False):
         """y, d: the two icons. The frame may go no faster than its spring does (DrawerMotion::fold: omega / e of the way)."""
-        n = s.name; s.leave(); s.rest(d, THEIRS); time.sleep(.5); theirs = rect(s.shown(THEIRS)); s.leave(); s.rest(y); time.sleep(.5); ours = rect(s.shown(OURS))
+        n = s.name; settled(s); s.leave(); s.rest(d, THEIRS); time.sleep(.5); theirs = rect(s.shown(THEIRS)); s.leave(); s.rest(y); time.sleep(.5); ours = rect(s.shown(OURS))
         box = (min(ours[0], theirs[0]), min(ours[1], theirs[1]), max(ours[2], theirs[2]), max(ours[3], theirs[3])); way = max(abs(ours[1] - theirs[1]), abs(ours[3] - theirs[3])); fastest = 6.2832 / .26 / 2.7183 * way
 
         def judge(name, seen, ends):
@@ -211,6 +228,7 @@ def main() -> int:
             res.setdefault('morph', {})[f'{n} {name}'] = [(round(p[0] * 1000), p[1], p[2]) for p in seen]
         near = lambda p, r: p[1] is not None and abs(p[1] - r[1]) <= 3 and abs(p[2] - r[3]) <= 3   # the corner's rounding, seen from this column
         judge('from History to Downloads', watch(s, box, lambda: (time.sleep(.1), glide(d, 60), time.sleep(.9)), f'{n}-to-downloads'), lambda seen: near(seen[-1], theirs))
+        res.setdefault('beat', {})[n] = rhythm(); print('     ' + n + ' ' + json.dumps(res['beat'][n]), flush=True)
         if not reduced:   # the frame is shorter than its window now: what it left is the page's (and the column's)
             dn.ev(s.page, "window.presses=0;addEventListener('mousedown',()=>++presses)"); up = (theirs[3] + ours[3]) // 2 if s.layout == 'top' else (ours[1] + theirs[1]) // 2
             under = u32.GetAncestor(u32.WindowFromPoint(W.POINT(theirs[0] + 60, up)), 2) == s.h; glide((theirs[2] - 12, up), 60); time.sleep(.05); click(); time.sleep(.3)
@@ -245,7 +263,7 @@ def main() -> int:
 
     def after(s, y, d):
         """The picture on screen of a window that took the other one's place, and of the same one opened as usual."""
-        n = s.name; from PIL import ImageChops
+        n = s.name; settled(s); from PIL import ImageChops
         s.download('doc1.pdf'); time.sleep(.6); s.front(); s.leave(); s.download('doc2.pdf'); time.sleep(.6); s.front(); s.leave()
         s.rest(d, THEIRS); time.sleep(.6); theirs = rect(s.shown(THEIRS)); s.leave(); s.rest(y); time.sleep(.6); ours = rect(s.shown(OURS)); s.leave()
         box = (min(ours[0], theirs[0]) - 14, min(ours[1], theirs[1]) - 14, max(ours[2], theirs[2]) + 14, max(ours[3], theirs[3]) + 14)

@@ -192,14 +192,24 @@ static void WindowChecks(const std::wstring& root) {
         }
         // Changes of mind on the way.
         if (!still) {
-            bool on = true, joined = true, single = true, pictures = true; for (int i = 0; i < 12; ++i) {
+            bool on = true, joined = true, single = true, pictures = true; int went = 0; for (int i = 0; i < 12; ++i) {
                 on = !on; const auto left = w.Change(on);
-                joined = joined && Same(w.Frame(on, Motion::Time{}), left.frame);   // at the clock's origin: where it starts from
+                const RECT start = w.Frame(on, Motion::Time{}); const RECT& goal = own[!on]; auto between = [](LONG v, LONG a, LONG b) { return v >= std::min(a, b) && v <= std::max(a, b); };   // at the clock's origin: where it starts from
+                joined = joined && between(start.top, left.frame.top, goal.top) && between(start.bottom, left.frame.bottom, goal.bottom) && start.left == left.frame.left && start.right == left.frame.right; went += !Same(start, left.frame);
                 pictures = pictures && left.picture; single = single && Shown(w.Of(on)) && !Shown(w.Of(!on));
                 const auto until = Motion::Now() + Motion::Milliseconds(15 + 11 * i); while (Motion::Now() < until) { w.Step(on); Sleep(4); }
             }
-            Expect(joined && single && pictures, name + "twelve changes of mind on the way: each starts from the frame that shows, one window");
+            Expect(joined && single && pictures, name + "twelve changes of mind on the way: each starts from the frame that shows, one window"); Expect(went >= 6, name + "the window that leaves went on while the other got ready (" + std::to_string(went) + " times of 12)");
             w.Run(on); Expect(Same(w.Frame(on, Motion::Now()), own[on]), name + "then it lands"); if (!on) { w.Change(true); w.Run(true); }
+            // Turned on the way: what the arriving window holds is what the other one had on screen when it went.
+            for (const int after : {40, 90, 160}) {
+                w.Change(false); const auto until = Motion::Now() + Motion::Milliseconds(after); while (Motion::Now() < until) { w.Step(false); Sleep(4); }
+                PM::Leaving turn = w.d.Leave(); w.Show(true, &turn); const auto last = w.d.PaintedAtForTest(); const RECT f = w.Frame(false, last), start = w.Frame(true, Motion::Time{}), sd = w.MorphOf(false).StageForTest(), sh = w.MorphOf(true).StageForTest();
+                const auto showed = w.d.PictureForTest(last), holds = w.h.PictureForTest(Motion::Time{}); w.Close(false); int off = showed && holds ? 0 : 255;
+                for (int y = 9; showed && holds && y < H(f) - 9; ++y) for (int x = 9; x < f.right - f.left - 9; ++x)
+                    off = std::max(off, Far(showed.pixels[static_cast<size_t>(y + f.top - sd.top) * showed.width + x + f.left - sd.left], holds.pixels[static_cast<size_t>(y + f.top - sh.top) * holds.width + x + f.left - sh.left]));
+                Expect(Same(f, start) && off <= 2, name + "turned after " + std::to_string(after) + " ms: from the very picture on screen, place and opacity (off by " + std::to_string(off) + ")"); w.Run(true);
+            }
             // The first picture of a change is the last one of the window that leaves.
             const auto now = Motion::Now(); const RECT sa = w.MorphOf(true).StageForTest(), fa = w.Frame(true, now); const auto a = w.h.PictureForTest(now); PM::Leaving from = w.h.Leave(); const auto kept = from; w.Show(false, &from); const RECT sb = w.MorphOf(false).StageForTest();
             const auto held = w.d.PictureForTest(Motion::Time{}); w.Close(true); int worst = 0; const int edge = 10;   // at the clock's origin: before the start

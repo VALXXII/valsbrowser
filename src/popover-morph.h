@@ -9,6 +9,8 @@
 //    stays against the fixed edge (the top with the tabs on top, the bottom in the columns) while the arriving content,
 //    live and opaque, comes over it: the sum of both is always full, so nothing is ever empty, and what already showed of
 //    it when the pointer turns back never gets fainter on its way.
+//  - A turn on the way never stands still: the window that leaves goes on along its own way while the other one gets ready,
+//    veiled under it (Leaving::next), and the change starts from the place, the size and the picture it has then.
 //  - The window: moving or resizing it reaches the screen a composition away from its picture (see NativeUI::KeyedDrawer),
 //    so it stays still over both places, like the drawers, and each step is one present: the frame drawn where it is, the
 //    rest in the key colour, transparent and click-through. It keeps that place until it closes: Bounds is the frame.
@@ -18,6 +20,7 @@
 #include <d2d1_1.h>
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <optional>
 #include <vector>
 #include "chrome.h"
@@ -27,7 +30,11 @@
 namespace NativeChrome { namespace PopoverMorph {
 struct Picture { int width = 0, height = 0; std::vector<UINT32> pixels; explicit operator bool() const { return !pixels.empty(); } };   // BGRA, opaque
 // The window that leaves: its frame on screen, and what it shows, without its hairline.
-struct Leaving { HWND window = nullptr; RECT frame{}; Picture picture; };
+struct Leaving {
+    HWND window = nullptr; RECT frame{}; Picture picture;
+    RECT way{};                            // all it may still cover on its own way
+    std::function<bool(Leaving&)> next;    // it was moving: its next picture now, on screen and in the argument; false once it has landed
+};
 
 inline RECT Union(const RECT& a, const RECT& b) { return IsRectEmpty(&a) ? b : IsRectEmpty(&b) ? a : RECT{std::min(a.left, b.left), std::min(a.top, b.top), std::max(a.right, b.right), std::max(a.bottom, b.bottom)}; }
 inline bool Inside(const RECT& outer, const RECT& r) { return r.left >= outer.left && r.top >= outer.top && r.right <= outer.right && r.bottom <= outer.bottom; }
@@ -43,6 +50,7 @@ public:
         else way_.Set(1, now, Motion::Milliseconds(0), Downloads::DrawerMotion::fold, Downloads::DrawerMotion::foldSpring);
     }
     void Rest() { way_.Snap(1); }
+    bool Reduced() const { return reduced_; }
     float At(Motion::Time now) const { return Motion::Clamp(way_.Value(now)); }   // also the arriving content's opacity
     // The frame, `rest` being the arriving window's own place now (it may still change on the way).
     RECT Frame(const RECT& rest, Motion::Time now) const {
@@ -54,7 +62,8 @@ public:
 
 class Morph {
     Track track_; Picture old_; ID2D1Bitmap *bitmap_ = nullptr, *next_ = nullptr; Picture *taking_ = nullptr, *whole_ = nullptr;   // whole_: tests
-    RECT stage_{}; bool refuse_ = false, staged_ = false, bottom_ = false; float shown_ = 1;   // stage_: the window; shown_: the arriving content's opacity in the picture on screen
+    std::function<bool(Leaving&)> ahead_;   // the leaving window's next pictures, until this one takes over
+    RECT stage_{}; bool warm_ = false, refuse_ = false, staged_ = false, bottom_ = false; float shown_ = 1;   // stage_: the window; shown_: the arriving content's opacity in the picture on screen
     static void Canvas(ID2D1RenderTarget* target) { const float c = Design::Surface::canvas; target->Clear(D2D1::ColorF(c, c, c, 1)); }   // inside the clip that is pushed
     // The target's own pixels, between BeginDraw and EndDraw. Empty when they cannot be read.
     static Picture Read(Chrome& chrome, RECT r) {
@@ -77,6 +86,11 @@ class Morph {
         return out;
     }
     void Forget() { if (bitmap_) bitmap_->Release(); bitmap_ = nullptr; }
+    // The leaving window takes one more step, and this one holds on that picture instead. False when it stands.
+    bool Follow() {
+        Leaving step; if (!ahead_ || !ahead_(step) || !step.picture || !Inside(stage_, step.frame)) { ahead_ = nullptr; return false; }
+        Forget(); old_ = std::move(step.picture); track_.Hold(step.frame, track_.Reduced()); return true;
+    }
     static void Veil(HWND window, bool veiled) { SetLayeredWindowAttributes(window, NativeUI::drawerKey, 0, veiled ? LWA_COLORKEY | LWA_ALPHA : LWA_COLORKEY); }
 public:
     ~Morph() { Drop(); }
@@ -85,24 +99,30 @@ public:
     // From the leaving window's frame to `rest`, the arriving one's own place. `bottom`: its fixed edge is the bottom one.
     // Held on the leaving picture until Go. Returns the place of the window that carries it all.
     RECT Hold(Leaving&& from, const RECT& rest, bool bottom, bool reduced) {
-        staged_ = true; bottom_ = bottom; shown_ = 0; Drop(); old_ = std::move(from.picture); track_.Hold(from.frame, reduced);
-        return stage_ = Union(track_.Frame(rest, Motion::Now()), rest);
+        staged_ = true; bottom_ = bottom; shown_ = 0; warm_ = false; Drop(); old_ = std::move(from.picture); track_.Hold(from.frame, reduced);
+        return stage_ = Union(Union(track_.Frame(rest, Motion::Now()), from.way), rest);
     }
     // The arriving window, hidden so far, under the one that leaves, veiled until its first picture (the leaving one's,
     // to the pixel) is painted: then Ready, and Go once nothing is left to do.
     void Begin(HWND window, Leaving&& from, const RECT& rest, bool bottom, bool reduced) {
-        const HWND leaving = from.window; Hold(std::move(from), rest, bottom, reduced);
+        const HWND leaving = from.window; ahead_ = std::move(from.next); Hold(std::move(from), rest, bottom, reduced);
         NativeUI::ConfigureShadowlessPopup(window, NativeUI::keepRegion); SetWindowRgn(window, nullptr, FALSE);   // the key colour rounds it
         NativeUI::KeyedDrawer(window); Veil(window, true);
         SetWindowPos(window, leaving, stage_.left, stage_.top, stage_.right - stage_.left, stage_.bottom - stage_.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        Follow();
     }
-    // Its first picture is painted: on screen under the leaving window (as the downloads drawer's hand-off), then over it.
-    void Ready(HWND window) { Veil(window, false); DwmFlush(); DwmFlush(); SetWindowPos(window, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
-    void Go(Motion::Time now) { track_.Go(now); }
+    // Its first picture is painted (`paint`: one more), with all it needs for the next ones: a step or two of the window that
+    // still moves, each painted by both, then it is over it, on the same picture. The caller hides the other one at once.
+    template <class Paint> void Ready(HWND window, Paint&& paint) {
+        warm_ = true; int steps = 0; while (steps < 2 && Follow()) { paint(); DwmFlush(); ++steps; }
+        ahead_ = nullptr; if (!steps) DwmFlush();
+        Veil(window, false); SetWindowPos(window, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+    void Go(Motion::Time now) { warm_ = false; track_.Go(now); }
     // Hidden: an ordinary window again, rounded by its region, for its next opening.
     void End(HWND window, float radius) {
         if (!staged_) return;
-        staged_ = false; shown_ = 1; stage_ = {}; track_.Rest(); Drop(); old_ = {};
+        staged_ = false; shown_ = 1; stage_ = {}; ahead_ = nullptr; warm_ = false; track_.Rest(); Drop(); old_ = {};
         SetWindowLongPtrW(window, GWL_EXSTYLE, GetWindowLongPtrW(window, GWL_EXSTYLE) & ~static_cast<LONG_PTR>(WS_EX_LAYERED));
         NativeUI::ConfigureShadowlessPopup(window, radius);
     }
@@ -148,11 +168,12 @@ public:
         RECT f = track_.Frame(rest, now); OffsetRect(&f, -stage_.left, -stage_.top); const D2D1_RECT_F frame = D2D1::RectF(f.left * k, f.top * k, f.right * k, f.bottom * k);
         const auto size = target->GetPixelSize(); const int w = rest.right - rest.left, h = rest.bottom - rest.top;
         target->SetTransform(D2D1::IdentityMatrix());
-        target->PushAxisAlignedClip(D2D1::RectF(0, 0, w * k, h * k), D2D1_ANTIALIAS_MODE_ALIASED); Canvas(target); content(false, D2D1::Point2F()); target->SetTransform(D2D1::IdentityMatrix()); target->PopAxisAlignedClip();
+        const bool alone = warm_ && old_ && t <= 0;   // held on the leaving picture, its own content already drawn once: not yet to be seen
+        if (!alone) { target->PushAxisAlignedClip(D2D1::RectF(0, 0, w * k, h * k), D2D1_ANTIALIAS_MODE_ALIASED); Canvas(target); content(false, D2D1::Point2F()); target->SetTransform(D2D1::IdentityMatrix()); target->PopAxisAlignedClip(); }
         if (next_) { const auto had = next_->GetPixelSize(); if (had.width != static_cast<UINT32>(w) || had.height != static_cast<UINT32>(h)) { next_->Release(); next_ = nullptr; } }
         if (!next_) target->CreateBitmap(D2D1::SizeU(w, h), nullptr, 0, D2D1::BitmapProperties(target->GetPixelFormat(), dx, dy), &next_);
         const D2D1_RECT_U drawn = D2D1::RectU(0, 0, std::min<UINT32>(w, size.width), std::min<UINT32>(h, size.height));
-        const bool carried = !refuse_ && next_ && SUCCEEDED(target->Flush()) && SUCCEEDED(next_->CopyFromRenderTarget(nullptr, target, &drawn));
+        const bool carried = !alone && !refuse_ && next_ && SUCCEEDED(target->Flush()) && SUCCEEDED(next_->CopyFromRenderTarget(nullptr, target, &drawn));
         target->PushAxisAlignedClip(frame, D2D1_ANTIALIAS_MODE_ALIASED); Canvas(target);
         const bool mixing = t < 1 && old_;
         if (mixing) {
@@ -163,7 +184,7 @@ public:
         // Opaque, at its own opacity over the old one: the two never add up nor leave a gap. Beyond its height, its canvas.
         const float newTop = (bottom_ ? f.bottom - h : f.top) * k, newBottom = newTop + h * k;
         if (carried) target->DrawBitmap(next_, D2D1::RectF(frame.left, newTop, frame.left + w * k, newBottom), mixing ? t : 1, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
-        else {
+        else if (!alone) {
             if (mixing) { target->PushLayer(D2D1::LayerParameters(frame, nullptr, D2D1_ANTIALIAS_MODE_ALIASED, D2D1::IdentityMatrix(), t), nullptr); chrome.Color(Design::Surface::canvas); target->FillRectangle(frame, brush); }
             content(false, D2D1::Point2F(frame.left, newTop)); target->SetTransform(D2D1::IdentityMatrix());
             if (mixing) target->PopLayer();
@@ -183,9 +204,13 @@ public:
     // The picture composed at `now` is on screen.
     void Painted(Motion::Time now) { if (!staged_) return; shown_ = track_.At(now); if (shown_ >= 1) { Forget(); old_ = {}; } }
     // The window leaves: `paint` paints it once more, as it is, and its picture is kept. None when it cannot be read: the
-    // other window then takes its place at once.
-    template <class Paint> Leaving Leave(HWND window, const RECT& rest, Motion::Time now, Paint&& paint) {
-        Leaving out; out.window = window; out.frame = Frame(rest, now); taking_ = &out.picture; paint(); taking_ = nullptr; return out;
+    // other window then takes its place at once. While it moves, it can go on doing so (Leaving::next). `place(now)`: its own
+    // place; `paint(now)`: one picture of it.
+    template <class Place, class Paint> Leaving Leave(HWND window, Place place, Paint paint) {
+        auto step = [this, window, place, paint](Leaving& out) { const auto now = Motion::Now(); out.window = window; out.frame = Frame(place(now), now); taking_ = &out.picture; paint(now); taking_ = nullptr; };
+        const auto now = Motion::Now(); Leaving out; out.way = Bounds(place(now), now); step(out);
+        if (Due()) out.next = [this, step](Leaving& more) { if (!Due()) return false; step(more); return true; };
+        return out;
     }
     RECT StageForTest() const { return stage_; }
     void RefuseCopyForTest() { refuse_ = true; }
