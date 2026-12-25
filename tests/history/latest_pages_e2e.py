@@ -1,6 +1,6 @@
 """The small « Historique » window opened by resting on its icon (ticket 252): real window, real pointer.
 
-    python tests/history/latest_pages_e2e.py --app <built app dir> --out <dir> [--only top,side,compact,focus,few,damaged,full]
+    python tests/history/latest_pages_e2e.py --app <built app dir> --out <dir> [--only top,side,compact,pictures,focus,few,damaged,full]
 
 A SCREEN test, as tests/downloads/hover_drag_e2e.py, whose session, pointer and keyboard it uses (never the owner's computer).
 One browser per layout: tabs on top (light page), normal column (dark page), compact column (light page, reduced motion).
@@ -12,6 +12,7 @@ One browser per layout: tabs on top (light page), normal column (dark page), com
   - Échap:   closes it and nothing else; a click on the icon keeps it, the next one closes it;
   - rows:    a click opens the page here, « + » in a new tab, « x » removes it with its « Annuler », which puts it back;
              « Voir tout » and Ctrl+H open the full history;
+  - pictures: the three layouts at the mockup's size, light and dark page, with the mockup's pages;
   - focus:   Mode Focus: from the column at the window's edge, the icon opens it, it stays under the pointer;
   - few:     the last page removed: the empty window; damaged: a file with unreadable lines shows its readable pages, one
              that is not a history shows none; full: a history of 1000 pages opens as fast.
@@ -201,7 +202,8 @@ def main() -> int:
         time.sleep(.8); s.front(); d = s.find_icon(); y = s.history_icon(d) if d else None
         return (y, d) if check(f'{s.name}: both icons found, resting on History opens its window', y, downloads=d, history=y) else (None, None)
     try:
-        for name, layout, dark, extra in (('top', 'top', False, ''), ('side', 'side', True, ''), ('compact', 'compact', False, 'reduce-motion=1\n')):
+        layouts = (('top', 'top', False, ''), ('side', 'side', True, ''), ('compact', 'compact', False, 'reduce-motion=1\n'))
+        for name, layout, dark, extra in layouts:
             if only and name not in only:
                 continue
             DARK['on'] = dark; HISTORY['text'] = history_of(local_pages(base, 8)); s = Session(src, out, name, base, layout, extra_settings=extra)
@@ -211,6 +213,7 @@ def main() -> int:
                     places(s, y, d); hover(s, y); change(s, y, d); rows(s, y)
             finally:
                 key(VK_CONTROL, False); H.button(False); s.b.close()
+        for name, layout, _, extra in layouts if not only or 'pictures' in only else ():
             HISTORY['text'] = history_of([(url, title, today(*at)) for url, title, at in MOCKUP])   # the mockup's pages, none is opened
             for page in ('light', 'dark'):
                 DARK['on'] = page == 'dark'; s = Session(src, out, f'{name}-{page}', base, layout, extra_settings=extra)
