@@ -496,10 +496,10 @@ int wmain(int argc, wchar_t** argv) {
     // ---- 10. Ticket 251: Échap and the Downloads popover open at hover; a drag Windows refuses ----
     {   CloseAll(); SetForegroundWindow(window); SetFocus(window); const HWND focus = GetFocus();
         ShowDownloads(true); Expect(downloadPanel.AtHover() && GetFocus() == focus, "at hover: the Downloads popover open, the keyboard where it was");
-        const bool other = DownloadsHoverEscape('A', false), first = DownloadsHoverEscape(VK_ESCAPE, false), held = DownloadsHoverEscape(VK_ESCAPE, true); Pump(100);
+        const bool other = IconHoverEscape('A', false), first = IconHoverEscape(VK_ESCAPE, false), held = IconHoverEscape(VK_ESCAPE, true); Pump(100);
         Expect(!other && first && held && !downloadPanel.Visible() && GetFocus() == focus, "at hover: one Échap closes the popover, nobody else reads it, the keyboard stays where it was");
-        Expect(DownloadsHoverEscape(VK_ESCAPE, true) && !DownloadsHoverEscape(VK_ESCAPE, false) && !DownloadsHoverEscape(VK_ESCAPE, true), "closed: still taken while held down, then Échap is left to what it did before");
-        ShowDownloads(); Pump(100); Expect(downloadPanel.Visible() && !downloadPanel.AtHover() && !DownloadsHoverEscape(VK_ESCAPE, false), "opened by a click: its own Échap, as before"); downloadPanel.Hide(false); Pump(100);
+        Expect(IconHoverEscape(VK_ESCAPE, true) && !IconHoverEscape(VK_ESCAPE, false) && !IconHoverEscape(VK_ESCAPE, true), "closed: still taken while held down, then Échap is left to what it did before");
+        ShowDownloads(); Pump(100); Expect(downloadPanel.Visible() && !downloadPanel.AtHover() && !IconHoverEscape(VK_ESCAPE, false), "opened by a click: its own Échap, as before"); downloadPanel.Hide(false); Pump(100);
 
         Expect(contextToast.Create(instance, window, base, [] {}), "the toasts created");
         DL::Item file; file.id = 9251; file.state = DL::State::Completed; file.path = out + L"\\never there 251.pdf"; downloads.insert(downloads.begin(), file);

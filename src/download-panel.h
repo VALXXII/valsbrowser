@@ -1330,20 +1330,21 @@ public:
         items_ = items; height_.Snap(SettledHeight()); return CreateSurface(instance, owner, root, items, std::move(hooks), 0, Panel::width, Height());
     }
     // anchor: toolbar button rectangle in screen pixels; the popover's right edge aligns with it.
-    // atHover: shown without the focus (AtHover).
-    void Show(RECT anchor, bool atHover = false) {
+    // atHover: shown without the focus (AtHover). inPlace: it takes the place of another icon's window still on screen: at
+    // once as it stays, no entrance.
+    void Show(RECT anchor, bool atHover = false, bool inPlace = false) {
         if (!hwnd_) return;
         atHover_ = atHover;
         motion_.SetReducedMotion(Motion::PreferredReducedMotion());
         anchorRight_ = static_cast<float>(anchor.right); anchorTop_ = anchor.bottom + Px(Panel::anchorGap); anchorLeft_ = -1;
-        Open();
+        Open(inPlace);
     }
     // From the column (#127): left edge and bottom edge in screen pixels (above the button, or right of the column).
-    void ShowFrom(float left, float bottom, bool atHover = false) {
+    void ShowFrom(float left, float bottom, bool atHover = false, bool inPlace = false) {
         if (!hwnd_) return;
         atHover_ = atHover;
         anchorLeft_ = left; anchorBottom_ = bottom;
-        Open();
+        Open(inPlace);
     }
     // Shown by the hover, and not kept open since. Busy: a drag or a menu of it goes on.
     bool AtHover() const { return visible_ && atHover_; }
@@ -1356,12 +1357,12 @@ public:
     }
     void AtHoverForTest(bool on) { atHover_ = on; }
     void StayForTest(bool on) { stayForTest_ = on; }
-    void Open() {
+    void Open(bool inPlace = false) {
         stayAfterDrag_ = false;
         motion_.SetReducedMotion(Motion::PreferredReducedMotion());
         focus_ = 0; keyboard_ = false; ClearPointer(); if (items_) view_.PruneIcons(*items_, true);
         auto now = Motion::Now();
-        entrance_.Snap(0); entrance_.Set(1, now, Entrance::duration, motion_.ReducedMotion(), Motion::Curve::Icon);
+        entrance_.Snap(inPlace ? 1.f : 0.f); if (!inPlace) entrance_.Set(1, now, Entrance::duration, motion_.ReducedMotion(), Motion::Curve::Icon);
         Relayout(now, false);   // opens at its height, nothing gliding
         Place(); visible_ = true;
         // Shown first without activation, painted, then activated (never at hover): never a blank frame.
