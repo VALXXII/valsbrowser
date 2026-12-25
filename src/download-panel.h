@@ -663,6 +663,7 @@ public:
         std::function<void(int)> fileGone;
         std::function<void(int, HRESULT, DWORD)> dragged;
         std::function<HRESULT(HWND, PCIDLIST_ABSOLUTE, DWORD*)> drag;   // tests: stands for Windows' own drag (FileDrag::Run)
+        std::function<void()> focusBack;   // the popover open at hover took the keyboard for a drag (Échap): back where it was
     };
     // N1 review 6: after the row's menu the surface takes the focus back, unless the menu was dismissed by a click on another
     // window or another app: then it closes, as it does when that click comes without a menu.
@@ -687,6 +688,7 @@ protected:
     WPARAM dragNumber_ = 0; bool dragging_ = false, dragEnded_ = false;   // dragEnded_: until the next press
     static constexpr UINT DragProbeMessage = WM_APP + 63;
     virtual bool DragsFiles() const { return false; }   // « Tout afficher » keeps its rows in place
+    virtual void DragStarts() {}
     virtual void DragFinished() {}
     void ArmDrag(int hit, POINT at) {
         drag_ = {}; dragEnded_ = false;
@@ -702,7 +704,7 @@ protected:
         if (drag.probe->state == FileDrag::Probe::Gone) { if (GetCapture() == hwnd_) ReleaseCapture(); if (hooks_.fileGone) hooks_.fileGone(drag.id); return; }
         if (!Draggable((*items_)[index])) return;
         dragging_ = true; if (GetCapture() == hwnd_) ReleaseCapture();
-        Interact(0, 0);
+        Interact(0, 0); DragStarts();
         DWORD effect = DROPEFFECT_NONE; const HRESULT result = hooks_.drag ? hooks_.drag(hwnd_, drag.probe->pidl, &effect) : FileDrag::Run(hwnd_, drag.probe->pidl, &effect);
         dragging_ = false; dragEnded_ = true; pressed_ = 0;
         if (hooks_.dragged) hooks_.dragged(drag.id, result, effect);
@@ -1289,19 +1291,24 @@ class Popover final : public Host {
         if (msg == WM_DPICHANGED) { Place(); return 0; }
         if (atHover_) switch (msg) {
         case WM_MOUSEACTIVATE: return MA_NOACTIVATE;   // a press may be a drag: a click in it keeps it open, at its release
-        case WM_ACTIVATE: if (LOWORD(w) != WA_INACTIVE) atHover_ = false; break;
+        case WM_ACTIVATE: if (LOWORD(w) != WA_INACTIVE && !dragging_) atHover_ = false; break;
         case WM_LBUTTONUP: { const bool click = !dragEnded_ && !drag_.due; const LRESULT done = Host::Handle(h, msg, w, l); if (click) Stay(); return done; }
         case WM_CONTEXTMENU: case InvokeMessage: Stay(); break;
         }
         return Host::Handle(h, msg, w, l);
     }
     bool DragsFiles() const override { return true; }
+    // Windows' drag reads Échap from the thread that runs it: open at hover, the keyboard is still the page's (another
+    // process), so the popover takes it for the gesture, and gives it back.
+    void DragStarts() override { if (atHover_) { focusBefore_ = GetFocus(); Activated(); } }
     // After a drag, the normal rule: opened at hover, the hover closes it once the pointer is out; otherwise it closes if
     // the drop gave the front to another window.
     void DragFinished() override {
         if (stayAfterDrag_) { stayAfterDrag_ = false; Stay(); return; }
-        if (!atHover_ && !StaysForTest() && GetForegroundWindow() != hwnd_) Dismiss(false);
+        if (atHover_) { if (GetForegroundWindow() == hwnd_) { SetForegroundWindow(owner_); if (focusBefore_ && IsWindowVisible(focusBefore_)) SetFocus(focusBefore_); else if (hooks_.focusBack) hooks_.focusBack(); } return; }
+        if (!StaysForTest() && GetForegroundWindow() != hwnd_) Dismiss(false);
     }
+    HWND focusBefore_ = nullptr;   // the address field, when it had the keyboard (the page's own window is another process's)
     bool stayForTest_ = false; bool StaysForTest() const { return stayForTest_; }
 public:
     bool Create(HINSTANCE instance, HWND owner, const std::wstring& root, std::vector<Item>* items, Hooks hooks) {

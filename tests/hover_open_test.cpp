@@ -46,12 +46,22 @@ int main() {
             Expect(w.opened == 1 && w.closed == 0, "from the icon to the window in diagonal: it stays open"); }
         {   World w(scale); w.Jump(602, 42); w.Rest(200); w.Move(604, 90, 1500);   // very slow, through the gap
             Expect(w.opened == 1 && w.closed == 0, "very slowly through the gap: it stays open"); }
-        {   World w(scale); w.where = {48 * scale, 200 * scale, 316 * scale, 440 * scale}; w.in.icon = {8 * scale, 412 * scale, 40 * scale, 440 * scale};   // the compact column
-            w.Jump(24, 426); w.Rest(200); w.Move(300, 210, 500); w.Rest(500);
-            Expect(w.opened == 1 && w.closed == 0, "compact column: from the icon to the window's far corner"); }
-        {   World w(scale); w.where = {8 * scale, 300 * scale, 276 * scale, 540 * scale}; w.in.icon = {200 * scale, 548 * scale, 224 * scale, 572 * scale};   // the complete column, above the tools
-            w.Jump(212, 560); w.Rest(200); w.Move(20, 320, 600); w.Move(212, 560, 600); w.Rest(500);
-            Expect(w.opened == 1 && w.closed == 0, "complete column: to the window and back to the icon"); }
+        // The Downloads popover's real places in the three layouts, a 1180 x 815 DIP window (4 rows: 268 x 240): from every
+        // corner of the icon to every corner of the popover, at three speeds, and back.
+        struct Place { const char* what; Rect icon, window; };
+        for (const Place& place : {Place{"tabs on top: from the icon to anywhere in the popover and back, it stays open", {1113, 48, 1137, 72}, {906, 84, 1174, 324}},
+                                   Place{"normal side column: from the icon to anywhere in the popover and back, it stays open", {86, 775, 162, 807}, {8, 527, 276, 767}},
+                                   Place{"compact side column: from the icon to anywhere in the popover and back, it stays open", {0, 735, 40, 767}, {48, 527, 316, 767}}}) {
+            int broken = 0;
+            for (double ms : {120.0, 400.0, 1500.0}) for (int from = 0; from < 4; ++from) for (int to = 0; to < 4; ++to) {
+                World w(scale); auto at = [&](const Rect& r) { return Rect{r.left * scale, r.top * scale, r.right * scale, r.bottom * scale}; }; w.in.icon = at(place.icon); w.where = at(place.window);
+                auto corner = [](const Rect& r, int n) { return Point{n & 1 ? r.right - 3 : r.left + 3, n & 2 ? r.bottom - 3 : r.top + 3}; };
+                const Point a = corner(place.icon, from), b = corner(place.window, to);
+                w.Jump(a.x, a.y); w.Rest(200); w.Move(b.x, b.y, ms); w.Rest(400); w.Move(a.x, a.y, ms); w.Rest(400);
+                if (w.opened != 1 || w.closed) ++broken;
+            }
+            Expect(broken == 0, place.what);
+        }
         {   World w(scale); w.Jump(614, 54); w.Rest(200); w.Jump(500, 200); w.Rest(200); w.Jump(300, 700); const double out = w.now; w.Rest(1000);
             Expect(w.closed == 1 && w.closedAt - out >= Timing::graceMs - 2 && w.closedAt - out <= Timing::graceMs + 2 * Timing::pollMs, "out of both: closed after the grace, about 300 ms"); }
         {   World w(scale); w.Jump(614, 54); w.Rest(200); w.Jump(500, 200); w.Rest(100); w.Jump(300, 700); w.Rest(200); w.Jump(500, 200); w.Rest(1000);

@@ -530,6 +530,7 @@ PS_GUARD = re.compile(r'\bUse-AgentGuardBrowser\b')
 NEVER_STARTS = {
     'tests/annotation-general/run.py': 'runs the annotation suites (each guards its own browser) and watches them with agent_guard; never starts browser.exe itself',
     'tests/e2e/language_concurrent_e2e.py': 'starts the browser only through tests/e2e/language_e2e.py start() (guarded there, or listed there)',
+    'tests/downloads/hover_drag_e2e.py': 'starts the browser only through tests/downloads/held_download_e2e.py Browser (guarded there); its own Popen is explorer.exe',
     'tests/update-core/run_tests.py': 'the browser.exe there is a fake program (fake-0.3.2.exe) copied into an update payload',
     'tests/update-integration/e2e_install.py': 'installs and checks files; the real browser.exe is never started (its docstring)',
     'tests/update-integration/old_validator.py': 'validates packages; never runs browser.exe or the bridge (its docstring)',

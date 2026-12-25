@@ -2632,6 +2632,7 @@ void CreateDownloadPanel(){
     auto drawerHooks=hooks;
     // Ticket 251, a finished row dragged out as a file (the popover only).
     hooks.fileGone=[](int id){if(auto* item=FindDownload(id);item&&item->state==DL::State::Completed){item->missing=true;Log(L"DOWNLOAD not dragged, its file is gone: "+DL::FileName(item->path));DownloadsChanged();}};
+    hooks.focusBack=[]{if(!halted)FocusPage();};
     hooks.dragged=[](int id,HRESULT hr,DWORD effect){auto* item=FindDownload(id);Log(std::wstring(L"DOWNLOAD drag ")+(hr==DRAGDROP_S_CANCEL?L"cancelled":hr!=DRAGDROP_S_DROP?L"failed hr="+std::to_wstring((unsigned long)hr):effect==DROPEFFECT_NONE?std::wstring(L"dropped, not taken"):L"dropped, effect="+std::to_wstring(effect))+L" "+(item?DL::FileName(item->path):std::wstring()));};
     if(!downloadPanel.Create(instance,window,base,&downloads,std::move(hooks)))Log(L"DOWNLOADS panel unavailable");
     if(!downloadDrawer.Create(instance,window,base,&downloads,std::move(drawerHooks)))Log(L"DOWNLOADS drawer unavailable");
