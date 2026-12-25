@@ -53,6 +53,7 @@ HARNESSES = {
     'tests/chat/chat_qa_run.py': ['C.tidy('],
     'tests/chat/final/qa_final.py': ['C.tidy('],
     'tests/downloads/held_download_e2e.py': ['hygiene.tidy('],
+    'tests/downloads/discard_held_e2e.py': ['hygiene.tidy('],
     'tests/downloads/download_navigation_e2e.py': ['hygiene.tidy('],
     'tests/downloads/download_engine_probe.py': ['hygiene.tidy('],
     'tests/e2e/release_notes_e2e.py': ['hygiene.tidy('],

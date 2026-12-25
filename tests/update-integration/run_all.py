@@ -275,6 +275,8 @@ def existing_fixtures() -> None:
     # Address field model: display, suggestions, and what a typed text opens (links, local paths and file: URLs, searches).
     fixture('address_test', [*STRICT, 'tests/address_test.cpp'])
     fixture('history_index_test', ['-O2', *STRICT, 'tests/history_index_test.cpp'])
+    # A full history lets go of the page seen the longest ago (item 447): merge, import, undo, period erase, suggestions, time.
+    fixture('history_oldest_first_test', ['-O2', *STRICT, 'tests/history_oldest_first_test.cpp'])
     # Interface language (design/browser-languages-plan.md): catalog, formats, plurals, the browser-wide
     # preference (temporary folders only), then Reglages > Langue on the real drawer (FR and EN processes).
     run('i18n coverage gate (catalog parity, no untranslated interface text)', [sys.executable, ROOT / 'tools/i18n/check_strings.py'])
@@ -290,6 +292,8 @@ def existing_fixtures() -> None:
     kept_work = OUT / 'kept-downloads-work'
     kept_work.mkdir(parents=True, exist_ok=True)
     fixture('kept_downloads_test', [*STRICT, '-municode', 'tests/downloads/kept_downloads_test.cpp'], [kept_work])
+    # « Supprimer » on a download whose file another program holds: that very file, tried again (src/discard-file.h).
+    fixture('discard_file_test', [*STRICT, '-municode', 'tests/downloads/discard_file_test.cpp'], [kept_work])
     # Directory loops that never throw (src/fs-safe.h, SEC-27): an unlistable sub-folder ends the loop, not the process.
     fixture('fs_safe_test', [*STRICT, 'tests/fs_safe_test.cpp', '-ladvapi32'])
     # Elevation read at start, and the setup / update helper starting the browser at the desktop user's level (src/elevation.h).

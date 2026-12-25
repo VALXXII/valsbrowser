@@ -1,29 +1,42 @@
 // PERF-01: the history store indexes its pages by key. This test drives the indexed History
-// (src/address.h) and a verbatim copy of the previous linear-scan implementation with the same
+// (src/address.h) and a copy of the previous linear-scan implementation with the same
 // 5 000+ operations (records with eviction, imports, titles, removals, file read, three-way merges)
 // and checks that both give exactly the same pages in the same order, then prints both timings.
 #include "../src/address.h"
 #include "../src/profile-store.h"
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <sstream>
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"FAIL %s:%d %s\n",__FILE__,__LINE__,#x);return 1;}}while(0)
 using namespace AddressBar;
 
-// The previous implementation (before PERF-01), kept here as the reference.
+// The previous implementation (before PERF-01), kept here as the reference; who leaves a full history follows item 447.
 struct OldHistory {
     std::vector<Visit> items_;
     static constexpr size_t Limit = History::Limit;
     static std::wstring Clean(std::wstring s) { for (auto& c : s) if (c == L'\t' || c == L'\n' || c == L'\r') c = L' '; return s; }
     Visit* Find(const std::wstring& url) { const auto key = Key(url); for (auto& v : items_) if (Key(v.url) == key) return &v; return nullptr; }
-    void Evict() {
-        auto worst = std::min_element(items_.begin(), items_.end(), [](const Visit& a, const Visit& b) { return a.visits != b.visits ? a.visits < b.visits : a.last < b.last; });
-        if (worst != items_.end()) items_.erase(worst);
+    // One page at a time, every page sorted again each time: the most visited are set aside, the oldest of the others goes.
+    void Evict(size_t room) {
+        while (items_.size() > room) {
+            std::vector<const Visit*> often; for (const auto& v : items_) if (v.visits >= History::KeptMinVisits) often.push_back(&v);
+            std::sort(often.begin(), often.end(), [](const Visit* a, const Visit* b) { return a->visits != b->visits ? a->visits > b->visits : a->last != b->last ? a->last > b->last : Key(a->url) < Key(b->url); });
+            if (often.size() > History::KeptMostVisited) often.resize(History::KeptMostVisited);
+            size_t oldest = items_.size();
+            for (size_t i = 0; i < items_.size(); ++i) {
+                const Visit& v = items_[i]; if (std::find(often.begin(), often.end(), &v) != often.end()) continue;
+                if (oldest == items_.size()) { oldest = i; continue; }
+                const Visit& o = items_[oldest]; if (v.last != o.last ? v.last < o.last : v.visits != o.visits ? v.visits < o.visits : Key(v.url) < Key(o.url)) oldest = i;
+            }
+            if (oldest == items_.size()) return;
+            items_.erase(items_.begin() + static_cast<std::ptrdiff_t>(oldest));
+        }
     }
     bool Record(const std::wstring& url, const std::wstring& title, std::int64_t now) {
         if (!Recordable(url)) return false;
         auto* v = Find(url);
-        if (!v) { if (items_.size() >= Limit) Evict(); items_.push_back({url, L"", 0, 0}); v = &items_.back(); }
+        if (!v) { Evict(Limit - 1); items_.push_back({url, L"", 0, 0}); v = &items_.back(); }
         ++v->visits; v->last = now; if (!title.empty()) v->title = title; return true;
     }
     void Import(const std::wstring& url, const std::wstring& title, int visits, std::int64_t last) {
@@ -51,8 +64,9 @@ struct OldHistory {
             const int fresh = b ? std::max(0, m.visits - b->visits) : m.visits;
             Visit* v = r.Find(m.url);
             if (v) { v->visits += fresh; if (m.last > v->last) { v->last = m.last; if (!m.title.empty()) v->title = m.title; } else if (b && m.title != b->title && !m.title.empty()) v->title = m.title; }
-            else if (fresh > 0) { if (r.items_.size() >= Limit) r.Evict(); r.items_.push_back({m.url, m.title, fresh, m.last}); }
+            else if (fresh > 0) r.items_.push_back({m.url, m.title, fresh, m.last});
         }
+        r.Evict(Limit);
         return r;
     }
     static OldHistory Read(std::istream& in) {

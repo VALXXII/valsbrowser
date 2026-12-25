@@ -17,6 +17,17 @@ struct State { std::vector<std::string> urls; int active=0; std::vector<Group> g
 // An address longer than this (a `data:` image or document of several megabytes) is never written and, in an older
 // file, read as a new tab: the other tabs always come back (before: one such address cost the whole session).
 inline constexpr size_t MaxUrlBytes=1024*1024;
+// One tab left out of what is written, the others keep their places; when it was the active one, its neighbour is.
+// Never the last one.
+inline void LeaveOut(State& s,int index){
+    const int count=(int)s.urls.size();if(index<0||index>=count||count<2)return;
+    if(s.active>index||s.active==count-1)--s.active;
+    s.urls.erase(s.urls.begin()+index);if((int)s.titles.size()==count)s.titles.erase(s.titles.begin()+index);
+    for(auto& g:s.groups)for(size_t m=g.members.size();m-->0;){
+        if(g.members[m]>index)--g.members[m];
+        else if(g.members[m]==index){g.members.erase(g.members.begin()+m);if(m<g.weights.size())g.weights.erase(g.weights.begin()+m);}}
+    for(size_t g=s.groups.size();g-->0;)if(s.groups[g].members.size()<2)s.groups.erase(s.groups.begin()+g);
+}
 inline constexpr size_t MaxTitleBytes=512;   // a longer title is cut, on a whole UTF-8 character
 inline std::string CutTitle(const std::string& s){if(s.size()<=MaxTitleBytes)return s;size_t n=MaxTitleBytes;while(n>0&&(static_cast<unsigned char>(s[n])&0xC0)==0x80)--n;return s.substr(0,n);}
 // Format 2 = format 1 + a trailing group list. Format 1 files are still read. The titles follow the groups: a version

@@ -77,10 +77,29 @@ int wmain(int argc, wchar_t** argv) {
     const std::wstring full = CrashPage::Html(L"https://www.lemonde.fr/planete/", token, x);
     Check(full.size() < 1000000 && Has(full, L"format(\"woff2\");font-weight:600"), "crash page: three weights, well under NavigateToString's limit");
     std::printf("crash page with fonts: %zu characters\n", full.size());
-    // Back from our page: the entry two places back, read from DevTools history (strings may hold anything).
+    // Back from our page: the entry two places before OURS, read from DevTools history (strings may hold anything).
     const std::wstring history = LR"({"currentIndex":2,"entries":[{"id":5,"title":"A \"id\":99","transitionType":"typed","url":"http://a/","userTypedURL":""},{"id":6,"title":"B [1,2]","transitionType":"typed","url":"http://b/?x={\"id\":7}","userTypedURL":""},{"id":8,"title":"ours","transitionType":"link","url":"data:text/html;base64,AAAA","userTypedURL":""}]})";
-    Check(CrashPage::HistoryEntryBefore(history, 2) == 5 && CrashPage::HistoryEntryBefore(history, 1) == 6 && CrashPage::HistoryEntryBefore(history, 0) == 8, "crash page: history entries by position, ids inside strings ignored");
-    Check(CrashPage::HistoryEntryBefore(history, 3) == -1 && CrashPage::HistoryEntryBefore(L"{}", 2) == -1 && CrashPage::HistoryEntryBefore(L"not json", 1) == -1, "crash page: no such entry -> -1");
+    const auto ours = [](const std::wstring& url) { return url == L"data:text/html;base64,AAAA"; };
+    const auto before = [&](const std::wstring& json, int back) { return CrashPage::HistoryEntryBefore(json, back, ours); };
+    Check(before(history, 2) == 5 && before(history, 1) == 6 && before(history, 0) == 8, "crash page: history entries by position, ids inside strings ignored");
+    Check(before(history, 3) == -1 && before(L"{}", 2) == -1 && before(L"not json", 1) == -1, "crash page: no such entry -> -1");
+    // Read while the engine still counts the Back just refused (measured 23/12: currentIndex 1, then 2): same answer.
+    const auto entries = [](int current, int pages, const wchar_t* last) {   // pages 10, 11, 12... then `last` with id 99
+        std::wstring s = L"{\"currentIndex\":" + std::to_wstring(current) + L",\"entries\":[";
+        for (int i = 0; i < pages; ++i) s += L"{\"id\":" + std::to_wstring(10 + i) + L",\"title\":\"p\",\"transitionType\":\"typed\",\"url\":\"http://a/" + std::to_wstring(i) + L"\",\"userTypedURL\":\"\"},";
+        return s + L"{\"id\":99,\"title\":\"t\",\"transitionType\":\"link\",\"url\":\"" + last + L"\",\"userTypedURL\":\"data:text/html;base64,AAAA\"}]}"; };
+    const wchar_t* page = L"data:text/html;base64,AAAA";
+    Check(before(entries(1, 2, page), 2) == 10 && before(entries(2, 2, page), 2) == 10, "crash page: Back works while the engine still counts the refused step");
+    Check(before(entries(3, 4, page), 2) == 12 && before(entries(4, 4, page), 2) == 12, "crash page: never one page too far in a longer history");
+    Check(before(entries(1, 1, page), 2) == -1, "crash page: the crashed page was the first: nothing before it");
+    Check(before(entries(2, 2, L"data:text/html;base64,BBBB"), 2) == -1 && before(entries(2, 2, L"http://c/"), 2) == -1, "crash page: our page not in the history: no guess (another data: page, or only typed as such)");
+    // The same tab crashed twice: each crash page has its own token, so its own address, of the same length. Only the one
+    // on screen is ours, wherever the older one sits.
+    const std::wstring twice = LR"({"currentIndex":3,"entries":[{"id":1,"url":"http://a/"},{"id":2,"url":"data:text/html;base64,BBBB"},{"id":3,"url":"http://b/"},{"id":4,"url":"http://c/"},{"id":5,"url":"data:text/html;base64,AAAA"}]})";
+    const std::wstring older = LR"({"currentIndex":2,"entries":[{"id":1,"url":"http://a/"},{"id":2,"url":"http://b/"},{"id":3,"url":"data:text/html;base64,AAAA"},{"id":4,"url":"data:text/html;base64,BBBB"}]})";
+    Check(before(twice, 1) == 4 && before(twice, 2) == 3 && before(older, 2) == 1, "crash page: an older crash page of the same tab is never taken for ours");
+    const std::wstring first = CrashPage::Html(L"https://a/", L"{11111111-1111-1111-1111-111111111111}", x), second = CrashPage::Html(L"https://a/", L"{22222222-2222-2222-2222-222222222222}", x);
+    Check(first.size() == second.size() && first != second, "crash page: two crashes of the same address never give the same page");
     // Renderer exits (night 24/11: a background tab already on our page crashed again and came back as the SITE).
     using CrashPage::OnExit; using CrashPage::OnNavigation;
     Check(CrashPage::ExitResponse(false, false, false) == OnExit::ShowPage, "exit: a site's renderer died -> our page");

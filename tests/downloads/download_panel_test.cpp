@@ -634,6 +634,22 @@ static int CancelSurfaceChecks(const std::wstring& root) {
             expect(!host->RelayoutForTest(t3) && top(4, t3) < top4 - 1 && host->GhostsForTest() == 0 && !host->GlidingForTest(t3), "reduced motion: the list changes at once");
             items = keep; host->RelayoutForTest(t3);
         }
+        // 8. A removed program's row keeps its own picture until it has faded out, even if an icon arrives meanwhile
+        //    (src/download-icons.h; Windows replaced here). The icons of files no longer listed go after that.
+        {   const auto keep = items; const std::wstring program = L"C:\\d\\fading.exe"; auto& service = NativeChrome::Downloads::Icons::Service::Get();
+            service.ReadForTest([](const std::wstring&, bool, NativeChrome::Downloads::Icons::Icon& out) { out.ok = true; out.width = out.height = 48; out.bgra.assign(48 * 48 * 4, 0xFF); return true; });
+            Item own; own.id = 19; own.state = State::Completed; own.path = program; own.started = items.front().started; own.total = own.received = 10; items.insert(items.begin(), own);
+            auto paint = [&] { SendMessageW(host->Window(), WM_PAINT, 0, 0); };
+            host->SetReducedMotion(true); host->RelayoutForTest(Motion::Now()); paint(); service.WaitIdleForTest(20000); paint(); host->SetReducedMotion(false);
+            expect(host->IconKnownForTest(program) && host->IconKnownForTest(L".exe"), "a program's row: its type's icon first, then its own");
+            const Motion::Time t4 = Motion::Now(); items.erase(items.begin()); host->RelayoutForTest(t4);
+            SendMessageW(host->Window(), UI::View::ThumbnailMessage, 0, 0); const auto reads = service.ReadsForTest();
+            const bool fading = host->GhostsForTest() == 1 && host->IconKnownForTest(program); paint();
+            expect(fading && host->IconKnownForTest(program) && service.ReadsForTest() == reads, "an icon arrives while the row fades out: the row keeps its own, not asked for again");
+            host->PruneForTest(t4 + DrawerMotion::fold + Motion::Milliseconds(20));
+            expect(host->GhostsForTest() == 0 && !host->IconKnownForTest(program), "faded out: its icon goes");
+            service.ReadForTest(nullptr); items = keep; host->SetReducedMotion(true); host->RelayoutForTest(Motion::Now()); host->SetReducedMotion(false);
+        }
         (void)name; host->Dispose(); DestroyWindow(host->Window());
     }
     // N2 on the « À confirmer » card: its long name (the file the user must decide on) has the whole name as a tip.

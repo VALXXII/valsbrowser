@@ -2086,6 +2086,8 @@ void ShowCrashPage(const std::shared_ptr<Tab>& t){
     if(FAILED(t->view->NavigateToString(NativeChrome::CrashPage::Html(c.url,c.token,x).c_str()))){
         Log(L"CRASH PAGE NavigateToString failed: the engine's page stays");e.shown.clear();e.token.clear();e.pending=false;e.kind=0;c=CrashPageState{};}
 }
+// An address of the history is the one of this tab's crash page.
+bool CrashPageEntry(const std::shared_ptr<Tab>& t,const std::wstring& uri){const auto& c=t->crash;return c.dataSize&&uri.size()==c.dataSize&&std::hash<std::wstring>{}(uri)==c.dataHash;}
 // « Recharger » (and every reload of our page).
 void CrashPageReload(const std::shared_ptr<Tab>& t){
     if(halted||!t||t->closed||!t->view.p||t->crash.url.empty())return;
@@ -2093,14 +2095,16 @@ void CrashPageReload(const std::shared_ptr<Tab>& t){
     if(!c.ownPage&&back){c.recharging=true;Log(L"CRASH PAGE reload: back to the crashed entry");if(SUCCEEDED(t->view->GoBack()))return;c.recharging=false;}
     Log(L"CRASH PAGE reload: address opened again");Navigate(t,c.url);
 }
-// Back from our page: the entry two places back (ours sits right after the crashed one), read from DevTools history.
+// Back from our page: the entry two places before OURS (ours sits right after the crashed one), read from DevTools
+// history. Ours is found by its address, as NavigationStarting reported it: the engine's current position is not used,
+// it may still be the one of the step just refused (HistoryEntryBefore).
 void CrashPageBack(const std::shared_ptr<Tab>& t){
     if(halted||!t||t->closed||!t->view.p)return;
     if(!t->crash.entryBefore){Log(L"CRASH PAGE back: no page before the crashed one");return;}
     std::weak_ptr<Tab> weak=t;
     auto read=Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler,HRESULT,LPCWSTR>([weak](HRESULT hr,LPCWSTR json)->HRESULT{
         auto tab=weak.lock();if(halted||!tab||tab->closed||!tab->view.p||!CrashPageOn(tab))return S_OK;
-        const long long id=SUCCEEDED(hr)&&json?NativeChrome::CrashPage::HistoryEntryBefore(json,2):-1;
+        const long long id=SUCCEEDED(hr)&&json?NativeChrome::CrashPage::HistoryEntryBefore(json,2,[&](const std::wstring& url){return CrashPageEntry(tab,url);}):-1;
         if(id<0){Log(L"CRASH PAGE back: history unreadable");return S_OK;}
         tab->crash.skipping=true;Log(L"CRASH PAGE back: the page before the crashed one");
         if(FAILED(tab->view->CallDevToolsProtocolMethod(L"Page.navigateToHistoryEntry",(L"{\"entryId\":"+std::to_wstring(id)+L"}").c_str(),nullptr))){tab->crash.skipping=false;Log(L"CRASH PAGE back: navigateToHistoryEntry failed");}
@@ -2133,7 +2137,7 @@ bool CrashPageNavigationStarting(const std::shared_ptr<Tab>& t,ICoreWebView2Navi
     }
     c.recharging=c.skipping=false;
     // Our entry brought back by history (Forward after « Recharger »): the same page, working again.
-    if(blank&&c.dataSize&&uri.size()==c.dataSize&&std::hash<std::wstring>{}(uri)==c.dataHash){
+    if(blank&&CrashPageEntry(t,uri)){
         auto& e=t->errorPage;e.shown=c.url;e.token=c.token;e.kind=NativeChrome::CrashPage::PageKind;e.pending=true;   // pending: kept by ErrorPageNavigationStarting
         Log(L"CRASH PAGE back from history");}
     return false;
@@ -2260,7 +2264,7 @@ void ElementsFrame(NativeChrome::Motion::Time now){ChipFrame(now);modal.Frame(no
 // InterruptReason FILE_MALICIOUS / FILE_SECURITY_CHECK_FAILED / FILE_BLOCKED_BY_POLICY; SmartScreen
 // and policies stay the engine's). « Supprimer le fichier » removes the row and any leftover
 // file; « Copier le lien » / « Signaler » are real; there is no « Conserver » (no SDK override).
-void DownloadAction(int id,DL::Action action);
+void DownloadAction(int id,DL::Action action);void DiscardDownloadFile(const std::wstring& path,const DiscardFile::Identity& file,int afterMs);
 std::wstring DangerText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON r){
     switch(r){
     // E5: the engine's reason only; never « not saved » (a residual file may exist) and a failed
@@ -2280,10 +2284,10 @@ OP::Spec DangerousDownloadSpec(const std::wstring& path,const std::wstring& uri,
 void ElementsDangerousDownload(int id,const std::wstring& path,const std::wstring& uri,COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON reason){
     auto t=Active();if(halted||!t)return;
     Log(L"DOWNLOAD blocked by the engine: "+DL::FileName(path)+L" reason="+std::to_wstring((int)reason));
-    AskPrompt(DangerousDownloadSpec(path,uri,reason),t,[id,path](OP::Result& r){
+    AskPrompt(DangerousDownloadSpec(path,uri,reason),t,[id,path,file=DiscardFile::Of(path)](OP::Result& r){
         if(r.action!=OP::Action::Delete)return;
         DownloadAction(id,DL::Action::Remove);
-        std::error_code ec;if(!path.empty()&&std::filesystem::exists(path,ec)){std::filesystem::remove(path,ec);Log(std::wstring(L"DOWNLOAD blocked file ")+(ec?L"could not be removed":L"removed"));}
+        DiscardDownloadFile(path,file,0);
     },L"download:"+std::to_wstring(id));
 }
 // B07 « Plus d'options » non-terminal commands. Only the sandbox demonstration reaches them (real
