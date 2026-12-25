@@ -226,7 +226,7 @@ struct Tab { unsigned serial=NextTabSerial(); Com<ICoreWebView2Controller> contr
     AddressBar::Draft addressDraft;   // QA 16/12 Adresse 2: the address field's unsent text, kept with its tab
     // Split view: group id (0 = none), relative size, use order (rails collapse the least
     // recent), on screen now, first navigation done (until then the controller stays hidden).
-    int group=0; float weight=1; std::uint64_t usedAt=0; bool shown=false,revealed=false,unpainted=false,paintAsked=false; /* FirstImage */ RECT placed{}; int placedVisible=-1; HWND host=nullptr; /* its WebView host window, once known (switch transition capture allowlist) */
+    int group=0; float weight=1; std::uint64_t usedAt=0; bool shown=false,revealed=false,unpainted=false,paintAsked=false; /* FirstImage */ RECT placed{}; RECT due{}; /* hidden: the bounds it takes once the movement is over, or before it shows (LatePagesTick; empty: none) */ int placedVisible=-1; HWND host=nullptr; /* its WebView host window, once known (switch transition capture allowlist) */
     // Per-site audio (audio-integration.h): what this tab plays, and its injected script.
     NativeChrome::Audio::TabAudio audio; std::wstring audioScript; unsigned audioScriptGeneration=0;
     // Resize preview: `navStamp` changes with every navigation (a snapshot never outlives it);
@@ -706,6 +706,39 @@ void KeepChatAbovePages(){
     if(!chat||GetParent(chat)!=window||!(GetWindowLongW(chat,GWL_STYLE)&WS_VISIBLE)||!ChatOverlaysPage())return;
     SetWindowPos(chat,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER);ChatCornersOnTop();
 }
+// During a movement (the side column's fold, the layouts' glide, the window or an edge being dragged) only the pages on
+// screen follow, step by step: every resize of a page holds this thread for a moment, hidden ones too (audit of 22/12:
+// 0.6 s per fold with 40 tabs, 0.2 with two). A hidden page keeps its size and notes the one it is due. It gets it:
+//  - just before it is shown (ApplyPages resizes a page, then shows it), whatever shows it;
+//  - before it is printed or saved as a PDF (PageSizeNow);
+//  - else once its box has not changed for `latePagesAfterMs` and the panel is at rest (PanelMoving: a layout's texts still
+//    coming back, a new fold about to take its first step): the last used first, a few milliseconds per turn, so that no
+//    turn holds the window. The browser gives a hidden page one size, the final one, and none on the way.
+//    Another tab chosen meanwhile comes first: for `latePagesShownMs` after a page is shown or leaves the screen, the time
+//    it takes to be drawn, none of them is resized (measured with 40 tabs: their turns fell in the middle of the change).
+// A page never placed yet (its WebView just created) is placed at once: it loads at the right size.
+std::wstring RectText(const RECT& r);void FullscreenStep(const std::wstring& what);bool PanelMoving();
+constexpr UINT_PTR LatePagesTimerId=0x4C50;constexpr UINT latePagesAfterMs=150,latePagesTurnMs=15;constexpr auto latePagesSlice=std::chrono::milliseconds(4),latePagesShownMs=std::chrono::milliseconds(500);
+RECT latePagesFor{};bool latePagesArmed=false;NativeChrome::Motion::Time latePagesFrom{};
+void PageSizeNow(const std::shared_ptr<Tab>& t){
+    if(!t||IsRectEmpty(&t->due))return;const RECT b=t->due;t->due={};if(halted||t->closed||t->frozen||!t->controller.p)return;
+    if(!Check(t->controller->put_Bounds(b),L"put_Bounds"))return;t->placed=b;FullscreenStep(L"page "+std::to_wstring(t->serial)+L" "+RectText(b)+L" (hidden)"); /* i18n-exempt: fullscreen log trace */
+}
+void LatePagesArm(const RECT& box){   // the same box again (a title, a tab switch): the wait goes on, it never starts over
+    if(latePagesArmed&&EqualRect(&box,&latePagesFor))return;
+    latePagesFor=box;latePagesArmed=SetTimer(window,LatePagesTimerId,latePagesAfterMs,nullptr)!=0;
+    if(!latePagesArmed)for(auto& t:std::vector<std::shared_ptr<Tab>>(pages))PageSizeNow(t);   // no timer to be had: at once, as before
+}
+void LatePagesTick(){
+    KillTimer(window,LatePagesTimerId);latePagesArmed=false;if(halted)return;
+    if((WorkspaceParked()||(!motionMinimized&&PanelMoving()))&&(latePagesArmed=SetTimer(window,LatePagesTimerId,latePagesAfterMs,nullptr)!=0))return;   // another profile's event is running (the shown one's pages next time), or the movement is not over
+    if(WorkspaceParked())return;
+    if(const auto wait=std::chrono::duration_cast<std::chrono::milliseconds>(latePagesFrom-NativeChrome::Motion::Now()).count();wait>=0&&(latePagesArmed=SetTimer(window,LatePagesTimerId,(UINT)wait+1,nullptr)!=0))return;   // the tab just chosen is drawn first
+    std::vector<std::shared_ptr<Tab>> late;for(auto& t:pages)if(!IsRectEmpty(&t->due))late.push_back(t);
+    std::sort(late.begin(),late.end(),[](const auto& a,const auto& b){return a->usedAt>b->usedAt;});
+    const auto from=NativeChrome::Motion::Now();
+    for(auto& t:late){if(NativeChrome::Motion::Now()-from>=latePagesSlice&&(latePagesArmed=SetTimer(window,LatePagesTimerId,latePagesTurnMs,nullptr)!=0))return;PageSizeNow(t);}
+}
 // Fullscreen switch trace (user report 25/11, « the window jumps several times »): for 2 s after the window enters or
 // leaves fullscreen (ApplyFullscreen), every window size change (WM_SIZE, with its show state) and every page bounds or
 // visibility change is one log line « FULLSCREEN step +<ms> ms … ». A clean switch is ONE window line and one line per
@@ -742,16 +775,17 @@ void ApplyPages(){if(WorkspaceParked())return; /* a hidden profile's event: the 
     // fullscreen, the split panels it sets aside are hidden before it grows (fullscreen trace, 25/11: a panel was
     // stretched to the whole monitor while still shown, then stayed shown beside the page that had already grown).
     // Other changes (a tab switch) keep the tabs' order.
-    struct Place{bool show=false;RECT bounds{};};std::vector<Place> places(pages.size());
+    // `here`: on screen, or as soon as its first navigation is done; `leaving`: on screen until this pass.
+    struct Place{bool show=false,here=false,leaving=false;RECT bounds{};};std::vector<Place> places(pages.size());
     for(size_t i=0;i<pages.size();++i){auto& t=pages[i];
-        bool show=false;RECT bounds=full;
-        if(v.group&&t->group==v.group){const int m=(int)(std::find(v.members.begin(),v.members.end(),t)-v.members.begin());const int s=v.a.SlotOf(m);if(s>=0&&!v.a.slots[s].rail){show=true;bounds=PixelRect(v.a.slots[s].box);}}
+        bool show=false,here=t==active;RECT bounds=full;
+        if(v.group&&t->group==v.group){const int m=(int)(std::find(v.members.begin(),v.members.end(),t)-v.members.begin());const int s=v.a.SlotOf(m);if(s>=0&&!v.a.slots[s].rail){show=here=true;bounds=PixelRect(v.a.slots[s].box);}}
         else show=t==active&&PageShown(*t); // a home tab shows only when it carries the frequent sites
         show=show&&t->revealed;
         if(show&&t->unpainted){RECT c{};GetClientRect(window,&c);OffsetRect(&bounds,c.right,0);}
         if(!show&&t->shown)t->hiddenAt=now;
         if(show&&t->sleeping){t->sleeping=false;Com<ICoreWebView2_3> v3;if(t->view.p&&SUCCEEDED(t->view->QueryInterface(IID_ICoreWebView2_3,(void**)&v3.p))&&v3.p)v3->Resume();}
-        t->shown=show;places[i]={show,bounds};
+        t->shown=show;places[i]={show,here,t->placedVisible==1&&!show,bounds};
     }
     const bool fullscreenFirst=PageFullscreenActive();
     for(size_t i=0;i<pages.size();++i){auto& t=pages[i];const bool show=places[i].show;const RECT bounds=places[i].bounds;
@@ -759,16 +793,22 @@ void ApplyPages(){if(WorkspaceParked())return; /* a hidden profile's event: the 
             if(!show&&t->placedVisible==1&&(fullscreenFirst||(!t->frozen&&!EqualRect(&bounds,&t->placed)))){if(!Check(t->controller->put_IsVisible(FALSE),L"put_IsVisible")){if(under)ReleaseDC(window,under);return;}t->placedVisible=0;FullscreenStep(L"page "+std::to_wstring(t->serial)+L" hidden");} /* i18n-exempt: fullscreen log trace */
         }
     }
+    bool waiting=false;
     for(size_t i=0;i<pages.size();++i){auto& t=pages[i];const bool show=places[i].show;const RECT bounds=places[i].bounds;
         if(t->controller.p&&!halted){
-            if(!t->frozen&&!EqualRect(&bounds,&t->placed)){
+            const bool moved=!t->frozen&&!EqualRect(&bounds,&t->placed),seen=t->placedVisible==1||places[i].leaving;
+            const bool wait=moved&&!places[i].here&&!IsRectEmpty(&t->placed);t->due=wait?bounds:RECT{};waiting|=wait;
+            if(moved&&(!wait||places[i].leaving)){
                 if(!under)under=GetDCEx(window,nullptr,DCX_CACHE|DCX_CLIPSIBLINGS);
-                if(under){RECT both;UnionRect(&both,&bounds,IsRectEmpty(&t->placed)?&bounds:&t->placed);FillRect(under,&both,paper);}
+                if(under){RECT both;UnionRect(&both,&bounds,!seen||IsRectEmpty(&t->placed)?&bounds:&t->placed);FillRect(under,&both,paper);} /* a page that was hidden left nothing at its old bounds (the column may be there now) */
+            }
+            if(moved&&!wait){
                 if(!Check(t->controller->put_Bounds(bounds),L"put_Bounds")){if(under)ReleaseDC(window,under);return;}t->placed=bounds;FullscreenStep(L"page "+std::to_wstring(t->serial)+L" "+RectText(bounds)+(show?L"":L" (hidden)"));} /* i18n-exempt: fullscreen log trace */
+            if(places[i].leaving||(show&&t->placedVisible!=1))latePagesFrom=NativeChrome::Motion::Now()+latePagesShownMs;
             if(t->placedVisible!=(int)show){if(!Check(t->controller->put_IsVisible(show),L"put_IsVisible"))return;t->placedVisible=show;FullscreenStep(L"page "+std::to_wstring(t->serial)+(show?L" shown":L" hidden"));} /* i18n-exempt: fullscreen log trace */
         }
     }
-    if(under)ReleaseDC(window,under);
+    if(under)ReleaseDC(window,under);if(waiting)LatePagesArm(full);
     FocusHoles(true); // Mode Focus: Chromium may reset a page window's region when it resizes; the hole goes back at once
     SyncGrips(v);SyncCornerMasks();SidebarHoles();SyncSplitDecor();SyncStatusBubble();SyncScrollbars();AnnotationLayout();KeepChatAbovePages();InvalidateRect(window,nullptr,FALSE);
     SplitFramesEvaluate();splitFrames.Raise(); /* split view hover frames: they follow the panes and stay above a page window placed again */
@@ -2549,17 +2589,33 @@ bool KeepControllerForDownloads(const std::shared_ptr<Tab>& t){
     t->controller->put_IsVisible(FALSE);Log(L"DOWNLOAD tab closed during its download: its page stays hidden until the download ends");return true;
 }
 // « Supprimer » (src/discard-file.h): the row has left the list at the click and never comes back; how it ended is logged.
-std::vector<std::shared_ptr<DiscardFile::Job>> discards;
-void DiscardEnded(std::shared_ptr<DiscardFile::Job> job){
-    const DiscardFile::End end=job->end;if(end==DiscardFile::End::Trying){DeferAfter(250,[job]{DiscardEnded(job);});return;}
+std::vector<std::shared_ptr<DiscardFile::Job>> discards;std::vector<std::wstring> discardNotices;   // one notice per file, by its automation id
+void DiscardDownloadFile(const std::wstring& path,const DiscardFile::Identity& file,int afterMs,std::wstring notice=L"",bool nameTaken=false);
+void DownloadNotice(const std::wstring& message,const std::wstring& detail,const wchar_t* automationId,std::function<void()> retry);   // after elements-integration.h
+// The file stays: the person is told, in its own profile (another one is on screen: once theirs is back; closed meanwhile:
+// never) and not while the window closes. « Réessayer » starts the same tries again for that very file.
+void DiscardStays(std::shared_ptr<DiscardFile::Job> job,std::wstring notice){
+    if(halted||windowClosing)return;
+    if(WorkspaceParked()){DeferAfter(1000,[job,notice]{DiscardStays(job,notice);});return;}
+    if(!DiscardFile::Ours(DiscardFile::Of(job->path),job->file,!job->nameTaken))return;   // gone or replaced since the last try
+    static int numbers=0;if(notice.empty()){notice=L"DownloadDeleteFailed"+std::to_wstring(++numbers);}   // i18n-exempt: UIA id
+    if(std::find(discardNotices.begin(),discardNotices.end(),notice)==discardNotices.end())discardNotices.push_back(notice);
+    DownloadNotice(TRF(download_delete_failed,DL::FileName(job->path)),DL::DeleteFailedDetail(job->error),notice.c_str(),[job,notice]{
+        if(halted||windowClosing)return;Log(L"DOWNLOAD discarded file: tried again from the notice "+DL::FileName(job->path));
+        const bool taken=job->nameTaken||std::any_of(downloads.begin(),downloads.end(),[&](const DL::Item& d){return DL::SamePathNoCase(d.path,job->path);});
+        DiscardDownloadFile(job->path,job->file,0,notice,taken);});
+}
+void DiscardEnded(std::shared_ptr<DiscardFile::Job> job,std::wstring notice){
+    const DiscardFile::End end=job->end;if(end==DiscardFile::End::Trying){DeferAfter(250,[job,notice]{DiscardEnded(job,notice);});return;}
     discards.erase(std::remove(discards.begin(),discards.end(),job),discards.end());
     const wchar_t* how=end==DiscardFile::End::Removed?L"removed":end==DiscardFile::End::Gone?L"already gone":end==DiscardFile::End::Another?L"another file has its name now, left alone":L"could not be removed, it stays in its folder";   // i18n-exempt: log text
     Log(std::wstring(L"DOWNLOAD discarded file: ")+how+L", tries="+std::to_wstring(job->tries.load())+(job->error.load()?L" last refusal="+std::to_wstring(job->error.load()):L"")+L" "+DL::FileName(job->path));
+    if(end==DiscardFile::End::Held)DiscardStays(job,notice);
 }
-// `file`: who it was before the engine was told to let go (DiscardFile::Of).
-void DiscardDownloadFile(const std::wstring& path,const DiscardFile::Identity& file,int afterMs){
-    auto job=DiscardFile::Start(path,file,afterMs);if(!job){Log(L"DOWNLOAD discarded file: nothing was at its path "+DL::FileName(path));return;}
-    discards.push_back(job);DiscardEnded(job);
+// `file`: who it was before the engine was told to let go (DiscardFile::Of). `notice`: the one that asked to try again.
+void DiscardDownloadFile(const std::wstring& path,const DiscardFile::Identity& file,int afterMs,std::wstring notice,bool nameTaken){
+    auto job=DiscardFile::Start(path,file,afterMs,DiscardFile::LimitMs,nameTaken);if(!job){Log(L"DOWNLOAD discarded file: nothing was at its path "+DL::FileName(path));return;}
+    discards.push_back(job);DiscardEnded(job,notice);
 }
 // History row + popover for a download whose path is settled.
 void TrackDownload(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab,std::shared_ptr<Com<ICoreWebView2Controller>> view,int retryOf){
@@ -3276,8 +3332,9 @@ void InjectAudioScript(const std::shared_ptr<Tab>& t,const PopupHost::RequestPtr
 // retry: its « Réessayer » (print_retry, the catalog's « Réessayer » / « Try again ») and what it does.
 void DownloadNotice(const std::wstring& message,const std::wstring& detail,const wchar_t* automationId,std::function<void()> retry){NativeChrome::ContextToast::Spec s;s.automationId=automationId;s.icon=NativeChrome::ContextToast::Icon::Error;s.error=true;s.durationMs=0;s.message=message;s.detail=detail;if(retry)s.action=TR(print_retry);
     contextToast.Show(s,PageScreenRect(),[retry](bool actioned){if(actioned&&retry)Defer(retry);});Log(L"DOWNLOAD notice: "+message);}
-// The notice of a refused delete belongs to its profile: it leaves when the window shows another one (SwitchWorkspace).
-void DeleteKeptNoticeLeaves(){if(contextToast.Visible(L"DownloadKeptDeleteFailed"))Log(L"DOWNLOAD notice left with its profile");contextToast.Hide(L"DownloadKeptDeleteFailed");}   // i18n-exempt: UIA id
+// The notices of a refused delete belong to their profile: they leave when the window shows another one (SwitchWorkspace).
+void DeleteKeptNoticeLeaves(){if(contextToast.Visible(L"DownloadKeptDeleteFailed"))Log(L"DOWNLOAD notice left with its profile");contextToast.Hide(L"DownloadKeptDeleteFailed");   // i18n-exempt: UIA id
+    for(auto& id:std::exchange(discardNotices,{}))contextToast.Hide(id);}
 #include "tabs-position-icon.h"
 #include "forms-integration.h"   // #121: our list under a page field, our validation bubble (design/security-review-autofill-under-field.md)
 void SyncLatch();
@@ -4616,7 +4673,7 @@ std::wstring PdfFileName(const Tab& tab){
 // Save as PDF straight into the download folder; the file then appears in the
 // download history like a finished download (no engine operation behind it).
 void SavePageAsPdf(std::shared_ptr<Tab> tab){
-    if(halted||!tab||tab->closed||!tab->view.p)return;
+    if(halted||!tab||tab->closed||!tab->view.p)return;PageSizeNow(tab);
     Com<ICoreWebView2_7> view7;if(FAILED(tab->view->QueryInterface(IID_ICoreWebView2_7,(void**)&view7.p))||!view7.p){Log(L"PDF ICoreWebView2_7 unavailable");PdfMenuSaveFailed(EffectiveDownloadFolder(),tab);return;}
     const auto folder=EffectiveDownloadFolder();if(folder.empty()){Log(L"PDF no download folder");PdfMenuSaveFailed(folder,tab);return;}
     std::error_code ignored;std::filesystem::create_directories(folder,ignored);
@@ -6926,6 +6983,7 @@ case WM_TIMER:
     if(w==UpdateTimerId){UpdateTimerFired();return 0;}
 #endif
     if(w==SleepTimerId){SleepTabs();return 0;}
+    if(w==LatePagesTimerId){LatePagesTick();return 0;} /* the hidden pages' size, once a movement is over */
     if(w==SplitFramesPollTimerId){SplitFramesEvaluate();return 0;} /* split view hover frames: the pointer over the pages */
     if(w==SidebarFoldTimerId){Layout();if(!sidebarFold.Moving(SidebarNowMs())&&!chrome.MorphMoving(NativeChrome::Motion::Now())&&!sideWidthSpring.Moving(NativeChrome::Motion::Now())){KillTimer(h,SidebarFoldTimerId);Layout();}return 0;}
     if(w==SidebarEdgeFadeTimerId){SyncCornerMasks();InvalidateChrome();if(chrome.sidebarEdge!=1||chrome.EdgeAlpha(NativeChrome::Motion::Now())>=1)KillTimer(h,SidebarEdgeFadeTimerId);return 0;}

@@ -130,13 +130,18 @@ void ArmAudioTimer(NativeChrome::Motion::Time now){
     if(listed)w=NativeChrome::Motion::Earlier(w,{NativeChrome::Motion::Milliseconds(60000),false}); // forget check
     KillTimer(window,AudioTimerId);if(w.delay&&!halted)SetTimer(window,AudioTimerId,(UINT)std::max<long long>(10,w.delay->count()),nullptr);
 }
-void RefreshAudio(){if(WorkspaceParked())return; /* a hidden profile's event: the window shows another profile */
-    if(halted||!window)return;
-    const auto now=NativeChrome::Motion::Now();bool music=false;
+// Whether a tab plays music now; the quiet entries due to be forgotten go first.
+bool AudioMusicNow(NativeChrome::Motion::Time now){
+    bool music=false;
     for(auto& t:pages){if(t->closed)continue;auto& a=t->audio;
         if(a.heard&&a.Forgettable(now,audioVolumes.Custom(a.site)))a.heard=false;
         if(a.At(now)==AU::Kind::Media)music=true;}
-    audioToolbar.Update(music,now);
+    return music;
+}
+void RefreshAudio(){if(WorkspaceParked())return; /* a hidden profile's event: the window shows another profile */
+    if(halted||!window)return;
+    const auto now=NativeChrome::Motion::Now();
+    audioToolbar.Update(AudioMusicNow(now),now);
     const auto rows=AudioRows(now);
     const bool shown=!rows.empty()||audioPanel.Visible();
     if(shown!=chrome.audioShown){chrome.audioShown=shown;chrome.audioIcon.Show(shown,now);if(!shown&&keyboardFocus=='V')keyboardFocus='Y';Layout();SyncAccessibility();
@@ -147,6 +152,16 @@ void RefreshAudio(){if(WorkspaceParked())return; /* a hidden profile's event: th
     if(wasMusic!=chrome.audioIcon.Music())Log(audioToolbar.Music()?L"AUDIO music playing":L"AUDIO music stopped");
     if(audioPanel.Visible())audioPanel.SetItems(AudioItems(rows));
     InvalidateAudioIcon();ScheduleMotion(now);ArmAudioTimer(now);
+}
+// The window shows another profile (WorkspaceShown). What each tab plays goes with its profile, and is kept up to date while
+// that profile is hidden; the button, its icon and the timer are the window's, and a sound that simply goes on raises no
+// event. So they are taken once from the tabs now on screen, as they are now: nothing of the profile that left stays.
+void AudioWorkspaceShown(){
+    if(halted||!window)return;
+    const auto now=NativeChrome::Motion::Now();const bool music=AudioMusicNow(now);
+    audioToolbar=AU::Toolbar{};audioToolbar.Update(music,now);   // no hold: the music of the other profile did not just stop here
+    chrome.audioIcon.Snap(music,!AudioRows(now).empty(),now,motion.ReducedMotion());
+    RefreshAudio();   // the button's place, its paint and the next deadline
 }
 // ---- The moving icon's own surface ------------------------------------------------------------
 AU::IconLayer audioLayer;bool audioLayerLeaving=false,audioLayerBroken=false,sessionLocked=false;NativeChrome::Motion::Time audioLayerBrokenAt{};

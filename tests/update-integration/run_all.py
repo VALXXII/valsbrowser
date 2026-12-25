@@ -435,6 +435,11 @@ def existing_fixtures() -> None:
     tabs_qa_out = ROOT / 'build/tabs-qa'
     tabs_qa_out.mkdir(parents=True, exist_ok=True)
     hosted('tabs_qa_test', [tabs_qa_out])
+    # A fold or a window resize moves only the pages on screen; a hidden one gets its size once it is over, or just before
+    # it is shown (40 stand-in pages: nothing resized meanwhile, never shown at a wrong size, whatever shows it).
+    hidden_out = ROOT / 'build/hidden-pages'
+    hidden_out.mkdir(parents=True, exist_ok=True)
+    hosted('hidden_pages_test', [ROOT, hidden_out])
     # « Onglets » 20: « En haut » <-> « Panneau latéral » glides (frames, no jump, a turn half way, reduced motion, time per frame).
     glide_out = ROOT / 'build/layout-glide'
     glide_out.mkdir(parents=True, exist_ok=True)
@@ -457,6 +462,11 @@ def existing_fixtures() -> None:
     titles_out.mkdir(parents=True, exist_ok=True)
     hosted('title_changes_test', [ROOT, titles_out])
     hosted('title_changes_test', [ROOT, titles_out, 'animations'])
+    # The sound button after a profile switch: the one of the tabs on screen, at once, in the three layouts and Mode Focus;
+    # nothing left moving or due for the profile that left; its panel closed, its volume in its own file.
+    profile_sound_out = ROOT / 'build/profile-sound'
+    profile_sound_out.mkdir(parents=True, exist_ok=True)
+    hosted('profile_sound_test', [ROOT, profile_sound_out])
     # Split view hover frames (Val's « Atelier » boards « Fenêtre »): the pure state machine and geometry, then the host
     # (réduire / fermer through the real split view, the layered windows under a never-shown window, renders).
     fixture('split_frames_test', [*STRICT, 'tests/split-view/split_frames_test.cpp'])

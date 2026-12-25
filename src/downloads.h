@@ -473,6 +473,10 @@ inline bool DeleteCopyHeld(unsigned long windowsError) { return windowsError == 
 inline std::wstring DeleteCopyFailedDetail(unsigned long windowsError) {
     return DeleteCopyHeld(windowsError) ? TR(download_delete_copy_in_use) : TR(download_delete_copy_refused);
 }
+// The same for a file that « Supprimer » could not remove (src/discard-file.h): a program holds it only on the same two errors.
+inline std::wstring DeleteFailedDetail(unsigned long windowsError) {
+    return DeleteCopyHeld(windowsError) ? TR(download_delete_in_use) : TR(download_delete_refused);
+}
 // What a failed « Enregistrer sous… » says aloud: the tooltip's sentence (Designer's values), then its cause when Windows gave
 // a known one (the drive full, the folder refused), with the existing sentences.
 inline std::wstring SaveKeptFailedSaid(const std::wstring& path, unsigned long windowsError) {

@@ -2288,7 +2288,7 @@ void ElementsFrame(NativeChrome::Motion::Time now){ChipFrame(now);modal.Frame(no
 // InterruptReason FILE_MALICIOUS / FILE_SECURITY_CHECK_FAILED / FILE_BLOCKED_BY_POLICY; SmartScreen
 // and policies stay the engine's). « Supprimer le fichier » removes the row and any leftover
 // file; « Copier le lien » / « Signaler » are real; there is no « Conserver » (no SDK override).
-void DownloadAction(int id,DL::Action action);void DiscardDownloadFile(const std::wstring& path,const DiscardFile::Identity& file,int afterMs);
+void DownloadAction(int id,DL::Action action);
 std::wstring DangerText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON r){
     switch(r){
     // E5: the engine's reason only; never « not saved » (a residual file may exist) and a failed
