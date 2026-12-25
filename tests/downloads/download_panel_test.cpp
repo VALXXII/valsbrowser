@@ -782,7 +782,7 @@ static int DragChecks(const std::wstring& root, const std::wstring& out) {
         expect(!FileDrag::PastThreshold({10, 10}, {14, 6}, 4, 4) && FileDrag::PastThreshold({10, 10}, {15, 10}, 4, 4) && FileDrag::PastThreshold({10, 10}, {10, 5}, 4, 4), "drag: starts past Windows' distance, either way");
     }
     const std::wstring file = out + L"\\d\u00e9pos\u00e9 251.txt"; { std::FILE* f = _wfopen(file.c_str(), L"wb"); if (f) { std::fputs("ticket 251", f); std::fclose(f); } }
-    auto pump = [](int ms, const std::function<bool()>& done) { const ULONGLONG end = GetTickCount64() + ms; MSG m; while (!done() && GetTickCount64() < end) { while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m); Sleep(5); } };
+    auto pump = [](int ms, const std::function<bool()>& done) { const ULONGLONG end = GetTickCount64() + ms; MSG m; while (!done() && GetTickCount64() < end) { while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) if (m.message != WM_MOUSELEAVE) DispatchMessageW(&m); Sleep(5); } };   // the real pointer is not over these windows: its « leave » would undo the press the test sends
     {   // The data object: the Shell's, for that very file, and a copy is all it asks for.
         auto probe = FileDrag::Ask(file, nullptr, WM_NULL, 0); pump(5000, [&] { return probe->state != FileDrag::Probe::Asking; });
         expect(probe->state == FileDrag::Probe::There && probe->pidl, "drag: the file is looked at on another thread, and found");
