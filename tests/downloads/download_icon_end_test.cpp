@@ -4,7 +4,7 @@
 // src/main.cpp's own TrackDownload, SyncDownload, UpdateDownloadIcon, window procedure and frame clock, on a window of a
 // Windows desktop of its own that is never displayed. The engine is a stand-in for its download operation only: it holds
 // a state and raises the events a test asks for. No WebView2, no network; every file goes to <out>.
-// Usage: download_icon_end_test.exe <repo root> <out folder>
+// Usage: download_icon_end_test.exe <repo root> <out folder> [part 1-5]   (no part: all of them; each stands alone, with its own <out>)
 #ifndef BROWSER_MAIN_HOST_TESTS   // tests/main-host/main_host_tests.cpp includes src/main.cpp once for several tests
 #include "../../src/main.cpp"
 #endif
@@ -151,6 +151,8 @@ int wmain(int argc, wchar_t** argv) {
     EndExpect(IsWindowVisible(window) && !engineCreate && downloadPanel.Window(), "the window is shown on its own desktop, no engine can start");
     std::printf("     frame clock: %ls\n", frameClockReady ? NativeChrome::FrameClock::SourceName(frameClock.CurrentSource()) : L"timer");
 
+    const int part = argc > 3 ? _wtoi(argv[3]) : 0; auto in = [part](int n) { return !part || part == n; };
+    if (in(1)) {
     // ---- One download, its usual ends ------------------------------------------------------------------------------------
     { const std::string n = "one download"; EndClean(n); auto a = EndStart(1000); EndPump(400); a.op->Progress(500); EndPump(200);
       EndExpect(downloadPanel.Visible(), n + ": its list is open at the end"); a.op->Finish(); EndsWell(n, 1, true);
@@ -167,6 +169,8 @@ int wmain(int argc, wchar_t** argv) {
     { const std::string n = "minimised at the end"; EndClean(n); auto a = EndStart(1000); EndPump(300); ShowWindow(window, SW_MINIMIZE); EndPump(200); a.op->Finish(); EndPump(6500); ShowWindow(window, SW_RESTORE); EndPump(1000, EndRest);
       EndExpect(EndPose().idle && !chrome.downloadIcon.NextWake(NativeChrome::Motion::Now()).delay, n + ": the static icon once the window is back (" + EndSay() + ")"); }
 
+    }
+    if (in(2)) {
     // ---- « À confirmer » (an http file: held 2 s after its last byte) ------------------------------------------------------
     auto held = [&](const std::string& n) { EndClean(n); auto a = EndStart(8, L"http://files.test/"); EndPump(100); a.op->Progress(8); EndPump(4000, [&] { auto* i = FindDownload(a.id); return i && i->held; });
       auto* i = FindDownload(a.id); EndExpect(i && i->held, n + ": it is held"); return a; };
@@ -175,6 +179,7 @@ int wmain(int argc, wchar_t** argv) {
     { const std::string n = "held, then kept"; auto a = held(n); EndPump(EndMs, EndRest); DownloadAction(a.id, DL::Action::Keep); EndPump(1000); EndPump(EndMs, EndRest); auto* i = FindDownload(a.id);
       EndExpect(EndRest() && i && i->state == DL::State::Completed, n + ": the static icon"); }
 
+    }
     // ---- A second download during the end of the first (#254) ---------------------------------------------------------------
     // It ends while the check still turns back into the arrow (0.4 s at most): the reported fault.
     using Do = std::function<void(EndDownload)>;
@@ -182,10 +187,12 @@ int wmain(int argc, wchar_t** argv) {
              fail = [](EndDownload d) { d.op->Interrupt(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED); }, removed = [](EndDownload d) { DownloadAction(d.id, DL::Action::Remove); };
     const struct { const char* name; Do end; int waves; } ends[] = {{"finished", finish, 1}, {"cancelled", cancel, 0}, {"failed", fail, 0}, {"removed from the list", removed, 0}};
     const struct { const char* name; std::function<bool()> at; } moments[] = {{"during the confirmation", CheckShown}, {"while the check goes back", CheckGoesBack}, {"while the icon leaves", Leaves}};
-    for (const auto& m : moments) for (const auto& e : ends) {
+    for (int k = 0; k < 3; ++k) if (in(3 + k)) for (const auto& e : ends) {
+        const auto& m = moments[k];
         const std::string n = std::string("a second one started ") + m.name + ", " + e.name + " at once"; EndClean(n); const Seen s = EndFirst(m.at);
         EndExpect(s.waves == 1 && s.check, n + ": the first one had its wave and its confirmation"); auto b = EndStart(1000); EndPump(30); e.end(b); EndsWell(n, e.waves, e.waves > 0);
     }
+    if (in(2)) {
     { const std::string n = "after a cancelled one, a second finished while the ring rolls back"; EndClean(n); auto a = EndStart(1000); EndPump(300); DownloadAction(a.id, DL::Action::Cancel); EndPump(EndMs, RollsBack);
       auto b = EndStart(1000); EndPump(30); finish(b); EndsWell(n, 1, true); }
     { const std::string n = "a second finished at once, a third that lasts"; EndClean(n); EndFirst(CheckShown); auto b = EndStart(1000); EndPump(20); finish(b); auto c = EndStart(1000); EndPump(1500); c.op->Progress(500); EndPump(50);
@@ -199,6 +206,7 @@ int wmain(int argc, wchar_t** argv) {
 
     // ---- Reduced motion: no wave, the still confirmation, then the static icon ----------------------------------------------
     { const std::string n = "reduced motion"; motion.SetReducedMotion(true); EndClean(n); auto a = EndStart(1000); EndPump(200); a.op->Finish(); EndPump(300); auto b = EndStart(1000); EndPump(20); finish(b); EndsWell(n, 0, true); motion.SetReducedMotion(false); }
+    }
 
     std::printf("%s: %d checks, %d failures\n", endFailures ? "FAIL" : "PASS", endChecks, endFailures);
     std::fflush(stdout); TerminateProcess(GetCurrentProcess(), endFailures ? 1 : 0); return endFailures ? 1 : 0;
