@@ -193,7 +193,10 @@ static bool Render(const std::wstring& root, const std::wstring& out, const Shot
     // The mockup's pages and times.
     std::vector<UI::Piece> pages; const wchar_t* rows[][3] = {{L"Plan\u00e8te \u2014 Le Monde", L"lemonde.fr", L"14:32"}, {L"VALXXII/browser \u00b7 GitHub", L"github.com", L"14:05"}, {L"Browser Design \u2014 Paper", L"paper.design", L"11:48"}, {L"M\u00e9t\u00e9o Paris \u2014 12\u00b0, nuageux", L"meteofrance.com", L"10:21"}};
     for (int i = 0; i < shot.pages; ++i) { UI::Piece p; p.id = i; p.entry.title = rows[i][0]; p.entry.host = rows[i][1]; p.when = rows[i][2]; p.detail = p.entry.host + L" \u00b7 " + p.when; p.entry.site = p.entry.host; pages.push_back(p); }
-    if (shot.longTexts) { pages[0].entry.title = L"Un titre bien trop long pour tenir dans la petite fen\u00eatre"; pages[0].detail = L"a-really-long-subdomain-na\u2026 \u00b7 14:32"; pages[1].detail = L"github.com \u00b7 " + std::wstring(TR(ago_yesterday)); }
+    if (shot.longTexts) { pages[0].entry.title = L"Un titre bien trop long pour tenir dans la petite fen\u00eatre";
+        Chrome measure; if (FAILED(measure.InitOffscreen(root, dpi, Panel::width, 64))) return false;   // cut by the window's own rule, never by the painting
+        const auto room = Panel::Detail(0); pages[0].detail = FitDetail(L"a-really-long-subdomain-name.of-a-long-site.example", L"14:32", room.right - room.left - .5f, [&](const std::wstring& s) { return measure.TextWidth(s, Panel::detailText, false, true, -.14f); });
+        pages[1].detail = L"github.com \u00b7 " + std::wstring(TR(ago_yesterday)); }
     float height = 0; const auto now = Motion::Time{} + std::chrono::seconds(100);
     auto pieces = UI::LatestPieces(std::move(pages), &height);
     if (shot.removing >= 0) {   // the second row leaving, `removing` ms after the click
