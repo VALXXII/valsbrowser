@@ -14,6 +14,7 @@ using namespace NativeChrome;
 using namespace NativeChrome::HistoryView;
 namespace UI = NativeChrome::HistoryUI;
 namespace Panel = NativeChrome::Downloads::Panel;
+namespace DrawerMotion = NativeChrome::Downloads::DrawerMotion;
 static int failures = 0, checks = 0;
 static void Expect(bool ok, const char* what) { ++checks; std::printf("%s %s\n", ok ? "ok  " : "FAIL", what); if (!ok) ++failures; }
 
