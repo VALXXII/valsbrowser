@@ -1,6 +1,6 @@
 """How the Downloads icon leaves its ring when the downloads end (tickets 251 and 254): real window, real pointer.
 
-    python tests/downloads/icon_end_e2e.py --app <built app dir> --out <dir> [--layouts top,side] [--only done,hover,after,two,resumed,cancelled,failed,held]
+    python tests/downloads/icon_end_e2e.py --app <built app dir> --out <dir> [--layouts top,side] [--only done,hover,after,two,again,resumed,cancelled,failed,held]
 
 A SCREEN test, like hover_drag_e2e.py (its helpers): the server's `screen` queue, never the owner's computer. The screen
 around the icon is copied as fast as it can while a download ends, then read frame by frame:
@@ -9,6 +9,7 @@ around the icon is copied as fast as it can while a download ends, then read fra
   - hover:     the same with the pointer resting on the icon, its popover open, during and after the end;
   - after:     the same with the pointer arriving on the icon just after the end;
   - two:       two downloads at once: the first end keeps the ring, the last one plays the whole end, once;
+  - again:     a download that starts and ends while the icon still plays the end of the one before: the end once more;
   - resumed:   the connection breaks once, the engine takes the download again by itself: one row, the same end;
   - cancelled, failed: no ripple, no check, back to the icon of before;
   - held:      a file waiting for « Conserver » (« À confirmer »): no ripple, no check, back to the icon of before.
@@ -135,7 +136,7 @@ def main() -> int:
             s = hv.Session(src, out, layout, base, layout); r = round(34 * s.s)
             try:
                 s.download('drag-page.txt'); time.sleep(5); quiet(); at = s.find_icon() or s.icon(); quiet(); rest = still(); rest.save(out / f'{layout}-rest.png')
-                for case in ('done', 'hover', 'after', 'two', 'resumed', 'cancelled', 'failed', 'held'):
+                for case in ('done', 'hover', 'after', 'two', 'again', 'resumed', 'cancelled', 'failed', 'held'):
                     if only and case not in only:
                         continue
                     tag, name = f'{layout}-{case}', f'{case}.bin'; mark = len(s.b.log())
@@ -159,15 +160,17 @@ def main() -> int:
                     else:
                         GATES[name] = {'failed': 'cut', 'resumed': 'once'}.get(case, 'end'); said = ''
                     ok = ended(name); zero = time.perf_counter()
+                    if case == 'again':   # the check is on: a small file comes, whole at once
+                        time.sleep(2.2); dn.ev(s.page, f"location.href='{base}/drag-explorer.txt'"); ok = ok and ended('drag-explorer'); zero = time.perf_counter()
                     if case == 'after':
                         time.sleep(.3); hv.glide(at, 150)
                     if case == 'cancelled':
                         s.rest_away()
-                    time.sleep(7.5 if case in ('done', 'hover', 'after', 'two', 'resumed') else 4); frames = rec.stop(); popover = bool(s.shown()); quiet()
+                    time.sleep(7.5 if case in ('done', 'hover', 'after', 'two', 'again', 'resumed') else 4); frames = rec.stop(); popover = bool(s.shown()); quiet()
                     state = [l.split('DOWNLOAD state=')[1] for l in s.b.log()[mark:].splitlines() if 'DOWNLOAD state=' in l]
                     if case == 'hover':
                         check(f'{tag}: the popover stayed open under the pointer all along', popover)
-                    rows = s.b.log()[mark:].count(f'DOWNLOAD started {name}'); read(tag, frames, zero, rest, case in ('done', 'hover', 'after', 'two', 'resumed')); print('     started', rows, 'states', state, said, 'ended' if ok else 'NOT ENDED', flush=True)
+                    rows = s.b.log()[mark:].count(f'DOWNLOAD started {name}'); read(tag, frames, zero, rest, case in ('done', 'hover', 'after', 'two', 'again', 'resumed')); print('     started', rows, 'states', state, said, 'ended' if ok else 'NOT ENDED', flush=True)
             finally:
                 hv.button(False); s.b.close()
     except Exception as e:   # noqa: BLE001 - reported as a failure
