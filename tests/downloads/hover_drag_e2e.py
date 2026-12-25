@@ -160,8 +160,9 @@ def rect(h):
     r = W.RECT(); u32.GetWindowRect(h, ctypes.byref(r)); return r.left, r.top, r.right, r.bottom
 
 
-def center(r):
-    return (r[0] + r[2]) // 2, (r[1] + r[3]) // 2
+def files(explorer):
+    """A point of the Explorer window's list of files, never of its folders on the left, at any scale."""
+    l, t, r, b = rect(explorer); return r - 30, t + (b - t) * 3 // 5
 
 
 def zone(path):
@@ -199,7 +200,7 @@ def explorer_windows():
 class Session:
     """One browser of one layout, its window placed at the top left of the screen."""
 
-    def __init__(self, src, out, name, base, layout, focus=False, extra_settings='', extra_env=None):
+    def __init__(self, src, out, name, base, layout, focus=False, extra_settings='', extra_env=None, beside=False):
         self.name, self.out, self.base, self.layout = name, out / name, base, layout
         app = self.out / 'app'; app.mkdir(parents=True)
         for f in ('browser.exe', 'WebView2Loader.dll', 'version.json'):
@@ -215,7 +216,10 @@ class Session:
                 raise RuntimeError(f'{name}: the fixture page did not load')
             self.h = dn.wait(lambda: next(iter(hd.windows_of(self.b.pid, 'LisiereBrowser')), None), 20)
             self.s = u32.GetDpiForWindow(self.h) / 96
-            u32.SetWindowPos(self.h, None, 10, 10, round(860 * self.s), round(700 * self.s), 0x4)
+            work = W.RECT(); u32.SystemParametersInfoW(0x30, 0, ctypes.byref(work), 0)   # 125 and 150 %: within the screen, beside the Explorer window when there is one
+            wide = round(810 * self.s) if layout == 'side' else 0   # under 800 DIP the column turns compact by itself (src/sidebar.h autoCompactBelow)
+            width = min(round(860 * self.s), (work.right - 390 if beside else work.right) - 20); x = 0 if width < wide else 10
+            u32.SetWindowPos(self.h, None, x, 10, max(width, wide), min(round(700 * self.s), work.bottom - 20), 0x4)
             time.sleep(1.2); self.front()
         except BaseException:
             self.b.close(); raise
@@ -268,6 +272,14 @@ class Session:
     def row(self, index):
         """The middle of a row's icon, on screen (NativeChrome::Downloads::Panel: 16 DIP, then one row every 48)."""
         l, t, _, _ = rect(self.shown()); return l + round(32 * self.s), t + round((32 + 48 * index) * self.s)
+
+    def place(self):
+        """The popover against its window: (seen, expected), pixels; expected from its place in DIP (src/downloads.h Panel, the
+        three layouts' anchors) at this scale. Its own scale too: the same as the window's, so Windows never stretches it."""
+        p = self.shown(); l, t, r, b = rect(p); wl, wt, wr, wb = rect(self.h); k = lambda dip: round(dip * self.s)
+        x, y = {'top': (wr - k(6 + 268), wt + k(84)), 'side': (wl + k(8), wb - k(48) - (b - t)), 'compact': (wl + k(48), wb - k(40) - (b - t))}[self.layout]
+        seen = (l, t, r - l, b - t, u32.GetDpiForWindow(p)); expected = (x, y, k(268), k(240), round(96 * self.s))
+        return seen, expected, all(abs(a - e) <= 2 for a, e in zip(seen[:4], expected[:4])) and seen[4] == expected[4]
 
     def action(self, index, slot):
         """The middle of a row's button (NativeChrome::Downloads::Panel::ActionBox): 0 = left, 1 = right."""
@@ -389,7 +401,9 @@ def main() -> int:
     def rows_and_drag(s, at, explorer, folder):
         n = s.name; b = s.b
         s.rest_away(); s.download('running.bin', end=False); time.sleep(1.5); s.rest_away()
-        s.open_at_hover(at); time.sleep(.5); s.shoot('rest'); glide(s.row(0), 200); time.sleep(.5); s.shoot('hover')
+        s.open_at_hover(at); time.sleep(.5); seen, expected, ok = s.place()
+        check(f'{n}: the popover where the layout puts it, four rows and « Voir tout », at the scale of its window', ok, seen=seen, expected=expected, scale=s.s)
+        s.shoot('rest'); glide(s.row(0), 200); time.sleep(.5); s.shoot('hover')
         uia = out / 'uia.ps1'; uia.write_text(hd.UIA, encoding='utf-8'); has = lambda what: s.uia(uia, s.shown(), what, True) == 'found'
         s.rest_away(); s.open_at_hover(at); time.sleep(.3); move(*s.action(0, 0)); click(); quick = has('DownloadPause'); click(); time.sleep(.5); second = has('DownloadResume')
         if second:
@@ -419,7 +433,7 @@ def main() -> int:
             return {'line': line, 'popover_during': during, 'closes_after': closes, 'running_grew': grew, 'opened_a_file': [t for h, t in strangers(b.pid) if h not in others]}
         whole = lambda p: p.is_file() and p.read_bytes() == body_of(p.name)
         for name, shift in (('drag-explorer.txt', False), ('drag-shift.txt', True)):
-            r = drag(name, center(rect(explorer)), shift=shift); copy = folder / name; dn.wait(lambda: whole(copy), 2 if shift else 6); kept = s.downloads / name
+            r = drag(name, files(explorer), shift=shift); copy = folder / name; dn.wait(lambda: whole(copy), 2 if shift else 6); kept = s.downloads / name
             safe = whole(kept) and zone(kept) and r['popover_during'] and r['closes_after'] and r['running_grew'] > 0 and not r['opened_a_file']
             seen = dict(copy=whole(copy), original=whole(kept), original_zone=zone(kept)[:60], copy_zone=zone(copy)[:60], **r)
             if shift:   # Maj asks Explorer for a move; only a copy is offered, so Windows takes nothing: the file is never moved away
@@ -430,7 +444,7 @@ def main() -> int:
         got = json.loads(got) if got else []; kept = s.downloads / 'drag-page.txt'
         check(f'{n}: dragged to a web page: the page receives the file, the original stays', len(got) == 1 and got[0]['name'] == 'drag-page.txt' and got[0]['text'].encode() == body_of('drag-page.txt')
               and whole(kept) and not r['opened_a_file'], got=[{k: v for k, v in g.items() if k != 'text'} for g in got], original=whole(kept), **r)
-        copies = sorted(p.name for p in folder.iterdir()); r = drag('drag-page.txt', center(rect(explorer)), escape=True)
+        copies = sorted(p.name for p in folder.iterdir()); r = drag('drag-page.txt', files(explorer), escape=True)
         check(f'{n}: Échap gives the gesture up: nothing copied, nothing opened', 'cancelled' in r['line'] and sorted(p.name for p in folder.iterdir()) == copies and not r['opened_a_file'], copies=copies, **r)
         dn.ev(s.page, "document.getElementById('t').focus();document.getElementById('t').value=''"); s.front(); key(ord('B')); time.sleep(.2)
         check(f'{n}: after the gestures the keyboard types in the page again', u32.GetForegroundWindow() == s.h, typed=dn.ev(s.page, "document.getElementById('t').value"))
@@ -450,11 +464,12 @@ def main() -> int:
             explorer = dn.wait(lambda: next((h for h, t in explorer_windows().items() if folder.name in t), None), 20)
             if not explorer:
                 raise RuntimeError('the Explorer window of the test folder did not open')
-            w = u32.GetSystemMetrics(0); u32.SetWindowPos(explorer, None, w - 390, 200, 380, 560, 0x4)
+            w = u32.GetSystemMetrics(0); u32.SetWindowPos(explorer, None, w - 390, 200, 380, 560, 0x4); time.sleep(.5)
+            l, _, right, _ = rect(explorer); u32.SetWindowPos(explorer, None, w - (right - l), 200, 0, 0, 0x5)   # its least width grows with the scale
         for name, layout, focus, extra in (('top', 'top', False, ''), ('side', 'side', False, ''), ('compact', 'compact', False, 'reduce-motion=1\n'), ('focus', 'side', True, '')):
             if only and name not in only:
                 continue
-            SLOW.clear(); s = Session(src, out, name, base, layout, focus, extra)
+            SLOW.clear(); s = Session(src, out, name, base, layout, focus, extra, beside=bool(explorer))
             try:
                 if focus:   # the column is hidden: the pointer at the window's left edge brings it, then the icon is as in the normal column
                     for f in FINISHED:
@@ -506,7 +521,8 @@ def main() -> int:
                 if by_click:
                     check(f'{name}: the popover kept by a click hides neither the toast text nor its button', bool(toast) and bool(popover) and clear, **places)
                 uia = out / 'uia.ps1'; uia.write_text(hd.UIA, encoding='utf-8'); r = s.uia(uia, toast, 'DownloadDragRefusedToastAction') if toast else 'no toast'
-                opened = dn.wait(lambda: set(explorer_windows()) - folders, 15) or set(); titles = [explorer_windows().get(h) for h in opened]
+                named = lambda: {h for h, t in explorer_windows().items() if h not in folders and 'downloads' in t}   # « File Explorer » first, then the folder's name
+                dn.wait(named, 20); opened = set(explorer_windows()) - folders; titles = [explorer_windows().get(h) for h in opened]
                 check(f'{name}: the toast says it, its button opens the folder of the file', bool(toast) and 'DOWNLOAD drag failed' in s.b.log() and r.startswith('invoked') and any('downloads' in (x or '') for x in titles), invoke=r, folders=titles)
             finally:
                 button(False)
