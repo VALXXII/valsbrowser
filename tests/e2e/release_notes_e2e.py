@@ -55,13 +55,13 @@ unavailable = []
 sys.path.insert(0, os.path.join(ROOT, 'tools', 'release'))
 import release_notes as RELEASE_NOTES  # noqa: E402
 BUILD_VERSION = json.load(open(os.path.join(SRC, 'version.json'), encoding='utf-8'))['version'] if os.path.isfile(os.path.join(SRC, 'version.json')) else '0.0.0'
-BUILD_NUMBER = int(BUILD_VERSION.split('.')[2])
+ORDER = RELEASE_NOTES.version_mod.parts
 # Every update scenario starts from a version older than every notes entry (0.3.379, 0.3.837 with the 0.3.646 id, portable):
 # the card shows every version's notes up to this build, newest first, at most 4 lines per section.
-HISTORY = RELEASE_NOTES.history(build=BUILD_NUMBER)
-CARD = RELEASE_NOTES.select(HISTORY, None, BUILD_NUMBER)
+HISTORY = RELEASE_NOTES.history()
+CARD = RELEASE_NOTES.select(HISTORY, None, BUILD_VERSION)
 # « À propos » › « Nouveautés » shows the latest version's notes alone (about-full).
-LATEST = max((e for e in HISTORY if e['build'] <= BUILD_NUMBER), key=lambda e: e['build'])['notes']
+LATEST = max((e for e in HISTORY if ORDER(e['version']) <= ORDER(BUILD_VERSION)), key=lambda e: ORDER(e['version']))['notes']
 
 
 def full_height_range(notes):

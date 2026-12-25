@@ -178,6 +178,20 @@ int wmain(int argc, wchar_t** argv) {
         Check(RN::Decide(true, inst, "0.3.950", st("0.3.950"), H) == D::Hidden && RN::Decide(true, inst, "0.3.950", st("0.3.960"), H) == D::Hidden, "decide NEGATIVE: already seen up to this version (or later)");
         Check(RN::Decide(true, p840, "0.3.900", st("0.3.840"), H, &card) == D::Show && card.id == "0.3.900" && frs(card.added) == L"Onglets sur le côté.|Impression avec aperçu.|Partage d’écran.|Emoji en couleur.|",
               "decide: notes newer than the running build are never shown");
+        {   // The numbers of one step per release (0.6.2, 0.6.3...) after those counted in commits (up to 0.3.2103).
+            static const RN::Line a2043[] = {{L"Deux mille quarante-trois.", L"Two thousand forty-three."}, {nullptr, nullptr}};
+            static const RN::Line a2082[] = {{L"Deux mille quatre-vingt-deux.", L"Two thousand eighty-two."}, {nullptr, nullptr}};
+            static const RN::Line a62[] = {{L"Six deux.", L"Six two."}, {nullptr, nullptr}}, a69[] = {{L"Six neuf.", L"Six nine."}, {nullptr, nullptr}}, a610[] = {{L"Six dix.", L"Six ten."}, {nullptr, nullptr}};
+            static const RN::RawEntry steps[] = {{"0.6.9", "notes-69", a69, none0}, {"0.3.2043", "notes-2043", a2043, none0}, {"0.6.10", "notes-610", a610, none0},
+                                                 {"0.3.2082", "notes-2082", a2082, none0}, {"0.6.2", "notes-62", a62, none0}, {nullptr, nullptr, nullptr, nullptr}};
+            const auto S = RN::FromRaw(steps);
+            Check(S.size() == 5 && S[0].version == "0.6.10" && S[1].version == "0.6.9" && S[2].version == "0.6.2" && S[3].version == "0.3.2082", "new numbers: 0.6.10, 0.6.9, 0.6.2, then the old ones");
+            RN::Previous p2103 = inst, p2043 = inst, p62 = inst; p2103.version = "0.3.2103"; p2043.version = "0.3.2043"; p62.version = "0.6.2";
+            Check(RN::Decide(true, p2103, "0.6.2", st("0.3.2103"), S, &card) == D::Show && frs(card.added) == L"Six deux.|", "new numbers: 0.3.2103 -> 0.6.2 shows the notes of 0.6.2");
+            Check(RN::Decide(true, p2043, "0.6.2", st("0.3.2043"), S, &card) == D::Show && frs(card.added) == L"Six deux.|Deux mille quatre-vingt-deux.|" && card.since == "0.3.2043", "new numbers: 0.3.2043 -> 0.6.2 shows everything since 0.3.2043");
+            Check(RN::Decide(true, p62, "0.6.10", st("0.6.2"), S, &card) == D::Show && frs(card.added) == L"Six dix.|Six neuf.|", "new numbers: 0.6.2 -> 0.6.10 shows 0.6.9 and 0.6.10");
+            Check(RN::Decide(true, p62, "0.3.2103", st("0.6.2"), S) == D::Hidden && RN::Decide(true, p2103, "0.6.2", st("0.6.2"), S) == D::Hidden, "new numbers NEGATIVE: back to an old one, or already seen -> nothing");
+        }
         Check(RN::Decide(true, port, "0.3.950", missing, H, &card) == D::Show && card.added.size() == 5 && card.since.empty() && RN::Subtitle(card).empty(), "decide: update from a portable copy -> every version's notes, no « Depuis » (start unknown)");
         Check(RN::Decide(true, inst, "0.3.950", missing, {}) == D::Hidden, "decide NEGATIVE: a build without notes -> no card (generic notification)");
         Check(RN::Decide(false, inst, "0.3.950", missing, H) == D::Hidden, "decide NEGATIVE: ordinary launch / another window (no Installed at start)");

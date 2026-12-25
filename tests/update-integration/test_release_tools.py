@@ -27,10 +27,66 @@ SHA = 'a' * 40
 
 class Identity(unittest.TestCase):
     def test_version_shape(self):
-        info = V.identity(42, SHA, 'release')
-        self.assertEqual(info['version'], '0.3.42')
-        self.assertEqual(info['tag'], 'v0.3.42')
-        self.assertEqual(info['build'], 42)
+        info = V.identity(2130, SHA, 'release', version='0.6.2')
+        self.assertEqual((info['version'], info['tag'], info['build']), ('0.6.2', 'v0.6.2', 2130))
+        self.assertEqual((info['major'], info['minor'], info['patch']), (0, 6, 2))
+        # Without `version`: the written number; with another build number, that is the third number too (local builds).
+        written = V.written()
+        self.assertEqual(V.identity(42, SHA)['version'], written.rsplit('.', 1)[0] + '.42')
+        self.assertEqual(V.written(), json.loads((ROOT / 'release-notes/notes.json').read_text(encoding='utf-8'))['version'])
+
+    def test_order_is_numeric(self):
+        order = ['0.3.2043', '0.3.2103', '0.6.2', '0.6.3', '0.6.9', '0.6.10', '0.7.0', '1.0.0']
+        self.assertEqual(sorted(reversed(order), key=V.parts), order)
+        for bad in ('', '0.6', '0.6.2.0', '0.06.2', 'v0.6.2', '0.6.2-dev', '0.0.0', '0.6.65535', '0.6.123456', ' 0.6.2', '0.6.2\n', None, 62):
+            with self.assertRaises(SystemExit, msg=repr(bad)):
+                V.parts(bad)
+
+    def test_the_number_must_be_the_next_one(self):
+        def refused(ours, newest):
+            with self.assertRaises(SystemExit) as e:
+                V.check_step(ours, newest)
+            return str(e.exception)
+        for ours, newest in (('0.6.2', '0.3.2103'), ('0.6.3', '0.6.2'), ('0.6.10', '0.6.9'), ('0.7.0', '0.6.12'), ('1.0.0', '0.9.3')):
+            V.check_step(ours, newest)
+        forgotten = refused('0.6.2', '0.6.2')
+        self.assertIn('already published', forgotten)
+        self.assertIn('"version": "0.6.3" in release-notes/notes.json', forgotten, 'says what to write, and where')
+        self.assertIn('older than 0.6.2', refused('0.3.2104', '0.6.2'))
+        self.assertIn('older than 0.6.10', refused('0.6.9', '0.6.10'))
+        self.assertIn('leaves numbers out', refused('0.6.4', '0.6.2'))
+
+    def test_the_newest_published_version_is_read_from_the_feed(self):
+        answers = []
+        def urlopen(request, timeout):
+            self.assertEqual(request.full_url, 'https://github.com/o/r/releases/latest/download/update-manifest-win-x64.txt')
+            self.assertNotIn('Authorization', request.headers)
+            a = answers.pop(0)
+            if isinstance(a, Exception):
+                raise a
+            return io.BytesIO(a)
+        manifest = b'browser-update 1\nversion 0.3.2103\narch x64\n'
+        with mock.patch.object(V.urllib.request, 'urlopen', urlopen), mock.patch.object(V.time, 'sleep'):
+            answers[:] = [OSError('cut'), b'<html>', manifest]
+            self.assertEqual(V.newest_published('o/r'), '0.3.2103', 'tried again')
+            answers[:] = [OSError('cut')] * 5
+            with self.assertRaises(SystemExit) as e:
+                V.newest_published('o/r')
+            self.assertIn('nothing was built', str(e.exception), 'no answer: no release, never a guess')
+
+    def test_the_release_workflow_checks_the_number_before_the_build(self):
+        text = (ROOT / '.github/workflows/update-release.yml').read_text(encoding='utf-8')
+        check = text.index('tools/release/version.py --channel release --check-feed VALXXII/browser-releases')
+        self.assertLess(check, text.index('tools/release/build.py --channel release'))
+
+    def test_a_dev_build_says_what_it_is(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for channel, shown, file_version in (('release', '0.6.2', '0,6,2,0'), ('dev', '0.6.2-dev.2130', '0,6,2,2130')):
+                B.write_build_info(Path(tmp) / channel, V.identity(2130, SHA, channel, version='0.6.2'), 'o/r')
+                text = (Path(tmp) / channel / 'build-info.h').read_text(encoding='ascii')
+                self.assertIn(f'#define BROWSER_VERSION_SHOWN L"{shown}"\n', text)
+                self.assertIn(f'#define BROWSER_FILEVERSION {file_version}\n', text)
+                self.assertIn('#define BROWSER_VERSION_TEXT "0.6.2"\n', text, 'what the updates compare: three numbers')
 
     def test_rejects_bad_inputs(self):
         for args in ((0, SHA, 'dev'), (70000, SHA, 'dev'), (5, 'xyz', 'dev'), (5, SHA, 'beta')):
@@ -47,9 +103,11 @@ class Identity(unittest.TestCase):
                 return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
                                        '-c', 'commit.gpgsign=false', *a], cwd=cwd, check=True,
                                       capture_output=True, text=True).stdout.strip()
-            repo.mkdir()
+            (repo / 'release-notes').mkdir(parents=True)
+            (repo / 'release-notes/notes.json').write_text('{"version": "0.6.7"}', encoding='utf-8')
             g('init', '-q', '-b', 'main')
-            g('commit', '-q', '--allow-empty', '-m', 'one')
+            g('add', '-A')
+            g('commit', '-q', '-m', 'one')
             counts = [int(g('rev-list', '--count', 'HEAD'))]
             g('checkout', '-q', '-b', 'feature')
             g('commit', '-q', '--allow-empty', '-m', 'f1')
@@ -68,7 +126,12 @@ class Identity(unittest.TestCase):
             self.assertEqual(counts, sorted(set(counts)), counts)
             shallow = Path(tmp) / 's'
             g('clone', '-q', '--depth', '1', f'file://{repo.as_posix()}', str(shallow), cwd=tmp)
-            self.assertEqual(V.identity(repo=repo)['build'], counts[-1])
+            info = V.identity(repo=repo)
+            self.assertEqual((info['build'], info['version']), (counts[-1], '0.6.7'), 'more commits, the same number')
+            (repo / 'release-notes/notes.json').write_text('{}', encoding='utf-8')
+            with self.assertRaises(SystemExit) as e:
+                V.identity(repo=repo)
+            self.assertIn('has no "version"', str(e.exception))
             with self.assertRaises(SystemExit):
                 V.identity(repo=shallow)
 
@@ -130,6 +193,9 @@ class PublishGuards(unittest.TestCase):
         # numeric, not lexicographic
         self.assertEqual(P.decide((0, 3, 100), [(0, 3, 99)], False), 'publish')
         self.assertEqual(P.decide((0, 3, 9), [(0, 3, 10)], False), 'superseded')
+        self.assertEqual(P.decide((0, 6, 2), [(0, 3, 2103), (0, 3, 2043)], False), 'publish')
+        self.assertEqual(P.decide((0, 3, 2104), [(0, 6, 2), (0, 3, 2103)], False), 'superseded')
+        self.assertEqual(P.decide((0, 6, 10), [(0, 6, 9), (0, 6, 2)], False), 'publish')
 
     def test_published_versions_ignore_drafts_and_foreign_tags(self):
         items = [{'tag_name': 'v0.3.5'}, {'tag_name': 'v0.3.9', 'draft': True},
@@ -1516,9 +1582,9 @@ class ReleaseNotesFile(unittest.TestCase):
         self.assertIn('#define BROWSER_RELEASE_NOTES_FETES 1', text)
         self.assertIn('inline const RawFete kFetes[] = {\n    {nullptr, nullptr},\n};', R.header([]))
         h = [e(900, ''), e(950, 'icones-verre'), e(990, '')]
-        self.assertEqual(R.select(h, 900, 950)['fete'], 'icones-verre', 'the card of that version')
-        self.assertEqual(R.select(h, 800, 990)['fete'], 'icones-verre', 'a catch-up gathering it')
-        self.assertEqual(R.select(h, 950, 990)['fete'], '', 'later versions: today\'s card')
+        self.assertEqual(R.select(h, '0.3.900', '0.3.950')['fete'], 'icones-verre', 'the card of that version')
+        self.assertEqual(R.select(h, '0.3.800', '0.3.990')['fete'], 'icones-verre', 'a catch-up gathering it')
+        self.assertEqual(R.select(h, '0.3.950', '0.3.990')['fete'], '', 'later versions: today\'s card')
 
     def test_header_is_ascii_and_escaped(self):
         notes = {'ajouts': [('Guillemets " et \\ et ?? et « é » ’ 😀', 'Quote " ok')], 'corrections': []}
@@ -1572,8 +1638,9 @@ class ReleaseNotesFile(unittest.TestCase):
             self.assertEqual([e['version'] for e in R.history(root, build=8)][:2], ['0.3.8', '0.3.5'])
             self.assertEqual(R.history(root, build=8)[0]['notes']['ajouts'], [('D n° 0.', 'D no. 0.')])
             # The generated header holds every version up to the build.
+            (root / R.REL).write_text(json.dumps({'version': '0.6.2', **json.loads(notes('D'))}, ensure_ascii=False), encoding='utf-8')
             with contextlib.redirect_stdout(io.StringIO()):
-                entries = R.write_header(root / 'gen' / 'release-notes-data.h', 5, root)
+                entries = R.write_header(root / 'gen' / 'release-notes-data.h', '0.3.5', root=root)
             self.assertEqual([e['version'] for e in entries], ['0.3.5', '0.3.2'])
             text = (root / 'gen' / 'release-notes-data.h').read_text(encoding='ascii')
             self.assertIn('{"0.3.5", "', text); self.assertNotIn('"0.3.8"', text)
@@ -1584,15 +1651,15 @@ class ReleaseNotesFile(unittest.TestCase):
             return {'build': build, 'version': R.version_text(build), 'commit': None, 'notes': n, 'id': R.notes_id(n)}
         h = [entry(842, ['Print', 'Share', 'Emoji'], ['Bubble']), entry(898, ['Side tabs']), entry(950, ['Focus', 'Print'], ['Downloads', 'History'])]
         firsts = lambda sel, s: [p[0] for p in sel[s]]
-        sel = R.select(h, 646, 950)
+        sel = R.select(h, '0.3.646', '0.3.950')
         self.assertEqual(firsts(sel, 'ajouts'), ['Focus', 'Print', 'Side tabs', 'Share', 'Emoji'], 'newest first, once')
-        self.assertEqual(firsts(R.select(h, 646, 950, 4), 'ajouts'), ['Focus', 'Print', 'Side tabs', 'Share'], 'a cap keeps the newest')
+        self.assertEqual(firsts(R.select(h, '0.3.646', '0.3.950', 4), 'ajouts'), ['Focus', 'Print', 'Side tabs', 'Share'], 'a cap keeps the newest')
         self.assertEqual(R.DISPLAY_LINES, 10)
         self.assertEqual(firsts(sel, 'corrections'), ['Downloads', 'History', 'Bubble'])
-        self.assertEqual(firsts(R.select(h, 898, 950), 'ajouts'), ['Focus', 'Print'], 'only what was not seen')
-        self.assertEqual(firsts(R.select(h, 898, 920), 'ajouts'), [], 'versions without notes: nothing (no card)')
-        self.assertEqual(firsts(R.select(h, None, 900), 'ajouts'), ['Side tabs', 'Print', 'Share', 'Emoji'], 'never newer than the build')
-        self.assertEqual(len(R.select(h, None, 950, 0)['ajouts']), 5)
+        self.assertEqual(firsts(R.select(h, '0.3.898', '0.3.950'), 'ajouts'), ['Focus', 'Print'], 'only what was not seen')
+        self.assertEqual(firsts(R.select(h, '0.3.898', '0.3.920'), 'ajouts'), [], 'versions without notes: nothing (no card)')
+        self.assertEqual(firsts(R.select(h, None, '0.3.900'), 'ajouts'), ['Side tabs', 'Print', 'Share', 'Emoji'], 'never newer than the build')
+        self.assertEqual(len(R.select(h, None, '0.3.950', 0)['ajouts']), 5)
 
     def test_real_history_has_the_published_notes(self):
         try:
@@ -1603,12 +1670,42 @@ class ReleaseNotesFile(unittest.TestCase):
             self.skipTest('no full history here')
         self.assertEqual([e['version'] for e in h], ['0.3.898', '0.3.842'], 'the two releases that carried notes.json')
 
+    def test_written_versions_after_the_counted_ones(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, notes = self.repo(tmp)   # 0.3.2, 0.3.5 and 0.3.8, numbered by commits
+            def commit(version, tag):
+                (root / R.REL).write_text(json.dumps({'version': version, **json.loads(notes(tag))}, ensure_ascii=False), encoding='utf-8')
+                subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qam', version], cwd=root, check=True, capture_output=True)
+            commit('0.6.2', 'failed'); commit('0.6.2', 'D'); commit('0.6.9', 'E'); commit('0.6.10', 'F'); commit('0.6.11', 'F')
+            h = R.history(root)
+            self.assertEqual([e['version'] for e in h], ['0.6.10', '0.6.9', '0.6.2', '0.3.8', '0.3.5', '0.3.2'],
+                             'the old names kept, sorted as numbers, one entry per version, none for a number that kept the lines before')
+            self.assertEqual(h[2]['notes']['ajouts'], [('D n° 0.', 'D no. 0.')], 'the text the version went out with')
+            card = lambda after, upto: [fr[0] for fr, _ in R.select(h, after, upto)['ajouts']]
+            self.assertEqual(card('0.3.8', '0.6.2'), ['D'])
+            self.assertEqual(card('0.3.5', '0.6.2'), ['D', 'C', 'C', 'C'], 'an old browser that skipped versions')
+            self.assertEqual(card('0.6.9', '0.6.11'), ['F'])
+            self.assertEqual(card('0.6.11', '0.3.8'), [])
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual([e['version'] for e in R.write_header(root / 'h.h', '0.6.9', root=root)][:2], ['0.6.9', '0.6.2'], 'nothing newer than the build')
+
+    def test_version_of_the_notes(self):
+        for good in ('0.6.2', '0.6.10', '1.0.0'):
+            self.assertEqual(R.check({'version': good, **self.GOOD}), [])
+        for bad in ('0.6', '0.6.2-dev', 'v0.6.2', '', None, 62):
+            self.assertTrue(R.check({'version': bad, **self.GOOD}), repr(bad))
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'n.json').write_text(json.dumps(self.GOOD), encoding='utf-8')
+            with self.assertRaises(SystemExit) as e:
+                R.load(Path(tmp) / 'n.json')
+            self.assertIn('« version » manque', str(e.exception))
+
     def test_build_generates_the_header(self):
         with tempfile.TemporaryDirectory() as tmp:
             gen = Path(tmp)
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                B.write_release_notes(gen, V.identity(842, SHA, 'dev'))
+                B.write_release_notes(gen, V.identity(842, SHA, 'dev', version='0.3.842'))
             text = (gen / 'release-notes-data.h').read_text(encoding='ascii')
             self.assertIn('#define BROWSER_RELEASE_NOTES_HISTORY 1', text)
             self.assertNotIn('"0.3.898"', text, 'nothing newer than the build')

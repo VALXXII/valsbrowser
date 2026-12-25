@@ -213,9 +213,9 @@ def git(*args):
 
 
 def identity():
-    commit = git('rev-parse', 'HEAD'); count = git('rev-list', '--count', 'HEAD')
+    commit = git('rev-parse', 'HEAD'); version = json.loads((ROOT / 'release-notes/notes.json').read_text(encoding='utf-8'))['version']
     dirty = [l for l in git('status', '--porcelain').splitlines() if l.strip()]
-    return {'commit': commit, 'version': f'0.3.{count}', 'branch': git('rev-parse', '--abbrev-ref', 'HEAD'), 'dirty': dirty}
+    return {'commit': commit, 'version': version, 'branch': git('rev-parse', '--abbrev-ref', 'HEAD'), 'dirty': dirty}
 
 
 def real_configs():

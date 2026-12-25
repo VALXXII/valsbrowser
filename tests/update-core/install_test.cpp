@@ -1,6 +1,6 @@
 // End-to-end install/rollback/migration fixture with FAKE browsers in isolated temp roots.
 // Real update-helper.exe + real Engine (inside fake browser.exe) + DiskTransport. No WebView2, no real profile.
-// Usage: install_test.exe <fixtureDir>   (fixtureDir holds fake-0.3.1.exe, fake-0.3.2.exe, fake-0.3.2-crash.exe, update-helper.exe)
+// Usage: install_test.exe <fixtureDir>   (fixtureDir holds fake-0.3.2103.exe, fake-0.6.2.exe, fake-0.6.2-crash.exe, update-helper.exe)
 #include <windows.h>
 
 #include <cstdio>
@@ -99,10 +99,10 @@ const std::vector<std::wstring> ProfileFiles = {L"profile\\EBWebView\\Default\\N
                                                 L"profile\\Unknown Future\\data.bin"};
 
 void InstalledLayout(const std::wstring& root, Canaries& c) {
-    MkDirs(root + L"\\versions\\0.3.1");
-    Copy(Fx(L"fake-0.3.1.exe"), root + L"\\versions\\0.3.1\\browser.exe");
-    Copy(Fx(L"update-helper.exe"), root + L"\\versions\\0.3.1\\update-helper.exe");
-    WriteText(root + L"\\current", "0.3.1\n");
+    MkDirs(root + L"\\versions\\0.3.2103");
+    Copy(Fx(L"fake-0.3.2103.exe"), root + L"\\versions\\0.3.2103\\browser.exe");
+    Copy(Fx(L"update-helper.exe"), root + L"\\versions\\0.3.2103\\update-helper.exe");
+    WriteText(root + L"\\current", "0.3.2103\n");
     MkDirs(root + L"\\data");
     c.Make(root + L"\\data", ProfileFiles);
     c.Make(root + L"\\data", {L"unknown-root-file.dat"});
@@ -113,40 +113,40 @@ void TestInstalledUpdate() {
     std::wstring s = TempDir(L"e2e-installed"), root = s + L"\\root", feed = s + L"\\feed";
     Canaries c;
     InstalledLayout(root, c);
-    Feed(feed, Fx(L"fake-0.3.2.exe"), "0.3.2");
-    int code = Run(root + L"\\versions\\0.3.1\\browser.exe", L"--update \"" + root + L"\" \"" + feed + L"\"", 60000);
+    Feed(feed, Fx(L"fake-0.6.2.exe"), "0.6.2");
+    int code = Run(root + L"\\versions\\0.3.2103\\browser.exe", L"--update \"" + root + L"\" \"" + feed + L"\"", 60000);
     CHECK(code == 0);
     std::wstring log = root + L"\\fake-launches.txt";
     CHECK(WaitFor(root + L"\\updates\\last-result", "status installed", 60000));
-    CHECK(ReadText(root + L"\\current") == "0.3.2\n");
-    CHECK(ReadText(root + L"\\previous") == "installed 0.3.1\n");
-    CHECK(HashOf(root + L"\\versions\\0.3.2\\browser.exe") == HashOf(Fx(L"fake-0.3.2.exe")));
-    CHECK(UP::PathExists(root + L"\\versions\\0.3.1\\browser.exe"));  // previous retained
+    CHECK(ReadText(root + L"\\current") == "0.6.2\n");
+    CHECK(ReadText(root + L"\\previous") == "installed 0.3.2103\n");
+    CHECK(HashOf(root + L"\\versions\\0.6.2\\browser.exe") == HashOf(Fx(L"fake-0.6.2.exe")));
+    CHECK(UP::PathExists(root + L"\\versions\\0.3.2103\\browser.exe"));  // previous retained
     CHECK(HashOf(root + L"\\browser.exe") == HashOf(Fx(L"update-helper.exe")));  // stable launcher
-    CHECK(!UP::PathExists(root + L"\\updates\\staging\\0.3.2"));
+    CHECK(!UP::PathExists(root + L"\\updates\\staging\\0.6.2"));
     CHECK(!UP::PathExists(root + L"\\updates\\pending"));
     CHECK(c.Same(root + L"\\data"));
-    CHECK(ReadText(root + L"\\data\\session") == "session-from-0.3.1\n");  // host save before exit is what the new version gets
-    CHECK(!UP::PathExists(root + L"\\versions\\0.3.2\\profile") && !UP::PathExists(root + L"\\versions\\0.3.2\\session"));
+    CHECK(ReadText(root + L"\\data\\session") == "session-from-0.3.2103\n");  // host save before exit is what the new version gets
+    CHECK(!UP::PathExists(root + L"\\versions\\0.6.2\\profile") && !UP::PathExists(root + L"\\versions\\0.6.2\\session"));
     std::string text = ReadText(log);
-    auto oldExit = text.find("old-exit 0.3.1"), started = text.find("start 0.3.2 phase=6");
+    auto oldExit = text.find("old-exit 0.3.2103"), started = text.find("start 0.6.2 phase=6");
     CHECK(oldExit != std::string::npos && started != std::string::npos && oldExit < started);  // waited for exact PID
     std::string error;
-    CHECK(UP::VerifyStagedTree(root + L"\\versions\\0.3.2", "0.3.2", error));
+    CHECK(UP::VerifyStagedTree(root + L"\\versions\\0.6.2", "0.6.2", error));
     // Stable launcher passes structured arguments to the current version.
     CHECK(Run(root + L"\\browser.exe", L"--echo \"a b\" \"c\\\"d\" \"\" plain", 10000) == 0);
-    CHECK(WaitFor(log, "echo 0.3.2 [a b] [c\"d] [] [plain]", 10000));
+    CHECK(WaitFor(log, "echo 0.6.2 [a b] [c\"d] [] [plain]", 10000));
 }
 
 void TestPortableMigration(const std::wstring& exeName = L"browser.exe", const std::wstring& tag = L"") {
     std::wstring s = TempDir(L"e2e-portable" + tag), root = s + L"\\root", feed = s + L"\\feed", portable = s + L"\\portable";
     MkDirs(portable);
-    Copy(Fx(L"fake-0.3.1.exe"), portable + L"\\" + exeName);
+    Copy(Fx(L"fake-0.3.2103.exe"), portable + L"\\" + exeName);
     Canaries c;
     c.Make(portable, ProfileFiles);
     c.Make(portable, {L"downloads"});
     WriteText(portable + L"\\downloads.tmp", "transient");
-    Feed(feed, Fx(L"fake-0.3.2.exe"), "0.3.2");
+    Feed(feed, Fx(L"fake-0.6.2.exe"), "0.6.2");
     // Simulate a WebView2 process still holding the profile lock for a while after the browser exits.
     HANDLE lock = CreateFileW((portable + L"\\profile\\EBWebView\\lockfile").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
     CHECK(lock != INVALID_HANDLE_VALUE);
@@ -157,16 +157,16 @@ void TestPortableMigration(const std::wstring& exeName = L"browser.exe", const s
     CHECK(!UP::PathExists(root + L"\\current"));
     CloseHandle(lock);
     CHECK(WaitFor(root + L"\\updates\\last-result", "status installed", 60000));
-    CHECK(ReadText(root + L"\\current") == "0.3.2\n");
+    CHECK(ReadText(root + L"\\current") == "0.6.2\n");
     CHECK(c.Same(root + L"\\data"));  // copied
     CHECK(c.Same(portable));          // source untouched
-    CHECK(ReadText(portable + L"\\session") == "session-from-0.3.1\n");
-    CHECK(ReadText(root + L"\\data\\session") == "session-from-0.3.1\n");
+    CHECK(ReadText(portable + L"\\session") == "session-from-0.3.2103\n");
+    CHECK(ReadText(root + L"\\data\\session") == "session-from-0.3.2103\n");
     CHECK(!UP::PathExists(root + L"\\data\\downloads.tmp"));
     CHECK(ReadText(root + L"\\data\\migrated-from.txt").find("portable") != std::string::npos);
-    CHECK(WaitFor(root + L"\\fake-launches.txt", "start 0.3.2 phase=6", 10000));
+    CHECK(WaitFor(root + L"\\fake-launches.txt", "start 0.6.2 phase=6", 10000));
     CHECK(ReadText(root + L"\\previous") == "portable " + UP::Narrow(portable + L"\\" + exeName) + "\n");
-    auto paths = UpdateCore::ResolveDataPaths(root + L"\\versions\\0.3.2\\browser.exe", root);
+    auto paths = UpdateCore::ResolveDataPaths(root + L"\\versions\\0.6.2\\browser.exe", root);
     CHECK(paths.installed && paths.profileDir == root + L"\\data\\profile");
 }
 
@@ -176,7 +176,7 @@ void TestPortableMigration(const std::wstring& exeName = L"browser.exe", const s
 void TestPortableProfilesMigration() {
     std::wstring s = TempDir(L"e2e-portable-profiles"), root = s + L"\\root", feed = s + L"\\feed", portable = s + L"\\portable";
     MkDirs(portable);
-    Copy(Fx(L"fake-0.3.1.exe"), portable + L"\\browser.exe");
+    Copy(Fx(L"fake-0.3.2103.exe"), portable + L"\\browser.exe");
     Canaries c;
     c.Make(portable, ProfileFiles);
     c.Make(portable, {L"profiles.txt", L"profiles.txt.damaged-20261114-091500", L"profiles.txt.damaged-last",
@@ -184,7 +184,7 @@ void TestPortableProfilesMigration() {
                       L"profiles\\pa1b2c3d4e5f6\\history", L"profiles\\pa1b2c3d4e5f6\\settings", L"profiles\\pa1b2c3d4e5f6\\sessions\\w0001",
                       L"profiles\\.trash\\p0f0e0d0c0b0a-123\\journal.txt", L"profiles\\.trash\\p0f0e0d0c0b0a-123\\data\\p0f0e0d0c0b0a\\history"});
     WriteText(portable + L"\\profiles.txt.tmp4242", "transient");
-    Feed(feed, Fx(L"fake-0.3.2.exe"), "0.3.2");
+    Feed(feed, Fx(L"fake-0.6.2.exe"), "0.6.2");
     HANDLE lock = CreateFileW((portable + L"\\profiles\\pa1b2c3d4e5f6\\profile\\EBWebView\\lockfile").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
     CHECK(lock != INVALID_HANDLE_VALUE);
     int code = Run(portable + L"\\browser.exe", L"--update \"" + root + L"\" \"" + feed + L"\"", 60000);
@@ -196,7 +196,7 @@ void TestPortableProfilesMigration() {
     CHECK(c.Same(root + L"\\data"));  // registry, recovery copies, profile folders and the pending deletion all copied
     CHECK(c.Same(portable));          // source untouched
     CHECK(!UP::PathExists(root + L"\\data\\profiles.txt.tmp4242"));  // transient write temp not copied
-    auto paths = UpdateCore::ResolveDataPaths(root + L"\\versions\\0.3.2\\browser.exe", root);
+    auto paths = UpdateCore::ResolveDataPaths(root + L"\\versions\\0.6.2\\browser.exe", root);
     CHECK(paths.installed && UP::PathExists(paths.dataDir + L"\\profiles\\pa1b2c3d4e5f6\\history"));
 }
 
@@ -209,11 +209,11 @@ void TestPortableMigrationScannerHold() {
     std::wstring s = TempDir(L"e2e-portable-scanned"), root = s + L"\\root", feed = s + L"\\feed", portable = s + L"\\portable";
     const std::wstring exeName = L"browser-main-78f5340.exe";
     MkDirs(portable);
-    Copy(Fx(L"fake-0.3.1.exe"), portable + L"\\" + exeName);
+    Copy(Fx(L"fake-0.3.2103.exe"), portable + L"\\" + exeName);
     Canaries c;
     c.Make(portable, ProfileFiles);
     c.Make(portable, {L"downloads"});
-    Feed(feed, Fx(L"fake-0.3.2.exe"), "0.3.2");
+    Feed(feed, Fx(L"fake-0.6.2.exe"), "0.6.2");
     HANDLE lock = CreateFileW((portable + L"\\profile\\EBWebView\\lockfile").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
     CHECK(lock != INVALID_HANDLE_VALUE);
     CHECK(Run(portable + L"\\" + exeName, L"--update \"" + root + L"\" \"" + feed + L"\"", 60000) == 0);
@@ -239,12 +239,12 @@ void TestPortableMigrationScannerHold() {
     CloseHandle(scanner);
     CHECK(WaitFor(root + L"\\updates\\last-result", "status installed", 60000));
     CHECK(ReadText(root + L"\\updates\\helper.log").find("portable data published after") != std::string::npos);  // it did wait
-    CHECK(ReadText(root + L"\\current") == "0.3.2\n");
+    CHECK(ReadText(root + L"\\current") == "0.6.2\n");
     CHECK(c.Same(root + L"\\data"));
     CHECK(c.Same(portable));  // source untouched
-    CHECK(ReadText(root + L"\\data\\session") == "session-from-0.3.1\n");
+    CHECK(ReadText(root + L"\\data\\session") == "session-from-0.3.2103\n");
     CHECK(ReadText(root + L"\\data\\migrated-from.txt").find("portable") != std::string::npos);
-    CHECK(WaitFor(root + L"\\fake-launches.txt", "start 0.3.2 phase=6", 10000));
+    CHECK(WaitFor(root + L"\\fake-launches.txt", "start 0.6.2 phase=6", 10000));
     WIN32_FIND_DATAW leftover;
     HANDLE find = FindFirstFileW((root + L"\\data.migrating-*").c_str(), &leftover);
     CHECK(find == INVALID_HANDLE_VALUE);  // work copy consumed by the rename, nothing left behind
@@ -255,14 +255,14 @@ void TestInstalledRollback() {
     std::wstring s = TempDir(L"e2e-rollback"), root = s + L"\\root", feed = s + L"\\feed";
     Canaries c;
     InstalledLayout(root, c);
-    Feed(feed, Fx(L"fake-0.3.2-crash.exe"), "0.3.2");
-    CHECK(Run(root + L"\\versions\\0.3.1\\browser.exe", L"--update \"" + root + L"\" \"" + feed + L"\"", 60000) == 0);
+    Feed(feed, Fx(L"fake-0.6.2-crash.exe"), "0.6.2");
+    CHECK(Run(root + L"\\versions\\0.3.2103\\browser.exe", L"--update \"" + root + L"\" \"" + feed + L"\"", 60000) == 0);
     std::wstring log = root + L"\\fake-launches.txt";
-    CHECK(WaitFor(log, "crash 0.3.2", 60000));
-    CHECK(WaitFor(log, "start 0.3.1 phase=7", 60000));  // previous relaunched and shows the failure once
-    CHECK(ReadText(root + L"\\current") == "0.3.1\n");
-    CHECK(!UP::PathExists(root + L"\\versions\\0.3.2"));
-    CHECK(UP::PathExists(root + L"\\versions\\0.3.1\\browser.exe"));
+    CHECK(WaitFor(log, "crash 0.6.2", 60000));
+    CHECK(WaitFor(log, "start 0.3.2103 phase=7", 60000));  // previous relaunched and shows the failure once
+    CHECK(ReadText(root + L"\\current") == "0.3.2103\n");
+    CHECK(!UP::PathExists(root + L"\\versions\\0.6.2"));
+    CHECK(UP::PathExists(root + L"\\versions\\0.3.2103\\browser.exe"));
     CHECK(c.Same(root + L"\\data"));
     CHECK(ReadText(root + L"\\updates\\last-result").find("reported 1") != std::string::npos);
 }
@@ -270,13 +270,13 @@ void TestInstalledRollback() {
 void TestPortableRollback(const std::wstring& exeName = L"browser.exe", const std::wstring& tag = L"") {
     std::wstring s = TempDir(L"e2e-portable-rollback" + tag), root = s + L"\\root", feed = s + L"\\feed", portable = s + L"\\portable";
     MkDirs(portable);
-    Copy(Fx(L"fake-0.3.1.exe"), portable + L"\\" + exeName);
+    Copy(Fx(L"fake-0.3.2103.exe"), portable + L"\\" + exeName);
     Canaries c;
     c.Make(portable, ProfileFiles);
-    Feed(feed, Fx(L"fake-0.3.2-crash.exe"), "0.3.2");
+    Feed(feed, Fx(L"fake-0.6.2-crash.exe"), "0.6.2");
     CHECK(Run(portable + L"\\" + exeName, L"--update \"" + root + L"\" \"" + feed + L"\"", 60000) == 0);
     CHECK(WaitFor(root + L"\\updates\\last-result", "status failed", 60000));
-    CHECK(WaitFor(root + L"\\fake-launches.txt", "start 0.3.1 phase=0", 20000));  // portable relaunched
+    CHECK(WaitFor(root + L"\\fake-launches.txt", "start 0.3.2103 phase=0", 20000));  // portable relaunched
     CHECK(!UP::PathExists(root + L"\\current"));
     CHECK(!UP::PathExists(root + L"\\data"));  // migrated copy discarded; portable stays authoritative
     CHECK(c.Same(portable));
@@ -295,26 +295,26 @@ void TestHelperRejections() {
     MkDirs(root + L"\\updates\\staging");
     MkDirs(root + L"\\updates\\helper");
     std::wstring pkg = s + L"\\p.lsrupd";
-    UP::WritePackage(pkg, "0.3.2", "x64",
-                     {{"browser.exe", ReadBinary(Fx(L"fake-0.3.2.exe"))}, {"update-helper.exe", ReadBinary(Fx(L"update-helper.exe"))}});
+    UP::WritePackage(pkg, "0.6.2", "x64",
+                     {{"browser.exe", ReadBinary(Fx(L"fake-0.6.2.exe"))}, {"update-helper.exe", ReadBinary(Fx(L"update-helper.exe"))}});
     std::string error;
-    CHECK(UP::ExtractPackage(pkg, "0.3.2", root + L"\\updates\\staging\\0.3.2", nullptr, error));
+    CHECK(UP::ExtractPackage(pkg, "0.6.2", root + L"\\updates\\staging\\0.6.2", nullptr, error));
     std::string nonce(32, 'a');
     std::wstring helper = root + L"\\updates\\helper\\update-helper-x.exe";
     Copy(Fx(L"update-helper.exe"), helper);
     auto plan = [&](const std::string& n, const std::wstring& previousExe, const std::string& kind) {
-        return "browser-install 1\nnonce " + n + "\nversion 0.3.2\npid " + std::to_string(GetCurrentProcessId()) + "\ncreated " +
-               std::to_string(CreatedOf(GetCurrentProcess())) + "\nprevious-kind " + kind + "\nprevious-version 0.3.1\nprevious-exe " +
+        return "browser-install 1\nnonce " + n + "\nversion 0.6.2\npid " + std::to_string(GetCurrentProcessId()) + "\ncreated " +
+               std::to_string(CreatedOf(GetCurrentProcess())) + "\nprevious-kind " + kind + "\nprevious-version 0.3.2103\nprevious-exe " +
                UP::Narrow(previousExe) + "\n";
     };
     std::wstring planPath = root + L"\\updates\\install-" + UP::Widen(nonce);
-    std::wstring prevExe = root + L"\\versions\\0.3.1\\browser.exe";
+    std::wstring prevExe = root + L"\\versions\\0.3.2103\\browser.exe";
     CHECK(Run(helper, L"--install BADNONCE", 10000) == 9);
     WriteText(planPath, plan(std::string(32, 'b'), prevExe, "installed"));
     CHECK(Run(helper, L"--install " + UP::Widen(nonce), 10000) == 12);  // nonce mismatch inside plan
     WriteText(planPath, plan(nonce, L"C:\\Windows\\System32\\browser.exe", "installed"));
     CHECK(Run(helper, L"--install " + UP::Widen(nonce), 10000) == 12);  // installed previous outside root
-    WriteText(planPath, plan(nonce, root + L"\\versions\\0.3.1\\browser.exe", "portable"));
+    WriteText(planPath, plan(nonce, root + L"\\versions\\0.3.2103\\browser.exe", "portable"));
     CHECK(Run(helper, L"--install " + UP::Widen(nonce), 10000) == 12);  // portable path inside root
     // Portable names are flexible (browser-main-<hash>.exe) but still constrained.
     MkDirs(s + L"\\portable");
@@ -336,33 +336,33 @@ void TestHelperRejections() {
         CHECK(Run(helper, L"--install " + UP::Widen(nonce), 10000) == 12);  // parent is a reparse point
         RemoveDirectoryW(junction.c_str());
     }
-    CHECK(UP::PathExists(root + L"\\updates\\staging\\0.3.2") && ReadText(root + L"\\current") == "0.3.1\n");  // nothing applied
+    CHECK(UP::PathExists(root + L"\\updates\\staging\\0.6.2") && ReadText(root + L"\\current") == "0.3.2103\n");  // nothing applied
     WriteText(planPath, plan(nonce, prevExe, "installed"));
     Copy(Fx(L"update-helper.exe"), s + L"\\elsewhere-helper.exe");
     CHECK(Run(s + L"\\elsewhere-helper.exe", L"--install " + UP::Widen(nonce), 10000) == 10);  // not under updates\helper
     // Tampered staged payload: aborted before any switch; previous relaunched (pid in plan is this test process,
     // whose image differs from previous-exe, so the helper treats the original browser as already gone).
-    WriteText(root + L"\\updates\\staging\\0.3.2\\browser.exe", "tampered");
+    WriteText(root + L"\\updates\\staging\\0.6.2\\browser.exe", "tampered");
     CHECK(Run(helper, L"--install " + UP::Widen(nonce), 30000) == 21);
-    CHECK(ReadText(root + L"\\current") == "0.3.1\n");
-    CHECK(!UP::PathExists(root + L"\\versions\\0.3.2"));
+    CHECK(ReadText(root + L"\\current") == "0.3.2103\n");
+    CHECK(!UP::PathExists(root + L"\\versions\\0.6.2"));
     CHECK(!UP::PathExists(planPath));  // plan is single-use
-    CHECK(WaitFor(root + L"\\fake-launches.txt", "start 0.3.1 phase=7", 10000));
+    CHECK(WaitFor(root + L"\\fake-launches.txt", "start 0.3.2103 phase=7", 10000));
     CHECK(c.Same(root + L"\\data"));
     CHECK(ReadText(root + L"\\updates\\helper.log").find("stage-invalid") != std::string::npos);
 }
 
 void TestLauncherBroken() {
     std::wstring s = TempDir(L"e2e-launcher"), root = s + L"\\root";
-    MkDirs(root + L"\\versions\\0.3.1");
+    MkDirs(root + L"\\versions\\0.3.2103");
     Copy(Fx(L"update-helper.exe"), root + L"\\browser.exe");
-    Copy(Fx(L"fake-0.3.1.exe"), root + L"\\versions\\0.3.1\\browser.exe");
-    WriteText(root + L"\\current", "0.3.1\n");
+    Copy(Fx(L"fake-0.3.2103.exe"), root + L"\\versions\\0.3.2103\\browser.exe");
+    WriteText(root + L"\\current", "0.3.2103\n");
     CHECK(Run(root + L"\\browser.exe", L"--echo x", 10000) == 0);
-    CHECK(WaitFor(root + L"\\fake-launches.txt", "echo 0.3.1 [x]", 10000));
+    CHECK(WaitFor(root + L"\\fake-launches.txt", "echo 0.3.2103 [x]", 10000));
     // A corrupted pointer never resolves outside versions\ (the launcher would show an error box; not executed here
     // because a modal MessageBox would block the unattended run).
-    for (auto bad : {"..\\..\\evil\n", "0.3.1\\..\\..\\x\n", "C:\\x\n"}) {
+    for (auto bad : {"..\\..\\evil\n", "0.3.2103\\..\\..\\x\n", "C:\\x\n"}) {
         UP::Version v;
         std::string t = bad;
         t.pop_back();
@@ -450,13 +450,13 @@ void FeedWithBridge(const std::wstring& feed, const std::wstring& browserExe, co
     CHECK(WriteText(feed + L"\\" + UP::Widen(UP::ManifestAssetName), UP::FormatManifest(m)));
 }
 
-// Installed 0.3.1 shipping bridge-0.3.1, already published to <root>\bin, with the stable launcher.
+// Installed 0.3.2103 shipping bridge-0.3.2103, already published to <root>\bin, with the stable launcher.
 void InstalledWithBridge(const std::wstring& root, Canaries& c) {
     InstalledLayout(root, c);
-    MkDirs(root + L"\\versions\\0.3.1\\assets\\bin");
-    Copy(Fx(L"bridge-0.3.1.exe"), root + L"\\versions\\0.3.1\\" + BridgeRel);
+    MkDirs(root + L"\\versions\\0.3.2103\\assets\\bin");
+    Copy(Fx(L"bridge-0.3.2103.exe"), root + L"\\versions\\0.3.2103\\" + BridgeRel);
     MkDirs(root + L"\\bin");
-    Copy(Fx(L"bridge-0.3.1.exe"), root + L"\\bin\\browser-annotations-mcp.exe");
+    Copy(Fx(L"bridge-0.3.2103.exe"), root + L"\\bin\\browser-annotations-mcp.exe");
     Copy(Fx(L"update-helper.exe"), root + L"\\browser.exe");
 }
 
@@ -505,7 +505,7 @@ int HelperCopies(const std::wstring& root) {
 }
 void SetFault(const wchar_t* point) { SetEnvironmentVariableW(L"BROWSER_HELPER_FAULT", point); }
 int Update(const std::wstring& root, const std::wstring& feed) {
-    return Run(root + L"\\versions\\0.3.1\\browser.exe", L"--update \"" + root + L"\" \"" + feed + L"\"", 60000);
+    return Run(root + L"\\versions\\0.3.2103\\browser.exe", L"--update \"" + root + L"\" \"" + feed + L"\"", 60000);
 }
 
 void TestBridgeUpdateWithLiveAgent() {
@@ -515,11 +515,11 @@ void TestBridgeUpdateWithLiveAgent() {
     MkDirs(s + L"\\store");
     LiveBridge agent(BinBridge(root), s + L"\\store");
     CHECK(agent.Answers(1));
-    FeedWithBridge(feed, Fx(L"fake-0.3.2.exe"), "0.3.2", Fx(L"bridge-0.3.2.exe"));
+    FeedWithBridge(feed, Fx(L"fake-0.6.2.exe"), "0.6.2", Fx(L"bridge-0.6.2.exe"));
     CHECK(Update(root, feed) == 0);
     CHECK(WaitFor(root + L"\\updates\\last-result", "status installed", 60000));
-    CHECK(ReadText(root + L"\\current") == "0.3.2\n");
-    CHECK(BinIs(root, L"bridge-0.3.2.exe"));            // final path holds the new version's bridge
+    CHECK(ReadText(root + L"\\current") == "0.6.2\n");
+    CHECK(BinIs(root, L"bridge-0.6.2.exe"));            // final path holds the new version's bridge
     CHECK(agent.Alive() && agent.Answers(2));          // the running agent was neither killed nor broken
     CHECK(CountAside(root) == 1);                      // its file was moved aside, still mapped
     CHECK(c.Same(root + L"\\data"));
@@ -527,24 +527,24 @@ void TestBridgeUpdateWithLiveAgent() {
         LiveBridge fresh(BinBridge(root), s + L"\\store");  // a newly started agent gets the new bridge
         CHECK(fresh.Answers(3));
     }
-    // Second update while the SAME agent (started at 0.3.1) still runs: 0.3.1 is pruned, bin stays valid.
-    FeedWithBridge(feed3, Fx(L"fake-0.3.3.exe"), "0.3.3", Fx(L"bridge-0.3.3.exe"));
+    // Second update while the SAME agent (started at 0.3.2103) still runs: 0.3.2103 is pruned, bin stays valid.
+    FeedWithBridge(feed3, Fx(L"fake-0.6.10.exe"), "0.6.10", Fx(L"bridge-0.6.10.exe"));
     CHECK(HelperGone(root, 30000));                    // the first install's helper has finished; its copy is still there
     CHECK(UP::PathExists(root + L"\\updates\\helper") && HelperCopies(root) == 1);
-    CHECK(Run(root + L"\\versions\\0.3.2\\browser.exe", L"--update \"" + root + L"\" \"" + feed3 + L"\"", 60000) == 0);
-    CHECK(WaitFor(root + L"\\updates\\last-result", "version 0.3.3", 60000));
+    CHECK(Run(root + L"\\versions\\0.6.2\\browser.exe", L"--update \"" + root + L"\" \"" + feed3 + L"\"", 60000) == 0);
+    CHECK(WaitFor(root + L"\\updates\\last-result", "version 0.6.10", 60000));
     CHECK(WaitFor(root + L"\\updates\\last-result", "status installed", 60000));
     CHECK(HelperCopies(root) == 1);                    // SEC-16: the finished copy was removed, only this install's remains
-    CHECK(BinIs(root, L"bridge-0.3.3.exe"));
-    CHECK(!UP::PathExists(root + L"\\versions\\0.3.1"));  // pruned: the agent never depended on it
+    CHECK(BinIs(root, L"bridge-0.6.10.exe"));
+    CHECK(!UP::PathExists(root + L"\\versions\\0.3.2103"));  // pruned: the agent never depended on it
     CHECK(agent.Alive() && agent.Answers(4));
     CHECK(c.Same(root + L"\\data"));
     // Agent gone: the next launcher start removes the leftover aside copies.
     agent.Close();
     CHECK(Run(root + L"\\browser.exe", L"--echo leftovers", 10000) == 0);
-    CHECK(WaitFor(root + L"\\fake-launches.txt", "echo 0.3.3 [leftovers]", 10000));
+    CHECK(WaitFor(root + L"\\fake-launches.txt", "echo 0.6.10 [leftovers]", 10000));
     CHECK(CountAside(root) == 0);
-    CHECK(BinIs(root, L"bridge-0.3.3.exe"));
+    CHECK(BinIs(root, L"bridge-0.6.10.exe"));
 }
 
 void TestBridgeRollbackWithLiveAgent() {
@@ -554,11 +554,11 @@ void TestBridgeRollbackWithLiveAgent() {
     MkDirs(s + L"\\store");
     LiveBridge agent(BinBridge(root), s + L"\\store");
     CHECK(agent.Answers(1));
-    FeedWithBridge(feed, Fx(L"fake-0.3.2-crash.exe"), "0.3.2", Fx(L"bridge-0.3.2.exe"));
+    FeedWithBridge(feed, Fx(L"fake-0.6.2-crash.exe"), "0.6.2", Fx(L"bridge-0.6.2.exe"));
     CHECK(Update(root, feed) == 0);
-    CHECK(WaitFor(root + L"\\fake-launches.txt", "start 0.3.1 phase=7", 60000));
-    CHECK(ReadText(root + L"\\current") == "0.3.1\n");
-    CHECK(BinIs(root, L"bridge-0.3.1.exe"));  // the restored current never keeps the failed version's bridge
+    CHECK(WaitFor(root + L"\\fake-launches.txt", "start 0.3.2103 phase=7", 60000));
+    CHECK(ReadText(root + L"\\current") == "0.3.2103\n");
+    CHECK(BinIs(root, L"bridge-0.3.2103.exe"));  // the restored current never keeps the failed version's bridge
     CHECK(agent.Alive() && agent.Answers(2));
     CHECK(c.Same(root + L"\\data"));
 }
@@ -571,22 +571,22 @@ void TestBridgeFaults() {
         InstalledWithBridge(root, c);
         MkDirs(s + L"\\store");
         LiveBridge agent(BinBridge(root), s + L"\\store");
-        FeedWithBridge(feed, Fx(L"fake-0.3.2.exe"), "0.3.2", Fx(L"bridge-0.3.2.exe"));
+        FeedWithBridge(feed, Fx(L"fake-0.6.2.exe"), "0.6.2", Fx(L"bridge-0.6.2.exe"));
         SetFault(fault);
         CHECK(Update(root, feed) == 0);
         SetFault(nullptr);
         CHECK(WaitFor(root + L"\\updates\\last-result", "status failed", 60000));
-        CHECK(WaitFor(root + L"\\fake-launches.txt", "start 0.3.1", 30000));  // previous relaunched
+        CHECK(WaitFor(root + L"\\fake-launches.txt", "start 0.3.2103", 30000));  // previous relaunched
         CHECK(HelperGone(root, 30000));
-        std::printf("fault %ls: current=%s bin=0.3.1:%d alive=%d\n", fault, ReadText(root + L"\\current").c_str(),
-                    BinIs(root, L"bridge-0.3.1.exe"), agent.Alive());
-        CHECK(ReadText(root + L"\\current") == "0.3.1\n");
-        CHECK(BinIs(root, L"bridge-0.3.1.exe"));  // final path present, previous bytes
+        std::printf("fault %ls: current=%s bin=0.3.2103:%d alive=%d\n", fault, ReadText(root + L"\\current").c_str(),
+                    BinIs(root, L"bridge-0.3.2103.exe"), agent.Alive());
+        CHECK(ReadText(root + L"\\current") == "0.3.2103\n");
+        CHECK(BinIs(root, L"bridge-0.3.2103.exe"));  // final path present, previous bytes
         CHECK(agent.Alive() && agent.Answers(1));
         CHECK(c.Same(root + L"\\data"));
         CHECK(Update(root, feed) == 0);  // retry without fault
         CHECK(WaitFor(root + L"\\updates\\last-result", "status installed", 60000));
-        CHECK(BinIs(root, L"bridge-0.3.2.exe") && ReadText(root + L"\\current") == "0.3.2\n");
+        CHECK(BinIs(root, L"bridge-0.6.2.exe") && ReadText(root + L"\\current") == "0.6.2\n");
         CHECK(agent.Alive() && agent.Answers(2));
     }
 }
@@ -595,15 +595,15 @@ void TestBridgeFaults() {
 // match `current`, and a new update succeeds.
 void TestBridgeKills() {
     struct Case { const wchar_t* fault; const char* current; const wchar_t* binAfterRepair; };
-    for (const Case& k : {Case{L"kill-after-aside", "0.3.1\n", L"bridge-0.3.1.exe"},
-                          Case{L"kill-after-publish", "0.3.1\n", L"bridge-0.3.1.exe"},
-                          Case{L"kill-after-switch", "0.3.2\n", L"bridge-0.3.2.exe"}}) {
+    for (const Case& k : {Case{L"kill-after-aside", "0.3.2103\n", L"bridge-0.3.2103.exe"},
+                          Case{L"kill-after-publish", "0.3.2103\n", L"bridge-0.3.2103.exe"},
+                          Case{L"kill-after-switch", "0.6.2\n", L"bridge-0.6.2.exe"}}) {
         std::wstring s = TempDir(std::wstring(L"e2e-bridge-") + k.fault), root = s + L"\\root", feed = s + L"\\feed";
         Canaries c;
         InstalledWithBridge(root, c);
         MkDirs(s + L"\\store");
         LiveBridge agent(BinBridge(root), s + L"\\store");
-        FeedWithBridge(feed, Fx(L"fake-0.3.2.exe"), "0.3.2", Fx(L"bridge-0.3.2.exe"));
+        FeedWithBridge(feed, Fx(L"fake-0.6.2.exe"), "0.6.2", Fx(L"bridge-0.6.2.exe"));
         SetFault(k.fault);
         CHECK(Update(root, feed) == 0);
         SetFault(nullptr);
@@ -617,10 +617,10 @@ void TestBridgeKills() {
         CHECK(BinIs(root, k.binAfterRepair));
         CHECK(agent.Alive() && agent.Answers(2));
         CHECK(c.Same(root + L"\\data"));
-        if (std::string(k.current) == "0.3.1\n") {  // reinstall after the crash
+        if (std::string(k.current) == "0.3.2103\n") {  // reinstall after the crash
             CHECK(Update(root, feed) == 0);
             CHECK(WaitFor(root + L"\\updates\\last-result", "status installed", 60000));
-            CHECK(BinIs(root, L"bridge-0.3.2.exe") && ReadText(root + L"\\current") == "0.3.2\n");
+            CHECK(BinIs(root, L"bridge-0.6.2.exe") && ReadText(root + L"\\current") == "0.6.2\n");
         }
     }
 }
@@ -629,21 +629,21 @@ void TestBridgePortableFirstInstallAndRollback() {
     {
         std::wstring s = TempDir(L"e2e-bridge-portable"), root = s + L"\\root", feed = s + L"\\feed", portable = s + L"\\portable";
         MkDirs(portable);
-        Copy(Fx(L"fake-0.3.1.exe"), portable + L"\\browser.exe");
-        FeedWithBridge(feed, Fx(L"fake-0.3.2.exe"), "0.3.2", Fx(L"bridge-0.3.2.exe"));
+        Copy(Fx(L"fake-0.3.2103.exe"), portable + L"\\browser.exe");
+        FeedWithBridge(feed, Fx(L"fake-0.6.2.exe"), "0.6.2", Fx(L"bridge-0.6.2.exe"));
         CHECK(Run(portable + L"\\browser.exe", L"--update \"" + root + L"\" \"" + feed + L"\"", 60000) == 0);
         CHECK(WaitFor(root + L"\\updates\\last-result", "status installed", 60000));
-        CHECK(BinIs(root, L"bridge-0.3.2.exe"));
+        CHECK(BinIs(root, L"bridge-0.6.2.exe"));
         CHECK(!UP::IsReparsePoint(root + L"\\bin"));
     }
     {
         std::wstring s = TempDir(L"e2e-bridge-portable-rollback"), root = s + L"\\root", feed = s + L"\\feed", portable = s + L"\\portable";
         MkDirs(portable);
-        Copy(Fx(L"fake-0.3.1.exe"), portable + L"\\browser.exe");
-        FeedWithBridge(feed, Fx(L"fake-0.3.2-crash.exe"), "0.3.2", Fx(L"bridge-0.3.2.exe"));
+        Copy(Fx(L"fake-0.3.2103.exe"), portable + L"\\browser.exe");
+        FeedWithBridge(feed, Fx(L"fake-0.6.2-crash.exe"), "0.6.2", Fx(L"bridge-0.6.2.exe"));
         CHECK(Run(portable + L"\\browser.exe", L"--update \"" + root + L"\" \"" + feed + L"\"", 60000) == 0);
         CHECK(WaitFor(root + L"\\updates\\last-result", "status failed", 60000));
-        CHECK(WaitFor(root + L"\\fake-launches.txt", "start 0.3.1 phase=0", 20000));
+        CHECK(WaitFor(root + L"\\fake-launches.txt", "start 0.3.2103 phase=0", 20000));
         CHECK(!UP::PathExists(root + L"\\current"));
         CHECK(!UP::PathExists(BinBridge(root)));  // no current version: no bridge left from the failed one
     }
@@ -656,11 +656,11 @@ void TestBridgeBinJunctionRefused() {
     MkDirs(elsewhere);
     WriteText(elsewhere + L"\\keep.txt", "untouched");
     CHECK(CreateJunction(root + L"\\bin", elsewhere));
-    FeedWithBridge(feed, Fx(L"fake-0.3.2.exe"), "0.3.2", Fx(L"bridge-0.3.2.exe"));
+    FeedWithBridge(feed, Fx(L"fake-0.6.2.exe"), "0.6.2", Fx(L"bridge-0.6.2.exe"));
     CHECK(Update(root, feed) == 0);
     CHECK(WaitFor(root + L"\\updates\\last-result", "status failed", 60000));
     CHECK(ReadText(root + L"\\updates\\last-result").find("bridge-publish") != std::string::npos);
-    CHECK(ReadText(root + L"\\current") == "0.3.1\n");
+    CHECK(ReadText(root + L"\\current") == "0.3.2103\n");
     CHECK(!UP::PathExists(elsewhere + L"\\browser-annotations-mcp.exe"));
     CHECK(ReadText(elsewhere + L"\\keep.txt") == "untouched");
     RemoveDirectoryW((root + L"\\bin").c_str());  // the junction only
@@ -673,22 +673,22 @@ void TestBridgeJunctionAboveSource() {
     Canaries c;
     InstalledWithBridge(root, c);
     MkDirs(outside + L"\\assets\\bin");
-    Copy(Fx(L"bridge-0.3.3.exe"), outside + L"\\assets\\bin\\browser-annotations-mcp.exe");  // external canary
+    Copy(Fx(L"bridge-0.6.10.exe"), outside + L"\\assets\\bin\\browser-annotations-mcp.exe");  // external canary
     const std::string canary = HashOf(outside + L"\\assets\\bin\\browser-annotations-mcp.exe");
-    std::wstring assets = root + L"\\versions\\0.3.1\\assets";
+    std::wstring assets = root + L"\\versions\\0.3.2103\\assets";
     DeleteFileW((assets + L"\\bin\\browser-annotations-mcp.exe").c_str());
     RemoveDirectoryW((assets + L"\\bin").c_str());
-    std::wstring keep = root + L"\\versions\\0.3.1\\assets-real";
+    std::wstring keep = root + L"\\versions\\0.3.2103\\assets-real";
     CHECK(MoveFileExW(assets.c_str(), keep.c_str(), 0));
     CHECK(CreateJunction(assets, outside + L"\\assets"));
-    // bin holds 0.3.1 bytes; a launcher start must not replace them with the external file.
+    // bin holds 0.3.2103 bytes; a launcher start must not replace them with the external file.
     CHECK(Run(root + L"\\browser.exe", L"--echo src-junction", 10000) == 0);
-    CHECK(WaitFor(root + L"\\fake-launches.txt", "echo 0.3.1 [src-junction]", 10000));
-    CHECK(BinIs(root, L"bridge-0.3.1.exe"));
+    CHECK(WaitFor(root + L"\\fake-launches.txt", "echo 0.3.2103 [src-junction]", 10000));
+    CHECK(BinIs(root, L"bridge-0.3.2103.exe"));
     // Same with bin empty: still nothing published from outside.
     DeleteFileW(BinBridge(root).c_str());
     CHECK(Run(root + L"\\browser.exe", L"--echo src-junction-2", 10000) == 0);
-    CHECK(WaitFor(root + L"\\fake-launches.txt", "echo 0.3.1 [src-junction-2]", 10000));
+    CHECK(WaitFor(root + L"\\fake-launches.txt", "echo 0.3.2103 [src-junction-2]", 10000));
     CHECK(!UP::PathExists(BinBridge(root)));
     CHECK(HashOf(outside + L"\\assets\\bin\\browser-annotations-mcp.exe") == canary);
     RemoveDirectoryW(assets.c_str());  // the junction only
@@ -704,34 +704,34 @@ void TestLauncherBinJunction() {
     WriteText(elsewhere + L"\\keep.txt", "untouched");
     CHECK(CreateJunction(root + L"\\bin", elsewhere));
     CHECK(Run(root + L"\\browser.exe", L"--echo bin-junction", 10000) == 0);
-    CHECK(WaitFor(root + L"\\fake-launches.txt", "echo 0.3.1 [bin-junction]", 10000));
+    CHECK(WaitFor(root + L"\\fake-launches.txt", "echo 0.3.2103 [bin-junction]", 10000));
     CHECK(!UP::PathExists(elsewhere + L"\\browser-annotations-mcp.exe") && !UP::PathExists(elsewhere + L"\\.publish-lock"));
     CHECK(ReadText(elsewhere + L"\\keep.txt") == "untouched");
     RemoveDirectoryW((root + L"\\bin").c_str());
 }
 
 // Review P2-2: real concurrency. The install pauses between publishing bin and switching `current`, holding the
-// bin lock; a launcher started meanwhile waits, then reads `current` again under the lock: it launches 0.3.2 and
-// leaves bin on 0.3.2 (a stale 0.3.1 read would have reverted bin to 0.3.1).
+// bin lock; a launcher started meanwhile waits, then reads `current` again under the lock: it launches 0.6.2 and
+// leaves bin on 0.6.2 (a stale 0.3.2103 read would have reverted bin to 0.3.2103).
 void TestLauncherInstallBarrier() {
     std::wstring s = TempDir(L"e2e-launcher-barrier"), root = s + L"\\root", feed = s + L"\\feed";
     Canaries c;
     InstalledWithBridge(root, c);
-    FeedWithBridge(feed, Fx(L"fake-0.3.2.exe"), "0.3.2", Fx(L"bridge-0.3.2.exe"));
+    FeedWithBridge(feed, Fx(L"fake-0.6.2.exe"), "0.6.2", Fx(L"bridge-0.6.2.exe"));
     SetFault(L"pause-after-publish");
     CHECK(Update(root, feed) == 0);
     SetFault(nullptr);
-    CHECK(WaitFor(root + L"\\updates\\helper.log", "bridge published to bin for 0.3.2", 60000));
-    CHECK(ReadText(root + L"\\current") == "0.3.1\n");  // inside the window
+    CHECK(WaitFor(root + L"\\updates\\helper.log", "bridge published to bin for 0.6.2", 60000));
+    CHECK(ReadText(root + L"\\current") == "0.3.2103\n");  // inside the window
     const ULONGLONG t0 = GetTickCount64();
     CHECK(Run(root + L"\\browser.exe", L"--echo barrier", 30000) == 0);
     const ULONGLONG waited = GetTickCount64() - t0;
     std::printf("launcher waited %llu ms for the install's bin lock\n", (unsigned long long)waited);
     CHECK(waited >= 1000);
-    CHECK(WaitFor(root + L"\\fake-launches.txt", "echo 0.3.2 [barrier]", 10000));
-    CHECK(ReadText(root + L"\\fake-launches.txt").find("echo 0.3.1 [barrier]") == std::string::npos);
+    CHECK(WaitFor(root + L"\\fake-launches.txt", "echo 0.6.2 [barrier]", 10000));
+    CHECK(ReadText(root + L"\\fake-launches.txt").find("echo 0.3.2103 [barrier]") == std::string::npos);
     CHECK(WaitFor(root + L"\\updates\\last-result", "status installed", 60000));
-    CHECK(BinIs(root, L"bridge-0.3.2.exe") && ReadText(root + L"\\current") == "0.3.2\n");
+    CHECK(BinIs(root, L"bridge-0.6.2.exe") && ReadText(root + L"\\current") == "0.6.2\n");
 }
 
 // Review finding 3: first transition from an install whose launcher predates the bridge (helper built from
@@ -741,23 +741,23 @@ void TestFirstTransitionOldLauncher() {
     {
         std::wstring s = TempDir(L"e2e-old-launcher-kill"), root = s + L"\\root", feed = s + L"\\feed";
         Canaries c;
-        InstalledLayout(root, c);  // 0.3.1 without bridge, no bin
+        InstalledLayout(root, c);  // 0.3.2103 without bridge, no bin
         Copy(Fx(L"update-helper-preB.exe"), root + L"\\browser.exe");
-        FeedWithBridge(feed, Fx(L"fake-0.3.2.exe"), "0.3.2", Fx(L"bridge-0.3.2.exe"));
+        FeedWithBridge(feed, Fx(L"fake-0.6.2.exe"), "0.6.2", Fx(L"bridge-0.6.2.exe"));
         SetFault(L"kill-after-publish");
         CHECK(Update(root, feed) == 0);
         SetFault(nullptr);
-        CHECK(WaitFor(root + L"\\updates\\helper.log", "bridge published to bin for 0.3.2", 60000));
+        CHECK(WaitFor(root + L"\\updates\\helper.log", "bridge published to bin for 0.6.2", 60000));
         CHECK(HelperGone(root, 60000));
-        CHECK(ReadText(root + L"\\current") == "0.3.1\n");
-        CHECK(BinIs(root, L"bridge-0.3.2.exe"));                                   // the mismatch the review found
+        CHECK(ReadText(root + L"\\current") == "0.3.2103\n");
+        CHECK(BinIs(root, L"bridge-0.6.2.exe"));                                   // the mismatch the review found
         CHECK(HashOf(root + L"\\browser.exe") == HashOf(Fx(L"update-helper.exe")));  // launcher already replaced
         CHECK(Run(root + L"\\browser.exe", L"--echo old-launcher", 10000) == 0);
-        CHECK(WaitFor(root + L"\\fake-launches.txt", "echo 0.3.1 [old-launcher]", 10000));
-        CHECK(!UP::PathExists(BinBridge(root)));  // 0.3.1 ships no bridge: none left in bin
+        CHECK(WaitFor(root + L"\\fake-launches.txt", "echo 0.3.2103 [old-launcher]", 10000));
+        CHECK(!UP::PathExists(BinBridge(root)));  // 0.3.2103 ships no bridge: none left in bin
         CHECK(Update(root, feed) == 0);
         CHECK(WaitFor(root + L"\\updates\\last-result", "status installed", 60000));
-        CHECK(BinIs(root, L"bridge-0.3.2.exe") && ReadText(root + L"\\current") == "0.3.2\n");
+        CHECK(BinIs(root, L"bridge-0.6.2.exe") && ReadText(root + L"\\current") == "0.6.2\n");
     }
     {
         // Launcher cannot be replaced (busy): the install aborts before publishing anything.
@@ -765,14 +765,14 @@ void TestFirstTransitionOldLauncher() {
         Canaries c;
         InstalledLayout(root, c);
         Copy(Fx(L"update-helper-preB.exe"), root + L"\\browser.exe");
-        FeedWithBridge(feed, Fx(L"fake-0.3.2.exe"), "0.3.2", Fx(L"bridge-0.3.2.exe"));
+        FeedWithBridge(feed, Fx(L"fake-0.6.2.exe"), "0.6.2", Fx(L"bridge-0.6.2.exe"));
         SetFault(L"launcher-busy");
         CHECK(Update(root, feed) == 0);
         SetFault(nullptr);
         CHECK(WaitFor(root + L"\\updates\\last-result", "status failed", 60000));
         CHECK(ReadText(root + L"\\updates\\last-result").find("launcher busy") != std::string::npos);
         CHECK(HelperGone(root, 30000));
-        CHECK(ReadText(root + L"\\current") == "0.3.1\n");
+        CHECK(ReadText(root + L"\\current") == "0.3.2103\n");
         CHECK(!UP::PathExists(BinBridge(root)));
         CHECK(HashOf(root + L"\\browser.exe") == HashOf(Fx(L"update-helper-preB.exe")));
     }
@@ -796,7 +796,7 @@ struct PortableAgent {
         installedLog = root + L"\\fake-launches.txt";
         MkDirs(portable + L"\\assets\\bin");
         MkDirs(s + L"\\root");  // the portable fake browser's log folder
-        Copy(Fx(L"fake-0.3.1.exe"), portable + L"\\browser.exe");
+        Copy(Fx(L"fake-0.3.2103.exe"), portable + L"\\browser.exe");
         Copy(Fx(L"bridge-release.exe"), portable + L"\\" + BridgeRel);
         BA::Annotation a;
         a.site = "https://boutique.test";
@@ -867,7 +867,7 @@ void TestMigrationCommitWithLiveAgent() {
     const std::wstring feed = t.s + L"\\feed", feed3 = t.s + L"\\feed3";
     const std::string token = t.Claim(1);
     CHECK(!token.empty() && t.LeaseIn(t.Source()) == token);
-    FeedWithBridge(feed, Fx(L"fake-0.3.2.exe"), "0.3.2", Fx(L"bridge-0.3.2.exe"));
+    FeedWithBridge(feed, Fx(L"fake-0.6.2.exe"), "0.6.2", Fx(L"bridge-0.6.2.exe"));
     CHECK(t.Update(feed) == 0);
     CHECK(WaitFor(t.root + L"\\updates\\last-result", "status installed", 60000));
     CHECK(CommittedWithin(t, 60000));
@@ -879,9 +879,9 @@ void TestMigrationCommitWithLiveAgent() {
     CHECK(t.StatusIn(t.Installed()) == BA::Status::Resolved);
     CHECK(t.StatusIn(t.Source()) == BA::Status::Claimed);  // the abandoned source is left as it was
     // Two later updates: the redirect stays valid (record + same forward rules), the store is intact.
-    FeedWithBridge(feed3, Fx(L"fake-0.3.3.exe"), "0.3.3", Fx(L"bridge-0.3.3.exe"));
-    CHECK(Run(t.root + L"\\versions\\0.3.2\\browser.exe", L"--update \"" + t.root + L"\" \"" + feed3 + L"\"", 60000) == 0);
-    CHECK(WaitFor(t.root + L"\\updates\\last-result", "version 0.3.3", 60000));
+    FeedWithBridge(feed3, Fx(L"fake-0.6.10.exe"), "0.6.10", Fx(L"bridge-0.6.10.exe"));
+    CHECK(Run(t.root + L"\\versions\\0.6.2\\browser.exe", L"--update \"" + t.root + L"\" \"" + feed3 + L"\"", 60000) == 0);
+    CHECK(WaitFor(t.root + L"\\updates\\last-result", "version 0.6.10", 60000));
     CHECK(WaitFor(t.root + L"\\updates\\last-result", "status installed", 60000));
     const std::string list = t.agent->Tool(3, "browser_annotation_get", "{\"id\":\"" + t.id + "\"}");
     CHECK(!IsError(list) && list.find("Bouton corrig") != std::string::npos);
@@ -895,7 +895,7 @@ void TestMigrationKillBeforeCommit() {
     const std::wstring feed = t.s + L"\\feed";
     const std::string first = t.Claim(1);
     CHECK(!first.empty());
-    FeedWithBridge(feed, Fx(L"fake-0.3.2.exe"), "0.3.2", Fx(L"bridge-0.3.2.exe"));
+    FeedWithBridge(feed, Fx(L"fake-0.6.2.exe"), "0.6.2", Fx(L"bridge-0.6.2.exe"));
     SetFault(L"kill-before-commit");
     CHECK(t.Update(feed) == 0);
     SetFault(nullptr);
@@ -934,7 +934,7 @@ void TestMigrationKillBeforeCommit() {
     CHECK(BA::Store(t.Installed()).WriteAnnotation(other, nullptr, false).code == BA::Code::Busy);  // installed copy frozen
     // Bounded recovery at the next launcher start.
     CHECK(Run(t.root + L"\\browser.exe", L"--echo recover", 10000) == 0);
-    CHECK(WaitFor(t.installedLog, "echo 0.3.2 [recover]", 10000));
+    CHECK(WaitFor(t.installedLog, "echo 0.6.2 [recover]", 10000));
     CHECK(t.RecordState() == "committed");
     CHECK(t.LeaseIn(t.Installed()) == second);  // nothing written after the crash was lost
     CHECK(!IsError(t.Resolve(4, second)));
@@ -945,10 +945,10 @@ void TestMigrationRollbackNeverRedirects() {
     PortableAgent t(L"e2e-mig-rollback");
     const std::wstring feed = t.s + L"\\feed";
     const std::string token = t.Claim(1);
-    FeedWithBridge(feed, Fx(L"fake-0.3.2-crash.exe"), "0.3.2", Fx(L"bridge-0.3.2.exe"));
+    FeedWithBridge(feed, Fx(L"fake-0.6.2-crash.exe"), "0.6.2", Fx(L"bridge-0.6.2.exe"));
     CHECK(t.Update(feed) == 0);
     CHECK(WaitFor(t.root + L"\\updates\\last-result", "status failed", 60000));
-    CHECK(WaitFor(t.portableLog, "start 0.3.1 phase=0", 20000));
+    CHECK(WaitFor(t.portableLog, "start 0.3.2103 phase=0", 20000));
     CHECK(!UP::PathExists(t.root + L"\\data"));  // the stale pointer left in the source freezes nothing (no record)
     CHECK(!IsError(t.Resolve(2, token)));
     CHECK(t.StatusIn(t.Source()) == BA::Status::Resolved);
@@ -959,7 +959,7 @@ void TestMigrationRollbackNeverRedirects() {
 void TestMigrationBusyDuringCopy() {
     PortableAgent t(L"e2e-mig-busy");
     const std::wstring feed = t.s + L"\\feed";
-    FeedWithBridge(feed, Fx(L"fake-0.3.2.exe"), "0.3.2", Fx(L"bridge-0.3.2.exe"));
+    FeedWithBridge(feed, Fx(L"fake-0.6.2.exe"), "0.6.2", Fx(L"bridge-0.6.2.exe"));
     SetFault(L"pause-after-migration");
     CHECK(t.Update(feed) == 0);
     SetFault(nullptr);
@@ -983,7 +983,7 @@ void TestMigrationGateUnusable() {
     const std::wstring feed = t.s + L"\\feed";
     DeleteFileW((t.Source() + L".write-gate").c_str());
     CHECK(CreateDirectoryW((t.Source() + L".write-gate").c_str(), nullptr));
-    FeedWithBridge(feed, Fx(L"fake-0.3.2.exe"), "0.3.2", Fx(L"bridge-0.3.2.exe"));
+    FeedWithBridge(feed, Fx(L"fake-0.6.2.exe"), "0.6.2", Fx(L"bridge-0.6.2.exe"));
     CHECK(t.Update(feed) == 0);
     CHECK(WaitFor(t.root + L"\\updates\\last-result", "status failed", 60000));
     CHECK(ReadText(t.root + L"\\updates\\last-result").find("annotations-gate-unusable") != std::string::npos);
@@ -1000,7 +1000,7 @@ void TestMigrationCommitWriteFails() {
     PortableAgent t(L"e2e-mig-commit-fails");
     const std::wstring feed = t.s + L"\\feed";
     const std::string first = t.Claim(1);
-    FeedWithBridge(feed, Fx(L"fake-0.3.2.exe"), "0.3.2", Fx(L"bridge-0.3.2.exe"));
+    FeedWithBridge(feed, Fx(L"fake-0.6.2.exe"), "0.6.2", Fx(L"bridge-0.6.2.exe"));
     SetFault(L"commit-write");
     CHECK(t.Update(feed) == 0);
     SetFault(nullptr);
@@ -1011,7 +1011,7 @@ void TestMigrationCommitWriteFails() {
     const std::string second = t.Claim(3);
     CHECK(!second.empty() && t.LeaseIn(t.Source()) == second);
     CHECK(Run(t.root + L"\\browser.exe", L"--echo recover", 10000) == 0);
-    CHECK(WaitFor(t.installedLog, "echo 0.3.2 [recover]", 10000));
+    CHECK(WaitFor(t.installedLog, "echo 0.6.2 [recover]", 10000));
     CHECK(t.RecordState() == "committed" && t.LeaseIn(t.Installed()) == second);
     CHECK(!IsError(t.Resolve(4, second)) && t.StatusIn(t.Installed()) == BA::Status::Resolved);
     BA::Annotation late;
@@ -1028,7 +1028,7 @@ void TestMigrationPreSwitchKillThenFailedRetry() {
     PortableAgent t(L"e2e-mig-preswitch");
     const std::wstring feed = t.s + L"\\feed";
     const std::string first = t.Claim(1);
-    FeedWithBridge(feed, Fx(L"fake-0.3.2.exe"), "0.3.2", Fx(L"bridge-0.3.2.exe"));
+    FeedWithBridge(feed, Fx(L"fake-0.6.2.exe"), "0.6.2", Fx(L"bridge-0.6.2.exe"));
     SetFault(L"kill-after-migration");
     CHECK(t.Update(feed) == 0);
     SetFault(nullptr);
