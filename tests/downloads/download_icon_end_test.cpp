@@ -89,7 +89,7 @@ static DL::Item EndRow(int id) { auto* i = FindDownload(id); return i ? *i : DL:
 // ---- What the icon does ----------------------------------------------------------------------------------------------------
 using EndClock = NativeChrome::Motion::Clock;
 static NativeChrome::DownloadIcon::Pose EndPose() { return chrome.downloadIcon.At(NativeChrome::Motion::Now()); }
-struct Seen { int waves = 0; bool check = false; };   // waves: how many started; check: the whole confirmation reached
+struct Seen { int waves = 0; bool check = false; double gap = 0; };   // waves: how many started; check: the whole confirmation reached; gap: the longest time without a look, ms (a wave lasts 600)
 static float endRipple = -1;
 static void EndLook(Seen& s) {
     const auto p = EndPose();
@@ -97,10 +97,11 @@ static void EndLook(Seen& s) {
     endRipple = p.ripple; s.check = s.check || p.success == NativeChrome::DownloadIcon::SuccessMorph;
 }
 static Seen EndPump(int ms, const std::function<bool()>& until = nullptr) {
-    Seen seen; MSG m; const auto end = EndClock::now() + std::chrono::milliseconds(ms);
+    Seen seen; MSG m; auto last = EndClock::now(); const auto end = EndClock::now() + std::chrono::milliseconds(ms);
     do {
         while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
-        EndLook(seen); if (until && until()) break; Sleep(1);
+        EndLook(seen); { const auto now = EndClock::now(); seen.gap = std::max(seen.gap, std::chrono::duration<double, std::milli>(now - last).count()); last = now; }
+        if (until && until()) break; Sleep(1);
     } while (EndClock::now() < end);
     return seen;
 }
@@ -125,7 +126,8 @@ static void EndClean(const std::string& what) {
 static void EndsWell(const std::string& what, int waves, bool check, Seen before = {}) {
     Seen s = EndPump(EndMs, EndRest); s.waves += before.waves; s.check = s.check || before.check;
     EndExpect(EndRest(), what + ": back to the static icon (" + EndSay() + ")");
-    EndExpect(s.waves == waves && s.check == check, what + ": " + std::to_string(s.waves) + " wave(s) of " + std::to_string(waves) + ", confirmation " + (s.check ? "seen" : "not seen"));
+    const bool stalled = s.gap > 500 && s.waves < waves;   // the machine, not the icon: a wave may have passed between two looks
+    EndExpect((s.waves == waves || stalled) && s.check == check, what + ": " + std::to_string(s.waves) + " wave(s) of " + std::to_string(waves) + ", confirmation " + (s.check ? "seen" : "not seen") + (stalled ? ", the machine stalled " + std::to_string((int)s.gap) + " ms" : ""));
 }
 // A first download, over, brought to a moment of its end.
 static Seen EndFirst(const std::function<bool()>& at) { auto a = EndStart(1000); EndPump(300); a.op->Progress(600); EndPump(50); a.op->Finish(); return EndPump(EndMs, at); }

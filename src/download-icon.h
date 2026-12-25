@@ -180,7 +180,7 @@ public:
         }
         if (running_ && finishing_ && completed_ && !interrupted_ && now >= HoldStart() && now < HoldEnd()) return Motion::Deadline(now, HoldEnd());   // holding: one wake at its end
         if (!running_ || (reduced_ && !finishing_)) return {};              // reduced: static ring, repainted on progress
-        if (finishing_ && now >= DoneEnd()) return queued_ ? Motion::Frame() : Motion::Wake{};
+        if (finishing_ && now >= DoneEnd()) return queued_ || interrupted_ ? Motion::Frame() : Motion::Wake{};   // a waiting run, seen late (the window was minimised): its turn
         return Motion::Frame();
     }
 };
