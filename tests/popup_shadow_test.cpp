@@ -174,6 +174,7 @@ int wmain(int argc, wchar_t** argv) {
     DownloadsUI::Popover downloads; downloads.Create(hi, backdrop, root, &items, {}); windows.push_back({"DownloadsUI::Popover", downloads.Window(), true});
     DownloadsUI::Drawer downloadsDrawer; downloadsDrawer.Create(hi, backdrop, root, &items, {}); windows.push_back({"DownloadsUI::Drawer", downloadsDrawer.Window(), false});
     AddressBar::History history; HistoryUI::Drawer historyDrawer; historyDrawer.Create(hi, backdrop, root, &history, {}); windows.push_back({"HistoryUI::Drawer", historyDrawer.Window(), false});
+    HistoryUI::Popover latest; latest.Create(hi, backdrop, root, &history, {}); windows.push_back({"HistoryUI::Popover", latest.Window(), true});
     BrowserSettings::State settings; SettingsUI::Drawer settingsDrawer; settingsDrawer.Create(hi, backdrop, root, &settings, {}); windows.push_back({"SettingsUI::Drawer", settingsDrawer.Window(), false});
     Bookmarks::Store store; BookmarksUI::Drawer bookmarksDrawer; bookmarksDrawer.Create(hi, backdrop, root, &store, {}); windows.push_back({"BookmarksUI::Drawer", bookmarksDrawer.Window(), false});
     Chrome factories; factories.InitOffscreen(root, 96, 16, 16);
@@ -204,7 +205,7 @@ int wmain(int argc, wchar_t** argv) {
         Check(answered, "OriginPrompt: Abort answered done");
     }
     dialog.Dispose(); prompt.Dispose(); demo.Dispose(); toast.Dispose(); popover.Dispose(); suggestions.Dispose(); downloads.Dispose(); downloadsDrawer.Dispose();
-    historyDrawer.Dispose(); settingsDrawer.Dispose(); bookmarksDrawer.Dispose(); bubble.Dispose(); overlay.Dispose(); factories.Dispose();
+    historyDrawer.Dispose(); latest.Dispose(); settingsDrawer.Dispose(); bookmarksDrawer.Dispose(); bubble.Dispose(); overlay.Dispose(); factories.Dispose();
     DestroyWindow(backdrop);
     std::printf("%d checks, %d failures\n", checks, failures);
     CoUninitialize();
