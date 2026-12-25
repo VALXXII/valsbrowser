@@ -509,6 +509,11 @@ def existing_fixtures() -> None:
             [ROOT, downloads_evidence])
     # Screen readers: a download finished, failed, blocked or held is said once, several together as one message (no window)
     fixture('download_announce_test', [*STRICT, 'tests/downloads/download_announce_test.cpp'])
+    # The toolbar icon at the end of a download (#254): wave, confirmation, static icon, for every ending and whatever starts
+    # meanwhile. src/main.cpp's own download path and frame clock, on a desktop that is never displayed.
+    download_end_out = ROOT / 'build/download-icon-end'
+    download_end_out.mkdir(parents=True, exist_ok=True)
+    hosted('download_icon_end_test', [ROOT, download_end_out])
     # Browsing history drawer opened by the toolbar button (same line as test-history.ps1)
     history_evidence = ROOT / 'build/history-qa'
     history_evidence.mkdir(parents=True, exist_ok=True)
