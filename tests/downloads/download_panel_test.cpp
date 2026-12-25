@@ -494,7 +494,42 @@ static int CancelSurfaceChecks(const std::wstring& root) {
         }
         // 3. Pointer: the Cancel lane cancels THAT row; the name area does nothing (no accidental cancel / open).
         const float k = GetDpiForWindow(host->Window()) / 96.f;
-        auto click = [&](float x, float y) { const LPARAM lp = MAKELPARAM(static_cast<int>(x * k), static_cast<int>(y * k)); SendMessageW(host->Window(), WM_MOUSEMOVE, 0, lp); SendMessageW(host->Window(), WM_LBUTTONDOWN, MK_LBUTTON, lp); SendMessageW(host->Window(), WM_LBUTTONUP, 0, lp); };
+        auto click = [&](float x, float y) { const LPARAM lp = MAKELPARAM(static_cast<int>(x * k), static_cast<int>(y * k)); SendMessageW(host->Window(), WM_MOUSEMOVE, 0, lp); Sleep(130); host->PaintForTest();   // the hand reaches the button, which shows meanwhile
+            SendMessageW(host->Window(), WM_LBUTTONDOWN, MK_LBUTTON, lp); SendMessageW(host->Window(), WM_LBUTTONUP, 0, lp); };
+        // 2b. Ticket 251: a press on a button nobody saw yet only shows the row's buttons; the next one acts.
+        for (const bool reduced : {true, false}) {
+            host->SetReducedMotion(reduced); const char* how = reduced ? "reduced motion" : "with motion";
+            const auto spot = [&](const wchar_t* id, int item) { for (const auto& n : nodes) if (n.automationId == id && n.parent == UI::Host::RowKeyBaseForTest() + item) return MAKELPARAM((n.bounds.left + n.bounds.right) / 2 - w.left, (n.bounds.top + n.bounds.bottom) / 2 - w.top); return MAKELPARAM(-1, -1); };
+            const auto press = [&](LPARAM at) { SendMessageW(host->Window(), WM_LBUTTONDOWN, MK_LBUTTON, at); SendMessageW(host->Window(), WM_LBUTTONUP, 0, at); };
+            const auto leave = [&] { SendMessageW(host->Window(), WM_MOUSELEAVE, 0, 0); Sleep(160); host->PaintForTest(); };
+            struct Case { const wchar_t* id; int item; Action action; };
+            bool shown = true, acts = true, unpainted = true, touch = true, once = true, hides = true;
+            for (const Case& c : {Case{L"DownloadCancel", 1, Action::Cancel}, Case{L"DownloadPause", 1, Action::Pause}, Case{L"DownloadShowInFolder", 3, Action::ShowInFolder}, Case{L"DownloadRemove", 4, Action::Remove}}) {
+                const LPARAM at = spot(c.id, c.item); leave(); fired.clear();
+                SendMessageW(host->Window(), WM_MOUSEMOVE, 0, at); press(at); shown = shown && fired.empty() && revealed(c.item);
+                Sleep(130); host->PaintForTest(); press(at); acts = acts && fired.size() == 1 && fired[0] == std::pair<int, Action>{c.item, c.action};
+                leave(); hides = hides && revealed(0); fired.clear();
+                SendMessageW(host->Window(), WM_MOUSEMOVE, 0, at); Sleep(300); press(at); unpainted = unpainted && fired.empty();   // time went by, nothing was painted
+                leave(); fired.clear(); const LPARAM mouse = SetMessageExtraInfo(0xFF515780);   // a finger: Windows takes the pointer away after each tap
+                SendMessageW(host->Window(), WM_MOUSEMOVE, 0, at); press(at); SendMessageW(host->Window(), WM_MOUSELEAVE, 0, 0); touch = touch && fired.empty() && revealed(c.item);
+                Sleep(300); host->PaintForTest(); SendMessageW(host->Window(), WM_MOUSEMOVE, 0, at); press(at); once = once && fired.size() == 1 && fired[0].second == c.action;
+                SetMessageExtraInfo(mouse); leave();
+            }
+            std::printf("     %s, %s\n", name, how);
+            expect(shown, "a press as fast as the pointer: the buttons show, nothing is cancelled, paused, removed or opened");
+            expect(acts, "the next press acts, once"); expect(hides, "the mouse gone: the buttons hide again");
+            expect(unpainted, "a button that was not painted yet does not act, however long ago the pointer came");
+            expect(touch, "a tap shows the buttons, which stay for the next one"); expect(once, "the next tap acts, once");
+        }
+        host->SetReducedMotion(true); fired.clear(); SendMessageW(host->Window(), WM_MOUSELEAVE, 0, 0);
+        {   bool found = false; for (const auto locale : {I18n::Locale::Fr, I18n::Locale::En}) {   // the link's width follows its label
+                I18n::SetForProcess(locale); const auto labelled = host->AccessibleNodes(); const auto* link = static_cast<const Accessibility::Node*>(nullptr);
+                for (const auto& n : labelled) if (n.automationId == L"DownloadsViewAll") link = &n;
+                if (!link) continue;
+                found = true; Chrome measure; const bool ready = SUCCEEDED(measure.InitOffscreen(root, 96, 300, 100));
+                const float text = ready ? measure.TextWidth(TR(downloads_view_all), Panel::line, false, false, -.16f) : 0, wide = (link->bounds.right - link->bounds.left) * 96.f / GetDpiForWindow(host->Window());
+                expect(link->name == (locale == I18n::Locale::Fr ? L"Voir tout" : L"View all") && text > 0 && std::abs(wide - text - 8) < 2, locale == I18n::Locale::Fr ? "fr: the link is « Voir tout », as wide as its text" : "en: the link is « View all », as wide as its text"); }
+            I18n::SetForProcess(I18n::Locale::En); expect(found == (surface == 0), "the link is in the popover only"); }
         if (cancel1 && pause1) {
             const float cx = (cancel1->bounds.left + cancel1->bounds.right) / 2.f - w.left, cy = (cancel1->bounds.top + cancel1->bounds.bottom) / 2.f - w.top;
             fired.clear(); click(cx / k, cy / k);
@@ -772,12 +807,13 @@ static int DragChecks(const std::wstring& root, const std::wstring& out) {
     items[0].id = 1; items[0].state = State::Completed; items[0].path = file;
     items[1].id = 2; items[1].state = State::InProgress; items[1].received = 10; items[1].total = 100; items[1].path = L"C:\\d\\running.zip";
     items[2].id = 3; items[2].state = State::Completed; items[2].path = out + L"\\never there.bin";
-    std::vector<std::pair<int, Action>> fired; int drags = 0, gone = 0, ended = 0; std::wstring dragged; bool stayed = false, busy = false; UI::Popover pop; UI::Drawer drawer;
+    std::vector<std::pair<int, Action>> fired; int drags = 0, gone = 0, ended = 0; HRESULT refuse = S_OK, told = S_OK; std::wstring dragged; bool stayed = false, busy = false; UI::Popover pop; UI::Drawer drawer;
     UI::Host::Hooks hooks; hooks.schedule = [](Motion::Time) {}; hooks.action = [&](int id, Action a) { fired.push_back({id, a}); };
-    hooks.fileGone = [&](int id) { gone = id; }; hooks.dragged = [&](int, HRESULT, DWORD) { ++ended; };
+    hooks.fileGone = [&](int id) { gone = id; }; hooks.dragged = [&](int, HRESULT hr, DWORD) { ++ended; told = hr; };
     hooks.drag = [&](HWND, PCIDLIST_ABSOLUTE pidl, DWORD* effect) -> HRESULT {
         ++drags; wchar_t p[MAX_PATH]{}; SHGetPathFromIDListW(pidl, p); dragged = p; busy = pop.Busy();
         SendMessageW(pop.Window(), WM_ACTIVATE, WA_INACTIVE, 0); stayed = pop.Visible();   // another program comes to the front during the gesture
+        if (FAILED(refuse)) return refuse;
         *effect = DROPEFFECT_COPY; return DRAGDROP_S_DROP; };
     const bool made = pop.Create(wc.hInstance, owner, root, &items, hooks) && drawer.Create(wc.hInstance, owner, root, &items, hooks); expect(made, "drag: surfaces created");
     if (made) {
@@ -794,6 +830,9 @@ static int DragChecks(const std::wstring& root, const std::wstring& out) {
         gesture(pop, 1, 40, 5000);
         expect(drags == 1 && ended == 1 && fired.empty() && _wcsicmp(dragged.substr(dragged.find_last_of(L'\\') + 1).c_str(), FileName(file).c_str()) == 0, "a finished row dragged: one drag of its file, and the file never opens");
         expect(stayed && busy && pop.Visible() && !pop.Busy(), "the popover stays open during the gesture, even when another program comes to the front");
+        refuse = HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED); gesture(pop, 1, 40, 5000); refuse = S_OK;
+        expect(drags == 1 && told == HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED) && fired.empty() && pop.Visible() && !pop.Busy(), "a drag Windows refuses: told with its reason, the file never opens");
+        expect(!FileDrag::Reason(HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED), 0).empty() && FileDrag::Reason(HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED), 0).back() != L'\n' && FileDrag::Reason(E_FAIL, 0).empty(), "Windows' reason in its own words, none for an « unspecified error »");
         gesture(pop, 1, 40, 0); pump(300, [] { return false; });
         expect(fired.empty(), "dragged and let go at once: never opens the file");
         gesture(pop, 2, 40, 300); expect(drags == 0 && fired.empty(), "a download in progress does not leave");

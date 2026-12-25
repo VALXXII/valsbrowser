@@ -13,6 +13,7 @@
 //  - Out of both for `graceMs`: it closes. A press elsewhere closes it at once.
 //  - One opening per visit: after a press, a closing or a moment when opening was forbidden, the pointer has to leave the
 //    icon and come back. So the click that closes the window never sees it come back under a still pointer.
+//  - Échap (EscapeKey): one press closes the window open at hover and does nothing else, held down or not.
 //  - Only a window opened here is closed here: one opened by a click, by the keyboard or by itself is left alone.
 #include <windows.h>
 #include <algorithm>
@@ -75,6 +76,8 @@ class Machine {
 public:
     // The icon was pressed: this visit belongs to the click.
     void Pressed() { used_ = true; entered_ = -1; }
+    // Closed by the host while open at hover (Échap): the visit is over, a still pointer never brings it back.
+    void Dismissed() { Pressed(); }
     // The pointer is on the icon and may still open the window.
     bool Waiting() const { return entered_ >= 0; }
     Step Update(double now, const Input& in) {
@@ -102,6 +105,21 @@ public:
     }
 };
 
+// Échap while the window is open at hover: the keyboard is elsewhere (the page, a field), the host asks here before anyone
+// else reads the key. One press closes the window and nothing more: its repeats while it stays down are taken too, so what
+// Échap does next (full screen, the annotation mode...) waits for a press of its own. Otherwise the key is left alone.
+class EscapeKey {
+    bool held_ = false;   // the press that was taken is still down
+public:
+    enum class Answer { Leave, Take, Close };   // Take: nobody reads it, nothing closes
+    Answer Down(bool repeat, bool atHover) {
+        if (!repeat) held_ = false;
+        if (held_) return Answer::Take;
+        if (!atHover) return Answer::Leave;
+        held_ = true; return repeat ? Answer::Take : Answer::Close;   // a repeat: held since before (a drag it cancelled)
+    }
+};
+
 // One icon and its window on a host window: reads the pointer and polls it with a timer of the host while it matters.
 class Driver {
 public:
@@ -125,6 +143,7 @@ public:
     void Attach(HWND host, UINT_PTR timer, Hooks hooks) { host_ = host; timer_ = timer; hooks_ = std::move(hooks); }
     void Detach() { Poll(false); host_ = nullptr; hooks_ = {}; }
     void Pressed() { machine_.Pressed(); }
+    void Dismissed() { machine_.Dismissed(); }
     bool Waiting() const { return machine_.Waiting(); }   // the window may open in a moment: no tooltip on the icon
     // The host's mouse moves and leaves, and this driver's timer.
     void Update() {

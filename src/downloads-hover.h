@@ -21,6 +21,17 @@ bool DownloadsHoverAllowed(){
     return !tabDrag.tab&&bandDrag.index<0&&!outerDrag.active&&!sepDrag.active&&!SidebarEdgeDragging();
 }
 bool DownloadsHoverWaiting(){return downloadsHover.Waiting();}
+// Échap, asked before every other use of the key (the message loop, the page's and the chat's keyboards): true when it is
+// ours. The popover open at hover closes, the keyboard stays where it is. A drag of a file reads its own Échap.
+bool DownloadsHoverEscape(UINT key,bool repeat){
+    if(key!=VK_ESCAPE||GetKeyState(VK_CONTROL)<0||GetKeyState(VK_MENU)<0||GetKeyState(VK_SHIFT)<0)return false;
+    static NativeChrome::HoverOpen::EscapeKey escape;using Answer=NativeChrome::HoverOpen::EscapeKey::Answer;
+    const Answer answer=escape.Down(repeat,downloadPanel.AtHover()&&!downloadPanel.Busy());
+    if(answer==Answer::Close)Defer([]{   // never from inside the page's own key event
+        if(halted||!downloadPanel.AtHover()||downloadPanel.Busy())return;
+        downloadsHover.Dismissed();downloadPanel.Hide(false);Log(L"DOWNLOADS open at hover, closed by Escape");});
+    return answer!=Answer::Leave;
+}
 void AttachDownloadsHover(){
     NativeChrome::HoverOpen::Driver::Hooks hooks;
     hooks.icon=[](POINT p,RECT& r){return DownloadsIconAt(p,r);};

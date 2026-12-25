@@ -1,6 +1,6 @@
 """The Downloads popover opened by resting on its icon, and its files dragged out (ticket 251): real window, real pointer.
 
-    python tests/downloads/hover_drag_e2e.py --app <built app dir> --out <dir> [--only top,side,compact,focus,held]
+    python tests/downloads/hover_drag_e2e.py --app <built app dir> --out <dir> [--only top,side,compact,focus,refused,held]
 
 A SCREEN test: it moves the real pointer, presses keys and needs the session's desktop for itself (the server's `screen`
 queue, never the owner's computer). One browser per layout (tabs on top, normal column, compact column), one in Mode Focus,
@@ -10,10 +10,15 @@ one for a file waiting for « Conserver ».
              straight and in diagonal; out of both it closes after the grace; no tooltip over it;
   - click:   right after the hover it stays, with the pointer far away; the next click closes it and it does not come back
              under the still pointer; Ctrl+J the same;
-  - never at hover: a button held, a menu open, « Tout afficher » open, another application in front;
-  - rows:    captures at rest and hovered (download-rest / download-hover), the row being the one in progress;
+  - Échap:   closes it and nothing else (the page does not see the key, even held down), the typing stays in the page or
+             in the address field; it does not come back under the still pointer; the next Échap is the page's again;
+  - never at hover: a button held, a menu open, « Voir tout » open, another application in front;
+  - rows:    captures at rest and hovered (download-rest / download-hover), the row being the one in progress; a click as
+             fast as the pointer on a hidden button only shows it, the next one acts;
   - drag:    to an Explorer folder, with and without Maj, and to a local page: copied each time, the original and its zone
              mark still there, nothing opened, a running download goes on; Échap: nothing copied;
+  - refused: Windows refuses to drag (the browser's own test hook, BROWSER_TEST_DRAG): the toast, and its button that opens the
+             folder;
   - held:    a popover opened by itself for « Conserver » does not close because the pointer is elsewhere.
 
 Isolation: tests/downloads/held_download_e2e.py's (throwaway copy of the app, sealed home, agent guard, one KILL_ON_JOB_CLOSE
@@ -51,7 +56,7 @@ FINISHED = ['drag-explorer.txt', 'drag-shift.txt', 'drag-page.txt']   # download
 SLOW = threading.Event()   # set: the slow file goes to its end
 PAGE = b"""<!doctype html><meta charset="utf-8"><title>DROP</title><body style="margin:0;height:100vh;background:#223">
 <input id="t" autofocus><script>
-window.dropped=[];const stop=e=>e.preventDefault();addEventListener('dragover',stop);addEventListener('dragenter',stop);
+window.dropped=[];window.escapes=0;addEventListener('keydown',e=>{if(e.key==='Escape')++escapes;},true);const stop=e=>e.preventDefault();addEventListener('dragover',stop);addEventListener('dragenter',stop);
 addEventListener('drop',async e=>{e.preventDefault();for(const f of e.dataTransfer.files)dropped.push({name:f.name,size:f.size,text:await f.text(),effect:e.dataTransfer.effectAllowed});});
 </script>"""
 
@@ -194,7 +199,7 @@ def explorer_windows():
 class Session:
     """One browser of one layout, its window placed at the top left of the screen."""
 
-    def __init__(self, src, out, name, base, layout, focus=False, extra_settings=''):
+    def __init__(self, src, out, name, base, layout, focus=False, extra_settings='', extra_env=None):
         self.name, self.out, self.base, self.layout = name, out / name, base, layout
         app = self.out / 'app'; app.mkdir(parents=True)
         for f in ('browser.exe', 'WebView2Loader.dll', 'version.json'):
@@ -202,7 +207,7 @@ class Session:
                 shutil.copy2(src / f, app / f)
         shutil.copytree(src / 'assets', app / 'assets')
         self.downloads = self.out / 'downloads'; self.downloads.mkdir()
-        self.b = hd.Browser(app, base, self.downloads, hd.Desk(False),
+        self.b = hd.Browser(app, base, self.downloads, hd.Desk(False), extra_env=extra_env,
                             extra_settings=f'tabs-position={layout}\nfocus-mode={int(focus)}\nannotation-onboarded=1\nannotation-connect-prompt=0\n{extra_settings}')
         try:
             self.page = self.b.connect(lambda t: t.get('url', '') == base + '/page', 60)
@@ -263,6 +268,18 @@ class Session:
     def row(self, index):
         """The middle of a row's icon, on screen (NativeChrome::Downloads::Panel: 16 DIP, then one row every 48)."""
         l, t, _, _ = rect(self.shown()); return l + round(32 * self.s), t + round((32 + 48 * index) * self.s)
+
+    def action(self, index, slot):
+        """The middle of a row's button (NativeChrome::Downloads::Panel::ActionBox): 0 = left, 1 = right."""
+        l, t, _, _ = rect(self.shown()); return l + round((202 + 32 * slot) * self.s), t + round((32 + 48 * index) * self.s)
+
+    def uia(self, script, hwnd, automation_id, probe=False):
+        """hd.Browser.uia on another window of the browser than its popover."""
+        popover, self.b.popover = self.b.popover, lambda: hwnd
+        try:
+            return self.b.uia(script, automation_id, probe)
+        finally:
+            self.b.popover = popover
 
     def shoot(self, tag):
         l, t, r, b = rect(self.shown()); m = round(56 * self.s)
@@ -333,6 +350,23 @@ def main() -> int:
         check(f'{n}: Ctrl+J keeps it as well, Échap closes it', kept and not s.shown(), kept=kept)
         s.front()
 
+    def escape_checks(s, at):
+        n = s.name; escapes = lambda: dn.ev(s.page, 'escapes'); value = lambda: dn.ev(s.page, "document.getElementById('t').value")
+        dn.ev(s.page, "escapes=0;document.getElementById('t').focus();document.getElementById('t').value=''")
+        s.rest_away(); s.open_at_hover(at)
+        for _ in range(6):   # held down: Windows repeats the key
+            key(VK_ESCAPE, True); time.sleep(.03)
+        key(VK_ESCAPE, False); time.sleep(.3); closed, seen = not s.shown(), escapes(); time.sleep(1.0); back = bool(s.shown())
+        key(ord('C')); time.sleep(.2)
+        check(f'{n}: Échap closes the popover open at hover and nothing else, the typing stays in the page', closed and seen == 0 and not back and value() == 'c' and u32.GetForegroundWindow() == s.h,
+              closed=closed, page_saw=seen, came_back=back, typed=value())
+        key(VK_ESCAPE); time.sleep(.3); check(f'{n}: closed, Échap is the page\'s again', escapes() == 1, page_saw=escapes())
+        s.rest_away(); key(VK_CONTROL, True); key(ord('L')); key(VK_CONTROL, False); time.sleep(.4); field = lambda: u32.IsWindowVisible(u32.FindWindowExW(W.HWND(s.h), None, 'Edit', None) or 0)
+        opened = field(); s.open_at_hover(at); shown = bool(s.shown()); key(VK_ESCAPE); time.sleep(.3); one = (not s.shown(), bool(field())); key(VK_ESCAPE); time.sleep(.4)
+        check(f'{n}: from the address field: the first Échap closes the popover, the field stays; the second leaves it as before', opened and shown and one == (True, True) and not field(),
+              field=bool(opened), popover=shown, after_one=one, after_two=bool(field()))
+        s.front()
+
     def never_checks(s, at):
         n = s.name
 
@@ -348,13 +382,19 @@ def main() -> int:
             uia = out / 'uia.ps1'; uia.write_text(hd.UIA, encoding='utf-8'); s.open_at_hover(at); seen['invoke'] = s.b.uia(uia, 'DownloadsViewAll')
             seen['drawer'] = bool(dn.wait(lambda: s.shown('LisiereDownloadsDrawer'), 3)); move(*s.away()); time.sleep(.6); seen['mark'] = len(s.b.log())
         s.rest_away(); drawer(); glide(at, 200); time.sleep(.8)
-        check(f'{n}: « Tout afficher » open: nothing opens at hover', seen['drawer'] and 'opened at hover' not in s.b.log()[seen['mark']:] and not s.shown(), invoke=seen['invoke'], drawer=seen['drawer'])
+        check(f'{n}: « Voir tout » open: nothing opens at hover', seen['drawer'] and 'opened at hover' not in s.b.log()[seen['mark']:] and not s.shown(), invoke=seen['invoke'], drawer=seen['drawer'])
         key(VK_ESCAPE); time.sleep(.8); s.front()
 
     def rows_and_drag(s, at, explorer, folder):
         n = s.name; b = s.b
         s.rest_away(); s.download('running.bin', end=False); time.sleep(1.5); s.rest_away()
         s.open_at_hover(at); time.sleep(.5); s.shoot('rest'); glide(s.row(0), 200); time.sleep(.5); s.shoot('hover')
+        uia = out / 'uia.ps1'; uia.write_text(hd.UIA, encoding='utf-8'); has = lambda what: s.uia(uia, s.shown(), what, True) == 'found'
+        s.rest_away(); s.open_at_hover(at); time.sleep(.3); move(*s.action(0, 0)); click(); quick = has('DownloadPause'); click(); time.sleep(.5); second = has('DownloadResume')
+        if second:
+            click(); time.sleep(.5)
+        check(f'{n}: a click as fast as the pointer on the hidden « Pause » only shows it; the next one pauses, then resumes', quick and second and has('DownloadPause'), after_first=quick, after_second=second)
+        s.front(); s.rest_away(); s.open_at_hover(at); time.sleep(.3)
         mark = len(b.log()); at_row = s.row(0); button(True); glide((at_row[0] + 80, at_row[1] + 4), 200); time.sleep(.3); button(False); time.sleep(.2)
         check(f'{n}: a row in progress is not dragged', 'DOWNLOAD drag ' not in b.log()[mark:])
         progress = lambda: next((p.stat().st_size for p in s.downloads.iterdir() if p.name.startswith(('running', 'Unconfirmed')) or p.suffix == '.crdownload'), 0)
@@ -427,13 +467,29 @@ def main() -> int:
                 time.sleep(1.0); s.front(); at = s.find_icon()
                 if not check(f'{name}: the Downloads icon found, resting on it opens the popover', at, computed=s.icon(), found=at):
                     continue
-                hover_checks(s, at); click_checks(s, at); never_checks(s, at); rows_and_drag(s, at, explorer, folder)
+                hover_checks(s, at); click_checks(s, at); escape_checks(s, at); never_checks(s, at); rows_and_drag(s, at, explorer, folder)
                 for p in folder.iterdir():
                     p.unlink()
             finally:
                 for vk in (VK_SHIFT, VK_CONTROL):
                     key(vk, False)
                 button(False); s.b.close()
+        if not only or 'refused' in only:
+            s = Session(src, out, 'refused', base, 'top', extra_env={'BROWSER_TEST_DRAG': 'refuse'}); folders = set(explorer_windows())
+            try:
+                s.download('drag-explorer.txt'); time.sleep(1.0); s.front(); s.rest_away(); s.open_at_hover(s.icon()); glide(s.row(0), 150); time.sleep(.3); start = pointer()
+                button(True); glide((start[0] - 60, start[1] + 10), 200); time.sleep(.4); button(False); toast = dn.wait(lambda: s.shown('LisiereContextToast'), 3); move(*s.away()); time.sleep(1.0)
+                if toast:
+                    l, t, r, bottom = rect(toast); g = fastgrab.Grabber((l - 20, t - 20, r + 20, bottom + 20)); g.image(g.grab()).save(out / 'refused-toast.png'); g.close()
+                uia = out / 'uia.ps1'; uia.write_text(hd.UIA, encoding='utf-8'); r = s.uia(uia, toast, 'DownloadDragRefusedToastAction') if toast else 'no toast'
+                opened = dn.wait(lambda: set(explorer_windows()) - folders, 15) or set(); titles = [explorer_windows().get(h) for h in opened]
+                check('refused: the toast says it, its button opens the folder of the file', bool(toast) and 'DOWNLOAD drag failed' in s.b.log() and r.startswith('invoked') and any('downloads' in (x or '') for x in titles), invoke=r, folders=titles)
+            finally:
+                button(False)
+                for h in set(explorer_windows()) - folders:
+                    if 'downloads' in explorer_windows().get(h, ''):
+                        u32.PostMessageW(h, 0x10, 0, 0)
+                s.b.close()
         if not only or 'held' in only:
             hd.FILES['held.exe'] = (hd.fresh_exe(out, 'held'), 'held.exe')
             s = Session(src, out, 'held', base, 'top')

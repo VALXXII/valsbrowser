@@ -54,14 +54,25 @@ inline HRESULT DataObject(PCIDLIST_ABSOLUTE pidl, IDataObject** out) {
     }
     return S_OK;
 }
-// The drag itself: returns when it is dropped (DRAGDROP_S_DROP) or cancelled (DRAGDROP_S_CANCEL). Windows' own loop: timers
-// and posted messages go on, so the downloads and the motion do too.
+// The drag itself: returns when it is dropped (DRAGDROP_S_DROP) or cancelled (DRAGDROP_S_CANCEL); a failure is Windows' own
+// refusal to drag the file. A target that fails with the file once the button is let go did not take it: dropped, no effect.
+// Windows' own loop: timers and posted messages go on, so the downloads and the motion do too.
 inline HRESULT Run(HWND source, PCIDLIST_ABSOLUTE pidl, DWORD* effect) {
     *effect = DROPEFFECT_NONE;
     static const HRESULT ole = OleInitialize(nullptr);   // once, for the life of the process: a target may still read the file's data later
     if (FAILED(ole)) return ole;
     IDataObject* data = nullptr; HRESULT hr = DataObject(pidl, &data); if (FAILED(hr)) return hr;
     hr = SHDoDragDrop(source, data, nullptr, Effects, effect);
+    if (FAILED(hr) && GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) >= 0) { hr = DRAGDROP_S_DROP; *effect = DROPEFFECT_NONE; }
     data->Release(); return hr;
+}
+// Windows' own words for a refusal, in `language` when it has them, else in its own; empty when it gives no reason.
+inline std::wstring Reason(HRESULT hr, LANGID language) {
+    if (hr == E_FAIL || hr == E_UNEXPECTED) return {};   // « unspecified error »
+    wchar_t* text = nullptr; DWORD n = 0;
+    for (const DWORD lang : {static_cast<DWORD>(language), 0ul}) if (!n) n = FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, static_cast<DWORD>(hr), lang, reinterpret_cast<wchar_t*>(&text), 0, nullptr);
+    std::wstring words = n && text ? std::wstring(text, n) : std::wstring(); if (text) LocalFree(text);
+    while (!words.empty() && (words.back() == L'\r' || words.back() == L'\n' || words.back() == L' ')) words.pop_back();
+    return words;
 }
 }} // namespace NativeChrome::FileDrag

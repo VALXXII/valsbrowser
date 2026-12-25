@@ -369,7 +369,7 @@ void InvalidateChrome(){if(WorkspaceParked())return; /* a hidden profile's event
 // Frame wakes are display-paced by FrameClock (one outstanding notification, worker
 // dormant when idle). Deadline-only dwells keep a single one-shot SetTimer. If the
 // clock is unavailable the legacy SetTimer path remains (not display synchronised).
-constexpr UINT FrameMessage=WM_APP+8; constexpr UINT_PTR DrawerWarmTimerId=73,DownloadsHoverTimerId=0x5168; NativeChrome::HoverOpen::Driver downloadsHover; /* src/downloads-hover.h */ void AttachDownloadsHover(); bool DownloadsHoverWaiting(); NativeChrome::FrameClock::Clock frameClock; bool frameClockReady=false,motionFullFrames=false; long long paintedLoading=-2;
+constexpr UINT FrameMessage=WM_APP+8; constexpr UINT_PTR DrawerWarmTimerId=73,DownloadsHoverTimerId=0x5168; NativeChrome::HoverOpen::Driver downloadsHover; /* src/downloads-hover.h */ void AttachDownloadsHover(); bool DownloadsHoverWaiting(); bool DownloadsHoverEscape(UINT key,bool repeat); NativeChrome::FrameClock::Clock frameClock; bool frameClockReady=false,motionFullFrames=false; long long paintedLoading=-2;
 std::shared_ptr<Tab> Active();
 // Lands every chrome icon animation on its resting state (tab switch, reduced motion,
 // timer failure, halt): no half-played Lottie, travel or Stop morph resumes later.
@@ -2134,12 +2134,14 @@ bool KeptByUs(int id){return keepJobs.count(id)>0;}   // a « Conserver » of ou
 std::int64_t KeepTestMs(const wchar_t* name,std::int64_t fallback){wchar_t v[32]{};if(GetEnvironmentVariableW(name,v,32)&&*v)return _wtoi64(v);return fallback;}
 bool KeepTestSaveRemoves(){wchar_t v[16]{};return GetEnvironmentVariableW(L"BROWSER_TEST_KEEP_SAVE",v,16)&&std::wstring(v)==L"remove";}
 bool KeepTestNoCancel(){wchar_t v[8]{};return GetEnvironmentVariableW(L"BROWSER_TEST_KEEP_NO_CANCEL",v,8)&&std::wstring(v)==L"1";}   // the engine never let go: a stop meanwhile leaves its download held
+bool DragTestRefused(){wchar_t v[8]{};return GetEnvironmentVariableW(L"BROWSER_TEST_DRAG",v,8)&&std::wstring(v)==L"refuse";}   // ticket 251: Windows refuses to drag a file
 bool KeepTestNoGiveBack(){wchar_t v[8]{};return GetEnvironmentVariableW(L"BROWSER_TEST_KEEP_GIVE_BACK",v,8)&&std::wstring(v)==L"fail";}   // N1: the file removed by the final pass cannot be put back (kept aside)
 #else
 #define KeepTestMs(name,fallback) (fallback)   /* the hooks' names are not even in a release binary */
 inline bool KeepTestSaveRemoves(){return false;}
 inline bool KeepTestNoCancel(){return false;}
 inline bool KeepTestNoGiveBack(){return false;}
+inline bool DragTestRefused(){return false;}
 #endif
 // What is at a kept file's path (DL::Keep::At): a name whose removal is pending is still listed but cannot be opened.
 DL::Keep::At KeepPathState(const std::wstring& path){
@@ -2588,6 +2590,12 @@ void TrackDownload(ICoreWebView2DownloadStartingEventArgs* args,unsigned tab,std
 }
 #include "download-retry.h"
 #include "download-kept.h"
+// The file selected in its folder; false when Windows could not open it.
+bool ShowFileInFolder(const std::wstring& path){
+    PIDLIST_ABSOLUTE pidl=ILCreateFromPathW(path.c_str());const HRESULT hr=pidl?SHOpenFolderAndSelectItems(pidl,0,nullptr,0):E_FAIL;if(pidl)ILFree(pidl);
+    if(FAILED(hr))Log(L"DOWNLOAD show in folder failed "+path);return SUCCEEDED(hr);
+}
+void DownloadDragRefused(int id,const std::wstring& path,HRESULT why);   // src/elements-integration.h
 void DownloadAction(int id,DL::Action action){
     auto* item=FindDownload(id);if(!item)return;
     auto found=downloadOps.find(id);auto entry=found==downloadOps.end()?nullptr:found->second;auto* op=entry?entry->op.p:nullptr;
@@ -2613,9 +2621,7 @@ void DownloadAction(int id,DL::Action action){
         DiscardDownloadFile(path,file,1500);break;}
     case DL::Action::Remove:{CancelRetry(id);item=FindDownload(id);if(!item)break;   /* its save rebuilt the list */
         if(!KeepWaitingForEngine(id)){if(op&&(item->state==DL::State::InProgress||item->state==DL::State::Paused))op->Cancel();downloadOps.erase(id);}   /* a keep goes on without its row */downloads.erase(std::find_if(downloads.begin(),downloads.end(),[id](const DL::Item& d){return d.id==id;}));SaveDownloads();DownloadsChanged();UpdateDownloadIcon(false);break;}
-    case DL::Action::ShowInFolder:{if(FileGoneNow(item))break;const auto path=item->path;CloseDownloadSurfaces();
-        PIDLIST_ABSOLUTE pidl=ILCreateFromPathW(path.c_str());HRESULT hr=pidl?SHOpenFolderAndSelectItems(pidl,0,nullptr,0):E_FAIL;if(pidl)ILFree(pidl);
-        if(FAILED(hr))Log(L"DOWNLOAD show in folder failed "+path);break;}
+    case DL::Action::ShowInFolder:{if(FileGoneNow(item))break;const auto path=item->path;CloseDownloadSurfaces();ShowFileInFolder(path);break;}
     case DL::Action::Open:{if(FileGoneNow(item))break;const auto path=item->path;CloseDownloadSurfaces();
         if((INT_PTR)ShellExecuteW(window,nullptr,path.c_str(),nullptr,nullptr,SW_SHOWNORMAL)<=32)Log(L"DOWNLOAD open failed "+path);break;}
     default:break;
@@ -2633,7 +2639,9 @@ void CreateDownloadPanel(){
     // Ticket 251, a finished row dragged out as a file (the popover only).
     hooks.fileGone=[](int id){if(auto* item=FindDownload(id);item&&item->state==DL::State::Completed){item->missing=true;Log(L"DOWNLOAD not dragged, its file is gone: "+DL::FileName(item->path));DownloadsChanged();}};
     hooks.focusBack=[]{if(!halted)FocusPage();};
-    hooks.dragged=[](int id,HRESULT hr,DWORD effect){auto* item=FindDownload(id);Log(std::wstring(L"DOWNLOAD drag ")+(hr==DRAGDROP_S_CANCEL?L"cancelled":hr!=DRAGDROP_S_DROP?L"failed hr="+std::to_wstring((unsigned long)hr):effect==DROPEFFECT_NONE?std::wstring(L"dropped, not taken"):L"dropped, effect="+std::to_wstring(effect))+L" "+(item?DL::FileName(item->path):std::wstring()));};
+    hooks.dragged=[](int id,HRESULT hr,DWORD effect){auto* item=FindDownload(id);Log(std::wstring(L"DOWNLOAD drag ")+(hr==DRAGDROP_S_CANCEL?L"cancelled":hr!=DRAGDROP_S_DROP?L"failed hr="+std::to_wstring((unsigned long)hr):effect==DROPEFFECT_NONE?std::wstring(L"dropped, not taken"):L"dropped, effect="+std::to_wstring(effect))+L" "+(item?DL::FileName(item->path):std::wstring()));
+        if(item&&FAILED(hr))DownloadDragRefused(id,item->path,hr);};
+    if(DragTestRefused())hooks.drag=[](HWND,PCIDLIST_ABSOLUTE,DWORD*)->HRESULT{return HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED);};
     if(!downloadPanel.Create(instance,window,base,&downloads,std::move(hooks)))Log(L"DOWNLOADS panel unavailable");
     if(!downloadDrawer.Create(instance,window,base,&downloads,std::move(drawerHooks)))Log(L"DOWNLOADS drawer unavailable");
     AttachDownloadsHover();
@@ -4159,7 +4167,7 @@ void StartTabPage(const std::shared_ptr<Tab>& tab,const std::wstring& uri,const 
         if(popup){   // window.close() of a script-opened page: only that tab, deferred (never inside the engine's event)
             auto closing=Callback<ICoreWebView2WindowCloseRequestedEventHandler,ICoreWebView2*,IUnknown*>([weak](ICoreWebView2*,IUnknown*)->HRESULT{auto tab=weak.lock();if(!tab||tab->closed||halted||tab->scriptCloseQueued)return S_OK;tab->scriptCloseQueued=true;Defer([weak]{auto t2=weak.lock();if(!t2||t2->closed)return;if(t2->engineWindowDue){t2->closeOnceSettled=true;return;} /* the engine asks it for a download-only tab too (#248) */const int i=TabIndexOf(t2);if(i>=0){Log(L"POPUP closed by its page");CloseAt(i,CloseReason::Script);}});return S_OK;});
             result=t->view->add_WindowCloseRequested(closing,&token);closing->Release();if(FAILED(result)){Log(L"POPUP add_WindowCloseRequested failed: target refused");return S_OK;}}
-        auto key=Callback<ICoreWebView2AcceleratorKeyPressedEventHandler,ICoreWebView2Controller*,ICoreWebView2AcceleratorKeyPressedEventArgs*>([](ICoreWebView2Controller*,ICoreWebView2AcceleratorKeyPressedEventArgs* a)->HRESULT{if(halted)return S_OK;COREWEBVIEW2_KEY_EVENT_KIND kind;a->get_KeyEventKind(&kind);UINT vk;a->get_VirtualKey(&vk);if(kind==COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN||kind==COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN)ContentTransitionInput(L"key");if(kind==COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN||kind==COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN){int cmd=Key(vk);if(cmd){a->put_Handled(TRUE);PostMessageW(window,Shortcut,cmd,0);}}return S_OK;});
+        auto key=Callback<ICoreWebView2AcceleratorKeyPressedEventHandler,ICoreWebView2Controller*,ICoreWebView2AcceleratorKeyPressedEventArgs*>([](ICoreWebView2Controller*,ICoreWebView2AcceleratorKeyPressedEventArgs* a)->HRESULT{if(halted)return S_OK;COREWEBVIEW2_KEY_EVENT_KIND kind;a->get_KeyEventKind(&kind);UINT vk;a->get_VirtualKey(&vk);if(kind==COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN||kind==COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN)ContentTransitionInput(L"key");if(kind==COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN){COREWEBVIEW2_PHYSICAL_KEY_STATUS held{};a->get_PhysicalKeyStatus(&held);if(DownloadsHoverEscape(vk,held.WasKeyDown!=FALSE)){a->put_Handled(TRUE);return S_OK;}}if(kind==COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN||kind==COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN){int cmd=Key(vk);if(cmd){a->put_Handled(TRUE);PostMessageW(window,Shortcut,cmd,0);}}return S_OK;});
         result=c->add_AcceleratorKeyPressed(key,&token);key->Release();if(!Check(result,L"add_AcceleratorKeyPressed"))return S_OK;
         auto gotFocus=Callback<ICoreWebView2FocusChangedEventHandler,ICoreWebView2Controller*,IUnknown*>([weak](ICoreWebView2Controller*,IUnknown*)->HRESULT{auto tab=weak.lock();if(tab&&!tab->closed&&!halted)ActivatePanel(tab);return S_OK;});
         result=c->add_GotFocus(gotFocus,&token);gotFocus->Release();if(!Check(result,L"add_GotFocus"))return S_OK;
@@ -8003,5 +8011,5 @@ int WINAPI wWinMain(HINSTANCE hi,HINSTANCE,LPWSTR args,int show){
      SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",nullptr);}
     StartWorkspaces();
     StartEngine(); // loader, probe, environment; a failure opens the recovery dialog
-    MSG msg;while(GetMessageW(&msg,nullptr,0,0)>0){if(motionLab.Window()&&IsDialogMessageW(motionLab.Window(),&msg))continue;if(msg.message==WM_KEYDOWN||msg.message==WM_SYSKEYDOWN){int cmd=Key((UINT)msg.wParam);if(cmd){keyboardModality=true;Command(cmd);SyncAccessibility();continue;}}TranslateMessage(&msg);DispatchMessageW(&msg);}KeepsAfterEngine();StopEngineStart();engineStart.reset();environment.set(nullptr);if(loader)FreeLibrary(loader);RunPendingRelaunch();suggestions.Dispose();downloadPanel.Dispose();downloadDrawer.Dispose();settingsDrawer.Dispose();historyDrawer.Dispose();FinishHistoryRemoval();bookmarkPopover.Dispose();bookmarksDrawer.Dispose();contextMenu.Dispose();splitOverlay.Dispose();splitFrames.Dispose();statusBubble.Dispose();motionLab.Dispose();chrome.Dispose();DeleteObject(font);DeleteObject(paper);for(auto name:NativeChrome::FontFiles)RemoveFontResourceExW((base+L"\\assets\\fonts\\"+name).c_str(),FR_PRIVATE,nullptr);CoUninitialize();return halted?2:0;
+    MSG msg;while(GetMessageW(&msg,nullptr,0,0)>0){if(motionLab.Window()&&IsDialogMessageW(motionLab.Window(),&msg))continue;if(msg.message==WM_KEYDOWN&&DownloadsHoverEscape((UINT)msg.wParam,(msg.lParam&(1<<30))!=0))continue;if(msg.message==WM_KEYDOWN||msg.message==WM_SYSKEYDOWN){int cmd=Key((UINT)msg.wParam);if(cmd){keyboardModality=true;Command(cmd);SyncAccessibility();continue;}}TranslateMessage(&msg);DispatchMessageW(&msg);}KeepsAfterEngine();StopEngineStart();engineStart.reset();environment.set(nullptr);if(loader)FreeLibrary(loader);RunPendingRelaunch();suggestions.Dispose();downloadPanel.Dispose();downloadDrawer.Dispose();settingsDrawer.Dispose();historyDrawer.Dispose();FinishHistoryRemoval();bookmarkPopover.Dispose();bookmarksDrawer.Dispose();contextMenu.Dispose();splitOverlay.Dispose();splitFrames.Dispose();statusBubble.Dispose();motionLab.Dispose();chrome.Dispose();DeleteObject(font);DeleteObject(paper);for(auto name:NativeChrome::FontFiles)RemoveFontResourceExW((base+L"\\assets\\fonts\\"+name).c_str(),FR_PRIVATE,nullptr);CoUninitialize();return halted?2:0;
 }

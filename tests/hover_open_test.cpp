@@ -91,6 +91,17 @@ int main() {
     {   World w; w.Jump(614, 54); w.Rest(200); w.Jump(500, 200); w.in.hold = w.in.button = true; w.in.allowed = false; w.Jump(3000, 900); w.Rest(5000);
         const bool kept = w.closed == 0; w.in.hold = w.in.button = false; w.in.allowed = true; const double end = w.now; w.Rest(1000);
         Expect(kept && w.closed == 1 && w.closedAt - end >= Timing::graceMs - 2 * Timing::pollMs, "a drag out of it: open the whole time, then the usual grace"); }
+    std::printf("-- Échap\n");
+    for (const bool onIcon : {true, false}) {
+        World w; w.Jump(614, 54); w.Rest(200); if (!onIcon) { w.Move(500, 200, 200); w.Rest(100); }
+        w.machine.Dismissed(); w.in.open = w.in.atHover = false; w.Rest(3000);   // the host closed it
+        Expect(w.opened == 1 && w.closed == 0, onIcon ? "closed by Échap under a pointer still on the icon: it does not come back" : "closed by Échap, the pointer in the window: it does not come back");
+        w.Jump(300, 300); w.Rest(30); w.Jump(614, 54); w.Rest(300); Expect(w.opened == 2, "gone and back on the icon: it opens again"); }
+    {   using Answer = EscapeKey::Answer; EscapeKey key;
+        Expect(key.Down(false, false) == Answer::Leave && key.Down(true, false) == Answer::Leave, "window closed: Échap is left alone, held down too");
+        Expect(key.Down(false, true) == Answer::Close && key.Down(true, true) == Answer::Take && key.Down(true, false) == Answer::Take, "open at hover: one press closes it, and its repeats do nothing else (full screen, annotation)");
+        Expect(key.Down(false, false) == Answer::Leave, "the next press does what Échap did before");
+        Expect(key.Down(true, true) == Answer::Take && key.Down(true, false) == Answer::Take && key.Down(false, true) == Answer::Close, "held since a drag it cancelled: nothing closes until a new press"); }
     std::printf("-- the strip between the two\n");
     {   const Rect icon{600, 40, 628, 68}, window{400, 84, 668, 324};
         Expect(InStrip(icon, window, {610, 76}) && InStrip(icon, window, {560, 72}) && InStrip(icon, window, {500, 200}), "the straight ways from one to the other are in it");
