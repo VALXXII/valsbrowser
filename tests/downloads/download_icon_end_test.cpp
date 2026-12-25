@@ -163,8 +163,9 @@ int wmain(int argc, wchar_t** argv) {
       EndExpect(!EndPose().idle, n + ": a paused download keeps its ring"); DownloadAction(a.id, DL::Action::Resume); EndPump(100); a.op->Finish(); EndsWell(n, 1, true); }
     { const std::string n = "two at once"; EndClean(n); auto a = EndStart(1000), b = EndStart(1000); EndPump(300); a.op->Finish(); const Seen s = EndPump(2500);
       EndExpect(s.waves == 0 && !s.check && !EndPose().idle, n + ": one ends, the other goes on: the ring stays (" + EndSay() + ")"); b.op->Finish(); EndsWell(n, 1, true); }
+    // Minimised, no frame runs: the model settles with the next feed, so only what shows and what is due are looked at.
     { const std::string n = "minimised at the end"; EndClean(n); auto a = EndStart(1000); EndPump(300); ShowWindow(window, SW_MINIMIZE); EndPump(200); a.op->Finish(); EndPump(6500); ShowWindow(window, SW_RESTORE); EndPump(1000, EndRest);
-      EndExpect(EndRest(), n + ": the static icon once the window is back (" + EndSay() + ")"); }
+      EndExpect(EndPose().idle && !chrome.downloadIcon.NextWake(NativeChrome::Motion::Now()).delay, n + ": the static icon once the window is back (" + EndSay() + ")"); }
 
     // ---- « À confirmer » (an http file: held 2 s after its last byte) ------------------------------------------------------
     auto held = [&](const std::string& n) { EndClean(n); auto a = EndStart(8, L"http://files.test/"); EndPump(100); a.op->Progress(8); EndPump(4000, [&] { auto* i = FindDownload(a.id); return i && i->held; });
@@ -190,6 +191,8 @@ int wmain(int argc, wchar_t** argv) {
     { const std::string n = "a second finished at once, a third that lasts"; EndClean(n); EndFirst(CheckShown); auto b = EndStart(1000); EndPump(20); finish(b); auto c = EndStart(1000); EndPump(1500); c.op->Progress(500); EndPump(50);
       const auto p = EndPose(); EndExpect(!p.idle && p.success < 0 && p.ring < NativeChrome::DownloadIcon::FillEnd && p.ring > NativeChrome::DownloadIcon::Morph, n + ": its progress shows (" + EndSay() + ")"); c.op->Finish(); EndsWell(n, 1, true); }
     { const std::string n = "a second one that lasts"; EndClean(n); EndFirst(CheckShown); auto b = EndStart(1000); EndPump(1500); b.op->Finish(); EndsWell(n, 1, true); }
+    { const std::string n = "a second finished at once, the window minimised"; EndClean(n); EndFirst(CheckShown); ShowWindow(window, SW_MINIMIZE); EndPump(100); auto b = EndStart(1000); EndPump(20); finish(b); EndPump(7000); ShowWindow(window, SW_RESTORE); EndPump(1500, EndRest);
+      EndExpect(EndRest(), n + ": the static icon once the window is back (" + EndSay() + ")"); }
     { const std::string n = "the profile left and found again during the end"; EndClean(n); auto a = EndStart(1000); EndPump(300);
       SwitchWorkspace(second->id); EndPump(EndMs, RollsBack); SwitchWorkspace(first->id); { WorkspaceScope scope(first); a.op->Finish(); } SwitchWorkspace(second->id); EndPump(EndMs, EndRest);
       EndExpect(EndRest(), n + ": the static icon in the other profile (" + EndSay() + ")"); SwitchWorkspace(first->id); EndPump(600); EndExpect(EndRest(), n + ": the static icon back in its own (" + EndSay() + ")"); }

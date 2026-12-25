@@ -62,6 +62,8 @@ class Model {
     Motion::Time start_{}, finish_{}, ripple_{}, restart_{};
     // Success interrupted by a new download: the morph runs back from `interruptFrame_` at `interrupt_`.
     bool interrupted_ = false; Motion::Time interrupt_{}; int interruptFrame_ = 0;
+    // The run that waits its turn (queued_ or interrupted_) was already over when it came: nothing is fed after its end.
+    bool nextEnded_ = false, nextCompleted_ = false;
     float fraction_ = 0;
     // Motion lab tunables: playback speed (x Fps) captured per run, ripple length per ripple.
     double speed_ = 1, tunedSpeed_ = 1;
@@ -96,22 +98,33 @@ class Model {
     void Begin(Motion::Time at, float fraction) { speed_ = tunedSpeed_; running_ = true; start_ = at; finishing_ = completed_ = queued_ = interrupted_ = false; fraction_ = Motion::Clamp(fraction); }
     // Back to progress straight from the arrow at rest (no start morph: the ring is already a ring).
     void Resume(Motion::Time at, float fraction) { Begin(reduced_ ? at : After(at, -Morph), fraction); }
+    void End(Motion::Time at) {
+        finishing_ = true; finish_ = at;
+        if (completed_) { fraction_ = 1; if (!reduced_) { rippling_ = true; ripple_ = at; rippleLength_ = tunedRipple_; } }
+    }
+    // The waiting run has its turn (Begin / Resume just done): if it is over already, its own end plays as soon as the
+    // ring is a ring (#254: it never came, and the ring stayed).
+    void Waited() {
+        const bool ended = nextEnded_; completed_ = nextCompleted_; nextEnded_ = nextCompleted_ = false;
+        if (ended) End(LoopOrigin());
+    }
 public:
     // speed: 0.25..4 x the authored 60 fps; ripple: its fade length. Applied at the next run / ripple.
     void Tune(double speed, Motion::Milliseconds ripple) { tunedSpeed_ = std::clamp(speed, .25, 4.); tunedRipple_ = std::max(ripple, Motion::Milliseconds(50)); }
     void Settle(Motion::Time now) {
+        if (running_ && finishing_ && interrupted_ && now >= InterruptEnd()) { Resume(InterruptEnd(), fraction_); Waited(); }
+        else if (running_ && finishing_ && queued_ && now >= DoneEnd()) { Begin(restart_, fraction_); Waited(); }   // a download that started while the icon was leaving
+        if (running_ && finishing_ && !interrupted_ && !queued_ && now >= DoneEnd()) running_ = false;
         if (!Rippling(now)) rippling_ = false;
-        if (running_ && finishing_ && interrupted_ && now >= InterruptEnd()) { Resume(InterruptEnd(), fraction_); return; }
-        if (running_ && finishing_ && now >= DoneEnd()) {
-            if (queued_) Begin(restart_, 0);    // a download that started while the icon was leaving
-            else running_ = false;
-        }
     }
     // active: a download is in progress or paused; fraction: their combined
     // progress (0 = no bytes yet / unknown size); completed: one finished just now.
     void Update(bool active, float fraction, bool completed, Motion::Time now, bool reduced) {
         reduced_ = reduced; Settle(now);
         if (!running_) { if (active) Begin(now, fraction); return; }
+        if (finishing_ && (interrupted_ || queued_)) {   // this feed is the waiting run's, not the one that leaves
+            fraction_ = Motion::Clamp(fraction); nextEnded_ = !active; nextCompleted_ = nextCompleted_ || completed; return;
+        }
         if (completed) completed_ = true;
         if (active) {
             if (finishing_ && now < DoneStart()) finishing_ = false;            // resumed before leaving
@@ -121,19 +134,15 @@ public:
                 if (reduced_) Resume(now, fraction_);
                 return;
             }
-            else if (finishing_ && interrupted_) { fraction_ = Motion::Clamp(fraction); return; }
-            else if (finishing_) { queued_ = true; restart_ = DoneEnd(); return; }
+            else if (finishing_) { queued_ = true; restart_ = DoneEnd(); fraction_ = Motion::Clamp(fraction); return; }
             fraction_ = Motion::Clamp(fraction);
             return;
         }
-        if (!finishing_) {
-            finishing_ = true; finish_ = now;
-            if (completed_) { fraction_ = 1; if (!reduced) { rippling_ = true; ripple_ = now; rippleLength_ = tunedRipple_; } }
-        }
+        if (!finishing_) End(now);
     }
     Pose At(Motion::Time now) const {
         Pose pose;
-        if (Rippling(now)) pose.ripple = static_cast<float>(std::chrono::duration<double>(now - ripple_).count() / std::chrono::duration<double>(rippleLength_).count());
+        if (Rippling(now) && now >= ripple_) pose.ripple = static_cast<float>(std::chrono::duration<double>(now - ripple_).count() / std::chrono::duration<double>(rippleLength_).count());
         if (!running_) return pose;
         if (finishing_ && now >= DoneStart()) {
             if (interrupted_) { pose.idle = false; pose.ring = FillEnd; pose.arrow = Morph; pose.success = SuccessFrame(now); if (pose.success < 0) pose.success = 0; return pose; }
