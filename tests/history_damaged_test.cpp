@@ -89,6 +89,13 @@ static void Damaged(const std::string& name, const std::string& bytes, int reada
     Expect(l.copies == (bytes.empty() ? 0 : 1), "one damage, one copy however many starts: " + N(l.copies));
 }
 
+// Five more starts, a page visited at each: no copy more; then a start with nothing new, which writes nothing.
+static void Settled() {
+    const auto copies = Copies(); for (int i = 0; i < 5; ++i) { Restart(); Visit(1); }
+    const std::string bytes = OnDisk(); writes = 0; Restart();
+    Expect(Copies() == copies && writes == 0 && OnDisk() == bytes, "five more starts and visits: not one copy more, the next start writes nothing");
+}
+
 // Another process: one start on the folder, one page visited; killed at a step, or let go with others at a signal.
 static DWORD Child(const std::wstring& args, bool wait = true, HANDLE* out = nullptr) {
     wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH); std::wstring line = L"\"" + std::wstring(exe) + L"\" " + args;
@@ -219,6 +226,9 @@ int wmain(int argc, wchar_t** argv) {
     { const std::string s = good + std::string(512, '\0'); Damaged("end-zeros", s, 20); }
     { std::string s = good; for (size_t i = s.size() - 3; i < s.size(); ++i) s[i] = '\0'; s += std::string(200, '\0'); Damaged("end-zeros-in-title", s, 20); }
     Damaged("all-zeros", std::string(600, '\0'), 0);
+    // Whole lines, but fewer pages than lines: taken as damage once, never again at the next starts.
+    { const std::string s = good + "9\t" + N(Now) + "\thttps://saved.example/p3\tPage 3\n"; Damaged("same-page-twice", s, 20); Expect(Visits(L"https://saved.example/p3") == 9 && ProfileStore::RecordLines(OnDisk()) == 22, "the page written twice is there once, with its highest count"); Settled(); }
+    { const std::string s = Healthy(1005); const Life l = Live("over-the-limit", &s); Expect(l.shown == 1000 && l.after == 998 && l.afterNew == 2 && l.copies == 1 && CopyHolds(s), "1 005 lines: the 1 000 pages of a full history, one copy"); Settled(); }
     { std::string s = "browser-history 2\n" + good.substr(18); const Life l = Live("newer", &s); Expect(l.untouched && l.copies == 0, "a newer version's file is left as it is, nothing set aside"); }
 
     for (const char* first : {"browser-history 0", "browser-history 01", "browser-history 2x", "browser-history", "browser-history -3"}) { const std::string head = first; Folder(L"header"); Put(head + "\n" + good.substr(18)); LoadHistory(); Expect(Pages(L"saved.example") == 20 && Copies().size() == 1, "« " + head + " » is damage, not a newer version"); std::error_code e2; fs::remove_all(dataDir, e2); }
