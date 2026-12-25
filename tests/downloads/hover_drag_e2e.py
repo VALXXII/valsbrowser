@@ -286,6 +286,7 @@ class Session:
         g = fastgrab.Grabber((max(0, l - m), max(0, t - m), r + m, b + m)); g.image(g.grab()).save(self.out.parent / f'{self.name}-{tag}.png'); g.close()
 
     def download(self, name, end=True):
+        self.front(); self.rest_away(); click(); time.sleep(.2)   # a real click on the page: without one the engine asks before a site's second download
         mark = len(self.b.log()); dn.ev(self.page, f"location.href='{self.base}/{name}'")
         if not dn.wait(lambda: ('DOWNLOAD state=2 ' if end else 'DOWNLOAD started ') + name in self.b.log()[mark:], 25):
             raise RuntimeError(f'{self.name}: {name} did not {"finish" if end else "start"}')
@@ -418,10 +419,13 @@ def main() -> int:
             return {'line': line, 'popover_during': during, 'closes_after': closes, 'running_grew': grew, 'opened_a_file': [t for h, t in strangers(b.pid) if h not in others]}
         whole = lambda p: p.is_file() and p.read_bytes() == body_of(p.name)
         for name, shift in (('drag-explorer.txt', False), ('drag-shift.txt', True)):
-            r = drag(name, center(rect(explorer)), shift=shift); copy = folder / name; dn.wait(lambda: whole(copy), 6); kept = s.downloads / name
-            check(f'{n}: dragged to an Explorer folder{", Maj held" if shift else ""}: copied, the original stays with its zone mark',
-                  whole(copy) and whole(kept) and zone(kept) and r['popover_during'] and r['closes_after'] and 'dropped, effect=1' in r['line'] and r['running_grew'] > 0 and not r['opened_a_file'],
-                  copy=whole(copy), original=whole(kept), original_zone=zone(kept)[:60], copy_zone=zone(copy)[:60], **r)
+            r = drag(name, center(rect(explorer)), shift=shift); copy = folder / name; dn.wait(lambda: whole(copy), 2 if shift else 6); kept = s.downloads / name
+            safe = whole(kept) and zone(kept) and r['popover_during'] and r['closes_after'] and r['running_grew'] > 0 and not r['opened_a_file']
+            seen = dict(copy=whole(copy), original=whole(kept), original_zone=zone(kept)[:60], copy_zone=zone(copy)[:60], **r)
+            if shift:   # Maj asks Explorer for a move; only a copy is offered, so Windows takes nothing: the file is never moved away
+                check(f'{n}: dragged to an Explorer folder, Maj held: never moved, the original stays with its zone mark', safe and not copy.exists() and 'dropped, not taken' in r['line'], **seen)
+            else:
+                check(f'{n}: dragged to an Explorer folder: copied, the original stays with its zone mark', safe and whole(copy) and 'dropped, effect=1' in r['line'], **seen)
         dn.ev(s.page, 'dropped.length=0'); r = drag('drag-page.txt', s.away()); got = dn.wait(lambda: dn.ev(s.page, 'JSON.stringify(dropped)') not in ('[]', None) and dn.ev(s.page, 'JSON.stringify(dropped)'), 5)
         got = json.loads(got) if got else []; kept = s.downloads / 'drag-page.txt'
         check(f'{n}: dragged to a web page: the page receives the file, the original stays', len(got) == 1 and got[0]['name'] == 'drag-page.txt' and got[0]['text'].encode() == body_of('drag-page.txt')
@@ -455,8 +459,9 @@ def main() -> int:
                 if focus:   # the column is hidden: the pointer at the window's left edge brings it, then the icon is as in the normal column
                     for f in FINISHED:
                         s.download(f)
-                    l, t, _, bottom = rect(s.h); move(*s.away()); time.sleep(.5); glide((l + 3, (t + bottom) // 2), 300); time.sleep(.8)
-                    at = s.icon(); glide(at, 300); opened = dn.wait(s.shown, 1.5, .01); time.sleep(.5)
+                    s.front(); s.rest_away(); click(); dn.wait(lambda: not s.shown(), 2); time.sleep(1.0)   # the one the last download opened by itself: never closed by the pointer
+                    mark = len(s.b.log()); l, t, _, bottom = rect(s.h); time.sleep(.5); glide((l + 3, (t + bottom) // 2), 300); time.sleep(.8)
+                    at = s.icon(); glide(at, 300); opened = dn.wait(s.shown, 1.5, .01) and 'DOWNLOADS opened at hover' in s.b.log()[mark:]; time.sleep(.5)
                     if opened:
                         s.shoot('rest'); glide(s.row(1), 250); time.sleep(.8)
                     check('focus: from the column at the edge, the icon opens the popover, which stays under the pointer', opened and s.shown(), opened=bool(opened))
