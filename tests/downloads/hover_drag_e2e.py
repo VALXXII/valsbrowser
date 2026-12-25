@@ -243,7 +243,7 @@ class Session:
         """The Downloads button on screen (src/chrome-layout.h; the places read in the three layouts, in DIP)."""
         c = W.RECT(); u32.GetClientRect(self.h, ctypes.byref(c)); o = W.POINT(0, 0); u32.ClientToScreen(self.h, ctypes.byref(o))
         w, h = c.right / self.s, c.bottom / self.s
-        x, y = {'top': (w - 55, 60), 'side': (124, h - 24), 'compact': (20, h - 64)}[self.layout]
+        x, y = {'top': (w - 55, 60), 'side': (153, h - 24), 'compact': (20, h - 64)}[self.layout]
         return o.x + round(x * self.s), o.y + round(y * self.s)
 
     def find_icon(self):
@@ -461,7 +461,7 @@ def main() -> int:
                         s.download(f)
                     s.front(); s.rest_away(); click(); dn.wait(lambda: not s.shown(), 2); time.sleep(1.0)   # the one the last download opened by itself: never closed by the pointer
                     mark = len(s.b.log()); l, t, _, bottom = rect(s.h); time.sleep(.5); glide((l + 3, (t + bottom) // 2), 300); time.sleep(.8)
-                    at = s.icon(); glide(at, 300); opened = dn.wait(s.shown, 1.5, .01) and 'DOWNLOADS opened at hover' in s.b.log()[mark:]; time.sleep(.5)
+                    at = s.icon(); glide(at, 300); opened = dn.wait(s.shown, 1.5, .01) and dn.wait(lambda: 'DOWNLOADS opened at hover' in s.b.log()[mark:], 1); time.sleep(.5)   # said once it shows
                     if opened:
                         s.shoot('rest'); glide(s.row(1), 250); time.sleep(.8)
                     check('focus: from the column at the edge, the icon opens the popover, which stays under the pointer', opened and s.shown(), opened=bool(opened))
