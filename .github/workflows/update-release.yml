@@ -53,13 +53,14 @@ jobs:
     # minutes); branches are checked by branch-check.yml on our own test server.
     if: github.repository == 'VALXXII/browser' && github.ref == 'refs/heads/main'
     runs-on: windows-2022
-    # 95: the build takes about 7 minutes; the native suite compiles everything first (phase A: two at a time within
+    # 110: the build takes about 8 minutes; the native suite compiles everything first (phase A: two at a time within
     # this runner's memory, one src/main.cpp compile at a time), then runs its tests one at a time with nothing beside
-    # them (phase B). Measured on this runner on 2026-11-27 (run 46006427201): the job 72 minutes, the suite 63 (phase A
-    # 52.2: 74 minutes of compiling, against 60 on a local machine restricted to two logical processors; phase B 9.9).
-    # 80 left 8 minutes of margin and the suite grows with each release; back down once fewer tests recompile
-    # src/main.cpp (15 today).
-    timeout-minutes: 95
+    # them (phase B). Measured on this runner: 0.3.2103 (run 51724873276, 25 Dec 2026) took 91 min 30 in all, the
+    # suite 82 (phase A 54, phase B 27). 0.6.2 (run 51892605266, 26 Dec 2026) reached download_panel_test after
+    # 86 min 50; what follows it took 8 min 20 for 0.3.2103, the packaging 30 s, and download_icon_end_test is new
+    # (4 min on our server, about 2 min 30 here): about 98 min, over the former limit of 95. Back down once these tests
+    # run on our own server (branch-check.yml).
+    timeout-minutes: 110
     # A newer push to main supersedes an older build still in progress.
     concurrency:
       group: update-release-build-${{ github.ref }}
