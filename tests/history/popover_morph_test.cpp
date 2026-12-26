@@ -7,6 +7,10 @@
 #define UNICODE
 #endif
 #include <windows.h>
+// The real windows at 125 and 150 % too, whatever the screen: every window here is told this scale.
+static UINT testDpi = 96;
+static UINT DpiForTest(HWND) { return testDpi; }
+#define GetDpiForWindow(window) DpiForTest(window)
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -162,7 +166,7 @@ struct Duo {
 // window's region cuts the corners of the ordinary one, the larger one shows the transparent colour.
 static bool Alike(const PM::Picture& drawn, int x, int y, const PM::Picture& plain, int& worst) {
     worst = 255; if (!drawn || !plain) return false;
-    worst = 0; bool cut = true; HRGN shape = CreateRoundRectRgn(0, 0, plain.width + 1, plain.height + 1, 16, 16);   // 8 DIP at 100 %
+    worst = 0; bool cut = true; HRGN shape = CreateRoundRectRgn(0, 0, plain.width + 1, plain.height + 1, MulDiv(16, testDpi, 96), MulDiv(16, testDpi, 96));   // 8 DIP
     for (int j = 0; j < drawn.height; ++j) for (int i = 0; i < drawn.width; ++i) {
         const UINT32 p = drawn.pixels[static_cast<size_t>(j) * drawn.width + i]; const int u = i - x, v = j - y;
         if (u < 0 || v < 0 || u >= plain.width || v >= plain.height || !PtInRegion(shape, u, v)) { cut = cut && p == 0xFFFF00FFu; continue; }
@@ -174,9 +178,9 @@ static bool Shown(HWND h) { return IsWindowVisible(h) != FALSE; }
 static bool Layered(HWND h) { return (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_LAYERED) != 0; }
 
 static void WindowChecks(const std::wstring& root) {
-    const bool still = Motion::PreferredReducedMotion(); if (still) std::printf("     Windows asks for less motion here: the moving frames are not seen by this run\n");
+    const float k = testDpi / 96.f; const std::string scale = " " + std::to_string(testDpi * 100 / 96) + " %"; const bool still = Motion::PreferredReducedMotion(); if (still) std::printf("     Windows asks for less motion here: the moving frames are not seen by this run\n");
     for (const auto& l : layouts) {
-        const std::string name = std::string(l.name) + ": "; Duo w(root, l, 1, 4); RECT own[2]{};
+        const std::string name = std::string(l.name) + scale + ": "; Duo w(root, l, 1, 4); RECT own[2]{};
         for (const bool history : {false, true}) { w.Show(history, nullptr); GetWindowRect(w.Of(history), &own[history]); Expect(!Layered(w.Of(history)) && !w.MorphOf(history).Staged(), name + "opened as usual: an ordinary window"); w.Close(history); }
         w.Show(false, nullptr); for (int i = 0; i < 60; ++i) { w.d.Frame(Motion::Now()); Sleep(4); }
         for (const bool toHistory : {true, false, true}) {
@@ -184,7 +188,7 @@ static void WindowChecks(const std::wstring& root) {
             Expect(left.picture && left.picture.width == left.frame.right - left.frame.left && left.picture.height == H(left.frame), way + "the leaving window's picture read, at its size");
             Expect(Shown(hwnd) && !Shown(w.Of(!toHistory)) && Layered(hwnd) && morph.Staged(), way + "one window only");
             RECT window{}; GetWindowRect(hwnd, &window); Expect(Same(window, stage) && PM::Inside(stage, left.frame) && PM::Inside(stage, own[toHistory]), way + "it covers both places and does not move");
-            const float x = (own[toHistory].left - stage.left) + 120.f, y = (own[toHistory].top - stage.top) + Panel::RowTop(0) + 10; auto hit = [&] { return toHistory ? w.h.HitForTest(x, y) : w.d.HitForTest(x, y); };
+            const float x = (own[toHistory].left - stage.left) / k + 120, y = (own[toHistory].top - stage.top) / k + Panel::RowTop(0) + 10; auto hit = [&] { return toHistory ? w.h.HitForTest(x, y) : w.d.HitForTest(x, y); };
             if (!still) Expect(hit() == 0, way + "nothing to click in what fades away");
             RECT last = left.frame; int frames = 0, jump = 0; bool moved = false, oneWay = true;
             while (morph.Due() && frames < 1000) { w.Step(toHistory); const RECT f = w.Frame(toHistory, Motion::Now()); jump = std::max({jump, std::abs(static_cast<int>(f.top - last.top)), std::abs(static_cast<int>(f.bottom - last.bottom))}); oneWay = oneWay && f.right == last.right; moved = moved || !Same(f, last); last = f; ++frames; Sleep(4); }
@@ -207,14 +211,14 @@ static void WindowChecks(const std::wstring& root) {
             for (const int after : {40, 90, 160}) {
                 w.Change(false); const auto until = Motion::Now() + Motion::Milliseconds(after); while (Motion::Now() < until) { w.Step(false); Sleep(4); }
                 PM::Leaving turn = w.d.Leave(); w.Show(true, &turn); const auto last = w.d.PaintedAtForTest(); const RECT f = w.Frame(false, last), start = w.Frame(true, Motion::Time{}), sd = w.MorphOf(false).StageForTest(), sh = w.MorphOf(true).StageForTest();
-                const auto showed = w.d.PictureForTest(last), holds = w.h.PictureForTest(Motion::Time{}); w.Close(false); int off = showed && holds ? 0 : 255;
-                for (int y = 9; showed && holds && y < H(f) - 9; ++y) for (int x = 9; x < f.right - f.left - 9; ++x)
+                const auto showed = w.d.PictureForTest(last), holds = w.h.PictureForTest(Motion::Time{}); w.Close(false); int off = showed && holds ? 0 : 255; const int in = static_cast<int>(std::ceil(9 * k));
+                for (int y = in; showed && holds && y < H(f) - in; ++y) for (int x = in; x < f.right - f.left - in; ++x)
                     off = std::max(off, Far(showed.pixels[static_cast<size_t>(y + f.top - sd.top) * showed.width + x + f.left - sd.left], holds.pixels[static_cast<size_t>(y + f.top - sh.top) * holds.width + x + f.left - sh.left]));
                 Expect(Same(f, start) && off <= 2, name + "turned after " + std::to_string(after) + " ms: from the very picture on screen, place and opacity (off by " + std::to_string(off) + ")"); w.Run(true);
             }
             // The first picture of a change is the last one of the window that leaves.
             const auto now = Motion::Now(); const RECT sa = w.MorphOf(true).StageForTest(), fa = w.Frame(true, now); const auto a = w.h.PictureForTest(now); PM::Leaving from = w.h.Leave(); const auto kept = from; w.Show(false, &from); const RECT sb = w.MorphOf(false).StageForTest();
-            const auto held = w.d.PictureForTest(Motion::Time{}); w.Close(true); int worst = 0; const int edge = 10;   // at the clock's origin: before the start
+            const auto held = w.d.PictureForTest(Motion::Time{}); w.Close(true); int worst = 0; const int edge = static_cast<int>(std::ceil(10 * k));   // at the clock's origin: before the start
             for (int y = 0; y < H(fa) && a && held; ++y) for (int x = 0; x < fa.right - fa.left; ++x) { if ((x < edge || x >= fa.right - fa.left - edge) && (y < edge || y >= H(fa) - edge)) continue;
                 const int ax = x + fa.left - sa.left, ay = y + fa.top - sa.top, bx = x + fa.left - sb.left, by = y + fa.top - sb.top; worst = std::max(worst, Far(a.pixels[static_cast<size_t>(ay) * a.width + ax], held.pixels[static_cast<size_t>(by) * held.width + bx])); }
             Expect(a && held && kept.picture && worst <= 1, name + "the hand-off shows the same picture (off by " + std::to_string(worst) + ")"); w.Run(false);
@@ -223,7 +227,7 @@ static void WindowChecks(const std::wstring& root) {
         { Duo v(root, l, 1, 1); v.Show(false, nullptr); v.Change(true); for (int i = 0; i < 8; ++i) { v.Step(true); Sleep(4); } const RECT before = v.Frame(true, Motion::Now());
           for (const wchar_t* url : {L"https://a.example/", L"https://b.example/", L"https://c.example/"}) v.pages.Record(url, L"Nouvelle", DownloadsUI::UnixNowMs());
           v.h.Changed(); const RECT after = v.Frame(true, Motion::Now());
-          Expect(still || std::abs(H(after) - H(before)) <= 24, name + "a page arrives on the way: no jump"); for (int i = 0; i < 160; ++i) { v.Step(true); Sleep(4); }
+          Expect(still || std::abs(H(after) - H(before)) <= 24 * k, name + "a page arrives on the way: no jump"); for (int i = 0; i < 160; ++i) { v.Step(true); Sleep(4); }
           Expect(Same(v.Frame(true, Motion::Now()), own[1]) && PM::Inside(v.MorphOf(true).StageForTest(), own[1]) && Shown(v.Of(true)), name + "and it lands at its new height"); }
         // After a change the window is the same as one opened as usual, whatever happens in it.
         { Duo v(root, l, 2, 5); int worst = 0; auto run = [&](bool history) { for (int i = 0; i < 130; ++i) { v.Step(history); Sleep(4); } };
@@ -239,7 +243,7 @@ static void WindowChecks(const std::wstring& root) {
           for (const wchar_t* url : {L"https://a.example/", L"https://b.example/", L"https://c.example/", L"https://d.example/"}) v.pages.Record(url, L"Nouvelle", DownloadsUI::UnixNowMs());
           v.h.Changed();
           v.Change(false); v.Step(false); v.files.clear(); v.d.Changed(); same(false, "the list emptied on the way");
-          v.Change(true); RECT at{}; GetWindowRect(v.Of(true), &at); SendMessageW(v.Of(true), WM_DPICHANGED, MAKEWPARAM(96, 96), reinterpret_cast<LPARAM>(&at)); same(true, "Windows announces a scale on the way"); }
+          v.Change(true); RECT at{}; GetWindowRect(v.Of(true), &at); SendMessageW(v.Of(true), WM_DPICHANGED, MAKEWPARAM(testDpi, testDpi), reinterpret_cast<LPARAM>(&at)); same(true, "Windows announces a scale on the way"); }
         // Closed on the way (Échap), kept on the way, opened again.
         w.Show(false, nullptr); w.Change(true); w.Step(true); w.Close(true); Expect(!Shown(w.Of(true)) && !Layered(w.Of(true)) && !w.MorphOf(true).Staged(), name + "closed on the way: nothing left");
         w.Show(true, nullptr); RECT r{}; GetWindowRect(w.Of(true), &r); Expect(Same(r, own[1]), name + "opened again: the usual window"); w.Close(true);
@@ -247,7 +251,13 @@ static void WindowChecks(const std::wstring& root) {
         std::sort(w.ms.begin(), w.ms.end()); if (!w.ms.empty()) { const double mid = w.ms[w.ms.size() / 2], high = w.ms[w.ms.size() * 95 / 100]; std::printf("     %s%zu pictures: half under %.2f ms, 95 %% under %.2f ms, longest %.2f ms\n", name.c_str(), w.ms.size(), mid, high, w.ms.back()); Expect(mid < 8, name + "a picture takes less than half a frame"); }
     }
     {   // Less motion asked for
-        Motion::SetAppReducedMotion(true); Duo w(root, layouts[2], 1, 4); RECT own{}; w.Show(true, nullptr); GetWindowRect(w.Of(true), &own); w.Close(true);
+        Motion::SetAppReducedMotion(true);
+        for (const auto& l : layouts) {   // turned on the way too: each at its place at once, never in between, one window
+            Duo v(root, l, 1, 4); RECT own[2]{}; for (const bool history : {true, false}) { v.Show(history, nullptr); GetWindowRect(v.Of(history), &own[history]); if (history) v.Close(true); }
+            bool on = false, placed = true, single = true; for (int i = 0; i < 6; ++i) { on = !on; v.Change(on); single = single && Shown(v.Of(on)) && !Shown(v.Of(!on)); const auto until = Motion::Now() + Motion::Milliseconds(20 + 20 * i); while (Motion::Now() < until) { placed = placed && Same(v.Frame(on, Motion::Now()), own[on]); v.Step(on); Sleep(4); } }
+            v.Run(on); Expect(placed && single && Same(v.Frame(on, Motion::Now()), own[on]), std::string(l.name) + scale + ": reduced motion, turned six times on the way: always at its own place, one window");
+        }
+        Duo w(root, layouts[2], 1, 4); RECT own{}; w.Show(true, nullptr); GetWindowRect(w.Of(true), &own); w.Close(true);
         w.Show(false, nullptr); w.Change(true); Expect(Same(w.Frame(true, Motion::Now()), own) && w.MorphOf(true).Due(), "reduced motion: at its place at once, the content fades"); const auto from = Motion::Now(); w.Run(true);
         const double took = std::chrono::duration<double, std::milli>(Motion::Now() - from).count(); Expect(took < 400 && !w.MorphOf(true).Due(), "reduced motion: a short fade (" + std::to_string(static_cast<int>(took)) + " ms)"); Motion::SetAppReducedMotion(false);
     }
@@ -320,7 +330,7 @@ static void DropChecks(const std::wstring& root, const std::wstring& out) {
                     let(thing, w.h.Window(), at); Expect(refused() && stays(true, hover), what + " let go on History " + (hover ? "at hover" : "kept by a click") + ": nothing opens, it stays" + said()); clear();
                 }
                 // Under the drag, the other window takes the place: let go before and after half of the way, then landed, or turned back.
-                for (const bool less : {false, true}) for (const bool toHistory : {true, false}) for (const int after : {60, 170, 600, -90}) {
+                for (const bool less : {false, true}) for (const bool toHistory : {true, false}) for (const int after : {60, 170, 400, -90}) {
                     if (less && after == -90) continue;
                     Motion::SetAppReducedMotion(less); w.Show(!toHistory, nullptr); bool began = false, turned = false, onWay = false; Motion::Time start{}; const bool last = after < 0 ? !toHistory : toHistory;
                     let(thing, w.Of(!toHistory), at, [&]() -> HWND {
@@ -357,7 +367,8 @@ int wmain(int argc, wchar_t** argv) {
     TrackChecks();
     for (const auto& l : layouts) { Drawn<HistoryUI::LatestView, DownloadsUI::View>(root, out, l, 96, true); Drawn<DownloadsUI::View, HistoryUI::LatestView>(root, out, l, 96, true); }
     for (const auto& l : layouts) for (const UINT dpi : {96u, 120u, 144u}) { Drawn<HistoryUI::LatestView, DownloadsUI::View>(root, out, l, dpi); Drawn<DownloadsUI::View, HistoryUI::LatestView>(root, out, l, dpi); }
-    WindowChecks(root);
+    for (const UINT dpi : {96u, 120u, 144u}) { testDpi = dpi; WindowChecks(root); }
+    testDpi = 96;
     DropChecks(root, out);
     CoUninitialize();
     std::printf("%s: %d checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);
