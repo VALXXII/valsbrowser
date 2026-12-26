@@ -36,7 +36,7 @@ its history, as the build compiled them (build the app with tools/release/build.
 state records the version the user has seen the notes up to (the app's own version).
 Usage: python tests/e2e/release_notes_e2e.py <build dir>
 """
-import ctypes, ctypes.wintypes as wt, json, os, shutil, struct, subprocess, sys, time, zlib
+import ctypes, ctypes.wintypes as wt, json, os, shutil, struct, subprocess, sys, threading, time, zlib
 sys.stdout.reconfigure(encoding='utf-8')
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -298,6 +298,59 @@ def corner_inset(card, owner):
     return (pt.x - r.right) / s, (pt.y - r.bottom) / s
 
 
+class EntranceWatch(threading.Thread):
+    """The card's entrance seen from outside, about every ms for 1 s from the moment it is on screen: the time of each change of its
+    opacity or place. The first one is the browser's first frame for it (src/modal.h Frame): how late it comes is only told here."""
+
+    def __init__(self, pid):
+        super().__init__(daemon=True); self.pid, self.seen, self.changes = pid, False, []
+
+    def dialogs(self):   # the hidden ones too: made when the browser starts
+        found = []
+
+        @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+        def each(hwnd, _):
+            p = wt.DWORD(); u32.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
+            if p.value == self.pid:
+                c = ctypes.create_unicode_buffer(64); u32.GetClassNameW(hwnd, c, 64)
+                if c.value == 'BrowserModalDialog':
+                    found.append(hwnd)
+            return True
+        u32.EnumWindows(each, 0); return found
+
+    @staticmethod
+    def look(hwnd):
+        key, alpha, flags, r = wt.DWORD(), wt.BYTE(), wt.DWORD(), wt.RECT()
+        u32.GetLayeredWindowAttributes(wt.HWND(hwnd), ctypes.byref(key), ctypes.byref(alpha), ctypes.byref(flags)); u32.GetWindowRect(wt.HWND(hwnd), ctypes.byref(r))
+        return alpha.value, r.top
+
+    def run(self):
+        end, listed, known = time.perf_counter() + 60, 0.0, []
+        while time.perf_counter() < end:
+            if time.perf_counter() - listed > .1:
+                known, listed = self.dialogs(), time.perf_counter()
+            card = next((h for h in known if u32.IsWindowVisible(wt.HWND(h))), None)
+            if card:
+                break
+            time.sleep(.001)
+        else:
+            return
+        self.seen, t0, last = True, time.perf_counter(), None
+        while time.perf_counter() - t0 < 1:
+            now = self.look(card)
+            if now != last:
+                self.changes.append((round((time.perf_counter() - t0) * 1000), *now)); last = now
+            time.sleep(.001)
+
+    def text(self):
+        self.join(3)
+        if not self.seen or not self.changes:
+            return 'entrance: not seen'
+        rest = self.changes[-1][2]; steps = [f'{ms} ms: opacity {a}, {top - rest:+d} px' for ms, a, top in self.changes]
+        first = f'first frame {self.changes[1][0]} ms after the card is shown' if len(self.changes) > 1 else 'no frame in 1 s'
+        return f'entrance: {first}, {len(self.changes) - 1} change(s); px from where it stops: ' + '; '.join(steps[:4] + (['...'] if len(steps) > 6 else []) + steps[4:][-2:])
+
+
 def toast_seen(pid, wait):
     end = time.time() + wait
     while time.time() < end:
@@ -319,6 +372,7 @@ def scenario_update(name, lang, previous, expect, data=None):
         data['ui-language'] = 'browser-ui-language 1\nlanguage=en\n'
     fix, root, nonce = make_root(name, previous=previous, data=data)
     p, hwnd, log, size = start(fix, root)
+    entrance = EntranceWatch(p.pid); entrance.start()
     check(hwnd != 0, f'{name}: our window started from the synthetic install root')
     d, toast, end = 0, False, time.time() + 45   # the Mini shows once startup settles (first navigation); the toast is watched from launch
     while time.time() < end and not d:
@@ -331,6 +385,7 @@ def scenario_update(name, lang, previous, expect, data=None):
         dpi = dpi_of(d); w, h = size_dip(d)
         check(abs(w - 343) <= 1 and abs(h - 218) <= 1, f'{name}: Mini {w:.1f} x {h:.1f} DIP at {dpi} DPI (Paper 343 x 218)')
         ix, iy = corner_inset(d, hwnd)
+        print(f'     {entrance.text()}', flush=True)
         check(abs(ix - 14) <= 1 and abs(iy - 14) <= 1, f'{name}: bottom-right of the window, {ix:.1f} / {iy:.1f} DIP from its right / bottom edges (14)')
         check(not windows(p.pid, 'BrowserModalScrim'), f'{name}: no scrim: the window stays usable')
         check(u32.GetForegroundWindow() != d, f'{name}: shown without taking the keyboard from the page')

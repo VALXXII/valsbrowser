@@ -636,6 +636,7 @@ private:
     float width_ = P::width, height_ = 0;
     float messageHeight_ = 0, messageFull_ = 0, scroll_ = 0; int messageLines_ = P::messageLines;
     bool open_ = false, closing_ = false, keyboard_ = true, busy_ = false, submitted_ = false, reduced_ = false, choosing_ = false;
+    bool raised_ = false;   // the last Place left it off its resting place (the entrance's 4 DIP): one more frame is due
     std::wstring busyLabel_, error_, fieldError_;
     int hover_ = 0, pressed_ = 0, focus_ = 0;
     float thumbScale_ = 1; int sourceColumns_ = 2;   // B08 grid: shrinks thumbnails before overflowing
@@ -1143,6 +1144,7 @@ private:
     RECT ScopeRect() const { return spec_.scope == Scope::Page ? area_ : OwnerClient(); }
     void Place(bool entering) {
         const float rise = entering && !reduced_ ? P::enterRise * (1 - Fade()) : 0;
+        raised_ = Px(rise) != 0;
         if (Cornered()) {
             RECT client = OwnerClient(); MONITORINFO mi{sizeof(mi)};
             // A maximised custom-frame window extends past the monitor: keep the card on the work area (as the update toast).
@@ -1350,9 +1352,9 @@ private:
         for (auto& f : spec_.fields) if (f.password && !f.value.empty()) { SecureZeroMemory(f.value.data(), f.value.size() * sizeof(wchar_t)); f.value.clear(); }
         if (uia_.Listening()) uia_.Raise(GroupKey, UIA_Window_WindowClosedEventId);
         closing_ = true; fade_.Set(0, Motion::Now(), Motion::Milliseconds(static_cast<int>(P::exitMs)), false, Motion::Curve::EaseOut);
+        const bool hadFocus = !Cornered() || GetForegroundWindow() == hwnd_ || GetFocus() == hwnd_;   // before the next line: a disabled window loses the focus
         EnableWindow(hwnd_, FALSE);
         HWND back = restore_ && IsWindow(restore_) ? restore_ : owner_;
-        const bool hadFocus = !Cornered() || GetForegroundWindow() == hwnd_ || GetFocus() == hwnd_;
         if (hadFocus && !hiddenForTest_) { if (owner_) SetForegroundWindow(owner_); if (back) SetFocus(back); }
         if (hooks_.wake) hooks_.wake();
         if (done) done(result);
@@ -2468,7 +2470,7 @@ public:
     Motion::Wake NextWake(Motion::Time now) const {
         if (!open_ && !closing_) return {};
         Motion::Wake w = motion_.NextWake(now);
-        if (fade_.Moving(now) || closing_) w = Motion::Earlier(w, Motion::Frame());
+        if (fade_.Moving(now) || closing_ || raised_) w = Motion::Earlier(w, Motion::Frame());   // raised_: until its last placement
         if (morphFrom_) w = Motion::Earlier(w, Motion::Frame());
         if (open_ && !reduced_ && (busy_ || (spec_.hasStatus && spec_.status.icon == StatusIcon::Busy))) w = Motion::Earlier(w, Motion::Frame());
         if (LogoAnimating()) w = Motion::Earlier(w, Motion::Frame());   // the « Nouveautés » logo loops only while shown
@@ -2485,6 +2487,7 @@ public:
         if (closing_ && !fade_.Moving(now)) { FinishClosing(); return; }
         if ((open_ || closing_) && fade_.Moving(now)) Place(true);   // exit retraces the 4 DIP entrance, shorter
         else if (open_ && notesGrowing_) { if (notesGrow_.Moving(now) || notesShift_.Moving(now)) { notesClock_ = now; Place(false); notesClock_ = {}; } else ArriveNotes(now); }   // N4
+        if (open_ && raised_ && !fade_.Moving(now)) Place(false);   // the frames came late: the entrance ends at rest all the same
         if (morphFrom_) { const bool done = !morph_.Moving(now); if (done) ReleaseMorph(); if (open_ && Anchored()) Place(false); }
         ApplyAlpha();
         if (open_ || closing_) InvalidateRect(hwnd_, nullptr, FALSE);
