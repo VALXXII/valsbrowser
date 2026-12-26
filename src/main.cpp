@@ -5958,12 +5958,10 @@ constexpr UINT UpdateMessage=WM_APP+9; constexpr UINT_PTR UpdateTimerId=74;
 UpdateCore::Engine updates; BrowserUpdate::Toast updateToast; bool updatesStarted=false,closingForInstall=false;
 DWORD updateTimerDelayMs=0; // armed one-shot delay (0 = none); read by fixtures
 void RefreshAboutStatus();
-// « Nouveautés » replaces the « Mise à jour installée » toast when it opens after this update (user request 2026-11-16).
-bool installedToastReplaced=false;
 // « Plus tard » (Val, 2026-11-26, choice B): the card hides for this session only. The engine keeps its offer and saves
 // nothing (src/update-core.cpp), so it comes back at the next start; a newer version or the manual check shows it at once.
 BrowserUpdate::Later updateLater;   // « Plus tard » / the card's cross: the version and phase hidden for this session
-void ShowUpdateView(){if(updatesStarted){auto v=updates.View();if(installedToastReplaced&&v.phase==BrowserUpdate::Phase::Installed)v=BrowserUpdate::View{};BrowserUpdate::ForgetLater(updateLater,v);updateToast.SetView(BrowserUpdate::CardView(v,updateLater));}settingsDrawer.Changed();RefreshAboutStatus();}
+void ShowUpdateView(){if(updatesStarted){const auto v=updates.View();BrowserUpdate::ForgetLater(updateLater,v);updateToast.SetView(BrowserUpdate::CardView(v,updateLater));}settingsDrawer.Changed();RefreshAboutStatus();}
 // Periodic checks for a long-running browser: ONE one-shot timer, due-aware and re-armed after every
 // engine notification and every firing. Delay = time to the persisted next-check (6 h TTL / back-off),
 // never below 15 min nor above 6 h, so an idle browser wakes at most a few times per hour and usually
@@ -6002,9 +6000,10 @@ void StartUpdates(UpdateCore::Config config=UpdateConfig()){
     updatesStarted=updates.Start(config);
     Log(updatesStarted?L"UPDATE engine started "+config.currentVersion:L"UPDATE engine disabled");
     // « Nouveautés » Mini once after a successful update (src/release-notes.h): Installed is set by Start itself.
-    // When it opens, it takes the place of the « Mise à jour installée » toast.
-    installedToastReplaced=ReleaseNotesAtStartup(updatesStarted&&updates.View().phase==BrowserUpdate::Phase::Installed,config.installRoot.empty()?UpdateCore::DefaultInstallRoot():config.installRoot,config.currentVersion,profileRoot.empty()?dataDir:profileRoot);
-    if(installedToastReplaced)Log(L"UPDATE installed toast replaced by Nouveautés");
+    // When it opens, it takes the place of the « Mise à jour installée » toast (user request 2026-11-16) and ends that state, as
+    // the toast does after a few seconds: else « À propos » would say « Installation… » until the next start.
+    const bool installedToastReplaced=ReleaseNotesAtStartup(updatesStarted&&updates.View().phase==BrowserUpdate::Phase::Installed,config.installRoot.empty()?UpdateCore::DefaultInstallRoot():config.installRoot,config.currentVersion,profileRoot.empty()?dataDir:profileRoot);
+    if(installedToastReplaced){updates.EndInstalled();Log(L"UPDATE installed toast replaced by Nouveautés");}
     ShowUpdateView();ArmUpdateTimer();
 }
 bool UpdateCheckAvailable(){return updatesStarted&&!closingForInstall;}
@@ -6026,7 +6025,7 @@ NativeChrome::Modal::Status AboutStatusNow(){
         // Annuler = the engine's own Action::Cancel (same as the toast); no inert « Rechercher ».
         st.button=MD::Make(MD::AboutCancelButton,TR(common_cancel),MD::Role::Quiet,false,false,false,L"AboutCancel");st.button.closes=false;st.hasButton=true;return st;}
     case P::Ready:{auto st=MD::AboutStatus(MD::AboutReady,L"",v.version);st.button.closes=false;return st;}
-    case P::Installing:case P::Installed:{auto st=MD::AboutStatus(MD::AboutChecking);st.title=TR(updates_installing);st.hasButton=false;return st;} // no Annuler after the #60 handoff
+    case P::Installing:{auto st=MD::AboutStatus(MD::AboutChecking);st.title=TR(updates_installing);st.hasButton=false;return st;} // no Annuler after the #60 handoff
     case P::Error:{ // E4: the failed step is named; the action is the engine's real retry
         using F=UpdateCore::Engine::Failure;const F f=updates.LastFailure();
         auto st=MD::AboutStatus(MD::AboutOffline,UpdateCheckFailedDetail()); // check: « Aucune connexion internet » only when Windows says so
