@@ -9,7 +9,7 @@
   2. held: another program holds the healthy file from before the start. After 30 s the message « Historique non enregistré »,
      whole inside a window of 1044 x 768; the file as it was, no copy. Freed, « Réessayer »: the page is recorded with the old
      ones, the message goes. Held again until the close: the page opened waits beside, joined at the next start;
-  3. no agent found or started (guard), nothing left running.
+  3. no agent found or started (guard), no update check, nothing left running.
 
 Isolation as tests/downloads/kept_orphan_e2e.py: a throwaway copy of the app and its profile, a sealed environment with the
 agent guard (proven before each launch), every process in a job object and stopped through it only, files only under <out>.
@@ -26,6 +26,7 @@ dn, k32, u32 = hd.dn, hd.k32, hd.u32
 QA_COPYDATA = 0x464F5250   # « PROF »: the window protocol's « qa ... » commands, --workspace-test only
 HEAD = b'browser-history 1\n'
 TOAST = 'HistoryNotSavedToast'
+NOT_DUE = f'browser-update-state 1\nnext-check {int(time.time()) + 20 * 3600}\n'
 
 
 class Fixture(http.server.BaseHTTPRequestHandler):
@@ -74,6 +75,8 @@ def main() -> int:
                 shutil.copy2(src / f, app / f)
         shutil.copytree(src / 'assets', app / 'assets')
         folder = out / name / 'Telechargements'; folder.mkdir()
+        state = app / 'home' / 'AppData' / 'Local' / 'browser' / 'updates' / 'state'; state.parent.mkdir(parents=True)
+        state.write_text(NOT_DUE, encoding='utf-8', newline='\n')   # the update check is not due: no request leaves the computer
         return app, folder
 
     def launch(app, folder, page):
@@ -191,6 +194,8 @@ def main() -> int:
                 done(b)
 
     srv.shutdown()
+    states = [p.read_text(encoding='utf-8') for p in out.glob('*/app/home/AppData/Local/browser/updates/state')]
+    check('no_update_check_made', states and all(t == NOT_DUE for t in states))
     check('no_agent_found_or_started', not agent_lines, lines=agent_lines[:5])
     (out / 'result.json').write_text(json.dumps(res, indent=1, ensure_ascii=False), encoding='utf-8')
     n, bad = len(res['checks']), len(res['failures'])
