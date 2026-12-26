@@ -38,7 +38,6 @@ std::vector<std::wstring> logged; std::mutex loggedLock;
 void Log(const std::wstring& s) { std::lock_guard<std::mutex> guard(loggedLock); logged.push_back(s); }
 bool WorkspaceParked() { return false; }
 int listsTold = 0; void HistoryChanged() { ++listsTold; }
-struct { void Changed() { ++listsTold; } } historyDrawer;
 void LoadPopularSites() {}
 void SaveHistory(DWORD waitMs = 5000);
 namespace NativeChrome { namespace DownloadsUI { std::int64_t UnixNowMs() { FILETIME t; GetSystemTimeAsFileTime(&t); return static_cast<std::int64_t>((static_cast<unsigned long long>(t.dwHighDateTime) << 32 | t.dwLowDateTime) / 10000 - 11644473600000ull); } } }
