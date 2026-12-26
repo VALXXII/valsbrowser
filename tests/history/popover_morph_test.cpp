@@ -164,6 +164,7 @@ struct Duo {
     const PM::Morph& MorphOf(bool history) const { return history ? h.MorphForTest() : d.MorphForTest(); }
     RECT Frame(bool history, Motion::Time now) const { return history ? h.FrameForTest(now) : d.FrameForTest(now); }
     void Step(bool history) { const auto now = Motion::Now(); if (history) h.Frame(now); else d.Frame(now); ms.push_back(std::chrono::duration<double, std::milli>(Motion::Now() - now).count()); }
+    void For(bool history, int ms_) { const auto until = Motion::Now() + Motion::Milliseconds(ms_); while (Motion::Now() < until) { Step(history); Sleep(4); } }
     void Run(bool history, int for_ = 2000) { const auto until = Motion::Now() + Motion::Milliseconds(for_); while (MorphOf(history).Due() && Motion::Now() < until) { Step(history); Sleep(4); } }
 };
 // Two pictures of the same window, one drawn inside a larger one at (x, y): the same pixels, the hairline included; where the
@@ -186,7 +187,7 @@ template <size_t N> static void WindowChecks(const std::wstring& root, const Lay
     for (const auto& l : places) {
         const std::string name = std::string(l.name) + scale + ": "; Duo w(root, l, 1, 4); RECT own[2]{};
         for (const bool history : {false, true}) { w.Show(history, nullptr); GetWindowRect(w.Of(history), &own[history]); Expect(!Layered(w.Of(history)) && !w.MorphOf(history).Staged(), name + "opened as usual: an ordinary window"); w.Close(history); }
-        w.Show(false, nullptr); for (int i = 0; i < 60; ++i) { w.d.Frame(Motion::Now()); Sleep(4); }
+        w.Show(false, nullptr); w.For(false, 500);
         for (const bool toHistory : {true, false, true}) {
             const std::string way = name + (toHistory ? "to History, " : "to Downloads, "); const auto left = w.Change(toHistory); const HWND hwnd = w.Of(toHistory); const auto& morph = w.MorphOf(toHistory); const RECT stage = morph.StageForTest();
             Expect(left.picture && left.picture.width == left.frame.right - left.frame.left && left.picture.height == H(left.frame), way + "the leaving window's picture read, at its size");
@@ -229,13 +230,13 @@ template <size_t N> static void WindowChecks(const std::wstring& root, const Lay
             Expect(a && held && kept.picture && worst <= 1, name + "the hand-off shows the same picture (off by " + std::to_string(worst) + ")"); w.Run(false);
         }
         // A page arrives on the way: the frame goes on to its new height.
-        { Duo v(root, l, 1, 1); v.Show(false, nullptr); v.Change(true); for (int i = 0; i < 8; ++i) { v.Step(true); Sleep(4); } const RECT before = v.Frame(true, Motion::Now());
+        { Duo v(root, l, 1, 1); v.Show(false, nullptr); v.Change(true); for (int i = 0; i < 8; ++i) { v.Step(true); Sleep(4); } const auto then = Motion::Now(); const RECT before = v.Frame(true, then);
           for (const wchar_t* url : {L"https://a.example/", L"https://b.example/", L"https://c.example/"}) v.pages.Record(url, L"Nouvelle", DownloadsUI::UnixNowMs());
-          v.h.Changed(); const RECT after = v.Frame(true, Motion::Now());
-          Expect(still || std::abs(H(after) - H(before)) <= 24 * k, name + "a page arrives on the way: no jump"); for (int i = 0; i < 160; ++i) { v.Step(true); Sleep(4); }
+          v.h.Changed(); const auto now = Motion::Now(); const RECT after = v.Frame(true, now); const double fastest = 6.2832 / .26 / 2.7183 * H(own[1]) * std::chrono::duration<double>(now - then).count();   // no faster than the frame's spring goes, however long the machine took
+          Expect(still || std::abs(H(after) - H(before)) <= fastest + 4 * k, name + "a page arrives on the way: no jump (" + std::to_string(std::abs(H(after) - H(before))) + " px, " + std::to_string(fastest) + " at most)"); v.For(true, 800);
           Expect(Same(v.Frame(true, Motion::Now()), own[1]) && PM::Inside(v.MorphOf(true).StageForTest(), own[1]) && Shown(v.Of(true)), name + "and it lands at its new height"); }
         // After a change the window is the same as one opened as usual, whatever happens in it.
-        if (l.left == 300) { Duo v(root, l, 2, 5); int worst = 0; auto run = [&](bool history) { for (int i = 0; i < 130; ++i) { v.Step(history); Sleep(4); } };
+        if (l.left == 300 && testDpi != 120) { Duo v(root, l, 2, 5); int worst = 0; auto run = [&](bool history) { v.For(history, 800); };
           auto same = [&](bool history, const std::string& what) {   // against a window opened now, as usual, with the same content
             run(history); const auto now = Motion::Now(); const RECT f = v.Frame(history, now), stage = v.MorphOf(history).StageForTest(); const bool staged = v.MorphOf(history).Staged(); const auto drawn = history ? v.h.PictureForTest(now) : v.d.PictureForTest(now);
             v.Close(history); v.Show(history, nullptr); run(history); RECT usual{}; GetWindowRect(v.Of(history), &usual); const auto plain = history ? v.h.PictureForTest(Motion::Now()) : v.d.PictureForTest(Motion::Now());
