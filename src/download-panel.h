@@ -27,6 +27,7 @@
 #include "downloads.h"
 #include "download-icons.h"        // the icon Windows gives a file; a program's own is read off the UI thread
 #include "download-thumbnails.h"   // image rows: the picture itself (src/download-file-kind.h)
+#include "file-drag.h"             // a finished row dragged out as a file (ticket 251)
 #include "accessibility.h"
 
 namespace NativeChrome {
@@ -51,6 +52,10 @@ inline bool IsRow(int hit) { return IsAction(hit) && HitSlot(hit) == 2; }
 // A row click (or Entrée on the focused row, or UIA Invoke) opens the file only once it is downloaded
 // and still there; rows in progress, paused, failed, blocked or cancelled do nothing.
 inline bool Openable(const Item& item) { return item.state == State::Completed && !item.missing; }
+// A row dragged out as a file (ticket 251): a finished download whose file was there when the list last looked (looked at
+// again at the press, FileDrag::Ask). Never one in progress, paused, being checked, held or kept aside for a decision,
+// failed, cancelled, deleted or moved.
+inline bool Draggable(const Item& item) { return Openable(item) && !item.held && !item.checking && !KeptAside(item); }
 // A row the keyboard reaches by itself: a finished file (Entrée opens it), or a failure / cancel whose reason has its
 // sentence (focus shows that tooltip, Entrée does nothing; QA 16/12 Téléchargements 3).
 inline bool RowFocusable(const Item& item) { return Openable(item) || !FailureTip(item).sentence.empty(); }
@@ -654,6 +659,11 @@ public:
         // N1: a kept-aside row's menu (right click, Shift+F10, the Menu key) at a screen point, from the keyboard or not:
         // the chosen action (None: dismissed; how, in the last argument). Runs its own loop; the surface stays open meanwhile.
         std::function<Action(int, POINT, const RECT*, bool, RowMenuEnd&)> rowMenu;
+        // Ticket 251, a finished row dragged out: its file is gone (item id); the drag ended (item id, its result, the effect).
+        std::function<void(int)> fileGone;
+        std::function<void(int, HRESULT, DWORD)> dragged;
+        std::function<HRESULT(HWND, PCIDLIST_ABSOLUTE, DWORD*)> drag;   // tests: stands for Windows' own drag (FileDrag::Run)
+        std::function<void()> focusBack;   // the popover open at hover took the keyboard for a drag (Échap): back where it was
     };
     // N1 review 6: after the row's menu the surface takes the focus back, unless the menu was dismissed by a click on another
     // window or another app: then it closes, as it does when that click comes without a menu.
@@ -666,12 +676,43 @@ protected:
     Chrome chrome_; View view_{chrome_};
     Motion::State motion_;
     std::map<int, RowReveal> reveals_;
+    Motion::Time paintedAt_{};   // the time of the picture on screen
+    int tapItem_ = -1;           // a touch showed this row's buttons: they wait for the next one, though Windows takes the pointer away
     Hooks hooks_;
     std::vector<Item>* items_ = nullptr;
     int hoverItem_ = -1, hover_ = 0, pressed_ = 0, focus_ = 0; // hoverItem_: item id
     Action focusAction_ = Action::None;   // what the focused target did when it was focused (KeepFocusInRow)
     bool keyboard_ = false, visible_ = false, animatingPainted_ = false, tracking_ = false;
     bool menuOpen_ = false;   // a row's menu is open: losing activation to it does not close the surface
+    // Ticket 251, the popover's finished rows are dragged out as files. Armed at the press; `due`: past Windows' distance
+    // (the press is no longer a click, even when the answer about the file never comes); then Windows' loop runs the drag.
+    struct Drag { int id = -1; POINT from{}; bool due = false; std::shared_ptr<FileDrag::Probe> probe; } drag_;
+    WPARAM dragNumber_ = 0; bool dragging_ = false, dragEnded_ = false;   // dragEnded_: until the next press
+    static constexpr UINT DragProbeMessage = WM_APP + 63;
+    virtual bool DragsFiles() const { return false; }   // « Voir tout » keeps its rows in place
+    virtual void DragStarts() {}
+    virtual void DragFinished() {}
+    void ArmDrag(int hit, POINT at) {
+        drag_ = {}; dragEnded_ = false;
+        if (!DragsFiles() || !IsRow(hit)) return;
+        const int index = IndexOf(HitItem(hit)); if (index < 0 || !Draggable((*items_)[index])) return;
+        drag_.id = HitItem(hit); drag_.from = at; drag_.probe = FileDrag::Ask((*items_)[index].path, hwnd_, DragProbeMessage, ++dragNumber_);
+    }
+    // The pointer moved, or the answer about the file came: the drag starts once both allow it.
+    void TryDrag() {
+        if (drag_.id < 0 || !drag_.due || dragging_ || drag_.probe->state == FileDrag::Probe::Asking) return;
+        const Drag drag = drag_; drag_.id = -1;   // `due` stays: the release is never a click
+        const int index = IndexOf(drag.id); if (index < 0) return;
+        if (drag.probe->state == FileDrag::Probe::Gone) { if (GetCapture() == hwnd_) ReleaseCapture(); if (hooks_.fileGone) hooks_.fileGone(drag.id); return; }
+        if (!Draggable((*items_)[index])) return;
+        dragging_ = true; if (GetCapture() == hwnd_) ReleaseCapture();
+        Interact(0, 0); DragStarts();
+        DWORD effect = DROPEFFECT_NONE; const HRESULT result = hooks_.drag ? hooks_.drag(hwnd_, drag.probe->pidl, &effect) : FileDrag::Run(hwnd_, drag.probe->pidl, &effect);
+        dragging_ = false; dragEnded_ = true; pressed_ = 0;
+        if (hooks_.dragged) hooks_.dragged(drag.id, result, effect);
+        if (hwnd_ && visible_) DragFinished();
+        if (hwnd_ && visible_) Repoint();
+    }
     static constexpr UINT_PTR TickTimer = 1;
     float Dpi() const { return static_cast<float>(GetDpiForWindow(hwnd_ ? hwnd_ : owner_)); }
     int Px(float dip) const { return static_cast<int>(std::lround(dip * Dpi() / 96.f)); }
@@ -848,23 +889,34 @@ protected:
         }
         return 0;
     }
-    // A row shows its actions while hovered or holding keyboard focus. A download in progress or paused shows its
-    // Pause / Resume and Cancel at all times (user report 2026-11-14: an active download looked un-cancellable while
-    // the pointer was elsewhere); the name keeps its mask, the hit lanes are the same buttons.
-    static bool Active(const Item& item) { return (item.state == State::InProgress && !item.held) || item.state == State::Paused || KeptAside(item); }   // N1: « Enregistrer sous… » always shown   // a held row (DL-V5) reveals on hover
-    bool ActiveId(int id) const { if (!items_) return false; for (const auto& i : *items_) if (i.id == id) return Active(i); return false; }
+    // A row shows its actions while hovered or holding keyboard focus, a download in progress or paused like a finished one
+    // (Val, 2026-12-25, ticket 251: it replaces the « always shown » of 2026-11-14): at rest the row is its file and its
+    // progress. The accessible tree always has the buttons. Only a row that waits for a decision keeps its button shown:
+    // « Enregistrer sous… » (N1); a held download has its card in the popover, and reveals on hover elsewhere (DL-V5).
+    static bool AlwaysShown(const Item& item) { return KeptAside(item); }
+    bool AlwaysShownId(int id) const { if (!items_) return false; for (const auto& i : *items_) if (i.id == id) return AlwaysShown(i); return false; }
     void UpdateReveals(Motion::Time now) {
         const bool reduced = motion_.ReducedMotion();
         const int focusId = IsAction(focus_) ? HitItem(focus_) : -1;
         if (hoverItem_ >= 0) reveals_.try_emplace(hoverItem_);
         if (focusId >= 0) reveals_.try_emplace(focusId);
-        if (items_) for (const auto& i : *items_) if (Active(i)) reveals_.try_emplace(i.id);
+        if (items_) for (const auto& i : *items_) if (AlwaysShown(i)) reveals_.try_emplace(i.id);
         for (auto it = reveals_.begin(); it != reveals_.end();) {
-            const bool shown = it->first == hoverItem_ || it->first == focusId || ActiveId(it->first);
+            const bool shown = it->first == hoverItem_ || it->first == focusId || it->first == tapItem_ || AlwaysShownId(it->first);
             it->second.Set(shown, now, reduced);
             if (!shown && it->second.Idle(now)) it = reveals_.erase(it); else ++it;
         }
     }
+    // Ticket 251: a press on a button that shows on hover only counts once the button was seen (Reveal::seenAfter); before
+    // that it only shows the row's buttons. Not asked for a card (« À confirmer ») nor « Enregistrer sous… », always shown,
+    // nor for the keyboard and the screen reader, which never come here.
+    bool SeenAt(int hit) const {
+        if (!IsAction(hit) || IsRow(hit) || AlwaysShownId(HitItem(hit))) return true;
+        const int index = IndexOf(HitItem(hit)); const auto now = Motion::Now();
+        for (const auto& slot : Slots(now)) if (slot.kind == SlotKind::Row && slot.index == index && slot.height > 0) return true;
+        const auto it = reveals_.find(HitItem(hit)); return it != reveals_.end() && it->second.Seen(HitSlot(hit), paintedAt_, now);
+    }
+    static bool Touched() { return (GetMessageExtraInfo() & 0xFFFFFF00) == 0xFF515700; }   // a mouse message Windows made from a finger or a pen
     void Interact(int hover, int pressed) {
         hover_ = hover; pressed_ = pressed; auto now = Motion::Now();
         motion_.SetInteraction(hover_, pressed_ == hover_ ? pressed_ : 0, now);
@@ -893,7 +945,7 @@ protected:
         return order;
     }
     int IndexOf(int id) const { if (!items_) return -1; for (size_t i = 0; i < items_->size(); ++i) if ((*items_)[i].id == id) return static_cast<int>(i); return -1; }
-    // What a focused target does now (None: the row itself, which opens, or a section / « Tout afficher »).
+    // What a focused target does now (None: the row itself, which opens, or a section / « Voir tout »).
     Action ActionAt(int hit) const {
         if (!IsAction(hit) || IsRow(hit)) return Action::None;
         const int index = IndexOf(HitItem(hit)); if (index < 0) return Action::None;
@@ -998,7 +1050,7 @@ protected:
         if (!ghosts_.empty()) { WithGhosts(slots, scene.now); scene.items = &paintItems_; }
         target->BeginDraw();
         view_.Paint(scene, slots, SurfaceHeight()); KeyOut(scene.now);
-        if (target->EndDraw() == D2DERR_RECREATE_TARGET) { view_.Release(); chrome_.RecreateTarget(); }
+        if (target->EndDraw() == D2DERR_RECREATE_TARGET) { view_.Release(); chrome_.RecreateTarget(); } else paintedAt_ = scene.now;
     }
     // ---- UI Automation (the actions were reachable by pointer / keyboard only) ----------------------------------
     static constexpr UINT InvokeMessage = WM_APP + 61;
@@ -1074,7 +1126,7 @@ protected:
             keyboard_ = true; RowMenu(id, {r.left, r.bottom}, true, &r); return;
         }
     }
-    void ClearPointer() { if (GetCapture() == hwnd_) ReleaseCapture(); reveals_.clear(); motion_.ClearInteractions(); hoverItem_ = -1; hover_ = pressed_ = 0; tracking_ = false; }
+    void ClearPointer() { drag_ = {}; tapItem_ = -1; if (GetCapture() == hwnd_) ReleaseCapture(); reveals_.clear(); motion_.ClearInteractions(); hoverItem_ = -1; hover_ = pressed_ = 0; tracking_ = false; }
     static LRESULT CALLBACK Proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         auto* self = reinterpret_cast<Host*>(GetWindowLongPtrW(h, GWLP_USERDATA));
         if (msg == WM_NCCREATE) { self = static_cast<Host*>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams); SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self)); self->hwnd_ = h; }
@@ -1089,7 +1141,8 @@ protected:
         case WM_PAINT: { PAINTSTRUCT ps; BeginPaint(h, &ps); PaintNow(); EndPaint(h, &ps); return 0; }
         case WM_SIZE: chrome_.Resize(); Invalidate(); return 0;
         case WM_MOUSEACTIVATE: return MA_ACTIVATE;
-        case WM_ACTIVATE: if (LOWORD(w) == WA_INACTIVE && !menuOpen_) Dismiss(false); return 0;
+        case WM_ACTIVATE: if (LOWORD(w) == WA_INACTIVE && !menuOpen_ && !dragging_) Dismiss(false); return 0;   // a drag: decided at its end (DragFinished)
+        case DragProbeMessage: if (w == dragNumber_) TryDrag(); return 0;
         case WM_CONTEXTMENU: {   // the pointer's (the keyboard's comes from WM_KEYDOWN: lParam -1 here is ignored)
             if (l == -1) return 0;
             POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)}; POINT c = p; ScreenToClient(h, &c); int item = -1; Hit(c.x * scale, c.y * scale, item);
@@ -1100,13 +1153,20 @@ protected:
         case WM_MOUSEMOVE: {
             if (!tracking_) { TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, h, 0}; TrackMouseEvent(&track); tracking_ = true; }
             int item = -1; const int hit = Hit(GET_X_LPARAM(l) * scale, GET_Y_LPARAM(l) * scale, item);
-            if (item != hoverItem_ || hit != hover_) { hoverItem_ = item; Interact(hit, pressed_); }
+            if (item != hoverItem_ || hit != hover_) { hoverItem_ = item; if (item != tapItem_) tapItem_ = -1; Interact(hit, pressed_); }
+            if (drag_.id >= 0 && (w & MK_LBUTTON)) {
+                POINT at{GET_X_LPARAM(l), GET_Y_LPARAM(l)}; ClientToScreen(h, &at);
+                if (!drag_.due && FileDrag::PastThreshold(drag_.from, at, GetDpiForWindow(h))) drag_.due = true;
+                TryDrag();
+            }
             return 0;
         }
         case WM_MOUSELEAVE: tracking_ = false; hoverItem_ = -1; Interact(0, 0); return 0;
-        case WM_LBUTTONDOWN: { int item; const int hit = Hit(GET_X_LPARAM(l) * scale, GET_Y_LPARAM(l) * scale, item); keyboard_ = false; if (hit) { SetCapture(h); Interact(hit, hit); } return 0; }
-        case WM_LBUTTONUP: { int item; const int hit = Hit(GET_X_LPARAM(l) * scale, GET_Y_LPARAM(l) * scale, item); const int was = pressed_; if (GetCapture() == h) ReleaseCapture(); hoverItem_ = item; Interact(hit, 0); if (was && was == hit) Activate(hit, false); return 0; }
-        case WM_CAPTURECHANGED: if (pressed_) Interact(hover_, 0); return 0;
+        case WM_LBUTTONDOWN: { int item; const int hit = Hit(GET_X_LPARAM(l) * scale, GET_Y_LPARAM(l) * scale, item); keyboard_ = false;
+            if (!SeenAt(hit)) { ArmDrag(0, {}); hoverItem_ = item; tapItem_ = Touched() ? item : -1; Interact(hit, 0); return 0; }   // it shows the buttons, the next one acts
+            tapItem_ = -1; if (hit) { SetCapture(h); Interact(hit, hit); } POINT at{GET_X_LPARAM(l), GET_Y_LPARAM(l)}; ClientToScreen(h, &at); ArmDrag(hit, at); return 0; }
+        case WM_LBUTTONUP: { int item; const int hit = Hit(GET_X_LPARAM(l) * scale, GET_Y_LPARAM(l) * scale, item); const int was = drag_.due ? 0 : pressed_; drag_ = {}; if (GetCapture() == h) ReleaseCapture(); hoverItem_ = item; Interact(hit, 0); if (was && was == hit) Activate(hit, false); return 0; }   // a press that became a drag never opens the file
+        case WM_CAPTURECHANGED: if (reinterpret_cast<HWND>(l) != h) drag_.id = -1; if (pressed_) Interact(hover_, 0); return 0;
         case WM_MOUSEWHEEL: Wheel(GET_WHEEL_DELTA_WPARAM(w) / 120.f); return 0;
         case WM_KEYDOWN: {
             if (w == VK_ESCAPE) { Dismiss(true); return 0; }
@@ -1161,6 +1221,7 @@ public:
     }
     bool RevealShownForTest(int id) const { auto it = reveals_.find(id); return it != reveals_.end() && it->second.Shown(); }
     void ModelChangedForTest() { UpdateReveals(Motion::Now()); }
+    void PaintForTest() { PaintNow(); }   // off screen no WM_PAINT comes
     // QC Téléchargements 12 / N3: the list changed at `now` (the test's clock), as Changed() relays it; a row as shown.
     bool RelayoutForTest(Motion::Time now) { return Relayout(now, true); }
     Slot RowForTest(int id, Motion::Time now) const { for (const auto& slot : Slots(now)) if (slot.kind == SlotKind::Row && (*items_)[slot.index].id == id) return slot; Slot none; none.opacity = 0; none.top = -1e6f; return none; }
@@ -1208,6 +1269,8 @@ class Popover final : public Host {
     Lane height_;   // the window's height as shown (QC Téléchargements 12: it glides with the rows)
     float anchorRight_ = 0, anchorTop_ = 0;
     float anchorLeft_ = -1, anchorBottom_ = 0;   // #127: opened from the column, left / bottom edges (screen px)
+    // Opened by the hover (src/hover-open.h): shown without the focus, closed by the hover's rules. Stay() ends it.
+    bool atHover_ = false, stayAfterDrag_ = false;
     int Rows() const { return items_ ? std::min<int>(Panel::popoverRows, static_cast<int>(items_->size())) : 0; }
     float CardHeight() const { return const_cast<View&>(view_).CardHeight(); }
     float SettledHeight() const { if (!items_ || items_->empty()) return Panel::Height(Rows(), false); return PopoverHeight(Settled(Motion::Time{})); }
@@ -1239,34 +1302,71 @@ class Popover final : public Host {
         SetWindowPos(hwnd_, HWND_TOP, x, y, w, h, SWP_NOACTIVATE);
         if (tips) RefreshTips();
     }
-    LRESULT Handle(HWND h, UINT msg, WPARAM w, LPARAM l) override { if (msg == WM_DPICHANGED) { Place(); return 0; } return Host::Handle(h, msg, w, l); }
+    LRESULT Handle(HWND h, UINT msg, WPARAM w, LPARAM l) override {
+        if (msg == WM_DPICHANGED) { Place(); return 0; }
+        if (atHover_) switch (msg) {
+        case WM_MOUSEACTIVATE: return MA_NOACTIVATE;   // a press may be a drag: a click in it keeps it open, at its release
+        case WM_ACTIVATE: if (LOWORD(w) != WA_INACTIVE && !dragging_) atHover_ = false; break;
+        case WM_LBUTTONUP: { const bool click = !dragEnded_ && !drag_.due; const LRESULT done = Host::Handle(h, msg, w, l); if (click) Stay(); return done; }
+        case WM_CONTEXTMENU: case InvokeMessage: Stay(); break;
+        }
+        return Host::Handle(h, msg, w, l);
+    }
+    bool DragsFiles() const override { return true; }
+    // Windows' drag reads Échap from the thread that runs it: open at hover, the keyboard is still the page's (another
+    // process), so the popover takes it for the gesture, and gives it back.
+    void DragStarts() override { if (atHover_) { focusBefore_ = GetFocus(); Activated(); } }
+    // After a drag, the normal rule: opened at hover, the hover closes it once the pointer is out; otherwise it closes if
+    // the drop gave the front to another window.
+    void DragFinished() override {
+        if (stayAfterDrag_) { stayAfterDrag_ = false; Stay(); return; }
+        if (atHover_) { if (GetForegroundWindow() == hwnd_) { SetForegroundWindow(owner_); if (focusBefore_ && IsWindowVisible(focusBefore_)) SetFocus(focusBefore_); else if (hooks_.focusBack) hooks_.focusBack(); } return; }
+        if (!StaysForTest() && GetForegroundWindow() != hwnd_) Dismiss(false);
+    }
+    HWND focusBefore_ = nullptr;   // the address field, when it had the keyboard (the page's own window is another process's)
+    bool stayForTest_ = false; bool StaysForTest() const { return stayForTest_; }
 public:
     bool Create(HINSTANCE instance, HWND owner, const std::wstring& root, std::vector<Item>* items, Hooks hooks) {
         items_ = items; height_.Snap(SettledHeight()); return CreateSurface(instance, owner, root, items, std::move(hooks), 0, Panel::width, Height());
     }
     // anchor: toolbar button rectangle in screen pixels; the popover's right edge aligns with it.
-    void Show(RECT anchor) {
+    // atHover: shown without the focus (AtHover).
+    void Show(RECT anchor, bool atHover = false) {
         if (!hwnd_) return;
+        atHover_ = atHover;
         motion_.SetReducedMotion(Motion::PreferredReducedMotion());
         anchorRight_ = static_cast<float>(anchor.right); anchorTop_ = anchor.bottom + Px(Panel::anchorGap); anchorLeft_ = -1;
         Open();
     }
     // From the column (#127): left edge and bottom edge in screen pixels (above the button, or right of the column).
-    void ShowFrom(float left, float bottom) {
+    void ShowFrom(float left, float bottom, bool atHover = false) {
         if (!hwnd_) return;
+        atHover_ = atHover;
         anchorLeft_ = left; anchorBottom_ = bottom;
         Open();
     }
+    // Shown by the hover, and not kept open since. Busy: a drag or a menu of it goes on.
+    bool AtHover() const { return visible_ && atHover_; }
+    bool Busy() const { return dragging_ || menuOpen_; }
+    // Opened at hover, it now stays as after a click, with the focus: the icon or the popover clicked, a file to decide on.
+    void Stay() {
+        if (!AtHover()) return;
+        if (dragging_) { stayAfterDrag_ = true; return; }
+        atHover_ = false; Activated();
+    }
+    void AtHoverForTest(bool on) { atHover_ = on; }
+    void StayForTest(bool on) { stayForTest_ = on; }
     void Open() {
+        stayAfterDrag_ = false;
         motion_.SetReducedMotion(Motion::PreferredReducedMotion());
         focus_ = 0; keyboard_ = false; ClearPointer(); if (items_) view_.PruneIcons(*items_, true);
         auto now = Motion::Now();
         entrance_.Snap(0); entrance_.Set(1, now, Entrance::duration, motion_.ReducedMotion(), Motion::Curve::Icon);
         Relayout(now, false);   // opens at its height, nothing gliding
         Place(); visible_ = true;
-        // Shown first without activation, painted, then activated: never a blank frame.
+        // Shown first without activation, painted, then activated (never at hover): never a blank frame.
         SetWindowPos(hwnd_, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        PaintNow(); ValidateRect(hwnd_, nullptr); Activated();
+        PaintNow(); ValidateRect(hwnd_, nullptr); if (!atHover_) Activated();
         Repoint(); Ticker(); // pointer already over the panel: reveal immediately
     }
     void Dismiss(bool keyboard) override { Hide(keyboard); }
@@ -1274,8 +1374,8 @@ public:
     float SettledHeightForTest() const { return SettledHeight(); }
     void Hide(bool keyboard) {
         if (!visible_) return;
-        visible_ = false; hiddenAt = GetTickCount64();
-        KillTimer(hwnd_, TickTimer); ClearPointer();
+        visible_ = false; hiddenAt = atHover_ ? 0 : GetTickCount64();   // closed by the hover: no click did it, the next one opens
+        atHover_ = false; KillTimer(hwnd_, TickTimer); ClearPointer();
         ShowWindow(hwnd_, SW_HIDE); StopWaiting();
         if (hooks_.closed) hooks_.closed(keyboard);
     }
@@ -1338,7 +1438,7 @@ inline std::vector<Slot> MorphSlots(const std::vector<Item>& items, const std::v
 // Painting first and growing the region after left, every frame, the strip just
 // added holding what the window showed there before (black on a new surface,
 // earlier drawer pixels) until the next frame painted it; DWM showed it in between.
-// #143: « Tout afficher » morphs the popover into the drawer only when the popover lies over the drawer's window (`local`:
+// #143: « Voir tout » morphs the popover into the drawer only when the popover lies over the drawer's window (`local`:
 // its rectangle in that window's pixels, `width` the window's): at least 90 % of its width inside. Elsewhere (the side
 // panel's complete column, whose popover sits over the column; the top-right one in side Focus) the drawer slides in.
 inline bool MorphFits(const RECT& local, LONG width) {

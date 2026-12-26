@@ -834,6 +834,7 @@ void EnsureInit() {
     h.message = [](const std::string& json) { OnPanelMessage(json); };
     // a page made in advance has no opening to time: its « created in N ms » counted from the browser's start (~68 h, general test of 24 Nov 2026)
     h.created = [](bool ok) { stats.createdAt = Ann::NowMs(); Diag(!ok ? std::wstring(L"panel WebView could not be created") : stats.requestedAt > 0 ? L"panel WebView created in " + Ann::Ms(stats.createdAt - stats.requestedAt) + L" ms" : std::wstring(L"panel WebView created in advance")); if (!ok) { if (BubbleOpen()) CloseBubble(true); ClosePanel(); } else Layout(); };   // F7: a bubble without its WebView closes
+    h.first = [](int vk, bool repeat) { return ::DownloadsHoverEscape(UINT(vk), repeat); };
     h.accelerator = [](int vk) { const int cmd = Key(UINT(vk)); if (cmd) { view.AcceleratorHandled(); PostMessageW(window, Shortcut, WPARAM(cmd), 0); } };
     // its page was lost (src/chat-panel-view.h PageLost; never called from inside the view's own event): the chat's closed
     // state, as when its WebView could not be made (F7: an open bubble without its page closes too)

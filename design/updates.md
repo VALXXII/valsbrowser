@@ -11,7 +11,7 @@ Latest evidence and hashes: `build/coordination/update-integration-report.md`.
 1. A merge lands on **remote** `VALXXII/browser` `main` (a local merge that is not pushed does nothing).
 2. GitHub Actions workflow `update-release` builds Windows x64 with the pinned project toolchain, runs the
    native-only regression + update suite, packages the allowlisted payload and — only if every step
-   passed — publishes release `v0.3.<N>` to the **public binary feed** `VALXXII/browser-releases`
+   passed — publishes release `v<version>` to the **public binary feed** `VALXXII/browser-releases`
    (the source repository stays private).
 3. The browser checks ~4 s after start and then **occasionally while it stays open**: one one-shot,
    due-aware timer (persisted TTL 6 h after success; back-off 1 h → 24 h after failure; never re-armed
@@ -26,12 +26,17 @@ Latest evidence and hashes: `build/coordination/update-integration-report.md`.
 
 ## Build identity (one algorithm everywhere)
 
-`N = git rev-list --count HEAD` (full history; shallow clones are refused), version `0.3.N`, tag `v0.3.N`.
-`main` only grows (no force-push), so N strictly increases in merge order whatever the merge style
-(first-parent counting was rejected: on this repository it gives 8 where the full count is 29 because
-merges were made from feature branches). Computed by `tools/release/version.py`; embedded by
+The version is written with the notes of each release: `"version"` in `release-notes/notes.json`, one step per
+published version (`0.6.2`, `0.6.3`…), tag `v<version>`. The first minute of the workflow compares it with the
+newest published version (`version.py --check-feed`, read from the public feed) and stops, before any build, when it
+is already published, older, or leaves a number out; `publish.py` refuses it again at the end. A release that failed
+keeps its number for the next try. Up to `0.3.2103` the version was `0.3.<number of commits>`; those versions keep
+their numbers, and every client compares three numbers, so `0.6.2` is newer than all of them.
+`build` (`git rev-list --count HEAD`, full history; shallow clones are refused) says where a build comes from; it is
+not in the version. A dev build shows `0.6.2-dev.<build>` in « À propos » and counts as `0.6.2` for its updates.
+Computed by `tools/release/version.py`; embedded by
 `tools/release/build.py` into the generated `build-info.h` (`BROWSER_UPDATE_VERSION`, repository,
-commit, channel), the Windows VERSIONINFO (`0.3.N.0`) and `version.json`. The engine compares
+commit, channel), the Windows VERSIONINFO (`0.6.2.0`; a dev build: `0.6.2.<build>`) and `version.json`. The engine compares
 `MAJOR.MINOR.BUILD` numerically.
 
 Identity-stamped builds (`tools/release/build.py`, also behind `build.ps1`) define `BROWSER_HAS_BUILD_INFO`
@@ -105,8 +110,8 @@ core packer `tools/update-package/make_update_package.py`.
   (`SOURCE_DATE_EPOCH` = commit time for the PE timestamp, `-ffile-prefix-map`), and the packer sorts entries.
 * `/tools/` is ignored by `.gitignore`: `tools/release/` and `tools/update-package/` must be force-added
   (scripts only, never the toolchain) or the workflow cannot run.
-* Assets per release: `browser-0.3.N-win-x64.lsrupd`, `update-manifest-win-x64.txt`, `SHA256SUMS.txt`, the
-  portable `browser-0.3.N-win-x64.zip` and the first-install `browser-0.3.N-win-x64-setup.exe` (setup stub + the
+* Assets per release: `browser-<version>-win-x64.lsrupd`, `update-manifest-win-x64.txt`, `SHA256SUMS.txt`, the
+  portable `browser-<version>-win-x64.zip` and the first-install `browser-<version>-win-x64-setup.exe` (setup stub + the
   same `.lsrupd` byte for byte; design/windows-setup-plan.md). Clients only ever read the manifest and `.lsrupd`.
   Payload: `browser.exe`, `update-helper.exe`, `WebView2Loader.dll`, `version.json`, licences/notices,
   `assets/**` only.
@@ -137,7 +142,7 @@ outputs and the job's temp folder are removed at the end; the toolchain and the 
 3. Set repository variable `UPDATES_PUBLISH_ENABLED=true` in `VALXXII/browser`.
 4. Push the reviewed branch and merge it to remote `main`; the first automatic release is produced by
    that push (or by "Run workflow"). Before that there is **no published release**: clients stay silent.
-5. Installed users must start once from a stamped build (0.3.N) for updates to apply; build/v2 users get
+5. Installed users must start once from a stamped build for updates to apply; build/v2 users get
    the one-time migration on their first update.
 
 ## Trust model and limits (honest)

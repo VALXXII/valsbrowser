@@ -38,6 +38,7 @@ struct Hooks {
     std::function<void(const std::string& json)> message;   // one panel -> host message (UTF-8 JSON, already size-checked)
     std::function<void(bool ok)> created;                   // the controller exists (or could not be created)
     std::function<void(int vk)> accelerator;                // Ctrl+… pressed in the panel: the browser's own shortcuts
+    std::function<bool(int vk, bool repeat)> first;         // every key pressed in the panel, before anyone reads it: true when the browser takes it
     std::function<void()> crashed;                          // the panel's renderer died
 };
 
@@ -222,6 +223,8 @@ class View {
         auto key = Callback<ICoreWebView2AcceleratorKeyPressedEventHandler, ICoreWebView2Controller*, ICoreWebView2AcceleratorKeyPressedEventArgs*>([this](ICoreWebView2Controller*, ICoreWebView2AcceleratorKeyPressedEventArgs* a) -> HRESULT {
             COREWEBVIEW2_KEY_EVENT_KIND kind; a->get_KeyEventKind(&kind); UINT vk = 0; a->get_VirtualKey(&vk);
             if (kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN) return S_OK;
+            COREWEBVIEW2_PHYSICAL_KEY_STATUS held{}; a->get_PhysicalKeyStatus(&held);
+            if (hooks_.first && hooks_.first(int(vk), held.WasKeyDown != FALSE)) { a->put_Handled(TRUE); return S_OK; }   // Échap closes the Downloads popover open at hover first (ticket 251)
             // Only Ctrl combinations leave the panel (browser shortcuts); Échap, Tab, Entrée, arrows and Ctrl+/ are its own.
             if (GetKeyState(VK_CONTROL) >= 0 || vk == VK_OEM_2 || vk == VK_CONTROL || vk == VK_SHIFT || vk == VK_MENU) return S_OK;
             if (hooks_.accelerator) { const int before = handled_; hooks_.accelerator(int(vk)); if (handled_ != before) a->put_Handled(TRUE); }
