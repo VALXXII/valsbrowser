@@ -116,7 +116,7 @@ int wmain(int argc, wchar_t** argv) {
         H mine = base, theirs = base; mine.Record(L"https://a.test/", L"A", 10); theirs.Record(L"https://a.test/", L"A", 11); theirs.Record(L"https://c.test/", L"C", 12);
         H r = H::Merge(base, mine, theirs); int a = 0; bool c = false; for (const auto& v : r.Items()) { if (v.url == L"https://a.test/") a = v.visits; if (v.url == L"https://c.test/") c = true; }
         Check(a == 3 && c, "history: visits from both windows add up, the other window's page kept");
-        H gone = base; gone.Remove(L"https://b.test/"); bool back = false; for (const auto& v : H::Merge(base, base, gone).Items()) if (v.url == L"https://b.test/") back = true;
+        H gone = base; gone.Remove(L"https://b.test/"); bool back = false; const H merged = H::Merge(base, base, gone); for (const auto& v : merged.Items()) if (v.url == L"https://b.test/") back = true;
         Check(!back, "history: a page removed in another window is not resurrected");
         H cleared = base; cleared.Clear(); Check(H::Merge(base, cleared, theirs).Items().size() == 1, "history: « Effacer » here removes the pages it knew, keeps only the newer one from elsewhere");
         const std::string b = "browser-settings 1\nzoom-percent=100\nad-block=1\n", m = "browser-settings 1\nzoom-percent=125\nad-block=1\n", t = "browser-settings 1\nzoom-percent=100\nad-block=0\n";
