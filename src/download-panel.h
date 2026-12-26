@@ -1271,6 +1271,8 @@ class Popover final : public Host {
     float anchorLeft_ = -1, anchorBottom_ = 0;   // #127: opened from the column, left / bottom edges (screen px)
     // Opened by the hover (src/hover-open.h): shown without the focus, closed by the hover's rules. Stay() ends it.
     bool atHover_ = false, stayAfterDrag_ = false;
+    bool givesFrontBack_ = false;   // only while GiveFrontBack() runs
+    bool refusesDrops_ = false;     // FileDrag::NoDrop is on the window: a file let go here does nothing
     int Rows() const { return items_ ? std::min<int>(Panel::popoverRows, static_cast<int>(items_->size())) : 0; }
     float CardHeight() const { return const_cast<View&>(view_).CardHeight(); }
     float SettledHeight() const { if (!items_ || items_->empty()) return Panel::Height(Rows(), false); return PopoverHeight(Settled(Motion::Time{})); }
@@ -1304,9 +1306,13 @@ class Popover final : public Host {
     }
     LRESULT Handle(HWND h, UINT msg, WPARAM w, LPARAM l) override {
         if (msg == WM_DPICHANGED) { Place(); return 0; }
+        if (msg == WM_DESTROY && refusesDrops_) { RevokeDragDrop(h); refusesDrops_ = false; }
         if (atHover_) switch (msg) {
         case WM_MOUSEACTIVATE: return MA_NOACTIVATE;   // a press may be a drag: a click in it keeps it open, at its release
-        case WM_ACTIVATE: if (LOWORD(w) != WA_INACTIVE && !dragging_) atHover_ = false; break;
+        case WM_ACTIVATE:
+            if (LOWORD(w) == WA_INACTIVE && givesFrontBack_) return 0;   // our own doing: still open at hover
+            if (LOWORD(w) != WA_INACTIVE && !dragging_) atHover_ = false;
+            break;
         case WM_LBUTTONUP: { const bool click = !dragEnded_ && !drag_.due; const LRESULT done = Host::Handle(h, msg, w, l); if (click) Stay(); return done; }
         case WM_CONTEXTMENU: case InvokeMessage: Stay(); break;
         }
@@ -1316,11 +1322,13 @@ class Popover final : public Host {
     // Windows' drag reads Échap from the thread that runs it: open at hover, the keyboard is still the page's (another
     // process), so the popover takes it for the gesture, and gives it back.
     void DragStarts() override { if (atHover_) { focusBefore_ = GetFocus(); Activated(); } }
+    // The front back to the browser after a drag. Losing it this way does not close the popover; losing it any other way does.
+    void GiveFrontBack() { givesFrontBack_ = true; SetForegroundWindow(owner_); givesFrontBack_ = false; }
     // After a drag, the normal rule: opened at hover, the hover closes it once the pointer is out; otherwise it closes if
     // the drop gave the front to another window.
     void DragFinished() override {
         if (stayAfterDrag_) { stayAfterDrag_ = false; Stay(); return; }
-        if (atHover_) { if (GetForegroundWindow() == hwnd_) { SetForegroundWindow(owner_); if (focusBefore_ && IsWindowVisible(focusBefore_)) SetFocus(focusBefore_); else if (hooks_.focusBack) hooks_.focusBack(); } return; }
+        if (atHover_) { if (GetForegroundWindow() == hwnd_) { GiveFrontBack(); if (focusBefore_ && IsWindowVisible(focusBefore_)) SetFocus(focusBefore_); else if (hooks_.focusBack) hooks_.focusBack(); } return; }
         if (!StaysForTest() && GetForegroundWindow() != hwnd_) Dismiss(false);
     }
     HWND focusBefore_ = nullptr;   // the address field, when it had the keyboard (the page's own window is another process's)
@@ -1358,6 +1366,7 @@ public:
     void StayForTest(bool on) { stayForTest_ = on; }
     void Open() {
         stayAfterDrag_ = false;
+        if (!refusesDrops_) refusesDrops_ = SUCCEEDED(FileDrag::NoDrop::Refuse(hwnd_));   // whichever way it opens
         motion_.SetReducedMotion(Motion::PreferredReducedMotion());
         focus_ = 0; keyboard_ = false; ClearPointer(); if (items_) view_.PruneIcons(*items_, true);
         auto now = Motion::Now();
