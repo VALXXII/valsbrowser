@@ -6860,6 +6860,9 @@ constexpr UINT ImportIconsMessage=WM_APP+44;void ImportIconsArrived();
 // every tab's page resized twice in the middle of the restore animation (a visible hitch). Off every screen, the
 // window's restore placement names the screen it maximizes on.
 HMONITOR MaximizedMonitor(HWND h){if(HMONITOR m=MonitorFromWindow(h,MONITOR_DEFAULTTONULL))return m;WINDOWPLACEMENT p{sizeof(p)};return GetWindowPlacement(h,&p)?MonitorFromRect(&p.rcNormalPosition,MONITOR_DEFAULTTONEAREST):MonitorFromWindow(h,MONITOR_DEFAULTTONEAREST);}
+// What polls the pointer while the window is in front: the split view's hover frames, Mode Focus's bar and its side column.
+// Each one starts its own timer when the window is in front and stops it when it no longer is.
+void FrontEvaluate(){SplitFramesEvaluate();if(chrome.floating)FocusEvaluate();if(chrome.sideHidden)SideFocusEvaluate();}
 LRESULT CALLBACK ChromeProc(HWND h,UINT msg,WPARAM w,LPARAM l){LRESULT frameResult;
     // Maximized with WS_CAPTION, Windows pushes the window past the monitor by its frame thickness: the client
     // is the monitor's work area exactly (nothing cut at the edges, the taskbar left visible). In fullscreen a maximized
@@ -6873,7 +6876,9 @@ LRESULT CALLBACK ChromeProc(HWND h,UINT msg,WPARAM w,LPARAM l){LRESULT frameResu
     // called at all (it painted the classic frame over the chrome, as Chromium's custom frame avoids it too). Marking
     // the window invisible around it instead, as above, hid the engine's page windows for that instant: one composed
     // frame showed the canvas (#171717) in place of the page (measured: about one activation change in four).
-    if(msg==WM_NCACTIVATE){InvalidateRect(h,nullptr,FALSE);return TRUE;}
+    // A window opened behind another one gets its WM_ACTIVATE before it is in front, and no other when it really gets there
+    // (a click, Alt+Tab, the taskbar): this message is then the only one, and the polls of the pointer start with it.
+    if(msg==WM_NCACTIVATE){InvalidateRect(h,nullptr,FALSE);if(w&&h==window&&!halted)FrontEvaluate();return TRUE;}
     // Not by marking the window invisible (the earlier way, as for WM_NCACTIVATE above): that hid the pages for that instant
     // too, and as the page's title, address and history changes all set the window title, clicks in a site could flash
     // the canvas in place of the page.
@@ -6958,8 +6963,7 @@ case WM_DROPFILES:{HDROP drop=(HDROP)w;const UINT n=DragQueryFileW(drop,0xFFFFFF
     for(UINT i=0;i<n&&i<32;++i){const UINT len=DragQueryFileW(drop,i,nullptr,0);if(!len)continue;std::wstring path(len+1,L'\0');DragQueryFileW(drop,i,path.data(),len+1);path.resize(len);NewTab(AddressBar::FileUrlFromPath(path));++opened;}
     DragFinish(drop);if(opened){Select((int)pages.size()-1);Log(L"OPEN dropped files: "+std::to_wstring(opened));}return 0;}
 case WM_ACTIVATE:if(LOWORD(w)!=WA_INACTIVE){vaultKeyShownAt=GetTickCount64();PublishProfileWindow();settingsDrawer.RefreshDefaultBrowser();if(addressLeftForApp&&!HIWORD(w)){addressLeftForApp=false;Defer([]{if(GetForegroundWindow()==window&&GetAsyncKeyState(VK_LBUTTON)>=0&&GetAsyncKeyState(VK_RBUTTON)>=0)RestoreAddressDraft();}); /* back by a click: the click decides */} /* QA Adresse 2: back from Alt+Tab, the field and its text */}   /* review N6: the key re-arms when the window is activated */
-    SplitFramesEvaluate(); /* split view hover frames: they leave with the window's activation, the pointer poll starts again with it */
-    if(chrome.floating)FocusEvaluate(); /* Mode Focus: the pointer poll runs while the window is in front (or the panel still shows) */if(chrome.sideHidden)SideFocusEvaluate(); /* #127: the same for the column's left band */
+    FrontEvaluate(); /* the hover frames leave with the window's activation; the polls start with it when it is already in front, else WM_NCACTIVATE above starts them */
     if(LOWORD(w)==WA_INACTIVE){FormsHideAll();CancelTabDrag(true);if(GetCapture()==h)ReleaseCapture();UpdateInteraction(0,0);}else if(!smoke&&!halted)Defer([]{if(!bandDrag.active)SaveBookmarks();if(sessionReady){SaveHistory();SaveDownloads();if(!WorkspaceParked())historyDrawer.Changed();DownloadsChanged();}}); /* pick up the other windows' changes, a wipe included (S5) */return 0;
 case WM_SHOWWINDOW:if(w&&window&&chrome.audioShown)SetTimer(window,AudioTimerId,50,nullptr); /* the moving sound icon rested while hidden: RefreshAudio once the window is really visible */AnnotationWindowState();break; // V3-B: the annotation band's wave stops in the background (WM_ACTIVATEAPP: below)
 case WM_DISPLAYCHANGE:Layout();break;
