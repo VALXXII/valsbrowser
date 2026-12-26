@@ -27,10 +27,16 @@ bool HoverLatchFree(int id){
     for(auto& i:iconHovers)if(i->id==chrome.latched)return i->atHover()&&!i->busy();
     return false;
 }
-// Browser in front (its own window: a drawer, a dialog or the welcome visit takes that place), nothing pressed, dragged or
-// open besides these small windows.
+// Browser in front: its own window, or one of the cards that stay on screen beside the page (« Nouveautés », the update's, the
+// notifications), which takes the front once clicked or reached with F6 and keeps it. A drawer, a dialog or the welcome
+// visit takes that place too: not those.
+bool IconHoverFront(){
+    const HWND front=GetForegroundWindow();
+    return front&&(front==window||front==notesCard.Window()||front==UpdateToastWindow()||contextToast.Owns(front));
+}
+// Browser in front, nothing pressed, dragged or open besides these small windows and those cards.
 bool IconHoverAllowed(int id){
-    if(halted||smoke||splitTest||windowClosing||WorkspaceParked()||GetForegroundWindow()!=window||!IsWindowEnabled(window)||IsIconic(window))return false;
+    if(halted||smoke||splitTest||windowClosing||WorkspaceParked()||!IconHoverFront()||!IsWindowEnabled(window)||IsIconic(window))return false;
     if(!HoverLatchFree(id)||chrome.bandOpen||chrome.sidebarPopover||chrome.profileButton.open)return false;
     if(downloadDrawer.Visible()||settingsDrawer.Visible()||historyDrawer.Visible()||bookmarksDrawer.Visible()||audioPanel.Visible())return false;
     if(contextMenu.Open()||profileMenu.Open()||profileDialog.Open()||suggestions.Visible()||bookmarkPopover.Visible()||folderPicker.Visible()||originPrompt.Visible()||modal.Visible())return false;

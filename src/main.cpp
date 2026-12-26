@@ -5978,7 +5978,7 @@ case SandboxCommandId:OpenSandbox();break;
 case ShortcutsCommand:OpenShortcutsPanel();break;
 }}
 #ifndef BROWSER_UPDATES
-void SyncUpdateToastReserve(){SyncDrawerReserve();} void CheckForUpdates(){} void SetUpdateToastTop(float){} float UpdateToastHeight(){return 0;} bool UpdateCheckAvailable(){return false;} bool FocusUpdateToast(){return false;} bool UpdateToastHasFocus(){return false;}
+void SyncUpdateToastReserve(){SyncDrawerReserve();} void CheckForUpdates(){} void SetUpdateToastTop(float){} float UpdateToastHeight(){return 0;} bool UpdateCheckAvailable(){return false;} bool FocusUpdateToast(){return false;} bool UpdateToastHasFocus(){return false;} HWND UpdateToastWindow(){return nullptr;}
 NativeChrome::SettingsUI::Drawer::Version SettingsVersion(){return {AboutTitle(),false,false};}
 NativeChrome::Modal::Status AboutStatusNow(){namespace MD=NativeChrome::Modal;auto st=MD::AboutStatus(MD::AboutUpToDate);st.icon=MD::StatusIcon::None;st.title=TR(updates_unavailable);st.detail=TR(updates_unavailable_build);st.hasButton=false;return st;}
 void AboutUpdateAction(int){}
@@ -6131,6 +6131,7 @@ void LayoutUpdateToast(){if(updateToast.Window())updateToast.Layout();}
 // the right, and sits after one docked against the side column, #143).
 void SyncUpdateToastReserve(){SyncDrawerReserve();SyncUpdateToastSides();}
 bool FocusUpdateToast(){return updateToast.Shown()&&updateToast.Focus();}
+HWND UpdateToastWindow(){return updateToast.Window();}
 bool UpdateToastHasFocus(){HWND toast=updateToast.Window();HWND focus=GetFocus();return toast&&focus&&(focus==toast||IsChild(toast,focus));}
 void SyncUpdateToastMotion(){updateToast.SyncReducedMotion();} // no-op before Init/after Close
 void UpdateToastAccentChanged(){updateToast.AccentChanged();} // the card's background follows the profile ink
