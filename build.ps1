@@ -1,7 +1,7 @@
 ﻿param([string]$OutputDirectory = 'build\v2', [ValidateSet('dev','release')][string]$Channel = 'dev')
 # Thin wrapper: the canonical, reproducible build (also used by CI and by machines
 # whose PowerShell policy forbids scripts) is tools/release/build.py. It stamps the
-# monotonic build identity (0.3.<git rev-list --count HEAD>), builds browser.exe and
+# build identity (tools/release/version.py: the version of release-notes/notes.json), builds browser.exe and
 # update-helper.exe, and only replaces payload files in the output directory: an
 # existing profile/session beside an old build is never touched.
 $ErrorActionPreference = 'Stop'

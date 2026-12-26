@@ -2,16 +2,16 @@
 
 Builds:
   * host_e2e.exe   - production src/main.cpp + real update-core/update-package/update-toast,
-                     stamped 0.3.5 exactly like a release build (BROWSER_HAS_BUILD_INFO);
+                     stamped 0.3.2103 exactly like a release build (BROWSER_HAS_BUILD_INFO);
   * update-helper.exe from src (the real helper);
-  * fake browser 0.3.6 (tests/update-core/fake_browser.cpp, owned by update-core): the
+  * fake browser 0.6.2 (tests/update-core/fake_browser.cpp, owned by update-core): the
     "new version" the helper starts. It only calls UpdateCore::NoteStartup and logs.
     The real browser.exe is never started by anything here.
-Packs 0.3.6 with the real packer (tools/update-package/make_update_package.py) and serves
+Packs 0.6.2 with the real packer (tools/update-package/make_update_package.py) and serves
 it from a local directory through a fake Transport.
 
 Scenarios (each in its own fresh directory under build/update-integration-tests/e2e):
-  installed  <root>\\versions\\0.3.5\\browser.exe -> install 0.3.6; stable data preserved.
+  installed  <root>\\versions\\0.3.2103\\browser.exe -> install 0.6.2; stable data preserved.
   portable   <tmp>\\portable\\browser.exe (legacy exe-adjacent profile/session) -> first install
              into a temp root with a one-time COPY of profile/session; legacy left untouched.
   cancel     cancel mid-download, dismiss, manual re-check, close during download (bounded).
@@ -37,7 +37,7 @@ sys.path.insert(0, str(ROOT / 'tests' / 'hygiene')); import hygiene  # noqa: E40
 
 OUT = ROOT / 'build/update-integration-tests'
 GXX = str(B.BIN / 'g++.exe')
-OLD, NEW = '0.3.5', '0.3.6'
+OLD, NEW = '0.3.2103', '0.6.2'
 FLAGS = ['-std=c++17', '-O2', *B.WARNINGS, '-static', '-municode', '-Isrc']
 CORE = ['src/update-core.cpp', 'src/update-package.cpp']
 NET_LIBS = ['-lwinhttp', '-lbcrypt', '-lshlwapi', '-lshell32', '-ladvapi32', '-lole32']
@@ -88,7 +88,7 @@ def check_history(path: Path, what: str):
 def fixture_compiles(work: Path) -> list:
     """Its build-info.h written (gen), the three fixtures' compile commands: (label, command)."""
     gen = work / 'gen'
-    B.write_build_info(gen, V.identity(int(OLD.split('.')[-1]), 'f' * 40, 'dev'), 'VALXXII/browser-releases')
+    B.write_build_info(gen, V.identity(1, 'f' * 40, 'dev', version=OLD), 'VALXXII/browser-releases')
     return [
         ('host_e2e (src/main.cpp with the update modules)',
          [GXX, *FLAGS, '-mconsole', f'-I{gen}', '-DBROWSER_HAS_BUILD_INFO', '-DTVG_STATIC', '-Ideps/thorvg-1.1.3/inc',
@@ -297,7 +297,7 @@ def relaunch_legacy(base: Path, root: Path, portable: Path, exe: Path, fx: dict)
 
 
 def scenario_periodic(base: Path, fx: dict):
-    """Running browser, mocked clock: startup finds nothing, the one-shot due-aware timer later finds 0.3.6."""
+    """Running browser, mocked clock: startup finds nothing, the one-shot due-aware timer later finds 0.6.2."""
     root = base / 'root'
     app = root / 'versions' / OLD
     place_app(app, fx)

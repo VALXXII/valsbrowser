@@ -1,11 +1,12 @@
 """« Nouveautés » card: the notes of every release, per version (release-notes/README.md).
 
-release-notes/notes.json holds the notes of the NEXT release, French and English, written by whoever
-merges the release (its version number does not exist yet: it is the commit count of the merge).
+release-notes/notes.json holds the notes of the NEXT release, French and English, and its version (« version »: the
+number of the release, tools/release/version.py), written by whoever merges the release.
 The notes of the earlier releases are NOT copied anywhere by hand: they are read back from the history
 of that file on main's first-parent chain. Each commit C of that chain that changed the file gives one
-entry, keyed by the version built from C (0.3.<git rev-list --count C>): the first build that carried
-that text. A release that does not change the file has no entry of its own.
+entry, keyed by the version written in it. The files written before that key existed belong to the versions numbered by
+commits: 0.3.<git rev-list --count C>, the first build that carried that text. When several commits carry the same
+version (a release that failed, then went out with a correction), the last one says its notes.
 
 tools/release/build.py calls write_header() on every build: the current file is checked (strictly),
 the history is read, and every entry up to this build is compiled into browser.exe through
@@ -14,7 +15,7 @@ the notes of every version newer than the last one whose notes the user saw (cum
 de-duplicated, at most DISPLAY_LINES per section, the Full view scrolling past 480 DIP): select() below mirrors that choice.
 
   python tools/release/release_notes.py            check release-notes/notes.json, print it and the history
-  python tools/release/release_notes.py --header F --build N   write the generated header (what build.py does)
+  python tools/release/release_notes.py --header F [--version V]   write the generated header (what build.py does)
 """
 from __future__ import annotations
 import argparse, hashlib, json, subprocess, sys
@@ -27,6 +28,7 @@ import version as version_mod  # noqa: E402
 
 REL = 'release-notes/notes.json'
 NOTES = ROOT / REL
+VERSION = 'version'   # the number of this release
 SECTIONS = ('ajouts', 'corrections')   # « Ajouts » / « Corrections » (Paper p-L-0 142E-0 / 144O-0)
 LANGS = ('fr', 'en')
 MAX_ITEMS = 10      # per section in the file
@@ -45,8 +47,13 @@ def check(data) -> list[str]:
     if not isinstance(data, dict):
         return ['le fichier doit être un objet JSON { "ajouts": [...], "corrections": [...] }']
     for key in data:
-        if key not in SECTIONS and key != FETE:
-            errors.append(f'clé inconnue « {key} » (seules « ajouts », « corrections » et « {FETE} » existent)')
+        if key not in SECTIONS and key not in (FETE, VERSION):
+            errors.append(f'clé inconnue « {key} » (seules « {VERSION} », « ajouts », « corrections » et « {FETE} » existent)')
+    if VERSION in data:
+        try:
+            version_mod.parts(data[VERSION])
+        except SystemExit:
+            errors.append(f'« {VERSION} » : {json.dumps(data[VERSION], ensure_ascii=False)} n’est pas un numéro de version (trois nombres, par exemple "0.6.2")')
     if FETE in data:
         if data[FETE] not in FETES:
             errors.append(f'« {FETE} » : valeur inconnue {json.dumps(data[FETE], ensure_ascii=False)} (possibles : {", ".join(FETES)})')
@@ -83,8 +90,8 @@ def check(data) -> list[str]:
 
 
 def parse(text: str, where: str) -> dict:
-    """{'ajouts': [(fr, en), …], 'corrections': [(fr, en), …], 'fete': '' or one of FETES} of a notes.json text.
-    SystemExit on any problem."""
+    """{'ajouts': [(fr, en), …], 'corrections': [(fr, en), …], 'fete': '' or one of FETES, 'version': '' when the text
+    has none} of a notes.json text. SystemExit on any problem."""
     try:
         data = json.loads(text)
     except json.JSONDecodeError as e:
@@ -92,7 +99,16 @@ def parse(text: str, where: str) -> dict:
     errors = check(data)
     if errors:
         raise SystemExit(f'{where}: notes refusées :\n  - ' + '\n  - '.join(errors))
-    return {**{s: [(i['fr'], i['en']) for i in data[s]] for s in SECTIONS}, FETE: data.get(FETE, '')}
+    return {**{s: [(i['fr'], i['en']) for i in data[s]] for s in SECTIONS}, FETE: data.get(FETE, ''), VERSION: data.get(VERSION, '')}
+
+
+def same_lines(a: str, b: str) -> bool:
+    """Two texts of notes.json with the same notes, whatever their versions."""
+    try:
+        a, b = parse(a, ''), parse(b, '')
+    except SystemExit:
+        return False
+    return bool(notes_id(a)) and notes_id(a) == notes_id(b)
 
 
 def load(path: Path = NOTES) -> dict:
@@ -103,7 +119,10 @@ def load(path: Path = NOTES) -> dict:
         raise SystemExit(f'{path}: introuvable (release-notes/README.md)')
     except UnicodeDecodeError as e:
         raise SystemExit(f'{path}: illisible : {e}')
-    return parse(text, str(path))
+    notes = parse(text, str(path))
+    if not notes[VERSION]:
+        raise SystemExit(f'{path}: « version » manque : écrivez le numéro de cette sortie, par exemple "version": "0.6.2" (release-notes/README.md)')
+    return notes
 
 
 def notes_id(notes: dict) -> str:
@@ -116,7 +135,8 @@ def notes_id(notes: dict) -> str:
 
 
 def version_text(build: int) -> str:
-    return f'{version_mod.SERIES[0]}.{version_mod.SERIES[1]}.{build}'
+    """The version of a build numbered by its commits (up to 0.3.2103)."""
+    return f'{version_mod.COUNTED[0]}.{version_mod.COUNTED[1]}.{build}'
 
 
 def _git(root: Path, *args: str) -> str:
@@ -129,7 +149,7 @@ def history(root: Path = ROOT, head: str = 'HEAD', build: int | None = None, wor
     """Every version that brought notes, newest first: {'build', 'version', 'commit', 'notes', 'id'}.
     From the first-parent history of release-notes/notes.json up to `head`; with `worktree`, an uncommitted change
     of the file counts as the notes of this build (`build`, default: the count of `head`)."""
-    entries, seen_builds = [], set()
+    entries, seen = [], set()
     try:
         commits = _git(root, 'log', '--first-parent', '--format=%H', head, '--', REL).split()
         head_text = _git(root, 'show', f'{head}:{REL}') if commits else None
@@ -147,29 +167,34 @@ def history(root: Path = ROOT, head: str = 'HEAD', build: int | None = None, wor
         except SystemExit as e:
             warn(f'release notes: version {version_text(n)} skipped ({str(e).splitlines()[0]})')
             continue
-        if notes_id(notes) and n not in seen_builds:
-            entries.append({'build': n, 'version': version_text(n), 'commit': commit, 'notes': notes, 'id': notes_id(notes)})
-            seen_builds.add(n)
+        version = notes[VERSION] or version_text(n)
+        if version not in seen:   # newest commit first: a version's last text is the one it went out with
+            seen.add(version)
+            if notes_id(notes):
+                entries.append({'build': n, 'version': version, 'commit': commit, 'notes': notes, 'id': notes_id(notes)})
     if worktree and (root / REL).exists():
         current = parse((root / REL).read_text(encoding='utf-8'), str(root / REL))
         committed = parse(head_text, f'{REL} @ {head}') if head_text is not None else None
-        if current != committed and notes_id(current):
-            if build is None:   # not committed yet: it ships in a later commit, so after `head`
-                n = (head_build or 0) + 1
-            else:               # a build of this very tree: the uncommitted text is this build's notes
-                n = build
-                entries = [e for e in entries if e['build'] != n]
-            entries.insert(0, {'build': n, 'version': version_text(n), 'commit': None, 'notes': current, 'id': notes_id(current)})
-    entries.sort(key=lambda e: e['build'], reverse=True)
+        if current != committed:
+            # Not committed yet: it ships in a later commit, so after `head`; or a build of this very tree (`build`).
+            n = (head_build or 0) + 1 if build is None else build
+            version = current[VERSION] or version_text(n)
+            entries = [e for e in entries if e['version'] != version]
+            if notes_id(current):
+                entries.insert(0, {'build': n, 'version': version, 'commit': None, 'notes': current, 'id': notes_id(current)})
+    entries.sort(key=lambda e: version_mod.parts(e['version']), reverse=True)
+    # A release that only took the next number and kept the lines of the one before has no notes of its own.
+    entries = [e for e, before in zip(entries, [*entries[1:], None]) if before is None or e['id'] != before['id']]
     return entries
 
 
-def select(entries: list[dict], after: int | None, upto: int, cap: int = DISPLAY_LINES) -> dict:
-    """What the card shows (mirror of ReleaseNotes::Unseen): every entry with after < build <= upto (after None:
+def select(entries: list[dict], after: str | None, upto: str, cap: int = DISPLAY_LINES) -> dict:
+    """What the card shows (mirror of ReleaseNotes::Unseen): every entry with after < version <= upto (after None:
     all), newest first, lines de-duplicated on their French text, at most `cap` per section (0: no cap)."""
     out = {**{s: [] for s in SECTIONS}, FETE: ''}
-    for e in sorted(entries, key=lambda e: e['build'], reverse=True):
-        if e['build'] > upto or (after is not None and e['build'] <= after):
+    order = version_mod.parts
+    for e in sorted(entries, key=lambda e: order(e['version']), reverse=True):
+        if order(e['version']) > order(upto) or (after is not None and order(e['version']) <= order(after)):
             continue
         out[FETE] = out[FETE] or e['notes'].get(FETE, '')
         for s in SECTIONS:
@@ -213,9 +238,10 @@ def header(entries: list[dict]) -> str:
     return '\n'.join(lines)
 
 
-def write_header(target: Path, build: int | None = None, root: Path = ROOT) -> list[dict]:
+def write_header(target: Path, version: str | None = None, build: int | None = None, root: Path = ROOT) -> list[dict]:
     load(root / REL)   # the next release's notes are checked strictly (refused = build refused)
-    entries = [e for e in history(root, build=build) if build is None or e['build'] <= build]
+    order = version_mod.parts
+    entries = [e for e in history(root, build=build) if version is None or order(e['version']) <= order(version)]
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(header(entries), encoding='ascii', newline='\n')
     return entries
@@ -226,13 +252,14 @@ def main() -> int:
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--header', type=Path, help='write the generated header here')
-    p.add_argument('--build', type=int, help='build number of this build (default: commit count of HEAD)')
+    p.add_argument('--version', help='version of this build: nothing newer is written (default: everything)')
     a = p.parse_args()
     if a.header:
-        entries = write_header(a.header, a.build)
+        entries = write_header(a.header, a.version)
         print(f'Release notes: {len(entries)} version(s) with notes, newest {entries[0]["version"] if entries else "none"}')
         return 0
     notes = load()
+    print(f'Version de la prochaine sortie : {version_mod.written()}')
     if not notes_id(notes):
         print('Aucune note pour la prochaine sortie : elle n’ouvrira pas la carte « Nouveautés ».')
     for section, title in zip(SECTIONS, ('Ajouts', 'Corrections')):
@@ -243,6 +270,9 @@ def main() -> int:
     if notes[FETE]:
         print(f'Fête : {notes[FETE]} (la carte de cette sortie la montre)')
     entries = history()
+    twice = next((e for e in entries if e['id'] == notes_id(notes) and e['version'] != notes[VERSION]), None)
+    if twice:
+        print(f'\nATTENTION : ces lignes sont celles de la version {twice["version"]}. Remplacez-les par les nouveautés de {notes[VERSION]}.')
     print('\nVersions avec des notes, la plus récente d’abord (ajouts + corrections) :')
     for e in entries:
         counts = ' + '.join(str(len(e['notes'][s])) for s in SECTIONS)

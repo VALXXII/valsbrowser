@@ -271,7 +271,8 @@ def main(argv: list[str] | None = None) -> int:
     if action == 'verify-existing':
         url = f'https://github.com/{a.repo}/releases/download/{tag}/{MANIFEST}'
         if fetch(url) != manifest.read_bytes():
-            raise SystemExit(f'{tag} already exists with a DIFFERENT manifest; releases are immutable.')
+            raise SystemExit(f'{tag} is already published with another content; releases are immutable. Another run took this number first: '
+                             'write the next one in release-notes/notes.json ("version") and merge again.')
         # Same version, same bytes: the public ZIP must already be there, identical (never added later).
         check_digests(existing, [package, manifest, archive, setup, dist / SUMS], f'existing {tag}')
         if not a.dry_run:

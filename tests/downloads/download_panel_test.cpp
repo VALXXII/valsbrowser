@@ -403,6 +403,37 @@ static void IconChecks() {
     Model h; h.Update(true, 0, false, t0, false); h.Update(false, 1, true, at(20 * frame), false);
     h.Update(true, 0, false, at(116 * frame + 1500), false);
     Expect(h.At(at(116 * frame + 1500 + 1)).success == SuccessMorph && h.At(at(116 * frame + 1500 + 12 * frame + 1)).success == 12, "new download during the hold: morph back from the check at once");
+    // The new download is over before the icon came back to it (#254): its own end still plays, and every frame follows the
+    // one before. start: the frame it starts at; ends: how many frames later it is over.
+    {
+        struct Case { const char* name; bool firstDone; int start, ends; bool completed; };
+        const Case cases[] = {{"during the check, finished", true, 160, 6, true}, {"during the check, cancelled", true, 160, 6, false}, {"during the check's morph, finished", true, 100, 3, true},
+                              {"while the icon leaves, finished", true, 325, 6, true}, {"while the icon leaves, cancelled", true, 325, 6, false}, {"after a cancelled one, finished", false, 95, 5, true}};
+        for (const auto& k : cases) {
+            Model n; n.Update(true, 0, false, t0, false); n.Update(false, k.firstDone ? 1.f : 0.f, k.firstDone, at(20 * frame), false);
+            int waves = 0, last = -1; bool checked = false, smooth = true; float ripple = -1; Pose before = n.At(at(20 * frame));
+            for (int f = 21; f < 900; ++f) {
+                const auto now = at(f * frame + 1); n.Settle(now);
+                if (f == k.start) n.Update(true, 0, false, now, false);
+                if (f == k.start + k.ends) n.Update(false, k.completed ? 1.f : 0.f, k.completed, now, false);
+                const Pose p = n.At(now);
+                if (p.ripple >= 0 && (ripple < 0 || p.ripple < ripple) && f > k.start) ++waves;
+                ripple = p.ripple; checked = checked || (f > k.start + 60 && p.success == SuccessMorph);
+                // Same drawing under two names: the static icon and frame 0, the arrow at rest and the check's frame 0.
+                const int ring = p.idle ? 0 : p.ring, was = before.idle ? 0 : before.ring;
+                const bool swap = (p.idle && before.ring >= RingDone - 1) || (before.idle && p.ring <= 1) || (before.ring >= RingDone - 1 && p.ring <= 1);
+                const bool restart = before.ring == FillEnd && (p.ring == Morph || p.ring == Morph - 1);   // back to a download that has nothing yet
+                if (!swap && !restart && std::abs(ring - was) > 1 && !(ring == FillEnd && p.ripple >= 0)) smooth = false;
+                if (std::abs(std::max(p.success, 0) - std::max(before.success, 0)) > 1) smooth = false;
+                if (!p.idle) last = f;
+                before = p;
+            }
+            const std::string what = std::string("a new download ") + k.name + " before the icon came back to it";
+            Expect(n.At(at(900 * frame)).idle && !n.Active() && !n.NextWake(at(900 * frame)).delay, (what + ": static icon, no more frames (last moving frame " + std::to_string(last) + ")").c_str());
+            Expect(waves == (k.completed ? 1 : 0) && (checked || !k.completed), (what + ": its own wave and confirmation, only if it finished").c_str());
+            Expect(smooth, (what + ": no jump").c_str());
+        }
+    }
     // Reduced motion: the final check, static, for 3 s; then idle. A new download replaces it at once.
     Model rs; rs.Update(true, .5f, false, t0, true); rs.Update(false, 1, true, at(100), true);
     Expect(rs.At(at(101)).success == SuccessMorph && rs.At(at(3099)).success == SuccessMorph, "reduced motion: static check for 3 s (no morph frames)");

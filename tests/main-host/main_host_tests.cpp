@@ -83,6 +83,9 @@ namespace Hosted::title_changes_test {
 namespace Hosted::profile_sound_test {
 #include "../ui/profile_sound_test.cpp"
 }
+namespace Hosted::download_icon_end_test {
+#include "../downloads/download_icon_end_test.cpp"
+}
 #undef main
 #undef wmain
 
@@ -119,6 +122,7 @@ int wmain(int argc, wchar_t** argv) {
     HOSTED(session_autosave_test)
     HOSTED(title_changes_test)
     HOSTED(profile_sound_test)
+    HOSTED(download_icon_end_test)
     std::fprintf(stderr, "usage: main_host_tests <test> [its arguments]\ntests:%s\n", known.c_str());
     return 2;
 }

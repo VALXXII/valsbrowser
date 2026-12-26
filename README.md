@@ -187,7 +187,7 @@ Aperçu d'URL : au survol d'un lien, une bulle native (`src/status-bubble.h`) re
 
 ## Mises à jour automatiques
 
-Chaque merge poussé sur `main` du dépôt distant (privé) `VALXXII/browser` déclenche le workflow `.github/workflows/update-release.yml` : build Windows x64 avec les outils figés du projet, tests natifs, paquet `browser-0.3.N-win-x64.lsrupd` + `update-manifest-win-x64.txt`, puis publication dans le dépôt public de binaires `VALXXII/browser-releases`, seulement si tout a réussi et après activation (secret `UPDATES_RELEASE_TOKEN`, variable `UPDATES_PUBLISH_ENABLED=true`). Un merge local non poussé ne déclenche rien ; la première release automatique suppose ce workflow présent sur `main` distant. Une branche se vérifie avant son merge sur notre serveur de test, pas sur GitHub : `gh workflow run branch-check.yml -R VALXXII/browser --ref <branche>` (une fois par branche groupée, pas à chaque push ; détails dans [design/updates.md](design/updates.md)). Aucune release n'est publiée à ce jour.
+Chaque merge poussé sur `main` du dépôt distant (privé) `VALXXII/browser` déclenche le workflow `.github/workflows/update-release.yml` : build Windows x64 avec les outils figés du projet, tests natifs, paquet `browser-<version>-win-x64.lsrupd` + `update-manifest-win-x64.txt`, puis publication dans le dépôt public de binaires `VALXXII/browser-releases`, seulement si tout a réussi et après activation (secret `UPDATES_RELEASE_TOKEN`, variable `UPDATES_PUBLISH_ENABLED=true`). Un merge local non poussé ne déclenche rien ; la première release automatique suppose ce workflow présent sur `main` distant. Une branche se vérifie avant son merge sur notre serveur de test, pas sur GitHub : `gh workflow run branch-check.yml -R VALXXII/browser --ref <branche>` (une fois par branche groupée, pas à chaque push ; détails dans [design/updates.md](design/updates.md)). Aucune release n'est publiée à ce jour.
 
 Le navigateur vérifie une fois au démarrage (silencieux hors ligne ou sans release), propose « Download », progression réelle, « Cancel », puis « Restart and install » ; rien n'est installé sans ce clic. Vérification manuelle : menu principal ▸ « Rechercher des mises à jour ». Installation par utilisateur dans `%LOCALAPPDATA%\browser` (versions séparées, profil et session stables dans `data\`, copie unique depuis un build portable, jamais de déplacement ni de suppression de l'ancien profil).
 
@@ -199,7 +199,7 @@ python tests/update-integration/run_all.py --app build/update-integration
 python tools/release/package.py --app build/update-integration --out build/update-integration-dist
 ```
 
-Version : `0.3.<git rev-list --count HEAD>`. Détails : [design/updates.md](design/updates.md).
+Version : le numéro écrit dans `release-notes/notes.json` (`0.6.2`, puis `0.6.3`… : un pas par version publiée). Un build local montre `0.6.2-dev.<nombre de commits>` dans « À propos ». Détails : [design/updates.md](design/updates.md).
 
 ## Vue partagée (split view)
 
