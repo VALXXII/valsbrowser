@@ -1140,7 +1140,7 @@ HRESULT ClearLocalTracesSelected(const std::vector<bool>& c,std::int64_t since){
         if(!smoke&&!privateWindow)WindowSessions::Closed::Clear(dataDir,since>0?(unsigned long long)since:0);   // « Onglets » 13: the closed windows too
         if(smoke||privateWindow){std::vector<std::wstring> urls;for(auto& v:history.Items())if(since<=0||v.last>=since)urls.push_back(v.url);for(auto& u:urls)history.Remove(u);}
         else{std::vector<std::wstring> gone;{HistoryWriteStop();ProfileStore::Lock lock(dataDir);HistoryWriteTake();   // a title still to be written never brings a page back (src/history-save.h)
-                report(lock.Held()?TraceErase::History(dataDir,HistoryFile(),since,history,historyBase,5000,&gone):TraceErase::Outcome::Busy,L"history");}
+                const auto o=lock.Held()?TraceErase::History(dataDir,HistoryFile(),since,history,historyBase,5000,&gone,&historyWrite.removals):TraceErase::Outcome::Busy;if(o==TraceErase::Outcome::Done)HistoryIsSaved();report(o,L"history");}
             // Review F8: a period erase also forgets the favicons of sites no longer in the history.
             std::set<std::wstring> sites;for(const auto& u:gone)sites.insert(AddressBar::SiteOf(u));for(const auto& site:sites)if(!site.empty()&&!history.HasSite(site))ForgetSiteIcon(site);}
         HistoryChanged();

@@ -235,10 +235,10 @@ int wmain(int argc, wchar_t** argv) {
       TitleExpect(waited && ms < 200 && TitleOnDisk("\tOccupé\n"), "the profile busy in another window: the interface does not wait (" + std::to_string((int)ms) + " ms), the title is saved after"); }
     // ---- A write that fails or finds the profile busy: kept, and saved by the close --------------------------------------
     { TabTitleChanged(pages[2], L"Échec puis fermeture"); HANDLE f = CreateFileW(HistoryFile().c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr); HistorySaveTick(); TitlePump(2500);
-      const bool failed = f != INVALID_HANDLE_VALUE && historyWrite.pending && !historyWrite.job && !historySaveArmed; if (f != INVALID_HANDLE_VALUE) CloseHandle(f); const bool absent = !TitleOnDisk("\tÉchec puis fermeture\n");
+      const bool failed = f != INVALID_HANDLE_VALUE && historyWrite.pending && !historyWrite.job && historySaveArmed; if (f != INVALID_HANDLE_VALUE) CloseHandle(f); const bool absent = !TitleOnDisk("\tÉchec puis fermeture\n");
       HistoryFlush(); TitleExpect(failed && absent && TitleOnDisk("\tÉchec puis fermeture\n") && !historyWrite.pending, "the write failed (file held by another program): the title waits, the close saves it"); }
     { TabTitleChanged(pages[2], L"Occupé puis fin"); std::atomic<bool> taken{false}, leave{false}; std::thread other([&] { ProfileStore::Lock l(dataDir); taken = l.Held(); while (!leave.load()) Sleep(2); }); while (!taken.load()) Sleep(1);
-      HistorySaveTick(); TitlePump(6000); const bool busy = historyWrite.pending && !historyWrite.job && !historySaveArmed;
+      HistorySaveTick(); TitlePump(6000); const bool busy = historyWrite.pending && !historyWrite.job && historySaveArmed;
       const ULONGLONG from = GetTickCount64(); SendMessageW(window, WM_ENDSESSION, TRUE, 0); const ULONGLONG ms = GetTickCount64() - from; const bool absent = !TitleOnDisk("\tOccupé puis fin\n");
       leave = true; other.join(); SendMessageW(window, WM_ENDSESSION, TRUE, 0);
       TitleExpect(busy && absent && TitleOnDisk("\tOccupé puis fin\n"), "the profile busy for over 5 s: the title waits, the end of the session saves it once it is free");
