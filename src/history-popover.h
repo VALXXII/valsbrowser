@@ -9,6 +9,7 @@
 //  - Popover: window, geometry, motion, pointer, keyboard, tooltips, UI Automation.
 #include "history-panel.h"
 #include "accessibility.h"
+#include "file-drag.h"        // nothing can be dropped on it
 #include "popover-morph.h"
 
 namespace NativeChrome {
@@ -112,6 +113,7 @@ private:
     int hover_ = 0, pressed_ = 0, focus_ = 0, hoverPage_ = -1, tapPage_ = -1;   // pages: a piece's id
     bool keyboard_ = false, visible_ = false, atHover_ = false, tracking_ = false, animatingPainted_ = false, removing_ = false;
     std::int64_t clock_ = 0;   // tests: the time it is (Unix ms), 0 = the real one
+    FileDrag::DropsRefused drops_;   // what is let go here goes nowhere
     PopoverMorph::Morph morph_;   // it took the place of another icon's window: the frame changes from one to the other
     Accessibility::Bridge uia_;
     static constexpr UINT InvokeMessage = WM_APP + 61;
@@ -282,6 +284,7 @@ private:
     void Activated() { ShowWindow(hwnd_, SW_SHOW); SetForegroundWindow(hwnd_); SetFocus(hwnd_); }
     bool NoPage() const { return std::none_of(pieces_.begin(), pieces_.end(), [](const Piece& p) { return p.kind == PieceKind::Page && !p.leaving; }); }
     void Open(PopoverMorph::Leaving* from) {
+        drops_.Opens(hwnd_);
         motion_.SetReducedMotion(Motion::PreferredReducedMotion());
         focus_ = 0; keyboard_ = false; ClearPointer(); ids_.clear(); nextId_ = 0;
         const auto now = Motion::Now();
@@ -337,7 +340,7 @@ private:
             Stay(); keyboard_ = true; focus_ = hit; Interact(hover_, pressed_);
             if (l == 0) Activate(hit, true, false);
             return 0; }
-        case WM_DESTROY: KillTimer(h, DayTimer); return 0;
+        case WM_DESTROY: KillTimer(h, DayTimer); drops_.Destroyed(h); return 0;
         }
         return DefWindowProcW(h, msg, w, l);
     }

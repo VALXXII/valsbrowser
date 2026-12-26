@@ -1,6 +1,7 @@
 // From one toolbar icon's small window to the next one's (src/popover-morph.h, ticket 252): where the frame is at each
 // instant, its pictures drawn off screen in the three layouts at 100 and 150 %, then the two real windows on a desktop that
-// is never displayed: a change, a change of mind on the way, a row that arrives meanwhile, reduced motion.
+// is never displayed: a change, a change of mind on the way, a row that arrives meanwhile, reduced motion; and what is let go
+// on them, a file, a link or text, before, during and after a change.
 // Usage: popover_morph_test.exe <repo root> <output folder>
 #ifndef UNICODE
 #define UNICODE
@@ -13,6 +14,7 @@
 #include <type_traits>
 #include "../../src/download-panel.h"
 #include "../../src/history-popover.h"
+#include "../downloads/drop_here.h"
 
 using namespace NativeChrome;
 namespace Panel = NativeChrome::Downloads::Panel;
@@ -251,6 +253,97 @@ static void WindowChecks(const std::wstring& root) {
     }
 }
 
+// ---- What is let go on them (ticket 252): it does not open, the page under them never hears of it, the window stays ----
+enum class Thing { File, Link, Text };
+static const char* Name(Thing t) { return t == Thing::File ? "a file" : t == Thing::Link ? "a link" : "text"; }
+static void Put(IDataObject* data, CLIPFORMAT format, const std::wstring& words) {
+    const size_t bytes = (words.size() + 1) * sizeof(wchar_t); HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes); if (!memory) return;
+    if (void* to = GlobalLock(memory)) { std::memcpy(to, words.c_str(), bytes); GlobalUnlock(memory); }
+    FORMATETC wanted{format, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL}; STGMEDIUM medium{}; medium.tymed = TYMED_HGLOBAL; medium.hGlobal = memory;
+    if (FAILED(data->SetData(&wanted, &medium, TRUE))) GlobalFree(memory);
+}
+// As Explorer gives a file, as a page gives a link (its address, and as text) or a selection.
+static IDataObject* Dragged(Thing thing, const std::wstring& file) {
+    IDataObject* data = nullptr;
+    if (thing == Thing::File) { if (PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(file.c_str())) { FileDrag::DataObject(pidl, &data); ILFree(pidl); } return data; }
+    if (FAILED(SHCreateDataObject(nullptr, 0, nullptr, nullptr, IID_PPV_ARGS(&data)))) return nullptr;
+    if (thing == Thing::Link) Put(data, static_cast<CLIPFORMAT>(RegisterClipboardFormatW(CFSTR_INETURLW)), L"https://dropped.example/");
+    Put(data, CF_UNICODETEXT, thing == Thing::Link ? L"https://dropped.example/" : L"Des mots tir\u00e9s d\u2019une page"); return data;
+}
+// The browser under them. It opens the files let go on it (WM_DROPFILES, as src/main.cpp); a page takes links and text too:
+// it stands here for one that takes everything, and counts what is only shown to it.
+static int opened = 0;
+static WNDPROC plainOwner = nullptr;
+static LRESULT CALLBACK BrowserProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
+    if (msg == WM_DROPFILES) { opened += static_cast<int>(DragQueryFileW(reinterpret_cast<HDROP>(w), 0xFFFFFFFF, nullptr, 0)); DragFinish(reinterpret_cast<HDROP>(w)); return 0; }
+    return CallWindowProcW(plainOwner, h, msg, w, l);
+}
+struct PageUnder final : IDropTarget {
+    int heard = 0, took = 0;
+    STDMETHODIMP QueryInterface(REFIID id, void** out) override { *out = id == IID_IUnknown || id == IID_IDropTarget ? this : nullptr; return *out ? S_OK : E_NOINTERFACE; }
+    STDMETHODIMP_(ULONG) AddRef() override { return 2; }
+    STDMETHODIMP_(ULONG) Release() override { return 1; }
+    STDMETHODIMP DragEnter(IDataObject*, DWORD, POINTL, DWORD* effect) override { ++heard; *effect = DROPEFFECT_COPY; return S_OK; }
+    STDMETHODIMP DragOver(DWORD, POINTL, DWORD* effect) override { *effect = DROPEFFECT_COPY; return S_OK; }
+    STDMETHODIMP DragLeave() override { return S_OK; }
+    STDMETHODIMP Drop(IDataObject*, DWORD, POINTL, DWORD* effect) override { ++took; *effect = DROPEFFECT_COPY; return S_OK; }
+};
+static void DropChecks(const std::wstring& root, const std::wstring& out) {
+    const std::wstring file = out + L"\\l\u00e2ch\u00e9 252.txt"; if (std::FILE* f = _wfopen(file.c_str(), L"wb")) { std::fputs("ticket 252", f); std::fclose(f); }
+    wchar_t full[1024]{}; GetFullPathNameW(file.c_str(), 1024, full, nullptr);
+    const int before = FileDrag::NoDrop::alive;
+    for (const auto& l : layouts) {
+        const std::string name = std::string(l.name) + ": ";
+        {
+            Duo w(root, l, 1, 4); PageUnder page; RECT own[2]{}; const float k = GetDpiForWindow(w.owner) / 96.f;
+            plainOwner = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(w.owner, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(BrowserProc))); DragAcceptFiles(w.owner, TRUE);
+            SetWindowPos(w.owner, HWND_TOP, 0, 0, 1000, 760, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            for (int turn = 0; turn < 2; ++turn) for (const bool history : {false, true}) { w.Show(history, nullptr); GetWindowRect(w.Of(history), &own[history]); w.Close(history); }
+            Expect(FileDrag::NoDrop::alive == before + 2, name + "one drop target for each of the two windows, however often they opened");
+            // A point inside both, whatever the change does with the frame: near the edge that keeps still.
+            RECT both{}; IntersectRect(&both, &own[0], &own[1]); const POINT at{both.left + std::lround(60 * k), l.bottom ? both.bottom - std::lround(20 * k) : both.top + std::lround(20 * k)};
+            auto settle = [] { MSG m; for (const ULONGLONG end = GetTickCount64() + 40; GetTickCount64() < end; Sleep(5)) while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) if (m.message != WM_MOUSELEAVE) DispatchMessageW(&m); };
+            DWORD effect = 0, shown = 0; HRESULT hr = E_FAIL;
+            auto let = [&](Thing thing, HWND on, POINT where, std::function<HWND()> goOn = {}) {   // the browser opens files itself; a page would take the rest
+                opened = page.heard = page.took = 0; const bool catches = thing != Thing::File && SUCCEEDED(FileDrag::Ole()) && SUCCEEDED(RegisterDragDrop(w.owner, &page));
+                IDataObject* data = Dragged(thing, full); hr = data ? DropAt(on, where, data, DROPEFFECT_COPY | DROPEFFECT_LINK, &effect, &shown, std::move(goOn)) : E_FAIL; if (data) data->Release(); settle(); if (catches) RevokeDragDrop(w.owner); };
+            auto refused = [&] { return hr == DRAGDROP_S_DROP && effect == DROPEFFECT_NONE && shown == DROPEFFECT_NONE && !opened && !page.heard && !page.took; };
+            auto said = [&] { return " (result " + std::to_string(hr) + ", effect " + std::to_string(effect) + ", shown " + std::to_string(shown) + ", opened " + std::to_string(opened) + ", page " + std::to_string(page.heard) + "/" + std::to_string(page.took) + ")"; };
+            auto stays = [&](bool history, bool hover) { return Shown(w.Of(history)) && !Shown(w.Of(!history)) && (history ? w.h.AtHover() : w.d.AtHover()) == hover; };
+            auto clear = [&] { w.Close(true); w.Close(false); };
+            for (const Thing thing : {Thing::File, Thing::Link, Thing::Text}) {
+                const std::string what = name + Name(thing);
+                // Without a small window over it, the browser does take it: what follows is refused by them, not by the test.
+                let(thing, w.owner, at); Expect(hr == DRAGDROP_S_DROP && (thing == Thing::File ? opened == 1 : page.took == 1), what + " let go on the browser itself: taken" + said());
+                for (const bool hover : {true, false}) {
+                    w.Show(true, nullptr); if (!hover) w.h.Stay();
+                    let(thing, w.h.Window(), at); Expect(refused() && stays(true, hover), what + " let go on History " + (hover ? "at hover" : "kept by a click") + ": nothing opens, it stays" + said()); clear();
+                }
+                // Under the drag, the other window takes the place: let go before and after half of the way, then landed, or turned back.
+                for (const bool less : {false, true}) for (const bool toHistory : {true, false}) for (const int after : {60, 170, 600, -90}) {
+                    if (less && after == -90) continue;
+                    Motion::SetAppReducedMotion(less); w.Show(!toHistory, nullptr); bool began = false, turned = false, onWay = false; Motion::Time start{}; const bool last = after < 0 ? !toHistory : toHistory;
+                    let(thing, w.Of(!toHistory), at, [&]() -> HWND {
+                        if (!began) { began = true; w.Change(toHistory); start = Motion::Now(); return nullptr; }
+                        const bool now = turned ? !toHistory : toHistory; w.Step(now);
+                        if (Motion::Now() - start < Motion::Milliseconds(std::abs(after))) return nullptr;
+                        if (after < 0 && !turned) { turned = true; w.Change(!toHistory); start = Motion::Now(); return nullptr; }
+                        onWay = w.MorphOf(now).Due(); return w.Of(now); });
+                    const bool open = stays(last, true); const std::string answer = said(); const bool nothing = refused(); w.Run(last);
+                    Expect(nothing && open && stays(last, true) && Same(w.Frame(last, Motion::Now()), own[last]), what + " while " + (toHistory ? "History" : "Downloads") + " takes the place" + (less ? ", reduced motion" : "") + ", let go " + (after < 0 ? "once turned back" : "after " + std::to_string(after) + " ms") + (onWay ? ", on the way" : ", landed") + ": nothing opens, it stays and lands" + answer);
+                    clear(); Motion::SetAppReducedMotion(false);
+                }
+                // Beside the frame, the window that carries it is transparent: there it is still the browser.
+                const bool tall = H(own[1]) >= H(own[0]); w.Show(tall, nullptr); w.Change(!tall); w.Run(!tall); const RECT low = own[!tall], stage = w.MorphOf(!tall).StageForTest();
+                const POINT beside{at.x, l.bottom ? (stage.top + low.top) / 2 : (stage.bottom + low.bottom) / 2};
+                let(thing, w.owner, beside); Expect(hr == DRAGDROP_S_DROP && (thing == Thing::File ? opened == 1 : page.took == 1) && Shown(w.Of(!tall)), what + " let go beside the frame, after a change: the browser takes it, as after a usual opening" + said()); clear();
+            }
+        }
+        Expect(FileDrag::NoDrop::alive == before, name + "the two windows gone: their drop targets too, no reference left");
+    }
+    DeleteFileW(file.c_str());
+}
+
 int wmain(int argc, wchar_t** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc < 3) { std::fputs("usage: popover_morph_test <repo root> <output folder>\n", stderr); return 2; }
@@ -265,6 +358,7 @@ int wmain(int argc, wchar_t** argv) {
     for (const auto& l : layouts) { Drawn<HistoryUI::LatestView, DownloadsUI::View>(root, out, l, 96, true); Drawn<DownloadsUI::View, HistoryUI::LatestView>(root, out, l, 96, true); }
     for (const auto& l : layouts) for (const UINT dpi : {96u, 120u, 144u}) { Drawn<HistoryUI::LatestView, DownloadsUI::View>(root, out, l, dpi); Drawn<DownloadsUI::View, HistoryUI::LatestView>(root, out, l, dpi); }
     WindowChecks(root);
+    DropChecks(root, out);
     CoUninitialize();
     std::printf("%s: %d checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);
     return failures ? 1 : 0;
