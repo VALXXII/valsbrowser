@@ -61,7 +61,8 @@ int wmain(int argc, wchar_t** argv) {
     {   const auto p = Put(L"stub.exe", "program"); auto j = Go(p, 300); DeleteFileW(p.c_str()); Put(L"stub.exe", ""); Until(*j);
         Expect(j->end == End::Removed && !There(p), "the empty file the engine leaves at the path goes too");
         Put(L"stub.exe", "program"); j = Go(p, 300); j->nameTaken = true; DeleteFileW(p.c_str()); Put(L"stub.exe", ""); Until(*j);
-        Expect(j->end == End::Another && There(p), "but not once another download has the name"); DeleteFileW(p.c_str()); }
+        Expect(j->end == End::Another && There(p), "but not once another download has the name"); j = DiscardFile::Start(p, j->file, 0, 0, true); Until(*j);
+        Expect(j->end == End::Another && There(p), "nor when it is tried again after that"); DeleteFileW(p.c_str()); }
     {   const auto p = Put(L"gone.exe", "program"); auto j = Go(p, 300); DeleteFileW(p.c_str()); Until(*j); Expect(j->end == End::Gone && j->tries == 1, "removed by the engine meanwhile: nothing to do");
         const auto none = DiscardFile::Of(p); Put(L"gone.exe", "later"); Expect(!DiscardFile::Start(p, none, 0) && Get(p) == "later", "nothing was at the path at the click: a file that comes later stays"); DeleteFileW(p.c_str()); }
     {   const auto p = Put(L"folder.exe", "program"); auto j = Go(p, 300); DeleteFileW(p.c_str()); CreateDirectoryW(p.c_str(), nullptr); Until(*j);

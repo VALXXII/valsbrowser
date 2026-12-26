@@ -122,7 +122,7 @@ int wmain(int argc,wchar_t** argv){
         // A merge is published while the browser keeps running.
         transport->dir=serve;mockNow+=5*3600+1;PostMessageW(window,WM_TIMER,UpdateTimerId,0);
         Expect(pump([&]{return updates.View().phase==P::Available;},10000),"running browser finds the newer release without restart");
-        Expect(updates.View().version==L"0.3.6","offer is the published version");
+        Expect(updates.View().version==L"0.6.2","offer is the published version");
         Expect(pump([&]{return updateToast.Shown();},5000),"toast offers it");
         Expect(transport->requests==r0+1,"exactly one manifest request for the due check");
         Expect(updateTimerDelayMs>=15*60*1000u&&updateTimerDelayMs<=6*hour,"timer re-armed with a bounded delay while the offer is visible ("+std::to_string(updateTimerDelayMs)+" ms)");

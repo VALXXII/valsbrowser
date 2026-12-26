@@ -44,7 +44,7 @@ import sign as S  # noqa: E402
 # SetupCore::Error + 10 (src/setup-main.cpp exit codes); 3 = no payload (truncated download).
 E = {'ok': 0, 'nopayload': 3, 'damaged': 11, 'unsafe': 12, 'newer': 13, 'running': 14, 'disk': 15, 'cancelled': 16,
      'helper': 17, 'start': 18, 'integration': 19, 'busy': 20}
-VERSIONS = ('0.3.2', '0.3.3')
+VERSIONS = ('0.3.2103', '0.6.2')
 failures: list[str] = []
 checks = 0
 
@@ -262,7 +262,7 @@ class Case:
 
     def shortcut_target(self, lnk: Path) -> str:
         out = self.t / 'lnk-target.txt'
-        subprocess.run([str(OUT / 'stub-0.3.2.exe'), '--shortcut-target', str(lnk), str(out)], env=self.env, timeout=60)
+        subprocess.run([str(OUT / 'stub-0.3.2103.exe'), '--shortcut-target', str(lnk), str(out)], env=self.env, timeout=60)
         return out.read_text() if out.exists() else ''
 
     def reg(self) -> dict:
@@ -431,49 +431,49 @@ P: dict = {}
 
 def case_fresh_no_launch():
     c = Case('fresh_no_launch')
-    s = c.copy_setup('0.3.2', P['0.3.2'])
+    s = c.copy_setup('0.3.2103', P['0.3.2103'])
     c.setup(s, '--no-launch')
-    installed_ok(c, '0.3.2', OUT / 'payload-0.3.2', P['0.3.2'])
+    installed_ok(c, '0.3.2103', OUT / 'payload-0.3.2103', P['0.3.2103'])
     check(not c.launches(), 'nothing launched with --no-launch')
     check(not (c.desktop / 'browser.lnk').exists(), 'no desktop shortcut by default')
     check(not (c.root / 'data').exists(), 'setup creates no data (the browser does, at first start)')
-    check(K.pe_overlay(s.read_bytes())[0] == len((OUT / 'stub-0.3.2.exe').read_bytes()), 'overlay starts after the stub')
+    check(K.pe_overlay(s.read_bytes())[0] == len((OUT / 'stub-0.3.2103.exe').read_bytes()), 'overlay starts after the stub')
     return c
 
 
 def case_fresh_launch_ack():
     c = Case('fresh_launch_ack')
-    c.setup(c.copy_setup('0.3.2', P['0.3.2']), '--desktop')
-    installed_ok(c, '0.3.2', OUT / 'payload-0.3.2', P['0.3.2'])
+    c.setup(c.copy_setup('0.3.2103', P['0.3.2103']), '--desktop')
+    installed_ok(c, '0.3.2103', OUT / 'payload-0.3.2103', P['0.3.2103'])
     res = (c.root / 'updates/last-result').read_text()
     check('status installed' in res and 'reason ack' in res, f'acknowledged start: {res!r}')
-    check(any(l.startswith('start 0.3.2 phase=') and str(c.root / 'data') in l for l in c.launches()), f'launched with installed data {c.launches()}')
+    check(any(l.startswith('start 0.3.2103 phase=') and str(c.root / 'data') in l for l in c.launches()), f'launched with installed data {c.launches()}')
     check(c.shortcut_target(c.desktop / 'browser.lnk').lower() == str(c.root / 'browser.exe').lower(), 'desktop shortcut -> stable launcher')
     return c
 
 
 def case_update_keeps_data_and_repair():
     c = Case('update_repair')
-    c.setup(c.copy_setup('0.3.2', P['0.3.2']), '--no-launch', '--desktop')
+    c.setup(c.copy_setup('0.3.2103', P['0.3.2103']), '--no-launch', '--desktop')
     canaries = data_canaries(c.root)
-    c.setup(c.copy_setup('0.3.3', P['0.3.3']), label='update 0.3.2 -> 0.3.3')
-    installed_ok(c, '0.3.3', OUT / 'payload-0.3.3', P['0.3.3'])
+    c.setup(c.copy_setup('0.6.2', P['0.6.2']), label='update 0.3.2103 -> 0.6.2')
+    installed_ok(c, '0.6.2', OUT / 'payload-0.6.2', P['0.6.2'])
     check(tree(c.root / 'data') == {**canaries, **{k: v for k, v in tree(c.root / 'data').items() if k not in canaries}} and
           all(tree(c.root / 'data').get(k) == h for k, h in canaries.items()), 'data canaries unchanged by update')
-    check((c.root / 'previous').read_text().strip() == 'installed 0.3.2', 'previous = installed 0.3.2')
-    check((c.root / 'versions/0.3.2').is_dir(), 'previous version kept for rollback')
+    check((c.root / 'previous').read_text().strip() == 'installed 0.3.2103', 'previous = installed 0.3.2103')
+    check((c.root / 'versions/0.3.2103').is_dir(), 'previous version kept for rollback')
     check(not (c.desktop / 'browser.lnk').exists(), 'desktop shortcut removed when the option is off (ours only)')
     # Repair: damage a payload file, run the same setup again.
-    (c.root / 'versions/0.3.3/assets/fonts/Inter (1).ttf').write_bytes(b'damaged')
-    c.setup(c.copy_setup('0.3.3', P['0.3.3']), '--no-launch', label='repair 0.3.3')
-    installed_ok(c, '0.3.3', OUT / 'payload-0.3.3', P['0.3.3'])
+    (c.root / 'versions/0.6.2/assets/fonts/Inter (1).ttf').write_bytes(b'damaged')
+    c.setup(c.copy_setup('0.6.2', P['0.6.2']), '--no-launch', label='repair 0.6.2')
+    installed_ok(c, '0.6.2', OUT / 'payload-0.6.2', P['0.6.2'])
     check(all(tree(c.root / 'data').get(k) == h for k, h in canaries.items()), 'data canaries unchanged by repair')
-    check((c.root / 'previous').read_text().strip() == 'installed 0.3.2', 'repair keeps previous')
-    check((c.root / 'versions/0.3.2').is_dir(), 'repair keeps the previous version')
+    check((c.root / 'previous').read_text().strip() == 'installed 0.3.2103', 'repair keeps previous')
+    check((c.root / 'versions/0.3.2103').is_dir(), 'repair keeps the previous version')
     check(not list((c.root / 'versions').glob('.repair-*')), 'repair aside removed')
     # Newer installed: an older setup changes nothing.
     before = tree(c.root)
-    c.setup(c.copy_setup('0.3.2', P['0.3.2']), expect=E['newer'], label='older setup over newer install')
+    c.setup(c.copy_setup('0.3.2103', P['0.3.2103']), expect=E['newer'], label='older setup over newer install')
     check(tree(c.root) == before, 'older setup changed nothing')
     return c
 
@@ -486,65 +486,65 @@ def case_foreign_shortcuts():
     # A foreign Start Menu link and desktop link (made with the stub's own shell link writer is not possible here:
     # copy a real .lnk produced by a first install into another root, so its target is a different copy).
     c2 = Case('foreign_shortcuts_seed')
-    c2.setup(c2.copy_setup('0.3.2', P['0.3.2']), '--no-launch', '--desktop')
+    c2.setup(c2.copy_setup('0.3.2103', P['0.3.2103']), '--no-launch', '--desktop')
     seed = (c2.programs / 'browser.lnk').read_bytes()
     (c.programs / 'browser.lnk').write_bytes(seed)
     (c.desktop / 'browser.lnk').write_bytes(seed)
-    c.setup(c.copy_setup('0.3.2', P['0.3.2']), '--no-launch', '--desktop')
+    c.setup(c.copy_setup('0.3.2103', P['0.3.2103']), '--no-launch', '--desktop')
     check((c.programs / 'browser.lnk').read_bytes() == seed, 'foreign Start Menu link untouched')
     check((c.desktop / 'browser.lnk').read_bytes() == seed, 'foreign desktop link untouched')
-    check((c.root / 'current').read_text().strip() == '0.3.2', 'installed anyway')
+    check((c.root / 'current').read_text().strip() == '0.3.2103', 'installed anyway')
     c2.cleanup_registry()
     return c
 
 
 def case_running_browser():
     c = Case('running')
-    c.setup(c.copy_setup('0.3.2', P['0.3.2']), '--no-launch')
+    c.setup(c.copy_setup('0.3.2103', P['0.3.2103']), '--no-launch')
     canaries = data_canaries(c.root)
     lock = c.root / 'data/profile/EBWebView/lockfile'
     lock.write_bytes(b'')
     before = tree(c.root)
     h = hold_exclusive(lock)
     try:
-        c.setup(c.copy_setup('0.3.3', P['0.3.3']), expect=E['running'], label='update while profile locked')
+        c.setup(c.copy_setup('0.6.2', P['0.6.2']), expect=E['running'], label='update while profile locked')
     finally:
         kernel32.CloseHandle(h)
     check({k: v for k, v in tree(c.root).items() if not k.startswith('updates/')} ==
           {k: v for k, v in before.items() if not k.startswith('updates/')}, 'nothing changed while running')
     # A running browser.exe image (no lock yet): also refused, never killed.
-    p = subprocess.Popen([str(c.root / 'versions/0.3.2/browser.exe'), '--hold', '6000'], env=c.env)
+    p = subprocess.Popen([str(c.root / 'versions/0.3.2103/browser.exe'), '--hold', '6000'], env=c.env)
     time.sleep(0.5)
-    c.setup(c.copy_setup('0.3.3', P['0.3.3']), expect=E['running'], label='update while browser.exe runs')
+    c.setup(c.copy_setup('0.6.2', P['0.6.2']), expect=E['running'], label='update while browser.exe runs')
     check(p.poll() is None, 'running browser not killed')
     p.wait()
     check(all(tree(c.root / 'data').get(k) == v for k, v in canaries.items()), 'data canaries unchanged')
-    c.setup(c.copy_setup('0.3.3', P['0.3.3']), '--no-launch', label='retry after close')
-    check((c.root / 'current').read_text().strip() == '0.3.3', 'retry succeeds')
+    c.setup(c.copy_setup('0.6.2', P['0.6.2']), '--no-launch', label='retry after close')
+    check((c.root / 'current').read_text().strip() == '0.6.2', 'retry succeeds')
     return c
 
 
 def case_damaged_setups():
     c = Case('damaged')
-    good = c.copy_setup('0.3.2', P['0.3.2']).read_bytes()
-    stub_len = len((OUT / 'stub-0.3.2.exe').read_bytes())
+    good = c.copy_setup('0.3.2103', P['0.3.2103']).read_bytes()
+    stub_len = len((OUT / 'stub-0.3.2103.exe').read_bytes())
 
     def flip(data, at):
         b = bytearray(data)
         b[at] ^= 0x20
         return bytes(b)
-    pad = len(good) - 128 - stub_len - len(P['0.3.2'].read_bytes())
+    pad = len(good) - 128 - stub_len - len(P['0.3.2103'].read_bytes())
     check(len(good) % 8 == 0 and 0 <= pad < 8, f'the setup file is a multiple of 8 bytes ({len(good)}, {pad} alignment bytes)')
     # One byte less in the trailer's size: the last package byte then sits in the alignment zeros (refused as not a
     # setup) unless it happens to be zero or the boundary moves; the package hash refuses those.
-    short = E['nopayload'] if (pad == 7 or good[stub_len + len(P['0.3.2'].read_bytes()) - 1]) else E['damaged']
+    short = E['nopayload'] if (pad == 7 or good[stub_len + len(P['0.3.2103'].read_bytes()) - 1]) else E['damaged']
     cases = {
         'truncated by 1 byte': (good[:-1], E['nopayload']),
         'truncated in the package': (good[:stub_len + 5000], E['nopayload']),
         'stub only': (good[:stub_len], E['nopayload']),
         'byte flipped in the package': (flip(good, stub_len + 3000), E['damaged']),
         'trailer hash flipped': (flip(good, len(good) - 128 + 70), E['damaged']),
-        'trailer version other': (good[:-128] + good[-128:-112] + b'0.3.3'.ljust(32, b'\0') + good[-80:], E['nopayload']),
+        'trailer version other': (good[:-128] + good[-128:-112] + b'0.6.2'.ljust(32, b'\0') + good[-80:], E['nopayload']),
         'trailer size off by one': (good[:-72] + (int.from_bytes(good[-72:-64], 'little') - 1).to_bytes(8, 'little') + good[-64:], short),
         'appended bytes': (good + b'x', E['nopayload']),
         'appended zeros up to the next boundary': (good + b'\0' * 8, E['nopayload']),
@@ -555,9 +555,9 @@ def case_damaged_setups():
     odd, extra = None, 0
     while odd is None or (stub_len + len(odd)) % 8 == 0:
         extra += 1
-        odd = craft_lsrupd('0.3.2', [(k, v) for k, v in lsrupd_entries(P['0.3.2'].read_bytes()).items()] + [('assets/pad.bin', b'p' * extra)])
+        odd = craft_lsrupd('0.3.2103', [(k, v) for k, v in lsrupd_entries(P['0.3.2103'].read_bytes()).items()] + [('assets/pad.bin', b'p' * extra)])
     (c.t / 'odd.lsrupd').write_bytes(odd)
-    aligned = assemble('0.3.2', c.t / 'odd.lsrupd', c.t / 'odd-setup.exe').read_bytes()
+    aligned = assemble('0.3.2103', c.t / 'odd.lsrupd', c.t / 'odd-setup.exe').read_bytes()
     gap = len(aligned) - 128 - stub_len - len(odd)
     check(0 < gap < 8 and len(aligned) % 8 == 0, f'alignment zeros before the trailer ({gap})')
     dirty = bytearray(aligned)
@@ -582,14 +582,14 @@ def case_damaged_setups():
         'ADS colon': [('browser.exe', b'x'), ('update-helper.exe', b'y'), ('assets/a.txt:evil', b'evil')],
     }.items():
         pkg = c.t / 'evil.lsrupd'
-        pkg.write_bytes(craft_lsrupd('0.3.2', entries))
-        c.setup(assemble('0.3.2', pkg, c.t / 'evil-setup.exe'), '--no-launch', expect=E['damaged'], label=label)
+        pkg.write_bytes(craft_lsrupd('0.3.2103', entries))
+        c.setup(assemble('0.3.2103', pkg, c.t / 'evil-setup.exe'), '--no-launch', expect=E['damaged'], label=label)
         check(not outside.exists() and not (c.t / 'evil.txt').exists(), f'{label}: nothing written outside')
         check(not (c.root / 'current').exists(), f'{label}: nothing installed')
         staging = c.root / 'updates/staging'
         check(not list(staging.glob('*')) if staging.exists() else True, f'{label}: no partial staging left')
     # Corruption after the trailer check (copied package altered): the package validator refuses.
-    c.setup(c.copy_setup('0.3.2', P['0.3.2']), '--no-launch', fault='corrupt-copied-package', expect=E['damaged'], label='copied package corrupted')
+    c.setup(c.copy_setup('0.3.2103', P['0.3.2103']), '--no-launch', fault='corrupt-copied-package', expect=E['damaged'], label='copied package corrupted')
     check(not (c.root / 'current').exists(), 'corrupted copy: nothing installed')
     return c
 
@@ -601,38 +601,38 @@ def case_reparse_roots():
     (elsewhere / 'keep.txt').write_text('keep')
     c.root.mkdir(parents=True)
     junction(c.root / 'versions', elsewhere)
-    c.setup(c.copy_setup('0.3.2', P['0.3.2']), '--no-launch', expect=E['unsafe'], label='versions is a junction')
+    c.setup(c.copy_setup('0.3.2103', P['0.3.2103']), '--no-launch', expect=E['unsafe'], label='versions is a junction')
     check(tree(elsewhere) == {'keep.txt': hashlib.sha256(b'keep').hexdigest()}, 'junction target untouched')
     os.rmdir(c.root / 'versions')
     shutil.rmtree(c.root)
     junction(c.root, elsewhere)
-    c.setup(c.copy_setup('0.3.2', P['0.3.2']), '--no-launch', expect=E['unsafe'], label='root is a junction')
+    c.setup(c.copy_setup('0.3.2103', P['0.3.2103']), '--no-launch', expect=E['unsafe'], label='root is a junction')
     check(tree(elsewhere) == {'keep.txt': hashlib.sha256(b'keep').hexdigest()}, 'root junction target untouched')
     os.rmdir(c.root)
     # data as a junction: install refused too (the browser would write the profile elsewhere).
     c.root.mkdir()
     junction(c.root / 'data', elsewhere)
-    c.setup(c.copy_setup('0.3.2', P['0.3.2']), '--no-launch', expect=E['unsafe'], label='data is a junction')
+    c.setup(c.copy_setup('0.3.2103', P['0.3.2103']), '--no-launch', expect=E['unsafe'], label='data is a junction')
     os.rmdir(c.root / 'data')
     return c
 
 
 def case_faults_rollback():
     c = Case('faults')
-    c.setup(c.copy_setup('0.3.2', P['0.3.2']), '--no-launch')
+    c.setup(c.copy_setup('0.3.2103', P['0.3.2103']), '--no-launch')
     canaries = data_canaries(c.root)
     # (`previous` is the helper's informational pointer; an aborted update does not roll it back either.)
     snapshot = {k: v for k, v in tree(c.root).items() if not k.startswith(('updates/', 'data/', 'fake-launches', 'previous'))}
 
     def unchanged(label):
-        # An aborted helper may leave the not-current versions/0.3.3 behind (same as an aborted update; replaced or
+        # An aborted helper may leave the not-current versions/0.6.2 behind (same as an aborted update; replaced or
         # pruned by the next install). Everything that was there must be byte-identical.
-        now = {k: v for k, v in tree(c.root).items() if not k.startswith(('updates/', 'data/', 'fake-launches', 'versions/0.3.3/', 'previous'))}
+        now = {k: v for k, v in tree(c.root).items() if not k.startswith(('updates/', 'data/', 'fake-launches', 'versions/0.6.2/', 'previous'))}
         if now != snapshot:
             print('    diff:', sorted(set(now.items()) ^ set(snapshot.items()))[:6])
         check(now == snapshot, f'{label}: program files, current, launcher, bin unchanged')
         check(all(tree(c.root / 'data').get(k) == v for k, v in canaries.items()), f'{label}: data canaries unchanged')
-    s = c.copy_setup('0.3.3', P['0.3.3'])
+    s = c.copy_setup('0.6.2', P['0.6.2'])
     c.setup(s, fault='extract', expect=E['disk'], label='extraction write failure'); unchanged('extract fault')
     c.setup(s, fault='mkdir', expect=E['disk'], label='folder creation failure'); unchanged('mkdir fault')
     c.setup(s, '--test-cancel', expect=E['cancelled'], label='cancel'); unchanged('cancel')
@@ -640,37 +640,37 @@ def case_faults_rollback():
     for hf in ('move', 'current-write', 'bin-copy', 'bin-final'):
         c.setup(s, helper_fault=hf, expect=E['helper'], label=f'helper fault {hf}')
         unchanged(f'helper fault {hf}')
-        check((c.root / 'current').read_text().strip() == '0.3.2', f'{hf}: current still 0.3.2')
-    # New version crashes at start (no ack): rolled back to 0.3.2, data intact, failure not re-toasted.
-    crash = assemble('0.3.3', P['0.3.3-crash'], c.t / 'crash-setup.exe')
+        check((c.root / 'current').read_text().strip() == '0.3.2103', f'{hf}: current still 0.3.2103')
+    # New version crashes at start (no ack): rolled back to 0.3.2103, data intact, failure not re-toasted.
+    crash = assemble('0.6.2', P['0.6.2-crash'], c.t / 'crash-setup.exe')
     c.setup(crash, expect=E['start'], label='new version exits without ack')
     unchanged('no ack rollback')
     res = (c.root / 'updates/last-result').read_text()
     check('status failed' in res and 'reported 1' in res, f'failure recorded, already shown by setup: {res!r}')
-    check(not (c.root / 'versions/0.3.3').exists(), 'failed version removed')
+    check(not (c.root / 'versions/0.6.2').exists(), 'failed version removed')
     # Repair fault: the live directory cannot be renamed (in use) -> intact.
-    c.setup(c.copy_setup('0.3.2', P['0.3.2']), '--no-launch', helper_fault='repair-aside', expect=E['running'], label='repair aside fails')
+    c.setup(c.copy_setup('0.3.2103', P['0.3.2103']), '--no-launch', helper_fault='repair-aside', expect=E['running'], label='repair aside fails')
     unchanged('repair aside fault')
     # Finally a clean update works.
     c.setup(s, '--no-launch', label='clean update after faults')
-    installed_ok(c, '0.3.3', OUT / 'payload-0.3.3', P['0.3.3'])
+    installed_ok(c, '0.6.2', OUT / 'payload-0.6.2', P['0.6.2'])
     return c
 
 
 def case_first_install_rollback():
     c = Case('first_install_rollback')
-    c.setup(assemble('0.3.2', P['0.3.2-crash'], c.t / 'crash-setup.exe'), expect=E['start'], label='first install, no ack')
+    c.setup(assemble('0.3.2103', P['0.3.2103-crash'], c.t / 'crash-setup.exe'), expect=E['start'], label='first install, no ack')
     check(not (c.root / 'current').exists(), 'first install rolled back: no current')
-    check(not (c.root / 'versions/0.3.2').exists(), 'failed version removed')
+    check(not (c.root / 'versions/0.3.2103').exists(), 'failed version removed')
     check(not (c.programs / 'browser.lnk').exists() and not c.reg(), 'no shortcut / entry for a failed install')
-    c.setup(c.copy_setup('0.3.2', P['0.3.2']), '--no-launch', label='retry')
-    installed_ok(c, '0.3.2', OUT / 'payload-0.3.2', P['0.3.2'])
+    c.setup(c.copy_setup('0.3.2103', P['0.3.2103']), '--no-launch', label='retry')
+    installed_ok(c, '0.3.2103', OUT / 'payload-0.3.2103', P['0.3.2103'])
     return c
 
 
 def case_uninstall():
     c = Case('uninstall')
-    c.setup(c.copy_setup('0.3.2', P['0.3.2']), '--no-launch', '--desktop')
+    c.setup(c.copy_setup('0.3.2103', P['0.3.2103']), '--no-launch', '--desktop')
     canaries = data_canaries(c.root)
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, c.db(r'Classes\.html\OpenWithProgids')) as k:   # another browser's value
         winreg.SetValueEx(k, 'OtherApp.HTML', 0, winreg.REG_SZ, '')
@@ -694,7 +694,7 @@ def case_uninstall():
     check(all(tree(c.root / 'data').get(k) == v for k, v in canaries.items()), 'data kept byte-identical')
     check(list((c.t / 'Temp').glob('browser-uninstall-*.exe')), 'uninstaller ran from a temp copy')
     # Reinstall finds the kept data; then remove everything incl. data.
-    c.setup(c.copy_setup('0.3.2', P['0.3.2']), '--no-launch', label='reinstall over kept data')
+    c.setup(c.copy_setup('0.3.2103', P['0.3.2103']), '--no-launch', label='reinstall over kept data')
     check(all(tree(c.root / 'data').get(k) == v for k, v in canaries.items()), 'reinstall keeps data')
     (c.root / 'fake-launches.txt').unlink(missing_ok=True)
     c.uninstall('--remove-data', label='uninstall with data')
@@ -704,7 +704,7 @@ def case_uninstall():
 
 def case_uninstall_data_junction():
     c = Case('uninstall_junction')
-    c.setup(c.copy_setup('0.3.2', P['0.3.2']), '--no-launch')
+    c.setup(c.copy_setup('0.3.2103', P['0.3.2103']), '--no-launch')
     elsewhere = c.t / 'elsewhere'
     elsewhere.mkdir()
     (elsewhere / 'precious.txt').write_text('precious')
@@ -719,23 +719,23 @@ def case_uninstall_data_junction():
 def case_helper_refreshes_display_version():
     """After a setup install, the BROWSER'S updater (engine + helper, not the setup) updates: entry follows."""
     c = Case('engine_update_entry')
-    c.setup(c.copy_setup('0.3.2', P['0.3.2']), '--no-launch')
+    c.setup(c.copy_setup('0.3.2103', P['0.3.2103']), '--no-launch')
     # The helper writes the registration texts in the person's interface language (the browser-wide preference).
     (c.root / 'data').mkdir(exist_ok=True)
     (c.root / 'data/ui-language').write_bytes(b'browser-ui-language 1\nlanguage=en\n')
     feed = c.t / 'feed'
     feed.mkdir()
-    shutil.copy(P['0.3.3'], feed / P['0.3.3'].name)
-    shutil.copy(P['0.3.3'].parent / 'update-manifest-win-x64.txt', feed / 'update-manifest-win-x64.txt')
-    r = subprocess.run([str(c.root / 'versions/0.3.2/browser.exe'), '--update', str(c.root), str(feed)], env=c.env, timeout=120)
+    shutil.copy(P['0.6.2'], feed / P['0.6.2'].name)
+    shutil.copy(P['0.6.2'].parent / 'update-manifest-win-x64.txt', feed / 'update-manifest-win-x64.txt')
+    r = subprocess.run([str(c.root / 'versions/0.3.2103/browser.exe'), '--update', str(c.root), str(feed)], env=c.env, timeout=120)
     check(r.returncode == 0, f'engine update exit {r.returncode}')
     for _ in range(100):
-        if (c.root / 'current').read_text().strip() == '0.3.3' and 'installed' in (c.root / 'updates/last-result').read_text():
+        if (c.root / 'current').read_text().strip() == '0.6.2' and 'installed' in (c.root / 'updates/last-result').read_text():
             break
         time.sleep(0.2)
-    check((c.root / 'current').read_text().strip() == '0.3.3', 'engine update installed 0.3.3')
+    check((c.root / 'current').read_text().strip() == '0.6.2', 'engine update installed 0.6.2')
     time.sleep(1)
-    check(c.reg().get('DisplayVersion') == '0.3.3', f'DisplayVersion refreshed by the helper: {c.reg()}')
+    check(c.reg().get('DisplayVersion') == '0.6.2', f'DisplayVersion refreshed by the helper: {c.reg()}')
     check(c.reg().get('DisplayName') == 'Browser', f'DisplayName « Browser » after the update ({c.reg().get("DisplayName")})')
     c.db_registered_ok('existing install, after an engine update (helper)')
     return c
@@ -745,7 +745,7 @@ def case_existing_install_gets_name_and_registration():
     """An install made before this change: « browser.lnk » shortcuts, « browser » in Apps, no default-browser
     registration. The next setup (update) renames the shortcuts in place, names the entry « Browser » and registers."""
     c = Case('legacy_name')
-    c.setup(c.copy_setup('0.3.2', P['0.3.2']), '--no-launch', '--desktop')
+    c.setup(c.copy_setup('0.3.2103', P['0.3.2103']), '--no-launch', '--desktop')
     for lnk in (c.programs / 'Browser.lnk', c.desktop / 'Browser.lnk'):
         os.rename(lnk, lnk.with_name('browser.lnk'))           # what the setups before « Browser » left
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, c.key, 0, winreg.KEY_SET_VALUE) as k:
@@ -753,7 +753,7 @@ def case_existing_install_gets_name_and_registration():
     delete_tree(rf'Software\browser-setup-tests\{c.name}\DefaultBrowser')
     check(c.on_disk_name(c.programs / 'browser.lnk') == 'browser.lnk' and c.db_absent(), 'legacy state prepared')
     target_before = c.shortcut_target(c.programs / 'browser.lnk')
-    c.setup(c.copy_setup('0.3.3', P['0.3.3']), '--no-launch', '--desktop', label='update 0.3.2 -> 0.3.3 over a legacy install')
+    c.setup(c.copy_setup('0.6.2', P['0.6.2']), '--no-launch', '--desktop', label='update 0.3.2103 -> 0.6.2 over a legacy install')
     for folder in (c.programs, c.desktop):
         names = [n for n in os.listdir(folder) if n.lower() == 'browser.lnk']
         check(names == ['Browser.lnk'], f'{folder.name}: one shortcut, renamed « Browser.lnk » ({names})')
@@ -771,8 +771,8 @@ def read_repair_nonce(c: Case) -> str:
 def case_repair_rollback():
     """Review P2 #1: a failed or interrupted repair must give back the ORIGINAL same-version files."""
     c = Case('repair_rollback')
-    c.setup(c.copy_setup('0.3.3', P['0.3.3']), '--no-launch')
-    original = c.root / 'versions/0.3.3/assets/original-canary.txt'
+    c.setup(c.copy_setup('0.6.2', P['0.6.2']), '--no-launch')
+    original = c.root / 'versions/0.6.2/assets/original-canary.txt'
 
     def plant():
         original.write_text('original copy')
@@ -781,27 +781,27 @@ def case_repair_rollback():
         check(original.exists() and original.read_text() == 'original copy', f'{label}: original same-version copy restored')
         check(not list((c.root / 'versions').glob('.repair*')), f'{label}: no repair leftovers')
         check(not (c.root / 'updates/repair-transaction').exists(), f'{label}: transaction closed')
-        check((c.root / 'current').read_text().strip() == '0.3.3', f'{label}: current still 0.3.3')
-    s = c.copy_setup('0.3.3', P['0.3.3'])
+        check((c.root / 'current').read_text().strip() == '0.6.2', f'{label}: current still 0.6.2')
+    s = c.copy_setup('0.6.2', P['0.6.2'])
     # (bridge faults are no-ops in a same-version repair: the published bridge is already byte-identical)
     for hf in ('current-write',):
         plant()
         c.setup(s, '--no-launch', helper_fault=hf, expect=E['helper'], label=f'repair + helper fault {hf}')
         original_back(f'repair fault {hf}')
     plant()
-    c.setup(assemble('0.3.3', P['0.3.3-crash'], c.t / 'crash-repair.exe'), expect=E['start'], label='repair, new copy exits without ack')
+    c.setup(assemble('0.6.2', P['0.6.2-crash'], c.t / 'crash-repair.exe'), expect=E['start'], label='repair, new copy exits without ack')
     original_back('repair no-ack')
     # Helper killed between the aside rename and the move: `current` names a missing directory until recovery.
     plant()
     c.setup(s, '--no-launch', helper_fault='kill-after-repair-aside', expect=E['helper'], label='helper killed after repair aside')
-    check(not (c.root / 'versions/0.3.3').exists() and (c.root / 'updates/repair-transaction').exists(), 'kill gap: record kept, target missing')
+    check(not (c.root / 'versions/0.6.2').exists() and (c.root / 'updates/repair-transaction').exists(), 'kill gap: record kept, target missing')
     subprocess.run([str(c.root / 'browser.exe'), '--echo', 'after-kill'], env=c.env, timeout=60)  # stable launcher start
     original_back('launcher recovery after kill gap')
     for _ in range(50):
-        if any(l.startswith('echo 0.3.3 [after-kill]') for l in c.launches()):
+        if any(l.startswith('echo 0.6.2 [after-kill]') for l in c.launches()):
             break
         time.sleep(0.1)
-    check(any(l.startswith('echo 0.3.3 [after-kill]') for l in c.launches()), 'launcher then started the restored copy')
+    check(any(l.startswith('echo 0.6.2 [after-kill]') for l in c.launches()), 'launcher then started the restored copy')
     # Killed after the move (both copies present, no ack): recovery at the next setup rolls back, then repairs.
     plant()
     c.setup(s, '--no-launch', helper_fault='kill-after-repair-move', expect=E['helper'], label='helper killed after repair move')
@@ -813,14 +813,14 @@ def case_repair_rollback():
     plant()
     c.setup(s, '--no-launch', helper_fault='kill-after-repair-move', expect=E['helper'], label='helper killed after repair move (2)')
     nonce = read_repair_nonce(c)
-    (c.root / f'updates/ack-{nonce}').write_text('browser-ack 1\nversion 0.3.3\npid 1\n', newline='\n')
+    (c.root / f'updates/ack-{nonce}').write_text('browser-ack 1\nversion 0.6.2\npid 1\n', newline='\n')
     subprocess.run([str(c.root / 'browser.exe'), '--echo', 'after-ack'], env=c.env, timeout=60)
-    check(not original.exists() and (c.root / 'versions/0.3.3/browser.exe').exists(), 'acknowledged repair committed (fresh copy kept)')
+    check(not original.exists() and (c.root / 'versions/0.6.2/browser.exe').exists(), 'acknowledged repair committed (fresh copy kept)')
     check(not list((c.root / 'versions').glob('.repair*')) and not (c.root / 'updates/repair-transaction').exists(), 'commit closed the transaction')
     # Successful repair still commits (original deleted) and is intact.
     plant()
     c.setup(s, '--no-launch', label='successful repair')
-    installed_ok(c, '0.3.3', OUT / 'payload-0.3.3', P['0.3.3'])
+    installed_ok(c, '0.6.2', OUT / 'payload-0.6.2', P['0.6.2'])
     check(not original.exists() and not list((c.root / 'versions').glob('.repair*')), 'successful repair committed')
     return c
 
@@ -830,7 +830,7 @@ def case_ancestor_junction():
     c = Case('ancestor_junction')
     target = c.t / 'ancestor-target'
     real = Case.__new__(Case)
-    c.setup(c.copy_setup('0.3.2', P['0.3.2']), '--no-launch')  # a real install in <T>/LocalAppData/browser
+    c.setup(c.copy_setup('0.3.2103', P['0.3.2103']), '--no-launch')  # a real install in <T>/LocalAppData/browser
     data_canaries(c.root)
     shutil.copytree(c.t / 'LocalAppData', target)  # plain copy of that install + data, reached only through a link
     canary = target / 'browser/data/profile/EBWebView/Default/Cookies'
@@ -846,7 +846,7 @@ def case_ancestor_junction():
     code = int((c.t / 'uninstall-result.txt').read_text()) if (c.t / 'uninstall-result.txt').exists() else None
     check(r.returncode == 0 and code == E['unsafe'], f'uninstall through ancestor junction refused (exit {code})')
     check(canary.exists() and tree(target) == before, 'junction target untouched (data canary kept)')
-    s = c.copy_setup('0.3.3', P['0.3.3'])
+    s = c.copy_setup('0.6.2', P['0.6.2'])
     r = subprocess.run([str(s), '--unattended', '--no-launch'], env=linked, timeout=120)
     check(r.returncode == E['unsafe'], f'setup through ancestor junction refused (exit {r.returncode})')
     check(tree(target) == before, 'setup wrote nothing through the junction')
@@ -858,13 +858,13 @@ def case_ancestor_junction():
 def case_serialization():
     """Review P2 #3: one transaction per root across setup, uninstall and helper (also when the setup dies)."""
     c = Case('serialization')
-    c.setup(c.copy_setup('0.3.2', P['0.3.2']), '--no-launch')
+    c.setup(c.copy_setup('0.3.2103', P['0.3.2103']), '--no-launch')
     canaries = data_canaries(c.root)
 
     def program():
         return {k: v for k, v in tree(c.root).items() if not k.startswith(('updates/', 'data/', 'fake-launches'))}
     # 1. setup paused after staging (lock held) -> uninstall is Busy and changes nothing; the setup then completes.
-    s3 = c.copy_setup('0.3.3', P['0.3.3'])
+    s3 = c.copy_setup('0.6.2', P['0.6.2'])
     p = c.popen_setup(s3, '--no-launch', fault='pause-after-stage')
     time.sleep(2.0)
     before = program()
@@ -872,7 +872,7 @@ def case_serialization():
     check(program() == before, 'busy uninstall changed nothing')
     p.wait(120)
     check(p.returncode == 0, f'paused setup completed (exit {p.returncode})')
-    check((c.root / 'current').read_text().strip() == '0.3.3', 'setup result intact')
+    check((c.root / 'current').read_text().strip() == '0.6.2', 'setup result intact')
     # 2. helper paused right after the repair aside (lock held by the helper) -> uninstall Busy, repair completes.
     p = c.popen_setup(s3, '--no-launch', helper_fault='pause-after-repair-aside')
     for _ in range(100):
@@ -883,7 +883,7 @@ def case_serialization():
     c.uninstall(expect=E['busy'], label='uninstall during a repair')
     p.wait(120)
     check(p.returncode == 0, f'repair completed (exit {p.returncode})')
-    installed_ok(c, '0.3.3', OUT / 'payload-0.3.3', P['0.3.3'])
+    installed_ok(c, '0.6.2', OUT / 'payload-0.6.2', P['0.6.2'])
     # 3. helper in its ack wait and the setup killed: the helper still holds the inherited lock -> Busy.
     helper_log = c.root / 'updates/helper.log'
     seen = len(helper_log.read_text()) if helper_log.exists() else 0
@@ -917,15 +917,15 @@ def case_serialization():
     check(not (c.root / 'versions').exists(), 'uninstalled once')
     check(all(tree(c.root / 'data').get(k) == v for k, v in canaries.items()), 'data kept')
     # 5. engine-started helper while a setup holds the lock: clean failure, nothing switched.
-    c.setup(c.copy_setup('0.3.2', P['0.3.2']), '--no-launch', label='reinstall 0.3.2')
+    c.setup(c.copy_setup('0.3.2103', P['0.3.2103']), '--no-launch', label='reinstall 0.3.2103')
     feed = c.t / 'feed'
     feed.mkdir(exist_ok=True)
-    shutil.copy(P['0.3.3'], feed / P['0.3.3'].name)
-    shutil.copy(P['0.3.3'].parent / 'update-manifest-win-x64.txt', feed / 'update-manifest-win-x64.txt')
+    shutil.copy(P['0.6.2'], feed / P['0.6.2'].name)
+    shutil.copy(P['0.6.2'].parent / 'update-manifest-win-x64.txt', feed / 'update-manifest-win-x64.txt')
     h = hold_exclusive_create(c.root / 'install.lock')
     try:
         env = dict(c.env, BROWSER_HELPER_LOCK_WAIT_MS='1500')
-        subprocess.run([str(c.root / 'versions/0.3.2/browser.exe'), '--update', str(c.root), str(feed)], env=env, timeout=120)
+        subprocess.run([str(c.root / 'versions/0.3.2103/browser.exe'), '--update', str(c.root), str(feed)], env=env, timeout=120)
         for _ in range(100):
             if 'install-busy' in (c.root / 'updates/last-result').read_text():
                 break
@@ -933,7 +933,7 @@ def case_serialization():
     finally:
         kernel32.CloseHandle(h)
     check('install-busy' in (c.root / 'updates/last-result').read_text(), 'engine helper refused while the lock is held')
-    check((c.root / 'current').read_text().strip() == '0.3.2', 'engine install did not switch')
+    check((c.root / 'current').read_text().strip() == '0.3.2103', 'engine install did not switch')
     return c
 
 
@@ -966,53 +966,53 @@ def case_signed_release():
         return [c.root / 'browser.exe', c.root / 'uninstall.exe', c.root / 'bin/browser-annotations-mcp.exe',
                 vdir / 'browser.exe', vdir / 'update-helper.exe', vdir / 'assets/bin/browser-annotations-mcp.exe']
 
-    d2, p2, u2, s2 = build('0.3.2', 'browser-0.3.2-win-x64-setup.exe')
+    d2, p2, u2, s2 = build('0.3.2103', 'browser-0.3.2103-win-x64-setup.exe')
     data = s2.read_bytes()
     start, end, signed = K.pe_overlay(data)
     check(signed and end % 8 == 0 and end < len(data), 'the setup carries a certificate table, on an 8-byte boundary')
     check(data[end - 128:end - 112] == K.SETUP_MAGIC and data[end - 8:end] == K.SETUP_END, 'the trailer ends exactly where the signature starts')
-    check(start == len((OUT / 'stub-0.3.2.exe').read_bytes()), 'overlay starts after the stub')
+    check(start == len((OUT / 'stub-0.3.2103.exe').read_bytes()), 'overlay starts after the stub')
     accepted([s2], 'signed setup')
-    c.setup(s2, '--no-launch', label='signed setup 0.3.2 installs')
-    installed_ok(c, '0.3.2', d2, p2, uninstaller=u2)
-    accepted(installed_files('0.3.2'), 'installed 0.3.2')
+    c.setup(s2, '--no-launch', label='signed setup 0.3.2103 installs')
+    installed_ok(c, '0.3.2103', d2, p2, uninstaller=u2)
+    accepted(installed_files('0.3.2103'), 'installed 0.3.2103')
     # Windows sees a changed byte in a signed file (the check above is not a formality).
     bad = bytearray(u2)
     bad[len(bad) // 3] ^= 1
     (c.t / 'tampered.exe').write_bytes(bytes(bad))
     check(S.trust_code(c.t / 'tampered.exe') == S.BAD_DIGEST, 'a changed byte in a signed file: bad digest')
-    check(S.trust_code(OUT / 'stub-0.3.2.exe') == S.NO_SIGNATURE, 'the bare stub: no signature')
+    check(S.trust_code(OUT / 'stub-0.3.2103.exe') == S.NO_SIGNATURE, 'the bare stub: no signature')
     # Update by the BROWSER'S updater (engine + helper) from a feed holding the next signed package: the signed helper
-    # installs signed files; the uninstaller is the setup's business and stays the signed one of 0.3.2.
+    # installs signed files; the uninstaller is the setup's business and stays the signed one of 0.3.2103.
     canaries = data_canaries(c.root)
-    d3, p3, u3, s3 = build('0.3.3', 'browser-0.3.3-win-x64-setup.exe')
+    d3, p3, u3, s3 = build('0.6.2', 'browser-0.6.2-win-x64-setup.exe')
     feed = c.t / 'feed'
     feed.mkdir()
     shutil.copy(p3, feed / p3.name)
     shutil.copy(p3.parent / 'update-manifest-win-x64.txt', feed / 'update-manifest-win-x64.txt')
-    r = subprocess.run([str(c.root / 'versions/0.3.2/browser.exe'), '--update', str(c.root), str(feed)], env=c.env, timeout=120)
+    r = subprocess.run([str(c.root / 'versions/0.3.2103/browser.exe'), '--update', str(c.root), str(feed)], env=c.env, timeout=120)
     check(r.returncode == 0, f'engine update of a signed install exit {r.returncode}')
     for _ in range(100):
-        if (c.root / 'current').read_text().strip() == '0.3.3' and 'installed' in (c.root / 'updates/last-result').read_text():
+        if (c.root / 'current').read_text().strip() == '0.6.2' and 'installed' in (c.root / 'updates/last-result').read_text():
             break
         time.sleep(0.2)
-    check((c.root / 'current').read_text().strip() == '0.3.3', 'engine update installed the signed 0.3.3')
+    check((c.root / 'current').read_text().strip() == '0.6.2', 'engine update installed the signed 0.6.2')
     time.sleep(1)
-    vdir = c.root / 'versions/0.3.3'
-    check({k: h for k, h in tree(vdir).items() if k != '.stage'} == tree(d3), 'versions/0.3.3 == the signed payload after the engine update')
-    check((c.root / 'browser.exe').read_bytes() == (vdir / 'update-helper.exe').read_bytes(), 'stable launcher == the signed helper of 0.3.3')
+    vdir = c.root / 'versions/0.6.2'
+    check({k: h for k, h in tree(vdir).items() if k != '.stage'} == tree(d3), 'versions/0.6.2 == the signed payload after the engine update')
+    check((c.root / 'browser.exe').read_bytes() == (vdir / 'update-helper.exe').read_bytes(), 'stable launcher == the signed helper of 0.6.2')
     check((c.root / 'uninstall.exe').read_bytes() == u2, 'the engine update leaves the signed uninstaller in place')
-    accepted(installed_files('0.3.3'), 'after the engine update')
+    accepted(installed_files('0.6.2'), 'after the engine update')
     # (the updater starts the new version, which rewrites its own session file: every other file is untouched)
     canaries.pop('session')
     changed = sorted(k for k, h in canaries.items() if tree(c.root / 'data').get(k) != h)
     check(not changed, f'data canaries unchanged by the engine update ({changed})')
     # The next signed setup over it (same version: repair): its own signed uninstaller replaces the older one.
-    c.setup(s3, '--no-launch', label='signed setup 0.3.3 over the updated install')
-    installed_ok(c, '0.3.3', d3, p3, uninstaller=u3)
-    accepted(installed_files('0.3.3'), 'installed 0.3.3')
+    c.setup(s3, '--no-launch', label='signed setup 0.6.2 over the updated install')
+    installed_ok(c, '0.6.2', d3, p3, uninstaller=u3)
+    accepted(installed_files('0.6.2'), 'installed 0.6.2')
     check(all(tree(c.root / 'data').get(k) == h for k, h in canaries.items()), 'data canaries unchanged by the signed update')
-    check((c.root / 'previous').read_text().strip() == 'installed 0.3.2', 'previous = installed 0.3.2')
+    check((c.root / 'previous').read_text().strip() == 'installed 0.3.2103', 'previous = installed 0.3.2103')
     # Uninstall: the temp copy that does the work is the same signed file.
     c.uninstall(label='signed uninstall (keep data)')
     copies = list((c.t / 'Temp').glob('browser-uninstall-*.exe'))
@@ -1023,11 +1023,11 @@ def case_signed_release():
     # A setup carrying anything but its own stub as the uninstaller is refused before anything is written.
     wrong = {
         'the signed stub of another version': u3,
-        'the stub without a signature': (OUT / 'stub-0.3.2.exe').read_bytes() + b'\0' * 8,
+        'the stub without a signature': (OUT / 'stub-0.3.2103.exe').read_bytes() + b'\0' * 8,
         'one byte of the image changed': bytes(bytearray(u2[:0x500]) + bytes([u2[0x500] ^ 1]) + bytearray(u2[0x501:])),
     }
     for label, blob in wrong.items():
-        f = assemble('0.3.2', p2, c.t / 'wrong-uninstaller-setup.exe', uninstaller=blob)
+        f = assemble('0.3.2103', p2, c.t / 'wrong-uninstaller-setup.exe', uninstaller=blob)
         c.setup(f, '--no-launch', expect=E['nopayload'], label=f'embedded uninstaller: {label}')
         check(not (c.root / 'current').exists() and not (c.root / 'versions').exists(), f'{label}: nothing installed')
     return c
@@ -1228,7 +1228,7 @@ def case_window_keys_and_boxes():
     Échap on « Browser est installé » closes the window without starting Browser (« Ouvrir Browser une fois installé »
     unchecked: the secondary button is then « Ouvrir Browser », which Échap used to press)."""
     c = Case('window_keys_and_boxes')
-    s = c.copy_setup('0.3.2', P['0.3.2'])
+    s = c.copy_setup('0.3.2103', P['0.3.2103'])
     d = HiddenDesk('keys')
     try:
         pid, proc = d.spawn([s, '--no-launch'], c.env, c.t)
@@ -1260,7 +1260,7 @@ def case_window_keys_and_boxes():
             time.sleep(3)   # a browser started by mistake writes its launch line at once
             check(not c.launches(), f'Échap did not start Browser (« Open Browser when done » unchecked): {c.launches()}')
         k32.CloseHandle(proc)
-        installed_ok(c, '0.3.2', OUT / 'payload-0.3.2', P['0.3.2'])
+        installed_ok(c, '0.3.2103', OUT / 'payload-0.3.2103', P['0.3.2103'])
 
         # The uninstaller's « Also delete my browsing data » box (irreversible): a check box too.
         upid, uproc = d.spawn([c.root / 'uninstall.exe'], c.env, c.t)

@@ -530,7 +530,8 @@ PS_GUARD = re.compile(r'\bUse-AgentGuardBrowser\b')
 NEVER_STARTS = {
     'tests/annotation-general/run.py': 'runs the annotation suites (each guards its own browser) and watches them with agent_guard; never starts browser.exe itself',
     'tests/e2e/language_concurrent_e2e.py': 'starts the browser only through tests/e2e/language_e2e.py start() (guarded there, or listed there)',
-    'tests/update-core/run_tests.py': 'the browser.exe there is a fake program (fake-0.3.2.exe) copied into an update payload',
+    'tests/downloads/hover_drag_e2e.py': 'starts the browser only through tests/downloads/held_download_e2e.py Browser (guarded there); its own Popen is explorer.exe',
+    'tests/update-core/run_tests.py': 'the browser.exe there is a fake program (fake-0.6.2.exe) copied into an update payload',
     'tests/update-integration/e2e_install.py': 'installs and checks files; the real browser.exe is never started (its docstring)',
     'tests/update-integration/old_validator.py': 'validates packages; never runs browser.exe or the bridge (its docstring)',
     'tests/update-integration/run_all.py': 'compiles and runs native fixtures; never launches browser.exe (its docstring)',
@@ -575,7 +576,6 @@ PENDING = {
     'tests/focus/banner_shortcut_qa.py': ('ce6c4067adf02439', 'starts the browser with CreateProcessW, sets BROWSER_ANNOTATIONS_TEST itself, not through agent_guard'),
     'tests/focus/edge_zone_slot.py': ('e0caa8da649f01d6', 'starts the browser with subprocess.Popen, not through agent_guard'),
     'tests/onboarding/offline_prepare.py': ('bee48f96810043c2', 'starts the browser with subprocess.run / CreateProcessW, not through agent_guard'),
-    'tests/popup/popup_lifecycle_e2e.py': ('451c61022a3e4842', 'starts the browser with subprocess.Popen, not through agent_guard'),
     'tests/print/print_qa.py': ('1beac2d0d47a90fe', 'starts the browser with subprocess.Popen / subprocess.run, not through agent_guard'),
     'tests/restore-first-load/run.py': ('4a2cfea60b0579d3', 'starts the browser with CreateProcessW, not through agent_guard'),
     'tests/ui/edit_flicker_qa.py': ('4bf4608f82137975', 'starts the browser with subprocess.Popen, not through agent_guard'),

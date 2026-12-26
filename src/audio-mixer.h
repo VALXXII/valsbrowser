@@ -317,6 +317,14 @@ public:
     bool Music() const { return music_; }
     bool Animating() const { return mode_ != Mode::Rest; }
     void Show(bool shown, Time now) { if (shown && !shown_) shownAt_ = now; shown_ = shown; }
+    // The window shows another profile: at once as that profile's tabs are now. No appearance to fade in, no intro, and no
+    // cycle to finish for a sound that is not its own. Music on both sides: the loop goes on, its place unchanged.
+    void Snap(bool music, bool shown, Time now, bool reduced) {
+        Settle(now);
+        const Mode mode = music && !reduced ? Mode::Loop : Mode::Rest;
+        if (mode_ != mode) { mode_ = mode; loopStart_ = now; }
+        music_ = music; reduced_ = reduced; shown_ = shown; shownAt_ = now - Milliseconds(Icon::FadeMs);
+    }
     // Transitions that only time drives (morph done, cycle end).
     void Settle(Time now) {
         if (mode_ == Mode::Morph && now >= MorphEnd()) { if (target_) mode_ = Mode::Rest; else { mode_ = Mode::Loop; loopStart_ = MorphEnd(); } }

@@ -169,7 +169,7 @@ struct PrintOp{bool preview=false;unsigned serial=0;std::function<void(unsigned)
 std::deque<PrintOp> printOps;bool printOpRunning=false;unsigned printOpSerial=0,printOpToken=0;
 void PrintRun(){
     if(printOpRunning||printOps.empty()||halted)return;
-    auto op=std::move(printOps.front());printOps.pop_front();printOpRunning=true;printOpSerial=op.serial;op.start(++printOpToken);
+    auto op=std::move(printOps.front());printOps.pop_front();printOpRunning=true;printOpSerial=op.serial;PageSizeNow(TabBySerial(op.serial)); /* a hidden page: at its size before it is printed */op.start(++printOpToken);
 }
 void PrintOpDone(unsigned token){if(!printOpRunning||token!=printOpToken)return;printOpRunning=false;printOpSerial=0;PrintRun();}
 void PrintQueue(PrintOp op){
@@ -313,6 +313,7 @@ void PrintSaved(PrintSavedResult* r){
     if(!r->ok){Log(L"PRINT PDF not written "+r->path);PdfDialogSaveFailed(PdfFailureIn(std::filesystem::path(r->path).parent_path().wstring(),r->error),r->st,r->tab);return;}
     DL::Item item;item.id=nextDownloadId++;item.path=r->path;item.uri=r->uri;item.started=r->started;item.state=DL::State::Completed;item.total=item.received=r->size;
     downloads.insert(downloads.begin(),item);SaveDownloads();Log(L"PRINT PDF saved "+DL::FileName(r->path));
+    downloadPanel.Stay();   // open at hover: as if this file had opened it
     if(downloadPanel.Visible()||(downloadDrawer.Visible()&&!downloadDrawer.Closing()))DownloadsChanged();else ShowDownloads();
 }
 // QA sink: the job a printer would have received, as a PDF and its settings, never a real printer.

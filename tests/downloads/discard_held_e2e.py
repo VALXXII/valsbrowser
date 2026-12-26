@@ -6,7 +6,11 @@
 The test is that other program: it opens the file without allowing its removal, just before the click. Cases:
   - free: nobody holds it: gone;
   - let: let go at least 1 s after Browser's first try (2.5 s or more after the click): gone soon after;
-  - end: held 20 s, longer than Browser tries (15 s): the file stays, whole, and the log says so, with why;
+  - end: held 20 s, longer than Browser tries (15 s): the file stays, whole, the log says so, with why, and so does a notice
+    (its name and its reason), once, with « Réessayer »;
+  - again: « Réessayer » while it is still held: the notice leaves and comes back only once those tries have failed too; let
+    go, « Réessayer » again: the file goes, no notice;
+  - two: two files held at the same time: a notice for each; « Réessayer » on one removes that one only;
   - replaced: let go and replaced at once by another file of the same name and length: that one stays, whole;
   - closed: Browser closed while it tries: its window does not wait for them, the file stays, whole.
 In every case the row is on screen before the click and gone after it (its « Supprimer » button), it never comes into the
@@ -26,7 +30,7 @@ sys.path.insert(0, str(ROOT / 'tests' / 'hygiene')); import hygiene  # noqa: E40
 _spec = importlib.util.spec_from_file_location('held_download_e2e', HERE / 'held_download_e2e.py')
 hd = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(hd)
 dn, k32, u32 = hd.dn, hd.k32, hd.u32
-CASES = ('free', 'let', 'end', 'replaced', 'closed')
+CASES = ('free', 'let', 'end', 'again', 'two', 'replaced', 'closed')
 TRIES_S = 15   # src/discard-file.h LimitMs
 
 
@@ -37,6 +41,21 @@ def hold(path):
     if h in (None, W.HANDLE(-1).value):
         raise OSError(f'the file could not be held: {ctypes.get_last_error()}')
     return h
+
+
+# Every element of a notice as « id|name|help », and with -Press the one whose id ends so is pressed.
+NOTICE = r'''param([int]$Hwnd, [string]$Press = '', [string]$Out)
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$r = ''
+try {
+  $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$Hwnd)
+  foreach ($e in $root.FindAll([System.Windows.Automation.TreeScope]::Subtree, [System.Windows.Automation.Condition]::TrueCondition)) {
+    $r += $e.Current.AutomationId + '|' + $e.Current.Name + '|' + $e.Current.HelpText + "`n"; $p = $null
+    if ($Press -and $e.Current.AutomationId.EndsWith($Press) -and $e.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke(); $r += "pressed`n"; break }   # the notice closes: none of its other elements can be read any more
+  }
+} catch { $r += 'error: ' + $_.Exception.Message }
+[System.IO.File]::WriteAllText($Out, $r)
+'''
 
 
 class Watch:
@@ -75,13 +94,27 @@ def main() -> int:
     if set(only) - set(CASES):
         ap.error('unknown case(s): ' + ', '.join(sorted(set(only) - set(CASES))))
     src, out = Path(a.app).resolve(), Path(a.out).resolve(); shutil.rmtree(out, ignore_errors=True); out.mkdir(parents=True); work = out / 'work'; work.mkdir()
-    uia = work / 'uia.ps1'; uia.write_text(hd.UIA, encoding='utf-8')
+    uia = work / 'uia.ps1'; uia.write_text(hd.UIA, encoding='utf-8'); script = work / 'notice.ps1'; script.write_text(NOTICE, encoding='utf-8')
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), hd.Fixture); srv.handle_error = lambda *x: None; base = f'http://127.0.0.1:{srv.server_port}'
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     desk = hd.Desk(a.desktop == 'hidden'); report, bad = {}, []
 
+    def notices(b):
+        """The notices on screen: their windows, bottom first or not."""
+        return desk.run(lambda: [h for h in hd.windows_of(b.pid, 'LisiereContextToast') if u32.IsWindowVisible(h)]) or []
+
+    def read(h, press=''):
+        o = work / f'notice-{time.monotonic_ns()}.txt'
+        pi = desk.start(None, f'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{script}" -Hwnd {h} -Out "{o}"' + (f' -Press {press}' if press else ''), str(work), flags=0x08000000)
+        k32.WaitForSingleObject(pi.hProcess, 60000); k32.CloseHandle(pi.hProcess); k32.CloseHandle(pi.hThread)
+        return o.read_text(encoding='utf-8-sig') if o.exists() else 'no output'
+
+    def says(text, name):   # (the system's language: the sealed profile follows it)
+        return name in text and (('Impossible de supprimer' in text and 'Un autre programme l’utilise. Fermez-le, puis réessayez.' in text and 'Action|Réessayer' in text)
+                                 or ('can’t be deleted' in text and 'Another program is using it. Close that program, then try again.' in text and 'Action|Try again' in text))
+
     def one(case, n):
-        tag = f'{case}-{n}'; name = f'discard-{tag}.exe'; body = Path(a.base_exe).read_bytes() + os.urandom(64) if a.base_exe else hd.fresh_exe(work, f'discard_{case}_{n}')
+        tag = f'{case}-{n}'; name = f'discard-{tag}.exe'; other, h2 = f'discard-{tag}-second.exe', None; body = Path(a.base_exe).read_bytes() + os.urandom(64) if a.base_exe else hd.fresh_exe(work, f'discard_{case}_{n}')
         hd.FILES[name] = (body, name); app = out / tag / 'app'; app.mkdir(parents=True); dl = out / tag / 'downloads'; dl.mkdir(); target = dl / name
         for f in ('browser.exe', 'WebView2Loader.dll', 'version.json'):
             if (src / f).exists():
@@ -114,11 +147,28 @@ def main() -> int:
             if case == 'end':
                 r['given_up_said'] = bool(dn.wait(ended, TRIES_S + 5, .05)); seen['given_up_after_ms'] = since()
                 r['why_in_the_log'] = 'could not be removed, it stays in its folder' in b.log() and 'last refusal=32' in b.log()
-                time.sleep(max(0, 20 - (time.monotonic() - clicked))); r['file_whole'] = whole(body); k32.CloseHandle(h); h = None; time.sleep(2)
-                seen['once_let_go'] = 'whole' if whole(body) else 'gone'   # said, not judged: the engine may remove it by itself
+                time.sleep(max(0, 20 - (time.monotonic() - clicked))); r['file_whole'] = whole(body)
+                shown = notices(b); text = read(shown[0]) if shown else ''; seen['notice'] = text; r['one_notice'] = len(shown) == 1; r['notice_says_which_and_why'] = says(text, name)
+                r['said_once'] = b.log().count('DOWNLOAD notice: ') == 1
+            if case == 'again':
+                r['notice'] = bool(dn.wait(lambda: notices(b), TRIES_S + 6, .05)); first = notices(b)
+                r['pressed'] = bool(first) and 'pressed' in read(first[0], 'Action'); r['notice_leaves'] = bool(dn.wait(lambda: not notices(b), 3, .05)); t = time.monotonic()
+                r['notice_comes_back'] = bool(dn.wait(lambda: notices(b), TRIES_S + 6, .05)); seen['back_after_ms'] = round((time.monotonic() - t) * 1000)
+                r['only_once_it_failed_again'] = seen['back_after_ms'] > (TRIES_S - 4) * 1000 and b.log().count('could not be removed, it stays') == 2; r['still_whole'] = whole(body)
+                k32.CloseHandle(h); h = None; second = notices(b); r['pressed_again'] = bool(second) and 'pressed' in read(second[0], 'Action')
+                r['file_gone'] = bool(dn.wait(lambda: not target.exists(), 5, .05)); time.sleep(3); r['no_notice_left'] = not notices(b)
+            if case == 'two':
+                # the page asks again from itself: a second download without a click is asked about by the engine (another subject)
+                op.call('Page.navigate', {'url': base + '/page'}); time.sleep(1.5); hd.FILES[other] = (body[:-1] + b'2', other); dn.ev(op, f"location.href='{base}/{other}'")
+                r['second_held'] = bool(dn.wait(lambda: b.log().count('DOWNLOAD held by the engine') == 2, 40)); h2 = hold(dl / other)
+                r['second_clicked'] = b.uia(uia, 'DownloadDiscard').startswith('invoked'); r['two_notices'] = bool(dn.wait(lambda: len(notices(b)) == 2, 2 * TRIES_S + 10, .05))
+                texts = {w: read(w) for w in notices(b)}; seen['notices'] = list(texts.values()); r['each_says_which_and_why'] = sorted(k for t in texts.values() for k in (name, other) if says(t, k)) == sorted((name, other))
+                mine = [w for w, t in texts.items() if other in t]; k32.CloseHandle(h2); h2 = None
+                r['pressed'] = bool(mine) and 'pressed' in read(mine[0], 'Action'); r['that_one_gone'] = bool(dn.wait(lambda: not (dl / other).exists(), 5, .05)); time.sleep(1)
+                r['the_other_whole'] = whole(body); left = [read(w) for w in notices(b)]; r['its_notice_stays'] = len(left) == 1 and says(left[0], name)
             if case == 'replaced':
                 time.sleep(2.5); k32.CloseHandle(h); h = None; os.replace(spare, target)
-                r['tries_over'] = bool(dn.wait(ended, 10, .05)); time.sleep(4); r['new_file_whole'] = whole(new)
+                r['tries_over'] = bool(dn.wait(ended, 10, .05)); time.sleep(4); r['new_file_whole'] = whole(new); r['no_notice'] = not notices(b)
             if case == 'closed':
                 time.sleep(2); t = time.monotonic()
                 for w in desk.run(lambda: hd.windows_of(b.pid, 'LisiereBrowser')) or []:
@@ -126,12 +176,16 @@ def main() -> int:
                 r['window_gone_in_time'] = bool(dn.wait(lambda: not desk.run(lambda: [w for w in hd.windows_of(b.pid, 'LisiereBrowser') if u32.IsWindowVisible(w)]), 10, .02)); seen['window_gone_ms'] = round((time.monotonic() - t) * 1000)
                 r['ended_before_the_tries_would'] = k32.WaitForSingleObject(b.pi.hProcess, 10000) == 0; seen['process_ended_ms'] = round((time.monotonic() - t) * 1000)
                 r['file_whole'] = whole(body); seen['engine_ended'] = bool(dn.wait(lambda: not b.job.active(), 25)); k32.CloseHandle(h); h = None; time.sleep(1); seen['once_let_go'] = 'whole' if whole(body) else 'gone'
-            time.sleep(1); watch.close(); seen['row_seen'] = watch.rows; r['row_never_back'] = not any(there for _, there in watch.rows)
+            time.sleep(1)
+            if case in ('free', 'let'):
+                r['no_notice'] = not notices(b)
+            watch.close(); seen['row_seen'] = watch.rows; r['row_never_back'] = not any(there for _, there in watch.rows)
             if case != 'closed':
                 seen['block_ms'] = watch.block_ms; r['window_answers'] = watch.block_ms < 1000
         finally:
-            if h:
-                k32.CloseHandle(h)
+            for x in (h, h2):
+                if x:
+                    k32.CloseHandle(x)
             if watch:
                 watch.close()
             seen['folder_events'] = folder.close() if folder else []; b.close()

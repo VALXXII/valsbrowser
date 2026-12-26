@@ -1,25 +1,35 @@
 {
-  "ajouts": [],
+  "version": "0.6.2",
+  "ajouts": [
+    {
+      "fr": "Survolez l’icône Téléchargements : la petite fenêtre s’ouvre toute seule.",
+      "en": "Rest the pointer on the Downloads icon: its small window opens by itself."
+    },
+    {
+      "fr": "Glissez un fichier téléchargé vers un dossier, une application ou un site.",
+      "en": "Drag a finished download into a folder, an app or a web page."
+    },
+    {
+      "fr": "Téléchargements : les boutons d’une ligne n’apparaissent qu’au survol.",
+      "en": "Downloads: a row shows its buttons only when you point at it."
+    }
+  ],
   "corrections": [
     {
-      "fr": "Un fichier qui s’ouvre dans un nouvel onglet n’affiche plus la fenêtre d’Edge.",
-      "en": "A file opened in a new tab no longer brings up a window from Edge."
+      "fr": "L’icône Téléchargements ne reste plus bloquée sur son anneau à la fin.",
+      "en": "The Downloads icon no longer stays stuck on its ring once a download ends."
     },
     {
-      "fr": "« Conserver » un programme : il revient aussitôt dans votre dossier.",
-      "en": "Choose Keep for a program: it is back in your folder right away."
+      "fr": "« Supprimer » : si le fichier reste, vous savez pourquoi et pouvez réessayer.",
+      "en": "Delete a download: if its file stays, Browser says why and you can retry."
     },
     {
-      "fr": "Après le plantage d’une page, « Précédent » fonctionne dès le premier clic.",
-      "en": "After a page crashes, Back works on the first click."
+      "fr": "Changer de profil : le bouton du son suit aussitôt les onglets affichés.",
+      "en": "Switch profiles: the sound button follows the tabs on screen right away."
     },
     {
-      "fr": "« Supprimer » : le fichier part même si un antivirus le retient un instant.",
-      "en": "Delete a download: its file goes even if an antivirus holds it for a moment."
-    },
-    {
-      "fr": "Quand l’historique est plein, vos pages récentes restent, même vues une fois.",
-      "en": "When the history is full, your recent pages stay, even if opened only once."
+      "fr": "Avec beaucoup d’onglets, la colonne se replie avec moins d’à-coups.",
+      "en": "With many open tabs, the tab column folds with fewer stalls."
     }
   ]
 }

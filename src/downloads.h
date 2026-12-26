@@ -473,6 +473,10 @@ inline bool DeleteCopyHeld(unsigned long windowsError) { return windowsError == 
 inline std::wstring DeleteCopyFailedDetail(unsigned long windowsError) {
     return DeleteCopyHeld(windowsError) ? TR(download_delete_copy_in_use) : TR(download_delete_copy_refused);
 }
+// The same for a file that « Supprimer » could not remove (src/discard-file.h): a program holds it only on the same two errors.
+inline std::wstring DeleteFailedDetail(unsigned long windowsError) {
+    return DeleteCopyHeld(windowsError) ? TR(download_delete_in_use) : TR(download_delete_refused);
+}
 // What a failed « Enregistrer sous… » says aloud: the tooltip's sentence (Designer's values), then its cause when Windows gave
 // a known one (the drive full, the folder refused), with the existing sentences.
 inline std::wstring SaveKeptFailedSaid(const std::wstring& path, unsigned long windowsError) {
@@ -914,12 +918,23 @@ public:
 namespace Reveal {
 inline constexpr Motion::Milliseconds enter{240}, exit{140}, stagger{35}, fade{100};
 inline constexpr float maskTravel = 24, buttonTravel = 12, maxBlur = 4;
+// A button is seen, so pressable, once its row has shown its buttons for `seenAfter` and it was painted at half its opacity:
+// about 100 ms after the pointer reached the row for the left one, 120 for the right one, 100 for both with reduced motion.
+// A hand that aims at a button takes longer than that; a tap, or a press decided before the row was reached, does not.
+inline constexpr Motion::Milliseconds seenAfter{100};
+inline constexpr float seenOpacity = .5f;
 }
 class RowReveal {
     Lane lanes_[3]; // 0 = mask, 1 = left action, 2 = right action
     bool reduced_ = false;
+    Motion::Time since_{};   // shown since
 public:
+    // `painted`: the time of the last picture on screen. slot: 0 = left action, 1 = right action.
+    bool Seen(int slot, Motion::Time painted, Motion::Time now) const noexcept {
+        return Shown() && now - since_ >= Reveal::seenAfter && Layer(slot + 1, painted).opacity >= Reveal::seenOpacity;
+    }
     void Set(bool shown, Motion::Time now, bool reduced) noexcept {
+        if (shown && !Shown()) since_ = now;
         reduced_ = reduced;
         for (int i = 0; i < 3; ++i) {
             if (reduced) lanes_[i].Set(shown ? 1.f : 0.f, now, Motion::Milliseconds(0), Reveal::fade);

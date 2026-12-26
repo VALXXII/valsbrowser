@@ -506,10 +506,34 @@ void SiteChoiceNotSaved(ListSave why,std::function<void()> retry){
     if(again){s.action=TR(profile_undo_retry);s.durationMs=0;s.closable=true;}   // as the profile that could not be restored
     contextToast.Show(s,PageScreenRect(),[again,retry](bool acted){if(again&&acted&&!halted)Defer(retry);});
 }
+// Ticket 251: Windows refused to drag a finished download out (not a gesture given up, nor a target that does not take it).
+// The failure's own toast: Windows' reason, and « Afficher dans le dossier », from where the file can be dragged.
+NativeChrome::ContextToast::Spec DownloadDragRefusedSpec(const std::wstring& path,HRESULT why){
+    namespace CT=NativeChrome::ContextToast;CT::Spec s;s.automationId=L"DownloadDragRefusedToast";s.icon=CT::Icon::Error;s.error=true;s.durationMs=0;
+    const auto said=NativeChrome::FileDrag::Reason(why,I18n::Current()==I18n::Locale::Fr?MAKELANGID(LANG_FRENCH,SUBLANG_FRENCH):MAKELANGID(LANG_ENGLISH,SUBLANG_ENGLISH_US));
+    s.message=TR(downloads_drag_refused);s.detail=said.empty()?std::wstring(TR(downloads_drag_refused_unsaid)):said;
+    s.help=TRF(downloads_drag_refused_help,DL::FileName(path),s.detail);
+    s.action=TR(downloads_action_show_in_folder);return s;
+}
+// Its button: the folder, or why not (the file gone meanwhile, the folder that Windows does not open).
+void ShowRefusedDragInFolder(int id,const std::wstring& path){
+    namespace CT=NativeChrome::ContextToast;CT::Spec s;s.automationId=L"DownloadDragRefusedToast";s.icon=CT::Icon::Error;s.error=true;s.durationMs=0;
+    if(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES){
+        if(auto* item=FindDownload(id);item&&item->path==path)FileGoneNow(item);   // its row says so too
+        s.message=TR(downloads_state_file_deleted);s.detail=TR(downloads_file_gone_detail);
+    }else{
+        CloseDownloadSurfaces();if(ShowFileInFolder(path))return;
+        s.message=TR(downloads_folder_not_opened);s.detail=TRF(downloads_folder_not_opened_detail,path.substr(0,path.find_last_of(L"\\/")));
+    }
+    contextToast.Show(s,PageScreenRect(),[](bool){});
+}
+void DownloadDragRefused(int id,const std::wstring& path,HRESULT why){
+    contextToast.Show(DownloadDragRefusedSpec(path,why),PageScreenRect(),[id,path](bool acted){if(acted&&!halted)Defer([id,path]{if(!halted)ShowRefusedDragInFolder(id,path);});});
+}
 // A profile switch in this window (profile-workspace.h SwitchWorkspace): the notice of a choice not saved belongs to the
 // profile that leaves (its « Réessayer » would act there). So does « Document non ouvert » (QA Fenêtres 17): its page and
 // its « Enregistrer le document » belong to that profile. Each card goes wherever it is in the stack (or its queue).
-void SiteChoiceNoticeLeaves(){contextToast.Hide(L"SiteChoiceNotSaved");contextToast.Hide(L"RefusedDocumentToast");}
+void SiteChoiceNoticeLeaves(){contextToast.Hide(L"SiteChoiceNotSaved");contextToast.Hide(L"RefusedDocumentToast");contextToast.Hide(L"DownloadDragRefusedToast");}
 // « Ne plus bloquer » in the status popover: `requester` (the site the popover was opened about) out of the list; the
 // chip of `tab` (the popover's) leaves if it still shows that site's block (review 1: the tab may be elsewhere by now).
 bool ScreenShareUnblock(const std::wstring& requester,const std::weak_ptr<Tab>& tab){
@@ -1258,6 +1282,14 @@ std::wstring RunningVersion(){
     return L"dev";
 #endif
 }
+// What À propos shows: the same number, « 0.6.2-dev.2130 » on a dev build (tools/release/build.py).
+std::wstring ShownVersion(){
+#if defined(BROWSER_UPDATES) && defined(BROWSER_VERSION_SHOWN)
+    return BROWSER_VERSION_SHOWN;
+#else
+    return RunningVersion();
+#endif
+}
 // A8 live status: the update engine's real view (defined with the update host in main.cpp).
 MD::Status AboutStatusNow();
 void AboutUpdateAction(int button);
@@ -1276,7 +1308,7 @@ bool AboutOpen(){return modalOpen&&modalActive.spec.kind==MD::Kind::About&&!moda
 void RefreshAboutStatus(){if(AboutOpen())modal.SetStatus(AboutStatusNow());}
 void ShowReleaseNotes(bool mini,std::function<void()> shown=nullptr,bool activate=true,ReleaseNotes::Content card={},bool feteCascade=false);
 void ShowAboutDialog(int demoState){
-    auto spec=MD::AboutSpec(RunningVersion(),demoState<0?MD::AboutUpToDate:demoState);
+    auto spec=MD::AboutSpec(ShownVersion(),demoState<0?MD::AboutUpToDate:demoState);
     if(demoState>=0)spec.demo=true;
     bool live=UpdateCheckAvailable();
 #ifdef BROWSER_PREVIEW
@@ -2264,7 +2296,7 @@ void ElementsFrame(NativeChrome::Motion::Time now){ChipFrame(now);modal.Frame(no
 // InterruptReason FILE_MALICIOUS / FILE_SECURITY_CHECK_FAILED / FILE_BLOCKED_BY_POLICY; SmartScreen
 // and policies stay the engine's). « Supprimer le fichier » removes the row and any leftover
 // file; « Copier le lien » / « Signaler » are real; there is no « Conserver » (no SDK override).
-void DownloadAction(int id,DL::Action action);void DiscardDownloadFile(const std::wstring& path,const DiscardFile::Identity& file,int afterMs);
+void DownloadAction(int id,DL::Action action);
 std::wstring DangerText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON r){
     switch(r){
     // E5: the engine's reason only; never « not saved » (a residual file may exist) and a failed
@@ -2577,6 +2609,7 @@ void ChromeTipHover(int x,int y){
         if(!r.tip||!*r.tip||fx<r.rect.left||fx>=r.rect.right||fy<r.rect.top||fy>=r.rect.bottom)continue;
         if(SideTipItem(r)){chromeTip.Hide();if(ChromeTipMenuOpen(r.id))sideTip.Dismiss(r.id);else SideTipHover(r);return;}   // #143 · Infobulle B (never over its own open menu)
         sideTip.Leave();   // a control with its own tooltip
+        if(r.id=='D'&&DownloadsHoverWaiting()){chromeTip.Hide();return;}   // ticket 251: its popover is about to open there
         if(chromeTipMute.Muted(r.id,ChromeTipMenuOpen(chromeTipMute.id))){chromeTip.Hide();return;}   // #143: over its own open menu
         RECT target=ChromePx(r.rect);MapWindowPoints(window,nullptr,reinterpret_cast<POINT*>(&target),2);
         RECT bounds=NativeChrome::TooltipPlacement::VisibleRect(window);chromeTip.Hover(TipContent(r.tip),target,&bounds);return;

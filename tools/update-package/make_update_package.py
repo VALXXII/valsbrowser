@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a browser update package (.lsrupd v1) and its manifest. Python 3 stdlib only.
 
-    python -I tools/update-package/make_update_package.py --input <payloadDir> --version 0.3.N --out <outDir>
+    python -I tools/update-package/make_update_package.py --input <payloadDir> --version 0.6.2 --out <outDir>
     python -I tools/update-package/make_update_package.py --verify <package> [--manifest <manifest>]
 
 The payload policy mirrors src/update-package.cpp (ValidEntryPath + AllowedPayloadPath). Any file outside the

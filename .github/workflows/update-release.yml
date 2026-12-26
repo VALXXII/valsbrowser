@@ -87,7 +87,7 @@ jobs:
       - name: Build identity
         id: identity
         shell: pwsh
-        run: python tools/release/version.py --channel release --github-output "$env:GITHUB_OUTPUT"
+        run: python tools/release/version.py --channel release --check-feed VALXXII/browser-releases --github-output "$env:GITHUB_OUTPUT"
 
       - name: Build browser.exe + update-helper.exe
         shell: pwsh
