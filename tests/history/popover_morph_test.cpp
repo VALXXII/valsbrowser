@@ -253,7 +253,7 @@ template <size_t N> static void WindowChecks(const std::wstring& root, const Lay
         w.Show(false, nullptr); w.Change(true); w.Step(true); w.Close(true); Expect(!Shown(w.Of(true)) && !Layered(w.Of(true)) && !w.MorphOf(true).Staged(), name + "closed on the way: nothing left");
         w.Show(true, nullptr); RECT r{}; GetWindowRect(w.Of(true), &r); Expect(Same(r, own[1]), name + "opened again: the usual window"); w.Close(true);
         w.Show(false, nullptr); w.Change(true); w.Step(true); w.h.Stay(); w.Run(true); Expect(Shown(w.Of(true)) && !w.h.AtHover() && Same(w.Frame(true, Motion::Now()), own[1]), name + "kept by a click on the way: it stays and lands");
-        std::sort(w.ms.begin(), w.ms.end()); if (!w.ms.empty()) { const double mid = w.ms[w.ms.size() / 2], high = w.ms[w.ms.size() * 95 / 100], low = w.ms[w.ms.size() / 10]; std::printf("     %s%zu pictures: half under %.2f ms, 95 %% under %.2f ms, longest %.2f ms\n", name.c_str(), w.ms.size(), mid, high, w.ms.back()); Expect(low < 8, name + "a picture takes less than half a frame, when the machine is free to draw it");   // one in ten: another program at work slows the rest }
+        std::sort(w.ms.begin(), w.ms.end()); if (!w.ms.empty()) { const double mid = w.ms[w.ms.size() / 2], high = w.ms[w.ms.size() * 95 / 100], low = w.ms[w.ms.size() / 10]; std::printf("     %s%zu pictures: half under %.2f ms, 95 %% under %.2f ms, longest %.2f ms\n", name.c_str(), w.ms.size(), mid, high, w.ms.back()); Expect(low < 8, name + "a picture takes less than half a frame, when the machine is free to draw it"); }   // one in ten: another program at work slows the rest
     }
     {   // Less motion asked for
         Motion::SetAppReducedMotion(true);
