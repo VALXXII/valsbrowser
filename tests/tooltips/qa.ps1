@@ -127,9 +127,12 @@ try {
     $results += Case 'media-panel-info' (Rect $info) 'LisiereTooltip'
     (Find 'AudioClose').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     Start-Sleep -Milliseconds 600
-    # History drawer: its close button carries a hover tip (Tooltip::Tools).
+    # History drawer: its close button carries a hover tip (Tooltip::Tools). The toolbar button opens the small window
+    # (ticket 252), whose « Voir tout » opens the drawer.
     (Find 'History').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    (Find 'HistoryViewAll').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     Start-Sleep -Milliseconds 1200
+    if ([W]::Visible($browser.Id, 'LisiereHistory').Count) { throw 'the small history window stays behind the drawer' }
     $drawer = [W]::Visible($browser.Id, 'LisiereHistoryDrawer')
     if (!$drawer.Count) { throw 'history drawer not visible' }
     $d = [W]::Rect($drawer[0]); $s = [W]::GetDpiForWindow($drawer[0]) / 96.0
