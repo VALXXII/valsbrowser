@@ -117,6 +117,7 @@ int wmain(int argc,wchar_t** argv){
         if(mode==L"updated-failed"){
             Expect(!confirmed&&updates.View().phase==P::Error,"an installation that failed is told at the next start");
             Expect(afterStart.title==TR(updates_install_failed_title)&&!afterStart.detail.empty()&&afterStart.hasButton&&afterStart.button.label==TR(updates_check_again),"« À propos » says it failed, why, and offers another search: "+Utf8(afterStart.title)+" / "+Utf8(afterStart.detail));
+            pump([]{return false;},400);   // the start's own look at the state is over: nothing was due
             due();pump([]{return false;},400);
             Expect(updates.View().phase==P::Error&&transport->requests==0,"no automatic search over that message");
         }else{
