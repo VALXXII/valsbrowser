@@ -105,7 +105,7 @@ void SaveHistory(DWORD waitMs){
     HistoryRepairedLog(report);
     if(HistorySaved(r)&&!report.left)HistoryIsSaved();else HistoryNotYet(r,report);
 }
-void HistoryTryAgain(){historyWrite.said=-1;SaveHistory();if(!WorkspaceParked())historyDrawer.Changed();}   // « Réessayer »
+void HistoryTryAgain(){historyWrite.said=-1;SaveHistory();HistoryChanged();}   // « Réessayer »
 // Before the profile leaves the window or the process ends: a write that failed or found the profile busy is tried again.
 // Still not saved and the folder takes files: what is new here waits beside the history (src/history-file.h).
 void HistoryFlush(DWORD waitMs=2000){

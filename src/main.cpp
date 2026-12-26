@@ -302,7 +302,7 @@ namespace CM=NativeChrome::ContextMenu; extern std::vector<CM::Item> lastSplitMe
 // user typed (the field may also show an inline completion or an arrowed row).
 AddressBar::History history; std::vector<AddressBar::PopularSite> popularSites; NativeChrome::AddressUI::Suggestions suggestions; std::wstring addressTyped; bool addressSetting=false,addressDeleting=false;
 // Browsing history drawer (src/history-panel.h): the toolbar History button (or Ctrl+H) opens it docked on the right.
-NativeChrome::HistoryUI::Drawer historyDrawer; bool historyDismissClick=false;
+NativeChrome::HistoryUI::Drawer historyDrawer; bool historyDismissClick=false; void HistoryChanged(){if(!WorkspaceParked())historyDrawer.Changed();}
 void InvalidateChrome();
 // Mode Focus (src/focus-mode.h; section « Mode Focus » near the window procedure). While it is on, `chrome.floating`:
 // the chrome is a panel over the page, chrome-local rectangles reach the client through ChromeClient / ChromePx.

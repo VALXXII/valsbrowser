@@ -37,7 +37,8 @@ std::wstring HistoryFile() { return dataDir + L"\\history"; }
 std::vector<std::wstring> logged; std::mutex loggedLock;
 void Log(const std::wstring& s) { std::lock_guard<std::mutex> guard(loggedLock); logged.push_back(s); }
 bool WorkspaceParked() { return false; }
-struct { void Changed() {} } historyDrawer;
+int listsTold = 0; void HistoryChanged() { ++listsTold; }
+struct { void Changed() { ++listsTold; } } historyDrawer;
 void LoadPopularSites() {}
 void SaveHistory(DWORD waitMs = 5000);
 namespace NativeChrome { namespace DownloadsUI { std::int64_t UnixNowMs() { FILETIME t; GetSystemTimeAsFileTime(&t); return static_cast<std::int64_t>((static_cast<unsigned long long>(t.dwHighDateTime) << 32 | t.dwLowDateTime) / 10000 - 11644473600000ull); } } }
@@ -191,6 +192,7 @@ static void Held(const std::string& good) {
     { Folder(L"replace-held"); Put(good); LoadHistory(); HANDLE h = Hold(FILE_SHARE_READ); Visit(1); const bool kept = OnDisk() == good; close(h); Expect(kept && Pages(L"saved.example") == 20 && Pages(L"new.example") == 1, "readable but not replaceable: the page waits beside, then is joined"); }
     { Folder(L"say-full"); Put(good); LoadHistory(); failWrites = ERROR_DISK_FULL; Visit(1); const int why = toast; failWrites = 0; SaveHistory(); Expect(why == 1 && toast == -1, "disk full: said at once, gone once saved"); }
     { Folder(L"say-protected"); Put(good); LoadHistory(); const std::wstring d = L"\"" + dataDir + L"\""; _wsystem((L"icacls " + d + L" /deny *S-1-1-0:(WD) >nul").c_str()); Visit(1); const int why = toast; _wsystem((L"icacls " + d + L" /remove:d *S-1-1-0 >nul").c_str()); SaveHistory(); Expect(why == 2 && toast == -1 && Has("new.example/n1"), "the folder protected: said at once: " + N(why)); }
+    { Folder(L"try-again"); Put(good); HANDLE h = Hold(); LoadHistory(); Visit(1); CloseHandle(h); listsTold = 0; HistoryTryAgain(); Expect(listsTold == 1 && Pages(L"saved.example") == 20 && Has("new.example/n1"), "« Réessayer »: saved, and the open lists are told once"); }
     { Folder(L"say-newer"); Put("browser-history 12\n"); LoadHistory(); Visit(1); const bool first = toast == 4 && !historyWrite.pending; Visit(2); Expect(first && toasts <= 2 && !fs::exists(HistoryFile() + L".waiting"), "a newer version's file: said at once, no other try, no page beside it"); }
     { Folder(L"busy-profile"); Put(good); LoadHistory(); std::atomic<bool> taken{false}, leave{false}; std::thread other([&] { ProfileStore::Lock l(dataDir); taken = l.Held(); while (!leave) Sleep(1); }); while (!taken) Sleep(1);
       history.Record(L"https://new.example/n1", L"", Now); SaveHistory(50); const bool waits = historyWrite.pending && toast == -1; historyTicksForTest += 30000; SaveHistory(50); const int why = toast; leave = true; other.join(); SaveHistory(); Expect(waits && why == 3 && Has("new.example/n1"), "another window keeps the profile: its own reason after 30 s, saved after"); }
