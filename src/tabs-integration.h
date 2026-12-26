@@ -232,7 +232,7 @@ void SwitchLayoutNow(bool keep){if(LayoutGlideStart(keep))return;LayoutGlideEnd(
 bool LayoutWaitsForDrawers(bool keep){
     if(layoutDrawersSince>0){layoutDrawersKeep=keep;return true;}   // a second change while waiting: the same wait, the newest choice
     if(!window||halted||motion.ReducedMotion()||SidePanelWanted()==chrome.sidebar||!LayoutDrawersOut(keep))return false;
-    downloadPanel.Hide(false);downloadDrawer.Hide(false,true);historyDrawer.Hide(false,true);bookmarksDrawer.Hide(false,true);if(!keep)settingsDrawer.Hide(false,true);if(audioPanel.Docked())audioPanel.Close(false);
+    CloseDownloadSurfaces();historyDrawer.Hide(false,true);bookmarksDrawer.Hide(false,true);if(!keep)settingsDrawer.Hide(false,true);if(audioPanel.Docked())audioPanel.Close(false);
     if(!LayoutDrawersOut(keep))return false;
     if(!SetTimer(window,LayoutDrawersTimerId,16,nullptr))return false;
     layoutDrawersSince=SidebarNowMs();layoutDrawersKeep=keep;return true;

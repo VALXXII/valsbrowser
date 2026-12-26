@@ -32,6 +32,7 @@
 #include "discard-file.h"     // « Supprimer »: that very file, tried again while a program holds it
 #include "kept-downloads.h"   // « Conserver »: our own names for kept bytes, and what a killed browser left of them
 #include "history-panel.h"
+#include "history-popover.h"
 #include "settings.h"
 #include "address.h"
 #include "address-popup.h"
@@ -301,8 +302,9 @@ namespace CM=NativeChrome::ContextMenu; extern std::vector<CM::Item> lastSplitMe
 // Address bar (issue #20): visited-sites history, the suggestion list and the text the
 // user typed (the field may also show an inline completion or an arrowed row).
 AddressBar::History history; std::vector<AddressBar::PopularSite> popularSites; NativeChrome::AddressUI::Suggestions suggestions; std::wstring addressTyped; bool addressSetting=false,addressDeleting=false;
-// Browsing history drawer (src/history-panel.h): the toolbar History button (or Ctrl+H) opens it docked on the right.
-NativeChrome::HistoryUI::Drawer historyDrawer; bool historyDismissClick=false;
+// Browsing history: the full drawer (src/history-panel.h, Ctrl+H and « Voir tout ») and the toolbar History button's small
+// window with the latest pages (src/history-popover.h).
+NativeChrome::HistoryUI::Drawer historyDrawer; NativeChrome::HistoryUI::Popover historyPopover; bool historyDismissClick=false; constexpr int HistoryCommand=3081; void HistoryChanged();
 void InvalidateChrome();
 // Mode Focus (src/focus-mode.h; section « Mode Focus » near the window procedure). While it is on, `chrome.floating`:
 // the chrome is a panel over the page, chrome-local rectangles reach the client through ChromeClient / ChromePx.
@@ -369,7 +371,7 @@ void InvalidateChrome(){if(WorkspaceParked())return; /* a hidden profile's event
 // Frame wakes are display-paced by FrameClock (one outstanding notification, worker
 // dormant when idle). Deadline-only dwells keep a single one-shot SetTimer. If the
 // clock is unavailable the legacy SetTimer path remains (not display synchronised).
-constexpr UINT FrameMessage=WM_APP+8; constexpr UINT_PTR DrawerWarmTimerId=73,DownloadsHoverTimerId=0x5168; NativeChrome::HoverOpen::Driver downloadsHover; /* src/downloads-hover.h */ void AttachDownloadsHover(); bool DownloadsHoverWaiting(); bool DownloadsHoverEscape(UINT key,bool repeat); NativeChrome::FrameClock::Clock frameClock; bool frameClockReady=false,motionFullFrames=false; long long paintedLoading=-2;
+constexpr UINT FrameMessage=WM_APP+8; constexpr UINT_PTR DrawerWarmTimerId=73,DownloadsHoverTimerId=0x5168,HistoryHoverTimerId=0x5169; /* src/icon-hover.h */ void IconHoverUpdate(); bool IconHoverTimer(WPARAM timer); void IconHoverPressed(int id); bool IconHoverWaiting(int id); bool IconHoverEscape(UINT key,bool repeat); void AttachDownloadsHover(); void AttachHistoryHover(); NativeChrome::FrameClock::Clock frameClock; bool frameClockReady=false,motionFullFrames=false; long long paintedLoading=-2;
 std::shared_ptr<Tab> Active();
 // Lands every chrome icon animation on its resting state (tab switch, reduced motion,
 // timer failure, halt): no half-played Lottie, travel or Stop morph resumes later.
@@ -396,7 +398,7 @@ void InvalidateMotion(NativeChrome::Motion::Time now){
     ScrollbarRefresh(now); // overlay handles only: never repaints the chrome
     PrintFrame(now);
     SplitFramesTick(now); /* split view hover frames: the morph's frames */
-    SplitFrame(now);GripFrame(now);ElementsFrame(now);downloadPanel.Frame(now);downloadDrawer.Frame(now);settingsDrawer.Frame(now);historyDrawer.Frame(now);bookmarksDrawer.Frame(now);
+    SplitFrame(now);GripFrame(now);ElementsFrame(now);downloadPanel.Frame(now);historyPopover.Frame(now);downloadDrawer.Frame(now);settingsDrawer.Frame(now);historyDrawer.Frame(now);bookmarksDrawer.Frame(now);
     // Downloads icon: its own button only (also the frame that lands its last pose).
     chrome.downloadIcon.Settle(now);chrome.nav.Settle(now);AudioFrame(now);
     // Repainted only when its pose changes (60 poses a second at most at the authored speed), not on every compositor tick.
@@ -409,7 +411,7 @@ void InvalidateMotion(NativeChrome::Motion::Time now){
 }
 void ScheduleMotion(NativeChrome::Motion::Time now){
     const bool reduced=motion.ReducedMotion();auto ui=NativeChrome::Motion::Earlier(NativeChrome::Motion::Earlier(NativeChrome::Motion::Earlier(motion.NextWake(now),chrome.TabsNextWake(now)),chrome.lottie.NextWake(now,reduced)),chrome.nav.NextWake(now));motionFullFrames=ui.delay.has_value();
-    auto wake=NativeChrome::Motion::Earlier(ui,NativeChrome::Motion::Earlier(NativeChrome::Motion::Earlier(NativeChrome::Motion::Earlier(downloadPanel.NextWake(now),downloadDrawer.NextWake(now)),settingsDrawer.NextWake(now)),NativeChrome::Motion::Earlier(historyDrawer.NextWake(now),bookmarksDrawer.NextWake(now))));wake=NativeChrome::Motion::Earlier(wake,chrome.downloadIcon.NextWake(now));wake=NativeChrome::Motion::Earlier(wake,AudioNextWake(now));wake=NativeChrome::Motion::Earlier(wake,ElementsNextWake(now));if(current>=0&&current<(int)pages.size())wake=NativeChrome::Motion::Earlier(wake,pages[current]->loading.NextWake(now,reduced));if(SplitAnimating()||GripsAnimating())wake=NativeChrome::Motion::Earlier(wake,NativeChrome::Motion::Frame());wake=NativeChrome::Motion::Earlier(wake,ScrollbarWake(now));wake=NativeChrome::Motion::Earlier(wake,FocusWake(now));wake=NativeChrome::Motion::Earlier(wake,FocusMotionWake(now));wake=NativeChrome::Motion::Earlier(wake,PrintNextWake(now)); /* our print window (#121): before the nothing-moves exit, or its fade never gets a frame */if(halted||motionMinimized||!wake.delay){KillTimer(window,MotionTimerId);motionDeadline.reset();frameClock.Cancel();return;}
+    auto wake=NativeChrome::Motion::Earlier(ui,NativeChrome::Motion::Earlier(NativeChrome::Motion::Earlier(NativeChrome::Motion::Earlier(NativeChrome::Motion::Earlier(downloadPanel.NextWake(now),historyPopover.NextWake(now)),downloadDrawer.NextWake(now)),settingsDrawer.NextWake(now)),NativeChrome::Motion::Earlier(historyDrawer.NextWake(now),bookmarksDrawer.NextWake(now))));wake=NativeChrome::Motion::Earlier(wake,chrome.downloadIcon.NextWake(now));wake=NativeChrome::Motion::Earlier(wake,AudioNextWake(now));wake=NativeChrome::Motion::Earlier(wake,ElementsNextWake(now));if(current>=0&&current<(int)pages.size())wake=NativeChrome::Motion::Earlier(wake,pages[current]->loading.NextWake(now,reduced));if(SplitAnimating()||GripsAnimating())wake=NativeChrome::Motion::Earlier(wake,NativeChrome::Motion::Frame());wake=NativeChrome::Motion::Earlier(wake,ScrollbarWake(now));wake=NativeChrome::Motion::Earlier(wake,FocusWake(now));wake=NativeChrome::Motion::Earlier(wake,FocusMotionWake(now));wake=NativeChrome::Motion::Earlier(wake,PrintNextWake(now)); /* our print window (#121): before the nothing-moves exit, or its fade never gets a frame */if(halted||motionMinimized||!wake.delay){KillTimer(window,MotionTimerId);motionDeadline.reset();frameClock.Cancel();return;}
     wake=NativeChrome::Motion::Earlier(wake,SplitFramesWake(now)); /* split view hover frames */
     // A deadline due within one nominal frame is served by the next compositor tick.
     if(frameClockReady&&(wake.frames||*wake.delay<=*NativeChrome::Motion::Frame().delay)){if(motionDeadline){KillTimer(window,MotionTimerId);motionDeadline.reset();}frameClock.Request();return;}
@@ -1466,7 +1468,7 @@ void UndoHistoryRemoval(unsigned gen){
     for(const auto& v:historyUndo.pages)history.Restore(v);
     historyUndo.active=false;historyUndo.pages.clear();SaveHistory();Log(L"HISTORY removal undone");
     if(suggestions.Visible())RefreshSuggestionsFromTyped(suggestions.Active(),false);
-    if(!WorkspaceParked())historyDrawer.Changed();
+    HistoryChanged();
     accessibility.Notify('C',TR(history_removal_undone),L"History" /* i18n-exempt: UIA activity id */);
 }
 void TookFromHistory(std::vector<AddressBar::Visit> pages,const std::wstring& host);   // after the page's toasts (elements-integration.h)
@@ -1637,7 +1639,7 @@ int Key(UINT key){
         // PrintActive does nothing on a home tab (frequent sites shown).
         if(!shift&&key=='P')return PrintActive;
         if(!shift&&(key=='L'||key=='T'||key=='W'||key=='R'))return key;
-        if(!shift&&key=='H')return 'Y'; // history, as in every desktop browser
+        if(!shift&&key=='H')return HistoryCommand; // the full history, as in every desktop browser
         if(!shift&&key=='J')return 'D'; // downloads, as in every desktop browser (owner, 2026-11-26: unhandled, the engine's own flyout opened top-right of the page)
     }
     if(!ctrl&&!alt&&!shift&&key==VK_F6)return FocusChrome;
@@ -1770,7 +1772,7 @@ std::shared_ptr<const NativeChrome::FaviconImage> SiteIcon(const std::wstring& s
 }
 void RememberSiteIcon(const std::wstring& uri,const std::shared_ptr<const NativeChrome::FaviconImage>& image,IStream* stream){
     const auto site=AddressBar::SiteOf(uri);if(site.empty()||!image)return;
-    siteIcons[site]=image;siteIconsMissing.erase(site);if(smoke||privateWindow||!stream)return;
+    siteIcons[site]=image;siteIconsMissing.erase(site);historyPopover.Invalidate(); /* a page visited while it is open: its icon comes after it */if(smoke||privateWindow||!stream)return;
     STATSTG stat{};if(FAILED(stream->Stat(&stat,STATFLAG_NONAME))||stat.cbSize.QuadPart==0||stat.cbSize.QuadPart>256*1024)return;
     std::string bytes((size_t)stat.cbSize.QuadPart,'\0');LARGE_INTEGER zero{};ULONG read=0;
     if(FAILED(stream->Seek(zero,STREAM_SEEK_SET,nullptr))||FAILED(stream->Read(bytes.data(),(ULONG)bytes.size(),&read))||read!=bytes.size())return;
@@ -1952,7 +1954,7 @@ void LoadDownloads(){
 static_assert(DL::Engine::FileFailed==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_FAILED&&DL::Engine::FileAccessDenied==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_ACCESS_DENIED&&DL::Engine::FileNoSpace==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE&&DL::Engine::FileNameTooLong==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NAME_TOO_LONG&&DL::Engine::FileTooLarge==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TOO_LARGE&&DL::Engine::FileTooShort==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_TOO_SHORT&&DL::Engine::FileHashMismatch==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_HASH_MISMATCH&&DL::Engine::NetworkFailed==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED&&DL::Engine::NetworkTimeout==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_TIMEOUT&&DL::Engine::NetworkDisconnected==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED&&DL::Engine::NetworkServerDown==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_SERVER_DOWN&&DL::Engine::NetworkInvalidRequest==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_INVALID_REQUEST&&DL::Engine::ServerFailed==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FAILED&&DL::Engine::ServerCrossOriginRedirect==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CROSS_ORIGIN_REDIRECT&&DL::Engine::ProcessCrashed==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_DOWNLOAD_PROCESS_CRASHED&&DL::Engine::ReasonFileMalicious==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_MALICIOUS&&DL::Engine::ReasonFileBlockedByPolicy==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_BLOCKED_BY_POLICY&&DL::Engine::ReasonFileSecurityCheckFailed==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_SECURITY_CHECK_FAILED&&DL::Engine::CodeCount==COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_DOWNLOAD_PROCESS_CRASHED+1,"engine interrupt reasons (DL::Engine::Codes)");
 std::wstring InterruptText(COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON r){return DL::ReasonFor(static_cast<int>(r));}
 void ShowDownloadDrawer();void SyncLatch();
-void DeferAfter(UINT ms,std::function<void()> job);void ShowDownloads(bool atHover=false);bool KeepWaitingForEngine(int id);
+void DeferAfter(UINT ms,std::function<void()> job);void ShowDownloads(bool atHover=false);std::optional<NativeChrome::PopoverMorph::Leaving> IconHoverLeaving(int id);void IconHoverTaken(int id); /* src/icon-hover.h */bool KeepWaitingForEngine(int id);
 // Toolbar icon: a run lasts while any download is active; its progress counts
 // every download of the run (completed ones included) so it never goes back.
 std::set<int> downloadIconRun;
@@ -2490,16 +2492,18 @@ void RefreshMissingLater(){
 // « Retirer » only) and the surface stays open, instead of closing on nothing. True when the file is gone.
 bool FileGoneNow(DL::Item* item){if(!item||item->state!=DL::State::Completed||GetFileAttributesW(item->path.c_str())!=INVALID_FILE_ATTRIBUTES)return false;
     item->missing=true;Log(L"DOWNLOAD file gone since the list was shown: "+DL::FileName(item->path));DownloadsChanged();return true;}
-// atHover: opened by the pointer on the icon (src/downloads-hover.h), without the focus.
+// atHover: opened by the pointer on the icon (src/icon-hover.h), without the focus.
 void ShowDownloads(bool atHover){if(WorkspaceParked())return; /* a hidden profile's event: the window shows another profile */
     if(!downloadPanel.Window())return;
     FocusAnchor(L"downloads"); // Mode Focus: the panel at rest, the popover hangs from its button
     CloseAudioDrawer();if(atHover)RefreshMissingLater();else RefreshMissing();settingsDrawer.Hide(false,true);historyDrawer.Hide(false,true);bookmarksDrawer.Hide(false,true);
+    auto from=atHover?IconHoverLeaving('D'):std::nullopt;auto* const leaving=from?&*from:nullptr;   // another icon's window: its frame changes into this one
     // Right edge on the toolbar's 6 DIP margin, just under the toolbar row.
     RECT anchor=ChromePx({0,48,chrome.width-NativeChrome::Design::Space::sm,76});MapWindowPoints(window,nullptr,(POINT*)&anchor,2);
     chrome.latched='D';InvalidateChrome();
-    POINT from{};if(ColumnPopoverAt('D',NativeChrome::Downloads::Panel::anchorGap,from))downloadPanel.ShowFrom((float)from.x,(float)from.y,atHover);
-    else downloadPanel.Show(anchor,atHover);
+    POINT at{};if(ColumnPopoverAt('D',NativeChrome::Downloads::Panel::anchorGap,at))downloadPanel.ShowFrom((float)at.x,(float)at.y,atHover,leaving);
+    else downloadPanel.Show(anchor,atHover,leaving);
+    IconHoverTaken('D');   // after: this one is already in its place
     // Once the popover has settled, prepare the drawer so "View all" never waits.
     SetTimer(window,DrawerWarmTimerId,260,nullptr);
 }
@@ -2507,13 +2511,14 @@ void ShowDownloads(bool atHover){if(WorkspaceParked())return; /* a hidden profil
 void ShowDownloadDrawer(){
     if(!downloadDrawer.Window())return;
     DrawerOpening();   // #143: the side panel ready (side Focus: the column at rest)
-    CloseAudioDrawer();RefreshMissing();settingsDrawer.Hide(false,true);bookmarksDrawer.Hide(false,true);chrome.latched='D';InvalidateChrome();
+    CloseAudioDrawer();RefreshMissing();historyPopover.Hide(false);settingsDrawer.Hide(false,true);bookmarksDrawer.Hide(false,true);chrome.latched='D';InvalidateChrome();
     // From the popover: its rectangle morphs into the drawer.
-    RECT from{};const bool morph=downloadPanel.Visible()&&GetWindowRect(downloadPanel.Window(),&from);
+    RECT from{};const bool morph=downloadPanel.Visible();if(morph)from=downloadPanel.Bounds();
     downloadDrawer.Show(morph?&from:nullptr,morph?downloadPanel.Window():nullptr);downloadPanel.Hide(false);
     SyncUpdateToastReserve();
 }
-void CloseDownloadSurfaces(bool animate=true){downloadPanel.Hide(false);downloadDrawer.Hide(false,animate);}
+// The toolbar icons' small windows (Téléchargements, Historique) and the downloads drawer.
+void CloseDownloadSurfaces(bool animate=true){downloadPanel.Hide(false);historyPopover.Hide(false);downloadDrawer.Hide(false,animate);}
 void ToggleDownloads(){
     if(downloadDrawer.Visible()&&!downloadDrawer.Closing()){downloadDrawer.Hide(true,true);return;}
     if(downloadPanel.AtHover()){downloadPanel.Stay();return;}   // open at hover: the click (or Ctrl+J) keeps it, with the focus
@@ -2807,7 +2812,7 @@ void ApplyReducedMotion(){
     const bool reduced=ReducedMotionPreferred();
     // Settles running interactions; a half-played copy Lottie must not resume later.
     motion.SetReducedMotion(reduced);chrome.SetTabsReducedMotion(reduced);if(reduced)ClearChromeMotion();
-    downloadPanel.SetReducedMotion(reduced);downloadDrawer.SetReducedMotion(reduced);historyDrawer.SetReducedMotion(reduced);bookmarksDrawer.SetReducedMotion(reduced);
+    downloadPanel.SetReducedMotion(reduced);historyPopover.SetReducedMotion(reduced);downloadDrawer.SetReducedMotion(reduced);historyDrawer.SetReducedMotion(reduced);bookmarksDrawer.SetReducedMotion(reduced);
     SyncUpdateToastMotion();
     settingsDrawer.SetReducedMotion();ElementsReducedMotion(reduced);AnnotationReducedMotion(reduced); /* the annotation band, its page script and the chat page, both ways */
     if(reduced)ScrollbarSettleHover();
@@ -2859,7 +2864,7 @@ bool WipeLocalTraceFiles(){
 void FormsWipe();   // src/forms-integration.h: the e-mails typed and sent (#121 P13), erased with the engine's form data
 void ClearLocalTraces(){
     DropHistoryUndo();   // review 11: « Annuler » never brings back pages erased since
-    FormsWipe();closedTabs.clear();if(!smoke&&!privateWindow)WindowSessions::Closed::Clear(dataDir,0);history.Clear();ClearSiteIcons();if(!WorkspaceParked())historyDrawer.Changed();
+    FormsWipe();closedTabs.clear();if(!smoke&&!privateWindow)WindowSessions::Closed::Clear(dataDir,0);history.Clear();ClearSiteIcons();HistoryChanged();
     downloads.erase(std::remove_if(downloads.begin(),downloads.end(),[](const DL::Item& d){return d.state!=DL::State::InProgress&&d.state!=DL::State::Paused&&!DL::KeptAside(d);}),downloads.end());
     DL::ForgetKeptSources(downloads,0);   // N1 review 1b: a kept-aside row stays until saved or its copy deleted; its address goes
     PruneDownloadOps();   // this profile's operations only
@@ -3568,7 +3573,7 @@ void SettingChanged(BrowserSettings::Change change){
     }
 }
 // The toolbar button of the surface that is (still) open stays latched.
-void SyncLatch(){chrome.latched=audioPanel.Visible()?'V':settingsDrawer.Open()?'S':(downloadPanel.Visible()||(downloadDrawer.Visible()&&!downloadDrawer.Closing()))?'D':historyDrawer.Open()?'Y':0;InvalidateChrome();}
+void SyncLatch(){chrome.latched=audioPanel.Visible()?'V':settingsDrawer.Open()?'S':(downloadPanel.Visible()||(downloadDrawer.Visible()&&!downloadDrawer.Closing()))?'D':historyPopover.Visible()||historyDrawer.Open()?'Y':0;InvalidateChrome();}
 void ShowSettings(){
     if(!settingsDrawer.Window())return;
     FocusAnchor(L"settings"); // Mode Focus: the panel at rest above the drawer
@@ -3715,10 +3720,11 @@ void CreateSettingsPanel(){
 }
 
 // ---- Browsing history ----------------------------------------------------------
-// The toolbar History button (beside Downloads) opens the "History" drawer on the
-// right, where the download and settings drawers dock (src/history-panel.h): the pages
-// of `history` (the address suggestions' own store, saved in `history` next to
-// `session`), grouped by day like the download drawer, searchable as you type.
+// The pages of `history` (the address suggestions' own store, saved in `history` next to
+// `session`). The toolbar History button (beside Downloads), at hover or clicked, shows the
+// four latest in a small window (src/history-popover.h); Ctrl+H and its « Voir tout » open the
+// "History" drawer, docked like the download and settings drawers (src/history-panel.h),
+// grouped by day and searchable as you type.
 void AnnounceHistory(const std::wstring& text);
 void ShowHistory(bool keyboard){
     if(!historyDrawer.Window())return;
@@ -3728,11 +3734,32 @@ void ShowHistory(bool keyboard){
     chrome.latched='Y';InvalidateChrome();historyDrawer.Show(keyboard);SyncUpdateToastReserve();
 }
 void ToggleHistory(bool keyboard){if(historyDrawer.Open()){historyDrawer.Hide(keyboard,true);return;}ShowHistory(keyboard);}
+// The small window. In the top bar and the complete column it is exactly where the Downloads one opens; in the compact
+// column its bottom is level with its own icon's (Designer, 2026-12-25). atHover: by the pointer on the icon.
+void ShowLatestPages(bool atHover){
+    if(!historyPopover.Window()||WorkspaceParked())return;
+    FocusAnchor(L"history"); // Mode Focus: the panel at rest, the window hangs from its button
+    CloseAudioDrawer();HideSuggestions();downloadDrawer.Hide(false,true);settingsDrawer.Hide(false,true);historyDrawer.Hide(false,true);bookmarksDrawer.Hide(false,true);
+    auto from=atHover?IconHoverLeaving('Y'):std::nullopt;auto* const leaving=from?&*from:nullptr;   // another icon's window: its frame changes into this one
+    RECT anchor=ChromePx({0,48,chrome.width-NativeChrome::Design::Space::sm,76});MapWindowPoints(window,nullptr,(POINT*)&anchor,2);
+    chrome.latched='Y';InvalidateChrome();
+    POINT at{};if(ColumnPopoverAt('Y',NativeChrome::Downloads::Panel::anchorGap,at))historyPopover.ShowFrom((float)at.x,(float)at.y,atHover,leaving);
+    else historyPopover.Show(anchor,atHover,leaving);
+    IconHoverTaken('Y');   // after: this one is already in its place
+}
+// The toolbar button, as the Downloads one: it keeps the window open at hover, closes the one it opened.
+void ToggleLatestPages(){
+    if(historyDrawer.Open()){historyDrawer.Hide(true,true);return;}
+    if(historyPopover.AtHover()){historyPopover.Stay();return;}
+    if(historyPopover.Visible()){historyPopover.Hide(true);return;}
+    ShowLatestPages(false);
+}
+void HistoryChanged(){if(WorkspaceParked())return; /* a hidden profile's: the window shows another one */historyDrawer.Changed();historyPopover.Changed();}
 // Row click / Enter: the page replaces the active tab; the "+" action, Ctrl+click,
 // Ctrl/Shift+Enter or a middle click open it in a new tab.
 void OpenFromHistory(const std::wstring& url,bool newTab){
     if(halted||url.empty())return;
-    historyDrawer.Hide(false,true);Log(L"HISTORY open "+url+(newTab?L" (new tab)":L""));
+    historyPopover.Hide(false);historyDrawer.Hide(false,true);Log(L"HISTORY open "+url+(newTab?L" (new tab)":L""));
     auto t=Active();
     if(newTab||!t||!t->view.p){if(pages.size()<128)NewTab(url);return;}
     Navigate(t,url);FocusPage();
@@ -3756,7 +3783,7 @@ void DropHistoryUndo(){historyUndo.active=false;historyUndo.pages.clear();++hist
 void RemoveFromHistory(const std::wstring& url){
     auto pages=history.TakePage(url);if(pages.empty())return;
     TookFromHistory(std::move(pages),L"");   // QA Adresse 3: the same « Annuler » as the suggestions'
-    if(!WorkspaceParked())historyDrawer.Changed();
+    HistoryChanged();
 }
 void CreateHistoryPanel(){
     NativeChrome::HistoryUI::Drawer::Hooks hooks;
@@ -3766,7 +3793,13 @@ void CreateHistoryPanel(){
     hooks.closed=[](bool keyboard){SyncLatch();SyncUpdateToastReserve();if(keyboard&&!halted)FocusPage();};
     hooks.icon=[](const std::wstring& site){return SiteIcon(site);};
     hooks.announce=AnnounceHistory;
+    NativeChrome::HistoryUI::Popover::Hooks latest;
+    latest.schedule=hooks.schedule;latest.open=hooks.open;latest.remove=hooks.remove;latest.closed=hooks.closed;latest.icon=hooks.icon;
+    latest.announce=[](const std::wstring& text){accessibility.NotifyPolite('Y',text.c_str(),L"History" /* i18n-exempt: UIA activity id */);};   // never over the removal's « Annuler »
+    latest.viewAll=[]{ShowHistory(keyboardModality);};
     if(!historyDrawer.Create(instance,window,base,&history,std::move(hooks)))Log(L"HISTORY drawer unavailable");
+    if(!historyPopover.Create(instance,window,base,&history,std::move(latest)))Log(L"HISTORY popover unavailable");
+    AttachHistoryHover();
 }
 
 void RequestFavicon(const std::shared_ptr<Tab>& tab){
@@ -4006,7 +4039,7 @@ HRESULT NavigationCompleted(const std::shared_ptr<Tab>& t,ICoreWebView2Navigatio
     t->downloadNav.Shown();
     RequestFavicon(t);if(halted)return S_OK;
     Log(L"NAVIGATION OK "+t->uri);
-    if(!t->home&&t->https.shown.empty()&&t->errorPage.shown.empty()&&!IsSandboxUri(t->uri)&&!SearchResultPage(t->uri)&&history.Record(t->uri,t->title==TR(tab_new)?L"":t->title,NativeChrome::DownloadsUI::UnixNowMs())){SaveHistory();if(!WorkspaceParked())historyDrawer.Changed();}
+    if(!t->home&&t->https.shown.empty()&&t->errorPage.shown.empty()&&!IsSandboxUri(t->uri)&&!SearchResultPage(t->uri)&&history.Record(t->uri,t->title==TR(tab_new)?L"":t->title,NativeChrome::DownloadsUI::UnixNowMs())){SaveHistory();HistoryChanged();}
     t->revealed=true;KeepSessionTitles();ApplyPages();if(t==Active())Update();
     if(t->focusFrom>=0){const bool untouched=t==Active()&&!editing&&GetFocus()==window&&keyboardFocus==t->focusFrom;t->focusFrom=-1;if(untouched)FocusPage();} /* chosen before it had a page: the keyboard goes to it now, unless it went elsewhere meanwhile */
     return S_OK;
@@ -4201,7 +4234,7 @@ void ShowTabTitle(const std::shared_ptr<Tab>& t){
 }
 void TabTitleChanged(const std::shared_ptr<Tab>& t,const std::wstring& title){
     const bool changed=t->title!=title;t->title=title;
-    if(!t->home&&t->https.shown.empty()&&t->errorPage.shown.empty()&&!IsSandboxUri(t->uri)&&history.SetTitle(t->uri,t->title)){SaveHistorySoon();if(!WorkspaceParked())historyDrawer.Changed();}
+    if(!t->home&&t->https.shown.empty()&&t->errorPage.shown.empty()&&!IsSandboxUri(t->uri)&&history.SetTitle(t->uri,t->title)){SaveHistorySoon();HistoryChanged();}
     if(changed)ShowTabTitle(t);
     SchedulePublishProfileWindow();
 }
@@ -4259,7 +4292,7 @@ void StartTabPage(const std::shared_ptr<Tab>& tab,const std::wstring& uri,const 
         if(popup){   // window.close() of a script-opened page: only that tab, deferred (never inside the engine's event)
             auto closing=Callback<ICoreWebView2WindowCloseRequestedEventHandler,ICoreWebView2*,IUnknown*>([weak](ICoreWebView2*,IUnknown*)->HRESULT{auto tab=weak.lock();if(!tab||tab->closed||halted||tab->scriptCloseQueued)return S_OK;tab->scriptCloseQueued=true;Defer([weak]{auto t2=weak.lock();if(!t2||t2->closed)return;if(t2->engineWindowDue){t2->closeOnceSettled=true;return;} /* the engine asks it for a download-only tab too (#248) */const int i=TabIndexOf(t2);if(i>=0){Log(L"POPUP closed by its page");CloseAt(i,CloseReason::Script);}});return S_OK;});
             result=t->view->add_WindowCloseRequested(closing,&token);closing->Release();if(FAILED(result)){Log(L"POPUP add_WindowCloseRequested failed: target refused");return S_OK;}}
-        auto key=Callback<ICoreWebView2AcceleratorKeyPressedEventHandler,ICoreWebView2Controller*,ICoreWebView2AcceleratorKeyPressedEventArgs*>([](ICoreWebView2Controller*,ICoreWebView2AcceleratorKeyPressedEventArgs* a)->HRESULT{if(halted)return S_OK;COREWEBVIEW2_KEY_EVENT_KIND kind;a->get_KeyEventKind(&kind);UINT vk;a->get_VirtualKey(&vk);if(kind==COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN||kind==COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN)ContentTransitionInput(L"key");if(kind==COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN){COREWEBVIEW2_PHYSICAL_KEY_STATUS held{};a->get_PhysicalKeyStatus(&held);if(DownloadsHoverEscape(vk,held.WasKeyDown!=FALSE)){a->put_Handled(TRUE);return S_OK;}}if(kind==COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN||kind==COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN){int cmd=Key(vk);if(cmd){a->put_Handled(TRUE);PostMessageW(window,Shortcut,cmd,0);}}return S_OK;});
+        auto key=Callback<ICoreWebView2AcceleratorKeyPressedEventHandler,ICoreWebView2Controller*,ICoreWebView2AcceleratorKeyPressedEventArgs*>([](ICoreWebView2Controller*,ICoreWebView2AcceleratorKeyPressedEventArgs* a)->HRESULT{if(halted)return S_OK;COREWEBVIEW2_KEY_EVENT_KIND kind;a->get_KeyEventKind(&kind);UINT vk;a->get_VirtualKey(&vk);if(kind==COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN||kind==COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN)ContentTransitionInput(L"key");if(kind==COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN){COREWEBVIEW2_PHYSICAL_KEY_STATUS held{};a->get_PhysicalKeyStatus(&held);if(IconHoverEscape(vk,held.WasKeyDown!=FALSE)){a->put_Handled(TRUE);return S_OK;}}if(kind==COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN||kind==COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN){int cmd=Key(vk);if(cmd){a->put_Handled(TRUE);PostMessageW(window,Shortcut,cmd,0);}}return S_OK;});
         result=c->add_AcceleratorKeyPressed(key,&token);key->Release();if(!Check(result,L"add_AcceleratorKeyPressed"))return S_OK;
         auto gotFocus=Callback<ICoreWebView2FocusChangedEventHandler,ICoreWebView2Controller*,IUnknown*>([weak](ICoreWebView2Controller*,IUnknown*)->HRESULT{auto tab=weak.lock();if(tab&&!tab->closed&&!halted)ActivatePanel(tab);return S_OK;});
         result=c->add_GotFocus(gotFocus,&token);gotFocus->Release();if(!Check(result,L"add_GotFocus"))return S_OK;
@@ -4312,12 +4345,13 @@ case 2:Navigate(Active(),L"https://example.org/");break;
 case 3:Command('B');break;
 case 4:Command('F');break;
 case 5:Command('R');break;
-case 6:{Command('Y');if(halted)return;if(!historyDrawer.Visible()||!IsWindowVisible(historyDrawer.Window())||chrome.latched!='Y'){Fail(L"Smoke history drawer did not open",E_FAIL);return;}
+case 6:{Command('Y');if(halted)return;if(!historyPopover.Visible()||!IsWindowVisible(historyPopover.Window())||historyDrawer.Visible()||chrome.latched!='Y'){Fail(L"Smoke latest pages did not open from the History button",E_FAIL);return;}
+    Command(HistoryCommand);if(halted)return;if(historyPopover.Visible()||!historyDrawer.Visible()||!IsWindowVisible(historyDrawer.Window())||chrome.latched!='Y'){Fail(L"Smoke history drawer did not open",E_FAIL);return;}
     {const auto& shown=historyDrawer.Shown();const bool org=std::any_of(shown.begin(),shown.end(),[](const NativeChrome::HistoryView::Entry& e){return e.url.find(L"example.org")!=std::wstring::npos;});
      historyDrawer.TypeForTest(L"example.org");if(!org||historyDrawer.Query()!=L"example.org"||historyDrawer.Shown().size()!=1){Fail(L"Smoke history search assertion",E_FAIL);return;}}
     historyDrawer.KeyForTest(VK_ESCAPE);if(!historyDrawer.Query().empty()||!historyDrawer.Visible()){Fail(L"Smoke history Escape must clear the search first",E_FAIL);return;}
     historyDrawer.Hide(false,false);if(historyDrawer.Visible()||IsWindowVisible(historyDrawer.Window())||chrome.latched){Fail(L"Smoke history drawer did not close",E_FAIL);return;}
-    Log(L"SMOKE history drawer opened from the toolbar History button, filtered by search, Escape cleared it, closed");
+    Log(L"SMOKE latest pages opened from the toolbar History button; history drawer opened by its command, filtered by search, Escape cleared it, closed");
     Command('D');if(halted)return;if(!downloadPanel.Visible()||!IsWindowVisible(downloadPanel.Window())){Fail(L"Smoke download history did not open",E_FAIL);return;}downloadPanel.Hide(false);if(downloadPanel.Visible()||chrome.latched){Fail(L"Smoke download history did not close",E_FAIL);return;}Log(L"SMOKE native download history opened and closed");
     Command('S');if(!settingsDrawer.Visible()||!IsWindowVisible(settingsDrawer.Window())||chrome.latched!='S'){Fail(L"Smoke settings drawer did not open",E_FAIL);return;}settingsDrawer.Hide(false,false);if(settingsDrawer.Visible()||chrome.latched){Fail(L"Smoke settings drawer did not close",E_FAIL);return;}Log(L"SMOKE settings drawer opened and closed");
     auto cb=Callback<ICoreWebView2ExecuteScriptCompletedHandler,HRESULT,LPCWSTR>([](HRESULT hr,LPCWSTR)->HRESULT{Check(hr,L"Smoke download script");return S_OK;});
@@ -5924,7 +5958,8 @@ case 'I':FocusAddress();break; // the security indicator opens the address
 case 'Q':RequestChipActivated();break;
 case NativeChrome::Chrome::VaultKeyId:VaultKeyActivated();break; // B03 native fill control (armed, guarded; review §5) // B01 chip: back to its open popover, never a new request
 case 900:ProfileMenuOpen(keyboardModality);break;
-case 'Y':if(historyDismissClick){historyDismissClick=false;break;}ToggleHistory(KeyboardAnchor()!=0||keyboardModality);break;
+case 'Y':if(historyDismissClick){historyDismissClick=false;break;}ToggleLatestPages();break;
+case HistoryCommand:ToggleHistory(true);break;
 case PrintActive:if(t&&!t->home)PrintPage(t);break; // like the tab menu: nothing to print on a home tab
 case CheckUpdatesCommand:CheckForUpdates();break;
 case 'm':ShowWindow(window,SW_MINIMIZE);break;
@@ -6745,7 +6780,7 @@ void SideFocusForAddress(){
 // A drawer opened from the shown column keeps it (Designer, board 15's rule).
 void SideFocusCommand(int cmd){
     if(!chrome.sideHidden||!sideReveal.open)return;
-    if(cmd=='Y'||cmd=='S'||cmd=='D'||cmd=='V'||cmd==BookmarksDrawerCommand||cmd==NativeChrome::Chrome::SidebarManageId)sideDrawerHold=true;
+    if(cmd=='Y'||cmd==HistoryCommand||cmd=='S'||cmd=='D'||cmd=='V'||cmd==BookmarksDrawerCommand||cmd==NativeChrome::Chrome::SidebarManageId)sideDrawerHold=true;
 }
 bool SideFocusEscape(){if(!chrome.sideHidden||!sideReveal.open)return false;if(DrawerReserveDip()>0){CloseDockedDrawers();return true;} /* #143: the drawer docked against the column first; the column then goes as usual */sideReveal.Close();sideDrawerHold=false;SideRevealChanged();return true;}
 // Window dragging: the bar right of the column, and the column's top above the field (complete) / the fold button (compact).
@@ -6932,21 +6967,21 @@ case WM_SETCURSOR:if(LOWORD(l)==HTCLIENT&&(HWND)w==h){POINT p;GetCursorPos(&p);S
     float px=p.x/d,py=p.y/d;const bool overPanel=chrome.floating&&chrome.Local(px,py); // Mode Focus: no separator under the floating panel
     if(v.group&&(sepDrag.active||(!overPanel&&SeparatorAt(p.x/d,p.y/d,v)>=0))){SetCursor(LoadCursor(nullptr,v.a.orientation==SV::Orientation::Row?IDC_SIZEWE:IDC_SIZENS));return TRUE;}}break;
 case WM_PAINT:{PAINTSTRUCT paint;BeginPaint(h,&paint);++chromePaints;SyncAddressDisplay();std::vector<std::wstring> titles;std::vector<std::shared_ptr<const NativeChrome::FaviconImage>> icons;for(auto&t:pages){titles.push_back(t->title);icons.push_back(t->favicon.image);}chrome.SetFavicons(std::move(icons));{std::vector<bool> asleep;for(auto&t:pages)asleep.push_back(t->sleeping);chrome.sleeping=std::move(asleep);}auto t=Active();D2D1_RECT_F dirty{paint.rcPaint.left*96.f/GetDpiForWindow(h),paint.rcPaint.top*96.f/GetDpiForWindow(h),paint.rcPaint.right*96.f/GetDpiForWindow(h),paint.rcPaint.bottom*96.f/GetDpiForWindow(h)};chrome.loading=t?t->loading.Sample(NativeChrome::Motion::Now(),motion.ReducedMotion()):NativeChrome::Loading::Visual{};{auto b=ChromeClient(chrome.LoadingDirty());if(dirty.left<=b.left&&dirty.top<=b.top&&dirty.right>=b.right&&dirty.bottom>=b.bottom)paintedLoading=chrome.LoadingSignature(chrome.loading);}chrome.keyboardModality=keyboardModality;SyncTabKeys();AudioLayerBeforePaint();chrome.Paint(titles,current,t&&!t->home?t->uri:L"",editing,hover,GetFocus()==address?'L':GetFocus()==h?keyboardFocus:0,&dirty);AudioLayerAfterPaint();EndPaint(h,&paint);if(chrome.TakeTabMotionStarted()){InvalidateChrome();ScheduleMotion(NativeChrome::Motion::Now());}if(editing)RedrawWindow(address,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_UPDATENOW);return 0;}
-case WM_MOUSEMOVE:{downloadsHover.Update(); /* before the tooltips: the icon's own never shows under the popover to come */if(chrome.floating)FocusEvaluate(true); /* Mode Focus: the pointer on the window's own surface (hit box strip, panel) */if(chrome.sideHidden)SideFocusEvaluate(); /* #127: its left band, its column */
+case WM_MOUSEMOVE:{IconHoverUpdate(); /* before the tooltips: the icon's own never shows under the popover to come */if(chrome.floating)FocusEvaluate(true); /* Mode Focus: the pointer on the window's own surface (hit box strip, panel) */if(chrome.sideHidden)SideFocusEvaluate(); /* #127: its left band, its column */
     if(outerDrag.active){OuterDragMove({GET_X_LPARAM(l),GET_Y_LPARAM(l)});return 0;}if(tabDrag.tab||bandDrag.index>=0||sepDrag.active)ChromeTipDrag();else ChromeTipHover(GET_X_LPARAM(l),GET_Y_LPARAM(l)); /* #152: no tooltip while a tab / a favourite is pressed or dragged */{const float d=GetDpiForWindow(h)/96.f,x=GET_X_LPARAM(l)/d,y=GET_Y_LPARAM(l)/d;SidebarPointer(x,y);
     if(sepDrag.active){SeparatorMove(x,y);return 0;}
     if(SidebarEdgeDragging()){SidebarEdgeMove(x);return 0;}
     if(!tabDrag.tab){auto v=CurrentSplit();float px=x,py=y;const int hot=v.group&&!(chrome.floating&&chrome.Local(px,py))?SeparatorAt(x,y,v):-1;if(hot!=chrome.split.hotHandle&&!sepDrag.active){chrome.split.hotHandle=hot;SyncGripLooks();InvalidateRect(h,nullptr,FALSE);}}}
     if(tabDrag.tab){DragTab({GET_X_LPARAM(l),GET_Y_LPARAM(l)});if(tabDrag.active)return 0;}if(bandDrag.index>=0){BandDragMove({GET_X_LPARAM(l),GET_Y_LPARAM(l)});if(bandDrag.active)return 0;}int id=chrome.Hit(GET_X_LPARAM(l)*96.f/GetDpiForWindow(h),GET_Y_LPARAM(l)*96.f/GetDpiForWindow(h));SidebarEdgeLook(id==NativeChrome::Chrome::SidebarEdgeId?1:0);if(NativeChrome::TabIndex(id)<0&&id!='T')UnlockTabWidth(); /* « + » belongs to the strip: the tabs keep their width under it, or it slid away from the pointer that came to click it (user report: « a new tab is sometimes not created ») */if(id!=hover)UpdateInteraction(id,pressed);TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,h,0};TrackMouseEvent(&track);return 0;}
 case WM_COMMAND:if((HWND)l==address&&HIWORD(w)==EN_CHANGE){AddressEdited();return 0;}break;
-case WM_MOUSELEAVE:downloadsHover.Update();ChromeTipLeft(); /* #143: a muted button's tip may come back once the pointer returns */UnlockTabWidth();SidebarPointerLeft();if(!SidebarEdgeDragging())SidebarEdgeLook(0);if(chrome.split.hotHandle>=0&&!sepDrag.active&&!PointerOnGrip()){chrome.split.hotHandle=-1;SyncGripLooks();InvalidateRect(h,nullptr,FALSE);}UpdateInteraction(0,pressed);return 0;
+case WM_MOUSELEAVE:IconHoverUpdate();ChromeTipLeft(); /* #143: a muted button's tip may come back once the pointer returns */UnlockTabWidth();SidebarPointerLeft();if(!SidebarEdgeDragging())SidebarEdgeLook(0);if(chrome.split.hotHandle>=0&&!sepDrag.active&&!PointerOnGrip()){chrome.split.hotHandle=-1;SyncGripLooks();InvalidateRect(h,nullptr,FALSE);}UpdateInteraction(0,pressed);return 0;
 case WM_LBUTTONDOWN:{if(folderRename.Active()&&folderRename.Host()==h)SetFocus(h);ChromeTipHide();GridPopoverClickAway(GET_X_LPARAM(l)*96.f/GetDpiForWindow(h),GET_Y_LPARAM(l)*96.f/GetDpiForWindow(h));
     // Mode Focus: a press on the panel while it moves first lands it at rest (live): every hit test of this press and of
     // its release then reads the same panel under the pointer (code review: a lost click / stray drag otherwise).
     if(chrome.floating&&(focusBar.Moving(FocusMs(NativeChrome::Motion::Now()))||!focusLive)&&chrome.Hit(GET_X_LPARAM(l)*96.f/GetDpiForWindow(h),GET_Y_LPARAM(l)*96.f/GetDpiForWindow(h)))FocusAnchor(L"press");
     {const float d=GetDpiForWindow(h)/96.f,x=GET_X_LPARAM(l)/d,y=GET_Y_LPARAM(l)/d;if(splitResize>=0){splitResize=-1;SyncSplitDecor();InvalidateRect(h,nullptr,FALSE);}
     if(y>=(chrome.floating?std::max(PageTopDip(),chrome.PanelVisible().bottom):SV::liftY)&&!chrome.Hit(x,y)&&SplitPointerDown(x,y))return 0;if(chrome.Hit(x,y)==NativeChrome::Chrome::SidebarEdgeId&&SidebarEdgeDown(x))return 0;}
-    int id=chrome.Hit(GET_X_LPARAM(l)*96.f/GetDpiForWindow(h),GET_Y_LPARAM(l)*96.f/GetDpiForWindow(h));pressAt={GET_X_LPARAM(l),GET_Y_LPARAM(l)};vaultKeyPress=id==NativeChrome::Chrome::VaultKeyId?(VaultKeyArmed()?1:0):-1;downloadDismissClick=id=='D'&&GetTickCount64()-std::max(downloadPanel.hiddenAt,downloadDrawer.hiddenAt)<150;settingsDismissClick=id=='S'&&GetTickCount64()-settingsDrawer.hiddenAt<150;historyDismissClick=id=='Y'&&GetTickCount64()-historyDrawer.hiddenAt<150;audioDismissClick=id=='V'&&GetTickCount64()-audioPanel.hiddenAt<150;if(id=='D')downloadsHover.Pressed();if(id){keyboardFocus=0;keyboardModality=false;if(!NativeChrome::IsClose(id)&&id!='Q')SetFocus(h); /* B01 chip: focus stays with its popover (no light dismiss) */if(!splitTest)SetCapture(h);UpdateInteraction(id,id);if(NativeChrome::IsTab(id)){tabDrag.tab=pages[NativeChrome::TabIndex(id)];tabDrag.start={GET_X_LPARAM(l),GET_Y_LPARAM(l)};tabDrag.grab=GET_X_LPARAM(l)*96.f/GetDpiForWindow(h)-ChromeOrigin().x-chrome.ShownTabLeft(NativeChrome::TabIndex(id));tabDrag.grabY=GET_Y_LPARAM(l)*96.f/GetDpiForWindow(h)-ChromeOrigin().y-chrome.strip.Surface(NativeChrome::TabIndex(id)).top;tabDrag.origin=NativeChrome::TabIndex(id);
+    int id=chrome.Hit(GET_X_LPARAM(l)*96.f/GetDpiForWindow(h),GET_Y_LPARAM(l)*96.f/GetDpiForWindow(h));pressAt={GET_X_LPARAM(l),GET_Y_LPARAM(l)};vaultKeyPress=id==NativeChrome::Chrome::VaultKeyId?(VaultKeyArmed()?1:0):-1;downloadDismissClick=id=='D'&&GetTickCount64()-std::max(downloadPanel.hiddenAt,downloadDrawer.hiddenAt)<150;settingsDismissClick=id=='S'&&GetTickCount64()-settingsDrawer.hiddenAt<150;historyDismissClick=id=='Y'&&GetTickCount64()-std::max(historyPopover.hiddenAt,historyDrawer.hiddenAt)<150;audioDismissClick=id=='V'&&GetTickCount64()-audioPanel.hiddenAt<150;IconHoverPressed(id);if(id){keyboardFocus=0;keyboardModality=false;if(!NativeChrome::IsClose(id)&&id!='Q')SetFocus(h); /* B01 chip: focus stays with its popover (no light dismiss) */if(!splitTest)SetCapture(h);UpdateInteraction(id,id);if(NativeChrome::IsTab(id)){tabDrag.tab=pages[NativeChrome::TabIndex(id)];tabDrag.start={GET_X_LPARAM(l),GET_Y_LPARAM(l)};tabDrag.grab=GET_X_LPARAM(l)*96.f/GetDpiForWindow(h)-ChromeOrigin().x-chrome.ShownTabLeft(NativeChrome::TabIndex(id));tabDrag.grabY=GET_Y_LPARAM(l)*96.f/GetDpiForWindow(h)-ChromeOrigin().y-chrome.strip.Surface(NativeChrome::TabIndex(id)).top;tabDrag.origin=NativeChrome::TabIndex(id);
         if(chrome.sidebar&&NativeChrome::TabIndex(id)<(int)chrome.SideColumn().tabs.size()){tabDrag.grabY=GET_Y_LPARAM(l)*96.f/GetDpiForWindow(h)-chrome.SideColumn().tabs[NativeChrome::TabIndex(id)].top;tabDrag.grab=GET_X_LPARAM(l)*96.f/GetDpiForWindow(h)-chrome.SideColumn().tabs[NativeChrome::TabIndex(id)].left;}}
     if(NativeChrome::IsBookmark(id)){const int i=NativeChrome::BookmarkIndex(id);if(i<(int)chrome.bandItems.size()){const BM::Id bid=chrome.bandItems[i].id;bandDrag={i,bid,{GET_X_LPARAM(l),GET_Y_LPARAM(l)},GET_X_LPARAM(l)*96.f/GetDpiForWindow(h)-chrome.BandRect(i).left,false,BM::BarRoot,bookmarks.IndexOf(bid)};}}}
     if(chrome.floating&&id)FocusAnchor(L"press"); /* Mode Focus: a press on the floating panel: it is in use, at rest (no slide left under the pointer) */return 0;}
@@ -6963,7 +6998,7 @@ case WM_DROPFILES:{HDROP drop=(HDROP)w;const UINT n=DragQueryFileW(drop,0xFFFFFF
     DragFinish(drop);if(opened){Select((int)pages.size()-1);Log(L"OPEN dropped files: "+std::to_wstring(opened));}return 0;}
 case WM_ACTIVATE:if(LOWORD(w)!=WA_INACTIVE){vaultKeyShownAt=GetTickCount64();PublishProfileWindow();settingsDrawer.RefreshDefaultBrowser();if(addressLeftForApp&&!HIWORD(w)){addressLeftForApp=false;Defer([]{if(GetForegroundWindow()==window&&GetAsyncKeyState(VK_LBUTTON)>=0&&GetAsyncKeyState(VK_RBUTTON)>=0)RestoreAddressDraft();}); /* back by a click: the click decides */} /* QA Adresse 2: back from Alt+Tab, the field and its text */}   /* review N6: the key re-arms when the window is activated */
     FrontEvaluate(); /* the hover frames leave with the window's activation; the polls start with it when it is already in front, else WM_NCACTIVATE above starts them */
-    if(LOWORD(w)==WA_INACTIVE){FormsHideAll();CancelTabDrag(true);if(GetCapture()==h)ReleaseCapture();UpdateInteraction(0,0);}else if(!smoke&&!halted)Defer([]{if(!bandDrag.active)SaveBookmarks();if(sessionReady){SaveHistory();SaveDownloads();if(!WorkspaceParked())historyDrawer.Changed();DownloadsChanged();}}); /* pick up the other windows' changes, a wipe included (S5) */return 0;
+    if(LOWORD(w)==WA_INACTIVE){FormsHideAll();CancelTabDrag(true);if(GetCapture()==h)ReleaseCapture();UpdateInteraction(0,0);}else if(!smoke&&!halted)Defer([]{if(!bandDrag.active)SaveBookmarks();if(sessionReady){SaveHistory();SaveDownloads();HistoryChanged();DownloadsChanged();}}); /* pick up the other windows' changes, a wipe included (S5) */return 0;
 case WM_SHOWWINDOW:if(w&&window&&chrome.audioShown)SetTimer(window,AudioTimerId,50,nullptr); /* the moving sound icon rested while hidden: RefreshAudio once the window is really visible */AnnotationWindowState();break; // V3-B: the annotation band's wave stops in the background (WM_ACTIVATEAPP: below)
 case WM_DISPLAYCHANGE:Layout();break;
 case WM_SETTINGCHANGE:ApplyReducedMotion();return 0; // Windows' switch, OR'd with the app's own
@@ -7046,7 +7081,7 @@ case WM_TIMER:
     if(w==MotionLabTimerId){MotionLabDownloadTick();return 0;}
     if(w==SplitTestTimer){SplitTestStep();return 0;}
     if(w==ExitClearTimerId){Log(L"SETTINGS clear on exit: timed out, closing");FinishExitClear();return 0;}
-    if(downloadsHover.Timer(w))return 0;
+    if(IconHoverTimer(w))return 0;
     if(w==DrawerWarmTimerId){KillTimer(h,DrawerWarmTimerId);if(downloadPanel.Visible())downloadDrawer.Warm();return 0;}
     if(w==MotionTimerId){KillTimer(h,MotionTimerId);motionDeadline.reset();auto now=NativeChrome::Motion::Now();InvalidateMotion(now);ScheduleMotion(now);return 0;}if(w==1&&smoke){KillTimer(h,1);Fail(L"Smoke timeout after 60 seconds",HRESULT_FROM_WIN32(WAIT_TIMEOUT));}return 0;
 case EngineInstallMessage:OnEngineInstallMessage();return 0;
@@ -7576,11 +7611,11 @@ void FocusPlace(){
     if(!focusPolling)FocusEvaluate();
 }
 // The surfaces over the window that close on their own Échap (the top-most layer first): the docked drawers (Réglages,
-// Historique, Favoris, Téléchargements) and the toolbar popovers (Téléchargements, Son). While one of them has the
+// Historique, Favoris, Téléchargements) and the toolbar popovers (Téléchargements, Historique, Son). While one of them has the
 // keyboard, the message loop's Key() leaves Échap to it (before: the annotation mode left first, src/main.cpp Key).
 bool EscapeOwnedBySurface(HWND focus){
     if(!focus)return false;const HWND root=GetAncestor(focus,GA_ROOT);
-    for(HWND s:{settingsDrawer.Window(),historyDrawer.Window(),bookmarksDrawer.Window(),downloadDrawer.Window(),downloadPanel.Window(),audioPanel.Window()})
+    for(HWND s:{settingsDrawer.Window(),historyDrawer.Window(),bookmarksDrawer.Window(),downloadDrawer.Window(),downloadPanel.Window(),historyPopover.Window(),audioPanel.Window()})
         if(s&&(focus==s||root==s))return true;
     return false;
 }
@@ -8003,7 +8038,9 @@ void CancelContentTransitionIfMoved(){if(contentTransition.Active())contentTrans
 #include "browser-import-integration.h"
 #include "workspace-failover.h"
 #include "profile-workspace.h"
-#include "downloads-hover.h"   // the Downloads popover opened by the pointer on its icon (ticket 251)
+#include "icon-hover.h"        // the small windows opened by the pointer on their icon
+#include "downloads-hover.h"   // the Downloads one (ticket 251)
+#include "history-hover.h"     // the Historique one (ticket 252)
 #include "tabs-integration.h"   // « Onglets » (quality review 16/12): src/tabs-integration.h
 #include "onboarding-integration.h"
 // The window carries the identity and relaunches through the stable launcher; our Start Menu and desktop
@@ -8107,5 +8144,5 @@ int WINAPI wWinMain(HINSTANCE hi,HINSTANCE,LPWSTR args,int show){
      SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",nullptr);}
     StartWorkspaces();
     StartEngine(); // loader, probe, environment; a failure opens the recovery dialog
-    MSG msg;while(GetMessageW(&msg,nullptr,0,0)>0){if(motionLab.Window()&&IsDialogMessageW(motionLab.Window(),&msg))continue;if(msg.message==WM_KEYDOWN&&DownloadsHoverEscape((UINT)msg.wParam,(msg.lParam&(1<<30))!=0))continue;if(msg.message==WM_KEYDOWN||msg.message==WM_SYSKEYDOWN){int cmd=Key((UINT)msg.wParam);if(cmd){keyboardModality=true;Command(cmd);SyncAccessibility();continue;}}TranslateMessage(&msg);DispatchMessageW(&msg);}KeepsAfterEngine();StopEngineStart();engineStart.reset();environment.set(nullptr);if(loader)FreeLibrary(loader);RunPendingRelaunch();suggestions.Dispose();downloadPanel.Dispose();downloadDrawer.Dispose();settingsDrawer.Dispose();historyDrawer.Dispose();FinishHistoryRemoval();bookmarkPopover.Dispose();bookmarksDrawer.Dispose();contextMenu.Dispose();splitOverlay.Dispose();splitFrames.Dispose();statusBubble.Dispose();motionLab.Dispose();chrome.Dispose();DeleteObject(font);DeleteObject(paper);for(auto name:NativeChrome::FontFiles)RemoveFontResourceExW((base+L"\\assets\\fonts\\"+name).c_str(),FR_PRIVATE,nullptr);CoUninitialize();return halted?2:0;
+    MSG msg;while(GetMessageW(&msg,nullptr,0,0)>0){if(motionLab.Window()&&IsDialogMessageW(motionLab.Window(),&msg))continue;if(msg.message==WM_KEYDOWN&&IconHoverEscape((UINT)msg.wParam,(msg.lParam&(1<<30))!=0))continue;if(msg.message==WM_KEYDOWN||msg.message==WM_SYSKEYDOWN){int cmd=Key((UINT)msg.wParam);if(cmd){keyboardModality=true;Command(cmd);SyncAccessibility();continue;}}TranslateMessage(&msg);DispatchMessageW(&msg);}KeepsAfterEngine();StopEngineStart();engineStart.reset();environment.set(nullptr);if(loader)FreeLibrary(loader);RunPendingRelaunch();suggestions.Dispose();downloadPanel.Dispose();historyPopover.Dispose();downloadDrawer.Dispose();settingsDrawer.Dispose();historyDrawer.Dispose();FinishHistoryRemoval();bookmarkPopover.Dispose();bookmarksDrawer.Dispose();contextMenu.Dispose();splitOverlay.Dispose();splitFrames.Dispose();statusBubble.Dispose();motionLab.Dispose();chrome.Dispose();DeleteObject(font);DeleteObject(paper);for(auto name:NativeChrome::FontFiles)RemoveFontResourceExW((base+L"\\assets\\fonts\\"+name).c_str(),FR_PRIVATE,nullptr);CoUninitialize();return halted?2:0;
 }

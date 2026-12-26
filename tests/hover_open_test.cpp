@@ -69,6 +69,20 @@ int main() {
         {   World w(scale); w.Jump(614, 54); w.Rest(200); w.Jump(610, 76); w.Rest(1000);
             Expect(w.closed == 1, "stopped between the icon and the window: closed after the grace"); }
     }
+    std::printf("-- two icons side by side, each with its window\n");
+    {   // The second icon lies on the way from the first one to its window (side column): crossed on the way there, it opens
+        // nothing; stopped on, it opens, and its delay starts at the stop. What the host does: `passing` from the other one.
+        struct Pair { World a, b; void Tick() { b.in.pointer = a.in.pointer; b.now = a.now; b.in.passing = a.in.atHover && a.machine.Travelling(a.now); b.Look(); } };
+        auto start = [](Pair& p) { p.a.in.icon = {162, 775, 238, 807}; p.a.where = {8, 527, 276, 767}; p.b.in.icon = {84, 775, 160, 807}; p.b.where = p.a.where; p.b.in.pointer = p.a.in.pointer;
+            p.a.Jump(200, 791); for (int i = 0; i < 20; ++i) { p.a.Rest(15); p.Tick(); } };
+        auto move = [](Pair& p, double x, double y, double ms) { const Point from = p.a.in.pointer; const int n = static_cast<int>(ms / 15); for (int i = 1; i <= n; ++i) { p.a.in.pointer = {from.x + (x - from.x) * i / n, from.y + (y - from.y) * i / n}; p.a.now += 15; p.a.Look(); p.Tick(); } };
+        for (const double ms : {300.0, 1200.0}) { Pair p; start(p); move(p, 60, 700, ms); move(p, 60, 700, 600);
+            Expect(p.a.opened == 1 && p.a.closed == 0 && p.b.opened == 0, "to the window over the neighbouring icon, quickly or slowly: the neighbour opens nothing"); }
+        Pair p; start(p); move(p, 120, 791, 150); const double stop = p.a.now; move(p, 120, 791, 450);
+        Expect(p.b.opened == 1 && p.b.openedAt - stop <= Timing::intentMs + Timing::travelMs + 2 * Timing::pollMs, "stopped on the neighbour: its own window opens, in its usual time");
+        Expect(p.a.closedAt < 0 || p.a.closedAt >= p.b.openedAt, "the first window is still there when the second one opens: never a gap between the two");
+        Expect(!p.b.machine.Travelling(p.b.now), "a pointer still on its icon is not on its way");
+    }
     std::printf("-- clicks and what forbids it\n");
     {   World w; w.Jump(614, 54); w.Rest(200); w.in.button = true; w.Rest(60); w.in.button = false; w.in.atHover = false; w.Rest(300);   // the host's Stay()
         w.Jump(300, 700); w.Rest(2000);

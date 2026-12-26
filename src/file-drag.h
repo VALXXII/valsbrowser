@@ -82,6 +82,14 @@ public:
     STDMETHODIMP DragLeave() override { return S_OK; }
     STDMETHODIMP Drop(IDataObject*, DWORD, POINTL, DWORD* effect) override { return None(effect); }
 };
+// The two small windows opened from the toolbar icons, Downloads and History: refused from the first time one opens, either
+// way it opens, until it is destroyed. While one takes the other's place (src/popover-morph.h) both refuse.
+class DropsRefused {
+    bool on_ = false;
+public:
+    void Opens(HWND h) { if (!on_) on_ = SUCCEEDED(NoDrop::Refuse(h)); }
+    void Destroyed(HWND h) { if (on_) { RevokeDragDrop(h); on_ = false; } }
+};
 // The drag itself: returns when it is dropped (DRAGDROP_S_DROP) or cancelled (DRAGDROP_S_CANCEL); a failure is Windows' own
 // refusal to drag the file. A target that fails with the file once the button is let go did not take it: dropped, no effect.
 // Windows' own loop: timers and posted messages go on, so the downloads and the motion do too.

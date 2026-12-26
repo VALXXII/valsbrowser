@@ -116,6 +116,36 @@ inline std::wstring Detail(const Entry& e, std::int64_t now, std::int64_t offset
     const auto when = WhenText(e.last, now, offset);
     return when.empty() ? e.host : e.host + L" · " + when;
 }
+// ---- The small window's four latest pages (src/history-popover.h) -------------------
+// The first `count` of Entries(history), without building the others.
+inline std::vector<Entry> Latest(const AddressBar::History& history, std::size_t count) {
+    std::vector<const AddressBar::Visit*> order; order.reserve(history.Items().size());
+    for (const auto& v : history.Items()) order.push_back(&v);
+    count = std::min(count, order.size());
+    // Equal times keep the history's order, as in Entries (the items are contiguous: their address is their place).
+    std::partial_sort(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(count), order.end(),
+                      [](const AddressBar::Visit* a, const AddressBar::Visit* b) { return a->last != b->last ? a->last > b->last : a < b; });
+    std::vector<Entry> out; for (std::size_t i = 0; i < count; ++i) out.push_back(MakeEntry(*order[i]));
+    return out;
+}
+// Today the time, yesterday « hier » without it, before that the full history's date.
+inline std::wstring RecentWhen(std::int64_t t, std::int64_t now, std::int64_t offset) {
+    if (t > 0 && Downloads::PeriodOf(t, now, offset) == Period::Yesterday) return TR(ago_yesterday);
+    return WhenText(t, now, offset);
+}
+// « site · when » in `room`: the site is cut with « … », what follows it is always whole. `width`: a text's width.
+template <class Width>
+std::wstring FitDetail(const std::wstring& host, const std::wstring& when, float room, Width width) {
+    const std::wstring tail = when.empty() ? std::wstring() : L" \u00b7 " + when;
+    if (host.empty()) return when;
+    if (width(host + tail) <= room) return host + tail;
+    std::size_t low = 0, high = host.size();   // the longest start of the site that fits
+    while (low < high) { const std::size_t mid = (low + high + 1) / 2; if (width(host.substr(0, mid) + L"\u2026" + tail) <= room) low = mid; else high = mid - 1; }
+    if (low > 0 && host[low - 1] >= 0xD800 && host[low - 1] <= 0xDBFF) --low;   // never half a character
+    return host.substr(0, low) + L"\u2026" + tail;
+}
+// Until the local day changes: « 14:05 » becomes « hier » under an open window.
+inline std::int64_t UntilMidnight(std::int64_t now, std::int64_t offset) { const std::int64_t day = 86400000LL, local = now + offset; return day - (local - Downloads::FloorDiv(local, day) * day); }
 inline std::wstring EmptyText(const std::wstring& query) {
     const auto q = AddressBar::Trim(query);
     return q.empty() ? std::wstring(TR(history_empty)) : TRF(history_no_results, q);

@@ -311,7 +311,7 @@ void WorkspaceShown() {
     ApplyProfileChrome(false); PublishProfileWindow();
     for (auto& t : pages) if (t) t->placedVisible = -1;   // re-placed by ApplyPages
     chrome.tabMotion.Settle(); motion.selection.Settle();
-    SyncBookmarkChrome(); DownloadsChanged(); UpdateDownloadIcon(false); historyDrawer.Changed();
+    SyncBookmarkChrome(); DownloadsChanged(); UpdateDownloadIcon(false); HistoryChanged();
     if (current >= 0 && current < static_cast<int>(pages.size())) { KeepContentTransition keep; Select(current); } else { Layout(); Update(); }   // the profile's own tab: under its switch transition
     AudioWorkspaceShown();   // item 430: the sound button of these tabs, not of those that left
     InvalidateRect(window, nullptr, FALSE); PumpModal();

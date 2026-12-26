@@ -239,7 +239,7 @@ int wmain(int argc, wchar_t** argv) {
         chromeTip.HideNow();
         // Every other button with a menu.
         chrome.latched = 'V'; Expect(ChromeTipMenuOpen('V'), "Son: muted while its popover / drawer is open"); chrome.latched = 'S'; Expect(ChromeTipMenuOpen('S'), "Réglages: muted while its drawer is open");
-        chrome.latched = 'Y'; Expect(ChromeTipMenuOpen('Y') && !ChromeTipMenuOpen('D'), "Historique: muted while its drawer is open, not the others"); chrome.latched = 0;
+        chrome.latched = 'Y'; Expect(ChromeTipMenuOpen('Y') && !ChromeTipMenuOpen('D'), "Historique: muted while its window or drawer is open, not the others"); chrome.latched = 0;
         chrome.bandOpen = 'O'; Expect(ChromeTipMenuOpen('O'), "« » » / a band folder: muted while its menu is open"); chrome.bandOpen = 0;
         chrome.profileButton.open = true; Expect(ChromeTipMenuOpen(900), "profile: muted while its menu is open"); chrome.profileButton.open = false;
         chrome.sidebarPopover = true; Expect(ChromeTipMenuOpen(NativeChrome::Chrome::SidebarMoreId), "compact « » »: muted while its popover is open"); chrome.sidebarPopover = false;
@@ -496,10 +496,10 @@ int wmain(int argc, wchar_t** argv) {
     // ---- 10. Ticket 251: Échap and the Downloads popover open at hover; a drag Windows refuses ----
     {   CloseAll(); SetForegroundWindow(window); SetFocus(window); const HWND focus = GetFocus();
         ShowDownloads(true); Expect(downloadPanel.AtHover() && GetFocus() == focus, "at hover: the Downloads popover open, the keyboard where it was");
-        const bool other = DownloadsHoverEscape('A', false), first = DownloadsHoverEscape(VK_ESCAPE, false), held = DownloadsHoverEscape(VK_ESCAPE, true); Pump(100);
+        const bool other = IconHoverEscape('A', false), first = IconHoverEscape(VK_ESCAPE, false), held = IconHoverEscape(VK_ESCAPE, true); Pump(100);
         Expect(!other && first && held && !downloadPanel.Visible() && GetFocus() == focus, "at hover: one Échap closes the popover, nobody else reads it, the keyboard stays where it was");
-        Expect(DownloadsHoverEscape(VK_ESCAPE, true) && !DownloadsHoverEscape(VK_ESCAPE, false) && !DownloadsHoverEscape(VK_ESCAPE, true), "closed: still taken while held down, then Échap is left to what it did before");
-        ShowDownloads(); Pump(100); Expect(downloadPanel.Visible() && !downloadPanel.AtHover() && !DownloadsHoverEscape(VK_ESCAPE, false), "opened by a click: its own Échap, as before"); downloadPanel.Hide(false); Pump(100);
+        Expect(IconHoverEscape(VK_ESCAPE, true) && !IconHoverEscape(VK_ESCAPE, false) && !IconHoverEscape(VK_ESCAPE, true), "closed: still taken while held down, then Échap is left to what it did before");
+        ShowDownloads(); Pump(100); Expect(downloadPanel.Visible() && !downloadPanel.AtHover() && !IconHoverEscape(VK_ESCAPE, false), "opened by a click: its own Échap, as before"); downloadPanel.Hide(false); Pump(100);
 
         Expect(contextToast.Create(instance, window, base, [] {}), "the toasts created");
         DL::Item file; file.id = 9251; file.state = DL::State::Completed; file.path = out + L"\\never there 251.pdf"; downloads.insert(downloads.begin(), file);
@@ -522,6 +522,40 @@ int wmain(int argc, wchar_t** argv) {
         SendMessageW(contextToast.WindowOf(L"DownloadDragRefusedToast"), WM_APP + 1, NativeChrome::ContextToast::Toast::ActionHit, 0); Pump(400);
         Expect(contextToast.Current().message == L"Fichier supprim\u00e9" && !contextToast.Current().detail.empty() && contextToast.Current().action.empty() && FindDownload(file.id)->missing, "« Afficher dans le dossier », the file gone meanwhile: said with what to do, its row too");
         contextToast.HideNow(); downloads.erase(downloads.begin()); DownloadsChanged(); CloseAll(); }
+    // ---- 11. Ticket 252: the History icon's small window, at the Downloads one's place, one at a time ----
+    {   CloseAll(); const bool wasFocus = settings.focusMode; settings.focusMode = false; const std::int64_t at = NativeChrome::DownloadsUI::UnixNowMs();
+        history.Clear(); for (int i = 0; i < 6; ++i) history.Record(L"https://page" + std::to_wstring(i) + L".example/", L"Page " + std::to_wstring(i), at - (6 - i) * 60000LL);
+        for (auto layout : {BrowserSettings::TabsPosition::Top, BrowserSettings::TabsPosition::Side, BrowserSettings::TabsPosition::Compact}) {
+            const std::string name = layout == BrowserSettings::TabsPosition::Top ? "top bar" : layout == BrowserSettings::TabsPosition::Side ? "side column" : "compact column";
+            settings.tabsPosition = layout; ApplyLayout(); Relayout(); Pump(400); SetForegroundWindow(window); SetFocus(window); const HWND focus = GetFocus();
+            ShowDownloads(true); Pump(60); const RECT d = Win(downloadPanel.Window()); Expect(downloadPanel.AtHover(), name + ": Downloads open at hover");
+            ShowLatestPages(true); const RECT y = historyPopover.PlaceForTest(), carried = Win(historyPopover.Window());
+            Expect(historyPopover.AtHover() && !downloadPanel.Visible() && !IsWindowVisible(downloadPanel.Window()) && chrome.latched == 'Y' && GetFocus() == focus, name + ": the History one in its place, one window at a time, the keyboard where it was");
+            Expect(y.right - y.left == Px(268) && y.bottom - y.top == Px(240) && carried.left <= y.left && carried.top <= y.top && carried.right >= y.right && carried.bottom >= y.bottom, name + ": 268 x 240, all of it in the window " + Text(y));
+            if (layout == BrowserSettings::TabsPosition::Top) Expect(y.right == d.right && y.top == d.top, name + ": exactly where the Downloads one is " + Text(d));
+            else if (chrome.SideColumn().mode == NativeChrome::Sidebar::Mode::Complete) Expect(y.left == d.left && y.bottom == d.bottom, name + ": exactly where the Downloads one is " + Text(d));
+            else { const RECT icon = RegionScreen('Y'); Expect(y.left == d.left && y.bottom == icon.bottom && d.bottom - y.bottom == RegionScreen('D').bottom - icon.bottom, name + ": level with its own icon's bottom (" + std::to_string(d.bottom - y.bottom) + " px higher)"); }
+            ShowDownloads(true); Expect(downloadPanel.AtHover() && !historyPopover.Visible() && !IsWindowVisible(historyPopover.Window()) && chrome.latched == 'D', name + ": and back");
+            { const RECT back = downloadPanel.PlaceForTest(); Expect(EqualRect(&back, &d) != FALSE, name + ": Downloads where it was"); }
+            ShowLatestPages(true); Pump(60); const bool taken = IconHoverEscape(VK_ESCAPE, false); Pump(100);
+            Expect(taken && !historyPopover.Visible() && chrome.latched == 0 && GetFocus() == focus, name + ": one \u00c9chap closes it, the keyboard stays"); (void)IconHoverEscape('A', false);
+        }
+        settings.tabsPosition = BrowserSettings::TabsPosition::Top; ApplyLayout(); Relayout(); Pump(300);
+        // The icon, Ctrl+H, « Voir tout »
+        ShowLatestPages(true); Command('Y'); Pump(60); Expect(historyPopover.Visible() && !historyPopover.AtHover() && !historyDrawer.Visible(), "a click on the icon of the window open at hover: it stays open"); historyPopover.Hide(false); Pump(60);
+        Command('Y'); Pump(60); Expect(historyPopover.Visible() && !historyPopover.AtHover() && chrome.latched == 'Y', "a click on the icon alone: the small window"); Command('Y'); Pump(60); Expect(!historyPopover.Visible() && chrome.latched == 0, "a second one closes it");
+        BYTE keys[256]{}; GetKeyboardState(keys); keys[VK_CONTROL] = 0x80; SetKeyboardState(keys); const int ctrlH = Key('H'); keys[VK_CONTROL] = 0; SetKeyboardState(keys);
+        Expect(ctrlH == HistoryCommand, "Ctrl+H: the full history's command"); Command(ctrlH); Pump(300); Expect(historyDrawer.Open() && !historyPopover.Visible() && chrome.latched == 'Y', "Ctrl+H: the full history, as before");
+        Command('Y'); Pump(500); Expect(!historyDrawer.Open() && !historyPopover.Visible(), "the icon closes the full history");
+        ShowLatestPages(false); Pump(60); historyPopover.KeyForTest(VK_UP); historyPopover.KeyForTest(VK_RETURN); Pump(300); Expect(historyDrawer.Open() && !historyPopover.Visible(), "« Voir tout »: the full history, the small window gone"); CloseAll();
+        // « x » and its « Annuler »; a page visited meanwhile
+        ShowLatestPages(false); Pump(60); auto pagesShown = [] { std::vector<std::wstring> out; for (const auto& p : historyPopover.PiecesForTest()) if (p.kind == NativeChrome::HistoryUI::PieceKind::Page && !p.leaving) out.push_back(p.entry.title); return out; };
+        Expect(pagesShown() == std::vector<std::wstring>({L"Page 5", L"Page 4", L"Page 3", L"Page 2"}), "the four latest pages, newest on top");
+        historyPopover.KeyForTest(VK_DOWN); historyPopover.KeyForTest(VK_DELETE); Pump(60); Expect(pagesShown() == std::vector<std::wstring>({L"Page 4", L"Page 3", L"Page 2", L"Page 1"}) && history.Items().size() == 5, "« x »: gone from the history, the next page comes");
+        Expect(contextToast.Visible(L"HistoryUndoToast") && contextToast.Current().action == TR(common_undo), "« Annuler » offered, as in the full history");
+        history.Record(L"https://page9.example/", L"Page 9", at); HistoryChanged(); Expect(!pagesShown().empty() && pagesShown()[0] == L"Page 9", "a page visited meanwhile comes on top"); historyPopover.Hide(false); contextToast.HideNow(); Pump(60);
+        history.Clear(); ShowLatestPages(true); Pump(60); { const RECT e = Win(historyPopover.Window()); Expect(pagesShown().empty() && e.bottom - e.top == Px(64), "no page yet: the empty window"); }
+        settings.focusMode = wasFocus; CloseAll(); }
     // ---- 6. Morph rule of « Voir tout » (pure) ----
     {   namespace DU = NativeChrome::DownloadsUI;
         Expect(DU::MorphFits({6, 0, 274, 300}, 274), "the top bar's popover over the drawer's window: it morphs");

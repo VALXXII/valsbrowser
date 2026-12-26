@@ -29,6 +29,7 @@
 #include "download-thumbnails.h"   // image rows: the picture itself (src/download-file-kind.h)
 #include "file-drag.h"             // a finished row dragged out as a file (ticket 251)
 #include "accessibility.h"
+#include "popover-morph.h"         // from one toolbar icon's small window to the next one's (ticket 252)
 
 namespace NativeChrome {
 namespace DownloadsUI {
@@ -91,6 +92,7 @@ struct Scene {
     // Drawer morph: the popover's hairline border, carried by the drawer and
     // fading out as it docks (content coordinates).
     D2D1_RECT_F frame{}; float frameRadius = 0, frameOpacity = 0;
+    bool own = true;                   // its canvas and hairline are painted here; false: by PopoverMorph, around this content
     std::int64_t nowMs = 0;
     Motion::Time now{};
 };
@@ -577,7 +579,7 @@ public:
         auto* target = chrome_.RenderTarget(); auto* brush = chrome_.SolidBrush(); if (!target || !brush || !scene.items) return;
         Prepare();
         const float c = Design::Surface::canvas;
-        target->Clear(D2D1::ColorF(c, c, c, 1));
+        if (scene.own) target->Clear(D2D1::ColorF(c, c, c, 1));
         chrome_.keyboardModality = scene.keyboard;
         const float e = Motion::Clamp(scene.entrance);
         const bool entering = dc_ && e < .999f;
@@ -630,7 +632,7 @@ public:
         target->PopAxisAlignedClip();
         if (entering) dc_->PopLayer();
         target->SetTransform(origin);
-        if (scene.frameOpacity > 0) {
+        if (scene.own && scene.frameOpacity > 0) {
             const float px = target->GetSize().width / std::max(1.f, static_cast<float>(target->GetPixelSize().width));
             auto f = scene.frame; f.left += px / 2; f.top += px / 2; f.right -= px / 2; f.bottom -= px / 2;
             chrome_.Color(1, Popup::border * scene.frameOpacity);
@@ -728,6 +730,10 @@ protected:
     virtual const wchar_t* ClassName() const = 0;
     virtual void Configure() {}
     virtual D2D1_POINT_2F Origin(Motion::Time) const { return {0, 0}; } // column offset in the window (DIP)
+    virtual void Compose(Scene& scene, const std::vector<Slot>& slots) { view_.Paint(scene, slots, SurfaceHeight()); KeyOut(scene.now); }   // one picture, between BeginDraw and EndDraw
+    virtual void Presented(Motion::Time) {}       // the picture of that time is on screen
+    virtual void TargetLost() {}                  // the window's render target goes
+    virtual bool Takes(float, float) const { return true; }   // the point of the window (DIP) is on something that shows
     virtual void KeyOut(Motion::Time) {}          // paints what the frame must not show in the key colour (the drawer, NativeUI::KeyedDrawer)
     // QC Téléchargements 12 / N3: when the list changes, what stays glides from where it shows to its new place on the
     // sections' fold (DrawerMotion::fold, foldSpring); what arrives unfolds into the room it opens (opacity, 8 DIP tuck,
@@ -856,7 +862,7 @@ protected:
         Decorate(scene); return scene;
     }
     int Hit(float x, float y, int& item) const {
-        item = -1;
+        item = -1; if (!Takes(x, y)) return 0;
         const auto origin = Origin(Motion::Now()); x -= origin.x; y -= origin.y;
         const auto scene = MakeScene(Motion::Now());
         if (!items_ || y < scene.viewTop || y >= scene.viewBottom) return 0;
@@ -1049,8 +1055,8 @@ protected:
         auto scene = MakeScene(now); auto slots = Slots(scene.now);
         if (!ghosts_.empty()) { WithGhosts(slots, scene.now); scene.items = &paintItems_; }
         target->BeginDraw();
-        view_.Paint(scene, slots, SurfaceHeight()); KeyOut(scene.now);
-        if (target->EndDraw() == D2DERR_RECREATE_TARGET) { view_.Release(); chrome_.RecreateTarget(); } else paintedAt_ = scene.now;
+        Compose(scene, slots);
+        if (target->EndDraw() == D2DERR_RECREATE_TARGET) { TargetLost(); view_.Release(); chrome_.RecreateTarget(); } else { paintedAt_ = scene.now; Presented(scene.now); }
     }
     // ---- UI Automation (the actions were reachable by pointer / keyboard only) ----------------------------------
     static constexpr UINT InvokeMessage = WM_APP + 61;
@@ -1068,12 +1074,14 @@ protected:
         case Action::Discard: return L"DownloadDiscard"; case Action::Keep: return L"DownloadKeep"; case Action::SaveAs: return L"DownloadSaveAs"; default: return L""; }
     }
 public:
+    // What the surface covers on screen.
+    virtual RECT Bounds() const { RECT r{}; if (hwnd_) GetWindowRect(hwnd_, &r); return r; }
     // The accessible tree of the surface (screen pixels), in reading order. Public: tests read it.
     std::vector<Accessibility::Node> AccessibleNodes() const {
         std::vector<Accessibility::Node> out; if (!hwnd_ || !items_) return out;
         RECT w{}; GetWindowRect(hwnd_, &w); const float k = Dpi() / 96.f; const auto origin = Origin(Motion::Now());
         auto screen = [&](Design::Box b) { return RECT{w.left + static_cast<LONG>((b.left + origin.x) * k), w.top + static_cast<LONG>((b.top + origin.y) * k), w.left + static_cast<LONG>((b.right + origin.x) * k), w.top + static_cast<LONG>((b.bottom + origin.y) * k)}; };
-        Accessibility::Node list; list.key = 3; list.role = Accessibility::Role::List; list.name = TR(downloads_history_title); list.automationId = L"DownloadList"; list.focusable = false; list.bounds = w; out.push_back(list);
+        Accessibility::Node list; list.key = 3; list.role = Accessibility::Role::List; list.name = TR(downloads_history_title); list.automationId = L"DownloadList"; list.focusable = false; list.bounds = Bounds(); out.push_back(list);
         const auto scene = MakeScene(Motion::Now()); int position = 0, count = 0;
         const auto slots = Slots(scene.now);
         for (const auto& slot : slots) if (slot.kind == SlotKind::Row && slot.opacity > .5f) ++count;
@@ -1238,7 +1246,7 @@ public:
     void InvokeNodeForTest(long long key) { if (const int hit = HitOfKey(key)) SendMessageW(hwnd_, InvokeMessage, static_cast<WPARAM>(hit), 0); }
     virtual ~Host() { Dispose(); }
     // Release Direct2D/WIC before CoUninitialize; the owner destroys the window.
-    void Dispose() { StopWaiting(); uia_.Detach(); view_.Release(); chrome_.Dispose(); tip_.Dispose(); hwnd_ = nullptr; visible_ = false; }
+    void Dispose() { StopWaiting(); uia_.Detach(); TargetLost(); view_.Release(); chrome_.Dispose(); tip_.Dispose(); hwnd_ = nullptr; visible_ = false; }
     // Closed: an icon still being read is no longer waited for, its answer is dropped.
     void StopWaiting() { if (hwnd_) Icons::Service::Get().Leave(hwnd_); }
     HWND Window() const { return hwnd_; }
@@ -1271,8 +1279,9 @@ class Popover final : public Host {
     float anchorLeft_ = -1, anchorBottom_ = 0;   // #127: opened from the column, left / bottom edges (screen px)
     // Opened by the hover (src/hover-open.h): shown without the focus, closed by the hover's rules. Stay() ends it.
     bool atHover_ = false, stayAfterDrag_ = false;
+    PopoverMorph::Morph morph_;   // it took the place of another icon's window: the frame changes from one to the other
     bool givesFrontBack_ = false;   // only while GiveFrontBack() runs
-    bool refusesDrops_ = false;     // FileDrag::NoDrop is on the window: a file let go here does nothing
+    FileDrag::DropsRefused drops_;  // a file let go here does nothing
     int Rows() const { return items_ ? std::min<int>(Panel::popoverRows, static_cast<int>(items_->size())) : 0; }
     float CardHeight() const { return const_cast<View&>(view_).CardHeight(); }
     float SettledHeight() const { if (!items_ || items_->empty()) return Panel::Height(Rows(), false); return PopoverHeight(Settled(Motion::Time{})); }
@@ -1284,12 +1293,25 @@ class Popover final : public Host {
     }
     std::vector<Slot> Settled(Motion::Time) const override { static const std::vector<Item> none; return PopoverSlots(items_ ? *items_ : none, [this](const Item& item) { return const_cast<View&>(view_).CardHeight(item); }); }
     float SurfaceHeight() const override { return Height(); }
+    // The window's own place at a height (screen pixels), and now: what it covers unless it takes another one's place.
+    RECT Rest(float height) const {
+        const int w = Px(Panel::width), h = Px(height);
+        const int x = anchorLeft_ >= 0 ? static_cast<int>(std::lround(anchorLeft_)) : static_cast<int>(std::lround(anchorRight_)) - w;
+        const int y = anchorLeft_ >= 0 ? static_cast<int>(std::lround(anchorBottom_)) - h : static_cast<int>(std::lround(anchorTop_));
+        return {x, y, x + w, y + h};
+    }
+    RECT Rest(Motion::Time now) const { return morph_.Staged() ? Rest(Height(now)) : Host::Bounds(); }
+    D2D1_POINT_2F Origin(Motion::Time now) const override { return morph_.Staged() ? morph_.Origin(Rest(now), now, Dpi()) : D2D1_POINT_2F{0, 0}; }
+    void Compose(Scene& scene, const std::vector<Slot>& slots) override { morph_.Compose(chrome_, Rest(scene.now), scene.now, Popup::border, [&](bool own, D2D1_POINT_2F at) { scene.own = own; scene.originX = at.x; scene.originY = at.y; view_.Paint(scene, slots, SurfaceHeight()); }); }
+    void Presented(Motion::Time now) override { morph_.Painted(now); }
+    void TargetLost() override { morph_.Drop(); }
+    bool Takes(float x, float y) const override { const auto now = Motion::Now(); return !morph_.Staged() || morph_.Takes(x, y, Rest(now), now, Dpi()); }
     void Decorate(Scene& scene) const override {
         scene.entrance = entrance_.Value(scene.now); scene.viewBottom = Height(scene.now) - Panel::padding / 2;
         // The hairline DWM used to draw, on the region's rounded outline.
         scene.frame = {0, 0, Panel::width, Height(scene.now)}; scene.frameRadius = Panel::radius; scene.frameOpacity = 1;
     }
-    Motion::Wake ExtraWake(Motion::Time now) const override { return entrance_.Moving(now) || height_.Moving(now) ? Motion::Frame() : Motion::Wake{}; }
+    Motion::Wake ExtraWake(Motion::Time now) const override { return entrance_.Moving(now) || height_.Moving(now) || morph_.Due() ? Motion::Frame() : Motion::Wake{}; }
     bool ActivateOther(int hit, bool) override { if (hit != ViewAllHit) return false; if (hooks_.viewAll) hooks_.viewAll(); return true; }
     const wchar_t* ClassName() const override { return L"LisiereDownloads"; }
     void Configure() override {
@@ -1298,15 +1320,13 @@ class Popover final : public Host {
     }
     void Place(Motion::Time now = Motion::Now(), bool tips = true) {
         if (!hwnd_) return;
-        const int w = Px(Panel::width), h = Px(Height(now));
-        const int x = anchorLeft_ >= 0 ? static_cast<int>(std::lround(anchorLeft_)) : static_cast<int>(std::lround(anchorRight_)) - w;
-        const int y = anchorLeft_ >= 0 ? static_cast<int>(std::lround(anchorBottom_)) - h : static_cast<int>(std::lround(anchorTop_));
-        SetWindowPos(hwnd_, HWND_TOP, x, y, w, h, SWP_NOACTIVATE);
+        const RECT r = Rest(Height(now));
+        if (morph_.Staged()) { if (morph_.Cover(hwnd_, r, Rest(height_.Target()), now)) { PaintNow(now); ValidateRect(hwnd_, nullptr); } } else SetWindowPos(hwnd_, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE);
         if (tips) RefreshTips();
     }
     LRESULT Handle(HWND h, UINT msg, WPARAM w, LPARAM l) override {
-        if (msg == WM_DPICHANGED) { Place(); return 0; }
-        if (msg == WM_DESTROY && refusesDrops_) { RevokeDragDrop(h); refusesDrops_ = false; }
+        if (msg == WM_DPICHANGED) { if (morph_.Staged()) { const auto now = Motion::Now(); morph_.Cover(h, Rest(Height(now)), Rest(height_.Target()), now, true); Invalidate(); } Place(); return 0; }
+        if (msg == WM_DESTROY) drops_.Destroyed(h);
         if (atHover_) switch (msg) {
         case WM_MOUSEACTIVATE: return MA_NOACTIVATE;   // a press may be a drag: a click in it keeps it open, at its release
         case WM_ACTIVATE:
@@ -1338,21 +1358,32 @@ public:
         items_ = items; height_.Snap(SettledHeight()); return CreateSurface(instance, owner, root, items, std::move(hooks), 0, Panel::width, Height());
     }
     // anchor: toolbar button rectangle in screen pixels; the popover's right edge aligns with it.
-    // atHover: shown without the focus (AtHover).
-    void Show(RECT anchor, bool atHover = false) {
+    // atHover: shown without the focus (AtHover). from: another icon's window still on screen (its Leave()), whose place it
+    // takes: the frame changes from that one to this one (src/popover-morph.h), no entrance; the caller then closes it.
+    void Show(RECT anchor, bool atHover = false, PopoverMorph::Leaving* from = nullptr) {
         if (!hwnd_) return;
         atHover_ = atHover;
         motion_.SetReducedMotion(Motion::PreferredReducedMotion());
         anchorRight_ = static_cast<float>(anchor.right); anchorTop_ = anchor.bottom + Px(Panel::anchorGap); anchorLeft_ = -1;
-        Open();
+        Open(from);
     }
     // From the column (#127): left edge and bottom edge in screen pixels (above the button, or right of the column).
-    void ShowFrom(float left, float bottom, bool atHover = false) {
+    void ShowFrom(float left, float bottom, bool atHover = false, PopoverMorph::Leaving* from = nullptr) {
         if (!hwnd_) return;
         atHover_ = atHover;
         anchorLeft_ = left; anchorBottom_ = bottom;
-        Open();
+        Open(from);
     }
+    // What it shows and where, for the window that takes its place (Show).
+    PopoverMorph::Leaving Leave() { return morph_.Leave(hwnd_, [this](Motion::Time now) { return Rest(now); }, [this](Motion::Time now) { PaintNow(now); ValidateRect(hwnd_, nullptr); }); }
+    Motion::Time PaintedAtForTest() const { return paintedAt_; }
+    RECT PlaceForTest() const { return Rest(Motion::Now()); }   // where its frame settles, even while it still comes from the other icon's
+    // Its frame on screen, not the window that carries it; with the place it goes to while it moves there.
+    RECT Bounds() const override { const auto now = Motion::Now(); return morph_.Bounds(Rest(now), now); }
+    const PopoverMorph::Morph& MorphForTest() const { return morph_; }
+    PopoverMorph::Picture PictureForTest(Motion::Time now) { return morph_.WholeForTest([&] { PaintNow(now); }); }
+    int HitForTest(float x, float y) const { int item = -1; return Hit(x, y, item); }
+    RECT FrameForTest(Motion::Time now) const { return morph_.Frame(Rest(now), now); }
     // Shown by the hover, and not kept open since. Busy: a drag or a menu of it goes on.
     bool AtHover() const { return visible_ && atHover_; }
     bool Busy() const { return dragging_ || menuOpen_; }
@@ -1364,18 +1395,22 @@ public:
     }
     void AtHoverForTest(bool on) { atHover_ = on; }
     void StayForTest(bool on) { stayForTest_ = on; }
-    void Open() {
+    void Open(PopoverMorph::Leaving* from = nullptr) {
         stayAfterDrag_ = false;
-        if (!refusesDrops_) refusesDrops_ = SUCCEEDED(FileDrag::NoDrop::Refuse(hwnd_));   // whichever way it opens
+        drops_.Opens(hwnd_);   // whichever way it opens
         motion_.SetReducedMotion(Motion::PreferredReducedMotion());
         focus_ = 0; keyboard_ = false; ClearPointer(); if (items_) view_.PruneIcons(*items_, true);
         auto now = Motion::Now();
-        entrance_.Snap(0); entrance_.Set(1, now, Entrance::duration, motion_.ReducedMotion(), Motion::Curve::Icon);
+        entrance_.Snap(from ? 1.f : 0.f); if (!from) entrance_.Set(1, now, Entrance::duration, motion_.ReducedMotion(), Motion::Curve::Icon);
         Relayout(now, false);   // opens at its height, nothing gliding
-        Place(); visible_ = true;
+        const bool morph = from && from->picture; morph_.End(hwnd_, Panel::radius);
+        if (morph) { tip_.Clear(); morph_.Begin(hwnd_, std::move(*from), Rest(Height(now)), anchorLeft_ >= 0, motion_.ReducedMotion()); } else Place();
+        visible_ = true;
         // Shown first without activation, painted, then activated (never at hover): never a blank frame.
-        SetWindowPos(hwnd_, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        PaintNow(); ValidateRect(hwnd_, nullptr); if (!atHover_) Activated();
+        if (!morph) SetWindowPos(hwnd_, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        PaintNow(); ValidateRect(hwnd_, nullptr); if (morph) morph_.Ready(hwnd_, [&] { PaintNow(); ValidateRect(hwnd_, nullptr); });
+        if (!atHover_) Activated();
+        if (morph) { now = Motion::Now(); morph_.Go(now); if (hooks_.schedule) hooks_.schedule(now); }
         Repoint(); Ticker(); // pointer already over the panel: reveal immediately
     }
     void Dismiss(bool keyboard) override { Hide(keyboard); }
@@ -1385,7 +1420,7 @@ public:
         if (!visible_) return;
         visible_ = false; hiddenAt = atHover_ ? 0 : GetTickCount64();   // closed by the hover: no click did it, the next one opens
         atHover_ = false; KillTimer(hwnd_, TickTimer); ClearPointer();
-        ShowWindow(hwnd_, SW_HIDE); StopWaiting();
+        ShowWindow(hwnd_, SW_HIDE); morph_.End(hwnd_, Panel::radius); StopWaiting();
         if (hooks_.closed) hooks_.closed(keyboard);
     }
     // The model changed (progress, state, list): resize to fit and repaint.
@@ -1394,13 +1429,20 @@ public:
         KeepFocusInRow(FocusOrder());
         RECT r; GetWindowRect(hwnd_, &r);
         { const auto now = Motion::Now(); if (Relayout(now, true) && hooks_.schedule) hooks_.schedule(now); }   // QC Téléchargements 12: rows and height glide (Frame)
-        if (r.bottom - r.top != Px(Height())) Place(); else RefreshTips();
+        if (morph_.Staged() || r.bottom - r.top != Px(Height())) Place(); else RefreshTips();
         Repoint(); Ticker(); // the row under the pointer may have changed
     }
     // The height glides: each frame resizes the window and presents its picture at once (one present, never a bare strip).
     void Frame(Motion::Time now) override {
         Host::Frame(now);
         if (!hwnd_ || !visible_) return;
+        if (morph_.Staged()) {   // the window stays still: a step is one present. What comes to show answers the pointer, resting or not
+            if (!morph_.Due()) return;
+            const bool seen = morph_.Seen(); PaintNow(now); ValidateRect(hwnd_, nullptr);
+            if (!morph_.Due()) RefreshTips();
+            if (!morph_.Due() || seen != morph_.Seen()) Repoint();
+            return;
+        }
         RECT r; GetWindowRect(hwnd_, &r);
         if (r.bottom - r.top != Px(Height(now))) { Place(now, !height_.Moving(now)); PaintNow(now); ValidateRect(hwnd_, nullptr); }
     }
