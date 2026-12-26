@@ -380,15 +380,20 @@ def main() -> int:
         if not only or 'focus' in only:
             HISTORY['text'] = history_of(local_pages(base, 8)); s = Session(src, out, 'focus', base, 'side', focus=True)
             try:   # the column is hidden: the pointer at the window's left edge brings it
-                time.sleep(1.0); l, t, _, bottom = rect(s.h); glide((l + 3, (t + bottom) // 2), 300); time.sleep(.8); d, opened = s.icon(), None
+                settled(s); was = u32.GetForegroundWindow() == s.h; s.front(); s.leave(); l, t, _, bottom = rect(s.h); edge = (l + 3, (t + bottom) // 2); mark = len(s.b.log()); glide(edge, 300); time.sleep(.8)
+                res['focus_first'] = {'in front by itself': was, 'column at the edge before any click': 'FOCUS edge zone' in s.b.log()[mark:]}; print('     ' + json.dumps(res['focus_first']), flush=True)
+                if not res['focus_first']['column at the edge before any click']:   # the desktop in front, then the browser again
+                    move(u32.GetSystemMetrics(0) - 60, u32.GetSystemMetrics(1) - 120); time.sleep(.1); click(); time.sleep(.5); away = u32.GetForegroundWindow() != s.h; s.front(); s.leave(); print(f'     another window in front, then back: {away}', flush=True)
+                time.sleep(.5); glide((l + 3, (t + bottom) // 2), 300); time.sleep(.8); d, opened = s.icon(), None
                 for dip in (58, 50, 40):
                     at = (d[0] - round(dip * s.s), d[1]); glide(at, 200); opened = dn.wait(lambda: s.shown(OURS), .8, .01)
                     if opened:
                         break
+                    s.grab(f'focus-none-{dip}.png', rect(s.h))   # what was under the pointer instead
                 time.sleep(.5)
                 if opened:
                     s.picture('rest'); glide(s.part(80, 1), 250); time.sleep(.8)
-                check('focus: from the column at the edge, the icon opens it, it stays under the pointer', opened and s.shown(OURS))
+                check('focus: from the column at the edge, the icon opens it, it stays under the pointer', opened and s.shown(OURS), downloads=d, last=at, said=[] if opened else s.b.log().splitlines()[-12:])
                 if opened:   # Mode Focus: the same change, the column staying there
                     glide(at, 200); time.sleep(.4); ours = rect(s.shown(OURS)); seen = watch(s, ours, lambda: (time.sleep(.1), glide(d, 60), time.sleep(.9), glide(at, 60), time.sleep(.9)), 'focus-change')
                     spots = {p[1:3] for p in seen if p[1] is not None}; check('focus: to Downloads and back: never a gap', all(p[1] is not None and p[3] for p in seen) and len(spots) > 8 and s.seen() == (True, False), looks=len(seen), places=len(spots))
