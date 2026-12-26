@@ -1,6 +1,6 @@
 """The Downloads popover opened by resting on its icon, and its files dragged out (ticket 251): real window, real pointer.
 
-    python tests/downloads/hover_drag_e2e.py --app <built app dir> --out <dir> [--only top,side,compact,focus,refused,held]
+    python tests/downloads/hover_drag_e2e.py --app <built app dir> --out <dir> [--only top,side,compact,focus,refused,held,own] [--size 1044x788]
 
 A SCREEN test: it moves the real pointer, presses keys and needs the session's desktop for itself (the server's `screen`
 queue, never the owner's computer). One browser per layout (tabs on top, normal column, compact column), one in Mode Focus,
@@ -17,6 +17,10 @@ one for a file waiting for « Conserver ».
              fast as the pointer on a hidden button only shows it, the next one acts;
   - drag:    to an Explorer folder, with and without Maj, and to a local page: copied each time, the original and its zone
              mark still there, nothing opened, a running download goes on; Échap: nothing copied;
+  - own:     a file let go on the popover it comes from, after a few pixels or more, or given up with Échap there: nothing
+             opens, no new tab, the popover stays under the pointer (open at hover or kept by a click), Windows' pointer says
+             « not allowed », and it closes after the grace once the pointer is out; dropped on another application the front
+             stays that application's. In the three layouts, and in a window of --size pixels when given;
   - refused: Windows refuses to drag (the browser's own test hook, BROWSER_TEST_DRAG): the toast, and its button that opens the
              folder;
   - held:    a popover opened by itself for « Conserver » does not close because the pointer is elsewhere.
@@ -197,8 +201,17 @@ def explorer_windows():
     u32.EnumWindows(each, 0); return found
 
 
+class CursorInfo(ctypes.Structure):
+    _fields_ = [('cbSize', W.DWORD), ('flags', W.DWORD), ('hCursor', W.HANDLE), ('pt', W.POINT)]
+
+
+def cursor():
+    c = CursorInfo(); c.cbSize = ctypes.sizeof(c); u32.GetCursorInfo(ctypes.byref(c)); return c.hCursor
+
+
 class Session:
     """One browser of one layout, its window placed at the top left of the screen."""
+    size = None   # --size: that many pixels instead of the usual ones
 
     def __init__(self, src, out, name, base, layout, focus=False, extra_settings='', extra_env=None, beside=False):
         self.name, self.out, self.base, self.layout = name, out / name, base, layout
@@ -219,7 +232,8 @@ class Session:
             work = W.RECT(); u32.SystemParametersInfoW(0x30, 0, ctypes.byref(work), 0)   # 125 and 150 %: within the screen, beside the Explorer window when there is one
             wide = round(810 * self.s) if layout == 'side' else 0   # under 800 DIP the column turns compact by itself (src/sidebar.h autoCompactBelow)
             width = min(round(860 * self.s), (work.right - 390 if beside else work.right) - 20); x = 0 if width < wide else 10
-            u32.SetWindowPos(self.h, None, x, 10, max(width, wide), min(round(700 * self.s), work.bottom - 20), 0x4)
+            width, height = self.size or (max(width, wide), min(round(700 * self.s), work.bottom - 20))
+            u32.SetWindowPos(self.h, None, x, 10, width, height, 0x4)
             time.sleep(1.2); self.front()
         except BaseException:
             self.b.close(); raise
@@ -305,8 +319,8 @@ class Session:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(); ap.add_argument('--app', required=True); ap.add_argument('--out', required=True); ap.add_argument('--only', default='')
-    a = ap.parse_args(); src, out = Path(a.app).resolve(), Path(a.out).resolve()
+    ap = argparse.ArgumentParser(); ap.add_argument('--app', required=True); ap.add_argument('--out', required=True); ap.add_argument('--only', default=''); ap.add_argument('--size', default='')
+    a = ap.parse_args(); Session.size = tuple(int(x) for x in a.size.split('x')) if a.size else None; src, out = Path(a.app).resolve(), Path(a.out).resolve()
     shutil.rmtree(out, ignore_errors=True); out.mkdir(parents=True)
     u32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     only = {n for n in a.only.split(',') if n}; res = {'checks': {}, 'failures': []}
@@ -454,12 +468,43 @@ def main() -> int:
         SLOW.set(); dn.wait(lambda: 'DOWNLOAD state=2 running.bin' in b.log(), 20)
         check(f'{n}: the running download ended normally', (s.downloads / 'running.bin').is_file() and (s.downloads / 'running.bin').stat().st_size == 8 << 20)
 
+    def own_checks(s, at, explorer):
+        """A file let go on the popover it comes from (its owner, the browser, opens the files dropped on it)."""
+        n, b = s.name, s.b; pages = lambda: sum(t.get('type') == 'page' for t in b.targets()); seen = []; cursors = set()
+        s.front(); s.rest_away(); count = pages(); u32.GetClientRect(s.h, ctypes.byref(c := W.RECT())); wide = c.right
+
+        def one(kept, dist, escape):
+            s.front(); s.rest_away(); s.open_at_hover(at)
+            if kept:
+                click(); time.sleep(.3)
+            glide(s.row(0), 150); time.sleep(.3); mark, others = len(b.log()), {h for h, _ in strangers(b.pid)}
+            a = pointer(); button(True); time.sleep(.05); glide((a[0] + dist, a[1] + min(dist // 3, 14)), 80 if dist < 20 else 250); time.sleep(.45); cursors.add(cursor())
+            if escape:
+                key(VK_ESCAPE); time.sleep(.05)
+            button(False); time.sleep(1.2); stays = bool(s.shown()); log = b.log()[mark:]
+            line = next((l for l in log.splitlines() if 'DOWNLOAD drag ' in l), ''); front = u32.GetForegroundWindow(); t0 = time.perf_counter(); move(*s.away()); gone = dn.wait(lambda: not s.shown(), 1.2, .005); ms = round((time.perf_counter() - t0) * 1000)
+            if kept:   # by a click: it stays with the pointer away, the icon closes it
+                move(*at); time.sleep(.2); click(); dn.wait(lambda: not s.shown(), 2)
+            ok = (stays and ('cancelled' if escape else 'dropped, not taken') in line and 'OPEN dropped files' not in log and pages() == count and not {h for h, _ in strangers(b.pid)} - others
+                  and (not gone if kept else bool(gone) and 270 <= ms <= 480 and front == s.h))
+            seen.append((('click ' if kept else 'hover ') + f'{dist}px' + (' Échap' if escape else ''), 'ok' if ok else [stays, line[-60:], bool(gone), ms, front == s.h, pages() - count, 'OPEN dropped files' in log]))
+            return ok
+        good = [one(kept, dist, escape) for kept in (False, True) for dist, escape in ((5, False), (10, False), (60, False), (60, True))] + [one(False, 60, e) for e in (False, True, False, True)]
+        check(f'{n}: a file let go on the popover, or given up there: nothing opens, it stays, then closes by its own rules', all(good), window=wide, seen=seen)
+        s.front(); s.rest_away(); s.open_at_hover(at); glide(s.row(0), 150); time.sleep(.3); a = pointer(); button(True); time.sleep(.05); glide((a[0] + 40, a[1] + 8), 150); time.sleep(.4); no = cursor()
+        glide(s.away(), 300); time.sleep(.5); yes = cursor(); glide((a[0] + 40, a[1] + 8), 300); time.sleep(.5); again = cursor(); key(VK_ESCAPE); button(False); time.sleep(.3)
+        check(f'{n}: over the popover the pointer says « not allowed », another one over the page', no and no == again and no != yes and no in cursors and len(cursors) == 1, popover=no, page=yes, all=sorted(cursors, key=str))
+        if explorer:   # the other application comes to the front as it takes the file: nobody takes it back from it
+            s.front(); s.rest_away(); s.open_at_hover(at); glide(s.row(0), 150); time.sleep(.3); a = pointer(); button(True); time.sleep(.05); glide((a[0] + 14, a[1] + 6), 80); time.sleep(.4); glide(files(explorer), 500); time.sleep(.5)
+            u32.SwitchToThisWindow(W.HWND(explorer), True); time.sleep(.3); its = u32.GetForegroundWindow() == explorer; button(False); time.sleep(1.5); after = u32.GetForegroundWindow()
+            check(f'{n}: dropped on another application in front: the front stays its own, the popover closes', its and after == explorer and not s.shown(), in_front=its, kept=after == explorer, shown=bool(s.shown()))
+
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Fixture); base = f'http://127.0.0.1:{srv.server_port}'
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     explorer = None; s = None
     try:
         folder = out / f'drop-{os.getpid()}'; folder.mkdir()
-        if not only or only & {'top', 'side', 'compact'}:
+        if not only or only & {'top', 'side', 'compact', 'own'}:
             subprocess.Popen(['explorer.exe', str(folder)])   # hands over to the session's own Explorer
             explorer = dn.wait(lambda: next((h for h, t in explorer_windows().items() if folder.name in t), None), 20)
             if not explorer:
@@ -493,6 +538,20 @@ def main() -> int:
             finally:
                 for vk in (VK_SHIFT, VK_CONTROL):
                     key(vk, False)
+                button(False); s.b.close()
+        for layout in ('top', 'side', 'compact'):
+            if only and 'own' not in only:
+                continue
+            s = Session(src, out, f'own-{layout}', base, layout, beside=bool(explorer))
+            try:
+                for f in FINISHED:
+                    s.download(f)
+                time.sleep(1.0); s.front(); at = s.find_icon()
+                if check(f'own-{layout}: the Downloads icon found', at):
+                    own_checks(s, at, explorer)
+                for p in folder.iterdir():
+                    p.unlink()
+            finally:
                 button(False); s.b.close()
         for name, layout, by_click in (('refused', 'top', False), ('refused-side', 'side', True)):   # the second: the popover, kept by a click, over the page's corner where the toast is
             if only and 'refused' not in only:

@@ -799,6 +799,49 @@ static int FailureTipChecks(const std::wstring& root) {
 
 // ---- QA 16/12 Téléchargements N1: a « Conserver » whose file could not be placed: kept aside, or not kept ----
 // ---- ticket 251: a finished row dragged out as a file, the popover opened at hover ----
+// The front, asked for as a click would give it. Windows may refuse it to a program started in the background, and gives none
+// on a desktop that is not displayed: what depends on it then says NOT PLAYED, never « ok ».
+static bool TakeFront(HWND h) {
+    SetForegroundWindow(h); const HWND other = GetForegroundWindow(); if (other == h) return true;
+    const DWORD thread = other ? GetWindowThreadProcessId(other, nullptr) : 0, mine = GetCurrentThreadId();
+    if (thread && thread != mine && AttachThreadInput(mine, thread, TRUE)) { SetForegroundWindow(h); AttachThreadInput(mine, thread, FALSE); }
+    return GetForegroundWindow() == h;
+}
+// The end of a drag without a hand: Windows' own drag loop, the button let go at once where the real pointer is (never moved
+// here: the windows come under it). The button is this thread's own idea of it, never the real one.
+static void Button(bool down) { BYTE keys[256]{}; GetKeyboardState(keys); keys[VK_LBUTTON] = down ? 0x80 : 0; SetKeyboardState(keys); }
+struct LetGo final : IDropSource {
+    HWND on; POINT at; LetGo(HWND window, POINT point) : on(window), at(point) {}
+    DWORD shown = 99; std::atomic<int> told{0};   // the last effect Windows showed at the pointer (no operation is « not allowed »), how many times
+    STDMETHODIMP QueryInterface(REFIID id, void** out) override { *out = id == IID_IUnknown || id == IID_IDropSource ? this : nullptr; return *out ? S_OK : E_NOINTERFACE; }
+    STDMETHODIMP_(ULONG) AddRef() override { return 2; }
+    STDMETHODIMP_(ULONG) Release() override { return 1; }
+    STDMETHODIMP QueryContinueDrag(BOOL, DWORD keys) override { return keys & MK_LBUTTON ? S_OK : WindowFromPoint(at) == on ? DRAGDROP_S_DROP : DRAGDROP_S_CANCEL; }
+    STDMETHODIMP GiveFeedback(DWORD effect) override { shown = effect; if (++told > 1) Button(false); return DRAGDROP_S_USEDEFAULTCURSORS; }
+};
+// `on`: the window that must be under the pointer, now and all along; never a drop on a window that is not this test's.
+static HRESULT DropHere(HWND on, PCIDLIST_ABSOLUTE pidl, DWORD* effect, DWORD* shown) {
+    *effect = *shown = 99; POINT at{}; GetCursorPos(&at); if (const HWND under = WindowFromPoint(at); under != on) { wchar_t name[80]{}; GetClassNameW(under, name, 80); std::printf("     another window under the pointer: %ls\n", name); return E_ABORT; }
+    IDataObject* data = nullptr; if (FAILED(FileDrag::Ole()) || FAILED(FileDrag::DataObject(pidl, &data))) return E_FAIL;
+    // Windows' loop waits for the mouse: moves on the spot, sent to the window that holds it. It drops where the move says, not
+    // where the pointer is: without the place it is the screen's corner, another program's window.
+    LetGo source(on, at); std::atomic<bool> over{false}; const DWORD thread = GetCurrentThreadId();
+    std::thread hand([&] { const ULONGLONG limit = GetTickCount64() + 10000; HWND holds = nullptr;
+        while (!over) {
+            GUITHREADINFO info{}; info.cbSize = sizeof(info); if (GetGUIThreadInfo(thread, &info) && info.hwndCapture) holds = info.hwndCapture;
+            POINT p = at; if (holds && ScreenToClient(holds, &p)) PostMessageW(holds, WM_MOUSEMOVE, source.told > 1 ? 0 : MK_LBUTTON, MAKELPARAM(p.x, p.y));
+            if (GetTickCount64() > limit) { std::printf("FAIL drag: Windows' drag loop never ended (told %d times, capture %p)\n", source.told.load(), static_cast<void*>(info.hwndCapture)); std::fflush(stdout); ExitProcess(3); }   // never a run stopped for good
+            Sleep(5); } });
+    Button(true); const HRESULT hr = DoDragDrop(data, &source, FileDrag::Effects, effect);
+    Button(false); over = true; hand.join(); data->Release(); *shown = source.shown; for (DWORD* e : {effect, shown}) *e &= ~static_cast<DWORD>(DROPEFFECT_SCROLL);
+    return hr;
+}
+// The browser's part: it owns the popover and opens the files dropped on it.
+static int filesDropped = 0;
+static LRESULT CALLBACK OwnerProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
+    if (msg == WM_DROPFILES) { filesDropped += static_cast<int>(DragQueryFileW(reinterpret_cast<HDROP>(w), 0xFFFFFFFF, nullptr, 0)); DragFinish(reinterpret_cast<HDROP>(w)); return 0; }
+    return DefWindowProcW(h, msg, w, l);
+}
 static int DragChecks(const std::wstring& root, const std::wstring& out) {
     namespace UI = NativeChrome::DownloadsUI;
     int failures = 0; auto expect = [&](bool ok, const char* what) { std::printf("%s %s\n", ok ? "ok  " : "FAIL", what); if (!ok) ++failures; };
@@ -832,17 +875,19 @@ static int DragChecks(const std::wstring& root, const std::wstring& out) {
         auto none = FileDrag::Ask(out + L"\\never there.bin", nullptr, WM_NULL, 0); pump(5000, [&] { return none->state != FileDrag::Probe::Asking; });
         expect(none->state == FileDrag::Probe::Gone && !none->pidl, "drag: a file that is not there is said gone");
     }
-    WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"DownloadDragTestOwner"; RegisterClassW(&wc);
-    HWND owner = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"", WS_POPUP, -12000, -12000, 10, 10, nullptr, nullptr, wc.hInstance, nullptr);
+    WNDCLASSW wc{}; wc.lpfnWndProc = OwnerProc; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"DownloadDragTestOwner"; RegisterClassW(&wc);
+    HWND owner = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"", WS_POPUP, -12000, -12000, 10, 10, nullptr, nullptr, wc.hInstance, nullptr); DragAcceptFiles(owner, TRUE);
     std::vector<Item> items(3);
     items[0].id = 1; items[0].state = State::Completed; items[0].path = file;
     items[1].id = 2; items[1].state = State::InProgress; items[1].received = 10; items[1].total = 100; items[1].path = L"C:\\d\\running.zip";
     items[2].id = 3; items[2].state = State::Completed; items[2].path = out + L"\\never there.bin";
-    std::vector<std::pair<int, Action>> fired; int drags = 0, gone = 0, ended = 0; HRESULT refuse = S_OK, told = S_OK; std::wstring dragged; bool stayed = false, busy = false; UI::Popover pop; UI::Drawer drawer;
+    std::vector<std::pair<int, Action>> fired; int drags = 0, gone = 0, ended = 0; HRESULT refuse = S_OK, told = S_OK; std::wstring dragged; bool stayed = false, busy = false, letGo = false, inFront = false; DWORD took = 0, shown = 0; HWND comes = nullptr; UI::Popover pop; UI::Drawer drawer;
     UI::Host::Hooks hooks; hooks.schedule = [](Motion::Time) {}; hooks.action = [&](int id, Action a) { fired.push_back({id, a}); };
     hooks.fileGone = [&](int id) { gone = id; }; hooks.dragged = [&](int, HRESULT hr, DWORD) { ++ended; told = hr; };
     hooks.drag = [&](HWND, PCIDLIST_ABSOLUTE pidl, DWORD* effect) -> HRESULT {
-        ++drags; wchar_t p[MAX_PATH]{}; SHGetPathFromIDListW(pidl, p); dragged = p; busy = pop.Busy();
+        ++drags; wchar_t p[MAX_PATH]{}; SHGetPathFromIDListW(pidl, p); dragged = p; busy = pop.Busy(); inFront = GetForegroundWindow() == pop.Window();
+        if (letGo) { const HRESULT hr = DropHere(pop.Window(), pidl, effect, &shown); took = *effect; return hr; }
+        if (comes) { SetForegroundWindow(comes); *effect = DROPEFFECT_COPY; return DRAGDROP_S_DROP; }   // the other program that took the file comes to the front
         SendMessageW(pop.Window(), WM_ACTIVATE, WA_INACTIVE, 0); stayed = pop.Visible();   // another program comes to the front during the gesture
         if (FAILED(refuse)) return refuse;
         *effect = DROPEFFECT_COPY; return DRAGDROP_S_DROP; };
@@ -873,15 +918,64 @@ static int DragChecks(const std::wstring& root, const std::wstring& out) {
         // Opened at hover: no activation by a press, still so after a drag; a click in it keeps it open.
         pop.AtHoverForTest(true);
         expect(pop.AtHover() && SendMessageW(pop.Window(), WM_MOUSEACTIVATE, reinterpret_cast<WPARAM>(owner), MAKELPARAM(HTCLIENT, WM_LBUTTONDOWN)) == MA_NOACTIVATE, "at hover: a press does not take the focus");
+        const HWND before = GetForegroundWindow(); TakeFront(owner);   // the browser in front, as when its popover opens
         gesture(pop, 1, 40, 5000); expect(drags == 1 && pop.AtHover(), "at hover: a drag leaves it at hover (the pointer out: the grace, then it closes)");
+        const bool gaveBack = inFront; if (gaveBack) expect(GetForegroundWindow() == owner, "at hover: after the drag the browser is in front again");
+        else std::printf("NOT PLAYED  at hover: a drag leaves it at hover while it gives the front back: Windows did not let this test have the front\n");
+        const HWND other = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"", WS_POPUP, -12000, -12000, 10, 10, nullptr, nullptr, wc.hInstance, nullptr);
+        if (gaveBack) {
+            comes = other; gesture(pop, 1, 40, 5000); comes = nullptr;
+            expect(drags == 1 && inFront && GetForegroundWindow() == other && pop.AtHover(), "at hover: another program took the file and the front: the front stays its own");
+            TakeFront(owner); pop.AtHoverForTest(true); gesture(pop, 1, 40, 5000);
+        }
+        SendMessageW(pop.Window(), WM_ACTIVATE, WA_INACTIVE, 0); expect(!pop.Visible(), "at hover: the front lost after the drag, a click elsewhere: it closes, as before");
+        DestroyWindow(other); pop.ShowForTest(Panel::width, Panel::Height(3, true)); pop.AtHoverForTest(true);
         pop.Hide(false); expect(!pop.AtHover() && pop.hiddenAt == 0, "closed by the hover: the next click on the icon opens it");
         pop.ShowForTest(Panel::width, Panel::Height(3, true)); pop.AtHoverForTest(true);
         SendMessageW(pop.Window(), WM_LBUTTONDOWN, MK_LBUTTON, at(pop, 2, 0)); SendMessageW(pop.Window(), WM_LBUTTONUP, 0, at(pop, 2, 0));
         expect(pop.Visible() && !pop.AtHover(), "at hover: a click in it keeps it open, as after a click on the icon");
         pop.AtHoverForTest(true); pop.Stay(); expect(!pop.AtHover() && pop.Visible(), "at hover, then a click on the icon or a file to decide on: it stays");
         pop.Hide(false); drawer.Hide(false, false);
+        // Let go on the popover itself: nothing opens, it stays. Opened from the toolbar, the column and the compact column, at
+        // hover and by a click, over a browser window of the usual size and of the release runner's (1044 x 788, all its screen allows).
+        POINT hand{}; GetCursorPos(&hand); letGo = true; int played = 0; std::string wrong; items[2].path = file;
+        auto lost = [&](const std::string& what) { wrong += (wrong.empty() ? "" : "; ") + what; };
+        for (const SIZE size : {SIZE{1180, 815}, SIZE{1044, 788}}) for (const char* from : {"toolbar", "column", "compact column"}) for (const bool hover : {true, false}) for (const int id : {1, 3}) {
+            RECT o{0, 0, size.cx, size.cy}; const auto px = [&](float dip) { return static_cast<int>(dip * k); };
+            auto open = [&] {   // src/main.cpp ShowDownloads, the three layouts
+                SetWindowPos(owner, HWND_TOPMOST, o.left, o.top, size.cx, size.cy, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                if (from[0] == 't') pop.Show({o.right - px(6 + 28), o.top + px(48), o.right - px(6), o.top + px(84 - Panel::anchorGap)}, hover);
+                else pop.ShowFrom(static_cast<float>(o.left + px(from[2] == 'l' ? 8.f : 48.f)), static_cast<float>(o.bottom - px(from[2] == 'l' ? 48.f : 40.f)), hover);
+                SetWindowPos(pop.Window(), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); };
+            TakeFront(owner); open(); RECT r{}; GetWindowRect(pop.Window(), &r); const LPARAM row = at(pop, id, 0);
+            pop.Hide(false); OffsetRect(&o, hand.x - r.left - GET_X_LPARAM(row), hand.y - r.top - GET_Y_LPARAM(row)); open(); pump(30, [] { return false; });
+            for (const float dx : {5.f, 10.f, 40.f}) {
+                const std::string where = std::string(from) + (hover ? " at hover" : " by a click") + ", row " + std::to_string(id) + ", " + std::to_string(static_cast<int>(dx)) + " DIP, window " + std::to_string(size.cx);
+                if (WindowFromPoint(hand) != pop.Window()) { lost(where + ": another window over the popover"); continue; }
+                filesDropped = 0; took = 99; shown = 99; told = E_FAIL; gesture(pop, id, dx, 5000); pump(60, [] { return false; }); ++played;
+                if (drags != 1 || !fired.empty()) lost(where + ": not one drag, or the row acted");
+                if (filesDropped) lost(where + ": the browser opens the file");
+                if (took != DROPEFFECT_NONE || shown != DROPEFFECT_NONE) lost(where + ": taken, or the pointer does not say « not allowed »");
+                if (!pop.Visible() || pop.Busy() || pop.AtHover() != hover) lost(where + ": it closed, or changed how it stays");
+            }
+            if (id == 3) {   // the same from another program (Explorer): no drag of ours goes on
+                auto probe = FileDrag::Ask(file, nullptr, WM_NULL, 0); pump(5000, [&] { return probe->state != FileDrag::Probe::Asking; });
+                filesDropped = 0; DWORD effect = 99; DropHere(pop.Window(), probe->pidl, &effect, &shown); pump(60, [] { return false; });
+                if (filesDropped || effect != DROPEFFECT_NONE || shown != DROPEFFECT_NONE || !pop.Visible()) lost(std::string(from) + ": a file from another program is taken, or it closed");
+                pop.Hide(false); SetWindowPos(owner, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); filesDropped = 0;
+                DropHere(owner, probe->pidl, &effect, &shown); pump(60, [] { return false; });   // the popover closed: the browser window is under the pointer
+                if (filesDropped != 1) lost(std::string(from) + ": a file dropped on the browser itself no longer opens");
+            }
+            pop.Hide(false);
+        }
+        if (!wrong.empty()) std::printf("     %s\n", wrong.c_str());
+        expect(played == 72 && wrong.empty(), "let go on the popover, 5, 10 or 40 DIP away, at hover or not, from everywhere it opens: no file opens, it stays, « not allowed »; the browser itself still takes files");
+        expect(FileDrag::NoDrop::alive == 1, "one drop target for the popover, however often it opened"); letGo = false;
+        expect(GetAncestor(pop.Window(), GA_ROOTOWNER) == owner, "the popover is still one of the browser's windows (its keyboard, its frames, its tips ask for that)");
+        ShowWindow(owner, SW_HIDE); if (before && IsWindow(before)) SetForegroundWindow(before);
     }
-    pop.Dispose(); drawer.Dispose(); DestroyWindow(owner); DeleteFileW(file.c_str());
+    const HWND window = pop.Window(); DestroyWindow(owner); expect(!IsWindow(window) && FileDrag::NoDrop::alive == 0, "the popover's window gone with the browser's: its drop target too, no reference left");
+    pop.Dispose(); drawer.Dispose(); DeleteFileW(file.c_str());
     return failures;
 }
 static int KeptAsideChecks(const std::wstring& root) {
