@@ -1,10 +1,23 @@
 {
   "version": "0.6.3",
-  "ajouts": [],
+  "ajouts": [
+    {
+      "fr": "Survolez l’icône Historique : vos quatre dernières pages s’affichent.",
+      "en": "Rest the pointer on the History icon: your four latest pages show."
+    }
+  ],
   "corrections": [
+    {
+      "fr": "Historique abîmé : Browser le répare et garde toutes les pages lisibles.",
+      "en": "Damaged history: Browser repairs it and keeps every page it can read."
+    },
     {
       "fr": "Après une mise à jour, cherchez la suivante sans relancer Browser.",
       "en": "After an update, you can look for the next one without restarting Browser."
+    },
+    {
+      "fr": "Mode Focus : vous retrouvez la colonne même si Browser s’est ouvert derrière.",
+      "en": "Focus mode: you get the column back even if Browser opened behind a window."
     }
   ]
 }
