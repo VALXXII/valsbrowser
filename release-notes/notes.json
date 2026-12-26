@@ -16,8 +16,8 @@
       "en": "After an update, you can look for the next one without restarting Browser."
     },
     {
-      "fr": "Mode Focus : vous retrouvez la colonne même si Browser s’est ouvert derrière.",
-      "en": "Focus mode: you get the column back even if Browser opened behind a window."
+      "fr": "Mode Focus : la colonne revient même si Browser s’est ouvert derrière.",
+      "en": "Focus mode: the column comes back even if Browser opened behind."
     }
   ]
 }
