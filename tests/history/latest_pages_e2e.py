@@ -20,7 +20,8 @@ One browser per layout: tabs on top (light page), normal column (dark page), com
   - pictures: the three layouts at the mockup's size, light and dark page, with the mockup's pages;
   - focus:   Mode Focus: from the column at the window's edge, the icon opens it, it stays under the pointer;
   - few:     the last page removed: the empty window; damaged: a file with unreadable lines shows its readable pages, one
-             that is not a history shows none; full: a history of 1000 pages opens as fast.
+             whose first line is wrong too (damaged as well since ticket 255); the file of a newer Browser (« browser-history
+             <a greater number> ») shows none and is never touched; full: a history of 1000 pages opens as fast.
 
 The history is a fake file written before the start; the pages that are opened are all on 127.0.0.1. Isolation: that of
 tests/downloads/held_download_e2e.py (throwaway copy of the app, sealed home, agent guard, KILL_ON_JOB_CLOSE job).
@@ -401,9 +402,10 @@ def main() -> int:
             finally:
                 s.b.close()
         good = local_pages(base, 3)
-        for name, text, expected in (('few', '', None), ('damaged', history_of(good[:2]) + 'not a line\n\x01\x02\n9\t9\n' + history_of(good[2:])[len('browser-history 1\n'):], 3), ('foreign', 'something else\n' + history_of(good), 0),
+        for name, text, expected in (('few', '', None), ('damaged', history_of(good[:2]) + 'not a line\n\x01\x02\n9\t9\n' + history_of(good[2:])[len('browser-history 1\n'):], 3), ('foreign', 'something else\n' + history_of(good), 3),
+                                     ('newer', history_of(good).replace('browser-history 1', 'browser-history 2', 1), 0),
                                      ('full', history_of([(f'{base}/p{i}', f'Page p{i}', int(time.time() * 1000) + 3600000 - i * 1000) for i in range(1000)]), 4)):
-            if only and name not in only and not (name == 'foreign' and 'damaged' in only):
+            if only and name not in only and not (name in ('foreign', 'newer') and 'damaged' in only):
                 continue
             HISTORY['text'] = text; s = Session(src, out, name, base, 'top')
             try:
@@ -417,7 +419,10 @@ def main() -> int:
                     glide(s.part(80, 0), 150); time.sleep(.3); glide(s.part(234, 0), 100); time.sleep(.4); click(); time.sleep(1.0); r = rect(s.shown(OURS)) if s.shown(OURS) else (0, 0, 0, 0); s.picture('empty') if s.shown(OURS) else None
                     check('few: the last page removed, the empty window', height == 96 and round((r[3] - r[1]) / s.s) == 64, empty=r, **seen)
                 else:   # the readable pages, and the page this browser just opened
-                    check(f'{name}: {expected} readable pages of the file and the one just opened, no message', height == 48 * (expected + 1) + 48, **seen)
+                    check(f'{name}: {expected} readable pages of the file and the one just opened', height == 48 * (expected + 1) + 48, **seen)
+                if name == 'newer':
+                    path = s.b.app / 'history'; s.b.close_window()   # the exit saves too
+                    check('newer: the file of a newer Browser as it was, nothing beside it, after the exit too', path.read_bytes() == text.encode() and [p.name for p in path.parent.glob('history*')] == ['history'], files=[p.name for p in path.parent.glob('history*')])
             finally:
                 s.b.close()
     except Exception as e:   # noqa: BLE001 - reported as a failure
