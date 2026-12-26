@@ -122,8 +122,8 @@ class Session(H.Session):
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(); ap.add_argument('--app', required=True); ap.add_argument('--out', required=True); ap.add_argument('--only', default='')
-    a = ap.parse_args(); src, out = Path(a.app).resolve(), Path(a.out).resolve()
+    ap = argparse.ArgumentParser(); ap.add_argument('--app', required=True); ap.add_argument('--out', required=True); ap.add_argument('--only', default=''); ap.add_argument('--size', default='', help='1044x788: all that a screen of 1024 x 768 allows')
+    a = ap.parse_args(); Session.size = tuple(int(v) for v in a.size.split('x')) if a.size else None; src, out = Path(a.app).resolve(), Path(a.out).resolve()
     shutil.rmtree(out, ignore_errors=True); out.mkdir(parents=True); u32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     only = {n for n in a.only.split(',') if n}; res = {'checks': {}, 'failures': []}; before = pointer()
     anim = W.BOOL(); u32.SystemParametersInfoW(0x1042, 0, ctypes.byref(anim), 0)   # read only
@@ -146,6 +146,7 @@ def main() -> int:
         else:
             ok = ours[0] == theirs[0] and abs((theirs[3] - ours[3]) - (d[1] - y[1])) <= 1
         check(f'{s.name}: the window at its place, 268 x 240 at this scale', ok and all(abs(p - q) <= 1 for p, q in zip(size, want)), ours=ours, downloads=theirs, scale=s.s)
+        l, t, r, b = rect(s.h); check(f'{s.name}: both whole inside the browser window', all(l <= q[0] and t <= q[1] and q[2] <= r and q[3] <= b for q in (ours, theirs)), window=(l, t, r, b))
 
     def change(s, y, d):
         """Each instant of the change is looked at every 2 ms: windows on screen."""

@@ -15,10 +15,11 @@ static UINT DpiForTest(HWND) { return testDpi; }
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <functional>
+#include <thread>
 #include <type_traits>
 #include "../../src/download-panel.h"
 #include "../../src/history-popover.h"
-#include "../downloads/drop_here.h"
 
 using namespace NativeChrome;
 namespace Panel = NativeChrome::Downloads::Panel;
@@ -30,10 +31,13 @@ static int H(const RECT& r) { return r.bottom - r.top; }
 static bool Same(const RECT& a, const RECT& b) { return EqualRect(&a, &b) != FALSE; }
 
 // The two windows' own places, in pixels: Downloads (one file less than History has pages) and History.
-struct Layout { const char* name; bool bottom; float dBottom, hBottom; };   // bottoms when the bottom is fixed; tops otherwise
+struct Layout { const char* name; bool bottom; float dBottom, hBottom, left = 300; };   // bottoms when the bottom is fixed; tops otherwise
 static const Layout layouts[] = {{"top", false, 94, 94}, {"side", true, 662, 662}, {"compact", true, 670, 634}};
+// Where src/main.cpp opens them in a browser window of 1044 x 788, all that the release runner's screen (1024 x 768) allows.
+static const Layout narrow[] = {{"top, window of 1044", false, 84, 84, 770}, {"side, window of 1044", true, 740, 740, 8}, {"compact, window of 1044", true, 748, 712, 48}};
+static const RECT narrowWindow{0, 0, 1044, 788};
 static RECT Place(const Layout& l, bool history, float height, float k) {
-    const LONG x = std::lround(300 * k), w = std::lround(Panel::width * k), h = std::lround(height * k), y = std::lround((history ? l.hBottom : l.dBottom) * k);
+    const LONG x = std::lround(l.left * k), w = std::lround(Panel::width * k), h = std::lround(height * k), y = std::lround((history ? l.hBottom : l.dBottom) * k);
     return l.bottom ? RECT{x, y - h, x + w, y} : RECT{x, y, x + w, y + h};
 }
 
@@ -151,8 +155,8 @@ struct Duo {
     ~Duo() { const HWND a = d.Window(), b = h.Window(); d.Dispose(); h.Dispose(); if (a) DestroyWindow(a); if (b) DestroyWindow(b); DestroyWindow(owner); }
     // As ShowDownloads / ShowLatestPages, opened at hover.
     void Show(bool history, PM::Leaving* from) {
-        const float at = history ? l.hBottom : l.dBottom; const RECT anchor{300, 0, 568, static_cast<LONG>(at) - static_cast<LONG>(Panel::anchorGap)};
-        if (history) { if (l.bottom) h.ShowFrom(300, at, true, from); else h.Show(anchor, true, from); } else { if (l.bottom) d.ShowFrom(300, at, true, from); else d.Show(anchor, true, from); }
+        const float at = history ? l.hBottom : l.dBottom; const LONG x = static_cast<LONG>(l.left); const RECT anchor{x, 0, x + 268, static_cast<LONG>(at) - static_cast<LONG>(Panel::anchorGap)};
+        if (history) { if (l.bottom) h.ShowFrom(l.left, at, true, from); else h.Show(anchor, true, from); } else { if (l.bottom) d.ShowFrom(l.left, at, true, from); else d.Show(anchor, true, from); }
     }
     void Close(bool history) { if (history) h.Hide(false); else d.Hide(false); }
     PM::Leaving Change(bool toHistory) { PM::Leaving from = toHistory ? d.Leave() : h.Leave(), kept = from; Show(toHistory, &from); Close(!toHistory); return kept; }
@@ -177,9 +181,9 @@ static bool Alike(const PM::Picture& drawn, int x, int y, const PM::Picture& pla
 static bool Shown(HWND h) { return IsWindowVisible(h) != FALSE; }
 static bool Layered(HWND h) { return (GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_LAYERED) != 0; }
 
-static void WindowChecks(const std::wstring& root) {
+template <size_t N> static void WindowChecks(const std::wstring& root, const Layout (&places)[N]) {
     const float k = testDpi / 96.f; const std::string scale = " " + std::to_string(testDpi * 100 / 96) + " %"; const bool still = Motion::PreferredReducedMotion(); if (still) std::printf("     Windows asks for less motion here: the moving frames are not seen by this run\n");
-    for (const auto& l : layouts) {
+    for (const auto& l : places) {
         const std::string name = std::string(l.name) + scale + ": "; Duo w(root, l, 1, 4); RECT own[2]{};
         for (const bool history : {false, true}) { w.Show(history, nullptr); GetWindowRect(w.Of(history), &own[history]); Expect(!Layered(w.Of(history)) && !w.MorphOf(history).Staged(), name + "opened as usual: an ordinary window"); w.Close(history); }
         w.Show(false, nullptr); for (int i = 0; i < 60; ++i) { w.d.Frame(Motion::Now()); Sleep(4); }
@@ -190,9 +194,10 @@ static void WindowChecks(const std::wstring& root) {
             RECT window{}; GetWindowRect(hwnd, &window); Expect(Same(window, stage) && PM::Inside(stage, left.frame) && PM::Inside(stage, own[toHistory]), way + "it covers both places and does not move");
             const float x = (own[toHistory].left - stage.left) / k + 120, y = (own[toHistory].top - stage.top) / k + Panel::RowTop(0) + 10; auto hit = [&] { return toHistory ? w.h.HitForTest(x, y) : w.d.HitForTest(x, y); };
             if (!still) Expect(hit() == 0, way + "nothing to click in what fades away");
-            RECT last = left.frame; int frames = 0, jump = 0; bool moved = false, oneWay = true;
-            while (morph.Due() && frames < 1000) { w.Step(toHistory); const RECT f = w.Frame(toHistory, Motion::Now()); jump = std::max({jump, std::abs(static_cast<int>(f.top - last.top)), std::abs(static_cast<int>(f.bottom - last.bottom))}); oneWay = oneWay && f.right == last.right; moved = moved || !Same(f, last); last = f; ++frames; Sleep(4); }
+            RECT last = left.frame; int frames = 0, jump = 0; bool moved = false, oneWay = true, whole = true;
+            while (morph.Due() && frames < 1000) { w.Step(toHistory); const RECT f = w.Frame(toHistory, Motion::Now()); jump = std::max({jump, std::abs(static_cast<int>(f.top - last.top)), std::abs(static_cast<int>(f.bottom - last.bottom))}); oneWay = oneWay && f.right == last.right; moved = moved || !Same(f, last); whole = whole && PM::Inside(narrowWindow, f) && PM::Inside(stage, f); last = f; ++frames; Sleep(4); }
             GetWindowRect(hwnd, &window); Expect(!morph.Due() && Same(w.Frame(toHistory, Motion::Now()), own[toHistory]) && Same(window, stage) && oneWay && (still || moved), way + "it lands on the usual place (" + std::to_string(frames) + " pictures, largest step " + std::to_string(jump) + " px)");
+            if (l.left != 300) Expect(whole && PM::Inside(narrowWindow, stage), way + "never out of the browser's window");
             Expect(hit() != 0, way + "landed: what shows can be clicked, where it shows"); const RECT b = toHistory ? w.h.Bounds() : w.d.Bounds(); Expect(Same(b, own[toHistory]), way + "the pointer and the screen reader are given the frame, not the window");
             const auto nodes = toHistory ? w.h.AccessibleNodes() : w.d.AccessibleNodes(); bool placed = !nodes.empty(); for (const auto& n : nodes) placed = placed && PM::Inside(own[toHistory], n.bounds); Expect(placed, way + "everything a screen reader reads is inside it");
         }
@@ -252,18 +257,55 @@ static void WindowChecks(const std::wstring& root) {
     }
     {   // Less motion asked for
         Motion::SetAppReducedMotion(true);
-        for (const auto& l : layouts) {   // turned on the way too: each at its place at once, never in between, one window
+        for (const auto& l : places) {   // turned on the way too: each at its place at once, never in between, one window
             Duo v(root, l, 1, 4); RECT own[2]{}; for (const bool history : {true, false}) { v.Show(history, nullptr); GetWindowRect(v.Of(history), &own[history]); if (history) v.Close(true); }
             bool on = false, placed = true, single = true; for (int i = 0; i < 6; ++i) { on = !on; v.Change(on); single = single && Shown(v.Of(on)) && !Shown(v.Of(!on)); const auto until = Motion::Now() + Motion::Milliseconds(20 + 20 * i); while (Motion::Now() < until) { placed = placed && Same(v.Frame(on, Motion::Now()), own[on]); v.Step(on); Sleep(4); } }
             v.Run(on); Expect(placed && single && Same(v.Frame(on, Motion::Now()), own[on]), std::string(l.name) + scale + ": reduced motion, turned six times on the way: always at its own place, one window");
         }
-        Duo w(root, layouts[2], 1, 4); RECT own{}; w.Show(true, nullptr); GetWindowRect(w.Of(true), &own); w.Close(true);
+        Duo w(root, places[2], 1, 4); RECT own{}; w.Show(true, nullptr); GetWindowRect(w.Of(true), &own); w.Close(true);
         w.Show(false, nullptr); w.Change(true); Expect(Same(w.Frame(true, Motion::Now()), own) && w.MorphOf(true).Due(), "reduced motion: at its place at once, the content fades"); const auto from = Motion::Now(); w.Run(true);
         const double took = std::chrono::duration<double, std::milli>(Motion::Now() - from).count(); Expect(took < 400 && !w.MorphOf(true).Due(), "reduced motion: a short fade (" + std::to_string(static_cast<int>(took)) + " ms)"); Motion::SetAppReducedMotion(false);
     }
 }
 
 // ---- What is let go on them (ticket 252): it does not open, the page under them never hears of it, the window stays ----
+// The end of a drag without a hand: Windows' own drag loop, the button let go where the test says; the real
+// pointer never moves, and the button is this thread's own idea of it. As in tests/downloads/download_panel_test.cpp, on this
+// test's own desktop: no other program is there.
+static void Button(bool down) { BYTE keys[256]{}; GetKeyboardState(keys); keys[VK_LBUTTON] = down ? 0x80 : 0; SetKeyboardState(keys); }
+struct LetGo final : IDropSource {
+    HWND on; POINT at; LetGo(HWND window, POINT point) : on(window), at(point) {}
+    std::function<HWND()> goOn;   // each time Windows shows the effect: null goes on with the drag, a window lets go on it
+    std::atomic<bool> over{false};
+    DWORD shown = 99; std::atomic<int> told{0};   // the last effect Windows showed at the pointer (no operation is « not allowed »), how many times
+    STDMETHODIMP QueryInterface(REFIID id, void** out) override { *out = id == IID_IUnknown || id == IID_IDropSource ? this : nullptr; return *out ? S_OK : E_NOINTERFACE; }
+    STDMETHODIMP_(ULONG) AddRef() override { return 2; }
+    STDMETHODIMP_(ULONG) Release() override { return 1; }
+    STDMETHODIMP QueryContinueDrag(BOOL, DWORD keys) override { return keys & MK_LBUTTON ? S_OK : WindowFromPoint(at) == on ? DRAGDROP_S_DROP : DRAGDROP_S_CANCEL; }
+    STDMETHODIMP GiveFeedback(DWORD effect) override {
+        shown = effect; if (++told < 2 || over) return DRAGDROP_S_USEDEFAULTCURSORS;
+        if (goOn) { const HWND now = goOn(); if (!now) return DRAGDROP_S_USEDEFAULTCURSORS; on = now; }
+        over = true; Button(false); return DRAGDROP_S_USEDEFAULTCURSORS; }
+};
+// Something dropped at `at` (screen pixels). `on`: the window that must be there, now and all along; never a drop on a window
+// that is not this test's. `goOn`: see LetGo, for a window that takes another one's place under the drag.
+static HRESULT DropAt(HWND on, POINT at, IDataObject* data, DWORD effects, DWORD* effect, DWORD* shown, std::function<HWND()> goOn = {}) {
+    *effect = *shown = 99; if (const HWND under = WindowFromPoint(at); under != on) { wchar_t name[80]{}; GetClassNameW(under, name, 80); std::printf("     another window under the pointer: %ls\n", name); return E_ABORT; }
+    if (!data || FAILED(FileDrag::Ole())) return E_FAIL;
+    // Windows' loop waits for the mouse: moves on the spot, sent to the window that holds it. It drops where the move says, not
+    // where the pointer is: without the place it is the screen's corner, another program's window.
+    LetGo source(on, at); source.goOn = std::move(goOn); std::atomic<bool> over{false}; const DWORD thread = GetCurrentThreadId();
+    const HDESK desk = GetThreadDesktop(thread);
+    std::thread hand([&] { SetThreadDesktop(desk); const ULONGLONG limit = GetTickCount64() + 60000; HWND holds = nullptr;
+        while (!over) {
+            GUITHREADINFO info{}; info.cbSize = sizeof(info); if (GetGUIThreadInfo(thread, &info) && info.hwndCapture) holds = info.hwndCapture;
+            POINT p = at; if (holds && ScreenToClient(holds, &p)) PostMessageW(holds, WM_MOUSEMOVE, source.over ? 0 : MK_LBUTTON, MAKELPARAM(p.x, p.y));
+            if (GetTickCount64() > limit) { std::printf("FAIL drag: Windows' drag loop never ended (told %d times, capture %p)\n", source.told.load(), static_cast<void*>(info.hwndCapture)); std::fflush(stdout); ExitProcess(3); }   // never a run stopped for good
+            Sleep(5); } });
+    Button(true); const HRESULT hr = DoDragDrop(data, &source, effects, effect);
+    Button(false); over = true; hand.join(); *shown = source.shown; for (DWORD* e : {effect, shown}) *e &= ~static_cast<DWORD>(DROPEFFECT_SCROLL);
+    return hr;
+}
 enum class Thing { File, Link, Text };
 static const char* Name(Thing t) { return t == Thing::File ? "a file" : t == Thing::Link ? "a link" : "text"; }
 static void Put(IDataObject* data, CLIPFORMAT format, const std::wstring& words) {
@@ -298,16 +340,16 @@ struct PageUnder final : IDropTarget {
     STDMETHODIMP DragLeave() override { return S_OK; }
     STDMETHODIMP Drop(IDataObject*, DWORD, POINTL, DWORD* effect) override { ++took; *effect = DROPEFFECT_COPY; return S_OK; }
 };
-static void DropChecks(const std::wstring& root, const std::wstring& out) {
+template <size_t N> static void DropChecks(const std::wstring& root, const std::wstring& out, const Layout (&places)[N]) {
     const std::wstring file = out + L"\\l\u00e2ch\u00e9 252.txt"; if (std::FILE* f = _wfopen(file.c_str(), L"wb")) { std::fputs("ticket 252", f); std::fclose(f); }
     wchar_t full[1024]{}; GetFullPathNameW(file.c_str(), 1024, full, nullptr);
     const int before = FileDrag::NoDrop::alive;
-    for (const auto& l : layouts) {
+    for (const auto& l : places) {
         const std::string name = std::string(l.name) + ": ";
         {
             Duo w(root, l, 1, 4); PageUnder page; RECT own[2]{}; const float k = GetDpiForWindow(w.owner) / 96.f;
             plainOwner = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(w.owner, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(BrowserProc))); DragAcceptFiles(w.owner, TRUE);
-            SetWindowPos(w.owner, HWND_TOP, 0, 0, 1000, 760, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            SetWindowPos(w.owner, HWND_TOP, 0, 0, 1044, 788, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             for (int turn = 0; turn < 2; ++turn) for (const bool history : {false, true}) { w.Show(history, nullptr); GetWindowRect(w.Of(history), &own[history]); w.Close(history); }
             Expect(FileDrag::NoDrop::alive == before + 2, name + "one drop target for each of the two windows, however often they opened");
             // A point inside both, whatever the change does with the frame: near the edge that keeps still.
@@ -367,9 +409,9 @@ int wmain(int argc, wchar_t** argv) {
     TrackChecks();
     for (const auto& l : layouts) { Drawn<HistoryUI::LatestView, DownloadsUI::View>(root, out, l, 96, true); Drawn<DownloadsUI::View, HistoryUI::LatestView>(root, out, l, 96, true); }
     for (const auto& l : layouts) for (const UINT dpi : {96u, 120u, 144u}) { Drawn<HistoryUI::LatestView, DownloadsUI::View>(root, out, l, dpi); Drawn<DownloadsUI::View, HistoryUI::LatestView>(root, out, l, dpi); }
-    for (const UINT dpi : {96u, 120u, 144u}) { testDpi = dpi; WindowChecks(root); }
-    testDpi = 96;
-    DropChecks(root, out);
+    for (const UINT dpi : {96u, 120u, 144u}) { testDpi = dpi; WindowChecks(root, layouts); }
+    testDpi = 96; WindowChecks(root, narrow);
+    DropChecks(root, out, layouts); DropChecks(root, out, narrow);
     CoUninitialize();
     std::printf("%s: %d checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);
     return failures ? 1 : 0;
