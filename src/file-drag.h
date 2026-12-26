@@ -5,6 +5,7 @@
 // itself, its « comes from the Internet » mark with it.
 #include <windows.h>
 #include <ole2.h>
+#include <oleidl.h>
 #include <shlobj.h>
 #include <shlguid.h>
 #include <shobjidl.h>
@@ -54,15 +55,41 @@ inline HRESULT DataObject(PCIDLIST_ABSOLUTE pidl, IDataObject** out) {
     }
     return S_OK;
 }
+// Once, for the life of the process, on the thread of the windows: a target may still read the file's data later.
+inline HRESULT Ole() { static const HRESULT ole = OleInitialize(nullptr); return ole; }
+// A window where nothing can be dropped, whatever is dragged and wherever it comes from: the pointer says « not allowed »
+// and letting go does nothing. Without a target of its own, Windows asks the window's owner: the browser, which opens the
+// files dropped on it (WM_DROPFILES). It asks the owner too after a target that answers DROPEFFECT_NONE: this one answers
+// DROPEFFECT_SCROLL alone, no operation but not nothing, and Windows stops at it, with the same « not allowed » pointer.
+class NoDrop final : public IDropTarget {
+    std::atomic<ULONG> refs_{1};
+    static HRESULT None(DWORD* effect) { if (!effect) return E_INVALIDARG; *effect = DROPEFFECT_SCROLL; return S_OK; }
+    NoDrop() { ++alive; }
+    ~NoDrop() { --alive; }
+public:
+    inline static std::atomic<int> alive{0};   // the tests: none left once its window is gone
+    // One per window: Refuse once it exists, RevokeDragDrop at its WM_DESTROY.
+    static HRESULT Refuse(HWND h) { if (FAILED(Ole())) return Ole(); auto* target = new NoDrop; const HRESULT hr = RegisterDragDrop(h, target); target->Release(); return hr; }
+    STDMETHODIMP QueryInterface(REFIID id, void** out) override {
+        if (!out) return E_POINTER;
+        *out = nullptr; if (id != IID_IUnknown && id != IID_IDropTarget) return E_NOINTERFACE;
+        *out = static_cast<IDropTarget*>(this); AddRef(); return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return ++refs_; }
+    STDMETHODIMP_(ULONG) Release() override { const ULONG left = --refs_; if (!left) delete this; return left; }
+    STDMETHODIMP DragEnter(IDataObject*, DWORD, POINTL, DWORD* effect) override { return None(effect); }
+    STDMETHODIMP DragOver(DWORD, POINTL, DWORD* effect) override { return None(effect); }
+    STDMETHODIMP DragLeave() override { return S_OK; }
+    STDMETHODIMP Drop(IDataObject*, DWORD, POINTL, DWORD* effect) override { return None(effect); }
+};
 // The drag itself: returns when it is dropped (DRAGDROP_S_DROP) or cancelled (DRAGDROP_S_CANCEL); a failure is Windows' own
 // refusal to drag the file. A target that fails with the file once the button is let go did not take it: dropped, no effect.
 // Windows' own loop: timers and posted messages go on, so the downloads and the motion do too.
 inline HRESULT Run(HWND source, PCIDLIST_ABSOLUTE pidl, DWORD* effect) {
     *effect = DROPEFFECT_NONE;
-    static const HRESULT ole = OleInitialize(nullptr);   // once, for the life of the process: a target may still read the file's data later
-    if (FAILED(ole)) return ole;
+    if (FAILED(Ole())) return Ole();
     IDataObject* data = nullptr; HRESULT hr = DataObject(pidl, &data); if (FAILED(hr)) return hr;
-    hr = SHDoDragDrop(source, data, nullptr, Effects, effect);
+    hr = SHDoDragDrop(source, data, nullptr, Effects, effect); *effect &= ~static_cast<DWORD>(DROPEFFECT_SCROLL);   // NoDrop: not taken
     if (FAILED(hr) && GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) >= 0) { hr = DRAGDROP_S_DROP; *effect = DROPEFFECT_NONE; }
     data->Release(); return hr;
 }

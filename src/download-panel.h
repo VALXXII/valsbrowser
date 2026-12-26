@@ -1272,6 +1272,7 @@ class Popover final : public Host {
     // Opened by the hover (src/hover-open.h): shown without the focus, closed by the hover's rules. Stay() ends it.
     bool atHover_ = false, stayAfterDrag_ = false;
     bool givesFrontBack_ = false;   // only while GiveFrontBack() runs
+    bool refusesDrops_ = false;     // FileDrag::NoDrop is on the window: a file let go here does nothing
     int Rows() const { return items_ ? std::min<int>(Panel::popoverRows, static_cast<int>(items_->size())) : 0; }
     float CardHeight() const { return const_cast<View&>(view_).CardHeight(); }
     float SettledHeight() const { if (!items_ || items_->empty()) return Panel::Height(Rows(), false); return PopoverHeight(Settled(Motion::Time{})); }
@@ -1305,6 +1306,7 @@ class Popover final : public Host {
     }
     LRESULT Handle(HWND h, UINT msg, WPARAM w, LPARAM l) override {
         if (msg == WM_DPICHANGED) { Place(); return 0; }
+        if (msg == WM_DESTROY && refusesDrops_) { RevokeDragDrop(h); refusesDrops_ = false; }
         if (atHover_) switch (msg) {
         case WM_MOUSEACTIVATE: return MA_NOACTIVATE;   // a press may be a drag: a click in it keeps it open, at its release
         case WM_ACTIVATE:
@@ -1364,6 +1366,7 @@ public:
     void StayForTest(bool on) { stayForTest_ = on; }
     void Open() {
         stayAfterDrag_ = false;
+        if (!refusesDrops_) refusesDrops_ = SUCCEEDED(FileDrag::NoDrop::Refuse(hwnd_));   // whichever way it opens
         motion_.SetReducedMotion(Motion::PreferredReducedMotion());
         focus_ = 0; keyboard_ = false; ClearPointer(); if (items_) view_.PruneIcons(*items_, true);
         auto now = Motion::Now();
