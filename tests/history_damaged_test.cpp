@@ -164,6 +164,8 @@ static void Held(const std::string& good) {
     auto close = [](HANDLE h) { HistoryFlush(); CloseHandle(h); Restart(); };
     { Folder(L"held-remove"); Put(good); HANDLE h = Hold(); LoadHistory(); history.Record(L"https://saved.example/p3", L"", Now); SaveHistory(); Took(L"https://saved.example/p3"); Visit(1); close(h);
       Expect(!Visits(L"https://saved.example/p3") && Pages(L"saved.example") == 19 && Pages(L"new.example") == 1, "held since the start: a page removed stays removed though the file held older visits"); }
+    { Folder(L"held-remove-live"); Put(good); HANDLE h = Hold(); LoadHistory(); history.Record(L"https://saved.example/p3", L"", Now); SaveHistory(); Took(L"https://saved.example/p3"); CloseHandle(h); SaveHistory();
+      Expect(!Visits(L"https://saved.example/p3") && !Has("saved.example/p3\t") && Pages(L"saved.example") == 19, "held since the start, freed in the same session: the page removed leaves the file too"); }
     { Folder(L"held-remove-known"); Put(good); LoadHistory(); HANDLE h = Hold(); Took(L"https://saved.example/p4"); close(h); Expect(!Visits(L"https://saved.example/p4") && Pages(L"saved.example") == 19, "held since later: the same"); }
     { Folder(L"held-site"); Put(good); HANDLE h = Hold(); LoadHistory(); Visit(1); history.Record(L"https://saved.example/p3", L"", Now); history.TakeHost(L"saved.example"); HistoryRemoved(HistoryStore::Removal::Kind::Host, L"saved.example", 1); SaveHistory(); close(h);
       Expect(!Pages(L"saved.example") && Pages(L"new.example") == 1, "a site removed: all its pages, those of the file too"); }
