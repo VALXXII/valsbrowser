@@ -8,6 +8,7 @@
 //   host_e2e.exe install <root> <serveDir> <version> <report>   Available->Download->Ready->RestartInstall
 //   host_e2e.exe cancel  <root> <serveDir> <version> <report>   cancel mid-download, dismiss, manual re-check, close
 //   host_e2e.exe offline <root> <serveDir> <version> <report>   silent startup failure, manual check shows Error
+//   host_e2e.exe updated-notes | updated-card | updated-failed ...   the first start after an update, never restarted
 #include "../../src/main.cpp"
 #include <cstdio>
 #include <atomic>
@@ -55,7 +56,7 @@ LRESULT CALLBACK OwnerProc(HWND h,UINT msg,WPARAM w,LPARAM l){
 }
 
 int wmain(int argc,wchar_t** argv){
-    if(argc<6){std::fprintf(stderr,"usage: host_e2e <install|cancel|offline|norelease|periodic|relaunch> <root> <serveDir> <version|expect-forward|expect-stay> <report>\n");return 64;}
+    if(argc<6){std::fprintf(stderr,"usage: host_e2e <install|cancel|offline|norelease|periodic|updated-notes|updated-card|updated-failed|relaunch> <root> <serveDir> <version|expect-forward|expect-stay> <report>\n");return 64;}
     const std::wstring mode=argv[1],root=argv[2],serve=argv[3],version=argv[4];reportPath=argv[5];
     instance=GetModuleHandleW(nullptr);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -93,12 +94,13 @@ int wmain(int argc,wchar_t** argv){
     // Real download surfaces (popover + drawer) beside the toast, as in the browser.
     CreateDownloadPanel();
 
-    auto transport=std::make_shared<DiskTransport>();transport->dir=mode==L"periodic"?serve+L"\\not-yet-published":serve;transport->chunkDelayMs=mode==L"cancel"?40:4;transport->offline=mode==L"offline";const bool quietMode=mode==L"offline"||mode==L"norelease";
+    const bool updated=mode.rfind(L"updated",0)==0,mocked=mode==L"periodic"||updated;
+    auto transport=std::make_shared<DiskTransport>();transport->dir=mocked?serve+L"\\not-yet-published":serve;transport->chunkDelayMs=mode==L"cancel"?40:4;transport->offline=mode==L"offline";const bool quietMode=mode==L"offline"||mode==L"norelease";
     UpdateCore::Config config=UpdateConfig();
     config.currentVersion=version;config.installRoot=root;config.transport=transport;config.startupDelayMs=quietMode?0:50;
     config.enabled=true;if(mode==L"offline")config.online=[]{return false;}; // Windows says: not on the Internet (QA 16/12 Téléchargements 9)
-    if(mode==L"periodic")config.clock=[]{return mockNow.load();};
-    StartUpdates(config);
+    if(mocked)config.clock=[]{return mockNow.load();};
+    StartUpdates(config);const auto afterStart=AboutStatusNow();
     Expect(updatesStarted,"engine started from the host");
     Expect(updateToast.Window()!=nullptr,"toast popup created (owned layered popup)");
     if(updateToast.Window()){
@@ -107,6 +109,31 @@ int wmain(int argc,wchar_t** argv){
     }
     Expect(!updates.OnNotify((WPARAM)0x1234560),"stale/foreign notification generation is refused");
 
+    if(updated){   // e2e_install.py wrote what the helper leaves (updates/pending or a failed last-result) and a next check 3 h away
+        using P=BrowserUpdate::Phase;namespace MD=NativeChrome::Modal;
+        auto pump=[&](auto done,DWORD ms){auto end=GetTickCount64()+ms;MSG m;for(;;){while(PeekMessageW(&m,nullptr,0,0,PM_REMOVE)){TranslateMessage(&m);DispatchMessageW(&m);}if(done())return true;if(GetTickCount64()>end)return false;Sleep(5);}};
+        auto due=[&]{transport->dir=serve;mockNow+=3*3600+1;PostMessageW(window,WM_TIMER,UpdateTimerId,0);};
+        const bool confirmed=std::filesystem::exists(std::filesystem::path(root)/L"updates"/(L"ack-"+std::wstring(32,L'c')));
+        if(mode==L"updated-failed"){
+            Expect(!confirmed&&updates.View().phase==P::Error,"an installation that failed is told at the next start");
+            Expect(afterStart.title==TR(updates_install_failed_title)&&!afterStart.detail.empty()&&afterStart.hasButton&&afterStart.button.label==TR(updates_check_again),"« À propos » says it failed, why, and offers another search: "+Utf8(afterStart.title)+" / "+Utf8(afterStart.detail));
+            pump([]{return false;},400);   // the start's own look at the state is over: nothing was due
+            due();pump([]{return false;},400);
+            Expect(updates.View().phase==P::Error&&transport->requests==0,"no automatic search over that message");
+        }else{
+            Expect(confirmed,"the start is confirmed to the helper: the installation is over");
+            auto searchable=[](const MD::Status& s){return s.title!=TR(updates_installing)&&s.hasButton&&!s.button.disabled&&s.button.id==MD::AboutCheckButton;};
+            Expect(searchable(afterStart),"« À propos », at once: « Rechercher », never « Installation… » (it says « "+Utf8(afterStart.title)+" »)");
+            const bool card=pump([&]{return updateToast.Shown();},1500);
+            Expect(card==(mode==L"updated-card"),mode==L"updated-card"?"the « Mise à jour installée » card is shown":"« Nouveautés » takes the place of the « Mise à jour installée » card");
+            Expect(pump([&]{return updates.View().phase==P::Hidden;},12000),std::string("the state ends by itself, without a restart (it is ")+PhaseName(updates.View().phase)+")");
+            Expect(searchable(AboutStatusNow())&&transport->requests==0,"« À propos » as on any other start: « "+Utf8(AboutStatusNow().title)+" », and no request before the next search is due");
+            due();
+            Expect(pump([&]{return updates.View().phase==P::Available;},4000),"the automatic search starts once due, without a restart ("+std::to_string(transport->requests)+" request(s), "+PhaseName(updates.View().phase)+")");
+            Expect(updateTimerDelayMs>=15*60*1000u&&updateTimerDelayMs<=6*3600u*1000u,"and the next one is armed ("+std::to_string(updateTimerDelayMs)+" ms)");
+        }
+        PostMessageW(window,WM_CLOSE,0,0);
+    }
     if(mode==L"periodic"){
         using P=BrowserUpdate::Phase;
         auto pump=[&](auto done,DWORD ms){auto end=GetTickCount64()+ms;MSG m;for(;;){while(PeekMessageW(&m,nullptr,0,0,PM_REMOVE)){TranslateMessage(&m);DispatchMessageW(&m);}if(done())return true;if(GetTickCount64()>end)return false;Sleep(5);}};

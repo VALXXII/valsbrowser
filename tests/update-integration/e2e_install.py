@@ -18,6 +18,8 @@ Scenarios (each in its own fresh directory under build/update-integration-tests/
   offline    network failure: silent startup, manual check shows Error (Retry).
   norelease  no published release (404): silent startup, manual check ends up-to-date.
   periodic   mocked clock: one-shot due-aware timer finds a release published while running.
+  updated-*  the first start after an update, never restarted: « Nouveautés » or the « installée » card, then the state
+             ends, « À propos » offers « Rechercher » and the automatic search comes back; a failed installation is told.
 The portable scenario then starts the legacy exe again (old shortcut target): it must hand over to the
 installed current version on the stable data folder, with guard runs that must NOT hand over.
 Data checks use SHA-256 canary hashes of whole directory trees; the download history (upstream
@@ -89,6 +91,8 @@ def fixture_compiles(work: Path) -> list:
     """Its build-info.h written (gen), the three fixtures' compile commands: (label, command)."""
     gen = work / 'gen'
     B.write_build_info(gen, V.identity(1, 'f' * 40, 'dev', version=OLD), 'VALXXII/browser-releases')
+    notes = {'ajouts': [('Une ligne.', 'One line.')], 'corrections': []}   # one version with notes: « Nouveautés » after an update to it
+    (gen / 'release-notes-data.h').write_text(B.notes_mod.header([{'version': OLD, 'id': 'notes-test', 'notes': notes}]), encoding='ascii', newline='\n')
     return [
         ('host_e2e (src/main.cpp with the update modules)',
          [GXX, *FLAGS, '-mconsole', f'-I{gen}', '-DBROWSER_HAS_BUILD_INFO', '-DTVG_STATIC', '-Ideps/thorvg-1.1.3/inc',
@@ -310,6 +314,29 @@ def scenario_periodic(base: Path, fx: dict):
     check(tree_hash(root / 'data/profile') == before, 'periodic: profile untouched')
 
 
+def scenario_updated(base: Path, fx: dict):
+    """The helper's own traces around the host's first start as OLD, the last check still fresh for 3 h (mocked clock)."""
+    nonce = 'c' * 32
+    for mode in ('updated-notes', 'updated-card', 'updated-failed'):
+        root = base / mode / 'root'
+        app = root / 'versions' / OLD
+        place_app(app, fx)
+        (root / 'current').write_text(OLD + '\n')
+        (root / 'data').mkdir()
+        (root / 'updates').mkdir()
+        (root / 'updates/state').write_text(f'browser-update-state 1\nnext-check {1800000000 + 3 * 3600}\nfailures 0\nnotified -\n'
+                                            'available -\ndismissed -\n', encoding='utf-8', newline='\n')
+        if mode == 'updated-failed':
+            (root / 'updates/last-result').write_text(f'browser-result 1\nstatus failed\nversion {NEW}\nreason x\nreported 0\n', encoding='utf-8', newline='\n')
+        else:
+            (root / 'updates/pending').write_text(f'browser-pending 1\nnonce {nonce}\nversion {OLD}\n', encoding='utf-8', newline='\n')
+            (root / 'previous').write_text('installed 0.3.1\n', encoding='utf-8', newline='\n')
+        if mode == 'updated-card':   # these notes already read: no « Nouveautés », the small card instead
+            (root / 'data/release-notes').write_text(f'browser-release-notes 1\nseen={OLD}\n', encoding='utf-8', newline='\n')
+        rc = run_host(app / 'browser.exe', mode, root, fx['serve'], base / f'{mode}.txt')
+        check(rc == 0, f'{mode}: the state of the update ends by itself' if mode != 'updated-failed' else f'{mode}: the failure is told, with its reason and what to do')
+
+
 def scenario_inprocess(base: Path, fx: dict, mode: str):
     root = base / 'root'
     app = root / 'versions' / OLD
@@ -352,7 +379,7 @@ def main() -> int:
                      ('cancel', lambda b, f: scenario_inprocess(b, f, 'cancel')),
                      ('offline', lambda b, f: scenario_inprocess(b, f, 'offline')),
                      ('norelease', lambda b, f: scenario_inprocess(b, f, 'norelease')),
-                     ('periodic', scenario_periodic)):
+                     ('periodic', scenario_periodic), ('updated', scenario_updated)):
         print(f'\n===== scenario {name}', flush=True)
         base = work / name
         base.mkdir()

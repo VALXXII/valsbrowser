@@ -600,6 +600,18 @@ class Publisher(unittest.TestCase):
         self.assertFalse(published['draft'])
         self.assertTrue(published['latest'])
 
+    def test_the_page_says_signed_when_it_is(self):
+        info = json.loads((self.d / 'release-info.json').read_text())
+        plain = P.release_notes(info, REPO, SHA)
+        self.assertIn('programme non signé', plain)
+        name = 'Open Source Developer Prenom Nom'
+        for subject in (f'CN={name}, O=Open Source Developer, L=Leiden, C=NL', f'O=Open Source Developer, CN="{name}"'):
+            signed = P.release_notes({**info, 'signed': True, 'signer': subject}, REPO, SHA)
+            self.assertNotIn('non signé', signed)
+            self.assertNotIn('Exécuter quand même', signed)
+            self.assertIn(f"l'éditeur, **{name}**, le nom de la signature", signed)
+            self.assertEqual([a for a, b in zip(plain.splitlines(), signed.splitlines(), strict=True) if a != b], [plain.splitlines()[5]])
+
     def test_missing_zip_is_never_success(self):
         cases = {
             'no zip in release-info': lambda: self.edit_info(lambda i: i.pop('zip')),

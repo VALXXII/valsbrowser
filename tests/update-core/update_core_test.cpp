@@ -988,6 +988,64 @@ void TestAutoCheck() {
     }
 }
 
+// After an update: Installed is over once told (EndInstalled, nothing saved) and never holds the periodic check back.
+void TestInstalledEnds() {
+    const std::string nonce(32, 'e');
+    auto prepare = [&](Fixture& f, const wchar_t* name) {   // as the helper leaves it, the last check still fresh
+        f.root = TempDir(name);
+        CreateDirectoryW((f.root + L"\\updates").c_str(), nullptr);
+        WriteText(f.root + L"\\updates\\pending", "browser-pending 1\nnonce " + nonce + "\nversion 0.3.2\n");
+        WriteText(f.root + L"\\updates\\state", "browser-update-state 1\nnext-check " + std::to_string(f.now + 3600) + "\nfailures 0\nnotified -\navailable -\ndismissed -\n");
+    };
+    {   // its card still up (or never shown): the check that comes due runs all the same
+        Fixture f;
+        prepare(f, L"engine-installed");
+        UpdateCore::Engine e;
+        g_engine = &e;
+        e.Start(f.Config(L"0.3.2"));
+        CHECK(PhaseOf(e) == Phase::Installed);
+        Pump(150);  // the startup worker: not due, quiet
+        CHECK(PhaseOf(e) == Phase::Installed && f.transport->Requests() == 0);
+        CHECK(!e.AutoCheck());  // not due yet: no request
+        f.Publish("0.3.3", 0);
+        f.now += 3601;
+        CHECK(e.AutoCheck());
+        CHECK(PumpUntil([&] { return PhaseOf(e) == Phase::Available; }, 3000) && e.View().version == L"0.3.3");
+        const std::string saved = ReadText(f.root + L"\\updates\\state");
+        e.EndInstalled();  // too late: the offer stays, and is not refused
+        CHECK(PhaseOf(e) == Phase::Available && ReadText(f.root + L"\\updates\\state") == saved);
+        e.Shutdown();
+    }
+    {   // told: Hidden at once, nothing saved, no request
+        Fixture f;
+        prepare(f, L"engine-installed-told");
+        UpdateCore::Engine e;
+        g_engine = &e;
+        e.Start(f.Config(L"0.3.2"));
+        const std::string saved = ReadText(f.root + L"\\updates\\state");
+        e.EndInstalled();
+        CHECK(PhaseOf(e) == Phase::Hidden && e.LastCheckResult() == UpdateCore::Engine::LastCheck::None);
+        Pump(150);
+        CHECK(PhaseOf(e) == Phase::Hidden && f.transport->Requests() == 0 && ReadText(f.root + L"\\updates\\state") == saved);
+        e.Shutdown();
+    }
+    {   // a failed installation keeps its reason: neither ended nor searched over
+        Fixture f;
+        f.root = TempDir(L"engine-install-failed");
+        CreateDirectoryW((f.root + L"\\updates").c_str(), nullptr);
+        WriteText(f.root + L"\\updates\\last-result", "browser-result 1\nstatus failed\nversion 0.3.3\nreason x\nreported 0\n");
+        WriteText(f.root + L"\\updates\\state", "browser-update-state 1\nnext-check " + std::to_string(f.now + 3600) + "\nfailures 0\nnotified -\navailable -\ndismissed -\n");
+        UpdateCore::Engine e;
+        g_engine = &e;
+        e.Start(f.Config(L"0.3.2"));
+        e.EndInstalled();
+        Pump(150);
+        f.now += 3601;
+        CHECK(!e.AutoCheck() && PhaseOf(e) == Phase::Error && !e.View().error.empty() && e.LastFailure() == UpdateCore::Engine::Failure::Install);
+        e.Shutdown();
+    }
+}
+
 // Legacy portable exe (old shortcut target) hands over to the installed current version only when safe.
 void TestPortableForward() {
     std::wstring base = TempDir(L"forward"), root = base + L"\\root", portable = base + L"\\portable";
@@ -1117,6 +1175,7 @@ int wmain() {
     TestEngineCancelAndFailures();
     TestFailureCauses();
     TestAutoCheck();
+    TestInstalledEnds();
     TestPortableForward();
     TestMoveDirectoryTransientHold();
     g_engine = nullptr;
