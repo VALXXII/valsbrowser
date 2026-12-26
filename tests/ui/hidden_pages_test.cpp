@@ -41,8 +41,12 @@ static double actedAt = 0; static std::vector<std::pair<FakePage*, std::pair<REC
 static void Shown(FakePage& p) { for (auto& t : pages) if (t->controller.p == &p) boxAtShow.push_back({&p, {BoxOf(t), SidebarNowMs() - actedAt}}); }
 static bool Near(const RECT& a, const RECT& b, double px) { return std::labs(a.left - b.left) <= px && std::labs(a.top - b.top) <= px && std::labs(a.right - b.right) <= px && std::labs(a.bottom - b.bottom) <= px; }
 static double Allowed(double ms) { return std::min(1 + 2 * ms * GetDpiForWindow(window) / 96., 40.); }
+static std::string Rail(const std::shared_ptr<Tab>& t) {   // a split without room for its pages leaves this one out, by design
+    auto v = CurrentSplit(); if (v.group && t->group == v.group) for (auto& s : v.a.slots) if (s.rail && v.members[s.member] == t) return " (a rail: no room for its page in " + Text(PixelRect(ContentBox())) + ")";
+    return "";
+}
 static bool ShownRight(const std::shared_ptr<Tab>& t, std::string& detail) {
-    auto& p = PageOf(t); detail += " " + Utf8(t->title) + (p.shownAt.empty() ? " never shown;" : ""); if (!p.visible || p.shownAt.size() != 1) return false;
+    auto& p = PageOf(t); detail += " " + Utf8(t->title) + (p.shownAt.empty() ? " never shown" + Rail(t) + ";" : ""); if (!p.visible || p.shownAt.size() != 1) return false;
     for (auto& b : boxAtShow) if (b.first == &p) { const double allowed = Allowed(b.second.second); detail += " shown at " + Text(p.shownAt[0]) + ", box " + Text(b.second.first) + ", " + std::to_string((int)allowed) + " px allowed;"; return Near(p.shownAt[0], b.second.first, allowed); }
     return false;
 }
@@ -109,6 +113,7 @@ int wmain(int argc, wchar_t** argv) {
     current = 0; pages[0]->usedAt = ++useClock;
     settings.tabsPosition = TabsPosition::Side; ApplyLayout(); ShowWindow(window, SW_SHOWNORMAL); Layout(); Settle();
     Expect(chrome.sidebar && PageOf(pages[0]).visible, "setup: 40 tabs in the side panel, the first one on screen at " + Text(PageOf(pages[0]).bounds)); ExpectAllRight("setup");
+    RECT whole{}; GetWindowRect(window, &whole);
 
     // ---- A fold, a window resize, a layout glide: only the page on screen follows; then one resize each ----------------
     struct Case { const char* name; std::function<void()> run; };
@@ -145,6 +150,9 @@ int wmain(int argc, wchar_t** argv) {
         Expect(some >= 5 && during == 0, "folded again half-way through (" + std::to_string(some) + " resizes so far): none during the new fold (" + std::to_string(during) + ")"); Settle(); ExpectAllRight("folded again half-way through"); }
 
     // ---- Shown half-way through a fold ---------------------------------------------------------------------------------
+    // The window first gets back the size it had before the resize case: on a screen of 1024 px that case left 714 px for the
+    // pages of a split in the middle of a fold, which needs 724 (split-view.h), and one of them was a rail.
+    Settle(); SetWindowPos(window, nullptr, 0, 0, whole.right - whole.left, whole.bottom - whole.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     using Tabs = std::vector<std::shared_ptr<Tab>>;
     ShownHalfWay("a click on a tab", false, [] { Select(12); return Tabs{pages[12]}; });
     ShownHalfWay("the keyboard (Ctrl+9, the last tab)", true, [] { Command(SelectTabBase + 8); return Tabs{pages.back()}; });
