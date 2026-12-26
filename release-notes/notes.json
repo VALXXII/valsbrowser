@@ -8,8 +8,8 @@
   ],
   "corrections": [
     {
-      "fr": "Historique abîmé : Browser le répare et garde toutes les pages lisibles.",
-      "en": "Damaged history: Browser repairs it and keeps every page it can read."
+      "fr": "Un historique abîmé se répare seul : vous gardez vos pages encore lisibles.",
+      "en": "A damaged history repairs itself: you keep every page that can still be read."
     },
     {
       "fr": "Après une mise à jour, cherchez la suivante sans relancer Browser.",
