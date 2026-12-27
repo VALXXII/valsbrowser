@@ -291,7 +291,8 @@ int wmain(int argc, wchar_t** argv) {
         struct Drawer { const char* name; int command; HWND (*hwnd)(); void (*hide)(); };
         const Drawer drawers[] = {
             {"Réglages", 'S', [] { return settingsDrawer.Window(); }, [] { settingsDrawer.Hide(false, false); }},
-            {"Historique", 'Y', [] { return historyDrawer.Window(); }, [] { historyDrawer.Hide(false, false); }},
+            {"Historique", HistoryCommand, [] { return historyDrawer.Window(); }, [] { historyDrawer.Hide(false, false); }},
+            {"Historique (small window)", 'Y', [] { return historyPopover.Window(); }, [] { historyPopover.Hide(false); }},
             {"Téléchargements", 'D', [] { return downloadDrawer.Visible() ? downloadDrawer.Window() : downloadPanel.Window(); }, [] { downloadPanel.Hide(false); downloadDrawer.Hide(false, false); }}};
         for (const auto& d : drawers) {
             Reset(2); c0 = engine.creates; Command(d.command); Pump(40);

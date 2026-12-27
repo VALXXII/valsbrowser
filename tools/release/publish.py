@@ -167,14 +167,18 @@ def release_notes(info: dict, repo: str, source_commit: str) -> str:
     v, z, st = info['version'], info['zip'], info['setup']
     top = z[:-len('.zip')]
     base = f'https://github.com/{repo}/releases/download/v{v}'
+    name = re.search(r'(?:^|,\s*)CN=("[^"]+"|[^,]+)', str(info.get('signer') or ''))   # the publisher Windows shows
+    warning = ('Windows SmartScreen peut avertir (programme non signé) : *Informations complémentaires* > *Exécuter quand même*.'
+               if not info.get('signed') or not name else
+               'Windows SmartScreen peut encore avertir sur une version récente : *Informations complémentaires* montre alors '
+               f'l\'éditeur, **{name.group(1).strip(chr(34))}**, le nom de la signature des fichiers.')
     return (f'## Télécharger browser {v} (Windows 10/11 x64)\n\n'
             f'**[{st}]({base}/{st})** — installation en un seul fichier · '
             f'dernière version toujours ici : https://github.com/{repo}/releases/latest\n\n'
             f'1. Télécharger **{st}** et l\'ouvrir. Aucun droit administrateur : browser s\'installe pour votre '
             f'compte Windows dans `%LOCALAPPDATA%\\browser`, avec un raccourci dans le menu Démarrer '
             f'(raccourci Bureau en option).\n'
-            f'2. Windows SmartScreen peut avertir (programme non signé) : *Informations complémentaires* > '
-            f'*Exécuter quand même*.\n'
+            f'2. {warning}\n'
             f'3. Déjà installé ? Le même fichier met à jour ou répare ; vos profils et données sont conservés. '
             f'Désinstallation : Paramètres Windows > Applications (vos données sont gardées sauf demande).\n\n'
             f'Le moteur Microsoft Edge WebView2 (fourni avec Windows 11) est requis ; s\'il manque, le navigateur '

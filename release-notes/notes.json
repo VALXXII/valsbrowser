@@ -1,35 +1,27 @@
 {
-  "version": "0.6.2",
+  "version": "0.6.3",
   "ajouts": [
     {
-      "fr": "Survolez l’icône Téléchargements : la petite fenêtre s’ouvre toute seule.",
-      "en": "Rest the pointer on the Downloads icon: its small window opens by itself."
-    },
-    {
-      "fr": "Glissez un fichier téléchargé vers un dossier, une application ou un site.",
-      "en": "Drag a finished download into a folder, an app or a web page."
-    },
-    {
-      "fr": "Téléchargements : les boutons d’une ligne n’apparaissent qu’au survol.",
-      "en": "Downloads: a row shows its buttons only when you point at it."
+      "fr": "Survolez l’icône Historique : vos quatre dernières pages s’affichent.",
+      "en": "Rest the pointer on the History icon: your four latest pages show."
     }
   ],
   "corrections": [
     {
-      "fr": "L’icône Téléchargements ne reste plus bloquée sur son anneau à la fin.",
-      "en": "The Downloads icon no longer stays stuck on its ring once a download ends."
+      "fr": "Téléchargements : le survol marche aussi quand une carte est ouverte.",
+      "en": "Downloads: hovering also works while a card is open."
     },
     {
-      "fr": "« Supprimer » : si le fichier reste, vous savez pourquoi et pouvez réessayer.",
-      "en": "Delete a download: if its file stays, Browser says why and you can retry."
+      "fr": "Un historique abîmé se répare seul : vous gardez vos pages encore lisibles.",
+      "en": "A damaged history repairs itself: you keep every page that can still be read."
     },
     {
-      "fr": "Changer de profil : le bouton du son suit aussitôt les onglets affichés.",
-      "en": "Switch profiles: the sound button follows the tabs on screen right away."
+      "fr": "Après une mise à jour, cherchez la suivante sans relancer Browser.",
+      "en": "After an update, you can look for the next one without restarting Browser."
     },
     {
-      "fr": "Avec beaucoup d’onglets, la colonne se replie avec moins d’à-coups.",
-      "en": "With many open tabs, the tab column folds with fewer stalls."
+      "fr": "Mode Focus : la colonne revient même si Browser s’est ouvert derrière.",
+      "en": "Focus mode: the column comes back even if Browser opened behind."
     }
   ]
 }

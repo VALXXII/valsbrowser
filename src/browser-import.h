@@ -30,6 +30,7 @@
 #include <vector>
 #include "address.h"
 #include "bookmarks.h"
+#include "history-file.h"
 #include "profile-store.h"
 #include "strict-json.h"
 
@@ -1517,13 +1518,10 @@ inline Committed CommitHistory(const std::wstring& dataDir, const std::wstring& 
                                const std::function<bool(const std::wstring&)>& excluded = {}, DWORD timeoutMs = 5000) {
     using H = AddressBar::History;
     Committed c;
-    // Same reader, writer and damage rule as the browser's own history commit (main.cpp SaveHistory):
-    // a damaged history file is backed up and never rewritten.
-    c.result = ProfileStore::CommitWith<H>(dataDir, file, base, mine,
-        [](std::istream& in, bool* damaged) { std::string b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()); std::istringstream i2(b); auto h = H::Read(i2); if (damaged) *damaged = !b.empty() && ProfileStore::RecordLines(b) != h.Items().size(); return h; },
-        [](std::ostream& out, const H& h) { h.Write(out); },
+    // The browser's own history commit (src/history-save.h): a damaged file is set aside and repaired first.
+    c.result = HistoryStore::Commit(dataDir, file, base, mine, {},
         [&](const H& b, const H& m, const H& t) { H r = H::Merge(b, m, t); c.counts = ApplyHistory(r, visits, beyond, now, excluded); return r; },
-        timeoutMs, {"browser-history 1"}, false);
+        timeoutMs);
     if (!c.Saved()) c.counts = Counts{};
     return c;
 }

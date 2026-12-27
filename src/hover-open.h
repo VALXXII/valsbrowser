@@ -15,6 +15,8 @@
 //    icon and come back. So the click that closes the window never sees it come back under a still pointer.
 //  - Échap (EscapeKey): one press closes the window open at hover and does nothing else, held down or not.
 //  - Only a window opened here is closed here: one opened by a click, by the keyboard or by itself is left alone.
+//  - Several icons side by side, each with its window: a pointer on its way to the window that is open crosses the others
+//    without waiting on them (Input::passing); it stops on one of them, and that one's delay starts.
 #include <windows.h>
 #include <algorithm>
 #include <cmath>
@@ -27,6 +29,7 @@ struct Timing {
     static constexpr double settleDip = 6;    // ...within this distance
     static constexpr double capMs = 250;      // on the icon, still or not
     static constexpr double graceMs = 300;    // out of the icon and of the window
+    static constexpr double travelMs = 60;    // getting nearer to the window (or the icon) this recently: on its way there
     static constexpr unsigned pollMs = 15;    // while the pointer is on the icon or the window is open at hover: over a page the browser gets no mouse message
 };
 struct Point { double x = 0, y = 0; };
@@ -66,10 +69,12 @@ struct Input {
     bool allowed = true;          // the host lets it open, or stay open, at hover now
     bool hold = false;            // something started from the window goes on (a drag, a menu): it stays
     bool button = false;          // a mouse button is down
+    bool passing = false;         // on the icon, but on its way to another icon's window (Travelling)
 };
 enum class Step { None, Open, Close };
 class Machine {
-    double entered_ = -1, still_ = 0, inside_ = 0;
+    static constexpr double never = -1e9;
+    double entered_ = -1, still_ = 0, inside_ = 0, travelled_ = never;
     Point rest_{}; double toIcon_ = 0, toWindow_ = 0;
     bool used_ = false;
     void Near(const Input& in) { toIcon_ = in.icon.Distance(in.pointer); toWindow_ = in.window.Distance(in.pointer); }
@@ -80,6 +85,8 @@ public:
     void Dismissed() { Pressed(); }
     // The pointer is on the icon and may still open the window.
     bool Waiting() const { return entered_ >= 0; }
+    // Open at hover, the pointer out of both and on its way from one to the other.
+    bool Travelling(double now) const { return now - travelled_ < Timing::travelMs; }
     Step Update(double now, const Input& in) {
         if (in.atHover) {
             entered_ = -1; used_ = in.onIcon;
@@ -89,14 +96,15 @@ public:
             if (in.button) return Step::Close;
             if (InStrip(in.icon, in.window, in.pointer)) {   // on its way: nearer to the window, or back to the icon
                 const double icon = in.icon.Distance(in.pointer), window = in.window.Distance(in.pointer);
-                if (window <= toWindow_ - in.scale || icon <= toIcon_ - in.scale) { inside_ = now; Near(in); }
+                if (window <= toWindow_ - in.scale || icon <= toIcon_ - in.scale) { inside_ = travelled_ = now; Near(in); }
             }
             return now - inside_ >= Timing::graceMs ? Step::Close : Step::None;
         }
+        travelled_ = never;
         if (!in.onIcon) { entered_ = -1; used_ = false; return Step::None; }
         if (in.open || in.button || !in.allowed) used_ = true;
         if (used_) { entered_ = -1; return Step::None; }
-        if (entered_ < 0) { entered_ = still_ = now; rest_ = in.pointer; return Step::None; }
+        if (entered_ < 0 || in.passing) { entered_ = still_ = now; rest_ = in.pointer; return Step::None; }
         if (std::hypot(in.pointer.x - rest_.x, in.pointer.y - rest_.y) > Timing::settleDip * in.scale) { rest_ = in.pointer; still_ = now; }
         const double on = now - entered_;
         if (on < Timing::intentMs || (now - still_ < Timing::settleMs && on < Timing::capMs)) return Step::None;
@@ -130,6 +138,7 @@ public:
         std::function<bool()> allowed;            // nothing forbids opening (or staying open) at hover
         std::function<bool()> hold;               // a drag or a menu of the window goes on
         std::function<void()> open, close;
+        std::function<bool()> passing;            // optional: the pointer is on its way to another icon's window
     };
 private:
     HWND host_ = nullptr; UINT_PTR timer_ = 0; Hooks hooks_; Machine machine_; bool polling_ = false, busy_ = false;
@@ -144,6 +153,7 @@ public:
     void Detach() { Poll(false); host_ = nullptr; hooks_ = {}; }
     void Pressed() { machine_.Pressed(); }
     void Dismissed() { machine_.Dismissed(); }
+    bool Travelling() const { return machine_.Travelling(Now()); }
     bool Waiting() const { return machine_.Waiting(); }   // the window may open in a moment: no tooltip on the icon
     // The host's mouse moves and leaves, and this driver's timer.
     void Update() {
@@ -154,7 +164,7 @@ public:
         in.open = hooks_.window(window); in.window = Of(window); in.atHover = in.open && hooks_.atHover();
         if (!in.onIcon && !in.atHover && !polling_) { machine_.Update(Now(), in); return; }   // every other mouse move: nothing more to read
         in.button = GetAsyncKeyState(VK_LBUTTON) < 0 || GetAsyncKeyState(VK_RBUTTON) < 0 || GetAsyncKeyState(VK_MBUTTON) < 0;
-        in.hold = in.atHover && hooks_.hold(); in.allowed = hooks_.allowed();
+        in.hold = in.atHover && hooks_.hold(); in.allowed = hooks_.allowed(); in.passing = hooks_.passing && hooks_.passing();
         const Step step = machine_.Update(Now(), in);
         busy_ = true;   // opening and closing send messages that come back here
         if (step == Step::Open) hooks_.open(); else if (step == Step::Close) hooks_.close();

@@ -56,6 +56,10 @@ def main() -> int:
     judge = subprocess.run([sys.executable, '-I', str(ROOT / 'tests' / 'chat' / 'r41_judge_test.py')], cwd=ROOT, capture_output=True, text=True, encoding='utf-8', errors='replace')
     print((judge.stdout + judge.stderr).rstrip())
     ok = ok and judge.returncode == 0
+    # the host's order the judge's excuse rests on: the region set before « bubble.region » is answered (source reading)
+    order = subprocess.run([sys.executable, '-I', str(ROOT / 'tests' / 'chat' / 'r41_host_order_test.py')], cwd=ROOT, capture_output=True, text=True, encoding='utf-8', errors='replace')
+    print((order.stdout + order.stderr).rstrip())
+    ok = ok and order.returncode == 0
     if fingerprint() != before:
         print('FAIL a real Claude / Codex configuration file changed during the tests')
         ok = False

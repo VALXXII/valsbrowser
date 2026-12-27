@@ -2,6 +2,7 @@
 // Real update-helper.exe + real Engine (inside fake browser.exe) + DiskTransport. No WebView2, no real profile.
 // Usage: install_test.exe <fixtureDir>   (fixtureDir holds fake-0.3.2103.exe, fake-0.6.2.exe, fake-0.6.2-crash.exe, update-helper.exe)
 #include <windows.h>
+#include <tlhelp32.h>
 
 #include <cstdio>
 #include <memory>
@@ -473,25 +474,46 @@ int CountAside(const std::wstring& root) {
     FindClose(f);
     return n;
 }
-// True once no update-helper-<nonce>.exe copy is running any more (a killed or finished helper).
+// Waits until the update-helper-<nonce>.exe copies of this root are really over (finished or killed): the end of each process,
+// by its handle, never a fixed time. The nonce makes the file name unique, so the name finds the process. The browser that
+// starts the helper has exited by then: a helper without a process is over, not late. Past the limit: false, and which one.
 bool HelperGone(const std::wstring& root, DWORD ms) {
-    ULONGLONG end = GetTickCount64() + ms;
-    while (GetTickCount64() < end) {
-        bool running = false;
-        WIN32_FIND_DATAW fd;
-        HANDLE f = FindFirstFileW((root + L"\\updates\\helper\\update-helper-*.exe").c_str(), &fd);
-        if (f != INVALID_HANDLE_VALUE) {
-            do {
-                HANDLE h = CreateFileW((root + L"\\updates\\helper\\" + fd.cFileName).c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
-                if (h == INVALID_HANDLE_VALUE) running = true;
-                else CloseHandle(h);
-            } while (FindNextFileW(f, &fd));
-            FindClose(f);
-        }
-        if (!running) return true;
-        Sleep(200);
+    const ULONGLONG start = GetTickCount64();
+    std::vector<std::wstring> copies;
+    WIN32_FIND_DATAW fd;
+    HANDLE f = FindFirstFileW((root + L"\\updates\\helper\\update-helper-*.exe").c_str(), &fd);
+    if (f != INVALID_HANDLE_VALUE) {
+        do copies.push_back(fd.cFileName); while (FindNextFileW(f, &fd));
+        FindClose(f);
     }
-    return false;
+    HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (all == INVALID_HANDLE_VALUE) {
+        std::printf("HelperGone: the list of processes could not be read (error %lu)\n", GetLastError());
+        return false;
+    }
+    bool gone = true;
+    PROCESSENTRY32W e{};
+    e.dwSize = sizeof(e);
+    for (BOOL more = Process32FirstW(all, &e); more; more = Process32NextW(all, &e)) {
+        for (const std::wstring& name : copies) {
+            if (_wcsicmp(name.c_str(), e.szExeFile) != 0) continue;
+            HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, e.th32ProcessID);
+            if (!process) {
+                if (GetLastError() == ERROR_INVALID_PARAMETER) continue;  // over since the list was made
+                std::printf("HelperGone: %ls (process %lu) could not be opened (error %lu)\n", name.c_str(), e.th32ProcessID, GetLastError());
+                gone = false;
+                continue;
+            }
+            const ULONGLONG spent = GetTickCount64() - start;
+            if (WaitForSingleObject(process, spent < ms ? DWORD(ms - spent) : 0) != WAIT_OBJECT_0) {
+                std::printf("HelperGone: %ls (process %lu) is still running after %lu ms, the limit of this wait\n", name.c_str(), e.th32ProcessID, ms);
+                gone = false;
+            }
+            CloseHandle(process);
+        }
+    }
+    CloseHandle(all);
+    return gone;
 }
 int HelperCopies(const std::wstring& root) {
     int n = 0;
@@ -529,7 +551,7 @@ void TestBridgeUpdateWithLiveAgent() {
     }
     // Second update while the SAME agent (started at 0.3.2103) still runs: 0.3.2103 is pruned, bin stays valid.
     FeedWithBridge(feed3, Fx(L"fake-0.6.10.exe"), "0.6.10", Fx(L"bridge-0.6.10.exe"));
-    CHECK(HelperGone(root, 30000));                    // the first install's helper has finished; its copy is still there
+    CHECK(HelperGone(root, 60000));                    // the first install's helper has finished; its copy is still there
     CHECK(UP::PathExists(root + L"\\updates\\helper") && HelperCopies(root) == 1);
     CHECK(Run(root + L"\\versions\\0.6.2\\browser.exe", L"--update \"" + root + L"\" \"" + feed3 + L"\"", 60000) == 0);
     CHECK(WaitFor(root + L"\\updates\\last-result", "version 0.6.10", 60000));
@@ -577,7 +599,7 @@ void TestBridgeFaults() {
         SetFault(nullptr);
         CHECK(WaitFor(root + L"\\updates\\last-result", "status failed", 60000));
         CHECK(WaitFor(root + L"\\fake-launches.txt", "start 0.3.2103", 30000));  // previous relaunched
-        CHECK(HelperGone(root, 30000));
+        CHECK(HelperGone(root, 60000));
         std::printf("fault %ls: current=%s bin=0.3.2103:%d alive=%d\n", fault, ReadText(root + L"\\current").c_str(),
                     BinIs(root, L"bridge-0.3.2103.exe"), agent.Alive());
         CHECK(ReadText(root + L"\\current") == "0.3.2103\n");
@@ -608,7 +630,6 @@ void TestBridgeKills() {
         CHECK(Update(root, feed) == 0);
         SetFault(nullptr);
         CHECK(WaitFor(root + L"\\updates\\helper.log", "install ", 60000));
-        Sleep(500);
         CHECK(HelperGone(root, 60000));
         CHECK(ReadText(root + L"\\current") == k.current);
         if (std::wstring(k.fault) == L"kill-after-aside") CHECK(!UP::PathExists(BinBridge(root)));  // the one gap state
@@ -771,7 +792,7 @@ void TestFirstTransitionOldLauncher() {
         SetFault(nullptr);
         CHECK(WaitFor(root + L"\\updates\\last-result", "status failed", 60000));
         CHECK(ReadText(root + L"\\updates\\last-result").find("launcher busy") != std::string::npos);
-        CHECK(HelperGone(root, 30000));
+        CHECK(HelperGone(root, 60000));
         CHECK(ReadText(root + L"\\current") == "0.3.2103\n");
         CHECK(!UP::PathExists(BinBridge(root)));
         CHECK(HashOf(root + L"\\browser.exe") == HashOf(Fx(L"update-helper-preB.exe")));
@@ -851,8 +872,7 @@ struct PortableAgent {
 bool IsError(const std::string& response) { return response.find("\"isError\":true") != std::string::npos; }
 // The helper writes « status installed » on the ack FIRST (InstallUsable reads it), then commits the migration
 // (src/update-helper.cpp, RunInstall: WriteResult, then CommitAnnotations / RecoverAnnotationsMigration). The record is
-// therefore read once it says committed, within a bound, never right after « installed »: HelperGone cannot tell a
-// running helper (its image holds no open file handle, so a share-0 open succeeds), and a slower build read « copied ».
+// therefore read once it says committed, within a bound, never right after « installed »: a slower build read « copied ».
 bool CommittedWithin(const PortableAgent& t, DWORD ms) {
     ULONGLONG end = GetTickCount64() + ms;
     while (GetTickCount64() < end) {

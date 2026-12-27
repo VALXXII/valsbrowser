@@ -37,6 +37,8 @@ hard. Arc's answer — the overshoot past the window's edge counts — is the on
 
 Depth = distance from the window's edge on the column's side, inward (negative = beyond the window). The pointer counts
 only while the window (or one of its popups) is in front, not minimised, in the column's rows (under the annotation banner).
+The poll starts with the window's activation, and with `WM_NCACTIVATE`: a window opened behind another one is told it is active
+before it is in front, and gets only that message when it really comes in front (`tests/focus/opened_behind_e2e.py`).
 
 | Part | Where | Waits | Why |
 | --- | --- | --- | --- |

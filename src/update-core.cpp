@@ -662,7 +662,8 @@ void Engine::Finished() {
 
 bool Engine::AutoCheck() {
     if (!enabled_ || shutdown_ || !config_.automaticCheck || busy_) return false;
-    if (View().phase != Phase::Hidden) return false;  // never interrupt an offer, a download, an install or an error
+    const Phase phase = View().phase;
+    if (phase != Phase::Hidden && phase != Phase::Installed) return false;  // never interrupt an offer, a download, an install or an error
     State state = LoadState();
     const std::int64_t now = Now();
     if (now < state.nextCheck && state.nextCheck - now <= FailureMax) return false;  // TTL / back-off: no request
@@ -948,6 +949,15 @@ void Engine::CheckNow() {
         return;
     }
     Launch(Op::Check, true, false);
+}
+
+void Engine::EndInstalled() {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (view_.phase != Phase::Installed) return;
+        view_ = BrowserUpdate::View{};
+    }
+    Post();
 }
 
 ActionResult Engine::Perform(Action action) {

@@ -105,6 +105,15 @@ bool TabsToastPossible(){
 }
 void SessionNotSaved(int why){if(TabsToastPossible())ShowNotSavedToast(L"TabsNotSavedToast",TR(tabs_not_saved),why,[]{SaveSession();});}
 void VolumesNotSaved(int why){if(TabsToastPossible())ShowNotSavedToast(L"VolumesNotSavedToast",TR(volumes_not_saved),why,[]{SaveAudioVolumes();});}
+// Ticket 255. why: as above; 4: the file of a newer version (« Rechercher une mise à jour », never a retry that cannot work).
+bool HistoryNotSaved(int why){
+    if(!TabsToastPossible())return false;
+    if(why!=4){ShowNotSavedToast(L"HistoryNotSavedToast",TR(history_not_saved),why,HistoryTryAgain);return true;}
+    NativeChrome::ContextToast::Spec s;s.automationId=L"HistoryNotSavedToast";s.icon=NativeChrome::ContextToast::Icon::Error;s.error=true;s.durationMs=0;
+    s.message=TR(history_not_saved);s.detail=TR(bookmark_save_newer);if(UpdateCheckAvailable())s.action=TR(settings_check_updates);
+    TabsToast(std::move(s),[](bool acted){if(acted)CheckForUpdates();});return true;
+}
+void HistorySavedAgain(){TabsSavedAgain(L"HistoryNotSavedToast");}
 // A save that worked: its error toast, still shown, goes (nothing left to retry).
 void TabsSavedAgain(const wchar_t* id){
     if(contextToast.Visible(id)||contextToast.Queued(id)){contextToast.Hide(id);tabsToastCleared=id;}   // that card only, wherever it is in the stack
@@ -232,7 +241,7 @@ void SwitchLayoutNow(bool keep){if(LayoutGlideStart(keep))return;LayoutGlideEnd(
 bool LayoutWaitsForDrawers(bool keep){
     if(layoutDrawersSince>0){layoutDrawersKeep=keep;return true;}   // a second change while waiting: the same wait, the newest choice
     if(!window||halted||motion.ReducedMotion()||SidePanelWanted()==chrome.sidebar||!LayoutDrawersOut(keep))return false;
-    downloadPanel.Hide(false);downloadDrawer.Hide(false,true);historyDrawer.Hide(false,true);bookmarksDrawer.Hide(false,true);if(!keep)settingsDrawer.Hide(false,true);if(audioPanel.Docked())audioPanel.Close(false);
+    CloseDownloadSurfaces();historyDrawer.Hide(false,true);bookmarksDrawer.Hide(false,true);if(!keep)settingsDrawer.Hide(false,true);if(audioPanel.Docked())audioPanel.Close(false);
     if(!LayoutDrawersOut(keep))return false;
     if(!SetTimer(window,LayoutDrawersTimerId,16,nullptr))return false;
     layoutDrawersSince=SidebarNowMs();layoutDrawersKeep=keep;return true;

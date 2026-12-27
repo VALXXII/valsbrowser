@@ -67,9 +67,10 @@ class View {
     DownloadsUI::View reveal_{chrome_}; // reuses the download rows' blurred reveal layer
     ID2D1GradientStopCollection* stops_ = nullptr; ID2D1LinearGradientBrush* fade_ = nullptr;
     template<class T> static void Drop(T*& p) { if (p) { p->Release(); p = nullptr; } }
-    Motion::InteractionVisual Interaction(const Scene& s, int hit) const { return s.motion ? s.motion->Visual(hit, s.now) : Motion::InteractionVisual{}; }
     bool Reduced(const Scene& s) const { return s.motion && s.motion->ReducedMotion(); }
+public:
     static D2D1_RECT_F R(Design::Box b) { return {b.left, b.top, b.right, b.bottom}; }
+    Motion::InteractionVisual Interaction(const Scene& s, int hit) const { return s.motion ? s.motion->Visual(hit, s.now) : Motion::InteractionVisual{}; }
     void Prepare() {
         reveal_.Prepare();
         auto* target = chrome_.RenderTarget();
@@ -80,6 +81,7 @@ class View {
                 FAILED(target->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties({0, 0}, {1, 0}), stops_, &fade_))) { Drop(fade_); Drop(stops_); }
         }
     }
+private:
     void Search(const Scene& s) {
         auto* target = chrome_.RenderTarget();
         const auto box = R(Layout::Search());
@@ -126,6 +128,11 @@ class View {
     }
     void Row(int index, float top, const Scene& s) {
         const auto& e = (*s.entries)[index];
+        Row(e, Detail(e, s.nowMs, s.offsetMs), top, index, s);
+    }
+public:
+    // One page, in the drawer and in the small window (src/history-popover.h) alike. `key`: its hits' and its reveal's.
+    void Row(const Entry& e, const std::wstring& detail, float top, int key, const Scene& s) {
         auto* target = chrome_.RenderTarget(); auto* brush = chrome_.SolidBrush();
         const auto tile = R(Panel::Tile(top));
         chrome_.Round(tile, Design::Radius::control, Design::Surface::raised);
@@ -133,12 +140,12 @@ class View {
         if (!chrome_.DrawSiteImage(image, tile)) chrome_.Icon(e.local ? L"file" : L"favicon", tile, Design::Size::icon, Design::Text::secondary);
 
         RowReveal still; const RowReveal* reveal = &still;
-        if (s.reveals) { auto found = s.reveals->find(index); if (found != s.reveals->end()) reveal = &found->second; }
+        if (s.reveals) { auto found = s.reveals->find(key); if (found != s.reveals->end()) reveal = &found->second; }
         // The title brightens with the row's reveal (pointer or keyboard), dims while pressed.
-        const float shown = reveal->Layer(0, s.now).opacity, press = Interaction(s, RowHit(index)).press;
+        const float shown = reveal->Layer(0, s.now).opacity, press = Interaction(s, RowHit(key)).press;
         const float titleOpacity = (Design::Text::muted + (.78f - Design::Text::muted) * shown) * (1 - .25f * press);
         chrome_.Text(e.title, R(Panel::Name(top)), Panel::line, titleOpacity, false, true, -.16f);
-        chrome_.Text(Detail(e, s.nowMs, s.offsetMs), R(Panel::Detail(top)), Panel::detailText, Design::Text::muted, true, false, -.14f);
+        chrome_.Text(detail, R(Panel::Detail(top)), Panel::detailText, Design::Text::muted, true, false, -.14f);
 
         // Reveal: the name mask, then "open in new tab", then "remove" (download rows).
         const float bandTop = top - Panel::rowGap / 2, bandBottom = top + Panel::tile + Panel::rowGap / 2;
@@ -153,16 +160,15 @@ class View {
         }, true);
         for (int slot = 0; slot < 2; ++slot) {
             const auto rect = R(Panel::ActionBox(top, slot));
-            const int hit = ActionHit(index, slot); const auto v = Interaction(s, hit);
+            const int hit = ActionHit(key, slot); const auto v = Interaction(s, hit);
             reveal_.Element(D2D1::RectF(rect.left - 12, rect.top - 12, rect.right + 12, rect.bottom + 12), reveal->Layer(1 + slot, s.now), [&] {
                 chrome_.DrawButton(ActionIcon(slot), rect, Design::ButtonVariant::Ghost, {v.hover, v.press, false, s.focus == hit});
             });
         }
         // Last, so the reveal mask never covers it.
-        if (s.focus == RowHit(index)) chrome_.FocusRing(R(Layout::RowRing(top)), Layout::rowRingRadius);
+        if (s.focus == RowHit(key)) chrome_.FocusRing(R(Layout::RowRing(top)), Layout::rowRingRadius);
         (void)target;
     }
-public:
     explicit View(Chrome& chrome) : chrome_(chrome) {}
     ~View() { Release(); }
     void Release() { reveal_.Release(); Drop(fade_); Drop(stops_); }
@@ -398,12 +404,11 @@ private:
         else if (part == 1) Open(index, true);
         else if (index < static_cast<int>(entries_.size()) && hooks_.remove) {
             const auto url = entries_[index].url;
-            hooks_.remove(url); // the host updates the history, then calls Changed()
+            hooks_.remove(url); // the host updates the history, says it with its « Annuler », then calls Changed()
             if (keyboard) { // keep the keyboard on the row that took its place
                 const int next = std::min(index, static_cast<int>(entries_.size()) - 1);
                 focus_ = next >= 0 ? RowHit(next) : SearchHit; Reveal(focus_); Interact(hover_, pressed_);
             }
-            if (hooks_.announce) hooks_.announce(TR(history_announce_deleted));
         }
     }
     void RefreshTips() {

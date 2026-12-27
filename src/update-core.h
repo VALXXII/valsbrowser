@@ -96,10 +96,13 @@ public:
     bool OnNotify(WPARAM generation);
     ActionResult Perform(BrowserUpdate::Action action);
     void CheckNow();
+    // The end of Installed when « Nouveautés » takes the place of its card (the card itself ends it with Dismiss):
+    // Hidden, nothing saved. Any other view is kept: a check of this start may already offer a newer version.
+    void EndInstalled();
     // Quiet periodic check for a long-running browser. Starts a background check only when it is due
     // (persisted next-check reached: 6 h after success, 1 h..24 h back-off after failure), no worker is
-    // running, the view is Hidden (never during Checking/Available/Downloading/Ready/Installing/Installed/
-    // Error) and the build is enabled. Results follow the automatic rules: offline/no release stay Hidden,
+    // running, the view is Hidden or Installed (that update is over; never during Checking/Available/Downloading/
+    // Ready/Installing/Error) and the build is enabled. Results follow the automatic rules: offline/no release stay Hidden,
     // a dismissed version (or an already-offered ready one) is not shown again. Returns true if a check was started.
     // At a browser start inside the 6 h window, the saved result of the last check (a newer version that was not
     // dismissed) is offered again without any request.

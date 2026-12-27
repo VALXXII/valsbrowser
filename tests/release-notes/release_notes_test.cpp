@@ -402,6 +402,39 @@ int wmain(int argc, wchar_t** argv) {
         Check(calls == 1 && GetFocus() == ownerEdit, "card: X closes once and leaves the focus where it was");
         d.FinishAnimationsForTest();
     }
+    {   // The keyboard is in another window when the card closes: nothing is given back, nothing comes to the front. Once for a
+        // card that never had the keyboard, once for a card that had it before the person went to the other window.
+        HWND other = CreateWindowExW(0, wc.lpszClassName, L"other", WS_POPUP | WS_VISIBLE, 100, 820, 300, 60, nullptr, nullptr, hi, nullptr);
+        HWND otherEdit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE, 10, 10, 200, 24, other, nullptr, hi, nullptr);
+        for (const bool had : {false, true}) {
+            SetFocus(ownerEdit); int calls = 0;
+            auto spec = NotesSpec(root, true); spec.activate = false;
+            d.Show(spec, area, [&](const Modal::Result&) { ++calls; }); d.FinishAnimationsForTest();
+            if (had) { d.ActivateForTest(D::NotesExpandHit); d.FinishAnimationsForTest(); Check(GetFocus() == d.Window(), "card, other window: the card had the keyboard first"); }
+            SetFocus(otherEdit); const HWND front = GetForegroundWindow();
+            d.ActivateForTest(D::CloseHit);
+            Check(calls == 1 && GetFocus() == otherEdit && GetForegroundWindow() == front, had ? "card, other window: closed after it had the keyboard, takes nothing from the other window" : "card, other window: closed without ever having the keyboard, takes nothing from the other window");
+            d.FinishAnimationsForTest();
+        }
+        DestroyWindow(other);
+    }
+    {   // The entrance's frames come late (the browser is starting): the card still ends 14 DIP from the bottom.
+        const float s = GetDpiForWindow(owner) / 96.f;
+        const auto gap = [&] { RECT client{}, card{}; GetClientRect(owner, &client); MapWindowPoints(owner, nullptr, reinterpret_cast<POINT*>(&client), 2); GetWindowRect(d.Window(), &card); return client.bottom - card.bottom; };
+        auto spec = NotesSpec(root, true); spec.activate = false; char what[200];
+        d.Show(spec, area, [](const Modal::Result&) {}); const LONG start = gap(); Sleep(200);
+        const bool asked = d.NextWake(Motion::Now()).frames; d.Frame(Motion::Now()); const LONG after = gap();
+        std::snprintf(what, sizeof what, "card, late frame: %ld px from the bottom at first, %ld after one frame past the 150 ms (14 DIP = %.0f px)", start, after, 14 * s);
+        Check(asked && start < std::lround(14 * s) && after == std::lround(14 * s), what);
+        d.Abort(); d.FinishAnimationsForTest();
+        // « Voir tout » pressed during the entrance, then no frame before it is over: the card grows from its own place.
+        auto again = NotesSpec(root, true); again.activate = false;
+        d.Show(again, area, [](const Modal::Result&) {}); d.ActivateForTest(D::NotesExpandHit); d.Frame(Motion::Now()); const LONG early = gap(); Sleep(200);
+        d.Frame(Motion::Now()); const LONG growing = gap();
+        std::snprintf(what, sizeof what, "card, late frame while it grows: %ld px from the bottom, then %ld (14 DIP = %.0f px)", early, growing, 14 * s);
+        Check(growing == std::lround(14 * s), what);
+        d.Abort(); d.FinishAnimationsForTest();
+    }
     {   // Reduced motion: no clock, frame 0 poster really visible.
         d.SetReducedMotion(true); int calls = 0;
         d.Show(NotesSpec(root, true), area, [&](const Modal::Result&) { ++calls; }); d.FinishAnimationsForTest();

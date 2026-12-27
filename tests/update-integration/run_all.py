@@ -279,6 +279,8 @@ def existing_fixtures() -> None:
     fixture('history_index_test', ['-O2', *STRICT, 'tests/history_index_test.cpp'])
     # A full history lets go of the page seen the longest ago (item 447): merge, import, undo, period erase, suggestions, time.
     fixture('history_oldest_first_test', ['-O2', *STRICT, 'tests/history_oldest_first_test.cpp'])
+    # A damaged or held history file (ticket 255): repaired, killed at each step, erased with its copies, pages that wait.
+    fixture('history_damaged_test', ['-O2', *STRICT, '-Wno-misleading-indentation', '-municode', 'tests/history_damaged_test.cpp'])
     # Interface language (design/browser-languages-plan.md): catalog, formats, plurals, the browser-wide
     # preference (temporary folders only), then Reglages > Langue on the real drawer (FR and EN processes).
     run('i18n coverage gate (catalog parity, no untranslated interface text)', [sys.executable, ROOT / 'tools/i18n/check_strings.py'])
@@ -520,6 +522,15 @@ def existing_fixtures() -> None:
     history_evidence = ROOT / 'build/history-qa'
     history_evidence.mkdir(parents=True, exist_ok=True)
     fixture('history_panel_test', [*STRICT, '-municode', *TVG, 'tests/history/history_panel_test.cpp', 'src/native-lottie.cpp', THORVG,
+            '-ld2d1', '-ldwrite', '-lwindowscodecs', '-lole32', '-luuid', '-lcomctl32', '-lgdi32', '-ldwmapi', '-lshell32'],
+            [ROOT, history_evidence])
+    # The small window of the History icon (ticket 252): off screen, never activated; its states drawn in history-qa
+    fixture('history_popover_test', [*STRICT, '-municode', *TVG, 'tests/history/history_popover_test.cpp', 'src/native-lottie.cpp', THORVG,
+            '-ld2d1', '-ldwrite', '-lwindowscodecs', '-lole32', '-luuid', '-lcomctl32', '-lgdi32', '-ldwmapi', '-lshell32'],
+            [ROOT, history_evidence])
+    # From one small window to the other (ticket 252): the frame's way, its pictures, the two real windows on a desktop
+    # of their own, never displayed
+    fixture('popover_morph_test', [*STRICT, '-municode', *TVG, 'tests/history/popover_morph_test.cpp', 'src/native-lottie.cpp', THORVG,
             '-ld2d1', '-ldwrite', '-lwindowscodecs', '-lole32', '-luuid', '-lcomctl32', '-lgdi32', '-ldwmapi', '-lshell32'],
             [ROOT, history_evidence])
     # First-run onboarding (Paper p-R-0): the flow, the first-run rule and the motion policy (pure), then the seven
