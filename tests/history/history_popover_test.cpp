@@ -103,8 +103,8 @@ static void WindowChecks(const std::wstring& root) {
         bool places = true; for (size_t i = 0; i < 4; ++i) places = places && rows[i]->top.Target() == Panel::RowTop(static_cast<int>(i));
         Expect(places, "the rows at the Downloads rows' places");
     }
-    {   // The pointer
-        Window w(root, 6); w.pop.ShowForTest(); const float top = w.RowTop(1);
+    {   // The pointer. With motion, whatever Windows asks for (the release machine has its animations off); without, just below.
+        Window w(root, 6); w.pop.ShowForTest(); w.pop.SetReducedMotion(false); const float top = w.RowTop(1);
         w.Click(w.At({Panel::textLeft, top, Panel::textLeft + 40, top + Panel::tile})); Expect(w.opened.size() == 1 && w.opened[0].first == L"https://github.com/" && !w.opened[0].second, "a click on a row reopens its page, in this tab");
         w.Click(w.At({Panel::textLeft, top, Panel::textLeft + 40, top + Panel::tile}), MK_CONTROL); Expect(w.opened.size() == 2 && w.opened[1].second, "Ctrl+click: in a new tab");
         SendMessageW(w.pop.Window(), WM_MBUTTONUP, 0, w.At({Panel::textLeft, top, Panel::textLeft + 40, top + Panel::tile})); Expect(w.opened.size() == 3 && w.opened[2].second, "middle click: in a new tab");
@@ -121,6 +121,11 @@ static void WindowChecks(const std::wstring& root) {
         const float t0 = w.RowTop(0); w.pop.Hide(false); w.pop.ShowForTest();
         SendMessageW(w.pop.Window(), WM_LBUTTONDOWN, MK_LBUTTON, w.At(Panel::ActionBox(t0, 1))); SendMessageW(w.pop.Window(), WM_LBUTTONUP, 0, w.At(Panel::ActionBox(t0, 1)));
         Expect(w.removed.size() == 1, "a press where « x » was not seen yet removes nothing");
+    }
+    {   // Without motion, whatever Windows asks for
+        Window w(root, 6); w.pop.ShowForTest(); w.pop.SetReducedMotion(true); w.Click(w.At(Panel::ActionBox(w.RowTop(1), 1))); const auto now = Motion::Now(); const auto rows = w.Rows(); int leaving = 0; for (const auto& p : w.pop.PiecesForTest()) leaving += p.leaving;
+        bool placed = rows.size() == 4 && rows[1]->entry.host == L"paper.design" && rows[3]->entry.host == L"five.example"; for (size_t i = 0; i < rows.size(); ++i) placed = placed && !rows[i]->Moving(now) && rows[i]->Open(now) == 1 && rows[i]->Top(now) == Panel::RowTop(static_cast<int>(i));
+        Expect(w.removed.size() == 1 && w.removed[0] == L"https://github.com/" && !leaving && placed, "without motion: the removed row goes at once, the others are at their place");
     }
     {   // Fewer pages, down to none
         Window w(root, 2); w.pop.ShowForTest(); w.pop.SetReducedMotion(true); const float k = GetDpiForWindow(w.pop.Window()) / 96.f; auto height = [&] { RECT r{}; GetWindowRect(w.pop.Window(), &r); return r.bottom - r.top; };
