@@ -16,6 +16,8 @@ static UINT DpiForTest(HWND) { return testDpi; }
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <map>
+#include <string>
 #include <thread>
 #include <type_traits>
 #include "../../src/download-panel.h"
@@ -274,7 +276,22 @@ template <size_t N> static void WindowChecks(const std::wstring& root, const Lay
 // pointer never moves, and the button is this thread's own idea of it. As in tests/downloads/download_panel_test.cpp, on this
 // test's own desktop: no other program is there.
 static void Button(bool down) { BYTE keys[256]{}; GetKeyboardState(keys); keys[VK_LBUTTON] = down ? 0x80 : 0; SetKeyboardState(keys); }
+// What of the machine keeps a drop from being played, as in tests/downloads/download_panel_test.cpp (Obstacle): another
+// program's window at that point. Asked of the screen people see: this test has a desktop of its own, and Windows still gives
+// its drops to what the real screen shows there. The bare desktop is no obstacle; a screen that cannot be read is none either.
+static std::string Obstacle(POINT at) {
+    std::string found; HDESK real = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS | DESKTOP_ENUMERATE); if (!real) return found;
+    std::thread([&] {   // its own thread: this one's windows are on the other desktop
+        if (SetThreadDesktop(real)) {
+            const HWND under = GetAncestor(WindowFromPoint(at), GA_ROOT); DWORD pid = 0; char name[80]{}; if (under) { GetWindowThreadProcessId(under, &pid); GetClassNameA(under, name, 80); }
+            if (under && pid != GetCurrentProcessId() && under != GetDesktopWindow() && std::strcmp(name, "Progman") && std::strcmp(name, "WorkerW")) found = std::string("window ") + name + " covers " + std::to_string(at.x) + "," + std::to_string(at.y);
+        } }).join();
+    CloseDesktop(real); return found;
+}
+static std::string obstacle;                             // the last drop's: not empty, it was not played
+static std::map<std::string, int> notTried; static int skipped = 0;   // each window and point, how many drops
 struct LetGo final : IDropSource {
+    std::atomic<bool> strayed{false};   // a window came over the point during the drag: given up, never let go on it
     HWND on; POINT at; LetGo(HWND window, POINT point) : on(window), at(point) {}
     std::function<HWND()> goOn;   // each time Windows shows the effect: null goes on with the drag, a window lets go on it
     std::atomic<bool> over{false};
@@ -282,7 +299,7 @@ struct LetGo final : IDropSource {
     STDMETHODIMP QueryInterface(REFIID id, void** out) override { *out = id == IID_IUnknown || id == IID_IDropSource ? this : nullptr; return *out ? S_OK : E_NOINTERFACE; }
     STDMETHODIMP_(ULONG) AddRef() override { return 2; }
     STDMETHODIMP_(ULONG) Release() override { return 1; }
-    STDMETHODIMP QueryContinueDrag(BOOL, DWORD keys) override { return keys & MK_LBUTTON ? S_OK : WindowFromPoint(at) == on ? DRAGDROP_S_DROP : DRAGDROP_S_CANCEL; }
+    STDMETHODIMP QueryContinueDrag(BOOL, DWORD keys) override { return keys & MK_LBUTTON ? S_OK : !strayed && WindowFromPoint(at) == on ? DRAGDROP_S_DROP : DRAGDROP_S_CANCEL; }
     STDMETHODIMP GiveFeedback(DWORD effect) override {
         shown = effect; if (++told < 2 || over) return DRAGDROP_S_USEDEFAULTCURSORS;
         if (goOn) { const HWND now = goOn(); if (!now) return DRAGDROP_S_USEDEFAULTCURSORS; on = now; }
@@ -293,18 +310,20 @@ struct LetGo final : IDropSource {
 static HRESULT DropAt(HWND on, POINT at, IDataObject* data, DWORD effects, DWORD* effect, DWORD* shown, std::function<HWND()> goOn = {}) {
     *effect = *shown = 99; if (const HWND under = WindowFromPoint(at); under != on) { wchar_t name[80]{}; GetClassNameW(under, name, 80); std::printf("     another window under the pointer: %ls\n", name); return E_ABORT; }
     if (!data || FAILED(FileDrag::Ole())) return E_FAIL;
+    obstacle = Obstacle(at); if (!obstacle.empty()) return E_ABORT; std::string seen;
     // Windows' loop waits for the mouse: moves on the spot, sent to the window that holds it. It drops where the move says, not
     // where the pointer is: without the place it is the screen's corner, another program's window.
     LetGo source(on, at); source.goOn = std::move(goOn); std::atomic<bool> over{false}; const DWORD thread = GetCurrentThreadId();
     const HDESK desk = GetThreadDesktop(thread);
-    std::thread hand([&] { SetThreadDesktop(desk); const ULONGLONG limit = GetTickCount64() + 60000; HWND holds = nullptr;
+    std::thread hand([&] { SetThreadDesktop(desk); const ULONGLONG limit = GetTickCount64() + 60000; HWND holds = nullptr; int turn = 0;
         while (!over) {
+            if (++turn % 4 == 0 && seen.empty() && !(seen = Obstacle(at)).empty()) source.strayed = true;
             GUITHREADINFO info{}; info.cbSize = sizeof(info); if (GetGUIThreadInfo(thread, &info) && info.hwndCapture) holds = info.hwndCapture;
             POINT p = at; if (holds && ScreenToClient(holds, &p)) PostMessageW(holds, WM_MOUSEMOVE, source.over ? 0 : MK_LBUTTON, MAKELPARAM(p.x, p.y));
             if (GetTickCount64() > limit) { std::printf("FAIL drag: Windows' drag loop never ended (told %d times, capture %p)\n", source.told.load(), static_cast<void*>(info.hwndCapture)); std::fflush(stdout); ExitProcess(3); }   // never a run stopped for good
             Sleep(5); } });
     Button(true); const HRESULT hr = DoDragDrop(data, &source, effects, effect);
-    Button(false); over = true; hand.join(); *shown = source.shown; for (DWORD* e : {effect, shown}) *e &= ~static_cast<DWORD>(DROPEFFECT_SCROLL);
+    Button(false); over = true; hand.join(); obstacle = seen; *shown = source.shown; for (DWORD* e : {effect, shown}) *e &= ~static_cast<DWORD>(DROPEFFECT_SCROLL);
     return hr;
 }
 enum class Thing { File, Link, Text };
@@ -358,11 +377,13 @@ template <size_t N> static void DropChecks(const std::wstring& root, const std::
             auto settle = [] { MSG m; for (const ULONGLONG end = GetTickCount64() + 40; GetTickCount64() < end; Sleep(5)) while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) if (m.message != WM_MOUSELEAVE) DispatchMessageW(&m); };
             DWORD effect = 0, shown = 0; HRESULT hr = E_FAIL;
             auto let = [&](Thing thing, HWND on, POINT where, std::function<HWND()> goOn = {}) {   // the browser opens files itself; a page would take the rest
-                opened = page.heard = page.took = 0; const bool catches = thing != Thing::File && SUCCEEDED(FileDrag::Ole()) && SUCCEEDED(RegisterDragDrop(w.owner, &page));
+                opened = page.heard = page.took = 0; obstacle.clear(); const bool catches = thing != Thing::File && SUCCEEDED(FileDrag::Ole()) && SUCCEEDED(RegisterDragDrop(w.owner, &page));
                 IDataObject* data = Dragged(thing, full); hr = data ? DropAt(on, where, data, DROPEFFECT_COPY | DROPEFFECT_LINK, &effect, &shown, std::move(goOn)) : E_FAIL; if (data) data->Release(); settle(); if (catches) RevokeDragDrop(w.owner); };
             auto refused = [&] { return hr == DRAGDROP_S_DROP && effect == DROPEFFECT_NONE && shown == DROPEFFECT_NONE && !opened && !page.heard && !page.took; };
             auto said = [&] { return " (result " + std::to_string(hr) + ", effect " + std::to_string(effect) + ", shown " + std::to_string(shown) + ", opened " + std::to_string(opened) + ", page " + std::to_string(page.heard) + "/" + std::to_string(page.took) + ")"; };
             auto stays = [&](bool history, bool hover) { return Shown(w.Of(history)) && !Shown(w.Of(!history)) && (history ? w.h.AtHover() : w.d.AtHover()) == hover; };
+            // A drop on a point another program's window covers says nothing: neither green nor red, counted apart. At a free point, it is judged.
+            auto played = [&](const std::string& what) { if (obstacle.empty()) return true; ++skipped; ++notTried[obstacle]; std::printf("     drop not tried: %s (%s)\n", obstacle.c_str(), what.c_str()); return false; };
             auto clear = [&] { w.Close(true); w.Close(false); };
             // Beside the frame the window is transparent: seen on a real desktop only (tests/history/latest_pages_e2e.py).
             const bool usual = l.left == 300;
@@ -370,10 +391,10 @@ template <size_t N> static void DropChecks(const std::wstring& root, const std::
                 if (!usual && thing != Thing::File) continue;
                 const std::string what = name + Name(thing);
                 // Without a small window over it, the browser does take it: what follows is refused by them, not by the test.
-                let(thing, w.owner, at); Expect(hr == DRAGDROP_S_DROP && (thing == Thing::File ? opened == 1 : page.took == 1), what + " let go on the browser itself: taken" + said());
+                let(thing, w.owner, at); if (played(what + " let go on the browser itself")) Expect(hr == DRAGDROP_S_DROP && (thing == Thing::File ? opened == 1 : page.took == 1), what + " let go on the browser itself: taken" + said());
                 for (const bool hover : {true, false}) {
                     w.Show(true, nullptr); if (!hover) w.h.Stay();
-                    let(thing, w.h.Window(), at); Expect(refused() && stays(true, hover), what + " let go on History " + (hover ? "at hover" : "kept by a click") + ": nothing opens, it stays" + said()); clear();
+                    let(thing, w.h.Window(), at); if (played(what + " let go on History")) Expect(refused() && stays(true, hover), what + " let go on History " + (hover ? "at hover" : "kept by a click") + ": nothing opens, it stays" + said()); clear();
                 }
                 // Under the drag, the other window takes the place: let go before and after half of the way, then landed, or turned back.
                 for (const bool less : {false, true}) for (const bool toHistory : {true, false}) for (const int after : {60, 170, 400, -90}) {
@@ -387,7 +408,7 @@ template <size_t N> static void DropChecks(const std::wstring& root, const std::
                         if (after < 0 && !turned) { turned = true; w.Change(!toHistory); start = Motion::Now(); return nullptr; }
                         onWay = w.MorphOf(now).Due(); return w.Of(now); });
                     const bool open = stays(last, true); const std::string answer = said(); const bool nothing = refused(); w.Run(last);
-                    Expect(nothing && open && stays(last, true) && Same(w.Frame(last, Motion::Now()), own[last]), what + " while " + (toHistory ? "History" : "Downloads") + " takes the place" + (less ? ", reduced motion" : "") + ", let go " + (after < 0 ? "once turned back" : "after " + std::to_string(after) + " ms") + (onWay ? ", on the way" : ", landed") + ": nothing opens, it stays and lands" + answer);
+                    if (played(what + " let go on the way")) Expect(nothing && open && stays(last, true) && Same(w.Frame(last, Motion::Now()), own[last]), what + " while " + (toHistory ? "History" : "Downloads") + " takes the place" + (less ? ", reduced motion" : "") + ", let go " + (after < 0 ? "once turned back" : "after " + std::to_string(after) + " ms") + (onWay ? ", on the way" : ", landed") + ": nothing opens, it stays and lands" + answer);
                     clear(); Motion::SetAppReducedMotion(false);
                 }
             }
@@ -414,6 +435,7 @@ int wmain(int argc, wchar_t** argv) {
     testDpi = 96; WindowChecks(root, narrow); time("windows");
     DropChecks(root, out, layouts); DropChecks(root, out, narrow); time("let go");
     CoUninitialize();
-    std::printf("%s: %d checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);
+    std::string apart; for (const auto& [where, times] : notTried) apart += (apart.empty() ? ": " : "; ") + where + " (" + std::to_string(times) + ")";
+    std::printf("%s: %d checks, %d failures, %d drops not tried%s\n", failures ? "FAIL" : "PASS", checks, failures, skipped, apart.c_str());
     return failures ? 1 : 0;
 }
