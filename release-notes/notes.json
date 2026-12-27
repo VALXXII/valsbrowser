@@ -8,6 +8,10 @@
   ],
   "corrections": [
     {
+      "fr": "Téléchargements : le survol marche aussi quand une carte est ouverte.",
+      "en": "Downloads: hovering also works while a card is open."
+    },
+    {
       "fr": "Un historique abîmé se répare seul : vous gardez vos pages encore lisibles.",
       "en": "A damaged history repairs itself: you keep every page that can still be read."
     },
@@ -18,10 +22,6 @@
     {
       "fr": "Mode Focus : la colonne revient même si Browser s’est ouvert derrière.",
       "en": "Focus mode: the column comes back even if Browser opened behind."
-    },
-    {
-      "fr": "Téléchargements : le survol marche aussi quand une carte est ouverte.",
-      "en": "Downloads: hovering also works while a card is open."
     }
   ]
 }
